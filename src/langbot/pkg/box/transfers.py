@@ -11,7 +11,7 @@ import re
 import uuid
 from typing import TYPE_CHECKING
 
-from langbot_plugin.box.errors import BoxError, BoxValidationError
+from langbot_plugin.box.errors import BoxError, BoxSessionNotFoundError, BoxValidationError
 from langbot_plugin.box.models import BoxHostMountMode
 
 from .export_errors import export_error, script_export_error, transport_export_error
@@ -113,6 +113,7 @@ class BoxTransferCoordinator:
         from .runner import binding_for
 
         binding = binding_for(query)
+        generation = binding.session_generation
         if (
             len(files) > box._ATTACHMENT_MAX_FILES
             or sum(len(data) for _, data in files) > box._ATTACHMENT_MAX_TOTAL_BYTES
@@ -134,8 +135,8 @@ class BoxTransferCoordinator:
                     binding.session_id,
                     path,
                     data,
-                    action_context=box._action_context(context),
-                    expected_session_generation=binding.session_generation,
+                    action_context=box_api(box).action_context(context),
+                    expected_session_generation=generation,
                 )
             await box._validated_execution_context(context)
             return written
@@ -150,10 +151,15 @@ class BoxTransferCoordinator:
                     max_total_bytes=box._ATTACHMENT_MAX_TOTAL_BYTES,
                     cleanup=digests,
                 )
-                await box._cleanup_network_script(query, script, 'incomplete attachment batch')
+                await box._cleanup_network_script(
+                    query, script, 'incomplete attachment batch', expected_session_generation=generation
+                )
             raise
 
-    async def execute_file_script(self, query, script, *, prepare_artifacts: bool = True):
+    async def execute_file_script(
+        self, query, script, *, prepare_artifacts: bool = True, allow_timeout_recovery: bool = True,
+        expected_session_generation: str | None = None,
+    ):
         box = self._box
         return await box._execute_spec_payload_result(
             {
@@ -163,11 +169,18 @@ class BoxTransferCoordinator:
             },
             query,
             prepare_artifacts=prepare_artifacts,
+            allow_timeout_recovery=allow_timeout_recovery,
+            expected_session_generation=expected_session_generation,
         )
 
-    async def cleanup_network_script(self, query, script, subject):
+    async def cleanup_network_script(self, query, script, subject, *, expected_session_generation: str | None = None):
         box = self._box
-        cleanup = asyncio.create_task(box._execute_file_script(query, script, prepare_artifacts=False))
+        cleanup = asyncio.create_task(
+            box._execute_file_script(
+                query, script, prepare_artifacts=False, allow_timeout_recovery=False,
+                expected_session_generation=expected_session_generation,
+            )
+        )
         interrupted = False
         while not cleanup.done():
             try:
@@ -181,9 +194,15 @@ class BoxTransferCoordinator:
         if interrupted:
             raise asyncio.CancelledError
 
-    async def file_metadata(self, query, script, paths=None):
+    async def file_metadata(
+        self, query, script, paths=None, *, allow_timeout_recovery: bool = True,
+        expected_session_generation: str | None = None,
+    ):
         box = self._box
-        result = await box._execute_file_script(query, script)
+        result = await box._execute_file_script(
+            query, script, allow_timeout_recovery=allow_timeout_recovery,
+            expected_session_generation=expected_session_generation,
+        )
         if not result.ok:
             failure = script_export_error(
                 result.stderr or '',
@@ -221,6 +240,7 @@ class BoxTransferCoordinator:
             return []
         context = await box.require_workspace_sandbox(box._query_execution_context(query))
         binding = getattr(query, '_box_binding', None)
+        generation = binding.session_generation if binding is not None else None
         if (
             binding is not None
             and box.build_spec({'session_id': binding.session_id, **binding.spec}).host_path_mode
@@ -242,7 +262,11 @@ class BoxTransferCoordinator:
             snapshot_root=root,
         )
         try:
-            preparation = asyncio.create_task(box._file_metadata(query, script, paths))
+            preparation = asyncio.create_task(
+                box._file_metadata(
+                    query, script, paths, allow_timeout_recovery=False, expected_session_generation=generation
+                )
+            )
             try:
                 metadata = await asyncio.shield(preparation)
             except asyncio.CancelledError:
@@ -280,17 +304,21 @@ class BoxTransferCoordinator:
                 content = await box.client.download_file(
                     box.resolve_box_session_id(query),
                     root + '/' + filename,
-                    action_context=box._action_context(context),
-                    expected_session_generation=binding.session_generation,
+                    action_context=box_api(box).action_context(context),
+                    expected_session_generation=generation,
                 )
                 digest = hashlib.sha256(content).hexdigest()
                 if len(content) != size or digest != item.get('sha256'):
                     raise export_error('invalid_response')
-                entries.append({'name': source_path, 'content': content, 'digest': digest})
+                entries.append(
+                    {'name': source_path, 'content': content, 'digest': digest, '_session_generation': generation}
+                )
             await box._validated_execution_context(context)
             return entries
         finally:
-            await box._cleanup_network_script(query, selected_files_cleanup_script(root), 'export snapshot')
+            await box._cleanup_network_script(
+                query, selected_files_cleanup_script(root), 'export snapshot', expected_session_generation=generation
+            )
 
     async def export_skill_draft(self, query, sandbox_path: str) -> bytes:
         box = self._box
@@ -418,6 +446,14 @@ class BoxTransferCoordinator:
         box = self._box
         from .selected_files import selected_files_script
 
+        warning = 'Files accepted, but cleanup failed; do not repeat delivery.'
+        generations = {item['_session_generation'] for item in items if item.get('_session_generation')}
+        if len(generations) > 1:
+            return warning
+        pinned = next(iter(generations), None)
+        binding = getattr(query, '_box_binding', None)
+        if pinned and binding is not None and (binding.session_generation != pinned or binding.timed_out_reset):
+            return warning
         digests = {
             item['_outbox_path']: (
                 item['digest']
@@ -432,15 +468,21 @@ class BoxTransferCoordinator:
             max_total_bytes=box._ATTACHMENT_MAX_TOTAL_BYTES,
             cleanup=digests,
         )
-        result = await box._execute_spec_payload_result(
-            {
-                'cmd': f"python3 - <<'LBPY'\n{script}\nLBPY",
-                'timeout_sec': 120,
-                'session_id': box.resolve_box_session_id(query),
-            },
-            query,
-        )
-        return None if result.ok else 'Files accepted, but cleanup failed; do not repeat delivery.'
+        try:
+            result = await box._execute_spec_payload_result(
+                {
+                    'cmd': f"python3 - <<'LBPY'\n{script}\nLBPY",
+                    'timeout_sec': 120,
+                    'session_id': box.resolve_box_session_id(query),
+                },
+                query,
+                prepare_artifacts=False,
+                allow_timeout_recovery=False,
+                expected_session_generation=pinned,
+            )
+        except BoxSessionNotFoundError:
+            return warning
+        return None if result.ok else warning
 
     @staticmethod
     def classify_outbound_entries(entries: list[dict], *, include_source_path: bool = False) -> list[dict]:
@@ -481,5 +523,7 @@ class BoxTransferCoordinator:
                 item['base64'] = f'data:{mime};base64,{b64}' if mime else b64
             if include_source_path:
                 item['_outbox_path'] = name
+                if '_session_generation' in entry:
+                    item['_session_generation'] = entry['_session_generation']
             attachments.append(item)
         return attachments

@@ -12,7 +12,7 @@ from dataclasses import dataclass, field, replace
 
 from langbot_plugin.api.entities.builtin.platform import message as pm
 from langbot_plugin.api.entities.builtin.runner.box import BoxAcquireRequest
-from langbot_plugin.box.errors import BoxValidationError
+from langbot_plugin.box.errors import BoxSessionNotFoundError, BoxValidationError
 from .compat import box_api
 from .export_errors import export_error
 from ..agent.runner.output_files import (
@@ -476,16 +476,22 @@ class RunnerBoxService:
             raise BoxValidationError('Unknown input attachment reference')
         if len(ids) != len(set(ids)):
             raise BoxValidationError('Duplicate input attachment reference')
-        async with binding.lock:
-            binding_for(query)
-            for _ in range(2):
+        for _ in range(2):
+            if binding.timed_out_reset and binding.session_generation is not None:
+                await self.box._recover_timed_out_binding(query, binding)
+            async with binding.lock:
+                binding_for(query)
+                if binding.timed_out_reset and binding.session_generation is not None:
+                    continue
                 generation = binding.session_generation
                 if binding.imported_generation != generation:
                     binding.imported.clear()
                     binding.imported_generation = generation
                 results = {}
+                retry_generation = False
                 for key in ids:
-                    if binding.session_generation != generation:
+                    if binding.session_generation != generation or binding.timed_out_reset:
+                        retry_generation = True
                         break
                     if key in binding.imported:
                         results[key] = binding.imported[key]
@@ -504,21 +510,33 @@ class RunnerBoxService:
                             max_bytes=box_api(self.box).ATTACHMENT_MAX_BYTES,
                         )
                         resolved = (component, authorized['content'])
-                    if resolved is not None:
-                        items = await self.box.materialize_inbound_attachments(transfer, resolved=resolved)
-                    else:
-                        transfer.message_chain = pm.MessageChain([component])
-                        items = await self.box.materialize_inbound_attachments(transfer)
-                    if binding.session_generation != generation:
+                    try:
+                        if resolved is not None:
+                            items = await self.box.materialize_inbound_attachments(transfer, resolved=resolved)
+                        else:
+                            transfer.message_chain = pm.MessageChain([component])
+                            items = await self.box.materialize_inbound_attachments(transfer)
+                    except BoxSessionNotFoundError:
+                        migrated = (
+                            generation is not None
+                            and binding.session_generation is not None
+                            and binding.is_timeout_recovery_ancestor(generation, binding.session_generation)
+                        )
+                        if migrated or binding.timed_out_reset:
+                            retry_generation = True
+                            break
+                        raise
+                    if binding.session_generation != generation or binding.timed_out_reset:
+                        retry_generation = True
                         break
                     if not items:
                         raise BoxValidationError(f'Failed to import input attachment {key}')
                     entry = {'id': key, **items[0]}
                     binding.imported[key] = entry
                     results[key] = entry
-                else:
+                if not retry_generation:
                     return {'items': [results[key] for key in ids]}
-            raise BoxValidationError('The Box generation changed during attachment import')
+        raise BoxValidationError('The Box generation changed during attachment import')
 
     async def export_files(self, query, paths):
         binding = binding_for(query)

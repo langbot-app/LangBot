@@ -1213,6 +1213,8 @@ class BoxRuntime:
                     backend_start = perf.start()
                     try:
                         result = await session.backend.exec(session.info, spec)
+                        if result.status == BoxExecutionStatus.TIMED_OUT:
+                            session.info._require_confirmed_stop = True
                     except asyncio.CancelledError:
                         perf.record("box.backend", backend_start, outcome="cancelled")
                         raise

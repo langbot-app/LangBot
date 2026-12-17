@@ -5,7 +5,7 @@ import asyncio
 import pytest
 
 from langbot_plugin.box import e2b_backend
-from langbot_plugin.box.errors import BoxError, BoxExecutionOutcomeUnknownError
+from langbot_plugin.box.errors import BoxError, BoxExecutionOutcomeUnknownError, BoxValidationError
 from langbot_plugin.box.models import BoxExecutionResult, BoxExecutionStatus, BoxSpec
 from langbot_plugin.box.runtime import BoxRuntime
 from langbot_plugin.entities.io.context import ActionContext
@@ -177,6 +177,69 @@ async def test_byok_exec_timeout_with_failed_cleanup_is_not_retryable(provider, 
         assert runtime._timeout_retirements.match(
             session.workspace_key, session.placement_generation, sid, session.info.session_generation
         ) is None
+    finally:
+        fake.errors.clear()
+        await runtime.shutdown()
+
+
+@pytest.mark.parametrize("concurrent_delete", [False, True], ids=["post-quota", "explicit-delete"])
+async def test_byok_timeout_requires_stop_without_retirement(provider, tmp_path, monkeypatch, concurrent_delete):
+    fake, spec = provider
+    runtime = BoxRuntime(Mock(), data_dir=tmp_path)
+    runtime.init({"backend": "e2b"})
+    await runtime.initialize()
+    try:
+        spec = spec.model_copy(update={"credential_source": "workspace", "cmd": "slow"})
+        sid = (await runtime.create_session(spec, _CONTEXT))["session_id"]
+        session = runtime._sessions[sid]
+        vm = fake.rows[session.info.backend_session_id]
+        fake.errors["kill"] = 404
+        result = BoxExecutionResult(
+            session_id=sid, backend_name="e2b", status=BoxExecutionStatus.TIMED_OUT,
+            exit_code=None, duration_ms=1000,
+        )
+        started, closing = asyncio.Event(), asyncio.Event()
+
+        async def execute(info, spec):
+            started.set()
+            if concurrent_delete:
+                await asyncio.wait_for(closing.wait(), 2)
+                assert session.closing
+            return result
+
+        async def quota(session, spec, phase):
+            if phase == "after execution" and not concurrent_delete:
+                raise BoxValidationError("quota exceeded")
+
+        monkeypatch.setattr(session.backend, "exec", execute)
+        monkeypatch.setattr(runtime, "_enforce_network_workspace_quota", quota)
+        if concurrent_delete:
+            drop = runtime._drop_session_locked
+
+            def drop_and_signal(session_id):
+                task = drop(session_id)
+                closing.set()
+                return task
+
+            monkeypatch.setattr(runtime, "_drop_session_locked", drop_and_signal)
+            execution = asyncio.create_task(runtime.execute(spec, _CONTEXT))
+            await asyncio.wait_for(started.wait(), 2)
+            with pytest.raises(BoxError, match="deletion has not been confirmed"):
+                await runtime.delete_session(sid)
+            assert (await execution).status == BoxExecutionStatus.TIMED_OUT
+        else:
+            with pytest.raises(BoxError, match="deletion has not been confirmed"):
+                await runtime.execute(spec, _CONTEXT)
+
+        assert session.info._require_confirmed_stop and not session.timed_out
+        assert runtime._sessions[sid] is session and runtime._occupied_session_slots() == 1
+        assert vm.state == "running"
+        assert runtime._timeout_retirements.match(
+            session.workspace_key, session.placement_generation, sid, session.info.session_generation
+        ) is None
+        fake.errors.clear()
+        await runtime.delete_session(sid)
+        assert vm.state == "stopped" and runtime._occupied_session_slots() == 0
     finally:
         fake.errors.clear()
         await runtime.shutdown()

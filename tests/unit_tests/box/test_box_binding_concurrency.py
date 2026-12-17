@@ -61,7 +61,8 @@ async def test_sibling_timeout_recovery(siblings):
         await service.execute_tool({'command': 'deleted'}, b)
 
 
-async def test_timeout_recovery_invalidates_imported_attachments(siblings):
+@pytest.mark.parametrize('immediate', [False, True])
+async def test_timeout_recovery_invalidates_imported_attachments(siblings, immediate):
     service, _, _, query, _ = siblings
     runner = RunnerBoxService(service)
     binding = query._box_binding
@@ -71,10 +72,13 @@ async def test_timeout_recovery_invalidates_imported_attachments(siblings):
     await runner.import_attachments(query, ['a'])
     assert binding.imported_generation == original and 'a' in binding.imported
     assert (await service.execute_tool({'command': 'slow'}, query))['status'] == 'timed_out'
-    await service.execute_tool({'command': 'next'}, query)
-    assert binding.session_generation != original
-    assert binding.imported == {} and binding.imported_generation == binding.session_generation
+    assert binding.timed_out_reset
+    if not immediate:
+        await service.execute_tool({'command': 'next'}, query)
+        assert binding.imported == {} and binding.imported_generation == binding.session_generation
     await runner.import_attachments(query, ['a'])
+    assert binding.session_generation != original and not binding.timed_out_reset
+    assert binding.imported_generation == binding.session_generation
     assert [call.args[0]._box_binding.session_generation for call in upload.await_args_list] == [
         original, binding.session_generation,
     ]
@@ -114,6 +118,37 @@ async def test_inflight_import_discards_stale_upload_and_retries_once(siblings, 
         assert await task == {'items': [entry]}
         assert binding.imported == {'a': entry}
     assert generations == [original, 'g2']
+
+
+@pytest.mark.parametrize('migrated', [False, True])
+async def test_missing_session_during_upload_requires_timeout_successor(siblings, migrated):
+    service, _, _, query, _ = siblings
+    binding = query._box_binding
+    original = binding.session_generation
+    object.__setattr__(query, '_input_components', {'a': File(name='a.txt', base64='YQ==')})
+    generations = []
+
+    async def upload(transfer):
+        generation = transfer._box_binding.session_generation
+        generations.append(generation)
+        if generation == original:
+            if migrated:
+                binding.recovered_generations[original] = 'g2'
+                binding.session_generation = 'g2'
+            raise BoxSessionNotFoundError('gone')
+        return [{'path': f'/workspace/{generation}'}]
+
+    service.materialize_inbound_attachments = upload
+    runner = RunnerBoxService(service)
+    if migrated:
+        entry = {'id': 'a', 'path': '/workspace/g2'}
+        assert await runner.import_attachments(query, ['a']) == {'items': [entry]}
+        assert generations == [original, 'g2']
+        assert binding.imported_generation == 'g2' and binding.imported == {'a': entry}
+    else:
+        with pytest.raises(BoxSessionNotFoundError, match='gone'):
+            await runner.import_attachments(query, ['a'])
+        assert generations == [original] and not binding.imported
 
 
 async def test_close_during_recovery(siblings):

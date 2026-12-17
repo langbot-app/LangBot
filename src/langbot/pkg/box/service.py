@@ -37,6 +37,7 @@ from ..entity.shared_sandbox import SharedSandbox
 from langbot_plugin.box.errors import (
     BoxAdmissionError,
     BoxError,
+    BoxExecutionOutcomeUnknownError,
     BoxQueueFullError,
     BoxQueueTimeoutError,
     BoxRuntimeUnavailableError,
@@ -410,6 +411,8 @@ class BoxService:
         query: pipeline_query.Query,
         *,
         prepare_artifacts: bool = True,
+        allow_timeout_recovery: bool = True,
+        expected_session_generation: str | None = None,
     ) -> BoxExecutionResult:
         """Execute within the bound Workspace and preserve the raw result for file transfers."""
         timing_started = time.perf_counter()
@@ -419,13 +422,13 @@ class BoxService:
         if spec_payload.get('session_id') not in (None, '', binding.session_id):
             raise BoxValidationError('session_id must match the bound Box')
         run_id, session_id = binding.run_id, binding.session_id
-        if binding.timed_out_reset and binding.session_generation is not None:
+        if allow_timeout_recovery and binding.timed_out_reset and binding.session_generation is not None:
             await self._recover_timed_out_binding(query, binding)
         if not self._available:
             raise BoxError(
                 'Box runtime is not available. Configure an available Box backend before using Box features.'
             )
-        generation = binding.session_generation
+        generation = expected_session_generation if expected_session_generation is not None else binding.session_generation
         backend = binding.spec.get('backend')
         e2b_config = binding.spec.get('e2b_config')
         spec_payload = {**binding.spec, **spec_payload, 'session_id': binding.session_id}
@@ -523,6 +526,8 @@ class BoxService:
             try:
                 result = await execute_once()
             except BoxSessionRetiredByTimeoutError as exc:
+                if not allow_timeout_recovery:
+                    raise
                 # Only this pre-execution rejection is safe to retry, and only once.
                 if (
                     not generation
@@ -760,7 +765,12 @@ class BoxService:
                 )
                 if deferred_cancel is not None:
                     raise deferred_cancel
-        await self._validated_execution_context(execution_context)
+        try:
+            await self._validated_execution_context(execution_context)
+        except Exception as exc:
+            raise BoxExecutionOutcomeUnknownError(
+                f'Box execution finished but workspace validation failed: {exc}'
+            ) from exc
         return result
 
     # ── Attachment passthrough (inbound / outbound) ──────────────────
@@ -808,14 +818,28 @@ class BoxService:
     async def _write_files_network(self, query, target_dir, files):
         return await _transfers_for(self).write_files_network(query, target_dir, files)
 
-    async def _execute_file_script(self, query, script, *, prepare_artifacts: bool = True):
-        return await _transfers_for(self).execute_file_script(query, script, prepare_artifacts=prepare_artifacts)
+    async def _execute_file_script(
+        self, query, script, *, prepare_artifacts: bool = True, allow_timeout_recovery: bool = True,
+        expected_session_generation: str | None = None,
+    ):
+        return await _transfers_for(self).execute_file_script(
+            query, script, prepare_artifacts=prepare_artifacts, allow_timeout_recovery=allow_timeout_recovery,
+            expected_session_generation=expected_session_generation,
+        )
 
-    async def _cleanup_network_script(self, query, script, subject):
-        return await _transfers_for(self).cleanup_network_script(query, script, subject)
+    async def _cleanup_network_script(self, query, script, subject, *, expected_session_generation: str | None = None):
+        return await _transfers_for(self).cleanup_network_script(
+            query, script, subject, expected_session_generation=expected_session_generation
+        )
 
-    async def _file_metadata(self, query, script, paths=None):
-        return await _transfers_for(self).file_metadata(query, script, paths)
+    async def _file_metadata(
+        self, query, script, paths=None, *, allow_timeout_recovery: bool = True,
+        expected_session_generation: str | None = None,
+    ):
+        return await _transfers_for(self).file_metadata(
+            query, script, paths, allow_timeout_recovery=allow_timeout_recovery,
+            expected_session_generation=expected_session_generation,
+        )
 
     async def _read_selected_files_network(self, query, paths):
         return await _transfers_for(self).read_selected_files_network(query, paths)

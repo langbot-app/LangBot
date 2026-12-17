@@ -10,8 +10,8 @@ import uuid
 from langbot_plugin.box.async_utils import await_shielded_deferred_cancel
 from langbot_plugin.box.errors import BoxValidationError
 
+from ..i18n import t
 from .backend_policy import PLATFORM_BACKENDS
-
 from .compat import box_api
 
 logger = logging.getLogger(__name__)
@@ -50,7 +50,7 @@ class ManagedBoxTurn:
         async with self._acquire_lock:
             async with self.lock:
                 if self.closed:
-                    raise BoxValidationError('The Box turn has ended')
+                    raise BoxValidationError(t('The Box turn has ended'))
                 token = self.id
 
             async def collect():
@@ -61,7 +61,7 @@ class ManagedBoxTurn:
                             receipt = (result['session_id'], result['session_generation'], token)
                             self._uncertain.add(receipt)
                             await self._release(client, {receipt})
-                        raise BoxValidationError('The Box turn has ended')
+                        raise BoxValidationError(t('The Box turn has ended'))
                     if not result.get('managed_turn_tracked'):
                         return result
                     session, generation = result['session_id'], result['session_generation']
@@ -92,7 +92,7 @@ class ManagedBoxTurn:
     async def bind(self, client, run_id, session_id, generation):
         async with self.lock:
             if self.closed or self.run_id != run_id:
-                raise BoxValidationError('The Box turn has ended')
+                raise BoxValidationError(t('The Box turn has ended'))
             await self._retain(client, session_id, generation)
 
     async def _retain(self, client, session_id, generation):

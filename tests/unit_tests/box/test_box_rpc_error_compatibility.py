@@ -11,13 +11,14 @@ from langbot_plugin.box.errors import (
     BoxExecutionInterruptedError,
     BoxExecutionOutcomeUnknownError,
 )
-from langbot_plugin.box.models import BoxSpec
+from langbot_plugin.box.models import BoxExecutionResult, BoxExecutionStatus, BoxSpec
 from langbot_plugin.entities.io.errors import ActionCallError, ActionCallTimeoutError
 
 from langbot.pkg.box.schedule_executor import BoxScriptScheduledExecutor
 from langbot.pkg.box.service import BoxService
 from langbot.pkg.schedule.spi import ErrorBucket, ScheduledExecutionContext
-from tests.utils.box import make_app, make_query
+from langbot.pkg.workspace.errors import WorkspaceGenerationMismatchError
+from tests.utils.box import BOX_CONTEXT, make_app, make_query
 
 
 def context(**spec):
@@ -68,6 +69,26 @@ async def test_invalid_timeout_retirement_never_replays_exec(phase, details):
     rpc.assert_awaited_once()
     assert rpc.await_args.args[0] == LangBotToBoxAction.EXEC
     assert rpc.await_args.args[1]['expected_session_generation'] == 'g1'
+
+
+async def test_schedule_post_execution_workspace_change_is_not_retryable():
+    app = make_app(Mock())
+    client = ActionRPCBoxClient(logging.getLogger(__name__))
+    client.execute = AsyncMock(return_value=BoxExecutionResult(
+        session_id='scheduled-task', backend_name='docker', status=BoxExecutionStatus.COMPLETED,
+        exit_code=0, duration_ms=1,
+    ))
+    service = BoxService(app, client=client)
+    service._available = True
+    service.resolve_workspace_selection = AsyncMock(return_value=service._selection('docker', {}, {}))
+    service._validated_execution_context = AsyncMock(
+        side_effect=[BOX_CONTEXT, WorkspaceGenerationMismatchError('placement changed')]
+    )
+    executor = BoxScriptScheduledExecutor(app, box_service=service, delivery_service=AsyncMock())
+    result = await executor.execute(context())
+    assert result.error_bucket == ErrorBucket.DELIVERY_UNKNOWN
+    assert 'workspace validation failed: placement changed' in result.error_message
+    client.execute.assert_awaited_once()
 
 
 async def test_missing_resolver_prevents_dispatch():

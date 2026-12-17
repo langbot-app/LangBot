@@ -13,6 +13,7 @@ from langbot.pkg.agent.runner.orchestrator import AgentRunOrchestrator
 from langbot.pkg.agent.runner.session_registry import get_session_registry
 from langbot.pkg.box.managed_turn import ManagedBoxTurn
 from langbot.pkg.box.runner import RunnerBoxService
+from langbot.pkg.i18n import language_scope
 from tests.unit_tests.agent.test_interaction_manager import Adapter, _callback, _request, _session
 from tests.unit_tests.agent.test_orchestrator_integration import (
     FakeApplication,
@@ -22,6 +23,16 @@ from tests.unit_tests.agent.test_orchestrator_integration import (
     make_descriptor,
     make_query,
 )
+
+
+async def test_ended_and_wrong_run_errors_use_workspace_language():
+    turn = ManagedBoxTurn('run', None)
+    with language_scope('zh_Hans'):
+        with pytest.raises(BoxValidationError, match='本轮沙箱操作已结束。'):
+            await turn.bind(None, 'other', 'global', 'g1')
+        await turn.finish(None)
+        with pytest.raises(BoxValidationError, match='本轮沙箱操作已结束。'):
+            await turn.acquire(None, AsyncMock())
 
 
 class ManagedRuntime:
