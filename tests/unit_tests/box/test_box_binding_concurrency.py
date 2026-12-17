@@ -2,6 +2,7 @@ import asyncio
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from langbot_plugin.api.entities.builtin.platform.message import File
 from langbot_plugin.box.errors import (
     BoxExecutionOutcomeUnknownError,
     BoxSessionNotFoundError,
@@ -13,6 +14,7 @@ from langbot_plugin.box.runtime import BoxRuntime
 
 from langbot.pkg.box.runner import RunnerBoxService
 from langbot.pkg.box.service import BoxService
+from langbot.pkg.i18n import language_scope
 from tests.utils.box import BOX_CONTEXT, FakeBackend, InProcessBoxRuntimeClient, make_app, make_query
 
 
@@ -58,6 +60,138 @@ async def test_sibling_timeout_recovery(siblings):
     await runtime.delete_session(b._box_binding.session_id)
     with pytest.raises(BoxSessionNotFoundError):
         await service.execute_tool({'command': 'deleted'}, b)
+
+
+async def test_timeout_recovery_propagates_localized_errors(siblings):
+    service, _, _, query, _ = siblings
+    binding = query._box_binding
+    with language_scope('zh_Hans'):
+        with pytest.raises(BoxValidationError, match='已失效的沙箱会话与当前绑定的会话不一致'):
+            await service._recover_timed_out_binding(query, binding, retired_generation='unrelated')
+        binding.timeout_recovery_supported = False
+        binding.timed_out_reset = True
+        with pytest.raises(BoxSessionNotFoundError, match='当前绑定的沙箱会话已不可用'):
+            await service.execute_tool({'command': 'next'}, query)
+
+
+async def test_legacy_timeout_does_not_reacquire_for_commands_or_attachments(siblings):
+    service, backend, _, query, _ = siblings
+    binding = query._box_binding
+    original = binding.session_generation
+    binding.timeout_recovery_supported = False
+    assert (await service.execute_tool({'command': 'slow'}, query))['status'] == 'timed_out'
+    assert binding.timed_out_reset
+    service.create_session = AsyncMock(
+        return_value={
+            'session_id': binding.session_id,
+            'session_generation': 'unrelated',
+            'backend_name': 'docker',
+        }
+    )
+    service.materialize_inbound_attachments = AsyncMock()
+    object.__setattr__(query, '_input_components', {'a': File(name='a.txt', base64='YQ==')})
+
+    with pytest.raises(BoxSessionNotFoundError, match='start a new run'):
+        await service.execute_tool({'command': 'next'}, query)
+    with pytest.raises(BoxSessionNotFoundError, match='start a new run'):
+        await RunnerBoxService(service).import_attachments(query, ['a'])
+
+    service.create_session.assert_not_called()
+    service.materialize_inbound_attachments.assert_not_called()
+    assert binding.session_generation == original and binding.timed_out_reset
+    assert len(backend.exec_calls) == 1
+
+
+@pytest.mark.parametrize('immediate', [False, True])
+async def test_timeout_recovery_invalidates_imported_attachments(siblings, immediate):
+    service, _, _, query, _ = siblings
+    runner = RunnerBoxService(service)
+    binding = query._box_binding
+    original = binding.session_generation
+    object.__setattr__(query, '_input_components', {'a': File(name='a.txt', base64='YQ==')})
+    upload = service.materialize_inbound_attachments = AsyncMock(return_value=[{'path': '/workspace/a.txt'}])
+    await runner.import_attachments(query, ['a'])
+    assert binding.imported_generation == original and 'a' in binding.imported
+    assert (await service.execute_tool({'command': 'slow'}, query))['status'] == 'timed_out'
+    assert binding.timed_out_reset
+    if not immediate:
+        await service.execute_tool({'command': 'next'}, query)
+        assert binding.imported == {} and binding.imported_generation == binding.session_generation
+    await runner.import_attachments(query, ['a'])
+    assert binding.session_generation != original and not binding.timed_out_reset
+    assert binding.imported_generation == binding.session_generation
+    assert [call.args[0]._box_binding.session_generation for call in upload.await_args_list] == [
+        original,
+        binding.session_generation,
+    ]
+
+
+@pytest.mark.parametrize('change_again', [False, True])
+async def test_inflight_import_discards_stale_upload_and_retries_once(siblings, change_again):
+    service, _, _, query, _ = siblings
+    binding = query._box_binding
+    original = binding.session_generation
+    object.__setattr__(query, '_input_components', {'a': File(name='a.txt', base64='YQ==')})
+    started, release = asyncio.Event(), asyncio.Event()
+    generations = []
+
+    async def upload(transfer):
+        generation = transfer._box_binding.session_generation
+        generations.append(generation)
+        if generation == original:
+            started.set()
+            await release.wait()
+        elif change_again:
+            binding.session_generation = 'g3'
+        return [{'path': f'/workspace/{generation}'}]
+
+    service.materialize_inbound_attachments = upload
+    with language_scope('zh_Hans'):
+        task = asyncio.create_task(RunnerBoxService(service).import_attachments(query, ['a']))
+    await asyncio.wait_for(started.wait(), 2)
+    binding.session_generation = binding.imported_generation = 'g2'
+    binding.imported.clear()
+    release.set()
+    if change_again:
+        with pytest.raises(BoxValidationError, match='导入附件期间，沙箱会话已被替换。'):
+            await task
+        assert not binding.imported
+    else:
+        entry = {'id': 'a', 'path': '/workspace/g2'}
+        assert await task == {'items': [entry]}
+        assert binding.imported == {'a': entry}
+    assert generations == [original, 'g2']
+
+
+@pytest.mark.parametrize('migrated', [False, True])
+async def test_missing_session_during_upload_requires_timeout_successor(siblings, migrated):
+    service, _, _, query, _ = siblings
+    binding = query._box_binding
+    original = binding.session_generation
+    object.__setattr__(query, '_input_components', {'a': File(name='a.txt', base64='YQ==')})
+    generations = []
+
+    async def upload(transfer):
+        generation = transfer._box_binding.session_generation
+        generations.append(generation)
+        if generation == original:
+            if migrated:
+                binding.recovered_generations[original] = 'g2'
+                binding.session_generation = 'g2'
+            raise BoxSessionNotFoundError('gone')
+        return [{'path': f'/workspace/{generation}'}]
+
+    service.materialize_inbound_attachments = upload
+    runner = RunnerBoxService(service)
+    if migrated:
+        entry = {'id': 'a', 'path': '/workspace/g2'}
+        assert await runner.import_attachments(query, ['a']) == {'items': [entry]}
+        assert generations == [original, 'g2']
+        assert binding.imported_generation == 'g2' and binding.imported == {'a': entry}
+    else:
+        with pytest.raises(BoxSessionNotFoundError, match='gone'):
+            await runner.import_attachments(query, ['a'])
+        assert generations == [original] and not binding.imported
 
 
 async def test_close_during_recovery(siblings):

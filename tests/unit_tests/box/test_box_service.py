@@ -436,6 +436,45 @@ async def test_box_service_reconnect_restores_availability(
 
 
 @pytest.mark.asyncio
+async def test_reconnect_backs_off_after_disconnect_callback_and_failure(monkeypatch):
+    service = BoxService(make_app(Mock()), client=Mock(spec=BoxRuntimeClient))
+    service._reconnect_task = asyncio.current_task()
+    connector = Mock()
+    delays = []
+    monkeypatch.setattr('langbot.pkg.box.service.asyncio.sleep', AsyncMock(side_effect=delays.append))
+
+    async def reconnect():
+        if connector.reconnect.await_count <= 3:
+            await service._on_runtime_disconnect(connector)
+            raise ConnectionError('refused')
+
+    connector.reconnect = AsyncMock(side_effect=reconnect)
+    await service._reconnect_loop(connector)
+
+    assert delays == [3, 6, 12, 24]
+    assert service.available is True
+
+
+@pytest.mark.asyncio
+async def test_reconnect_limits_immediate_retries_after_verification_disconnect(monkeypatch):
+    service = BoxService(make_app(Mock()), client=Mock(spec=BoxRuntimeClient))
+    service._reconnect_task = asyncio.current_task()
+    connector = Mock(reconnect=AsyncMock())
+    delays = []
+    monkeypatch.setattr('langbot.pkg.box.service.asyncio.sleep', AsyncMock(side_effect=delays.append))
+
+    async def verify():
+        if connector.reconnect.await_count <= 2:
+            await service._on_runtime_disconnect(connector)
+
+    service._verify_cloud_runtime = verify
+    await service._reconnect_loop(connector)
+
+    assert delays == [3, 0, 3]
+    assert service.available is True
+
+
+@pytest.mark.asyncio
 async def test_cloud_box_service_reconnect_restores_runtime_only(
     monkeypatch: pytest.MonkeyPatch,
 ):

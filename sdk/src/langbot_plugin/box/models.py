@@ -696,6 +696,7 @@ class BoxSessionInfo(pydantic.BaseModel):
     # The owner of the durable workspace, and whether stopping deletes it.
     _durable_owner: str | None = pydantic.PrivateAttr(default=None)
     _durable_purge: bool = pydantic.PrivateAttr(default=False)
+    _require_confirmed_stop: bool = pydantic.PrivateAttr(default=False)
     _e2b_timeout_sec: int | None = pydantic.PrivateAttr(default=None)
     _e2b_managed_owner: str | None = pydantic.PrivateAttr(default=None)
 

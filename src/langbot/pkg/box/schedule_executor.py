@@ -224,7 +224,14 @@ class BoxScriptScheduledExecutor:
                 await self._deliver(context, policy, summary or ('Scheduled script failed.' if not ok else ''))
             except Exception as exc:  # noqa: BLE001 - delivery must be classified
                 bucket = getattr(exc, 'bucket', ErrorBucket.DELIVERY_UNKNOWN)
-                return ScheduledExecutionResult.failure(bucket, reason='output_delivery_failed', error_message=str(exc))
+                if bucket == ErrorBucket.TEMPORARY_UNAVAILABLE:
+                    bucket = ErrorBucket.DELIVERY_UNKNOWN
+                return ScheduledExecutionResult.failure(
+                    bucket,
+                    reason='output_delivery_failed',
+                    result_summary=summary,
+                    error_message=str(exc),
+                )
         if timed_out:
             return ScheduledExecutionResult.failure(
                 ErrorBucket.DELIVERY_UNKNOWN, reason='timeout', result_summary=summary

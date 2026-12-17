@@ -27,6 +27,7 @@ from .async_utils import (
 )
 from .errors import (
     BoxError,
+    BoxExecutionOutcomeUnknownError,
     BoxSessionNotFoundError,
     BoxValidationError,
 )
@@ -1122,7 +1123,7 @@ class E2BSandboxBackend(BaseSandboxBackend):
                         ),
                     )
                 outcome = type(exc).__name__
-                raise BoxError(
+                raise BoxExecutionOutcomeUnknownError(
                     f"E2B command execution failed: {self._safe_error(exc)}"
                 ) from None
             finally:
@@ -1820,7 +1821,11 @@ if candidate != manifest or 'sha256:'+hashlib.sha256(body).hexdigest() != expect
             f"session_id={session.session_id} sandbox_id={session.backend_session_id}"
         )
 
-        required = session._admission_required or session._durable_purge
+        required = (
+            session._admission_required
+            or session._durable_purge
+            or session._require_confirmed_stop
+        )
         if not _check_e2b_available():
             if required or session._durable_owner is not None:
                 raise BoxError("Cannot confirm E2B sandbox cleanup without the SDK")

@@ -16,8 +16,7 @@ import { httpClient } from '@/app/infra/http/HttpClient';
  *           'boxDisabled' / 'boxUnavailable' / null
  *   - refresh: imperative re-fetch
  *
- * Polls every ``refreshMs`` (default 30s) so a flapping runtime is picked
- * up without a page reload.
+ * Waits ``refreshMs`` (default 30s) after each poll settles before polling again.
  */
 export function useBoxStatus(refreshMs = 30_000) {
   const [status, setStatus] = useState<ApiRespBoxStatus | null>(null);
@@ -37,11 +36,21 @@ export function useBoxStatus(refreshMs = 30_000) {
   }, []);
 
   useEffect(() => {
-    void refresh();
-    const id = setInterval(() => void refresh(), refreshMs);
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    async function poll() {
+      await refresh();
+      if (active) {
+        timer = setTimeout(() => {
+          void poll();
+        }, refreshMs);
+      }
+    }
+    void poll();
     return () => {
+      active = false;
       sequence.current++;
-      clearInterval(id);
+      if (timer !== undefined) clearTimeout(timer);
     };
   }, [refresh, refreshMs]);
 

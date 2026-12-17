@@ -27,9 +27,11 @@ from langbot_plugin.box.errors import (
     BoxBackendUnavailableError,
     BoxCapacityExceededError,
     BoxError,
+    BoxExecutionOutcomeUnknownError,
     BoxManagedProcessNotFoundError,
     BoxSessionConflictError,
     BoxSessionNotFoundError,
+    BoxSessionRetiredByTimeoutError,
     BoxValidationError,
 )
 from langbot_plugin.box.models import (
@@ -2537,10 +2539,152 @@ async def test_runtime_facts_collect_counters_from_every_backend_instance(
     assert facts["backend_counters"] == {"command.success": 1, "resume.connected": 1}
 
 
+@pytest.mark.anyio
+@pytest.mark.parametrize("outcome", ["timeout", "delete", "cleanup_failed"])
+async def test_bound_execute_during_timeout_cleanup(logger, outcome):
+    backend = FakeBackend(logger)
+    runtime = BoxRuntime(logger, backends=[backend])
+    first = await runtime.create_session(_make_spec(), action_context=_CTX)
+    old = first["session_generation"]
+    bound = _make_spec(expected_session_generation=old)
+    backend.exec_status = BoxExecutionStatus.TIMED_OUT
+    stopping, release = asyncio.Event(), asyncio.Event()
+
+    async def stop(session):
+        stopping.set()
+        await release.wait()
+        if outcome == "cleanup_failed":
+            raise BoxError("stop failed")
+        await backend._stop_session(session)
+
+    backend.stop_session.side_effect = stop
+    wait = mock.AsyncMock(wraps=runtime._wait_for_session_cleanup)
+    runtime._wait_for_session_cleanup = wait
+    first_exec = asyncio.create_task(runtime.execute(bound, _CTX))
+    try:
+        await asyncio.wait_for(stopping.wait(), 2)
+        if outcome == "delete":
+            # Delete takes the operation lock before the second execution.
+            deletion = asyncio.create_task(runtime.delete_session("s1"))
+            await _wait_until(lambda: wait.await_count == 2)
+        second = asyncio.create_task(runtime.execute(bound, _CTX))
+        if outcome == "delete":
+            await asyncio.sleep(0)
+        else:
+            await _wait_until(lambda: wait.await_count == 2)
+        assert not second.done()
+    finally:
+        release.set()
+
+    if outcome == "cleanup_failed":
+        with pytest.raises(BoxExecutionOutcomeUnknownError, match="stop failed"):
+            await first_exec
+        with pytest.raises(BoxError, match="stop failed") as caught:
+            await second
+        assert not isinstance(caught.value, BoxSessionRetiredByTimeoutError)
+        backend.stop_session.side_effect = backend._stop_session
+        await runtime.delete_session("s1")
+    else:
+        assert (await first_exec).status == BoxExecutionStatus.TIMED_OUT
+        if outcome == "delete":
+            await deletion
+            with pytest.raises(BoxSessionNotFoundError) as caught:
+                await second
+            assert not isinstance(caught.value, BoxSessionRetiredByTimeoutError)
+        else:
+            with pytest.raises(BoxSessionRetiredByTimeoutError) as caught:
+                await second
+            assert caught.value.retired_generation == old
+    assert len(backend.exec_calls) == 1
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("delete", [False, True])
+async def test_bound_execute_queued_before_timeout(logger, delete):
+    backend = FakeBackend(logger)
+    runtime = BoxRuntime(logger, backends=[backend])
+    first = await runtime.create_session(_make_spec(), action_context=_CTX)
+    old = first["session_generation"]
+    bound = _make_spec(expected_session_generation=old)
+    started, finish_exec, finish_stop = (
+        asyncio.Event(),
+        asyncio.Event(),
+        asyncio.Event(),
+    )
+    backend.exec_status = BoxExecutionStatus.TIMED_OUT
+    execute = backend.exec
+
+    async def blocked_exec(session, spec):
+        started.set()
+        await finish_exec.wait()
+        return await execute(session, spec)
+
+    async def stop(session):
+        await finish_stop.wait()
+        await backend._stop_session(session)
+
+    backend.exec = blocked_exec
+    backend.stop_session.side_effect = stop
+    wait = mock.AsyncMock(wraps=runtime._wait_for_session_cleanup)
+    runtime._wait_for_session_cleanup = wait
+    first_exec = asyncio.create_task(runtime.execute(bound, _CTX))
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        second = asyncio.create_task(runtime.execute(bound, _CTX))
+        await _wait_until(lambda: runtime._active_exec_counts["s1"] == 2)
+        finish_exec.set()
+        await _wait_until(lambda: wait.await_count == 2)
+        if delete:
+            deletion = asyncio.create_task(runtime.delete_session("s1"))
+            await _wait_until(lambda: wait.await_count == 3)
+        assert not second.done()
+    finally:
+        finish_exec.set()
+        finish_stop.set()
+
+    assert (
+        await asyncio.wait_for(first_exec, 2)
+    ).status == BoxExecutionStatus.TIMED_OUT
+    if delete:
+        await asyncio.wait_for(deletion, 2)
+        with pytest.raises(BoxSessionNotFoundError) as caught:
+            await asyncio.wait_for(second, 2)
+        assert not isinstance(caught.value, BoxSessionRetiredByTimeoutError)
+    else:
+        with pytest.raises(BoxSessionRetiredByTimeoutError) as caught:
+            await asyncio.wait_for(second, 2)
+        assert caught.value.retired_generation == old
+    assert len(backend.exec_calls) == 1
+
+
+@pytest.mark.anyio
+async def test_timeout_recovery_rejects_different_default_backend(logger):
+    backend_a = FakeBackend(logger, name="docker")
+    backend_b = FakeBackend(logger, name="nsjail")
+    backend_a.start_session = mock.AsyncMock(wraps=backend_a.start_session)
+    runtime = BoxRuntime(logger, backends=[backend_a, backend_b])
+    first = await runtime.create_session(
+        _make_spec(backend=backend_b.name), action_context=_CTX
+    )
+    old = first["session_generation"]
+    backend_b.exec_status = BoxExecutionStatus.TIMED_OUT
+    bound = _make_spec(backend=backend_b.name, expected_session_generation=old)
+    assert (await runtime.execute(bound, _CTX)).status == BoxExecutionStatus.TIMED_OUT
+
+    with pytest.raises(BoxSessionNotFoundError):
+        await runtime.create_session(
+            _make_spec(recover_from_generation=old), action_context=_CTX
+        )
+    backend_a.start_session.assert_not_awaited()
+    (retirement,) = runtime._timeout_retirements.snapshot()
+    assert retirement.retired_generation == old
+    assert retirement.backend_name == backend_b.name
+    assert retirement.successor_generation is None
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("invalidate", ["delete", "replace", "placement", "none"])
 async def test_timeout_retirement_successor(logger, invalidate):
-    from langbot_plugin.box.errors import BoxSessionRetiredByTimeoutError
-
     backend = FakeBackend(logger)
     runtime = BoxRuntime(logger, backends=[backend])
     first = await runtime.create_session(_make_spec(), action_context=_CTX)

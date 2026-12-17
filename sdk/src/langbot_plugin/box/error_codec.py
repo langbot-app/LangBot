@@ -1,4 +1,4 @@
-"""Versioned Box errors. Only a confirmed artifact preflight permits replay."""
+"""Versioned Box errors. Only confirmed preflight rejections permit replay."""
 
 from __future__ import annotations
 
@@ -55,8 +55,10 @@ def encode_box_error(exc: Exception | str) -> dict[str, Any]:
     phase = "unknown"
     if cls is errors.BoxSessionRetiredByTimeoutError:
         phase = "preflight"
-        if isinstance(exc, errors.BoxSessionRetiredByTimeoutError) and isinstance(
-            exc.retired_generation, str
+        if (
+            isinstance(exc, errors.BoxSessionRetiredByTimeoutError)
+            and isinstance(exc.retired_generation, str)
+            and exc.retired_generation.strip()
         ):
             details["retired_generation"] = exc.retired_generation
     elif cls in {
@@ -88,12 +90,20 @@ def decode_box_error(wire: object, message: str) -> errors.BoxError:
     ):
         return errors.BoxError(message)
     cls = _CODES.get(wire["code"], errors.BoxError)
-    if cls is errors.BoxArtifactNotPreparedError and wire["phase"] != "preflight":
+    if (
+        cls
+        in {
+            errors.BoxArtifactNotPreparedError,
+            errors.BoxSessionRetiredByTimeoutError,
+        }
+        and wire["phase"] != "preflight"
+    ):
         return errors.BoxError(message)
     if cls is errors.BoxSessionRetiredByTimeoutError:
         generation = wire["details"].get("retired_generation")
+        if not isinstance(generation, str) or not generation.strip():
+            return errors.BoxError(message)
         return errors.BoxSessionRetiredByTimeoutError(
-            message,
-            retired_generation=generation if isinstance(generation, str) else None,
+            message, retired_generation=generation
         )
     return cls(message)
