@@ -29,6 +29,14 @@ async def active_at(uow, scope, *, lock=False):
     return datetime.datetime.fromisoformat(value) if value else None
 
 
+async def update_restore_guard(uow, scope, key, *, expires=None):
+    """Renew or finish only an existing restore. A sweep may have reclaimed it."""
+    statement = sa.delete(Metadata) if expires is None else sa.update(Metadata).values(value=expires.isoformat())
+    result = await uow.execute(statement.where(Metadata.workspace_uuid == scope, Metadata.key == key))
+    if result.rowcount != 1:
+        raise RuntimeError('Plugin restore guard was lost during startup')
+
+
 async def sweep_blocked(uow, scope, *, last_active, now, dry_run):
     """Check for a racing restore or new activity after selecting the sweep candidates."""
     rows = await uow.execute(
@@ -46,5 +54,12 @@ async def sweep_blocked(uow, scope, *, last_active, now, dry_run):
         elif datetime.datetime.fromisoformat(value) > last_active:
             return True
     if expired and not dry_run:
-        await uow.execute(sa.delete(Metadata).where(Metadata.workspace_uuid == scope, Metadata.key.in_(expired)))
+        # A restore may have renewed or finished between our read and delete.
+        # In either case the sweep no longer owns every observed expiry.
+        result = await uow.execute(
+            sa.delete(Metadata).where(
+                Metadata.workspace_uuid == scope, Metadata.key.in_(expired), Metadata.value <= now.isoformat()
+            )
+        )
+        return result.rowcount != len(expired)
     return False

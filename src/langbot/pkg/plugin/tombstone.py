@@ -10,7 +10,7 @@ from ..entity.persistence.mcp import MCPServer
 from ..entity.persistence.operation_log import WorkspaceOperationLog
 from ..entity.persistence.plugin import PluginSetting as Setting
 from ..entity.persistence.workspace import Workspace
-from ..persistence.plugin_idle import NOTICE, RESTORED, RESTORING_PREFIX, active_at, sweep_blocked
+from ..persistence.plugin_idle import NOTICE, RESTORED, RESTORING_PREFIX, active_at, sweep_blocked, update_restore_guard
 from ..workspace.errors import ExtensionLimitReachedError
 from ..persistence.workspace_metadata import (
     delete_workspace_metadata,
@@ -20,6 +20,7 @@ from ..persistence.workspace_metadata import (
 
 
 SWEEP_INTERVAL_SECONDS = 3600
+RESTORE_RENEW_SECONDS = SWEEP_INTERVAL_SECONDS / 3
 
 # Process-lifetime aggregates for the Cloud runtime ops channel. They carry no
 # Workspace or plugin identifiers.
@@ -247,6 +248,22 @@ async def restore(ap, execution, target=None):
         _STATS['last_restore_at'] = _utc_iso()
 
 
+def _guard_expiry():
+    return datetime.datetime.now(datetime.UTC).replace(tzinfo=None) + datetime.timedelta(seconds=SWEEP_INTERVAL_SECONDS)
+
+
+async def _renew_guard(ap, scope, guard, done):
+    # Runtime may apply several slow installations serially. Do not keep a
+    # database transaction open while waiting for a worker or a renewal tick.
+    while not done.is_set():
+        try:
+            async with asyncio.timeout(RESTORE_RENEW_SECONDS):
+                await done.wait()
+        except TimeoutError:
+            async with ap.persistence_mgr.tenant_uow(scope) as uow:
+                await update_restore_guard(uow, scope, guard, expires=_guard_expiry())
+
+
 async def _restore(ap, execution, target=None):
     scope = execution.workspace_uuid
     snapshot = await workspace_entitlement(ap, scope)
@@ -297,21 +314,30 @@ async def _restore(ap, execution, target=None):
         # Independent keys protect overlapping restores; a crashed Core can
         # defer cleanup for at most one sweep interval.
         guard = RESTORING_PREFIX + uuid.uuid4().hex
-        expires = datetime.datetime.now(datetime.UTC).replace(tzinfo=None) + datetime.timedelta(
-            seconds=SWEEP_INTERVAL_SECONDS
-        )
-        await upsert_workspace_metadata(uow, scope, guard, expires.isoformat())
+        await upsert_workspace_metadata(uow, scope, guard, _guard_expiry().isoformat())
         if not any(row.tombstoned_at for row in rows):
             await delete_workspace_metadata(uow, scope, [NOTICE])
     try:
-        await ap.plugin_connector._synchronize_workspace(execution)
-        for _, _, author, name, enabled, *_ in restoring:
-            if enabled:
-                await ap.plugin_connector._wait_for_installed_plugin_ready(author, name, None)
-    except (Exception, asyncio.CancelledError):
+        done = asyncio.Event()
+        renewal = asyncio.create_task(_renew_guard(ap, scope, guard, done))
+        try:
+            await ap.plugin_connector._synchronize_workspace(execution)
+            for _, _, author, name, enabled, *_ in restoring:
+                if enabled:
+                    await ap.plugin_connector._wait_for_installed_plugin_ready(author, name, None)
+        finally:
+            done.set()
+            # Join an in-flight write without masking the original Runtime failure.
+            await asyncio.gather(renewal, return_exceptions=True)
+        renewal.result()
+        async with ap.persistence_mgr.tenant_uow(scope) as uow:
+            await update_restore_guard(uow, scope, guard)
+            await upsert_workspace_metadata(
+                uow, scope, RESTORED, datetime.datetime.now(datetime.UTC).replace(tzinfo=None).isoformat()
+            )
+    except (Exception, asyncio.CancelledError) as exc:
         async with ap.persistence_mgr.tenant_uow(scope) as uow:
             await workspace_row(uow, scope)
-            await delete_workspace_metadata(uow, scope, [guard])
             for installation, revision, _, _, _, timestamp, reason, days in restoring:
                 result = await uow.execute(
                     sa.update(Setting)
@@ -330,11 +356,11 @@ async def _restore(ap, execution, target=None):
                 )
                 if result.rowcount:
                     await upsert_workspace_metadata(uow, scope, NOTICE, timestamp.isoformat() + 'Z')
-        await ap.plugin_connector._synchronize_workspace(execution)
+            # Match the sweep's installation-before-guard lock order.
+            await delete_workspace_metadata(uow, scope, [guard])
+        try:
+            await ap.plugin_connector._synchronize_workspace(execution)
+        except Exception as cleanup_error:
+            exc.add_note(f'Plugin restore rollback reconciliation failed: {cleanup_error!r}')
         raise
-    async with ap.persistence_mgr.tenant_uow(scope) as uow:
-        await delete_workspace_metadata(uow, scope, [guard])
-        await upsert_workspace_metadata(
-            uow, scope, RESTORED, datetime.datetime.now(datetime.UTC).replace(tzinfo=None).isoformat()
-        )
     return len(restoring)

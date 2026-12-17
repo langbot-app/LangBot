@@ -22,9 +22,8 @@ from langbot.pkg.plugin import tombstone
 from langbot.pkg.operation_trace.service import WorkspaceSettingsService
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize(('mode', 'postgres'), [('cloud', False), ('oss', False), ('oss', True)])
-async def test_idle_workspace_round_trip(tmp_path, mode, postgres):
+@asynccontextmanager
+async def idle_workspace(tmp_path, mode='oss', postgres=False):
     url = (
         os.getenv('TEST_TOMBSTONE_EMPTY_POSTGRES_URL')
         if postgres
@@ -99,6 +98,17 @@ async def test_idle_workspace_round_trip(tmp_path, mode, postgres):
         )
 
     try:
+        yield app, execution, sessions, limits, old
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(('mode', 'postgres'), [('cloud', False), ('oss', False), ('oss', True)])
+async def test_idle_workspace_round_trip(tmp_path, mode, postgres):
+    async with idle_workspace(tmp_path, mode, postgres) as (app, execution, sessions, limits, old):
+        scope = execution.workspace_uuid
+        transaction = app.persistence_mgr.tenant_uow
         config = app.instance_config.data['plugin']['tombstone']
         config['enabled'] = False
         assert (await tombstone.info(app, scope))['policy'] is None
@@ -178,8 +188,65 @@ async def test_idle_workspace_round_trip(tmp_path, mode, postgres):
                 assert row.tombstoned_at is None and row.enabled and row.runtime_revision == 5
                 assert row.config == {'answer': 42} and row.permission_grants == {'storage': True}
                 assert row.artifact_digest == 'a' * 64
-    finally:
-        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_restore_cannot_claim_success_after_a_sweep_reclaims_its_guard(tmp_path):
+    async with idle_workspace(tmp_path) as (app, execution, sessions, _, old):
+        assert await tombstone.sweep_one(app, execution, dry_run=False) == 2
+
+        async def reclaim(*args):
+            async with sessions.begin() as session:
+                await session.execute(
+                    sa.update(WorkspaceMetadata)
+                    .where(WorkspaceMetadata.key.startswith(RESTORING_PREFIX))
+                    .values(value=old.isoformat())
+                )
+            assert await tombstone.sweep_one(app, execution, dry_run=False) == 1
+
+        app.plugin_connector._wait_for_installed_plugin_ready.side_effect = reclaim
+        with pytest.raises(RuntimeError, match='restore guard'):
+            await tombstone.restore(app, execution, ('test', 'dedicated'))
+        assert await tombstone.tombstoned_count(app, execution.workspace_uuid) == 2
+        policy = (await tombstone.info(app, execution.workspace_uuid))['policy']
+        assert policy['last_active_at'] == old.isoformat() + 'Z'
+
+
+@pytest.mark.asyncio
+async def test_waiting_restore_renews_its_guard(tmp_path, monkeypatch):
+    async with idle_workspace(tmp_path) as (app, execution, sessions, _, _):
+        assert await tombstone.sweep_one(app, execution, dry_run=False) == 2
+        monkeypatch.setattr(tombstone, 'RESTORE_RENEW_SECONDS', 0.02)
+
+        async def expiry():
+            async with sessions.begin() as session:
+                return await session.scalar(
+                    sa.select(WorkspaceMetadata.value).where(WorkspaceMetadata.key.startswith(RESTORING_PREFIX))
+                )
+
+        async def wait_for_renewal(*args):
+            first = await expiry()
+            async with asyncio.timeout(3):
+                while await expiry() == first:
+                    await asyncio.sleep(0.01)
+            assert await expiry() > first
+            assert await tombstone.sweep_one(app, execution, dry_run=False) == 0
+
+        app.plugin_connector._wait_for_installed_plugin_ready.side_effect = wait_for_renewal
+        await tombstone.restore(app, execution, ('test', 'dedicated'))
+        assert await expiry() is None
+
+
+@pytest.mark.asyncio
+async def test_failed_rollback_sync_preserves_cancellation(tmp_path):
+    async with idle_workspace(tmp_path) as (app, execution, _, _, _):
+        assert await tombstone.sweep_one(app, execution, dry_run=False) == 2
+        app.plugin_connector._synchronize_workspace.side_effect = [None, RuntimeError('reconcile failed')]
+        app.plugin_connector._wait_for_installed_plugin_ready.side_effect = asyncio.CancelledError()
+        with pytest.raises(asyncio.CancelledError) as cancelled:
+            await tombstone.restore(app, execution, ('test', 'dedicated'))
+        assert 'reconcile failed' in cancelled.value.__notes__[0]
+        assert await tombstone.tombstoned_count(app, execution.workspace_uuid) == 2
 
 
 @pytest.mark.asyncio
