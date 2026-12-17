@@ -61,6 +61,30 @@ async def test_sibling_timeout_recovery(siblings):
         await service.execute_tool({'command': 'deleted'}, b)
 
 
+async def test_legacy_timeout_does_not_reacquire_for_commands_or_attachments(siblings):
+    service, backend, _, query, _ = siblings
+    binding = query._box_binding
+    original = binding.session_generation
+    binding.timeout_recovery_supported = False
+    assert (await service.execute_tool({'command': 'slow'}, query))['status'] == 'timed_out'
+    assert binding.timed_out_reset
+    service.create_session = AsyncMock(return_value={
+        'session_id': binding.session_id, 'session_generation': 'unrelated', 'backend_name': 'docker',
+    })
+    service.materialize_inbound_attachments = AsyncMock()
+    object.__setattr__(query, '_input_components', {'a': File(name='a.txt', base64='YQ==')})
+
+    with pytest.raises(BoxSessionNotFoundError, match='start a new run'):
+        await service.execute_tool({'command': 'next'}, query)
+    with pytest.raises(BoxSessionNotFoundError, match='start a new run'):
+        await RunnerBoxService(service).import_attachments(query, ['a'])
+
+    service.create_session.assert_not_called()
+    service.materialize_inbound_attachments.assert_not_called()
+    assert binding.session_generation == original and binding.timed_out_reset
+    assert len(backend.exec_calls) == 1
+
+
 @pytest.mark.parametrize('immediate', [False, True])
 async def test_timeout_recovery_invalidates_imported_attachments(siblings, immediate):
     service, _, _, query, _ = siblings

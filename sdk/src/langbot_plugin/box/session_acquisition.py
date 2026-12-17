@@ -13,6 +13,7 @@ from . import runtime
 from .admission_queue import platform_units
 from .async_utils import wait_shielded_completion
 from .backend import BaseSandboxBackend, MeteredSandboxBackend, VolumeSandboxBackend
+from .durable_workspaces import durable_owner_fingerprint
 from .e2b_recovery import E2BCreateBusy, E2BCreateUnconfirmed
 from .errors import (
     BoxAdmissionError,
@@ -433,14 +434,11 @@ class SessionAcquisitionCoordinator:
                         if (
                             retirement is None
                             or (bound is not None and bound.closing)
-                            or retirement.successor_generation
-                            != (bound.info.session_generation if bound else None)
-                            or (
-                                spec.backend is not None
-                                and retirement.backend_name != spec.backend
-                            )
-                            or retirement.sandbox_config_revision
-                            != spec.sandbox_config_revision
+                            or retirement.successor_generation != (bound.info.session_generation if bound else None)
+                            or (spec.backend is not None and retirement.backend_name != spec.backend)
+                            or retirement.sandbox_config_revision != spec.sandbox_config_revision
+                            or retirement.e2b_config_fingerprint
+                            != runtime._e2b_config_fingerprint(getattr(backend, "connection_config", None))
                         ):
                             raise BoxSessionNotFoundError(
                                 "Box timeout recovery generation is no longer available"
@@ -836,6 +834,13 @@ class SessionAcquisitionCoordinator:
                                 and self._runtime.managed_turn_release
                                 and register_turn
                                 and spec.managed_turn_id
+                                else None
+                            ),
+                            durable_owner_fingerprint=(
+                                durable_owner_fingerprint(
+                                    self._runtime._durable_owner_key(backend, context, spec.durable_workspace)
+                                )
+                                if spec.durable_workspace and context is not None
                                 else None
                             ),
                             extra_mounts_key=runtime._compute_extra_mounts_key(

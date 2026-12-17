@@ -5,7 +5,12 @@ import asyncio
 import pytest
 
 from langbot_plugin.box import e2b_backend
-from langbot_plugin.box.errors import BoxError, BoxExecutionOutcomeUnknownError, BoxValidationError
+from langbot_plugin.box.errors import (
+    BoxError,
+    BoxExecutionOutcomeUnknownError,
+    BoxSessionNotFoundError,
+    BoxValidationError,
+)
 from langbot_plugin.box.models import BoxExecutionResult, BoxExecutionStatus, BoxSpec
 from langbot_plugin.box.runtime import BoxRuntime
 from langbot_plugin.entities.io.context import ActionContext
@@ -148,6 +153,63 @@ async def test_byok_timeout_requires_confirmed_delete(provider, tmp_path, status
     finally:
         fake.errors.clear()
         await runtime.shutdown()
+
+
+@pytest.fixture
+async def byok_runtime(provider, tmp_path):
+    _, spec = provider
+    runtime = BoxRuntime(Mock(), data_dir=tmp_path)
+    runtime.init({"backend": "e2b"})
+    await runtime.initialize()
+    try:
+        yield runtime, spec.model_copy(update={
+            "credential_source": "workspace", "sandbox_config_revision": None, "cmd": "slow",
+        })
+    finally:
+        await runtime.shutdown()
+
+
+async def _retire_by_timeout(runtime, spec, monkeypatch):
+    created = await runtime.create_session(spec, _CONTEXT)
+    session = runtime._sessions[created["session_id"]]
+    result = BoxExecutionResult(
+        session_id=spec.session_id, backend_name="e2b", status=BoxExecutionStatus.TIMED_OUT,
+        exit_code=None, duration_ms=1000,
+    )
+    monkeypatch.setattr(session.backend, "exec", AsyncMock(return_value=result))
+    monkeypatch.setattr(session.backend, "check_workspace_quota", AsyncMock())
+    assert (await runtime.execute(spec, _CONTEXT)).status == BoxExecutionStatus.TIMED_OUT
+    assert spec.session_id not in runtime._sessions and spec.session_id not in runtime._closing_sessions
+    return created["session_generation"]
+
+
+async def test_byok_timeout_recovery_requires_same_connection(byok_runtime, monkeypatch):
+    runtime, spec = byok_runtime
+    old = await _retire_by_timeout(runtime, spec, monkeypatch)
+    recovery = spec.model_copy(update={"recover_from_generation": old})
+    changed = recovery.model_copy(update={
+        "e2b_config": spec.e2b_config.model_copy(update={"api_key": "different-key"}),
+    })
+    with pytest.raises(BoxSessionNotFoundError, match="timeout recovery generation"):
+        await runtime.create_session(changed, _CONTEXT)
+    replacement = await runtime.create_session(recovery, _CONTEXT)
+    assert replacement["session_generation"] != old
+    with pytest.raises(BoxSessionNotFoundError, match="timeout recovery generation"):
+        await runtime.create_session(changed, _CONTEXT)
+
+
+@pytest.mark.parametrize("reset_id", ["s", "s-new-limits"])
+async def test_delete_sleeping_workspace_revokes_timeout_recovery(byok_runtime, monkeypatch, reset_id):
+    runtime, spec = byok_runtime
+    spec = spec.model_copy(update={"durable_workspace": "assistant"})
+    old = await _retire_by_timeout(runtime, spec, monkeypatch)
+    key = (_CONTEXT.instance_uuid, _CONTEXT.workspace_uuid)
+    proof = (key, _CONTEXT.placement_generation, spec.session_id, old)
+    assert runtime._timeout_retirements.match(*proof) is not None
+    assert await runtime.delete_durable_workspace(spec.model_copy(update={"session_id": reset_id}), _CONTEXT)
+    assert runtime._timeout_retirements.match(*proof) is None
+    with pytest.raises(BoxSessionNotFoundError, match="timeout recovery generation"):
+        await runtime.create_session(spec.model_copy(update={"recover_from_generation": old}), _CONTEXT)
 
 
 async def test_byok_exec_timeout_with_failed_cleanup_is_not_retryable(provider, tmp_path, monkeypatch):

@@ -27,6 +27,7 @@ from .async_utils import (
 )
 from .errors import (
     BoxError,
+    BoxExecutionOutcomeUnknownError,
     BoxSessionNotFoundError,
     BoxValidationError,
 )
@@ -1122,7 +1123,7 @@ class E2BSandboxBackend(BaseSandboxBackend):
                         ),
                     )
                 outcome = type(exc).__name__
-                raise BoxError(
+                raise BoxExecutionOutcomeUnknownError(
                     f"E2B command execution failed: {self._safe_error(exc)}"
                 ) from None
             finally:

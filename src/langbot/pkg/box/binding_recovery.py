@@ -24,6 +24,10 @@ class BoxBindingRecoveryCoordinator:
         if retired_generation is None:
             if not initial or not binding.timed_out_reset:
                 return
+            if not binding.timeout_recovery_supported:
+                raise BoxSessionNotFoundError(
+                    'Bound Box generation is no longer available; start a new run and explicitly acquire a Box'
+                )
             source = initial
         else:
             source = retired_generation
@@ -73,9 +77,7 @@ class BoxBindingRecoveryCoordinator:
                 )
             }
             reacquire_spec['session_id'] = session_id
-            # A typed retirement rejection also confirms Runtime support.
-            if binding.timeout_recovery_supported or retired_generation is not None:
-                reacquire_spec['recover_from_generation'] = old_generation
+            reacquire_spec['recover_from_generation'] = old_generation
             recreated = await acquire_run_session(
                 box, execution_context, query, reacquire_spec, binding.spec.get('backend')
             )

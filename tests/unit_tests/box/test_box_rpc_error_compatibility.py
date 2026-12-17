@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from langbot_plugin.box.actions import LangBotToBoxAction
 from langbot_plugin.box.client import ActionRPCBoxClient
+from langbot_plugin.box.e2b_backend import E2BSandboxBackend
 from langbot_plugin.box.error_codec import encode_box_error
 from langbot_plugin.box.errors import (
     BoxError,
@@ -16,6 +17,7 @@ from langbot_plugin.entities.io.errors import ActionCallError, ActionCallTimeout
 
 from langbot.pkg.box.schedule_executor import BoxScriptScheduledExecutor
 from langbot.pkg.box.service import BoxService
+from langbot.pkg.schedule.engine import SchedulerEngine
 from langbot.pkg.schedule.spi import ErrorBucket, ScheduledExecutionContext
 from langbot.pkg.workspace.errors import WorkspaceGenerationMismatchError
 from tests.utils.box import BOX_CONTEXT, make_app, make_query
@@ -69,6 +71,38 @@ async def test_invalid_timeout_retirement_never_replays_exec(phase, details):
     rpc.assert_awaited_once()
     assert rpc.await_args.args[0] == LangBotToBoxAction.EXEC
     assert rpc.await_args.args[1]['expected_session_generation'] == 'g1'
+
+
+async def test_schedule_e2b_connection_loss_after_dispatch_is_not_retryable():
+    backend = E2BSandboxBackend(Mock())
+    run = AsyncMock(side_effect=ConnectionResetError('connection dropped'))
+    backend._connect_session = AsyncMock(return_value=SimpleNamespace(commands=SimpleNamespace(run=run)))
+
+    async def dispatch(action, payload, **kwargs):
+        spec = BoxSpec.model_validate(payload)
+        try:
+            await backend.exec(backend._session_info(spec, 'sandbox'), spec)
+        except BoxError as exc:
+            raise ActionCallError(f'BoxError: {exc}', {'box_error': encode_box_error(exc)}) from exc
+
+    rpc = AsyncMock(side_effect=dispatch)
+    client = ActionRPCBoxClient(logging.getLogger(__name__))
+    client.set_handler(SimpleNamespace(call_action=rpc))
+
+    async def execute(_, payload):
+        return await client.execute(BoxSpec.model_validate(payload))
+
+    box = SimpleNamespace(enabled=True, execute_in_context=execute)
+    executor = BoxScriptScheduledExecutor(SimpleNamespace(), box_service=box, delivery_service=AsyncMock())
+    result = await executor.execute(context())
+    assert result.error_bucket == ErrorBucket.DELIVERY_UNKNOWN
+    run.assert_awaited_once()
+    rpc.assert_awaited_once()
+    assert rpc.await_args.args[0] == LangBotToBoxAction.EXEC
+
+    repository = SimpleNamespace(schedule_retry=AsyncMock(return_value=None))
+    await SchedulerEngine(repository)._maybe_retry({'retry_policy_json': {'max_attempts': 3}}, {'attempt': 1}, result)
+    repository.schedule_retry.assert_not_called()
 
 
 async def test_schedule_post_execution_workspace_change_is_not_retryable():

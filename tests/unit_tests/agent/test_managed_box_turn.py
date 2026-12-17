@@ -335,7 +335,10 @@ async def test_command_timeout_reacquires_for_the_same_run_and_only_releases_the
 
     turn = ManagedBoxTurn('run', 'ctx')
     turn.track('global', 'g1')
-    binding = RunBoxBinding('run', 'global', {'backend': 'e2b'}, 'run', session_generation='g1', timed_out_reset=True)
+    binding = RunBoxBinding(
+        'run', 'global', {'backend': 'e2b'}, 'run', session_generation='g1',
+        timed_out_reset=True, timeout_recovery_supported=True,
+    )
     query = SimpleNamespace(_box_binding=binding, _managed_box_turn=turn)
     acquired = {'session_id': 'global', 'session_generation': 'g2', 'managed_turn_tracked': True}
     box = SimpleNamespace(
@@ -346,6 +349,7 @@ async def test_command_timeout_reacquires_for_the_same_run_and_only_releases_the
     await BoxService._recover_timed_out_binding(box, query, binding)
     assert binding.session_generation == 'g2' and not binding.timed_out_reset
     assert box.create_session.await_args.args[1]['managed_turn_id'] == turn.id
+    assert box.create_session.await_args.args[1]['recover_from_generation'] == 'g1'
     client = SimpleNamespace(finish_managed_turn=AsyncMock(return_value=True))
     await turn.finish(client)
     client.finish_managed_turn.assert_awaited_once_with('global', 'g2', turn.id, 'ctx')

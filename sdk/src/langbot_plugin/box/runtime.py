@@ -112,6 +112,12 @@ _DEPRECATED_LOCAL_BOX_KEYS = (
 )
 
 
+def _e2b_config_fingerprint(config: E2BConnectionConfig | None) -> str | None:
+    if config is None:
+        return None
+    return hashlib.sha256(json.dumps(config.model_dump(mode="json"), sort_keys=True).encode()).hexdigest()
+
+
 def _unsafe_soft_storage_limits_enabled() -> bool:
     return os.getenv(_UNSAFE_SOFT_STORAGE_LIMITS_ENV, "").strip().casefold() in {
         "1",
@@ -185,6 +191,7 @@ class _RuntimeSession:
     volume_lock: asyncio.Lock = dataclasses.field(default_factory=asyncio.Lock)
     meter: SessionMeter | None = None
     durable_turns: set[str] | None = None
+    durable_owner_fingerprint: str | None = None
     recovery_owner: str | None = None
     managed_turns: set[str] | None = None
     pause_timer: asyncio.TimerHandle | None = None
@@ -2402,6 +2409,10 @@ class BoxRuntime:
                             runtime_session.info.session_generation,
                             backend_name=runtime_session.info.backend_name,
                             sandbox_config_revision=runtime_session.sandbox_config_revision,
+                            e2b_config_fingerprint=_e2b_config_fingerprint(
+                                getattr(runtime_session.backend, "connection_config", None)
+                            ),
+                            durable_owner_fingerprint=runtime_session.durable_owner_fingerprint,
                         )
                     if not cleaned_up:
                         # Revoke retirement eligibility but still require proof of stop on retries.

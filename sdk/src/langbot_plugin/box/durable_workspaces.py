@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
+import json
 import os
 import weakref
 from pathlib import Path
@@ -26,6 +28,11 @@ from .workspace_storage import (
 
 if TYPE_CHECKING:
     from . import runtime
+
+
+def durable_owner_fingerprint(owner_key: tuple) -> str:
+    # The owner key includes credentials. Retain only its digest across session IDs.
+    return hashlib.sha256(json.dumps(owner_key).encode()).hexdigest()
 
 
 class DurableWorkspaceManager:
@@ -328,6 +335,15 @@ class DurableWorkspaceManager:
                 path.with_suffix(".checkpoint-activity").unlink(missing_ok=True)
             return True
 
+    async def _discard_timeout_retirements(self, session_id: str, owner_key: tuple) -> None:
+        owner = durable_owner_fingerprint(owner_key)
+        async with self._runtime._lock:
+            registry = self._runtime._timeout_retirements
+            registry.discard(session_id)
+            for record in registry.snapshot():
+                if record.durable_owner_fingerprint == owner:
+                    registry.discard(record.session_id)
+
     async def _delete_durable_workspace(
         self,
         spec: BoxSpec,
@@ -339,6 +355,7 @@ class DurableWorkspaceManager:
         if issubclass(self._runtime._storage, MountedWorkspace):
             volume = self._durable_volume(context, spec.durable_workspace)
             if not await self._runtime._artifact_work(volume.needs_reset):
+                await self._discard_timeout_retirements(spec.session_id, owner_key)
                 return
         remote_volume = None
         if isinstance(backend, VolumeSandboxBackend):
@@ -376,6 +393,7 @@ class DurableWorkspaceManager:
             if delete_after_stop or session_id != spec.session_id:
                 with contextlib.suppress(BoxSessionNotFoundError):
                     await self._runtime.delete_session(session_id)
+        await self._discard_timeout_retirements(spec.session_id, owner_key)
         if remote_volume is not None:
             await backend.delete_volume(remote_volume, self._runtime._artifact_work)
             return
