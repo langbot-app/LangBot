@@ -237,7 +237,10 @@ test('layout still centers a large merge when its subtree has clear space', () =
   const x = Object.fromEntries(
     placed.nodes.map((node) => [node.id, node.position.x]),
   );
-  assert.equal(x['merge-0'], 160);
+  assert.equal(
+    x['merge-0'] + NODE_WIDTH / 2,
+    (x.left + x.right + NODE_WIDTH) / 2,
+  );
 });
 
 test('layout keeps clear gutters between nodes in large workflows', () => {
