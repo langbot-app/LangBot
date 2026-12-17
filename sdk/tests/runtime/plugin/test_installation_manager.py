@@ -2399,6 +2399,52 @@ async def test_installation_supervisor_restarts_crashed_enabled_worker(
     assert manager.plugin_run_tasks == []
 
 
+@pytest.mark.parametrize("shared", [False, True])
+@pytest.mark.parametrize("probe", [False, True])
+async def test_cancellation_at_ready_joins_the_original_worker(
+    tmp_path, monkeypatch, shared, probe
+):
+    _, manager = _manager(tmp_path)
+    ready = asyncio.Event()
+    worker = SimpleNamespace(
+        binding="test",
+        ready_event=asyncio.Event() if shared else ready,
+        transport_registered_event=ready,
+        slots={"test": object()},
+        enabled=True,
+    )
+    started = []
+
+    async def launch(_):
+        started.append(asyncio.current_task())
+        ready.set()
+        await asyncio.Event().wait()
+
+    class Permit:
+        is_half_open_probe = probe
+
+        def mark_ready(self):
+            # Cancel right at handoff, before another task can run.
+            asyncio.current_task().cancel()
+
+    if shared:
+        monkeypatch.setattr(manager, "_launch_shared_worker", launch)
+        attempt = manager._run_shared_worker_attempt
+    else:
+        monkeypatch.setattr(manager, "launch_plugin_installation", launch)
+        attempt = manager._run_installation_worker_attempt
+
+    try:
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(attempt(worker, Permit()), timeout=2)
+        assert len(started) == 1
+        assert started[0].done()
+    finally:
+        for task in started:
+            task.cancel()
+        await asyncio.gather(*started, return_exceptions=True)
+
+
 async def test_installation_worker_ready_timeout_cancels_hung_process(
     tmp_path,
     monkeypatch,

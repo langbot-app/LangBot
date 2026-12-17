@@ -1702,16 +1702,17 @@ class PluginManager:
                     f"{_SHARED_TRANSPORT_READY_TIMEOUT_SEC:.0f} seconds"
                 )
 
-            worker_task = asyncio.create_task(
-                supervise_liveness(worker_task, self._watch_worker(worker))
-            )
             permit.mark_ready()
+            # Enter the cleanup scope before yielding control. Cancelling a
+            # newly scheduled supervisor before its first step leaks the worker.
+            liveness = supervise_liveness(worker_task, self._watch_worker(worker))
             if not permit.is_half_open_probe:
-                await worker_task
+                await liveness
                 if worker.slots:
                     raise RuntimeError("Shared plugin worker exited")
                 return
 
+            worker_task = asyncio.create_task(liveness)
             stable_task = asyncio.create_task(asyncio.sleep(_PLUGIN_STABLE_WINDOW_SEC))
             done, _ = await asyncio.wait(
                 {worker_task, stable_task},
@@ -2131,17 +2132,15 @@ class PluginManager:
                 return_when=asyncio.FIRST_COMPLETED,
             )
             if ready_task in done:
-                worker_task = asyncio.create_task(
-                    supervise_liveness(worker_task, self._watch_worker(runtime))
-                )
                 if permit is not None:
                     permit.mark_ready()
                 runtime.state = "running"
                 runtime.error_code = None
                 runtime.error_message = None
+                liveness = supervise_liveness(worker_task, self._watch_worker(runtime))
                 if permit is None or not permit.is_half_open_probe:
                     try:
-                        await worker_task
+                        await liveness
                     except Exception as exc:
                         self._record_installation_launch_failure(runtime, exc)
                         raise
@@ -2152,6 +2151,7 @@ class PluginManager:
                         )
                     return
 
+                worker_task = asyncio.create_task(liveness)
                 stable_task = asyncio.create_task(
                     asyncio.sleep(_PLUGIN_STABLE_WINDOW_SEC)
                 )
