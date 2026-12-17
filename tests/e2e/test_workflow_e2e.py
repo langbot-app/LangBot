@@ -1138,6 +1138,22 @@ def test_workflow_box_code_node_e2e(
                 assert bad_run['status'] == 'failed', bad_run
                 assert 'Code must return a JSON object' in (bad_run.get('error') or ''), bad_run
                 assert _data(client.get('/api/v1/box/sessions', headers=owner)) == []
+                # A silent nonzero exit must survive the Docker -> workflow ->
+                # HTTP boundary without disclosing the code's stdout.
+                exit_graph = _code_graph()
+                exit_graph['nodes'][1]['config']['code'] = "print('private-output')\nraise SystemExit(19)"
+                exit_uuid = _data(
+                    client.post(WORKFLOWS, headers=owner, json={'name': 'Code exit', 'graph': exit_graph})
+                )['workflow']['uuid']
+                try:
+                    failed = _data(client.post(f'{WORKFLOWS}/{exit_uuid}/test', headers=owner, json={'text': 'hello'}))
+                    assert failed['status'] == 'failed'
+                    assert 'Box execution failed with exit code 19' in failed['error']
+                    assert 'private-output' not in failed['error']
+                    assert not failed['replies']
+                    assert _data(client.get('/api/v1/box/sessions', headers=owner)) == []
+                finally:
+                    _data(client.delete(f'{WORKFLOWS}/{exit_uuid}', headers=owner))
                 box_status = _data(client.get('/api/v1/box/status', headers=owner))
                 assert box_status['available'] is True, box_status
                 assert box_status['capacity']['used'] == 0, box_status
