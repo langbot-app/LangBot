@@ -8,18 +8,26 @@ from unittest.mock import AsyncMock
 
 import pytest
 from opensandbox import Sandbox, SandboxManager
-from opensandbox.exceptions.sandbox import SandboxApiException
+from opensandbox.exceptions.sandbox import (
+    SandboxApiException,
+    SandboxError,
+    SandboxInternalException,
+)
 
 from langbot_plugin.box.errors import (
     BoxBackendUnavailableError,
     BoxError,
     BoxExecutionInterruptedError,
+    BoxSessionNotFoundError,
     BoxValidationError,
 )
 from langbot_plugin.box.models import BoxExecutionStatus, BoxSpec
 from langbot_plugin.box.opensandbox_backend import OpenSandboxBackend
 from langbot_plugin.box.runtime import BoxRuntime
+from langbot_plugin.box.tenancy import namespace_session_id
 from langbot_plugin.entities.io.context import ActionContext
+
+from .test_runtime import _wait_until
 
 
 _CONTEXT = ActionContext(
@@ -223,6 +231,143 @@ async def test_interrupted_execution_retires_remote_session(provider, failure):
                 await task
         assert runtime.get_sessions() == []
         remote.kill.assert_awaited_once()
+    finally:
+        await runtime.shutdown()
+
+
+@pytest.mark.parametrize("failure", ["incomplete", "timeout", "cancel"])
+async def test_interrupted_run_cleanup_fences_existing_generation(
+    provider, failure, caplog
+):
+    backend, remote, _ = provider
+    runtime = BoxRuntime(_LOG, backends=[backend])
+    sid = namespace_session_id(_CONTEXT, "cleanup")
+    info = await runtime.create_session(spec(session_id=sid), _CONTEXT)
+    bound = spec(session_id=sid, expected_session_generation=info["session_generation"])
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def interrupted(command, **kwargs):
+        if "outbox" not in command:
+            return SimpleNamespace(exit_code=0)
+        started.set()
+        await release.wait()
+        if failure == "timeout":
+            raise asyncio.TimeoutError
+        raise SandboxInternalException(
+            "private-service-key",
+            error=SandboxError(
+                SandboxError.COMMAND_STREAM_INCOMPLETE, "private-detail"
+            ),
+        )
+
+    try:
+        assert (await runtime.execute(bound, _CONTEXT)).ok
+        remote.commands.run.reset_mock()
+        remote.commands.run.side_effect = interrupted
+        caplog.set_level(logging.INFO)
+        cleanup = asyncio.create_task(
+            runtime.cleanup_run_files(sid, "current", _CONTEXT)
+        )
+        await asyncio.wait_for(started.wait(), 2)
+        queued = asyncio.create_task(runtime.execute(bound, _CONTEXT))
+        await _wait_until(lambda: runtime._active_exec_counts[sid] == 1)
+        if failure == "cancel":
+            cleanup.cancel()
+        else:
+            release.set()
+        error, followup = await asyncio.wait_for(
+            asyncio.gather(cleanup, queued, return_exceptions=True), 3
+        )
+        if failure == "cancel":
+            assert isinstance(error, asyncio.CancelledError)
+        elif failure == "timeout":
+            assert isinstance(error, BoxError) and "cleanup failed" in str(error)
+        else:
+            assert isinstance(error, BoxExecutionInterruptedError)
+            assert "COMMAND_STREAM_INCOMPLETE" in caplog.text
+            assert "private-service-key" not in caplog.text + str(error)
+            assert "private-detail" not in caplog.text + str(error)
+        assert isinstance(followup, BoxSessionNotFoundError)
+        remote.commands.run.assert_awaited_once()
+        assert not runtime.get_sessions()
+    finally:
+        release.set()
+        await runtime.shutdown()
+    remote.kill.assert_awaited_once()
+
+
+async def test_cleanup_stop_failure_preserves_fence_and_releases_lease(
+    provider, caplog
+):
+    backend, remote, _ = provider
+    runtime = BoxRuntime(_LOG, backends=[backend])
+    sid = namespace_session_id(_CONTEXT, "cleanup")
+    info = await runtime.create_session(spec(session_id=sid), _CONTEXT)
+    bound = spec(session_id=sid, expected_session_generation=info["session_generation"])
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def interrupted(*args, **kwargs):
+        started.set()
+        await release.wait()
+        raise SandboxInternalException(
+            "private-message", error=SandboxError("private-code")
+        )
+
+    remote.commands.run.side_effect = interrupted
+    remote.kill.side_effect = [ConnectionError(), None]
+    caplog.set_level(logging.INFO)
+    try:
+        first = asyncio.create_task(runtime.cleanup_run_files(sid, "current", _CONTEXT))
+        await asyncio.wait_for(started.wait(), 2)
+        pending = asyncio.create_task(
+            runtime.cleanup_run_files(sid, "pending", _CONTEXT)
+        )
+        queued = asyncio.create_task(runtime.execute(bound, _CONTEXT))
+        await _wait_until(
+            lambda: runtime._session_leases[sid] == 2
+            and runtime._active_exec_counts[sid] == 1
+        )
+        release.set()
+        results = await asyncio.wait_for(
+            asyncio.gather(first, pending, queued, return_exceptions=True), 3
+        )
+        assert isinstance(results[0], BoxExecutionInterruptedError)
+        assert all(isinstance(e, BoxSessionNotFoundError) for e in results[1:])
+        await _wait_until(lambda: not runtime._closing_session_tasks)
+        assert runtime.get_session(sid)["status"] == "closing"
+        assert (runtime._session_leases, runtime._active_exec_counts) == ({}, {})
+        assert (
+            "private-message" not in caplog.text and "private-code" not in caplog.text
+        )
+        await runtime.delete_session(sid)
+        assert remote.kill.await_count == 2
+        assert not runtime.get_sessions()
+    finally:
+        release.set()
+        await runtime.shutdown()
+
+
+async def test_queued_or_completed_cleanup_does_not_retire_session(provider):
+    backend, remote, _ = provider
+    runtime = BoxRuntime(_LOG, backends=[backend])
+    sid = namespace_session_id(_CONTEXT, "cleanup")
+    await runtime.create_session(spec(session_id=sid), _CONTEXT)
+    try:
+        async with runtime._sessions[sid].lock:
+            cleanup = asyncio.create_task(
+                runtime.cleanup_run_files(sid, "current", _CONTEXT)
+            )
+            await _wait_until(lambda: runtime._session_leases[sid] == 1)
+            cleanup.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await cleanup
+        remote.commands.run.return_value = SimpleNamespace(exit_code=1)
+        with pytest.raises(BoxError, match="cleanup failed"):
+            await runtime.cleanup_run_files(sid, "current", _CONTEXT)
+        remote.commands.run.return_value = SimpleNamespace(exit_code=0)
+        await runtime.cleanup_run_files(sid, "current", _CONTEXT)
+        assert len(runtime.get_sessions()) == 1
+        remote.kill.assert_not_called()
     finally:
         await runtime.shutdown()
 

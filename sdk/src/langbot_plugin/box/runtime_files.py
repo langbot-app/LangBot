@@ -22,6 +22,7 @@ from .backend import MeteredSandboxBackend
 from .errors import (
     BoxAdmissionError,
     BoxError,
+    BoxExecutionInterruptedError,
     BoxReadinessError,
     BoxSessionConflictError,
     BoxSessionNotFoundError,
@@ -31,6 +32,7 @@ from .models import (
     DEFAULT_BOX_MOUNT_PATH,
     BoxArtifactDescriptor,
     BoxExecutionResult,
+    BoxExecutionStatus,
     BoxHostMountMode,
     BoxRunFilesCleanupRequest,
     BoxSpec,
@@ -728,10 +730,29 @@ done
                     raise BoxSessionNotFoundError(
                         f"session {session_id} is being deleted"
                     )
-                result = await session.backend.exec(session.info, spec)
+                try:
+                    result = await session.backend.exec(session.info, spec)
+                except (BoxExecutionInterruptedError, asyncio.CancelledError):
+                    await self._retire_interrupted_cleanup(session)
+                    raise
+                if result.status == BoxExecutionStatus.TIMED_OUT:
+                    await self._retire_interrupted_cleanup(session)
                 if not result.ok:
                     raise BoxError(f"Run IO cleanup failed: {result.stderr[-1000:]}")
         await self._touch_managed_files(session)
+
+    async def _retire_interrupted_cleanup(
+        self, session: runtime._RuntimeSession
+    ) -> None:
+        # The command may still be mutating the workspace. Fence queued callers
+        # before releasing session.lock. Only wait for stop registration here,
+        # since the stop task itself needs the same lock.
+        session.closing = True
+        # Require confirmation without granting timeout recovery for a user command.
+        session.info._require_confirmed_stop = True
+        await await_shielded_deferred_cancel(
+            self._runtime._retire_unconfirmed_session(session)
+        )
 
     async def _touch_managed_files(self, session):
         if (

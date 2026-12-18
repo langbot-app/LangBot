@@ -14,11 +14,13 @@ from langbot_plugin.box.errors import (
 )
 from langbot_plugin.box.models import BoxExecutionResult, BoxExecutionStatus, BoxSpec
 from langbot_plugin.box.runtime import BoxRuntime
+from langbot_plugin.box.tenancy import namespace_session_id
 from langbot_plugin.entities.io.context import ActionContext
 from tests.helpers.fake_e2b import FakeE2B, page
 
 from .test_admission import _grant
 from .test_managed_e2b_recovery import _start, _stop
+from .test_runtime import _wait_until
 
 _CTX = ActionContext(
     instance_uuid="host-a", workspace_uuid="ws-1", placement_generation=1
@@ -186,6 +188,36 @@ async def byok_runtime(provider, tmp_path, monkeypatch):
         )
     finally:
         await runtime.shutdown()
+
+
+async def test_cleanup_timeout_requires_stop_without_command_recovery(
+    byok_runtime, provider, monkeypatch
+):
+    runtime, spec = byok_runtime
+    fake, _ = provider
+    sid = namespace_session_id(_CONTEXT, "cleanup")
+    await runtime.create_session(spec.model_copy(update={"session_id": sid}), _CONTEXT)
+    session = runtime._sessions[sid]
+    result = BoxExecutionResult(
+        session_id=sid,
+        backend_name="e2b",
+        status=BoxExecutionStatus.TIMED_OUT,
+        exit_code=None,
+        duration_ms=1000,
+    )
+    monkeypatch.setattr(session.backend, "exec", AsyncMock(return_value=result))
+    fake.errors["kill"] = 404
+    try:
+        with pytest.raises(BoxError, match="cleanup failed"):
+            await runtime.cleanup_run_files(sid, "current", _CONTEXT)
+        await _wait_until(lambda: not runtime._closing_session_tasks)
+        assert runtime._sessions.get(sid) is session and session.closing
+        assert session.info._require_confirmed_stop and not session.timed_out
+        assert runtime._occupied_session_slots() == 1
+    finally:
+        fake.errors.clear()
+    await runtime.delete_session(sid)
+    assert runtime._occupied_session_slots() == 0
 
 
 async def _retire_by_timeout(runtime, spec, monkeypatch):
