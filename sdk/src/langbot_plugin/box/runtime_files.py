@@ -748,6 +748,8 @@ done
         # before releasing session.lock. Only wait for stop registration here,
         # since the stop task itself needs the same lock.
         session.closing = True
+        # Require confirmation without granting timeout recovery for a user command.
+        session.info._require_confirmed_stop = True
         await await_shielded_deferred_cancel(
             self._runtime._retire_unconfirmed_session(session)
         )
