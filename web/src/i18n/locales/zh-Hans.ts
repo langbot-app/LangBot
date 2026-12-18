@@ -2218,6 +2218,7 @@ const zhHans = {
     botName: '机器人名称',
     botDescription: '机器人描述',
     botNameRequired: '机器人名称不能为空',
+    botTextTooLong: '不能超过 255 个字符',
     botDescriptionRequired: '机器人描述不能为空',
     adapterRequired: '适配器不能为空',
     connectionMode: '接入方式',

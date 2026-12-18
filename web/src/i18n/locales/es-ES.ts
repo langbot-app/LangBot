@@ -2394,6 +2394,7 @@ const esES = {
     botName: 'Nombre del Bot',
     botDescription: 'Descripción del Bot',
     botNameRequired: 'El nombre del Bot no puede estar vacío',
+    botTextTooLong: 'Debe tener como máximo 255 caracteres',
     botDescriptionRequired: 'La descripción del Bot no puede estar vacía',
     adapterRequired: 'El adaptador no puede estar vacío',
     connectionMode: 'Método de conexión',

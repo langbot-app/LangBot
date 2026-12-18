@@ -2350,6 +2350,7 @@ const viVN = {
     botName: 'Tên Bot',
     botDescription: 'Mô tả Bot',
     botNameRequired: 'Tên Bot không được để trống',
+    botTextTooLong: 'Tối đa 255 ký tự',
     botDescriptionRequired: 'Mô tả Bot không được để trống',
     adapterRequired: 'Adapter không được để trống',
     connectionMode: 'Phương thức kết nối',

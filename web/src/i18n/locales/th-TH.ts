@@ -2306,6 +2306,7 @@ const thTH = {
     botName: 'ชื่อ Bot',
     botDescription: 'คำอธิบาย Bot',
     botNameRequired: 'ชื่อ Bot ต้องไม่ว่างเปล่า',
+    botTextTooLong: 'ต้องไม่เกิน 255 อักขระ',
     botDescriptionRequired: 'คำอธิบาย Bot ต้องไม่ว่างเปล่า',
     adapterRequired: 'อะแดปเตอร์ต้องไม่ว่างเปล่า',
     connectionMode: 'วิธีเชื่อมต่อ',
