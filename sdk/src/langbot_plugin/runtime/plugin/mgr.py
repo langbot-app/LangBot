@@ -1951,6 +1951,8 @@ class PluginManager:
         ):
             raise ValueError("Shared plugin slot changed its manifest identity")
         plugin_container._runtime_plugin_handler = handler
+        # Slots added after registration use the same handler as initial slots.
+        runtime.plugin_handler = handler
         runtime.plugin_container = plugin_container
         if runtime.log_buffer is None:
             runtime.log_buffer = runtime_plugin_handler_cls.PluginLogBuffer()
@@ -1984,9 +1986,11 @@ class PluginManager:
             if handler is not None:
                 handler.set_shared_pool_bindings(worker.artifact.digest, worker.slots)
             runtime.shared_worker = None
-            runtime.plugin_handler = None
-            runtime.plugin_container = None
-            runtime.ready_event.clear()
+            self._clear_installation_transport(runtime)
+            # A new binding can join the digest while the last slot's detach
+            # RPC is in flight. The original handler remains in service.
+            if worker.slots:
+                worker.draining = False
             self._refresh_shared_worker_ready(worker)
             empty = not worker.slots
             if empty:
@@ -2532,6 +2536,26 @@ class PluginManager:
         finally:
             await self.remove_plugin_handler(handler)
 
+    def _clear_installation_transport(self, runtime: PluginInstallationRuntime) -> None:
+        if runtime.plugin_container is not None:
+            self._binding_by_container_id.pop(id(runtime.plugin_container), None)
+        runtime.plugin_container = None
+        runtime.plugin_handler = None
+        runtime.ready_event.clear()
+
+    def _installation_disconnected(self, runtime: PluginInstallationRuntime) -> None:
+        self._clear_installation_transport(runtime)
+        # The controller can take time to exit after the transport closes.
+        if (
+            runtime.enabled
+            and runtime.state == "running"
+            and not self._is_closing()
+            and self.context.is_current_installation_binding(runtime.binding)
+        ):
+            self._record_installation_launch_failure(
+                runtime, RuntimeError("Plugin worker disconnected")
+            )
+
     async def remove_plugin_handler(
         self,
         handler: runtime_plugin_handler_cls.PluginConnectionHandler,
@@ -2550,23 +2574,11 @@ class PluginManager:
                     worker.transport_registered_event.clear()
                     worker.ready_event.clear()
                     for runtime in worker.slots.values():
-                        runtime.plugin_handler = None
-                        if runtime.plugin_container is not None:
-                            self._binding_by_container_id.pop(
-                                id(runtime.plugin_container),
-                                None,
-                            )
-                        runtime.plugin_container = None
+                        self._installation_disconnected(runtime)
                 return
         for runtime in self._installations.values():
             if runtime.plugin_handler is handler:
-                if runtime.plugin_container is not None:
-                    self._binding_by_container_id.pop(
-                        id(runtime.plugin_container),
-                        None,
-                    )
-                runtime.plugin_handler = None
-                runtime.plugin_container = None
+                self._installation_disconnected(runtime)
                 return
         for plugin_container in list(self.plugins):
             if plugin_container._runtime_plugin_handler is handler:
