@@ -171,6 +171,10 @@ def _measure(root, phase, *, baseline):
         late = sum(duration / 2 <= row['elapsed'] < duration for row in rows)
         metrics['second_half_dispatch_rps'] = late / (duration / 2)
     metrics.update(_resources(directory, phase, count, elapsed, baseline=baseline))
+    # A new series must be usable as the next run's reference, even though
+    # there is no relative comparison to validate the metrics on this run.
+    for key, value in metrics.items():
+        _require(_valid(value, positive=True), f'invalid metric {key}')
     return metrics
 
 

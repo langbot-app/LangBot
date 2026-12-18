@@ -401,6 +401,33 @@ test.describe('frontend CRUD smoke flows', () => {
     ).toHaveCount(0);
   });
 
+  test('keeps same-named MCP and Skill links unique after sidebar reordering', async ({
+    page,
+  }) => {
+    await installLangBotApiMocks(page, {
+      authenticated: true,
+      mcpServers: [{ name: 'demo' }],
+      skills: [{ name: 'demo', display_name: 'demo' }],
+      storage: { sidebar_sections: JSON.stringify({ plugins: true }) },
+    });
+    await page.goto('/home/mcp?id=new');
+    const sidebar = page.locator('[data-slot="sidebar"]');
+    const mcp = sidebar.locator('a[href="/home/mcp?id=demo"]');
+    const skill = sidebar.locator('a[href="/home/skills?id=demo"]');
+    await expect(mcp).toBeVisible();
+    await expect(skill).toBeVisible();
+
+    await page.locator('input[name="name"]').fill('alpha');
+    await page
+      .locator('input[name="url"]')
+      .fill('https://mcp.example.test/sse');
+    await submit(page);
+
+    await expect(sidebar.locator('a[href="/home/mcp?id=alpha"]')).toBeVisible();
+    await expect(mcp).toHaveCount(1);
+    await expect(skill).toHaveCount(1);
+  });
+
   test('creates, edits, and deletes an MCP server', async ({ page }) => {
     await installLangBotApiMocks(page, { authenticated: true });
 

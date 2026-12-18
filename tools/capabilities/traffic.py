@@ -244,14 +244,18 @@ def sample_containers(configured, data_root, run=subprocess.run, discover=owned_
     result = stats(containers)
     observation = {}
     missing = missing_containers(result.stderr, containers) if result.returncode == 1 else set()
-    # Docker may report one EOF per stream when a batch of sandboxes expires.
-    # Only retry an empty sample after re-listing confirms sufficient removals.
-    errors = result.stderr.strip().splitlines()
-    eof = result.returncode == 1 and not result.stdout.strip() and set(errors) == {'EOF'}
+    # Docker 26 can emit one EOF line per deleted sandbox when closing the stats stream.
+    stderr_lines = [line.strip() for line in result.stderr.splitlines() if line.strip()]
+    eof = (
+        result.returncode == 1
+        and bool(stderr_lines)
+        and all(line == 'EOF' for line in stderr_lines)
+        and not result.stdout.strip()
+    )
     if (missing or eof) and data_root:
         current = selected()
         removed = containers - current
-        confirmed = len(errors) <= len(removed) if eof else missing <= removed
+        confirmed = len(stderr_lines) <= len(removed) if eof else missing <= removed
         if removed and confirmed:
             observation['container_churn'] = {
                 'removed': sorted(removed),

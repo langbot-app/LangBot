@@ -313,5 +313,12 @@
     "category": "misc",
     "path": "misc/WordFSRS",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/misc/WordFSRS"
+  },
+  {
+    "id": "langbot-team/XmasHat",
+    "version": "0.1.1",
+    "category": "misc",
+    "path": "misc/XmasHat",
+    "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/misc/XmasHat"
   }
 ]

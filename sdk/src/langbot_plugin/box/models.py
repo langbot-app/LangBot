@@ -416,6 +416,10 @@ class BoxSpec(pydantic.BaseModel):
     _workspace_bind_identity: tuple[int, int] | None = pydantic.PrivateAttr(
         default=None
     )
+    _start_backend_session_id: str | None = pydantic.PrivateAttr(default=None)
+    _start_container_name: str | None = pydantic.PrivateAttr(default=None)
+    _start_session_dir: str | None = pydantic.PrivateAttr(default=None)
+    _start_resolved: bool = pydantic.PrivateAttr(default=False)
     _workspace_start_pending: bool = pydantic.PrivateAttr(default=False)
     _local_workspace: LocalWorkspace | None = pydantic.PrivateAttr(default=None)
     e2b_config: E2BConnectionConfig | None = pydantic.Field(default=None, repr=False)
@@ -425,6 +429,10 @@ class BoxSpec(pydantic.BaseModel):
     timeout_sec: int = 30
     network: BoxNetworkMode = BoxNetworkMode.OFF
     session_id: str
+    # Only conditional CREATE_SESSION requests carry this field on the wire.
+    recover_from_generation: str | None = pydantic.Field(
+        default=None, min_length=1, exclude=True
+    )
     # Bound executions must target one Runtime incarnation, never auto-create.
     expected_session_generation: str | None = pydantic.Field(default=None, min_length=1)
     preserve_existing: bool = False
@@ -688,6 +696,7 @@ class BoxSessionInfo(pydantic.BaseModel):
     # The owner of the durable workspace, and whether stopping deletes it.
     _durable_owner: str | None = pydantic.PrivateAttr(default=None)
     _durable_purge: bool = pydantic.PrivateAttr(default=False)
+    _require_confirmed_stop: bool = pydantic.PrivateAttr(default=False)
     _e2b_timeout_sec: int | None = pydantic.PrivateAttr(default=None)
     _e2b_managed_owner: str | None = pydantic.PrivateAttr(default=None)
 

@@ -271,6 +271,233 @@ async def test_dedicated_mode_keeps_one_worker_per_installation(tmp_path, monkey
     ]
 
 
+@pytest.mark.parametrize(
+    "operation",
+    ["apply", "reconcile", "disable", "exit", "cancel", "cancel_before_ready"],
+)
+async def test_dedicated_supervisor_state_matches_live_attempt(
+    tmp_path, monkeypatch, operation
+):
+    context, manager = _manager(tmp_path)
+    package = _package()
+    binding = _binding("a", hashlib.sha256(package).hexdigest(), workspace_uuid="a")
+    monkeypatch.setattr(
+        manager.worker_launcher, "prepare_dependency_environment", _prepare_environment
+    )
+    monkeypatch.setattr(manager_module, "_PLUGIN_RESTART_INITIAL_DELAY_SEC", 60.0)
+    launches = []
+    exit_worker = asyncio.Event()
+
+    async def launch(candidate):
+        launches.append(asyncio.current_task())
+        if operation != "cancel_before_ready":
+            runtime.ready_event.set()
+        await exit_worker.wait()
+        if operation.startswith("cancel"):
+            raise asyncio.CancelledError()
+        raise RuntimeError("worker exited")
+
+    async def until(check):
+        while not check():
+            await asyncio.sleep(0)
+
+    monkeypatch.setattr(manager, "launch_plugin_installation", launch)
+    await manager.apply_plugin_installation(
+        binding, artifact_package=package, enabled=False
+    )
+    runtime = manager.installation_runtimes[binding]
+    try:
+        await manager.apply_plugin_installation(binding)
+        supervisor = runtime.launch_task
+        assert supervisor is not None
+        if operation != "cancel_before_ready":
+            await asyncio.wait_for(until(lambda: runtime.state == "running"), 2)
+
+        if operation in ("apply", "reconcile"):
+            if operation == "apply":
+                result = await manager.apply_plugin_installation(binding)
+                assert result["state"] == "running"
+            else:
+                await manager.reconcile_plugin_installations(
+                    (PluginInstallationDesiredState(binding=binding),)
+                )
+            assert runtime.state == "running"
+            assert runtime.ready_event.is_set()
+            assert runtime.launch_task is supervisor and not supervisor.done()
+            assert len(launches) == 1 and not launches[0].done()
+        elif operation == "disable":
+            await manager.apply_plugin_installation(binding, enabled=False)
+            assert runtime.state == "disabled" and supervisor.done()
+            assert not runtime.ready_event.is_set()
+            assert manager.restart_coordinator.snapshot()["restart_failures_total"] == 0
+        else:
+            exit_worker.set()
+            await asyncio.wait_for(
+                until(
+                    lambda: supervisor.done()
+                    or manager.restart_coordinator.snapshot()["restart_failures_total"]
+                ),
+                2,
+            )
+            assert not supervisor.done()
+            assert runtime.state == "failed" and not runtime.ready_event.is_set()
+            assert manager.restart_coordinator.snapshot()["restart_failures_total"] == 1
+        states = context.get_runtime_resource_stats()["installation_states"]
+        assert states[runtime.state] == 1 and sum(states.values()) == 1
+    finally:
+        await manager.shutdown_all_plugins()
+        for task in launches:
+            task.cancel()
+        await asyncio.gather(*launches, return_exceptions=True)
+
+
+@pytest.mark.parametrize("reconcile", [False, True])
+@pytest.mark.parametrize(
+    "mode", [PluginExecutionMode.DEDICATED, PluginExecutionMode.SHARED_CERTIFIED]
+)
+async def test_replay_during_backoff_keeps_failure(
+    tmp_path, monkeypatch, reconcile, mode
+):
+    _, manager = _manager(tmp_path)
+    package = _package()
+    binding = _binding("a", hashlib.sha256(package).hexdigest(), workspace_uuid="a")
+    monkeypatch.setattr(
+        manager.worker_launcher, "prepare_dependency_environment", _prepare_environment
+    )
+    monkeypatch.setattr(manager_module, "_PLUGIN_RESTART_INITIAL_DELAY_SEC", 60.0)
+
+    async def launch(worker):
+        if mode is PluginExecutionMode.SHARED_CERTIFIED:
+            worker.transport_registered_event.set()
+            worker.slots[binding].ready_event.set()
+            while manager.restart_coordinator.snapshot()["active_launches"]:
+                await asyncio.sleep(0)
+        raise RuntimeError("launch failed")
+
+    async def wait_for_backoff():
+        while not manager.restart_coordinator.snapshot()["restart_failures_total"]:
+            await asyncio.sleep(0)
+
+    monkeypatch.setattr(manager, "launch_plugin_installation", launch)
+    monkeypatch.setattr(manager, "_launch_shared_worker", launch)
+    try:
+        await manager.apply_plugin_installation(
+            binding, artifact_package=package, execution_mode=mode
+        )
+        await asyncio.wait_for(wait_for_backoff(), timeout=2)
+        runtime = manager.installation_runtimes[binding]
+        owner = runtime.shared_worker or runtime
+        supervisor = owner.launch_task
+        assert runtime.state == "failed"
+        if reconcile:
+            result = await manager.reconcile_plugin_installations(
+                (PluginInstallationDesiredState(binding=binding, execution_mode=mode),)
+            )
+            assert result["failed_installations"] == [
+                {
+                    "installation_uuid": "a",
+                    "error_code": "worker_launch_failed",
+                    "message": "launch failed",
+                }
+            ]
+        else:
+            result = await manager.apply_plugin_installation(
+                binding, execution_mode=mode
+            )
+            assert result["state"] == "failed"
+            assert result["error_code"] == "worker_launch_failed"
+            assert result["message"] == "launch failed"
+        assert runtime.state == "failed"
+        assert not runtime.ready_event.is_set()
+        assert owner.launch_task is supervisor and not supervisor.done()
+        assert manager.restart_coordinator.snapshot()["restart_failures_total"] == 1
+    finally:
+        await manager.shutdown_all_plugins()
+
+
+async def test_dedicated_replay_keeps_published_environment_until_replacement(
+    tmp_path, monkeypatch
+):
+    _, manager = _manager(tmp_path)
+    package = _package()
+    binding = _binding("a", hashlib.sha256(package).hexdigest(), workspace_uuid="a")
+    monkeypatch.setattr(
+        manager.worker_launcher, "prepare_dependency_environment", _prepare_environment
+    )
+    preparing = asyncio.Event()
+
+    async def launch(_):
+        await asyncio.Event().wait()
+
+    async def prepare(*args, **kwargs):
+        preparing.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(manager, "launch_plugin_installation", launch)
+    await manager.apply_plugin_installation(binding, artifact_package=package)
+    runtime = manager.installation_runtimes[binding]
+    published = runtime.dependency_environment
+    assert published is not None
+    monkeypatch.setattr(
+        manager.worker_launcher, "prepare_dependency_environment", prepare
+    )
+    replay = asyncio.create_task(manager.apply_plugin_installation(binding))
+    try:
+        await asyncio.wait_for(preparing.wait(), timeout=2)
+        assert runtime.dependency_environment is published
+        replay.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await replay
+        assert runtime.dependency_environment is published
+    finally:
+        replay.cancel()
+        await asyncio.gather(replay, return_exceptions=True)
+        await manager.shutdown_all_plugins()
+
+
+@pytest.mark.parametrize("registered", [False, True])
+async def test_cancelled_shared_launch_retries_without_dropping_slots(
+    tmp_path, monkeypatch, registered
+):
+    _, manager = _manager(tmp_path)
+    package = _package()
+    binding = _binding("a", hashlib.sha256(package).hexdigest(), workspace_uuid="a")
+    monkeypatch.setattr(
+        manager.worker_launcher, "prepare_dependency_environment", _prepare_environment
+    )
+    monkeypatch.setattr(manager_module, "_PLUGIN_RESTART_INITIAL_DELAY_SEC", 0.0)
+    attempts = []
+    recovered = asyncio.Event()
+
+    async def launch(worker):
+        attempts.append(worker)
+        if len(attempts) == 1:
+            if registered:
+                worker.transport_registered_event.set()
+                while manager.restart_coordinator.snapshot()["active_launches"]:
+                    await asyncio.sleep(0)
+            raise asyncio.CancelledError()
+        worker.transport_registered_event.set()
+        recovered.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(manager, "_launch_shared_worker", launch)
+    try:
+        await manager.apply_plugin_installation(
+            binding,
+            artifact_package=package,
+            execution_mode=PluginExecutionMode.SHARED_CERTIFIED,
+        )
+        worker = manager.installation_runtimes[binding].shared_worker
+        await asyncio.wait_for(recovered.wait(), 2)
+        assert attempts == [worker, worker]
+        assert set(worker.slots) == {binding}
+        assert manager.restart_coordinator.snapshot()["restart_failures_total"] == 1
+    finally:
+        await manager.shutdown_all_plugins()
+    assert manager.restart_coordinator.snapshot()["active_launches"] == 0
+
+
 async def test_shared_worker_first_attach_starts_last_detach_stops(
     tmp_path,
     monkeypatch,
@@ -323,6 +550,48 @@ async def test_shared_worker_first_attach_starts_last_detach_stops(
     assert stopped == [worker]
     assert digest not in manager.shared_workers
     assert not environment.exists()
+
+
+@pytest.mark.parametrize(
+    "mode", [PluginExecutionMode.DEDICATED, PluginExecutionMode.SHARED_CERTIFIED]
+)
+async def test_disabled_installation_does_not_leave_a_permanent_half_open_circuit(
+    tmp_path, monkeypatch, mode
+):
+    _, manager = _manager(tmp_path)
+    package = _package()
+    digest = hashlib.sha256(package).hexdigest()
+    binding = _binding("a", digest, workspace_uuid="a")
+    monkeypatch.setattr(
+        manager.worker_launcher, "prepare_dependency_environment", _prepare_environment
+    )
+    coordinator = manager.restart_coordinator
+    now = 100.0
+    monkeypatch.setattr(coordinator, "_clock", lambda: now)
+    key = "a" if mode == PluginExecutionMode.DEDICATED else f"shared:{digest}"
+    for _ in range(8):
+        await (await coordinator.acquire(key)).record_failure()
+    assert coordinator.snapshot()["state"] == "open"
+
+    async def wait_for_supervisor():
+        while not coordinator.snapshot()["gate_waiters"]:
+            await asyncio.sleep(0)
+
+    try:
+        await manager.apply_plugin_installation(
+            binding, artifact_package=package, execution_mode=mode
+        )
+        await asyncio.wait_for(wait_for_supervisor(), 2)
+        await manager.apply_plugin_installation(
+            binding, enabled=False, execution_mode=mode
+        )
+        assert coordinator.snapshot()["gate_waiters"] == 0
+        assert coordinator.snapshot()["state"] == "open"
+        now += 61
+        assert coordinator.snapshot()["tracked_circuits"] == 0
+        assert coordinator.snapshot()["state"] == "closed"
+    finally:
+        await manager.shutdown_all_plugins()
 
 
 async def test_shared_revision_fence_detaches_only_stale_slot(tmp_path, monkeypatch):
@@ -710,6 +979,92 @@ async def test_failed_shared_slot_retry_keeps_healthy_sibling_and_worker(
     assert worker.ready_event.is_set()
 
 
+@pytest.mark.parametrize(
+    "cancel_at",
+    [
+        "settings",
+        "initialize",
+        "container",
+        "shutdown",
+        "lookup_error",
+        "invalid",
+        "cancel_rollback",
+    ],
+)
+async def test_cancelled_shared_slot_rpc_fails_and_can_retry(
+    tmp_path, monkeypatch, cancel_at
+):
+    context, manager = _manager(tmp_path)
+    package = _package()
+    binding = _binding("a", hashlib.sha256(package).hexdigest(), workspace_uuid="a")
+    mode = PluginExecutionMode.SHARED_CERTIFIED
+    monkeypatch.setattr(
+        manager.worker_launcher, "prepare_dependency_environment", _prepare_environment
+    )
+    monkeypatch.setattr(manager, "_schedule_shared_worker", lambda _: None)
+    await manager.apply_plugin_installation(
+        binding, artifact_package=package, execution_mode=mode
+    )
+    runtime = manager.installation_runtimes[binding]
+    worker = runtime.shared_worker
+    settings = mock.AsyncMock(return_value={})
+    initialize = mock.AsyncMock()
+    container = mock.AsyncMock(return_value=_initialized_container().model_dump())
+    context.control_handler = SimpleNamespace(call_action=settings)
+    handler = mock.Mock(
+        initialize_plugin_slot=initialize,
+        get_plugin_slot_container=container,
+        detach_plugin_slot=mock.AsyncMock(),
+    )
+    worker.plugin_handler = handler
+    worker.transport_registered_event.set()
+    rpc = {"settings": settings, "initialize": initialize, "shutdown": settings}.get(
+        cancel_at, container
+    )
+    if cancel_at == "invalid":
+        container.return_value = {"plugin_container": {}}
+    elif cancel_at in ("lookup_error", "cancel_rollback"):
+        container.side_effect = RuntimeError("lookup failed")
+        handler.detach_plugin_slot.side_effect = (
+            asyncio.CancelledError
+            if cancel_at == "cancel_rollback"
+            else RuntimeError("connection closed")
+        )
+    else:
+        rpc.side_effect = asyncio.CancelledError
+    context.closing = cancel_at == "shutdown"
+    manager._schedule_shared_slot_attach(runtime)
+    await _drain_plugin_tasks(manager)
+    assert not worker.attach_tasks
+    if context.closing:
+        assert manager.ops_metrics.shared_slot_attach_failures_total == 0
+        assert runtime.error_code is None
+        return
+    assert runtime.state == "failed"
+    assert runtime.error_code == "slot_attach_failed"
+    if cancel_at in ("lookup_error", "cancel_rollback"):
+        assert runtime.error_message == "lookup failed"
+    elif cancel_at != "invalid":
+        assert "cancel" in runtime.error_message.lower()
+    assert not runtime.ready_event.is_set()
+    assert manager.ops_metrics.shared_slot_attach_failures_total == 1
+    initialized = rpc is container
+    if initialized:
+        handler.detach_plugin_slot.assert_awaited_once_with(binding)
+    else:
+        handler.detach_plugin_slot.assert_not_awaited()
+
+    rpc.side_effect = None
+    container.return_value = _initialized_container().model_dump()
+    await manager.apply_plugin_installation(binding, execution_mode=mode)
+    await _drain_plugin_tasks(manager)
+    assert runtime.shared_worker is worker and worker.plugin_handler is handler
+    assert runtime.state == "running" and runtime.ready_event.is_set()
+    assert runtime.error_code is None and runtime.error_message is None
+    assert manager.ops_metrics.shared_slot_attach_success_total == 1
+    assert handler.detach_plugin_slot.await_count == int(initialized)
+
+
 async def test_shared_slot_attach_is_joined_and_revalidated_after_settings_await(
     tmp_path,
     monkeypatch,
@@ -844,7 +1199,8 @@ async def test_shared_worker_supervisor_abandons_permit_when_runtime_closes_afte
 
     permit = Permit()
 
-    async def acquire(_key):
+    async def acquire(_key, *, is_restart):
+        assert not is_restart
         manager.context.closing = True
         return permit
 
@@ -882,7 +1238,8 @@ async def test_shared_worker_supervisor_stops_after_recording_failure_during_clo
 
     permit = Permit()
 
-    async def acquire(_key):
+    async def acquire(_key, *, is_restart):
+        assert not is_restart
         return permit
 
     async def run_attempt(_worker, _permit):
@@ -896,6 +1253,238 @@ async def test_shared_worker_supervisor_stops_after_recording_failure_during_clo
     assert permit.record_failure_calls == 1
     assert "Shared plugin worker failed" not in caplog.text
     assert "restarting" not in caplog.text
+
+
+@pytest.mark.parametrize("operation", ["attach", "disable", "remove", "disconnect"])
+async def test_shared_slot_ownership_tracks_the_live_container(
+    tmp_path, monkeypatch, operation
+):
+    context, manager = _manager(tmp_path)
+    package = _package()
+    digest = hashlib.sha256(package).hexdigest()
+    first = _binding("a", digest, workspace_uuid="a")
+    second = _binding("b", digest, workspace_uuid="b")
+    mode = PluginExecutionMode.SHARED_CERTIFIED
+    monkeypatch.setattr(
+        manager.worker_launcher, "prepare_dependency_environment", _prepare_environment
+    )
+    monkeypatch.setattr(manager, "_schedule_shared_worker", lambda _: None)
+    await manager.apply_plugin_installation(
+        first, artifact_package=package, execution_mode=mode
+    )
+    sibling = manager.installation_runtimes[first]
+    worker = sibling.shared_worker
+    container = _initialized_container().model_dump()
+    context.control_handler = SimpleNamespace(
+        call_action=mock.AsyncMock(return_value={})
+    )
+    handler = mock.Mock(
+        shared_registration_generation=worker.registration_generation,
+        initialize_plugin_slot=mock.AsyncMock(),
+        get_plugin_slot_container=mock.AsyncMock(return_value=container),
+        detach_plugin_slot=mock.AsyncMock(),
+    )
+    worker.pending_plugin_handler = handler
+    capability = manager._issue_registration_capability(
+        plugin_author="tester",
+        plugin_name="demo",
+        plugin_path=str(worker.artifact.code_path),
+        binding=first,
+        shared_pool_digest=digest,
+    )
+    await manager.register_plugin(
+        handler, container, registration_capability=capability
+    )
+    await _drain_plugin_tasks(manager)
+    assert sibling.state == "running"
+    original = sibling.plugin_container
+    await manager.apply_plugin_installation(second, execution_mode=mode)
+    await _drain_plugin_tasks(manager)
+    runtime = manager.installation_runtimes[second]
+    attached = runtime.plugin_container
+    assert runtime.state == "running" and attached is not None
+    assert manager._binding_by_container_id[id(attached)] == second
+
+    if operation == "disconnect":
+        await manager.remove_plugin_handler(handler)
+        for slot in (runtime, sibling):
+            assert not slot.ready_event.is_set()
+            assert slot.state != "running"
+            assert slot.plugin_handler is None and slot.plugin_container is None
+        assert not worker.ready_event.is_set()
+        assert not manager._binding_by_container_id
+        return
+    if operation == "attach":
+        assert runtime.plugin_handler is handler
+        assert attached._runtime_plugin_handler is handler
+    else:
+        if operation == "disable":
+            await manager.apply_plugin_installation(
+                second, enabled=False, execution_mode=mode
+            )
+        else:
+            await manager.remove_plugin_installation(second)
+        assert id(attached) not in manager._binding_by_container_id
+        assert runtime.plugin_container is None and runtime.plugin_handler is None
+        assert not runtime.ready_event.is_set()
+        handler.detach_plugin_slot.assert_awaited_once_with(second)
+    assert sibling.plugin_container is original
+    assert manager._binding_by_container_id[id(original)] == first
+    assert sibling.ready_event.is_set() and worker.ready_event.is_set()
+
+
+async def test_dedicated_disconnect_clears_ready_before_controller_exit(
+    tmp_path, monkeypatch
+):
+    _, manager = _manager(tmp_path)
+    package = _package()
+    binding = _binding("a", hashlib.sha256(package).hexdigest(), workspace_uuid="a")
+    monkeypatch.setattr(
+        manager.worker_launcher, "prepare_dependency_environment", _prepare_environment
+    )
+    monkeypatch.setattr(manager, "_schedule_installation_worker", lambda _: None)
+    await manager.apply_plugin_installation(binding, artifact_package=package)
+    runtime = manager.installation_runtimes[binding]
+    handler = mock.Mock()
+    runtime.plugin_handler = handler
+    runtime.plugin_container = _initialized_container()
+    manager._binding_by_container_id[id(runtime.plugin_container)] = binding
+    runtime.ready_event.set()
+    runtime.state = "running"
+    await manager.remove_plugin_handler(handler)
+    assert not runtime.ready_event.is_set()
+    assert runtime.state == "failed"
+    assert runtime.error_code == "worker_launch_failed"
+    assert not manager._binding_by_container_id
+
+
+@pytest.mark.skipif(os.name != "posix", reason="shared subprocess uses POSIX stdio")
+@pytest.mark.parametrize("overlap", [False, True])
+async def test_shared_slot_ownership_real_stdio_reuse(tmp_path, monkeypatch, overlap):
+    """Exercise the manager and real SDK RPCs with a local fixture process."""
+    import sys
+    from pathlib import Path
+
+    from langbot_plugin.runtime.io.controllers.stdio.client import StdioClientController
+
+    context, manager = _manager(tmp_path)
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as plugin:
+        plugin.writestr(
+            "manifest.yaml",
+            """apiVersion: v1
+kind: Plugin
+metadata:
+  author: tester
+  name: demo
+  version: 1.0.0
+  label: {en_US: Demo}
+spec: {components: {}}
+execution:
+  python: {path: main.py, attr: Demo}
+  sharedRuntime: shared-runtime-v1
+  componentModel: stateless-v1
+""",
+        )
+        plugin.writestr(
+            "main.py",
+            "from langbot_plugin.api.definition.plugin import BasePlugin\nclass Demo(BasePlugin):\n    pass\n",
+        )
+    package = archive.getvalue()
+    digest = hashlib.sha256(package).hexdigest()
+    first = _binding("a", digest, workspace_uuid="a")
+    second = _binding("b", digest, workspace_uuid="b")
+    mode = PluginExecutionMode.SHARED_CERTIFIED
+
+    async def settings(action, data, *, action_context):
+        return {
+            "enabled": True,
+            "priority": 0,
+            "plugin_config": {"tenant": action_context.workspace_uuid},
+        }
+
+    def launch(spec):
+        return StdioClientController(
+            command=sys.executable,
+            args=["-m", "langbot_plugin.cli.__init__", "run", "-s", "--prod"],
+            working_dir=str(spec.artifact.code_path),
+            env=dict(
+                os.environ,
+                PYTHONPATH=str(Path(__file__).parents[3] / "src"),
+                LANGBOT_PLUGIN_RUNTIME_PROFILE="shared",
+                LANGBOT_PLUGIN_FILE_STORAGE_DIR=str(tmp_path / "transfer"),
+                LANGBOT_PLUGIN_REGISTRATION_CAPABILITY=spec.registration_capability,
+            ),
+            close_process_on_callback_return=False,
+        )
+
+    context.control_handler = SimpleNamespace(call_action=settings)
+    monkeypatch.setattr(
+        manager.worker_launcher, "prepare_dependency_environment", _prepare_environment
+    )
+    monkeypatch.setattr(
+        manager.worker_launcher, "create_shared_pool_controller", launch
+    )
+    try:
+        await manager.apply_plugin_installation(
+            first, artifact_package=package, execution_mode=mode
+        )
+        sibling = manager.installation_runtimes[first]
+        await asyncio.wait_for(sibling.ready_event.wait(), 20)
+        process = sibling.shared_worker.controller.process
+        original = sibling.plugin_container
+        await manager.apply_plugin_installation(second, execution_mode=mode)
+        slot = manager.installation_runtimes[second]
+        await asyncio.wait_for(slot.ready_event.wait(), 10)
+        attached = slot.plugin_container
+        assert slot.shared_worker is sibling.shared_worker
+        assert slot.plugin_handler is sibling.plugin_handler
+        assert attached.plugin_config["tenant"] == "b"
+        await asyncio.wait_for(manager.remove_plugin_installation(second), 10)
+        assert id(attached) not in manager._binding_by_container_id
+        assert sibling.plugin_container is original
+        assert original.plugin_config["tenant"] == "a"
+        assert process.returncode is None and sibling.ready_event.is_set()
+        if overlap:
+            # The final detach awaits a real RPC. A new slot can join the
+            # digest before the manager decides whether to stop the process.
+            entered = asyncio.Event()
+            release = asyncio.Event()
+            handler = sibling.plugin_handler
+            detach = handler.detach_plugin_slot
+            second = _binding("b", digest, workspace_uuid="b", revision=2)
+
+            async def paused_detach(binding):
+                entered.set()
+                await release.wait()
+                return await detach(binding)
+
+            with monkeypatch.context() as patch:
+                patch.setattr(handler, "detach_plugin_slot", paused_detach)
+                removal = asyncio.create_task(manager.remove_plugin_installation(first))
+                try:
+                    await asyncio.wait_for(entered.wait(), 10)
+                    await asyncio.wait_for(
+                        manager.apply_plugin_installation(second, execution_mode=mode),
+                        10,
+                    )
+                finally:
+                    release.set()
+                    await asyncio.wait_for(removal, 10)
+            replacement = manager.installation_runtimes[second]
+            await asyncio.wait_for(replacement.ready_event.wait(), 10)
+            await asyncio.wait_for(replacement.shared_worker.ready_event.wait(), 10)
+            assert replacement.shared_worker.controller.process is process
+            assert replacement.plugin_container.plugin_config["tenant"] == "b"
+            pool = context.get_runtime_resource_stats()["shared_pool"]
+            assert pool["ready"] == 1 and pool["draining"] == 0
+            await asyncio.wait_for(manager.remove_plugin_installation(second), 10)
+        else:
+            await asyncio.wait_for(manager.remove_plugin_installation(first), 10)
+        assert process.returncode is not None
+        assert not manager._binding_by_container_id
+    finally:
+        await asyncio.wait_for(manager.shutdown_all_plugins(), 10)
 
 
 async def test_shared_worker_registration_attaches_all_slots_with_exact_settings(
@@ -1297,6 +1886,190 @@ async def test_shared_slot_uninitialized_container_is_failed(tmp_path, monkeypat
     assert runtime.plugin_container is None
     assert not runtime.ready_event.is_set()
     assert not worker.ready_event.is_set()
+
+
+@pytest.mark.parametrize("shared", [False, True])
+@pytest.mark.parametrize("change", ["disable", "switch", "replace", "dependency"])
+async def test_cancelled_apply_finishes_worker_stop(
+    tmp_path, monkeypatch, shared, change
+):
+    import sys
+
+    context, manager = _manager(tmp_path)
+    package = _package()
+    digest = hashlib.sha256(package).hexdigest()
+    binding = _binding("a", digest, workspace_uuid="a")
+    mode = (
+        PluginExecutionMode.SHARED_CERTIFIED
+        if shared
+        else PluginExecutionMode.DEDICATED
+    )
+    monkeypatch.setattr(
+        manager.worker_launcher, "prepare_dependency_environment", _prepare_environment
+    )
+    monkeypatch.setattr(manager, "_schedule_shared_worker", lambda _: None)
+    monkeypatch.setattr(manager, "_schedule_installation_worker", lambda _: None)
+    await manager.apply_plugin_installation(
+        binding, artifact_package=package, execution_mode=mode
+    )
+    runtime = manager.installation_runtimes[binding]
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def stop(*args):
+        entered.set()
+        await release.wait()
+
+    process = None
+    if not shared:
+        process = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-c",
+            "import sys; sys.stdin.buffer.read()",
+            stdin=asyncio.subprocess.PIPE,
+        )
+
+    async def close():
+        if process is not None:
+            process.stdin.close()
+
+    handler = mock.Mock(
+        conn=None,
+        stdio_process=process,
+        detach_plugin_slot=mock.AsyncMock(side_effect=stop),
+        shutdown_plugin=mock.AsyncMock(side_effect=stop),
+        close=mock.AsyncMock(side_effect=close),
+    )
+    manager.plugin_handlers.append(handler)
+    runtime.plugin_handler = handler
+    runtime.state = "running"
+    runtime.ready_event.set()
+    if shared:
+        runtime.shared_worker.plugin_handler = handler
+    target = binding
+    if change == "switch":
+        mode = (
+            PluginExecutionMode.DEDICATED
+            if shared
+            else PluginExecutionMode.SHARED_CERTIFIED
+        )
+    elif change == "replace":
+        target = _binding("a", digest, workspace_uuid="a", revision=2)
+    elif change == "dependency":
+        monkeypatch.setattr(
+            manager.worker_launcher,
+            "prepare_dependency_environment",
+            mock.AsyncMock(
+                side_effect=DependencyEnvironmentPreparationError("install failed")
+            ),
+        )
+    task = asyncio.create_task(
+        manager.apply_plugin_installation(
+            target, enabled=change != "disable", execution_mode=mode
+        )
+    )
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        task.cancel()
+        await asyncio.sleep(0)
+        task.cancel()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, 5)
+        if process is not None:
+            assert process.returncode is not None
+        assert handler not in manager.plugin_handlers
+        handler.close.assert_awaited_once()
+        assert runtime.plugin_handler is None and not runtime.ready_event.is_set()
+        assert not manager.shared_workers
+        assert context.is_current_installation_binding(target)
+        assert manager._active_binding_by_uuid["a"] == target
+        if change == "replace":
+            assert binding not in manager.installation_runtimes
+        elif change == "dependency":
+            assert runtime.state == "failed"
+            assert runtime.error_code == "dependency_prepare_failed"
+        else:
+            assert runtime.state == "disabled"
+        # A subsequent apply can always take the per-installation lock.
+        monkeypatch.setattr(
+            manager.worker_launcher,
+            "prepare_dependency_environment",
+            _prepare_environment,
+        )
+        result = await asyncio.wait_for(
+            manager.apply_plugin_installation(target, execution_mode=mode), 2
+        )
+        assert result["state"] == "starting"
+    finally:
+        release.set()
+        await asyncio.gather(task, return_exceptions=True)
+        if process is not None and process.returncode is None:
+            process.kill()
+            await process.wait()
+        await manager.shutdown_all_plugins()
+
+
+@pytest.mark.parametrize(
+    ("shared", "cancel_at"),
+    [
+        (False, "shutdown_plugin"),
+        (False, "close"),
+        (True, "shutdown_plugin"),
+        (True, "close"),
+        (True, "detach_plugin_slot"),
+        (True, "controller"),
+    ],
+)
+async def test_cancelled_apply_finishes_worker_stop_after_child_cancellation(
+    tmp_path, monkeypatch, shared, cancel_at
+):
+    _, manager = _manager(tmp_path)
+    package = _package()
+    binding = _binding("a", hashlib.sha256(package).hexdigest(), workspace_uuid="a")
+    mode = (
+        PluginExecutionMode.SHARED_CERTIFIED
+        if shared
+        else PluginExecutionMode.DEDICATED
+    )
+    monkeypatch.setattr(
+        manager.worker_launcher, "prepare_dependency_environment", _prepare_environment
+    )
+    monkeypatch.setattr(manager, "_schedule_shared_worker", lambda _: None)
+    monkeypatch.setattr(manager, "_schedule_installation_worker", lambda _: None)
+    await manager.apply_plugin_installation(
+        binding, artifact_package=package, execution_mode=mode
+    )
+    runtime = manager.installation_runtimes[binding]
+    runtime.state = "running"
+    runtime.ready_event.set()
+    handler = mock.Mock(
+        conn=None,
+        stdio_process=None,
+        detach_plugin_slot=mock.AsyncMock(),
+        shutdown_plugin=mock.AsyncMock(),
+        close=mock.AsyncMock(),
+    )
+    runtime.plugin_handler = handler
+    manager.plugin_handlers.append(handler)
+    if shared:
+        runtime.shared_worker.plugin_handler = handler
+    if cancel_at == "controller":
+        runtime.shared_worker.controller = SimpleNamespace(
+            close=mock.AsyncMock(side_effect=asyncio.CancelledError)
+        )
+    else:
+        getattr(handler, cancel_at).side_effect = asyncio.CancelledError
+    result = await asyncio.wait_for(
+        manager.apply_plugin_installation(binding, enabled=False, execution_mode=mode),
+        2,
+    )
+    assert result["state"] == "disabled"
+    assert not runtime.ready_event.is_set()
+    assert runtime.plugin_handler is None
+    assert handler not in manager.plugin_handlers
+    assert not manager.shared_workers
+    handler.close.assert_awaited_once()
 
 
 async def test_cancelled_remove_finishes_worker_revoke_before_propagating(
@@ -2392,11 +3165,58 @@ async def test_installation_supervisor_restarts_crashed_enabled_worker(
     assert runtime.launch_task in manager.plugin_run_tasks
     assert manager.restart_coordinator.snapshot()["active_launches"] == 0
     assert manager.restart_coordinator.snapshot()["restart_failures_total"] == 1
+    assert manager.restart_coordinator.snapshot()["restart_attempts_total"] == 1
 
     await manager._stop_installation_worker(runtime)
 
     assert runtime.launch_task is None
     assert manager.plugin_run_tasks == []
+
+
+@pytest.mark.parametrize("stop_newest", [True, False])
+async def test_stopping_dedicated_workers_restores_the_latest_active_backoff(
+    tmp_path, monkeypatch, stop_newest
+):
+    context, manager = _manager(tmp_path)
+    package = _package()
+    digest = hashlib.sha256(package).hexdigest()
+
+    async def launch(_candidate):
+        raise RuntimeError("worker crashed before ready")
+
+    monkeypatch.setattr(manager, "launch_plugin_installation", launch)
+    monkeypatch.setattr(manager_module, "_PLUGIN_RESTART_INITIAL_DELAY_SEC", 60.0)
+    jitter = iter([0.8, 1.2])
+    monkeypatch.setattr(manager_module.random, "uniform", lambda *_: next(jitter))
+
+    async def start_crashing_worker(name, failures):
+        binding = _binding(name, digest, workspace_uuid=name)
+        await manager.apply_plugin_installation(
+            binding, artifact_package=package, enabled=False
+        )
+        runtime = manager.installation_runtimes[binding]
+        runtime.enabled = True
+        manager._schedule_installation_worker(runtime)
+        while (
+            manager.restart_coordinator.snapshot()["restart_failures_total"] < failures
+        ):
+            await asyncio.sleep(0)
+        return runtime
+
+    def backoff():
+        return context.get_runtime_resource_stats()["restart_backoff"]
+
+    first = await asyncio.wait_for(start_crashing_worker("first", 1), timeout=1)
+    second = await asyncio.wait_for(start_crashing_worker("second", 2), timeout=1)
+    try:
+        assert backoff()["dedicated_current_seconds"] == 72.0
+        await manager._stop_installation_worker(second if stop_newest else first)
+        assert backoff()["dedicated_current_seconds"] == (48.0 if stop_newest else 72.0)
+    finally:
+        await manager._stop_installation_worker(first)
+        await manager._stop_installation_worker(second)
+    assert backoff()["dedicated_current_seconds"] == 0
+    assert backoff()["dedicated_total_seconds"] == 120.0
 
 
 async def test_installation_worker_ready_timeout_cancels_hung_process(
@@ -2609,7 +3429,9 @@ async def test_shared_worker_ready_timeout_cancels_hung_controller_and_records_f
     assert manager.restart_coordinator.snapshot()["active_launches"] == 0
     assert manager.installation_runtimes[binding].state == "failed"
     assert "did not register" in manager.installation_runtimes[binding].error_message
+    assert manager.ops_metrics.shared_backoff_current_seconds > 0
     await manager._stop_shared_worker(worker)
+    assert manager.ops_metrics.shared_backoff_current_seconds == 0
 
 
 async def test_shared_watchdog_failure_cleans_attempt_and_counts_recovery(
@@ -2896,6 +3718,93 @@ async def test_shared_worker_manager_restart_reattaches_every_current_slot(
         binding_b.installation_uuid,
     }
     assert manager.restart_coordinator.snapshot()["restart_failures_total"] == 1
+    assert manager.restart_coordinator.snapshot()["restart_attempts_total"] == 1
+
+
+@pytest.mark.parametrize("shared", [False, True])
+@pytest.mark.parametrize("stop", [False, True])
+async def test_circuit_pressure_never_orphans_a_supervisor(
+    tmp_path, monkeypatch, shared, stop
+):
+    context, manager = _manager(tmp_path)
+    package = _package()
+    binding = _binding("a", hashlib.sha256(package).hexdigest(), workspace_uuid="a")
+    mode = (
+        PluginExecutionMode.SHARED_CERTIFIED
+        if shared
+        else PluginExecutionMode.DEDICATED
+    )
+    now = 100.0
+    coordinator = manager_module.PluginRestartCoordinator(clock=lambda: now)
+    coordinator.configure(
+        context.worker_policy.model_copy(
+            update={
+                "max_pending_registrations": 1,
+                "restart_failure_threshold": 2,
+                "restart_failure_window_seconds": 1.0,
+            }
+        )
+    )
+    manager.restart_coordinator = coordinator
+    await (await coordinator.acquire("busy")).record_failure()
+    monkeypatch.setattr(
+        manager.worker_launcher, "prepare_dependency_environment", _prepare_environment
+    )
+    monkeypatch.setattr(manager_module, "_PLUGIN_RESTART_INITIAL_DELAY_SEC", 0.02)
+    recovered = asyncio.Event()
+    attempts = 0
+
+    async def launch(candidate):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise RuntimeError("worker failed while the circuit table was full")
+        if shared:
+            candidate.transport_registered_event.set()
+        else:
+            manager.installation_runtimes[binding].ready_event.set()
+        recovered.set()
+        await asyncio.Event().wait()
+
+    def backoff():
+        return (
+            manager.ops_metrics.shared_backoff_current_seconds
+            if shared
+            else manager.ops_metrics.dedicated_backoff_current_seconds
+        )
+
+    async def wait_for_pressure():
+        while not supervisor.done() and not backoff():
+            await asyncio.sleep(0)
+
+    monkeypatch.setattr(manager, "launch_plugin_installation", launch)
+    monkeypatch.setattr(manager, "_launch_shared_worker", launch)
+    try:
+        await manager.apply_plugin_installation(
+            binding, artifact_package=package, execution_mode=mode
+        )
+        runtime = manager.installation_runtimes[binding]
+        supervisor = (runtime.shared_worker or runtime).launch_task
+        await asyncio.wait_for(wait_for_pressure(), 2)
+        assert not supervisor.done()
+        assert coordinator.snapshot()["tracked_circuits"] == 1
+        assert coordinator.snapshot()["active_launches"] == 0
+        assert attempts == 1
+        if not stop:
+            # Only the earlier key's rolling sample expires.
+            now += 2
+            await asyncio.wait_for(recovered.wait(), 2)
+            assert coordinator.snapshot()["restart_failures_total"] == 2
+            assert coordinator.snapshot()["tracked_circuits"] == 1
+            assert attempts == 2
+        await manager.apply_plugin_installation(
+            binding, enabled=False, execution_mode=mode
+        )
+        assert supervisor.done() and backoff() == 0
+        assert coordinator.snapshot()["active_launches"] == 0
+        assert attempts == (1 if stop else 2)
+    finally:
+        await manager.shutdown_all_plugins()
 
 
 async def test_first_installation_launches_are_globally_bounded(
@@ -2944,6 +3853,7 @@ async def test_first_installation_launches_are_globally_bounded(
     assert started == ["installation-a", "installation-b"]
     await manager._stop_installation_worker(first_runtime)
     await manager._stop_installation_worker(second_runtime)
+    assert manager.restart_coordinator.snapshot()["restart_attempts_total"] == 0
 
 
 async def test_unrelated_artifact_publications_do_not_block_each_other(
@@ -3359,6 +4269,122 @@ async def test_launch_installation_builds_private_scoped_handler(
     assert manager._pending_registrations == {}
 
 
+@pytest.mark.parametrize("shared", [False, True])
+@pytest.mark.parametrize("probe", [False, True])
+async def test_cancellation_at_ready_joins_the_original_worker(
+    tmp_path, monkeypatch, shared, probe
+):
+    import sys
+
+    _, manager = _manager(tmp_path)
+    ready = asyncio.Event()
+    worker = SimpleNamespace(
+        binding="test",
+        ready_event=asyncio.Event() if shared else ready,
+        transport_registered_event=ready,
+        slots={"test": object()},
+        enabled=True,
+    )
+    started = []
+    process = await asyncio.create_subprocess_exec(
+        sys.executable, "-c", "import time; time.sleep(60)"
+    )
+
+    async def reap():
+        if process.returncode is None:
+            process.kill()
+        await process.wait()
+
+    async def launch(_):
+        started.append(asyncio.current_task())
+        ready.set()
+        try:
+            await process.wait()
+        finally:
+            await reap()
+
+    class Permit:
+        is_half_open_probe = probe
+
+        async def mark_stable(self):
+            pytest.fail("A cancelled worker cannot be stable")
+
+        def mark_ready(self):
+            # Cancel right at handoff, before another task can run.
+            asyncio.current_task().cancel()
+
+    if shared:
+        monkeypatch.setattr(manager, "_launch_shared_worker", launch)
+        attempt = manager._run_shared_worker_attempt
+    else:
+        monkeypatch.setattr(manager, "launch_plugin_installation", launch)
+        attempt = manager._run_installation_worker_attempt
+
+    try:
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(attempt(worker, Permit()), timeout=2)
+        assert len(started) == 1
+        assert started[0].done()
+        assert process.returncode is not None
+    finally:
+        for task in started:
+            task.cancel()
+        await asyncio.gather(*started, return_exceptions=True)
+        await reap()
+
+
+@pytest.mark.parametrize("shared", [False, True])
+@pytest.mark.parametrize("healthy", [False, True])
+async def test_half_open_stability_excludes_worker_cleanup(
+    tmp_path, monkeypatch, shared, healthy
+):
+    _, manager = _manager(tmp_path)
+    monkeypatch.setattr(manager_module, "_PLUGIN_STABLE_WINDOW_SEC", 0.01)
+    ready = asyncio.Event()
+    stable = asyncio.Event()
+    reaped = asyncio.Event()
+    worker = SimpleNamespace(
+        binding="test",
+        ready_event=asyncio.Event() if shared else ready,
+        transport_registered_event=ready,
+        slots={"test": object()},
+        enabled=True,
+    )
+
+    async def launch(_):
+        ready.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            # The process is already unhealthy when shutdown starts.
+            await asyncio.sleep(0.04)
+            reaped.set()
+
+    async def watch(_):
+        if healthy:
+            await stable.wait()
+        raise TimeoutError("probe failed")
+
+    permit = SimpleNamespace(
+        is_half_open_probe=True,
+        mark_ready=mock.Mock(),
+        mark_stable=mock.AsyncMock(side_effect=stable.set),
+    )
+    monkeypatch.setattr(manager, "_watch_worker", watch)
+    if shared:
+        monkeypatch.setattr(manager, "_launch_shared_worker", launch)
+        attempt = manager._run_shared_worker_attempt
+    else:
+        monkeypatch.setattr(manager, "launch_plugin_installation", launch)
+        attempt = manager._run_installation_worker_attempt
+
+    with pytest.raises(TimeoutError, match="probe failed"):
+        await asyncio.wait_for(attempt(worker, permit), timeout=2)
+    assert reaped.is_set()
+    permit.mark_ready.assert_called_once_with()
+    assert permit.mark_stable.await_count == int(healthy)
+
+
 async def test_stop_installation_worker_reaps_handler_process_and_task(
     tmp_path,
 ):
@@ -3514,7 +4540,8 @@ async def test_shutdown_fences_installation_stdio_and_skips_restart(
 
     permit = Permit()
 
-    async def acquire(_installation_uuid):
+    async def acquire(_installation_uuid, *, is_restart):
+        assert not is_restart
         permit_acquired.set()
         return permit
 

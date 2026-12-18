@@ -1036,7 +1036,8 @@ This profile checks more than reply text:
   the sampler refreshes the set and retries once, retaining the first error and
   membership change. When several streams end together, every error line
   must be EOF, stdout must be empty and at least that many containers must
-  have disappeared. The retry must succeed. Docker CI discovers mounts under
+  have disappeared. Retry failures, missing samples and budget overruns still
+  fail the run. Docker CI discovers mounts under
   the Box data directory's `workspaces/` subtree. A phase with verified Box
   commands must observe running containers.
 
@@ -1074,11 +1075,14 @@ incomplete ledger closeout. Set tolerances from repeated controls on your host.
 
 For unpinned scheduled Daily runs, a change limited to versions of the
 same plugins or SHA-256 digests of the same oracle files starts a new
-series after both runs pass all per-phase evidence checks. The report
+series after both runs pass all per-phase evidence checks, including
+positive dispatch throughput in the second half of sustained load. The report
 records `BASELINE_ONLY` with `passed: false` and no relative metrics. The job
 can complete and supply the next scheduled reference. Manual comparisons,
 pinned baselines, changes to other workload fields and missing evidence
 remain strict. Comparable pairs still enforce the regression thresholds.
+When the reference predates OpenSandbox, the current OpenSandbox jobs must
+still pass before this Daily can become a reference.
 
 Keep this longer test outside the one-minute merge gate while its budgets and
 repeatability are being evaluated. The same profile can be selected by the

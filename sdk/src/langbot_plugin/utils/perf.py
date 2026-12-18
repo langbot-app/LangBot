@@ -141,15 +141,21 @@ def _context(trace_id, run_id):
     return trace, secrets.token_hex(8), run, parent[1] if parent else None
 
 
-def _emit(ctx, name, started_ns, rpc_id, operation, outcome, finished_ns=None):
-    now = time.perf_counter_ns()
+def _clock_pair() -> tuple[int, int]:
+    return time.perf_counter_ns(), time.time_ns()
+
+
+def _emit(
+    ctx, name, started_ns, rpc_id, operation, outcome, finished_ns=None, *, clocks=None
+):
+    now, wall = clocks if clocks is not None else _clock_pair()
     end = now if finished_ns is None else finished_ns
     if not started_ns <= end <= now:
         return
     _write_interval(
         ctx,
         name,
-        time.time_ns() - (now - started_ns),
+        wall - (now - started_ns),
         end - started_ns,
         rpc_id,
         operation,
@@ -211,6 +217,28 @@ def record(
             ctx = _context(trace_id, run_id)
             if ctx:
                 _emit(ctx, name, started_ns, rpc_id, operation, outcome, finished_ns)
+        except Exception:
+            pass
+
+
+def record_stages(stages, *, trace_id=None, run_id=None, rpc_id=None):
+    """Project completed (name, start, end) intervals using one clock pair."""
+    if not _directory:
+        return
+    clocks = None
+    for stage in stages:
+        try:
+            name, begin, end = stage
+            if not begin:
+                continue
+            ctx = _context(trace_id, run_id)
+            if not ctx:
+                continue
+            # A scheduling delay between clock reads can otherwise map
+            # one shared boundary to two different wall-clock timestamps.
+            if clocks is None:
+                clocks = _clock_pair()
+            _emit(ctx, name, begin, rpc_id, None, "ok", end, clocks=clocks)
         except Exception:
             pass
 

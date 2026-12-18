@@ -169,6 +169,23 @@ class DailyBaselineTests(unittest.TestCase):
         (self.phase / 'resources.jsonl').unlink()
         self.assertEqual(automatic()['status'], 'INCOMPLETE')
 
+    def test_series_start_requires_sustained_dispatch_on_both_sides(self):
+        for directory in (self.before, self.after):
+            with self.subTest(directory=directory):
+                prepare(self.before, 'old')
+                prepare(self.after, 'new')
+                write(self.after / 'plugins/manifest.json', {'plugins': [{'id': 'LangBot/LocalAgent', 'version': '2'}]})
+                path = directory / 'gate/suite/mixed-pressure/requests.jsonl'
+                rows = [json.loads(line) for line in path.read_text().splitlines()]
+                for row in rows:
+                    row['elapsed'] /= 2
+                write(path, rows)
+                result = compare_endurance(
+                    self.before, self.after, backend='postgresql', profile=self.profile, allow_series_start=True
+                )
+                self.assertEqual(result['status'], 'INCOMPLETE')
+                self.assertIn('second_half_dispatch_rps', result['missing'][0])
+
     def test_opensandbox_never_uses_a_docker_or_missing_provider_baseline(self):
         def compare():
             return compare_endurance(
@@ -455,6 +472,13 @@ class DailyBaselineTests(unittest.TestCase):
         self.assertIn('shadow only · REGRESSION', result.stdout)
         self.assertIn('+21.0%', result.stdout)
         self.assertEqual(json.loads(report.read_text())['box_rss_shadow']['status'], 'REGRESSION')
+        write(dest / 'plugins/manifest.json', {'plugins': [{'id': 'LangBot/LocalAgent', 'version': '2'}]})
+        result = subprocess.run([*command, '--allow-series-start'], cwd=REPO, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertIn('::warning::', result.stderr)
+        self.assertIn('BASELINE_ONLY', result.stdout)
+        self.assertFalse(json.loads(report.read_text())['passed'])
+        prepare(dest, 'new')
         (dest / 'gate/suite/mixed-pressure/resources.jsonl').unlink()
         result = subprocess.run(command, cwd=REPO, capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)
@@ -473,6 +497,36 @@ class DailyBaselineTests(unittest.TestCase):
         for name in ('sqlite', 'postgresql'):
             report = self.temp / f'.qa/performance/{name}.json'
             self.assertEqual(json.loads(report.read_text())['status'], 'INCOMPLETE')
+
+    def test_first_opensandbox_reference_requires_success_even_without_prior_comparison(self):
+        job = WORKFLOW['coverage']
+        step = next(s for s in job['steps'] if s.get('name') == 'Gate mixed load against the previous Daily')
+        self.assertIn('needs.opensandbox.result', step['env']['OPENSANDBOX_RESULT'])
+        baseline = self.temp / '.qa/baseline'
+        baseline.mkdir(parents=True)
+        (baseline / 'artifacts.txt').write_text('opensandbox-diagnostics-sqlite-42-1\n')
+        env = dict(
+            os.environ,
+            WORKLOAD='all',
+            COMPARE_OPENSANDBOX='true',
+            ALLOW_SERIES_START='true',
+            GITHUB_STEP_SUMMARY=str(self.temp / 'summary.md'),
+        )
+        # Isolate the workflow decision with two successful Docker reports.
+        script = 'python() { echo "$*"; }\n' + step['run']
+        for outcome in ('success', 'failure', 'cancelled', 'skipped'):
+            with self.subTest(outcome=outcome):
+                Path(env['GITHUB_STEP_SUMMARY']).write_text('')
+                run = subprocess.run(
+                    ['bash', '-c', script],
+                    cwd=self.temp,
+                    env={**env, 'OPENSANDBOX_RESULT': outcome},
+                    capture_output=True,
+                )
+                summary = Path(env['GITHUB_STEP_SUMMARY']).read_text()
+                self.assertEqual(summary.count('--allow-series-start'), 2)
+                self.assertNotIn('--box-backend opensandbox', summary)
+                self.assertEqual(run.returncode, 0 if outcome == 'success' else 1, run.stderr)
 
     def test_workflow_selects_an_earlier_scheduled_attempt_and_cannot_pin_itself(self):
         steps = WORKFLOW['coverage']['steps']

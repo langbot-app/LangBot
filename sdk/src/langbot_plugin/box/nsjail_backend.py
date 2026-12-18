@@ -26,6 +26,7 @@ from .models import (
     BoxSpec,
 )
 from .security import validate_sandbox_security
+from .start_recovery import FailedStartAttempt, StartProbeResult
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -82,6 +83,8 @@ class NsjailBackend(BaseSandboxBackend):
 
     execution_scoped_mounts = True
     name = "nsjail"
+    supports_durable_local_workspace = True
+    supports_workspace_checkpoints = True
     requires_workspace_mount = True
     strict_readiness_checks = (
         "cgroup_v2",
@@ -116,6 +119,13 @@ class NsjailBackend(BaseSandboxBackend):
             "pids_limit": delegated,
             "workspace_quota_mb": True,
         }
+
+    def durable_owner_namespace(self) -> str:
+        return "local-files"
+
+    @property
+    def supports_hard_resource_limits(self) -> bool:
+        return self._cgroup_v2_available or self._cgroup_v1_available
 
     def configure(self, config: dict) -> None:
         parent = config.get("cgroup_v1_parent", "")
@@ -388,14 +398,24 @@ class NsjailBackend(BaseSandboxBackend):
                 True,
             )
 
-    async def start_session(self, spec: BoxSpec) -> BoxSessionInfo:
-        validate_sandbox_security(spec)
+    async def probe_failed_start(self, attempt: FailedStartAttempt) -> StartProbeResult:
+        if attempt.session_dir:
+            try:
+                await asyncio.to_thread(os.lstat, attempt.session_dir)
+            except FileNotFoundError:
+                # No jail is spawned until exec on a published session.
+                return StartProbeResult.NEVER_STARTED
+        return StartProbeResult.UNKNOWN
 
+    async def start_session(self, spec: BoxSpec) -> BoxSessionInfo:
         now = dt.datetime.now(dt.timezone.utc)
         session_dir_name = (
             f"{self.instance_id}_{spec.session_id}_{uuid.uuid4().hex[:8]}"
         )
         session_dir = self._base_dir / session_dir_name
+        spec._start_session_dir = str(session_dir)
+        spec._start_backend_session_id = str(session_dir)
+        validate_sandbox_security(spec)
 
         # Per-session writable directories.
         root_dir = session_dir / "root"

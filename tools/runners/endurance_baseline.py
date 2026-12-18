@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 from tools.capabilities.baseline_compare import render_markdown
@@ -74,7 +75,8 @@ def main(argv=None):
     if 'box_rss_shadow' in result:
         print(render_box_rss(result['box_rss_shadow']))
     if result['status'] == 'BASELINE_ONLY':
-        print('::warning::New Daily baseline only. No relative performance verdict for this pair.')
+        # The workflow redirects stdout to the Markdown step summary.
+        print('::warning::New Daily baseline only. No relative performance verdict for this pair.', file=sys.stderr)
         return 0
     return 0 if result['passed'] else 1
 

@@ -1538,3 +1538,148 @@ async def test_non_streaming_empty_first_answer_falls_back_then_fails():
     assert events[-1].type == AgentLoopEventType.RUN_FAILED
     assert events[-1].code == "runner.empty_response"
     assert events[-1].usage["model_calls"] == 2
+
+
+class _ZeroTokenCounter:
+    async def count(self, messages: list[Message]) -> int:
+        return 0
+
+
+def _content_policy_loop(model_adapter, history: list[Message], current: list[Message]) -> AgentLoop:
+    from pkg.context_pipeline import ContextFrame
+
+    frame = ContextFrame(
+        prompt=[Message(role="system", content="You are a helpful assistant.")],
+        history=history,
+        current=current,
+    )
+    return AgentLoop(
+        model_adapter=model_adapter,
+        tool_executor=LangBotToolExecutor(AsyncMock(), set()),
+        model_ids=["model-1"],
+        messages=frame.to_messages(),
+        tools=[],
+        streaming=False,
+        max_tool_iterations=10,
+        hooks=LangBotContextHooks(
+            ContextCompactor(ContextBudget(window_tokens=0, reserve_tokens=0), token_counter=_ZeroTokenCounter()),
+            initial_frame=frame,
+        ),
+    )
+
+
+class _AuditingModelAdapter:
+    """Refuses every request whose messages contain the flagged text."""
+
+    def __init__(self, flagged: str):
+        self.flagged = flagged
+        self.calls: list[list[Message]] = []
+
+    async def invoke_turn(self, *, model_ids, messages, tools):
+        self.calls.append([message.model_copy(deep=True) for message in messages])
+        if any(message.content == self.flagged for message in messages):
+            raise ModelCallError("Model request failed: blocked", retryable=False, code="content_policy")
+        return ModelTurnResult(
+            message=Message(role="assistant", content="Answer"),
+            tool_calls=[],
+            committed_model_id="model-1",
+            visible_content="Answer",
+        )
+
+    async def invoke_committed_turn(self, *, committed_model_id, messages, tools):
+        raise AssertionError("committed turn should not be used")
+
+
+@pytest.mark.asyncio
+async def test_content_policy_refusal_retries_without_unanswered_history_messages():
+    adapter = _AuditingModelAdapter("flagged earlier input")
+    loop = _content_policy_loop(
+        adapter,
+        history=[
+            Message(role="user", content="hello"),
+            Message(role="assistant", content="hi"),
+            Message(role="user", content="flagged earlier input"),
+            Message(role="user", content="another unanswered input"),
+        ],
+        current=[Message(role="user", content="why is it unavailable")],
+    )
+
+    events = await _collect_events(loop)
+
+    assert AgentLoopEventType.RUN_FAILED not in [event.type for event in events]
+    assert len(adapter.calls) == 2
+    assert [message.content for message in adapter.calls[1]] == [
+        "You are a helpful assistant.",
+        "hello",
+        "hi",
+        "why is it unavailable",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_content_policy_refusal_of_current_input_fails_after_bounded_retries():
+    adapter = _AuditingModelAdapter("flagged current input")
+    loop = _content_policy_loop(
+        adapter,
+        history=[Message(role="assistant", content="hi"), Message(role="user", content="unanswered")],
+        current=[Message(role="user", content="flagged current input")],
+    )
+
+    events = await _collect_events(loop)
+
+    # Full history, then without the unanswered message, then prompt plus current input only.
+    assert [len(call) for call in adapter.calls] == [4, 3, 2]
+    assert events[-1].type == AgentLoopEventType.RUN_FAILED
+    assert events[-1].code == "runner.content_policy"
+
+
+@pytest.mark.asyncio
+async def test_content_policy_refusal_anywhere_in_history_retries_with_current_input_only():
+    adapter = _AuditingModelAdapter("flagged answered input")
+    loop = _content_policy_loop(
+        adapter,
+        history=[
+            Message(role="user", content="flagged answered input"),
+            Message(role="assistant", content="hi"),
+        ],
+        current=[Message(role="user", content="next question")],
+    )
+
+    events = await _collect_events(loop)
+
+    assert AgentLoopEventType.RUN_FAILED not in [event.type for event in events]
+    assert [message.content for message in adapter.calls[-1]] == ["You are a helpful assistant.", "next question"]
+    assert len(adapter.calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_content_policy_refusal_without_history_does_not_retry():
+    adapter = _AuditingModelAdapter("flagged current input")
+    loop = _content_policy_loop(adapter, history=[], current=[Message(role="user", content="flagged current input")])
+
+    events = await _collect_events(loop)
+
+    assert len(adapter.calls) == 1
+    assert events[-1].type == AgentLoopEventType.RUN_FAILED
+    assert events[-1].code == "runner.content_policy"
+
+
+@pytest.mark.asyncio
+async def test_other_model_errors_keep_unanswered_history():
+    class FailingAdapter(_AuditingModelAdapter):
+        async def invoke_turn(self, *, model_ids, messages, tools):
+            self.calls.append(list(messages))
+            raise ModelCallError("Model request failed: bad request", retryable=False)
+
+    adapter = FailingAdapter("unused")
+    loop = _content_policy_loop(
+        adapter,
+        history=[Message(role="assistant", content="hi"), Message(role="user", content="unanswered")],
+        current=[Message(role="user", content="now")],
+    )
+
+    events = await _collect_events(loop)
+
+    assert len(adapter.calls) == 1
+    assert events[-1].type == AgentLoopEventType.RUN_FAILED
+    assert events[-1].code == "runner.llm_error"

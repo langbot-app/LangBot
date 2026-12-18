@@ -36,7 +36,7 @@ export default function TestQuestion({
   return (
     <div
       data-testid="test-question"
-      className="max-w-[85%] space-y-2.5 rounded-2xl rounded-tl-sm border border-primary/40 bg-card px-3.5 py-3 text-sm"
+      className="min-w-0 max-w-[85%] space-y-2.5 rounded-2xl rounded-tl-sm border border-primary/40 bg-card px-3.5 py-3 text-sm"
     >
       <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
         {busy ? (
@@ -47,12 +47,13 @@ export default function TestQuestion({
         {t('workflows.test.questionWaiting')}
       </p>
       {question.kind === 'choice' ? (
-        <div className="flex flex-wrap gap-2">
+        <div className="flex min-w-0 flex-wrap gap-2">
           {question.actions.map((action) => (
             <Button
               key={action.id}
               type="button"
               size="sm"
+              className="h-auto max-w-full shrink whitespace-normal break-words text-left [overflow-wrap:anywhere]"
               disabled={busy}
               variant={
                 action.style === 'danger'

@@ -21,6 +21,7 @@ from langbot_plugin.box.errors import (
     BoxSessionConflictError,
     BoxValidationError,
 )
+from langbot_plugin.box.protocol import BOX_PROTOCOL_VERSION
 from langbot_plugin.box.runtime import BoxRuntime
 from .test_durable_workspace import context, spec, stop
 from .test_runtime import FakeBackend
@@ -64,7 +65,10 @@ async def test_juicefs_needs_explicit_runtime_acknowledgement():
             await client.init(CONFIG)
     ack["juicefs_workspace"] = True
     await client.init(CONFIG)
-    assert call.await_args.args[1] == CONFIG
+    assert call.await_args.args[1] == {
+        **CONFIG,
+        "protocol_version": BOX_PROTOCOL_VERSION,
+    }
 
 
 @pytest.fixture

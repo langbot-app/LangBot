@@ -1,9 +1,9 @@
 ---
 title: "Troubleshooting"
-description: "Common LangBot local deployment and runtime issues, with symptoms, causes, and fixes. Currently covers Docker deployment issues."
+description: "Common LangBot local deployment and runtime issues, with symptoms, causes, and fixes. Currently covers Docker deployment and model request issues."
 ---
 
-This page collects practical troubleshooting paths for common issues. It currently covers Docker deployment problems. More sections for models, bot adapters, MCP, and Skills can be added later.
+This page collects practical troubleshooting paths for common issues. It currently covers Docker deployment and model request problems. More sections for bot adapters, MCP, and Skills can be added later.
 
 <Tip>
 If you installed with the one-line installer or [brought your deployment under lbctl](/en/deploy/lbctl), run `lbctl doctor` first to check the environment automatically (Docker, ports, disk, network, sandbox and more), then read logs with `lbctl logs` (on Docker add `--service langbot_box` or `--service langbot_plugin_runtime`).
@@ -257,3 +257,22 @@ Then confirm in the UI:
 - Box / sandbox features are available.
 - Target MCP servers show `connected`.
 - stdio MCP servers show the expected tool count.
+
+## Model Requests
+
+### Input Blocked by the Model Provider's Content Review
+
+#### Symptoms
+
+- The bot replies "The model provider's content review blocked this input. Rephrase it and try again, or start a new conversation with /new."
+- Monitoring shows the error code `content_policy`. The account has enough credits, and even an ordinary follow-up message may be blocked.
+
+#### Cause
+
+The model provider's content review refused the request. The refused message got no reply, but it stays in the conversation history.
+
+#### Fix
+
+- Rephrase the blocked message and send it again.
+- With the built-in Agent (LocalAgent), the next message is retried once without history messages that never got a reply. If it is still blocked, it is retried with only the current message. If the current message itself is blocked, rephrase it.
+- With other Runners, or if the problem persists, send `/new` to start a new conversation.

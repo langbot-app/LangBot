@@ -308,7 +308,7 @@ export default function TestRunPanel({
                 </div>
               ))}
               {result?.status === 'waiting' && result.question && (
-                <div className="flex">
+                <div className="flex min-w-0">
                   <TestQuestion
                     key={result.question.interaction_id}
                     question={result.question}

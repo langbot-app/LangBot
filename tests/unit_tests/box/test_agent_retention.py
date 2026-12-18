@@ -2,19 +2,30 @@
 
 import asyncio
 import datetime as dt
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+import sqlalchemy as sa
 from langbot_plugin.box.errors import BoxValidationError
 
+from langbot.pkg.box import agent_retention
 from langbot.pkg.box.agent_retention import cleanup_idle_agent_directories, reserve_agent_directory
 from langbot.pkg.box.connector import _filter_config_for_runtime, _get_box_config
+from langbot.pkg.persistence.workspace_metadata import upsert_workspace_metadata
 from tests.unit_tests.box.test_assistant_sandbox import context
 from tests.utils.artifact_store import _artifact_store  # noqa: F401
 
 _A = 'agent-' + 'a' * 26
 _B = 'agent-' + 'b' * 26
+_NOW = dt.datetime(2026, 6, 1, tzinfo=dt.UTC)
+
+
+async def _seed_directories(box, ctx, records):
+    db = box.ap.persistence_mgr
+    async with db.tenant_uow(ctx.workspace_uuid) as uow:
+        await upsert_workspace_metadata(uow, ctx.workspace_uuid, agent_retention._KEY, json.dumps(records), target=db)
 
 
 @pytest.fixture
@@ -49,6 +60,50 @@ def test_policy_is_validated_and_never_forwarded(settings):
     with pytest.raises(BoxValidationError, match='agent_workspaces'):
         _get_box_config(ap)
     assert 'agent_workspaces' not in _filter_config_for_runtime(config)
+
+
+@pytest.mark.parametrize(
+    'enabled, name, backend',
+    [(False, _A, 'docker'), (True, _A + 'x', 'docker'), (True, _A, 'e2b')],
+)
+async def test_invalid_reservation_does_not_consume_a_slot(provisioned, enabled, name, backend):
+    box, ctx, policy = provisioned
+    policy['enabled'] = enabled
+    with pytest.raises(BoxValidationError, match='Invalid Agent workspace reservation'):
+        await reserve_agent_directory(box, ctx, name, backend)
+    policy['enabled'] = True
+    await reserve_agent_directory(box, ctx, _B, 'nsjail')
+
+
+async def test_default_directory_limit_and_workspace_lock(provisioned, monkeypatch):
+    box, ctx, policy = provisioned
+    del policy['max_directories']
+    entry = {'used': _NOW.timestamp(), 'provider': 'local', 'backend': 'docker'}
+    await _seed_directories(box, ctx, {f'agent-{n:026x}': entry for n in range(31)})
+    lock = agent_retention.lock_rows_for_write
+    locked = []
+
+    async def observe_lock(uow, model, *predicates):
+        await lock(uow, model, *predicates)
+        rows = await uow.execute(sa.select(model.workspace_uuid).where(*predicates))
+        locked.extend(rows.scalars().all())
+
+    monkeypatch.setattr(agent_retention, 'lock_rows_for_write', observe_lock)
+    await reserve_agent_directory(box, ctx, _A, 'docker')
+    assert locked == [ctx.workspace_uuid]
+    with pytest.raises(BoxValidationError, match='limit'):
+        await reserve_agent_directory(box, ctx, _B, 'docker')
+
+
+async def test_default_retention_includes_exactly_thirty_days(provisioned):
+    box, ctx, policy = provisioned
+    del policy['retention_days']
+    assert await cleanup_idle_agent_directories(box, ctx, now=_NOW) == 0
+    cutoff = (_NOW - dt.timedelta(days=30)).timestamp()
+    entry = {'used': cutoff, 'provider': 'local', 'backend': 'docker'}
+    await _seed_directories(box, ctx, {_A: entry, _B: {**entry, 'used': cutoff + 1}})
+    assert await cleanup_idle_agent_directories(box, ctx, now=_NOW) == 1
+    box.client.get_durable_workspace.assert_awaited_once_with(_A, action_context=ctx)
 
 
 async def test_directory_limit_and_retention(provisioned):
@@ -115,7 +170,10 @@ async def test_inflight_delete_reserves_slot_and_blocks_reopen(provisioned):
     assert await task == 0
     with pytest.raises(BoxValidationError, match='retired'):
         await reserve_agent_directory(box, ctx, _A, 'docker')
-    now += dt.timedelta(hours=2)
+    box.client.get_durable_workspace.reset_mock()
+    assert await cleanup_idle_agent_directories(box, ctx, now=now + dt.timedelta(seconds=3599)) == 0
+    box.client.get_durable_workspace.assert_not_awaited()
+    now += dt.timedelta(hours=1)
     box.client.get_durable_workspace.return_value = {'exists': False}
     assert await cleanup_idle_agent_directories(box, ctx, now=now) == 1
     assert box.client.delete_durable_workspace.await_count == 1
@@ -126,7 +184,51 @@ async def test_missing_feature_and_storage_mismatch_do_not_delete(provisioned):
     await reserve_agent_directory(box, ctx, _A, 'docker')
     for features in ([], ['agent_workspace_turn', 'juicefs_workspace']):
         box.get_status.return_value = {'features': features}
-        assert not await cleanup_idle_agent_directories(box, ctx, now=dt.datetime.now(dt.UTC) + dt.timedelta(days=2))
+        assert await cleanup_idle_agent_directories(box, ctx, now=dt.datetime.now(dt.UTC) + dt.timedelta(days=2)) == 0
+    box.client.get_durable_workspace.assert_not_awaited()
+    box.client.delete_durable_workspace.assert_not_awaited()
+
+
+async def test_juicefs_cleanup_requires_workspace_and_auto_mount(provisioned):
+    box, ctx, _ = provisioned
+    box.ap.instance_config.data['box']['workspace_storage'] = {'provider': 'juicefs'}
+    await reserve_agent_directory(box, ctx, _A, 'docker')
+    now = dt.datetime.now(dt.UTC) + dt.timedelta(days=2)
+    for feature in ('juicefs_workspace', 'juicefs_auto_mount'):
+        box.get_status.return_value = {'features': ['agent_workspace_turn', feature]}
+        assert await cleanup_idle_agent_directories(box, ctx, now=now) == 0
+    box.client.get_durable_workspace.assert_not_awaited()
+    box.get_status.return_value = {'features': ['agent_workspace_turn', 'juicefs_workspace', 'juicefs_auto_mount']}
+    assert await cleanup_idle_agent_directories(box, ctx, now=now) == 1
+
+
+async def test_cooling_directories_do_not_consume_cleanup_batch(provisioned):
+    box, ctx, _ = provisioned
+    used = (_NOW - dt.timedelta(days=2)).timestamp()
+    entry = {'used': used, 'backend': 'docker', 'provider': 'local'}
+    records = {f'agent-{n:026x}': {**entry, 'deleting': _NOW.timestamp() - 3599} for n in range(16)}
+    records[_A] = {**entry, 'used': used + 1}
+    await _seed_directories(box, ctx, records)
+    assert await cleanup_idle_agent_directories(box, ctx, now=_NOW) == 1
+    box.client.get_durable_workspace.assert_awaited_once_with(_A, action_context=ctx)
+
+
+@pytest.mark.parametrize(
+    'change',
+    [{'used': _NOW.timestamp()}, {'backend': 'nsjail'}, {'deleting': _NOW.timestamp() - 3599}],
+)
+async def test_cleanup_rechecks_candidate_after_concurrent_change(provisioned, change):
+    box, ctx, _ = provisioned
+    entry = {'used': (_NOW - dt.timedelta(days=2)).timestamp(), 'backend': 'docker', 'provider': 'local'}
+    await _seed_directories(box, ctx, {_A: entry})
+
+    async def select_after_change(context):
+        await _seed_directories(box, context, {_A: {**entry, **change}})
+        return {'backend': 'docker'}
+
+    box.resolve_workspace_selection.side_effect = select_after_change
+    assert await cleanup_idle_agent_directories(box, ctx, now=_NOW) == 0
+    box.resolve_workspace_selection.assert_awaited_once_with(ctx)
     box.client.get_durable_workspace.assert_not_awaited()
     box.client.delete_durable_workspace.assert_not_awaited()
 

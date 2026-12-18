@@ -33,6 +33,7 @@ from .errors import (
     PluginRuntimeNotConnectedError,
     PluginInstallationFailedError,
     PluginNotInstalledError,
+    PluginTombstonedError,
     MarketplacePluginVersionNotFoundError,
 )
 from .archive import inspect_plugin_archive_metadata
@@ -1892,7 +1893,7 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         for setting in settings:
             if setting.plugin_author == plugin_author and setting.plugin_name == plugin_name:
                 if require_enabled and getattr(setting, 'tombstoned_at', None):
-                    raise ValueError(
+                    raise PluginTombstonedError(
                         f'Plugin {plugin_author}/{plugin_name} was unloaded due to inactivity. Reinstall it in the workspace.'
                     )
                 if require_enabled and not setting.enabled:
@@ -4018,8 +4019,6 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
                 'if installation failed, check the installation task and runtime logs, then retry.'
             ) from None
         if getattr(setting, 'tombstoned_at', None):
-            from .errors import PluginTombstonedError
-
             raise PluginTombstonedError(
                 'The Runner plugin was unloaded due to inactivity. Open Plugins in the workspace to reinstall it.'
             )

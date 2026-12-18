@@ -335,8 +335,11 @@ async def run_write_transaction(
     )
     pooled = sqlite and not isinstance(engine.pool, NullPool)
     aiosqlite = sqlite and engine.dialect.driver == 'aiosqlite'
-    if aiosqlite and not event.contains(engine.sync_engine, 'handle_error', _keep_aiosqlite_connection_on_cancel):
-        event.listen(engine.sync_engine, 'handle_error', _keep_aiosqlite_connection_on_cancel)
+    # SQLAlchemy dispatches handle_error on the dialect. Key the registration
+    # by that same object: a disposed Engine's id can be reused while its
+    # dialect and the corresponding listener are still alive.
+    if aiosqlite and not event.contains(engine.dialect, 'handle_error', _keep_aiosqlite_connection_on_cancel):
+        event.listen(engine.dialect, 'handle_error', _keep_aiosqlite_connection_on_cancel)
 
     def deadline():
         end = _current_deadline()

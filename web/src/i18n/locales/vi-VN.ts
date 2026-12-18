@@ -3617,7 +3617,7 @@ const viVN = {
         noCreatorProfile:
           'Vui lòng thiết lập hồ sơ người sáng tạo trên Space trước khi tải lên plugin',
         authorMismatch:
-          'Tác giả plugin "{{author}}" không khớp với mã định danh người sáng tạo trên Space "@{slug}"',
+          'Tác giả plugin "{{author}}" không khớp với mã định danh người sáng tạo trên Space "@{{slug}}"',
         pendingReview:
           'Bạn đã có bản đệ trình plugin đang chờ xem xét. Vui lòng đợi hoàn tất',
         sessionExpired:

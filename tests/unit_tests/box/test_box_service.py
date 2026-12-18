@@ -17,6 +17,7 @@ from langbot_plugin.box.errors import (
     BoxRuntimeUnavailableError,
     BoxSessionConflictError,
     BoxSessionNotFoundError,
+    BoxSessionRetiredByTimeoutError,
     BoxValidationError,
 )
 from langbot_plugin.box.models import (
@@ -431,6 +432,45 @@ async def test_box_service_reconnect_restores_availability(
     await service._reconnect_loop(connector)
 
     connector.reconnect.assert_awaited_once()
+    assert service.available is True
+
+
+@pytest.mark.asyncio
+async def test_reconnect_backs_off_after_disconnect_callback_and_failure(monkeypatch):
+    service = BoxService(make_app(Mock()), client=Mock(spec=BoxRuntimeClient))
+    service._reconnect_task = asyncio.current_task()
+    connector = Mock()
+    delays = []
+    monkeypatch.setattr('langbot.pkg.box.service.asyncio.sleep', AsyncMock(side_effect=delays.append))
+
+    async def reconnect():
+        if connector.reconnect.await_count <= 3:
+            await service._on_runtime_disconnect(connector)
+            raise ConnectionError('refused')
+
+    connector.reconnect = AsyncMock(side_effect=reconnect)
+    await service._reconnect_loop(connector)
+
+    assert delays == [3, 6, 12, 24]
+    assert service.available is True
+
+
+@pytest.mark.asyncio
+async def test_reconnect_limits_immediate_retries_after_verification_disconnect(monkeypatch):
+    service = BoxService(make_app(Mock()), client=Mock(spec=BoxRuntimeClient))
+    service._reconnect_task = asyncio.current_task()
+    connector = Mock(reconnect=AsyncMock())
+    delays = []
+    monkeypatch.setattr('langbot.pkg.box.service.asyncio.sleep', AsyncMock(side_effect=delays.append))
+
+    async def verify():
+        if connector.reconnect.await_count <= 2:
+            await service._on_runtime_disconnect(connector)
+
+    service._verify_cloud_runtime = verify
+    await service._reconnect_loop(connector)
+
+    assert delays == [3, 0, 3]
     assert service.available is True
 
 
@@ -1931,6 +1971,85 @@ async def test_shared_code_acquires_once_and_pins_backend_limits_and_generation(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('after_recovery', ['reuse', 'delete', 'timeout', 'recover_again'])
+async def test_delayed_retirement_on_same_binding(tmp_path, after_recovery):
+    from langbot.pkg.box.runner import RunnerBoxService
+
+    class TimeoutBackend(FakeBackend):
+        async def exec(self, session, spec):
+            result = await super().exec(session, spec)
+            if spec.cmd == 'slow':
+                return result.model_copy(update={'status': BoxExecutionStatus.TIMED_OUT})
+            return result
+
+    logger = Mock()
+    backend = TimeoutBackend(logger)
+    backend.name = 'docker'
+    runtime = BoxRuntime(logger=logger, backends=[backend], data_dir=tmp_path)
+    client = InProcessBoxRuntimeClient(logger, runtime, namespace_sessions=True)
+    service = BoxService(make_app(logger), client=client)
+    runner = RunnerBoxService(service)
+    await service.initialize()
+    try:
+        sibling, query = make_query(1), make_query(2)
+        for current in (sibling, query):
+            box = await runner.acquire(_CONTEXT, {'reuse_key': 'shared'})
+            object.__setattr__(current, '_box_binding', None)
+            await runner.bind(_CONTEXT, current, str(current.query_id), box['id'])
+        binding = query._box_binding
+        first = binding.session_generation
+        assert (await service.execute_tool({'command': 'slow'}, sibling))['status'] == 'timed_out'
+        starts = len(backend.start_calls)
+        rejected, release = asyncio.Event(), asyncio.Event()
+        attempts = []
+        execute = client.execute
+
+        async def delayed_reply(spec, **kwargs):
+            if spec.cmd == 'delayed':
+                attempts.append(spec.expected_session_generation)
+            try:
+                return await execute(spec, **kwargs)
+            except BoxSessionRetiredByTimeoutError:
+                if spec.cmd == 'delayed':
+                    rejected.set()
+                    await release.wait()
+                raise
+
+        with patch.object(client, 'execute', delayed_reply):
+            pending = asyncio.create_task(service.execute_tool({'command': 'delayed'}, query))
+            try:
+                await asyncio.wait_for(rejected.wait(), timeout=5)
+                assert (await service.execute_tool({'command': 'winner'}, query))['ok']
+                second = binding.session_generation
+                assert second != first
+                if after_recovery == 'delete':
+                    await client.delete_session(binding.session_id, action_context=_ACTION_CONTEXT)
+                elif after_recovery in ('timeout', 'recover_again'):
+                    assert (await service.execute_tool({'command': 'slow'}, query))['status'] == 'timed_out'
+                    if after_recovery == 'recover_again':
+                        assert (await service.execute_tool({'command': 'winner2'}, query))['ok']
+            finally:
+                release.set()
+                await asyncio.gather(pending, return_exceptions=True)
+            if after_recovery == 'delete':
+                with pytest.raises(BoxSessionNotFoundError) as error:
+                    await pending
+                assert not isinstance(error.value, BoxSessionRetiredByTimeoutError)
+            else:
+                assert (await pending)['ok']
+        latest = binding.session_generation
+        assert attempts == [first, latest]
+        assert binding.is_timeout_recovery_ancestor(first, latest)
+        if after_recovery in ('timeout', 'recover_again'):
+            assert latest != second and binding.recovered_generations[second] == latest
+            assert len(backend.start_calls) == starts + 2
+        else:
+            assert latest == second and len(backend.start_calls) == starts + 1
+    finally:
+        await service.shutdown()
+
+
+@pytest.mark.asyncio
 async def test_workflow_cleanup_never_removes_an_unowned_session():
     client = Mock(spec=BoxRuntimeClient)
     service = BoxService(make_app(Mock()), client=client)
@@ -2004,6 +2123,47 @@ async def test_shared_runner_cannot_rebuild_empty_session_after_timeout():
         await service.execute_tool({'command': 'true'}, query)
     service.client.create_session.assert_not_called()
     service.client.execute.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_timeout_recovery_rejects_unrelated_generation():
+    service = BoxService(make_app(Mock()), client=Mock())
+    query = make_query()
+    binding = query._box_binding
+    binding.session_generation = 'unrelated'
+    binding.recovered_generations.update({'g1': 'g2', 'g2': 'g1'})
+    with pytest.raises(BoxValidationError, match='does not match'):
+        await service._recover_timed_out_binding(query, binding, retired_generation='g1')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('change', ['binding', 'outputs', 'turn', 'generation', 'placement'])
+async def test_timeout_recovery_rechecks_waiting_caller(change):
+    service = BoxService(make_app(Mock()), client=Mock())
+    query = make_query()
+    binding = query._box_binding
+    binding.session_generation = 'g2'
+    binding.recovered_generations['g1'] = 'g2'
+    turn = SimpleNamespace(run_id=binding.run_id, closed=False)
+    object.__setattr__(query, '_agent_box_turn', turn)
+    async with binding.recovery_lock:
+        pending = asyncio.create_task(service._recover_timed_out_binding(query, binding, retired_generation='g1'))
+        await asyncio.sleep(0)
+        assert not pending.done()
+        if change == 'binding':
+            binding.closing = True
+        elif change == 'outputs':
+            binding.outputs.closed = True
+        elif change == 'turn':
+            turn.closed = True
+        elif change == 'generation':
+            binding.session_generation = 'unrelated'
+        else:
+            service.ap.workspace_service.get_execution_binding = AsyncMock(
+                side_effect=BoxValidationError('stale placement')
+            )
+    with pytest.raises(BoxValidationError):
+        await pending
 
 
 @pytest.mark.asyncio

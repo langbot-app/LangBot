@@ -67,6 +67,7 @@ publication. Plugins are not included in Core release artifacts.
 - [URLSummary](misc/URLSummary/README.md)
 - [WebSearch](misc/WebSearch/README.md)
 - [WordFSRS](misc/WordFSRS/README.md)
+- [XmasHat](misc/XmasHat/README.md)
 
 ## Deployment: dedicated and shared placement
 

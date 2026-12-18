@@ -1654,6 +1654,65 @@ class TestAgentRunProxyActions:
         assert [response.data['chunk']['content'] for response in responses] == ['ok', ' done']
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize('code', ['content_policy', 'bad_request'])
+    async def test_invoke_llm_stream_reports_content_policy_as_structured_error(self, app, code):
+        """Runners get the stable content_policy code; other requester errors keep their path."""
+        from langbot.pkg.agent.runner.session_registry import get_session_registry
+        from langbot.pkg.provider.modelmgr.errors import RequesterError
+
+        class RefusingProvider:
+            async def invoke_llm_stream(self, **kwargs):
+                raise RequesterError('blocked', code=code, status_code=400)
+                yield  # pragma: no cover
+
+        run_id = f'run_proxy_invoke_llm_stream_{code}'
+        app.query_pool.cached_queries[905] = self.query()
+        registry = get_session_registry()
+        await registry.unregister(run_id)
+        await registry.register(
+            workspace_id='workspace-a',
+            run_id=run_id,
+            runner_id='plugin:test/runner/default',
+            query_id=905,
+            plugin_identity='test/runner',
+            resources=make_agent_resources(models=[{'model_id': 'llm_stream_003'}]),
+        )
+        app.model_mgr.get_model_by_uuid.return_value = SimpleNamespace(
+            model_entity=SimpleNamespace(abilities=[], extra_args={}),
+            provider=RefusingProvider(),
+        )
+        runtime_handler = make_handler(app)
+
+        responses = []
+        try:
+            stream = runtime_handler.actions[PluginToRuntimeAction.INVOKE_LLM_STREAM.value](
+                {
+                    'run_id': run_id,
+                    'caller_plugin_identity': 'test/runner',
+                    'llm_model_uuid': 'llm_stream_003',
+                    'messages': [{'role': 'user', 'content': 'hello'}],
+                }
+            )
+            if code == 'content_policy':
+                async for response in stream:
+                    responses.append(response)
+            else:
+                with pytest.raises(RequesterError):
+                    async for response in stream:
+                        responses.append(response)
+        finally:
+            await registry.unregister(run_id)
+
+        if code == 'content_policy':
+            assert len(responses) == 1, responses
+            assert responses[0].code != 0, responses
+            assert responses[0].data['error']['code'] == 'content_policy', responses[0]
+            assert responses[0].data['error']['retryable'] is False
+            assert 'blocked' in responses[0].message
+        else:
+            assert responses == []
+
+    @pytest.mark.asyncio
     async def test_invoke_llm_stream_returns_provider_usage_event(self, app):
         """INVOKE_LLM_STREAM emits a final usage-only action response when available."""
         from langbot.pkg.agent.runner.session_registry import get_session_registry

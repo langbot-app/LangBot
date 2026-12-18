@@ -1380,3 +1380,170 @@ async def test_reply_message_to_a_group_uses_the_group_target():
 
     assert client.sent[0]['recipient_type'] == 'group'
     assert client.sent[0]['to'] == 'group-1'
+
+
+# ---- Safety regression tests (#3696) ----
+
+
+@pytest.mark.parametrize(
+    'payload',
+    [
+        [],
+        {'object': 'whatsapp_business_account', 'entry': 'not-a-list'},
+        {'object': 'whatsapp_business_account', 'entry': [None, 42, {'changes': 'not-a-list'}]},
+        {
+            'object': 'whatsapp_business_account',
+            'entry': [{'id': WABA_ID, 'changes': [None, {'field': 'messages', 'value': 'not-a-dict'}]}],
+        },
+        {
+            'object': 'whatsapp_business_account',
+            'entry': [{'id': WABA_ID, 'changes': [{'field': 'messages', 'value': {'metadata': 'not-a-dict'}}]}],
+        },
+        {
+            'object': 'whatsapp_business_account',
+            'entry': [
+                {
+                    'id': WABA_ID,
+                    'changes': [
+                        {
+                            'field': 'messages',
+                            'value': {
+                                'messaging_product': 'whatsapp',
+                                'metadata': {'phone_number_id': PHONE_NUMBER_ID},
+                                'messages': 'not-a-list',
+                                'statuses': 'not-a-list',
+                            },
+                        }
+                    ],
+                }
+            ],
+        },
+        {
+            'object': 'whatsapp_business_account',
+            'entry': [
+                {
+                    'id': WABA_ID,
+                    'changes': [
+                        {
+                            'field': 'messages',
+                            'value': {
+                                'messaging_product': 'whatsapp',
+                                'metadata': {'phone_number_id': PHONE_NUMBER_ID},
+                                'messages': [None, 'bad-item', 123],
+                                'statuses': [None, 'bad-status'],
+                            },
+                        }
+                    ],
+                }
+            ],
+        },
+    ],
+)
+async def test_webhook_ignores_malformed_nested_shapes_without_crash_or_dispatch(payload):
+    adapter = build_adapter()
+    sink = EventSink()
+    adapter.register_listener(platform_events.EBAEvent, sink)
+    body = json.dumps(payload).encode()
+
+    response = await dispatch(adapter, body)
+
+    assert response.status_code == 200
+    assert sink.events == []
+
+
+async def test_webhook_does_not_dispatch_statuses_errors_or_unknown_types_as_user_messages():
+    logger = DummyLogger()
+    adapter = build_adapter(logger=logger)
+    user_messages = EventSink()
+    legacy_friend = EventSink()
+    legacy_group = EventSink()
+    platform_specific = EventSink()
+    adapter.register_listener(platform_events.MessageReceivedEvent, user_messages)
+    adapter.register_listener(platform_events.FriendMessage, legacy_friend)
+    adapter.register_listener(platform_events.GroupMessage, legacy_group)
+    adapter.register_listener(platform_events.PlatformSpecificEvent, platform_specific)
+
+    val = value(
+        messages=[
+            message(id='wamid.unk', type='unknown', text=None),
+            message(id='wamid.unsup', type='unsupported', text=None),
+            message(id='wamid.err', type='errors', text=None),
+        ],
+        statuses=[
+            {
+                'id': 'wamid.st1',
+                'status': 'failed',
+                'recipient_id': '16505551234',
+                'errors': [{'code': 131026, 'title': 'Message undeliverable'}],
+            }
+        ],
+    )
+    val['errors'] = [{'code': 100, 'title': 'Invalid parameter'}]
+    body = webhook_body(val)
+
+    response = await dispatch(adapter, body)
+
+    assert response.status_code == 200
+    assert user_messages.events == []
+    assert legacy_friend.events == []
+    assert legacy_group.events == []
+    assert [e.action for e in platform_specific.events] == [
+        'whatsapp.unknown',
+        'whatsapp.unsupported',
+        'whatsapp.errors',
+        'whatsapp.status',
+    ]
+    assert any(level == 'warning' and 'reported errors' in text for level, text in logger.lines)
+
+
+async def test_webhook_drops_replayed_status_and_handles_malformed_interactive():
+    adapter = build_adapter()
+    user_messages = EventSink()
+    callbacks = EventSink()
+    platform_specific = EventSink()
+    adapter.register_listener(platform_events.MessageReceivedEvent, user_messages)
+    adapter.register_listener(platform_events.InteractionCallbackEvent, callbacks)
+    adapter.register_listener(platform_events.PlatformSpecificEvent, platform_specific)
+
+    status_body = webhook_body(
+        value(statuses=[{'id': 'wamid.st-replay', 'status': 'sent', 'recipient_id': '16505551234'}])
+    )
+    assert (await dispatch(adapter, status_body)).status_code == 200
+    assert (await dispatch(adapter, status_body)).status_code == 200
+    assert len(platform_specific.events) == 1
+
+    malformed_interactive = webhook_body(
+        value(
+            messages=[
+                message(id='wamid.int1', type='interactive', text=None, interactive='not-a-dict'),
+                message(id='wamid.int2', type='interactive', text=None, interactive={'button_reply': None}),
+                message(
+                    id='wamid.int3',
+                    type='interactive',
+                    text=None,
+                    interactive={'button_reply': {'id': 'tampered-id', 'title': ''}},
+                ),
+            ]
+        )
+    )
+    assert (await dispatch(adapter, malformed_interactive)).status_code == 200
+    assert [e.message_id for e in user_messages.events] == ['wamid.int3']
+    assert callbacks.events == []
+    assert len(platform_specific.events) == 3
+
+
+async def test_webhook_logs_do_not_leak_tokens_or_app_secret():
+    logger = DummyLogger()
+    adapter = build_adapter(logger=logger)
+
+    bad_sig_body = webhook_body(value(messages=[message(id='wamid.sec1')]))
+    await adapter.handle_unified_webhook('bot', '', DummyRequest(bad_sig_body, 'sha256=bad'))
+    await adapter.handle_unified_webhook(
+        'bot',
+        '',
+        DummyRequest(b'', None, method='GET', args={'hub.mode': 'subscribe', 'hub.verify_token': 'wrong', 'hub.challenge': '1'}),
+    )
+
+    combined_logs = '\n'.join(text for _, text in logger.lines)
+    for secret in (ACCESS_TOKEN, VERIFY_TOKEN, APP_SECRET):
+        assert secret not in combined_logs

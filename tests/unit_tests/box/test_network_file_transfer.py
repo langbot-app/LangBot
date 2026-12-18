@@ -572,8 +572,8 @@ async def test_network_export_repeated_cancel_waits_for_preparation_and_cleans_s
     prepared = asyncio.Event()
     release_preparation = asyncio.Event()
 
-    async def pause_after_real_preparation(query, script, paths=None):
-        metadata = await file_metadata(query, script, paths)
+    async def pause_after_real_preparation(query, script, paths=None, **kwargs):
+        metadata = await file_metadata(query, script, paths, **kwargs)
         prepared.set()
         await release_preparation.wait()
         return metadata

@@ -16,6 +16,7 @@ import threading
 import time
 from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
@@ -196,10 +197,13 @@ def _data(response):
 
 
 def _peak_rss(pid):
-    for line in Path(f'/proc/{pid}/status').read_text().splitlines():
+    status = Path(f'/proc/{pid}/status').read_text()
+    for line in status.splitlines():
         if line.startswith('VmHWM'):
             return int(line.split()[1]) * 1024
-    raise AssertionError('VmHWM is unavailable')
+    if re.search(r'^State:\s+[ZXx]\b', status, re.MULTILINE):
+        raise ProcessLookupError(f'Process {pid} exited during RSS sampling')
+    raise AssertionError(f'VmHWM is unavailable for process {pid}')
 
 
 def _tree(pid):
@@ -207,6 +211,47 @@ def _tree(pid):
     for task in Path(f'/proc/{pid}/task').glob('*/children'):
         for child in task.read_text().split():
             yield from _tree(int(child))
+
+
+def _tree_peaks(pid):
+    # Short-lived commands can exit between reading children and status.
+    # Retry the whole snapshot so no partial measurement can pass the gate.
+    for attempt in range(11):
+        try:
+            return {child: _peak_rss(child) for child in _tree(pid)}
+        except (FileNotFoundError, ProcessLookupError):
+            if attempt == 10:
+                raise
+            time.sleep(0.1)
+
+
+@pytest.mark.parametrize('condition', ['exiting', 'gone', 'persistent', 'live'])
+def test_video_memory_snapshot_requires_a_complete_tree(tmp_path, monkeypatch, condition):
+    root = tmp_path / 'proc' / '1'
+    children = root / 'task' / '1' / 'children'
+    children.parent.mkdir(parents=True)
+    children.write_text('2')
+    (root / 'status').write_text('VmHWM:\t42 kB\n')
+    if condition != 'gone':
+        (tmp_path / 'proc' / '2').mkdir()
+        state = 'S (sleeping)' if condition == 'live' else 'Z (zombie)'
+        (tmp_path / 'proc' / '2' / 'status').write_text(f'State:\t{state}\n')
+    monkeypatch.setattr(sys.modules[__name__], 'Path', lambda path: tmp_path / path.lstrip('/'))
+
+    def on_retry(_delay):
+        if condition != 'persistent':
+            children.write_text('')
+
+    monkeypatch.setattr(sys.modules[__name__], 'time', SimpleNamespace(sleep=on_retry))
+    if condition == 'live':
+        with pytest.raises(AssertionError, match='VmHWM'):
+            _tree_peaks(1)
+    elif condition == 'persistent':
+        with pytest.raises(ProcessLookupError):
+            _tree_peaks(1)
+    else:
+        assert _tree_peaks(1) == {1: 42 * 1024}
+        assert not children.read_text()
 
 
 def _wait(predicate, timeout=90):
@@ -373,7 +418,7 @@ def test_feishu_video_reaches_the_codex_workspace(
     def finished(count):
         return _wait(lambda: turns() if len(turns()) >= count else None, 90)
 
-    before = {pid: _peak_rss(pid) for root_pid in (runner_langbot_process.process.pid,) for pid in _tree(root_pid)}
+    before = _tree_peaks(runner_langbot_process.process.pid)
     core_before = before[runner_langbot_process.process.pid]
 
     # 1. The video alone, held active while the user quotes it one second later.
@@ -418,7 +463,7 @@ def test_feishu_video_reaches_the_codex_workspace(
 
     _wait(lambda: len([m for m in feishu.sent if 'QA done' in json.dumps(m)]) >= 3)
     core_growth = _peak_rss(runner_langbot_process.process.pid) - core_before
-    runtime_peaks = {pid: _peak_rss(pid) // 2**20 for pid in _tree(runner_runtime_process.pid)}
+    runtime_peaks = {pid: peak // 2**20 for pid, peak in _tree_peaks(runner_runtime_process.pid).items()}
     print(
         f'EVIDENCE {adapter}/{target}: sha256={expected[:16]} core_peak_growth_mib={core_growth // 2**20} '
         f'runtime_peaks_mib={runtime_peaks}'
