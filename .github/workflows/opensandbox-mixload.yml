@@ -194,3 +194,13 @@ jobs:
             .qa/osb/gate/suite/*/summary.json
             .qa/osb/perf/summary.*
           retention-days: 14
+      - name: Upload OpenSandbox diagnostic logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: opensandbox-diagnostics-${{ matrix.database }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            .qa/osb/box.log
+            .qa/osb/log-anomalies.json
+          if-no-files-found: ignore
+          retention-days: 7
