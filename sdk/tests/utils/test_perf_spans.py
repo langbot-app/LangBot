@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import stat
+import types
 
 import pytest
 
@@ -85,6 +86,70 @@ def test_process_intervals_ignore_active_request_and_sampling(captured, monkeypa
     monkeypatch.setattr(perf, "_directory", "")
     assert not perf.record_process("gc.pause", 1_000_000, duration_ns=123)
     assert len(captured) == 2
+
+
+def test_shared_stage_boundary_stays_equal_across_a_wall_clock_gap(
+    monkeypatch, captured
+):
+    """#3760: a deschedule while sampling the wall clock must not shift one stage."""
+    perf_ns = [5_000_000_000]
+    wall_ns = [1_700_000_000_000_000_000]
+    wall_reads = [0]
+    pending_gap = [0]
+
+    def fake_time_ns():
+        wall_reads[0] += 1
+        gap = pending_gap[0]
+        if gap:
+            pending_gap[0] = 0
+            # The thread was descheduled between reading the monotonic counter
+            # and reading the wall clock, so both clocks moved on.
+            perf_ns[0] += gap
+            wall_ns[0] += gap
+        return wall_ns[0]
+
+    monkeypatch.setattr(perf, "_clock_anchor", None)
+    monkeypatch.setattr(
+        perf,
+        "time",
+        types.SimpleNamespace(perf_counter_ns=lambda: perf_ns[0], time_ns=fake_time_ns),
+    )
+
+    dispatched_at = perf_ns[0]
+    started = dispatched_at + 250_000
+    validated = started + 125_000
+    perf_ns[0] = validated + 10_000
+
+    # Both stages are emitted from the same handler, which reads them back to
+    # back; the first emission is the one interrupted while reading the wall clock.
+    pending_gap[0] = 1_000_000
+    perf.record(
+        "rpc.dispatch_wait",
+        dispatched_at,
+        finished_ns=started,
+        trace_id="trace",
+        rpc_id="seq",
+    )
+    perf.record(
+        "rpc.request_validate",
+        started,
+        finished_ns=validated,
+        trace_id="trace",
+        rpc_id="seq",
+    )
+
+    assert [row["name"] for row in captured] == [
+        "rpc.dispatch_wait",
+        "rpc.request_validate",
+    ]
+    dispatch_wait, request_validate = captured
+    assert (
+        dispatch_wait["start_ns"] + dispatch_wait["duration_ns"]
+        == request_validate["start_ns"]
+    )
+    assert dispatch_wait["start_ns"] <= request_validate["start_ns"]
+    # The wall clock is sampled once per process, not once per row.
+    assert wall_reads[0] == 1
 
 
 def test_private_bounded_output(tmp_path, monkeypatch):

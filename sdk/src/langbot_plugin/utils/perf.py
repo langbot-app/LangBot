@@ -32,6 +32,8 @@ _process = os.getenv("LANGBOT_PERF_ROLE", "")
 _parent = ContextVar("perf_parent", default=None)
 _writer_lock = threading.Lock()
 _writer = None
+_clock_anchor: tuple[int, int] | None = None
+_clock_anchor_lock = threading.Lock()
 
 
 def enabled() -> bool:
@@ -141,6 +143,25 @@ def _context(trace_id, run_id):
     return trace, secrets.token_hex(8), run, parent[1] if parent else None
 
 
+def _wall_time(perf_ns: int) -> int:
+    """Convert a monotonic timestamp with one process-wide wall-clock offset.
+
+    Reading the two clocks once per row lets a scheduling gap between the reads
+    shift that row's wall-clock start relative to its neighbours, which can
+    invert adjacent stages that share one boundary (#3760). Anchoring the offset
+    once keeps every row on the same timeline.
+    """
+    global _clock_anchor
+    anchor = _clock_anchor
+    if anchor is None:
+        with _clock_anchor_lock:
+            anchor = _clock_anchor
+            if anchor is None:
+                anchor = (time.perf_counter_ns(), time.time_ns())
+                _clock_anchor = anchor
+    return anchor[1] + (perf_ns - anchor[0])
+
+
 def _emit(ctx, name, started_ns, rpc_id, operation, outcome, finished_ns=None):
     now = time.perf_counter_ns()
     end = now if finished_ns is None else finished_ns
@@ -149,7 +170,7 @@ def _emit(ctx, name, started_ns, rpc_id, operation, outcome, finished_ns=None):
     _write_interval(
         ctx,
         name,
-        time.time_ns() - (now - started_ns),
+        _wall_time(started_ns),
         end - started_ns,
         rpc_id,
         operation,
