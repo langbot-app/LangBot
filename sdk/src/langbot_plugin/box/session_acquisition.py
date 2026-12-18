@@ -674,7 +674,10 @@ class SessionAcquisitionCoordinator:
                             else 0.0
                         )
                         async with self._runtime._lock:
-                            if self._runtime._sessions.get(spec.session_id) is existing:
+                            if (
+                                self._runtime._sessions.get(spec.session_id)
+                                or self._runtime._closing_sessions.get(spec.session_id)
+                            ) is existing:
                                 existing.lease_count -= 1
                     self._runtime.logger.info(
                         "box_session_probe_timing "

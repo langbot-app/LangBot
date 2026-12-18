@@ -758,17 +758,24 @@ class OpenSandboxBackend(
         return info
 
     def _timing(
-        self, action: str, sandbox_id: str, started: float, result: str
+        self,
+        action: str,
+        sandbox_id: str,
+        started: float,
+        result: str,
+        *,
+        sdk_code: str = "",
     ) -> None:
         ref = (
             hashlib.sha256(sandbox_id.encode()).hexdigest()[:16] if sandbox_id else "-"
         )
         self.logger.info(
-            "box_provider backend=opensandbox action=%s sandbox_ref=%s result=%s duration_ms=%.2f",
+            "box_provider backend=opensandbox action=%s sandbox_ref=%s result=%s duration_ms=%.2f%s",
             action,
             ref,
             result,
             (time.monotonic() - started) * 1000,
+            f" sdk_code={sdk_code}" if sdk_code else "",
         )
 
     async def delete_volume(self, volume: OpenSandboxWorkspace, run_blocking) -> None:
@@ -871,6 +878,10 @@ class OpenSandboxBackend(
     @_data_call
     async def exec(self, session: BoxSessionInfo, spec: BoxSpec) -> BoxExecutionResult:
         self._validate(spec)
+        from opensandbox.exceptions.sandbox import (
+            SandboxError,
+            SandboxInternalException,
+        )
         from opensandbox.models.execd import ExecutionHandlers, RunCommandOpts
 
         remote = self._clients[session.backend_session_id]
@@ -907,7 +918,20 @@ class OpenSandboxBackend(
             status, code = BoxExecutionStatus.TIMED_OUT, None
         except Exception as exc:
             remote.interrupted = True
-            self._timing("exec", sandbox.id, started, type(exc).__name__)
+            # Provider messages, request IDs and arbitrary codes may contain
+            # user data. Keep only known SDK classifications in diagnostics.
+            sdk_code = ""
+            if isinstance(exc, SandboxInternalException):
+                for known in (
+                    SandboxError.COMMAND_STREAM_INCOMPLETE,
+                    SandboxError.INTERNAL_UNKNOWN_ERROR,
+                ):
+                    if getattr(exc.error, "code", None) == known:
+                        sdk_code = known
+                        break
+            self._timing(
+                "exec", sandbox.id, started, type(exc).__name__, sdk_code=sdk_code
+            )
             raise BoxExecutionInterruptedError(
                 "OpenSandbox command stream failed"
             ) from None

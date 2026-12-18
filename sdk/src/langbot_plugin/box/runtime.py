@@ -1341,6 +1341,9 @@ class BoxRuntime:
                         )
                     ):
                         cleanup_task = self._drop_session_locked(spec.session_id)
+                elif self._closing_sessions.get(spec.session_id) is session:
+                    # A failed stop restores this incarnation to the registry.
+                    session.active_exec_count -= 1
             await self._touch_managed_files(session)
             if cleanup_task is not None:
                 try:
@@ -1423,12 +1426,19 @@ class BoxRuntime:
             yield
         finally:
             async with self._lock:
-                if self._sessions.get(session_id) is session:
+                current = self._sessions.get(session_id)
+                if current is session:
                     if touch:
                         session.info.last_used_at = dt.datetime.now(_UTC)
                     session.lease_count -= 1
                     if schedule_pause and not session.lease_count:
                         self._schedule_managed_pause(session)
+                elif (
+                    current is None
+                    and self._closing_sessions.get(session_id) is session
+                ):
+                    # Release the old lease without touching or pausing a closing session.
+                    session.lease_count -= 1
 
     async def cleanup_run_files(
         self,
