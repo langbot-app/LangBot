@@ -28,7 +28,7 @@ from ..schedule.spi import ErrorBucket, ScheduledExecutionContext, ScheduledExec
 from .schedule_delivery import ScheduleDeliveryError, ScheduleDeliveryService
 
 # Platform tools that send a message on the Agent's own initiative.
-_SEND_TOOLS = frozenset({'send_message', 'event_reply', 'reply_message'})
+_SEND_TOOLS = frozenset({'platform_send_message', 'send_message', 'event_reply', 'reply_message'})
 
 
 @dataclasses.dataclass
@@ -301,6 +301,12 @@ class ConversationScheduledExecutor:
                 run_ids.append(str(result['run_id']))
             if result.get('type') == 'tool.call.started' and data.get('tool_name') in _SEND_TOOLS:
                 params = data.get('parameters') if isinstance(data.get('parameters'), dict) else {}
+                destination = event.delivery.reply_target or {}
+                if any(
+                    params.get(key, destination.get(key)) != destination.get(key)
+                    for key in ('target_type', 'target_id')
+                ):
+                    return
                 pending[str(data.get('tool_call_id') or '')] = str(params.get('text') or '')
             elif result.get('type') == 'tool.call.completed' and not data.get('error'):
                 text = pending.pop(str(data.get('tool_call_id') or ''), None)
