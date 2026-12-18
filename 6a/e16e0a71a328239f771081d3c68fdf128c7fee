@@ -1,0 +1,30 @@
+sdk/tests/runtime/plugin/test_installation_manager.py
+  s_1dadf978820c0e::t_39746ff88301f3 1276-1277,1362-1368,1370-1386,1388-1394
+  s_1dadf978820c0e::t_ac55bc7b346bf9 1369
+  s_1dadf978820c0e::t_9dcd4b79374c90 1387
+  s_1dadf978820c0e::t_3340aa7b8758de 1395-1397
+sdk/src/langbot_plugin/runtime/plugin/mgr.py
+  s_1dadf978820c0e::t_fef8176dadbe3d 1961-1964
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "6ae16e0a71a328239f771081d3c68fdf128c7fee",
+  "prompts": {},
+  "sessions": {
+    "s_1dadf978820c0e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28329-a5cc-7982-b8a8-d6135695425f",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_39746ff88301f3": 8,
+    "t_9dcd4b79374c90": 8,
+    "t_ac55bc7b346bf9": 8,
+    "t_fef8176dadbe3d": 8
+  }
+}
