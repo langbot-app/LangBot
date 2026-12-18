@@ -110,6 +110,17 @@ _PLUGIN_WORKER_STOP_TIMEOUT_SEC = 5.0
 _RECONCILE_APPLY_WINDOW = 16
 
 
+async def _await_worker_cleanup(operation: typing.Awaitable[typing.Any]) -> None:
+    """Treat a cancelled cleanup RPC like other best-effort transport failures."""
+    # Owner cancellation still propagates from gather. A cancelled child
+    # must not abort the remaining teardown or leave a draining slot behind.
+    (result,) = await asyncio.gather(operation, return_exceptions=True)
+    if isinstance(result, asyncio.CancelledError):
+        raise RuntimeError("Worker cleanup operation cancelled") from result
+    if isinstance(result, BaseException):
+        raise result
+
+
 def _next_restart_delay(delay: float, consecutive_failures: int) -> float:
     """Return the next supervisor backoff after one more unstable exit."""
 
@@ -1159,9 +1170,16 @@ class PluginManager:
 
         previous = self.context.activate_installation_binding(binding)
         if previous is not None and previous != binding:
-            async with self._installation_lifecycle_semaphore():
-                await self._revoke_installation_runtime(previous)
-        self._active_binding_by_uuid[binding.installation_uuid] = binding
+            # Activation already fenced the old revision. Finish revocation
+            # and update the manager index before releasing the operation lock.
+            async def replace(old: InstallationBinding) -> None:
+                async with self._installation_lifecycle_semaphore():
+                    await self._revoke_installation_runtime(old)
+                self._active_binding_by_uuid[binding.installation_uuid] = binding
+
+            await self._complete_installation_transition(replace(previous))
+        else:
+            self._active_binding_by_uuid[binding.installation_uuid] = binding
 
         if artifact is None:
             self._installations.pop(binding, None)
@@ -1181,11 +1199,10 @@ class PluginManager:
             )
             self._installations[binding] = current
         else:
-            current.enabled = enabled
-            if current.execution_mode != execution_mode:
-                async with self._installation_lifecycle_semaphore():
-                    await self._stop_installation_worker(current)
+            if enabled and current.execution_mode != execution_mode:
+                await self._stop_for_apply(current)
                 current.execution_mode = execution_mode
+            current.enabled = enabled
 
         if enabled:
             if (
@@ -1212,12 +1229,7 @@ class PluginManager:
                     )
                 )
             except DependencyEnvironmentPreparationError as exc:
-                async with self._installation_lifecycle_semaphore():
-                    await self._stop_installation_worker(current)
-                current.dependency_environment = None
-                current.state = "failed"
-                current.error_code = "dependency_prepare_failed"
-                current.error_message = str(exc)
+                await self._stop_for_apply(current, dependency_error=str(exc))
                 logger.error(
                     "Plugin dependency preparation failed for installation %s: %s",
                     binding.installation_uuid,
@@ -1225,13 +1237,9 @@ class PluginManager:
                 )
                 return self._installation_state_result(current)
             except Exception:
-                async with self._installation_lifecycle_semaphore():
-                    await self._stop_installation_worker(current)
-                current.dependency_environment = None
-                current.state = "failed"
-                current.error_code = "dependency_prepare_failed"
-                current.error_message = (
-                    "Plugin dependency environment preparation failed"
+                await self._stop_for_apply(
+                    current,
+                    dependency_error="Plugin dependency environment preparation failed",
                 )
                 logger.exception(
                     "Unexpected plugin dependency preparation failure for %s",
@@ -1272,12 +1280,31 @@ class PluginManager:
             else:
                 self._schedule_installation_worker(current)
         else:
-            current.state = "disabled"
-            current.error_code = None
-            current.error_message = None
-            async with self._installation_lifecycle_semaphore():
-                await self._stop_installation_worker(current)
+            await self._stop_for_apply(current)
+            current.execution_mode = execution_mode
         return self._installation_state_result(current)
+
+    async def _stop_for_apply(
+        self, runtime: PluginInstallationRuntime, *, dependency_error: str | None = None
+    ) -> None:
+        """Finish a committed stop without shielding preparation or relaunch."""
+
+        async def stop() -> None:
+            runtime.enabled = False
+            async with self._installation_lifecycle_semaphore():
+                await self._stop_installation_worker(runtime)
+            if dependency_error is None:
+                runtime.state = "disabled"
+                runtime.error_code = None
+                runtime.error_message = None
+            else:
+                runtime.enabled = True
+                runtime.dependency_environment = None
+                runtime.state = "failed"
+                runtime.error_code = "dependency_prepare_failed"
+                runtime.error_message = dependency_error
+
+        await self._complete_installation_transition(stop())
 
     @staticmethod
     def _installation_state_result(
@@ -1949,7 +1976,9 @@ class PluginManager:
             if handler is not None:
                 handler.cancel_inflight_messages_for_context(runtime.binding)
                 with contextlib.suppress(Exception):
-                    await handler.detach_plugin_slot(runtime.binding)
+                    await _await_worker_cleanup(
+                        handler.detach_plugin_slot(runtime.binding)
+                    )
             worker.slots.pop(runtime.binding, None)
             self.ops_metrics.shared_slot_detach_total += 1
             if handler is not None:
@@ -1977,9 +2006,9 @@ class PluginManager:
             handler.cancel_inflight_messages()
             self._mark_connection_expecting_eof(handler.conn)
             with contextlib.suppress(Exception):
-                await handler.shutdown_plugin()
+                await _await_worker_cleanup(handler.shutdown_plugin())
             with contextlib.suppress(Exception):
-                await handler.close()
+                await _await_worker_cleanup(handler.close())
             if handler in self.plugin_handlers:
                 self.plugin_handlers.remove(handler)
             worker.plugin_handler = None
@@ -1995,7 +2024,7 @@ class PluginManager:
             close = getattr(controller, "close", None)
             if close is not None:
                 with contextlib.suppress(Exception):
-                    await close()
+                    await _await_worker_cleanup(close())
             if worker.controller is controller:
                 worker.controller = None
         if not worker.slots:
@@ -2438,15 +2467,15 @@ class PluginManager:
             handler.cancel_inflight_messages()
             self._mark_connection_expecting_eof(handler.conn)
             try:
-                await handler.shutdown_plugin()
+                await _await_worker_cleanup(handler.shutdown_plugin())
             except Exception as exc:
                 logger.warning("Failed to notify revoked plugin worker: %s", exc)
             close = getattr(handler, "close", None)
             try:
                 if close is not None:
-                    await close()
+                    await _await_worker_cleanup(close())
                 else:
-                    await handler.conn.close()
+                    await _await_worker_cleanup(handler.conn.close())
             except Exception as exc:
                 logger.warning("Failed to close revoked plugin worker: %s", exc)
             finally:

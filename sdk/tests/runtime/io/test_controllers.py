@@ -141,6 +141,57 @@ async def test_stdio_client_controller_can_transfer_process_lifetime_ownership(
     assert controller.connection is not None
 
 
+@pytest.mark.parametrize("during", ["pipe", "reap"])
+async def test_stdio_close_joins_reaping_through_cancellation(monkeypatch, during):
+    controller = stdio_client.StdioClientController("python", [], {})
+    process = FakeProcess()
+    process.returncode = None
+    controller.process = process
+    pipe = asyncio.Event()
+    reaping = asyncio.Event()
+    release = asyncio.Event()
+    stops = []
+
+    async def close_pipe():
+        pipe.set()
+        if during == "pipe":
+            await release.wait()
+
+    async def stop(child):
+        stops.append(child)
+        reaping.set()
+        await release.wait()
+        child.returncode = 0
+        return True
+
+    controller.connection = SimpleNamespace(close=close_pipe)
+    monkeypatch.setattr(stdio_client, "stop_process", stop)
+    owner = asyncio.create_task(controller.close())
+    joining = None
+    try:
+        await asyncio.wait_for((pipe if during == "pipe" else reaping).wait(), 2)
+        owner.cancel()
+        await asyncio.sleep(0)
+        joining = asyncio.create_task(controller.close())
+        owner.cancel()
+        await asyncio.sleep(0)
+        assert not owner.done()
+        assert not joining.done()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(owner, 2)
+        await asyncio.wait_for(joining, 2)
+        assert process.returncode == 0
+        assert controller.process is None
+        await controller.close()
+        assert stops == [process]
+    finally:
+        release.set()
+        await asyncio.gather(owner, return_exceptions=True)
+        if joining is not None:
+            await asyncio.gather(joining, return_exceptions=True)
+
+
 async def test_stdio_client_controller_rejects_missing_pipes(monkeypatch):
     async def fake_create_subprocess_exec(*args, **kwargs):
         return FakeProcess(stdin=None, stdout=object())
