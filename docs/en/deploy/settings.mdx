@@ -148,6 +148,7 @@ system:
         # Protect the shared process from user-triggered operation storms.
         max_active_user_tasks: 256
         max_active_user_tasks_per_workspace: 8
+    # When the cache is full and all sessions are busy, new sessions wait. Queued messages for cached sessions can still use available concurrency slots.
     session_retention:
         # Process-local conversation sessions are a cache, not durable history.
         max_entries: 2000

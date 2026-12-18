@@ -113,6 +113,7 @@ system:
         max_active_user_tasks: 256
         max_active_user_tasks_per_workspace: 8
     # プロセス内セッションキャッシュの上限です。永続的な会話履歴ではありません。
+    # キャッシュが満杯ですべてのセッションが使用中の場合、新しいセッションは待機します。キャッシュ済みのセッションは同時実行枠に空きがあれば後続のメッセージを処理できます。
     session_retention:
         max_entries: 2000
         max_entries_per_workspace: 200

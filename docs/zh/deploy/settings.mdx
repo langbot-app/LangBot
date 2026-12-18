@@ -113,6 +113,7 @@ system:
         max_active_user_tasks: 256
         max_active_user_tasks_per_workspace: 8
     # 进程内会话缓存限制；这不是持久聊天记录。
+    # 缓存已满且所有会话都在使用时，新会话会排队等待。已缓存的会话仍可用空余并发位处理后续消息。
     session_retention:
         max_entries: 2000
         max_entries_per_workspace: 200
