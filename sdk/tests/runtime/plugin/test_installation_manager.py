@@ -980,7 +980,16 @@ async def test_failed_shared_slot_retry_keeps_healthy_sibling_and_worker(
 
 
 @pytest.mark.parametrize(
-    "cancel_at", ["settings", "initialize", "container", "shutdown"]
+    "cancel_at",
+    [
+        "settings",
+        "initialize",
+        "container",
+        "shutdown",
+        "lookup_error",
+        "invalid",
+        "cancel_rollback",
+    ],
 )
 async def test_cancelled_shared_slot_rpc_fails_and_can_retry(
     tmp_path, monkeypatch, cancel_at
@@ -1003,17 +1012,26 @@ async def test_cancelled_shared_slot_rpc_fails_and_can_retry(
     container = mock.AsyncMock(return_value=_initialized_container().model_dump())
     context.control_handler = SimpleNamespace(call_action=settings)
     handler = mock.Mock(
-        initialize_plugin_slot=initialize, get_plugin_slot_container=container
+        initialize_plugin_slot=initialize,
+        get_plugin_slot_container=container,
+        detach_plugin_slot=mock.AsyncMock(),
     )
     worker.plugin_handler = handler
     worker.transport_registered_event.set()
-    rpc = {
-        "settings": settings,
-        "initialize": initialize,
-        "container": container,
-        "shutdown": settings,
-    }[cancel_at]
-    rpc.side_effect = asyncio.CancelledError
+    rpc = {"settings": settings, "initialize": initialize, "shutdown": settings}.get(
+        cancel_at, container
+    )
+    if cancel_at == "invalid":
+        container.return_value = {"plugin_container": {}}
+    elif cancel_at in ("lookup_error", "cancel_rollback"):
+        container.side_effect = RuntimeError("lookup failed")
+        handler.detach_plugin_slot.side_effect = (
+            asyncio.CancelledError
+            if cancel_at == "cancel_rollback"
+            else RuntimeError("connection closed")
+        )
+    else:
+        rpc.side_effect = asyncio.CancelledError
     context.closing = cancel_at == "shutdown"
     manager._schedule_shared_slot_attach(runtime)
     await _drain_plugin_tasks(manager)
@@ -1024,17 +1042,27 @@ async def test_cancelled_shared_slot_rpc_fails_and_can_retry(
         return
     assert runtime.state == "failed"
     assert runtime.error_code == "slot_attach_failed"
-    assert "cancel" in runtime.error_message.lower()
+    if cancel_at in ("lookup_error", "cancel_rollback"):
+        assert runtime.error_message == "lookup failed"
+    elif cancel_at != "invalid":
+        assert "cancel" in runtime.error_message.lower()
     assert not runtime.ready_event.is_set()
     assert manager.ops_metrics.shared_slot_attach_failures_total == 1
+    initialized = rpc is container
+    if initialized:
+        handler.detach_plugin_slot.assert_awaited_once_with(binding)
+    else:
+        handler.detach_plugin_slot.assert_not_awaited()
 
     rpc.side_effect = None
+    container.return_value = _initialized_container().model_dump()
     await manager.apply_plugin_installation(binding, execution_mode=mode)
     await _drain_plugin_tasks(manager)
     assert runtime.shared_worker is worker and worker.plugin_handler is handler
     assert runtime.state == "running" and runtime.ready_event.is_set()
     assert runtime.error_code is None and runtime.error_message is None
     assert manager.ops_metrics.shared_slot_attach_success_total == 1
+    assert handler.detach_plugin_slot.await_count == int(initialized)
 
 
 async def test_shared_slot_attach_is_joined_and_revalidated_after_settings_await(
