@@ -20,6 +20,10 @@ import tempfile
 import urllib.parse
 from pathlib import Path
 
+import aiohttp
+import aiohttp.abc
+from aiohttp.resolver import DefaultResolver
+
 _ALLOWED_SCHEMES = ('http', 'https')
 
 
@@ -52,13 +56,30 @@ def _reject_reason(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> str | N
     return None
 
 
-def _parse_and_check_scheme(url: str) -> urllib.parse.SplitResult:
+def _parse_and_check_scheme(url: str, allowed_schemes: tuple[str, ...] = _ALLOWED_SCHEMES) -> urllib.parse.SplitResult:
     parsed = urllib.parse.urlsplit(url)
-    if parsed.scheme.lower() not in _ALLOWED_SCHEMES:
+    if parsed.scheme.lower() not in allowed_schemes:
         raise UnsafeOutboundUrlError(f'unsupported URL scheme: {parsed.scheme or "<none>"}')
     if not parsed.hostname:
         raise UnsafeOutboundUrlError('URL has no host')
     return parsed
+
+
+class PublicResolver(aiohttp.abc.AbstractResolver):
+    """Checks the addresses a connection is really made to, so a name cannot change between check and use."""
+
+    def __init__(self):
+        self._resolver = DefaultResolver()
+
+    async def resolve(self, host, port=0, family=0):
+        found = await self._resolver.resolve(host, port, family)
+        for item in found:
+            if reason := _reject_reason(ipaddress.ip_address(item['host'])):
+                raise UnsafeOutboundUrlError(f'refusing to fetch {host}: {reason}')
+        return found
+
+    async def close(self):
+        await self._resolver.close()
 
 
 def _host_allowed(host: str, allowed_domains: tuple[str, ...] | None) -> bool:
@@ -76,17 +97,20 @@ def assert_safe_outbound_url(
     url: str,
     *,
     allowed_domains: tuple[str, ...] | None = None,
+    allowed_schemes: tuple[str, ...] = _ALLOWED_SCHEMES,
 ) -> str:
     """Validate an outbound URL, returning it unchanged when it is safe.
 
     ``allowed_domains`` restricts the destination to those domain suffixes (used
     where the legitimate destination is a fixed platform domain). When omitted,
     any public destination is allowed but internal addresses are still refused.
+    ``allowed_schemes`` narrows the accepted schemes (for example to ``https``
+    only) where the caller knows the legitimate transport.
     """
     if not isinstance(url, str) or not url.strip():
         raise UnsafeOutboundUrlError('URL is empty')
 
-    parsed = _parse_and_check_scheme(url)
+    parsed = _parse_and_check_scheme(url, allowed_schemes)
     host = parsed.hostname or ''
 
     if not _host_allowed(host, allowed_domains):
