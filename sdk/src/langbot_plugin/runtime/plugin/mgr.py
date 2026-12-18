@@ -1958,6 +1958,10 @@ class PluginManager:
                 handler.set_shared_pool_bindings(worker.artifact.digest, worker.slots)
             runtime.shared_worker = None
             self._clear_installation_transport(runtime)
+            # A new binding can join the digest while the last slot's detach
+            # RPC is in flight. The original handler remains in service.
+            if worker.slots:
+                worker.draining = False
             self._refresh_shared_worker_ready(worker)
             empty = not worker.slots
             if empty:

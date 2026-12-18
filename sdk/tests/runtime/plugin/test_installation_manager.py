@@ -1273,7 +1273,8 @@ async def test_dedicated_disconnect_clears_ready_before_controller_exit(
 
 
 @pytest.mark.skipif(os.name != "posix", reason="shared subprocess uses POSIX stdio")
-async def test_shared_slot_ownership_real_stdio_reuse(tmp_path, monkeypatch):
+@pytest.mark.parametrize("overlap", [False, True])
+async def test_shared_slot_ownership_real_stdio_reuse(tmp_path, monkeypatch, overlap):
     """Exercise the manager and real SDK RPCs with a local fixture process."""
     import sys
     from pathlib import Path
@@ -1358,7 +1359,42 @@ execution:
         assert sibling.plugin_container is original
         assert original.plugin_config["tenant"] == "a"
         assert process.returncode is None and sibling.ready_event.is_set()
-        await asyncio.wait_for(manager.remove_plugin_installation(first), 10)
+        if overlap:
+            # The final detach awaits a real RPC. A new slot can join the
+            # digest before the manager decides whether to stop the process.
+            entered = asyncio.Event()
+            release = asyncio.Event()
+            handler = sibling.plugin_handler
+            detach = handler.detach_plugin_slot
+            second = _binding("b", digest, workspace_uuid="b", revision=2)
+
+            async def paused_detach(binding):
+                entered.set()
+                await release.wait()
+                return await detach(binding)
+
+            with monkeypatch.context() as patch:
+                patch.setattr(handler, "detach_plugin_slot", paused_detach)
+                removal = asyncio.create_task(manager.remove_plugin_installation(first))
+                try:
+                    await asyncio.wait_for(entered.wait(), 10)
+                    await asyncio.wait_for(
+                        manager.apply_plugin_installation(second, execution_mode=mode),
+                        10,
+                    )
+                finally:
+                    release.set()
+                    await asyncio.wait_for(removal, 10)
+            replacement = manager.installation_runtimes[second]
+            await asyncio.wait_for(replacement.ready_event.wait(), 10)
+            await asyncio.wait_for(replacement.shared_worker.ready_event.wait(), 10)
+            assert replacement.shared_worker.controller.process is process
+            assert replacement.plugin_container.plugin_config["tenant"] == "b"
+            pool = context.get_runtime_resource_stats()["shared_pool"]
+            assert pool["ready"] == 1 and pool["draining"] == 0
+            await asyncio.wait_for(manager.remove_plugin_installation(second), 10)
+        else:
+            await asyncio.wait_for(manager.remove_plugin_installation(first), 10)
         assert process.returncode is not None
         assert not manager._binding_by_container_id
     finally:
