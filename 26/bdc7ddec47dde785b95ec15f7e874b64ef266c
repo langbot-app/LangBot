@@ -1,0 +1,26 @@
+sdk/tests/box/test_e2b_contracts_fake.py
+  s_21f71a615feb90::t_0ba42a1988c6dd 17,23,193-220
+  s_21f71a615feb90::t_dfd470be56091e 221-222
+sdk/src/langbot_plugin/box/runtime_files.py
+  s_21f71a615feb90::t_7a166c81ec6a4e 751-752
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "26bdc7ddec47dde785b95ec15f7e874b64ef266c",
+  "prompts": {},
+  "sessions": {
+    "s_21f71a615feb90": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2830a-215c-79e3-9a7e-e7738ddb53f9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0ba42a1988c6dd": 10,
+    "t_7a166c81ec6a4e": 10
+  }
+}
