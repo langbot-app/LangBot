@@ -1156,7 +1156,7 @@ jobs:
         if: always() && env.COMPARE_OPENSANDBOX == 'true'
         uses: actions/download-artifact@v4
         with:
-          pattern: opensandbox-*-${{ github.run_id }}-${{ github.run_attempt }}
+          pattern: opensandbox-{sqlite,postgresql}-${{ github.run_id }}-${{ github.run_attempt }}
           path: .qa/artifacts/opensandbox
       - name: Download scheduled Daily baseline
         if: always() && env.COMPARE_NIGHTLY == 'true'
@@ -1218,7 +1218,7 @@ jobs:
           }
           rc=0
           if [[ "${COMPARE_OPENSANDBOX:-false}" == true ]]; then
-            if grep -q '^opensandbox-' .qa/baseline/artifacts.txt; then
+            if grep -Eq '^opensandbox-(sqlite|postgresql)-' .qa/baseline/artifacts.txt; then
               for db in sqlite postgresql; do
                 download_lane "opensandbox-$db" "opensandbox-$db" || rc=1
               done
@@ -1233,19 +1233,30 @@ jobs:
           exit "$rc"
       - name: Gate mixed load against the previous Daily
         if: always() && env.COMPARE_NIGHTLY == 'true'
+        env:
+          ALLOW_SERIES_START: ${{ github.event_name == 'schedule' && !vars.DAILY_PERFORMANCE_BASELINE_RUN_ID }}
+          OPENSANDBOX_RESULT: ${{ needs.opensandbox.result }}
         run: |
           set -euo pipefail
           mkdir -p .qa/performance
           status=0
+          series_args=()
+          if [[ "${ALLOW_SERIES_START:-false}" == true ]]; then series_args+=(--allow-series-start); fi
           compare_lane() {
             python -m tools.runners.endurance_baseline ".qa/baseline/$1" ".qa/artifacts/$1" \
-              --backend "$2" --hosted --output ".qa/performance/$2.json" >> "$GITHUB_STEP_SUMMARY" || status=1
+              --backend "$2" --hosted "${series_args[@]}" --output ".qa/performance/$2.json" >> "$GITHUB_STEP_SUMMARY" || status=1
           }
-          if [[ "${COMPARE_OPENSANDBOX:-false}" == true ]] && grep -q '^opensandbox-' .qa/baseline/artifacts.txt; then
+          # An older reference may predate OpenSandbox. Never promote a failed
+          # first pair just because there was nothing to compare it against.
+          if [[ "${COMPARE_OPENSANDBOX:-false}" == true && "${OPENSANDBOX_RESULT:-}" != success ]]; then
+            echo 'OpenSandbox did not pass. This Daily cannot supply a new baseline.' >> "$GITHUB_STEP_SUMMARY"
+            status=1
+          fi
+          if [[ "${COMPARE_OPENSANDBOX:-false}" == true ]] && grep -Eq '^opensandbox-(sqlite|postgresql)-' .qa/baseline/artifacts.txt; then
             for db in sqlite postgresql; do
               python -m tools.runners.endurance_baseline ".qa/baseline/opensandbox-$db" \
                 ".qa/artifacts/opensandbox/opensandbox-$db-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
-                --backend "$db" --box-backend opensandbox --hosted --output ".qa/performance/opensandbox-$db.json" \
+                --backend "$db" --box-backend opensandbox --hosted "${series_args[@]}" --output ".qa/performance/opensandbox-$db.json" \
                 >> "$GITHUB_STEP_SUMMARY" || status=1
             done
           fi

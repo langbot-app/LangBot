@@ -2,6 +2,7 @@
 
 import json
 import math
+import re
 from pathlib import Path
 from statistics import median
 
@@ -170,6 +171,10 @@ def _measure(root, phase, *, baseline):
         late = sum(duration / 2 <= row['elapsed'] < duration for row in rows)
         metrics['second_half_dispatch_rps'] = late / (duration / 2)
     metrics.update(_resources(directory, phase, count, elapsed, baseline=baseline))
+    # A new series must be usable as the next run's reference, even though
+    # there is no relative comparison to validate the metrics on this run.
+    for key, value in metrics.items():
+        _require(_valid(value, positive=True), f'invalid metric {key}')
     return metrics
 
 
@@ -183,7 +188,25 @@ def _limit(metric):
     return 'gc' if metric.endswith('gc_ms_per_ok') else 'p95'
 
 
-def compare_endurance(before, after, *, backend, box_backend='docker', profile=NIGHTLY, hosted=False):
+def _same_components(before, after):
+    """Only existing plugin versions and existing oracle file contents may change."""
+
+    def components(contract):
+        oracles = contract['oracle_sha256']
+        plugins = contract['plugins']
+        _require(
+            isinstance(oracles, dict) and all(re.fullmatch('[0-9a-f]{64}', v) for v in oracles.values()),
+            'invalid oracle',
+        )
+        _require(all(isinstance(v, str) and v for pair in plugins for v in pair), 'invalid plugin')
+        return set(oracles), [name for name, _ in plugins]
+
+    return components(before) == components(after)
+
+
+def compare_endurance(
+    before, after, *, backend, box_backend='docker', profile=NIGHTLY, hosted=False, allow_series_start=False
+):
     """A missing, failed or incompatible pair never counts as a pass."""
     result = dict(
         before=str(before),
@@ -209,6 +232,7 @@ def compare_endurance(before, after, *, backend, box_backend='docker', profile=N
             ids.append(identity)
         context = 'pair'
         _require(all(ids) and ids[0] != ids[1], 'missing or identical run IDs')
+        series_change = []
         if contracts[0] != contracts[1]:
             # Only report known field names, never values or arbitrary artifact keys.
             fields = (
@@ -224,8 +248,18 @@ def compare_endurance(before, after, *, backend, box_backend='docker', profile=N
                 'timing_contract',
                 'verified_runs',
             )
-            changed = [key for key in fields if contracts[0].get(key) != contracts[1].get(key)]
-            raise BaselineError('fingerprints differ: ' + (', '.join(changed) or 'other workload fields'))
+            before_contract, after_contract = contracts
+            differences = {
+                k
+                for k in before_contract.keys() | after_contract.keys()
+                if k not in before_contract or k not in after_contract or before_contract[k] != after_contract[k]
+            }
+            changed = [key for key in fields if key in differences]
+            if not (
+                allow_series_start and differences <= {'oracle_sha256', 'plugins'} and _same_components(*contracts)
+            ):
+                raise BaselineError('fingerprints differ: ' + (', '.join(changed) or 'other workload fields'))
+            series_change = changed
         for phase in phases:
             name = phase['name']
             context = f'baseline/{name}'
@@ -238,6 +272,9 @@ def compare_endurance(before, after, *, backend, box_backend='docker', profile=N
                     f'{name} delivered {new["delivery_ratio"]:.1%} of planned requests and achieved '
                     f'{attained:.1%} of target RPS including drain. A relative pass does not certify capacity.'
                 )
+            if series_change:
+                # Still validate the raw evidence for every phase on both sides.
+                continue
             for key, value in new.items():
                 if key not in old:
                     result['warnings'].append(
@@ -259,6 +296,14 @@ def compare_endurance(before, after, *, backend, box_backend='docker', profile=N
                 )
                 if short_gc and (item.get('change_ratio') or 0) > LIMITS['gc']:
                     result['warnings'].append(f'{name} Core GC cost increased in a short phase.')
+        if series_change:
+            result.update(status='BASELINE_ONLY', passed=False, changed_fields=series_change)
+            result['warnings'].append(
+                'Starting a new series after changes to '
+                + ', '.join(series_change)
+                + '. No relative performance verdict.'
+            )
+            return result
     except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError, OverflowError) as exc:
         # Never include raw artifact data or credentials in the CI summary.
         reason = str(exc) if isinstance(exc, BaselineError) else type(exc).__name__
