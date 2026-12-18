@@ -110,6 +110,17 @@ _PLUGIN_WORKER_STOP_TIMEOUT_SEC = 5.0
 _RECONCILE_APPLY_WINDOW = 16
 
 
+async def _await_worker_cleanup(operation: typing.Awaitable[typing.Any]) -> None:
+    """Treat a cancelled cleanup RPC like other best-effort transport failures."""
+    # Owner cancellation still propagates from gather. A cancelled child
+    # must not abort the remaining teardown or leave a draining slot behind.
+    (result,) = await asyncio.gather(operation, return_exceptions=True)
+    if isinstance(result, asyncio.CancelledError):
+        raise RuntimeError("Worker cleanup operation cancelled") from result
+    if isinstance(result, BaseException):
+        raise result
+
+
 def _next_restart_delay(delay: float, consecutive_failures: int) -> float:
     """Return the next supervisor backoff after one more unstable exit."""
 
@@ -1965,7 +1976,9 @@ class PluginManager:
             if handler is not None:
                 handler.cancel_inflight_messages_for_context(runtime.binding)
                 with contextlib.suppress(Exception):
-                    await handler.detach_plugin_slot(runtime.binding)
+                    await _await_worker_cleanup(
+                        handler.detach_plugin_slot(runtime.binding)
+                    )
             worker.slots.pop(runtime.binding, None)
             self.ops_metrics.shared_slot_detach_total += 1
             if handler is not None:
@@ -1993,9 +2006,9 @@ class PluginManager:
             handler.cancel_inflight_messages()
             self._mark_connection_expecting_eof(handler.conn)
             with contextlib.suppress(Exception):
-                await handler.shutdown_plugin()
+                await _await_worker_cleanup(handler.shutdown_plugin())
             with contextlib.suppress(Exception):
-                await handler.close()
+                await _await_worker_cleanup(handler.close())
             if handler in self.plugin_handlers:
                 self.plugin_handlers.remove(handler)
             worker.plugin_handler = None
@@ -2011,7 +2024,7 @@ class PluginManager:
             close = getattr(controller, "close", None)
             if close is not None:
                 with contextlib.suppress(Exception):
-                    await close()
+                    await _await_worker_cleanup(close())
             if worker.controller is controller:
                 worker.controller = None
         if not worker.slots:
@@ -2454,15 +2467,15 @@ class PluginManager:
             handler.cancel_inflight_messages()
             self._mark_connection_expecting_eof(handler.conn)
             try:
-                await handler.shutdown_plugin()
+                await _await_worker_cleanup(handler.shutdown_plugin())
             except Exception as exc:
                 logger.warning("Failed to notify revoked plugin worker: %s", exc)
             close = getattr(handler, "close", None)
             try:
                 if close is not None:
-                    await close()
+                    await _await_worker_cleanup(close())
                 else:
-                    await handler.conn.close()
+                    await _await_worker_cleanup(handler.conn.close())
             except Exception as exc:
                 logger.warning("Failed to close revoked plugin worker: %s", exc)
             finally:

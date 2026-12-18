@@ -1692,6 +1692,68 @@ async def test_cancelled_apply_finishes_worker_stop(
         await manager.shutdown_all_plugins()
 
 
+@pytest.mark.parametrize(
+    ("shared", "cancel_at"),
+    [
+        (False, "shutdown_plugin"),
+        (False, "close"),
+        (True, "shutdown_plugin"),
+        (True, "close"),
+        (True, "detach_plugin_slot"),
+        (True, "controller"),
+    ],
+)
+async def test_cancelled_apply_finishes_worker_stop_after_child_cancellation(
+    tmp_path, monkeypatch, shared, cancel_at
+):
+    _, manager = _manager(tmp_path)
+    package = _package()
+    binding = _binding("a", hashlib.sha256(package).hexdigest(), workspace_uuid="a")
+    mode = (
+        PluginExecutionMode.SHARED_CERTIFIED
+        if shared
+        else PluginExecutionMode.DEDICATED
+    )
+    monkeypatch.setattr(
+        manager.worker_launcher, "prepare_dependency_environment", _prepare_environment
+    )
+    monkeypatch.setattr(manager, "_schedule_shared_worker", lambda _: None)
+    monkeypatch.setattr(manager, "_schedule_installation_worker", lambda _: None)
+    await manager.apply_plugin_installation(
+        binding, artifact_package=package, execution_mode=mode
+    )
+    runtime = manager.installation_runtimes[binding]
+    runtime.state = "running"
+    runtime.ready_event.set()
+    handler = mock.Mock(
+        conn=None,
+        stdio_process=None,
+        detach_plugin_slot=mock.AsyncMock(),
+        shutdown_plugin=mock.AsyncMock(),
+        close=mock.AsyncMock(),
+    )
+    runtime.plugin_handler = handler
+    manager.plugin_handlers.append(handler)
+    if shared:
+        runtime.shared_worker.plugin_handler = handler
+    if cancel_at == "controller":
+        runtime.shared_worker.controller = SimpleNamespace(
+            close=mock.AsyncMock(side_effect=asyncio.CancelledError)
+        )
+    else:
+        getattr(handler, cancel_at).side_effect = asyncio.CancelledError
+    result = await asyncio.wait_for(
+        manager.apply_plugin_installation(binding, enabled=False, execution_mode=mode),
+        2,
+    )
+    assert result["state"] == "disabled"
+    assert not runtime.ready_event.is_set()
+    assert runtime.plugin_handler is None
+    assert handler not in manager.plugin_handlers
+    assert not manager.shared_workers
+    handler.close.assert_awaited_once()
+
+
 async def test_cancelled_remove_finishes_worker_revoke_before_propagating(
     tmp_path,
 ):
