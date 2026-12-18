@@ -1,0 +1,24 @@
+tests/e2e/test_codex_video_delivery.py
+  s_1dadf978820c0e::t_1a39423f68b135 19,200-201,204-206,217-225
+  s_1dadf978820c0e::t_3e308b470602fc 216,226-256,421,466
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "a0c77422d0e61ac386c687ff8d86ec17e1c29c90",
+  "prompts": {},
+  "sessions": {
+    "s_1dadf978820c0e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28329-a5cc-7982-b8a8-d6135695425f",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1a39423f68b135": 8,
+    "t_3e308b470602fc": 8
+  }
+}
