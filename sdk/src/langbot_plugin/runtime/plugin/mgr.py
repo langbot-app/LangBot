@@ -1815,20 +1815,29 @@ class PluginManager:
         self.ops_metrics.shared_slot_attach_total += 1
 
         def attach_done(completed: asyncio.Task[None]) -> None:
-            if worker.attach_tasks.get(runtime.binding) is completed:
+            owns_attach = worker.attach_tasks.get(runtime.binding) is completed
+            if owns_attach:
                 worker.attach_tasks.pop(runtime.binding, None)
             with contextlib.suppress(ValueError):
                 self.plugin_run_tasks.remove(completed)
+            current = (
+                owns_attach
+                and runtime.shared_worker is worker
+                and worker.plugin_handler is handler
+                and worker.slots.get(runtime.binding) is runtime
+                and self.context.is_current_installation_binding(runtime.binding)
+            )
+            exc: BaseException | None
             if completed.cancelled():
-                return
-            exc = completed.exception()
+                # A cancelled settings or slot RPC can end an otherwise live
+                # attach. No further registration will advance it from starting.
+                if not current or not runtime.enabled or self._is_closing():
+                    return
+                exc = RuntimeError("Shared plugin slot initialization cancelled")
+            else:
+                exc = completed.exception()
             if exc is not None:
-                if (
-                    runtime.shared_worker is worker
-                    and worker.plugin_handler is handler
-                    and worker.slots.get(runtime.binding) is runtime
-                    and self.context.is_current_installation_binding(runtime.binding)
-                ):
+                if current:
                     if runtime.plugin_container is not None:
                         self._binding_by_container_id.pop(
                             id(runtime.plugin_container),
@@ -1881,12 +1890,16 @@ class PluginManager:
         handler: runtime_plugin_handler_cls.PluginConnectionHandler,
         worker: SharedPluginWorkerRuntime,
     ) -> None:
-        if (
-            worker is None
-            or worker.plugin_handler is not handler
-            or worker.slots.get(runtime.binding) is not runtime
-            or not self.context.is_current_installation_binding(runtime.binding)
-        ):
+        def current() -> bool:
+            return (
+                worker is not None
+                and runtime.shared_worker is worker
+                and worker.plugin_handler is handler
+                and worker.slots.get(runtime.binding) is runtime
+                and self.context.is_current_installation_binding(runtime.binding)
+            )
+
+        if not current():
             return
         plugin_settings = await self.context.control_handler.call_action(
             RuntimeToLangBotAction.GET_PLUGIN_SETTINGS,
@@ -1896,12 +1909,7 @@ class PluginManager:
             },
             action_context=runtime.binding,
         )
-        if (
-            runtime.shared_worker is not worker
-            or worker.plugin_handler is not handler
-            or worker.slots.get(runtime.binding) is not runtime
-            or not self.context.is_current_installation_binding(runtime.binding)
-        ):
+        if not current():
             return
         installation_uuid = plugin_settings.get("installation_uuid")
         if (
@@ -1914,25 +1922,42 @@ class PluginManager:
             plugin_settings,
             timeout=None,
         )
-        if (
-            runtime.shared_worker is not worker
-            or worker.plugin_handler is not handler
-            or worker.slots.get(runtime.binding) is not runtime
-            or not self.context.is_current_installation_binding(runtime.binding)
-        ):
-            with contextlib.suppress(Exception):
-                await handler.detach_plugin_slot(runtime.binding)
-            return
-        container_data = await handler.get_plugin_slot_container(runtime.binding)
-        if (
-            runtime.shared_worker is not worker
-            or worker.plugin_handler is not handler
-            or worker.slots.get(runtime.binding) is not runtime
-            or not self.context.is_current_installation_binding(runtime.binding)
-        ):
-            with contextlib.suppress(Exception):
-                await handler.detach_plugin_slot(runtime.binding)
-            return
+        # The worker now owns a slot. A failed or cancelled lookup must roll
+        # it back before this lock allows another attach for the same binding.
+        published = False
+        try:
+            if not current():
+                return
+            container_data = await handler.get_plugin_slot_container(runtime.binding)
+            if not current():
+                return
+            self._publish_shared_slot(runtime, handler, container_data)
+            published = True
+        finally:
+            if not published:
+                try:
+                    # A cancelled cleanup RPC must not mask the original
+                    # lookup error. Caller cancellation still propagates.
+                    (result,) = await asyncio.gather(
+                        asyncio.wait_for(
+                            handler.detach_plugin_slot(runtime.binding),
+                            timeout=_PLUGIN_WORKER_STOP_TIMEOUT_SEC,
+                        ),
+                        return_exceptions=True,
+                    )
+                    if isinstance(result, BaseException):
+                        logger.warning("Shared slot rollback failed: %r", result)
+                except Exception:
+                    logger.warning(
+                        "Failed to roll back shared plugin slot", exc_info=True
+                    )
+
+    def _publish_shared_slot(
+        self,
+        runtime: PluginInstallationRuntime,
+        handler: runtime_plugin_handler_cls.PluginConnectionHandler,
+        container_data: dict[str, typing.Any],
+    ) -> None:
         plugin_container = runtime_plugin_container.PluginContainer.from_dict(
             container_data.get("plugin_container", container_data)
         )
