@@ -5698,6 +5698,22 @@ const zhHans = {
     dismiss: '关闭横幅',
   },
   workflows: {
+    batchModels: {
+      skipped: '跳过 {{count}} 个步骤',
+      unsupported: '不是支持的模型步骤',
+      unselected: '未选择目标模型',
+      configured: '已设置模型',
+      unchanged: '已使用此模型',
+      title: '统一工作流模型',
+      description: '选择目标模型，确认受影响的步骤后应用。',
+      scope: '范围',
+      all: '全部步骤',
+      empty: '仅未设置',
+      affected: '将修改 {{count}} 个步骤',
+      excluded: 'Agent、调用和移交步骤不会修改；未选择或相同模型的步骤会跳过。',
+      cancel: '取消',
+      apply: '应用',
+    },
     market: {
       title: '模板市场',
       hint: 'LangBot Space 上社区分享的现成工作流，选一个直接用',

@@ -160,6 +160,69 @@ async function openEditor(page: Page) {
   await page.waitForTimeout(800);
 }
 
+test('batch model changes undo once and survive save and reload', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  const calls = await mockWorkflow(page, {
+    nodes: [
+      step('msg', 'start', { type: 'message' }),
+      step(
+        'welcome',
+        'llm',
+        { model_uuid: 'old-model', reasoning: 'high' },
+        200,
+        200,
+      ),
+      step('second', 'classify', {}, 400, 200),
+      step('agent', 'agent', { model_uuid: 'agent-model' }, 600, 200),
+    ],
+    edges: [],
+  });
+  await openEditor(page);
+  await page.getByRole('button', { name: 'Set workflow models' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('combobox').click();
+  await page.getByRole('option', { name: /Valid Mock Model/ }).click();
+  await expect(dialog.getByText('Steps to change: 2')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await page.getByRole('button', { name: 'Set workflow models' }).click();
+  await dialog.getByRole('combobox').click();
+  await page.getByRole('option', { name: /Valid Mock Model/ }).click();
+  await expect(dialog.getByText('Steps to change: 2')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.getByRole('button', { name: 'Redo' }).click();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect
+    .poll(
+      () =>
+        calls.saved?.graph.nodes.find((node) => node.id === 'welcome')?.config
+          .model_uuid,
+    )
+    .toBe('llm-valid');
+  expect(
+    calls.saved?.graph.nodes.find((node) => node.id === 'welcome')?.config
+      .reasoning,
+  ).toBeUndefined();
+  expect(
+    calls.saved?.graph.nodes.find((node) => node.id === 'second')?.config
+      .model_uuid,
+  ).toBe('llm-valid');
+  expect(
+    calls.saved?.graph.nodes.find((node) => node.id === 'agent')?.config
+      .model_uuid,
+  ).toBe('agent-model');
+  await page.reload();
+  await expect(page.getByTestId('step-welcome')).toBeVisible();
+  await page.getByRole('button', { name: 'Set workflow models' }).click();
+  await page.getByRole('dialog').getByRole('combobox').click();
+  await page.getByRole('option', { name: /Valid Mock Model/ }).click();
+  await expect(
+    page.getByRole('dialog').getByText('Steps to change: 0'),
+  ).toBeVisible();
+});
+
 async function dragTo(page: Page, from: Locator, to: Locator) {
   const a = (await from.boundingBox())!;
   const b = (await to.boundingBox())!;
