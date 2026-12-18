@@ -88,8 +88,9 @@ def test_process_intervals_ignore_active_request_and_sampling(captured, monkeypa
     assert len(captured) == 2
 
 
+@pytest.mark.parametrize("dispatch_wait_ns", [250_000, 0])
 def test_shared_stage_boundary_stays_equal_across_a_wall_clock_gap(
-    monkeypatch, captured
+    monkeypatch, captured, dispatch_wait_ns
 ):
     """#3760: a deschedule while sampling the wall clock must not shift one stage."""
     perf_ns = [5_000_000_000]
@@ -116,7 +117,7 @@ def test_shared_stage_boundary_stays_equal_across_a_wall_clock_gap(
     )
 
     dispatched_at = perf_ns[0]
-    started = dispatched_at + 250_000
+    started = dispatched_at + dispatch_wait_ns
     validated = started + 125_000
     perf_ns[0] = validated + 10_000
 
