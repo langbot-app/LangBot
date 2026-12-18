@@ -1,0 +1,101 @@
+"""QQ official attachment downloads may only reach public HTTPS destinations."""
+
+from __future__ import annotations
+
+import base64
+import socket
+
+import aiohttp
+import aiohttp.resolver
+import pytest
+from aiohttp import web
+
+from langbot.pkg.utils import image, outbound_url
+from langbot.pkg.utils.outbound_url import UnsafeOutboundUrlError
+
+BODY = b'\x89PNG\r\n\x1a\nfixture'
+
+
+@pytest.mark.parametrize(
+    'url',
+    [
+        '',
+        'file:///etc/passwd',
+        'gopher://example.com/',
+        'http://multimedia.nt.qq.com.cn/download?appid=1',
+        'https://127.0.0.1/secret',
+        'https://[::1]/secret',
+        'https://10.0.0.1/secret',
+        'https://169.254.169.254/latest/meta-data/',
+        'https://100.100.100.200/latest/meta-data/',
+        'https://localhost/secret',
+    ],
+)
+async def test_qq_official_attachment_refuses_non_public_or_non_https_targets(url):
+    with pytest.raises(UnsafeOutboundUrlError):
+        await image.get_qq_official_image_base64(url, 'image/png')
+
+
+async def test_qq_official_attachment_refuses_a_name_resolving_inward(monkeypatch):
+    monkeypatch.setattr(
+        outbound_url.socket,
+        'getaddrinfo',
+        lambda *a, **k: [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('10.0.0.7', 443))],
+    )
+    with pytest.raises(UnsafeOutboundUrlError):
+        await image.get_qq_official_image_base64('https://cdn.example.com/image.png', 'image/png')
+
+
+async def test_qq_official_attachment_refuses_a_name_that_turns_inward_at_connect(monkeypatch):
+    # The pre-check saw a public address; the connector sees an internal one.
+    monkeypatch.setattr(image, 'assert_safe_outbound_url', lambda url, **kwargs: url)
+    with pytest.raises(UnsafeOutboundUrlError):
+        await image.get_qq_official_image_base64('https://localhost:9/image.png', 'image/png')
+
+
+async def serve(monkeypatch, handler):
+    application = web.Application()
+    application.router.add_route('*', '/{tail:.*}', handler)
+    runner = web.AppRunner(application)
+    await runner.setup()
+    site = web.TCPSite(runner, '127.0.0.1', 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]
+    base = f'http://127.0.0.1:{port}'
+    real = outbound_url.assert_safe_outbound_url
+
+    def allow_local(url, **kwargs):
+        if url.startswith(base):
+            return url
+        return real(url, **kwargs)
+
+    monkeypatch.setattr(image, 'assert_safe_outbound_url', allow_local)
+    # The local test server is on loopback, so use the default resolver here.
+    monkeypatch.setattr(image, 'PublicResolver', aiohttp.resolver.DefaultResolver)
+    return runner, base
+
+
+async def test_qq_official_attachment_follows_only_validated_redirects(monkeypatch):
+    async def handler(request):
+        if request.path == '/redirect':
+            return web.Response(status=302, headers={'Location': '/image.png'})
+        if request.path == '/internal':
+            return web.Response(status=302, headers={'Location': 'https://10.0.0.1/secret'})
+        if request.path == '/plain':
+            return web.Response(status=302, headers={'Location': 'http://multimedia.nt.qq.com.cn/x'})
+        if request.path == '/loop':
+            return web.Response(status=302, headers={'Location': '/loop'})
+        return web.Response(body=BODY, content_type='image/png')
+
+    runner, base = await serve(monkeypatch, handler)
+    try:
+        expected = 'data:image/png;base64,' + base64.b64encode(BODY).decode()
+        assert await image.get_qq_official_image_base64(base + '/redirect', 'image/png') == expected
+        with pytest.raises(UnsafeOutboundUrlError):
+            await image.get_qq_official_image_base64(base + '/internal', 'image/png')
+        with pytest.raises(UnsafeOutboundUrlError):
+            await image.get_qq_official_image_base64(base + '/plain', 'image/png')
+        with pytest.raises(ValueError, match='redirect limit'):
+            await image.get_qq_official_image_base64(base + '/loop', 'image/png')
+    finally:
+        await runner.cleanup()
