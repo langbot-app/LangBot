@@ -304,7 +304,7 @@ class DingTalkAdapter(DingTalkAPIMixin, abstract_platform_adapter.AbstractPlatfo
             content = bot_message.content
         if content:
             await self.bot.send_card_message(card_instance, card_instance_id, content, is_final)
-        if is_final and bot_message.tool_calls is None:
+        if is_final and not bot_message.tool_calls:
             self.card_instance_id_dict.pop(message_id)
             last_updates.pop(message_id, None)
             await self._send_attachments(message, message_source.source_platform_object.incoming_message)
