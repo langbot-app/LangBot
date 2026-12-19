@@ -23,7 +23,7 @@ spec:
         description: One of todo, in_progress, queued, submitting, running, failed, done.
     required: []
     additionalProperties: false
-  llm_prompt: List tasks created by the current sender in this conversation. Optionally filter by team or state.
+  llm_prompt: List tasks available to this sender, including status-only entries shared in this group. Optionally filter by team or state.
 execution:
   python:
     path: team.py

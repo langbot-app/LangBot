@@ -4434,6 +4434,9 @@
         <section><h3>${t('Handoff mode', '协作方式', '連携方法')}</h3>${strategy(team, false)}<small>${t('Applies to new assignments.', '切换后对新派发的任务生效。', '次の依頼から適用されます。')}</small></section>
         <section><h3>${t('Instructions', '小队指令', '指示')}</h3><p class="brief copy">${esc(team.instructions || t('No instructions yet', '暂未设置', '未設定'))}</p></section>
         </div><div>${suite(team)}
+        <section><h3>${t('Work group', '工作群', '作業グループ')}</h3>
+        <div class="lb-card box row between"><strong>${roomLabel(team.room_mode)}</strong>
+        ${btn('room', team.room_mode ? t('Reconfigure', '重新配置', '再設定') : t('Bind group', '绑定工作群', '設定'), '', 'edit')}</div></section>
         <section class="recentWork"><h3>${t('Recent work', '最近运行', '最近の実行')}</h3>${
           history
             .slice(0, 6)
@@ -4454,7 +4457,7 @@
           action(
             note.at,
             'notes',
-            `<strong>${note.source === 'member' ? esc(note.member) : note.source === 'tool' ? t('Agent tool', '智能体工具', 'エージェントツール') : person}</strong> ${note.review_requested ? '<span class="lb-badge">' + t('Leader review', '已提醒队长', '再確認') + '</span>' : ''} ${label ? '<small> · ' + esc(jobTitle(label)) + '</small>' : ''}<div class="comment copy">${esc(note.text)}</div>`,
+            `<strong>${note.source === 'member' ? esc(note.member) : note.source === 'tool' ? t('Agent tool', '智能体工具', 'エージェントツール') : person}</strong> ${note.recipient ? ' → ' + esc(agentFor(note.recipient)?.name || note.recipient) : ''} ${note.review_requested ? '<span class="lb-badge">' + t('Leader review', '已提醒队长', '再確認') + '</span>' : ''} ${label ? '<small> · ' + esc(jobTitle(label)) + '</small>' : ''}<div class="comment copy">${esc(note.text)}</div>`,
           );
         }
         for (const row of logs(c, j)) {
@@ -4586,6 +4589,7 @@
  ${prop(t('Assignee', '执行对象', '担当'), j ? resource('agent', j.member.id, j.member.name) : taskTarget(c))}
  ${c.team && (j || targetOf(c)?.kind !== 'team') ? prop(t('Team', '小队', 'チーム'), resource('team', c.team, teamFor(c)?.name)) : ''}
  ${!j ? prop(t('Calls', '调用次数', '呼び出し'), esc(c.call_count ?? logs(c).length) + ' / ' + esc(board.settings?.max_calls ?? 16)) : ''}
+ ${!j && c.progress_errors ? prop(t('Unconfirmed updates', '未确认送达的进度数', '未確認の進捗通知'), esc(c.progress_errors)) : ''}
  ${!j && c.notification ? prop(t('Chat notice', '会话通知', '会話に通知'), esc({ pending: t('Pending', '待发送', '待機中'), sent: t('Sent', '已发送', '送信済み'), disabled: t('Off', '未发送', '無効'), cancelled: t('Cancelled', '已取消', 'キャンセル済み'), unconfirmed: t('Unconfirmed', '待核实', '要確認') }[c.notification])) : ''}
  ${prop(t('Project', '项目', 'プロジェクト'), esc(c.project || '—'))}
  ${prop(t('Sandbox', '沙箱', 'サンドボックス'), sandboxLabel(c.sandbox_mode))}
@@ -4811,6 +4815,79 @@
         '">' +
         title +
         '</button>';
+      const roomLabel = (mode) =>
+        mode === 'multi'
+          ? t('One bot per Agent', '多机器人独立发言', '担当別のボット')
+          : mode === 'single'
+            ? t('One bot with role labels', '单机器人分角色发言', '役割表示付きの単一ボット')
+            : t('Off', '未绑定', '未設定');
+
+      async function roomDialog(team) {
+        if (busy || !team) return;
+        busy = true;
+        try {
+          const bots = await api('bots').catch(() => []);
+          const members = [...team.members].sort((a, b) => Number(b.id === team.leader) - Number(a.id === team.leader));
+          const labels = ['single', 'multi'];
+          if (team.room_mode) labels.push('off');
+          const language = team.notice_language || 'en';
+          const fields = `
+            <p class="muted">${t(
+              'Start tasks with the leader bot. Only names, task numbers and stages are posted. Use the same group for every bot.',
+              '在群里 @ 队长建卡派单。只同步成员名、任务号和进度。所有机器人必须加入同一个群。',
+              'リーダーボットに依頼します。メンバー名、番号、進捗のみ通知します。全ボットを同じグループに追加してください。',
+            )}</p>
+            ${team.room_mode ? '<p class="bad">' + t(
+              'Replacing the binding resets shared access. Re-enter all IDs. Existing cards will not be shared.',
+              '重新绑定会重置共享权限，需重新填写全部 ID，旧任务不会共享给新群。',
+              '再設定すると共有権限がリセットされます。全 ID を再入力してください。既存のタスクは共有されません。',
+            ) + '</p>' : ''}
+            <label class="lb-field">${t('Group mode', '发言方式', '通知方法')}
+              <select id="roomMode" name="mode" class="lb-select">${labels.map(k => option(k, roomLabel(k), team.room_mode || 'single')).join('')}</select>
+            </label>
+            <div id="roomConfig">
+            <label class="lb-field">${languageLabel()}<select name="lang" class="lb-select">
+              ${Object.entries(languageNames).map(([k, v]) => option(k, v, language)).join('')}</select></label>
+            ${bots.length ? '' : '<p class="bad">' + t('Enable bots and grant bot.read.', '请启用机器人并授予 bot.read 权限。', 'ボットを有効にして bot.read 権限を付与してください。') + '</p>'}
+            <small>${t('Use IDs as seen by each bot. Allowed users can check shared status and send corrections. Leave blank for the creator only.',
+              '按各机器人收到的群 ID 和用户 ID 填写。授权用户可查状态和提出修改，留空仅限原发起人通过队长操作。',
+              'ボットごとのグループ ID とユーザー ID を指定します。許可ユーザーは進捗確認と修正依頼が可能です。空欄は依頼者のみ。')}</small>
+            ${members.map((m, i) => `<fieldset class="lb-card box" style="min-width:0;margin:12px 0" data-route="${i}">
+              <legend>${esc(m.name)} · ${esc(m.role)}</legend>
+              <label class="lb-field">${t('Bot', '机器人', 'ボット')}
+              <select name="bot${i}" class="lb-select" required>${option('', t('Choose a bot', '选择机器人', '選択'), '')}
+              ${bots.map(b => option(b.id, b.name + ' · ' + b.adapter, '')).join('')}</select></label>
+              <label class="lb-field">${t('Group ID', '群 ID', 'グループ ID')}<input class="lb-input" name="group${i}" autocomplete="off" maxlength="200" required></label>
+              <label class="lb-field">${t('Allowed user IDs, comma separated', '授权用户 ID，用逗号分隔', '許可ユーザー ID（カンマ区切り）')}<input class="lb-input" name="users${i}" autocomplete="off"></label>
+            </fieldset>`).join('')}</div>`;
+          show(t('Work group', '工作群', '作業グループ'), fields, submit('room', t('Save', '保存', '保存'), true),
+            (_, data) => {
+              const routes = {};
+              if (data.mode !== 'off') {
+                const chosen = new Set();
+                members.slice(0, data.mode === 'single' ? 1 : members.length).forEach((m, i) => {
+                  const bot = data['bot' + i];
+                  if (chosen.has(bot)) throw Error(t('Use a different bot for each Agent.', '每个成员请选择不同的机器人。', '各担当に異なるボットを選択してください。'));
+                  chosen.add(bot);
+                  routes[m.id] = { bot, group: data['group' + i].trim(),
+                    users: data['users' + i].split(/[,，\n]/).map(x => x.trim()).filter(Boolean) };
+                });
+              }
+              return ['room', { id: team.id, mode: data.mode, routes, language: data.lang }];
+            });
+          const mode = $('roomMode');
+          mode.onchange = () => {
+            $('roomConfig').hidden = mode.value === 'off';
+            form.querySelectorAll('[data-route]').forEach((row, i) => {
+              row.disabled = row.hidden = mode.value === 'off' || (i > 0 && mode.value === 'single');
+            });
+          };
+          mode.onchange();
+        } finally {
+          busy = false;
+        }
+      }
+
       async function teamDialog(team) {
         if (busy || !board) return;
         busy = true;
@@ -4826,6 +4903,11 @@
             );
           const fields =
             catalogNote() +
+            (team?.room_mode ? '<p class="bad">' + t(
+              'Changing the leader or roster will unbind the work group.',
+              '更换队长或增删成员后需重新绑定工作群。',
+              'リーダーやメンバーを変更するとグループ設定が解除されます。',
+            ) + '</p>' : '') +
             '<label class="lb-field">' +
             t('Team name', '小队名称', 'チーム名') +
             '<input class="lb-input" name="name" required maxlength="80" value="' +
@@ -5395,6 +5477,10 @@
         }
         if (op === 'addTeam') {
           teamDialog(null);
+          return;
+        }
+        if (op === 'room') {
+          roomDialog(current());
           return;
         }
         if (op === 'editTeam') {

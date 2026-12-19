@@ -119,6 +119,7 @@ def worker_card(board, session, task):
 def followup_prompt(card):
     notes = [card['comments'][i] for i in card['pending_notes']]
     flow = card['flow']
+    names = {m['id']: m['name'] for m in [flow['planner']['member'], *flow['roster'].values()]}
     previous = card['attempts'][-1]['output'] if card['attempts'] else flow.get('summary', '')
     payload = {
         'task': f'AT-{card["number"]:03d}',
@@ -131,7 +132,14 @@ def followup_prompt(card):
         'previous': previous,
         'role': flow['planner']['member']['role'],
         'roster': [{'name': m['name'], 'role': m['role']} for m in flow['roster'].values()],
-        'comments': [{'text': n['text'], 'step': n.get('step', '')} for n in notes[-8:]],
+        'comments': [
+            {
+                'text': n['text'],
+                'step': n.get('step', ''),
+                'to': names.get(n.get('recipient'), 'team'),
+            }
+            for n in notes[-8:]
+        ],
     }
     return (
         'AgentTeam/FOLLOWUP/v1\nYou are the team leader. Re-evaluate the deliverable in light of the comments. '

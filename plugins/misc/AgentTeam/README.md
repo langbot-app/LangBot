@@ -63,3 +63,14 @@ In **Schedules**, create an isolated Agent task as a signed-in member. Choose an
 ## Development
 
 Install `requirements-dev.txt` in an isolated environment. Run `python -m pytest tests -q` and `lbp build` here. From the repository root on Linux, run `LANGBOT_PERMISSION_E2E=1 uv run pytest tests/manual/agent_team_board.py -q` for the installed-plugin test with a deterministic Runner.
+
+## Work groups (1.1)
+
+Group progress is off by default. Use a dedicated worker and matching Core, plugin runtime and SDK. Confirm the additional read-only `bot.read` capability and `bot.message.send`. Existing unbound teams keep their original notification behavior.
+
+1. In a test group, configure mention-only routes to tool-capable Agents. Give the leader the team discovery, creation, dispatch, status and comment tools. Give a member bot only discovery, status and comment tools. Require an explicit human instruction and task number for corrections. Ignore other bots.
+2. Open the team page and select **Work group → Bind group**. Select a single bot with role labels or a distinct enabled bot per Agent on one adapter. Enter the platform group ID as seen by each bot. All bots must be in the same intended group and able to send proactively. IDs may be app-specific. Verify them before saving. The plugin cannot prove two different IDs refer to the same physical group.
+3. Enter trusted user IDs per bot for shared status and corrections. These grant no right to read briefs, comments or results from someone else's card or to dispatch it. A blank list leaves the creator in control through the original bot. Use bot routing rules to restrict **creation** separately. Only the leader bot can start new group cards for this team.
+4. Ask the leader to create and dispatch a task. Mention a member bot with the AT number and a correction, or specify the role to the leader. The comment tool takes an optional exact member ID. The next eligible member turn and leader review receive the latest eight relevant comments. Running turns are immutable. Enable comment review for bounded leader follow-ups.
+
+Only new group cards dispatched through the tools send milestones. A binding enables these independently of ordinary final receipts. Only task numbers, names and fixed stages are sent automatically. Failed acknowledgements are counted, never automatically replayed. Changes to the roster or leader remove the binding. Rebinding uses new private coordinates and does not migrate previous cards. Disable the binding to stop further sharing. Private chats and board-only assignments never broadcast.

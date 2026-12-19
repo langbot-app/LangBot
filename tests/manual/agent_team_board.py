@@ -37,7 +37,7 @@ def test_agent_team_board(instance, tmp_path: Path):  # noqa: F811
             json={
                 'page_id': 'board',
                 'endpoint': '/' + action,
-                'method': 'GET' if action in ('board', 'agents', 'workflows') else 'POST',
+                'method': 'GET' if action in ('board', 'agents', 'workflows', 'bots') else 'POST',
                 'body': body,
             },
         )
@@ -97,6 +97,8 @@ def test_agent_team_board(instance, tmp_path: Path):  # noqa: F811
         time.sleep(0.5)
     else:
         pytest.fail(f'Missing Agent Team tools: {set(tool_names) - visible}')
+    bots = page('bots')
+    assert isinstance(bots, list) and all(set(bot) == {'id', 'name', 'adapter'} for bot in bots)
     for name in ('Writer', 'Editor', 'Leader', 'Intake'):
         request(
             '/api/v1/operations/agent.create',

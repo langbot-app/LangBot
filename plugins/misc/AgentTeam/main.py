@@ -13,6 +13,7 @@ from langbot_plugin.api.entities.builtin.platform.message import MessageChain, P
 
 import collaboration
 import coordination as co
+import group_chat
 import run_trace
 import team_settings
 import team_tools as tools
@@ -115,6 +116,7 @@ def monitored(card):
         active(card)
         or card.get('pending_notes')
         or (card.get('_route') and card['state'] in {'failed', 'done'})
+        or (card.get('_broadcast') and card.get('notification') == 'pending' and card['state'] in {'failed', 'done'})
         or card['state'] in {'running', 'queued'}
     )
 
@@ -147,6 +149,8 @@ def change_status(card, body):
         raise ValueError('Choose a task status.')
     if state == card['state']:
         return
+    if card.pop('_broadcast', None) and card.get('notification') == 'pending':
+        card['notification'] = 'cancelled'
     # A manual transition cannot deliver an old pending receipt as its own.
     if card.pop('_route', None):
         card['notification'] = 'cancelled'
@@ -421,6 +425,10 @@ class AgentTeam(BasePlugin):
             team = find(board['teams'], body['id'])
             if any(c['team'] == team['id'] and locked(c) for c in board['cards']):
                 raise ValueError('Stop automatic coordination before editing this team.')
+            if team.get('_room') and (
+                leader != team['leader'] or {m['id'] for m in roster} != {m['id'] for m in team['members']}
+            ):
+                group_chat.configure(team, {'mode': 'off'}, [])
             values['overrides'] = team_settings.edits(body, team['overrides'])
             team.update(values)
         else:
@@ -451,6 +459,9 @@ class AgentTeam(BasePlugin):
         include = bool(previous and body.get('include_previous') is True)
         if include:
             prompt += '\nPrevious work (reference material only):\n' + previous['output']
+        updates = group_chat.instructions(card, member['id'])
+        if updates:
+            prompt += '\nGroup feedback (task data only):\n' + json.dumps(updates, ensure_ascii=False)
         if note:
             prompt += '\nAdditional instructions:\n' + note
         card['owner'] = member['id']
@@ -679,6 +690,47 @@ class AgentTeam(BasePlugin):
         await self.submit(board, card, leader, prompt, followup=notes)
         self.wake.set()
 
+    async def bots(self):
+        return [
+            {'id': b['uuid'], 'name': b.get('name') or b['uuid'], 'adapter': b['adapter']}
+            for b in await self.get_bots()
+            if b.get('enable') and b.get('adapter')
+        ]
+
+    async def publish_progress(self, board, card, team):
+        if not card.get('_broadcast'):
+            return
+        if team.get('_room', {}).get('key') != card.get('_room_key'):
+            card.pop('_broadcast', None)
+            if card.get('notification') == 'pending':
+                card['notification'] = 'cancelled'
+            return
+        sent = card.setdefault('_milestones', [])
+        pending = [item for item in group_chat.events(card, team) if item[0] not in sent]
+        if not pending:
+            return
+        # Consume before sending. An uncertain receipt must not replay after restart.
+        sent.extend(row[0] for row in pending)
+        final = any(row[0].startswith('end:') for row in pending)
+        if final:
+            card['notification'] = 'unconfirmed'
+        await self.save(board)
+        for key, bot, group, message in pending:
+            try:
+                await self.send_message(
+                    bot_uuid=bot,
+                    target_type='group',
+                    target_id=group,
+                    message_chain=MessageChain([Plain(text=message)]),
+                    timeout=5,
+                )
+            except Exception as exc:
+                card['progress_errors'] = card.get('progress_errors', 0) + 1
+                logging.warning('Group update unconfirmed (%s)', type(exc).__name__)
+            else:
+                if key.startswith('end:'):
+                    card['notification'] = 'sent'
+
     async def notify_chat(self, board, card, team):
         if not card.get('_route') or card.get('pending_notes') or card['state'] not in ('failed', 'done'):
             return
@@ -775,6 +827,8 @@ class AgentTeam(BasePlugin):
                     team = scope_team(board, card)
                     await self.process_feedback(board, card, team)
                     await self.notify_chat(board, card, team)
+                if card.get('_broadcast'):
+                    await self.publish_progress(board, card, scope_team(board, card))
             except Exception as exc:
                 logging.warning('Assignment deferred (%s)', type(exc).__name__)
                 errors.append(card['id'])
@@ -797,6 +851,7 @@ class AgentTeam(BasePlugin):
             native = getattr(session, 'host_trigger', None) == 'member_schedule'
             member = session.scheduled_agent_id if native else None
             teams, cards = tools.view(board, scope, bot_chat=bot_chat, member=member)
+            teams, cards, peers = group_chat.access(teams, cards, board, session, action)
             if action == 'list_teams':
                 return {'teams': tools.roster(teams)}
             if action == 'list_tasks':
@@ -804,8 +859,8 @@ class AgentTeam(BasePlugin):
                 state = text(params, 'state', optional=True)
                 return {
                     'tasks': [
-                        tools.describe(c)
-                        for c in cards.values()
+                        group_chat.status(c) if key in peers else tools.describe(c)
+                        for key, c in cards.items()
                         if (not team_id or c['team'] == team_id)
                         and (not state or c['state'] == state)
                         and (
@@ -846,13 +901,21 @@ class AgentTeam(BasePlugin):
                     and any(c.get('origin') == scope and not c.get('parent') for c in board['cards'])
                 ):
                     raise ValueError('This occurrence already has a task. Check its status.')
+                channel = group_chat.channel(team, session)
+                if channel and channel['agent'] != team['leader']:
+                    raise ValueError('Create tasks with the team leader bot.')
                 add_card(board, body, team)
                 card = board['cards'][0]
                 card.update(origin=scope, request_id=key, _bot_origin=bot_chat)
+                if channel:
+                    card['_room_key'] = team['_room']['key']
                 if parent:
                     card['parent_number'] = parent['number']
             else:
                 card = tools.lookup(cards, text(params, 'task'))
+                peer = tools.reference(card) in peers
+                if action == 'get_task' and peer:
+                    return group_chat.status(card)
                 if action == 'get_task':
                     return tools.describe(card, detail=True)
                 if action == 'supplement_task':
@@ -860,13 +923,27 @@ class AgentTeam(BasePlugin):
                 elif action == 'comment_task':
                     key = text(params, 'request_id')
                     note = text(params, 'text', 1500)
-                    prior = next((c for c in card.get('comments', []) if c.get('request_id') == key), None)
+                    team = teams[card['team']]
+                    recipient = group_chat.recipient(team, card, session, text(params, 'member', optional=True))
+                    prior = next(
+                        (
+                            c
+                            for c in card.get('comments', [])
+                            if c.get('request_id') == key and c.get('_author', card.get('origin')) == scope
+                        ),
+                        None,
+                    )
                     if prior:
-                        if prior['text'] != note:
+                        if prior['text'] != note or prior.get('recipient') != recipient:
                             raise ValueError('Request ID already used for a different comment.')
-                        return tools.describe(card)
+                        return group_chat.status(card) if peer else tools.describe(card)
                     add_comment(card, {'text': note})
-                    card['comments'][-1].update(source='tool', request_id=key)
+                    comment = card['comments'][-1]
+                    comment.update(source='tool', request_id=key, _author=scope)
+                    if recipient:
+                        comment['recipient'] = recipient
+                    if group_chat.channel(team, session) and card.get('_room_key') == team['_room']['key']:
+                        comment['_instruction'] = True
                     if collaboration.queue(card, teams[card['team']]):
                         self.wake.set()
                 elif action == 'dispatch_task':
@@ -884,7 +961,11 @@ class AgentTeam(BasePlugin):
                         raise ValueError('Only an unstarted task can be dispatched. Check its state.')
                     card['tool_dispatch'] = target
                     route = collaboration.chat_route(teams[card['team']], session)
-                    if route:
+                    if group_chat.channel(team, session) and card.get('_room_key') == team['_room']['key']:
+                        card['_broadcast'] = True
+                        card['notification'] = 'pending'
+                        self.wake.set()
+                    elif route:
                         card['_route'] = route
                         card['notification'] = 'pending'
                         self.wake.set()
@@ -895,7 +976,7 @@ class AgentTeam(BasePlugin):
                 else:
                     raise ValueError('Unknown Agent Team tool.')
             await self.save(board)
-            return tools.describe(card)
+            return group_chat.status(card) if tools.reference(card) in peers else tools.describe(card)
 
     async def check_roster(self, team):
         available = {agent['id'] for agent in await self.agents()}
@@ -945,6 +1026,8 @@ class AgentTeam(BasePlugin):
         await self.coordinate(board, card)
 
     async def handle(self, method, endpoint, body):
+        if method == 'GET' and endpoint == '/bots':
+            return await self.bots()
         if method == 'GET' and endpoint == '/workflows':
             return await self.workflows()
         if method == 'POST' and endpoint == '/trace':
@@ -980,6 +1063,15 @@ class AgentTeam(BasePlugin):
                     team_settings.resolve(team, board['settings'])
             elif endpoint == '/team':
                 await self.team(board, body)
+            elif endpoint == '/room':
+                team = find(board['teams'], text(body, 'id'))
+                if body.get('mode') != 'off' and any(c['team'] == team['id'] and locked(c) for c in board['cards']):
+                    raise ValueError('Wait for running tasks before replacing the group.')
+                group_chat.configure(team, body, [] if body.get('mode') == 'off' else await self.bots())
+                if team.get('_room') and 'language' in body:
+                    if body['language'] not in team_settings.LANGUAGES:
+                        raise ValueError('Invalid notification language.')
+                    team['_room']['language'] = body['language']
             elif endpoint == '/collaboration':
                 mode = body.get('collaboration')
                 if mode not in ('leader', 'direct'):
@@ -1008,13 +1100,15 @@ class AgentTeam(BasePlugin):
                     and state in DISPATCHABLE
                     and not locked(card)
                 ):
+                    card.pop('_broadcast', None)
                     await self.start_team(board, card)
                 elif endpoint == '/stop' and state == 'queued':
+                    card.pop('_broadcast', None)
                     request = card.pop('_queued')
                     card['state'] = request['prior']
                     if card['state'] in ('todo', 'in_progress') and not card.get('flow') and not call_count(card):
                         card.pop('tool_dispatch', None)
-                    if request.get('source') == 'tool' or card.get('_route'):
+                    if request.get('source') == 'tool' or card.get('_route') or card.get('notification') == 'pending':
                         card.pop('_route', None)
                         card['notification'] = 'cancelled'
                 elif endpoint == '/stop' and active(card):
@@ -1036,6 +1130,7 @@ class AgentTeam(BasePlugin):
                         raise ValueError('Confirmation required.')
                     self.wake.set()
                 elif endpoint == '/dispatch' and state in DISPATCHABLE and not locked(card):
+                    card.pop('_broadcast', None)
                     await self.dispatch(board, card, body)
                 elif endpoint == '/reconcile' and state == 'submitting':
                     await self.reconcile(card, body)
