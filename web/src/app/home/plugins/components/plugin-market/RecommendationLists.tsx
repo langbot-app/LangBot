@@ -69,7 +69,7 @@ function pluginToVO(
 function RecommendationListRow({
   list,
   tagNames,
-  onInstall,
+  onPreview,
   installDisabled,
   installDisabledTooltip,
   isLast,
@@ -77,7 +77,7 @@ function RecommendationListRow({
 }: {
   list: RecommendationList;
   tagNames: Record<string, string>;
-  onInstall: (cardVO: PluginMarketCardVO) => void;
+  onPreview: (cardVO: PluginMarketCardVO) => void;
   installDisabled?: boolean;
   installDisabledTooltip?: string;
   isLast: boolean;
@@ -284,7 +284,7 @@ function RecommendationListRow({
             key={plugin.author + ' / ' + plugin.name}
             cardVO={pluginToVO(plugin, t, installedIndex)}
             tagNames={tagNames}
-            onInstall={onInstall}
+            onPreview={onPreview}
             installDisabled={installDisabled}
             installDisabledTooltip={installDisabledTooltip}
           />
@@ -300,14 +300,14 @@ function RecommendationListRow({
 export function RecommendationLists({
   lists,
   tagNames,
-  onInstall,
+  onPreview,
   installDisabled,
   installDisabledTooltip,
   installedIndex,
 }: {
   lists: RecommendationList[];
   tagNames: Record<string, string>;
-  onInstall: (cardVO: PluginMarketCardVO) => void;
+  onPreview: (cardVO: PluginMarketCardVO) => void;
   installDisabled?: boolean;
   installDisabledTooltip?: string;
   installedIndex?: Map<string, InstalledExtensionEntry>;
@@ -321,7 +321,7 @@ export function RecommendationLists({
           key={list.uuid}
           list={list}
           tagNames={tagNames}
-          onInstall={onInstall}
+          onPreview={onPreview}
           installDisabled={installDisabled}
           installDisabledTooltip={installDisabledTooltip}
           isLast={index === lists.length - 1}

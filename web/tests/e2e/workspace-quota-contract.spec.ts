@@ -285,15 +285,65 @@ for (const source of ['local', 'cloud_projection'] as const) {
     ).toBeEnabled();
     for (const name of cards) {
       const card = page.getByRole('button', {
-        name: `Install ${name}`,
+        name: `View Details: ${name}`,
         exact: true,
       });
       await expect(card).toHaveAttribute('aria-disabled', 'false');
       await card.click();
-      await expect(page.getByRole('dialog')).toBeVisible();
-      await page.keyboard.press('Escape');
+      const preview = page.getByRole('dialog', { name, exact: true });
+      await expect(preview).toContainText(`${name} description`);
+      await preview
+        .getByRole('button', { name: 'Install', exact: true })
+        .click();
+      const confirmation = page.getByRole('dialog', { name: /^Install / });
+      await confirmation.getByRole('button', { name: 'Cancel' }).click();
       await expect(page.getByRole('dialog')).toHaveCount(0);
     }
     expect(installationPosts).toEqual([]);
   });
 }
+
+test('marketplace skill requires explicit confirmation after preview', async ({
+  page,
+}) => {
+  const { installationPosts } = await installQuotaFixtures(
+    page,
+    'local',
+    unlimited,
+  );
+  const installs: unknown[] = [];
+  await page.route('**/api/v1/plugins/install/marketplace', (route) => {
+    installs.push(route.request().postDataJSON());
+    return route.fulfill({ json: { code: 0, data: { task_id: 42 } } });
+  });
+  await page.goto('/home/add-extension');
+  await page.getByText('Grid skill', { exact: true }).click();
+  const preview = page.getByRole('dialog', { name: 'Grid skill', exact: true });
+  await expect(preview).toContainText('quota-qa/grid-skill');
+  await expect(preview).toContainText('1.0.0');
+  await expect(
+    preview.getByRole('link', { name: 'LangBot Space' }),
+  ).toHaveAttribute(
+    'href',
+    'https://space.langbot.app/market/quota-qa/grid-skill',
+  );
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const card = page.getByRole('button', { name: 'View Details: Grid skill' });
+  await expect(card).toBeFocused();
+  await page.keyboard.press('Space');
+  await preview.getByRole('button', { name: 'Install', exact: true }).click();
+  const confirm = page.getByRole('button', { name: 'Confirm', exact: true });
+  await expect(confirm).toBeVisible();
+  expect(installationPosts).toEqual([]);
+  await confirm.click();
+  await expect
+    .poll(() => installs)
+    .toEqual([
+      {
+        plugin_author: 'quota-qa',
+        plugin_name: 'grid-skill',
+        plugin_version: '1.0.0',
+      },
+    ]);
+});
