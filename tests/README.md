@@ -26,6 +26,8 @@ then quote the full ID including brackets.
 | RAG context | `tests/e2e/test_local_runner_fake_provider.py::test_local_runner_retrieves_authorized_rag_context_through_host_action` | The fake knowledge base receives the expected query and the retrieved text reaches the model. |
 | Customer support | `tests/e2e/test_knowledge_customer_journey.py` | Revise a returns policy and verify the evidence reaching the scripted model through automatic lookup and AgenticRAG. Uses LocalAgent, LangRAG and AgenticRAG with no vector store. |
 | Shared provider concurrency | `tests/e2e/test_local_runner_fake_provider.py::test_local_runner_shared_provider_counts_and_group_history` | Token counts overlap, eight conversations retain their own history across two turns, and all 16 runs complete. |
+| Scheduled external replies | `tests/e2e/test_external_runners_protocol_e2e.py::test_scheduled_conversation --required-suite external_runner_protocol` | Dify, Coze and n8n receive a group task or continue a private chat. Match the outbound instruction, user, persisted Run and one signed callback. Requires the wheelhouse below. |
+| Adapter delivery | `tests/unit_tests/platform/test_line_eba_adapter.py tests/unit_tests/platform/test_openclaw_weixin_client.py tests/unit_tests/platform/test_telegram_eba_adapter.py` | LINE acknowledges before a listener finishes and pushes to the intended user. Weixin retries the endpoint returned on the wire. Telegram keeps ordinary replies in their group and forum replies in their topic. |
 | Signed HTTP Bot | `tests/e2e/test_runner_plugin_runtime.py::test_http_bot_plugin_lifecycle` | Check routing, plugin enablement and the reply from the installed QA Runner. |
 | LocalAgent commands | `tests/e2e/test_local_agent_commands.py::test_session_model_and_retry` | Check the selected model and exactly one extra request on retry. |
 | Embedding and memory | `tests/e2e/test_longterm_memory_processor.py::test_local_agent_memory_tools_without_pipeline` | Verify memory after restarting Core using deterministic HTTP embeddings. |
@@ -51,6 +53,12 @@ checkout with `plugins/`, loopback and access to plugin wheels. For offline runs
 A skip leaves the behavior unverified. For broader acceptance, choose the
 [cross-component suite](../dev-docs/CROSS_COMPONENT_TESTING.md) or use the
 [regression tools](../tools/README.md) for workloads and fault injection.
+
+### External Runner inputs and scheduled delivery
+
+In `plugins/Runner/`, run `python -m pytest tests/test_external_schedule.py tests/test_input_attachment_refs.py::test_host_image_upload` with the Runner test environment. The Runner workflow exercises these contracts on both the released and in-tree SDK, including changes limited to a community Runner. The image tests distinguish an older Host's inline payload from a newer Host's original attachment read by reference.
+
+For the installed-plugin checks, follow [External Runner protocols](../.github/workflows/external-runner-protocol.yml) to prefetch the wheelhouse. Set `LANGBOT_PLUGIN_WHEELHOUSE` to its absolute path and `LANGBOT_EXTERNAL_RUNNER_PROTOCOL_E2E=1`. Run the scheduled target above from the repository root. It starts Core, Runtime and loopback protocol simulators. Affected PRs run the six required scheduled conversations. Daily runs the full protocol file once with the same obligations and records coverage. A missing, skipped or failed scheduled case fails the selected job.
 
 ## Quality Gate Layers
 

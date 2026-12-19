@@ -194,6 +194,8 @@ class RepositoryTests(unittest.TestCase):
                     'src/langbot/pkg/agent/**',
                     'src/langbot/pkg/box/**',
                     'src/langbot/pkg/pipeline/**',
+                    'src/langbot/pkg/schedule/**',
+                    'src/langbot/pkg/platform/schedule_*.py',
                     'src/langbot/pkg/storage/**',
                 },
                 'plugins-knowledgeengine-shared-tests.yml': {

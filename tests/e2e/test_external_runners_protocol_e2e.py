@@ -145,6 +145,7 @@ def deployment():
             env['LANGBOT_PROTOCOL_COVERAGE_DIR'] = str(coverage_root)
             bootstrap = WORKER_COVERAGE + HOST_RUNTIME
         env['SPACE__DISABLE_TELEMETRY'] = 'true'
+        env['LITELLM_LOCAL_MODEL_COST_MAP'] = 'True'
         create_test_directories(work)
         with patch.dict(os.environ, env, clear=True):
             config_path = create_minimal_config(work, port=port)
@@ -566,9 +567,11 @@ def protocol_route(deployment, case, mode, overrides=None, *, command_settings=N
             agent_config=agent_config,
         )
         offsets = {work / name: (work / name).stat().st_size for name in SERVICE_LOGS}
-        with contextlib.closing(sqlite3.connect(work / 'data/langbot.db')) as db:
-            yield client, bot, runner, db, directory
-        write_log_slices(case, offsets)
+        try:
+            with contextlib.closing(sqlite3.connect(work / 'data/langbot.db')) as db:
+                yield client, bot, runner, db, directory
+        finally:
+            write_log_slices(case, offsets)
 
 
 def wait_for(predicate, label):
@@ -727,6 +730,88 @@ def test_inbound_attachment(deployment, mode):
         reply, ingress = chat(client, bot, 'ATTACHMENT_PROBE', image=deployment[5] + '/assets/probe.png')
         assert 'ATTACHMENT_OK' in reply
         terminal_conversation(db, bot, runner, ingress, 'completed')
+
+
+SCHEDULED_CHAT_PATHS = {'dify': '/dify/v1/chat-messages', 'coze': '/coze/v3/chat', 'n8n': '/n8n/webhook'}
+
+
+def check_scheduled_request(mode, events, instruction):
+    """Inspect the actual turn sent to the vendor, independently of its simulated answer."""
+    (body,) = [e['body'] for e in events if e['method'] == 'POST' and e['path'] == SCHEDULED_CHAT_PATHS[mode]]
+    assert body['user' if mode == 'dify' else 'user_id']
+    if mode == 'dify':
+        assert body['query'] == instruction
+    elif mode == 'coze':
+        assert body['additional_messages'] == [{'role': 'user', 'content': instruction, 'content_type': 'text'}]
+    else:
+        assert body['chatInput'] == body['message'] == body['user_message_text'] == instruction
+
+
+@pytest.mark.parametrize(
+    'mode,with_history',
+    [
+        pytest.param(
+            mode,
+            with_history,
+            id=f'{mode}-history' if with_history else mode,
+            marks=pytest.mark.contract(f'schedule_{mode}_{"history" if with_history else "new"}'),
+        )
+        for with_history in (False, True)
+        for mode in SCHEDULED_CHAT_PATHS
+    ],
+)
+def test_scheduled_conversation(deployment, mode, with_history):
+    """An installed Runner can start a group conversation or continue a private one on a timer."""
+    from tests.e2e.test_scheduled_tasks_e2e import INTERVAL, SCHEDULES, _terminal_run
+
+    vendor = deployment[6]
+    case = mode + ('-schedule-history' if with_history else '-schedule')
+    _, key, marker = PLUGINS[mode]
+    target_type = 'person' if with_history else 'group'
+    config = {'user-id-source': 'legacy-session'}
+    with protocol_route(deployment, case, mode, config) as (client, bot, runner, db, _):
+        start = len(vendor.snapshot())
+        if with_history:
+            reply, ingress = chat(client, bot, 'history-seed')
+            assert marker in reply, reply
+            terminal_conversation(db, bot, runner, ingress, 'completed')
+            session = saved_session(db, runner, bot, key)
+
+        scheduled_start = len(vendor.snapshot())
+        instruction = ('SIM_NDJSON ' if mode == 'n8n' else '') + f'汇总今天的工单 {bot}'
+        answer = 'N8N_STREAM_OK' if mode == 'n8n' else marker
+        target_id = f'session-{bot}'
+        action = {
+            'type': 'conversation',
+            'bot_uuid': bot,
+            'target': {'target_type': target_type, 'target_id': target_id},
+            'processor': {'mode': 'route'},
+            'instruction': instruction,
+            'allow_skip': False,
+        }
+        task_id = api(client.post(SCHEDULES, json={**INTERVAL, 'name': case, 'action_spec': action}))['uuid']
+        url = f'{SCHEDULES}/{task_id}'
+        try:
+            run_id = api(client.post(url + '/trigger'))['uuid']
+            run = _terminal_run(client, {}, task_id, run_id)
+            assert run['status'] == 'completed' and run['agent_run_id'], run
+            assert db.execute(
+                'SELECT status, conversation_id FROM agent_run WHERE run_id=? AND bot_id=? AND runner_id=?',
+                (run['agent_run_id'], bot, runner),
+            ).fetchall() == [('completed', f'{target_type}_{target_id}')]
+            check_scheduled_request(mode, vendor.snapshot()[scheduled_start:], instruction)
+            assert run['result_summary'] == answer, run
+            delivered = callback(vendor, case, bot, answer)
+            assert delivered['reply_to'] == '' and delivered['stream'] is False, delivered
+            assert delivered['message'] == [{'type': 'Plain', 'text': answer}]
+        finally:
+            api(client.delete(url))
+
+        events = vendor.snapshot()[start:]
+        if with_history:
+            # The scheduled turn must use the same upstream user and conversation as the original chat.
+            check_vendor(mode, events, session)
+        assert [e['body'] for e in events if e['path'] == '/callback/' + case] == [delivered]
 
 
 @pytest.mark.parametrize('app', ['workflow', 'chatflow'])

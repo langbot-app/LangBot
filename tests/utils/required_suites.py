@@ -76,6 +76,9 @@ REQUIRED_CONTRACTS = {
     },
     'shared_provider_concurrency': {'shared_provider_concurrency'},
     'security': {'debug_exec_absent', 'debug_route_absent'},
+    'external_runner_protocol': {
+        f'schedule_{runner}_{turn}' for runner in ('dify', 'coze', 'n8n') for turn in ('new', 'history')
+    },
     'compiled_cli': {'cli_http'},
     'plugin_identity': {'dify_identity', 'n8n_identity', 'coze_identity', 'tbox_identity'},
     'seekdb': {'vector_round_trip', 'hybrid_relevance'},
