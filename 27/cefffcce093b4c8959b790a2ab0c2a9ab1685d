@@ -1,0 +1,123 @@
+tests/daily/test_postgres_refresh.py
+  s_e34f9e031ec474::t_b4701a53d1903f 25
+  s_e34f9e031ec474::t_754a45d04655ae 1-20,26-81
+  s_e34f9e031ec474::t_42715ca7b1b605 21-24
+tests/daily/test_public_journeys.py
+  s_e34f9e031ec474::t_0fbc41673e4782 3,95,108-109,151-153,166-167,188,192,208-209
+  s_e34f9e031ec474::t_42715ca7b1b605 41-44,53-59,93-94,96-97,118,120-145,160-165,168-169,182,184
+  s_e34f9e031ec474::t_3fd3fa9c0b83f2 154-159,183
+  s_e34f9e031ec474::t_abdd9c89f68ce3 1-2,4-5,7-38,40,45-52,60-72,74-76,82-83,88-92,98-103,105,110,116-117,119,146-150,170-181,185
+  s_e34f9e031ec474::t_1b6d8a32284949 6,104,106-107,111-115,186-187,189-191,193-198,202-207,210-212
+  s_e34f9e031ec474::t_b4701a53d1903f 39,73,77-81,84-87
+  s_e34f9e031ec474::t_92983981685589 199-201
+tests/e2e/utils/qa_runner_plugin.py
+  s_e34f9e031ec474::t_3fd3fa9c0b83f2 151-152
+tests/e2e/utils/external_runner_simulators.py
+  s_e34f9e031ec474::t_4c8f5b503ee6f0 576,676
+pytest.ini
+  s_e34f9e031ec474::t_754a45d04655ae 41-42
+tests/unit_tests/persistence/test_remove_think_runner_only_migration.py
+  s_e34f9e031ec474::t_42715ca7b1b605 48-53
+web/playwright.runner-runtime.config.ts
+  s_e34f9e031ec474::t_abdd9c89f68ce3 10-11,13-14,22
+tests/unit_tests/persistence/test_bot_message_policy_migration.py
+  s_e34f9e031ec474::t_42715ca7b1b605 273-278
+.github/workflows/test-migrations.yml
+  s_e34f9e031ec474::t_d4f5a8f4e7b37c 108,130-131,134-139,141-144,146-150
+  s_e34f9e031ec474::t_fd1fcf4b1b43eb 104,132-133,140,145
+web/tests/e2e/runner-real-runtime.spec.ts
+  s_e34f9e031ec474::t_b4701a53d1903f 2,18
+tests/unit_tests/persistence/test_resource_urls.py
+  s_e34f9e031ec474::t_754a45d04655ae 356,403
+  s_e34f9e031ec474::t_42715ca7b1b605 116-121
+.github/workflows/daily-journeys.yml
+  s_e34f9e031ec474::t_ac6e6cacaa75c5 127-161
+.github/workflows/run-tests.yml
+  s_e34f9e031ec474::t_d4f5a8f4e7b37c 9-12,450,535,537-556,558-564
+  s_e34f9e031ec474::t_fd1fcf4b1b43eb 490,536,557
+  s_e34f9e031ec474::t_771cebf2a6599b 565
+tests/e2e/utils/process_manager.py
+  s_e34f9e031ec474::t_97c38ff64374c7 186,202
+tools/tests/test_long_soak_workflow.py
+  s_e34f9e031ec474::t_3d28185845bb10 99-100,112-114,116-117,127-133,136-138,140,152-159,161-174,176-180,182,184-185,192-195,202-203,205-211,213
+  s_e34f9e031ec474::t_7686ddcf312e03 118-126,134-135,139,141-143,145-150,160,175,181,183,186-191,196-201,204,212,236
+  s_e34f9e031ec474::t_47b83c56411eed 215-219,222-228
+  s_e34f9e031ec474::t_00dea3da487ac8 5,9,83-88,144,151,214,229-235,237-250
+  s_e34f9e031ec474::t_65eda7b6f3ac8b 220-221
+.github/workflows/daily-endurance.yml
+  s_e34f9e031ec474::t_d4f5a8f4e7b37c 61
+tests/e2e/test_artifact_lifecycle_soak.py
+  s_e34f9e031ec474::t_dc2232e75b96f8 947-949
+  s_e34f9e031ec474::t_af0d48516e3697 587-598,935-946
+tools/runners/long_soak_engine.py
+  s_e34f9e031ec474::t_03ae0e1ca3af3f 33-34,36,38-42,49-51,57,73,76,189-190,195,200-201
+  s_e34f9e031ec474::t_7686ddcf312e03 43-48,65,79-84,104-108,125-126,128-133,139-142,181-185,196-199,226-231
+  s_e34f9e031ec474::t_396e0a49d9a217 11-12,31-32,59-64,66-72,74-75,77-78,85-90,93-97,99-100,103,109-110,113-124,134-138,143,168-174,222-223,225,232-234,236-237
+  s_e34f9e031ec474::t_47b83c56411eed 7,35,37,52-56,58,91-92,98,101-102,111-112,127
+tests/manual/agent_team_memory.py
+  s_e34f9e031ec474::t_f4b678b7bf59b2 143-150,177
+  s_e34f9e031ec474::t_c4c5d3d4da13c5 152
+  s_e34f9e031ec474::t_fe88efa91315a1 70,83-87,108-138,142,153-170,176,180-181
+tests/daily/test_rag_quality.py
+  s_e34f9e031ec474::t_daf29a6155eb6d 87
+  s_e34f9e031ec474::t_b3d25b2bbd0c70 12,31-32,57-78,83-86,90,97,106-107,118,132,138,141
+tools/runners/long_soak.py
+  s_e34f9e031ec474::t_6540614dd94f02 5,14-19,22-26,28-30,34-39
+  s_e34f9e031ec474::t_7686ddcf312e03 27,32-33
+  s_e34f9e031ec474::t_47b83c56411eed 20-21,31
+tests/integration/persistence/test_media_reference_postgres.py
+  s_e34f9e031ec474::t_92983981685589 42-47,62-64
+tools/docs/regression.md
+  s_e34f9e031ec474::t_ac6e6cacaa75c5 761,763
+  s_e34f9e031ec474::t_18c99a0ba789f9 780-787
+  s_e34f9e031ec474::t_8ad86748050a9a 762,764-765,767-779,799-806
+tests/utils/required_suites.py
+  s_e34f9e031ec474::t_754a45d04655ae 99,108,126-132
+  s_e34f9e031ec474::t_42715ca7b1b605 102-107,137-139
+  s_e34f9e031ec474::t_abdd9c89f68ce3 90-95,98,122
+  s_e34f9e031ec474::t_d4f5a8f4e7b37c 123
+  s_e34f9e031ec474::t_1b6d8a32284949 100-101
+  s_e34f9e031ec474::t_0fbc41673e4782 96-97
+  s_e34f9e031ec474::t_7c5699b9dc2571 114-121
+tests/e2e/test_external_runners_protocol_e2e.py
+  s_e34f9e031ec474::t_97c38ff64374c7 205-206
+  s_e34f9e031ec474::t_6ea392c5b1d32d 561-563
+  s_e34f9e031ec474::t_42dabaf3812c6a 770,776,781-786,791-792,798-802,847,851-857,859,862-863
+  s_e34f9e031ec474::t_5d0792000387a4 276-278,285-286,586
+  s_e34f9e031ec474::t_85733623904e1f 324,329-333,343-344,774,777-780,796,804-808,810-813,836,845-846,848-849
+  s_e34f9e031ec474::t_828587fa27e229 86-88
+  s_e34f9e031ec474::t_4c8f5b503ee6f0 409-413,424-428,430-433,858,860-861
+scripts/gates/check_regression_history.py
+  s_e34f9e031ec474::t_3dc6cdf7c1b9bb 72-77
+web/tests/runner-onboarding.ts
+  s_e34f9e031ec474::t_b4701a53d1903f 3
+  s_e34f9e031ec474::t_abdd9c89f68ce3 1-2,4-25
+tests/manual/fixtures/team_memory_runner.py
+  s_e34f9e031ec474::t_f4b678b7bf59b2 5,34,45,47,57-58
+  s_e34f9e031ec474::t_fe88efa91315a1 38,48-49,55-56,59-60,73
+tools/tests/test_daily_journeys.py
+  s_e34f9e031ec474::t_92983981685589 55
+  s_e34f9e031ec474::t_42715ca7b1b605 44-48
+  s_e34f9e031ec474::t_ac6e6cacaa75c5 59-66
+  s_e34f9e031ec474::t_fd1fcf4b1b43eb 51-54
+  s_e34f9e031ec474::t_d4f5a8f4e7b37c 37-43,49-50,56-58
+web/tests/daily/public-journeys.spec.ts
+  s_e34f9e031ec474::t_abdd9c89f68ce3 1,3-6,12-28
+  s_e34f9e031ec474::t_b4701a53d1903f 2,7-11
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "27cefffcce093b4c8959b790a2ab0c2a9ab1685d",
+  "prompts": {},
+  "sessions": {
+    "s_e34f9e031ec474": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28d04-eff2-7f73-a005-c8500ede84c2",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
