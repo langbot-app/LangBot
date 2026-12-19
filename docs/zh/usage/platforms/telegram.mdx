@@ -52,6 +52,8 @@ icon: "/images/platforms/telegram.svg"
 
 流式文本在 Telegram 中通过持续更新消息展示；附件在结束时单独发送。生成文件必须使用处理器提供的附件输出机制，不能只返回沙盒路径。Telegram 无法作为照片处理的图片会尝试以文件发送，便于保留原始内容。
 
+如果最终回复包含多段文本，第一段会更新原消息，其余各段按顺序单独发送。
+
 ![真实群聊验收：Agent 识别图片、读取文件并返回文件和生成的图片。](/images/telegram/agent-group-media.jpg)
 
 ## 其他事件
