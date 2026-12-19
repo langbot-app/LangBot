@@ -1261,6 +1261,7 @@ const zhHant = {
       circuit_open: '連續失敗後處於冷卻期，已跳過。',
       misfire_grace_exceeded: '到點時 LangBot 沒有在運行。',
       user_cancelled: '已被成員停止。',
+      runner_cancelled: '執行器已取消本次執行。',
       host_lease_expired: '運行期間 LangBot 重啟了。',
       host_shutdown: '運行期間 LangBot 關閉了。',
       timeout: '運行超過了超時時間。',

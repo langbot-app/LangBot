@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { loadTs } from './load-ts.mjs';
+import { loadLocale, loadTs, locales } from './load-ts.mjs';
 
 const {
   buildSchedulePayload,
@@ -439,6 +439,18 @@ test('known run reasons are explained and unknown ones shown as-is', () => {
   );
   assert.equal(runReason({ error_message: 'boom' }, t), 'boom');
   assert.equal(runReason({}, t), null);
+});
+
+test('run history distinguishes runner cancellation from a member stopping a run', () => {
+  assert.equal(
+    runReason({ status_reason: 'runner_cancelled' }, t),
+    'schedules.reasons.runner_cancelled',
+  );
+  for (const locale of locales) {
+    const { reasons } = loadLocale(locale).schedules;
+    assert.ok(reasons.runner_cancelled?.trim(), locale);
+    assert.notEqual(reasons.runner_cancelled, reasons.user_cancelled, locale);
+  }
 });
 
 test('editing a plugin task preserves ownership and plugin action data', () => {

@@ -1342,6 +1342,7 @@ const enUS = {
       circuit_open: 'Skipped while cooling down after repeated failures.',
       misfire_grace_exceeded: 'LangBot was not running at the scheduled time.',
       user_cancelled: 'Stopped by a member.',
+      runner_cancelled: 'The Agent runner cancelled this run.',
       host_lease_expired: 'LangBot restarted while this was running.',
       host_shutdown: 'LangBot shut down while this was running.',
       timeout: 'Took longer than the timeout.',

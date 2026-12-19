@@ -1350,6 +1350,7 @@ const jaJP = {
       circuit_open: '連続失敗後のクールダウン中のためスキップしました。',
       misfire_grace_exceeded: '予定時刻に LangBot が動作していませんでした。',
       user_cancelled: 'メンバーが停止しました。',
+      runner_cancelled: 'ランナーが今回の実行をキャンセルしました。',
       host_lease_expired: '実行中に LangBot が再起動しました。',
       host_shutdown: '実行中に LangBot が停止しました。',
       timeout: 'タイムアウト時間を超えました。',
