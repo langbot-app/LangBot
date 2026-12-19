@@ -1366,6 +1366,7 @@ const esES = {
       misfire_grace_exceeded:
         'LangBot no estaba en ejecución a la hora programada.',
       user_cancelled: 'Detenida por un miembro.',
+      runner_cancelled: 'El ejecutor del Agent canceló esta ejecución.',
       host_lease_expired: 'LangBot se reinició mientras esto se ejecutaba.',
       host_shutdown: 'LangBot se apagó mientras esto se ejecutaba.',
       timeout: 'Tardó más que el tiempo de espera.',

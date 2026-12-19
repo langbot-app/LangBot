@@ -90,7 +90,7 @@ SCHEDULE_REASONS = (
     'executor_unavailable host_lease_expired host_shutdown invalid_action_spec invalid_box_request '
     'misfire_grace_exceeded needs_rebind no_route outbound_blocked output_delivery_failed '
     'partial_target_failure plugin_disabled plugin_uninstalled policy_restricted processor_not_found '
-    'quiet_hours reminder_cancelled reminder_expired reminder_missed route_processor_unsupported '
+    'quiet_hours reminder_cancelled reminder_expired reminder_missed route_processor_unsupported runner_cancelled '
     'runtime_disconnected runtime_error sandbox_scope_denied script_failed session_banned stale_placement stop stop_command '
     'task_concurrency_limit task_not_active timeout user_archived user_cancelled '
     'workflow_changed workflow_delivery_failed workflow_failed workflow_invalid '

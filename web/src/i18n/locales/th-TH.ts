@@ -1319,6 +1319,7 @@ const thTH = {
       circuit_open: 'ข้ามระหว่างพักการทำงานหลังล้มเหลวซ้ำ ๆ',
       misfire_grace_exceeded: 'LangBot ไม่ได้ทำงานในเวลาที่กำหนด',
       user_cancelled: 'หยุดโดยสมาชิก',
+      runner_cancelled: 'รันเนอร์ของ Agent ยกเลิกการทำงานครั้งนี้',
       host_lease_expired: 'LangBot รีสตาร์ทขณะกำลังรัน',
       host_shutdown: 'LangBot ปิดตัวลงขณะกำลังรัน',
       timeout: 'ใช้เวลานานกว่าที่กำหนด',

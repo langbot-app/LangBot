@@ -32,6 +32,8 @@ lbp comp Runner
 
 `message.completed` 只表示一条消息结束。模型、工具和状态操作全部完成后，使用 `run.completed`、`run.failed` 或 `run.cancelled` 明确结束 Run。Host 校验并完成该事件的内部处理后，会先持久化终态，再关闭结果流；下游消息投递可能仍未完成。合法终态之后的结果不再处理。
 
+定时会话任务或隔离 Agent 任务收到 `run.cancelled`，或收到带有 `code="cancelled"` 的 `run.failed` 时，本次运行记为 `cancelled`，原因为 `runner_cancelled`。调度器不会重试，即使已收到 `message.completed` 也不会投递待发送的回复。正常完成但主动选择不回复的运行仍算成功。
+
 ## 给外部 Agent 提供本次运行的资源
 
 在 `run(ctx)` 中用 `ctx.api` 调用 Host。如果外部 Agent 支持 MCP，可在调用期间打开 `AgentRunMCPAccess`。下面的 `client.run` 代表你的客户端，请按它的接口转换服务器配置，并在退出 `with` 前完成调用。不要记录或跨运行复用这份配置。

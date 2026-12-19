@@ -1342,6 +1342,7 @@ const viVN = {
         'Đã bỏ qua trong lúc nghỉ sau nhiều lần thất bại liên tiếp.',
       misfire_grace_exceeded: 'LangBot không chạy vào thời điểm đã lên lịch.',
       user_cancelled: 'Đã dừng bởi một thành viên.',
+      runner_cancelled: 'Trình chạy Agent đã hủy lần chạy này.',
       host_lease_expired: 'LangBot đã khởi động lại khi tác vụ này đang chạy.',
       host_shutdown: 'LangBot đã tắt khi tác vụ này đang chạy.',
       timeout: 'Mất nhiều thời gian hơn thời gian chờ.',
