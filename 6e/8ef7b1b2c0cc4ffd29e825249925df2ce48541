@@ -1,0 +1,116 @@
+.github/workflows/run-tests.yml
+  s_e34f9e031ec474::t_a75ef8f0820043 185-188
+  s_e34f9e031ec474::t_8a03c5401e227a 747
+tests/daily/test_historical_escapes.py
+  s_e34f9e031ec474::t_80bf90616a2175 58,60,81-82,94-98,114-125
+  s_e34f9e031ec474::t_147ea3ef951e31 4,109-113
+  s_e34f9e031ec474::t_ac0726bd5c8e5f 1-3,5-57,59,61-80,83-93,99-108,126-141
+tools/runners/long_soak_engine.py
+  s_e34f9e031ec474::t_207644bbdc38de 6,54-55,57-58
+tests/utils/required_suites.py
+  s_e34f9e031ec474::t_10657b099ccd13 80
+  s_e34f9e031ec474::t_80bf90616a2175 82-88
+  s_e34f9e031ec474::t_ac0726bd5c8e5f 81,89
+  s_e34f9e031ec474::t_8a03c5401e227a 69,90-96,99
+  s_e34f9e031ec474::t_4276afd42f488b 97-98
+tests/daily/fixtures/runner_0066.sql
+  s_e34f9e031ec474::t_ccaba29fd2be17 3-129
+  s_e34f9e031ec474::t_9529c170145098 1-2
+tests/daily/test_platform_delivery.py
+  s_e34f9e031ec474::t_acb28731c5f521 1-20,22-68,76-96,100-140
+  s_e34f9e031ec474::t_5d5d38b81a61c3 21,69-75
+  s_e34f9e031ec474::t_1d977f0a8d110f 97-99
+scripts/gates/check_regression_history.py
+  s_e34f9e031ec474::t_80bf90616a2175 22-74,80,82
+  s_e34f9e031ec474::t_9fb55b463ffd93 1-21,75-79,81,83-115
+tests/e2e/test_artifact_lifecycle_soak.py
+  s_e34f9e031ec474::t_0104e126a4b368 773-792,799,905,932-936
+  s_e34f9e031ec474::t_1a7cafdff1577b 937-938,1127-1128
+tools/tests/test_long_soak_workflow.py
+  s_e34f9e031ec474::t_207644bbdc38de 1,27-30,86,117-120,122-124
+  s_e34f9e031ec474::t_147ea3ef951e31 49
+  s_e34f9e031ec474::t_3e8db629186e92 121
+  s_e34f9e031ec474::t_98a87de5f59f13 125
+pytest.ini
+  s_e34f9e031ec474::t_8a03c5401e227a 41
+  s_e34f9e031ec474::t_ac0726bd5c8e5f 40
+  s_e34f9e031ec474::t_10657b099ccd13 39
+.github/workflows/daily-endurance.yml
+  s_e34f9e031ec474::t_11e4ea59d13c77 974-976,993,1284-1310,1529,1538-1539,1586-1603,1607-1615
+  s_e34f9e031ec474::t_207644bbdc38de 1477-1485,1487-1488,1522-1524,1548-1549,1565-1567
+  s_e34f9e031ec474::t_a75ef8f0820043 22-25,1486,1530
+  s_e34f9e031ec474::t_25c1c0ce293cab 1540
+.github/workflows/plugins-runner-tests.yml
+  s_e34f9e031ec474::t_8a03c5401e227a 144
+  s_e34f9e031ec474::t_a75ef8f0820043 23-30,150-154
+tests/daily/test_rag_quality.py
+  s_e34f9e031ec474::t_4e8043e58a1986 1-6,8,11-13,15-33,57-120,122-125,127-137
+  s_e34f9e031ec474::t_1d977f0a8d110f 7,9-10,14,34-55,121,126
+  s_e34f9e031ec474::t_e3bfbbeaa7c3b3 56
+.github/workflows/external-runner-protocol.yml
+  s_e34f9e031ec474::t_8a03c5401e227a 4-9,13
+  s_e34f9e031ec474::t_a75ef8f0820043 63-65
+tests/integration/api/test_plugin_permission_lifecycle.py
+  s_e34f9e031ec474::t_86bbab40393b27 10,297,300,315,353-354,357-358,364-365,379,402,413
+  s_e34f9e031ec474::t_9a35e6778a68d0 366-375,403-412
+tools/tests/test_ci_workflows.py
+  s_e34f9e031ec474::t_8a03c5401e227a 304-305,308-311
+.github/workflows/daily-journeys.yml
+  s_e34f9e031ec474::t_0104e126a4b368 110-112,121
+  s_e34f9e031ec474::t_147ea3ef951e31 46-47
+  s_e34f9e031ec474::t_a272e42dd75636 1-45,48-109,113-117,124-126
+  s_e34f9e031ec474::t_b196ed5a695063 118-120,122-123
+tests/manual/agent_team_board.py
+  s_e34f9e031ec474::t_9a35e6778a68d0 295
+  s_e34f9e031ec474::t_ee35fb9158f90b 21-22
+  s_e34f9e031ec474::t_1a0c77034e166f 281-282,286-287,296-299,301,305-310,471-472
+.github/workflows/long-soak.yml
+  s_e34f9e031ec474::t_a75ef8f0820043 65
+  s_e34f9e031ec474::t_207644bbdc38de 4-17
+  s_e34f9e031ec474::t_147ea3ef951e31 178-180
+tests/daily/test_upgrade_journey.py
+  s_e34f9e031ec474::t_a70699dfc15023 1-15,19-31,33-65,67-107,142-151,153-156
+  s_e34f9e031ec474::t_b19af260259edb 16-18,32,66,108-141,152
+tests/daily/conftest.py
+  s_e34f9e031ec474::t_8a03c5401e227a 1-4
+tools/tests/test_regression_ci.py
+  s_e34f9e031ec474::t_80bf90616a2175 1145-1149
+  s_e34f9e031ec474::t_207644bbdc38de 1134,1143-1144,1150,1180-1181
+tests/daily/test_async_recovery.py
+  s_e34f9e031ec474::t_01bcc063da30e1 1-135
+.github/workflows/frontend-tests.yml
+  s_e34f9e031ec474::t_a75ef8f0820043 87-89
+tools/tests/test_ci_selection.py
+  s_e34f9e031ec474::t_a75ef8f0820043 142
+tools/docs/regression.md
+  s_e34f9e031ec474::t_b196ed5a695063 752-794
+.github/workflows/daily-agent-team.yml
+  s_e34f9e031ec474::t_cd156054e27516 32-33
+  s_e34f9e031ec474::t_6f9b1727d94b22 1-31,36-37,39-66
+  s_e34f9e031ec474::t_ee35fb9158f90b 34-35,38
+tools/tests/test_daily_journeys.py
+  s_e34f9e031ec474::t_f85b16a2187d10 33-35,39-41,52-69,72-87,93-94,98-99,101-104,106-109,113,115-119,121,125-139
+  s_e34f9e031ec474::t_72a01f15437b6f 1-32,36-38,42-51,70-71,88-92,95-97,100,105,110-112,114,120,122-124
+tests/README.md
+  s_e34f9e031ec474::t_b196ed5a695063 57-62
+  s_e34f9e031ec474::t_8a03c5401e227a 65,67
+tests/manual/agent_team_memory.py
+  s_e34f9e031ec474::t_ee35fb9158f90b 47-51
+  s_e34f9e031ec474::t_79fccdd630440d 14-42,63,90,100,125-126,139-142,144-145
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "6e8ef7b1b2c0cc4ffd29e825249925df2ce48541",
+  "prompts": {},
+  "sessions": {
+    "s_e34f9e031ec474": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28d04-eff2-7f73-a005-c8500ede84c2",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
