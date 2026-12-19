@@ -1,10 +1,16 @@
 name: External Runner protocols
 
 on:
+  workflow_dispatch:
+    inputs:
+      scheduled_only:
+        description: Run only scheduled conversations for diagnosis
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       scheduled_only:
-        description: Limit PR runs to installed Runner scheduled conversations
+        description: Limit the run to installed Runner scheduled conversations
         type: boolean
         default: false
 
@@ -54,6 +60,9 @@ jobs:
       - name: Verify protocol results
         if: always()
         run: python tools/verify_junit.py .qa/external-runners-protocol/results.xml
+      - name: Verify historical scheduled deliveries
+        if: github.event_name == 'schedule'
+        run: python scripts/gates/check_regression_history.py protocol .qa/external-runners-protocol/results.xml
       - name: Scan successful protocol turns
         run: uv run --no-sync python -m tools.runners.log_scan --input "$LANGBOT_PROTOCOL_LOGS"/*.log --allowlist tools/log_scan_allowlist.yaml --output .qa/external-runners-protocol/log-scan
       - uses: actions/upload-artifact@v4

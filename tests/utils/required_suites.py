@@ -66,6 +66,7 @@ REQUIRED_CONTRACTS = {
         'monitoring_sessions',
     },
     'local_agent': {
+        'agent_platform_tools',
         'agent_ledger',
         'agent_tools',
         'agent_rag',
@@ -76,6 +77,26 @@ REQUIRED_CONTRACTS = {
     },
     'shared_provider_concurrency': {'shared_provider_concurrency'},
     'security': {'debug_exec_absent', 'debug_route_absent'},
+    'agent_team_journey': {'team_board', 'team_project_memory_ltm'},
+    'historical_escapes': {
+        'escape_3517',
+        'escape_3728',
+        'escape_2850_dify',
+        'escape_2850_coze',
+        'escape_2850_tbox',
+        'escape_2720',
+        'escape_2890',
+    },
+    'daily_journey': {
+        'async_recovery',
+        'async_cancel',
+        'async_unknown',
+        'async_retry',
+        'upgrade_journey',
+        'rag_quality',
+        'platform_delivery_legacy',
+        'platform_delivery_omni',
+    },
     'external_runner_protocol': {
         f'schedule_{runner}_{turn}' for runner in ('dify', 'coze', 'n8n') for turn in ('new', 'history')
     },

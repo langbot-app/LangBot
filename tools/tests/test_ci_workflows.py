@@ -301,46 +301,14 @@ class CoverageWorkflowTests(unittest.TestCase):
                 self.assertIn(f'--ignore=tests/e2e/{module}', command)
         self.assertIn('python tools/verify_junit.py e2e-results.xml', startup)
 
-    def test_scheduled_runner_delivery_selection_and_daily_reuse(self):
-        classify = runpy.run_path(str(ROOT / '.github/actions/classify-test-changes/classify.py'))['classify']
-        flags = ('core', 'core_full', 'sdk', 'compatibility', 'persistence', 'permissions', 'box', 'frontend')
-        job = 'scheduled-runner-delivery'
-        self.assertIn(job, JOBS['coverage']['needs'])
-        self.assertIn('needs.plan.outputs.selection', JOBS[job]['if'])
-        self.assertIs(JOBS[job]['with']['scheduled_only'], True)
+    def test_installed_runner_protocols_are_daily_only(self):
+        self.assertNotIn('scheduled-runner-delivery', JOBS)
         daily = yaml.safe_load((ROOT / '.github/workflows/daily-endurance.yml').read_text())['jobs']
         self.assertIn('external-runners-protocol', daily['verdict']['needs'])
-        self.assertEqual(daily['external-runners-protocol']['uses'], JOBS[job]['uses'])
-        self.assertFalse(daily['external-runners-protocol'].get('with', {}).get('scheduled_only', False))
-        for path, expected in (
-            ('src/langbot/pkg/agent/schedule_event.py', True),
-            ('src/langbot/pkg/platform/schedule_conversation.py', True),
-            ('src/langbot/pkg/platform/adapters/http_bot/adapter.py', True),
-            ('src/langbot/pkg/platform/sources/http_bot_signing.py', True),
-            ('src/langbot/pkg/schedule/engine.py', True),
-            ('tests/e2e/utils/external_runner_simulators.py', True),
-            ('tests/e2e/test_external_runners_protocol_e2e.py', True),
-            ('sdk/src/langbot_plugin/api/entities/builtin/runner/context.py', True),
-            ('plugins/Runner/dify-agent/components/runner/default.py', True),
-            ('plugins/Runner/coze-agent/components/runner/default.py', True),
-            ('plugins/Runner/n8n-agent/components/runner/default.py', True),
-            ('src/langbot/pkg/platform/adapters/telegram/adapter.py', False),
-            ('docs/index.mdx', False),
-        ):
-            lanes = classify([path])
-            env = {flag.upper(): json.dumps(flag in lanes) for flag in flags}
-            env.update(CHANGED_PATHS=json.dumps([path]), GITHUB_EVENT_NAME='pull_request')
-            with self.subTest(path=path), patch.dict(os.environ, env):
-                self.assertEqual(build_plan()['selection'][job], expected)
-        with patch.dict(os.environ, env, CORE_FULL='true', CHANGED_PATHS='[]'):
-            self.assertTrue(build_plan()['selection'][job])
-            # Daily already runs all protocols, including these six scheduled turns.
-            with patch.dict(os.environ, GITHUB_EVENT_NAME='schedule'):
-                self.assertFalse(build_plan()['selection'][job])
-
-    def test_external_protocol_job_runs_the_selected_scope_and_verifies_evidence(self):
-        workflow = yaml.safe_load((ROOT / JOBS['scheduled-runner-delivery']['uses']).read_text())
-        self.assertIs(workflow[True]['workflow_call']['inputs']['scheduled_only']['default'], False)
+        job = daily['external-runners-protocol']
+        self.assertFalse(job.get('with', {}).get('scheduled_only', False))
+        workflow = yaml.safe_load((ROOT / job['uses']).read_text())
+        self.assertNotIn('pull_request', workflow[True])
         steps = workflow['jobs']['protocol']['steps']
         step = next(s for s in steps if s.get('name') == 'Run installed Runner protocols')
         module = 'tests/e2e/test_external_runners_protocol_e2e.py'

@@ -18,6 +18,8 @@ from tests.integration.api.test_plugin_permission_lifecycle import ROOT, instanc
 
 
 @pytest.mark.skipif(os.getenv('LANGBOT_PERMISSION_E2E') != '1', reason='Requires disposable Core and Runtime')
+@pytest.mark.agent_team_journey
+@pytest.mark.contract('team_board')
 @pytest.mark.parametrize('instance', ['agent-team'], indirect=True)
 def test_agent_team_board(instance, tmp_path: Path):  # noqa: F811
     """Use real plugins, Core, storage, Agent orchestration and a deterministic model-free Runner."""
@@ -276,11 +278,13 @@ def test_agent_team_board(instance, tmp_path: Path):  # noqa: F811
         return value
 
     # A WebUI debug invocation has no address. Only the platform path has an eligible return target.
-    item = chat('create_task', title='From a group', brief='Internal', request_id='local-1')
+    incoming = {'title': 'From a group', 'brief': 'Internal', 'request_id': 'local-1'}
+    item = chat('create_task', **incoming)
     assert item['team'] == team['id']
     chat('supplement_task', task=item['task'], request_id='extra', text='Include a short summary.')
     for _ in range(2):
-        chat('dispatch_task', task=item['task'], target=members[0]['id'], target_id='not-the-chat')
+        dispatched = chat('dispatch_task', task=item['task'], target=members[0]['id'], target_id='not-the-chat')
+        assert dispatched['task'] == item['task']
     deadline = time.monotonic() + 35
     while time.monotonic() < deadline:
         observed = page('board')['cards'][0]
@@ -288,12 +292,22 @@ def test_agent_team_board(instance, tmp_path: Path):  # noqa: F811
             break
         time.sleep(1)
     assert observed.get('notification') == 'sent' and '_route' not in observed, observed
+
+    def drain_outbox():
+        reply = request(f'/api/v1/agents/{intake["id"]}/debug', json={'text': 'TEST_OUTBOX'})
+        return json.loads(reply['final_text'])
+
     page('sync')
-    messages = json.loads(request(f'/api/v1/agents/{intake["id"]}/debug', json={'text': 'TEST_OUTBOX'})['final_text'])
+    messages = drain_outbox()
     assert len(messages) == 1 and messages[0][:2] == ['group', 'original-chat'], messages
     assert item['task'] in messages[0][-1] and 'Internal' not in messages[0][-1]
 
-    assert observed['state'] == 'done'
+    assert observed['state'] == 'done' and len(observed['attempts']) == 1
+    # Redelivery after completion must not create another card or send the result again.
+    assert chat('create_task', **incoming)['task'] == item['task']
+    replayed = page('sync')['cards'][0]
+    assert replayed['id'] == observed['id'] and replayed['attempts'] == observed['attempts']
+    assert not drain_outbox()
     assert not chat('list_tasks', needs_me=True)['tasks']
     board = page('board')
     sample = {'team': team['id'], 'title': 'Tool dispatch', 'brief': 'Write from chat', 'request_id': 'chat-test'}
@@ -454,6 +468,8 @@ def test_agent_team_board(instance, tmp_path: Path):  # noqa: F811
         json={'workflow_uuid': chosen['id'], 'execution_uuid': a['execution']},
     )['execution']
     assert record['trigger'] == 'schedule' and record['input_text'] == 'welcome\n\n' + brief
+    # Include delayed notifications while the other (non-chat) tasks were running.
+    assert not drain_outbox()
     for status in ('in_progress', 'todo', 'done'):
         board = page('status', id=card['id'], revision=board['revision'], state=status)
         assert board['cards'][0]['state'] == status

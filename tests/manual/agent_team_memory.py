@@ -11,11 +11,44 @@ from tests.integration.api.test_plugin_permission_lifecycle import instance  # n
 from tests.manual.fixtures.team_memory_board import LTM, PC, TEAM, prepare_board
 
 
+@pytest.fixture
+def offline_boxes(instance):  # noqa: F811
+    """Scope cleanup to this fresh instance, including a failed assertion before the last dispatch."""
+    (lock,) = (instance.directory / 'instance/data/box').glob('instance_*.lock')
+
+    def inspect_owned():
+        ids = subprocess.check_output(
+            ['docker', 'ps', '-q', '--no-trunc', '--filter', 'label=langbot.box.instance_id=' + lock.stem],
+            text=True,
+        ).split()
+        boxes = {}
+        for container in ids:
+            info = json.loads(subprocess.check_output(['docker', 'inspect', container]))[0]
+            labels = info['Config']['Labels']
+            assert labels['langbot.box.instance_id'] == lock.stem and labels['langbot.box'] == 'true'
+            assert info['HostConfig']['AutoRemove'] and info['HostConfig']['NetworkMode'] == 'none'
+            boxes[container] = labels['langbot.session_id']
+        return boxes
+
+    assert not inspect_owned()
+    try:
+        yield inspect_owned
+    finally:
+        ids = inspect_owned()
+        if ids:
+            subprocess.run(['docker', 'stop', '--time', '3', *ids], check=True)
+        assert not inspect_owned()
+
+
 @pytest.mark.skipif(os.getenv('LANGBOT_PERMISSION_E2E') != '1', reason='Requires disposable Core and Docker')
 @pytest.mark.parametrize(
     'instance,backend',
     [
-        ('team-memory', LTM),
+        pytest.param(
+            'team-memory',
+            LTM,
+            marks=[pytest.mark.agent_team_journey, pytest.mark.contract('team_project_memory_ltm')],
+        ),
         pytest.param(
             'team-memory-pc',
             PC,
@@ -27,7 +60,7 @@ from tests.manual.fixtures.team_memory_board import LTM, PC, TEAM, prepare_board
     indirect=['instance'],
     ids=['ltm', 'powercontext'],
 )
-def test_project_memory_across_independent_boxes(instance, backend, tmp_path, mock_llm):  # noqa: F811
+def test_project_memory_across_independent_boxes(instance, backend, tmp_path, mock_llm, offline_boxes):  # noqa: F811
     pc = backend == PC
     auto_key = 'auto_recall' if pc else 'auto_recall_enabled'
     api, page, agents, team, configs, permissions, _, kb, evidence = prepare_board(
@@ -54,6 +87,7 @@ def test_project_memory_across_independent_boxes(instance, backend, tmp_path, mo
             if current['state'] not in ('submitting', 'running', 'queued'):
                 break
             time.sleep(0.6)
+        assert current['id'] == card['id'] and len(current['attempts']) == 1
         attempt = current['attempts'][-1]
         assert current['state'] == 'done', attempt
         record = json.loads(attempt['output'])
@@ -63,6 +97,7 @@ def test_project_memory_across_independent_boxes(instance, backend, tmp_path, mo
         )
         with evidence.open('a') as f:
             print(json.dumps(record), file=f)
+        assert record['mode'] == title and record['run'] == attempt['agent_run']
         assert 'error' not in record and not record['profile'], record
         return record
 
@@ -87,6 +122,8 @@ def test_project_memory_across_independent_boxes(instance, backend, tmp_path, mo
     time.sleep(2)
     auto = dispatch('auto')
     assert auto['auto'] and auto['copies'] == 1 and auto['hits'] == b['hits']
+    isolated = dispatch('other-auto', project='Beta')
+    assert not isolated['hits'] and not isolated['auto']
     perms = permissions[TEAM]
     api(
         f'plugins/{TEAM}/permissions',
@@ -99,17 +136,11 @@ def test_project_memory_across_independent_boxes(instance, backend, tmp_path, mo
     )
     denied = dispatch('denied')
     assert denied.get('denial') == 'PermissionDeniedError' and not denied['auto'], denied
+    # A stopped worker or missing memory cannot satisfy the revocation control.
+    api(f'plugins/{TEAM}/permissions', 'PUT', json={**perms, 'confirm': True})
+    restored = dispatch('restored')
+    assert restored['copies'] == 1 and restored['hits'] == b['hits']
 
-    # Only clean up offline, auto-removing containers from this fresh instance.
-    ids = subprocess.check_output(
-        ['docker', 'ps', '-q', '--no-trunc', '--filter', 'label=langbot.box.instance_id=instance_' + a['workspace']],
-        text=True,
-    ).split()
-    assert len(ids) == 3
-    labels = []
-    for container in ids:
-        info = json.loads(subprocess.check_output(['docker', 'inspect', container]))[0]
-        assert info['HostConfig']['AutoRemove'] and info['HostConfig']['NetworkMode'] == 'none'
-        labels.append(info['Config']['Labels']['langbot.session_id'])
+    labels = offline_boxes().values()
+    assert len(labels) == 3
     assert all(any(label.endswith(row['box']) for label in labels) for row in (a, b, x))
-    subprocess.run(['docker', 'stop', '--time', '3', *ids], check=True)

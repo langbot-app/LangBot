@@ -19,10 +19,15 @@ on:
       - "src/langbot/pkg/storage/**"
       - ".github/workflows/plugins-local-agent-tests.yml"
       - "plugins/pytest.ini"
-      # Shared input and scheduling contracts also cover community Runners.
       - "plugins/Runner/**"
-      - "src/langbot/pkg/schedule/**"
-      - "src/langbot/pkg/platform/schedule_*.py"
+      # Community-maintained Runners stay in the repo but are not covered by
+      # official tests or certification, so their changes do not trigger this job.
+      - "!plugins/Runner/coze-agent/**"
+      - "!plugins/Runner/dashscope-agent/**"
+      - "!plugins/Runner/deerflow-agent/**"
+      - "!plugins/Runner/langflow-agent/**"
+      - "!plugins/Runner/tbox-agent/**"
+      - "!plugins/Runner/weknora-agent/**"
       - ".github/workflows/plugins-runner-tests.yml"
   workflow_dispatch:
   workflow_call:
@@ -136,12 +141,17 @@ jobs:
           RUNNER_EVIDENCE_DIR="$RUNNER_EVIDENCE_DIR/in-tree" uv run --no-sync python -m pytest \
             tests/test_real_sdk_runtime.py -q --junitxml="${RUNNER_EVIDENCE_DIR}/in-tree.xml"
       - name: Verify external inputs with the released SDK
-        if: ${{ !cancelled() && steps.released.outcome == 'success' }}
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.released.outcome == 'success' }}
         run: |
           "$RUNNER_TEMP/runner-released/bin/python" -m pytest -q \
             tests/test_external_schedule.py tests/test_input_attachment_refs.py::test_host_image_upload \
             --junitxml="$RUNNER_EVIDENCE_DIR/released-inputs.xml"
           python ../../tools/verify_junit.py "$RUNNER_EVIDENCE_DIR/released-inputs.xml"
+      - name: Verify historical Runner and LocalAgent regressions
+        if: github.event_name == 'schedule'
+        run: |
+          python ../../scripts/gates/check_regression_history.py runner "$RUNNER_EVIDENCE_DIR/runner.xml"
+          python ../../scripts/gates/check_regression_history.py local-agent "$RUNNER_EVIDENCE_DIR/localagent-in-tree.xml"
       - name: Upload test evidence
         if: always()
         uses: actions/upload-artifact@v4

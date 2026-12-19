@@ -139,7 +139,7 @@ class ChangeSelectionTests(unittest.TestCase):
                 self.assertTrue(any(Path('tests/unit_tests/platform', test).is_relative_to(p) for p in unit))
         workflow = yaml.safe_load((ROOT / '.github/workflows/plugins-runner-tests.yml').read_text())
         filters = workflow[True]['pull_request']['paths']
-        for runner in ('coze', 'tbox', 'dashscope', 'deerflow', 'langflow', 'weknora', 'dify', 'n8n', 'multica'):
+        for runner in ('dify', 'n8n', 'multica'):
             path = f'plugins/Runner/{runner}-agent/components/runner/default.py'
             matches = [p for p in filters if fnmatchcase(path, p.removeprefix('!'))]
             self.assertTrue(matches and not matches[-1].startswith('!'), path)

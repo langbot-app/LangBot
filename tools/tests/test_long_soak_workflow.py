@@ -1,4 +1,4 @@
-"""Pin the opt-in long real-clock soak workflow contract."""
+"""Pin the manual and Daily real-clock soak contracts."""
 
 import copy
 import json
@@ -24,8 +24,10 @@ class LongSoakWorkflowTests(unittest.TestCase):
         cls.job = cls.workflow['jobs']['soak']
         cls.steps = {step.get('name'): step for step in cls.job['steps']}
 
-    def test_workflow_is_opt_in_and_has_a_long_timeout(self):
-        self.assertEqual(set(self.triggers), {'workflow_dispatch'})
+    def test_workflow_allows_daily_and_manual_runs_only(self):
+        self.assertEqual(set(self.triggers), {'workflow_dispatch', 'workflow_call'})
+        defaults = {k: v['default'] for k, v in self.dispatch['inputs'].items()}
+        self.assertEqual({k: v['default'] for k, v in self.triggers['workflow_call']['inputs'].items()}, defaults)
         self.assertEqual(self.job['timeout-minutes'], 150)
         self.assertNotIn('pull_request', self.triggers)
         self.assertNotIn('push', self.triggers)
@@ -44,7 +46,7 @@ class LongSoakWorkflowTests(unittest.TestCase):
 
     def test_postgres_service_and_database_route_are_explicit(self):
         service = self.job['services']['postgres']
-        self.assertEqual(service['image'], 'pgvector/pgvector:pg16')
+        self.assertEqual(service['image'], "${{ inputs.backend == 'postgres' && 'pgvector/pgvector:pg16' || '' }}")
         run = self.steps['Run long real-clock soak']['run']
         self.assertIn('--database-url "$DATABASE_URL"', run)
         self.assertIn('--mixload-profile .qa/long-soak/mixload-profile.json', run)
@@ -81,6 +83,7 @@ class LongSoakEvidenceTests(unittest.TestCase):
         return {
             'name': 'long-soak',
             'duration_requested_seconds': 3900,
+            'load_elapsed_seconds': 3901,
             'health_samples': 5,
             'health_failures': 0,
             'observation_failures': 0,
@@ -110,6 +113,15 @@ class LongSoakEvidenceTests(unittest.TestCase):
             self._write_run(root, self._phase())
             self.assertEqual(validate_long_soak_evidence(root), [])
             self.assertEqual(main(['--run', str(root)]), 0)
+
+    def test_requested_duration_cannot_substitute_for_real_elapsed_time(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for seconds in (None, 3899, float('nan'), float('inf'), '3900'):
+                with self.subTest(seconds=seconds):
+                    root = Path(folder) / str(seconds)
+                    phase = self._phase() | {'load_elapsed_seconds': seconds}
+                    self._write_run(root, phase)
+                    self.assertTrue(any('load_elapsed_seconds' in e for e in validate_long_soak_evidence(root)))
 
     def test_assertion_script_rejects_missing_phase_resources(self):
         with tempfile.TemporaryDirectory() as folder:

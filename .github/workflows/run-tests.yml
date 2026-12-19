@@ -182,6 +182,10 @@ jobs:
             -o xfail_strict=true -q --tb=short -rs --junitxml=heartbeat-results.xml
           python tools/verify_junit.py heartbeat-results.xml
 
+      - name: Verify historical Core regressions
+        if: github.event_name == 'schedule' && matrix.python-version == needs.plan.outputs.primary_python
+        run: python scripts/gates/check_regression_history.py core core-unit-results.xml
+
       - name: Upload Core test results
         if: always()
         uses: actions/upload-artifact@v4
@@ -736,18 +740,11 @@ jobs:
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "Test Status: ${{ job.status }}" >> $GITHUB_STEP_SUMMARY
 
-  scheduled-runner-delivery:
-    needs: plan
-    if: fromJSON(needs.plan.outputs.selection).scheduled-runner-delivery
-    uses: ./.github/workflows/external-runner-protocol.yml
-    with:
-      scheduled_only: true
-
   coverage:
     name: Coverage Gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [plan, test, integration, api-contracts, postgres-contracts, scheduled-tasks-contracts, scheduled-runner-delivery, sqlalchemy-compat, e2e, local-agent-contracts, box-integration]
+    needs: [plan, test, integration, api-contracts, postgres-contracts, scheduled-tasks-contracts, sqlalchemy-compat, e2e, local-agent-contracts, box-integration]
     if: always()
 
     steps:

@@ -237,9 +237,6 @@ def build_plan(*, now=None):
         'api-contracts': unit and os.environ.get('GITHUB_EVENT_NAME') == 'pull_request',
         'postgres-contracts': heartbeat or flags['persistence'] or flags['permissions'] or flags['compatibility'],
         'scheduled-tasks-contracts': scheduled_tasks,
-        # Daily runs the entire protocol file separately. A failed PR diff selects core_full.
-        'scheduled-runner-delivery': os.environ.get('GITHUB_EVENT_NAME') == 'pull_request'
-        and (flags['core_full'] or any(path.startswith(SCHEDULED_RUNNER_PATHS) for path in paths)),
         'e2e': full_e2e or flags['frontend'],
         'local-agent-contracts': full_e2e,
         'box-integration': box,

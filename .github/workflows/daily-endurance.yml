@@ -19,6 +19,10 @@ on:
         description: 'Add sustained pressure and recovery to both database workloads'
         type: boolean
         default: false
+      include_long_soak:
+        description: 'Full scope only: also run 70 real minutes of mixed load (always on for scheduled Daily)'
+        type: boolean
+        default: false
       perf_trace:
         description: 'Collect local performance spans for the mixed workloads (adds diagnostic overhead)'
         type: boolean
@@ -967,6 +971,9 @@ jobs:
     permissions:
       contents: read
       actions: read
+    outputs:
+      checkout: ${{ steps.source.outcome }}
+      performance: ${{ steps.performance.outputs.status }}
     needs:
       - endurance
       - api-contracts
@@ -983,6 +990,7 @@ jobs:
       COMPARE_NIGHTLY: ${{ github.event_name == 'schedule' || (inputs.extended_load && !inputs.perf_trace) }}
     steps:
       - uses: actions/checkout@v4
+        id: source
         with:
           persist-credentials: false
       - uses: actions/setup-python@v5
@@ -1273,6 +1281,33 @@ jobs:
           path: .qa/performance/*.json
           if-no-files-found: error
           retention-days: 30
+      - name: Distinguish regressions from an unavailable performance comparison
+        id: performance
+        if: always()
+        run: |
+          python3 - <<'PY_STATUS'
+          import json, os
+          from pathlib import Path
+          paths = [Path('.qa/performance') / (name + '.json') for name in ('sqlite', 'postgresql')]
+          if os.environ['COMPARE_OPENSANDBOX'] == 'true':
+              paths += [path.with_name('opensandbox-' + path.name) for path in paths[:2]]
+          statuses = set()
+          for path in paths:
+              try:
+                  statuses.add(json.loads(path.read_text())['status'])
+              except (OSError, ValueError, KeyError, TypeError):
+                  statuses.add('INCOMPLETE')
+          if os.environ['COMPARE_NIGHTLY'] != 'true':
+              status = 'NOT_SELECTED'
+          elif 'REGRESSION' in statuses:
+              status = 'REGRESSION'
+          elif not statuses <= {'BASELINE_ONLY', 'PASS'}:
+              status = 'INCOMPLETE'
+          else:
+              status = 'BASELINE_ONLY' if 'BASELINE_ONLY' in statuses else 'PASS'
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+              print(f'status={status}', file=out)
+          PY_STATUS
       - name: Identify diagnostic workloads
         if: always() && env.COMPARE_NIGHTLY != 'true'
         run: echo 'Short or traced workloads have no nightly performance verdict.' >> "$GITHUB_STEP_SUMMARY"
@@ -1439,6 +1474,18 @@ jobs:
     if: inputs.validation_scope != 'opensandbox_only'
     uses: ./.github/workflows/external-runner-protocol.yml
 
+  user-journeys:
+    if: github.event_name == 'schedule' || inputs.validation_scope == 'full'
+    uses: ./.github/workflows/daily-journeys.yml
+
+  agent-team:
+    if: github.event_name == 'schedule' || inputs.validation_scope == 'full'
+    uses: ./.github/workflows/daily-agent-team.yml
+
+  real-clock-soak:
+    if: github.event_name == 'schedule' || (inputs.validation_scope == 'full' && inputs.include_long_soak)
+    uses: ./.github/workflows/long-soak.yml
+
   verdict:
     name: Daily regression verdict
     if: always()
@@ -1472,16 +1519,24 @@ jobs:
       - n8n-latest
       - external-runners-protocol
       - persistence-runtime
+      - user-journeys
+      - agent-team
+      - real-clock-soak
     steps:
       - name: Confirm selected jobs succeeded
         env:
           JOB_RESULTS: ${{ toJSON(needs) }}
+          VERDICT_FILE: ${{ runner.temp }}/daily-verdict.json
+          LONG_SOAK: ${{ github.event_name == 'schedule' || (inputs.validation_scope == 'full' && inputs.include_long_soak) }}
           OSB_ONLY: ${{ inputs.validation_scope == 'opensandbox_only' }}
           FULL_MATRIX: ${{ github.event_name == 'schedule' || inputs.validation_scope == 'full' }}
           LIVE_DIFY: ${{ github.event_name == 'schedule' || inputs.require_live_dify }}
         run: |
           python3 - <<'PY_VERDICT'
           import json, os
+
+          from datetime import datetime, timezone
+          from pathlib import Path
 
           jobs = json.loads(os.environ['JOB_RESULTS'])
           full_matrix = os.environ['FULL_MATRIX'] == 'true'
@@ -1490,7 +1545,8 @@ jobs:
           matrix = {'core-matrix', 'nightly-hypothesis', 'sdk-matrix', 'sdk-box', 'lint', 'dependency-contracts',
                     'migrations', 'scheduled-tasks', 'workflow-stack', 'remote-runner-files',
                     'frontend', 'packaging', 'plugin-runner',
-                    'plugin-knowledgeengine', 'plugin-misc', 'plugin-catalog', 'opensandbox'}
+                    'plugin-knowledgeengine', 'plugin-misc', 'plugin-catalog', 'opensandbox',
+                    'user-journeys', 'agent-team'}
           required = {
               'endurance',
               'api-contracts',
@@ -1506,7 +1562,9 @@ jobs:
               required |= matrix
           if live_dify:
               required.add('dify-cloud')
-          expected = required | matrix | {'dify-cloud'}
+          if os.environ['LONG_SOAK'] == 'true':
+              required.add('real-clock-soak')
+          expected = required | matrix | {'dify-cloud', 'real-clock-soak'}
           if osb_only:
               required = {'opensandbox'}
           failures = []
@@ -1525,6 +1583,33 @@ jobs:
                   summary.write('\nWorkload-only run: no matrix or migration acceptance.\n')
               if not live_dify:
                   summary.write('\nManual run did not select credentialed Dify acceptance.\n')
+              evidence = jobs.get('coverage', {}).get('outputs', {})
+              performance = evidence.get('performance') or ('NOT_SELECTED' if osb_only else 'INCOMPLETE')
+              summary.write(f'\nPerformance comparison: {performance}\n')
+              if evidence.get('checkout') == 'failure':
+                  summary.write('\nCoverage checkout failed. Inspect infrastructure before attributing a regression.\n')
+              if performance in ('INCOMPLETE', 'BASELINE_ONLY'):
+                  summary.write('\nNo complete relative performance verdict. See the per-backend evidence.\n')
+          report = {
+              'sha': os.environ['GITHUB_SHA'],
+              'finished_utc': datetime.now(timezone.utc).isoformat(),
+              'selected': sorted(required),
+              'results': {key: jobs.get(key, {}).get('result', 'missing') for key in sorted(expected | jobs.keys())},
+              'checkout': evidence.get('checkout', 'unknown'),
+              'performance': performance,
+              'failures': failures,
+          }
+          path = os.environ.get('VERDICT_FILE') or Path(os.environ['GITHUB_STEP_SUMMARY']).with_name('daily-verdict.json')
+          Path(path).write_text(json.dumps(report, indent=2) + '\n')
           if failures:
               raise SystemExit('Selected validation failed or is incomplete: ' + ', '.join(failures))
           PY_VERDICT
+
+      - name: Keep the selected scope and job outcomes even on failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: daily-verdict-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/daily-verdict.json
+          if-no-files-found: error
+          retention-days: 30

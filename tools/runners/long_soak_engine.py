@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -50,8 +51,11 @@ def validate_long_soak_evidence(run_root: str | Path, *, minimum_duration_second
         if name == 'long-soak':
             long_soak_phases.append(phase)
         duration = phase.get('duration_requested_seconds')
-        if not isinstance(duration, (int, float)) or duration < minimum_duration_seconds:
+        elapsed = phase.get('load_elapsed_seconds')
+        if type(duration) not in (int, float) or not math.isfinite(duration) or duration < minimum_duration_seconds:
             errors.append(f'{name}: duration_requested_seconds is below the long-soak minimum')
+        elif type(elapsed) not in (int, float) or not math.isfinite(elapsed) or elapsed < duration:
+            errors.append(f'{name}: load_elapsed_seconds does not reach the requested duration')
         if phase.get('health_samples', 0) <= 0 or phase.get('health_failures', 0) != 0:
             errors.append(f'{name}: incomplete health sampling')
         if phase.get('observation_failures', 0) or phase.get('sampling_errors'):
