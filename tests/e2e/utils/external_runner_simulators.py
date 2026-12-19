@@ -639,11 +639,14 @@ class Vendor:
                     + 'event: end\ndata: {}\n\n'
                 )
                 return 200, 'text/event-stream', payload
-            if (method, path) == ('POST', '/langflow/api/v1/run/fixture-flow'):
+            if method == 'POST' and path in ('/langflow/api/v1/run/fixture-flow', '/langflow/api/v1/run/schedule-flow'):
                 event_payload = {
                     'session_id': body['session_id'],
                     'outputs': [{'outputs': [{'outputs': {'message': {'message': 'LANGFLOW_SIM_OK' + marker}}}]}],
                 }
+                # Langflow uses the same request shape for both modes. The scheduler needs a JSON response.
+                if path.endswith('/schedule-flow'):
+                    return 200, 'application/json', event_payload
                 return 200, 'text/event-stream', 'data: ' + json.dumps(event_payload) + '\n\n'
             if (method, path) == ('POST', '/weknora/api/v1/sessions'):
                 sid = f'weknora-{len(self.sessions) + 1}'
@@ -798,7 +801,10 @@ def vendor_server():
                 if not hmac.compare_digest(expected, self.headers.get('X-LB-Signature', '')):
                     self.send_error(401)
                     return
-                vendor.callbacks.put((self.path, json.loads(body)))
+                payload = json.loads(body)
+                with vendor.lock:
+                    vendor.requests.append({'method': self.command, 'path': self.path, 'body': payload})
+                vendor.callbacks.put((self.path, payload))
                 status, kind, data = 200, 'application/json', {}
             else:
                 path = urllib.parse.urlsplit(self.path).path

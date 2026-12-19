@@ -1460,8 +1460,16 @@ jobs:
           uv sync --dev --frozen
           uv pip list --format freeze | grep -E '^[A-Za-z0-9_.-]+==' > "$RUNNER_TEMP/runner-constraints.txt"
           uv run --no-sync python -m pip download --only-binary=:all: --constraint "$RUNNER_TEMP/runner-constraints.txt" --dest "$LANGBOT_PLUGIN_WHEELHOUSE" httpx pydantic PyJWT aiohttp
-      - name: Run external Runner protocols
+      - name: Run external Runner protocols and scheduled conversation delivery
         run: uv run --no-sync pytest tests/e2e/test_external_runners_protocol_e2e.py -v --tb=short --junitxml=.qa/external-runners-protocol/results.xml
+      - name: Check scheduled inputs at Runner client boundaries including DashScope and Tbox
+        if: always()
+        working-directory: plugins/Runner
+        run: |
+          uv run --no-sync --project ../.. python -m pytest -q --tb=short \
+            tests/test_coding_schedule_input.py tests/test_native_identity.py \
+            tests/test_self_hosted_schedule.py tests/test_vendor_schedule.py \
+            --junitxml=../../.qa/external-runners-protocol/schedule-clients.xml
       - name: Publish external Runner coverage
         if: always()
         run: |
@@ -1469,7 +1477,9 @@ jobs:
           cat .qa/external-runners-protocol/coverage-report/runner-coverage.md >> "$GITHUB_STEP_SUMMARY"
       - name: Verify protocol results
         if: always()
-        run: python tools/verify_junit.py .qa/external-runners-protocol/results.xml
+        run: |
+          python tools/verify_junit.py .qa/external-runners-protocol/results.xml \
+            .qa/external-runners-protocol/schedule-clients.xml
       - name: Scan successful protocol turns
         run: uv run --no-sync python -m tools.runners.log_scan --input "$LANGBOT_PROTOCOL_LOGS"/*.log --allowlist tools/log_scan_allowlist.yaml --output .qa/external-runners-protocol/log-scan
       - uses: actions/upload-artifact@v4

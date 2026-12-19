@@ -27,6 +27,7 @@ then quote the full ID including brackets.
 | Customer support | `tests/e2e/test_knowledge_customer_journey.py` | Revise a returns policy and verify the evidence reaching the scripted model through automatic lookup and AgenticRAG. Uses LocalAgent, LangRAG and AgenticRAG with no vector store. |
 | Shared provider concurrency | `tests/e2e/test_local_runner_fake_provider.py::test_local_runner_shared_provider_counts_and_group_history` | Token counts overlap, eight conversations retain their own history across two turns, and all 16 runs complete. |
 | Signed HTTP Bot | `tests/e2e/test_runner_plugin_runtime.py::test_http_bot_plugin_lifecycle` | Check routing, plugin enablement and the reply from the installed QA Runner. |
+| Scheduled conversations | `tests/e2e/test_external_runners_protocol_e2e.py::test_scheduled_conversation` | Compare the actual provider request or CLI prompt with the task instruction, then check the run summary and a single signed HTTP Bot delivery. |
 | LocalAgent commands | `tests/e2e/test_local_agent_commands.py::test_session_model_and_retry` | Check the selected model and exactly one extra request on retry. |
 | Embedding and memory | `tests/e2e/test_longterm_memory_processor.py::test_local_agent_memory_tools_without_pipeline` | Verify memory after restarting Core using deterministic HTTP embeddings. |
 | Workflow command | `tests/e2e/test_workflow_e2e.py::test_workflow_command_and_webhook_triggers` | Check the actual OneBot reply and the workflow execution. |
@@ -47,6 +48,13 @@ These examples use no vendor credentials. The Box example needs Docker, the
 `python:3.12-alpine` image and a non-root Linux user. LocalAgent needs a source
 checkout with `plugins/`, loopback and access to plugin wheels. For offline runs,
 `LANGBOT_PLUGIN_PYPI_INDEX_URL` can point to a local package index.
+
+For scheduled conversations, prefetch the plugin wheels as in the
+[`external-runners-protocol` Daily job](../.github/workflows/daily-endurance.yml)
+and set `LANGBOT_EXTERNAL_RUNNER_PROTOCOL_E2E=1`. The default wheel directory is
+`.qa/external-runner-wheels`. The suite manually triggers real schedules for new
+groups and checks private chat continuity for Dify, Coze and n8n. Daily also runs
+client tests for DashScope and Tbox, which have no HTTP simulator here.
 
 A skip leaves the behavior unverified. For broader acceptance, choose the
 [cross-component suite](../dev-docs/CROSS_COMPONENT_TESTING.md) or use the

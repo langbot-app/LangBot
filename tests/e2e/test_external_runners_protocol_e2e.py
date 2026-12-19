@@ -729,26 +729,80 @@ def test_inbound_attachment(deployment, mode):
         terminal_conversation(db, bot, runner, ingress, 'completed')
 
 
+LEGACY_SESSION_RUNNERS = ('dify', 'coze', 'n8n')
+
+
+def scheduled_request(mode, events):
+    # Match only actual turns, excluding session creation, polling and history requests.
+    paths = {
+        'coze': '/coze/v3/chat',
+        'dify': '/dify/v1/chat-messages',
+        'langflow': '/langflow/api/v1/run/schedule-flow',
+        'n8n': '/n8n/webhook',
+        'weknora': '/weknora/api/v1/agent-chat/*',
+        'deerflow': '/deerflow/api/langgraph/threads/*/runs/stream',
+        'multica': '/multica/api/chat/sessions/*/messages',
+    }
+    (body,) = [e['body'] for e in events if e['method'] == 'POST' and Path(e['path']).match(paths[mode])]
+    return body
+
+
+def check_scheduled_turn(mode, events, directory, instruction):
+    """Read the wire request or the prompt recorded by the native CLI, independently of Runner state."""
+    answer = PLUGINS[mode][2]
+    if mode in ('acp', 'claude', 'codex'):
+        entries = [json.loads(line) for line in (directory / 'cli.jsonl').read_text().splitlines()]
+        (turn,) = [e for e in entries if 'prompt' in e]
+        (task,) = [
+            json.loads(line) for line in turn['prompt'].splitlines() if line.startswith('{') and '"instruction"' in line
+        ]
+        assert task['instruction'] == instruction and task['instruction_author'] == 'member', task
+        return f'{answer} {turn["session"]}'
+
+    body = scheduled_request(mode, events)
+    if mode in LEGACY_SESSION_RUNNERS:
+        assert body['user' if mode == 'dify' else 'user_id'], body
+    if mode == 'coze':
+        assert body['additional_messages'] == [{'role': 'user', 'content': instruction, 'content_type': 'text'}]
+    elif mode == 'deerflow':
+        assert body['input']['messages'] == [{'role': 'user', 'content': instruction}]
+    elif mode == 'n8n':
+        assert body['chatInput'] == body['message'] == body['user_message_text'] == instruction
+        return 'N8N_STREAM_OK'
+    else:
+        field = {'dify': 'query', 'langflow': 'input_value', 'multica': 'content', 'weknora': 'query'}[mode]
+        assert body[field] == instruction, body
+    return answer
+
+
 @pytest.mark.parametrize(
-    'mode,path,field,instruction,answer',
-    [
-        ('dify', '/dify/v1/chat-messages', 'query', 'Summarize scheduled activity', 'DIFY_SIM_OK'),
-        ('n8n', '/n8n/webhook', 'chatInput', 'SIM_NDJSON scheduled digest', 'N8N_STREAM_OK'),
-        ('coze', '/coze/v3/chat', 'additional_messages', 'Scheduled recap', 'COZE_SIM_OK'),
-    ],
+    'mode,with_history',
+    [pytest.param(mode, False, id=mode) for mode in PLUGINS]
+    + [pytest.param(mode, True, id=f'{mode}-history') for mode in LEGACY_SESSION_RUNNERS],
 )
-def test_scheduled_conversation(deployment, mode, path, field, instruction, answer):
-    """A real scheduler event reaches the installed Runner and delivers its streamed answer."""
+def test_scheduled_conversation(deployment, mode, with_history):
+    """A real scheduler event reaches the installed Runner and delivers its answer exactly once."""
     from tests.e2e.test_scheduled_tasks_e2e import INTERVAL, SCHEDULES, _terminal_run
 
     vendor = deployment[6]
-    case = mode + '-schedule'
-    with protocol_route(deployment, case, mode, {'user-id-source': 'legacy-session'}) as (client, bot, _, _, _):
+    case = mode + ('-schedule-history' if with_history else '-schedule')
+    legacy = mode in LEGACY_SESSION_RUNNERS
+    config = {'user-id-source': 'legacy-session'} if legacy else {}
+    if mode == 'langflow':
+        config = {'flow-id': 'schedule-flow'}
+    with protocol_route(deployment, case, mode, config) as (client, bot, runner, db, directory):
+        if with_history:
+            # The same chat must keep the upstream identity even without an inbound message.
+            seed_start = len(vendor.snapshot())
+            reply, _ = chat(client, bot, 'history-seed')
+            assert PLUGINS[mode][2] in reply, reply
+            session = saved_session(db, runner, bot, PLUGINS[mode][1])
         start = len(vendor.snapshot())
+        instruction = ('SIM_NDJSON ' if mode == 'n8n' else '') + f'汇总今天的工单 {bot}'
         action = {
             'type': 'conversation',
             'bot_uuid': bot,
-            'target': {'target_type': 'person', 'target_id': f'session-{bot}'},
+            'target': {'target_type': 'person' if with_history else 'group', 'target_id': f'session-{bot}'},
             'processor': {'mode': 'route'},
             'instruction': instruction,
             'allow_skip': False,
@@ -759,18 +813,17 @@ def test_scheduled_conversation(deployment, mode, path, field, instruction, answ
             run_id = api(client.post(url + '/trigger'))['uuid']
             run = _terminal_run(client, {}, task_id, run_id)
             assert run['status'] == 'completed' and run['agent_run_id'], run
+            answer = check_scheduled_turn(mode, vendor.snapshot()[start:], directory, instruction)
+            if with_history:
+                check_vendor(mode, vendor.snapshot()[seed_start:], session)
             assert run['result_summary'] == answer, run
-            (body,) = [event['body'] for event in vendor.snapshot()[start:] if event['path'] == path]
-            if mode == 'coze':
-                assert body[field] == [{'role': 'user', 'content': instruction, 'content_type': 'text'}]
-            else:
-                assert body[field] == instruction
-            assert body['user' if mode == 'dify' else 'user_id']
             delivered = callback(vendor, case, bot, answer)
-            assert delivered['reply_to'] == ''
+            assert delivered['reply_to'] == '' and delivered['stream'] is False, delivered
             assert delivered['message'] == [{'type': 'Plain', 'text': answer}]
         finally:
             api(client.delete(url))
+        callbacks = [e['body'] for e in vendor.snapshot()[start:] if e['path'].startswith('/callback/')]
+        assert callbacks == [delivered], callbacks
 
 
 @pytest.mark.parametrize('app', ['workflow', 'chatflow'])
