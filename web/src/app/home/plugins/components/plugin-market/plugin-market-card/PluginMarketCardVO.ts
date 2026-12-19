@@ -37,6 +37,10 @@ export class PluginMarketCardVO implements IPluginMarketCardVO {
   installed?: boolean;
   hasUpdate?: boolean;
 
+  get detailUrl() {
+    return `https://space.langbot.app/market/${this.author}/${this.pluginName}`;
+  }
+
   constructor(prop: IPluginMarketCardVO) {
     this.description = prop.description;
     this.label = prop.label;
