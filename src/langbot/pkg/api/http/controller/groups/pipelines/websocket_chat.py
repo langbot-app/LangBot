@@ -17,6 +17,7 @@ import quart
 from ....authz import Permission, permissions_for_role, require_permission
 from ....context import PrincipalContext, PrincipalType, RequestContext, WorkspaceContext
 from ... import group
+from ..files import dashboard_document_uploads
 from ......core.task_boundary import run_in_workspace_uow
 from ......platform.sources.websocket_manager import WebSocketScope, ws_connection_manager
 from ......utils import bounded_executor
@@ -425,7 +426,8 @@ class WebSocketChatRouterGroup(group.RouterGroup):
                         except Exception:
                             await connection.send_queue.put({'type': 'error', 'message': t('Unauthorized')})
                             break
-                        await websocket_adapter.handle_websocket_message(connection, data)
+                        async with dashboard_document_uploads(self.ap, request_context, data.get('message', [])):
+                            await websocket_adapter.handle_websocket_message(connection, data)
                     elif message_type == 'disconnect':
                         break
                     else:

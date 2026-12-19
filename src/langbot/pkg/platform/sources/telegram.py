@@ -16,6 +16,7 @@ import time
 import uuid
 import pydantic
 
+from langbot.pkg.platform.telegram_topics import telegram_message, topic_thread_id
 from langbot.pkg.utils import httpclient
 import langbot_plugin.api.definition.abstract.platform.adapter as abstract_platform_adapter
 import langbot_plugin.api.entities.builtin.platform.message as platform_message
@@ -580,8 +581,8 @@ class TelegramAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
 
         update = message_source.source_platform_object
         chat_id = update.effective_chat.id
-        effective_message = getattr(update, 'effective_message', None) or getattr(update, 'message', None)
-        message_thread_id = getattr(effective_message, 'message_thread_id', None) if effective_message else None
+        effective_message = telegram_message(update)
+        message_thread_id = topic_thread_id(effective_message)
         reply_to_message_id = effective_message.id if (quote_origin and effective_message) else None
 
         sent_messages = []
@@ -661,8 +662,8 @@ class TelegramAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
         assert isinstance(event.source_platform_object, Update)
         update = event.source_platform_object
         chat_id = update.effective_chat.id
-        effective_message = update.effective_message
-        message_thread_id = getattr(effective_message, 'message_thread_id', None) if effective_message else None
+        effective_message = telegram_message(update)
+        message_thread_id = topic_thread_id(effective_message)
 
         args = self._build_message_args(chat_id, 'Thinking...', message_thread_id)
         send_msg = await self.bot.send_message(**args)
@@ -684,8 +685,8 @@ class TelegramAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
         assert isinstance(message_source.source_platform_object, Update)
         update = message_source.source_platform_object
         chat_id = update.effective_chat.id
-        effective_message = update.effective_message
-        message_thread_id = getattr(effective_message, 'message_thread_id', None) if effective_message else None
+        effective_message = telegram_message(update)
+        message_thread_id = topic_thread_id(effective_message)
 
         if message_id not in self.msg_stream_id:
             return
@@ -859,8 +860,8 @@ class TelegramAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
 
         update = message_source.source_platform_object
         chat_id = update.effective_chat.id
-        effective_message = update.effective_message
-        message_thread_id = getattr(effective_message, 'message_thread_id', None) if effective_message else None
+        effective_message = telegram_message(update)
+        message_thread_id = topic_thread_id(effective_message)
 
         heading = f'[{node_title}]'
         text_lines = [heading]
@@ -926,17 +927,12 @@ class TelegramAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
         if not isinstance(event.source_platform_object, Update):
             return None
 
-        message = event.source_platform_object.message
-        if not message:
-            return None
-
-        # specifically handle telegram forum topic and private thread(not supported by official client yet but supported by bot api)
-        if message.message_thread_id:
-            # check if it is a group
+        thread_id = topic_thread_id(telegram_message(event.source_platform_object))
+        if thread_id is not None:
             if isinstance(event, platform_events.GroupMessage):
-                return f'{event.group.id}#{message.message_thread_id}'
-            elif isinstance(event, platform_events.FriendMessage):
-                return f'{event.sender.id}#{message.message_thread_id}'
+                return f'{event.group.id}#{thread_id}'
+            if isinstance(event, platform_events.FriendMessage):
+                return f'{event.sender.id}#{thread_id}'
 
         return None
 

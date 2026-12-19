@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import base64
+from contextlib import asynccontextmanager
+
 import quart
 import mimetypes
 import uuid
@@ -8,7 +11,7 @@ import asyncio
 import quart.datastructures
 
 from .....storage.artifacts import ArtifactError
-from ...authz import Permission
+from ...authz import Permission, require_permission
 from ...context import RequestContext
 from .. import group
 
@@ -41,6 +44,41 @@ def _storage_owner(context: RequestContext) -> str:
     if context.principal.api_key_uuid:
         return f'api-key:{context.principal.api_key_uuid}'
     return f'principal:{context.principal.principal_type.value}'
+
+
+@asynccontextmanager
+async def dashboard_document_uploads(ap, context: RequestContext, chain: list[dict]):
+    """Resolve dashboard File and Voice uploads under the revalidated sender.
+
+    Leave images and legacy upload_image components to the WebSocket transport.
+    The adapter copies the chain into browser history without inline bytes.
+    """
+    owner = _storage_owner(context)
+    documents: dict[str, list[dict]] = {}
+    for part in chain:
+        key = part.get('path')
+        if part.get('type') not in ('File', 'Voice') or not key:
+            continue
+        if not ap.storage_mgr.is_scoped_object_key(key, expected_owner_type='upload_document'):
+            continue
+        require_permission(context, Permission.RESOURCE_MANAGE)
+        ap.storage_mgr.require_scoped_object_key(
+            context, key, expected_owner_type='upload_document', expected_owner=owner
+        )
+        documents.setdefault(key, []).append(part)
+
+    for key, parts in documents.items():
+        content = await ap.storage_mgr.load_scoped_object_key(context, key, expected_owner_type='upload_document')
+        encoded = (await asyncio.to_thread(base64.b64encode, content)).decode('ascii')
+        for part in parts:
+            fallback = 'audio/wav' if part['type'] == 'Voice' else 'application/octet-stream'
+            mime = mimetypes.guess_type(key)[0] or fallback
+            part.update(path='', base64=f'data:{mime};base64,{encoded}')
+
+    # A failed read or rejected message must leave the upload available for retry.
+    yield
+    for key in documents:
+        await ap.artifact_service.consume_document_upload(context, key, owner)
 
 
 @group.group_class('files', '/api/v1/files')

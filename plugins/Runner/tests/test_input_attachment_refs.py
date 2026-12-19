@@ -1,10 +1,16 @@
-"""Runners read input attachments by ref from Hosts that serve them."""
+"""Runners consume older inline inputs and Host-served attachment references."""
 
 from __future__ import annotations
 
 import asyncio
 import base64
+import json
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+from langbot_plugin.api.entities.builtin.provider.message import ContentElement
+from langbot_plugin.api.entities.builtin.runner.input import InputAttachment
 
 from tests.test_native_parity_external import ctx, load_runner
 
@@ -32,10 +38,45 @@ class HostContext:
         return SimpleNamespace(ref=attachment.ref, name=name, mime_type=mime_type, data=data)
 
 
-def host_context():
-    from langbot_plugin.api.entities.builtin.provider.message import ContentElement
-    from langbot_plugin.api.entities.builtin.runner.input import InputAttachment
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider", ["dify", "coze", "tbox"])
+@pytest.mark.parametrize("host", ["inline", "by-ref"])
+async def test_host_image_upload(provider, host):
+    # #2850: the Host keeps an image in contents but strips its duplicate attachment payload.
+    context = ctx(text="describe")
+    data_url = "data:image/png;base64," + base64.b64encode(IMAGE).decode()
+    context.input.contents = [ContentElement.from_image_base64(data_url)]
+    context.input.attachments = [InputAttachment(ref="att-1", type="image", source="base64", content=None)]
+    expected = IMAGE
+    if host == "by-ref":
+        # Distinguish the original returned by the Host from the inline preview.
+        expected = b"original-" + IMAGE
+        context = HostContext(context, {"att-1": (None, "image/png", expected)})
 
+    file_id = "provider-upload"
+    upload = AsyncMock(return_value={"id": file_id} if provider == "dify" else file_id)
+    client = SimpleNamespace(upload_file=upload)
+    with load_runner(provider + "-agent") as (_, runner):
+        if provider == "dify":
+            files = await runner._upload_input_files(context, client, "user")
+            # Dify determines the image format from the extension.
+            filename = "att-1_image.png" if host == "by-ref" else "image.png"
+            upload.assert_awaited_once_with(filename, expected, "image/png", "user")
+            assert files == [{"type": "image", "transfer_method": "local_file", "upload_file_id": file_id}]
+        else:
+            if provider == "coze":
+                (message,) = await runner._build_additional_messages(context, client)
+                files = [part for part in json.loads(message["content"]) if part["type"] != "text"]
+            else:
+                files = await runner._upload_input_files(context, client)
+            upload.assert_awaited_once()
+            assert upload.await_args.args[0] == expected
+            assert files == [{"type": "image", "file_id": file_id}]
+    if host == "by-ref":
+        assert context.reads == ["att-1"]
+
+
+def host_context():
     base = ctx(text="look [attachment att-1: image] and [attachment att-2: file report.pdf]")
     image_data_url = "data:image/png;base64," + base64.b64encode(IMAGE).decode()
     # Contents still carry the image for the model; attachments are metadata only.

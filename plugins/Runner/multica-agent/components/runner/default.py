@@ -45,6 +45,7 @@ from pkg.multica_client import (
     numbered,
     short_id,
 )
+from pkg.scheduled_input import scheduled_input
 
 logger = logging.getLogger(__name__)
 
@@ -174,12 +175,14 @@ class DefaultRunner(Runner):
             return
 
         client = self._make_client(config)
-        text = (ctx.input.to_text() or "").strip()
+        task = scheduled_input(ctx)
+        text = task or (ctx.input.to_text() or "").strip()
         state = dict(ctx.state.conversation or {})
         submitted = False
 
         try:
-            command = _parse_command(text, config["command_prefix"])
+            # A scheduled instruction is data for the agent, not a chat control command.
+            command = None if task else _parse_command(text, config["command_prefix"])
             if command is not None:
                 async for result in self._handle_command(ctx, client, config, state, *command):
                     yield result
@@ -203,7 +206,7 @@ class DefaultRunner(Runner):
             progress = _Progress(
                 ctx.run_id, config["progress_mode"], config["progress_interval"], config["progress_max_messages"]
             )
-            issue_cards = await self._issue_cards(client, config, text)
+            issue_cards = "" if task else await self._issue_cards(client, config, text)
             if issue_cards and only_identifiers(text) and not has_inputs:
                 # Nothing was asked besides the issues themselves: no agent task is needed.
                 for result in progress.answer(issue_cards):

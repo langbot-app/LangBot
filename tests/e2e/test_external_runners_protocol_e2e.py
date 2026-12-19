@@ -83,6 +83,9 @@ def coverage_config(directory, sources):
     config = configparser.ConfigParser(interpolation=None)
     config['run'] = {
         'branch': 'True',
+        # SQLAlchemy switches greenlets in Core. Thread-only tracing can attribute
+        # another frame's line numbers to the current file across those switches.
+        'concurrency': 'thread,greenlet' if directory.name == 'core' else 'thread',
         'parallel': 'True',
         'patch': '_exit',
         'sigterm': 'True',
@@ -145,6 +148,7 @@ def deployment():
             env['LANGBOT_PROTOCOL_COVERAGE_DIR'] = str(coverage_root)
             bootstrap = WORKER_COVERAGE + HOST_RUNTIME
         env['SPACE__DISABLE_TELEMETRY'] = 'true'
+        env['LITELLM_LOCAL_MODEL_COST_MAP'] = 'True'
         create_test_directories(work)
         with patch.dict(os.environ, env, clear=True):
             config_path = create_minimal_config(work, port=port)
@@ -198,7 +202,8 @@ def deployment():
 
         def stop_core():
             if core.is_running():
-                core.stop()
+                # A full run must drain the platform and flush Core coverage before SIGKILL.
+                core.stop(timeout=30 if core_config is not None else 5)
 
         stack.callback(stop_core)
         with patch.dict(os.environ, env, clear=True):
@@ -268,13 +273,17 @@ def api(response):
     return payload['data']
 
 
-def create_route(client, mode, runner, config, callback_url=None, *, command_settings=None, agent_config=None):
+def create_route(
+    client, mode, runner, config, callback_url=None, *, command_settings=None, agent_config=None, group_context=None
+):
     if agent_config is None:
         target_type = 'pipeline'
         target = api(client.post('/api/v1/pipelines', json={'name': mode, 'description': ''}))['uuid']
         path = f'/api/v1/pipelines/{target}'
         settings = api(client.get(path))['pipeline']['config']
         settings['ai']['runner'] = {'id': runner, 'expire-time': 0}
+        if group_context is not None:
+            settings['ai']['runner']['group-context'] = group_context
         settings['ai']['runner_config'] = {runner: config}
         api(client.put(path, json={'config': settings}))
     else:
@@ -312,12 +321,16 @@ def create_route(client, mode, runner, config, callback_url=None, *, command_set
     return bot
 
 
-def send_message(client, bot, text, *, sync=True, image=None):
+def send_message(client, bot, text, *, sync=True, image=None, session_type='person'):
     message = [{'type': 'Plain', 'text': text}]
     if image:
         message.append({'type': 'Image', 'url': image})
     session = f'session-{bot}'
-    body = json.dumps({'session_type': 'person', 'session_id': session, 'message': message}).encode()
+    payload = {'session_type': session_type, 'session_id': session, 'message': message}
+    if session_type == 'group':
+        # The group and sender must be distinct or a switch to sender-scoped identity could go unnoticed.
+        payload['sender'] = {'id': 'member-' + bot}
+    body = json.dumps(payload).encode()
     response = client.post(
         f'/bots/{bot}' + ('/sync' if sync else ''), content=body, headers=signed_headers(body, 'fixture-signature')
     )
@@ -327,8 +340,8 @@ def send_message(client, bot, text, *, sync=True, image=None):
     return data
 
 
-def chat(client, bot, text, *, image=None):
-    data = send_message(client, bot, text, image=image)
+def chat(client, bot, text, *, image=None, session_type='person'):
+    data = send_message(client, bot, text, image=image, session_type=session_type)
     assert data['reply_to'], data
     reply = ''.join(part['text'] for part in data['message'] if part['type'] == 'Plain')
     return reply, f'platform:{bot}:{data["reply_to"]}'
@@ -393,10 +406,11 @@ def check_cli(mode, log, session, transport, *, daemon=False):
 
 def check_vendor(mode, events, session):
     if mode == 'dify':
-        assert len(session) == 1
-        bodies = [e['body'] for e in events if e['path'] == '/dify/v1/chat-messages']
-        assert [b['conversation_id'] for b in bodies] == ['', *session.values()]
-        assert bodies[0]['user'] == bodies[1]['user']
+        first, second = [e for e in events if e['path'] == '/dify/v1/chat-messages']
+        assert first['body']['user'] == second['body']['user']
+        issued = first['response_conversation_id']
+        assert issued and first['body']['conversation_id'] == '' and second['body']['conversation_id'] == issued
+        assert list(session.values()) == [issued]
     elif mode == 'deerflow':
         assert sum(e['path'] == '/deerflow/api/langgraph/threads' for e in events) == 1
         assert sum(e['path'] == f'/deerflow/api/langgraph/threads/{session}/runs/stream' for e in events) == 2
@@ -407,13 +421,16 @@ def check_vendor(mode, events, session):
         assert sum(e['path'] == '/weknora/api/v1/sessions' for e in events) == 1
         assert sum(e['path'] == f'/weknora/api/v1/agent-chat/{session}' for e in events) == 2
     elif mode == 'coze':
-        chats = [e for e in events if e['path'] == '/coze/v3/chat']
-        assert [e.get('conversation_id', '') for e in chats] == ['', session]
-        assert chats[0]['body']['user_id'] and chats[0]['body']['user_id'] == chats[1]['body']['user_id']
+        first, second = [e for e in events if e['path'] == '/coze/v3/chat']
+        assert first['body']['user_id'] and first['body']['user_id'] == second['body']['user_id']
+        issued = first['response_conversation_id']
+        assert issued and first['conversation_id'] == '' and second['conversation_id'] == issued
+        assert session == issued
     elif mode == 'n8n':
-        bodies = [e['body'] for e in events if e['path'] == '/n8n/webhook']
-        assert [b['session_id'] for b in bodies] == [session, session]
-        assert bodies[0]['user_id'] and bodies[0]['user_id'] == bodies[1]['user_id']
+        first, second = [e['body'] for e in events if e['path'] == '/n8n/webhook']
+        assert first['user_id'] and first['user_id'] == second['user_id']
+        assert first['session_id'] and first['session_id'] == second['session_id']
+        assert session == first['session_id']
     else:
         root = '/multica/api/chat/sessions'
         assert sum(e['path'] == '/multica/api/agents' for e in events) == 1
@@ -541,7 +558,9 @@ def run_protocol_case(deployment, mode, *, codex_http=False):
 
 
 @contextlib.contextmanager
-def protocol_route(deployment, case, mode, overrides=None, *, command_settings=None, agent_config=None):
+def protocol_route(
+    deployment, case, mode, overrides=None, *, command_settings=None, agent_config=None, group_context=None
+):
     root, work, client, token, env, base, vendor, _, _, diagnostics = deployment
     directory = work / case
     directory.mkdir()
@@ -564,11 +583,14 @@ def protocol_route(deployment, case, mode, overrides=None, *, command_settings=N
             base + '/callback/' + case,
             command_settings=command_settings,
             agent_config=agent_config,
+            group_context=group_context,
         )
         offsets = {work / name: (work / name).stat().st_size for name in SERVICE_LOGS}
-        with contextlib.closing(sqlite3.connect(work / 'data/langbot.db')) as db:
-            yield client, bot, runner, db, directory
-        write_log_slices(case, offsets)
+        try:
+            with contextlib.closing(sqlite3.connect(work / 'data/langbot.db')) as db:
+                yield client, bot, runner, db, directory
+        finally:
+            write_log_slices(case, offsets)
 
 
 def wait_for(predicate, label):
@@ -727,6 +749,120 @@ def test_inbound_attachment(deployment, mode):
         reply, ingress = chat(client, bot, 'ATTACHMENT_PROBE', image=deployment[5] + '/assets/probe.png')
         assert 'ATTACHMENT_OK' in reply
         terminal_conversation(db, bot, runner, ingress, 'completed')
+
+
+SCHEDULED_CHAT_PATHS = {'dify': '/dify/v1/chat-messages', 'coze': '/coze/v3/chat', 'n8n': '/n8n/webhook'}
+
+
+def check_scheduled_request(mode, events, instruction):
+    """Inspect the actual turn sent to the vendor, independently of its simulated answer."""
+    (body,) = [e['body'] for e in events if e['method'] == 'POST' and e['path'] == SCHEDULED_CHAT_PATHS[mode]]
+    assert body['user' if mode == 'dify' else 'user_id']
+    if mode == 'dify':
+        assert body['query'] == instruction
+    elif mode == 'coze':
+        assert body['additional_messages'] == [{'role': 'user', 'content': instruction, 'content_type': 'text'}]
+    else:
+        assert body['chatInput'] == body['message'] == body['user_message_text'] == instruction
+
+
+@pytest.mark.parametrize(
+    'mode,target_type,with_history,member_isolation',
+    [
+        pytest.param(
+            mode,
+            target_type,
+            with_history,
+            member_isolation,
+            id=mode + suffix,
+            marks=pytest.mark.contract(f'schedule_{mode}_{contract}'),
+        )
+        # Keep the original six node IDs and require the two previously missing combinations too.
+        for target_type, with_history, member_isolation, suffix, contract in (
+            ('group', False, False, '', 'new'),
+            ('person', True, False, '-history', 'history'),
+            ('person', False, False, '-person-new', 'person_new'),
+            ('group', True, False, '-group-history', 'group_history'),
+            ('group', True, True, '-member-isolation', 'member_isolation'),
+        )
+        for mode in SCHEDULED_CHAT_PATHS
+    ],
+)
+def test_scheduled_conversation(deployment, mode, target_type, with_history, member_isolation):
+    """Verify continuation in both directions and preserve per-member group isolation."""
+    from tests.e2e.test_scheduled_tasks_e2e import INTERVAL, SCHEDULES, _terminal_run
+
+    vendor = deployment[6]
+    case = f'{mode}-schedule-{target_type}' + ('-history' if with_history else '-new')
+    _, key, marker = PLUGINS[mode]
+    if member_isolation:
+        case += '-isolated'
+    config = {'user-id-source': 'sender' if member_isolation else 'legacy-session'}
+    group_context = 'member' if member_isolation else 'group'
+    with protocol_route(deployment, case, mode, config, group_context=group_context) as (client, bot, runner, db, _):
+        start = len(vendor.snapshot())
+        target_id = f'session-{bot}'
+        conversation = f'{target_type}_{target_id}'
+
+        def normal_turn(text):
+            reply, ingress = chat(client, bot, text, session_type=target_type)
+            assert marker in reply, reply
+            assert terminal_conversation(db, bot, runner, ingress, 'completed') == conversation
+
+        if with_history:
+            normal_turn('history-seed')
+            session = saved_session(db, runner, bot, key)
+
+        scheduled_start = len(vendor.snapshot())
+        instruction = ('SIM_NDJSON ' if mode == 'n8n' else '') + f'汇总今天的工单 {bot}'
+        answer = 'N8N_STREAM_OK' if mode == 'n8n' else marker
+        action = {
+            'type': 'conversation',
+            'bot_uuid': bot,
+            'target': {'target_type': target_type, 'target_id': target_id},
+            'processor': {'mode': 'route'},
+            'instruction': instruction,
+            'allow_skip': False,
+        }
+        task_id = api(client.post(SCHEDULES, json={**INTERVAL, 'name': case, 'action_spec': action}))['uuid']
+        url = f'{SCHEDULES}/{task_id}'
+        try:
+            run_id = api(client.post(url + '/trigger'))['uuid']
+            run = _terminal_run(client, {}, task_id, run_id)
+            assert run['status'] == 'completed' and run['agent_run_id'], run
+            assert db.execute(
+                'SELECT status, conversation_id FROM agent_run WHERE run_id=? AND bot_id=? AND runner_id=?',
+                (run['agent_run_id'], bot, runner),
+            ).fetchall() == [('completed', conversation)]
+            check_scheduled_request(mode, vendor.snapshot()[scheduled_start:], instruction)
+            assert run['result_summary'] == answer, run
+            delivered = callback(vendor, case, bot, answer)
+            assert delivered['reply_to'] == '' and delivered['stream'] is False, delivered
+            assert delivered['message'] == [{'type': 'Plain', 'text': answer}]
+        finally:
+            api(client.delete(url))
+
+        if not with_history:
+            session = saved_session(db, runner, bot, key)
+        if member_isolation or not with_history:
+            normal_turn('after-scheduled-turn')
+
+        events = vendor.snapshot()[start:]
+        if member_isolation:
+            # A group-wide schedule must never join a member's private provider
+            # conversation. The member must still resume their own session afterwards.
+            seed, timer, resumed = [e for e in events if e['path'] == SCHEDULED_CHAT_PATHS[mode]]
+            identity = 'user' if mode == 'dify' else 'user_id'
+            assert timer['body'][identity] != seed['body'][identity]
+            if mode == 'n8n':
+                assert timer['body']['session_id'] and timer['body']['session_id'] != seed['body']['session_id']
+            else:
+                assert (timer['body'] if mode == 'dify' else timer)['conversation_id'] == ''
+                assert timer['response_conversation_id'] != seed['response_conversation_id']
+            check_vendor(mode, [seed, resumed], session)
+        else:
+            check_vendor(mode, events, session)
+        assert [e['body'] for e in events if e['path'] == '/callback/' + case] == [delivered]
 
 
 @pytest.mark.parametrize('app', ['workflow', 'chatflow'])
