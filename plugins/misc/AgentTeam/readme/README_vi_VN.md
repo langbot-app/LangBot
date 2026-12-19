@@ -18,6 +18,14 @@ Công cụ trò chuyện dành cho nhiệm vụ nhóm. Chọn tác nhân riêng 
 
 Bảng cho phép 1–8 lượt giao việc đồng thời, mặc định là 8. Nhiệm vụ chờ tự bắt đầu khi có chỗ. Hủy chờ vẫn giữ thẻ. WebUI kiểm tra liên kết đến tác nhân, quy trình và lịch tác vụ theo quyền của không gian làm việc.
 
+## Dùng công cụ của plugin khác cho nhiệm vụ nhóm
+
+Cấp `schedule.plugin_tools` cho Agent Team. Trong `delegated_plugin_tools`, thêm từng mục theo dạng `author/plugin:tool_name`, ví dụ `example/Notes:find_note`. Danh sách mặc định trống và chứa tối đa 25 mục. Hãy dùng phiên bản Core, SDK và Plugin Runtime tương thích. SDK cũ sẽ không yêu cầu các công cụ này.
+
+Plugin cung cấp trong cùng không gian làm việc phải khai báo tên trong `spec.permissions.scheduled_tools`. Chọn rõ công cụ cho từng tác tử và cấp `plugin_tools` cho Runner. Chọn tự động không cấp quyền chạy theo lịch. Cài đặt áp dụng cho trưởng nhóm và thành viên. Thẻ tác tử độc lập và quy trình giữ nguyên lựa chọn riêng.
+
+Mặc định LongTermMemory và PowerContext tách bộ nhớ theo từng thẻ. Muốn chia sẻ, hãy chọn cùng dự án và đặt **Memory** thành **Shared in project** trên từng thẻ tin cậy trước khi giao việc. Có thể dùng sandbox riêng cho từng thẻ. Chỉ chia sẻ sandbox sẽ không chia sẻ bộ nhớ. Cả hai plugin đều dùng phạm vi do Host xác minh. Tính năng truy xuất tự động được điều khiển lần lượt bằng `auto_recall_enabled` và `auto_recall`. Plugin cần quyền `agent.context` và `agent.context.query`, còn thành viên cần quyền dùng công cụ đọc.
+
 ## Tám công cụ trò chuyện
 
 Kiểm tra quyền cài đặt. Chỉ cấp công cụ cần thiết cho tác nhân đáng tin cậy và cấp `plugin_tools` cho Runner. Core cung cấp vai trò qua `agent.context` cho Runner đọc lời nhắc của hệ thống. Vai trò không cấp thêm quyền. Chọn ID nhóm theo nhiệm vụ của nhóm và thành viên. Hỏi người dùng nếu chưa rõ.

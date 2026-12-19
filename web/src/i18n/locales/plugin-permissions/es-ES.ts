@@ -62,6 +62,11 @@ export default {
       label: 'Leer bots',
       description: 'Listar bots y leer sus detalles',
     },
+    agent_context_query: {
+      label: 'Leer la consulta actual',
+      description:
+        'Lee la pregunta o el resumen de la tarea, la identidad verificada del chat y los identificadores de las bases autorizadas del plugin.',
+    },
     agent_context: {
       label: 'Contexto del agente',
       description:
@@ -118,6 +123,11 @@ export default {
     sandbox: {
       label: 'Sandbox',
       description: 'Obtener un sandbox Box y ejecutar código',
+    },
+    schedule_plugin_tools: {
+      label: 'Herramientas de plugins para tareas programadas',
+      description:
+        'Permite a los agentes programados usar las herramientas elegidas explícitamente de los plugins indicados. Cada herramienta se ejecuta con los permisos de su plugin.',
     },
     schedule_sandbox: {
       label: 'Herramientas de sandbox para tareas programadas',

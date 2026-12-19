@@ -15,11 +15,21 @@
 
 在小队页点选协作方式即可切换，已排队和执行中的任务沿用原方式。删除 Agent 后，小队、任务和已保存的结果仍会保留。请在「编辑小队」中更换或移除不可用的成员，必要时重新指定队长，再给小队派单。已删除 Agent 的详细运行事件无法再读取。
 
-## 在成员之间交接临时文件
+## 分开设置记忆和沙箱
+
+LongTermMemory 和 PowerContext 默认都按任务卡隔离记忆。跨卡共享时，在派单前给每张可信卡选择同一项目，把「记忆」设为「项目内共享」。沙箱可保持「仅此任务」，文件和进程各自隔离。旧卡和只共享沙箱的卡不会自动共享记忆。
+
+按下节说明委托工具。LongTermMemory 使用 `remember`、`recall_memory`，还需为成员绑定同一记忆库。PowerContext 使用 `powercontext_remember`、`powercontext_recall`，无需配置聊天用的 `scope_id`。两者都以宿主核实的范围为准。自动召回分别由 `auto_recall_enabled` 和 `auto_recall` 控制，还需给对应插件授予 `agent.context`、`agent.context.query` 并允许该成员使用读取工具。关闭自动召回仍可主动调用获授权的工具。
 
 在「新建任务」或「任务属性」里选择「沙箱」。默认「仅此任务」，队长、成员、返工和该任务工作流中的 Agent 可以接力使用临时文件和进程。独立子任务卡使用自己的沙箱。跨卡接力时，给每张互相信任的卡选择同一个项目和「项目内共享」。只填项目名称的卡仍独立运行。开始执行后不能更改共享范围。
 
 请配套升级宿主、SDK 和插件运行时，为智能体小队授予 `schedule.create` 和 `schedule.sandbox`。在 LocalAgent 开启沙箱，并为每个 Agent 按需勾选工具。小队任务使用看板指定的范围，优先于普通复用模板。仅提供全局沙箱的部署无法隔离任务。并行步骤请写入不同文件，交接时说明文件路径，重要成果请在空闲回收前另行保存。
+
+## 在小队任务中使用其他插件的工具
+
+为智能体小队授予 `schedule.plugin_tools`，在插件设置的 `delegated_plugin_tools` 中逐项填写 `author/plugin:tool_name`，例如 `example/Notes:find_note`。列表默认为空，最多 25 项。请使用配套的 Core、SDK 和插件运行时。旧 SDK 不会申请这些工具。
+
+同一工作区内的工具提供方须在 `spec.permissions.scheduled_tools` 中声明工具名。为每个需要使用该工具的 Agent 明确勾选同名工具，并为其 Runner 授予 `plugin_tools`。自动选择不会授予定时调用权限。设置适用于队长和成员的小队任务，独立 Agent 卡和工作流卡沿用各自的工具选择。
 
 ## 在聊天里派单
 

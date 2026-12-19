@@ -8,23 +8,29 @@ from langbot_plugin.api.entities.builtin.provider.message import Message
 
 class {{ runner_attr }}(Runner):
     async def run(self, ctx: RunnerContext):
-        text = ctx.input.to_text()
-        reply = f"Received: {text}"
-        selected = ctx.config.get("knowledge-bases", [])
-        if selected and text.strip():
-            passages = []
-            for kb_id in selected:
-                # The run-bound API checks access before retrieval.
-                hits = await ctx.api.retrieve_knowledge(
-                    kb_id=kb_id, query_text=text, top_k=1
-                )
-                for hit in hits:
-                    passages.extend(
-                        part["text"] for part in hit["content"]
-                        if part["type"] == "text" and part.get("text")
-                    )
-            reply = "\n\n".join(passages) or "No matching text."
+        # Runner.invoke handles session controls first. Handle any custom
+        # commands before rendering the model input for this turn.
+        text = ctx.get_turn_input()
+        if not text.strip():
+            yield RunnerResult.run_failed(
+                ctx.run_id, error="No usable turn input.", code="runner.empty_input"
+            )
+            return
 
+        model = ctx.config.get("model")
+        if not isinstance(model, str) or model.strip() in {"", "__none__", "__none"}:
+            yield RunnerResult.run_failed(
+                ctx.run_id,
+                error="Select a model for this Runner.",
+                code="runner.no_model",
+            )
+            return
+
+        # The run-bound API checks model access. Only return the model's answer.
+        result = await ctx.api.invoke_llm_with_usage(
+            llm_model_uuid=model,
+            messages=[Message(role="user", content=text)],
+        )
         yield RunnerResult.run_completed(
-            ctx.run_id, message=Message(role="assistant", content=reply)
+            ctx.run_id, message=result.message, usage=result.usage
         )

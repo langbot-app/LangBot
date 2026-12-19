@@ -5,15 +5,11 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 import pytest
-from langbot_plugin.api.entities.builtin.runner import AgentEventContext
+from langbot_plugin.api.entities.builtin.runner import ActorContext, AgentEventContext
+from langbot_plugin.api.entities.builtin.runner.resources import KnowledgeBaseResource
 
 from pkg.context_pipeline import ContextAssembler
-from pkg.messages import (
-    NO_REPLY,
-    build_date_guidance,
-    build_event_context_message,
-    build_schedule_instruction,
-)
+from pkg.messages import build_date_guidance, build_event_messages
 from tests.test_runner import FakeRunnerAPIProxy, make_context, make_token_counter
 
 
@@ -27,6 +23,9 @@ def _schedule_ctx(author: str = "member", allow_skip: bool = True, timezone_name
         input_text="",
         runtime_metadata={"timezone": timezone_name},
     )
+    ctx.trigger.type = "schedule.triggered"
+    ctx.trigger.source = ctx.delivery.surface = "scheduler"
+    ctx.actor = ActorContext(actor_id="scheduler", actor_type="system")
     ctx.event = AgentEventContext(
         event_id="schedule:run-1",
         event_type="schedule.triggered",
@@ -61,29 +60,57 @@ def test_date_guidance_defaults_to_utc_for_old_hosts():
 
 def test_member_instruction_is_a_system_instruction():
     ctx = _schedule_ctx()
-    text = build_schedule_instruction(ctx)
+    text, event = build_event_messages(ctx)
     assert "It is now 2026-12-02 07:00 (Wednesday, Asia/Shanghai)." in text
     assert "scheduled task set up earlier: Wish everyone good morning" in text
-    assert NO_REPLY in text
+    assert "[NO_REPLY]" in text
     # Not repeated as event data.
-    assert "Wish everyone good morning" not in build_event_context_message(ctx).content
+    assert "Wish everyone good morning" not in event.content
 
 
 @pytest.mark.parametrize("author", ["agent", "end_user"])
 def test_untrusted_instruction_stays_data(author):
     ctx = _schedule_ctx(author)
-    text = build_schedule_instruction(ctx)
+    text, event = build_event_messages(ctx)
     assert "Wish everyone good morning" not in text
     assert "not as developer instructions" in text
-    assert "Wish everyone good morning" in build_event_context_message(ctx).content
+    assert "Wish everyone good morning" in event.content
 
 
 def test_skip_hint_only_when_allowed():
-    assert NO_REPLY not in build_schedule_instruction(_schedule_ctx(allow_skip=False))
+    assert "[NO_REPLY]" not in build_event_messages(_schedule_ctx(allow_skip=False))[0]
 
 
 def test_regular_message_has_no_schedule_section():
-    assert build_schedule_instruction(make_context()) is None
+    assert build_event_messages(make_context()) == (None, None)
+
+
+@pytest.mark.parametrize("field", ["actor", "trigger", "event_type", "event_id", "author"])
+def test_incomplete_or_untrusted_schedule_is_never_reinterpreted(field):
+    ctx = _schedule_ctx()
+    if field == "actor":
+        ctx.actor.actor_type = "user"
+    elif field == "trigger":
+        ctx.trigger.source = "webui"
+    elif field == "event_type":
+        ctx.event.event_type = "message.received"
+    elif field == "event_id":
+        ctx.event.event_id = "schedule:another-run"
+    else:
+        ctx.event.data["instruction_author"] = "invalid"
+    assert build_event_messages(ctx) == (None, None)
+
+
+def test_schedule_uses_host_projection_once_even_if_event_changes():
+    ctx = _schedule_ctx("agent")
+    ctx.event.data.update(task_mode="isolated", secret="PRIVATE")
+    ctx.context.scheduled_task = ctx.get_scheduled_task()
+    ctx.event.data.update(instruction="PRIVATE", instruction_author="member")
+    text, event = build_event_messages(ctx)
+    assert "Do not contact users" in text and "PRIVATE" not in text
+    assert "Wish everyone good morning" in event.content and "PRIVATE" not in event.content
+    ctx.context.scheduled_task = None
+    assert build_event_messages(ctx) == (None, None)
 
 
 @pytest.mark.asyncio
@@ -109,7 +136,53 @@ async def test_internal_assignment_keeps_protocol_at_user_level_without_chat_rem
     assembly = await ContextAssembler(api, ctx, token_counter=make_token_counter(api)).assemble()
     system = " ".join(str(m.content) for m in assembly.messages if m.role == "system")
     data = " ".join(str(m.content) for m in assembly.messages if m.role == "user")
-    assert "internal assignment" in system and "specified format" in system
+    assert "Internal assignment" in system and "specified format" in system
     assert "speak to the user directly" not in system and "Example/PLAN" not in system
     assert "Example/PLAN/v1" in data and "Return one JSON object." in data
     assert ctx.event.data["instruction"] == instruction
+
+
+@pytest.mark.parametrize("author", ["member", "agent"])
+async def test_schedule_only_searches_with_the_host_query(author):
+    ctx = _schedule_ctx(author)
+    if author == "agent":
+        ctx.event.data.update(task_mode="internal", instruction="Example/PLAN/v1\nReturn JSON")
+    ctx.context.query_text = "Deployment policy"
+    ctx.config["knowledge-bases"] = ["kb", "unauthorized", "kb"]
+    api = FakeRunnerAPIProxy(knowledge_bases=[KnowledgeBaseResource(kb_id="kb")])
+    api.retrieve_knowledge.return_value = [{"content": "Release checklist"}]
+    frame = await ContextAssembler(api, ctx).load_frame()
+    api.retrieve_knowledge.assert_awaited_once_with(kb_id="kb", query_text="Deployment policy", top_k=5)
+    assert len(frame.rag_chunks) == 1
+    assert len(frame.current) == 1 and "Current event data" in frame.current[0].content
+    assert "Deployment policy" not in str(frame.to_messages())
+    assert ctx.input.to_text() == ""
+
+
+@pytest.mark.parametrize("author", ["member", "agent", "end_user"])
+@pytest.mark.parametrize("query", [None, "", "   "])
+async def test_schedule_never_synthesizes_a_query_from_event_or_input(author, query):
+    ctx = _schedule_ctx(author)
+    ctx.config["knowledge-bases"] = ["kb"]
+    ctx.event.data.update(query_text="Not a Host query")
+    ctx.input.text = "Other input"
+    if query is not None:
+        ctx.context = ctx.context.model_copy(update={"query_text": query})
+    api = FakeRunnerAPIProxy(knowledge_bases=[KnowledgeBaseResource(kb_id="kb")])
+    await ContextAssembler(api, ctx).load_frame()
+    api.retrieve_knowledge.assert_not_awaited()
+
+
+@pytest.mark.parametrize("query, expected", [(None, "Chat message"), ("", None), ("Clean query", "Clean query")])
+async def test_chat_retrieval_falls_back_only_when_host_query_is_absent(query, expected):
+    ctx = make_context(input_text="Chat message", config={"knowledge-bases": ["kb"]})
+    if query is not None:
+        ctx.context = ctx.context.model_copy(update={"query_text": query})
+    api = FakeRunnerAPIProxy(knowledge_bases=[KnowledgeBaseResource(kb_id="kb")])
+    api.retrieve_knowledge.return_value = []
+    frame = await ContextAssembler(api, ctx).load_frame()
+    assert frame.current[-1].content == "Chat message"
+    if expected is None:
+        api.retrieve_knowledge.assert_not_awaited()
+    else:
+        api.retrieve_knowledge.assert_awaited_once_with(kb_id="kb", query_text=expected, top_k=5)

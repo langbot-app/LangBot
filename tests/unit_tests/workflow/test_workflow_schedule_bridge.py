@@ -445,7 +445,7 @@ async def test_scheduled_workflow_only_passes_host_resolved_sandbox_scope_to_age
 
     service.execute_workflow = AsyncMock(side_effect=execute)
     app = SimpleNamespace(workflow_service=service, agent_run_orchestrator=SimpleNamespace(run=run))
-    resolver = AsyncMock(return_value=('owner/board', 'host-resolved'))
+    resolver = AsyncMock(return_value=SimpleNamespace(owner='owner/board', sandbox_scope='host-resolved'))
     monkeypatch.setattr(schedule_executor, 'resolve_schedule_plugin', resolver)
     executor = WorkflowScheduledExecutor(app)
     result = await executor.execute(task)

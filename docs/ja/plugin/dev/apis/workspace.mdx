@@ -422,6 +422,18 @@ LangRAG では、埋め込みモデルを指定しない場合、既定で全文
 
 ## スケジュールで使うツールを選ぶ
 
-ログインしたメンバーが新規作成した独立 Agent スケジュールは、Agent の `allowed_tools` で明示的に選び、Runner に許可したツールのみを利用できます。空でない `requested_tools`（最大 32 件）でさらに絞り込めます。全ツール設定、API キーによる作成、従来のタスクや作成元が不明なタスクに自動付与はありません。プラグインのタスクは同じインストールのコールバックを明示的に要求し、Agent 側の選択も必要です。
+ログインしたメンバーが新規作成した独立 Agent スケジュールは、Agent の `allowed_tools` で明示的に選び、Runner に許可したツールのみを利用できます。空でない `requested_tools`（最大 32 件）でさらに絞り込めます。全ツール設定、API キーによる作成、従来のタスクや作成元が不明なタスクに自動付与はありません。
+
+プラグインが作成したタスクでは、同じインストールのコールバックを明示的に要求し、Agent 側でも選択します。`sandbox_scope` を指定した独立 Agent タスクでは[組み込みサンドボックスツール](/ja/plugin/dev/permissions#機能)も要求できます。
+
+独立 Agent タスクで別のプラグインのツールを使うには、`sandbox_scope` を設定し、Bot への配信を無効にします。ワークフローのノードにはこの委任は引き継がれません。
+
+1. 実行を依頼する側に `schedule.create`、`schedule.sandbox`、`schedule.plugin_tools` を許可します。そのインストールの `delegated_plugin_tools` に `example/Notes:find_note` のような `author/plugin:tool` 形式で最大 25 件を登録します。
+2. 同じワークスペースで有効な提供側が `spec.permissions.scheduled_tools` に `find_note` を宣言します。Agent の `allowed_tools` でも明示的に選択し、Runner に `plugin_tools` を許可します。
+3. 登録時に `action_spec.requested_tools` に `find_note` を含め、`action_spec.requested_tool_sources` に提供元を `{"find_note": "example/Notes"}` として記録します。すべてのキーは要求したツール名に限ります。
+
+実行時にホストが両方のインストールの状態、権限、ツール一覧を再確認します。許可が取り消された場合や提供元が変わった場合、待機中のタスクが別の同名ツールに切り替わることはありません。
+
+プラグインから Agent に直接依頼して検索する場合は、目標と現在の手順を `action_spec.retrieval_query` に最大 4,096 文字で指定します。Core はプロンプトから検索文を抽出しません。この項目は権限を付与しません。
 
 ツールは `session.host_trigger` で実際の会話 `bot_message`、メンバーの定期実行 `member_schedule`、その他の独立実行 `schedule` を判別します。`scheduled_agent_id`、`schedule_task_uuid`、`schedule_run_uuid`、`schedule_occurrence_key` は Host が提供した場合のみ利用してください。再試行では発生キーを保持します。不明なフィールドは権限を与えません。

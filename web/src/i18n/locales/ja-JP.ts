@@ -3202,6 +3202,11 @@ const jaJP = {
     mcpTools: 'MCP',
     pluginTools: 'プラグイン',
     skillTools: 'スキル',
+    followHostTools: '新しいツールを自動で有効化',
+    followHostToolsHint:
+      '組み込み、MCP、プラグイン、スキルの各ツールはチェックを外すと除外できます。オフにすると未選択の状態から手動で選びます。スケジュールとチームからの依頼には明示的な選択が必要です。',
+    manualHostToolsHint:
+      '手動で選択したツールのみを使用します。すべてのチェックを外すと無効になります。スケジュールとチームからの依頼には、この Agent で使うツールを明示的に選んで保存してください。',
     langbotBuiltIn: 'LangBot',
     apiToolDetails: '詳細',
     apiToolHideDetails: '非表示',

@@ -48,6 +48,14 @@ class ProbeRunner(Runner):
         elif instruction.startswith('AgentTeam/'):
             stage = instruction.split('/')[1]
             data = json.loads(instruction.splitlines()[-1])
+            assert ctx.input.to_text() == ''
+            # FOLLOWUP uses "task" for a card ID. Only WORK carries an actual step.
+            assert ctx.context.query_text == data['goal'] + ('\n' + data['task'] if stage == 'WORK' else '')
+            rendered = ctx.get_turn_input()
+            assert rendered.count(f'AgentTeam/{stage}/v1') == 1
+            assert rendered.count('Context from huanghuoguoguo/AgentTeam') == 1
+            prompt = await ctx.api.get_prompt()
+            assert str(prompt).count('Context from huanghuoguoguo/AgentTeam') == 1
             if data.get('goal') == 'Weekly feedback':
                 assert data['team_instructions'] == 'Use sources'
                 assert 'agent_team_dispatch_task' not in [t.tool_name for t in ctx.resources.tools]

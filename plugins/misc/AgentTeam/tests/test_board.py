@@ -741,7 +741,10 @@ async def test_context_scope_and_bounded_member_feedback():
         assert b['cards'][0]['state'] == 'running'
         a = b['cards'][0]['attempts'][-1]
         assert len(a['followup']) == 2 and a['member']['id'] == 'lead'
-        prompt = c.host.tasks[a['schedule']]['action_spec']['prompt_template']
+        spec = c.host.tasks[a['schedule']]['action_spec']
+        prompt = spec['prompt_template']
+        assert 'AgentTeam/FOLLOWUP/v1' in prompt and 'AT-001' in prompt
+        assert spec['retrieval_query'] == b['cards'][0]['title']
         assert 'Silent' not in prompt
         c.host.finish(output='Updated')
         await c.call('sync')

@@ -3241,6 +3241,11 @@ const esES = {
     mcpTools: 'MCP',
     pluginTools: 'Plugins',
     skillTools: 'Habilidades',
+    followHostTools: 'Activar nuevas herramientas automáticamente',
+    followHostToolsHint:
+      'Desmarca las herramientas integradas, de MCP, plugins o habilidades que quieras excluir. Al desactivar esta opción, la selección manual empieza vacía. Las tareas programadas y Agent Team requieren una selección explícita.',
+    manualHostToolsHint:
+      'Solo se usan las herramientas elegidas manualmente. Desmárcalas todas para desactivarlas. Para las tareas programadas y Agent Team, selecciona y guarda las herramientas en este agente.',
     langbotBuiltIn: 'LangBot',
     apiToolDetails: 'Detalles',
     apiToolHideDetails: 'Ocultar',

@@ -136,7 +136,7 @@ test('selection diff compares against saved grants', () => {
   );
 });
 
-test('pending installations keep grants and preselect every grantable permission', () => {
+test('pending installations keep grants and skip opt-in capabilities', () => {
   const pending = {
     ...state,
     pending_confirmation: true,
@@ -154,6 +154,20 @@ test('pending installations keep grants and preselect every grantable permission
         grantable: false,
       },
       { id: 'mcp', category: 'capabilities', granted: false, grantable: false },
+      {
+        id: 'schedule.plugin_tools',
+        category: 'capabilities',
+        granted: false,
+        grantable: true,
+        opt_in: true,
+      },
+      {
+        id: 'agent.context.query',
+        category: 'capabilities',
+        granted: false,
+        grantable: true,
+        opt_in: true,
+      },
     ],
   };
   const selection = initialPermissionSelection(pending);
@@ -227,6 +241,11 @@ test('all nine permission dictionaries expose matching translation keys', () => 
       );
     const entries = flatten(module.exports.default);
     const keys = entries.map(([key]) => key).sort();
+    assert.ok(keys.includes('capability.schedule_plugin_tools.label'), locale);
+    assert.ok(
+      keys.includes('capability.schedule_plugin_tools.description'),
+      locale,
+    );
     expected ??= keys;
     assert.deepEqual(keys, expected, locale);
     assert.ok(

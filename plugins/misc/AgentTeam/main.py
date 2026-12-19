@@ -48,6 +48,8 @@ def result(response):
 def matches(task, attempt):
     if ((task or {}).get('action_spec') or {}).get('sandbox_scope') != attempt.get('sandbox_scope'):
         return False
+    if ((task or {}).get('action_spec') or {}).get('memory_scope') != attempt.get('_memory_scope'):
+        return False
     if attempt.get('workflow'):
         spec = (task or {}).get('action_spec') or {}
         return bool(
@@ -193,6 +195,21 @@ def sandbox_scope(card):
     return 'task:' + card['id']
 
 
+def memory_mode(body, label):
+    mode = body.get('memory_mode', 'task')
+    if mode not in ('task', 'project') or (mode == 'project' and not label):
+        raise ValueError('Choose a project before sharing its memory.')
+    return mode
+
+
+def memory_scope(board, card):
+    if card.get('memory_mode') == 'project':
+        # Only the board can opt in. Model-created tasks have no project selector.
+        projects = board.setdefault('_memory_projects', {})
+        return 'project:' + projects.setdefault(card['project'], uuid4().hex)
+    return 'card:' + card['id']
+
+
 def add_card(board, body, team):
     if len(board['cards']) >= MAX_CARDS:
         raise ValueError('Remove finished cards before adding more.')
@@ -217,6 +234,7 @@ def add_card(board, body, team):
             'owner': owner,
             'project': label,
             'sandbox_mode': 'task' if parent_key else sandbox_mode(body, label),
+            'memory_mode': 'task' if parent_key else memory_mode(body, label),
             'state': 'todo',
             'attempts': [],
             'created': now().isoformat(),
@@ -350,6 +368,14 @@ class AgentTeam(BasePlugin):
         if not card.get('parent') and 'project' in body:
             label = text(body, 'project', 60, optional=True)
         mode = sandbox_mode(body if 'sandbox_mode' in body else card, label)
+        memory = memory_mode(body if 'memory_mode' in body else card, label)
+        if memory != card.get('memory_mode', 'task') and (card.get('parent') or card.get('origin')):
+            raise ValueError('Only top-level board tasks can opt into project memory.')
+        if (memory != card.get('memory_mode', 'task') or (memory == 'project' and label != card['project'])) and (
+            card['attempts'] or card.get('flow') or card.get('history')
+        ):
+            raise ValueError('The memory scope cannot change after execution starts.')
+        card['memory_mode'] = memory
         if mode != card.get('sandbox_mode', 'task') and (card.get('parent') or card.get('origin')):
             raise ValueError('Only top-level board tasks can opt into a shared project sandbox.')
         if (mode != card.get('sandbox_mode', 'task') or (mode == 'project' and label != card['project'])) and (
@@ -482,6 +508,17 @@ class AgentTeam(BasePlugin):
             action['requested_tools'] = ['exec', 'read', 'write', 'edit', 'glob', 'grep']
             if card.get('can_comment'):
                 action['requested_tools'].append('agent_team_comment_task')
+            if (task or card).get('team'):
+                sources = board['settings']['delegated_plugin_tools']
+                # Never let a delegated name replace a sandbox tool or the worker callback.
+                if sources and sources.keys().isdisjoint((*action['requested_tools'], 'agent_team_comment_task')):
+                    action['requested_tool_sources'] = sources
+                    action['requested_tools'].extend(sources)
+                    attempt['_memory_scope'] = action['memory_scope'] = memory_scope(board, task or card)
+                # Keep the scheduler protocol, prior outputs, comments and roster out of retrieval.
+                goal = (task or card)['title']
+                step = card['title'] if task and card['key'].isdigit() else ''
+                action['retrieval_query'] = '\n'.join(filter(None, (goal, step)))[:4096]
         # Every step, retry and review of this card reuses its original scope.
         attempt['sandbox_scope'] = action['sandbox_scope'] = sandbox_scope(task or card)
         if source == 'tool':

@@ -2993,6 +2993,11 @@ const zhHans = {
     mcpTools: 'MCP',
     pluginTools: '插件',
     skillTools: '技能',
+    followHostTools: '自动启用新增工具',
+    followHostToolsHint:
+      '取消勾选可排除内置、MCP、插件或技能工具。关闭后从空列表开始手选。定时任务和智能体小队派单需要明确手选。',
+    manualHostToolsHint:
+      '仅使用手选工具。全部取消勾选即可禁用。定时任务和智能体小队派单需要在此 Agent 上明确勾选并保存工具。',
     langbotBuiltIn: 'LangBot',
     apiToolDetails: '详情',
     apiToolHideDetails: '收起',

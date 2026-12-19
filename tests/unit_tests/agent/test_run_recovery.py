@@ -698,8 +698,7 @@ async def test_sdk_recovery_dispatches_new_attempt_and_preserves_source(
 
     ap.persistence_mgr.execute_async = execute_async
     ap.application_api = ApplicationAPI(ap)
-    connector.require_workspace_context = AsyncMock()
-    connector._setting_for_plugin = AsyncMock(return_value=(None, setting))
+    connector.runner_installations = AsyncMock(return_value=(setting, []))
     connector._binding_from_setting = lambda context, setting: binding
     connector._runtime_handler = lambda: h
 

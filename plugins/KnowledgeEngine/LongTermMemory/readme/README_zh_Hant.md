@@ -5,6 +5,12 @@ LangBot 的長期記憶插件，採用雙層設計：
 - L1 核心設定檔 (Core profile)：注入到系統提示詞中
 - L2 片段記憶 (Episodic memory)：透過向量搜尋檢索並注入到上下文
 
+## Agent Team
+
+已核實的聊天可讀取設定檔和片段記憶。Agent Team 派單只讀寫主機核實範圍內的片段記憶，不讀取個人設定檔。請授予 Agent Team `schedule.plugin_tools`，按需委託 `remember` 和 `recall_memory`。為各成員綁定同一記憶庫並明確選取工具。跨卡共享時，請在同一專案的每張可信卡上啟用記憶共享。沙箱可以保持獨立。
+
+`auto_recall_enabled` 預設開啟。Agent 自動召回需要 `agent.context`、`agent.context.query` 和 `recall_memory` 呼叫權限。每次執行開始時最多召回一次，含提示、邊界標記及分隔符共 1,200 個 UTF-8 位元組，放不下的記錄整筆略過。停用自動召回後仍可主動呼叫已授權的工具。
+
 ## 功能特性
 
 - 提供 `remember` 工具：用於寫入片段記憶

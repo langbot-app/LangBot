@@ -36,7 +36,8 @@ spec:
   llm_prompt: |
     Retire an exact memory only when the user clearly asks to forget or remove it. First use
     powercontext_recall to obtain the complete immutable citation. Never guess citation fields
-    and never retire memory proactively.
+    and never retire memory proactively. Atomic Memory artifact references are not legacy
+    citations. If recall returns only these references, report that this tool cannot retire them.
 execution:
   python:
     path: forget.py

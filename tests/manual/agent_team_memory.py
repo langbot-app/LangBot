@@ -1,0 +1,115 @@
+"""Requires isolated Core and offline Docker with python:3.12-alpine cached."""
+
+import json
+import os
+import subprocess
+import time
+
+import pytest
+
+from tests.integration.api.test_plugin_permission_lifecycle import instance  # noqa: F401
+from tests.manual.fixtures.team_memory_board import LTM, PC, TEAM, prepare_board
+
+
+@pytest.mark.skipif(os.getenv('LANGBOT_PERMISSION_E2E') != '1', reason='Requires disposable Core and Docker')
+@pytest.mark.parametrize(
+    'instance,backend',
+    [
+        ('team-memory', LTM),
+        pytest.param(
+            'team-memory-pc',
+            PC,
+            marks=pytest.mark.skipif(
+                not os.getenv('POWERCONTEXT_TEST_SERVER_URL'), reason='Requires an isolated local PowerContext server'
+            ),
+        ),
+    ],
+    indirect=['instance'],
+    ids=['ltm', 'powercontext'],
+)
+def test_project_memory_across_independent_boxes(instance, backend, tmp_path, mock_llm):  # noqa: F811
+    pc = backend == PC
+    auto_key = 'auto_recall' if pc else 'auto_recall_enabled'
+    api, page, agents, team, configs, permissions, _, kb, evidence = prepare_board(
+        instance, backend, tmp_path, mock_llm=mock_llm
+    )
+
+    def dispatch(title, role='Reader', project='Alpha', memory='project', sandbox='task'):
+        start = time.time()
+        board = page(
+            'card',
+            revision=page()['revision'],
+            project=project,
+            title=title + ' checkpoint',
+            brief='Checkpoint',
+            team=team,
+            memory_mode=memory,
+            sandbox_mode=sandbox,
+        )
+        card = board['cards'][0]
+        page('dispatch', id=card['id'], revision=board['revision'], agent=agents[role])
+        until = time.monotonic() + 70
+        while time.monotonic() < until:
+            current = page()['cards'][0]
+            if current['state'] not in ('submitting', 'running', 'queued'):
+                break
+            time.sleep(0.6)
+        attempt = current['attempts'][-1]
+        assert current['state'] == 'done', attempt
+        record = json.loads(attempt['output'])
+        record.update(start=start, finish=time.time(), backend=backend, sandbox=sandbox)
+        record.update(
+            card=card['id'], actor=agents[role], schedule=attempt['schedule'], project=project, memory=memory, kb=kb
+        )
+        with evidence.open('a') as f:
+            print(json.dumps(record), file=f)
+        assert 'error' not in record and not record['profile'], record
+        return record
+
+    a = dispatch('write', 'Writer')
+    b = dispatch('read')
+    assert a['file'] == 'ONLY_CARD_A' and b['file'] == 'ABSENT'
+    assert a['box'] != b['box'] and a['conversation'] != b['conversation'] and not b['auto']
+    (hit,) = b['hits']
+    assert hit['hash'] == a['written']
+    if pc:
+        assert hit['artifact'] == a['artifact'] and a['source_accepted']
+    else:
+        assert hit['source'] == a['run'] and hit['sender'] == 'agent:' + a['actor']
+    assert not dispatch('other', project='Beta')['hits']
+    assert not dispatch('private', memory='task')['hits']
+    # Reverse control. Share files but request a private memory scope on each card.
+    x = dispatch('shared-write', 'Writer', memory='task', sandbox='project')
+    y = dispatch('shared-read', memory='task', sandbox='project')
+    assert x['box'] == y['box'] and x['file'] == 'ONLY_CARD_A' and y['file'] == 'PRESENT'
+    assert not y['hits'] and not y['auto']
+    api(f'plugins/{backend}/config', 'PUT', json={**configs[backend], auto_key: True})
+    time.sleep(2)
+    auto = dispatch('auto')
+    assert auto['auto'] and auto['copies'] == 1 and auto['hits'] == b['hits']
+    perms = permissions[TEAM]
+    api(
+        f'plugins/{TEAM}/permissions',
+        'PUT',
+        json={
+            **perms,
+            'confirm': True,
+            'capabilities': [c for c in perms['capabilities'] if c != 'schedule.plugin_tools'],
+        },
+    )
+    denied = dispatch('denied')
+    assert denied.get('denial') == 'PermissionDeniedError' and not denied['auto'], denied
+
+    # Only clean up offline, auto-removing containers from this fresh instance.
+    ids = subprocess.check_output(
+        ['docker', 'ps', '-q', '--no-trunc', '--filter', 'label=langbot.box.instance_id=instance_' + a['workspace']],
+        text=True,
+    ).split()
+    assert len(ids) == 3
+    labels = []
+    for container in ids:
+        info = json.loads(subprocess.check_output(['docker', 'inspect', container]))[0]
+        assert info['HostConfig']['AutoRemove'] and info['HostConfig']['NetworkMode'] == 'none'
+        labels.append(info['Config']['Labels']['langbot.session_id'])
+    assert all(any(label.endswith(row['box']) for label in labels) for row in (a, b, x))
+    subprocess.run(['docker', 'stop', '--time', '3', *ids], check=True)

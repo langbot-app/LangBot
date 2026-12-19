@@ -9,8 +9,8 @@ from contextlib import aclosing
 
 from langbot_plugin.api.entities.builtin.provider.message import Message, MessageChunk
 from langbot_plugin.api.entities.builtin.resource.tool import LLMTool
+from langbot_plugin.utils import perf
 
-from pkg import perf
 from pkg.messages import copy_message
 from pkg.model_calling import ModelCallError, ModelSetupError, is_deadline_exceeded_error
 

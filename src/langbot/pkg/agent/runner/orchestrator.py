@@ -19,7 +19,7 @@ from langbot_plugin.api.entities.builtin.pipeline import query as pipeline_query
 
 from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
 from .reply_stream import ReplyStreamRequest, ReplyStreamSession
-from .context_extensions import prepare_run_context
+from .context_extensions import prepare_run_context, snapshot_turn_context
 from ...utils import perf
 from ...core import app
 from ...i18n import t
@@ -34,7 +34,7 @@ from .context_builder import RunnerContextBuilder, RunnerContextPayload
 from .descriptor import RunnerDescriptor
 from . import input_spool
 from .errors import RunnerExecutionError
-from .config_schema import extract_prompt_config, project_automatic_knowledge_bases
+from .config_schema import extract_knowledge_base_uuids, extract_prompt_config
 from .execution_context import (
     append_mcp_resource_context_to_event,
     build_mcp_resource_context_addition,
@@ -285,7 +285,7 @@ class AgentRunOrchestrator:
             execution_event = event.model_copy(deep=True)
             append_mcp_resource_context_to_event(execution_event, resource_addition)
 
-        installation = await self.resource_builder.installation_for_run(execution_context, descriptor)
+        installation, settings = await self.resource_builder.installations_for_run(execution_context, descriptor)
         resources = await self.resource_builder.build_resources_from_binding(
             execution_context=execution_context,
             event=event,
@@ -295,6 +295,13 @@ class AgentRunOrchestrator:
             installation=installation,
         )
         box_allowed = installation is None or self.resource_builder.apply_installation_grants(resources, installation)
+        # Resolve ownership once during the existing authorized KB lookup. Only
+        # retrievable IDs go to their provider, never pass private tags to a Runner.
+        kb_owners = {}
+        for kb in resources.get('knowledge_bases', []):
+            engine = kb.pop('_engine', None)
+            if engine and 'retrieve' in kb.get('operations', ()):
+                kb_owners[kb['kb_id']] = engine
         # Telemetry: report what this run was granted (never what it used). The
         # materialized resource list is authoritative for tools/skills/models;
         # the Runner's own config form is authoritative for its selectors.
@@ -335,27 +342,14 @@ class AgentRunOrchestrator:
         context['context']['available_apis']['box'] = box_allowed
         context['context']['available_apis']['storage'] = any(resources['storage'].values())
         query_variables = execution_query.variables or {}
-        if binding.processor_type == 'pipeline' and '_knowledge_base_uuids' in query_variables:
-            selected_kbs = query_variables['_knowledge_base_uuids']
-            # Suppress only the automatic lookup. Keep the original scope for
-            # list/query/read and fall back if the runner lost the tool grant.
-            if (
-                query_variables.get('_host_query_knowledge_available') is True
-                and query_variables.get('_skip_automatic_knowledge_retrieval') is True
-                and any(
-                    tool['tool_name'] == 'query_knowledge'
-                    and tool.get('source_id') == 'langbot-team/AgenticRAG'
-                    and 'call' in tool['operations']
-                    for tool in resources.get('tools', [])
-                )
-            ):
-                selected_kbs = []
-            context['config'] = project_automatic_knowledge_bases(
-                descriptor,
-                binding.runner_config,
-                selected_kbs if isinstance(selected_kbs, list) else [],
-                [kb['kb_id'] for kb in resources.get('knowledge_bases', [])],
-            )
+        context['config'] = self.resource_builder.automatic_knowledge_config(
+            execution_context, descriptor, binding, resources, settings, kb_owners, query_variables
+        )
+        if context['config'] is not binding.runner_config:
+            # An automatic-search veto must not silently disable explicit knowledge tools.
+            configured = extract_knowledge_base_uuids(descriptor, binding.runner_config)
+            allowed = {kb['kb_id'] for kb in resources['knowledge_bases'] if 'retrieve' in kb['operations']}
+            context['context']['selected_knowledge_base_ids'] = [key for key in configured if key in allowed]
         recovery = (adapter_context or {}).get('_recovery')
         if recovery:
             context['run_id'] = recovery['run_id']
@@ -366,9 +360,24 @@ class AgentRunOrchestrator:
         ]
         # Every invocation owns a new run; conversation state is not a recovery snapshot.
         prepare_execution_query(execution_query, event, authorized_skill_names)
-        prompt_extensions = await prepare_run_context(
-            self.ap, execution_context, binding, event, execution_query, resources, adapter_context or {}
+        extra = await prepare_run_context(
+            self.ap,
+            execution_context,
+            binding,
+            event,
+            execution_query,
+            resources,
+            adapter_context or {},
+            turn=context['context'],
+            kb_owners=kb_owners,
+            settings=settings,
         )
+        prompt_extensions = snapshot_turn_context(
+            query_variables if binding.processor_type == 'pipeline' else {}, extra
+        )
+        context['context']['turn_references'] = [
+            block['content'] for block in prompt_extensions if isinstance(block['content'], str)
+        ]
         execution_query.variables.pop(skill_loader.ACTIVATED_SKILLS_KEY, None)
 
         session_query_id = None

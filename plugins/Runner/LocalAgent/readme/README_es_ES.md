@@ -4,10 +4,12 @@
 
 Agente integrado con modelos de respaldo, herramientas y recuperación de conocimiento.
 
+Esta versión requiere `langbot-plugin>=0.7.37,<0.8`. Usa Core, Plugin Runtime y SDK de la misma copia del repositorio. El Runtime rechaza los paquetes incompatibles antes de cargar el Runner.
+
 ## Información del paquete
 
 - **Runner ID**: `plugin:langbot-team/LocalAgent/default`
-- **Versión**: `0.1.0`
+- **Versión**: `0.2.22`
 - **Repositorio**: [https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/LocalAgent](https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/LocalAgent)
 
 ## Capacidades principales

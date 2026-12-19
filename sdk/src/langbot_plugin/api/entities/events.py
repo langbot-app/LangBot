@@ -688,12 +688,22 @@ class NormalMessageResponded(_WithReplyMessageChain):
 
 
 class AgentContextRequested(BaseEventModel):
-    """Contribute a short context block to a single Agent turn. No transcript or prompt is exposed."""
+    """Contribute a short block for one turn. Query access requires a separate grant."""
 
     event_name: str = "AgentContextRequested"
     agent_id: str
     trigger: str
     tools: list[str] = pydantic.Field(default_factory=list)
+    query_text: str = pydantic.Field(default="", max_length=4096)
+    """Minimal retrieval text, empty for role-only providers."""
+    bot_uuid: str = ""
+    session_name: str = ""
+    sender_id: str = ""
+    """Verified chat identity only. Scheduled tasks have no personal identity."""
+    project_scope_id: str = ""
+    """Host-resolved opaque scope on a delegated scheduled assignment."""
+    knowledge_base_ids: list[str] = pydantic.Field(default_factory=list)
+    """Retrievable knowledge bases owned by this context provider."""
     context_text: str = pydantic.Field(default="", max_length=1200)
 
 

@@ -77,6 +77,18 @@ spec:
         ja_JP: 自動修正回数（0–3）
       required: false
       default: 1
+    - name: delegated_plugin_tools
+      type: array[string]
+      label:
+        en_US: Plugin tools for team assignments
+        zh_Hans: 小队派单可申请的插件工具
+        ja_JP: チームの依頼で使用するプラグインツール
+      description:
+        en_US: Enter one author/plugin:tool_name per item, up to 25. Select each tool explicitly on the assigned Agent.
+        zh_Hans: 每项填写一个 author/plugin:tool_name，最多 25 项。还需在接单的 Agent 上明确勾选相应工具。
+        ja_JP: 各項目に author/plugin:tool_name を 1 件ずつ、最大 25 件まで入力します。担当 Agent でも各ツールを明示的に選択してください。
+      required: false
+      default: []
     - name: wake_comments
       type: boolean
       label:
@@ -122,6 +134,7 @@ spec:
       - storage.plugin
       - agent.context
       - schedule.sandbox
+      - schedule.plugin_tools
       - bot.message.send
     workspace_operations:
       - agent.list

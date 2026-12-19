@@ -31,8 +31,7 @@ def _tool_run(monkeypatch, streaming):
 
 
 def _queue_follow_up(api, *, terminate):
-    # Exercise leased delivery even on SDK versions without the optional ACK DTO.
-    caps = SimpleNamespace(steering_ack=True)
+    caps = SimpleNamespace(steering_pull=True, steering_ack=True)
     api.ctx = SimpleNamespace(context=SimpleNamespace(available_apis=caps))
     deliveries = ["first", "second"]
     api.steering_ack = AsyncMock(return_value=SimpleNamespace(acknowledged=deliveries))

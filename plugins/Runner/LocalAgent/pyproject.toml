@@ -5,7 +5,7 @@ description = "Built-in agent with model fallback, tools, and knowledge retrieva
 requires-python = ">=3.11,<4.0"
 dependencies = [
     "pydantic>=2.0.0",
-    "langbot-plugin>=0.7.16,<0.8",
+    "langbot-plugin>=0.7.37,<0.8",
 ]
 
 [project.optional-dependencies]
@@ -14,6 +14,9 @@ dev = [
     "pytest-asyncio>=0.21.0",
     "ruff>=0.1.0",
 ]
+
+[tool.uv.sources]
+langbot-plugin = { path = "../../../sdk", editable = true }
 
 [build-system]
 requires = ["hatchling"]

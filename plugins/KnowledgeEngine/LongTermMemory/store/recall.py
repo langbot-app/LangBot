@@ -12,6 +12,28 @@ MAX_RECALL_CHARS = 8000
 MAX_PROFILE_CHARS = 2000
 MAX_RECALL_RESULTS = 20
 
+def project_key(context: Any) -> str:
+    """Only Host metadata can select a project. Never accept a tool argument."""
+    scope = getattr(context, "project_scope_id", "")
+    if not isinstance(scope, str) or not re.fullmatch(r"project-[0-9a-f]{64}", scope):
+        return ""
+    return "project:" + scope
+
+
+async def episode_context(store, session):
+    """Separate delegated episodes from every chat and bot-global namespace."""
+    trigger = getattr(session, "host_trigger", None)
+    if trigger not in {"schedule", "member_schedule"}:
+        return await store.resolve_user_context(session, session.bot_uuid or "")
+    key = project_key(session)
+    agent = getattr(session, "scheduled_agent_id", None)
+    if trigger == "schedule" and key and agent:
+        kb = await store.get_kb_config()
+        if kb and kb[0] in getattr(session, "knowledge_base_ids", ()):
+            return key, key, kb[0], "project", kb[1]
+    raise ValueError("Scheduled memory requires an authorized project and memory knowledge base.")
+
+
 _STOP_WORDS = frozenset({
     "the", "and", "for", "with", "did", "does", "was", "were", "are", "is",
     "what", "when", "where", "who", "how", "why", "has", "have", "had",

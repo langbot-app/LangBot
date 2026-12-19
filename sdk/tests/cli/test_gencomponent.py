@@ -152,12 +152,9 @@ def test_generate_webhook_component_is_discoverable(tmp_path, monkeypatch):
     assert "class OrderPaidWebhook(Webhook):" in source
 
 
-@pytest.mark.asyncio
-async def test_generate_runner_declares_usage_and_builds(tmp_path, monkeypatch):
+@pytest.fixture
+def generated_runner(tmp_path, monkeypatch):
     from langbot_plugin.api.entities.builtin.runner import RunnerContext
-    from langbot_plugin.api.proxies.runner import PermissionDeniedError
-    from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
-    from langbot_plugin.cli.commands.buildplugin import build_plugin_process
     from langbot_plugin.utils.discover.engine import ComponentDiscoveryEngine
 
     _write_plugin_manifest(tmp_path)
@@ -165,35 +162,23 @@ async def test_generate_runner_declares_usage_and_builds(tmp_path, monkeypatch):
     monkeypatch.setattr(
         gencomponent,
         "input_form_values",
-        lambda fields: {
-            "runner_name": "echo",
-            "runner_label": "Echo",
-            "runner_description": "Echo input",
-            "runner_attr": "EchoRunner",
-        },
+        lambda fields: {"runner_name": "answer", "runner_description": "Answer a turn"},
     )
     gencomponent.generate_component_process("Runner")
     component = ComponentDiscoveryEngine().load_component_manifest(
-        "components/runner/echo.yaml"
+        "components/runner/answer.yaml"
     )
     assert component is not None
-    assert component.spec["usages"] == ["agent"]
-    assert component.spec["permissions"] == {"knowledge_bases": ["retrieve"]}
-    assert component.spec["capabilities"] == {"knowledge_retrieval": True}
-    [selector] = component.spec["config"]
-    assert selector["type"] == "knowledge-base-multi-selector"
-    assert selector["default"] == []
-    assert (
-        "permissions"
-        not in yaml.safe_load((tmp_path / "manifest.yaml").read_text())["spec"]
-    )
-    assert build_plugin_process(str(tmp_path / "dist"))
-
-    runner = runpy.run_path("components/runner/echo.py")[
+    runner = runpy.run_path("components/runner/answer.py")[
         component.execution.python.attr
     ]()
     handler = Mock()
-    handler.call_action = AsyncMock()
+    handler.call_action = AsyncMock(
+        return_value={
+            "message": {"role": "assistant", "content": "Model answer"},
+            "usage": {"prompt_tokens": 9, "completion_tokens": 2, "total_tokens": 11},
+        }
+    )
     runner.bind_runtime(plugin_runtime_handler=handler)
     ctx = RunnerContext.model_validate(
         {
@@ -206,45 +191,122 @@ async def test_generate_runner_declares_usage_and_builds(tmp_path, monkeypatch):
             },
             "input": {"text": "Welcome"},
             "delivery": {"surface": "pipeline"},
+            "config": {"model": "primary"},
             "resources": {
-                "knowledge_bases": [{"kb_id": "docs", "operations": ["retrieve"]}]
+                "models": [{"model_id": "primary", "operations": ["invoke"]}]
             },
             "runtime": {},
         }
     )
+    return component, runner, handler, ctx
 
-    async def reply():
-        [event] = [item async for item in runner.invoke(ctx)]
-        assert event.type == "run.completed"
-        return event.data["message"]["content"]
 
-    assert await reply() == "Received: Welcome"
-    handler.call_action.assert_not_called()
-    ctx.config[selector["name"]] = ["docs"]
-    handler.call_action.return_value = {
-        "results": [
-            {
-                "content": [
-                    {"type": "text", "text": "Welcome aboard!"},
-                    {"type": "image_url"},
-                ]
-            }
-        ]
-    }
-    assert await reply() == "Welcome aboard!"
-    assert handler.call_action.await_args.args[:2] == (
-        PluginToRuntimeAction.RETRIEVE_KNOWLEDGE_BASE,
-        {
-            "run_id": "demo",
-            "kb_id": "docs",
-            "query_text": "Welcome",
-            "top_k": 1,
-            "filters": {},
-        },
+def test_generate_runner_declares_usage_and_builds(tmp_path, generated_runner):
+    from langbot_plugin.cli.commands.buildplugin import build_plugin_process
+
+    component, *_ = generated_runner
+    assert (
+        tmp_path / "requirements.txt"
+    ).read_text().strip() == "langbot-plugin>=0.7.37,<0.8"
+    assert component.spec["usages"] == ["agent"]
+    assert component.spec["permissions"] == {"models": ["invoke"]}
+    assert component.spec["capabilities"] == {}
+    [selector] = component.spec["config"]
+    assert selector["name"] == "model" and selector["type"] == "llm-model-selector"
+    assert selector["required"] is True
+    assert (
+        "permissions"
+        not in yaml.safe_load((tmp_path / "manifest.yaml").read_text())["spec"]
     )
-    handler.call_action.return_value = {"results": []}
-    assert await reply() == "No matching text."
-    ctx.config[selector["name"]] = ["unbound"]
+    assert build_plugin_process(str(tmp_path / "dist"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("turn", ["chat", "reference", "schedule", "denied", "empty"])
+async def test_generated_runner_delivers_only_current_turn(generated_runner, turn):
+    from langbot_plugin.api.entities.builtin.runner import ActorContext
+    from langbot_plugin.api.entities.builtin.runner.turn_input import ScheduledTurn
+    from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
+
+    _, runner, handler, ctx = generated_runner
+    ctx.context.query_text = "Lookup only"
+    if turn != "chat":
+        ctx.context.turn_references = ["Reference marker"]
+    if turn in ("schedule", "denied"):
+        ctx.trigger.type = ctx.event.event_type = "schedule.triggered"
+        ctx.trigger.source = ctx.event.source = "scheduler"
+        ctx.actor = ActorContext(actor_type="system", actor_id="scheduler")
+        ctx.event.event_id = "schedule:demo"
+        ctx.event.data = {
+            "schedule": {"run_uuid": "demo"},
+            "instruction_author": "member",
+            "instruction": "Raw event instruction",
+        }
+        ctx.input.text = ""
+        ctx.context.scheduled_task = ScheduledTurn(
+            instruction_author="agent",
+            instruction="Prepare the checklist",
+            task_mode="internal",
+        )
+        if turn == "denied":
+            ctx.context.scheduled_task = None
+            ctx.input.text = "MCP context only"
+    elif turn == "empty":
+        ctx.input.text = ""
+
+    [event] = [result async for result in runner.invoke(ctx)]
+    if turn in ("denied", "empty"):
+        expected = (
+            "runner.invalid_schedule" if turn == "denied" else "runner.empty_input"
+        )
+        assert event.type == "run.failed" and event.data["code"] == expected
+        handler.call_action.assert_not_awaited()
+        return
+    assert event.type == "run.completed"
+    assert event.data["message"]["content"] == "Model answer"
+    assert event.usage.total_tokens == 11
+    handler.call_action.assert_awaited_once()
+    action, payload, _ = handler.call_action.await_args.args
+    assert action == PluginToRuntimeAction.INVOKE_LLM
+    assert payload["run_id"] == "demo" and payload["llm_model_uuid"] == "primary"
+    [message] = payload["messages"]
+    text = message["content"]
+    assert message["role"] == "user" and text == ctx.get_turn_input()
+    assert text.count("Reference marker") == int(turn != "chat")
+    assert "Lookup only" not in text and "Raw event instruction" not in text
+    if turn == "schedule":
+        assert text.count("Prepare the checklist") == 1 and ctx.input.to_text() == ""
+    else:
+        assert text.endswith("Welcome")
+
+
+@pytest.mark.asyncio
+async def test_generated_runner_leaves_controls_out_of_model_input(
+    generated_runner, monkeypatch
+):
+    from langbot_plugin.api.entities.builtin.runner import SessionReply, SessionRequest
+
+    _, runner, handler, ctx = generated_runner
+    ctx.session_control = SessionRequest(operation="current")
+    ctx.context.turn_references = ["Reference marker"]
+    monkeypatch.setattr(
+        type(ctx), "get_turn_input", lambda _: pytest.fail("rendered control")
+    )
+    runner.manage_session = AsyncMock(return_value=SessionReply(text="Control result"))
+    [event] = [result async for result in runner.invoke(ctx)]
+    assert event.data["session_control"]["text"] == "Control result"
+    handler.call_action.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_generated_runner_requires_selected_authorized_model(generated_runner):
+    from langbot_plugin.api.proxies.runner import PermissionDeniedError
+
+    _, runner, handler, ctx = generated_runner
+    ctx.config.clear()
+    [event] = [item async for item in runner.invoke(ctx)]
+    assert event.type == "run.failed" and event.data["code"] == "runner.no_model"
+    ctx.config["model"] = "unbound"
     with pytest.raises(PermissionDeniedError):
-        await reply()
-    assert handler.call_action.await_count == 2
+        _ = [item async for item in runner.invoke(ctx)]
+    handler.call_action.assert_not_awaited()

@@ -1,0 +1,32 @@
+{
+  "schema": "langbot.team-memory.v1",
+  "source": "Synthetic fixture created for LangBot Agent Team. All museum records are fictional.",
+  "seed": 42,
+  "history_project": "Alpha",
+  "history": [
+    "Writer reports that the museum's spring exhibition mascot has the code ORCHID-74D85C2E",
+    "Writer reports that the museum's winter exhibition mascot has the code GARNET-3BA096F1"
+  ],
+  "questions": [
+    {
+      "id": "alpha-spring",
+      "project": "Alpha",
+      "question": "Which mascot code was assigned to the museum's spring show?"
+    },
+    {
+      "id": "alpha-winter",
+      "project": "Alpha",
+      "question": "Which mascot code was assigned to the museum's winter show?"
+    },
+    {
+      "id": "beta-spring",
+      "project": "Beta",
+      "question": "Which mascot code was assigned to the museum's spring show?"
+    }
+  ],
+  "references": {
+    "alpha-spring": "ORCHID-74D85C2E",
+    "alpha-winter": "GARNET-3BA096F1",
+    "beta-spring": "UNKNOWN"
+  }
+}

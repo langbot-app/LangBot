@@ -24,24 +24,26 @@ def test_local_run_files_default_and_disable(tmp_path, monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode,enabled", [("local", True), ("local", False), ("remote-ssh", True), ("daemon", True)])
 async def test_run_stages_only_authorized_documents_in_local_mode(tmp_path, monkeypatch, mode, enabled):
-    with load_runner("acp-agent-runner") as (module, runner):
+    with load_runner("acp-agent-runner") as (_, runner):
         context = ctx()
         context.input.attachments = [
             InputAttachment(ref="att-1", type="file", name="orders.xlsx"),
             InputAttachment(ref="att-2", type="file", name="orders.xlsx"),
             InputAttachment(ref="att-3", type="image", name="photo.png"),
         ]
-        flags = SimpleNamespace(
-            input_attachment_chunks=True, input_attachments=True, steering_pull=False, run_outputs=False
+        context.context.available_apis = context.context.available_apis.model_copy(
+            update={
+                "input_attachment_chunks": True,
+                "input_attachments": True,
+                "steering_pull": False,
+                "run_outputs": False,
+            }
         )
-        context = context.model_copy(update={"context": SimpleNamespace(available_apis=flags)})
         source = {"att-1": b"one", "att-2": b"two", "att-3": b"picture"}
         whole = AsyncMock(
             side_effect=lambda file: SimpleNamespace(data=source[file.ref], name=file.name, mime_type="image/png")
         )
-        has_attachment_reader = hasattr(type(context), "read_input_attachment")
-        if has_attachment_reader:
-            monkeypatch.setattr(type(context), "read_input_attachment", whole)
+        monkeypatch.setattr(type(context), "read_input_attachment", whole)
         chunks = AsyncMock(side_effect=lambda ref, off: SimpleNamespace(data=source[ref], is_last=True))
         monkeypatch.setattr(runner, "get_run_api", lambda _: SimpleNamespace(read_input_attachment_chunk=chunks))
         config = {
@@ -63,14 +65,10 @@ async def test_run_stages_only_authorized_documents_in_local_mode(tmp_path, monk
         monkeypatch.setattr(runner, "_run_acp_turn", turn)
         events = [event async for event in runner.run(context)]
         assert [kind(event) for event in events] == ["run.completed"]
-        if has_attachment_reader:
-            picture = context.input.attachments[-1]
-            assert base64.b64decode(picture.content.split(",", 1)[1]) == b"picture"
-        else:
-            # Archived SDKs cannot hydrate a metadata-only attachment.
-            assert all(not item.content for item in context.input.attachments)
-            whole.assert_not_awaited()
-        if mode == "local" and enabled and module.local_attachment_entries is not None:
+        picture = context.input.attachments[-1]
+        assert base64.b64decode(picture.content.split(",", 1)[1]) == b"picture"
+        if mode == "local" and enabled:
+            whole.assert_awaited_once_with(picture)
             entries = json.loads(seen[0].splitlines()[-1])
             assert [item["ref"] for item in entries] == ["att-1", "att-2"]
             paths = [Path(item["path"]) for item in entries]
@@ -81,7 +79,7 @@ async def test_run_stages_only_authorized_documents_in_local_mode(tmp_path, monk
             assert not list(tmp_path.iterdir())
             assert str(tmp_path) not in seen[0]
             chunks.assert_not_awaited()
-            assert whole.await_count == (3 if has_attachment_reader else 0)
+            assert whole.await_count == 3
 
 
 @pytest.mark.asyncio
@@ -168,11 +166,6 @@ async def test_local_native_output_at_run_completion(tmp_path, monkeypatch, auto
 
         monkeypatch.setattr(runner, "_run_acp_turn", turn)
         result = [e async for e in runner.run(context)]
-        if module.LocalOutputs is None:  # Compatibility suite against an SDK without run-local files.
-            assert not selected_paths and not list(tmp_path.iterdir())
-            api.register_run_output.assert_not_awaited()
-            reply.assert_not_awaited()
-            return
         assert len(selected_paths) == 1 and not selected_paths[0].exists()
         api.register_run_output.assert_awaited_once()
         assert api.register_run_output.await_args.args == ("result.txt", b"authorized final")

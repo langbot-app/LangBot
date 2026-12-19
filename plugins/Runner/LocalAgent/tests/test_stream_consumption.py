@@ -87,7 +87,7 @@ async def test_fast_stream_coalesces_without_losing_text_reasoning_or_arguments(
                 is_final=i == 999,
             )
 
-    caller = StreamingModelCaller(SimpleNamespace(invoke_llm_stream=provider), ["model"], [])
+    caller = StreamingModelCaller(SimpleNamespace(invoke_llm_stream_events=provider), ["model"], [])
     values = [chunk async for chunk, _ in caller.stream()]
     assert len(values) == 2
     assert [chunk.msg_sequence for chunk in values] == [1, 2]
@@ -107,7 +107,7 @@ async def test_stream_flushes_at_interval_and_final_then_reads_usage(monkeypatch
             yield MessageChunk(role="assistant", content=text, is_final=text == "d")
         yield {"usage": {"total_tokens": 42}}
 
-    caller = StreamingModelCaller(SimpleNamespace(invoke_llm_stream=provider), ["model"], [])
+    caller = StreamingModelCaller(SimpleNamespace(invoke_llm_stream_events=provider), ["model"], [])
     snapshots = [(chunk.content, chunk.msg_sequence, delta) async for chunk, delta in caller.stream()]
     assert snapshots == [("a", 1, True), ("abc", 2, True), ("abcd", 3, False)]
     assert caller.get_usage() == {"total_tokens": 42}
@@ -124,7 +124,7 @@ async def test_close_after_first_snapshot_closes_underlying_provider():
         finally:
             closed.set()
 
-    caller = StreamingModelCaller(SimpleNamespace(invoke_llm_stream=provider), ["model"], [])
+    caller = StreamingModelCaller(SimpleNamespace(invoke_llm_stream_events=provider), ["model"], [])
     stream = caller.stream()
     await anext(stream)
     await stream.aclose()

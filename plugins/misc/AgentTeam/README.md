@@ -17,11 +17,21 @@ Open a task and use the status menu under its title to choose **To do**, **In pr
 
 Click a handoff mode on the team page to use it for new assignments. Queued and active plans keep their mode. Removing an Agent leaves the roster, tasks and saved receipts intact. Replace or remove unavailable members before assigning the team again. Select a new leader if necessary. Detailed run events require the original Agent.
 
-## Share temporary files between Agents
+## Configure memory and sandbox sharing separately
+
+LongTermMemory and PowerContext isolate memory by task card by default. To share across cards, choose the same project and set **Memory** to **Shared in project** on each trusted card before dispatch. Set **Sandbox** to **This task only** to isolate files and processes. Older cards and cards sharing only a sandbox keep separate memories.
+
+Delegate tools as described below. For LongTermMemory, bind the same memory KB to the members and use `remember` and `recall_memory`. For PowerContext, use `powercontext_remember` and `powercontext_recall`. Both use the scope verified by the Host. The chat `scope_id` setting has no effect here. Automatic recall is controlled by `auto_recall_enabled` and `auto_recall`, respectively. It requires `agent.context` and `agent.context.query` on the provider and a callable read tool for the member. Disabling automatic recall leaves authorized tool calls available.
 
 In **New task** or **Task properties**, choose **Sandbox** before starting work. **This task only** lets the leader, workers, retries and Agent nodes in the task's workflow use the same temporary files and processes. Subtask cards start separately. To share across cards, choose the same project and **Shared in project** on each trusted card. A project name alone never joins a shared sandbox. The scope is fixed once work starts.
 
 Use the matching Host, SDK and Plugin Runtime and grant Agent Team `schedule.create` and `schedule.sandbox`. Enable the sandbox for LocalAgent and select only the necessary tools on each Agent. The board scope overrides the ordinary reuse template for these runs. A global-only plan cannot isolate tasks. Keep parallel outputs in distinct files, pass their paths to the next worker and save important results before idle cleanup.
+
+## Use other plugins’ tools in team tasks
+
+Grant Agent Team `schedule.plugin_tools`. In its settings add one `author/plugin:tool_name` per item under `delegated_plugin_tools`, such as `example/Notes:find_note`. The list starts empty and accepts up to 25 tools. Use the matching Core, SDK and Runtime. Older SDKs omit these requests.
+
+The provider in this workspace must list the name in `spec.permissions.scheduled_tools`. Explicitly select the same tool on each eligible Agent and grant its Runner `plugin_tools`. Automatic selection alone grants no scheduled access. These settings apply to the leader and team members. Standalone Agent cards and workflows keep their own selections.
 
 ## Delegate in chat
 

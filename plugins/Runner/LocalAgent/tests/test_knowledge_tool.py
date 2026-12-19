@@ -40,7 +40,8 @@ def test_knowledge_tool_requires_usable_grants_and_yields_to_existing_tools():
     assert build_knowledge_tool(api, _config(), set()) is None
 
 
-async def test_active_runner_can_search_and_read_without_changing_automatic_lookup():
+@pytest.mark.parametrize("automatic", [True, False])
+async def test_active_runner_can_search_and_read_without_changing_automatic_lookup(automatic):
     bases = [_base("selected", "retrieve", "list"), _base("unselected", "retrieve", "list")]
     models = [ModelResource(model_id="model-primary")]
     api = FakeRunnerAPIProxy(models=models, knowledge_bases=bases)
@@ -61,8 +62,14 @@ async def test_active_runner_can_search_and_read_without_changing_automatic_look
         config={**_config("selected", "ungranted"), "model": {"primary": "model-primary"}, "box-enabled": False},
         resources=AgentResources(models=models, knowledge_bases=bases),
     )
+    if not automatic:
+        ctx.context.selected_knowledge_base_ids = ["selected", "ungranted"]
+        ctx.config["knowledge-bases"] = []
     loop = await AgentRunAssembler(api, ctx).assemble()
-    api.retrieve_knowledge.assert_awaited_once_with(kb_id="selected", query_text="test input", top_k=5)
+    if automatic:
+        api.retrieve_knowledge.assert_awaited_once_with(kb_id="selected", query_text="test input", top_k=5)
+    else:
+        api.retrieve_knowledge.assert_not_awaited()
     tool = next(tool for tool in loop.tools if tool.name == "knowledge")
     assert set(tool.parameters["properties"]["action"]["enum"]) == {"list", "search", "read"}
 
@@ -143,14 +150,16 @@ async def test_escaped_passage_continuation_keeps_absolute_character_offset():
     assert item["text"] == text[: item["next_text_offset"] - 4096]
 
 
-async def test_retrieve_only_and_older_sdk_keep_search_without_advertising_other_actions():
+async def test_retrieve_grant_enables_search_and_read_without_listing():
     api = FakeRunnerAPIProxy(knowledge_bases=[_base("a", "retrieve"), _base("b", "retrieve")])
     api.retrieve_knowledge.side_effect = [RuntimeError("private provider details"), [{"id": "hit", "content": "ok"}]]
     tool = build_knowledge_tool(api, _config("a", "b"), set())
-    assert tool.parameters["properties"]["action"]["enum"] == ["search"]
-    assert "chunk_id" not in tool.parameters["properties"]
+    assert tool.parameters["properties"]["action"]["enum"] == ["search", "read"]
+    assert "chunk_id" in tool.parameters["properties"]
     assert "error" in await tool.func(action="list")
-    assert "error" in await tool.func(action="read", kb_id="b", chunk_id="hit")
+    api.read_knowledge_base = AsyncMock(return_value={"items": [{"text": "passage"}]})
+    assert await tool.func(action="read", kb_id="b", chunk_id="hit") == {"items": [{"text": "passage"}]}
+    api.read_knowledge_base.assert_awaited_once_with("b", chunk_id="hit")
     result = await tool.func(action="search", query_text="query")
     assert result["failed_kb_ids"] == ["a"]
     assert result["results"][0]["kb_id"] == "b"

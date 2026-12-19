@@ -150,6 +150,12 @@ text = ctx.input.to_text()
 event_type = ctx.event.event_type
 ```
 
+`ctx.input.to_text()` は元のメッセージを読みます。スケジュールでは空の場合があります。各ターンで次のどちらかを選んでください。両方のメソッドに `langbot-plugin>=0.7.37,<0.8` が必要です。Core、Plugin Runtime、開発版 SDK は同じチェックアウトのものを使ってください。Runtime は Runner の読み込み前に SDK のバージョンを確認します。
+
+**テキスト Runner** は `ctx.get_turn_input(text=None)` でタスクと信頼できない参考情報を一つの文字列として取得します。加工したテキストを渡せば添付ファイルのラベルを維持できます。セッション制御コマンドはそのまま返ります。
+
+**構造化 Runner** は `ctx.get_scheduled_task()` で `ScheduledTurn` または `None` を取得します。`task.system_instruction()` と `task.task_data()` を使い、Agent やエンドユーザーの指示はユーザー権限のデータとして扱います。`await ctx.get_prompt()`（`GET_PROMPT`、`prompt_get` が必要）で有効なプロンプトと今回の参考情報を一度取得し、テキスト版を重ねて追加しないでください。
+
 ### コンテキストデータ
 
 | プロパティ | 型 | 説明 |

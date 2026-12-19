@@ -126,12 +126,27 @@ class LongTermMemoryEngine(KnowledgeEngine):
     # ================================================================
 
     async def retrieve(self, context: RetrievalContext) -> RetrievalResponse:
-        query = context.query
-        collection_id = context.get_collection_id()
-        settings = context.creation_settings
-        retrieval_settings = context.retrieval_settings
-        store = self.plugin.memory_store
+        return await self.recall_for_context(
+            self.plugin,
+            collection_id=context.get_collection_id(),
+            query=context.query,
+            settings=context.creation_settings,
+            retrieval_settings=context.retrieval_settings,
+        )
 
+    @classmethod
+    async def recall_for_context(
+        cls,
+        plugin,
+        *,
+        collection_id: str,
+        query: str,
+        settings: dict[str, Any],
+        retrieval_settings: dict[str, Any],
+        project_user_key: str = "",
+    ) -> RetrievalResponse:
+        """Use the same scoped ranking and evidence formatting for both automatic paths."""
+        store = plugin.memory_store
         embedding_model_uuid = settings.get("embedding_model_uuid", "")
         try:
             top_k = max(1, min(20, int(retrieval_settings.get("top_k", 5))))
@@ -156,9 +171,7 @@ class LongTermMemoryEngine(KnowledgeEngine):
             return RetrievalResponse(results=[], total_found=0)
 
         # embed the query
-        query_vectors = await self.plugin.invoke_embedding(
-            embedding_model_uuid, [query]
-        )
+        query_vectors = await plugin.invoke_embedding(embedding_model_uuid, [query])
         query_vector = query_vectors[0]
 
         session_name = retrieval_settings.get("session_name")
@@ -193,7 +206,7 @@ class LongTermMemoryEngine(KnowledgeEngine):
             }
             if retrieval_strategy in {"auto", "hybrid"}:
                 try:
-                    batch = await self.plugin.vector_search(
+                    batch = await plugin.vector_search(
                         **search_kwargs,
                         search_type="hybrid",
                         query_text=query,
@@ -210,9 +223,9 @@ class LongTermMemoryEngine(KnowledgeEngine):
                             "[LongTermMemory] engine auto hybrid search unavailable; falling back to vector search",
                             exc_info=True,
                         )
-                    batch = await self.plugin.vector_search(**search_kwargs)
+                    batch = await plugin.vector_search(**search_kwargs)
             else:
-                batch = await self.plugin.vector_search(**search_kwargs)
+                batch = await plugin.vector_search(**search_kwargs)
             for item in batch:
                 item_id = item.get("id", "")
                 if item_id and item_id in seen_ids:
@@ -227,7 +240,11 @@ class LongTermMemoryEngine(KnowledgeEngine):
                 if len(results) >= fetch_k:
                     return
 
-        if session_name:
+        # The separate keyword is only passed by the authorized Agent event.
+        # User-provided retrieval settings cannot select a project.
+        if project_user_key:
+            await extend_results({"user_key": project_user_key})
+        elif session_name:
             scope_key = store.get_scope_key_from_session_name(
                 bot_uuid, session_name, isolation
             )
@@ -253,10 +270,10 @@ class LongTermMemoryEngine(KnowledgeEngine):
             meta = r.get("metadata", {})
             content = meta.get("content", "")
             timestamp = meta.get("timestamp", "")
-            importance = str(r.get("_importance", self._parse_importance(meta)))
+            importance = str(r.get("_importance", cls._parse_importance(meta)))
             tags = meta.get("tags", "")
             hints = [f"importance:{importance}"]
-            recency_hint = self._recency_hint(meta.get("event_at") or timestamp)
+            recency_hint = cls._recency_hint(meta.get("event_at") or timestamp)
             if recency_hint != "unknown":
                 hints.append(f"recency:{recency_hint}")
             event_at = str(meta.get("event_at", "") or "")
@@ -272,10 +289,10 @@ class LongTermMemoryEngine(KnowledgeEngine):
             )
             if sender_id and str(meta.get("sender_id", "")) == sender_id:
                 hints.append("speaker:current")
-            sender_name = self._sanitize_hint_value(meta.get("sender_name", ""))
+            sender_name = cls._sanitize_hint_value(meta.get("sender_name", ""))
             if sender_name:
                 hints.append(f"speaker_name:{sender_name}")
-            if self._has_update_signal(meta):
+            if cls._has_update_signal(meta):
                 hints.append("signal:update")
             if exact_match_boost and store._metadata_exact_match_score(query, r.get("id", ""), meta):
                 hints.append("match:exact")

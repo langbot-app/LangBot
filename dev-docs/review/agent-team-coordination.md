@@ -20,17 +20,29 @@ The separate Core concurrency setting is shared across entry points for one Work
 
 ## Identity and origin
 
-Core accepts context only from enabled providers that declare and hold the agent.context grant. Each provider sees the resolved Agent and only its own callable tool names. The returned system context lasts one turn and is read through the Runner prompt API. A Runner that never reads the Host prompt will not consume it. For an Agent in several teams, ordinary conversations get compact membership information without unrelated team rules. Scheduled team assignments instead carry the relevant frozen task instructions, role and dependency results. A follow-up includes the original team rules. The member preview cannot predict the final run-specific tool grants.
+Core sends `AgentContextRequested` to enabled installations with `agent.context`. Role providers see the Agent, trigger and their own callable tool names. Retrieval requires a separate `agent.context.query` grant and the provider's declared `agent_context.required_tool` in the current run. The declared scope must match. A `managed_knowledge` provider requires an authorized KB of its own. Core omits that KB from automatic RAG to avoid duplicate retrieval.
+
+The board stores a stable opaque ID for each project that opts into memory sharing. Assignments pass a card ID by default or the stored project ID when the board member opts in. Core binds this ID to the Workspace and scheduling installation. Only delegated providers see their scoped identifier. The sandbox setting is independent. Older tasks without this field stay isolated. Model arguments cannot select a project.
+
+Team assignments send the goal and applicable step as `retrieval_query`. The formatted task, participant list and previous outputs stay out of that lookup. Reference blocks last one turn. Text Runners use `ctx.get_turn_input()`. Structured Runners consume `ctx.get_scheduled_task()` and `GET_PROMPT` without appending the text rendition. Ordinary conversations receive compact membership information without unrelated team rules. A follow-up keeps the original team rules.
 
 Native LangBot schedules handle recurring requests. For an isolated Agent schedule created by an authenticated member, Core stamps the creator independently of the action payload. The Agent can use explicitly selected tools under the Runner's grants. Only teams containing the selected Agent are discoverable in that turn. A digest of the task, occurrence and Agent scopes retries and isolates later occurrences. The caller dispatches and returns, freeing its Runner slot. The team collects the deliverables asynchronously on the board.
 
-Internal plugin schedules are one-shot assignments. The Host verifies the installation grant and intersects requested callbacks with Agent configuration and the installation's own tool catalog. Team callbacks remain limited to commenting on the current worker's own active step. Assignments separately request the six built-in sandbox tools. A Runner receives only the intersection with the saved Agent selection, tool catalog and installation grants. The scheduling plugin has no direct Box access. Coordination decisions happen inside the bounded board state machine. The LocalAgent Runner treats the internal task body as data and does not ask the model to start a user conversation. Unmarked, API-key or unrelated schedules do not receive the member-schedule grant.
+Internal plugin schedules are one-shot assignments. Team callbacks remain limited to commenting on the current worker's active step. Assignments separately request the six built-in sandbox tools. The scheduling plugin has no direct Box access. LocalAgent treats the internal task as user-level data and returns the deliverable to the Host. Unmarked, API-key and unrelated schedules do not inherit member grants.
 
 ## Temporary sandbox sharing
 
 The board uses the top-level card UUID for every coordinated step and retry. A standalone subtask has its own UUID. A member can explicitly select project sharing on a new top-level board card before dispatch. Only opted-in cards use a hash of the project label, and their project is fixed once work starts. Chat-created tasks cannot select a project scope. Schedule receipts must match the original scope. Files in the live sandbox are separate from the board's stored results.
 
 The Host enforces the [scheduled sandbox contract](../architecture/scheduled-conversations.md#isolated-sandbox-scope) for direct assignments and Agent nodes of isolated workflows. The required capability is `schedule.sandbox`. Confirm it after upgrading the coordinated SDK and plugin. Revoke it to prevent the next scoped invocation.
+
+## Optional delegated tools
+
+Team cards read the installation's `delegated_plugin_tools` list at submission. It defaults to empty. Standalone Agent cards and workflows keep their own selections. Team overrides and task payloads cannot add delegates. The plugin records the requested names and their owners in `requested_tool_sources`. The Host applies the [delegation checks](../architecture/scheduled-conversations.md#delegated-plugin-tools) when executing the schedule.
+
+For an isolated test, grant one member a write tool and another a read tool. Verify a unique test fact through the actual call and result. Exclude it from task prompts, prior outputs and shared files. Check the provider's data scope separately from the sandbox label. Board status and automatic context alone cannot prove a tool ran.
+
+LongTermMemory and PowerContext use the same Host-provided `project_scope_id` for explicit calls and automatic recall. Each limits its `AgentContextRequested` result to 1,200 UTF-8 bytes, including its own wrapper. The Host’s separate 1,200-character provider limit still applies. LongTermMemory requires a bound memory KB. PowerContext provisions a dedicated Scope on the first authorized write and never falls back to a chat binding. Its optional `capture_project_writes` submits an additional Source on confirmed changes. Record this setting separately when comparing calls.
 
 ## Conversation and status changes
 

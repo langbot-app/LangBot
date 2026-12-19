@@ -18,6 +18,14 @@ Las herramientas de chat se usan para equipos. Elige agentes independientes y fl
 
 El tablero permite de 1 a 8 asignaciones simultáneas (8 por defecto). Las tareas pendientes se inician al quedar una plaza libre. Cancelar la espera conserva la tarjeta. WebUI valida los enlaces a agentes, flujos y tareas programadas y aplica los permisos habituales.
 
+## Usar herramientas de otros plugins en tareas del equipo
+
+Concede `schedule.plugin_tools` a Agent Team. Añade a `delegated_plugin_tools` una entrada `author/plugin:tool_name` por herramienta, por ejemplo `example/Notes:find_note`. La lista comienza vacía y admite hasta 25 entradas. Usa versiones compatibles de Core, SDK y Plugin Runtime. Los SDK anteriores omiten estas solicitudes.
+
+El proveedor del mismo espacio debe declarar el nombre en `spec.permissions.scheduled_tools`. Selecciona la herramienta explícitamente para cada agente y concede `plugin_tools` a su Runner. La selección automática no autoriza tareas programadas. Se aplica al líder y los miembros del equipo. Las tarjetas de agentes independientes y de flujos de trabajo mantienen sus propias selecciones.
+
+LongTermMemory y PowerContext aíslan la memoria por tarjeta de forma predeterminada. Para compartirla, elige el mismo proyecto y activa **Shared in project** en **Memory** en cada tarjeta de confianza antes de asignarla. Puedes mantener los entornos de ejecución separados. Compartir solo el entorno no comparte la memoria. Ambos complementos usan el ámbito verificado por el Host. La recuperación automática se configura con `auto_recall_enabled` y `auto_recall`, respectivamente. Requiere `agent.context` y `agent.context.query` para el complemento y acceso del miembro a su herramienta de lectura.
+
 ## Ocho herramientas de chat
 
 Revisa los permisos de instalación. Habilita solo las herramientas necesarias para agentes de confianza y concede `plugin_tools` al Runner. Core proporciona los roles mediante `agent.context` a los Runners que leen sus instrucciones. El rol no concede acceso. Descubre los equipos y sus funciones antes de elegir un ID. Si hay dudas, pregunta al usuario.

@@ -4,10 +4,12 @@
 
 Встроенный агент с резервными моделями, инструментами и поиском по базе знаний.
 
+Для этой версии нужен `langbot-plugin>=0.7.37,<0.8`. Используйте Core, Plugin Runtime и SDK из одной рабочей копии. При несовместимой версии SDK среда выполнения отклонит пакет до загрузки Runner.
+
 ## Информация о пакете
 
 - **Runner ID**: `plugin:langbot-team/LocalAgent/default`
-- **Версия**: `0.1.0`
+- **Версия**: `0.2.22`
 - **Репозиторий**: [https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/LocalAgent](https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/LocalAgent)
 
 ## Основные возможности

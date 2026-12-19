@@ -152,6 +152,12 @@ text = ctx.input.to_text()
 event_type = ctx.event.event_type
 ```
 
+`ctx.input.to_text()` 只读原始消息，定时任务中可能为空。每轮选择以下一种方式。这两个方法需要 `langbot-plugin>=0.7.37,<0.8`。联调时使用同一工作树的 Core、插件运行时和开发版 SDK。运行时在加载 Runner 前检查 SDK 版本。
+
+**文本 Runner** 用 `ctx.get_turn_input(text=None)` 获取包含任务和本轮不可信参考资料的单条文本。传入处理后的文本可保留附件标记。会话控制命令原样返回。
+
+**结构化 Runner** 用 `ctx.get_scheduled_task()` 获取 `ScheduledTurn` 或 `None`。通过 `task.system_instruction()` 和 `task.task_data()` 组织消息，保持 Agent 和终端用户提供的任务为用户级数据。用 `await ctx.get_prompt()` 获取有效提示词和本轮参考资料（`GET_PROMPT`，需要 `prompt_get`），避免再次追加文本版。
+
 ### 上下文数据
 
 | 属性 | 类型 | 说明 |

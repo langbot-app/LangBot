@@ -44,6 +44,7 @@ from langbot_plugin.api.entities.builtin.runner.result import (
 from langbot_plugin.api.entities.builtin.runner.runtime import AgentRuntimeContext
 from langbot_plugin.api.entities.builtin.runner.transcript import TranscriptItem
 from langbot_plugin.api.entities.builtin.runner.trigger import AgentTrigger
+from langbot_plugin.api.proxies.runner import PermissionDeniedError
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -141,6 +142,8 @@ class FakeRunnerAPIProxy:
         self._knowledge_bases = knowledge_bases or []
 
         # Mock methods
+        self.ctx = make_context()
+        self.ctx.context.available_apis.steering_pull = True
         self.invoke_llm = AsyncMock()
         self.invoke_llm_stream = AsyncMock()
         self.get_tool_detail = AsyncMock(
@@ -154,6 +157,7 @@ class FakeRunnerAPIProxy:
         self.retrieve_knowledge = AsyncMock()
         self.invoke_rerank = AsyncMock()
         self.count_tokens = AsyncMock(side_effect=self._count_tokens)
+        self.find_history_suffix = AsyncMock(return_value=None)
         self.get_prompt = AsyncMock(return_value=[])
         self.steering_pull = AsyncMock(return_value={"items": []})
         self.state_get = AsyncMock(return_value={"value": None})
@@ -175,6 +179,19 @@ class FakeRunnerAPIProxy:
                 "has_more": False,
             }
         )
+
+    async def invoke_llm_with_usage(self, **kwargs):
+        return await self.invoke_llm(**kwargs)
+
+    def invoke_llm_stream_events(self, **kwargs):
+        return self.invoke_llm_stream(**kwargs)
+
+    async def count_tokens_with_suffix(self, *, messages, funcs, suffix_start, max_suffix_tokens, **kwargs):
+        suffix = await self.count_tokens(messages=messages[suffix_start:], funcs=[], **kwargs)
+        full = (
+            await self.count_tokens(messages=messages, funcs=funcs, **kwargs) if suffix <= max_suffix_tokens else None
+        )
+        return suffix, full
 
     def get_allowed_models(self) -> list[ModelResource]:
         return self._models
@@ -1277,17 +1294,14 @@ class TestContextCompaction:
                 ).compact_async(prompt_messages=[], history_messages=[], current_messages=assembly.messages[-1:])
 
     @pytest.mark.asyncio
-    async def test_async_compaction_requires_host_token_counter(self):
-        """Runtime compaction fails closed when Host token counting is unavailable."""
-
-        class APIWithoutCounter:
-            pass
-
+    async def test_async_compaction_respects_token_count_denial(self):
+        api = FakeRunnerAPIProxy()
+        api.count_tokens.side_effect = PermissionDeniedError("counting denied")
         budget = ContextBudget(window_tokens=80, reserve_tokens=20)
-        with pytest.raises(ContextTokenCounterRequiredError):
+        with pytest.raises(PermissionDeniedError, match="counting denied"):
             await ContextCompactor(
                 budget,
-                token_counter=HostContextTokenCounter(APIWithoutCounter(), "model-1"),
+                token_counter=HostContextTokenCounter(api, "model-1"),
             ).compact_async(
                 prompt_messages=[],
                 history_messages=[],
@@ -1601,7 +1615,7 @@ class TestDefaultRunner:
     @pytest.mark.asyncio
     async def test_streaming_tool_call_arguments_continue_when_later_delta_has_no_id(self):
         class StreamingAPI:
-            def invoke_llm_stream(self, *args, **kwargs):
+            def invoke_llm_stream_events(self, *args, **kwargs):
                 async def stream():
                     yield MessageChunk(
                         role="assistant",
@@ -1650,7 +1664,7 @@ class TestDefaultRunner:
     @pytest.mark.asyncio
     async def test_streaming_distinct_tool_ids_at_same_delta_position_stay_separate(self):
         class StreamingAPI:
-            def invoke_llm_stream(self, *args, **kwargs):
+            def invoke_llm_stream_events(self, *args, **kwargs):
                 async def stream():
                     yield MessageChunk(
                         role="assistant",
@@ -1770,7 +1784,7 @@ class TestDefaultRunner:
         assert "LLM model failed; falling back to next configured model: model-1" in caplog.text
 
     @pytest.mark.asyncio
-    async def test_invoke_with_fallback_result_uses_usage_api_when_available(self):
+    async def test_invoke_with_fallback_result_uses_usage_api(self):
         fake_api = FakeRunnerAPIProxy()
         fake_api.invoke_llm_with_usage = AsyncMock(
             return_value=LLMCallResult(

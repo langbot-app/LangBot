@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -69,10 +70,10 @@ async def test_multimodal_tool_content_reaches_model_without_entering_history(st
             assert messages[-2].role == "tool" and payload not in messages[-2].content
             return Message(role="assistant", content="The image has been inspected")
 
-        async def invoke_llm(self, *args, **kwargs):
+        async def invoke_llm_with_usage(self, *args, **kwargs):
             return self.response(kwargs["messages"])
 
-        def invoke_llm_stream(self, *args, **kwargs):
+        def invoke_llm_stream_events(self, *args, **kwargs):
             response = self.response(kwargs["messages"])
 
             async def stream():
@@ -230,12 +231,20 @@ async def test_budget_cannot_keep_one_copy_of_a_twice_read_image_and_restore_the
     assert "Attachment content was removed by context budgeting" in events[-1].error
 
 
+def _steering_context(*, enabled=True):
+    caps = SimpleNamespace(steering_pull=enabled, steering_ack=False)
+    return SimpleNamespace(context=SimpleNamespace(available_apis=caps))
+
+
 @pytest.mark.asyncio
 async def test_steering_puller_accepts_sdk_result_models():
     """Host steering_pull returns SDK DTOs, not plain dicts."""
 
     class SteeringAPI:
-        async def steering_pull(self, mode="all"):
+        ctx = _steering_context()
+
+        async def steering_pull(self, mode="all", claim=False):
+            assert not claim
             assert mode == "all"
             return SteeringPullResult.model_validate(
                 {
@@ -270,9 +279,10 @@ async def test_steering_puller_treats_permission_denied_as_authoritative():
     """The public proxy authorization gate is authoritative for steering."""
 
     class SteeringAPI:
-        run_id = "run-1"
+        ctx = _steering_context()
 
-        async def steering_pull(self, mode="all"):
+        async def steering_pull(self, mode="all", claim=False):
+            assert not claim
             raise PermissionDeniedError("steering_pull is not available locally")
 
     messages = await LangBotSteeringPuller(SteeringAPI()).pull_messages(mode="all")
@@ -281,15 +291,10 @@ async def test_steering_puller_treats_permission_denied_as_authoritative():
 
 
 @pytest.mark.asyncio
-async def test_steering_puller_noops_when_sdk_method_missing():
-    """Older SDK proxies without steering_pull degrade to no-op."""
-
-    class SteeringAPI:
-        run_id = "run-1"
-
-    messages = await LangBotSteeringPuller(SteeringAPI()).pull_messages(mode="all")
-
-    assert messages == []
+async def test_steering_puller_skips_without_host_grant():
+    api = SimpleNamespace(ctx=_steering_context(enabled=False), steering_pull=AsyncMock())
+    assert await LangBotSteeringPuller(api).pull_messages(mode="all") == []
+    api.steering_pull.assert_not_awaited()
 
 
 def test_tool_call_request_generates_uuid_ids_for_raw_calls_without_id():
@@ -308,7 +313,7 @@ async def test_streaming_loop_emits_turn_message_and_tool_events():
             self.call_tool = AsyncMock(return_value={"value": "tool-result"})
             self.stream_calls = 0
 
-        def invoke_llm_stream(self, *args, **kwargs):
+        def invoke_llm_stream_events(self, *args, **kwargs):
             self.stream_calls += 1
 
             async def stream():
@@ -439,7 +444,7 @@ async def test_streaming_model_empty_final_chunk_falls_back():
         def __init__(self):
             self.model_ids: list[str] = []
 
-        def invoke_llm_stream(self, *, llm_model_uuid, messages, funcs, remove_think, reasoning_level):
+        def invoke_llm_stream_events(self, *, llm_model_uuid, messages, funcs, remove_think, reasoning_level):
             self.model_ids.append(llm_model_uuid)
 
             async def stream():
@@ -497,7 +502,7 @@ async def test_streaming_model_empty_normal_stop_commits_and_preserves_usage():
 @pytest.mark.asyncio
 async def test_streaming_model_all_empty_final_chunks_fail():
     class StreamingAPI:
-        def invoke_llm_stream(self, *, llm_model_uuid, messages, funcs, remove_think, reasoning_level):
+        def invoke_llm_stream_events(self, *, llm_model_uuid, messages, funcs, remove_think, reasoning_level):
             async def stream():
                 yield MessageChunk(role="assistant", content="", is_final=True)
 
@@ -571,6 +576,7 @@ async def test_streaming_loop_pulls_steering_after_tool_batch():
             return {"value": "done"}
 
     api = ToolAPI()
+    api.ctx = _steering_context()
     api.steering_pull = AsyncMock(side_effect=[{"items": [{"input": {"text": "steering follow-up"}}]}, {"items": []}])
 
     class NoopTokenCounter:
@@ -616,7 +622,7 @@ async def test_streaming_tool_follow_up_strips_thinking_from_model_context():
             self.call_tool = AsyncMock(return_value={"value": "tool-result"})
             self.stream_calls: list[list[Message]] = []
 
-        def invoke_llm_stream(self, *args, **kwargs):
+        def invoke_llm_stream_events(self, *args, **kwargs):
             self.stream_calls.append([message.model_copy(deep=True) for message in kwargs["messages"]])
 
             async def stream():

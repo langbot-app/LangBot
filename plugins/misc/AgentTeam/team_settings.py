@@ -1,5 +1,7 @@
 """Resolve collaboration preferences at read time without widening any Host grants."""
 
+from langbot_plugin.api.entities import permissions
+
 SWITCHES = ('wake_comments', 'notify_chat')
 LANGUAGES = ('en', 'zh', 'ja')
 FIELDS = (*SWITCHES, 'notice_language')
@@ -11,6 +13,7 @@ def settings(raw):
         return value if type(value) is int and low <= value <= high else default
 
     language = raw.get('notice_language', 'en')
+    resolve_sources = getattr(permissions, 'delegated_tool_sources', None)
     return {
         'defaults': {
             **{key: raw.get(key) is True for key in SWITCHES},
@@ -21,6 +24,7 @@ def settings(raw):
         'max_concurrent': integer('max_concurrent', 8, 1, 8),
         'max_calls': integer('max_calls', 16, 1, 32),
         'max_revisions': integer('max_revisions', 1, 0, 3),
+        'delegated_plugin_tools': resolve_sources(raw.get('delegated_plugin_tools', [])) if resolve_sources else {},
     }
 
 

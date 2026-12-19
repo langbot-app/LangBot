@@ -54,6 +54,11 @@ export default {
   capability: {
     langbot_info: { label: 'LangBot 版本', description: '讀取 LangBot 版本' },
     bot_read: { label: '讀取機器人', description: '列出機器人並讀取詳情' },
+    agent_context_query: {
+      label: '讀取本輪檢索文字',
+      description:
+        '允許外掛讀取本輪問題或任務摘要、已驗證的聊天身分及其可檢索的知識庫識別碼。',
+    },
     agent_context: {
       label: '補充智慧體上下文',
       description: '在本輪對話中補充智慧體的系統上下文，不授予額外工具權限。',
@@ -89,6 +94,11 @@ export default {
     },
     mcp: { label: 'MCP', description: '呼叫 MCP 工具、讀取 MCP 資源' },
     sandbox: { label: '沙盒', description: '申請 Box 沙盒並執行程式碼' },
+    schedule_plugin_tools: {
+      label: '排程任務中的外掛工具',
+      description:
+        '允許排程任務中的智慧體呼叫指定外掛中明確勾選的工具。工具依所屬外掛的權限執行。',
+    },
     schedule_sandbox: {
       label: '排程任務中的沙箱工具',
       description:

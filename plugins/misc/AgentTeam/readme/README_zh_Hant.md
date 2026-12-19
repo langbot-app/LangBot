@@ -18,6 +18,14 @@
 
 看板最多同時派工 1–8 項，預設 8。額滿後排隊，有空位即自動啟動。取消等待會保留卡片。WebUI 會校驗前往 Agent、工作流和定時任務頁面的連結，並沿用工作區權限。
 
+## 在團隊任務中使用其他外掛的工具
+
+為團隊外掛授予 `schedule.plugin_tools`，在外掛設定的 `delegated_plugin_tools` 中逐項填入 `author/plugin:tool_name`，例如 `example/Notes:find_note`。清單預設為空，最多 25 項。請搭配相容的 Core、SDK 和外掛執行環境。舊版 SDK 不會要求這些工具。
+
+同一工作區的工具提供者須在 `spec.permissions.scheduled_tools` 中宣告工具名稱。為每個需要使用的 Agent 明確勾選同名工具，並為其 Runner 授予 `plugin_tools`。自動選取不會授予排程呼叫權限。設定適用於隊長和成員的團隊任務，獨立 Agent 卡和工作流程卡沿用原有工具。
+
+LongTermMemory 和 PowerContext 預設按任務卡隔離記憶。跨卡共享時，請在派單前為每張可信卡選擇同一專案，將「記憶」設為「專案內共享」。沙箱可保持獨立，單獨共享沙箱也不會共享記憶。兩種外掛都使用主機核實的範圍。自動召回分別由 `auto_recall_enabled` 和 `auto_recall` 控制，另需授予外掛 `agent.context`、`agent.context.query` 並允許成員使用讀取工具。
+
 ## 8 個聊天工具
 
 檢查安裝權限，僅為可信任的 Agent 啟用所需工具，Runner 須獲得 `plugin_tools`。Core 透過 `agent.context` 提供角色與分工，讀取宿主提示的 Runner 可使用這些資訊。角色不會額外授權。先查詢小隊職責及成員分工，再以小隊 ID 派工。若有歧義請詢問使用者。

@@ -2819,8 +2819,7 @@ async def test_run_snapshot_and_diagnostics_respect_partial_installation_grants(
         permission_declaration={'capabilities': ['plugin_tools', 'knowledge.read', 'sandbox', 'storage.plugin']},
         permission_grants={'capabilities': granted},
     )
-    plugin.require_workspace_context = AsyncMock()
-    plugin._setting_for_plugin = AsyncMock(return_value=(TEST_CONTEXT, installation))
+    plugin.runner_installations = AsyncMock(return_value=(installation, []))
     orchestrator = AgentRunOrchestrator(app, FakeRegistry(make_descriptor()))
     async for _ in orchestrator.run_from_query(make_query()):
         pass
