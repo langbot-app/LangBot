@@ -1,0 +1,26 @@
+tests/manual/agent_team_board.py
+  s_37b83cc1daaa30::t_ce470e4de1e489 140
+plugins/misc/AgentTeam/main.py
+  s_37b83cc1daaa30::t_ce470e4de1e489 308-309
+plugins/misc/AgentTeam/tests/test_board.py
+  s_37b83cc1daaa30::t_ce470e4de1e489 592
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "30c3fad725064272eed491d9bf9496e710b2e6ef",
+  "prompts": {},
+  "sessions": {
+    "s_37b83cc1daaa30": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27c9f-56ce-7632-b2b3-4ff6285dacb7",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_ce470e4de1e489": 21
+  }
+}
