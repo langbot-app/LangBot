@@ -56,8 +56,12 @@ class ScheduledTurn(pydantic.BaseModel):
             or event.event_id != f"schedule:{run}"
         ):
             return None
-        trigger = data.get("trigger") if isinstance(data.get("trigger"), dict) else {}
-        now = data.get("now") if isinstance(data.get("now"), dict) else {}
+        trigger = data.get("trigger")
+        if not isinstance(trigger, dict):
+            trigger = {}
+        now = data.get("now")
+        if not isinstance(now, dict):
+            now = {}
         local = str(now.get("local") or "")[:16].replace("T", " ")
         timing = (
             f"It is now {local} ({now.get('weekday', '')}, {now.get('timezone', 'UTC')})."
@@ -68,14 +72,16 @@ class ScheduledTurn(pydantic.BaseModel):
         if isinstance(late, int) and late >= 300 and trigger.get("description"):
             timing += f" This task was due at {trigger['description']}."
         try:
-            return cls(
-                instruction_author=data.get("instruction_author"),
-                instruction=data.get("instruction"),
-                task_mode=data.get("task_mode", "conversation"),
-                allow_skip=data.get("allow_skip") is True,
-                scheduled_for=trigger.get("scheduled_for"),
-                fired_at=trigger.get("fired_at"),
-                timing=timing.strip(),
+            return cls.model_validate(
+                {
+                    "instruction_author": data.get("instruction_author"),
+                    "instruction": data.get("instruction"),
+                    "task_mode": data.get("task_mode", "conversation"),
+                    "allow_skip": data.get("allow_skip") is True,
+                    "scheduled_for": trigger.get("scheduled_for"),
+                    "fired_at": trigger.get("fired_at"),
+                    "timing": timing.strip(),
+                }
             )
         except pydantic.ValidationError:
             return None
