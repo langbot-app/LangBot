@@ -321,8 +321,11 @@ async def _assert_merged_schema_and_data(engine, source):
             'bot-2',
         ]
         bots = await conn.run_sync(lambda sync: sa.Table('bots', sa.MetaData(), autoload_with=sync))
-        row = (await conn.execute(sa.select(bots.c.event_bindings, bots.c.plugin_processors))).one()
+        row = (
+            await conn.execute(sa.select(bots.c.event_bindings, bots.c.plugin_processors, bots.c.line_legacy_upgraded))
+        ).one()
         assert row.event_bindings[0]['target_uuid'] == 'pipeline-1'
+        assert row.line_legacy_upgraded is False
         if source == 'beta':
             assert row.plugin_processors == [{'processor_uuid': 'agent-1', 'enabled': True}]
             assert await conn.scalar(sa.text('SELECT value_json FROM runner_state')) == '{"sentinel": 411}'

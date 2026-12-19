@@ -45,6 +45,7 @@ import EntityBasicInfoDialog, {
 import AdapterEventDebugDialog from './components/bot-form/AdapterEventDebugDialog';
 import EntityTitleEditButton from '@/app/home/components/entity-basic-info/EntityTitleEditButton';
 import UpgradeChecksBanner from '@/app/home/components/upgrade-checks/UpgradeChecks';
+import LineAdapterUpgrade from './components/bot-form/LineAdapterUpgrade';
 
 export default function BotDetailContent({ id }: { id: string }) {
   const isCreateMode = id === 'new';
@@ -96,6 +97,9 @@ export default function BotDetailContent({ id }: { id: string }) {
   const [isRefreshingSessions, setIsRefreshingSessions] = useState(false);
   const sessionMonitorRef = useRef<BotSessionMonitorHandle>(null);
   const botFormRef = useRef<BotFormHandle>(null);
+  const [botFormKey, setBotFormKey] = useState(0);
+  const [lineUpgradeRefreshRequired, setLineUpgradeRefreshRequired] =
+    useState(false);
 
   useEffect(() => {
     const adapterName = bot?.adapter;
@@ -126,20 +130,25 @@ export default function BotDetailContent({ id }: { id: string }) {
   const [isTogglingEnable, setIsTogglingEnable] = useState(false);
   const [enableLoaded, setEnableLoaded] = useState(false);
 
-  // Fetch bot enable state
+  const showSavedBot = useCallback((saved: Bot) => {
+    setBot(saved);
+    setBotEnabled(saved.enable ?? true);
+  }, []);
+
+  const refreshBot = useCallback(async () => {
+    const { bot } = await httpClient.getBot(id);
+    showSavedBot(bot);
+    return bot;
+  }, [id, showSavedBot]);
+
   useEffect(() => {
     if (!isCreateMode) {
       setLoadFailed(false);
-      httpClient
-        .getBot(id)
-        .then((res) => {
-          setBot(res.bot);
-          setBotEnabled(res.bot.enable ?? true);
-          setEnableLoaded(true);
-        })
+      refreshBot()
+        .then(() => setEnableLoaded(true))
         .catch(() => setLoadFailed(true));
     }
-  }, [id, isCreateMode, loadAttempt]);
+  }, [isCreateMode, loadAttempt, refreshBot]);
 
   const handleEnableToggle = useCallback(
     async (checked: boolean) => {
@@ -152,6 +161,11 @@ export default function BotDetailContent({ id }: { id: string }) {
         setBot((current) =>
           current ? { ...current, enable: checked } : current,
         );
+        if (bot?.adapter === 'LINE') {
+          const saved = await refreshBot().catch(() => null);
+          if (saved)
+            botFormRef.current?.syncSavedBot(saved, { enable: checked });
+        }
         toast.success(
           t(checked ? 'bots.enableConfirmed' : 'bots.disableConfirmed'),
         );
@@ -163,15 +177,45 @@ export default function BotDetailContent({ id }: { id: string }) {
         setIsTogglingEnable(false);
       }
     },
-    [id, botEnabled, isTogglingEnable, refreshBots, t],
+    [
+      id,
+      bot?.adapter,
+      botEnabled,
+      isTogglingEnable,
+      refreshBot,
+      refreshBots,
+      t,
+    ],
   );
 
-  function handleFormSubmit() {
-    // Re-sync enable state after form save (form may update enable too)
-    httpClient.getBot(id).then((res) => {
-      setBot(res.bot);
-      setBotEnabled(res.bot.enable ?? true);
-    });
+  function handleFormSubmit(saved?: Bot) {
+    if (saved) showSavedBot(saved);
+    else void refreshBot().catch(() => {});
+    refreshBots();
+  }
+
+  async function refreshBotAfterLineRollback() {
+    try {
+      const { bot: saved } = await httpClient.getBot(id);
+      const changed = botFormRef.current?.syncSavedBot(saved);
+      if (typeof changed === 'boolean') {
+        showSavedBot(saved);
+        setLineUpgradeRefreshRequired(false);
+        return changed;
+      }
+    } catch {
+      // Keep the current saved snapshot until the detail and form can both refresh.
+    }
+    setLineUpgradeRefreshRequired(true);
+    return false;
+  }
+
+  function handleLineUpgraded(adapter: 'line-omni', enabled: boolean) {
+    setBot((current) =>
+      current ? { ...current, adapter, enable: enabled } : current,
+    );
+    setBotEnabled(enabled);
+    setBotFormKey((key) => key + 1);
     refreshBots();
   }
 
@@ -193,6 +237,10 @@ export default function BotDetailContent({ id }: { id: string }) {
       });
       setBot((current) => (current ? { ...current, ...values } : current));
       botFormRef.current?.syncBasicInfo(values);
+      if (bot?.adapter === 'LINE') {
+        const saved = await refreshBot().catch(() => null);
+        if (saved) botFormRef.current?.syncSavedBot(saved, values);
+      }
       await refreshBots();
       toast.success(t('bots.saveSuccess'));
     } catch (error) {
@@ -311,12 +359,26 @@ export default function BotDetailContent({ id }: { id: string }) {
             )}
           </div>
           {canManage && (
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="flex max-w-full flex-wrap items-center gap-2">
               {activeTab === 'config' && (
                 <AdapterEventDebugDialog
                   key={id}
                   botId={id}
                   adapterLabel={adapterLabel}
+                />
+              )}
+              {activeTab === 'config' && bot?.adapter === 'LINE' && (
+                <LineAdapterUpgrade
+                  botId={id}
+                  updatedAt={bot.updated_at}
+                  getSavedLineRevision={() =>
+                    botFormRef.current?.getSavedLineRevision()
+                  }
+                  formDirty={formDirty}
+                  disabled={isTogglingEnable}
+                  refreshRequired={lineUpgradeRefreshRequired}
+                  onRefreshAfterRollback={refreshBotAfterLineRollback}
+                  onUpgraded={handleLineUpgraded}
                 />
               )}
               <Button
@@ -415,6 +477,7 @@ export default function BotDetailContent({ id }: { id: string }) {
             <div className="min-h-0 min-w-0 pb-4 lg:h-full lg:pb-0">
               <fieldset className="contents" disabled={!canManage}>
                 <BotForm
+                  key={botFormKey}
                   ref={botFormRef}
                   initBotId={id}
                   onFormSubmit={handleFormSubmit}

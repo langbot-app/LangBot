@@ -17,12 +17,14 @@ class AtBotRule(rule_model.GroupRespondRule):
         query: pipeline_query.Query,
     ) -> entities.RuleJudgeResult:
         found = False
+        captured_target = getattr(query, '_bot_mention_target', None)
 
         def remove_at(message_chain: platform_message.MessageChain):
             nonlocal found
             for component in message_chain.root:
-                if isinstance(component, platform_message.At) and str(component.target) == str(
-                    query.adapter.bot_account_id
+                if isinstance(component, platform_message.At) and str(component.target) in (
+                    str(query.adapter.bot_account_id),
+                    captured_target,
                 ):
                     message_chain.remove(component)
                     found = True

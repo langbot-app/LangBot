@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import datetime
 import typing
+from urllib.parse import urlsplit
 
 import langbot_plugin.api.definition.abstract.platform.adapter as abstract_platform_adapter
 from langbot_plugin.api.entities.builtin.platform import message as platform_message
@@ -24,6 +25,7 @@ from langbot.pkg.platform.adapters.line.types import MAX_LINE_MEDIA_BYTES, MAX_T
 
 # LINE stores inbound images as JPEG and the Blob API does not return the media type.
 IMAGE_MIME = 'image/jpeg'
+_IMAGE_URL_UNSUPPORTED = 'send_message:line_image_requires_public_url'
 
 
 def _validate_media(content: bytes) -> bytes:
@@ -36,6 +38,14 @@ def _validate_media(content: bytes) -> bytes:
 def _split_text(text: str) -> list[str]:
     """Split a text body into LINE-sized chunks so long answers still send."""
     return [text[index : index + MAX_TEXT_LENGTH] for index in range(0, len(text), MAX_TEXT_LENGTH)]
+
+
+def _has_https_host(url: str) -> bool:
+    try:
+        parsed = urlsplit(url)
+        return parsed.scheme == 'https' and bool(parsed.hostname)
+    except ValueError:
+        return False
 
 
 def _message_datetime(event: MessageEvent) -> datetime.datetime:
@@ -86,37 +96,63 @@ class LineMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
     """Convert between LangBot message chains and LINE Messaging API messages."""
 
     @staticmethod
-    async def yiri2target(message_chain: platform_message.MessageChain) -> list[typing.Any]:
-        """Build the LINE message array for one push/reply request."""
+    async def yiri2target(
+        message_chain: platform_message.MessageChain, *, preserve_legacy_delivery: bool = False
+    ) -> list[typing.Any]:
+        """Build LINE messages while preserving legacy delivery for migrated bots."""
         messages: list[typing.Any] = []
+        first_unsupported: NotSupportedError | None = None
+        has_legacy_content = False
         for component in message_chain:
-            if isinstance(component, platform_message.Source):
+            try:
+                converted = await LineMessageConverter._convert_component(component)
+                if preserve_legacy_delivery and any(
+                    isinstance(part, ImageMessage) and not _has_https_host(part.original_content_url)
+                    for part in converted
+                ):
+                    raise NotSupportedError(_IMAGE_URL_UNSUPPORTED)
+            except NotSupportedError as exc:
+                if not preserve_legacy_delivery:
+                    raise
+                if first_unsupported is None:
+                    first_unsupported = exc
                 continue
-            if isinstance(component, platform_message.Plain):
-                messages.extend(TextMessage(text=chunk) for chunk in _split_text(component.text or ''))
-            elif isinstance(component, platform_message.At):
-                messages.append(TextMessage(text=f'@{component.display or component.target}'))
-            elif isinstance(component, platform_message.AtAll):
-                messages.append(TextMessage(text='@All'))
-            elif isinstance(component, platform_message.Image):
-                url = component.url or ''
-                if not url:
-                    # LINE fetches outgoing images from a public URL; inline base64 is not supported.
-                    raise NotSupportedError('send_message:line_image_requires_public_url')
-                messages.append(ImageMessage(original_content_url=url, preview_image_url=url))
-            elif isinstance(component, platform_message.Quote):
-                if component.origin:
-                    messages.extend(await LineMessageConverter.yiri2target(component.origin))
-            elif isinstance(component, platform_message.Forward):
-                for node in component.node_list:
-                    if node.message_chain:
-                        messages.extend(await LineMessageConverter.yiri2target(node.message_chain))
-            elif isinstance(component, platform_message.Unknown):
-                if component.text:
-                    messages.extend(TextMessage(text=chunk) for chunk in _split_text(component.text))
-            else:
-                raise NotSupportedError(f'send_message:line_unsupported_component:{type(component).__name__}')
+            messages.extend(converted)
+            if converted and isinstance(component, (platform_message.Plain, platform_message.Image)):
+                has_legacy_content = True
+        if first_unsupported is not None and not has_legacy_content:
+            raise first_unsupported
         return messages
+
+    @staticmethod
+    async def _convert_component(component: platform_message.MessageComponent) -> list[typing.Any]:
+        if isinstance(component, platform_message.Source):
+            return []
+        if isinstance(component, platform_message.Plain):
+            return [TextMessage(text=chunk) for chunk in _split_text(component.text or '')]
+        if isinstance(component, platform_message.At):
+            return [TextMessage(text=f'@{component.display or component.target}')]
+        if isinstance(component, platform_message.AtAll):
+            return [TextMessage(text='@All')]
+        if isinstance(component, platform_message.Image):
+            url = component.url or ''
+            if not url:
+                # LINE fetches outgoing images from a public URL.
+                raise NotSupportedError(_IMAGE_URL_UNSUPPORTED)
+            return [ImageMessage(original_content_url=url, preview_image_url=url)]
+        if isinstance(component, platform_message.Quote):
+            if component.origin:
+                return await LineMessageConverter.yiri2target(component.origin)
+            return []
+        if isinstance(component, platform_message.Forward):
+            messages: list[typing.Any] = []
+            for node in component.node_list:
+                if node.message_chain:
+                    messages.extend(await LineMessageConverter.yiri2target(node.message_chain))
+            return messages
+        if isinstance(component, platform_message.Unknown):
+            return [TextMessage(text=chunk) for chunk in _split_text(component.text or '')]
+        raise NotSupportedError(f'send_message:line_unsupported_component:{type(component).__name__}')
 
     @staticmethod
     async def target2yiri(

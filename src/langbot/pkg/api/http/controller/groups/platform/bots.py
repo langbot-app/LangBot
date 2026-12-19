@@ -4,6 +4,7 @@ from langbot.pkg.command.catalog import builtin_commands
 from .....application import ApplicationAPIException
 from ....authz import Permission, has_permission
 from ....context import RequestContext
+from ......i18n import t
 from ....service.bot_errors import BotApplyError, bot_error_message
 from ... import group
 
@@ -185,6 +186,8 @@ class BotsRouterGroup(group.RouterGroup):
                     return self.http_status(400, 'invalid_bot_config', 'Bot configuration must be an object')
                 try:
                     await self.ap.bot_service.update_bot(request_context, bot_uuid, json_data)
+                except ApplicationAPIException as exc:
+                    return self.http_status(exc.error.status_code, exc.error.code, exc.error.message)
                 except BotApplyError as exc:
                     return self._apply_error_response(exc)
                 except ValueError as exc:
@@ -192,6 +195,31 @@ class BotsRouterGroup(group.RouterGroup):
             else:
                 await self.ap.bot_service.delete_bot(request_context, bot_uuid)
             return self.success()
+
+        @self.route(
+            '/<bot_uuid>/upgrade-line',
+            methods=['POST'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_MANAGE,
+        )
+        async def upgrade_line(bot_uuid: str, request_context: RequestContext):
+            payload = await quart.request.get_json(silent=True)
+            if (
+                not isinstance(payload, dict)
+                or set(payload) != {'expected_updated_at'}
+                or not isinstance(payload['expected_updated_at'], str)
+                or not 1 <= len(payload['expected_updated_at']) <= 40
+            ):
+                return self.http_status(400, 'invalid_input', t('The bot revision is required to upgrade LINE.'))
+            try:
+                result = await self.ap.application_api.execute(
+                    'bot.line.upgrade', request_context, {'bot_uuid': bot_uuid, **payload}
+                )
+            except ApplicationAPIException as exc:
+                return quart.jsonify(
+                    code=exc.error.code, msg=exc.error.message, data=exc.error.details or {}
+                ), exc.error.status_code
+            return self.success(data=result)
 
         @self.route(
             '/<bot_uuid>/logs',

@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import json
 import pathlib
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -397,6 +398,28 @@ async def test_outgoing_image_requires_a_public_url():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'url', ['data:image/png;base64,ZXhhbXBsZQ==', 'file:///tmp/example.png', 'http://files.example.test/example.png']
+)
+async def test_migrated_line_skips_images_without_https_addresses(url):
+    image = platform_message.Image(url=url)
+    quote = platform_message.Quote(
+        origin=platform_message.MessageChain([platform_message.Plain(text='quoted text'), image])
+    )
+    mixed = platform_message.MessageChain([platform_message.Plain(text='answer'), image, quote])
+    image_only = platform_message.MessageChain([image])
+
+    messages = await LineMessageConverter.yiri2target(mixed, preserve_legacy_delivery=True)
+
+    assert [part.type for part in messages] == ['text']
+    assert messages[0].text == 'answer'
+    with pytest.raises(NotSupportedError, match='line_image_requires_public_url'):
+        await LineMessageConverter.yiri2target(image_only, preserve_legacy_delivery=True)
+    native = await LineMessageConverter.yiri2target(image_only)
+    assert native[0].original_content_url == url
+
+
+@pytest.mark.asyncio
 async def test_send_message_batches_five_messages_per_request():
     adapter = build_adapter()
     adapter.bot = DummyMessagingApi()
@@ -423,6 +446,101 @@ async def test_reply_uses_reply_token_then_falls_back_to_push():
     adapter.bot = DummyMessagingApi(fail_reply=True)
     await adapter.reply_message(event, chain)
     assert adapter.bot.push_requests[0].to == 'U-user-1'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'media',
+    [
+        pytest.param(platform_message.Voice(base64='data:audio/mpeg;base64,ZXhhbXBsZQ=='), id='voice'),
+        pytest.param(platform_message.Image(base64='data:image/png;base64,ZXhhbXBsZQ=='), id='inline-image'),
+        pytest.param(platform_message.File(url='https://files.example.test/report.csv', name='report.csv'), id='file'),
+    ],
+)
+async def test_migrated_line_keeps_text_when_reply_contains_unsupported_media(media):
+    adapter = build_adapter()
+    adapter.bind_runtime(SimpleNamespace(bot_entity=SimpleNamespace(line_legacy_upgraded=True)))
+    adapter.bot = DummyMessagingApi()
+    event = await LineEventConverter().target2yiri(parse_events(webhook_body(message_event()))[0])
+    chain = platform_message.MessageChain([platform_message.Plain(text='pong'), media])
+    original = chain.model_dump()
+
+    result = await adapter.reply_message(event, chain)
+
+    assert result.raw == {'sent': 1}
+    assert [part.text for part in adapter.bot.reply_requests[0].messages] == ['pong']
+    assert adapter.bot.push_requests == []
+    assert chain.model_dump() == original
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('reply', [False, True], ids=['push', 'reply'])
+@pytest.mark.parametrize(('migrated', 'text'), [(False, 'pong'), (True, '')])
+@pytest.mark.parametrize(
+    ('media', 'error'),
+    [
+        pytest.param(platform_message.Voice(), 'line_unsupported_component:Voice', id='voice'),
+        pytest.param(
+            platform_message.Image(base64='data:image/png;base64,ZXhhbXBsZQ=='),
+            'line_image_requires_public_url',
+            id='inline-image',
+        ),
+        pytest.param(
+            platform_message.File(url='https://files.example.test/report.csv', name='report.csv'),
+            'line_unsupported_component:File',
+            id='file',
+        ),
+    ],
+)
+async def test_unsupported_media_still_raises_without_legacy_fallback(reply, migrated, text, media, error):
+    adapter = build_adapter()
+    adapter.bind_runtime(SimpleNamespace(bot_entity=SimpleNamespace(line_legacy_upgraded=migrated)))
+    adapter.bot = DummyMessagingApi()
+    event = await LineEventConverter().target2yiri(parse_events(webhook_body(message_event()))[0])
+    chain = platform_message.MessageChain([media])
+    if text:
+        chain.append(platform_message.Plain(text=text))
+
+    with pytest.raises(NotSupportedError, match=error):
+        if reply:
+            await adapter.reply_message(event, chain)
+        else:
+            await adapter.send_message('person', 'U-user-1', chain)
+    assert adapter.bot.reply_requests == []
+    assert adapter.bot.push_requests == []
+
+
+@pytest.mark.asyncio
+async def test_migrated_line_keeps_supported_components_in_order_when_reply_token_fails():
+    adapter = build_adapter()
+    adapter.bind_runtime(SimpleNamespace(bot_entity=SimpleNamespace(line_legacy_upgraded=True)))
+    adapter.bot = DummyMessagingApi(fail_reply=True)
+    event = await LineEventConverter().target2yiri(parse_events(webhook_body(message_event()))[0])
+    hosted = 'https://files.example.test/drawing.png'
+    chain = platform_message.MessageChain(
+        [
+            platform_message.Face(face_id=1),
+            platform_message.Plain(text='first'),
+            platform_message.At(target='U-user-1', display='Alice'),
+            platform_message.Quote(origin=platform_message.MessageChain([platform_message.Face(face_id=2)])),
+            platform_message.Image(url=hosted),
+            platform_message.Quote(origin=platform_message.MessageChain([platform_message.Plain(text='quote')])),
+            platform_message.Plain(text='last'),
+        ]
+    )
+    original = chain.model_dump()
+
+    result = await adapter.reply_message(event, chain)
+
+    assert result.raw == {'sent': 5}
+    assert adapter.bot.reply_requests == []
+    assert len(adapter.bot.push_requests) == 1
+    assert adapter.bot.push_requests[0].to == 'U-user-1'
+    assert [
+        part.text if part.type == 'text' else part.original_content_url
+        for part in adapter.bot.push_requests[0].messages
+    ] == ['first', '@Alice', hosted, 'quote', 'last']
+    assert chain.model_dump() == original
 
 
 @pytest.mark.asyncio
