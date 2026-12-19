@@ -22,6 +22,7 @@ from langbot_plugin.api.entities.builtin.runner import (
     RunnerResult,
 )
 from pkg.output_images import TboxImages
+from pkg.scheduled_input import scheduled_input
 from pkg.scoped_identity import scoped_identity
 from pkg.tbox_client import (
     AsyncTboxClient,
@@ -367,7 +368,7 @@ class DefaultRunner(Runner):
 
     def _get_input_text(self, ctx: RunnerContext) -> str:
         """Get text input from context."""
-        return ctx.input.to_text()
+        return scheduled_input(ctx) or ctx.input.to_text()
 
     def _should_stream(self, ctx: RunnerContext) -> bool:
         """Decide whether to request streaming from Tbox."""

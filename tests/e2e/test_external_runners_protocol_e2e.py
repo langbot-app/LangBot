@@ -729,6 +729,50 @@ def test_inbound_attachment(deployment, mode):
         terminal_conversation(db, bot, runner, ingress, 'completed')
 
 
+@pytest.mark.parametrize(
+    'mode,path,field,instruction,answer',
+    [
+        ('dify', '/dify/v1/chat-messages', 'query', 'Summarize scheduled activity', 'DIFY_SIM_OK'),
+        ('n8n', '/n8n/webhook', 'chatInput', 'SIM_NDJSON scheduled digest', 'N8N_STREAM_OK'),
+        ('coze', '/coze/v3/chat', 'additional_messages', 'Scheduled recap', 'COZE_SIM_OK'),
+    ],
+)
+def test_scheduled_conversation(deployment, mode, path, field, instruction, answer):
+    """A real scheduler event reaches the installed Runner and delivers its streamed answer."""
+    from tests.e2e.test_scheduled_tasks_e2e import INTERVAL, SCHEDULES, _terminal_run
+
+    vendor = deployment[6]
+    case = mode + '-schedule'
+    with protocol_route(deployment, case, mode, {'user-id-source': 'legacy-session'}) as (client, bot, _, _, _):
+        start = len(vendor.snapshot())
+        action = {
+            'type': 'conversation',
+            'bot_uuid': bot,
+            'target': {'target_type': 'person', 'target_id': f'session-{bot}'},
+            'processor': {'mode': 'route'},
+            'instruction': instruction,
+            'allow_skip': False,
+        }
+        task_id = api(client.post(SCHEDULES, json={**INTERVAL, 'name': case, 'action_spec': action}))['uuid']
+        url = f'{SCHEDULES}/{task_id}'
+        try:
+            run_id = api(client.post(url + '/trigger'))['uuid']
+            run = _terminal_run(client, {}, task_id, run_id)
+            assert run['status'] == 'completed' and run['agent_run_id'], run
+            assert run['result_summary'] == answer, run
+            (body,) = [event['body'] for event in vendor.snapshot()[start:] if event['path'] == path]
+            if mode == 'coze':
+                assert body[field] == [{'role': 'user', 'content': instruction, 'content_type': 'text'}]
+            else:
+                assert body[field] == instruction
+            assert body['user' if mode == 'dify' else 'user_id']
+            delivered = callback(vendor, case, bot, answer)
+            assert delivered['reply_to'] == ''
+            assert delivered['message'] == [{'type': 'Plain', 'text': answer}]
+        finally:
+            api(client.delete(url))
+
+
 @pytest.mark.parametrize('app', ['workflow', 'chatflow'])
 def test_dify_app(deployment, app):
     config = {'app-type': app, 'remove-think': True, 'show-citations': True}

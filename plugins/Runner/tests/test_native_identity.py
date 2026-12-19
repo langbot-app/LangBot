@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 from langbot_plugin.api.entities.builtin.runner import ActorContext, AdapterContext, ConversationContext
 
+from tests.test_coding_schedule_input import scheduled
 from tests.test_native_parity_external import collect, ctx, kind, load_runner
 
 PLUGINS = ("dify", "n8n")
@@ -91,7 +92,10 @@ def test_missing_identity_fails_safe_without_sender_or_params_fallback(name, mis
 @pytest.mark.parametrize("name", PLUGINS)
 @pytest.mark.parametrize("scope", ["group", "person"])
 @pytest.mark.parametrize("persisted", [False, True])
-def test_actual_runner_sends_selected_identity_and_keeps_modern_state(name, scope, persisted, monkeypatch):
+@pytest.mark.parametrize("is_scheduled", [False, True])
+def test_actual_runner_sends_selected_identity_and_keeps_modern_state(
+    name, scope, persisted, is_scheduled, monkeypatch, tmp_path
+):
     captured = {}
 
     class Upstream:
@@ -117,6 +121,13 @@ def test_actual_runner_sends_selected_identity_and_keeps_modern_state(name, scop
             Upstream,
         )
         context = make_context(name, "legacy-session", scope)
+        if is_scheduled:
+            task = scheduled(tmp_path)
+            task.config = context.config
+            task.event.data.pop("task_mode")
+            task.delivery.supports_streaming = False
+            task.delivery.reply_target = {"target_type": scope, "target_id": "target-7"}
+            context = task
         saved = "89a463f6-0656-4b6d-8bb0-279ee47cd8b1"
         if persisted:
             context.state.conversation.update(
@@ -126,6 +137,11 @@ def test_actual_runner_sends_selected_identity_and_keeps_modern_state(name, scop
         assert "run.failed" not in [kind(e) for e in events], events
         assert "run.completed" in [kind(e) for e in events]
         assert captured["user" if name == "dify" else "user_id"] == f"{scope}_target-7"
+        if is_scheduled:
+            fields = ("query",) if name == "dify" else ("chatInput", "message", "user_message_text")
+            for field in fields:
+                assert captured[field] == context.event.data["instruction"]
+            assert not context.input.to_text()
         if persisted:
             assert captured["conversation_id"] == saved
             if name == "n8n":
@@ -135,3 +151,23 @@ def test_actual_runner_sends_selected_identity_and_keeps_modern_state(name, scop
             if name == "n8n":
                 assert captured["conversation_id"].startswith("n8n_conversation_")
                 assert captured["session_id"].startswith("n8n_session_")
+
+
+@pytest.mark.parametrize("name", ["dify", "coze", "n8n"])
+@pytest.mark.parametrize(
+    "target",
+    [None, {}, {"target_type": "channel", "target_id": "42"}, {"target_type": "group", "target_id": " "}],
+)
+def test_scheduled_legacy_identity_requires_a_conversation_target(name, target, tmp_path):
+    context = scheduled(tmp_path)
+    context.config = {"user-id-source": "legacy-session"}
+    context.delivery.reply_target = target
+    context.event.data.update(launcher_type="group", launcher_id="forged")
+    with load_runner(name + "-agent") as (module, runner):
+        error = {"dify": "DifyConfigError", "n8n": "N8nConfigError", "coze": "CozeConfigError"}[name]
+        with pytest.raises(getattr(module, error), match="trusted Host identity"):
+            identity(runner, context)
+        context.conversation.launcher_type = "person"
+        context.conversation.launcher_id = "existing"
+        context.delivery.reply_target = {"target_type": "group", "target_id": "42"}
+        assert identity(runner, context) == "person_existing"

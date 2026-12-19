@@ -74,6 +74,12 @@ LocalAgent 0.2.17:
 - A `member` instruction is a developer instruction (system). `agent` / `end_user` instructions stay in the "treat as data" event message, and the system section says so.
 - The date-grounding block adds: only promise a reminder after a reminder tool call succeeded.
 
+### External Runner input
+
+Dify, Coze, n8n, DashScope, Tbox, DeerFlow, Langflow, WeKnora and Multica send the scheduled instruction as ordinary provider input. They check the scheduler source, trigger, system actor, attempt ID and instruction author before reading `event.data.instruction`. Explicit input text takes precedence. Pinned MCP resources in the otherwise empty input accompany the instruction. Multica passes the task to the agent without interpreting chat commands.
+
+For Dify, Coze and n8n, `user-id-source=legacy-session` prefers the existing launcher. A scheduled conversation with no launcher uses the Host's `delivery.reply_target` (group or person) under the usual installation scope. An isolated task without either identity still fails in this mode. The default sender policy is unchanged.
+
 ## Legacy actions
 
 - `agent` with `response_delivery.mode='bot_target'` (condition `always` / `on_non_empty`) now runs as a `conversation` task with `mode=agent` at execution time. No data migration is needed: old rows keep working and the semantics change in one place. `on_non_empty` maps to `allow_skip`.
