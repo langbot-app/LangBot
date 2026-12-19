@@ -2616,6 +2616,10 @@ const zhHans = {
     routeDraftAddedPerson:
       '已在最上方为用户 {{id}} 添加路由规则，请选择流水线后保存。',
     sessionMonitor: {
+      sendTo: '发送至 {{target}}',
+      sendText: '发送',
+      sent: '已发送至 {{target}}',
+      sendError: '发送至 {{target}} 失败',
       resetContext: '重置上下文',
       resetDescription:
         '重置后，新消息将从空上下文开始。监控历史会保留，文件和长期记忆不受影响。请等待当前任务结束后再重置。',

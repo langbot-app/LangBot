@@ -2615,6 +2615,10 @@ const zhHant = {
     routeDraftAddedPerson:
       '已在最上方為使用者 {{id}} 新增路由規則，請選擇流水線後儲存。',
     sessionMonitor: {
+      sendTo: '傳送至 {{target}}',
+      sendText: '傳送',
+      sent: '已傳送至 {{target}}',
+      sendError: '傳送至 {{target}} 失敗',
       resetContext: '重設上下文',
       resetDescription:
         '重設後，新訊息將從空上下文開始。監控歷史會保留，檔案和長期記憶不受影響。請等待目前任務結束後再重設。',

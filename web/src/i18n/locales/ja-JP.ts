@@ -2799,6 +2799,10 @@ const jaJP = {
     routeDraftAddedPerson:
       'ユーザー {{id}} のルールを先頭に追加しました。パイプラインを選んで保存してください。',
     sessionMonitor: {
+      sendTo: '送信先 {{target}}',
+      sendText: '送信',
+      sent: '{{target}} に送信しました',
+      sendError: '{{target}} に送信できませんでした',
       resetContext: 'コンテキストをリセット',
       resetDescription:
         '新しいメッセージは空のコンテキストから開始します。監視履歴、ファイル、長期記憶は保持されます。実行中のタスクが完了してからリセットしてください。',
