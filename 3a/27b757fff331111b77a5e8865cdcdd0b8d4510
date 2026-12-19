@@ -1,0 +1,112 @@
+dev-docs/architecture/scheduled-conversations.md
+  h_646b9ba2de3fc4 77-84,134
+plugins/Runner/coze-agent/README.md
+  h_646b9ba2de3fc4 112-115
+plugins/Runner/coze-agent/components/runner/default.py
+  h_646b9ba2de3fc4 30,353-354,477
+plugins/Runner/coze-agent/pkg/scheduled_input.py
+  h_646b9ba2de3fc4 1-68
+plugins/Runner/coze-agent/readme/README_en_US.md
+  h_646b9ba2de3fc4 112-115
+plugins/Runner/coze-agent/readme/README_es_ES.md
+  h_646b9ba2de3fc4 66-69
+plugins/Runner/coze-agent/readme/README_ja_JP.md
+  h_646b9ba2de3fc4 66-69
+plugins/Runner/coze-agent/readme/README_ru_RU.md
+  h_646b9ba2de3fc4 66-69
+plugins/Runner/coze-agent/readme/README_th_TH.md
+  h_646b9ba2de3fc4 66-69
+plugins/Runner/coze-agent/readme/README_vi_VN.md
+  h_646b9ba2de3fc4 66-69
+plugins/Runner/coze-agent/readme/README_zh_Hans.md
+  h_646b9ba2de3fc4 64-67
+plugins/Runner/coze-agent/readme/README_zh_Hant.md
+  h_646b9ba2de3fc4 66-69
+plugins/Runner/dashscope-agent/components/runner/default.py
+  h_646b9ba2de3fc4 28,258
+plugins/Runner/dashscope-agent/pkg/scheduled_input.py
+  h_646b9ba2de3fc4 1-56
+plugins/Runner/deerflow-agent/components/runner/default.py
+  h_646b9ba2de3fc4 24,414
+plugins/Runner/deerflow-agent/pkg/scheduled_input.py
+  h_646b9ba2de3fc4 1-56
+plugins/Runner/dify-agent/README.md
+  h_646b9ba2de3fc4 330-333
+plugins/Runner/dify-agent/components/runner/default.py
+  h_646b9ba2de3fc4 41,608-609,860
+plugins/Runner/dify-agent/pkg/scheduled_input.py
+  h_646b9ba2de3fc4 1-68
+plugins/Runner/dify-agent/readme/README_en_US.md
+  h_646b9ba2de3fc4 311-314
+plugins/Runner/dify-agent/readme/README_es_ES.md
+  h_646b9ba2de3fc4 62-65
+plugins/Runner/dify-agent/readme/README_ja_JP.md
+  h_646b9ba2de3fc4 66-69
+plugins/Runner/dify-agent/readme/README_ru_RU.md
+  h_646b9ba2de3fc4 62-65
+plugins/Runner/dify-agent/readme/README_th_TH.md
+  h_646b9ba2de3fc4 62-65
+plugins/Runner/dify-agent/readme/README_vi_VN.md
+  h_646b9ba2de3fc4 62-65
+plugins/Runner/dify-agent/readme/README_zh_Hans.md
+  h_646b9ba2de3fc4 92-95
+plugins/Runner/dify-agent/readme/README_zh_Hant.md
+  h_646b9ba2de3fc4 64-67
+plugins/Runner/dify-agent/tests/test_scheduled_input.py
+  h_646b9ba2de3fc4 1-90
+plugins/Runner/langflow-agent/components/runner/default.py
+  h_646b9ba2de3fc4 26,214
+plugins/Runner/langflow-agent/pkg/scheduled_input.py
+  h_646b9ba2de3fc4 1-56
+plugins/Runner/multica-agent/components/runner/default.py
+  h_646b9ba2de3fc4 48,178-179,184-185,209
+plugins/Runner/multica-agent/pkg/scheduled_input.py
+  h_646b9ba2de3fc4 1-56
+plugins/Runner/n8n-agent/README.md
+  h_646b9ba2de3fc4 189-192
+plugins/Runner/n8n-agent/components/runner/default.py
+  h_646b9ba2de3fc4 27,203-204,322
+plugins/Runner/n8n-agent/pkg/scheduled_input.py
+  h_646b9ba2de3fc4 1-68
+plugins/Runner/n8n-agent/readme/README_en_US.md
+  h_646b9ba2de3fc4 186-189
+plugins/Runner/n8n-agent/readme/README_es_ES.md
+  h_646b9ba2de3fc4 67-70
+plugins/Runner/n8n-agent/readme/README_ja_JP.md
+  h_646b9ba2de3fc4 96-99
+plugins/Runner/n8n-agent/readme/README_ru_RU.md
+  h_646b9ba2de3fc4 67-70
+plugins/Runner/n8n-agent/readme/README_th_TH.md
+  h_646b9ba2de3fc4 67-70
+plugins/Runner/n8n-agent/readme/README_vi_VN.md
+  h_646b9ba2de3fc4 67-70
+plugins/Runner/n8n-agent/readme/README_zh_Hans.md
+  h_646b9ba2de3fc4 105-108
+plugins/Runner/n8n-agent/readme/README_zh_Hant.md
+  h_646b9ba2de3fc4 67-70
+plugins/Runner/tbox-agent/components/runner/default.py
+  h_646b9ba2de3fc4 25,371
+plugins/Runner/tbox-agent/pkg/scheduled_input.py
+  h_646b9ba2de3fc4 1-56
+plugins/Runner/tests/test_external_schedule.py
+  h_646b9ba2de3fc4 208-236
+plugins/Runner/weknora-agent/components/runner/default.py
+  h_646b9ba2de3fc4 21,91
+plugins/Runner/weknora-agent/pkg/scheduled_input.py
+  h_646b9ba2de3fc4 1-56
+tests/fixtures/legacy_plugin_identity_sources.json
+  h_646b9ba2de3fc4 6-7,10-11,14-15,18
+tests/utils/legacy_plugin_contract.py
+  h_646b9ba2de3fc4 57-67
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "3a27b757fff331111b77a5e8865cdcdd0b8d4510",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
