@@ -2216,6 +2216,7 @@ const zhHant = {
     botName: '機器人名稱',
     botDescription: '機器人描述',
     botNameRequired: '機器人名稱不能為空',
+    botTextTooLong: '不能超過 255 個字元',
     botDescriptionRequired: '機器人描述不能為空',
     adapterRequired: '適配器不能為空',
     connectionMode: '接入方式',

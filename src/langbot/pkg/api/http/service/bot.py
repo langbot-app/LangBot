@@ -41,6 +41,10 @@ from ....platform.command_registration import (
 )
 
 
+# Matches the VARCHAR(255) bots.name / bots.description columns.
+BOT_TEXT_FIELD_MAX_LENGTH = 255
+
+
 class BotService:
     """Bot service"""
 
@@ -1084,6 +1088,14 @@ class BotService:
             update_data.pop('uuid', None)
 
         update_data = {key: value for key, value in update_data.items() if key in self.BOT_FIELDS}
+        for field in ('name', 'description'):
+            # Both columns are VARCHAR(255); PostgreSQL rejects longer values
+            # with a 500, so report the limit to the caller instead.
+            value = update_data.get(field)
+            if isinstance(value, str) and len(value) > BOT_TEXT_FIELD_MAX_LENGTH:
+                raise ValueError(
+                    f'bot_data.{field} must be at most {BOT_TEXT_FIELD_MAX_LENGTH} characters (got {len(value)})'
+                )
         if 'adapter' in update_data:
             update_data['adapter'] = canonical_adapter_name(update_data['adapter'])
         if 'event_bindings' in update_data:

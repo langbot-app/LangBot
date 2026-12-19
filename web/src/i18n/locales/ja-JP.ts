@@ -2362,6 +2362,7 @@ const jaJP = {
     botName: 'ボット名',
     botDescription: 'ボットの説明',
     botNameRequired: 'ボット名は必須です',
+    botTextTooLong: '255 文字以内で入力してください',
     botDescriptionRequired: 'ボットの説明は必須です',
     adapterRequired: 'アダプターは必須です',
     connectionMode: '接続方式',

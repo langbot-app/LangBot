@@ -2401,6 +2401,7 @@ const ptBR = {
     botName: 'Nome do bot',
     botDescription: 'Descrição do bot',
     botNameRequired: 'O nome do bot não pode ficar vazio',
+    botTextTooLong: 'Use no máximo 255 caracteres',
     botDescriptionRequired: 'A descrição do bot não pode ficar vazia',
     adapterRequired: 'O adaptador não pode ficar vazio',
     connectionMode: 'Método de conexão',

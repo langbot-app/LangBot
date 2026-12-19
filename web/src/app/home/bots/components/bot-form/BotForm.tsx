@@ -187,10 +187,19 @@ function detectConnectionMode(
     : 'persistent';
 }
 
+// Matches the VARCHAR(255) bots.name / bots.description columns.
+const BOT_TEXT_MAX_LENGTH = 255;
+
 const getFormSchema = (t: (key: string) => string) =>
   z.object({
-    name: z.string().min(1, { message: t('bots.botNameRequired') }),
-    description: z.string().optional(),
+    name: z
+      .string()
+      .min(1, { message: t('bots.botNameRequired') })
+      .max(BOT_TEXT_MAX_LENGTH, { message: t('bots.botTextTooLong') }),
+    description: z
+      .string()
+      .max(BOT_TEXT_MAX_LENGTH, { message: t('bots.botTextTooLong') })
+      .optional(),
     adapter: z.string().min(1, { message: t('bots.adapterRequired') }),
     adapter_config: z.record(z.string(), z.any()),
     enable: z.boolean().optional(),
