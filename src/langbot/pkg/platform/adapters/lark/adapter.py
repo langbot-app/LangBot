@@ -13,6 +13,7 @@ import base64
 import hashlib
 import hmac
 import json
+import re
 import time
 import traceback
 import typing
@@ -86,6 +87,38 @@ from langbot_plugin.api.entities.builtin.runner.interaction import (
     InteractionRequest,
     InteractionSubmission,
 )
+
+
+# Markdown table detection for outbound messages. ``sources/lark.py`` is frozen, so the
+# current adapter keeps its own copy instead of reusing ``LegacyLarkAdapter._has_markdown_table``.
+# A GFM delimiter cell is one or more hyphens with optional alignment colons; leading and
+# trailing pipes are optional, but the delimiter row must contain at least one pipe.
+_TABLE_DELIMITER_CELL = r':?-+:?'
+_MARKDOWN_TABLE_ROW_PATTERN = re.compile(r'^[^\n|]*\|[^\n]*$', re.MULTILINE)
+_MARKDOWN_TABLE_SEPARATOR_PATTERN = re.compile(
+    r'^[ \t]*(?:'
+    rf'\|[ \t]*{_TABLE_DELIMITER_CELL}(?:[ \t]*\|[ \t]*{_TABLE_DELIMITER_CELL})*[ \t]*\|?'
+    r'|'
+    rf'{_TABLE_DELIMITER_CELL}(?:[ \t]*\|[ \t]*{_TABLE_DELIMITER_CELL})+[ \t]*\|?'
+    r')[ \t]*$',
+    re.MULTILINE,
+)
+
+
+def _has_markdown_table(text_elements: list[list[dict]]) -> bool:
+    """Return whether ``md`` elements contain a GFM Markdown table."""
+    for paragraph in text_elements:
+        for ele in paragraph:
+            if ele.get('tag') != 'md':
+                continue
+            text = ele.get('text', '')
+            if (
+                '|' in text
+                and _MARKDOWN_TABLE_ROW_PATTERN.search(text)
+                and _MARKDOWN_TABLE_SEPARATOR_PATTERN.search(text)
+            ):
+                return True
+    return False
 
 
 class AESCipher:
@@ -483,7 +516,7 @@ class LarkAdapter(LarkAPIMixin, abstract_platform_adapter.AbstractPlatformAdapte
         payloads: list[tuple[str, dict]] = []
         if text_elements:
             needs_post = any(ele.get('tag') == 'at' for paragraph in text_elements for ele in paragraph)
-            if LegacyLarkAdapter._has_markdown_table(text_elements):
+            if _has_markdown_table(text_elements):
                 text = '\n\n'.join(''.join(ele.get('text', '') for ele in row) for row in text_elements)
                 payloads.append(
                     (
