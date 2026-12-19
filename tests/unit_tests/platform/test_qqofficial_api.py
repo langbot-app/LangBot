@@ -352,3 +352,71 @@ async def test_qq_select_click_enqueues_input_progress_query():
     assert form_action['_current_input_field'] == 'choice'
     assert form_action['_input_progress'] is True
     adapter.bot.ack_interaction.assert_awaited_once_with('interaction-1', code=0)
+
+
+def _signed_headers(secret: str, body: bytes, timestamp: str = '1700000000') -> dict:
+    from cryptography.hazmat.primitives.asymmetric import ed25519
+
+    seed = (secret * (32 // len(secret) + 1))[:32].encode()
+    signature = ed25519.Ed25519PrivateKey.from_private_bytes(seed).sign(timestamp.encode() + body)
+    return {'X-Signature-Timestamp': timestamp, 'X-Signature-Ed25519': signature.hex()}
+
+
+class _Request:
+    def __init__(self, body: bytes, headers: dict):
+        self.headers = headers
+        self._body = body
+
+    async def get_data(self):
+        return self._body
+
+
+def _dispatch_body() -> bytes:
+    return json.dumps(
+        {
+            'op': 0,
+            't': 'C2C_MESSAGE_CREATE',
+            'id': 'ev',
+            'd': {'id': 'm', 'content': 'hi', 'author': {'user_openid': 'u'}},
+        }
+    ).encode()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'headers',
+    [
+        {},
+        {'X-Signature-Timestamp': '1700000000', 'X-Signature-Ed25519': 'zz'},
+        _signed_headers('another-secret', _dispatch_body()),
+        _signed_headers('fixture-secret', b'{"op": 0, "d": {}}'),
+    ],
+    ids=['missing', 'not-hex', 'wrong-secret', 'other-body'],
+)
+async def test_qq_callback_rejects_unsigned_or_forged_dispatch(headers):
+    client = QQOfficialClient('fixture-secret', 'token', 'app-id', AsyncMock())
+    client.get_message = AsyncMock()
+    client._handle_message = AsyncMock()
+
+    response = await client._handle_callback_internal(_Request(_dispatch_body(), headers))
+
+    assert response[1] == 401
+    client.get_message.assert_not_awaited()
+    client._handle_message.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_qq_callback_accepts_signed_dispatch_and_unsigned_url_validation():
+    client = QQOfficialClient('fixture-secret', 'token', 'app-id', AsyncMock())
+    body = _dispatch_body()
+    client.get_message = AsyncMock(return_value={})
+    client._handle_message = AsyncMock()
+
+    response = await client._handle_callback_internal(_Request(body, _signed_headers('fixture-secret', body)))
+
+    assert response == {'code': 0, 'message': 'success'}
+    client.get_message.assert_awaited_once()
+
+    validation = json.dumps({'op': 13, 'd': {'plain_token': 'p', 'event_ts': '1'}}).encode()
+    response, status = await client._handle_callback_internal(_Request(validation, {}))
+    assert status == 200 and response['plain_token'] == 'p'
