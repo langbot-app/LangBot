@@ -284,6 +284,7 @@ def test_telegram_interaction_callback_builds_scoped_host_event():
             message=SimpleNamespace(
                 chat=SimpleNamespace(id=-1001, type='supergroup'),
                 message_thread_id=7,
+                is_topic_message=False,
             ),
             from_user=SimpleNamespace(id=456),
         )
@@ -299,7 +300,23 @@ def test_telegram_interaction_callback_builds_scoped_host_event():
     assert event.raw_submission['action_ref'] == 1
     assert event.actor_id == '456'
     assert event.target_type == 'group'
-    assert event.target_id == '-1001#7'
+    assert event.target_id == '-1001'
+
+    topic_update = SimpleNamespace(
+        callback_query=SimpleNamespace(
+            message=SimpleNamespace(
+                chat=SimpleNamespace(id=-1001, type='supergroup'),
+                message_thread_id=7,
+                is_topic_message=True,
+            ),
+            from_user=SimpleNamespace(id=456),
+        )
+    )
+    topic_event = interaction_event_from_update(
+        topic_update,
+        {'callback_token': 'callback-token', 'action_ref': 1},
+    )
+    assert topic_event.target_id == '-1001#7'
 
 
 @pytest.mark.asyncio

@@ -9,6 +9,8 @@ import telegram
 
 import langbot_plugin.api.entities.builtin.platform.events as platform_events
 
+from .topics import topic_thread_id
+
 
 INTERACTION_CALLBACK_PREFIX = 'lbi'
 
@@ -143,8 +145,9 @@ def interaction_event_from_update(
     message = query.message
     target_type = 'person' if message.chat.type == 'private' else 'group'
     target_id = str(message.chat.id)
-    if message.message_thread_id:
-        target_id = f'{target_id}#{message.message_thread_id}'
+    thread_id = topic_thread_id(message)
+    if thread_id is not None:
+        target_id = f'{target_id}#{thread_id}'
 
     data = {
         **parsed,
