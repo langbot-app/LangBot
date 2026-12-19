@@ -1,0 +1,90 @@
+tools/tests/test_series_trace.py
+  s_ae221d35c515cb::t_f868a673ce02ba 139-151
+  s_ae221d35c515cb::t_9b1d8bedafaeb5 10-13,16-27,30-31,35-47,49,53-56,60-76,78-82,87-91,93,98-107,111,122-123,127-131,135-138
+  s_ae221d35c515cb::t_c7761735081612 1-9,14-15,28-29,32-34,48,50-52,57-59,77,83-86,92,94-97,108-110,112-121,124-126,132-134
+  s_ae221d35c515cb::t_e5eb528c9401f9 152-176,178-184,187-189,191-215
+  s_e34f9e031ec474::t_a1c0138e0e4f63 177,185-186,190,216-243
+tools/evaluation/series_cases.py
+  s_ae221d35c515cb::t_747ccb69367905 1-30,41-43,47,52-55,59-60,63-64,67-68,71-72,74-76,79,85-88,90-91,94,97-100,104-105,123,134,136-140,142-143,145-146,148,151-153,157-158,160-161,164,166,168-169,171-174,176-179,182-186,193-200,204,207,211-214,235,249-250,253,258
+  s_ae221d35c515cb::t_551584e254bc72 31-40,44-46,48-51,56-58,61-62,65-66,69-70,73,77-78,80-84,89,92-93,95-96,101-103,106-122,124-133,135,141,144,147,149-150,154-156,159,162-163,165,167,170,175,180-181,187-192,201-203,205-206,208-210,215-224,226,228-234,236-248,251-252,254-257,259-268
+  s_ae221d35c515cb::t_301e2717be8c6c 225,227
+tools/tests/test_series_cases.py
+  s_ae221d35c515cb::t_301e2717be8c6c 1-99
+tools/evaluation/series_run.py
+  s_ae221d35c515cb::t_153dda2ecf7e37 19-436
+  s_ae221d35c515cb::t_4931bf335ac905 16-18
+  s_ae221d35c515cb::t_30e8d2f008c59c 437
+tools/evaluation/series_trace.py
+  s_ae221d35c515cb::t_33b8ce773b5d52 279
+  s_ae221d35c515cb::t_f5a44b6b9d66ba 1-21,28-33,35-37,40-41,54-55,57,61-63,65,102,105-106,108-109,115-119,149,151-153,155,157-158,168,184,189,194-196,202,206,216-217,224,231,243,245-246,248-251,253-256,276,312,314,316,318,326-327,331,338,343,346,405,431,435,454,533,556-557,608
+  s_ae221d35c515cb::t_ef214de70e6293 22-27,34,38-39,56,58-60,64,66-91,93-95,97-101,103-104,107,110-114,120-122,124-128,130-134,137,139-148,150,154,156,159-167,169-183,185-188,190-193,197-201,203-205,207-215,218-219,234,247,257-275,277-278,280,286-305,309-311,313,315,317,319-325,328-330,332,336-337,339-342,344-345,347-364,375-404,406-422,425-430,432-434,436-453,455-519,534-555,558-571,586-587,595-607
+  s_ae221d35c515cb::t_f868a673ce02ba 42,44-51,92,96,129,135-136,281-285,306-308,365-374,423-424,521-530,532,574-585,588-594
+  s_ae221d35c515cb::t_866632ee7652e3 43,52-53,123,138,520,531,572-573
+  s_e34f9e031ec474::t_84bc7a9b2d17cb 220-223,225-230,232-233,235-242,244,252,333-335,609-640
+tools/evaluation/datasets/series_cases.json
+  s_ae221d35c515cb::t_69bd8dd3ab12fa 1-31,36-53,58-74,79-94,101-103
+  s_ae221d35c515cb::t_262001d835a893 32-35,54-57,75-78,95-100
+tools/evaluation/series_project.py
+  s_ae221d35c515cb::t_468e68e7e4a809 6-222
+  s_ae221d35c515cb::t_2de6a949a9ad47 1-5,223
+dev-docs/evaluation/2026-12-19-team-series/README.md
+  s_e34f9e031ec474::t_6e586091bd3f60 1-83
+dev-docs/evaluation/2026-12-19-team-series/REPRODUCE.md
+  s_e34f9e031ec474::t_94e27340ab4eb2 1-97
+dev-docs/evaluation/2026-12-19-team-series/SHA256SUMS
+  s_ae221d35c515cb::t_afce02e0d6219b 1-6
+dev-docs/evaluation/2026-12-19-team-series/controls/SHA256SUMS
+  s_ae221d35c515cb::t_aea63268ea7995 1-2
+dev-docs/evaluation/2026-12-19-team-series/controls/replacement.json
+  s_ae221d35c515cb::t_efad6e1ea24e27 1-4086
+dev-docs/evaluation/2026-12-19-team-series/controls/transfer.json
+  s_ae221d35c515cb::t_d53e0ffa85bfac 1-1577
+dev-docs/evaluation/2026-12-19-team-series/other-attempts.json
+  s_ae221d35c515cb::t_2c25b8d6cb7f88 1
+dev-docs/evaluation/2026-12-19-team-series/pairs.json
+  s_ae221d35c515cb::t_9ae61914e4796d 1-2714
+dev-docs/evaluation/2026-12-19-team-series/protocol.json
+  s_ae221d35c515cb::t_d61418d45381d4 1-60
+dev-docs/evaluation/2026-12-19-team-series/summary.json
+  s_ae221d35c515cb::t_7112876498ead4 1-1481
+dev-docs/evaluation/2026-12-19-team-series/trials.csv
+  s_ae221d35c515cb::t_74fa858192cd0b 1-17
+dev-docs/evaluation/2026-12-19-team-series/trials.json
+  s_ae221d35c515cb::t_c3927ee8c10ba0 1-15061
+dev-docs/evaluation/2026-12-19-team-series/verify.py
+  s_ae221d35c515cb::t_9bfbbd4ce40ed1 1-137
+tests/manual/fixtures/team_memory_board.py
+  s_ae221d35c515cb::t_c6c6c2d36b263a 96-98,181-184,258-259,270-271,278-284,299-300
+tools/evaluation/datasets/meridian/validate.py
+  s_ae221d35c515cb::t_f7ff34da18e7fb 1-33
+tools/evaluation/series_compare.py
+  s_e34f9e031ec474::t_a6973df2a3e1b0 1-580
+tools/evaluation/series_remove.py
+  s_e34f9e031ec474::t_4b9a09b137ab75 1-210
+tools/tests/test_series_remove.py
+  s_e34f9e031ec474::t_b545dfb63c50c8 1-70
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "c08bee02729d562493e2fb500e184308875cabc9",
+  "prompts": {},
+  "sessions": {
+    "s_ae221d35c515cb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28c47-2817-7f61-a7af-a797868fb1a9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    },
+    "s_e34f9e031ec474": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28d04-eff2-7f73-a005-c8500ede84c2",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
