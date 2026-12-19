@@ -64,11 +64,59 @@ class DailyJourneyTests(unittest.TestCase):
         self.assertEqual(check['env']['TEST_VALKEY_URL'], 'valkey://valkey:6379/0')
         self.assertIn('tools/verify_junit.py valkey.xml', check['run'])
 
+    def test_browser_journeys_are_isolated_and_report_every_feature(self):
+        job = workflow('daily-journeys')['jobs']['browser']
+        steps = job['steps']
+        commands = '\n'.join(step.get('run', '') for step in steps)
+        self.assertIn('playwright install --with-deps chromium', commands)
+        self.assertIn('pnpm build', commands)
+        self.assertIn('core/previous-*/*.log', commands)
+        self.assertIn('scripts/gates/check_browser_journeys.py', commands)
+        self.assertEqual(steps[-1]['with']['path'], '.qa/browser/results/*.json')
+        self.assertFalse(any(s.get('continue-on-error') for s in steps))
+        catalog = json.loads((ROOT / 'tests/daily/browser_cases.json').read_text())
+        self.assertEqual(set(catalog), {'bot', 'console', 'dispatch', 'extensions', 'knowledge', 'workspace', 'media'})
+        for group, names in catalog.items():
+            self.assertTrue(names)
+            self.assertEqual(len(names), len(set(names)))
+            self.assertTrue((ROOT / 'web/tests/daily' / (group + '.spec.ts')).is_file())
+
+    def test_browser_votes_require_every_case_restart_and_receiver(self):
+        check = runpy.run_path(str(ROOT / 'scripts/gates/check_browser_journeys.py'))['check']
+        catalog = {'console': ['save', 'read']}
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder)
+            with self.assertRaises(ValueError):
+                check(directory, catalog)
+            for fault in ('none', 'duplicate', 'skip', 'receiver', 'missing', 'crash', 'reply'):
+                with self.subTest(fault=fault):
+                    cases = [{'name': name, 'status': 'passed'} for name in catalog['console']]
+                    if fault == 'duplicate':
+                        cases[0] = cases[1]
+                    if fault == 'skip':
+                        cases[1]['status'] = 'skipped'
+                    restarts = [
+                        {'mode': 'restart', 'exit_code': 0, 'runner_reply': fault != 'reply'},
+                        {'mode': 'crash', 'exit_code': 0 if fault == 'crash' else -9, 'runner_reply': True},
+                    ]
+                    evidence = {
+                        'cases': cases,
+                        'passed': fault != 'receiver',
+                        'restarts': restarts[:-1] if fault == 'missing' else restarts,
+                    }
+                    (directory / 'console.json').write_text(json.dumps(evidence))
+                    if fault == 'none':
+                        check(directory, catalog)
+                    else:
+                        with self.assertRaises(ValueError):
+                            check(directory, catalog)
+
     def test_required_contracts_and_diagnostics(self):
         for filename, job, suites in (
             ('daily-agent-team', 'team', ('agent_team_journey',)),
             ('daily-journeys', 'journeys', ('daily_journey', 'historical_escapes')),
             ('daily-journeys', 'lifecycle', ()),
+            ('daily-journeys', 'browser', ('daily_browser',)),
         ):
             steps = workflow(filename)['jobs'][job]['steps']
             commands = '\n'.join(step.get('run', '') for step in steps)

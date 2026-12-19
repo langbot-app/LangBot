@@ -87,6 +87,9 @@ REQUIRED_CONTRACTS = {
         'escape_2720',
         'escape_2890',
     },
+    'daily_browser': {
+        'browser_' + name for name in ('console', 'workspace', 'extensions', 'bot', 'dispatch', 'knowledge', 'media')
+    },
     'daily_public': {
         'browser_revoke',
         'copy_person_sync',

@@ -67,6 +67,63 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  browser:
+    name: Real browser user journeys and recovery
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      LANGBOT_BROWSER_RESULTS: ${{ github.workspace }}/.qa/browser/results
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v4
+      - run: uv sync --dev --frozen
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 8.9.2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: Build the application and install Chromium
+        working-directory: web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+          pnpm build
+      - name: Exercise installed Core and Runtime through Chromium
+        id: browser
+        run: |
+          mkdir -p "$LANGBOT_BROWSER_RESULTS"
+          uv run --no-sync pytest tests/daily/test_browser_journeys.py --required-suite daily_browser \
+            -q --tb=short -rs -o xfail_strict=true --basetemp=".qa/browser/work" \
+            --junitxml=.qa/browser/journeys.xml
+          python tools/verify_junit.py .qa/browser/journeys.xml
+      - name: Require complete per-feature receipts
+        if: ${{ !cancelled() && steps.browser.outcome != 'skipped' }}
+        run: python scripts/gates/check_browser_journeys.py "$LANGBOT_BROWSER_RESULTS" >> "$GITHUB_STEP_SUMMARY"
+      - name: Inspect logs across Core generations
+        if: ${{ !cancelled() && steps.browser.outcome != 'skipped' }}
+        run: |
+          uv run --no-sync python -m tools.runners.log_scan \
+            --input '.qa/browser/work/test_browser_*/core/*.log' '.qa/browser/work/test_browser_*/core/previous-*/*.log' \
+            --allowlist tools/log_scan_allowlist.yaml --output .qa/browser/log-scan
+      # Only publish test titles, timings, pass/fail results and process outcomes. Playwright
+      # diagnostics, test accounts, logs and browser storage stay on the worker.
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.browser.outcome != 'skipped'
+        with:
+          name: daily-browser-journeys-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .qa/browser/results/*.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
+
   lifecycle:
     name: Artifact lifecycle under interruption (15 min)
     runs-on: ubuntu-latest

@@ -822,6 +822,58 @@ groups and outcomes. A checkout failure may leave no business verdict.
 `BASELINE_ONLY` and `INCOMPLETE` do not establish a relative performance pass.
 Use the per-backend comparison artifacts to investigate mixed outcomes.
 
+### Installed browser acceptance
+
+The [Daily browser job](../../.github/workflows/daily-journeys.yml) builds Web once.
+Each feature gets a fresh SQLite workspace, Core process, installed SDK Runtime
+and packaged QA Runner. Chromium uses the application's HTTP and WebSocket
+interfaces. The tests do not intercept requests or replace Core. Most journeys
+start from an authenticated fixture. The sign-in and invitation cases exercise
+the account forms themselves.
+
+| Feature | What the result proves |
+| --- | --- |
+| Workspace | A revoked invitation stays closed after a clean restart. A viewer registers and signs in through a second browser. Role changes affect the editor and an authorized edit is visible to the owner. |
+| Chat media | Concurrent uploads with the same filename retain distinct bytes. Removed attachments stay absent and a pending image survives a Core restart in the open editor. For a document and a voice note, compare the selected bytes to the digest computed by the installed Runner, then verify browser history after reload. |
+| Bots | Verify delivery after changing a binding and restarting, the effect of blocking and unblocking a conversation, event deduplication, admin commands and monitoring records for concurrent chats. |
+| Console | Check login, independent copies, draft isolation and retry after offline or interrupted writes. Two open sessions send again after Core restarts. |
+| Schedules and workflows | Exercise pause, edit, resume and manual trigger. Compare recipient, text and number of accepted callbacks at a signed loopback peer. Check the saved graph through both the editor and a second HTTP Bot. |
+| Extensions | Check agent debug and settings, skill metadata and persisted instructions, tool discovery on a real local MCP service and the selected plugin grants. |
+| Knowledge | Install LocalAgent and LangRAG. Require revision-specific evidence in a scripted model request, verify retrieval after restoring or deleting a document and reconcile competing writes from separate tabs. |
+
+Run only on a disposable Linux checkout with development dependencies,
+Chromium and a built Web application. Use a fresh output directory for each
+run. The browser job shows the exact setup and log checks.
+
+```sh
+out=$(mktemp -d)
+export LANGBOT_BROWSER_RESULTS="$out/results"
+export LANGBOT_LEGACY_PLUGIN_ROOT="$PWD/plugins"
+uv run --no-sync pytest tests/daily/test_browser_journeys.py --required-suite daily_browser \
+  --basetemp="$out/work" --junitxml="$out/journeys.xml" --tb=short -q
+python tools/verify_junit.py "$out/journeys.xml"
+python scripts/gates/check_browser_journeys.py "$out/results"
+uv run --no-sync python -m tools.runners.log_scan \
+  --input "$out/work/test_browser_*/core/*.log" "$out/work/test_browser_*/core/previous-*/*.log" \
+  --allowlist tools/log_scan_allowlist.yaml --output "$out/log-scan"
+```
+
+For targeted diagnosis, select a feature directly, for example
+`pytest 'tests/daily/test_browser_journeys.py::test_browser_roundtrip[bot]'`.
+Keep the [case manifest](../../tests/daily/browser_cases.json) aligned with
+intentional test additions. A missing, duplicate, skipped or failing browser
+case fails its group. A successful browser report alone cannot satisfy a
+failed receiver or model assertion. Only the per-feature JSON receipts are
+uploaded. Keep raw browser reports, test data and account state private.
+
+A restart replaces Core, retaining its data directory and the separate
+Runtime. Each replacement must produce a new PID and a fresh Runner reply.
+The workspace case requires a normal exit. Other restarts record any forced
+termination after a bounded grace period. The console also kills Core explicitly
+and holds it down until a save has failed. These cases leave the host and
+Runtime running. They do not establish whole-host recovery, paid model quality,
+or live messaging-platform compatibility.
+
 ## Daily mixed workload, contracts, and faults
 
 The `Daily Endurance` workflow runs at 19:23 UTC (03:23 Asia/Shanghai). The
