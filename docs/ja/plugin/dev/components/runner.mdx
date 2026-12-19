@@ -30,7 +30,7 @@ Agent でこの Runner とモデルを選び、短い質問を送ります。テ
 
 `message.completed` は 1 つのメッセージの終了を示します。モデル、ツール、状態更新の処理がすべて終わってから、`run.completed`、`run.failed`、`run.cancelled` で Run の終了を明示してください。Host は終端イベントの検証と内部処理を終えた後、結果ストリームを閉じる前に終端状態を保存します。下流へのメッセージ配信は、その後に完了する場合があります。有効な終端イベント以降の結果は処理されません。
 
-会話または独立した Agent の定期タスクで `run.cancelled` を受け取ると、今回の実行は `cancelled`（理由は `runner_cancelled`）と記録されます。`message.completed` を受け取った後でも、スケジューラは未送信の返信を破棄します。正常に終了し、返信しないことを選んだ場合は成功として扱います。
+会話または独立した Agent の定期タスクで `run.cancelled` または `code="cancelled"` を含む `run.failed` を受け取ると、今回の実行は `cancelled`（理由は `runner_cancelled`）と記録されます。スケジューラは再試行せず、`message.completed` を受け取った後でも未送信の返信を破棄します。正常に終了し、返信しないことを選んだ場合は成功として扱います。
 
 ## 外部 Agent に実行中のリソースを提供する
 

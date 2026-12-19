@@ -1263,6 +1263,7 @@ const zhHans = {
       circuit_open: '连续失败后处于冷却期，已跳过。',
       misfire_grace_exceeded: '到点时 LangBot 没有在运行。',
       user_cancelled: '已被成员停止。',
+      runner_cancelled: '运行器已取消本次执行。',
       host_lease_expired: '运行期间 LangBot 重启了。',
       host_shutdown: '运行期间 LangBot 关闭了。',
       timeout: '运行超过了超时时间。',

@@ -213,10 +213,7 @@ class AgentScheduledExecutor:
         if inspect.isawaitable(result):
             return await result
         if hasattr(result, '__aiter__'):
-            items = []
-            async for item in result:
-                items.append(item)
-            return items
+            return await run.collect(result)
         return result
 
     @staticmethod

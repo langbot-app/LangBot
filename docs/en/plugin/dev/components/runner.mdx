@@ -30,7 +30,7 @@ An empty turn fails with `runner.empty_input`. A missing model fails with `runne
 
 `message.completed` ends one message. Use `run.completed`, `run.failed`, or `run.cancelled` to end the Run explicitly, after all model, tool, and state work is finished. Once the Host has validated and processed that terminal event, it persists the terminal state before closing the result stream. Downstream message delivery can finish later. Results after a valid terminal event are not processed.
 
-For a scheduled conversation or isolated Agent task, `run.cancelled` marks the attempt as `cancelled` with reason `runner_cancelled`. The scheduler discards any pending reply, even after `message.completed`. A successful run that chooses silence still counts as completed.
+For a scheduled conversation or isolated Agent task, both `run.cancelled` and `run.failed` with `code="cancelled"` mark the attempt as `cancelled` with reason `runner_cancelled`. The scheduler skips retries and discards any pending reply, even after `message.completed`. A successful run that chooses silence still counts as completed.
 
 ## Give an external agent access to run resources
 
