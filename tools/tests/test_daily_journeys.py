@@ -34,6 +34,36 @@ class DailyJourneyTests(unittest.TestCase):
             workflow('daily-endurance')[True]['workflow_dispatch']['inputs']['include_long_soak']['default']
         )
 
+    def test_public_and_database_journeys_reuse_daily_workers(self):
+        daily = workflow('daily-endurance')['jobs']
+        core = workflow('run-tests')
+        self.assertTrue(daily['core-matrix']['with']['daily_public'])
+        self.assertFalse(core[True]['workflow_call']['inputs']['daily_public']['default'])
+        for job, suite, condition in (
+            (core['jobs']['e2e'], 'daily_public', 'inputs.daily_public'),
+            (
+                workflow('test-migrations')['jobs']['test-migrations-postgres'],
+                'daily_postgres',
+                "github.event_name != 'pull_request'",
+            ),
+        ):
+            (step,) = [s for s in job['steps'] if '--required-suite ' + suite in s.get('run', '')]
+            self.assertIn(condition, step['if'])
+            self.assertIn('!cancelled()', step['if'])
+            ready = 'built' if suite == 'daily_public' else 'pg_ready'
+            self.assertIn(f"steps.{ready}.outcome == 'success'", step['if'])
+            self.assertIn(ready, [s.get('id') for s in job['steps'][: job['steps'].index(step)]])
+            self.assertIn('tools/verify_junit.py', step['run'])
+            self.assertNotIn('continue-on-error', step)
+
+    def test_valkey_index_checks_cannot_skip_the_server(self):
+        job = workflow('daily-journeys')['jobs']['valkey']
+        self.assertNotIn('ports', job['services']['valkey'])
+        self.assertIn('container', job)
+        (check,) = [s for s in job['steps'] if 'test_valkey_search.py' in s.get('run', '')]
+        self.assertEqual(check['env']['TEST_VALKEY_URL'], 'valkey://valkey:6379/0')
+        self.assertIn('tools/verify_junit.py valkey.xml', check['run'])
+
     def test_required_contracts_and_diagnostics(self):
         for filename, job, suites in (
             ('daily-agent-team', 'team', ('agent_team_journey',)),

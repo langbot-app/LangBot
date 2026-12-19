@@ -67,7 +67,7 @@ def test_project_memory_across_independent_boxes(instance, backend, tmp_path, mo
         instance, backend, tmp_path, mock_llm=mock_llm
     )
 
-    def dispatch(title, role='Reader', project='Alpha', memory='project', sandbox='task'):
+    def dispatch(title, role='Reader', project='Alpha', memory='project', sandbox='task', on_queued=None):
         start = time.time()
         board = page(
             'card',
@@ -80,7 +80,11 @@ def test_project_memory_across_independent_boxes(instance, backend, tmp_path, mo
             sandbox_mode=sandbox,
         )
         card = board['cards'][0]
-        page('dispatch', id=card['id'], revision=board['revision'], agent=agents[role])
+        submitted = page('dispatch', id=card['id'], revision=board['revision'], agent=agents[role])
+        if on_queued:
+            (queued,) = submitted['cards'][0]['attempts']
+            assert queued['status'] == 'queued'
+            on_queued(queued['schedule'])
         until = time.monotonic() + 70
         while time.monotonic() < until:
             current = page()['cards'][0]
@@ -101,46 +105,77 @@ def test_project_memory_across_independent_boxes(instance, backend, tmp_path, mo
         assert 'error' not in record and not record['profile'], record
         return record
 
-    a = dispatch('write', 'Writer')
-    b = dispatch('read')
-    assert a['file'] == 'ONLY_CARD_A' and b['file'] == 'ABSENT'
-    assert a['box'] != b['box'] and a['conversation'] != b['conversation'] and not b['auto']
-    (hit,) = b['hits']
-    assert hit['hash'] == a['written']
-    if pc:
-        assert hit['artifact'] == a['artifact'] and a['source_accepted']
-    else:
-        assert hit['source'] == a['run'] and hit['sender'] == 'agent:' + a['actor']
-    assert not dispatch('other', project='Beta')['hits']
-    assert not dispatch('private', memory='task')['hits']
-    # Reverse control. Share files but request a private memory scope on each card.
-    x = dispatch('shared-write', 'Writer', memory='task', sandbox='project')
-    y = dispatch('shared-read', memory='task', sandbox='project')
-    assert x['box'] == y['box'] and x['file'] == 'ONLY_CARD_A' and y['file'] == 'PRESENT'
-    assert not y['hits'] and not y['auto']
+    # Independent projects prevent another pair's write from satisfying a shared read.
+    boxes = set()
+    reads = {}
+    for project, memory, sandbox in (
+        ('Alpha', 'project', 'task'),
+        ('Files', 'task', 'project'),
+        ('Private', 'task', 'task'),
+        ('Together', 'project', 'project'),
+    ):
+        a = dispatch('write', 'Writer', project, memory, sandbox)
+        b = dispatch('read', 'Reader', project, memory, sandbox)
+        assert a['conversation'] != b['conversation'] and not b['auto']
+        assert boxes.isdisjoint({a['box'], b['box']})
+        boxes.update((a['box'], b['box']))
+        assert (a['box'] == b['box']) == (sandbox == 'project')
+        assert a['file'] != 'ABSENT'
+        assert b['file'] == (a['file'] if sandbox == 'project' else 'ABSENT')
+        reads[project] = b['hits']
+        if memory == 'task':
+            assert not b['hits']
+            continue
+        (hit,) = b['hits']
+        assert hit['hash'] == a['written']
+        if pc:
+            assert hit['artifact'] == a['artifact'] and a['source_accepted']
+        else:
+            assert hit['source'] == a['run'] and hit['sender'] == 'agent:' + a['actor']
+
+    other = dispatch('read', project='Beta', sandbox='project')
+    assert other['box'] not in boxes and other['file'] == 'ABSENT' and not other['hits']
+    boxes.add(other['box'])
     api(f'plugins/{backend}/config', 'PUT', json={**configs[backend], auto_key: True})
     time.sleep(2)
     auto = dispatch('auto')
-    assert auto['auto'] and auto['copies'] == 1 and auto['hits'] == b['hits']
-    isolated = dispatch('other-auto', project='Beta')
-    assert not isolated['hits'] and not isolated['auto']
+    assert auto['auto'] and auto['copies'] == 1 and auto['hits'] == reads['Alpha']
+    assert auto['recalled'] == [reads['Alpha'][0]['hash']]
+    # Exercise both directions of a scope switch within the same project.
+    for isolated in (
+        dispatch('other-auto', project='Beta'),
+        dispatch('private', memory='task'),
+        dispatch('project-after-private', project='Files'),
+    ):
+        assert not isolated['hits'] and not isolated['auto'], isolated
     perms = permissions[TEAM]
-    api(
-        f'plugins/{TEAM}/permissions',
-        'PUT',
-        json={
-            **perms,
-            'confirm': True,
-            'capabilities': [c for c in perms['capabilities'] if c != 'schedule.plugin_tools'],
-        },
-    )
+
+    def revoke_queued(schedule):
+        # Require a real queued assignment with a pinned provider. A revoke before
+        # submission or after execution would exercise a different permission boundary.
+        api(
+            f'plugins/{TEAM}/permissions',
+            'PUT',
+            json={
+                **perms,
+                'confirm': True,
+                'capabilities': [c for c in perms['capabilities'] if c != 'schedule.plugin_tools'],
+            },
+        )
+        assert api(f'schedules/{schedule}/runs', 'GET')['runs'] == []
+        spec = api(f'schedules/{schedule}', 'GET')['action_spec']
+        assert spec['requested_tool_sources']['powercontext_recall' if pc else 'recall_memory'] == backend
+
+    queued = dispatch('queued-denied', on_queued=revoke_queued)
+    assert queued.get('denial') == 'PermissionDeniedError' and not queued['auto'], queued
     denied = dispatch('denied')
     assert denied.get('denial') == 'PermissionDeniedError' and not denied['auto'], denied
     # A stopped worker or missing memory cannot satisfy the revocation control.
     api(f'plugins/{TEAM}/permissions', 'PUT', json={**perms, 'confirm': True})
     restored = dispatch('restored')
-    assert restored['copies'] == 1 and restored['hits'] == b['hits']
+    assert restored['copies'] == 1 and restored['hits'] == reads['Alpha']
+    assert restored['recalled'] == auto['recalled']
 
     labels = offline_boxes().values()
-    assert len(labels) == 3
-    assert all(any(label.endswith(row['box']) for label in labels) for row in (a, b, x))
+    assert len(labels) == len(boxes) == 7
+    assert all(any(label.endswith(box) for label in labels) for box in boxes)

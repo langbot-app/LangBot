@@ -183,7 +183,7 @@ precision = 2
         self.stop()
         return False
 
-    def stop(self) -> None:
+    def stop(self, *, timeout: float = 5) -> None:
         """Stop LangBot process gracefully."""
         if self.process is None:
             return
@@ -199,7 +199,7 @@ precision = 2
 
         # Wait for graceful shutdown
         try:
-            self.process.wait(timeout=5)
+            self.process.wait(timeout=timeout)
             logger.info('LangBot stopped gracefully')
         except subprocess.TimeoutExpired:
             # Force kill

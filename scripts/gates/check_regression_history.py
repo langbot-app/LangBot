@@ -69,7 +69,12 @@ REQUIRED = {
     'runner': {'2850': variants('test_host_image_upload', ('inline', 'by-ref'), ('dify', 'coze', 'tbox'))},
     'protocol': {
         '3728': variants(
-            'test_scheduled_conversation', ('dify', 'coze', 'n8n', 'dify-history', 'coze-history', 'n8n-history')
+            'test_scheduled_conversation',
+            tuple(
+                f'{runner}{suffix}'
+                for runner in ('dify', 'coze', 'n8n')
+                for suffix in ('', '-history', '-person-new', '-group-history', '-member-isolation')
+            ),
         )
     },
     'browser': {

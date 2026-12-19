@@ -58,6 +58,7 @@ jobs:
     if: github.event_name == 'schedule' || inputs.validation_scope == 'full'
     uses: ./.github/workflows/run-tests.yml
     with:
+      daily_public: true
       nightly_matrix: ${{ github.event_name == 'schedule' }}
     secrets:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}

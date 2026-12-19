@@ -39,7 +39,12 @@ def _published_schema(connection):
             importlib.import_module(f'langbot.pkg.persistence.alembic.versions.{revision}').upgrade()
 
 
-@pytest.fixture(params=['metadata', 'published_migrations'])
+@pytest.fixture(
+    params=[
+        pytest.param(mode, marks=[pytest.mark.daily_postgres, pytest.mark.contract('media_' + mode)])
+        for mode in ('metadata', 'published_migrations')
+    ]
+)
 async def pg_engine(request):
     url = os.environ.get('TEST_POSTGRES_URL')
     if not url:
@@ -54,7 +59,9 @@ async def pg_engine(request):
         async with engine.begin() as conn:
             if request.param == 'metadata':
                 await conn.run_sync(
-                    lambda sync: Base.metadata.create_all(sync, tables=[AgentRun.__table__, AgentRunEvent.__table__, ExecutionLeaseScope.__table__])
+                    lambda sync: Base.metadata.create_all(
+                        sync, tables=[AgentRun.__table__, AgentRunEvent.__table__, ExecutionLeaseScope.__table__]
+                    )
                 )
             else:
                 await conn.run_sync(_published_schema)

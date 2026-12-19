@@ -584,6 +584,18 @@ def _report(frame, prefix):
     return None
 
 
+def _assert_terminal(case, row):
+    prefix = f'Agent runner {runtime.QA_RUNNER_ID} execution failed: '
+    expected = {
+        'active': ('completed', 'stop'),
+        'cancel': ('cancelled', 'consumer_cancelled'),
+        'timeout': ('timeout', prefix + 'Runner timed out'),
+        'disconnect': ('failed', prefix + 'Connection closed'),
+    }
+    assert row['finished_at'] is not None, (case, row)
+    assert (row['status'], row['status_reason']) == expected[case], (case, row)
+
+
 def _resources(core, plugin_runtime):
     processes = {}
     for process in (core.process, plugin_runtime.process):
@@ -920,14 +932,21 @@ def test_artifact_lifecycle_soak(
                 assert len(active_leases) >= 3 and (max(active_leases) - min(active_leases)).total_seconds() >= 90, (
                     active_leases
                 )
-        if case in {'cancel', 'timeout', 'disconnect'}:
-            end = time.monotonic() + 30
-            while time.monotonic() < end:
-                row = observer.query('SELECT status FROM agent_run WHERE run_id=:id', {'id': report['run_id']})[0]
-                if row['status'] in {'cancelled', 'failed', 'timeout'}:
-                    break
-                time.sleep(0.1)
-            assert row['status'] in {'cancelled', 'failed', 'timeout'}, row
+        # The same assets can be reclaimed after a misclassified run. Check
+        # the Host ledger for this staged run before restart or GC can mask it.
+        end = time.monotonic() + 30
+        while True:
+            (row,) = observer.query(
+                'SELECT status, status_reason, finished_at FROM agent_run WHERE run_id=:id',
+                {'id': report['run_id']},
+            )
+            if row['finished_at'] is not None or time.monotonic() >= end:
+                break
+            time.sleep(0.1)
+        _assert_terminal(case, row)
+        record(
+            'terminal_verified', case=case, run_id=report['run_id'], status=row['status'], reason=row['status_reason']
+        )
         if case == 'disconnect':
             # Only the intercepted stream of the fixture Runner may close before its terminal failure.
             expect_close(

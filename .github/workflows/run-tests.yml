@@ -6,6 +6,10 @@ on:
   workflow_dispatch:
   workflow_call:
     inputs:
+      daily_public:
+        description: Include public user journeys on the Daily stack
+        type: boolean
+        default: false
       nightly_matrix:
         description: Use the Daily Python matrix with full compatibility on Sundays in Shanghai
         type: boolean
@@ -443,7 +447,7 @@ jobs:
     if: fromJSON(needs.plan.outputs.selection)['e2e']
     name: E2E Startup Tests
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: ${{ inputs.daily_public && 40 || 30 }}
 
     steps:
       - name: Checkout code
@@ -483,6 +487,7 @@ jobs:
           pnpm exec playwright install --with-deps chromium
 
       - name: Build frontend for real-stack browser tests
+        id: built
         working-directory: web
         run: pnpm build
 
@@ -526,6 +531,37 @@ jobs:
           name: e2e-startup-results
           path: e2e-results.xml
           if-no-files-found: ignore
+
+      - name: Check user-visible outcomes on the built application
+        if: ${{ !cancelled() && inputs.daily_public && steps.built.outcome == 'success' }}
+        id: public
+        env:
+          LANGBOT_KEEP_RUNNER_E2E: '1'
+          SPACE__DISABLE_RELEASE_CHECK: 'true'
+          SPACE__DISABLE_MODELS_SERVICE: 'true'
+          LITELLM_LOCAL_MODEL_COST_MAP: 'True'
+        run: |
+          mkdir -p .qa/public
+          uv run --no-sync pytest tests/daily/test_public_journeys.py --required-suite daily_public \
+            -q --tb=short -o xfail_strict=true --junitxml=.qa/public/journeys.xml
+          python tools/verify_junit.py .qa/public/journeys.xml
+
+      - name: Check Daily public journey logs
+        if: ${{ !cancelled() && inputs.daily_public && steps.public.outcome != 'skipped' }}
+        run: |
+          uv run --no-sync python -m tools.runners.log_scan \
+            --input .qa/lang54/runner-runtime-*/*.log --allowlist tools/log_scan_allowlist.yaml \
+            --output .qa/public/log-scan
+
+      - name: Preserve public journey receipts
+        if: ${{ always() && inputs.daily_public && steps.public.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: daily-public-journeys
+          path: .qa/public/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
 
       - name: E2E Test Summary
         if: always()

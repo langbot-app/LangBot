@@ -270,7 +270,12 @@ def _run(conn, step) -> None:
         step()
 
 
-@pytest.fixture(params=['sqlite', 'postgresql'])
+@pytest.fixture(
+    params=[
+        'sqlite',
+        pytest.param('postgresql', marks=[pytest.mark.daily_postgres, pytest.mark.contract('bot_policy_migration')]),
+    ]
+)
 async def database(request, tmp_path):
     """Yield ``run(fn)``: execute a sync function on one transaction of a fresh database."""
     if request.param == 'sqlite':

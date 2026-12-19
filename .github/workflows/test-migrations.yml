@@ -101,10 +101,11 @@ jobs:
         uses: astral-sh/setup-uv@v4
 
       - name: Install dependencies
+        id: pg_ready
         run: uv sync --dev --frozen
 
       - name: Run PostgreSQL migration tests
-        env:
+        env: &postgres-test-env
           TEST_POSTGRES_URL: postgresql+asyncpg://langbot:langbot@localhost:5432/langbot_test
         run: >-
           uv run --no-sync pytest
@@ -126,3 +127,24 @@ jobs:
           name: migrations-postgres
           path: migrations-postgres.xml
           if-no-files-found: warn
+
+      - name: Exercise PostgreSQL persistence and recovery on Daily
+        id: daily_pg
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.pg_ready.outcome == 'success' }}
+        env: *postgres-test-env
+        run: |
+          uv run --no-sync pytest --required-suite daily_postgres -q --tb=short \
+            tests/unit_tests/persistence/test_resource_urls.py \
+            tests/unit_tests/persistence/test_bot_message_policy_migration.py \
+            tests/unit_tests/persistence/test_remove_think_runner_only_migration.py \
+            tests/integration/persistence/test_media_reference_postgres.py \
+            tests/daily/test_postgres_refresh.py --junitxml=postgres-daily.xml
+          python tools/verify_junit.py postgres-daily.xml
+
+      - name: Preserve Daily PostgreSQL receipts
+        if: always() && github.event_name != 'pull_request' && steps.daily_pg.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: postgres-daily
+          path: postgres-daily.xml
+          if-no-files-found: error
