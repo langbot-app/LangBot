@@ -26,6 +26,27 @@ Long-term memory plugin for LangBot with a dual-layer design:
 - Provides optional `!memory candidates` and `!memory candidate accept|reject` review workflow for extracted memory candidates
 - Supersedes explicitly identified older episodes when a correction names their IDs; similarity or tags alone never hide a fact
 
+## Agent context
+
+**Automatic memory recall** (`auto_recall_enabled`) is on by default in the
+LongTermMemory plugin settings. Turn it off to skip automatic L1 profile reads
+and L2 episode searches for both Agents and Chat pipelines. Existing knowledge
+bases need no changes. The memory KB stays out of generic automatic RAG.
+Authorized calls to `recall_memory`, `remember` and `update_profile` still work.
+Candidate extraction and consolidation keep their own settings.
+
+For Agent recall, use matching Core, Plugin Runtime and SDK builds. Grant `agent.context` and `agent.context.query` to this installation and allow `recall_memory` for the Agent and Runner. The run must have retrieval access to the memory KB. For verified chat messages the plugin reads session and speaker profiles plus relevant episodes. Chat pipelines continue to use `PromptPreProcessing`. Both paths share speaker ranking, time decay, relative dates and correction hints.
+
+When enabled, automatic recall runs at most once at the start of an Agent run. The plugin’s `AgentContextRequested` response is limited to 1,200 UTF-8 bytes including its wrapper and separators. The plugin skips blocks that do not fit and preserves complete records. This budget applies only to automatic Agent context. Authorized tool calls remain available throughout the run.
+
+### Agent Team assignments
+
+1. Configure a memory KB with an embedding model. Bind that KB to the participating Agents and grant the required knowledge permissions. The manifest declares `managed_knowledge: true`, so Core excludes this KB from generic automatic document retrieval even when automatic memory recall is off.
+2. Grant Agent Team `schedule.create`, `schedule.sandbox` and `schedule.plugin_tools`. Add `langbot-team/LongTermMemory:remember` and `langbot-team/LongTermMemory:recall_memory` to `delegated_plugin_tools` as needed. Explicitly select the required tool on each member and grant its Runner `plugin_tools`.
+3. Members share episodes within a task card. For cross-card sharing, choose the same project and set **Memory** to **Shared in project** on each trusted card before dispatch. **Sandbox** can remain **This task only** to isolate files and processes. Sharing a sandbox alone keeps memory private to each card.
+
+Both tool calls and automatic recall use the Host-verified `project_scope_id`. They access only episodes in this scope and never read personal profiles. Scheduled tasks without a verified scope or an authorized memory KB cannot use project memory.
+
 ## Overall Design
 
 This plugin is not trying to dump the entire chat history into context. Instead, it splits long-term memory into two layers with different storage and retrieval behavior:

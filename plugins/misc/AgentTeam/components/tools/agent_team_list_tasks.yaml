@@ -1,0 +1,30 @@
+apiVersion: v1
+kind: Tool
+metadata:
+  name: agent_team_list_tasks
+  label:
+    en_US: List my team tasks
+    zh_Hans: 查询会话任务
+  description:
+    en_US: List my team tasks
+    zh_Hans: 查询会话任务
+spec:
+  parameters:
+    type: object
+    properties:
+      team:
+        type: string
+        description: Team ID returned by agent_team_list_teams.
+      needs_me:
+        type: boolean
+        description: Only open to-do items, failures and unresolved submissions.
+      state:
+        type: string
+        description: One of todo, in_progress, queued, submitting, running, failed, done.
+    required: []
+    additionalProperties: false
+  llm_prompt: List tasks created by the current sender in this conversation. Optionally filter by team or state.
+execution:
+  python:
+    path: team.py
+    attr: ListTasks

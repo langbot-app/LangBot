@@ -422,6 +422,18 @@ if card["ok"]:
 
 ## 在智能体定时任务中选择工具
 
-登录成员新建的独立 Agent 定时任务仅能使用 Agent 在 `allowed_tools` 中明确勾选且 Runner 已获授权的工具。提供非空 `requested_tools`（最多 32 个）可以进一步缩小范围。「全部工具」不会自动授予定时调用权限。使用 API Key 创建的任务、历史任务及来源不明的任务不继承成员权限。插件创建的任务只能申请同一安装的回调工具，且仍需 Agent 明确勾选。
+登录成员新建的独立 Agent 定时任务仅能使用 Agent 在 `allowed_tools` 中明确勾选且 Runner 已获授权的工具。提供非空 `requested_tools`（最多 32 个）可以进一步缩小范围。「全部工具」不会自动授予定时调用权限。使用 API Key 创建的任务、历史任务及来源不明的任务不继承成员权限。
+
+插件创建的任务必须明确申请自身的回调工具，Agent 也须明确勾选。带 `sandbox_scope` 的独立 Agent 任务还可申请[内置沙箱工具](/zh/plugin/dev/permissions#插件能力)。
+
+独立 Agent 任务要使用其他插件的工具，需设置 `sandbox_scope` 并关闭 Bot 投递。工作流节点不继承这项委托。
+
+1. 为调度插件实例授予 `schedule.create`、`schedule.sandbox` 和 `schedule.plugin_tools`。在该实例的 `delegated_plugin_tools` 列表中按 `author/plugin:tool` 填写，最多 25 项，例如 `example/Notes:find_note`。
+2. 同一工作区内启用的提供方需在 `spec.permissions.scheduled_tools` 中列出 `find_note`。在 Agent 的 `allowed_tools` 中明确勾选它，并给 Runner 授予 `plugin_tools`。
+3. 提交时将 `find_note` 放入 `action_spec.requested_tools`，同时用 `action_spec.requested_tool_sources` 保存来源快照 `{"find_note": "example/Notes"}`。映射中的每个工具都必须已列入请求。
+
+执行时宿主重新核对两端安装状态、授权和工具目录。撤销授权或更换来源后，排队中的任务不能改用其他插件的同名工具。
+
+直接调度 Agent 时，如需检索，可把目标和当前步骤写入 `action_spec.retrieval_query`，最多 4,096 个字符。Core 不从完整提示词中提取检索文本，该字段不授予权限。
 
 工具可通过 `session.host_trigger` 区分实时会话 `bot_message`、成员定时任务 `member_schedule` 和其他独立调度 `schedule`。Core 提供的 `scheduled_agent_id`、`schedule_task_uuid`、`schedule_run_uuid` 和 `schedule_occurrence_key` 分别标识执行者、任务、执行和触发批次。重试沿用同一批次。缺失字段按来源不明处理，这些标识本身不授予权限。

@@ -122,7 +122,17 @@ class EventContext(pydantic.BaseModel):
 
 监听 `AgentContextRequested` 可以提供角色、偏好等简短信息。插件在 `spec.permissions.capabilities` 声明 `agent.context`，再由具有资源管理和运行权限的成员明确授权。旧版兼容权限不包含它。
 
-Bot 直连的消息、Agent 调试会话，以及登录成员创建的独立 Agent 定时任务中，Core 传入实际绑定的 `agent_id`、触发类型以及这个插件在本轮获准调用的工具名称。插件收不到原提示词、聊天记录、消息正文或投递地址。仅填写 `context_text`，最多 1,200 个字符。使用安装级存储查询数据，将用户可编辑的值与指令分开。提供方超时或出错时会被跳过。LocalAgent 等通过 `ctx.api.get_prompt()` 读取提示词的 Runner 可以获取本轮附加内容。该事件不会授予额外工具权限，也不会改写 Agent 设置。
+**工具优先，上下文可选（Tool First, Context Optional）。** Agent 可主动调用已授权的工具。插件设置决定是否自动召回，开启后仍需通过 `required_tool` 检查。每个 Run 中，Core 对每个已启用的提供方最多请求一次上下文。此上限不限制主动工具调用。
+
+Core 提供 `agent_id`、`trigger` 和此插件本轮可调用的 `tools`。只提供角色的插件收不到检索文本或聊天身份。仅填写 `context_text`，最多 1,200 个字符。Core 会跳过超时或报错的提供方。返回内容只作本轮参考，不授予权限。
+
+需要检索时，另行申请 `agent.context.query`，并在 `spec.permissions.agent_context` 中将 `required_tool` 设为本插件的工具名，`scope` 设为 `chat`、`schedule` 或 `chat_and_schedule`。只有触发范围匹配且本轮可调用该工具时，Core 才提供 `query_text`，最多 4,096 个字符。文本为空时跳过检索。
+
+核实过的平台消息可携带 `bot_uuid`、`session_name` 和 `sender_id`。定时任务不携带个人聊天身份。声明 `managed_knowledge: true` 时，提供方还需获得 `knowledge.read` 权限，且 `knowledge_base_ids` 中须有本插件拥有并获准检索的知识库，才能收到检索文本。
+
+经宿主核实的派单可向受委托工具的 `Session` 提供 `project_scope_id` 及该插件获准检索的 `knowledge_base_ids`。提供方获准自动召回时，`AgentContextRequested` 也提供同一范围。Agent Team 默认按卡隔离，只有同一项目的卡都明确开启共享记忆时才跨卡共享。文件沙箱单独配置。缺少范围时应拒绝项目记忆访问，不能回退到个人或全局记忆。
+
+Core 独立地将托管知识库从普通自动 RAG 中排除。即使本轮没有回调提供方，或提供方未返回上下文，也不会回退到普通文档检索。主动检索仍按自身权限执行。聊天流水线继续使用 `PromptPreProcessing`。
 
 ```python
 @self.handler(events.AgentContextRequested)

@@ -1890,6 +1890,16 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
                 settings = None
         if settings is None:
             settings = await self._load_workspace_settings(execution_context)
+        return execution_context, self._select_setting(settings, plugin_author, plugin_name, require_enabled)
+
+    async def runner_installations(self, context: ExecutionContext, author: str, name: str):
+        """Share the Runner's fresh grant read with automatic retrieval and context providers."""
+        execution = await self.require_workspace_context(context)
+        settings = await self._load_workspace_settings(execution)
+        return self._select_setting(settings, author, name, True), settings
+
+    @staticmethod
+    def _select_setting(settings, plugin_author: str, plugin_name: str, require_enabled: bool):
         for setting in settings:
             if setting.plugin_author == plugin_author and setting.plugin_name == plugin_name:
                 if require_enabled and getattr(setting, 'tombstoned_at', None):
@@ -1900,7 +1910,7 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
                     from ..api.application.plugin_permissions import fail
 
                     fail('permission_denied', f'Plugin {plugin_author}/{plugin_name} is disabled')
-                return execution_context, setting
+                return setting
         raise PluginNotInstalledError(f'Plugin {plugin_author}/{plugin_name} is not installed in this Workspace')
 
     async def _target_binding(

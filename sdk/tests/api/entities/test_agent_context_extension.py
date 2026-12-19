@@ -20,6 +20,8 @@ def test_context_event_round_trip():
     ctx = EventContext.model_validate(context.model_dump(serialize_as_any=False))
     assert isinstance(ctx.event, AgentContextRequested)
     assert ctx.event.tools == ["lookup"]
+    assert ctx.event.query_text == "" and ctx.event.knowledge_base_ids == []
+    assert not (ctx.event.bot_uuid or ctx.event.session_name or ctx.event.sender_id)
     assert "query" not in ctx.event.model_dump()
     assert ctx.event.workspace_uuid == "workspace"
     with pytest.raises(ValidationError):
@@ -29,6 +31,16 @@ def test_context_event_round_trip():
     assert PluginPermissions(capabilities=["agent.context"]).capabilities == [
         "agent.context"
     ]
+    allowed = raw.model_copy(
+        update={"query_text": "goal", "knowledge_base_ids": ["one"]}
+    )
+    assert (
+        AgentContextRequested.model_validate_json(allowed.model_dump_json()) == allowed
+    )
+    with pytest.raises(ValidationError):
+        AgentContextRequested.model_validate(
+            dict(raw.model_dump(), query_text="x" * 4097)
+        )
 
 
 def test_session_origin_is_optional_and_explicit():

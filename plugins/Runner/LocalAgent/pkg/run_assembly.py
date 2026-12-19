@@ -79,7 +79,11 @@ class AgentRunAssembler:
         tools.extend(workspace_manager.tools)
         all_allowed_tools = allowed_tools | workspace_manager._tool_names
         local_tools = {}
-        knowledge = build_knowledge_tool(self.api, self.ctx.config, all_allowed_tools)
+        knowledge_config = self.ctx.config
+        explicit = self.ctx.context.selected_knowledge_base_ids
+        if explicit is not None:
+            knowledge_config = {**knowledge_config, "knowledge-bases": explicit}
+        knowledge = build_knowledge_tool(self.api, knowledge_config, all_allowed_tools)
         if knowledge:
             tools.append(knowledge)
             all_allowed_tools.add(knowledge.name)

@@ -264,6 +264,11 @@ await langbot.api('/entries', { id: '...' }, 'DELETE');
 
 完整示例代码请参考 [FAQManager 插件](https://github.com/langbot-app/LangBot/tree/master/plugins/misc/FAQManager)。
 
+[智能体小队](https://github.com/langbot-app/LangBot/tree/master/plugins/misc/AgentTeam)展示了如何把安装级存储和 Workspace API 组合为共享工作台。项目和任务独立于小队。先记录需求，再交给一个 Agent、由队长协调的小队或已启用的消息工作流。安装插件并授权后，在小队里设置职责、成员分工和协作方式。角色说明不授予工具权限。
+
+在 LangBot 原生定时任务中选择 Agent，明确给它授权发现小队、创建任务及派单工具。它可以在到期时按职责选择自己加入的小队并发起工作。小队异步执行，成功后任务自动完成。也可以在任务详情中将状态改为「待处理」「进行中」或「已完成」。修改后立即保存，保留已有结果，不会触发执行。插件只为各次执行创建一次性调度，关掉页面也能继续工作。
+小队页可以切换协作方式，已排队和执行中的任务保留原方式。删除 Agent 不会删除小队和任务。请在小队中更换或移除不可用的成员，必要时另选队长。
+
 **打开宿主资源。** 在真实点击事件中调用 `langbot.openResource('agent', uuid, returnState)`、`langbot.openResource('workflow', uuid, returnState)` 或 `langbot.openResource('schedules')`。定时任务也可传入任务 UUID。仅支持这些固定目标。WebUI 保留当前工作区，负责页面路由和资源访问检查。返回值为 `true` 只表示已发送导航请求。返回 `false` 时保留页面并提示用户从宿主菜单打开。浏览器后退时可从 `langbot:context` 的 `pageReturnState` 恢复筛选和滚动位置。可选状态为不超过 2048 字符的非敏感字符串，保存在宿主页面内存中，刷新后可能丢失。
 
 页面可以向父窗口发送类型为 `langbot:page-view`、带有 `view` 字段的消息，为任务或步骤生成书签。WebUI 会在 `langbot:context` 消息的 `pageView` 字段中返回当前值，浏览器前进或后退时也会更新。只允许最多 90 个英文字母、数字、下划线或连字符，传空字符串即可清除。请仅使用非敏感标识，校验消息来自父窗口和当前视图是否有效，禁止仅凭链接触发执行。旧版宿主忽略该消息。

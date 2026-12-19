@@ -22,6 +22,16 @@ class ErrorBucket(str, Enum):
 
 
 @dataclass(frozen=True, slots=True)
+class SchedulePlugin:
+    """Host-resolved authority for a plugin-created assignment."""
+
+    owner: str
+    sandbox_scope: str | None = None
+    delegated_tools: dict[str, str] = field(default_factory=dict)
+    installation_uuid: str = ''
+
+
+@dataclass(frozen=True, slots=True)
 class ScheduledExecutionContext:
     workspace_uuid: str
     task_uuid: str

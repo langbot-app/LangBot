@@ -39,9 +39,14 @@ When using external Agent platforms, LangBot explicitly passes the following par
 - `sender_name`: Sender name
 You can customize any variable through plugins.
 
+### Choose tools for an independent Agent
+Edit the Agent in Processors. With the default tool settings, each run picks up available tools that the Runner has permission to use, including tools from newly enabled plugins. In automatic mode, deselect a tool to exclude it while continuing to pick up new tools.
+To use a fixed list, switch to manual selection and select the tools you need. Leave the manual list empty to disable these tools. Existing manual selections are preserved. Platform actions have separate grants. Schedules and Agent Team assignments require explicit selections even when automatic mode is available for interactive runs.
+
 ### Set instructions for an Agent
 Open an Agent under **Processors** and choose a Runner that supports prompts. In **Preset instructions**, describe its role, working style and expected output. Use **Preview** to check Markdown, then save the Agent. A task brief can add requirements for one run.
 - **LocalAgent** uses the system message in the existing prompt. Example messages stay in the prompt. Choose a primary model, optional fallback models and a reasoning level where the model supports it.
+  If a streaming or non-streaming model call times out before the first usable output and the run still has time, LocalAgent tries the next configured model. After accepting text or a tool call, it keeps the current model to avoid repeating work.
 - **Codex Agent** applies the session prompt when a new session starts. A resumed session keeps its original instructions. Enter a model name or leave it blank for the Codex default. Thinking budget options depend on the model.
 Available fields depend on the Runner. For a managed external Agent, edit instructions in its own platform if the Runner provides no instruction field.
 

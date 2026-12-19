@@ -28,12 +28,30 @@ metadata:
 spec:
   permissions:
     capabilities:
+      - agent.context
+      - agent.context.query
       - knowledge.read
       - knowledge.vector
       - models.invoke
       - storage.plugin
+    agent_context:
+      required_tool: recall_memory
+      scope: chat_and_schedule
+      managed_knowledge: true
+    scheduled_tools:
+      - remember
+      - recall_memory
     workspace_operations: []
   config:
+  - name: auto_recall_enabled
+    type: boolean
+    label:
+      en_US: Automatic memory recall
+      zh_Hans: 自动召回记忆
+    description:
+      en_US: Load profiles and relevant episodes before each reply. Turn off to rely on explicit memory tools.
+      zh_Hans: 回复前自动读取画像和相关情景记忆。关闭后仍可通过记忆工具主动查询。
+    default: true
   - name: max_profile_traits
     type: integer
     label:

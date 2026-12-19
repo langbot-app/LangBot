@@ -8,7 +8,7 @@ claim of live tenant acceptance.
 
 - Every `spec.config` value — `server_url`, `api_token`, `timeout_seconds`,
   `allow_insecure_http`, `scope_mode`, `scope_id`, `allow_default_scope`, `auto_recall`,
-  `capture_user_messages`, `max_context_bytes`, `search_limit` — is resolved by
+  `capture_user_messages`, `capture_project_writes`, `max_context_bytes`, `search_limit` — is resolved by
   `PowerContextPlugin.settings()` from `self.get_config()` inside the invocation. No config
   value is copied onto the plugin object or any component object.
 - The bearer token is resolved from that same per-invocation config and from nowhere else. The
@@ -29,8 +29,7 @@ claim of live tenant acceptance.
 - None. This plugin keeps no process-local tenant state, no Host storage rows, and no detached
   tasks, so there is nothing to key by installation binding and nothing for
   `on_installation_revoked()` to release; the `BasePlugin` default no-op is correct.
-- Scope bindings live in the PowerContext Server, keyed by SHA-256 digests of the LangBot
-  identity. The worker process caches neither bindings nor resolved scopes.
+- The Server stores chat bindings keyed by digests of the chat identity. Delegated calls use a separate binding keyed by the Host’s `project_scope_id`, which includes the workspace, scheduling installation and task or project scope. A missing project scope cannot select the chat binding or the Server default. The worker caches neither bindings nor resolved scopes.
 
 ## Known limits
 

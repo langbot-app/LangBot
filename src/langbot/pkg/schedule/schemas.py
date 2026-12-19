@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal, TypeAlias
 
+from langbot_plugin.api.entities.permissions import PluginOwner, ToolName
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 
@@ -42,21 +43,32 @@ class AgentActionSpec(BaseModel):
     sandbox_group: SandboxScope | None = None
     agent_uuid: str = Field(min_length=1, max_length=255)
     prompt_template: str = Field(min_length=1, max_length=100_000)
+    retrieval_query: str | None = Field(default=None, max_length=4096)
+    """Optional task-only lookup text. Never conveys authority or a scope."""
+    memory_scope: str | None = Field(default=None, pattern=r'^(card|project):[a-f0-9]{32}$')
+    """Creator-local identifier, independent of file and process sharing."""
     requested_tools: list[Annotated[str, Field(min_length=1, max_length=128)]] = Field(
         default_factory=list, max_length=32
     )
+    requested_tool_sources: dict[ToolName, PluginOwner] = Field(default_factory=dict, max_length=25)
     conversation_mode: Literal['isolated', 'target_session'] = 'isolated'
     artifact_ids: list[str] = Field(default_factory=list)
     response_delivery: ResponseDelivery = Field(default_factory=ResponseDelivery)
 
     @model_validator(mode='after')
     def _isolated_sandbox(self):
+        if self.memory_scope and not self.requested_tool_sources:
+            raise ValueError('A memory scope requires explicitly delegated tools')
         if self.sandbox_scope and self.sandbox_group:
             raise ValueError('Choose either sandbox_scope or sandbox_group')
         if (self.sandbox_scope or self.sandbox_group) and (
             self.conversation_mode != 'isolated' or self.response_delivery.mode != 'none'
         ):
             raise ValueError('Shared sandboxes require an isolated Agent task without bot delivery')
+        if self.requested_tool_sources and (
+            not self.sandbox_scope or not self.requested_tool_sources.keys() <= set(self.requested_tools)
+        ):
+            raise ValueError('Tool sources require a sandbox and corresponding requested tools')
         return self
 
 

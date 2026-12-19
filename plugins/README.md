@@ -43,6 +43,7 @@ publication. Plugins are not included in Core release artifacts.
 ## misc
 
 - [AgenticRAG](misc/AgenticRAG/README.md)
+- [AgentTeam](misc/AgentTeam/README.md)
 - [AIImagePlugin](misc/AIImagePlugin/README.md)
 - [AutoTranslate](misc/AutoTranslate/README.md)
 - [DailyLimitPlugin](misc/DailyLimitPlugin/README.md)

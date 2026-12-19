@@ -5,6 +5,12 @@ Plugin de memoria a largo plazo para LangBot con un diseño de doble capa:
 - L1 perfil principal inyectado en el prompt del sistema
 - L2 memoria episódica recuperada mediante búsqueda vectorial e inyectada en el contexto
 
+## Agent Team
+
+En chats verificados se pueden consultar perfiles y episodios. Las tareas de Agent Team solo usan episodios del ámbito verificado por el Host. Concede `schedule.plugin_tools` a Agent Team y delega `remember` y `recall_memory` según sea necesario. Asocia la misma base de memoria a los miembros y selecciona sus herramientas de forma explícita. Para compartir memoria, actívala en cada tarjeta de confianza del mismo proyecto. Los entornos de ejecución pueden seguir separados.
+
+`auto_recall_enabled` está activado de forma predeterminada. La recuperación automática del agente requiere `agent.context`, `agent.context.query` y acceso a `recall_memory`. Se ejecuta como máximo una vez al inicio de cada ejecución. El límite de 1.200 bytes UTF-8 incluye el texto de protección y los separadores. Los registros que no quepan se omiten por completo. Al desactivarla, las herramientas autorizadas siguen disponibles.
+
 ## Qué hace
 
 - Expone una herramienta `remember` para escrituras de memoria episódica

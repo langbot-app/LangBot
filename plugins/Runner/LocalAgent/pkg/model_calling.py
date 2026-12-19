@@ -225,11 +225,15 @@ async def invoke_with_fallback_result(
     remove_think: bool = False,
     reasoning_levels: dict[str, str] | None = None,
 ) -> tuple[LLMCallResult, str]:
-    invoke = getattr(api, "invoke_llm_with_usage", None)
-    if not callable(invoke):
-        invoke = api.invoke_llm
     return await _invoke(
-        api, invoke, model_ids, messages, tools, remove_think, reasoning_levels, normalize_llm_call_result
+        api,
+        api.invoke_llm_with_usage,
+        model_ids,
+        messages,
+        tools,
+        remove_think,
+        reasoning_levels,
+        normalize_llm_call_result,
     )
 
 
@@ -317,10 +321,7 @@ class StreamingModelCaller:
         await self._close_stream()
         self._provider_specific_fields = {}
         self._usage = None
-        invoke = getattr(self.api, "invoke_llm_stream_events", None)
-        if not callable(invoke):
-            invoke = self.api.invoke_llm_stream
-        self._active_stream = invoke(
+        self._active_stream = self.api.invoke_llm_stream_events(
             llm_model_uuid=model_id,
             messages=normalize_provider_message_roles(self.messages),
             funcs=self.tools,

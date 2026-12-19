@@ -3176,6 +3176,11 @@ const viVN = {
     mcpTools: 'MCP',
     pluginTools: 'Plugin',
     skillTools: 'Kỹ năng',
+    followHostTools: 'Tự động bật công cụ mới',
+    followHostToolsHint:
+      'Bỏ chọn công cụ tích hợp, MCP, plugin hoặc kỹ năng để loại trừ. Tắt tùy chọn này để chọn thủ công từ danh sách trống. Tác vụ theo lịch và Agent Team yêu cầu chọn rõ từng công cụ.',
+    manualHostToolsHint:
+      'Chỉ dùng công cụ được chọn thủ công. Bỏ chọn tất cả để tắt. Với tác vụ theo lịch và Agent Team, hãy chọn và lưu công cụ trên tác tử này.',
     langbotBuiltIn: 'LangBot',
     apiToolDetails: 'Chi tiết',
     apiToolHideDetails: 'Ẩn',

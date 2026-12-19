@@ -150,6 +150,12 @@ text = ctx.input.to_text()
 event_type = ctx.event.event_type
 ```
 
+`ctx.input.to_text()` reads the raw message and may be empty on a schedule. Choose one input path per turn. These methods require `langbot-plugin>=0.7.37,<0.8`. Use Core, the Plugin Runtime and the development SDK from this checkout. The Runtime checks the SDK requirement before loading the Runner.
+
+**Text Runner** — `ctx.get_turn_input(text=None)` returns one string with the task and untrusted references. Supply prepared text to preserve your own attachment labels. Session controls pass through unchanged.
+
+**Structured Runner** — `ctx.get_scheduled_task()` returns a `ScheduledTurn` or `None`. Use `task.system_instruction()` and `task.task_data()` to keep Agent and end-user instructions at user level. Read the effective prompt and transient references once with `await ctx.get_prompt()` (`GET_PROMPT`, requires `prompt_get`). Do not append the text rendition again.
+
 ### Context data
 
 | Property | Type | Description |

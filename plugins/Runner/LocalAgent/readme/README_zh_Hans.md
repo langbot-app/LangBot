@@ -6,6 +6,12 @@ Local Agent 是 LangBot 官方的进程内运行器。它在 LangBot 插件进�
 
 `plugin:langbot-team/LocalAgent/default`
 
+## SDK 兼容性
+
+此版本要求 `langbot-plugin>=0.7.37,<0.8`。请使用同一工作树的 Core、插件运行时和 SDK。版本不匹配时，运行时会在加载 Runner 前拒绝该插件包。CI 使用 `uv.lock` 和仓内 SDK 验证接口与行为。
+
+LocalAgent 通过 `ctx.get_scheduled_task()` 读取宿主核实过的任务，通过 `await ctx.get_prompt()` 获取本轮参考资料。后续工具循环复用这份上下文。
+
 ## 主要能力
 
 - 支持主模型与 fallback 模型切换。
@@ -82,12 +88,12 @@ Local Agent 不按固定对话轮数截断历史，而是按最终 provider 消�
 ## 开发与测试
 
 ```bash
-uv sync --dev
+uv sync --locked --extra dev
 uv run --no-sync pytest -q
 uv run --no-sync ruff check .
 ```
 
-本地联调需要使用包含 Runner Protocol v1 的 LangBot Plugin SDK。若 LangBot 固定的 PyPI 版本缺少新实体，请先安装工作区中的本地 SDK，并使用 `uv run --no-sync` 启动，避免同步过程覆盖 editable 安装。
+在本插件目录执行以上命令。`uv` 通过 `../../../sdk` 加载同一工作树的开发版 SDK。
 
 ## 当前边界
 

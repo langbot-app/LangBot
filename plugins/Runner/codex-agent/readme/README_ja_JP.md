@@ -8,10 +8,12 @@ Codex CLI を LangBot Runner として実行します。
 
 Core のスケジューラーから `schedule.triggered` を受けると、Runner は依頼内容と依頼元をユーザーレベルのデータとしてこのターンに渡します。ツールや権限は追加されません。内部タスクでは成果だけを返すよう求めます。スケジューラーが無応答を許可した場合のみ、モデルに `[NO_REPLY]` を案内します。無人実行の前に実行アカウントと作業ディレクトリを確認してください。ローカルスレッド管理は承認済みの個人チャット専用で、スケジュール実行には対応していません。
 
+この版には `langbot-plugin>=0.7.37,<0.8` が必要です。Core、Plugin Runtime、SDK は同じチェックアウトのものを使ってください。SDK のバージョンが合わない場合、Runtime は Runner の読み込み前にパッケージを拒否します。参考情報は信頼できないデータとして今回のユーザー入力に含まれます。外部クライアントが会話履歴に保存する場合があるため、履歴を共有できない参加者には別々のセッションを使用してください。
+
 ## パッケージ情報
 
 - **Runner ID**: `plugin:langbot-team/CodexAgent/default`
-- **バージョン**: `0.1.9`
+- **バージョン**: `0.1.25`
 - **リポジトリ**: [https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/codex-agent](https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/codex-agent)
 
 ## 主な機能

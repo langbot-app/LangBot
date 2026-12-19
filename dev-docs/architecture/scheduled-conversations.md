@@ -113,4 +113,16 @@ A targetless Agent schedule uses its stable schedule conversation ID as the Runn
 
 A plugin may request `sandbox_scope` for an isolated Agent or an isolated message workflow. The scheduler stamps the installation separately from the action. Execution requires current `schedule.create` and `schedule.sandbox` grants. The Host hashes the Workspace UUID, installation UUID and label into a separate Box namespace and passes it through the private adapter context. No model input, conversation data or public variable sets this identity. Workflow Agent calls inherit it through their runtime.
 
-Direct assignments intersect the requested built-in sandbox tools with the Agent selection, resolved catalog and Runner grants. Other plugin tools are limited to callbacks from the creating installation. The scheduling capability provides no direct Box commands. The Runner must honor the required reuse key and acquire before binding. The acquisition receipt pins the actual backend-specific session and generation. Ordinary Runner lists and bindings exclude scheduled Boxes, and global-only deployments reject isolated acquisition. Scopes do not preserve files across cleanup.
+Direct assignments intersect the requested built-in sandbox tools with the Agent selection, resolved catalog and Runner grants. The scheduling capability provides no direct Box commands. The Runner must honor the required reuse key and acquire before binding. The acquisition receipt pins the actual backend-specific session and generation. Ordinary Runner lists and bindings exclude scheduled Boxes, and global-only deployments reject isolated acquisition. Scopes do not preserve files across cleanup.
+
+## Delegated plugin tools
+
+Only a direct isolated Agent action with `sandbox_scope` and no bot delivery may request another plugin's tools. The creating installation needs `schedule.create`, `schedule.sandbox` and an explicit `schedule.plugin_tools` grant. Its `delegated_plugin_tools` configuration lists up to 25 exact `author/plugin:tool` choices. A different enabled installation in the same Workspace must declare the name in `spec.permissions.scheduled_tools`. Workflow nodes do not inherit this delegation.
+
+At submission, include each name in `requested_tools` and pin its owner in `requested_tool_sources`. At execution, Core rechecks the creator, current choices, target declaration, resolved catalog, explicit Agent `allowed_tools` and Runner `plugin_tools` grant. A queued job cannot change owners or substitute a same-named callback. Built-in sandbox tools remain separate.
+
+## Scheduled turn input
+
+Core validates the scheduler envelope and freezes the task and transient references. Text Runners call `ctx.get_turn_input()` once. Structured Runners use `ctx.get_scheduled_task()` for the task and `GET_PROMPT` for the effective prompt and references. Use Core, the Plugin Runtime and SDK from this checkout. The four Runners that consume these helpers declare `langbot-plugin>=0.7.37,<0.8`. The Runtime checks this range before loading them.
+
+An isolated member task uses its saved instruction for retrieval. An eligible plugin assignment uses the explicit `action_spec.retrieval_query`, never text extracted from the formatted prompt. This field grants no authority. Query-aware providers need both context grants, a matching scope and their own callable tool. Scheduled context contains no personal chat identity.

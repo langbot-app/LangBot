@@ -48,14 +48,13 @@ def _fit_page(page: dict, selection: dict, budget: int) -> dict:
 def build_knowledge_tool(api: RunnerAPIProxy, config: dict[str, Any], existing: set[str]) -> LLMTool | None:
     if config.get("knowledge-tool-enabled") is not True or existing.intersection({"knowledge", "query_knowledge"}):
         return None
-    grants = {kb.kb_id: set(getattr(kb, "operations", ())) for kb in api.get_allowed_knowledge_bases()}
+    grants = {kb.kb_id: set(kb.operations) for kb in api.get_allowed_knowledge_bases()}
     selected = get_knowledge_base_ids(config, set(grants))
     searchable = [kb for kb in selected if "retrieve" in grants[kb]]
     if not searchable:
         return None
 
     listable = {kb for kb in searchable if "list" in grants[kb]}
-    read = getattr(api, "read_knowledge_base", None)
     actions = ["search"]
     properties = {
         "action": {"type": "string", "enum": actions},
@@ -70,23 +69,22 @@ def build_knowledge_tool(api: RunnerAPIProxy, config: dict[str, Any], existing: 
     if listable:
         actions.append("list")
         description += " Use list to discover searchable bases."
-    if callable(read):
-        actions.append("read")
-        description += (
-            " For full-text hits, read with kb_id and chunk_id for nearby passages (window defaults to 1),"
-            " or document_id to page in order with offset and limit. Continue a long passage"
-            " with its chunk_id, window=0 and text_offset set to next_text_offset."
-        )
-        properties.update(
-            {
-                "chunk_id": {"type": "string"},
-                "document_id": {"type": "string"},
-                "window": {"type": "integer", "minimum": 0, "maximum": 3},
-                "text_offset": {"type": "integer", "minimum": 0},
-                "offset": {"type": "integer", "minimum": 0},
-                "limit": {"type": "integer", "minimum": 1, "maximum": 10},
-            }
-        )
+    actions.append("read")
+    description += (
+        " For full-text hits, read with kb_id and chunk_id for nearby passages (window defaults to 1),"
+        " or document_id to page in order with offset and limit. Continue a long passage"
+        " with its chunk_id, window=0 and text_offset set to next_text_offset."
+    )
+    properties.update(
+        {
+            "chunk_id": {"type": "string"},
+            "document_id": {"type": "string"},
+            "window": {"type": "integer", "minimum": 0, "maximum": 3},
+            "text_offset": {"type": "integer", "minimum": 0},
+            "offset": {"type": "integer", "minimum": 0},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 10},
+        }
+    )
 
     async def run(action=None, **args):
         if action == "list" and listable and not args:
@@ -140,8 +138,6 @@ def build_knowledge_tool(api: RunnerAPIProxy, config: dict[str, Any], existing: 
                 "failed_kb_ids": failed,
             }
 
-        if not callable(read):
-            return {"error": "Passage reading is unavailable. Use search."}
         if ("chunk_id" in args) == ("document_id" in args):
             return {"error": "Read requires exactly one chunk_id or document_id."}
         by_chunk = "chunk_id" in args
@@ -156,7 +152,7 @@ def build_knowledge_tool(api: RunnerAPIProxy, config: dict[str, Any], existing: 
         if args.get("text_offset") and args.get("window", 1) != 0:
             return {"error": "Set window=0 to continue a single passage."}
         try:
-            page = await read(kb_id, **args)
+            page = await api.read_knowledge_base(kb_id, **args)
             return _fit_page(page, args, get_max_tool_result_chars(config))
         except Exception as exc:
             if is_deadline_exceeded_error(exc):

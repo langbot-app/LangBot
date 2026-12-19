@@ -1,0 +1,21 @@
+apiVersion: v1
+kind: Tool
+metadata:
+  name: agent_team_list_teams
+  label:
+    en_US: List available teams
+    zh_Hans: 查询可派单小队
+  description:
+    en_US: List available teams
+    zh_Hans: 查询可派单小队
+spec:
+  parameters:
+    type: object
+    properties: {}
+    required: []
+    additionalProperties: false
+  llm_prompt: Discover available teams, their responsibilities, leaders and member roles. Select the most suitable team by meaning and use its exact ID.
+execution:
+  python:
+    path: team.py
+    attr: ListTeams

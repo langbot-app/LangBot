@@ -91,6 +91,11 @@ class Session(WorkspaceExecutionScope):
     scheduled_agent_id: str | None = None
     """Host-scoped isolated schedule identifiers. A retry keeps the occurrence key."""
 
+    project_scope_id: str = ""
+    """Opaque scope only for delegated tools on verified assignments."""
+    knowledge_base_ids: list[str] = pydantic.Field(default_factory=list)
+    """Retrievable KBs owned by this delegated tool's plugin."""
+
     use_prompt_name: typing.Optional[str] = "default"
 
     using_conversation: typing.Optional[Conversation] = None

@@ -4,10 +4,12 @@
 
 เอเจนต์ในตัวที่รองรับโมเดลสำรอง การเรียกใช้เครื่องมือ และการค้นคืนความรู้
 
+รุ่นนี้ต้องใช้ `langbot-plugin>=0.7.37,<0.8` โปรดใช้ Core, Plugin Runtime และ SDK จากซอร์สชุดเดียวกัน หากเวอร์ชัน SDK ไม่ตรงตามข้อกำหนด Runtime จะปฏิเสธแพ็กเกจก่อนโหลด Runner
+
 ## ข้อมูลแพ็กเกจ
 
 - **Runner ID**: `plugin:langbot-team/LocalAgent/default`
-- **เวอร์ชัน**: `0.1.0`
+- **เวอร์ชัน**: `0.2.22`
 - **ที่เก็บโค้ด**: [https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/LocalAgent](https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/LocalAgent)
 
 ## ความสามารถหลัก

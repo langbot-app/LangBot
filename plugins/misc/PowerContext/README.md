@@ -5,9 +5,9 @@ PowerContext as the source of truth and adds LangBot-native context injection, S
 
 ## Features
 
-- Resolves a durable PowerContext Scope from a fixed Scope ID or a hashed LangBot session, speaker, or bot binding.
-- Calls `POST /v1/context/prepare` before a model request and injects only the bounded returned context.
-- Captures the current normal user turn through `POST /v1/sources/content` after recall, avoiding self-recall.
+- Resolves chat memory from a fixed Scope ID or a hashed LangBot session, speaker or bot binding. Team tasks have their own card or project Scope.
+- With `auto_recall` enabled, calls `POST /v1/context/prepare` at most once per run.
+- With `capture_user_messages` enabled, captures the current chat message through `POST /v1/sources/content` after the recall step.
 - Provides `powercontext_remember`, `powercontext_recall`, and `powercontext_forget` tools.
 - Provides `!powercontext` and `!powercontext health` diagnostics.
 - Lets an administrator explicitly bind or clear the current identity with `!powercontext bind <scope_id>` and
@@ -39,7 +39,7 @@ worker cannot send one installation's process credential to another installation
 A remote HTTP URL is rejected unless `allow_insecure_http` is explicitly enabled; use HTTPS for persistent or
 multi-user deployments.
 
-Choose one Scope setup:
+For chat, choose one Scope setup:
 
 1. Set `scope_id` to a Scope selected by the operator; or
 2. Leave `scope_id` empty, choose `scope_mode`, and have a LangBot administrator run:
@@ -57,16 +57,29 @@ Scope binding identities are SHA-256 digests. Raw LangBot bot, session, and send
 
 ## Context and memory behavior
 
-On `PromptPreProcessing`, the plugin resolves exactly one Scope, prepares historical context using the current user
-message, and appends it as a system message with an explicit untrusted-history boundary. It then captures the user turn
-as an independent Source. The latest bridge state is also published to the query variable `_powercontext_context` for
-diagnostics and compatible plugins.
+Chat pipelines use `PromptPreProcessing`. If `auto_recall` is enabled, the plugin prepares context for the current user message and adds a system message marking the history as untrusted. `capture_user_messages` independently controls whether the plugin then submits that message as a Source. The `_powercontext_context` query variable records the bridge state for diagnostics and compatible plugins.
 
 Automatic Source capture is not an explicit Memory write. PowerContext may process Sources according to its configured
 runtime. Explicit durable Memory writes occur only through `powercontext_remember`.
 
-Search results preserve their immutable citation. `powercontext_forget` requires that complete citation and retires the
-entry without deleting its revision history.
+On servers with entry citations, `powercontext_forget` requires the complete citation from `powercontext_recall`
+and retires the entry while preserving its revision history. PowerContext 1.6.3 returns Atomic Memory references.
+Use `powercontext_remember` and `powercontext_recall` there. Read `hits[].memory.text` and `hits[].memory.artifact`
+in search results. This plugin cannot retire Atomic Memory with the legacy forget tool.
+
+### Agent recall and Agent Team assignments
+
+Use matching Core, SDK and Plugin Runtime builds. On chat messages the plugin resolves the chat Scope using the settings above. For delegated tasks it uses only the Host-verified `project_scope_id` for automatic recall, tool calls and optional Source capture. Schedules without this verified scope cannot access memory. An assignment never falls back to `scope_id`, a chat binding or the Server default.
+
+1. Grant Agent Team `schedule.create`, `schedule.sandbox` and `schedule.plugin_tools`. In `delegated_plugin_tools`, add `langbot-team/PowerContext:powercontext_remember` for writes and `langbot-team/PowerContext:powercontext_recall` for reads as needed. Select each required tool explicitly on the member and grant its Runner `plugin_tools`.
+2. By default, members share memory only within the same task card. To share across cards, choose the same project and set **Memory** to **Shared in project** on each trusted card before dispatch. Set **Sandbox** to **This task only** to isolate files and processes. A shared sandbox alone keeps memory private to each card.
+3. The first authorized explicit write creates a dedicated Scope with an idempotency key and binds it to the Host identifier. The configured Server identity needs permission to create Scopes and set bindings. An unbound read returns no hits and creates nothing. The plugin rejects mismatched bindings and refuses to use a project Scope for chat.
+
+For automatic recall, grant this installation `agent.context` and `agent.context.query`, allow `powercontext_recall` for the current run and enable `auto_recall` (on by default). The manifest declares `required_tool: powercontext_recall` and `scope: chat_and_schedule`. The plugin uses the retrieval text supplied by the Host at most once at the start of a run. Disabling automatic recall leaves authorized tool calls available.
+
+The `AgentContextRequested` result is limited to 1,200 UTF-8 bytes, including the plugin’s wrapper. The plugin subtracts the wrapper size before requesting content and also respects `max_context_bytes`. It skips oversized responses in full. Chat pipelines continue to use `PromptPreProcessing` with their own `max_context_bytes` setting. Both paths require a nonempty result with status `ready`.
+
+`capture_project_writes` is off by default. When enabled, the plugin submits the saved fact as a Source in the same Scope only if the explicit write returns a memory reference and `changed: true`. Source metadata includes the Agent and schedule run IDs. The plugin does not forward the task brief or handoff for capture. Source acceptance does not confirm extraction. If capture fails, verify the saved memory before taking further action. Do not repeat a confirmed memory write.
 
 ## Security notes
 

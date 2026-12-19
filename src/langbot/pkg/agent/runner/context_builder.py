@@ -112,6 +112,7 @@ class KnowledgeBaseResource(typing.TypedDict):
     kb_name: str | None
     kb_type: str | None
     operations: list[str]
+    _engine: typing.NotRequired[str]  # Host-only, consumed before dispatch.
 
 
 class SkillResource(typing.TypedDict):

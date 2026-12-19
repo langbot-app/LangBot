@@ -4,10 +4,12 @@
 
 將 Claude Code CLI 作為 LangBot 運行器執行。
 
+此版本需要 `langbot-plugin>=0.7.37,<0.8`。請搭配同一工作樹的 Core、外掛執行環境和 SDK。SDK 版本不符時，執行環境會在載入 Runner 前拒絕該套件。
+
 ## 套件資訊
 
 - **運行器 ID**: `plugin:langbot-team/ClaudeCodeAgent/default`
-- **版本**: `0.1.3`
+- **版本**: `0.1.17`
 - **程式碼儲存庫**: [https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/claude-code-agent](https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/claude-code-agent)
 
 ## 主要能力

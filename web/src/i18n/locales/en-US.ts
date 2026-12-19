@@ -3189,6 +3189,11 @@ const enUS = {
     mcpTools: 'MCP',
     pluginTools: 'Plugins',
     skillTools: 'Skills',
+    followHostTools: 'Automatically enable new tools',
+    followHostToolsHint:
+      'Uncheck built-in, MCP, plugin or skill tools to exclude them. Switch off to start with an empty manual selection. Scheduled tasks and Agent Team require explicit selection.',
+    manualHostToolsHint:
+      'Only manually selected tools are available. Leave all unchecked to disable them. Scheduled tasks and Agent Team require tools explicitly saved on this Agent.',
     langbotBuiltIn: 'LangBot',
     apiToolDetails: 'Details',
     apiToolHideDetails: 'Hide',

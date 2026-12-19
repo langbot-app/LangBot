@@ -4,10 +4,12 @@
 
 Tác nhân tích hợp hỗ trợ mô hình dự phòng, gọi công cụ và truy xuất tri thức.
 
+Phiên bản này yêu cầu `langbot-plugin>=0.7.37,<0.8`. Hãy dùng Core, Plugin Runtime và SDK từ cùng một bản mã nguồn. Runtime từ chối gói không tương thích trước khi tải Runner.
+
 ## Thông tin gói
 
 - **Runner ID**: `plugin:langbot-team/LocalAgent/default`
-- **Phiên bản**: `0.1.0`
+- **Phiên bản**: `0.2.22`
 - **Kho mã nguồn**: [https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/LocalAgent](https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/LocalAgent)
 
 ## Khả năng chính

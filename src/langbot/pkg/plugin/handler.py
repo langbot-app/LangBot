@@ -2892,17 +2892,19 @@ class RuntimeConnectionHandler(handler.Handler):
 
             prompt = getattr(query, 'prompt', None)
             messages = getattr(prompt, 'messages', []) or []
-            from ..pipeline.preproc.prompt_context import PREPROCESSED_SYSTEM_CONTEXT
+            system_context = session.get('prompt_extensions')
+            if system_context is None:
+                # Compatibility for callers that registered before turn preparation.
+                from ..agent.runner.context_extensions import snapshot_turn_context
 
-            system_context = (getattr(query, 'variables', None) or {}).get(PREPROCESSED_SYSTEM_CONTEXT, [])
+                system_context = snapshot_turn_context(getattr(query, 'variables', None) or {}, [])
             return handler.ActionResponse.success(
                 data={
                     'prompt': [
                         message.model_dump(mode='json') if hasattr(message, 'model_dump') else message
                         for message in messages
                     ]
-                    + system_context
-                    + (session.get('prompt_extensions') or []),
+                    + system_context,
                 }
             )
 

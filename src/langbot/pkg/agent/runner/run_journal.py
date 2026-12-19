@@ -173,6 +173,7 @@ class AgentRunJournal:
 
         trace_state = trace.current()
         runtime = context.get('runtime') if isinstance(context, dict) else {}
+        references = (context.get('context') or {}).get('turn_references') or []
         return await self._get_run_ledger_store().create_run(
             run_id=context['run_id'],
             event_id=event.event_id,
@@ -187,6 +188,13 @@ class AgentRunJournal:
             authorization={**authorization, 'recovery_event': self._sanitize_event_data(event.model_dump(mode='json'))},
             metadata={
                 'event_type': event.event_type,
+                'turn_context': {
+                    'source': 'pipeline' if binding.processor_type == 'pipeline' else 'agent',
+                    'status': 'prepared' if references else 'empty',
+                    'delivery': 'unknown' if references else 'none',
+                    'blocks': len(references),
+                    'characters': sum(len(block) for block in references),
+                },
                 'runner_diagnostics': context.get('metadata', {}).get('runner_diagnostics'),
                 'ingress_event_id': trace_state.event_id if trace_state else event.event_id,
                 'source': event.source,

@@ -3117,6 +3117,11 @@ const thTH = {
     mcpTools: 'MCP',
     pluginTools: 'ปลั๊กอิน',
     skillTools: 'ทักษะ',
+    followHostTools: 'เปิดใช้เครื่องมือใหม่โดยอัตโนมัติ',
+    followHostToolsHint:
+      'ยกเลิกการเลือกเพื่อยกเว้นเครื่องมือในตัว MCP ปลั๊กอิน หรือทักษะ เมื่อปิดจะเริ่มจากรายการว่างให้เลือกเอง งานตามกำหนดเวลาและ Agent Team ต้องเลือกเครื่องมือเอง',
+    manualHostToolsHint:
+      'ใช้เฉพาะเครื่องมือที่เลือกเอง ยกเลิกการเลือกทั้งหมดเพื่อปิดใช้งาน สำหรับงานตามกำหนดเวลาและ Agent Team ให้เลือกและบันทึกเครื่องมือในเอเจนต์นี้',
     langbotBuiltIn: 'LangBot',
     apiToolDetails: 'รายละเอียด',
     apiToolHideDetails: 'ซ่อน',

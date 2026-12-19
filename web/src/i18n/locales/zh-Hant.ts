@@ -2992,6 +2992,11 @@ const zhHant = {
     mcpTools: 'MCP',
     pluginTools: '插件',
     skillTools: '技能',
+    followHostTools: '自動啟用新增工具',
+    followHostToolsHint:
+      '取消勾選可排除內建、MCP、外掛或技能工具。關閉後從空白清單開始手動選擇。排程任務和團隊派單需要明確手選。',
+    manualHostToolsHint:
+      '僅使用手選工具。全部取消勾選即可停用。排程任務和團隊派單需要在此 Agent 上明確勾選並儲存工具。',
     langbotBuiltIn: 'LangBot',
     apiToolDetails: '詳情',
     apiToolHideDetails: '收起',

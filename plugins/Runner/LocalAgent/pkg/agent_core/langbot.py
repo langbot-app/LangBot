@@ -604,14 +604,12 @@ class LangBotSteeringPuller:
         self._pending.clear()
 
     async def pull_messages(self, *, mode: str = "all") -> list[Message]:
-        steering_pull = getattr(self.api, "steering_pull", None)
-        if not callable(steering_pull):
+        capabilities = self.api.ctx.context.available_apis
+        if not capabilities.steering_pull:
             return []
-
+        claim = capabilities.steering_ack
         try:
-            capabilities = getattr(getattr(getattr(self.api, "ctx", None), "context", None), "available_apis", None)
-            claim = getattr(capabilities, "steering_ack", False) is True
-            response = await steering_pull(mode=mode, claim=True) if claim else await steering_pull(mode=mode)
+            response = await self.api.steering_pull(mode=mode, claim=claim)
         except PermissionDeniedError:
             return []
         except Exception:

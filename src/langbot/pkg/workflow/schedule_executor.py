@@ -141,7 +141,7 @@ class WorkflowScheduledExecutor:
                         raise PermissionError('Member sandbox unavailable')
                     scope = await self.member_sandbox(context, spec.sandbox_group)
                 else:
-                    _, scope = await resolve_schedule_plugin(self.ap, context, spec.sandbox_scope)
+                    scope = (await resolve_schedule_plugin(self.ap, context, spec.sandbox_scope)).sandbox_scope
             except PermissionError:
                 return ScheduledExecutionResult.failure(ErrorBucket.PERMISSION_DENIED, reason='sandbox_scope_denied')
             runtime = WorkflowRuntime(execution_context, sandbox_scope=scope)

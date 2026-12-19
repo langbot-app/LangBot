@@ -21,6 +21,25 @@ LangBot 长期记忆插件，采用双层记忆设计：
 - 提供 `!memory export` 命令，将当前会话范围内的 L1 画像导出为 JSON
 - 当存入带有 `correction` / `fact-update` / `clarification` 标签的新记忆时，会自动将相关旧记忆标记为 superseded
 
+## 智能体上下文
+
+LongTermMemory 插件设置中的**自动召回记忆**（`auto_recall_enabled`）默认开启。
+关闭后，智能体和聊天流水线都不再自动读取 L1 画像或检索 L2 情景记忆，已有记忆库无需重建。
+记忆库仍会从通用自动 RAG 中排除。已授权的 `recall_memory`、`remember` 和 `update_profile`
+仍可主动调用，候选记忆提炼和记忆整理各自沿用原有设置。
+
+请配套使用 Core、插件运行时和 SDK。给当前安装授予 `agent.context` 和 `agent.context.query`，允许智能体和 Runner 调用 `recall_memory`，并授予本次运行检索该记忆库的权限。对于已核实身份的聊天消息，插件会读取会话画像、说话人画像和相关情景记忆。聊天流水线继续使用 `PromptPreProcessing`。两条路径复用说话人排序、时间衰减、相对日期和更正提示。
+
+开启后，插件在每次智能体运行开始时最多自动召回一次。`AgentContextRequested` 返回内容连同插件添加的提示、边界标记和分隔符，合计最多 1,200 个 UTF-8 字节。放不下的记录整条跳过。该限制只适用于智能体自动上下文，运行期间仍可按需调用获授权的工具。
+
+### 小队派单
+
+1. 在记忆库配置嵌入模型，为参与的智能体绑定该记忆库并授予所需的知识库权限。清单声明了 `managed_knowledge: true`，即使关闭自动记忆召回，宿主也会从通用自动文档检索中排除该库。
+2. 给智能体小队授予 `schedule.create`、`schedule.sandbox` 和 `schedule.plugin_tools`。在 `delegated_plugin_tools` 按需加入 `langbot-team/LongTermMemory:remember` 和 `langbot-team/LongTermMemory:recall_memory`。为每位接单成员明确选中所需工具，并给其 Runner 授予 `plugin_tools`。
+3. 默认只有同一张卡的成员共享情景记忆。跨卡共享时，请在派单前给每张可信卡选择同一项目，把「记忆」设为「项目内共享」。沙箱可保持「仅此任务」，文件和进程各自隔离。只共享沙箱时，记忆仍按卡隔离。
+
+工具调用和自动召回都使用宿主核实的 `project_scope_id`，只读写该范围内的情景记忆，不读取个人画像。没有可信范围或记忆库授权的定时任务无法使用项目记忆。
+
 ## 整体设计
 
 这个插件的目标不是做一个“把所有历史对话都塞进上下文”的记忆系统，而是把长期记忆拆成两层，分别处理“稳定事实”和“具体经历”：

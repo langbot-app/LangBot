@@ -94,6 +94,7 @@ spec:
 | `langbot.info` | `get_langbot_version` | `resource.view` | 只读 | 插件专用 |
 | `bot.read` | `get_bots`、`get_bot_info` | `resource.view` | 只读 | 等同于 `bot.list`, `bot.get` |
 | `agent.context` | `AgentContextRequested` | `resource.manage`, `runtime.operate` | 仅本轮对话补充智能体上下文，必须显式授权。 | 插件专用 |
+| `agent.context.query` | `AgentContextRequested` | `resource.manage`, `runtime.operate` | 声明的工具和触发范围匹配时，允许读取本轮检索文本。需另行授权。 | 插件专用 |
 | `bot.message.send` | `send_message` | `runtime.operate` | 可以给用户和群组发消息 | 等同于 `bot.message.send` |
 | `bot.platform_api` | `call_platform_api` | `runtime.operate`、`resource.manage` | **危险**：直接调用 IM 平台原生接口 | 插件专用 |
 | `models.read` | `get_llm_models` | `resource.view` | 只读 | 等同于 `model.llm.list` |
@@ -108,11 +109,14 @@ spec:
 | `mcp` | 对 MCP 工具调用 `call_tool` | `runtime.operate` | **危险**：运行 MCP 工具 | 插件专用 |
 | `sandbox` | `get_box_status`、`list_boxes`、`acquire_box`，以及对沙盒工具调用 `call_tool` | `runtime.operate` | **危险**：在沙盒中执行代码 | 插件专用 |
 | `schedule.sandbox` | 通过 `schedule.create` 调度智能体 | `runtime.operate` | **危险**。插件可以请求智能体在隔离沙箱中使用已获授权的内置工具。插件本身不会获得直接访问沙箱的权限。 | 插件专用 |
+| `schedule.plugin_tools` | 独立 Agent 定时任务 | `runtime.operate` | **危险**。委托 Agent 使用其他插件提供的指定工具。需单独确认。 | 插件专用 |
 | `plugin.read` | `list_plugins_manifest`、`list_commands` | `resource.view` | 列出已安装的插件 | 等同于 `plugin.list`, `plugin.commands.list` |
 
 要让定时任务中的智能体共享文件，插件需分别申请 `schedule.create` 和 `schedule.sandbox`，并由成员授权。仅在任务之间可以安全共享文件和进程时，才使用相同的沙箱范围。每个智能体仍受自身工具配置限制，其运行器也需要 `sandbox` 权限。旧版兼容模式不会自动授予 `schedule.sandbox`。
 
 插件通过 `schedule.create` 创建独立 Agent 任务或带 `input_text` 的独立消息工作流时，可将 `action_spec.sandbox_scope` 设为稳定的本地标识，例如 `task:42`。使用 1 到 128 个英文字母、数字、点、下划线、连字符或冒号。直接调度 Agent 时，在 `requested_tools` 中按需列出 `exec`、`read`、`write`、`edit`、`glob`、`grep`。执行时会重新核对创建者和当前授权。工作流中的 Agent 节点沿用自己的工具选择。该标识不能指定聊天沙箱或其他插件安装实例的沙箱。
+
+自动确认不会新增 `agent.context.query` 或 `schedule.plugin_tools` 授权。提供方通过 `spec.permissions.agent_context` 声明[本轮上下文的检索条件](/zh/plugin/dev/components/event-listener#为智能体补充本轮上下文)，通过 `spec.permissions.scheduled_tools` 列出可供调度的工具。详见[在智能体定时任务中选择工具](/zh/plugin/dev/apis/workspace#在智能体定时任务中选择工具)。
 
 关于工具有两点需要注意。插件调用其他插件的工具时，那个工具按**它自己**安装的授权运行，而不是按你的授权。另外，能力是按工具来源分别检查的：只有 `plugin_tools` 并不能调用 MCP 工具或沙盒工具。
 
@@ -122,7 +126,7 @@ spec:
 
 在初始化向导中勾选自动授权，或从 Agent、聊天、知识库表单直接安装插件时，LangBot 会自动确认常规声明的权限。聊天和知识库迁移也采用此流程。自动确认保留 `['*']` 目录中已授予的有效操作，不会新增授权。成员权限不足时，安装任务会报告失败原因。
 
-需要手动确认时，在插件详情页打开 **插件权限**，选择要授予的项目，点击 **授权**。标记为 `opt_in: true` 的工作区操作默认未勾选，已授予的项目保留原选择。确认对话框会单独标出危险能力和发消息能力。
+需要手动确认时，在插件详情页打开 **插件权限**，选择要授予的项目，点击 **授权**。标记为 `opt_in: true` 的权限默认未勾选，已授予的项目保留原选择。确认对话框会单独标出危险能力和发消息能力。
 
 谁可以确认：
 

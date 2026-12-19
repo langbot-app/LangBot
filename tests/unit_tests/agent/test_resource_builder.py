@@ -12,6 +12,7 @@ from langbot.pkg.agent.runner.descriptor import RunnerDescriptor
 from langbot.pkg.agent.runner.binding_resolver import AgentBindingResolver
 from langbot.pkg.agent.runner.query_entry_adapter import QueryEntryAdapter
 from langbot.pkg.agent.runner.resource_builder import AgentResourceBuilder
+from langbot.pkg.agent.runner.resource_policy import ResourcePolicyProjector
 from langbot.pkg.agent.runner.host_models import (
     AgentBinding,
     AgentEventEnvelope,
@@ -611,6 +612,48 @@ async def test_build_tools_materializes_independent_agent_all_tools_policy(app):
         include_skill_authoring=True,
         include_mcp_resource_tools=True,
     )
+
+
+@pytest.mark.asyncio
+async def test_agent_dynamic_catalog_applies_exclusions_each_run_and_preserves_platform_grants(app):
+    policy = ResourcePolicyProjector.from_agent_config(
+        {'excluded_tools': ['skip', 'event_reply']}, {}, allowed_platform_tool_names=['event_reply']
+    )
+    binding = AgentBinding(
+        binding_id='agent-binding',
+        scope=BindingScope(scope_type='agent', scope_id='agent-1'),
+        runner_id=RUNNER_ID,
+        resource_policy=policy,
+    )
+    event = AgentEventEnvelope(
+        event_id='platform-event',
+        event_type='message.received',
+        source='platform',
+        bot_id='bot-1',
+        input=AgentInput(text='hello'),
+        delivery=DeliveryContext(
+            surface='platform',
+            reply_target={'target_type': 'person', 'target_id': 'user-1'},
+            platform_capabilities={'supported_apis': ['send_message']},
+        ),
+    )
+    catalog = [{'name': 'existing', 'source': 'plugin', 'source_id': 'test/first'}]
+    app.tool_mgr.get_resolved_tool_catalog.return_value = catalog
+
+    async def run():
+        return await AgentResourceBuilder(app).build_resources_from_binding(
+            execution_context=TEST_CONTEXT,
+            event=event,
+            binding=binding,
+            descriptor=make_descriptor(capabilities={'tool_calling': True}),
+        )
+
+    first = await run()
+    catalog.extend({'name': name, 'source': 'plugin', 'source_id': 'test/second'} for name in ('new', 'skip'))
+    second = await run()
+    assert [tool['tool_name'] for tool in first['tools']] == ['existing', 'event_reply']
+    assert [tool['tool_name'] for tool in second['tools']] == ['existing', 'new', 'event_reply']
+    assert second['tools'][1]['source_id'] == 'test/second'
 
 
 @pytest.mark.asyncio

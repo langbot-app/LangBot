@@ -147,7 +147,9 @@ async def replay(case, streaming):
     api.invoke_llm_with_usage = invoke
     api.invoke_llm_stream_events = stream
     api.call_tool.side_effect = tool
-    api.ctx = SimpleNamespace(context=SimpleNamespace(available_apis=SimpleNamespace(steering_ack=True)))
+    api.ctx = SimpleNamespace(
+        context=SimpleNamespace(available_apis=SimpleNamespace(steering_pull=True, steering_ack=True))
+    )
     api.steering_pull.side_effect = pull
     api.steering_ack = ack
     if case == "cancel_at_delivery":

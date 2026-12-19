@@ -240,9 +240,11 @@ class ScheduleService:
             raise ValueError('action_type does not match action_spec.type')
         values['action_type'] = action_type
         values['action_spec_json'] = validated.model_dump(mode='json')
-        for field in ('sandbox_scope', 'sandbox_group'):
+        for field in ('sandbox_scope', 'sandbox_group', 'retrieval_query', 'memory_scope'):
             if values['action_spec_json'].get(field) is None:
                 values['action_spec_json'].pop(field, None)
+        if not values['action_spec_json'].get('requested_tool_sources'):
+            values['action_spec_json'].pop('requested_tool_sources', None)
         values.setdefault('name', '')
         if not values['name']:
             raise ValueError('name is required')

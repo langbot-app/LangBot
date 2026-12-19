@@ -4,7 +4,7 @@ import json
 import logging
 from typing import Any
 
-from store.recall import bounded_profile
+from store.recall import bounded_profile, episode_context
 
 from langbot_plugin.api.definition.components.tool.tool import Tool
 from langbot_plugin.api.entities.builtin.provider import session as provider_session
@@ -32,10 +32,10 @@ class RecallMemory(Tool):
             query_id,
             sorted(params.keys()),
         )
-        bot_uuid = session.bot_uuid or ""
-        session_key, user_key, kb_id, _isolation, config = await store.resolve_user_context(
-            session, bot_uuid
-        )
+        try:
+            session_key, user_key, kb_id, isolation, config = await episode_context(store, session)
+        except ValueError as exc:
+            return f"Error: {exc}"
 
         if not kb_id:
             return "Error: no memory knowledge base configured. Create one first."
@@ -132,6 +132,11 @@ class RecallMemory(Tool):
             )
         except ValueError as exc:
             return f"Error: {exc}"
+
+        if isolation == "project":
+            if not episodes:
+                return "No relevant memories found."
+            return json.dumps({"episodes": episodes}, ensure_ascii=False)
 
         session_profile = await store.load_session_profile(session_key)
         speaker_profile = await store.load_speaker_profile(session_key, str(session.sender_id or ""))

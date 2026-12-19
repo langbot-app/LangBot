@@ -104,6 +104,11 @@ import GuidedTour, {
   GuidedTourStep,
 } from '@/app/home/components/guided-tour/GuidedTour';
 import AgentApiToolPicker from './AgentApiToolPicker';
+import {
+  editHostToolPolicy,
+  hostToolSelection,
+  loadHostToolPolicy,
+} from './host-tool-policy';
 import WorkspaceOperationsPicker from '@/app/home/components/workspace-operations/WorkspaceOperationsPicker';
 import { collectSensitiveTools } from '@/app/home/components/sensitive-tools/SensitiveToolsWarning';
 import { operationsForRunner } from '@/app/home/components/workspace-operations/runner-operation-grants';
@@ -275,7 +280,6 @@ function AgentFormComponent(
   const [runnerInstallRecovering, setRunnerInstallRecovering] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
   const isSavingRef = useRef(false);
-  const loadedHostToolPolicyRef = useRef<string[] | undefined>(undefined);
   // Defaults apply to new choices in this editor only. Removing a base and
   // selecting it again must not silently restore a revoked write grant.
   const removedBases = useRef(new Set<string>());
@@ -293,7 +297,10 @@ function AgentFormComponent(
     allowed_platform_tools: z.array(z.string()),
     max_concurrent_runs: z.number().int().min(0).max(64),
     allow_reminders: z.boolean(),
-    allowed_tools: z.array(z.string()),
+    hostToolPolicy: z.object({
+      allowed_tools: z.array(z.string()).optional(),
+      excluded_tools: z.array(z.string()).optional(),
+    }),
     allowed_skills: z.array(z.string()).nullable(),
     allowed_workspace_operations: z.array(z.string()),
     editable_knowledge_base_uuids: z.array(z.string()),
@@ -314,7 +321,7 @@ function AgentFormComponent(
       allowed_platform_tools: [],
       max_concurrent_runs: 0,
       allow_reminders: true,
-      allowed_tools: [],
+      hostToolPolicy: {},
       allowed_skills: null,
       allowed_workspace_operations: [],
       editable_knowledge_base_uuids: [],
@@ -410,11 +417,6 @@ function AgentFormComponent(
           if (runner?.[KNOWLEDGE_LOOKUP] === false)
             lookupDisabled.current.add(id);
         }
-        const configuredHostTools = Array.isArray(config.allowed_tools)
-          ? config.allowed_tools.filter(
-              (name): name is string => typeof name === 'string',
-            )
-          : undefined;
         const configuredPlatformTools = Array.isArray(
           config.allowed_platform_tools,
         )
@@ -437,7 +439,6 @@ function AgentFormComponent(
               (pattern): pattern is string => typeof pattern === 'string',
             )
           : ['*'];
-        loadedHostToolPolicyRef.current = configuredHostTools;
         const loadedValues: FormValues = {
           basic: {
             name: agent.name ?? '',
@@ -460,8 +461,7 @@ function AgentFormComponent(
           }),
           max_concurrent_runs: config.max_concurrent_runs ?? 0,
           allow_reminders: config.allow_reminders !== false,
-          allowed_tools:
-            configuredHostTools ?? availableHostTools.map((tool) => tool.name),
+          hostToolPolicy: loadHostToolPolicy(config),
           allowed_skills: config.allowed_skills ?? null,
           allowed_workspace_operations: configuredWorkspaceOperations,
           editable_knowledge_base_uuids: selectedEditGrants(
@@ -597,6 +597,25 @@ function AgentFormComponent(
         .join('\n'),
   });
   const activeRunnerValues = runnerConfigValues?.[currentRunner] ?? {};
+  const hostPolicy = form.watch('hostToolPolicy');
+  const hostNames = hostTools.map((tool) => tool.name);
+  const hostSelection = hostToolSelection(
+    hostPolicy,
+    activeRunnerValues,
+    hostNames,
+  );
+  const selectHostTools = (
+    names: string[],
+    automatic = hostSelection.automatic,
+  ) =>
+    form.setValue(
+      'hostToolPolicy',
+      editHostToolPolicy(hostPolicy, hostNames, names, automatic),
+      {
+        shouldDirty: true,
+        shouldValidate: true,
+      },
+    );
   const missingRunnerFields = (activeRunnerStage?.config ?? []).filter(
     (field) =>
       field.required &&
@@ -888,6 +907,7 @@ function AgentFormComponent(
         allowed_platform_tools: values.allowed_platform_tools,
         max_concurrent_runs: values.max_concurrent_runs,
         allow_reminders: values.allow_reminders,
+        ...values.hostToolPolicy,
         allowed_skills: values.allowed_skills,
         allowed_workspace_operations: values.allowed_workspace_operations,
       };
@@ -896,11 +916,6 @@ function AgentFormComponent(
           values.editable_knowledge_base_uuids,
           values.runner_config[runner.id]?.['knowledge-bases'],
         );
-      }
-      if (hostToolCatalogAvailable) {
-        config.allowed_tools = values.allowed_tools;
-      } else if (loadedHostToolPolicyRef.current !== undefined) {
-        config.allowed_tools = loadedHostToolPolicyRef.current;
       }
       const agent: Partial<Agent> = {
         name: values.basic.name,
@@ -915,9 +930,6 @@ function AgentFormComponent(
       onSavingChange?.(true);
       try {
         await httpClient.updateAgent(agentId, agent);
-        if (hostToolCatalogAvailable) {
-          loadedHostToolPolicyRef.current = [...values.allowed_tools];
-        }
         savedSnapshotRef.current = submittedSnapshot;
         refreshDirty();
         onFinish(agent);
@@ -935,15 +947,7 @@ function AgentFormComponent(
         onSavingChange?.(false);
       }
     },
-    [
-      agentId,
-      hostToolCatalogAvailable,
-      isChatAgent,
-      onFinish,
-      onSavingChange,
-      refreshDirty,
-      t,
-    ],
+    [agentId, isChatAgent, onFinish, onSavingChange, refreshDirty, t],
   );
 
   const confirmAndSave = useCallback(
@@ -1231,7 +1235,7 @@ function AgentFormComponent(
                       label: t('agents.layout.hostTools'),
                       value: hostToolCatalogAvailable
                         ? toolCount(
-                            form.watch('allowed_tools').length,
+                            hostSelection.selected.length,
                             hostTools.length,
                           )
                         : '—',
@@ -1486,7 +1490,7 @@ function AgentFormComponent(
                       </label>
                       {(field.value?.length ?? skills.length) > 0 &&
                         hostToolCatalogAvailable &&
-                        !form.watch('allowed_tools').includes('activate') && (
+                        !hostSelection.selected.includes('activate') && (
                           <p className="text-xs text-muted-foreground">
                             {t('agents.layout.skillActivationHint')}
                           </p>
@@ -1535,6 +1539,29 @@ function AgentFormComponent(
                     </FormItem>
                   )}
                 />
+                <div className="space-y-1.5 rounded-lg border p-3">
+                  <label className="flex items-center justify-between gap-2 text-sm font-medium">
+                    {t('agents.followHostTools')}
+                    <Switch
+                      disabled={!hostToolCatalogAvailable}
+                      checked={hostSelection.automatic}
+                      onCheckedChange={(automatic) =>
+                        // A dynamic grant cannot implicitly authorize scheduled tools.
+                        selectHostTools(
+                          automatic ? hostSelection.selected : [],
+                          automatic,
+                        )
+                      }
+                    />
+                  </label>
+                  <p className="text-xs text-muted-foreground">
+                    {t(
+                      hostSelection.automatic
+                        ? 'agents.followHostToolsHint'
+                        : 'agents.manualHostToolsHint',
+                    )}
+                  </p>
+                </div>
                 <FormField
                   control={form.control}
                   name="allowed_platform_tools"
@@ -1545,13 +1572,8 @@ function AgentFormComponent(
                         platformValue={field.value}
                         onPlatformChange={field.onChange}
                         hostTools={hostTools}
-                        hostValue={form.watch('allowed_tools')}
-                        onHostChange={(value) =>
-                          form.setValue('allowed_tools', value, {
-                            shouldDirty: true,
-                            shouldValidate: true,
-                          })
-                        }
+                        hostValue={hostSelection.selected}
+                        onHostChange={selectHostTools}
                         platformCatalogAvailable={platformToolCatalogAvailable}
                         hostCatalogAvailable={hostToolCatalogAvailable}
                         scopes={OTHER_TOOL_SCOPES}

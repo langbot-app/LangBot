@@ -9,6 +9,8 @@ from __future__ import annotations
 import typing
 import pydantic
 
+from .turn_input import ScheduledTurn
+
 
 class InlineContextPolicy(pydantic.BaseModel):
     """Describes what context Host has inlined."""
@@ -120,6 +122,18 @@ class ContextAccess(pydantic.BaseModel):
     conversation_id: str | None = None
     """Current conversation ID."""
 
+    query_text: str | None = None
+    """Host-selected retrieval text. Empty disables lookup. None means an older Host."""
+
+    selected_knowledge_base_ids: list[str] | None = None
+    """Configured retrieval grants before automatic filtering. None keeps the original config."""
+
+    turn_references: list[str] = pydantic.Field(default_factory=list)
+    """Transient reference data for text Runners. Already included in get_prompt()."""
+
+    scheduled_task: ScheduledTurn | None = None
+    """Host projection. Explicit null disables legacy event interpretation."""
+
     thread_id: str | None = None
     """Current thread ID."""
 
@@ -144,3 +158,13 @@ class ContextAccess(pydantic.BaseModel):
         default_factory=ContextAPICapabilities
     )
     """What context APIs are available."""
+
+    @pydantic.model_serializer(mode="wrap")
+    def _serialize(self, handler):
+        # Keep an older Host distinct from an explicit denial on the wire.
+        payload = handler(self)
+        if "scheduled_task" not in self.model_fields_set:
+            payload.pop("scheduled_task", None)
+        elif self.scheduled_task is None:
+            payload["scheduled_task"] = None
+        return payload

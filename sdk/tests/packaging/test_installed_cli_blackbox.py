@@ -391,23 +391,36 @@ def test_installed_processor_scaffold_builds_and_executes(
         assert f"components/{directory}/{component_name}.yaml" in archive.namelist()
     script = f"""
 import asyncio
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
+from langbot_plugin.api.entities.builtin.runner import RunnerContext
 from components.{directory}.{component_name} import {class_name}
 
 async def main():
     component = {class_name}()
     await component.initialize()
-    api = SimpleNamespace(call_tool=AsyncMock(return_value={{"ok": True, "mock": True}}))
-    component.get_run_api = Mock(return_value=api)
-    ctx = SimpleNamespace(
-        run_id="tutorial", config={{}},
-        input=SimpleNamespace(to_text=lambda: "你好"),
-        event=SimpleNamespace(data={{"type": "group.member_joined", "member": {{"id": "one", "nickname": "Alice"}}}}),
-    )
-    results = [item async for item in component.run(ctx)]
-    assert sum(item.type == "run.completed" for item in results) == 1
-    assert results[-1].data["message"]["content"] == "Received: 你好"
+    handler = Mock()
+    handler.call_action = AsyncMock(return_value={{
+        "message": {{"role": "assistant", "content": "Model answer"}},
+        "usage": {{"prompt_tokens": 9, "completion_tokens": 2, "total_tokens": 11}},
+    }})
+    component.bind_runtime(plugin_runtime_handler=handler)
+    ctx = RunnerContext.model_validate({{
+        "run_id": "tutorial", "config": {{"model": "primary"}},
+        "event": {{"event_id": "demo", "event_type": "message.received", "source": "test"}},
+        "trigger": {{"type": "message.received"}},
+        "input": {{"text": "你好"}},
+        "context": {{"turn_references": ["Reference marker"]}},
+        "delivery": {{"surface": "pipeline"}},
+        "resources": {{"models": [{{"model_id": "primary", "operations": ["invoke"]}}]}},
+        "runtime": {{}},
+    }})
+    [event] = [item async for item in component.invoke(ctx)]
+    handler.call_action.assert_awaited_once()
+    [message] = handler.call_action.await_args.args[1]["messages"]
+    assert message["content"] == ctx.get_turn_input()
+    assert message["content"].count("Reference marker") == 1 and "你好" in message["content"]
+    assert event.type == "run.completed" and event.usage.total_tokens == 11
+    assert event.data["message"]["content"] == "Model answer"
 asyncio.run(main())
 """
     result = subprocess.run(

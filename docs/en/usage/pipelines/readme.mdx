@@ -70,6 +70,12 @@ You can [customize any variable through plugins](/en/plugin/dev/apis/common.html
 
 ![Dify Workflow Start Node Configuration](/images/zh/workshop/dify-service-api/dify_workflow_var.png)
 
+### Choose tools for an independent Agent
+
+Edit the Agent in Processors. With the default tool settings, each run picks up available tools that the Runner has permission to use, including tools from newly enabled plugins. In automatic mode, deselect a tool to exclude it while continuing to pick up new tools.
+
+To use a fixed list, switch to manual selection and select the tools you need. Leave the manual list empty to disable these tools. Existing manual selections are preserved. Platform actions have separate grants. Schedules and Agent Team assignments require explicit selections even when automatic mode is available for interactive runs.
+
 ### Set instructions for an Agent
 
 Open an Agent under **Processors** and choose a Runner that supports prompts. In **Preset instructions**, describe its role, working style and expected output. Use **Preview** to check Markdown, then save the Agent. A task brief can add requirements for one run.

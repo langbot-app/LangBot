@@ -251,6 +251,9 @@ def instance(request):
     create_test_directories(private)
     config = yaml.safe_load(config_path.read_text())
     config['api']['host'] = '127.0.0.1'
+    if getattr(request, 'param', None) in ('team-memory', 'team-memory-pc'):
+        config['box'].update(enabled=True, backend='docker')
+        config['box']['local'].update(profile='offline', image='python:3.12-alpine')
     if getattr(request, 'param', None) in ('tombstone', 'recent-monitoring'):
         config['plugin']['tombstone'] = {'enabled': True, 'dry_run': False}
     config['system']['jwt']['secret'] = secrets.token_urlsafe(32)
@@ -292,6 +295,11 @@ def instance(request):
     command = [sys.executable, '-m', 'langbot']
     if getattr(request, 'param', None) in ('tombstone', 'recent-monitoring'):
         command = [sys.executable, str(ROOT / 'tests/fixtures/tombstone_instance.py')]
+    elif getattr(request, 'param', None) in ('agent-team', 'team-memory', 'team-memory-pc'):
+        # This plugin declares scheduling permissions from the coordinated SDK checkout.
+        environment['PYTHONPATH'] += os.pathsep + str(ROOT / 'sdk/src')
+        if request.param == 'agent-team':
+            command = [sys.executable, str(ROOT / 'tests/manual/fixtures/agent_team_instance.py')]
     metadata = {
         'command': command,
         'ports': ports,

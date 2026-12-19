@@ -4,11 +4,9 @@ import asyncio
 import json
 import logging
 import re
-from inspect import signature
 from string import Formatter
 
 from langbot_plugin.api.entities.builtin.provider.message import ContentElement
-from langbot_plugin.api.entities.builtin.runner.context import RunnerContext
 from langbot_plugin.api.entities.builtin.runner.errors import AgentAPIException
 
 from .agent_core.types import NonRetryableToolError
@@ -97,7 +95,7 @@ class LocalAgentBox:
                 raise NonRetryableToolError(str(exc)) from exc
             except Exception as exc:
                 error = exc.error.model_dump() if isinstance(exc, AgentAPIException) else {}
-                # SDK 0.7.13's relay retains the versioned frame in message text.
+                # A remote Box can relay the versioned frame in message text.
                 frame = re.fullmatch(
                     r"(?:(?:ActionCallError|BoxExportError|BoxValidationError): )*LANGBOT_EXPORT_V1:(\{.*\})",
                     str(exc)[:16384],
@@ -111,7 +109,7 @@ class LocalAgentBox:
                 if isinstance(error, dict) and error.get("code") == "box.export.invalid_response":
                     raise NonRetryableToolError(str(error.get("message", exc))) from exc
                 if isinstance(error, dict) and str(error.get("code", "")).startswith("box.export.") and not frame:
-                    # Newer SDKs deliver the export diagnostics as a structured
+                    # The Host can also deliver the export diagnostics as a structured
                     # error; restore the versioned frame so the model still sees
                     # the limits and retained files it needs to repair the export.
                     raise RuntimeError("LANGBOT_EXPORT_V1:" + json.dumps(error, ensure_ascii=False)) from exc
@@ -165,10 +163,6 @@ class LocalAgentBox:
         )
 
     async def _prepare(self):
-        if "paths" not in signature(RunnerContext.export_box_files).parameters:
-            raise RuntimeError(
-                "Explicit file export requires a matching Core and Plugin Runtime SDK; upgrade them together."
-            )
         status = await self.api.get_box_status()
         if not status.available:
             raise RuntimeError(status.reason or "Box is unavailable")
