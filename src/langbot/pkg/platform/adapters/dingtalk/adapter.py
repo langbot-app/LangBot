@@ -302,11 +302,20 @@ class DingTalkAdapter(DingTalkAPIMixin, abstract_platform_adapter.AbstractPlatfo
         card_instance, card_instance_id = self.card_instance_id_dict[message_id]
         if not content and bot_message.content:
             content = bot_message.content
+        last_texts = getattr(self, '_card_last_texts', None)
+        if last_texts is None:
+            self._card_last_texts = last_texts = {}
         if content:
             await self.bot.send_card_message(card_instance, card_instance_id, content, is_final)
+            last_texts[message_id] = content
+        elif is_final:
+            # A final chunk without text (attachments only, or a run with no
+            # output) must still end the card's loading state.
+            await self.bot.send_card_message(card_instance, card_instance_id, last_texts.get(message_id, ''), True)
         if is_final and bot_message.tool_calls is None:
             self.card_instance_id_dict.pop(message_id)
             last_updates.pop(message_id, None)
+            last_texts.pop(message_id, None)
             await self._send_attachments(message, message_source.source_platform_object.incoming_message)
 
     async def create_message_card(self, message_id, event):
@@ -314,6 +323,7 @@ class DingTalkAdapter(DingTalkAPIMixin, abstract_platform_adapter.AbstractPlatfo
             oldest_id = next(iter(self.card_instance_id_dict))
             self.card_instance_id_dict.pop(oldest_id, None)
             getattr(self, '_card_last_updates', {}).pop(oldest_id, None)
+            getattr(self, '_card_last_texts', {}).pop(oldest_id, None)
         incoming_message = event.source_platform_object.incoming_message
         card_instance, card_instance_id = await self.bot.create_and_card(incoming_message)
         self.card_instance_id_dict[message_id] = (card_instance, card_instance_id)
