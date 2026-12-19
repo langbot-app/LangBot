@@ -2679,7 +2679,9 @@ class MonitoringService(ExecutionDetailsMixin):
         async with self.ap.persistence_mgr.tenant_uow(workspace):
             if not await self._has_session(workspace, bot_id, session_id):
                 raise LookupError('Session not found')
-        await self.ap.bot_service.send_message(context, bot_id, target_type, target_id, [{'type': 'Plain', 'text': text}])
+        await self.ap.bot_service.send_message(
+            context, bot_id, target_type, target_id, [{'type': 'Plain', 'text': text}]
+        )
 
     async def _has_session(self, workspace: str, bot_id: str, session_id: str) -> bool:
         execute = self.ap.persistence_mgr.execute_async
