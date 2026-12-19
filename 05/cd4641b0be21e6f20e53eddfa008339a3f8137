@@ -1,0 +1,70 @@
+dev-docs/evaluation/2026-12-19-swe-strategy/summary.json
+  s_ae221d35c515cb::t_de5bfb6e308add 1-1107
+dev-docs/evaluation/2026-12-19-swe-strategy/SELF.md
+  s_ae221d35c515cb::t_9ee4356685845f 1-42
+dev-docs/evaluation/2026-12-19-swe-strategy/SHA256SUMS
+  s_ae221d35c515cb::t_de5bfb6e308add 1-8
+dev-docs/evaluation/2026-12-19-swe-strategy/trials.json
+  s_ae221d35c515cb::t_de5bfb6e308add 1-33018
+dev-docs/evaluation/2026-12-19-swe-strategy/pairs.json
+  s_ae221d35c515cb::t_de5bfb6e308add 1-11090
+dev-docs/evaluation/2026-12-19-swe-strategy/trials.csv
+  s_ae221d35c515cb::t_de5bfb6e308add 1-25
+tools/evaluation/swe_self_visibility.py
+  s_ae221d35c515cb::t_e53bff737987b9 49,51-52,54,56-61,63-68,72,81,83-94,97,99-104,108-113,115-119,122-126,128-133,135-142,144-178,188-200,205-229,231-282,287-309,312-316
+  s_ae221d35c515cb::t_15f172bb10ad60 1-48,50,53,55,62,69-71,73-80,82,95-96,98,105-107,114,120-121,127,134,143,179-187,201-204,230,283-286,310-311
+dev-docs/evaluation/2026-12-19-swe-strategy/other-attempts.json
+  s_ae221d35c515cb::t_de5bfb6e308add 1-2231
+tools/tests/test_swe_self_visibility.py
+  s_ae221d35c515cb::t_408c30b3731988 1-9,12-13,16-17,20-22,24,32-37,47,49-53,63-65,68-69
+  s_ae221d35c515cb::t_5ca28caec2b13e 10-11,14-15,18-19,23,25-31,38-46,48,54-62,66-67
+dev-docs/evaluation/2026-12-19-swe-strategy/historical-reference.csv
+  s_ae221d35c515cb::t_de5bfb6e308add 1-10
+dev-docs/evaluation/2026-12-19-swe-strategy/historical-reference.json
+  s_ae221d35c515cb::t_de5bfb6e308add 2-7,9-12,15-17,19-23,29-30,35-36,41-64,66-73,76-79,81-117,119-125,127-135,137-170,172-176,180,185-186,189-192,194-198,202,207-208,211-214,216-220,224,229-230,233-240,242-253,255-259,261-268,271-274,276-278,281-290,292-338,340-359,361-367,369-375,377-383,385-435,437-438,441,444-445,450-451,454-457,459-463,466-467,472-473,476-479,481-485,488-489,494-495,498-515,517-519,524-526,528-530,535-552,554-556,561-563,565-567,572-584,586-588,593-595,597-599,604-611,613-620,624-626,631-14234
+  s_ae221d35c515cb::t_dfbb202c8f31e8 1,8,13-14,18,24-28,31-34,37-40,65,74-75,80,118,126,136,171,177-179,181-184,187-188,193,199-201,203-206,209-210,215,221-223,225-228,231-232,241,254,260,269-270,275,279-280,291,339,360,368,376,384,436,439-440,442-443,446-449,452-453,458,464-465,468-471,474-475,480,486-487,490-493,496-497,516,520-523,527,531-534,553,557-560,564,568-571,585,589-592,596,600-603,612,621-623,627-630
+dev-docs/evaluation/2026-12-19-swe-strategy/self-visibility.json
+  s_ae221d35c515cb::t_da6397e614b209 1-557
+dev-docs/evaluation/2026-12-19-swe-steering/REPRODUCE.md
+  s_e34f9e031ec474::t_3e19e3ef945342 1-40
+dev-docs/evaluation/2026-12-19-swe-steering/SHA256SUMS
+  s_ae221d35c515cb::t_454c5f368be6e2 1-5
+dev-docs/evaluation/2026-12-19-swe-steering/other-attempts.json
+  s_e34f9e031ec474::t_d0f24811f3eb51 1
+dev-docs/evaluation/2026-12-19-swe-steering/pairs.json
+  s_e34f9e031ec474::t_aa2d2764213f2f 1-1043
+dev-docs/evaluation/2026-12-19-swe-steering/summary.json
+  s_e34f9e031ec474::t_e328b0e109c299 1-381
+dev-docs/evaluation/2026-12-19-swe-steering/trials.csv
+  s_e34f9e031ec474::t_3c4015f95e25f9 1-7
+dev-docs/evaluation/2026-12-19-swe-steering/trials.json
+  s_e34f9e031ec474::t_b14143f6fd2cdb 1-8851
+dev-docs/evaluation/2026-12-19-swe-strategy/REPRODUCE.md
+  s_e34f9e031ec474::t_2b13c0ee0b27de 1-59
+dev-docs/evaluation/2026-12-19-swe-strategy/historical-pairs.json
+  s_ae221d35c515cb::t_2c735d23f88ee4 1-3698
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "05cd4641b0be21e6f20e53eddfa008339a3f8137",
+  "prompts": {},
+  "sessions": {
+    "s_ae221d35c515cb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28c47-2817-7f61-a7af-a797868fb1a9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    },
+    "s_e34f9e031ec474": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28d04-eff2-7f73-a005-c8500ede84c2",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
