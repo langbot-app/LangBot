@@ -1,0 +1,62 @@
+scripts/gates/module_graph.json
+  s_21f71a615feb90::t_e344540c735de4 894
+src/langbot/pkg/i18n/locales/zh_Hans.json
+  s_21f71a615feb90::t_dbe6846813f954 207-209
+docs/ja/usage/workflows.mdx
+  s_21f71a615feb90::t_e15c6ddc67ab4e 197
+docs/en/usage/workflows.mdx
+  s_21f71a615feb90::t_e15c6ddc67ab4e 197
+src/langbot/pkg/i18n/locales/vi_VN.json
+  s_21f71a615feb90::t_a4fa958f9b7194 207-209
+src/langbot/pkg/i18n/locales/en_US.json
+  s_21f71a615feb90::t_37e7b5da564f08 207-209
+docs/zh/usage/workflows.mdx
+  s_21f71a615feb90::t_e15c6ddc67ab4e 197
+src/langbot/pkg/i18n/locales/th_TH.json
+  s_21f71a615feb90::t_808fb3c1f416fe 207-209
+tests/unit_tests/workflow/test_flow.py
+  s_21f71a615feb90::t_0d50916a7b67cd 6,8,23-58
+  s_21f71a615feb90::t_d511250a7439e7 59-60
+src/langbot/pkg/i18n/locales/zh_Hant.json
+  s_21f71a615feb90::t_cb6290120a89df 207-209
+src/langbot/pkg/i18n/locales/ja_JP.json
+  s_21f71a615feb90::t_60e6beca9d10d9 207-209
+src/langbot/pkg/workflow/operations.py
+  s_21f71a615feb90::t_e15c6ddc67ab4e 9,12,49-55
+src/langbot/pkg/i18n/locales/es_ES.json
+  s_21f71a615feb90::t_7c719360a60653 207-209
+src/langbot/pkg/i18n/locales/ru_RU.json
+  s_21f71a615feb90::t_d9b11bc4e7f416 207-209
+src/langbot/pkg/i18n/locales/pt_BR.json
+  s_21f71a615feb90::t_dfc83a86263602 207-209
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "f30d223ece5407efbf534c47aed549ccc295d269",
+  "prompts": {},
+  "sessions": {
+    "s_21f71a615feb90": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2830a-215c-79e3-9a7e-e7738ddb53f9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0d50916a7b67cd": 4,
+    "t_37e7b5da564f08": 4,
+    "t_60e6beca9d10d9": 4,
+    "t_7c719360a60653": 4,
+    "t_808fb3c1f416fe": 4,
+    "t_a4fa958f9b7194": 4,
+    "t_cb6290120a89df": 4,
+    "t_d9b11bc4e7f416": 4,
+    "t_dbe6846813f954": 4,
+    "t_dfc83a86263602": 4,
+    "t_e15c6ddc67ab4e": 4,
+    "t_e344540c735de4": 4
+  }
+}

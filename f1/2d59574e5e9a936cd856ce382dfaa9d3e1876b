@@ -1,0 +1,22 @@
+.github/workflows/opensandbox-mixload.yml
+  s_e27ad828acf609::t_8789030c0a391a 119-120,122-126
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "f12d59574e5e9a936cd856ce382dfaa9d3e1876b",
+  "prompts": {},
+  "sessions": {
+    "s_e27ad828acf609": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27775-15f6-7c02-b5c5-8211c1688fc4",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_8789030c0a391a": 21
+  }
+}

@@ -1,0 +1,477 @@
+tools/runners/endurance_baseline.py
+  s_21f71a615feb90::t_36d979a0cd7a02 5,78-79
+.github/workflows/daily-endurance.yml
+  s_21f71a615feb90::t_36d979a0cd7a02 1159,1221,1238,1249-1255
+tools/docs/regression.md
+  s_21f71a615feb90::t_8a9d7db441febc 1039-1040,1078-1079,1084-1085
+tools/tests/test_endurance_baseline.py
+  s_21f71a615feb90::t_d77acf86b6df6e 521-524
+  s_21f71a615feb90::t_579b3b048fb683 172-188,475-481
+  s_21f71a615feb90::t_8a9d7db441febc 501-520,525-530
+tools/capabilities/endurance_baseline.py
+  s_21f71a615feb90::t_36d979a0cd7a02 174-177
+.github/workflows/opensandbox-mixload.yml
+  s_21f71a615feb90::t_d4766cc82eb062 197-206
+.github/workflows/run-tests.yml
+  s_21f71a615feb90::t_4f532f04145569 131-133,400-408,419-421,613-615
+ARCHITECTURE.md
+  s_21f71a615feb90::t_bd7029c8bbf190 196-201,205,223-232
+dev-docs/formal/box/BoxE2BRecovery.tla
+  s_21f71a615feb90::t_f3c495c2c457d6 1-91
+dev-docs/formal/box/BoxE2BRecovery_buggy.cfg
+  s_21f71a615feb90::t_fc4168727c77fe 1-8
+dev-docs/formal/box/BoxE2BRecovery_fixed.cfg
+  s_21f71a615feb90::t_f013b6f87253fb 1-8
+dev-docs/formal/box/BoxE2BRecovery_unsafe_mutant.cfg
+  s_21f71a615feb90::t_404c8852485799 1-8
+dev-docs/formal/box/BoxGenerationFence.tla
+  s_21f71a615feb90::t_b858e477e4abca 1-118
+dev-docs/formal/box/BoxGenerationFence_buggy.cfg
+  s_21f71a615feb90::t_8f24e2786ac0b0 1-10
+dev-docs/formal/box/BoxGenerationFence_fixed.cfg
+  s_21f71a615feb90::t_6aeba7079d7036 1-10
+dev-docs/formal/box/BoxGenerationFence_unsafe_mutant.cfg
+  s_21f71a615feb90::t_0c56e771117843 1-10
+dev-docs/formal/box/BoxManagedHold.tla
+  s_21f71a615feb90::t_fb7f4e2289a083 1-114
+dev-docs/formal/box/BoxManagedHold_buggy.cfg
+  s_21f71a615feb90::t_fe10607a37e7a1 1-7
+dev-docs/formal/box/BoxManagedHold_fixed.cfg
+  s_21f71a615feb90::t_226063f724b318 1-7
+dev-docs/formal/box/BoxManagedHold_unsafe_mutant.cfg
+  s_21f71a615feb90::t_d9ee468c14825e 1-7
+dev-docs/formal/box/BoxSessionCapacity.tla
+  s_21f71a615feb90::t_a0ee6c84bfae39 1-133
+dev-docs/formal/box/BoxSessionCapacity_buggy.cfg
+  s_21f71a615feb90::t_3cad49fff5ea22 1-11
+dev-docs/formal/box/BoxSessionCapacity_fixed.cfg
+  s_21f71a615feb90::t_8ae9c568b1ee0e 1-11
+dev-docs/formal/box/BoxSessionCapacity_unsafe_mutant.cfg
+  s_21f71a615feb90::t_8fb3679d657a64 1-11
+dev-docs/formal/box/README.md
+  s_21f71a615feb90::t_4c48b726c63f54 1-21
+dev-docs/formal/box/run_tlc.sh
+  s_21f71a615feb90::t_3a6b6674c9ef70 1-47
+dev-docs/review/box-architecture.md
+  s_21f71a615feb90::t_54ee8e8097f461 10-15,30-31,48-52,362,367-369,436,446-449
+dev-docs/review/box-test-coverage.md
+  s_21f71a615feb90::t_8f7b2429210cdd 3-114
+docs/en/insight/troubleshooting.mdx
+  s_21f71a615feb90::t_dbfc4a331f0be9 3,6,260-278
+docs/en/usage/pipelines/readme.mdx
+  s_21f71a615feb90::t_0defc3d9266b6e 78
+docs/en/usage/sandbox/readme.mdx
+  s_21f71a615feb90::t_b49b491d0ba483 127
+docs/en/usage/workflows.mdx
+  s_21f71a615feb90::t_15b0d9dfdbdbd8 197
+docs/ja/insight/troubleshooting.mdx
+  s_21f71a615feb90::t_b3a405c8809475 3,6,260-278
+docs/ja/usage/pipelines/readme.mdx
+  s_21f71a615feb90::t_d52887b1331e87 78
+docs/ja/usage/sandbox/readme.mdx
+  s_21f71a615feb90::t_5dfa984da096c3 127
+docs/ja/usage/workflows.mdx
+  s_21f71a615feb90::t_581bee676f2e83 197
+docs/zh/insight/troubleshooting.mdx
+  s_21f71a615feb90::t_639b726bc940fd 3,6,260-278
+docs/zh/usage/pipelines/readme.mdx
+  s_21f71a615feb90::t_0be4e4891a23d1 79
+docs/zh/usage/sandbox/readme.mdx
+  s_21f71a615feb90::t_7753b1912b8ae1 127
+docs/zh/usage/workflows.mdx
+  s_21f71a615feb90::t_b20992dae6fbb8 197
+plugins/README.md
+  s_21f71a615feb90::t_3d8c2c3a6f34e8 70
+plugins/Runner/LocalAgent/pkg/agent_core/langbot.py
+  s_21f71a615feb90::t_267d538641286e 468,538-567
+plugins/Runner/LocalAgent/pkg/agent_core/loop.py
+  s_21f71a615feb90::t_2ce11ccf01ace2 302-306
+plugins/Runner/LocalAgent/pkg/agent_core/types.py
+  s_21f71a615feb90::t_e08d408f7813f5 158-161
+plugins/Runner/LocalAgent/pkg/model_calling.py
+  s_21f71a615feb90::t_f958acd77840aa 18,20-21,110-122,171-174,184-203,217,231-233,236,247,336-338
+plugins/Runner/LocalAgent/tests/test_agent_core.py
+  s_21f71a615feb90::t_6882fe1a9ecd83 1541-1685
+plugins/Runner/LocalAgent/tests/test_model_calling.py
+  s_21f71a615feb90::t_0eada4c5a644bb 3-4,6-7,58-90
+plugins/Runner/LocalAgent/tests/test_sdk_runtime.py
+  s_21f71a615feb90::t_34f6c5b0bdfb3d 3-4,50,100-102,110,390-414
+plugins/Runner/LocalAgent/tests/test_stream_consumption.py
+  s_21f71a615feb90::t_530f4cf0cd2717 2,7-10,12,14-73
+plugins/Runner/uv.lock
+  s_21f71a615feb90::t_6c4040353951d3 773,1227
+plugins/catalog.json
+  s_21f71a615feb90::t_e9294af89a2d85 316-322
+plugins/misc/XmasHat/.gitignore
+  s_21f71a615feb90::t_ae81e6a5ba9f7f 1-4
+plugins/misc/XmasHat/README.md
+  s_21f71a615feb90::t_96372eec7ed3dc 1-87
+plugins/misc/XmasHat/SHARED_RUNTIME.md
+  s_21f71a615feb90::t_30f776cc240e2a 1-15
+plugins/misc/XmasHat/assets/icon.svg
+  s_21f71a615feb90::t_bc80f955711d3d 1
+plugins/misc/XmasHat/components/event_listener/xmas.py
+  s_21f71a615feb90::t_4f05430c112c49 1-315
+plugins/misc/XmasHat/components/event_listener/xmas.yaml
+  s_21f71a615feb90::t_f1ea8c6dd46b75 1-12
+plugins/misc/XmasHat/main.py
+  s_21f71a615feb90::t_9f43640d0a5f9b 1-10
+plugins/misc/XmasHat/manifest.yaml
+  s_21f71a615feb90::t_cf0f7a49fa300a 1-165
+plugins/misc/XmasHat/readme/README_zh_Hans.md
+  s_21f71a615feb90::t_d235d06eca3520 1-68
+plugins/misc/XmasHat/requirements.txt
+  s_21f71a615feb90::t_7e1e1e15b26cdd 1-2
+plugins/misc/XmasHat/tests/test_xmas.py
+  s_21f71a615feb90::t_c9da4bed2d17cc 1-232
+scripts/gates/module_graph.json
+  s_21f71a615feb90::t_893612df7137a9 894
+sdk/ARCHITECTURE.md
+  s_21f71a615feb90::t_1a6c92526c6449 243-247,609-614
+sdk/pyproject.toml
+  s_21f71a615feb90::t_b5d97d4b30702a 38
+sdk/src/langbot_plugin/api/entities/builtin/provider/message.py
+  s_21f71a615feb90::t_ff5bccb227e80d 131,251
+sdk/src/langbot_plugin/box/async_utils.py
+  s_21f71a615feb90::t_ea1ec45a5e0b39 1-74
+sdk/src/langbot_plugin/box/backend.py
+  s_21f71a615feb90::t_994ce208b4bfa7 24-27,39,68-79,88-118,146-148,360,392,409-439,441-445,535,537,539-541,543-547,549-550,581,595,858,870,1246-1248,1342-1348
+sdk/src/langbot_plugin/box/client.py
+  s_21f71a615feb90::t_6c851d16a7f0dc 19-23,26-34,36-44,61-63,69-73,210-215,217-235,247-251,261,301,303-315,327-331,336,363,369-370,408-410,445-447,748-749,751,758-759,840,853,855,860,884,887,889,891,902,911,915,920-921,944
+sdk/src/langbot_plugin/box/durable_workspaces.py
+  s_21f71a615feb90::t_ba38d08d173a1e 1-535
+sdk/src/langbot_plugin/box/e2b_backend.py
+  s_21f71a615feb90::t_e345fd04099d2f 24-27,30,40,187-192,493,655,659-661,868,1023,1126,1824-1828,1830,1839-1840,1843-1853,1871-1876
+sdk/src/langbot_plugin/box/e2b_recovery.py
+  s_21f71a615feb90::t_02f879aaca8003 78-94,121-123
+sdk/src/langbot_plugin/box/error_codec.py
+  s_21f71a615feb90::t_679addce171843 1-109
+sdk/src/langbot_plugin/box/errors.py
+  s_21f71a615feb90::t_7f351c719ae964 66-85
+sdk/src/langbot_plugin/box/host_backend.py
+  s_21f71a615feb90::t_10b11666040931 18,29,99-100,179-193,195-197,203
+sdk/src/langbot_plugin/box/managed_e2b_lifecycle.py
+  s_21f71a615feb90::t_4e7a7631e6ab11 1-272
+sdk/src/langbot_plugin/box/managed_recovery.py
+  s_21f71a615feb90::t_b129bd2c919a1f 30,60-67,224,227,270
+sdk/src/langbot_plugin/box/models.py
+  s_21f71a615feb90::t_ead0a01620ff2f 419-422,432-435,699
+sdk/src/langbot_plugin/box/nsjail_backend.py
+  s_21f71a615feb90::t_4b2569d9e1fe42 29,86-87,123-129,401-408,410,416-418
+sdk/src/langbot_plugin/box/opensandbox_backend.py
+  s_21f71a615feb90::t_680f24c8f57bd4 194-197
+sdk/src/langbot_plugin/box/protocol.py
+  s_21f71a615feb90::t_e8be2e7a38a9cc 1-75
+sdk/src/langbot_plugin/box/runtime.py
+  s_21f71a615feb90::t_a46195e01177e9 16,22,27-29,37,44,47-50,56,58,74,79-83,92,116-123,178-181,197,203,205-209,276-329,444,453-466,491,510,512,546,548,560-647,961,975,980,984,995,998,1001,1005,1012,1016,1020,1023,1026,1032,1039,1042,1050,1053,1058,1063,1069,1074,1079,1084,1089,1096,1099,1107,1110,1113,1116,1124,1130-1131,1140-1142,1188,1200-1205,1208-1226,1229-1267,1269-1270,1273,1275-1314,1331-1332,1335,1348,1350-1360,1372,1375,1389,1400,1405,1410,1412-1421,1423-1431,1441-1446,1449,1461-1468,1470,1472-1487,1489,1492-1493,1495-1543,1550,1576,1601-1606,1628,1642,1644-1645,1649,1729-1731,1740-1742,1751-1753,1756,1759,1761-1762,1764-1768,1774,1777,1782,1785,1788,1793,1805-1810,1822,1825,1841-1851,1861-1862,1872-1874,1879,1887-1889,1892,1897,1902,1905,1908,1915,1918,1928-1929,1940-1944,1948,1980-2001,2017,2019-2032,2037-2039,2042,2044-2045,2047-2048,2053-2055,2065,2081-2086,2274-2275,2302,2305,2308,2311,2318-2320,2327,2390-2391,2399,2435,2442-2461,2463-2464,2498,2505,2510,2515-2517,2522-2523,2533,2538-2539,2546-2548,2557
+sdk/src/langbot_plugin/box/runtime_admission.py
+  s_21f71a615feb90::t_073253873d6135 1-486
+sdk/src/langbot_plugin/box/runtime_diagnostics.py
+  s_21f71a615feb90::t_b57ccd14c464eb 1-537
+sdk/src/langbot_plugin/box/runtime_files.py
+  s_21f71a615feb90::t_f02a90dada11c4 1-866
+sdk/src/langbot_plugin/box/runtime_processes.py
+  s_21f71a615feb90::t_9cb8a8628c78a5 1-385
+sdk/src/langbot_plugin/box/server.py
+  s_21f71a615feb90::t_fab2b6ac5c2648 55,59,63,65-76,171,178-196,213-217,222,227-228,253,517-542,686-687,690,1149-1155,1157,1183-1195,1199-1201
+sdk/src/langbot_plugin/box/session_acquisition.py
+  s_21f71a615feb90::t_76d6e4da1a0ee6 1-1154
+sdk/src/langbot_plugin/box/start_recovery.py
+  s_21f71a615feb90::t_21f228a69018b1 1-41
+sdk/src/langbot_plugin/box/timeout_retirement.py
+  s_21f71a615feb90::t_ccf6cd4639d849 1-80
+sdk/src/langbot_plugin/box/usage_checkpoint.py
+  s_21f71a615feb90::t_22368e7fc2941d 1-68
+sdk/src/langbot_plugin/box/workspace_checkpoint.py
+  s_21f71a615feb90::t_a69f71324854d6 250,253-268
+sdk/src/langbot_plugin/runtime/io/controllers/stdio/client.py
+  s_21f71a615feb90::t_ac2cd64cb5022a 76,110-119,123-134,136-137
+sdk/src/langbot_plugin/runtime/io/handler.py
+  s_21f71a615feb90::t_168bfd0a99278d 1618-1626
+sdk/src/langbot_plugin/runtime/ops_metrics.py
+  s_21f71a615feb90::t_3a45fbe31fdb05 6-7,91,93,116,118,144-146,148-150,152-154,157-167
+sdk/src/langbot_plugin/runtime/plugin/mgr.py
+  s_21f71a615feb90::t_5a14c8ee859a79 5,92,114-124,1174-1183,1203-1204,1206,1233,1241-1243,1260-1275,1277-1278,1284-1285,1288-1309,1640-1666,1679-1681,1689-1690,1711-1712,1721-1722,1769-1772,1784-1791,1796,1804,1846-1847,1851-1858,1860-1866,1868,1921-1930,1940,1953-1988,2007-2008,2034-2036,2042-2046,2066,2068,2084,2088,2158-2160,2167-2168,2179-2181,2193-2194,2208-2209,2237-2243,2256-2257,2275,2527,2533,2535,2576,2578-2580,2592-2611,2630,2634
+sdk/src/langbot_plugin/runtime/plugin/restart_coordinator.py
+  s_21f71a615feb90::t_0ac48d1dbfbcf7 13-16,48-49,191-197,203-210,220-236,260-263,270,276,280,284-289,291-297,302-305,307-308,315,318-319,323-340,365
+sdk/src/langbot_plugin/runtime/plugin/worker_watchdog.py
+  s_21f71a615feb90::t_a537fb4e99f0a7 10-31,35-37,39-41,43-46,48-51,53-54,57,92
+sdk/src/langbot_plugin/utils/perf.py
+  s_21f71a615feb90::t_ca745fd3934c68 144-151,158,224-245
+sdk/tests/api/entities/builtin/test_provider_message.py
+  s_21f71a615feb90::t_7c90984e3e469f 131-136
+sdk/tests/box/lifecycle_model.py
+  s_21f71a615feb90::t_48bbe4ec4cae1c 1-227
+sdk/tests/box/test_admission.py
+  s_21f71a615feb90::t_8c9cbd568568ee 870-926
+sdk/tests/box/test_async_utils.py
+  s_21f71a615feb90::t_1bb557ad4cd529 1-77
+sdk/tests/box/test_backend.py
+  s_21f71a615feb90::t_39d695a71f9dc9 14,17,23,1401-1465
+sdk/tests/box/test_box_property_fuzz.py
+  s_21f71a615feb90::t_e1ce7892b240f1 1-189
+sdk/tests/box/test_box_runtime_hypothesis.py
+  s_21f71a615feb90::t_fe49a96813d732 1-314
+sdk/tests/box/test_client.py
+  s_21f71a615feb90::t_5e341f0f24473b 131-132,134,136,463,636,649-683
+sdk/tests/box/test_durable_workspace.py
+  s_21f71a615feb90::t_dc230ecec514d3 55-57,60,434,458,792,794
+sdk/tests/box/test_e2b_backend.py
+  s_21f71a615feb90::t_18a15e86b3621d 25,766-768
+sdk/tests/box/test_e2b_contracts_fake.py
+  s_21f71a615feb90::t_63092faf22972d 1-493
+sdk/tests/box/test_e2b_managed_http.py
+  s_21f71a615feb90::t_eacfd2094fa03f 8-9,21-39,41,43-56,59-61,64
+sdk/tests/box/test_e2b_pause_http.py
+  s_21f71a615feb90::t_7403c0cfa9da52 8-9,33-35,37-42,45
+sdk/tests/box/test_error_codec.py
+  s_21f71a615feb90::t_2e102aca1be5b0 1-145
+sdk/tests/box/test_file_chunk_negotiation.py
+  s_21f71a615feb90::t_71a4dc38f4c626 128,160-163,185,190-194,208-212,217-221
+sdk/tests/box/test_juicefs_workspace.py
+  s_21f71a615feb90::t_593579fe10b5c2 24,68-71
+sdk/tests/box/test_local_docker_start.py
+  s_21f71a615feb90::t_df780a6938e174 139-167
+sdk/tests/box/test_managed_e2b_recovery.py
+  s_21f71a615feb90::t_cb6463193a108f 7,9,16-19,27,35-148,150-327,331,352,370-372
+sdk/tests/box/test_network_workspace.py
+  s_21f71a615feb90::t_6d2487a3b61746 191
+sdk/tests/box/test_platform_usage.py
+  s_21f71a615feb90::t_4174808ec76950 407-489
+sdk/tests/box/test_protocol.py
+  s_21f71a615feb90::t_7be8b34bb8944b 1-93
+sdk/tests/box/test_runtime.py
+  s_21f71a615feb90::t_7e13493afac7f3 20,30,34,48,248-252,2287,2292,2540-2942
+sdk/tests/box/test_runtime_backend_boundaries.py
+  s_21f71a615feb90::t_30f5599f04ea3f 1-256
+sdk/tests/box/test_runtime_crash_recovery.py
+  s_21f71a615feb90::t_1da6139ddd9c9e 1-292
+sdk/tests/box/test_server.py
+  s_21f71a615feb90::t_ef092e2c9ca1d5 16,26,39,59,335-339,419-427,443,588-597,642-675,817,967-975,1006-1014,1022-1051,1893-1918
+sdk/tests/helpers/fake_e2b.py
+  s_21f71a615feb90::t_f0147adb7b959e 1-202
+sdk/tests/runtime/io/test_controllers.py
+  s_21f71a615feb90::t_d5e426744ef2ca 144-194
+sdk/tests/runtime/io/test_rpc_timing.py
+  s_21f71a615feb90::t_82c4eb823269e7 92-139
+sdk/tests/runtime/plugin/test_installation_manager.py
+  s_21f71a615feb90::t_a9dd0b2d9b98c9 274-500,555-596,982-1067,1202-1203,1241-1242,1258-1489,1891-2074,3168,3176-3221,3432,3434,3721-3807,3856,4272-4387,4543-4544
+sdk/tests/runtime/plugin/test_restart_coordinator.py
+  s_21f71a615feb90::t_5e2c574eb82554 338-489
+sdk/tests/runtime/test_ops_metrics.py
+  s_21f71a615feb90::t_a817847d9b17f6 103-108
+sdk/tests/test_worker_watchdog.py
+  s_21f71a615feb90::t_d0487e23c545d8 24-56,112-144
+sdk/tests/utils/test_perf_spans.py
+  s_21f71a615feb90::t_ec4aeaf0afe384 7-8,72-120
+src/langbot/pkg/api/application/execution.py
+  s_21f71a615feb90::t_ac338b12b03d0c 183-184,192,402-410,707
+src/langbot/pkg/api/http/controller/group.py
+  s_21f71a615feb90::t_f90ddfce12407f 23,328-330
+src/langbot/pkg/api/http/controller/groups/plugins.py
+  s_21f71a615feb90::t_33a1aae514782f 25,778
+src/langbot/pkg/box/agent_retention.py
+  s_21f71a615feb90::t_8e0f67aa19dc32 12,18,42,59,85,111
+src/langbot/pkg/box/agent_workspace.py
+  s_21f71a615feb90::t_8f775ad3d2db08 16-17,41,83
+src/langbot/pkg/box/artifacts.py
+  s_21f71a615feb90::t_4f0ff9af5196d8 1-182
+src/langbot/pkg/box/assistant.py
+  s_21f71a615feb90::t_bdbae6a9588949 27-28,112,157,194,225,256,277,296,390,461,469,510,533-535
+src/langbot/pkg/box/binding_recovery.py
+  s_21f71a615feb90::t_1fedcc112f95e3 1-108
+src/langbot/pkg/box/compat.py
+  s_21f71a615feb90::t_f201b251e1a866 1-38
+src/langbot/pkg/box/config.py
+  s_21f71a615feb90::t_2e44b8aed12eb1 1-53
+src/langbot/pkg/box/connection.py
+  s_21f71a615feb90::t_5fcef3f1ab2d6e 1-330
+src/langbot/pkg/box/connector.py
+  s_21f71a615feb90::t_33aebb27e245fb 18,33,134-138
+src/langbot/pkg/box/managed_turn.py
+  s_21f71a615feb90::t_f29c56a7e4b456 10,13,15,28,33,46-84,95,111-116,149,151-161,164-165
+src/langbot/pkg/box/policy.py
+  s_21f71a615feb90::t_948c89527998ba 1-931
+src/langbot/pkg/box/runner.py
+  s_21f71a615feb90::t_24be98a70c508f 6,15-16,46-49,51-52,58-67,230-231,234,236,242-243,317,418,456-458,479-484,486-539,543-544,587,591,593,647
+src/langbot/pkg/box/schedule_executor.py
+  s_21f71a615feb90::t_7d647bf60314c2 14-15,18,105-106,110,188,190-203,205,207,227-234
+src/langbot/pkg/box/service.py
+  s_21f71a615feb90::t_d2c76fe9048341 11,16,20,23-31,40,45,58-59,72-84,87-89,91-99,110-115,141,145,158-160,203,206,209,212,215,296,299,365,374,377,388-393,400-405,421-422,431-440,446-448,509-512,515,517,532-557,588,744,746-766,769-770,777-782,798-803,806,810,812-814,823,826,828-837,839,841-842,845-847,849-861,863-864,867-868,870-871,876,879,882,886,889,892,915,918,923,926,929,933,936,939,943,946,950,953,956,959,962,965,968,971,974,978,1002,1014-1020,1024,1035-1036,1040,1042-1043,1046,1258,1261,1264,1267,1270,1273,1276,1303,1306,1309,1312,1315,1340,1363-1372
+src/langbot/pkg/box/transfers.py
+  s_21f71a615feb90::t_8f6c462e12047e 1-543
+src/langbot/pkg/box/usage_reporting.py
+  s_21f71a615feb90::t_fa42a370c0022f 1-41
+src/langbot/pkg/box/workspace.py
+  s_21f71a615feb90::t_536af7c6514057 13-15,208
+src/langbot/pkg/i18n/locales/en_US.json
+  s_21f71a615feb90::t_f86a4b1eb28761 191,208-210,214-219
+src/langbot/pkg/i18n/locales/es_ES.json
+  s_21f71a615feb90::t_dd119e7ec649f9 191,208-210,214-219
+src/langbot/pkg/i18n/locales/ja_JP.json
+  s_21f71a615feb90::t_c20010165bf567 191,208-210,214-219
+src/langbot/pkg/i18n/locales/pt_BR.json
+  s_21f71a615feb90::t_b46addf7434248 191,208-210,214-219
+src/langbot/pkg/i18n/locales/ru_RU.json
+  s_21f71a615feb90::t_a286e3fff37303 191,208-210,214-219
+src/langbot/pkg/i18n/locales/th_TH.json
+  s_21f71a615feb90::t_c15b110464a972 191,208-210,214-219
+src/langbot/pkg/i18n/locales/vi_VN.json
+  s_21f71a615feb90::t_6ee22af2d8f860 191,208-210,214-219
+src/langbot/pkg/i18n/locales/zh_Hans.json
+  s_21f71a615feb90::t_7c9b3dd0098135 191,208-210,214-219
+src/langbot/pkg/i18n/locales/zh_Hant.json
+  s_21f71a615feb90::t_f1e25e65f035d4 191,208-210,214-219
+src/langbot/pkg/persistence/plugin_idle.py
+  s_21f71a615feb90::t_ccdc091e7a56ba 10,30-74
+src/langbot/pkg/persistence/write_admission.py
+  s_21f71a615feb90::t_0a0bde15b4a139 338-342
+src/langbot/pkg/pipeline/process/handlers/chat.py
+  s_21f71a615feb90::t_22d8077ed7501c 3,306-310
+src/langbot/pkg/platform/schedule_conversation.py
+  s_21f71a615feb90::t_fbca46d0130331 50-57,59-64,67-68,71-75
+src/langbot/pkg/plugin/connector.py
+  s_21f71a615feb90::t_6d0811c087cef0 36,1896
+src/langbot/pkg/plugin/handler.py
+  s_21f71a615feb90::t_781ddcb0e71347 55,180-193,1935-1950,2040-2049,2051-2065
+src/langbot/pkg/plugin/tombstone.py
+  s_21f71a615feb90::t_07fa97010d4641 4,13-21,31,148-149,161,165,260-275,287-292,326-331,335-353,356-366,385-388
+src/langbot/pkg/provider/modelmgr/requesters/litellmchat.py
+  s_21f71a615feb90::t_6b800aaa8c8737 1393-1406,1432-1435,1465-1473,1507-1516
+src/langbot/pkg/telemetry/usage.py
+  s_21f71a615feb90::t_22c772a732f513 89,94
+src/langbot/pkg/workflow/operations.py
+  s_21f71a615feb90::t_7613bbaed05890 9,12,49-55
+tests/e2e/test_codex_video_delivery.py
+  s_21f71a615feb90::t_0528aa56ec50d6 19,200-201,204-206,216-256,421,466
+tests/e2e/test_local_agent_content_policy.py
+  s_21f71a615feb90::t_5f8c4678540d8c 1-150
+tests/e2e/test_workflow_e2e.py
+  s_21f71a615feb90::t_3f4417c4c69b58 1141-1156
+tests/integration/box/test_backend_differential.py
+  s_21f71a615feb90::t_669cbdab568c42 1-230
+tests/integration/persistence/test_postgres_multi_instance_isolation.py
+  s_21f71a615feb90::t_e373c8e62a240e 494-500,502,508-535
+tests/integration/plugin/test_tombstone.py
+  s_21f71a615feb90::t_826366b434132f 1,25-30,105-115,131-135,145-157,160-176,178,191-192,198-291,293-348
+tests/unit_tests/agent/test_managed_box_turn.py
+  s_21f71a615feb90::t_4e83ea45388a3a 9,14,16,28-37,212-281,283-297,338-346,357,390-419,421-449,518-553
+tests/unit_tests/api/http/test_internal_error_responses.py
+  s_21f71a615feb90::t_a56e17a6b4bd9b 18,70-81,495-511
+tests/unit_tests/api/test_execution_application_api.py
+  s_21f71a615feb90::t_1c9fa0fd48a051 470
+tests/unit_tests/box/test_agent_retention.py
+  s_21f71a615feb90::t_227f31e2a5ebf2 5,10,13,16,22-28,65-108,173-176,187-231
+tests/unit_tests/box/test_assistant_sandbox_cleanup.py
+  s_21f71a615feb90::t_88918bba6c9715 159-168
+tests/unit_tests/box/test_box_admission.py
+  s_21f71a615feb90::t_663d80d86c467a 5,57,84,142-236,255
+tests/unit_tests/box/test_box_binding_concurrency.py
+  s_21f71a615feb90::t_9a28a85d382dcc 1-297
+tests/unit_tests/box/test_box_deployment_config.py
+  s_21f71a615feb90::t_5cc4639e2d4ee3 2,137-162
+tests/unit_tests/box/test_box_lifecycle_state_machine_hypothesis.py
+  s_21f71a615feb90::t_69af805fca4d46 15,265-266,269-272,274-275,277,279,282-299,301
+tests/unit_tests/box/test_box_rpc_error_compatibility.py
+  s_21f71a615feb90::t_85f16d66624895 1-296
+tests/unit_tests/box/test_box_sdk_boundaries.py
+  s_21f71a615feb90::t_46226349b0c091 1-60
+tests/unit_tests/box/test_box_service.py
+  s_21f71a615feb90::t_c30b45e4ab9251 20,438-476,1973-2051,2128-2168
+tests/unit_tests/box/test_e2b_turn_lifecycle.py
+  s_21f71a615feb90::t_e4a399a08d550b 4-5,7,11-19,22-23,25-26,30-31,101-190
+tests/unit_tests/box/test_network_file_transfer.py
+  s_21f71a615feb90::t_2c66c96703d414 575-576
+tests/unit_tests/box/test_outbox_export.py
+  s_21f71a615feb90::t_b20021afea097e 15-20,138-173
+tests/unit_tests/box/test_workspace_checkpoints.py
+  s_21f71a615feb90::t_010f1c64fbb726 372-376
+tests/unit_tests/persistence/test_write_admission.py
+  s_21f71a615feb90::t_102554b45b2878 15,312-313,317-332
+tests/unit_tests/pipeline/test_binding_guard.py
+  s_21f71a615feb90::t_9477769d3b232a 294-315
+tests/unit_tests/pipeline/test_chat_handler.py
+  s_21f71a615feb90::t_c2785850873ce1 274-302
+tests/unit_tests/platform/test_whatsapp_eba_adapter.py
+  s_21f71a615feb90::t_acc10bd4ac7f50 1383-1549
+tests/unit_tests/plugin/test_connector_reconcile.py
+  s_21f71a615feb90::t_1318a973dfa449 30,299-313
+tests/unit_tests/plugin/test_handler_actions.py
+  s_21f71a615feb90::t_457b533573c584 1656-1714
+tests/unit_tests/provider/test_litellm_content_policy_errors.py
+  s_21f71a615feb90::t_d75878c8e027f8 1-81
+tests/unit_tests/schedule/test_conversation_schedule.py
+  s_21f71a615feb90::t_5953301459fd36 80,87-88,333-389
+tests/unit_tests/workflow/test_flow.py
+  s_21f71a615feb90::t_20719fde3aea30 6,8,23-60
+tests/utils/box.py
+  s_21f71a615feb90::t_b7e7cfae4f8414 22,211-215
+tools/base/deterministic_clock.py
+  s_21f71a615feb90::t_58deabc08d87bb 1-21
+tools/base/deterministic_scheduler.py
+  s_21f71a615feb90::t_8b28e3abc86a40 1-88
+tools/capabilities/box/lifecycle_driver.py
+  s_21f71a615feb90::t_9945e76e279130 1-366
+tools/capabilities/traffic.py
+  s_21f71a615feb90::t_35376a8aba6d8a 247-254,258
+tools/cases/box/lifecycle_scenarios.py
+  s_21f71a615feb90::t_9bb1e4d0a8c2ed 1-74
+tools/runners/box_dst.py
+  s_21f71a615feb90::t_17a3203ee0899f 1-38
+tools/tests/test_box_dst.py
+  s_21f71a615feb90::t_62ea7ed8c227ee 1-118
+tools/tests/test_regression_load_ledger.py
+  s_21f71a615feb90::t_dd825b91d28fbb 253-272
+uv.lock
+  s_21f71a615feb90::t_8120e687c21d05 2,323,2384,3817,4209,4508-4511,4528-4531,4557,4659,4834,5890-5891,5949-5950,6056-6061,6158,6175,6352-6355
+web/src/app/home/components/home-sidebar/HomeSidebar.tsx
+  s_21f71a615feb90::t_0c255e1815a488 797-799,809,877
+web/src/app/home/workflows/editor/FlowCanvas.tsx
+  s_21f71a615feb90::t_cca1682cae9c35 84-104,257,273-293,438-460,869-870
+web/src/app/home/workflows/editor/FlowNode.tsx
+  s_21f71a615feb90::t_dba1c4c3084141 247-250,254
+web/src/app/home/workflows/editor/TestQuestion.tsx
+  s_21f71a615feb90::t_f33917270bc191 39,50,56
+web/src/app/home/workflows/editor/TestRunPanel.tsx
+  s_21f71a615feb90::t_552b356b981f4b 311
+web/src/app/home/workflows/lib/layout.ts
+  s_21f71a615feb90::t_0cb2318a0a1fb1 24-27,73,81,87,93,105,114-118,122-123,139-143
+web/src/app/infra/hooks/useBoxStatus.ts
+  s_21f71a615feb90::t_fc2c7b547232fc 1,19,25,27,30,32,34,39-54,63
+web/src/i18n/locales/es-ES.ts
+  s_21f71a615feb90::t_a933be0b42fd43 3696
+web/src/i18n/locales/vi-VN.ts
+  s_21f71a615feb90::t_a93ef95b0468d6 3620
+web/tests/e2e/crud-smoke.spec.ts
+  s_21f71a615feb90::t_9bc66e49a03c2d 404-430
+web/tests/e2e/fixtures/langbot-api.ts
+  s_21f71a615feb90::t_049245f9fca9ff 1539-1540,1572,1579,1625-1636,1638-1648
+web/tests/unit/locale-placeholders.test.mjs
+  s_21f71a615feb90::t_5084a492fcc5aa 1-42
+web/tests/unit/use-box-status.test.mjs
+  s_21f71a615feb90::t_b251d90192f06c 1-130
+web/tests/unit/workflow-graph.test.mjs
+  s_21f71a615feb90::t_5aa137db7f0ed0 192-259
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "41c0a626ef280fc3c5bd63086dabd4c2bac57ec3",
+  "prompts": {},
+  "sessions": {
+    "s_21f71a615feb90": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2830a-215c-79e3-9a7e-e7738ddb53f9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_36d979a0cd7a02": 8,
+    "t_579b3b048fb683": 8,
+    "t_8a9d7db441febc": 8,
+    "t_d77acf86b6df6e": 8
+  }
+}
