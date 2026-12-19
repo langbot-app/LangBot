@@ -1,0 +1,23 @@
+.github/workflows/daily-endurance.yml
+  s_4a215fe118f7a7::t_4ad561f3a874bc 1463,1465-1472,1480-1482
+tests/README.md
+  s_4a215fe118f7a7::t_bc99a39e12d108 30
+  s_4a215fe118f7a7::t_de73886b96d6c0 52-57
+  s_4a215fe118f7a7::t_a4f8be2b5cdc51 58
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "692536f3bdae9fb3ce86b8457a9f7359f49cc247",
+  "prompts": {},
+  "sessions": {
+    "s_4a215fe118f7a7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28c60-6eb0-7220-b854-3c44a00ae20b",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
