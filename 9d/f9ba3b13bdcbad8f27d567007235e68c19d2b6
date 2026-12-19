@@ -1,0 +1,29 @@
+dev-docs/evaluation/2026-12-19-swe-combination/SHA256SUMS
+  s_ae221d35c515cb::t_68836de8a36b4f 1-5
+dev-docs/evaluation/2026-12-19-swe-combination/other-attempts.json
+  s_ae221d35c515cb::t_b034b966408217 1
+dev-docs/evaluation/2026-12-19-swe-combination/pairs.json
+  s_ae221d35c515cb::t_7379b6b2c217ad 1-2126
+dev-docs/evaluation/2026-12-19-swe-combination/summary.json
+  s_ae221d35c515cb::t_4f41f9590d66c1 1-504
+dev-docs/evaluation/2026-12-19-swe-combination/trials.csv
+  s_ae221d35c515cb::t_d798ba450146f1 1-4
+dev-docs/evaluation/2026-12-19-swe-combination/trials.json
+  s_ae221d35c515cb::t_c6fc8c326277fd 1-5389
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "9df9ba3b13bdcbad8f27d567007235e68c19d2b6",
+  "prompts": {},
+  "sessions": {
+    "s_ae221d35c515cb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28c47-2817-7f61-a7af-a797868fb1a9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
