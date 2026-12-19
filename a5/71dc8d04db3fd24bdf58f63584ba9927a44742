@@ -1,0 +1,60 @@
+tools/tests/test_dev_image_digest.py
+  s_e34f9e031ec474::t_4c699f7934d85f 1-44,48-60,64-72
+  s_e34f9e031ec474::t_d73fc9c9092c3f 45-47,61-63
+.github/workflows/build-dev-image.yaml
+  s_e34f9e031ec474::t_87835e723e1455 98-105
+.github/workflows/test-dev-image.yaml
+  s_e34f9e031ec474::t_d35c184556ff42 19-22,25-26,30-32,34-42,44-46,48-60,66-70,73-76
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "a571dc8d04db3fd24bdf58f63584ba9927a44742",
+  "prompts": {},
+  "sessions": {
+    "s_e34f9e031ec474": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28d04-eff2-7f73-a005-c8500ede84c2",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0104e126a4b368": 9,
+    "t_01bcc063da30e1": 3,
+    "t_10657b099ccd13": 9,
+    "t_11e4ea59d13c77": 9,
+    "t_147ea3ef951e31": 9,
+    "t_1a0c77034e166f": 3,
+    "t_1d977f0a8d110f": 3,
+    "t_207644bbdc38de": 9,
+    "t_3e8db629186e92": 9,
+    "t_4276afd42f488b": 9,
+    "t_4c699f7934d85f": 3,
+    "t_4e8043e58a1986": 3,
+    "t_5d5d38b81a61c3": 3,
+    "t_6f9b1727d94b22": 3,
+    "t_72a01f15437b6f": 9,
+    "t_79fccdd630440d": 3,
+    "t_80bf90616a2175": 9,
+    "t_86bbab40393b27": 3,
+    "t_8a03c5401e227a": 3,
+    "t_9529c170145098": 3,
+    "t_9a35e6778a68d0": 3,
+    "t_a272e42dd75636": 9,
+    "t_a70699dfc15023": 3,
+    "t_a75ef8f0820043": 9,
+    "t_ac0726bd5c8e5f": 9,
+    "t_acb28731c5f521": 3,
+    "t_b196ed5a695063": 9,
+    "t_b19af260259edb": 9,
+    "t_ccaba29fd2be17": 3,
+    "t_cd156054e27516": 3,
+    "t_d73fc9c9092c3f": 3,
+    "t_e3bfbbeaa7c3b3": 3,
+    "t_ee35fb9158f90b": 3,
+    "t_f85b16a2187d10": 9
+  }
+}
