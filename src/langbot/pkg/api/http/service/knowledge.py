@@ -221,13 +221,11 @@ class KnowledgeService(KnowledgeDocumentService):
                         targets.add((kind, uuid))
                     yield {'kind': kind, 'uuid': uuid, 'name': name, **match}
 
-        async for uuid, name, graph, enabled in self._reference_sources(
-            context, Workflow, Workflow.graph, Workflow.is_enabled
-        ):
+        async for uuid, name, graph in self._reference_sources(context, Workflow, Workflow.graph):
             async for match in _workflow_references(graph, kb_uuid, runner_reference):
                 if match['relation'] == 'direct':
                     targets.add(('workflow', uuid))
-                yield {'kind': 'workflow', 'uuid': uuid, 'name': name, 'enabled': enabled, **match}
+                yield {'kind': 'workflow', 'uuid': uuid, 'name': name, **match}
 
         if not targets:
             return

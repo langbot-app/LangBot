@@ -568,7 +568,6 @@ async def test_saved_knowledge_references_cover_selected_runners_and_workflow_no
             uuid='flow',
             name='Flow',
             graph=graph,
-            is_enabled=False,
         )
     )
     await ap.persistence_mgr.execute_async(
@@ -595,11 +594,11 @@ async def test_saved_knowledge_references_cover_selected_runners_and_workflow_no
     rest = await service.list_knowledge_base_references(ctx, kb, offset=3)
     assert 'next_offset' not in rest and 'memory.secret' not in str(rest)
     inline, dynamic, missing, route = rest['rows']
-    assert (inline['node_id'], inline['runner_id'], inline['relation'], inline['enabled']) == (
+    assert 'enabled' not in inline
+    assert (inline['node_id'], inline['runner_id'], inline['relation']) == (
         'inline',
         runner_id,
         'direct',
-        False,
     )
     assert (dynamic['node_id'], dynamic['reason']) == ('dynamic', 'dynamic_target')
     assert (missing['node_id'], missing['reason']) == ('missing-runner', 'runner_unavailable')

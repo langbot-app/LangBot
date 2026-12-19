@@ -666,7 +666,7 @@ OPERATION_DOCS: dict[str, OperationDoc] = {
         description=(
             'Inspect selected Chat and independent Agent runners, current Workflow knowledge and inline Agent nodes, and Bot event '
             'routes in this Workspace. Unresolved runners and dynamic targets appear as uncertain rows. '
-            'Includes disabled routes and workflows. This paged configuration snapshot cannot establish runtime usage '
+            'Includes disabled Bot routes. This paged configuration snapshot cannot establish runtime usage '
             'or that removal is safe.'
         ),
         risk='read',
