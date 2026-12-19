@@ -1,0 +1,36 @@
+tests/unit_tests/telemetry/test_heartbeat.py
+  s_5b98d60dec1d7f::t_f734a1d5b54aef 53-55,207,222-244
+  s_5b98d60dec1d7f::t_c1579364ca7b93 44-52,56-57,199-206,208-221,289-290,330-331
+  s_5b98d60dec1d7f::t_44fec60b8cea8c 245
+dev-docs/architecture/usage-telemetry.md
+  s_5b98d60dec1d7f::t_79a1cde19b3e46 28-31,44
+src/langbot/pkg/core/heartbeat.py
+  s_5b98d60dec1d7f::t_36535ba3d84a47 29-36,80,88,118-134,137-142
+  s_5b98d60dec1d7f::t_f734a1d5b54aef 44-50,135-136
+  s_5b98d60dec1d7f::t_4ad0bc2d6b4e5c 143
+tests/integration/api/test_telemetry_heartbeat.py
+  s_5b98d60dec1d7f::t_3e24595165f508 77-86,119-120
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "cb87304c7b7249990bfc6b802d1cedd7ae243c93",
+  "prompts": {},
+  "sessions": {
+    "s_5b98d60dec1d7f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28c4a-ae1d-7ed3-b2b0-7ccaf19ea748",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_36535ba3d84a47": 2,
+    "t_3e24595165f508": 2,
+    "t_79a1cde19b3e46": 2,
+    "t_c1579364ca7b93": 2,
+    "t_f734a1d5b54aef": 2
+  }
+}
