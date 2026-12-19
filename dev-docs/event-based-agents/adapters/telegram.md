@@ -43,6 +43,8 @@ Telegram declares these EBA events:
 
 For `message.received`, the adapter converts `message_thread_id` to a string in `MessageReceivedEvent.thread_id` only when `is_topic_message` is true. Ordinary replies keep `thread_id=None` even if Telegram supplies `message_thread_id`.
 
+Session and reply routing share `pkg/platform/telegram_topics.py` with the legacy adapter. Ordinary group replies and General use the group ID for access checks. Actual topics use `<chat>#<thread>`. A visible channel post or a direct comment on it also keeps the thread for delivery, while the standard event field above still describes topics only. A nested reply without a visible channel post stays in the discussion group. Saved targets with a thread suffix keep their explicit destination.
+
 `platform.specific` is currently used for Telegram-only callback and chat-member update payloads that do not yet have a more specific common event type.
 
 ## Common APIs

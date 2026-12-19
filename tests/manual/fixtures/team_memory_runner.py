@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 import secrets
 
 from langbot_plugin.api.definition.components.runner.runner import Runner
@@ -30,27 +31,33 @@ class ProbeRunner(Runner):
             tools=sorted(tools),
             auto='CHECKPOINT-' in rendered,
             copies=rendered.count('CHECKPOINT-'),
+            recalled=[digest(item) for item in re.findall(r'CHECKPOINT-[a-f0-9]{32}', rendered)],
             profile='Speaker Profile' in rendered or 'Session Memory' in rendered,
         )
         try:
-            if mode in ('write', 'read', 'shared-write', 'shared-read'):
+            if mode in ('write', 'read'):
                 status = await ctx.api.get_box_status()
                 assert status.available and status.required_reuse_key, status
                 box = await ctx.api.acquire_box(status.required_reuse_key)
                 await ctx.bind_box(box.id)
                 result['box'] = box.id
                 file = '/workspace/team-test-proof'
+                nonce = secrets.token_hex(16)
                 cmd = (
-                    f'echo ONLY_CARD_A > {file} && cat {file}'
-                    if mode in ('write', 'shared-write')
-                    else f'if test -e {file}; then echo PRESENT; else echo ABSENT; fi'
+                    f'echo {nonce} > {file} && cat {file}'
+                    if mode == 'write'
+                    else f'if test -e {file}; then cat {file}; else echo ABSENT; fi'
                 )
                 check = await ctx.api.call_tool('exec', {'command': cmd})
                 if isinstance(check, str):
                     check = json.loads(check)
-                result['file'] = check['stdout'].strip()
                 assert check['exit_code'] == 0, check
-            if mode in ('write', 'shared-write'):
+                content = check['stdout'].strip()
+                assert content
+                if mode == 'write':
+                    assert content == nonce
+                result['file'] = 'ABSENT' if content == 'ABSENT' else digest(content)
+            if mode == 'write':
                 marker = 'CHECKPOINT-' + secrets.token_hex(16)
                 if pc:
                     reply = await ctx.api.call_tool(write_tool, {'text': marker, 'reason': 'run:' + ctx.run_id})
@@ -63,7 +70,7 @@ class ProbeRunner(Runner):
                     reply = await ctx.api.call_tool(write_tool, {'content': marker, 'source_ref': ctx.run_id})
                     assert marker in str(reply), reply
                 result['written'] = digest(marker)
-            elif mode == 'denied':
+            elif mode in ('denied', 'queued-denied'):
                 assert read_tool not in tools
                 try:
                     await ctx.api.call_tool(read_tool, {'query': 'checkpoint'})

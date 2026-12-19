@@ -18,6 +18,7 @@ from langbot_plugin.api.entities.builtin.runner import (
     RunnerResult,
 )
 from pkg.errors import WeKnoraAPIError, WeKnoraConfigError
+from pkg.scheduled_input import scheduled_input
 from pkg.scoped_identity import scoped_identity
 from pkg.weknora_client import AsyncWeKnoraClient
 
@@ -87,7 +88,7 @@ class DefaultRunner(Runner):
         )
 
     def _get_input_text(self, ctx: RunnerContext, base_prompt: str) -> str:
-        text = ctx.input.to_text()
+        text = scheduled_input(ctx) or ctx.input.to_text()
         return text if text else base_prompt
 
     def _should_stream(self, ctx: RunnerContext) -> bool:

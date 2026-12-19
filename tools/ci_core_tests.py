@@ -98,6 +98,45 @@ INTEGRATION_AREAS = {
 }
 TEST_ROOTS = ('tests/unit_tests', 'tests/integration', 'tests/smoke', 'tests/e2e')
 FULL = (['tests/unit_tests', 'tests/smoke'], ['tests/integration'])
+SCHEDULED_TASK_PATHS = (
+    'src/langbot/pkg/schedule/',
+    'src/langbot/pkg/persistence/repositories/schedule.py',
+    'src/langbot/pkg/entity/persistence/schedule.py',
+    'src/langbot/pkg/persistence/alembic/versions/0063_scheduled_tasks.py',
+    'src/langbot/pkg/api/http/service/schedule.py',
+    'src/langbot/pkg/api/http/service/workflow.py',
+    'src/langbot/pkg/api/http/controller/groups/schedules.py',
+    'src/langbot/pkg/agent/schedule_',
+    'src/langbot/pkg/platform/schedule_',
+    'src/langbot/pkg/plugin/schedule_executor.py',
+    'src/langbot/pkg/box/schedule_executor.py',
+    'src/langbot/pkg/workflow/schedule_executor.py',
+    'tests/unit_tests/schedule/',
+    'tests/unit_tests/persistence/test_schedule_repository.py',
+    'sdk/src/langbot_plugin/api/proxies/scheduled_tasks.py',
+    'sdk/tests/api/test_scheduled_tasks.py',
+)
+SCHEDULED_RUNNER_PATHS = SCHEDULED_TASK_PATHS + (
+    'src/langbot/pkg/agent/runner/',
+    'src/langbot/pkg/plugin/connector.py',
+    'src/langbot/pkg/platform/botmgr.py',
+    'src/langbot/pkg/platform/adapters/http_bot/',
+    'src/langbot/pkg/platform/sources/http_bot',
+    'sdk/src/langbot_plugin/api/entities/builtin/runner/',
+    'plugins/Runner/dify-agent/',
+    'plugins/Runner/coze-agent/',
+    'plugins/Runner/n8n-agent/',
+    'plugins/Runner/tests/test_external_schedule.py',
+    'tests/e2e/test_external_runners_protocol_e2e.py',
+    'tests/e2e/test_scheduled_tasks_e2e.py',
+    'tests/e2e/utils/external_runner_simulators.py',
+    'tests/e2e/utils/runner_runtime.py',
+    'tests/e2e/utils/config_factory.py',
+    'tests/e2e/utils/process_manager.py',
+    'tests/utils/required_suites.py',
+    'tools/base/env.py',
+    'tools/base/http_bot.py',
+)
 
 
 def select_core_tests(paths, full, root):
@@ -184,30 +223,12 @@ def build_plan(*, now=None):
     )
     box = flags['box'] or flags['sdk'] or flags['compatibility']
     box = box or any(path.startswith('tests/integration/box/') for path in paths)
-    scheduled_tasks_prefixes = (
-        'src/langbot/pkg/schedule/',
-        'src/langbot/pkg/persistence/repositories/schedule.py',
-        'src/langbot/pkg/entity/persistence/schedule.py',
-        'src/langbot/pkg/persistence/alembic/versions/0063_scheduled_tasks.py',
-        'src/langbot/pkg/api/http/service/schedule.py',
-        'src/langbot/pkg/api/http/service/workflow.py',
-        'src/langbot/pkg/api/http/controller/groups/schedules.py',
-        'src/langbot/pkg/agent/schedule_executor.py',
-        'src/langbot/pkg/platform/schedule_',
-        'src/langbot/pkg/plugin/schedule_executor.py',
-        'src/langbot/pkg/box/schedule_executor.py',
-        'src/langbot/pkg/workflow/schedule_executor.py',
-        'tests/unit_tests/schedule/',
-        'tests/unit_tests/persistence/test_schedule_repository.py',
-        'sdk/src/langbot_plugin/api/proxies/scheduled_tasks.py',
-        'sdk/tests/api/test_scheduled_tasks.py',
-    )
     scheduled_tasks = (
         flags['core_full']
         or flags['persistence']
         or flags['sdk']
         or flags['compatibility']
-        or any(path.startswith(scheduled_tasks_prefixes) for path in paths)
+        or any(path.startswith(SCHEDULED_TASK_PATHS) for path in paths)
     )
     plan = {
         'test': unit,
@@ -419,6 +440,14 @@ def suggest(paths):
             'tests/e2e/test_local_runner_fake_provider.py',
             '--required-suite',
             'shared_provider_concurrency',
+        )
+    if touches(*SCHEDULED_RUNNER_PATHS):
+        pytest(
+            'Check installed scheduled Runners. Set LANGBOT_EXTERNAL_RUNNER_PROTOCOL_E2E=1 and '
+            'LANGBOT_PLUGIN_WHEELHOUSE as in external-runner-protocol.yml.',
+            'tests/e2e/test_external_runners_protocol_e2e.py::test_scheduled_conversation',
+            '--required-suite',
+            'external_runner_protocol',
         )
     for path in sorted(services):
         pytest('Changed service test. Check its prerequisites and opt-in settings first.', path)

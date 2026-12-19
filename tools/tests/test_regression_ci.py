@@ -1131,7 +1131,7 @@ class MixedScheduleTest(unittest.TestCase):
         verdict = jobs['verdict']
         self.assertEqual(set(verdict['needs']), jobs.keys() - {'verdict'})
         daily = dict.fromkeys(verdict['needs'], 'success')
-        manual = {**daily, 'dify-cloud': 'skipped'}
+        manual = {**daily, 'dify-cloud': 'skipped', 'real-clock-soak': 'skipped'}
         persistence = jobs['persistence-runtime']
         self.assertEqual(persistence['uses'], './.github/workflows/persistence-acceptance.yml')
         self.assertEqual(persistence['if'], "inputs.validation_scope != 'opensandbox_only'")
@@ -1140,6 +1140,14 @@ class MixedScheduleTest(unittest.TestCase):
         commands = [
             (True, True, daily, 0),
             (True, False, manual, 0),
+            (True, True, {**manual, 'dify-cloud': 'success'}, 0, False, False),
+            (True, False, {**manual, 'real-clock-soak': 'success'}, 0, False, True),
+            *[
+                (True, True, {**daily, job: status}, 1)
+                for job in ('user-journeys', 'agent-team', 'real-clock-soak')
+                for status in ('failure', 'skipped', 'cancelled')
+            ],
+            (True, True, {**daily, 'real-clock-soak': 'success'}, 1, False, False),
             (False, False, workload_only, 0),
             (False, False, {**workload_only, 'persistence-runtime': 'skipped'}, 1),
             (False, False, {**workload_only, 'external-runners-protocol': 'skipped'}, 1),
@@ -1169,7 +1177,8 @@ class MixedScheduleTest(unittest.TestCase):
                             **os.environ,
                             'PATH': str(Path(sys.executable).parent) + os.pathsep + os.environ['PATH'],
                             'FULL_MATRIX': str(full).lower(),
-                            'OSB_ONLY': str(any(isolated_mode)).lower(),
+                            'OSB_ONLY': str(bool(isolated_mode and isolated_mode[0])).lower(),
+                            'LONG_SOAK': str(isolated_mode[1] if len(isolated_mode) > 1 else dify).lower(),
                             'LIVE_DIFY': str(dify).lower(),
                             'JOB_RESULTS': json.dumps({name: {'result': value} for name, value in results.items()}),
                             'GITHUB_STEP_SUMMARY': str(summary),

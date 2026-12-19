@@ -148,6 +148,8 @@ def write_qa_runner_plugin(plugin_root: Path) -> None:
                         logging.getLogger(__name__).warning('Runner trace probe')
                     content = f'{ctx.config.get("prefix", "e2e echo")}: {text}'
                     self.plugin.runner_inputs = getattr(self.plugin, 'runner_inputs', []) + [text]
+                    if text.startswith('scope probe '):
+                        content += f' [{ctx.conversation.session_id}]'
                     if text == 'lifecycle-counts':
                         content = json.dumps({'received': self.plugin.received, 'ran': self.plugin.runner_inputs})
                     if text.startswith('boundary probe'):
