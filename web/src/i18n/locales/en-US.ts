@@ -2351,6 +2351,7 @@ const enUS = {
     botName: 'Bot Name',
     botDescription: 'Bot Description',
     botNameRequired: 'Bot name cannot be empty',
+    botTextTooLong: 'Must be at most 255 characters',
     botDescriptionRequired: 'Bot description cannot be empty',
     adapterRequired: 'Adapter cannot be empty',
     connectionMode: 'Connection method',

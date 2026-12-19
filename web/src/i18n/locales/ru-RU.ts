@@ -2371,6 +2371,7 @@ const ruRU = {
     botName: 'Имя бота',
     botDescription: 'Описание бота',
     botNameRequired: 'Имя бота не может быть пустым',
+    botTextTooLong: 'Не более 255 символов',
     botDescriptionRequired: 'Описание бота не может быть пустым',
     adapterRequired: 'Адаптер не может быть пустым',
     connectionMode: 'Способ подключения',
