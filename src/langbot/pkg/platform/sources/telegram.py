@@ -27,6 +27,13 @@ import langbot_plugin.api.definition.abstract.platform.event_logger as abstract_
 _MAX_TELEGRAM_MEDIA_BYTES = 10 * 1024 * 1024
 
 
+def _topic_thread_id(message: typing.Any) -> int | None:
+    """Return message_thread_id only for real forum/private topic messages."""
+    if message is None or getattr(message, 'is_topic_message', None) is not True:
+        return None
+    return getattr(message, 'message_thread_id', None) or None
+
+
 def _decode_telegram_base64_limited(value: str) -> bytes:
     if ';base64,' in value:
         value = value.split(';base64,', 1)[1]
@@ -581,7 +588,7 @@ class TelegramAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
         update = message_source.source_platform_object
         chat_id = update.effective_chat.id
         effective_message = getattr(update, 'effective_message', None) or getattr(update, 'message', None)
-        message_thread_id = getattr(effective_message, 'message_thread_id', None) if effective_message else None
+        message_thread_id = _topic_thread_id(effective_message)
         reply_to_message_id = effective_message.id if (quote_origin and effective_message) else None
 
         sent_messages = []
@@ -662,7 +669,7 @@ class TelegramAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
         update = event.source_platform_object
         chat_id = update.effective_chat.id
         effective_message = update.effective_message
-        message_thread_id = getattr(effective_message, 'message_thread_id', None) if effective_message else None
+        message_thread_id = _topic_thread_id(effective_message)
 
         args = self._build_message_args(chat_id, 'Thinking...', message_thread_id)
         send_msg = await self.bot.send_message(**args)
@@ -685,7 +692,7 @@ class TelegramAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
         update = message_source.source_platform_object
         chat_id = update.effective_chat.id
         effective_message = update.effective_message
-        message_thread_id = getattr(effective_message, 'message_thread_id', None) if effective_message else None
+        message_thread_id = _topic_thread_id(effective_message)
 
         if message_id not in self.msg_stream_id:
             return
@@ -860,7 +867,7 @@ class TelegramAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
         update = message_source.source_platform_object
         chat_id = update.effective_chat.id
         effective_message = update.effective_message
-        message_thread_id = getattr(effective_message, 'message_thread_id', None) if effective_message else None
+        message_thread_id = _topic_thread_id(effective_message)
 
         heading = f'[{node_title}]'
         text_lines = [heading]
@@ -931,12 +938,13 @@ class TelegramAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
             return None
 
         # specifically handle telegram forum topic and private thread(not supported by official client yet but supported by bot api)
-        if message.message_thread_id:
+        topic_thread_id = _topic_thread_id(message)
+        if topic_thread_id:
             # check if it is a group
             if isinstance(event, platform_events.GroupMessage):
-                return f'{event.group.id}#{message.message_thread_id}'
+                return f'{event.group.id}#{topic_thread_id}'
             elif isinstance(event, platform_events.FriendMessage):
-                return f'{event.sender.id}#{message.message_thread_id}'
+                return f'{event.sender.id}#{topic_thread_id}'
 
         return None
 

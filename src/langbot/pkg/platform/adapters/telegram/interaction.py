@@ -143,7 +143,7 @@ def interaction_event_from_update(
     message = query.message
     target_type = 'person' if message.chat.type == 'private' else 'group'
     target_id = str(message.chat.id)
-    if message.message_thread_id:
+    if getattr(message, 'is_topic_message', None) is True and message.message_thread_id:
         target_id = f'{target_id}#{message.message_thread_id}'
 
     data = {
