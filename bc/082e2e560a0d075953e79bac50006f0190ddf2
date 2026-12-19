@@ -1,0 +1,31 @@
+dev-docs/evaluation/2026-12-19-swe-pr-round/controls.json
+  s_ae221d35c515cb::t_ee76d5fd219bff 1-2120
+dev-docs/evaluation/2026-12-19-swe-pr-round/counterfactual.json
+  s_ae221d35c515cb::t_00146e3f0e8b94 1-214
+dev-docs/evaluation/2026-12-19-swe-pr-round/other-attempts.json
+  s_ae221d35c515cb::t_cc6073c4fe40b2 1-2521
+dev-docs/evaluation/2026-12-19-swe-pr-round/pairs.json
+  s_ae221d35c515cb::t_c47a88624fecea 1-6680
+dev-docs/evaluation/2026-12-19-swe-pr-round/summary.json
+  s_ae221d35c515cb::t_1e65606a49c40f 1-577
+dev-docs/evaluation/2026-12-19-swe-pr-round/trials.csv
+  s_ae221d35c515cb::t_94849543ec9cb3 1-29
+dev-docs/evaluation/2026-12-19-swe-pr-round/trials.json
+  s_ae221d35c515cb::t_65eee7d86e22d3 1-23120
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "bc082e2e560a0d075953e79bac50006f0190ddf2",
+  "prompts": {},
+  "sessions": {
+    "s_ae221d35c515cb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28c47-2817-7f61-a7af-a797868fb1a9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
