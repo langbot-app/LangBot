@@ -27,6 +27,7 @@ from pkg.coze_client import (
     CozeAPIError,
     CozeConfigError,
 )
+from pkg.scheduled_input import scheduled_input, scheduled_session
 from pkg.scoped_identity import scoped_identity
 
 logger = logging.getLogger(__name__)
@@ -349,6 +350,8 @@ class DefaultRunner(Runner):
                 launcher_id = conversation.launcher_id
                 if isinstance(launcher_id, str) and launcher_id:
                     return scoped_identity(self, ctx, f"{conversation.launcher_type}_{launcher_id}")
+            if session := scheduled_session(ctx):
+                return scoped_identity(self, ctx, session)
             raise CozeConfigError("user-id-source requires trusted Host identity", code="coze.identity_unavailable")
         actor = ctx.actor
         if actor and actor.actor_id:
@@ -471,7 +474,7 @@ class DefaultRunner(Runner):
                 ) from None
 
         # Add text content
-        text = ctx.input.to_text()
+        text = scheduled_input(ctx) or ctx.input.to_text()
         if text:
             content_parts.insert(0, {"type": "text", "text": text})
 

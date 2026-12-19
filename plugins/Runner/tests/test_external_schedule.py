@@ -205,3 +205,32 @@ async def test_self_hosted_input(monkeypatch, provider, turn):
         key = {"multica": "content", "weknora": "query", "langflow": "input_value"}[provider]
         assert_turn_text(payload[key], turn_type)
     assert contents(events) == [REPLY]
+
+
+@pytest.mark.parametrize("provider", [*CLIENTS, "deerflow", "langflow", "weknora", "multica"])
+def test_scheduled_input_respects_host_projection(tmp_path, provider):
+    context = conversation_task(tmp_path)
+    with load_runner(provider + "-agent") as (module, _):
+        context.event.event_id = "schedule:another-attempt"
+        assert module.scheduled_input(context) is None
+        context.event.event_id = "schedule:job"
+        assert module.scheduled_input(context) == INSTRUCTION
+
+        if hasattr(context, "get_scheduled_task"):
+            # The validated Host projection wins even if a stale raw event is still present.
+            task = context.get_scheduled_task()
+            context.context.scheduled_task = task.model_copy(update={"instruction": "from Host"})
+            assert module.scheduled_input(context) == "from Host"
+            context.context.scheduled_task = None
+            assert module.scheduled_input(context) is None
+            if provider in ("dify", "coze", "n8n"):
+                assert module.scheduled_session(context) is None
+
+
+@pytest.mark.parametrize("provider", ["dify", "coze", "n8n"])
+def test_isolated_task_has_no_legacy_chat_identity(tmp_path, provider):
+    context = conversation_task(tmp_path)
+    context.event.data["task_mode"] = "isolated"
+    with load_runner(provider + "-agent") as (module, _):
+        assert module.scheduled_input(context) == INSTRUCTION
+        assert module.scheduled_session(context) is None
