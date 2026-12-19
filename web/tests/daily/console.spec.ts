@@ -77,6 +77,14 @@ test('local account opens the dashboard and survives a fresh navigation', async 
   await page.goto('/login');
   await page.getByPlaceholder('Enter email address').fill('admin@langbot.test');
   await page.getByPlaceholder('Enter password').fill('admin');
+  // The dashboard labels are visible before the corresponding data loads.
+  const dashboard = ['data', 'executions', 'feedback', 'feedback/stats'].map(
+    (path) =>
+      page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname === '/api/v1/monitoring/' + path,
+      ),
+  );
   await page.getByRole('button', { name: 'Login with password' }).click();
   await page
     .getByRole('dialog', { name: 'Review activity' })
@@ -84,6 +92,9 @@ test('local account opens the dashboard and survives a fresh navigation', async 
     .click();
   await expect(page.getByRole('button', { name: 'Dashboard' })).toBeVisible();
   await expect(page.getByText('Execution Success Rate').first()).toBeVisible();
+  for (const response of await Promise.all(dashboard)) {
+    expect((await response.json()).code).toBe(0);
+  }
   await page.goto(`/home/pipelines?id=${pipelineId}`);
   await expect(prefix(page)).toHaveValue('e2e echo');
   await chat(page, 'first signed in turn', 'e2e echo');
@@ -170,6 +181,7 @@ test('an unsaved edit cannot affect a second browser or survive a discarded draf
     await page.reload();
     await expect(prefix(page)).toHaveValue('e2e echo');
     await checkSaved(request, id, 'e2e echo');
+    await chat(page, 'after discard', 'e2e echo');
   } finally {
     await other.close();
   }

@@ -141,8 +141,12 @@ test('an owner changes a logged-in viewer to developer then restores read-only a
     const path = `/home/pipelines?id=${pipelineId}`;
     await guest.goto(path);
     const edit = guest.getByRole('button', { name: 'Edit basic information' });
+    const configuration = guest
+      .getByRole('region', { name: 'Configuration', exact: true })
+      .getByRole('textbox');
     const title = guest.getByRole('heading', { name: /Runner boundary QA/ });
     await expect(title).toBeVisible();
+    await expect(configuration).toHaveValue('e2e echo');
     await expect(edit).toHaveCount(0);
     await page.goto(membersPage);
     for (const role of ['Developer', 'Viewer']) {
@@ -156,6 +160,8 @@ test('an owner changes a logged-in viewer to developer then restores read-only a
       expect(await readRoles(request, email)).toEqual([role.toLowerCase()]);
       await guest.reload();
       await expect(title).toBeVisible();
+      // Check the loaded editor, not just the initial read-only shell.
+      await expect(configuration).toHaveValue('e2e echo');
       if (role === 'Developer') {
         await edit.click();
         const dialog = guest.getByRole('dialog');
@@ -169,6 +175,7 @@ test('an owner changes a logged-in viewer to developer then restores read-only a
         expect((await (await saved).json()).code).toBe(0);
       } else {
         await expect(edit).toHaveCount(0);
+        await expect(configuration).not.toBeEditable();
       }
       // Check the member's edit from the owner's separate API client.
       const result = await api(
