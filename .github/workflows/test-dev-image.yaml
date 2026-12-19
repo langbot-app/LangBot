@@ -16,32 +16,64 @@ jobs:
       SPACE__DISABLE_TELEMETRY: 'true'
       ANONYMIZED_TELEMETRY: 'False'
     # Only run if the build workflow succeeded
-    if: ${{ github.event.workflow_run.conclusion == 'success' }}
-    
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+
     permissions:
       contents: read
-    
+      actions: read
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
 
-      - name: Update Docker Compose to use master tag
+      - name: Download the triggering build's Core digest
+        uses: actions/download-artifact@v4
+        with:
+          name: dev-image-reference-${{ github.event.workflow_run.run_attempt }}
+          path: ${{ runner.temp }}/image-reference
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      - name: Pin the triggering image
         working-directory: ./docker
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
-          # Replace 'latest' with 'master' tag for testing the dev image
-          sed -i 's/rockchin\/langbot:latest/rockchin\/langbot:master/g' docker-compose.yaml
-          echo "Updated docker-compose.yaml to use master tag:"
-          cat docker-compose.yaml
+          set -euo pipefail
+          mapfile -t lines < "$RUNNER_TEMP/image-reference/langbot-image.txt"
+          [[ ${#lines[@]} == 1 && ${lines[0]} =~ ^([a-f0-9]{40})[[:space:]](sha256:[a-f0-9]{64})$ ]]
+          [[ "${BASH_REMATCH[1]}" == "$EXPECTED_SHA" ]]
+          image="rockchin/langbot@${BASH_REMATCH[2]}"
+          {
+            echo 'services:'
+            for service in langbot langbot_box langbot_plugin_runtime; do
+              printf '  %s:\n    image: %s\n' "$service" "$image"
+            done
+          } > compose.digest.yaml
+          echo "COMPOSE_FILE=$COMPOSE_FILE:compose.digest.yaml" >> "$GITHUB_ENV"
+          echo "CORE_IMAGE=$image" >> "$GITHUB_ENV"
 
       - name: Start Docker Compose
         working-directory: ./docker
         shell: bash
         run: |
-          docker compose config --format json | jq -e '
-            .services.langbot.environment |
-            .SPACE__DISABLE_TELEMETRY == "true" and .ANONYMIZED_TELEMETRY == "False"
+          docker compose config --format json | jq -e --arg image "$CORE_IMAGE" '
+            (.services.langbot.image == $image) and
+            (.services.langbot_plugin_runtime.image == $image) and
+            (.services.langbot.environment |
+              .SPACE__DISABLE_TELEMETRY == "true" and .ANONYMIZED_TELEMETRY == "False")
           ' >/dev/null
           docker compose up -d
+          actual=$(docker inspect --format '{{.Image}}' "$(docker compose ps -q langbot)")
+          test "$actual" = "$(docker image inspect --format '{{.Id}}' "$CORE_IMAGE")"
+          revision=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$actual")
+          test "$revision" = "${{ github.event.workflow_run.head_sha }}"
 
       - name: Wait and Test API
         run: |
