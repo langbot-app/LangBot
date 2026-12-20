@@ -66,15 +66,13 @@ jobs:
           printf 'UV_PROJECT_ENVIRONMENT=%s/runner-venv\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
           printf 'RUNNER_EVIDENCE_DIR=%s/runner-evidence\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
-      - name: Check released SDK admission and compatible HTTP Runners
-        id: released
+      - name: Check that the previous SDK rejects Runners requiring the turn API
         run: |
           released="$RUNNER_TEMP/runner-released"
           UV_PROJECT_ENVIRONMENT="$released" uv sync --locked --dev --no-install-project --no-install-package langbot-plugin
           uv pip install --python "$released/bin/python" "langbot-plugin==$RELEASED_SDK"
           uv pip check --python "$released/bin/python"
           "$released/bin/python" -m pytest -q tests/test_turn_sdk_contract.py
-          "$released/bin/python" -m pytest -q tests/test_real_sdk_runtime.py -k 'dify or multica or n8n'
       - name: Install Runner dependencies with the in-tree SDK
         run: |
           uv sync --locked --dev
@@ -135,18 +133,19 @@ jobs:
       - name: Prove LocalAgent rejects weakened cancellation and premature steering acknowledgement
         run: '"$LOCALAGENT_TEST_PYTHON" ../../scripts/gates/check_agent_mutations.py delivery steering'
       - name: Test Runner RPC consumers with the in-tree SDK
+        id: sdk_rpc
         run: |
           uv pip install --python "$UV_PROJECT_ENVIRONMENT/bin/python" ../../sdk
           uv pip install --python "$RUNNER_TEMP/coding-sdk/bin/python" ../../sdk
           RUNNER_EVIDENCE_DIR="$RUNNER_EVIDENCE_DIR/in-tree" uv run --no-sync python -m pytest \
             tests/test_real_sdk_runtime.py -q --junitxml="${RUNNER_EVIDENCE_DIR}/in-tree.xml"
-      - name: Verify external inputs with the released SDK
-        if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.released.outcome == 'success' }}
+      - name: Verify external inputs with the in-tree SDK
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.sdk_rpc.outcome == 'success' }}
         run: |
-          "$RUNNER_TEMP/runner-released/bin/python" -m pytest -q \
+          uv run --no-sync python -m pytest -q \
             tests/test_external_schedule.py tests/test_input_attachment_refs.py::test_host_image_upload \
-            --junitxml="$RUNNER_EVIDENCE_DIR/released-inputs.xml"
-          python ../../tools/verify_junit.py "$RUNNER_EVIDENCE_DIR/released-inputs.xml"
+            --junitxml="$RUNNER_EVIDENCE_DIR/in-tree-inputs.xml"
+          python ../../tools/verify_junit.py "$RUNNER_EVIDENCE_DIR/in-tree-inputs.xml"
       - name: Verify historical Runner and LocalAgent regressions
         if: github.event_name == 'schedule'
         run: |

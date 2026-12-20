@@ -21,7 +21,6 @@ from langbot_plugin.api.entities.builtin.runner import (
 from pkg import stream_utils
 from pkg.deerflow_client import AsyncDeerFlowClient
 from pkg.errors import DeerFlowAPIError, DeerFlowConfigError
-from pkg.scheduled_input import scheduled_input
 
 logger = logging.getLogger(__name__)
 
@@ -411,7 +410,7 @@ class DefaultRunner(Runner):
 
         try:
             thread_id, _created = await self._ensure_thread_id(ctx, client, config["timeout"])
-            prompt = scheduled_input(ctx) or ctx.input.to_text() or "continue"
+            prompt = ctx.get_provider_input().text or "continue"
             if iter_remote_inputs is not None and ctx.input.attachments:
                 files = [
                     {"ref": item.ref, "path": await client.upload_input(thread_id, item, config["timeout"])}

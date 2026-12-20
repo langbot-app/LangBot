@@ -63,8 +63,6 @@ def load_identity_helper(root: Path, folder: str, method: str, error_name: str):
         return module
 
     namespace = {'RunnerContext': RunnerContext, 'scoped_identity': load_module('scoped_identity').scoped_identity}
-    if any(isinstance(node, ast.Name) and node.id == 'scheduled_session' for node in ast.walk(methods[0])):
-        namespace['scheduled_session'] = load_module('scheduled_input').scheduled_session
     exec(compile(ast.Module(body=errors, type_ignores=[]), str(client_path), 'exec'), namespace)
     exec(compile(ast.Module(body=methods, type_ignores=[]), str(path), 'exec'), namespace)
     return namespace[method], namespace[error_name]

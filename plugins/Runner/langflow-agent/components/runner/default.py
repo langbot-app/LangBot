@@ -23,7 +23,6 @@ from pkg.langflow_client import (
     LangflowConfigError,
     extract_message_from_response,
 )
-from pkg.scheduled_input import scheduled_input
 
 logger = logging.getLogger(__name__)
 
@@ -211,7 +210,7 @@ class DefaultRunner(Runner):
             timeout=config["timeout"],
         )
 
-        input_text = scheduled_input(ctx) or ctx.input.to_text()
+        input_text = ctx.get_provider_input().text
         session_id = self._get_session_id(ctx)
 
         is_stream = self._should_stream(ctx)

@@ -47,10 +47,10 @@ CONTROLS = {
     ),
     '3728': Replay(
         RUNNERS + 'dify-agent/components/runner/default.py',
-        'text = scheduled_input(ctx) or ctx.input.to_text()',
+        'text = ctx.get_provider_input().text',
         'text = ctx.input.to_text()',
         'tests/test_external_schedule.py::test_provider_input[scheduled-dify-chat]',
-        'assert text.count(INSTRUCTION) == 1',
+        'literal provider input differs from the assignment',
     ),
     **{f'2850_{p}': inline_image(p) for p in ('dify', 'coze', 'tbox')},
     '2720': Replay(

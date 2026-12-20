@@ -4,7 +4,6 @@ import pytest
 from components.runner.default import DefaultRunner
 from langbot_plugin.api.entities.builtin.provider.message import ContentElement
 from langbot_plugin.api.entities.builtin.runner import RunnerContext
-from pkg.dify_client import DifyConfigError
 
 
 @pytest.fixture
@@ -85,6 +84,7 @@ def test_unrelated_or_incomplete_event_cannot_supply_query_or_identity(task, inv
         task.event.data["instruction_author"] = "system"
     else:
         task.event.data["instruction"] = "   "
-    assert runner._get_input_text(task, "fallback") == "fallback"
-    with pytest.raises(DifyConfigError, match="trusted Host identity"):
+    with pytest.raises(ValueError, match="invalid scheduled task"):
+        runner._get_input_text(task, "fallback")
+    with pytest.raises(ValueError, match="invalid scheduled task"):
         runner._get_user_tag(task)

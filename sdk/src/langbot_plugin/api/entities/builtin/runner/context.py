@@ -45,7 +45,9 @@ from langbot_plugin.api.entities.builtin.runner.context_access import (
     ContextAccess,
 )
 from langbot_plugin.api.entities.builtin.runner.turn_input import (
+    ProviderInput,
     ScheduledTurn,
+    provider_input,
     render_turn_input,
 )
 from langbot_plugin.api.entities.builtin.runner.delivery import DeliveryContext
@@ -290,6 +292,14 @@ class RunnerContext(pydantic.BaseModel):
         if "scheduled_task" in self.context.model_fields_set:
             return self.context.scheduled_task
         return ScheduledTurn.from_event(self.event, actor=self.actor)
+
+    def get_provider_input(self) -> ProviderInput:
+        """Return literal workflow input and the unscoped legacy chat identity.
+
+        Use get_turn_input() instead when the destination accepts a rendered
+        model prompt. Scope legacy identifiers to the installation before use.
+        """
+        return provider_input(self)
 
     def get_turn_input(self, text: str | None = None) -> str:
         """Render one user turn for a text Runner after processing native controls.
