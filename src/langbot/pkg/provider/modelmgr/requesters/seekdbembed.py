@@ -3,6 +3,7 @@ from __future__ import annotations
 import typing
 
 from .. import requester
+from .local_embedding import run_local_embedding
 
 REQUESTER_NAME: str = 'seekdb-embedding'
 
@@ -54,11 +55,7 @@ class SeekDBEmbedding(requester.ProviderAPIRequester):
             await self.initialize()
 
         try:
-            result = self._embedding_function(input_text)
-            # Ensure JSON serialization compatibility
-            if isinstance(result, list):
-                return [item.tolist() if hasattr(item, 'tolist') else item for item in result]
-            return result.tolist() if hasattr(result, 'tolist') else result
+            return await run_local_embedding(self._embedding_function, input_text)
         except Exception as e:
             from .. import errors
 
