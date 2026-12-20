@@ -194,11 +194,8 @@ class DefaultRunner(Runner):
         if source not in ("sender", "legacy-session"):
             raise N8nConfigError("user-id-source is invalid", code="n8n.config_invalid")
         if source == "legacy-session":
-            conversation = ctx.conversation
-            if conversation and conversation.launcher_type in ("group", "person"):
-                launcher_id = conversation.launcher_id
-                if isinstance(launcher_id, str) and launcher_id:
-                    return scoped_identity(self, ctx, f"{conversation.launcher_type}_{launcher_id}")
+            if session := ctx.get_provider_input().legacy_session_id:
+                return scoped_identity(self, ctx, session)
             raise N8nConfigError("user-id-source requires trusted Host identity", code="n8n.identity_unavailable")
         actor = ctx.actor
         if actor and actor.actor_id:
@@ -316,7 +313,7 @@ class DefaultRunner(Runner):
 
         client.read_files = outputs is not None
         # Get text input
-        user_message = ctx.input.to_text()
+        user_message = ctx.get_provider_input().text
 
         # Get or create runner-owned external IDs. Do not expose LangBot-local
         # conversation/session ids as workflow identifiers.

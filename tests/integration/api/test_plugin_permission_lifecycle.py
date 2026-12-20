@@ -7,6 +7,7 @@ LANGBOT_PERMISSION_E2E=1 .venv/bin/python -m pytest -q -s \
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 import json
 import base64
 from importlib.metadata import version
@@ -251,6 +252,9 @@ def instance(request):
     create_test_directories(private)
     config = yaml.safe_load(config_path.read_text())
     config['api']['host'] = '127.0.0.1'
+    if getattr(request, 'param', None) in ('team-memory', 'team-memory-pc'):
+        config['box'].update(enabled=True, backend='docker')
+        config['box']['local'].update(profile='offline', image='python:3.12-alpine')
     if getattr(request, 'param', None) in ('tombstone', 'recent-monitoring'):
         config['plugin']['tombstone'] = {'enabled': True, 'dry_run': False}
     config['system']['jwt']['secret'] = secrets.token_urlsafe(32)
@@ -290,8 +294,14 @@ def instance(request):
         PYTHONNOUSERSITE='1',
     )
     command = [sys.executable, '-m', 'langbot']
+    team_probe = getattr(request, 'param', None) in ('agent-team', 'team-memory', 'team-memory-pc')
     if getattr(request, 'param', None) in ('tombstone', 'recent-monitoring'):
         command = [sys.executable, str(ROOT / 'tests/fixtures/tombstone_instance.py')]
+    elif team_probe:
+        # This plugin declares scheduling permissions from the coordinated SDK checkout.
+        environment['PYTHONPATH'] += os.pathsep + str(ROOT / 'sdk/src')
+        if request.param == 'agent-team':
+            command = [sys.executable, str(ROOT / 'tests/manual/fixtures/agent_team_instance.py')]
     metadata = {
         'command': command,
         'ports': ports,
@@ -302,6 +312,7 @@ def instance(request):
     }
     metadata['schema_setup'] = 'Normal fresh-instance startup, no precreated database'
     process = None
+    expected_logs = []
     try:
         with (directory / 'core.stdout.log').open('wb') as stdout, (directory / 'core.stderr.log').open('wb') as stderr:
             process = subprocess.Popen(
@@ -339,16 +350,33 @@ def instance(request):
                 assert key_response.status_code == 200, key_response.text
                 running.api_key = {'Authorization': f'Bearer {key_response.json()["data"]["key"]["key"]}'}
                 deadline = time.monotonic() + 60
+                polling_started = datetime.now(timezone.utc)
+                unavailable = 0
                 while time.monotonic() < deadline:
                     readiness = client.get('/api/v1/system/status/plugin-system', headers=running.member)
+                    if team_probe and readiness.status_code == 503:
+                        unavailable += 1
                     if readiness.status_code == 200 and readiness.json()['data']['is_connected']:
                         break
                     time.sleep(0.3)
                 else:
                     pytest.fail('Plugin Runtime startup timed out')
+                if unavailable:
+                    # Count client-observed readiness responses only. Leave all business requests under log_scan.
+                    expected_logs.append(
+                        {
+                            'case': request.param,
+                            'pattern': 'core|CORE.HTTP|access||GET /api/v1/system/status/plugin-system 5xx',
+                            'reason': 'The Runtime returned 503 while starting, then reported connected.',
+                            'max_count': unavailable,
+                            'not_before': polling_started.isoformat(),
+                            'not_after': datetime.now(timezone.utc).isoformat(),
+                        }
+                    )
                 yield running
     finally:
         if process is not None:
+            stopping = datetime.now(timezone.utc)
             try:
                 os.killpg(process.pid, signal.SIGTERM)
                 process.wait(timeout=15)
@@ -371,6 +399,18 @@ def instance(request):
             ]
             (directory / 'instance-metadata.json').write_text(json.dumps(metadata, indent=2))
             assert not metadata['remaining_live_processes'], 'Owned process group did not stop'
+            if team_probe:
+                expected_logs.append(
+                    {
+                        'case': request.param,
+                        'pattern': 'core|CORE.RUNTIME|receive||Error receiving message: Connection closed',
+                        'reason': 'SIGTERM of the fixture process group can close the Runtime stdio peer before Core.',
+                        'max_count': 1,
+                        'not_before': stopping.isoformat(),
+                        'not_after': datetime.now(timezone.utc).isoformat(),
+                    }
+                )
+                (directory / 'expected-log-anomalies.json').write_text(json.dumps(expected_logs), encoding='utf-8')
 
 
 @pytest.mark.contract('permission_lifecycle')

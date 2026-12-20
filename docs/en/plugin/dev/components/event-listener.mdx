@@ -117,3 +117,26 @@ You have learned the basic information about event listeners. Next, you can:
 - See [Message Lifecycle Events](/en/plugin/dev/apis/pipeline-events) for event types, fields, and which processors each event applies to.
 - See the complete [`EventContext` API reference](/en/plugin/dev/apis/agent-run#eventlistener).
 - Check out [Plugin Common APIs](/en/plugin/dev/apis/common)
+
+## Agent turn context
+
+Listen for `AgentContextRequested` to supply current roles, preferences or other short context to an Agent. Declare `agent.context` under `spec.permissions.capabilities`. A member with resource management and runtime operation permission must grant it explicitly. Legacy grants exclude it.
+
+**Tool First, Context Optional.** The Agent can call an authorized tool directly. The plugin’s settings control automatic recall. Core requests context at most once per enabled provider per Run. This limit does not apply to explicit tool calls. Enabling automatic recall leaves the `required_tool` check in place.
+
+Core sends `agent_id`, `trigger` and this plugin’s callable `tools`. Role-only providers receive no query or chat identity. Write only `context_text` (up to 1,200 characters). Core skips unavailable providers. Returned context is untrusted data for this turn and grants no access.
+
+To retrieve evidence, request the separate `agent.context.query` grant and declare `spec.permissions.agent_context`. Set `required_tool` to one of your tools and `scope` to `chat`, `schedule` or `chat_and_schedule`. Core supplies `query_text` (up to 4,096 characters) only if this tool is callable in the current run and the trigger matches. Skip retrieval when the text is empty.
+
+Verified platform messages can include `bot_uuid`, `session_name` and `sender_id`. Schedules carry no personal chat identity. For `managed_knowledge: true`, sending retrieval text requires `knowledge.read` and at least one authorized base owned by the provider in `knowledge_base_ids`.
+
+For a verified assignment, the Host passes an opaque `project_scope_id` and the provider’s authorized `knowledge_base_ids` to the delegated tool’s `Session`. Authorized automatic recall receives the same scope through `AgentContextRequested`. Agent Team isolates cards by default. Enable shared project memory on each trusted card independently of sandbox sharing. If the scope is absent, refuse project memory access without falling back to personal or global memory.
+
+Core independently excludes managed bases from ordinary automatic RAG, even when the provider receives no callback or returns no context. Explicit retrieval keeps its own authorization checks. Chat pipelines continue to use `PromptPreProcessing`.
+
+```python
+@self.handler(events.AgentContextRequested)
+async def provide_context(ctx):
+    if ctx.event.agent_id in self.maintainers:
+        ctx.event.context_text = "Your project role is maintainer."
+```

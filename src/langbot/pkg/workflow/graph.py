@@ -49,6 +49,7 @@ CATALOG = {
     'code': _step('logic', '', 'language code inputs outputs'),
     'history': _step('logic', 'messages text count', 'scope limit since_hours'),
     'tts': _step('ai', 'voice', 'model_uuid text voice'),
+    'convert': _step('action', 'image images width height text code reason', 'mode input template width data'),
     'asr': _step('ai', 'text', 'model_uuid voice'),
     'platform': _step('action', 'result error', 'bot_uuid action params on_error'),
     'condition': _step('logic', 'matched error', 'cases', 'cases'),
@@ -146,6 +147,8 @@ def validate(graph, *, models=None, targets=None):
     if not isinstance(graph, dict) or not all(isinstance(graph.get(key), list) for key in ('nodes', 'edges')):
         issue('invalid_graph')
         return issues
+    if 'share_sandbox' in graph and type(graph['share_sandbox']) is not bool:
+        issue('invalid_graph', field='share_sandbox')
     nodes = {}
     outputs = {}
     branches = {}
@@ -189,6 +192,7 @@ def validate(graph, *, models=None, targets=None):
             'knowledge': ('kb_uuid', 'query'),
             'code': ('code',),
             'tts': ('model_uuid', 'text'),
+            'convert': ('mode', 'input'),
             'asr': ('model_uuid', 'voice'),
             'platform': ('action',),
             'random': ('mode',) if config.get('mode') == 'number' else ('mode', 'items'),
@@ -364,7 +368,7 @@ def validate(graph, *, models=None, targets=None):
         if node['type'] == 'start':
             continue
         for path, text in _strings(node['config']):
-            if node['type'] == 'code' and path == 'config.code':
+            if (node['type'], path) in {('code', 'config.code'), ('convert', 'config.template')}:
                 continue
             if not any(mark in text for mark in ('{{', '{%', '{#')):
                 continue

@@ -54,6 +54,7 @@ import {
   SettingsGroup,
 } from '../settings-dialog/panel-layout';
 
+import { uiLocale } from '@/i18n/locale';
 interface ApiKey {
   id: number;
   uuid: string;
@@ -371,7 +372,9 @@ lbctl --endpoint ${cliEndpoint} bot list`;
                       </TableCell>
                       <TableCell className="hidden text-xs text-muted-foreground sm:table-cell">
                         {item.created_at
-                          ? new Date(item.created_at).toLocaleDateString()
+                          ? new Date(item.created_at).toLocaleDateString(
+                              uiLocale(),
+                            )
                           : '—'}
                       </TableCell>
                       <TableCell className="pr-4 text-right">

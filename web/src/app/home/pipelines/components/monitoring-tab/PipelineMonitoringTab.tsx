@@ -16,6 +16,7 @@ import { ConversationTurnList } from '@/app/home/monitoring/components/Conversat
 import { buildConversationTurns } from '@/app/home/monitoring/utils/conversationTurns';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 
+import { uiLocale } from '@/i18n/locale';
 interface PipelineMonitoringTabProps {
   pipelineId: string;
   onNavigateToMonitoring?: () => void;
@@ -249,7 +250,7 @@ export default function PipelineMonitoringTab({
                           </div>
                         </div>
                         <span className="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap ml-4">
-                          {error.timestamp.toLocaleString()}
+                          {error.timestamp.toLocaleString(uiLocale())}
                         </span>
                       </div>
                     </div>
@@ -359,7 +360,7 @@ export default function PipelineMonitoringTab({
                         )}
                       </div>
                       <span className="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap ml-4">
-                        {call.timestamp.toLocaleString()}
+                        {call.timestamp.toLocaleString(uiLocale())}
                       </span>
                     </div>
                   </div>

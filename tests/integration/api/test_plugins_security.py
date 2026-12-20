@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import io
+from importlib.resources import files
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, call
 
@@ -136,6 +137,36 @@ def _headers(token: str) -> dict[str, str]:
         'Authorization': f'Bearer {token}',
         'X-Workspace-Id': WORKSPACE_UUID,
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ('asset', 'mimetype'),
+    [('page-sdk.js', 'application/javascript'), ('page-ui.css', 'text/css')],
+)
+async def test_page_sdk_assets_load_without_workspace_credentials(plugin_security_api, asset, mimetype):
+    application, client, _ = plugin_security_api
+    response = await client.get(f'/api/v1/plugins/_sdk/{asset}', headers={'Origin': 'null'})
+
+    assert response.status_code == 200
+    assert response.mimetype == mimetype
+    assert await response.get_data() == files('langbot_plugin.assets').joinpath(f'langbot-{asset}').read_bytes()
+    application.plugin_connector.require_workspace_context.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_older_page_sdk_still_serves_js(plugin_security_api, plugin_module, tmp_path, monkeypatch):
+    _, client, _ = plugin_security_api
+    (tmp_path / 'langbot-page-sdk.js').write_bytes(b'window.langbot = {};')
+    monkeypatch.setattr(plugin_module, '_PAGE_SDK_ASSETS', tmp_path)
+
+    css = await client.get('/api/v1/plugins/_sdk/page-ui.css')
+    js = await client.get('/api/v1/plugins/_sdk/page-sdk.js')
+
+    assert css.status_code == 404
+    assert css.mimetype == 'text/css'
+    assert js.status_code == 200
+    assert await js.get_data() == b'window.langbot = {};'
 
 
 def test_recursive_redaction_preserves_structure_without_mutating_input(plugin_module):

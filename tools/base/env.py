@@ -202,11 +202,14 @@ class OwnedProcesses:
         self.logs = []
         self.services = {}
 
-    def start(self, name, command):
+    def start(self, name, command, *, extra_env=None):
         log = (self.root / f'{name}.log').open('a')
         self.logs.append(log)
+        env = self.env | extra_env if extra_env else self.env
+        if env.get('LANGBOT_PERF_DIR') and name in {'runtime', 'core', 'box'}:
+            env = dict(env, LANGBOT_PERF_ROLE=name)
         process = subprocess.Popen(
-            command, cwd=self.private, env=self.env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True
+            command, cwd=self.private, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True
         )
         self.processes.append(process)
         self.services[name] = (process, command)

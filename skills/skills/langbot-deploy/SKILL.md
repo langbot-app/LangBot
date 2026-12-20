@@ -24,7 +24,7 @@ git clone https://github.com/langbot-app/LangBot
 cd LangBot/docker
 
 # Full stack (sandbox/Box + stdio MCP hosting + skill add/edit enabled)
-docker compose --profile all up
+docker compose --profile default up
 
 # Basic (no Box runtime)
 docker compose up

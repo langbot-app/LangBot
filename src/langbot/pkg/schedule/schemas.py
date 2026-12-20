@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal, TypeAlias
 
+from langbot_plugin.api.entities.permissions import PluginOwner, ToolName
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 
@@ -31,15 +32,44 @@ class ResponseDelivery(BaseModel):
         return self
 
 
+SandboxScope = Annotated[str, Field(min_length=1, max_length=128, pattern=r'^[a-zA-Z0-9_.:-]+$')]
+
+
 class AgentActionSpec(BaseModel):
     model_config = ConfigDict(extra='forbid')
 
     type: Literal['agent']
+    sandbox_scope: SandboxScope | None = None
+    sandbox_group: SandboxScope | None = None
     agent_uuid: str = Field(min_length=1, max_length=255)
     prompt_template: str = Field(min_length=1, max_length=100_000)
+    retrieval_query: str | None = Field(default=None, max_length=4096)
+    """Optional task-only lookup text. Never conveys authority or a scope."""
+    memory_scope: str | None = Field(default=None, pattern=r'^(card|project):[a-f0-9]{32}$')
+    """Creator-local identifier, independent of file and process sharing."""
+    requested_tools: list[Annotated[str, Field(min_length=1, max_length=128)]] = Field(
+        default_factory=list, max_length=32
+    )
+    requested_tool_sources: dict[ToolName, PluginOwner] = Field(default_factory=dict, max_length=25)
     conversation_mode: Literal['isolated', 'target_session'] = 'isolated'
     artifact_ids: list[str] = Field(default_factory=list)
     response_delivery: ResponseDelivery = Field(default_factory=ResponseDelivery)
+
+    @model_validator(mode='after')
+    def _isolated_sandbox(self):
+        if self.memory_scope and not self.requested_tool_sources:
+            raise ValueError('A memory scope requires explicitly delegated tools')
+        if self.sandbox_scope and self.sandbox_group:
+            raise ValueError('Choose either sandbox_scope or sandbox_group')
+        if (self.sandbox_scope or self.sandbox_group) and (
+            self.conversation_mode != 'isolated' or self.response_delivery.mode != 'none'
+        ):
+            raise ValueError('Shared sandboxes require an isolated Agent task without bot delivery')
+        if self.requested_tool_sources and (
+            not self.sandbox_scope or not self.requested_tool_sources.keys() <= set(self.requested_tools)
+        ):
+            raise ValueError('Tool sources require a sandbox and corresponding requested tools')
+        return self
 
 
 class BotMessageActionSpec(BaseModel):
@@ -126,10 +156,32 @@ class WorkflowActionSpec(BaseModel):
     model_config = ConfigDict(extra='forbid')
 
     type: Literal['workflow']
+    sandbox_scope: SandboxScope | None = None
+    sandbox_group: SandboxScope | None = None
     workflow_uuid: str = Field(min_length=1, max_length=255)
     start_step_id: str | None = Field(default=None, min_length=1, max_length=255)
     bot_uuid: str | None = Field(default=None, max_length=255)
     targets: list[dict] = Field(default_factory=list)
+    input_text: str | None = Field(default=None, min_length=1, max_length=100_000)
+    expected_updated_at: str | None = Field(default=None, min_length=1, max_length=64)
+
+    @model_validator(mode='after')
+    def _isolated_message(self):
+        if self.sandbox_scope and self.sandbox_group:
+            raise ValueError('Choose either sandbox_scope or sandbox_group')
+        if self.input_text is not None:
+            if (
+                not self.input_text.strip()
+                or self.bot_uuid is not None
+                or self.targets
+                or self.start_step_id is not None
+            ):
+                raise ValueError('Workflow input needs a non-empty message and an isolated message start')
+        elif self.sandbox_scope is not None or self.sandbox_group is not None:
+            raise ValueError('Shared sandboxes require input_text')
+        elif self.expected_updated_at is not None:
+            raise ValueError('expected_updated_at requires input_text')
+        return self
 
 
 class PluginHandlerActionSpec(BaseModel):

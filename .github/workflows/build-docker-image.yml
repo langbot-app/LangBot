@@ -39,6 +39,15 @@ jobs:
         run: docker login --username=${{ secrets.DOCKER_USERNAME }} --password ${{ secrets.DOCKER_PASSWORD }}
       - name: Create Buildx
         run: docker buildx create --name mybuilder --use
+      - name: Publish renderer
+        env:
+          VERSION: ${{ github.event.release.tag_name }}
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          tags=(-t "rockchin/langbot-renderer:$VERSION")
+          if [[ "$PRERELEASE" == false ]]; then tags+=(-t rockchin/langbot-renderer:latest); fi
+          if [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ ]]; then tags+=(-t rockchin/langbot-renderer:beta); fi
+          docker buildx build --platform linux/arm64,linux/amd64 --build-arg VERSION="$VERSION" "${tags[@]}" --push renderer
       # Every release publishes the default image plus one variant per optional
       # vector-store extra, all from the same Dockerfile:
       #   rockchin/langbot:<tag>           default image

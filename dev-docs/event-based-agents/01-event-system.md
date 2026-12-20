@@ -87,9 +87,14 @@ class MessageReceivedEvent(Event):
     chat_id: typing.Union[int, str]
     """会话 ID（私聊为对方用户 ID，群聊为群 ID）"""
 
+    thread_id: str | None = None
+    """平台明确提供的线程或话题 ID，私聊和群聊均可携带"""
+
     group: typing.Optional[Group] = None
     """群信息（仅群聊时存在）"""
 ```
+
+适配器将平台提供的线程或话题 ID 转为字符串。普通消息和旧版事件可省略该字段，默认值为 `None`。该字段仅描述收到的消息，`chat_id`、`AgentEventEnvelope.thread_id`、Runner 会话作用域及发送和回复策略保持不变。
 
 与现有类型的映射关系：
 - `chat_type == "private"` → 等价于现有 `FriendMessage`
@@ -474,6 +479,8 @@ class PlatformSpecificEvent(Event):
 | `platform.specific` | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y |
 
 > 注：此表为初步评估，具体以各平台 SDK/API 文档为准，实施时逐个确认。
+
+> `message.received` 的可选字段 `thread_id` 来自 [Slack](adapters/slack.md) 的 `thread_ts`、[飞书](adapters/lark.md) 的 `thread_id` 或 [Telegram](adapters/telegram.md) 话题消息（`is_topic_message=True`）的 `message_thread_id`。
 
 > 注：WhatsApp（`whatsapp-omni`）另外在 manifest 中声明 `interaction.callback`，该事件不在本表的通用事件行内；其状态与限制见 [WhatsApp 适配器记录](adapters/whatsapp.md)。
 

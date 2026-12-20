@@ -56,10 +56,15 @@ See [Message Lifecycle Events](/en/plugin/dev/apis/pipeline-events) for event fi
 | `await event_context.create_new_conversation()` | `dict[str, Any]` | Clear the current Chat conversation so a later request starts a new one |
 | `await event_context.list_pipeline_knowledge_bases()` | `list[dict[str, Any]]` | List knowledge bases bound to the current Chat's Local Agent |
 | `await event_context.retrieve_knowledge(kb_id, query_text, top_k=5, filters=None)` | `list[dict[str, Any]]` | Search a knowledge base bound to the current Chat |
+| `await event_context.read_knowledge(kb_id, chunk_id=hit["id"], window=1)` | `dict[str, Any]` | Read passages adjacent to a hit in the same knowledge base |
 | `event_context.prevent_default()` | - | Stop the default handling of the current event |
 | `event_context.prevent_postorder()` | - | Stop later plugins from handling the current event |
 
 `reply()` accepts a [MessageChain](/en/plugin/dev/apis/messages). Request variables, replies, and Chat knowledge-base methods require an associated request. The `kb_id` passed to `retrieve_knowledge()` must come from `list_pipeline_knowledge_bases()`.
+
+Use exactly one of `chunk_id` (the hit’s `id`) and `document_id` (from the hit metadata). For a chunk, `window=1` requests one preceding and one following source passage. For a document, pass `offset` and `limit`, then continue with the returned `next_offset` until it is null. A long passage can be continued by passing its `chunk_id`, `window=0` and the returned `next_text_offset` as `text_offset`. The indexed passages are scoped to the same request and knowledge base.
+
+With passage support in Core, Runtime and the SDK, Runners can call `await ctx.api.read_knowledge_base(kb_id, chunk_id=hit["id"], window=1)`. Only fully indexed documents in LangRAG full-text bases granted for retrieval to this run are readable. Request up to three passages on each side or up to ten per document page. The response includes `document_id`, `items` and `next_offset`. Continue using search for vector and legacy bases.
 
 `prevent_default()` only affects events whose default flow can be stopped. See [Message Lifecycle Events](/en/plugin/dev/apis/pipeline-events#prevent-default-behavior).
 
@@ -101,6 +106,7 @@ The SDK calls `context.shift()` before entering the current subcommand. Componen
 | `await context.create_new_conversation()` | `dict[str, Any]` | Clear the current Chat conversation so a later request starts a new one |
 | `await context.list_pipeline_knowledge_bases()` | `list[dict[str, Any]]` | List knowledge bases bound to the current Chat's Local Agent |
 | `await context.retrieve_knowledge(kb_id, query_text, top_k=5, filters=None)` | `list[dict[str, Any]]` | Search a knowledge base bound to the current Chat |
+| `await context.read_knowledge(kb_id, chunk_id=hit["id"], window=1)` | `dict[str, Any]` | Read passages adjacent to a hit in the same knowledge base |
 
 These request methods behave the same as their EventListener equivalents. See [Command](/en/plugin/dev/components/command) for registration and return values.
 
@@ -143,6 +149,12 @@ Both custom `run(ctx)` implementations and Runner event handlers receive a `Runn
 text = ctx.input.to_text()
 event_type = ctx.event.event_type
 ```
+
+`ctx.input.to_text()` reads the raw message and may be empty on a schedule. Choose one input path per turn. These methods require `langbot-plugin>=0.7.37,<0.8`. Use Core, the Plugin Runtime and the development SDK from this checkout. The Runtime checks the SDK requirement before loading the Runner.
+
+**Text Runner** — `ctx.get_turn_input(text=None)` returns one string with the task and untrusted references. Supply prepared text to preserve your own attachment labels. Session controls pass through unchanged.
+
+**Structured Runner** — `ctx.get_scheduled_task()` returns a `ScheduledTurn` or `None`. Use `task.system_instruction()` and `task.task_data()` to keep Agent and end-user instructions at user level. Read the effective prompt and transient references once with `await ctx.get_prompt()` (`GET_PROMPT`, requires `prompt_get`). Do not append the text rendition again.
 
 ### Context data
 
@@ -288,9 +300,9 @@ Bind before native sandbox tools or file operations. Runs sharing a Box still ha
 
 `ctx.delivery.automatic_reply` is `True` for Chat execution: return files using `RunnerResult.message_completed(ctx.run_id, message, file_ids=[...])`. Agents and plugin processors explicitly call `ctx.reply_files()`.
 
-With automatic replies, every `RunnerResult.message_completed` is sent as its own message, so a Runner can post progress before its answer. `RunnerResult.message_delta` chunks update one streamed message on platforms that support streaming; elsewhere only completed messages are sent, and a run that ends with deltas alone sends its last result once.
+With automatic replies, every `RunnerResult.message_completed` is sent as its own message, so a Runner can post progress before its answer. `RunnerResult.message_delta` chunks update one streamed message on platforms that support streaming; elsewhere only completed messages are sent, and a run that ends with deltas alone sends its last result once. If a completed message holds a list of content blocks, its text blocks are joined in order and sent as one message.
 
-External runners use the same flow through `AgentRunExternalTools`: `langbot_get_box_status`, `langbot_list_boxes`, `langbot_acquire_box`, `langbot_bind_box`, `langbot_import_box_attachments`, `langbot_export_box_files` and `langbot_read_run_file`. `langbot_read_input_attachment` is available when input attachments can be read. `langbot_reply_files` is available when the run has event reply permission. All calls retain the current run authorization. Commit is an explicit Runner API call, not a default model tool.
+External runners use the same flow through `AgentRunExternalTools`: `langbot_get_box_status`, `langbot_list_boxes`, `langbot_acquire_box`, `langbot_bind_box`, `langbot_import_box_attachments`, `langbot_export_box_files` and `langbot_read_run_file`. `langbot_read_input_attachment` is available when input attachments can be read. `langbot_reply_files` is available when the run has event reply permission. When `reuse_key` is omitted, the required status key, conversation ID, or run ID is used in that order. All calls retain the current run authorization. Commit is an explicit Runner API call, not a default model tool.
 
 ### Prompt, history, and events
 

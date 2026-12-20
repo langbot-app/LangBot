@@ -502,8 +502,8 @@ class TestSQLiteMigrationFreshDatabase:
 
     @pytest.mark.asyncio
     async def test_line_upgrade_marker_skips_absent_bots(self, sqlite_engine):
-        previous = '0071_operation_log_unknown'
-        current = '0072_line_legacy_upgrade'
+        previous = '0079_knowledge_retain_originals'
+        current = '0080_line_legacy_upgrade'
         await run_alembic_stamp(sqlite_engine, previous)
         await run_alembic_upgrade(sqlite_engine, current)
         assert await get_alembic_current(sqlite_engine) == current

@@ -151,29 +151,25 @@ class PersistentStateStore:
             'runner': {},
         }
 
-        async with self._db_engine.connect() as conn:
-            for scope in VALID_STATE_SCOPES:
-                if not self._check_scope_enabled(scope, binding):
-                    continue
-
-                scope_key = self._get_scope_key(scope, event, binding, descriptor)
-                if not scope_key:
-                    continue
-
-                # Query all state entries for this scope_key
+        scopes = {}
+        for scope in VALID_STATE_SCOPES:
+            if self._check_scope_enabled(scope, binding):
+                key = self._get_scope_key(scope, event, binding, descriptor)
+                if key:
+                    scopes[key] = scope
+        if scopes:
+            async with self._db_engine.connect() as conn:
                 result = await conn.execute(
-                    select(RunnerState.state_key, RunnerState.value_json).where(RunnerState.scope_key == scope_key)
+                    select(RunnerState.scope_key, RunnerState.state_key, RunnerState.value_json).where(
+                        RunnerState.scope_key.in_(list(scopes))
+                    )
                 )
-                rows = result.fetchall()
-
-                for row in rows:
-                    key = row.state_key
-                    value_json = row.value_json
-                    if value_json:
-                        try:
-                            snapshot[scope][key] = json.loads(value_json)
-                        except json.JSONDecodeError:
-                            pass  # Skip invalid JSON
+            for row in result:
+                if row.value_json:
+                    try:
+                        snapshot[scopes[row.scope_key]][row.state_key] = json.loads(row.value_json)
+                    except json.JSONDecodeError:
+                        pass  # Skip invalid JSON
 
         # Seed the host conversation ID only before the conversation is reset.
         if self._check_scope_enabled('conversation', binding) and event.conversation_id:
@@ -207,6 +203,18 @@ class PersistentStateStore:
             Tuple of (success, error_message). If success is False, error_message
             contains the reason.
         """
+        return await self.apply_patch_from_event(event, binding, descriptor, scope, {key: value}, logger)
+
+    async def apply_patch_from_event(
+        self,
+        event: AgentEventEnvelope,
+        binding: AgentBinding,
+        descriptor: RunnerDescriptor,
+        scope: str,
+        changes: dict[str, typing.Any],
+        logger: typing.Any = None,
+    ) -> tuple[bool, str | None]:
+        """Validate all entries before committing a conversation selection and its references together."""
         state_policy = binding.state_policy
 
         # Check if state is disabled
@@ -221,18 +229,18 @@ class PersistentStateStore:
         if not self._check_scope_enabled(scope, binding):
             return False, f'Scope "{scope}" not enabled by binding policy'
 
-        # Map accepted key aliases
-        key = normalize_state_key(key)
-
-        # Get scope key
         scope_key = self._get_scope_key(scope, event, binding, descriptor)
         if not scope_key:
             return False, f'Missing identity for scope "{scope}"'
-
-        # Validate and serialize value
-        value_json, error = self._validate_json_value(value, logger)
-        if error:
-            return False, error
+        entries = {}
+        for key, value in changes.items():
+            key = normalize_state_key(key)
+            if not key or key in entries:
+                return False, 'Invalid or duplicate state key'
+            value_json, error = self._validate_json_value(value, logger)
+            if error:
+                return False, error
+            entries[key] = value_json
 
         # Build context fields
         binding_identity = get_binding_identity(binding)
@@ -241,27 +249,28 @@ class PersistentStateStore:
 
         async def write(session):
             conn = await session.connection()
-            await self._upsert_state_row(
-                conn,
-                {
-                    'runner_id': descriptor.id,
-                    'binding_identity': binding_identity,
-                    'scope': scope,
-                    'scope_key': scope_key,
-                    'state_key': key,
-                    'value_json': value_json,
-                    'bot_id': event.bot_id,
-                    'workspace_id': event.workspace_id,
-                    'conversation_id': event.conversation_id,
-                    'thread_id': event.thread_id,
-                    'actor_type': event.actor.actor_type if event.actor else None,
-                    'actor_id': event.actor.actor_id if event.actor else None,
-                    'subject_type': event.subject.subject_type if event.subject else None,
-                    'subject_id': event.subject.subject_id if event.subject else None,
-                    'created_at': now,
-                    'updated_at': now,
-                },
-            )
+            for key, value_json in entries.items():
+                await self._upsert_state_row(
+                    conn,
+                    {
+                        'runner_id': descriptor.id,
+                        'binding_identity': binding_identity,
+                        'scope': scope,
+                        'scope_key': scope_key,
+                        'state_key': key,
+                        'value_json': value_json,
+                        'bot_id': event.bot_id,
+                        'workspace_id': event.workspace_id,
+                        'conversation_id': event.conversation_id,
+                        'thread_id': event.thread_id,
+                        'actor_type': event.actor.actor_type if event.actor else None,
+                        'actor_id': event.actor.actor_id if event.actor else None,
+                        'subject_type': event.subject.subject_type if event.subject else None,
+                        'subject_id': event.subject.subject_id if event.subject else None,
+                        'created_at': now,
+                        'updated_at': now,
+                    },
+                )
 
         await run_write_transaction(self._db_engine, write, operation_name='runner_state.apply_update_from_event')
         return True, None

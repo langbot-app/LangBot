@@ -11,13 +11,16 @@ the exact argv lists handed to Docker, the returned ``BoxSessionInfo`` /
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import logging
 import os
+import sys
 from types import SimpleNamespace
 from unittest import mock
 
 import pytest
 
+from langbot_plugin.box import security
 from langbot_plugin.box.backend import (
     CLISandboxBackend,
     DockerBackend,
@@ -1395,3 +1398,68 @@ async def test_permission_fallback_waits_for_helper_after_repeated_cancel(
         finally:
             finish.set()
             await asyncio.gather(download, return_exceptions=True)
+
+
+@pytest.mark.parametrize("value", ["0", "A._:-" + "9" * 123])
+def test_instance_id_boundaries(value):
+    assert security.normalize_instance_uuid(f" \t{value}\n") == value
+
+
+@pytest.mark.parametrize("value", ["", " \t", "-name", "a/b", "a b", "x" * 129])
+def test_invalid_instance_id(value):
+    with pytest.raises(ValueError):
+        security.normalize_instance_uuid(value)
+
+
+@pytest.mark.parametrize("token", ["a" * 31, "  " + "a" * 31, "a" * 32 + " b"])
+def test_control_token_rejects_short_or_internal_whitespace(token):
+    with pytest.raises(ValueError):
+        security.validate_control_token(token)
+
+
+@pytest.mark.parametrize("token", ["a" * 32, "a" * 33, "  " + "a" * 32 + "  "])
+def test_control_token_accepts_trimmed_minimum(token):
+    assert security.validate_control_token(token) == token.strip()
+
+
+@pytest.mark.parametrize("platform", ["linux", "win32"])
+def test_platform_blocked_paths(platform):
+    # Execute a fresh module without reloading the shared SDK module.
+    spec = importlib.util.spec_from_file_location(security.__name__, security.__file__)
+    module = importlib.util.module_from_spec(spec)
+    with mock.patch.object(sys, "platform", platform):
+        spec.loader.exec_module(module)
+    assert "/etc" in module.BLOCKED_HOST_PATHS
+    assert (r"C:\Windows" in module.BLOCKED_HOST_PATHS) == (platform == "win32")
+
+
+@pytest.mark.parametrize("path", ["/etc", "/etc/passwd", "/var/run/docker.sock"])
+@pytest.mark.parametrize("extra", [False, True])
+def test_blocked_posix_mount_sources(path, extra, monkeypatch):
+    import posixpath
+
+    paths = SimpleNamespace(normcase=posixpath.normcase, realpath=lambda value: value)
+    monkeypatch.setattr(security, "os", SimpleNamespace(path=paths, sep="/"))
+    spec = BoxSpec(
+        session_id="mount",
+        host_path="/workspace" if extra else path,
+        extra_mounts=[BoxMountSpec(host_path=path, mount_path="/data")]
+        if extra
+        else [],
+    )
+    with pytest.raises(
+        BoxValidationError, match="extra_mounts" if extra else "host_path"
+    ):
+        security.validate_sandbox_security(spec)
+
+
+def test_workspace_mount_sources_are_allowed(tmp_path):
+    security.validate_sandbox_security(
+        BoxSpec(
+            session_id="safe",
+            host_path=str(tmp_path),
+            extra_mounts=[
+                BoxMountSpec(host_path=str(tmp_path / "etc"), mount_path="/data")
+            ],
+        )
+    )

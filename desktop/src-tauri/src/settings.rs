@@ -56,6 +56,10 @@ struct DesktopSettings {
     /// None = default (on).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pass_system_proxy: Option<bool>,
+    /// Check for launcher and LangBot updates in the background.
+    /// None = default (on).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    auto_check_updates: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -103,6 +107,56 @@ pub fn set_pass_system_proxy(app: &AppHandle, on: bool) -> Result<(), String> {
     let mut settings = load(app);
     settings.pass_system_proxy = Some(on);
     write(app, &settings)
+}
+
+pub fn auto_check_updates(app: &AppHandle) -> bool {
+    load(app).auto_check_updates.unwrap_or(true)
+}
+
+pub fn set_auto_check_updates(app: &AppHandle, on: bool) -> Result<(), String> {
+    let mut settings = load(app);
+    settings.auto_check_updates = Some(on);
+    write(app, &settings)
+}
+
+/// How the launcher's own update requests reach the network.
+#[derive(Debug, PartialEq)]
+pub enum NetworkPath {
+    /// No proxy at all ("pass the system proxy" is off).
+    Direct,
+    /// An HTTP(S) proxy URL.
+    Proxy(String),
+    /// Nothing configured or detected.
+    Default,
+}
+
+/// The network path for update checks and downloads, matching what lbctl, uv
+/// and LangBot get: a proxy from the user's environment variables first, then
+/// the system proxy when passing it is on. SOCKS-only setups are not used
+/// (the updater's HTTP client has no SOCKS support) and go direct.
+pub fn updater_proxy(app: &AppHandle) -> NetworkPath {
+    let pass = pass_system_proxy(app);
+    let system = if pass { crate::sysproxy::detect() } else { Default::default() };
+    pick_proxy(&env(app), pass, &system)
+}
+
+fn pick_proxy(env: &[EnvVar], pass_system_proxy: bool, system: &crate::sysproxy::SystemProxy) -> NetworkPath {
+    let usable = |value: &str| {
+        let value = value.trim();
+        (value.starts_with("http://") || value.starts_with("https://")).then(|| value.to_string())
+    };
+    for name in ["HTTPS_PROXY", "ALL_PROXY", "HTTP_PROXY"] {
+        if let Some(url) = env.iter().find(|v| v.name.eq_ignore_ascii_case(name)).and_then(|v| usable(&v.value)) {
+            return NetworkPath::Proxy(url);
+        }
+    }
+    if !pass_system_proxy {
+        return NetworkPath::Direct;
+    }
+    match system.https.as_deref().or(system.http.as_deref()).and_then(usable) {
+        Some(url) => NetworkPath::Proxy(url),
+        None => NetworkPath::Default,
+    }
 }
 
 fn write(app: &AppHandle, settings: &DesktopSettings) -> Result<(), String> {
@@ -231,6 +285,21 @@ mod tests {
         assert!(validate_env(&[EnvVar { name: "1BAD".into(), value: String::new() }]).is_err());
         assert!(validate_env(&[EnvVar { name: "path".into(), value: String::new() }]).is_err());
         assert!(validate_env(&[EnvVar { name: "A-B".into(), value: String::new() }]).is_err());
+    }
+
+    #[test]
+    fn updater_proxy_follows_the_launcher_network_settings() {
+        use crate::sysproxy::SystemProxy;
+        let var = |name: &str, value: &str| EnvVar { name: name.into(), value: value.into() };
+        let system = SystemProxy { https: Some("http://127.0.0.1:7890".into()), ..Default::default() };
+        // The user's own variable wins, whatever the system proxy switch says.
+        assert_eq!(pick_proxy(&[var("https_proxy", "http://10.0.0.1:8080")], false, &system), NetworkPath::Proxy("http://10.0.0.1:8080".into()));
+        assert_eq!(pick_proxy(&[], true, &system), NetworkPath::Proxy("http://127.0.0.1:7890".into()));
+        assert_eq!(pick_proxy(&[], false, &system), NetworkPath::Direct);
+        assert_eq!(pick_proxy(&[], true, &SystemProxy::default()), NetworkPath::Default);
+        // SOCKS only: nothing the updater can use.
+        let socks = SystemProxy { socks: Some("socks5h://127.0.0.1:7890".into()), ..Default::default() };
+        assert_eq!(pick_proxy(&[var("ALL_PROXY", "socks5://127.0.0.1:7890")], true, &socks), NetworkPath::Default);
     }
 
     #[test]

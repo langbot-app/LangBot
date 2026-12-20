@@ -5,6 +5,15 @@ on:
     types: [opened, ready_for_review, synchronize, reopened]
   workflow_dispatch:
   workflow_call:
+    inputs:
+      daily_public:
+        description: Include public user journeys on the Daily stack
+        type: boolean
+        default: false
+      nightly_matrix:
+        description: Use the Daily Python matrix with full compatibility on Sundays in Shanghai
+        type: boolean
+        default: false
     secrets:
       CODECOV_TOKEN:
         required: false
@@ -33,11 +42,13 @@ jobs:
     outputs:
       selection: ${{ steps.plan.outputs.selection }}
       python_versions: ${{ steps.plan.outputs.python_versions }}
+      primary_python: ${{ fromJSON(steps.plan.outputs.python_versions)[0] }}
       unit_targets: ${{ steps.plan.outputs.unit_targets }}
       integration_targets: ${{ steps.plan.outputs.integration_targets }}
       full_unit: ${{ steps.plan.outputs.full_unit }}
       runtime_contracts: ${{ steps.plan.outputs.runtime_contracts }}
       full_e2e: ${{ steps.plan.outputs.full_e2e }}
+      heartbeat_e2e: ${{ steps.plan.outputs.heartbeat_e2e }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -57,6 +68,7 @@ jobs:
           PERMISSIONS: ${{ steps.changes.outputs.permissions }}
           BOX: ${{ steps.changes.outputs.box }}
           FRONTEND: ${{ steps.changes.outputs.frontend }}
+          NIGHTLY_MATRIX: ${{ inputs.nightly_matrix || false }}
         run: python3 tools/ci_core_tests.py plan
 
   test:
@@ -64,7 +76,7 @@ jobs:
     needs: plan
     if: fromJSON(needs.plan.outputs.selection).test
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: ${{ inputs.nightly_matrix && 40 || 25 }}
     strategy:
       matrix:
         python-version: ${{ fromJSON(needs.plan.outputs.python_versions) }}
@@ -86,9 +98,10 @@ jobs:
           enable-cache: true
 
       - name: Install locked dependencies
-        run: uv sync --dev --frozen
+        run: uv sync --dev --frozen --extra opensandbox
 
       - name: Verify SDK provenance
+        id: sdk
         run: |
           uv run --no-sync python - <<'PY' | tee sdk-source.txt
           from importlib.metadata import version
@@ -113,35 +126,47 @@ jobs:
           UNIT_TARGETS: ${{ needs.plan.outputs.unit_targets }}
           FULL_UNIT: ${{ needs.plan.outputs.full_unit }}
           PYTHON_VERSION: ${{ matrix.python-version }}
+          PRIMARY_PYTHON: ${{ needs.plan.outputs.primary_python }}
         run: |
           mapfile -d '' -t targets < <(python -c 'import json,os,sys; sys.stdout.write("".join(p + chr(0) for p in json.loads(os.environ["UNIT_TARGETS"])))')
           test "${#targets[@]}" -gt 0
           args=()
-          if [[ "$FULL_UNIT" == 'true' && "$PYTHON_VERSION" == '3.12' ]]; then
+          if [[ "$FULL_UNIT" == 'true' && "$PYTHON_VERSION" == "$PRIMARY_PYTHON" ]]; then
+            # Include the local restore interleavings in the uploaded coverage.
+            # The PostgreSQL lane separately requires the entire file without skips.
+            targets+=(tests/integration/plugin/test_tombstone.py)
             args+=(--cov=langbot --cov-branch --cov-report=xml --cov-report=json --cov-report=term-missing --cov-fail-under=0)
           fi
           uv run --no-sync pytest "${targets[@]}" -m 'not security' "${args[@]}" -q --tb=short -rs --junitxml=core-unit-results.xml
 
+      # Keep independent evidence after a test failure without masking the failed step.
       - name: Run required security regressions
+        if: ${{ !cancelled() && steps.sdk.outcome == 'success' }}
         run: |
-          uv run --no-sync pytest --required-suite security \
+          uv run --no-sync pytest tests/test_cwe94_debug_exec.py --required-suite security \
             -q --tb=short -rs --junitxml=cwe94-results.xml
 
       - name: Run required Core and SDK protocol contracts
-        if: matrix.python-version == '3.12' && needs.plan.outputs.runtime_contracts == 'true'
+        if: >-
+          ${{ !cancelled() && steps.sdk.outcome == 'success' &&
+              matrix.python-version == needs.plan.outputs.primary_python && needs.plan.outputs.runtime_contracts == 'true' }}
         run: |
           uv run --no-sync pytest tests/integration/plugin --required-suite sdk_core \
             -q --tb=short -rs --junitxml=sdk-core-results.xml
 
       - name: Run Runtime artifact transport
-        if: matrix.python-version == '3.12' && needs.plan.outputs.runtime_contracts == 'true'
+        if: >-
+          ${{ !cancelled() && steps.sdk.outcome == 'success' &&
+              matrix.python-version == needs.plan.outputs.primary_python && needs.plan.outputs.runtime_contracts == 'true' }}
         run: |
           uv run --no-sync pytest tests/integration/skill/test_runtime_artifact_cache.py \
             -o xfail_strict=true -q --tb=short -rs --junitxml=runtime-artifact-results.xml
           python tools/verify_junit.py runtime-artifact-results.xml
 
       - name: Run focused fast integration tests
-        if: matrix.python-version == '3.12' && needs.plan.outputs.integration_targets != '[]'
+        if: >-
+          ${{ !cancelled() && steps.sdk.outcome == 'success' &&
+              matrix.python-version == needs.plan.outputs.primary_python && needs.plan.outputs.integration_targets != '[]' }}
         env:
           INTEGRATION_TARGETS: ${{ needs.plan.outputs.integration_targets }}
         run: |
@@ -151,6 +176,19 @@ jobs:
             --ignore=tests/integration/box \
             --ignore=tests/integration/skill/test_runtime_artifact_cache.py \
             -q --tb=short -rs --junitxml=focused-integration-results.xml
+
+      - name: Check heartbeat delivery when the full E2E suite is not selected
+        if: >-
+          ${{ !cancelled() && steps.sdk.outcome == 'success' &&
+              matrix.python-version == needs.plan.outputs.primary_python && needs.plan.outputs.heartbeat_e2e == 'true' }}
+        run: |
+          uv run --no-sync pytest tests/e2e/test_message_policy_telemetry.py \
+            -o xfail_strict=true -q --tb=short -rs --junitxml=heartbeat-results.xml
+          python tools/verify_junit.py heartbeat-results.xml
+
+      - name: Verify historical Core regressions
+        if: github.event_name == 'schedule' && matrix.python-version == needs.plan.outputs.primary_python
+        run: python scripts/gates/check_regression_history.py core core-unit-results.xml
 
       - name: Upload Core test results
         if: always()
@@ -164,10 +202,13 @@ jobs:
             sdk-core-results.xml
             runtime-artifact-results.xml
             focused-integration-results.xml
+            heartbeat-results.xml
           if-no-files-found: warn
 
       - name: Check line coverage threshold
-        if: matrix.python-version == '3.12' && needs.plan.outputs.full_unit == 'true'
+        if: >-
+          ${{ !cancelled() && steps.sdk.outcome == 'success' &&
+              matrix.python-version == needs.plan.outputs.primary_python && needs.plan.outputs.full_unit == 'true' }}
         run: |
           # Keep the existing line-only gate when branch measurement is enabled.
           python - <<'PY_GATE'
@@ -178,7 +219,7 @@ jobs:
           PY_GATE
 
       - name: Report source coverage and complexity
-        if: always() && matrix.python-version == '3.12' && hashFiles('coverage.json') != ''
+        if: always() && matrix.python-version == needs.plan.outputs.primary_python && hashFiles('coverage.json') != ''
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
@@ -192,7 +233,7 @@ jobs:
           cat complexity.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload source quality reports
-        if: always() && matrix.python-version == '3.12' && needs.plan.outputs.full_unit == 'true'
+        if: always() && matrix.python-version == needs.plan.outputs.primary_python && needs.plan.outputs.full_unit == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: source-quality-reports-${{ github.run_attempt }}
@@ -204,7 +245,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Upload coverage to Codecov
-        if: matrix.python-version == '3.12' && needs.plan.outputs.full_unit == 'true'
+        if: matrix.python-version == needs.plan.outputs.primary_python && needs.plan.outputs.full_unit == 'true'
         uses: codecov/codecov-action@v5
         with:
           files: ./coverage.xml
@@ -275,10 +316,12 @@ jobs:
         run: uv sync --dev --frozen
 
       - name: Run fast integration tests
+        # Daily also runs the stricter SQLite migration job and requires its JUnit evidence.
         run: >-
           uv run --no-sync pytest tests/integration/ -m "not slow and not sdk_core"
           --ignore=tests/integration/box
           --ignore=tests/integration/skill/test_runtime_artifact_cache.py
+          ${{ github.event_name == 'schedule' && '--ignore=tests/integration/persistence/test_migrations.py' || '' }}
           -q --tb=short -rs --junitxml=integration-results.xml
 
       - name: Upload integration test results
@@ -362,6 +405,15 @@ jobs:
           psql -U postgres -d postgres -v ON_ERROR_STOP=1
           -c 'CREATE DATABASE langbot_admission_test;'
 
+      - name: Exercise idle restore and sweep interleavings on an empty database
+        env:
+          TEST_TOMBSTONE_EMPTY_POSTGRES_URL: postgresql+asyncpg://postgres@localhost:5432/langbot_idle_test
+        run: |
+          docker exec "${{ job.services.postgres.id }}" createdb -U postgres langbot_idle_test
+          uv run --no-sync pytest tests/integration/plugin/test_tombstone.py \
+            -q --tb=short --junitxml=idle-restore.xml
+          python tools/verify_junit.py idle-restore.xml
+
       - name: Run required PostgreSQL contracts
         run: |
           uv run --no-sync pytest --required-suite postgres \
@@ -372,7 +424,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: postgres-contract-results
-          path: postgres-contract-results.xml
+          path: |
+            postgres-contract-results.xml
+            idle-restore.xml
           if-no-files-found: ignore
 
       - name: Run required session summary contracts
@@ -393,7 +447,7 @@ jobs:
     if: fromJSON(needs.plan.outputs.selection)['e2e']
     name: E2E Startup Tests
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: ${{ inputs.daily_public && 40 || 30 }}
 
     steps:
       - name: Checkout code
@@ -433,6 +487,7 @@ jobs:
           pnpm exec playwright install --with-deps chromium
 
       - name: Build frontend for real-stack browser tests
+        id: built
         working-directory: web
         run: pnpm build
 
@@ -450,6 +505,7 @@ jobs:
             --ignore=tests/e2e/test_scheduled_tasks_e2e.py \
             --ignore=tests/e2e/test_scheduled_tasks_soak.py \
             --ignore=tests/e2e/test_workflow_e2e.py \
+            --ignore=tests/e2e/test_render_plugin.py \
             --ignore=tests/e2e/test_artifact_persistence.py \
             --ignore=tests/e2e/test_deployed_content.py \
             --ignore=tests/e2e/test_network_file_plugin_runtime.py \
@@ -475,6 +531,37 @@ jobs:
           name: e2e-startup-results
           path: e2e-results.xml
           if-no-files-found: ignore
+
+      - name: Check user-visible outcomes on the built application
+        if: ${{ !cancelled() && inputs.daily_public && steps.built.outcome == 'success' }}
+        id: public
+        env:
+          LANGBOT_KEEP_RUNNER_E2E: '1'
+          SPACE__DISABLE_RELEASE_CHECK: 'true'
+          SPACE__DISABLE_MODELS_SERVICE: 'true'
+          LITELLM_LOCAL_MODEL_COST_MAP: 'True'
+        run: |
+          mkdir -p .qa/public
+          uv run --no-sync pytest tests/daily/test_public_journeys.py --required-suite daily_public \
+            -q --tb=short -o xfail_strict=true --junitxml=.qa/public/journeys.xml
+          python tools/verify_junit.py .qa/public/journeys.xml
+
+      - name: Check Daily public journey logs
+        if: ${{ !cancelled() && inputs.daily_public && steps.public.outcome != 'skipped' }}
+        run: |
+          uv run --no-sync python -m tools.runners.log_scan \
+            --input .qa/lang54/runner-runtime-*/*.log --allowlist tools/log_scan_allowlist.yaml \
+            --output .qa/public/log-scan
+
+      - name: Preserve public journey receipts
+        if: ${{ always() && inputs.daily_public && steps.public.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: daily-public-journeys
+          path: .qa/public/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
 
       - name: E2E Test Summary
         if: always()
@@ -558,10 +645,13 @@ jobs:
           enable-cache: true
 
       - name: Install dependencies
-        run: uv sync --dev --frozen
+        run: uv sync --dev --frozen --extra opensandbox
 
       - name: Check Docker runtime
         run: docker info
+
+      - name: Pull Box integration test image
+        run: docker pull python:3.12-alpine
 
       - name: Run Box integration tests
         # The live model test needs a separate model credential and an explicit opt-in.
@@ -576,7 +666,6 @@ jobs:
           LANGBOT_TEST_WORKSPACE_CHECKPOINT: '1'
           LANGBOT_FILE_TRANSFER_BACKEND: docker
         run: |
-          docker pull python:3.12-alpine
           uv run --no-sync pytest tests/unit_tests/box/test_workspace_checkpoints.py \
             -q --tb=short --junitxml=box-checkpoint-results.xml
           uv run --no-sync pytest sdk/tests/e2e/test_box_file_transfer_live.py::test_durable_turn_sleeps_and_reopens_files \

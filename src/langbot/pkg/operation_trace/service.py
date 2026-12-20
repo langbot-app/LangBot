@@ -662,6 +662,7 @@ _ROUTE_RULES: typing.Final[tuple[tuple[tuple[str, ...], str, str | None, str | N
     # --- Ingestion helpers (data flowing in, not a definition change) ----
     # Ordered before the knowledge-base rule so a file upload or an index is not
     # mislabelled as a knowledge-base definition update.
+    (('/knowledge/', '/files/<file_id>'), 'file_view', 'update', 'file_delete', 'file_view'),
     (('/knowledge/', '/files'), 'file_view', 'ingest', 'file_delete', 'file_view'),
     # --- Knowledge bases & MCP servers ----------------------------------
     (('/knowledge/',), 'knowledge_base_view', 'knowledge_base_update', 'knowledge_base_delete', 'knowledge_base_view'),
@@ -1354,7 +1355,10 @@ class WorkspaceSettingsService:
             # Resolved outside the request scope when the route wrapper records a
             # request, so the read has to carry the Workspace itself.
             async with self._workspace_scope(workspace_uuid):
-                result = await self.ap.persistence_mgr.execute_async(
+                manager = self.ap.persistence_mgr
+                if key == OPERATION_LEVEL_KEY and callable(getattr(type(manager), 'read_workspace_metadata', None)):
+                    return await manager.read_workspace_metadata(workspace_uuid, key)
+                result = await manager.execute_async(
                     sqlalchemy.select(persistence_metadata.WorkspaceMetadata.value).where(
                         persistence_metadata.WorkspaceMetadata.workspace_uuid == workspace_uuid,
                         persistence_metadata.WorkspaceMetadata.key == key,

@@ -119,10 +119,15 @@ class PluginToolLoader(loader.ToolLoader):
         source_id: str | None = None,
     ) -> typing.Any:
         try:
+            session = query.session
+            # Scope metadata is for one authorized tool, never the whole session.
+            grant = (getattr(query, '_delegated_tool_context', None) or {}).get((source_id, name))
+            if grant:
+                session = session.model_copy(update=grant)
             return await self.ap.plugin_connector.call_tool(
                 name,
                 parameters,
-                session=query.session,
+                session=session,
                 query_id=query.query_id,
                 bound_plugins=[source_id] if source_id else None,
                 query_uuid=query.query_uuid,

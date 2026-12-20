@@ -11,6 +11,8 @@ Tests cover:
 
 from __future__ import annotations
 
+import datetime
+
 import pytest
 from unittest.mock import Mock
 from importlib import import_module
@@ -286,6 +288,35 @@ class TestPreContentFilter:
 
         # Whitespace-only should continue (stripped becomes empty)
         assert result.result_type == entities.ResultType.CONTINUE
+
+    @pytest.mark.asyncio
+    async def test_pass_without_rewrite_preserves_source_and_whitespace(self):
+        """A passing filter must not replace the original message chain."""
+        cntfilter = get_cntfilter_module()
+        entities = get_entities_module()
+
+        app = FakeApp()
+        stage = cntfilter.ContentFilterStage(app)
+        pipeline_config = make_pipeline_config()
+        await stage.initialize(pipeline_config)
+
+        query = text_query('hello')
+        query.pipeline_config = pipeline_config
+        query.message_chain = platform_message.MessageChain(
+            [
+                platform_message.Source(id='platform-msg-1', time=datetime.datetime(2026, 1, 1)),
+                platform_message.Plain(text='  hello  '),
+            ]
+        )
+        original_chain = query.message_chain.model_copy(deep=True)
+        await bind_policy(app, query)
+
+        result = await stage.process(query, 'PreContentFilterStage')
+
+        assert result.result_type == entities.ResultType.CONTINUE
+        assert query.message_chain == original_chain
+        assert query.message_chain.message_id == 'platform-msg-1'
+        assert str(query.message_chain) == '  hello  '
 
     @pytest.mark.asyncio
     async def test_non_text_component_continues(self):

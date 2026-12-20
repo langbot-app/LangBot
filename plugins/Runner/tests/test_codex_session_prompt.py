@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.test_native_parity_external import ctx
+
 ROOT = Path(__file__).resolve().parents[1] / "codex-agent"
 FAKE_APP_SERVER = r"""
 import json, os, sys
@@ -84,6 +86,37 @@ def test_resumed_thread_is_not_given_the_prompt_again(native_cli, tmp_path):
     requests = _requests(native_cli, tmp_path, resume="thread-1")
     assert "thread/start" not in requests
     assert requests["thread/resume"]["developerInstructions"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("resume", ["", "thread-1"])
+async def test_turn_references_only_reach_codex_user_input(native_cli, tmp_path, monkeypatch, resume):
+    log = tmp_path / "requests.jsonl"
+    context = ctx(
+        config={
+            "workspace": str(tmp_path),
+            "langbot-assets-enabled": False,
+            "session-prompt": "Static policy",
+            "env-json": {"QA_LOG": str(log), "CODEX_HOME": str(tmp_path)},
+        },
+        state={native_cli.SESSION_STATE_KEY: resume},
+    )
+    context.context.turn_references = ["ref-789"]
+    monkeypatch.setattr(
+        native_cli, "_resolve_local_codex_argv", lambda argv, env: [sys.executable, "-c", FAKE_APP_SERVER]
+    )
+    monkeypatch.setattr(native_cli, "_prepare_local_codex_home", lambda cwd, key, env, *a, **kw: (env, cwd))
+    runner = native_cli.NativeCodexRunner.__new__(native_cli.NativeCodexRunner)
+    runner.bind_runtime(plugin_runtime_handler=None)
+    results = [item async for item in runner.run(context)]
+    assert results[-1].type == "run.completed", results[-1].data
+    requests = {item["method"]: item["params"] for item in map(json.loads, log.read_text().splitlines())}
+    thread = requests["thread/resume" if resume else "thread/start"]
+    assert thread["developerInstructions"] == (None if resume else "Static policy")
+    assert "ref-789" not in str(thread)
+    (block,) = requests["turn/start"]["input"]
+    assert block["type"] == "text" and block["text"].endswith("hello")
+    assert block["text"].count("ref-789") == 1
 
 
 def test_a_thread_that_cannot_be_resumed_starts_with_the_prompt(native_cli, tmp_path):

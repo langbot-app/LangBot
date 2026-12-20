@@ -22,15 +22,52 @@ def test_command_telemetry_at_local_receiver(tmp_path, enabled):
 
 @pytest.mark.e2e
 def test_builtin_permissions_at_local_receiver(tmp_path):
-    _run_at_local_receiver(tmp_path, True, permission_matrix=_check_builtin_permissions)
+    _run_at_local_receiver(tmp_path, True, scenario=_check_builtin_permissions)
 
 
 @pytest.mark.e2e
 def test_plugin_permissions_at_local_receiver(tmp_path):
-    _run_at_local_receiver(tmp_path, True, permission_matrix=_check_plugin_permissions)
+    _run_at_local_receiver(tmp_path, True, scenario=_check_plugin_permissions)
 
 
-def _run_at_local_receiver(tmp_path, enabled, *, permission_matrix=None):
+@pytest.mark.e2e
+def test_heartbeat_refreshes_live_resources_at_local_receiver(tmp_path):
+    _run_at_local_receiver(tmp_path, True, scenario=_check_live_resources)
+
+
+def _check_live_resources(client, token, bot, received):
+    def wait_for_snapshot(bot_count):
+        deadline = time.monotonic() + 75
+        while time.monotonic() < deadline:
+            for payload in received:
+                if payload.get('event_type') == 'instance_heartbeat' and payload['features']['bot_count'] == bot_count:
+                    return payload
+            time.sleep(0.25)
+        pytest.fail(f'No heartbeat for {bot_count} bots')
+
+    first = wait_for_snapshot(1)
+    headers = {'Authorization': f'Bearer {token}'}
+    name = 'private-resource-added-after-startup'
+    pipeline = client.post('/api/v1/pipelines', headers=headers, json={'name': name}).json()
+    assert pipeline['code'] == 0, pipeline
+    created = client.post(
+        '/api/v1/platform/bots',
+        headers=headers,
+        json={'adapter': 'http_bot', 'name': name, 'enable': True, 'adapter_config': {'inbound_secret': 'qa-only'}},
+    ).json()
+    assert created['code'] == 0, created
+    second = wait_for_snapshot(2)
+    assert first['workspace_uuid'] == second['workspace_uuid'] != ''
+    assert first['workspace_create_ts'] == second['workspace_create_ts']
+    before, after = first['features'], second['features']
+    assert before['pipeline_count'] >= 0 and after['pipeline_count'] == before['pipeline_count'] + 1
+    assert before['adapters'] and before['adapters'] == after['adapters']
+    assert before['database'] == after['database'] == 'sqlite'
+    for private_value in (name, bot, created['data']['uuid'], 'qa-only'):
+        assert private_value not in json.dumps(second)
+
+
+def _run_at_local_receiver(tmp_path, enabled, *, scenario=None):
     received = []
 
     class Receiver(BaseHTTPRequestHandler):
@@ -86,10 +123,10 @@ def _run_at_local_receiver(tmp_path, enabled, *, permission_matrix=None):
                 ).json()
                 assert created['code'] == 0, created
                 bot = created['data']['uuid']
-                if permission_matrix:
-                    if permission_matrix is _check_plugin_permissions:
+                if scenario:
+                    if scenario is _check_plugin_permissions:
                         runtime.ensure_qa_plugin(client, token, tmp_path / 'agent-runner-qa.zip')
-                    permission_matrix(client, token, bot, received)
+                    scenario(client, token, bot, received)
                     return
                 for command in ('/whoami', '/status'):
                     body = json.dumps(

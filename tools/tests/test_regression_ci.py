@@ -431,6 +431,96 @@ def run_report(mode, directory, *options):
 
 
 class DailySummaryTest(unittest.TestCase):
+    def mixed_report(self, root, phases):
+        (root / 'gate/suite').mkdir(parents=True, exist_ok=True)
+        (root / 'gate/gate.json').write_text(json.dumps({'passed': True, 'mixed': {}}))
+        (root / 'gate/mixed.json').write_text(json.dumps({'passed': True}))
+        (root / 'gate/suite/summary.json').write_text(json.dumps({'passed': True, 'phases': phases}))
+        result = run_report('daily', root)
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+        return result.stdout
+
+    def test_mixed_report_separates_unsent_and_outcomes_and_handles_older_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            phase = {
+                'name': 'expanded',
+                'planned_requests': 20,
+                'requests': 10,
+                'successful_requests': 7,
+                'status': {'ok': 7, 'failed': 2, 'unknown': 1},
+                'target_rps': 4,
+                'achieved_rps': 1,
+                'drain_seconds': 2,
+                'http_concurrency': {'peak_in_flight': 9},
+                'schedule_lag_p95_seconds': 0.25,
+                'delivery_ratio': 0.5,
+                'cases': {'chat': {'p95_seconds': 1.25}},
+                'health_samples': 3,
+            }
+            samples = root / 'gate/suite/expanded/resources.jsonl'
+            samples.parent.mkdir(parents=True)
+            samples.write_text(
+                ''.join(
+                    json.dumps({'phase': stage, 'elapsed': t, 'targets': {'core': {'cpu_seconds': cpu}}}) + '\n'
+                    for stage, t, cpu in [('load', 1, 10), ('load', 5, 17), ('cooldown', 8, 100)]
+                )
+            )
+            report = self.mixed_report(root, [phase, {'name': 'older', 'requests': 5, 'status': {}, 'cases': None}])
+            self.assertIn('| Observation | expanded | older |', report)
+            self.assertIn('| Sent | 10 | 5 |', report)
+            for label, value in {
+                'Planned': 20,
+                'Unsent': 10,
+                'Peak HTTP requests in flight': 9,
+                'Schedule lag P95 (s)': '0.25',
+                'Successful': 7,
+                'Failed': 2,
+                'Unknown': 1,
+                'Target RPS': '4.00',
+                'Successful RPS': '1.00',
+                'Drain (s)': '2.00',
+                'Sent / planned': '50.00%',
+                'chat success P95 (s)': '1.25',
+                'Core sample span (s)': '4.00 (legacy)',
+                'Avg Core CPU (cores)': '1.75',
+                'Est. Core CPU (ms/success)': 1000,
+            }.items():
+                self.assertIn(f'| {label} | {value} | n/a |', report)
+
+    def test_mixed_cpu_requires_continuous_samples_but_does_not_change_acceptance(self):
+        def sample(t, cpu, **changes):
+            core = {'pid': 42, 'start_ticks': 100, 'cpu_seconds': cpu, **changes}
+            return json.dumps({'phase': 'load', 'elapsed': t, 'targets': {'core': core}})
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            samples = root / 'gate/suite/test/resources.jsonl'
+            samples.parent.mkdir(parents=True)
+            phase = {'name': 'test', 'successful_requests': 2, 'health_samples': 3}
+            first, last = sample(0, 10), sample(6, 19)
+            for reason, middle in {
+                'complete': sample(3, 13),
+                'zero successes': sample(3, 13),
+                'restart': sample(3, 13, pid=43),
+                'PID reuse': sample(3, 13, start_ticks=101),
+                'rollback': sample(3, 9),
+                'missing CPU': sample(3, None),
+                'non-finite CPU': sample(3, float('inf')),
+                'untagged': json.dumps({'phase': 'load', 'elapsed': 3, 'targets': {'core': {'cpu_seconds': 13}}}),
+                'missing row': None,
+                'clock stalled': sample(0, 13),
+                'truncated': '{',
+            }.items():
+                with self.subTest(reason=reason):
+                    samples.write_text('\n'.join(row for row in (first, middle, last) if row))
+                    summary = {**phase, 'successful_requests': 0} if reason == 'zero successes' else phase
+                    report = self.mixed_report(root, [summary])
+                    cores = '1.50' if reason in ('complete', 'zero successes') else 'n/a'
+                    cost = '4500' if reason == 'complete' else 'n/a'
+                    self.assertIn(f'| Avg Core CPU (cores) | {cores} |', report)
+                    self.assertIn(f'| Est. Core CPU (ms/success) | {cost} |', report)
+
     def test_summary_reports_observations_without_hiding_outer_failures(self):
         suite = {
             'passed': True,
@@ -656,6 +746,56 @@ class DailySummaryTest(unittest.TestCase):
 
 
 class MixedScheduleTest(unittest.TestCase):
+    def test_nightly_pressure_keeps_baselines_then_revisits_the_same_groups(self):
+        original, _ = suite_profile('endurance', 'original')
+        settings = json.loads((ROOT / 'tools/profiles/nightly-pressure.json').read_text())
+        profile, _ = suite_profile('endurance', 'nightly', load_settings=settings)
+        self.assertEqual(profile['performance_mode'], 'observe')
+        self.assertEqual(profile['resource_limits'], original['resource_limits'])
+        self.assertEqual(profile['phases'][:2], original['phases'])
+        baseline, expanded, pressure, recovery = profile['phases']
+        for key in ('rps', 'duration_seconds', 'workers', 'groups'):
+            self.assertGreater(pressure[key], expanded[key])
+            self.assertEqual(recovery[key], baseline[key])
+        # Retired Box groups need the idle TTL, a reaper cycle and cleanup before the quiet window.
+        idle = pressure['cooldown_seconds'] + recovery['duration_seconds'] + recovery['cooldown_seconds']
+        self.assertGreaterEqual(idle, 300 + 30 + 30 + 30)
+        self.assertEqual(sum(p['duration_seconds'] + p['cooldown_seconds'] for p in profile['phases']), 1860)
+        self.assertEqual(sum(p['rps'] * p['duration_seconds'] for p in profile['phases']), 7320)
+
+    def test_scheduled_mixed_runs_use_the_same_extended_profile_on_both_databases(self):
+        workflow = self.workflow()
+        self.assertIs(workflow[True]['workflow_dispatch']['inputs']['extended_load']['default'], False)
+        for name in ('endurance', 'postgres-endurance'):
+            job = workflow['jobs'][name]
+            step = next(s for s in job['steps'] if s.get('id') == 'execute')
+            lane = 'daily' if name == 'endurance' else 'daily-pg'
+            paths = [s.get('with', {}).get('path', '') for s in job['steps'] if 'upload-artifact' in s.get('uses', '')]
+            self.assertIn(f'.qa/{lane}/mixed/run/gate/suite/*/box-rss.jsonl', '\n'.join(paths))
+            self.assertEqual(
+                step['env']['EXTENDED_LOAD'], "${{ github.event_name == 'schedule' || inputs.extended_load }}"
+            )
+            self.assertGreater(job['timeout-minutes'] * 60, 2400 + SUITE_BUDGETS['scenarios'] * 2)
+            for extended in ('true', 'false'):
+                with self.subTest(job=name, extended=extended), tempfile.TemporaryDirectory() as folder:
+                    root = Path(folder)
+                    script = 'uv() { echo "${LANGBOT_QA_BOX_RSS_SHADOW:-off} $@" >> calls; }\n' + step['run']
+                    env = dict(os.environ, WORKLOAD='all', EXTENDED_LOAD=extended)
+                    subprocess.run(['bash', '-ec', script], cwd=root, env=env, check=True)
+                    calls = [line.split() for line in (root / 'calls').read_text().splitlines()]
+                    self.assertIn('endurance', calls[0])
+                    self.assertEqual(len(calls), 3 if name == 'endurance' else 2)
+                    for call in calls:
+                        selected = 'endurance' in call and extended == 'true'
+                        self.assertEqual(call[0], extended if 'endurance' in call else 'off')
+                        self.assertEqual('--load-profile' in call, selected)
+                        self.assertEqual('--budget-seconds' in call, selected)
+                        if selected:
+                            self.assertEqual(
+                                call[call.index('--load-profile') + 1], 'tools/profiles/nightly-pressure.json'
+                            )
+                            self.assertEqual(call[call.index('--budget-seconds') + 1], '2400')
+
     def workflow(self):
         path = Path(__file__).resolve().parents[2] / '.github/workflows/daily-endurance.yml'
         return yaml.safe_load(path.read_text())
@@ -991,25 +1131,42 @@ class MixedScheduleTest(unittest.TestCase):
         verdict = jobs['verdict']
         self.assertEqual(set(verdict['needs']), jobs.keys() - {'verdict'})
         daily = dict.fromkeys(verdict['needs'], 'success')
-        manual = {**daily, 'dify-cloud': 'skipped'}
+        manual = {**daily, 'dify-cloud': 'skipped', 'real-clock-soak': 'skipped'}
         persistence = jobs['persistence-runtime']
         self.assertEqual(persistence['uses'], './.github/workflows/persistence-acceptance.yml')
-        self.assertNotIn('if', persistence)
+        self.assertEqual(persistence['if'], "inputs.validation_scope != 'opensandbox_only'")
         matrix = {name for name, job in jobs.items() if "inputs.validation_scope == 'full'" in job.get('if', '')}
         workload_only = {**manual, **dict.fromkeys(matrix, 'skipped')}
         commands = [
             (True, True, daily, 0),
             (True, False, manual, 0),
+            (True, True, {**manual, 'dify-cloud': 'success'}, 0, False, False),
+            (True, False, {**manual, 'real-clock-soak': 'success'}, 0, False, True),
+            *[
+                (True, True, {**daily, job: status}, 1)
+                for job in ('user-journeys', 'agent-team', 'real-clock-soak')
+                for status in ('failure', 'skipped', 'cancelled')
+            ],
+            (True, True, {**daily, 'real-clock-soak': 'success'}, 1, False, False),
             (False, False, workload_only, 0),
             (False, False, {**workload_only, 'persistence-runtime': 'skipped'}, 1),
             (False, False, {**workload_only, 'external-runners-protocol': 'skipped'}, 1),
             (False, False, {**workload_only, 'fuzz-contracts': 'failure'}, 1),
             (False, False, {**workload_only, 'postgres-endurance': 'skipped'}, 1),
             (False, False, {**workload_only, 'postgres-endurance': 'failure'}, 1),
+            (True, True, {**daily, 'remote-runner-files': 'skipped'}, 1),
+            (True, True, {**daily, 'workflow-stack': 'failure'}, 1),
             (True, True, {name: state for name, state in daily.items() if name != 'migrations'}, 1),
             *[(True, True, {**daily, 'migrations': state}, 1) for state in ('failure', 'skipped', 'cancelled')],
         ]
-        for full, dify, results, expected in commands:
+        isolated = {**dict.fromkeys(daily, 'skipped'), 'opensandbox': 'success'}
+        commands += [
+            (False, False, isolated, 0, True),
+            (False, False, {**isolated, 'opensandbox': 'skipped'}, 1, True),
+            (False, False, {**isolated, 'postgres-endurance': 'success'}, 1, True),
+            (True, False, {**manual, 'opensandbox': 'failure'}, 1, False),
+        ]
+        for full, dify, results, expected, *isolated_mode in commands:
             with self.subTest(full=full, dify=dify, migrations=results.get('migrations')):
                 with tempfile.TemporaryDirectory() as folder:
                     summary = Path(folder) / 'summary.md'
@@ -1020,6 +1177,8 @@ class MixedScheduleTest(unittest.TestCase):
                             **os.environ,
                             'PATH': str(Path(sys.executable).parent) + os.pathsep + os.environ['PATH'],
                             'FULL_MATRIX': str(full).lower(),
+                            'OSB_ONLY': str(bool(isolated_mode and isolated_mode[0])).lower(),
+                            'LONG_SOAK': str(isolated_mode[1] if len(isolated_mode) > 1 else dify).lower(),
                             'LIVE_DIFY': str(dify).lower(),
                             'JOB_RESULTS': json.dumps({name: {'result': value} for name, value in results.items()}),
                             'GITHUB_STEP_SUMMARY': str(summary),
@@ -1220,7 +1379,14 @@ class MixedScheduleTest(unittest.TestCase):
         coverage_job = jobs['coverage']
         self.assertEqual(
             coverage_job['needs'],
-            ['endurance', 'api-contracts', 'state-isolation-contracts', 'fuzz-contracts', 'postgres-endurance'],
+            [
+                'endurance',
+                'api-contracts',
+                'state-isolation-contracts',
+                'fuzz-contracts',
+                'postgres-endurance',
+                'opensandbox',
+            ],
         )
         steps = {step.get('name'): step for step in coverage_job['steps']}
         self.assertEqual(
@@ -1484,7 +1650,7 @@ class MixedScheduleTest(unittest.TestCase):
             self.assertNotIn('daily-pg', text)
 
         job = workflow['jobs']['postgres-endurance']
-        self.assertNotIn('if', job)
+        self.assertEqual(job['if'], "inputs.validation_scope != 'opensandbox_only'")
         self.assertNotIn('needs', job)
         self.assertEqual(job['timeout-minutes'], 60)
         self.assertEqual(job['env']['SPACE__DISABLE_TELEMETRY'], 'true')

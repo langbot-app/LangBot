@@ -29,6 +29,18 @@ class ApiError(Exception):
         return self.code == SESSION_EXPIRED_ERRCODE
 
 
+class VerifyCodeError(ApiError):
+    """The QR login stopped on the phone's verification code.
+
+    ``reason`` is ``required`` (no way to ask for the number) or ``blocked``
+    (too many wrong numbers).
+    """
+
+    def __init__(self, message: str, *, reason: str):
+        super().__init__(message, status=0)
+        self.reason = reason
+
+
 @dataclass
 class CDNMedia:
     encrypt_query_param: Optional[str] = None
@@ -186,11 +198,15 @@ class QRCodeResponse:
 class QRStatusResponse:
     """Response from get_qrcode_status endpoint."""
 
-    status: Optional[str] = None  # "wait" | "scaned" | "confirmed" | "expired"
+    # "wait" | "scaned" | "confirmed" | "expired" | "scaned_but_redirect" |
+    # "need_verifycode" | "confirmed_but_need_verifycode" | "verify_code_blocked" |
+    # "binded_redirect"
+    status: Optional[str] = None
     bot_token: Optional[str] = None
     ilink_bot_id: Optional[str] = None
     baseurl: Optional[str] = None
     ilink_user_id: Optional[str] = None
+    redirect_host: Optional[str] = None  # polling host to switch to on scaned_but_redirect
 
 
 @dataclass

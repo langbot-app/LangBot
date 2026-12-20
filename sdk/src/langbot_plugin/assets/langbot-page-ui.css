@@ -1,0 +1,314 @@
+/*
+ * Optional styles for sandboxed Plugin Pages. The iframe cannot inherit WebUI
+ * variables. The browser suite checks theme parity with web/src/app/global.css.
+ * page-sdk.js sets data-theme and owns the separate legacy --langbot-* palette.
+ */
+@layer langbot {
+  :root {
+    --lb-background: oklch(1 0 0);
+    --lb-foreground: oklch(0.141 0.005 285.823);
+    --lb-card: oklch(1 0 0);
+    --lb-muted: oklch(0.967 0.001 286.375);
+    --lb-muted-foreground: oklch(0.552 0.016 285.938);
+    --lb-border: oklch(0.92 0.004 286.32);
+    --lb-input: oklch(0.92 0.004 286.32);
+    --lb-ring: oklch(0.705 0.015 286.067);
+    --lb-destructive: oklch(0.577 0.245 27.325);
+    --lb-success: #047857;
+    --lb-warning: #92400e;
+    --lb-danger: #b91c1c;
+    --lb-action: #2288ee;
+    --lb-radius: 0.625rem;
+    --lb-radius-md: calc(var(--lb-radius) - 2px);
+    --lb-space: 0.25rem;
+    --lb-shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 5%);
+    --lb-font: ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+    --lb-text-sm: 0.875rem;
+    --lb-scheme: light;
+    --lb-control: transparent;
+  }
+
+  :root[data-theme="dark"] {
+    --lb-background: oklch(0.17 0.003 285.823);
+    --lb-foreground: oklch(0.985 0 0);
+    --lb-card: oklch(0.16 0.004 285.885);
+    --lb-muted: oklch(0.27 0.005 286.033);
+    --lb-muted-foreground: oklch(0.705 0.015 286.067);
+    --lb-border: oklch(1 0 0 / 8%);
+    --lb-input: oklch(1 0 0 / 10%);
+    --lb-ring: oklch(0.552 0.016 285.938);
+    --lb-destructive: oklch(0.704 0.191 22.216);
+    --lb-success: #6ee7b7;
+    --lb-warning: #fcd34d;
+    --lb-danger: #fca5a5;
+    --lb-scheme: dark;
+    --lb-control: rgb(255 255 255 / 3%);
+  }
+
+  /* No document reset. Individual controls work without a page wrapper. */
+  :where(.lb-page, .lb-card, .lb-dialog, .lb-button, .lb-tab, .lb-input, .lb-select,
+         .lb-switch, .lb-field, .lb-badge, .lb-empty, .lb-loading, .lb-tabs) {
+    box-sizing: border-box;
+    color-scheme: var(--lb-scheme);
+    color: var(--lb-foreground);
+    font: var(--lb-text-sm)/1.25rem var(--lb-font);
+    overflow-wrap: anywhere;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+
+  .lb-page {
+    margin: 0;
+    padding: clamp(1rem, 4vw, 1.5rem);
+    background: var(--lb-background);
+  }
+
+  .lb-stack:not([hidden]), .lb-field:not([hidden]) {
+    display: flex;
+    flex-direction: column;
+    gap: calc(4 * var(--lb-space));
+  }
+
+  .lb-row:not([hidden]) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: calc(2 * var(--lb-space));
+  }
+
+  .lb-card, .lb-dialog {
+    background: var(--lb-card);
+    border: 1px solid var(--lb-border);
+    border-radius: calc(var(--lb-radius) + 4px);
+    padding: clamp(1rem, 4vw, 1.5rem);
+  }
+
+  .lb-title {
+    margin: 0;
+    font: 600 1.125rem/1.5rem var(--lb-font);
+    color: var(--lb-foreground);
+  }
+
+  .lb-muted {
+    margin: 0;
+    color: var(--lb-muted-foreground);
+  }
+
+  .lb-field:not([hidden]) {
+    gap: calc(2 * var(--lb-space));
+    font-weight: 500;
+  }
+
+  .lb-input, .lb-select, .lb-button, .lb-tab {
+    min-block-size: 2.25rem;
+    border-radius: var(--lb-radius-md);
+    border: 1px solid var(--lb-input);
+    background-color: var(--lb-control);
+    box-shadow: var(--lb-shadow-xs);
+    padding: var(--lb-space) calc(3 * var(--lb-space));
+  }
+
+  .lb-input, .lb-select {
+    inline-size: 100%;
+  }
+
+  textarea.lb-input {
+    min-block-size: 5rem;
+    resize: vertical;
+  }
+
+  .lb-input::placeholder {
+    color: var(--lb-muted-foreground);
+  }
+
+  :is(.lb-input, .lb-select)[aria-invalid="true"] {
+    border-color: var(--lb-destructive);
+  }
+
+  :is(.lb-button, .lb-tab, .lb-badge, .lb-loading):not([hidden]) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: calc(2 * var(--lb-space));
+  }
+
+  .lb-button, .lb-tab, .lb-switch, .lb-select {
+    cursor: pointer;
+  }
+
+  .lb-button, .lb-tab {
+    padding-inline: calc(4 * var(--lb-space));
+    font-weight: 500;
+    text-decoration: none;
+  }
+
+  .lb-button:enabled:hover {
+    background-color: var(--lb-muted);
+  }
+
+  .lb-button.lb-primary, .lb-button.lb-danger {
+    /* Deepen the action color for contrast with small white text. */
+    background-color: color-mix(in srgb, var(--lb-action) 84%, black);
+    border-color: transparent;
+    color: white;
+  }
+
+  .lb-button.lb-danger {
+    --lb-action: #dc2626;
+  }
+
+  .lb-button:is(.lb-primary, .lb-danger):enabled:hover {
+    background-color: color-mix(in srgb, var(--lb-action) 75%, black);
+  }
+
+  .lb-switch:not([hidden]) {
+    display: inline-grid;
+  }
+
+  .lb-switch {
+    appearance: none;
+    align-items: center;
+    flex: none;
+    inline-size: 2rem;
+    block-size: 1.15rem;
+    padding: 1px;
+    margin: 0;
+    vertical-align: middle;
+    background: var(--lb-muted-foreground);
+    border: 0;
+    border-radius: 999px;
+    box-shadow: var(--lb-shadow-xs);
+  }
+
+  .lb-switch::before {
+    content: "";
+    inline-size: 1rem;
+    block-size: 1rem;
+    border-radius: 50%;
+    background: white;
+    box-shadow: var(--lb-shadow-xs);
+  }
+
+  .lb-switch:checked {
+    background: var(--lb-action);
+  }
+
+  .lb-switch:checked::before {
+    justify-self: end;
+  }
+
+  .lb-tabs:not([hidden]) {
+    display: inline-flex;
+    align-self: start;
+    flex-wrap: wrap;
+    padding: 3px;
+    background: var(--lb-muted);
+    border-radius: var(--lb-radius);
+  }
+
+  .lb-tab {
+    flex: auto;
+    min-block-size: 1.875rem;
+    padding-inline: calc(3 * var(--lb-space));
+    background: transparent;
+    border-color: transparent;
+    color: color-mix(in srgb, var(--lb-muted-foreground) 90%, var(--lb-foreground));
+    box-shadow: none;
+  }
+
+  .lb-tab:enabled:hover, .lb-tab[aria-selected="true"] {
+    color: var(--lb-foreground);
+  }
+
+  .lb-tab[aria-selected="true"] {
+    background: var(--lb-background);
+    box-shadow: var(--lb-shadow-xs);
+  }
+
+  :is(.lb-button, .lb-input, .lb-select, .lb-switch, .lb-tab):focus-visible {
+    outline: 2px solid var(--lb-action);
+    outline-offset: 1px;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--lb-ring) 50%, transparent);
+  }
+
+  :is(.lb-button, .lb-input, .lb-select, .lb-switch, .lb-tab):disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  .lb-badge {
+    align-self: start;
+    padding: 0.125rem calc(2 * var(--lb-space));
+    font-size: 0.75rem;
+    line-height: 1rem;
+    font-weight: 500;
+    background: var(--lb-muted);
+    border: 1px solid var(--lb-border);
+    border-radius: var(--lb-radius-md);
+  }
+
+  .lb-badge.lb-success { color: var(--lb-success); }
+  .lb-badge.lb-warning { color: var(--lb-warning); }
+  .lb-badge.lb-danger { color: var(--lb-danger); }
+
+  .lb-badge:is(.lb-success, .lb-warning, .lb-danger) {
+    background: color-mix(in srgb, currentColor 10%, transparent);
+    border-color: color-mix(in srgb, currentColor 25%, transparent);
+  }
+
+  .lb-dialog {
+    inline-size: min(32rem, 100% - 2rem);
+    max-block-size: calc(100% - 2rem);
+    overflow: auto;
+    box-shadow: 0 10px 15px -3px rgb(0 0 0 / 10%), 0 4px 6px -4px rgb(0 0 0 / 10%);
+  }
+
+  /* Layout helpers on a dialog must not override the native closed state. */
+  dialog.lb-dialog:not([open]) {
+    display: none;
+  }
+
+  .lb-dialog::backdrop {
+    background: rgb(0 0 0 / 50%);
+  }
+
+  .lb-empty {
+    padding: calc(8 * var(--lb-space));
+    border: 1px dashed var(--lb-border);
+    border-radius: var(--lb-radius);
+    text-align: center;
+    color: var(--lb-muted-foreground);
+  }
+
+  .lb-loading::before {
+    content: "";
+    flex: none;
+    inline-size: 0.875rem;
+    block-size: 0.875rem;
+    border: 2px solid currentColor;
+    border-inline-end-color: transparent;
+    border-radius: 50%;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .lb-loading::before {
+      animation: lb-spin 0.8s linear infinite;
+    }
+
+    @keyframes lb-spin {
+      to { transform: rotate(1turn); }
+    }
+  }
+
+  @media (forced-colors: active) {
+    .lb-switch {
+      appearance: auto;
+    }
+    .lb-switch::before {
+      content: none;
+    }
+    .lb-tab[aria-selected="true"] {
+      border-color: Highlight;
+    }
+  }
+}

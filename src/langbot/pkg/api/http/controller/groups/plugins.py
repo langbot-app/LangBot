@@ -11,6 +11,7 @@ import httpx
 import uuid
 import os
 import zipfile
+from importlib.resources import files
 from urllib.parse import urlparse
 import sqlalchemy
 
@@ -21,6 +22,7 @@ from ...context import ExecutionContext, RequestContext
 from .....operation_trace import service as settings_service
 from .. import group
 from .....workspace.errors import WorkspaceNotFoundError
+from .....plugin.errors import PluginTombstonedError
 from langbot_plugin.entities.io.errors import ActionCallError
 from .....plugin.github import validate_github_plugin_install_info
 from .....plugin.compatibility import compatibility
@@ -40,16 +42,17 @@ from .....plugin.management import (
 )
 
 
-# Resolve the built-in page SDK JS from the langbot_plugin package
-_PAGE_SDK_PATH = None
-try:
-    import langbot_plugin.assets as _assets_pkg
+_PAGE_SDK_ASSETS = files('langbot_plugin').joinpath('assets')
 
-    _candidate = os.path.join(os.path.dirname(_assets_pkg.__file__), 'langbot-page-sdk.js')
-    if os.path.exists(_candidate):
-        _PAGE_SDK_PATH = _candidate
-except Exception:
-    pass
+
+async def _page_sdk_asset(filename: str, mimetype: str) -> quart.Response:
+    """Serve only the bundled files named by the two public Page routes."""
+    try:
+        content = await asyncio.to_thread(_PAGE_SDK_ASSETS.joinpath(filename).read_bytes)
+    except FileNotFoundError:
+        # An older installed SDK may provide the JS bridge without Page UI.
+        return quart.Response(status=404, mimetype=mimetype)
+    return quart.Response(content, mimetype=mimetype)
 
 
 def _is_plugin_not_installed(exc: BaseException) -> bool:
@@ -251,12 +254,11 @@ class PluginsRouterGroup(group.RouterGroup):
 
         @self.route('/_sdk/page-sdk.js', methods=['GET'], auth_type=group.AuthType.NONE)
         async def _() -> quart.Response:
-            """Serve the built-in LangBot page SDK JavaScript."""
-            if _PAGE_SDK_PATH and os.path.exists(_PAGE_SDK_PATH):
-                with open(_PAGE_SDK_PATH, 'r') as f:
-                    content = f.read()
-                return quart.Response(content, mimetype='application/javascript')
-            return quart.Response('// SDK not found', status=404, mimetype='application/javascript')
+            return await _page_sdk_asset('langbot-page-sdk.js', 'application/javascript')
+
+        @self.route('/_sdk/page-ui.css', methods=['GET'], auth_type=group.AuthType.NONE)
+        async def _() -> quart.Response:
+            return await _page_sdk_asset('langbot-page-ui.css', 'text/css')
 
         @self.route(
             '',
@@ -773,7 +775,7 @@ class PluginsRouterGroup(group.RouterGroup):
                 # A plugin that is not installed for this Workspace is a missing
                 # resource, not a server fault: the WebUI asks for icons by plugin
                 # identity and must be able to fall back silently.
-                if isinstance(exc, ActionCallError) or _is_plugin_not_installed(exc):
+                if isinstance(exc, (ActionCallError, PluginTombstonedError)) or _is_plugin_not_installed(exc):
                     return quart.Response('Icon not found', status=404)
                 raise
             icon_bytes = await asyncio.to_thread(base64.b64decode, icon_data['plugin_icon_base64'])

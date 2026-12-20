@@ -1,0 +1,206 @@
+name: OpenSandbox mixload
+
+on:
+  workflow_call:
+    inputs:
+      extended_load:
+        type: boolean
+        default: false
+      perf_trace:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  mixload:
+    name: OpenSandbox / ${{ matrix.database }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [sqlite, postgresql]
+    env:
+      SPACE__DISABLE_TELEMETRY: 'true'
+      ANONYMIZED_TELEMETRY: 'False'
+      LITELLM_LOCAL_MODEL_COST_MAP: 'True'
+      LANGBOT_OPENSANDBOX_URL: http://127.0.0.1:18089
+      LANGBOT_OPENSANDBOX_IMAGE: python:3.12-slim-trixie
+      LANGBOT_OPENSANDBOX_EGRESS_MODE: dns+nft
+      EXECD_IMAGE: opensandbox/execd:release-1.3.0
+      EGRESS_IMAGE: opensandbox/egress:release-1.3.0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+      - uses: ./.github/actions/build-lbctl
+        id: lbctl
+      - name: Install SDK and isolated OpenSandbox control plane
+        run: |
+          uv sync --dev --frozen --extra opensandbox
+          uv venv "$RUNNER_TEMP/osb" --python 3.12
+          uv pip install --python "$RUNNER_TEMP/osb/bin/python" opensandbox-server==1.3.1
+          for image in "$EXECD_IMAGE" "$EGRESS_IMAGE" "$LANGBOT_OPENSANDBOX_IMAGE"; do
+            docker pull "$image"
+          done
+      - name: Start a loopback-only Docker service with deny-by-default sandbox egress
+        id: server
+        run: |
+          umask 077
+          dir="$RUNNER_TEMP/osb"
+          openssl rand -hex 32 > "$dir/key"
+          echo "::add-mask::$(cat "$dir/key")"
+          echo "LANGBOT_OPENSANDBOX_API_KEY_FILE=$dir/key" >> "$GITHUB_ENV"
+          cat > "$dir/server.toml" <<EOF
+          [server]
+          host = "127.0.0.1"
+          port = 18089
+          max_sandbox_timeout_seconds = 86400
+          [runtime]
+          type = "docker"
+          execd_image = "$EXECD_IMAGE"
+          [storage]
+          allowed_host_paths = []
+          [store]
+          type = "sqlite"
+          path = "$dir/server.db"
+          [docker]
+          network_mode = "bridge"
+          host_ip = "127.0.0.1"
+          publish_host = "127.0.0.1"
+          no_new_privileges = true
+          pids_limit = 128
+          [ingress]
+          mode = "direct"
+          [egress]
+          image = "$EGRESS_IMAGE"
+          mode = "dns+nft"
+          EOF
+          OPENSANDBOX_SERVER_API_KEY="$(cat "$dir/key")" "$dir/bin/opensandbox-server" \
+            --config "$dir/server.toml" > "$dir/server.log" 2>&1 &
+          echo $! > "$dir/pid"
+          for i in {1..60}; do
+            kill -0 "$(cat "$dir/pid")" || break
+            if python -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:18089/health", timeout=2)' 2>/dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          tail -40 "$dir/server.log"
+          exit 1
+      - name: Check offline file delivery and persistent workspace handoff
+        if: matrix.database == 'sqlite'
+        env:
+          LANGBOT_NETWORK_PLUGIN_E2E: '1'
+          LANGBOT_CORE_NETWORK_BACKEND: opensandbox
+          LANGBOT_NETWORK_AGENT_WORKSPACES: '1'
+          LANGBOT_TEST_EXTERNAL_BOX: '1'
+          LANGBOT_TEST_OPENSANDBOX_OFFLINE: '1'
+          LANGBOT_OPENSANDBOX_STORAGE: snapshot
+          LANGBOT_OPENSANDBOX_PAUSE_SECONDS: '120'
+        run: |
+          uv run --no-sync pytest tests/e2e/test_network_file_plugin_runtime.py --required-suite network_plugin \
+            -q --tb=short --junitxml=network.xml
+          python tools/verify_junit.py network.xml
+      - name: Check managed metering, pause, resume and restart cleanup
+        if: "!cancelled() && steps.server.outcome == 'success' && matrix.database == 'sqlite'"
+        env:
+          LANGBOT_TEST_OPENSANDBOX_BILLING: '1'
+          LANGBOT_OPENSANDBOX_CLOUD: '1'
+        run: |
+          uv run --no-sync pytest \
+            tests/unit_tests/box/test_cloud_sandbox_billing.py::test_live_opensandbox_platform_metering \
+            -q --tb=short --junitxml=meter.xml
+          # The assistant file-pool test requires dedicated ext4 mounts outside this Docker fixture.
+          (cd sdk && "$GITHUB_WORKSPACE/.venv/bin/python" -m pytest \
+            tests/box/test_opensandbox_managed.py::test_live_managed_reuse_pause_and_resume \
+            tests/box/test_opensandbox_managed.py::test_live_restart_reaps_sealed_receipt \
+            -q --tb=short --junitxml=../managed.xml)
+          python tools/verify_junit.py meter.xml managed.xml
+      - name: Start disposable PostgreSQL
+        if: matrix.database == 'postgresql'
+        run: |
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$password"
+          docker run -d --name osb-pg -p 127.0.0.1:5432:5432 -e POSTGRES_PASSWORD="$password" \
+            -e POSTGRES_DB=langbot_mix -e TZ=UTC pgvector/pgvector:pg16
+          echo "LANGBOT_REGRESSION_DATABASE_URL=postgresql+asyncpg://postgres:$password@127.0.0.1:5432/langbot_mix" >> "$GITHUB_ENV"
+          for i in {1..60}; do
+            if docker exec osb-pg pg_isready -h 127.0.0.1 -U postgres -d langbot_mix; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+      - name: Run installed LocalAgent with real OpenSandbox commands
+        id: mixed
+        if: "!cancelled() && steps.server.outcome == 'success' && (matrix.database == 'sqlite' || success())"
+        env:
+          LBCTL_BIN: ${{ steps.lbctl.outputs.binary }}
+          EXTENDED_LOAD: ${{ inputs.extended_load }}
+          PERF_TRACE: ${{ inputs.perf_trace }}
+        run: |
+          args=(--mixload-profile tools/profiles/mixload-smoke.json)
+          if [[ "$EXTENDED_LOAD" == true ]]; then
+            args=(--load-profile tools/profiles/nightly-pressure.json --budget-seconds 2400)
+          fi
+          if [[ "$PERF_TRACE" == true ]]; then args+=(--perf-trace); fi
+          uv run --no-sync python -m tools.runners.regression_ci --suite endurance --box-backend opensandbox \
+            --lbctl "$LBCTL_BIN" --plugins plugins --output .qa/osb "${args[@]}"
+      - name: Check workload evidence
+        if: always() && steps.mixed.outcome != 'skipped'
+        env:
+          OUTCOME: ${{ steps.mixed.outcome }}
+        run: |
+          python -m tools.runners.regression_report daily .qa/osb --sha "$GITHUB_SHA" \
+            --step-outcome "$OUTCOME" >> "$GITHUB_STEP_SUMMARY"
+      - name: Scan mixed service logs
+        if: always() && steps.mixed.outcome != 'skipped'
+        run: |
+          uv run --no-sync python -m tools.runners.log_scan --input .qa/osb/{core,runtime,box}.log \
+            --allowlist tools/log_scan_allowlist.yaml --output .qa/osb/log-anomalies.json
+      - name: Check provider evidence and cleanup
+        if: always() && steps.server.outcome == 'success'
+        run: |
+          uv run --no-sync python -m tools.runners.opensandbox_ci .qa/osb --database ${{ matrix.database }} \
+            >> "$GITHUB_STEP_SUMMARY"
+      - name: Stop job-local services
+        if: always()
+        run: |
+          dir="$RUNNER_TEMP/osb"
+          if [[ -f "$dir/pid" ]]; then kill "$(cat "$dir/pid")" || true; fi
+          rm -f "$dir/key"
+          if [[ "${{ matrix.database }}" == postgresql ]]; then docker rm -f osb-pg; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: opensandbox-${{ matrix.database }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            .qa/osb/opensandbox.json
+            .qa/osb/plugins/manifest.json
+            .qa/osb/gate/gate.json
+            .qa/osb/gate/mixed.json
+            .qa/osb/gate/run-manifest.json
+            .qa/osb/gate/suite/workload.json
+            .qa/osb/gate/suite/*/requests.jsonl
+            .qa/osb/gate/suite/*/resources.jsonl
+            .qa/osb/gate/suite/summary.json
+            .qa/osb/gate/suite/*/summary.json
+            .qa/osb/perf/summary.*
+          retention-days: 14
+      - name: Upload OpenSandbox diagnostic logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: opensandbox-diagnostics-${{ matrix.database }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            .qa/osb/box.log
+            .qa/osb/log-anomalies.json
+          if-no-files-found: ignore
+          retention-days: 7

@@ -183,8 +183,8 @@ precision = 2
         self.stop()
         return False
 
-    def stop(self) -> None:
-        """Stop LangBot process gracefully."""
+    def stop(self, *, timeout: float = 5, abrupt: bool = False) -> None:
+        """Stop Core, optionally simulating a crash in an isolated test."""
         if self.process is None:
             return
 
@@ -192,15 +192,16 @@ precision = 2
 
         # Try graceful shutdown first
         if os.name != 'nt':
-            # Send SIGTERM to process group
-            os.killpg(os.getpgid(self.process.pid), signal.SIGTERM)
+            os.killpg(os.getpgid(self.process.pid), signal.SIGKILL if abrupt else signal.SIGTERM)
+        elif abrupt:
+            self.process.kill()
         else:
             self.process.terminate()
 
         # Wait for graceful shutdown
         try:
-            self.process.wait(timeout=5)
-            logger.info('LangBot stopped gracefully')
+            self.process.wait(timeout=timeout)
+            logger.info('Core exited with code %s', self.process.returncode)
         except subprocess.TimeoutExpired:
             # Force kill
             logger.warning('Force killing LangBot process')

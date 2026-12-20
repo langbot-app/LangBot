@@ -1,7 +1,6 @@
 """Durable steering and Host retry/resume acceptance tests."""
 
 import time
-import sys
 from pathlib import Path
 import asyncio
 from unittest.mock import AsyncMock
@@ -361,14 +360,19 @@ async def test_recovery_does_not_deliver_same_input_to_two_active_runs(clean_age
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('leased', [False, True])
-async def test_actual_localagent_and_sdk_do_not_replay_processed_followup(clean_agent_state, leased):
+@pytest.mark.parametrize(('leased', 'fail_followup'), [(False, False), (True, False), (True, True)])
+async def test_actual_localagent_and_sdk_do_not_replay_processed_followup(
+    clean_agent_state, monkeypatch, leased, fail_followup
+):
+    from langbot_plugin.api.entities.builtin.provider.message import LLMInvokeResult, Message
     from langbot_plugin.api.entities.builtin.runner.context import RunnerContext
     from langbot_plugin.api.proxies.runner import RunnerAPIProxy
 
     localagent = Path(__file__).resolve().parents[3] / 'plugins/Runner/LocalAgent'
-    sys.path.insert(0, str(localagent))
+    monkeypatch.syspath_prepend(str(localagent))
+    from pkg.agent_core import AgentLoop, LangBotContextHooks, LangBotModelAdapter, LangBotToolExecutor
     from pkg.agent_core.langbot import LangBotSteeringPuller
+    from pkg.context_pipeline import ContextBudget, ContextCompactor
 
     registry, store, h = await setup_steering(clean_agent_state)
     h, binding = secured_host(h.ap, workspace_id='ws', plugin_identity='test/runner')
@@ -396,15 +400,42 @@ async def test_actual_localagent_and_sdk_do_not_replay_processed_followup(clean_
         }
     )
     proxy = RunnerAPIProxy(ctx, CoreActionBridge())
-    puller = LangBotSteeringPuller(proxy)
-    messages = await puller.pull_messages()
-    assert len(messages) == 1 and messages[0].content == 'apply this follow-up once'
+    # Pulling a lease is not completion. Let the real loop apply the input and
+    # verify recovery after the model either succeeds or fails on that turn.
+    replies = [
+        LLMInvokeResult(message=Message(role='assistant', content='first reply')),
+        RuntimeError('provider unavailable')
+        if fail_followup
+        else LLMInvokeResult(message=Message(role='assistant', content='done')),
+    ]
+    invoke = AsyncMock(spec=RunnerAPIProxy.invoke_llm_with_usage, side_effect=replies)
+    model = SimpleNamespace(invoke_llm_with_usage=invoke)
+    loop = AgentLoop(
+        model_adapter=LangBotModelAdapter(model),
+        tool_executor=LangBotToolExecutor(proxy, set()),
+        model_ids=['model'],
+        messages=[Message(role='user', content='hi')],
+        tools=[],
+        streaming=False,
+        max_tool_iterations=1,
+        hooks=LangBotContextHooks(
+            ContextCompactor(ContextBudget(), token_counter=SimpleNamespace(count=AsyncMock(return_value=10))),
+            steering_puller=LangBotSteeringPuller(proxy),
+        ),
+    )
+    events = [event async for event in loop.run()]
+    assert invoke.await_count == 2
+    assert invoke.await_args.kwargs['messages'][-1].content == 'apply this follow-up once'
+    assert events[-1].type == ('run_failed' if fail_followup else 'agent_end')
     session = await registry.unregister('run')
     await AgentRunJournal(h.ap).write_steering_dropped_audits(
         session['steering_queue'], 'run', 'plugin:test/runner/default'
     )
     pending = await store.list_pending_steering(**pending_args())
-    assert pending == [], 'Actual LocalAgent + new SDK leaves the consumed message queued again'
+    if fail_followup:
+        assert [item['event_id'] for item in pending] == ['followup']
+    else:
+        assert pending == [], 'Actual LocalAgent + new SDK leaves the consumed message queued again'
 
 
 @pytest.mark.asyncio
@@ -672,8 +703,7 @@ async def test_sdk_recovery_dispatches_new_attempt_and_preserves_source(
 
     ap.persistence_mgr.execute_async = execute_async
     ap.application_api = ApplicationAPI(ap)
-    connector.require_workspace_context = AsyncMock()
-    connector._setting_for_plugin = AsyncMock(return_value=(None, setting))
+    connector.runner_installations = AsyncMock(return_value=(setting, []))
     connector._binding_from_setting = lambda context, setting: binding
     connector._runtime_handler = lambda: h
 

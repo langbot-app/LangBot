@@ -7,6 +7,7 @@ import {
 } from '@/app/infra/entities/form/dynamic';
 import { parseDynamicFormItemType } from './DynamicFormItemConfig';
 import StructuredFieldEditor from './StructuredFieldEditor';
+import InstructionEditor from './InstructionEditor';
 import PresetSelect from './PresetSelect';
 import { isSimplePrompt } from './StructuredFieldValue';
 import { Input } from '@/components/ui/input';
@@ -516,6 +517,18 @@ export default function DynamicFormItemComponent({
       );
 
     case DynamicFormItemType.TEXT:
+      if (
+        systemContext?.edit_instructions &&
+        config.name === 'session-prompt'
+      ) {
+        return (
+          <InstructionEditor
+            value={field.value ?? ''}
+            onChange={field.onChange}
+            onBlur={field.onBlur}
+          />
+        );
+      }
       return (
         <Textarea
           {...field}
@@ -676,7 +689,7 @@ export default function DynamicFormItemComponent({
                 aria-label={t('models.selectModel')}
                 className={
                   compactModelSelector
-                    ? 'w-full min-w-0 gap-1 rounded-lg border border-border bg-background px-2 text-xs text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.04)] hover:border-muted-foreground/40 hover:bg-background dark:bg-background dark:hover:bg-background data-[state=open]:border-muted-foreground/50 focus-visible:border-muted-foreground/50 focus-visible:ring-1 focus-visible:ring-muted-foreground/20 data-[size=default]:h-7 [&_[data-slot=select-value]_svg]:hidden'
+                    ? 'w-full min-w-0 gap-1 rounded-lg border-transparent bg-transparent px-2 text-xs font-medium text-muted-foreground shadow-none hover:bg-accent hover:text-foreground dark:bg-transparent dark:hover:bg-accent data-[state=open]:bg-accent data-[state=open]:text-foreground focus-visible:ring-1 focus-visible:ring-muted-foreground/30 data-[size=default]:h-7 [&_[data-slot=select-value]_svg]:hidden'
                     : MODEL_SELECT_TRIGGER_CLASS
                 }
               >
@@ -843,6 +856,7 @@ export default function DynamicFormItemComponent({
       );
 
     case DynamicFormItemType.EMBEDDING_MODEL_SELECTOR: {
+      const allowNone = config.required === false;
       const spaceEmbeddingModels = sortModelsByCatalog(
         embeddingModels.filter(
           (m) => m.provider?.requester === LANGBOT_MODELS_PROVIDER_REQUESTER,
@@ -885,13 +899,19 @@ export default function DynamicFormItemComponent({
       return (
         <div className="flex w-full max-w-md min-w-0 items-center gap-1.5">
           <div className="min-w-0 flex-1">
-            <Select value={field.value} onValueChange={field.onChange}>
+            <Select
+              value={allowNone && !field.value ? '__none__' : field.value}
+              onValueChange={(v) => field.onChange(v === '__none__' ? '' : v)}
+            >
               <SelectTrigger className={MODEL_SELECT_TRIGGER_CLASS}>
                 <SelectValue
                   placeholder={t('knowledge.selectEmbeddingModel')}
                 />
               </SelectTrigger>
               <SelectContent>
+                {allowNone && (
+                  <SelectItem value="__none__">{t('common.none')}</SelectItem>
+                )}
                 {Object.entries(groupedEmbeddingModels).map(
                   ([providerName, models]) => (
                     <SelectGroup key={providerName}>
@@ -2049,8 +2069,23 @@ export default function DynamicFormItemComponent({
               onChange={(messages) => field.onChange(messages)}
             />
           )}
-          {promptItems.map(
-            (item: { role: string; content: string }, index: number) => (
+          {promptItems.map((item, index) => {
+            if (index === 0 && systemContext?.edit_instructions) {
+              return (
+                <InstructionEditor
+                  key={index}
+                  value={item.content}
+                  onChange={(content) =>
+                    field.onChange([
+                      { ...item, content },
+                      ...promptItems.slice(1),
+                    ])
+                  }
+                  onBlur={field.onBlur}
+                />
+              );
+            }
+            return (
               <div
                 key={index}
                 className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center"
@@ -2109,8 +2144,8 @@ export default function DynamicFormItemComponent({
                   </button>
                 )}
               </div>
-            ),
-          )}
+            );
+          })}
           <Button
             type="button"
             variant="outline"

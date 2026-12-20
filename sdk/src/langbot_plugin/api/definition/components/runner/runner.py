@@ -9,6 +9,10 @@ from typing import Any, AsyncGenerator
 
 from langbot_plugin.api.definition.components.base import BaseComponent
 from langbot_plugin.api.entities.builtin.runner.context import RunnerContext
+from langbot_plugin.api.entities.builtin.runner.session_controls import (
+    SessionReply,
+    SessionRequest,
+)
 from langbot_plugin.api.entities.builtin.runner.result import RunnerResult
 from langbot_plugin.api.entities.builtin.platform.events import EBAEvent
 from langbot_plugin.api.proxies.runner.api import RunnerAPIProxy
@@ -87,16 +91,45 @@ class Runner(BaseComponent):
         for callback in callbacks:
             await callback(ctx)
 
+    async def manage_session(
+        self, ctx: RunnerContext, request: SessionRequest
+    ) -> SessionReply:
+        """Optional private session controls. Never dispatch an unsupported request as a prompt."""
+        raise NotImplementedError("Session management is unavailable")
+
     async def invoke(self, ctx: RunnerContext) -> AsyncGenerator[RunnerResult, None]:
         """Execute with per-invocation APIs, tracing, cancellation and completion."""
         if ctx._api is not None:
             raise RuntimeError("Runner context is already active")
+        if ctx.is_scheduled:
+            task = ctx.get_scheduled_task()
+            if task is None:
+                yield RunnerResult.run_failed(
+                    ctx.run_id,
+                    error="Missing or invalid scheduled task.",
+                    code="runner.invalid_schedule",
+                    retryable=False,
+                )
+                return
+            # Freeze the legacy Host projection before commands, files or model calls.
+            ctx.context.scheduled_task = task
         results: asyncio.Queue[RunnerResult] = asyncio.Queue(maxsize=256)
         ctx._api = _TracedRunAPI(self.get_run_api(ctx), ctx.run_id, results)
         ctx._results = results
 
         async def execute():
             terminal = False
+            if ctx.session_control is not None:
+                request = ctx.session_control
+                reply = SessionReply.model_validate(
+                    await self.manage_session(ctx, request)
+                )
+                if request.operation == "describe" and reply.changes:
+                    raise ValueError("Session discovery is read-only")
+                result = RunnerResult.run_completed(ctx.run_id)
+                result.data["session_control"] = reply.model_dump(mode="json")
+                await results.put(result)
+                return
             execution = self.run(ctx)
             if hasattr(execution, "__aiter__"):
                 try:

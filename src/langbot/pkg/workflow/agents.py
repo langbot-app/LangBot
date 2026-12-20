@@ -105,6 +105,7 @@ async def run_agent(ap, runtime, message, *, config, text, deliver, use_history,
         event_types=[event_type],
         runner_id=runner_id,
         runner_config=runner_config,
+        max_concurrent_runs=config.get('max_concurrent_runs', 0),
         resource_policy=ResourcePolicyProjector.from_agent_config(
             config,
             runner_config,
@@ -123,13 +124,11 @@ async def run_agent(ap, runtime, message, *, config, text, deliver, use_history,
     )
     answer = ''
     parts: list[str] = []
-    async with aclosing(
-        ap.agent_run_orchestrator.run(
-            envelope,
-            binding,
-            adapter_context={'_execution_context': runtime.execution_context, **(runtime.delivery if live else {})},
-        )
-    ) as stream:
+    adapter_context = {'_execution_context': runtime.execution_context, **(runtime.delivery if live else {})}
+    scope = getattr(runtime, 'sandbox_scope', None)
+    if scope is not None:
+        adapter_context['_sandbox_scope'] = scope
+    async with aclosing(ap.agent_run_orchestrator.run(envelope, binding, adapter_context=adapter_context)) as stream:
         async for output in stream:
             current = output_text(output)
             if type(output).__name__ == 'MessageChunk':

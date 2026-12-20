@@ -22,6 +22,7 @@ from langbot.pkg.agent.runner.context_builder import (
 )
 from langbot.pkg.agent.runner.descriptor import RunnerDescriptor
 from langbot.pkg.agent.runner.host_models import AgentEventEnvelope, AgentBinding, BindingScope
+from langbot.pkg.agent.runner.resource_builder import AgentResourceBuilder
 from langbot.pkg.api.http.context import ExecutionContext
 from langbot.pkg.core import app
 
@@ -272,6 +273,49 @@ class TestContextValidation:
 
         assert context_dict['runtime']['metadata']['model_context_window_tokens'] == 128000
         mock_app.model_mgr.get_model_by_uuid.assert_awaited_once_with(EXECUTION_CONTEXT, 'llm-model')
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize('primary_window', ['8192', None, True, -1])
+    async def test_model_contexts_reuse_only_granted_model_snapshots(self, primary_window):
+        mock_app = self._make_mock_app()
+        models = {
+            'primary': SimpleNamespace(context_length=primary_window, abilities=['func_call']),
+            'fallback': SimpleNamespace(context_length=4096, abilities=[]),
+            'removed': SimpleNamespace(context_length=12345, abilities=['func_call']),
+        }
+        lookup = AsyncMock(side_effect=lambda ctx, uid: SimpleNamespace(model_entity=models[uid]))
+        mock_app.model_mgr = SimpleNamespace(get_model_by_uuid=lookup)
+        binding = self._make_binding()
+        binding.resource_policy.allowed_model_uuids = list(models)
+        descriptor = self._make_descriptor()
+        descriptor.permissions.models = ['invoke', 'count_tokens']
+        resources = self._make_resources()
+        resources['models'] = await AgentResourceBuilder(mock_app)._build_models_from_binding(
+            EXECUTION_CONTEXT, descriptor.permissions, binding.resource_policy, descriptor, binding.runner_config
+        )
+        # Installation filtering happens after model resolution.
+        assert resources['models'].pop()['model_id'] == 'removed'
+        with patch('langbot.pkg.agent.runner.context_builder.get_persistent_state_store') as store:
+            store.return_value.build_snapshot_from_event = AsyncMock(return_value={})
+            payload = await RunnerContextBuilder(mock_app).build_context_from_event(
+                execution_context=EXECUTION_CONTEXT,
+                event=self._make_event_envelope(),
+                binding=binding,
+                descriptor=descriptor,
+                resources=resources,
+            )
+
+        assert lookup.await_count == len(models)
+        assert all('_context' not in item for item in payload['resources']['models'])
+        metadata = RunnerContext.model_validate(payload).runtime.metadata
+        primary = {'supports_tools': True}
+        if primary_window == '8192':
+            primary['context_window_tokens'] = 8192
+        assert metadata['model_context_window_tokens'] == primary.get('context_window_tokens')
+        assert metadata['model_contexts'] == {
+            'primary': primary,
+            'fallback': {'context_window_tokens': 4096, 'supports_tools': False},
+        }
 
     @pytest.mark.asyncio
     async def test_model_context_window_uses_primary_llm_only(self):

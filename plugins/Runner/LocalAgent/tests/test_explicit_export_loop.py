@@ -1,7 +1,6 @@
 """Explicit export uses ordinary tool messages and the existing run controls."""
 
 import asyncio
-from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -59,14 +58,14 @@ def setup_loop(streaming, *, budget=10, automatic=True):
     )
     box = LocalAgentBox(ctx, box_api())
     executor = LangBotToolExecutor(api, set())
-    assembly = SimpleNamespace(tools=[], tool_executor=executor)
-    box.install_tool(assembly)
+    tools = []
+    box.install_tool(tools, executor)
     loop = AgentLoop(
         model_adapter=LangBotModelAdapter(api),
         tool_executor=executor,
         model_ids=["model"],
         messages=[Message(role="user", content="Create an attachment")],
-        tools=assembly.tools,
+        tools=tools,
         streaming=streaming,
         max_tool_iterations=budget,
     )

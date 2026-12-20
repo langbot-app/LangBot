@@ -1,5 +1,7 @@
 """Member permission ceilings for plugin installation capabilities."""
 
+from types import SimpleNamespace
+
 from ..authz import Permission
 from langbot_plugin.entities.io.actions.enums import (
     PluginToRuntimeAction as PluginAction,
@@ -18,6 +20,8 @@ TOOL_SOURCE_CAPABILITIES = {
 CAPABILITY_PERMISSIONS: dict[str, frozenset[Permission]] = {
     'langbot.info': frozenset({Permission.RESOURCE_VIEW}),
     'bot.read': frozenset({Permission.RESOURCE_VIEW}),
+    'agent.context': frozenset({Permission.RESOURCE_MANAGE, Permission.RUNTIME_OPERATE}),
+    'agent.context.query': frozenset({Permission.RESOURCE_MANAGE, Permission.RUNTIME_OPERATE}),
     'bot.message.send': frozenset({Permission.RUNTIME_OPERATE}),
     'bot.platform_api': frozenset({Permission.RUNTIME_OPERATE, Permission.RESOURCE_MANAGE}),
     'models.read': frozenset({Permission.RESOURCE_VIEW}),
@@ -31,10 +35,48 @@ CAPABILITY_PERMISSIONS: dict[str, frozenset[Permission]] = {
     'plugin_tools': frozenset({Permission.RUNTIME_OPERATE}),
     'mcp': frozenset({Permission.RUNTIME_OPERATE}),
     'sandbox': frozenset({Permission.RUNTIME_OPERATE}),
+    'schedule.sandbox': frozenset({Permission.RUNTIME_OPERATE}),
+    'schedule.plugin_tools': frozenset({Permission.RUNTIME_OPERATE}),
     'plugin.read': frozenset({Permission.RESOURCE_VIEW}),
 }
 
-LEGACY_CAPABILITIES = frozenset(
+# Capabilities that only mean something to a plugin: its own storage and config
+# files, model inference for Runners, cooperation between knowledge engines and
+# parsers, tool and Box execution, native platform calls, the version check and
+# inbound agent context. These are first-class plugin APIs, not a legacy path.
+PLUGIN_NATIVE_CAPABILITIES = frozenset(
+    {
+        'agent.context',
+        'agent.context.query',
+        'schedule.plugin_tools',
+        'langbot.info',
+        'bot.platform_api',
+        'models.invoke',
+        'storage.plugin',
+        'storage.workspace',
+        'knowledge.vector',
+        'knowledge.parser',
+        'config.read',
+        'plugin_tools',
+        'mcp',
+        'sandbox',
+        'schedule.sandbox',
+    }
+)
+
+# Capabilities whose methods mirror Workspace operations. They keep working;
+# new plugins may request either. knowledge.read also covers
+# get_knowledge_file_stream, which knowledge engines use and has no operation.
+WORKSPACE_ALIAS_CAPABILITIES: dict[str, tuple[str, ...]] = {
+    'bot.read': ('bot.list', 'bot.get'),
+    'bot.message.send': ('bot.message.send',),
+    'models.read': ('model.llm.list',),
+    'knowledge.read': ('knowledge.base.list', 'knowledge.base.retrieve'),
+    'plugin.read': ('plugin.list', 'plugin.commands.list'),
+}
+
+# Granted to a plugin without a permission declaration (compatibility mode).
+COMPATIBILITY_DEFAULT_GRANTS = frozenset(
     {
         'langbot.info',
         'bot.read',
@@ -54,10 +96,30 @@ LEGACY_CAPABILITIES = frozenset(
         'plugin.read',
     }
 )
+# Earlier name of COMPATIBILITY_DEFAULT_GRANTS; kept for existing imports.
+LEGACY_CAPABILITIES = COMPATIBILITY_DEFAULT_GRANTS
 
-DANGEROUS_CAPABILITIES = frozenset({'bot.platform_api', 'mcp', 'sandbox'})
+DANGEROUS_CAPABILITIES = frozenset(
+    {
+        'bot.platform_api',
+        'mcp',
+        'sandbox',
+        'agent.context',
+        'agent.context.query',
+        'schedule.sandbox',
+        'schedule.plugin_tools',
+    }
+)
+OPT_IN_CAPABILITIES = frozenset({'schedule.plugin_tools', 'agent.context.query'})
 
 CAPABILITY_ACTIONS = {
+    # Inbound only. An explicit installation grant is required even on legacy hosts.
+    'agent.context': (),
+    'agent.context.query': (),
+    # Delegation to a scheduled Agent only. Never grants the caller Box actions.
+    'schedule.sandbox': (),
+    # Delegation only. The creating plugin cannot invoke the target tools itself.
+    'schedule.plugin_tools': (),
     'langbot.info': (PluginAction.GET_LANGBOT_VERSION,),
     'bot.read': (PluginAction.GET_BOTS, PluginAction.GET_BOT_INFO),
     'bot.message.send': (PluginAction.SEND_MESSAGE,),
@@ -87,6 +149,8 @@ CAPABILITY_ACTIONS = {
         PluginAction.LIST_PIPELINE_KNOWLEDGE_BASES,
         PluginAction.RETRIEVE_KNOWLEDGE,
         PluginAction.RETRIEVE_KNOWLEDGE_BASE,
+        # Standalone Core installations may still use an SDK predating the read action.
+        getattr(PluginAction, 'READ_KNOWLEDGE_BASE', SimpleNamespace(value='read_knowledge_base')),
         PluginAction.GET_KNOWLEDEGE_FILE_STREAM,
     ),
     'knowledge.vector': (

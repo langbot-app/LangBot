@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from tools.runners.ci_scenarios import suite_profile
+from tools.cases.cancel_pressure import check_stop, verify_terminal
 from tools.cases.isolation import (
     CASE_NAMES,
     cancel_neighbor,
@@ -23,6 +24,54 @@ from tools.runners.suite_engine import validate
 
 
 class IsolationTests(unittest.TestCase):
+    def test_old_exec_must_stop_before_the_delayed_write(self):
+        def event(action, when, box='old', command='delayed', code='137'):
+            return {
+                'Action': action,
+                'timeNano': int(when * 1e9),
+                'Actor': {'ID': box, 'Attributes': {'execID': command, 'exitCode': code}},
+            }
+
+        start = event('exec_start: sleep 8; printf LATE_SIDE_EFFECT', 1)
+        stopped = event('exec_die', 3)
+        death = event('die', 4)
+        ok = check_stop([start, stopped, death], 'old', 2)
+        self.assertEqual(ok['remaining_before_marker_ms'], 5000)
+        for events in (
+            [stopped, death],
+            [start, death],
+            [start, stopped],
+            [start, start, stopped, death],
+            [start, event('exec_die', 3, command='different'), death],
+            [start, event('exec_die', 3, code='0'), death],
+            [start, event('exec_die', 1.99), death],
+            [start, stopped, event('die', 4, box='replacement')],
+            [start, stopped, event('die', 9)],
+        ):
+            with self.subTest(events=events), self.assertRaises(ValueError):
+                check_stop(events, 'old', 2)
+
+    def test_pressure_terminal_contract_distinguishes_host_cancellation(self):
+        def event(seq, kind, code=None):
+            return dict(sequence=seq, type=kind, source='runner', data_json=json.dumps({'code': code}))
+
+        verify_terminal([event(1, 'message.delta')], cancelled=True)
+        verify_terminal([event(1, 'run.cancelled')], cancelled=True)
+        verify_terminal([event(1, 'run.failed', 'cancelled')], cancelled=True)
+        verify_terminal([event(1, 'run.completed')], cancelled=False)
+        for events, cancelled in (
+            ([], True),
+            ([(1, 'run.failed', 'runner.timeout')], True),
+            ([(1, 'run.cancelled'), (2, 'message.delta')], True),
+            ([(1, 'run.completed')], True),
+            ([(1, 'run.completed'), (2, 'run.completed')], False),
+            ([(1, 'run.cancelled'), (2, 'run.completed')], False),
+            ([(2, 'run.completed')], False),
+            ([(1, 'message.delta')], False),
+        ):
+            with self.subTest(events=events), self.assertRaises(ValueError):
+                verify_terminal([event(*args) for args in events], cancelled=cancelled)
+
     def test_sync_stream_snapshots_cannot_hide_foreign_or_incomplete_output(self):
         expected = 'LANGBOT_SLOW_OK GROUP_ACK=aaaa'
 
@@ -73,7 +122,7 @@ class IsolationTests(unittest.TestCase):
                 overlapping([first, invalid])
 
     def test_wire_rejects_crossed_history_duplicates_wrong_model_and_wrong_reply(self):
-        receipt = {'group': 'test-a', 'token': 'bbbb', 'model': 'mock-slow', 'expected': 'LANGBOT_SLOW_OK'}
+        receipt = {'group': 'test-a', 'turn': 2, 'token': 'bbbb', 'model': 'mock-slow', 'expected': 'LANGBOT_SLOW_OK'}
         record = {
             'status': 200,
             'response_complete': True,
@@ -96,6 +145,10 @@ class IsolationTests(unittest.TestCase):
                 return verify_wire(suite, {}, [receipt])
 
             self.assertEqual(check([record])['requests'], 1)
+            other = json.loads(json.dumps(record).replace('test-a', 'test-b').replace('bbbb', 'cccc'))
+            path.write_text(json.dumps(record) + '\n' + json.dumps(other) + '\n')
+            with self.assertRaisesRegex(ValueError, 'another turn'):
+                verify_wire(suite, {}, [dict(receipt, token='cccc'), dict(receipt, group='test-b')])
             crossed = copy.deepcopy(record)
             crossed['request']['messages'][0]['content'] = crossed['request']['messages'][0]['content'].replace(
                 'test-a', 'test-b'

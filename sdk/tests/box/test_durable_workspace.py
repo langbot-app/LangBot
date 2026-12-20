@@ -52,9 +52,12 @@ async def start(tmp_path, monkeypatch):
             }
         ),
     )
+    local_backend = FakeBackend(_LOGGER, name="docker")
+    local_backend.supports_durable_local_workspace = True
+    local_backend.supports_workspace_checkpoints = True
     runtime = BoxRuntime(
         _LOGGER,
-        backends=[FakeBackend(_LOGGER, name="docker")],
+        backends=[local_backend],
         max_sessions=4,
         instance_id="durable-instance",
         data_dir=tmp_path / "identity",
@@ -428,7 +431,7 @@ async def test_e2b_runtime_reset_without_resuming(
 
 
 async def test_e2b_delete_all_pages(backend, mock_e2b_module):  # noqa: F811
-    from e2b import SandboxState
+    from e2b import SandboxNotFoundException, SandboxState
 
     pages = mock.Mock(has_next=True)
     pending = [
@@ -452,6 +455,7 @@ async def test_e2b_delete_all_pages(backend, mock_e2b_module):  # noqa: F811
     pages.next_items = mock.AsyncMock(side_effect=next_items)
     mock_e2b_module.list.return_value = pages
     mock_e2b_module.kill.side_effect = [False, True]
+    mock_e2b_module.get_info.side_effect = SandboxNotFoundException("gone")
     await backend.delete_durable_workspace("owner")
     query = mock_e2b_module.list.call_args.kwargs["query"]
     assert query.metadata == {e2b_backend._DURABLE_METADATA: "owner"}
@@ -785,9 +789,9 @@ async def test_busy_durable_workspace_keeps_its_generation(tmp_path, monkeypatch
         if busy == "untracked":
             await runtime.create_session(spec(ctx), ctx)
         elif busy == "command":
-            runtime._active_exec_counts[sid] += 1
+            runtime._sessions[sid].active_exec_count += 1
         elif busy == "transfer":
-            runtime._session_leases[sid] += 1
+            runtime._sessions[sid].lease_count += 1
         else:
             runtime._sessions[sid].managed_processes["background"] = SimpleNamespace(
                 is_running=True
@@ -1038,3 +1042,68 @@ async def test_e2b_slot_remains_occupied_until_pause_is_confirmed(
         finish_command.set()
         finish_pause.set()
         await stop(runtime)
+
+
+@pytest.mark.parametrize("changed_limits", [False, True])
+async def test_agent_handoff_after_busy_release(tmp_path, monkeypatch, changed_limits):
+    rt = await start(tmp_path, monkeypatch)
+    ctx = context()
+    name = "agent-" + "b" * 26
+    req = spec(ctx, name, durable_workspace=name, durable_turn_id="1" * 32)
+    successor = spec(
+        ctx,
+        name + "-new" if changed_limits else name,
+        durable_workspace=name,
+        durable_turn_id="2" * 32,
+    )
+    try:
+        first = await rt.create_session(req, ctx)
+        generation = first["session_generation"]
+        # A storage report holds this lock until the guest command completes.
+        async with rt._sessions[req.session_id].lock:
+            assert not await rt.finish_durable_turn(
+                req.session_id, generation, req.durable_turn_id
+            )
+            with pytest.raises(BoxSessionConflictError, match="busy"):
+                await rt.create_session(successor, ctx)
+        second = await rt.create_session(successor, ctx)
+        assert second["durable_turn_tracked"]
+        assert second["session_generation"] != generation
+        assert rt.backends[0].stopped_sessions == 1
+        assert not await rt.finish_durable_turn(
+            req.session_id, generation, req.durable_turn_id
+        )
+        assert await rt.finish_durable_turn(
+            successor.session_id,
+            second["session_generation"],
+            successor.durable_turn_id,
+        )
+    finally:
+        await stop(rt)
+
+
+async def test_agent_directory_only_allows_one_run_per_owner(tmp_path, monkeypatch):
+    ctx = context()
+    rt = await start(tmp_path, monkeypatch)
+    name = "agent-" + "a" * 26
+    req = spec(ctx, name, durable_workspace=name, durable_turn_id="1" * 32)
+    try:
+        assert "agent_workspace_turn" in (await rt.get_status())["features"]
+        with pytest.raises(BoxValidationError, match="tracked turn"):
+            await rt.create_session(spec(ctx, name, durable_workspace=name), ctx)
+        first = await rt.create_session(req, ctx)
+        repeated = await rt.create_session(req, ctx)
+        assert first["session_generation"] == repeated["session_generation"]
+        for session_id in (name, name + "-new-policy"):
+            other = spec(
+                ctx, session_id, durable_workspace=name, durable_turn_id="2" * 32
+            )
+            with pytest.raises(BoxSessionConflictError, match="busy"):
+                await rt.create_session(other, ctx)
+        assert await rt.finish_durable_turn(
+            req.session_id, first["session_generation"], req.durable_turn_id
+        )
+        second = await rt.create_session(other, ctx)
+        assert second["session_generation"] != first["session_generation"]
+    finally:
+        await stop(rt)

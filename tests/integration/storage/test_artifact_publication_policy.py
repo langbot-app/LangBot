@@ -52,6 +52,26 @@ def _url(producer_id):
     return f'/api/v1/artifacts/producers/agent/{producer_id}/publication'
 
 
+async def test_run_snapshot_distinguishes_missing_producer_from_absent_grant(artifact_replicas):
+    case = artifact_replicas
+    producer_id = await _producer(case)
+    service = case.b.app.artifact_publication_service
+    reads = []
+
+    @sa.event.listens_for(case.b.engine.sync_engine, 'before_cursor_execute')
+    def count_reads(conn, cursor, statement, parameters, context, many):
+        sql = ' '.join(statement.split())
+        if 'FROM agents ' in sql or 'FROM artifact_publications ' in sql:
+            reads.append(statement)
+
+    assert await service.snapshot_for_run(case.b.context, 'agent', producer_id) is None
+    assert len(reads) == 1
+    with pytest.raises(FileNotFoundError):
+        await service.snapshot_for_run(case.b.context, 'event_processor', producer_id)
+    with pytest.raises(FileNotFoundError):
+        await service.snapshot_for_run(case.b.context, 'agent', str(uuid.uuid4()))
+
+
 async def test_http_policy_is_explicit_self_owned_and_revoke_invalidates_frozen_run(artifact_replicas):
     case = artifact_replicas
     producer_id = await _producer(case)

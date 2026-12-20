@@ -108,11 +108,19 @@ async def test_agent_run_snapshot_records_identity_and_redacts_inline_attachment
         event=event,
         binding=binding,
         descriptor=SimpleNamespace(id='runner-1'),
-        context={'run_id': 'run-1', 'input': raw_input},
+        context={'run_id': 'run-1', 'input': raw_input, 'context': {'turn_references': ['private']}},
         authorization={},
     )
     saved = ledger.create_run.call_args.kwargs
     assert saved['agent_id'] == 'agent-1'
+    assert saved['metadata']['turn_context'] == {
+        'source': 'agent',
+        'status': 'prepared',
+        'delivery': 'unknown',
+        'blocks': 1,
+        'characters': 7,
+    }
+    assert 'private' not in str(saved['metadata'])
     assert saved['metadata']['input']['text'] == raw_input['text']
     assert saved['metadata']['input']['contents'][0]['image_base64'] is None
     assert saved['metadata']['input']['attachments'][0]['content'] is None

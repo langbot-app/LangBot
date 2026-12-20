@@ -126,6 +126,7 @@ async def test_create_binds_workspace_and_uses_tuple_runtime_key():
     )
 
     assert kb.workspace_uuid == 'workspace-a'
+    assert kb.retrieval_mode == 'legacy'
     assert ('workspace-a', kb.uuid) in manager.knowledge_bases
     app.plugin_connector.rag_on_kb_create.assert_awaited_once_with(
         'author/engine',
@@ -756,6 +757,33 @@ class TestRAGManagerInit:
 
 class TestRAGManagerGetKnowledgeBase:
     @pytest.mark.asyncio
+    async def test_lookup_reads_placement_and_index_epoch_together(self):
+        app = _app()
+        manager = RAGManager(app)
+        old = _entity(plugin_id='langbot-team/LangRAG')
+        old.retrieval_mode = 'full_text'
+        manager._cache_runtime(RuntimeKnowledgeBase(app, old, CONTEXT_A))
+        updated = _entity(plugin_id=old.knowledge_engine_plugin_id)
+        updated.retrieval_mode = 'hybrid'
+        updated.vector_index_state = {'epoch': 2}
+        app.persistence_mgr.execute_async.return_value = _Result(first=updated)
+
+        @asynccontextmanager
+        async def lookup(workspace_uuid):
+            assert workspace_uuid == CONTEXT_A.workspace_uuid
+            yield
+            app.workspace_service.get_execution_binding.assert_awaited_once()
+            app.persistence_mgr.execute_async.assert_awaited_once()
+            app.plugin_connector.require_workspace_context.assert_not_awaited()
+
+        app.persistence_mgr.tenant_uow = Mock(side_effect=lookup)
+        runtime = await manager.get_knowledge_base_by_uuid(CONTEXT_A, old.uuid)
+        app.persistence_mgr.tenant_uow.assert_called_once()
+        await runtime.retrieve(CONTEXT_A, 'query')
+        settings = app.plugin_connector.call_rag_retrieve.await_args.args[1]['retrieval_settings']
+        assert settings['search_type'] == 'hybrid'
+
+    @pytest.mark.asyncio
     async def test_get_knowledge_base_by_uuid_returns_runtime_kb(self):
         app = _app()
         manager = RAGManager(app)
@@ -959,3 +987,41 @@ async def test_delete_uncached_initialized_kb_retries_upstream_after_failure():
     await manager.delete_knowledge_base(CONTEXT_A, 'kb-a')
     assert not manager.knowledge_bases
     assert app.plugin_connector.rag_on_kb_delete.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_only_new_langrag_without_a_model_uses_host_full_text():
+    app = _app()
+    plugin = 'langbot-team/LangRAG'
+    app.plugin_connector.list_knowledge_engines.return_value = [{'plugin_id': plugin}]
+    app.vector_db_mgr = SimpleNamespace(enabled=False, delete_collection=AsyncMock())
+    manager = RAGManager(app)
+    kb = await manager.create_knowledge_base(CONTEXT_A, 'Manuals', plugin, {}, {'search_type': 'hybrid'})
+    assert kb.retrieval_mode == 'full_text'
+    assert kb.retrieval_settings == {'search_type': 'full_text'}
+    runtime = manager.knowledge_bases['workspace-a', kb.uuid]
+    await runtime.retrieve(CONTEXT_A, 'query', {'search_type': 'vector', 'top_k': 3})
+    settings = app.plugin_connector.call_rag_retrieve.await_args.args[1]['retrieval_settings']
+    assert settings['search_type'] == 'full_text' and settings['top_k'] == 3
+    app.plugin_connector.rag_on_kb_delete.side_effect = PluginNotInstalledError(plugin)
+    await runtime.dispose(CONTEXT_A)
+    app.vector_db_mgr.delete_collection.assert_not_awaited()
+
+    with pytest.raises(ValueError, match='Vector storage is disabled'):
+        await manager.create_knowledge_base(CONTEXT_A, 'Vectors', plugin, {'embedding_model_uuid': 'model'})
+    app.persistence_mgr.knowledge_full_text_available = False
+    with pytest.raises(ValueError, match='FTS5'):
+        await manager.create_knowledge_base(CONTEXT_A, 'Text', plugin, {})
+    app.vector_db_mgr.enabled = True
+    vector = await manager.create_knowledge_base(CONTEXT_A, 'Vectors', plugin, {'embedding_model_uuid': 'model'})
+    assert vector.retrieval_mode == 'vector' and vector.retrieval_settings == {}
+    app.plugin_connector.rag_on_kb_delete.side_effect = None
+    await manager.knowledge_bases['workspace-a', vector.uuid].dispose(CONTEXT_A)
+    app.vector_db_mgr.delete_collection.assert_awaited_once_with(CONTEXT_A, vector.uuid)
+
+    app.persistence_mgr.knowledge_full_text_available = True
+    dual = await manager.create_knowledge_base(
+        CONTEXT_A, 'Both', plugin, {'embedding_model_uuid': 'model'}, {'search_type': 'vector'}
+    )
+    assert dual.retrieval_mode == 'hybrid'
+    assert dual.retrieval_settings == {'search_type': 'vector'}

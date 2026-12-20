@@ -225,6 +225,38 @@ class TestSessionRegistryBasic:
         assert result is None
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize('removal', ['unregister', 'stale', 'rebound'])
+    async def test_removing_session_releases_only_its_own_query_backlink(self, removal):
+        from langbot_plugin.api.entities.builtin.pipeline.query import Query
+        from langbot_plugin.entities.io.context import ActionContext
+
+        from langbot.pkg.plugin.handler import _resolve_action_query
+
+        registry = AgentRunSessionRegistry()
+        query = Query.model_construct()
+        context = ActionContext(instance_uuid='instance', workspace_uuid='workspace')
+        session = make_session(run_id='first', execution_query=query)
+        registry._sessions['first'] = session
+        assert _resolve_action_query({}, session, None, context) is query
+        assert query._agent_run_session is session
+
+        if removal == 'rebound':
+            newer = make_session(run_id='second', execution_query=query)
+            registry._sessions['second'] = newer
+            _resolve_action_query({}, newer, None, context)
+            await registry.unregister('first')
+            assert query._agent_run_session is newer
+            assert await registry.unregister('second') is newer
+        elif removal == 'stale':
+            session['status']['last_activity_at'] = 0
+            assert await registry.cleanup_stale_sessions() == 1
+        else:
+            assert await registry.unregister('first') is session
+
+        assert getattr(query, '_agent_run_session', None) is None
+        assert session['execution_query'] is query
+
+    @pytest.mark.asyncio
     async def test_unregister(self):
         """Unregister should remove session."""
         registry = AgentRunSessionRegistry()

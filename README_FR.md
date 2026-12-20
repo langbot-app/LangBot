@@ -5,12 +5,12 @@
 
 <div align="center">
 
-<a href="https://www.producthunt.com/products/langbot/launches/langbot?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-langbot" target="_blank" rel="noopener noreferrer"><img alt="LangBot - Easy-to-use global IM bot platform designed for the LLM era | Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=979554&amp;theme=light&amp;t=1782822143403"></a>
+<a href="https://trendshift.io/repositories/15848?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-15848" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/15848" alt="langbot-app%2FLangBot | Trendshift" width="250" height="55"/></a>
 
 <h3>Des agents IA qui travaillent dans vos conversations</h3>
 <h4>Intégrez des assistants IA à Slack, Discord, Telegram, WeChat, QQ, Lark et d'autres messageries pour animer votre communauté, décharger votre équipe des tâches courantes et répondre aux questions des clients. Open source : hébergez-le vous-même ou utilisez-le en ligne.</h4>
 
-[English](README.md) / [简体中文](README_CN.md) / [繁體中文](README_TW.md) / [日本語](README_JP.md) / [Español](README_ES.md) / Français / [한국어](README_KO.md) / [Русский](README_RU.md) / [Tiếng Việt](README_VI.md) / [Türkçe](README_TR.md)
+[English](README.md) / [简体中文](README_CN.md) / [繁體中文](README_TW.md) / [日本語](README_JP.md) / [Español](README_ES.md) / Français / [한국어](README_KO.md) / [Русский](README_RU.md) / [Tiếng Việt](README_VI.md) / [Türkçe](README_TR.md) / [Português](README_PT.md) / [हिन्दी](README_HI.md)
 
 [![Discord](https://img.shields.io/discord/1335141740050649118?logo=discord&labelColor=%20%235462eb&logoColor=%20%23f5f5f5&color=%20%235462eb)](https://discord.gg/wdNEHETs87)
 [![X](https://img.shields.io/badge/X-%40langbotapp-000000?logo=x&logoColor=white)](https://x.com/langbotapp)
@@ -55,6 +55,16 @@ Trois étapes suffisent : choisissez une messagerie, choisissez une IA, puis env
 
 Pas de code à écrire ni de serveur à louer. L'offre gratuite inclut LangBot Models, vous n'avez donc pas besoin de votre propre clé d'API, et des plateformes comme QQ se connectent en scannant un QR code.
 
+### Application de bureau (macOS / Windows)
+
+Sous macOS ou Windows, nous recommandons l'[application de bureau](https://langbot.app/en/desktop). Téléchargez l'installateur, ouvrez-le, et LangBot tourne. Pas besoin d'installer Python ni Docker : le démarrage, l'arrêt et les mises à jour se font depuis le lanceur. Elle est actuellement en bêta.
+
+L'application de bureau ne tourne que lorsque votre ordinateur est allumé. Pour un bot en ligne en permanence, utilisez LangBot Cloud (ci-dessus) ou déployez sur un serveur avec les options ci-dessous.
+
+<p align="center">
+<img src="res/langbot-desktop.png" alt="Lanceur LangBot Desktop à côté de la fenêtre de démarrage rapide de LangBot" width="720"/>
+</p>
+
 ### Auto-hébergement en une commande
 
 macOS / Linux:
@@ -76,15 +86,17 @@ Cette commande installe [lbctl](https://github.com/langbot-app/langbot-cli), la 
 ```bash
 git clone https://github.com/langbot-app/LangBot
 cd LangBot/docker
-docker compose --profile all up -d
+docker compose --profile default up -d
 ```
+
+Pour démarrer aussi le service de rendu HTML, utilisez `--profile all`.
 
 ### Autres modes de déploiement
 
 [![Deploy on Zeabur](https://zeabur.com/button.svg)](https://zeabur.com/en-US/templates/ZKTBDH)
 [![Deploy on Railway](https://railway.com/button.svg)](https://railway.app/template/yRrAyL?referralCode=vogKPF)
 
-Voir la documentation : [Docker](https://langbot.app/docs/en/deploy/langbot/docker) · [Manuel](https://langbot.app/docs/en/deploy/langbot/manual) · [BTPanel](https://langbot.app/docs/en/deploy/langbot/one-click/bt) · [Kubernetes](https://langbot.app/docs/en/deploy/langbot/kubernetes)
+Voir la documentation : [Docker](https://langbot.app/docs/en/deploy/langbot/docker) · [Manuel](https://langbot.app/docs/en/deploy/langbot/manual) · [BTPanel](https://langbot.app/docs/en/deploy/langbot/one-click/bt) · [Kubernetes](https://langbot.app/docs/en/deploy/langbot/kubernetes) · [fnOS](https://langbot.app/docs/en/deploy/langbot/one-click/fnos)
 
 ---
 

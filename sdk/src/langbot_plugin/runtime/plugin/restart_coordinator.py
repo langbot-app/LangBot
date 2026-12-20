@@ -10,6 +10,10 @@ from typing import Callable
 from langbot_plugin.entities.io.context import PluginWorkerPolicy
 
 
+class RestartCircuitCapacityError(RuntimeError):
+    """No inactive circuit can yield its slot to another failure yet."""
+
+
 async def _complete_state_transition(
     operation: Coroutine[object, object, None],
 ) -> None:
@@ -41,6 +45,8 @@ class _CircuitState:
     failure_times: collections.deque[float]
     open_until: float = 0.0
     half_open_probe_inflight: bool = False
+    retired: bool = False
+    waiters: int = 0
 
 
 @dataclass(slots=True)
@@ -182,12 +188,26 @@ class PluginRestartCoordinator:
             raise RuntimeError("Plugin restart coordinator is not configured")
         return self._gate_waiter_semaphore
 
+    async def retire(self, installation_key: str) -> None:
+        """An intentionally stopped worker no longer owes a recovery probe."""
+        async with self._state_lock:
+            circuit = self._circuits.get(installation_key)
+            if circuit is not None:
+                circuit.retired = True
+
     def _reap_inactive_circuits_locked(self, now: float) -> None:
         for installation_key, circuit in list(self._circuits.items()):
             self._trim_failures(circuit, now)
             if (
                 not circuit.failure_times
-                and circuit.open_until <= now
+                and (
+                    circuit.open_until == 0.0
+                    or (
+                        circuit.retired
+                        and not circuit.waiters
+                        and circuit.open_until <= now
+                    )
+                )
                 and not circuit.half_open_probe_inflight
             ):
                 self._circuits.pop(installation_key, None)
@@ -197,7 +217,23 @@ class PluginRestartCoordinator:
         if circuit is None:
             self._reap_inactive_circuits_locked(now)
             if len(self._circuits) >= self._max_tracked_circuits:
-                raise RuntimeError("Plugin restart circuit capacity reached")
+                # A cooldown can outlast the failure window. Keep its probe
+                # requirement even when the counter expires. Only under capacity
+                # pressure may a cooled key without a probe yield its slot.
+                idle = (
+                    (value.open_until, key)
+                    for key, value in self._circuits.items()
+                    if 0.0 < value.open_until <= now
+                    and not value.failure_times
+                    and not value.half_open_probe_inflight
+                    and not value.waiters
+                )
+                oldest = min(idle, default=None)
+                if oldest is None:
+                    raise RestartCircuitCapacityError(
+                        "Plugin restart circuit capacity reached"
+                    )
+                self._circuits.pop(oldest[1])
             circuit = _CircuitState(
                 failure_times=collections.deque(maxlen=self._failure_threshold)
             )
@@ -221,90 +257,86 @@ class PluginRestartCoordinator:
         self._active_launches -= 1
         semaphore.release()
 
-    async def acquire(self, installation_key: str = "__global__") -> RestartPermit:
-        """Wait for one launch slot and any active circuit-breaker gate."""
+    async def acquire(
+        self, installation_key: str = "__global__", *, is_restart: bool = True
+    ) -> RestartPermit:
+        """Gate all launches, counting only retries as restart attempts."""
 
         launch_semaphore = self._require_launch_configuration()
         gate_waiter_semaphore = self._require_gate_waiter_configuration()
         installation_key = str(installation_key or "__global__")
         while True:
             wait_event: asyncio.Event | None = None
-            wait_timeout: float | None = None
+            wait_until: float | None = None
             async with self._state_lock:
                 now = self._clock()
                 self._reap_inactive_circuits_locked(now)
                 circuit = self._circuits.get(installation_key)
                 if circuit is not None:
+                    circuit.retired = False
                     self._trim_failures(circuit, now)
                     if circuit.open_until > now:
                         wait_event = self._state_changed
-                        wait_timeout = circuit.open_until - now
+                        wait_until = circuit.open_until
                     elif circuit.open_until > 0 and circuit.half_open_probe_inflight:
                         wait_event = self._state_changed
 
-            if wait_event is not None:
-                await gate_waiter_semaphore.acquire()
-                try:
-                    self._gate_waiters += 1
-                    try:
-                        if wait_timeout is None:
-                            await wait_event.wait()
-                        else:
-                            try:
-                                await asyncio.wait_for(
-                                    wait_event.wait(),
-                                    timeout=wait_timeout,
-                                )
-                            except asyncio.TimeoutError:
-                                pass
-                    finally:
-                        self._gate_waiters -= 1
-                finally:
-                    gate_waiter_semaphore.release()
-                continue
-
-            await launch_semaphore.acquire()
-            launch_slot_owned = True
+                # Pin only existing entries. A cooled key still owes a probe
+                # while its caller is queued for a timer or launch slot.
+                queued_circuit = circuit
+                if queued_circuit is not None:
+                    queued_circuit.waiters += 1
+            launch_slot_owned = False
             try:
+                if wait_event is not None:
+                    async with gate_waiter_semaphore:
+                        await self._wait_for_gate(wait_event, wait_until)
+                    continue
+
+                await launch_semaphore.acquire()
+                launch_slot_owned = True
                 async with self._state_lock:
                     now = self._clock()
                     self._reap_inactive_circuits_locked(now)
                     circuit = self._circuits.get(installation_key)
-                    if circuit is None:
-                        self._restart_attempts_total += 1
-                        self._active_launches += 1
-                        launch_slot_owned = False
-                        return RestartPermit(
-                            self,
-                            installation_key=installation_key,
-                            is_half_open_probe=False,
-                        )
-                    self._trim_failures(circuit, now)
-                    if circuit.open_until > now:
-                        continue
-                    elif circuit.open_until > 0 and circuit.half_open_probe_inflight:
-                        continue
-                    elif circuit.open_until > 0:
+                    is_probe = False
+                    if circuit is not None and circuit.open_until > 0:
+                        if circuit.open_until > now or circuit.half_open_probe_inflight:
+                            continue
                         circuit.half_open_probe_inflight = True
+                        is_probe = True
+                    if is_restart:
                         self._restart_attempts_total += 1
-                        self._active_launches += 1
-                        launch_slot_owned = False
-                        return RestartPermit(
-                            self,
-                            installation_key=installation_key,
-                            is_half_open_probe=True,
-                        )
-                    self._restart_attempts_total += 1
                     self._active_launches += 1
                     launch_slot_owned = False
                     return RestartPermit(
                         self,
                         installation_key=installation_key,
-                        is_half_open_probe=False,
+                        is_half_open_probe=is_probe,
                     )
             finally:
+                if queued_circuit is not None:
+                    queued_circuit.waiters -= 1
                 if launch_slot_owned:
                     launch_semaphore.release()
+
+    async def _wait_for_gate(
+        self, event: asyncio.Event, deadline: float | None
+    ) -> None:
+        self._gate_waiters += 1
+        try:
+            if deadline is None:
+                await event.wait()
+                return
+            # Time queued for a bounded timer slot counts toward cooldown.
+            remaining = deadline - self._clock()
+            if remaining > 0:
+                try:
+                    await asyncio.wait_for(event.wait(), timeout=remaining)
+                except asyncio.TimeoutError:
+                    pass
+        finally:
+            self._gate_waiters -= 1
 
     async def record_unadmitted_failure(
         self,
@@ -330,6 +362,7 @@ class PluginRestartCoordinator:
         async with self._state_lock:
             now = self._clock()
             circuit = self._circuit_for(installation_key, now)
+            circuit.retired = False
             self._trim_failures(circuit, now)
             circuit.failure_times.append(now)
             self._restart_failures_total += 1

@@ -1,0 +1,218 @@
+name: Daily user journeys
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  SPACE__DISABLE_RELEASE_CHECK: 'true'
+  SPACE__DISABLE_MODELS_SERVICE: 'true'
+  SPACE__DISABLE_TELEMETRY: 'true'
+  ANONYMIZED_TELEMETRY: 'False'
+  SPACE__URL: http://127.0.0.1:9
+  CLOUD_SERVICE_URL: http://127.0.0.1:9
+  LITELLM_LOCAL_MODEL_COST_MAP: 'True'
+  LANGBOT_LEGACY_PLUGIN_ROOT: ${{ github.workspace }}/plugins
+  LANGBOT_KEEP_RUNNER_E2E: '1'
+
+jobs:
+  journeys:
+    name: Recovery, upgrade, RAG, platform and historical controls
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v4
+      - name: Prepare the locked checkout
+        id: setup
+        run: |
+          mkdir -p .qa/journeys
+          uv sync --dev --frozen
+      - name: Exercise real user journeys with local services
+        run: |
+          uv run --no-sync pytest -q --tb=short -rs --required-suite daily_journey \
+            tests/daily/test_async_recovery.py tests/daily/test_upgrade_journey.py \
+            tests/daily/test_rag_quality.py tests/daily/test_platform_delivery.py \
+            --junitxml=.qa/journeys/journeys.xml
+      - name: Replay historical defects in an isolated copy
+        env:
+          LANGBOT_REPLAY_EVIDENCE: ${{ github.workspace }}/.qa/journeys/replay
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          uv run --no-sync pytest -q --tb=short -rs --required-suite historical_escapes \
+            tests/daily/test_historical_escapes.py --junitxml=.qa/journeys/escapes.xml
+      - name: Require both reports without skipped cases
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: python tools/verify_junit.py .qa/journeys/journeys.xml .qa/journeys/escapes.xml
+      - name: Check Core and Runtime logs
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          uv run --no-sync python -m tools.runners.log_scan \
+            --input .qa/lang54/runner-runtime-*/*.log --allowlist tools/log_scan_allowlist.yaml \
+            --output .qa/journeys/log-scan
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: daily-user-journeys-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .qa/journeys/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
+
+  browser:
+    name: Real browser user journeys and recovery
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      LANGBOT_BROWSER_RESULTS: ${{ github.workspace }}/.qa/browser/results
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v4
+      - run: uv sync --dev --frozen
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 8.9.2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: Build the application and install Chromium
+        working-directory: web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+          pnpm build
+      - name: Exercise installed Core and Runtime through Chromium
+        id: browser
+        run: |
+          mkdir -p "$LANGBOT_BROWSER_RESULTS"
+          uv run --no-sync pytest tests/daily/test_browser_journeys.py --required-suite daily_browser \
+            -q --tb=short -rs -o xfail_strict=true --basetemp=".qa/browser/work" \
+            --junitxml=.qa/browser/journeys.xml
+          python tools/verify_junit.py .qa/browser/journeys.xml
+      - name: Require complete per-feature receipts
+        if: ${{ !cancelled() && steps.browser.outcome != 'skipped' }}
+        run: python scripts/gates/check_browser_journeys.py "$LANGBOT_BROWSER_RESULTS" >> "$GITHUB_STEP_SUMMARY"
+      - name: Inspect logs across Core generations
+        if: ${{ !cancelled() && steps.browser.outcome != 'skipped' }}
+        run: |
+          uv run --no-sync python -m tools.runners.log_scan \
+            --input '.qa/browser/work/test_browser_*/core/*.log' '.qa/browser/work/test_browser_*/core/previous-*/*.log' \
+            --allowlist tools/log_scan_allowlist.yaml --output .qa/browser/log-scan
+      # Only publish test titles, timings, pass/fail results and process outcomes. Playwright
+      # diagnostics, test accounts, logs and browser storage stay on the worker.
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.browser.outcome != 'skipped'
+        with:
+          name: daily-browser-journeys-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .qa/browser/results/*.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
+
+  lifecycle:
+    name: Artifact lifecycle under interruption (15 min)
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      LANGBOT_NETWORK_PLUGIN_E2E: '1'
+      LANGBOT_CORE_NETWORK_BACKEND: host
+      LANGBOT_ARTIFACT_SOAK: '1'
+      LANGBOT_SOAK_LANE: sqlite-database
+      LANGBOT_SOAK_SECONDS: '900'
+      LANGBOT_SOAK_EVIDENCE: ${{ github.workspace }}/.qa/daily-artifact
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v4
+      - name: Exercise leases, cancellation, disconnect, recovery and cleanup
+        run: |
+          mkdir -p "$LANGBOT_SOAK_EVIDENCE"
+          uv sync --dev --frozen
+          uv run --no-sync pytest -q -rs --tb=short -o xfail_strict=true \
+            tests/e2e/test_artifact_lifecycle_soak.py::test_artifact_lifecycle_soak \
+            --junitxml=.qa/daily-artifact/results.xml
+      - name: Verify actual runtime, resource windows and final reclamation
+        if: always()
+        run: |
+          python tools/verify_junit.py .qa/daily-artifact/results.xml
+          jq -e --argjson seconds "$LANGBOT_SOAK_SECONDS" '
+            .result == "PASS" and .requested_seconds == $seconds and
+            (.duration_seconds | type == "number") and .duration_seconds >= $seconds and
+            (.resource_windows_checked | type == "number") and .resource_windows_checked > 0 and
+            .final_store.artifacts == 0 and .final_store.artifact_references == 0 and
+            .final_store.content_objects == 0' "$LANGBOT_SOAK_EVIDENCE/$LANGBOT_SOAK_LANE.summary.json"
+      - name: Check lifecycle service logs
+        if: success()
+        run: |
+          uv run --no-sync python -m tools.runners.log_scan \
+            --input .qa/network-plugin/full-chain-*/*.log .qa/daily-artifact/*.generation-*.*.langbot.*.log \
+            --expected-anomalies .qa/daily-artifact/expected-log-anomalies.json \
+            --allowlist tools/log_scan_allowlist.yaml \
+            --output .qa/daily-artifact/log-scan
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: daily-artifact-lifecycle-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            .qa/daily-artifact/results.xml
+            .qa/daily-artifact/*.summary.json
+            .qa/daily-artifact/expected-log-anomalies.json
+            .qa/daily-artifact/*.ndjson
+            .qa/daily-artifact/log-scan/log-anomalies.*
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
+
+  valkey:
+    name: Valkey vector and text search
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container: python:3.14-bookworm
+    services:
+      valkey:
+        image: public.ecr.aws/valkey/valkey-bundle:9.1.0
+        options: >-
+          --health-cmd="valkey-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v4
+      - name: Install the locked Search client
+        run: uv sync --frozen --dev --extra valkey --python 3.14
+      - name: Verify real indexes, filters, pagination and deletion
+        env:
+          TEST_VALKEY_URL: valkey://valkey:6379/0
+        run: |
+          uv run --no-sync pytest tests/integration/vector/test_valkey_search.py \
+            -q --tb=short -rs -o xfail_strict=true --junitxml=valkey.xml
+          python tools/verify_junit.py valkey.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: daily-valkey
+          path: valkey.xml
+          if-no-files-found: error
+          retention-days: 14

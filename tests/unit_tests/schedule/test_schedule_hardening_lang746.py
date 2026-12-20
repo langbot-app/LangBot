@@ -318,6 +318,23 @@ def test_unrepresentable_every_falls_back_to_the_next_grid_slot():
     assert next_every_slot(45, 'Asia/Shanghai', late) == dt.datetime(2026, 3, 1, 16, 0, tzinfo=dt.timezone.utc)
 
 
+@pytest.mark.parametrize(
+    'zone, after, expected',
+    [
+        # Spring skips 02:15, but 03:00 is on the 45-minute grid.
+        ('America/New_York', '2026-03-08T06:50Z', '2026-03-08T07:00Z'),
+        # Both sides of a repeated hour must find its second 01:30.
+        ('America/New_York', '2026-11-01T05:55Z', '2026-11-01T06:30Z'),
+        ('America/New_York', '2026-11-01T06:15Z', '2026-11-01T06:30Z'),
+        # Lord Howe turns its clocks back by half an hour.
+        ('Australia/Lord_Howe', '2026-04-04T14:55Z', '2026-04-04T15:00Z'),
+    ],
+)
+async def test_first_interval_slot_across_clock_changes(zone, after, expected):
+    slot = next_every_slot(45, zone, dt.datetime.fromisoformat(after))
+    assert slot == dt.datetime.fromisoformat(expected)
+
+
 async def test_reprojecting_an_unchanged_interval_keeps_its_pending_occurrence():
     engine, repository = await _repository()
     reconciler = WorkflowScheduleReconciler(repository)

@@ -20,6 +20,7 @@ export default {
   revoke: '撤銷',
   dangerous: '危險操作',
   sendsMessages: '可傳送機器人訊息',
+  sameAs: '等同於工作區操作 {{operations}}',
   requires: '需要 {{permissions}}',
   review: '審閱',
   reviewLabel: '審閱權限',
@@ -53,6 +54,15 @@ export default {
   capability: {
     langbot_info: { label: 'LangBot 版本', description: '讀取 LangBot 版本' },
     bot_read: { label: '讀取機器人', description: '列出機器人並讀取詳情' },
+    agent_context_query: {
+      label: '讀取本輪檢索文字',
+      description:
+        '允許外掛讀取本輪問題或任務摘要、已驗證的聊天身分及其可檢索的知識庫識別碼。',
+    },
+    agent_context: {
+      label: '補充智慧體上下文',
+      description: '在本輪對話中補充智慧體的系統上下文，不授予額外工具權限。',
+    },
     bot_message_send: {
       label: '傳送機器人訊息',
       description: '透過工作區機器人傳送訊息',
@@ -84,6 +94,16 @@ export default {
     },
     mcp: { label: 'MCP', description: '呼叫 MCP 工具、讀取 MCP 資源' },
     sandbox: { label: '沙盒', description: '申請 Box 沙盒並執行程式碼' },
+    schedule_plugin_tools: {
+      label: '排程任務中的外掛工具',
+      description:
+        '允許排程任務中的智慧體呼叫指定外掛中明確勾選的工具。工具依所屬外掛的權限執行。',
+    },
+    schedule_sandbox: {
+      label: '排程任務中的沙箱工具',
+      description:
+        '允許外掛安排智慧體在隔離的沙箱中使用已獲授權的工具執行指令或讀寫檔案。外掛本身無法直接存取沙箱。',
+    },
     plugin_read: { label: '讀取外掛', description: '列出已安裝的外掛和指令' },
   },
 };

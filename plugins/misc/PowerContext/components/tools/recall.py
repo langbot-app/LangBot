@@ -7,6 +7,7 @@ from langbot_plugin.api.definition.components.tool.tool import Tool
 from langbot_plugin.api.entities.builtin.provider import session as provider_session
 
 from powercontext_client import PowerContextError
+from scope import UnboundProject
 
 
 class Recall(Tool):
@@ -41,6 +42,8 @@ class Recall(Tool):
                 limit=limit,
                 mode=mode,
             )
+        except UnboundProject:
+            return "No relevant PowerContext memories found."
         except PowerContextError as exc:
             return f"Error: {exc.safe_summary()}"
         except Exception as exc:

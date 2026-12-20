@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime as dt
 import time
+from dataclasses import asdict, replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -53,7 +54,7 @@ def _snapshot(
     )
 
 
-def _controller(snapshot: EntitlementSnapshot, *, now: float = 1_000.25):
+def _controller(snapshot: EntitlementSnapshot, *, wall_time=lambda: 1_000.25):
     provider = SimpleNamespace(get_workspace_entitlement=AsyncMock(return_value=snapshot))
     resolver = EntitlementResolver('instance-a', provider)
     client = SimpleNamespace(
@@ -80,7 +81,7 @@ def _controller(snapshot: EntitlementSnapshot, *, now: float = 1_000.25):
         app,
         client,
         policy=SandboxAdmissionPolicy(required=True, max_grant_ttl_sec=300),
-        wall_time=lambda: now,
+        wall_time=wall_time,
     )
     return controller, client, provider
 
@@ -88,9 +89,17 @@ def _controller(snapshot: EntitlementSnapshot, *, now: float = 1_000.25):
 def _cloud_e2b_config():
     return {
         'enabled': True,
-        'backend': 'e2b',
+        'backend': 'opensandbox',
+        'opensandbox': {'allow_writable_rootfs': True},
         'runtime': {'endpoint': 'ws://box:5410'},
-        'admission': SandboxAdmissionPolicy(required=True, required_backend='e2b', workspace_quota_mb=32).model_dump(),
+        'admission': SandboxAdmissionPolicy(
+            required=True,
+            required_backend='opensandbox',
+            workspace_backends=['e2b'],
+            workspace_e2b_allowed_hosts=['*.e2b.app', '*.e2b.example'],
+            read_only_rootfs=False,
+            workspace_quota_mb=32,
+        ).model_dump(),
     }
 
 
@@ -103,6 +112,15 @@ def test_cloud_admission_policy_requires_positive_workspace_quota():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('units', [4, 8])
+async def test_scoped_unit_entitlement_installs_numeric_grant(units):
+    snapshot = _snapshot().model_copy(update={'limits': {'sandbox.units.max': units, 'sandbox.scope.custom': 1}})
+    controller, _, _ = _controller(snapshot)
+    grant = await controller.require(_CONTEXT)
+    assert (grant.max_sessions, grant.max_units, grant.custom_scope) == (16, units, True)
+
+
+@pytest.mark.asyncio
 async def test_active_generic_entitlement_installs_short_lived_numeric_grant():
     controller, client, provider = _controller(_snapshot())
 
@@ -112,13 +130,108 @@ async def test_active_generic_entitlement_installs_short_lived_numeric_grant():
     assert grant.workspace_uuid == _CONTEXT.workspace_uuid
     assert grant.execution_generation == _CONTEXT.placement_generation
     assert grant.entitlement_revision == 7
-    assert grant.max_sessions == 1
+    assert (grant.max_sessions, grant.max_units, grant.custom_scope) == (16, 1, False)
     assert grant.max_managed_processes == 0
     assert grant.expires_at == dt.datetime.fromtimestamp(1_300, tz=_UTC)
     assert (grant.expires_at - dt.datetime.fromtimestamp(1_000.25, tz=_UTC)).total_seconds() < 300
     provider.get_workspace_entitlement.assert_awaited_once_with('workspace-a')
     client.upsert_sandbox_admission_grant.assert_awaited_once_with(grant)
     client.revoke_sandbox_admission_grant.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('revision, expected', [(None, 0), (True, 0), ('bad', 0), (-3, 0), (7, 7)])
+async def test_resolver_receives_only_nonnegative_integer_revision_floors(revision, expected):
+    controller, _, _ = _controller(_snapshot())
+    resolver = controller.ap.entitlement_resolver
+    resolver.resolve = AsyncMock(wraps=resolver.resolve)
+    context = SimpleNamespace(**asdict(_CONTEXT))
+    if revision is None:
+        del context.entitlement_revision
+    else:
+        context.entitlement_revision = revision
+    await controller.require(context)
+    assert resolver.resolve.await_args.kwargs['minimum_revision'] == expected
+
+
+@pytest.mark.asyncio
+async def test_snapshot_expiring_during_resolution_cannot_install_a_grant():
+    controller, client, _ = _controller(_snapshot(expires_at=1001), wall_time=Mock(side_effect=[1000, 1001]))
+    with pytest.raises(EntitlementUnavailableError, match='expired'):
+        await controller.require(_CONTEXT)
+    client.upsert_sandbox_admission_grant.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_explicit_revocation_uses_positive_monotonic_workspace_revisions():
+    controller, client, _ = _controller(_snapshot(revision=9))
+    initial = replace(_CONTEXT, entitlement_revision=0)
+    await controller.revoke(initial)
+    await controller.revoke(_CONTEXT)
+    await controller.require(_CONTEXT)
+    await controller.revoke(initial)
+    await controller.revoke(_CONTEXT, entitlement_revision=11)
+    await controller.revoke(_CONTEXT, entitlement_revision=8)
+    requests = [call.args[0] for call in client.revoke_sandbox_admission_grant.await_args_list]
+    assert [request.entitlement_revision for request in requests] == [1, 7, 9, 11, 11]
+    assert all(not request.only_if_installed for request in requests)
+    controller.ap.logger.warning.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'receipt',
+    [
+        None,
+        {'workspace_uuid': 'workspace-b', 'entitlement_revision': 7, 'revoked': True},
+        {'workspace_uuid': 'workspace-a', 'entitlement_revision': 8, 'revoked': True},
+        {'workspace_uuid': 'workspace-a', 'entitlement_revision': 7, 'revoked': False},
+        {'workspace_uuid': 'workspace-a', 'entitlement_revision': 7, 'revoked': 'yes'},
+    ],
+)
+async def test_invalid_explicit_revocation_receipt_warns_and_preserves_revision(receipt):
+    controller, client, _ = _controller(_snapshot())
+    client.revoke_sandbox_admission_grant.side_effect = [
+        receipt,
+        {'workspace_uuid': 'workspace-a', 'entitlement_revision': 7, 'revoked': True},
+    ]
+    await controller.revoke(_CONTEXT)
+    await controller.revoke(replace(_CONTEXT, entitlement_revision=1))
+    assert client.revoke_sandbox_admission_grant.await_args.args[0].entitlement_revision == 7
+    controller.ap.logger.warning.assert_called_once()
+    assert 'invalid sandbox revocation receipt' in controller.ap.logger.warning.call_args.args[0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('revoked', [False, 'yes'])
+async def test_missing_e2b_feature_allows_absent_grant_only_on_explicit_false(monkeypatch, revoked):
+    import langbot.pkg.box.admission as box_admission
+
+    monkeypatch.setitem(
+        box_admission.PLATFORM_BACKENDS,
+        'opensandbox',
+        SimpleNamespace(
+            platform_only=False,
+            independently_funded=frozenset(),
+            credential_sources=frozenset({'none'}),
+        ),
+    )
+    controller, client, _ = _controller(_snapshot(managed=False))
+    controller.policy = SandboxAdmissionPolicy(required=True, required_backend='opensandbox', workspace_quota_mb=32)
+    client.revoke_sandbox_admission_grant.side_effect = None
+    client.revoke_sandbox_admission_grant.return_value = {
+        'workspace_uuid': 'workspace-a',
+        'entitlement_revision': 7,
+        'revoked': revoked,
+    }
+    with pytest.raises(EntitlementUnavailableError):
+        await controller.require(_CONTEXT)
+    assert client.revoke_sandbox_admission_grant.await_args.args[0].only_if_installed
+    if revoked is False:
+        controller.ap.logger.warning.assert_not_called()
+    else:
+        controller.ap.logger.warning.assert_called_once()
+    client.upsert_sandbox_admission_grant.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -139,6 +252,7 @@ async def test_non_eligible_entitlement_revokes_and_fails_closed(snapshot):
     client.upsert_sandbox_admission_grant.assert_not_awaited()
     revocation = client.revoke_sandbox_admission_grant.await_args.args[0]
     assert revocation.entitlement_revision == snapshot.entitlement_revision
+    assert not revocation.only_if_installed
 
 
 @pytest.mark.asyncio
@@ -230,7 +344,7 @@ def test_verified_cloud_deployment_accepts_e2b_and_requires_matching_backend():
     deployment = _Provider().bootstrap(instance_uuid='instance-a', instance_config=config)
     deployment.validate_instance_config(config)
     config['box']['backend'] = 'nsjail'
-    with pytest.raises(CloudBootstrapError, match='box.backend=e2b'):
+    with pytest.raises(CloudBootstrapError, match='box.backend=opensandbox'):
         deployment.validate_instance_config(config)
     config['box']['admission']['required_backend'] = 'docker'
     with pytest.raises(CloudBootstrapError, match='grant-enforced'):
@@ -239,26 +353,7 @@ def test_verified_cloud_deployment_accepts_e2b_and_requires_matching_backend():
 
 @pytest.mark.asyncio
 async def test_cloud_box_readiness_accepts_e2b_and_rejects_mismatch():
-    box_config = {
-        'enabled': True,
-        'backend': 'e2b',
-        'runtime': {'endpoint': 'ws://box:5410'},
-        'e2b': {
-            'api_url': 'http://cubesandbox.internal:3000',
-            'sandbox_url': 'http://cubesandbox.internal:80',
-            'api_key': 'e2b_secret',
-            'template': 'base',
-        },
-        'admission': {
-            'required': True,
-            'logical_session_id': 'global',
-            'required_backend': 'e2b',
-            'max_sessions': 1,
-            'max_managed_processes': 0,
-            'max_grant_ttl_sec': 300,
-            'workspace_quota_mb': 32,
-        },
-    }
+    box_config = _cloud_e2b_config()
 
     def _make_service(backend_info: dict) -> BoxService:
         client = SimpleNamespace(
@@ -279,48 +374,30 @@ async def test_cloud_box_readiness_accepts_e2b_and_rejects_mismatch():
         )
         return BoxService(app, client=client)
 
-    ok_service = _make_service({'name': 'e2b', 'available': True, 'readiness': {'mode': 'grant_enforced'}})
+    ok_service = _make_service({'name': 'opensandbox', 'available': True, 'readiness': {'mode': 'grant_enforced'}})
     await ok_service.initialize()
     assert ok_service.available is True
 
     for readiness in (None, {'mode': 'standard'}):
-        unverified = _make_service({'name': 'e2b', 'available': True, 'readiness': readiness})
+        unverified = _make_service({'name': 'opensandbox', 'available': True, 'readiness': readiness})
         with pytest.raises(BoxValidationError, match='isolation readiness failed'):
             await unverified.initialize()
 
     bad_service = _make_service({'name': 'docker', 'available': True})
-    with pytest.raises(Exception, match='e2b isolation readiness failed'):
+    with pytest.raises(Exception, match='opensandbox isolation readiness failed'):
         await bad_service.initialize()
     assert bad_service.available is False
 
 
 @pytest.mark.asyncio
 async def test_cloud_managed_e2b_redacts_deployment_endpoints(monkeypatch):
-    box_config = {
-        'enabled': True,
-        'backend': 'e2b',
-        'runtime': {'endpoint': 'ws://box:5410'},
-        'e2b': {
-            'api_url': 'http://cubesandbox.internal:3000',
-            'sandbox_url': 'http://cubesandbox.internal:80',
-            'api_key': 'e2b_secret',
-            'template': 'base',
-        },
-        'admission': {
-            'required': True,
-            'logical_session_id': 'global',
-            'required_backend': 'e2b',
-            'max_sessions': 1,
-            'max_managed_processes': 0,
-            'max_grant_ttl_sec': 300,
-            'workspace_quota_mb': 32,
-        },
-    }
+    box_config = _cloud_e2b_config()
+    box_config['e2b'] = {'api_key': 'deployment-secret', 'api_url': 'http://internal.example'}
     client = SimpleNamespace(
         create_session=AsyncMock(),
         initialize=AsyncMock(),
         get_backend_info=AsyncMock(
-            return_value={'name': 'e2b', 'available': True, 'readiness': {'mode': 'grant_enforced'}}
+            return_value={'name': 'opensandbox', 'available': True, 'readiness': {'mode': 'grant_enforced'}}
         ),
         get_backends=AsyncMock(
             return_value=[
@@ -477,6 +554,10 @@ async def test_cloud_e2b_grant_rotation_and_runner_binding(monkeypatch, tmp_path
     runtime = BoxRuntime(logger, backends=[deployment_backend], data_dir=tmp_path / 'box')
     runtime.init(config)
     client = InProcessBoxRuntimeClient(logger, runtime, namespace_sessions=True)
+    monkeypatch.setattr(runtime, 'get_readiness', AsyncMock(return_value={'ready': True, 'mode': 'grant_enforced'}))
+    client.get_backend_info = AsyncMock(
+        return_value={'name': 'opensandbox', 'available': True, 'readiness': {'mode': 'grant_enforced'}}
+    )
     client.upsert_sandbox_admission_grant = runtime.upsert_sandbox_admission_grant
     client.revoke_sandbox_admission_grant = runtime.revoke_sandbox_admission_grant
     client.get_backends = runtime.get_backends
@@ -530,9 +611,9 @@ async def test_cloud_e2b_grant_rotation_and_runner_binding(monkeypatch, tmp_path
     monkeypatch.setattr(e2b_backend.E2BSandboxBackend, 'exec', exec_remote)
     runner = RunnerBoxService(service)
     query = SimpleNamespace(_execution_context=_CONTEXT, query_id=1, variables={})
-    draft = {'api_url': 'https://api.example.com', 'sandbox_url': 'https://sandbox.example.com', 'api_key': 'key-a'}
+    draft = {'api_url': 'https://api.e2b.app', 'sandbox_url': 'https://sandbox.e2b.app', 'api_key': 'key-a'}
     try:
-        with pytest.raises(EntitlementUnavailableError):
+        with pytest.raises(BoxAdmissionError, match='Platform OpenSandbox'):
             await service.get_status(_CONTEXT)
         assert runtime._admission_revisions == {}
         settings = await service.set_workspace_backend(_CONTEXT, 'e2b', e2b_draft=draft)
@@ -540,7 +621,7 @@ async def test_cloud_e2b_grant_rotation_and_runner_binding(monkeypatch, tmp_path
         assert await service.require_workspace_sandbox(_CONTEXT) == _CONTEXT
         grant = await runtime.require_sandbox_admission(action)
         assert grant.entitlement_revision == 7
-        assert grant.max_sessions == 1
+        assert (grant.max_sessions, grant.max_units, grant.custom_scope) == (16, 1, False)
 
         selection = await service.resolve_workspace_selection(_CONTEXT)
         query._sandbox_backend = selection['backend']
@@ -555,7 +636,30 @@ async def test_cloud_e2b_grant_rotation_and_runner_binding(monkeypatch, tmp_path
         # BYO sandboxes keep the instance's default Box profile, which allows network access.
         assert remote.create.await_args.kwargs['allow_internet_access'] is True
 
+        from langbot.pkg.box.assistant import AssistantSandbox
+        from langbot.pkg.api.context import PrincipalContext, PrincipalType, RequestContext, WorkspaceContext
+
+        request = RequestContext(
+            instance_uuid=_CONTEXT.instance_uuid,
+            placement_generation=3,
+            request_id='assistant-run',
+            auth_type='user-token',
+            principal=PrincipalContext(PrincipalType.ACCOUNT, account_uuid='assistant-user'),
+            workspace=WorkspaceContext(_CONTEXT.workspace_uuid, 'member', 'owner', frozenset()),
+        )
+        assistant = AssistantSandbox(service)
+        assistant_query = await assistant._open(request)
+        assert assistant_query._box_binding.session_id == 'global'
+        assert assistant_query._box_binding.session_generation == query._box_binding.session_generation
+        assert (await service.execute_tool({'command': 'true'}, assistant_query))['stdout'] == 'first'
+        assert remote.create.await_count == 1
+        remote.kill.assert_not_awaited()
+        assert runtime.peek_usage_records() == []
+
         await service.set_workspace_backend(_CONTEXT, 'e2b', e2b_draft={**draft, 'api_key': 'key-b'})
+        with pytest.raises(BoxSessionConflictError):
+            await assistant._open(request)
+        remote.kill.assert_not_awaited()
         with pytest.raises(BoxSessionConflictError):
             await service.execute_tool({'command': 'true'}, query)
         remote.kill.side_effect = ConnectionError('cleanup unavailable')
@@ -570,56 +674,17 @@ async def test_cloud_e2b_grant_rotation_and_runner_binding(monkeypatch, tmp_path
         with pytest.raises(BoxSessionNotFoundError):
             await service.execute_tool({'command': 'true'}, query)
 
-        provider.get_workspace_entitlement.return_value = _snapshot(revision=8, expires_at=4_000_000_000)
-        monkeypatch.setenv('E2B_API_KEY', 'managed-key')
-        await deployment_backend.initialize()
-        await service.reset_workspace_backend(_CONTEXT)
-        managed = await service.create_session(_CONTEXT, {})
-        assert managed['session_generation'] != second['session_generation']
-        assert remote.create.await_args.kwargs['api_key'] == 'managed-key'
-        # Platform-managed sandboxes stay offline.
-        assert remote.create.await_args.kwargs['allow_internet_access'] is False
-        assert remote.kill.await_args.kwargs['api_key'] == 'key-b'
-        assert remote.kill.await_args.kwargs['sandbox_id'] == 'second'
-        assert remote.create.await_count == 3
-
-        # A fresh Core still revokes the Runtime's previously installed grant on downgrade.
-        provider.get_workspace_entitlement.return_value = _snapshot(
-            revision=9, managed=False, sessions=0, expires_at=4_000_000_000
-        )
-        next_core = BoxService(app, client=client)
-        next_core._available = True
-        with pytest.raises(EntitlementUnavailableError):
-            await next_core.get_status(_CONTEXT)
-        assert runtime.get_sessions_for_workspace(action) == []
-        assert remote.kill.await_args.kwargs['sandbox_id'] == 'managed'
-        assert checked_accounts == ['key-a', 'key-b', 'managed-key']
-        with pytest.raises(BoxAdmissionError):
-            await runtime.require_sandbox_admission(action)
     finally:
         await service.shutdown()
 
 
 @pytest.mark.asyncio
 async def test_cloud_e2b_without_deployment_key_rejects_managed_workspace_without_byo(monkeypatch):
-    box_config = {
-        'enabled': True,
-        'backend': 'e2b',
-        'runtime': {'endpoint': 'ws://box:5410'},
-        'admission': {
-            'required': True,
-            'logical_session_id': 'global',
-            'required_backend': 'e2b',
-            'max_sessions': 1,
-            'max_managed_processes': 0,
-            'max_grant_ttl_sec': 300,
-            'workspace_quota_mb': 32,
-        },
-    }
+    box_config = _cloud_e2b_config()
     client = SimpleNamespace(
         initialize=AsyncMock(),
         get_backend_info=AsyncMock(
-            return_value={'name': 'e2b', 'available': True, 'readiness': {'mode': 'grant_enforced'}}
+            return_value={'name': 'opensandbox', 'available': True, 'readiness': {'mode': 'grant_enforced'}}
         ),
         set_max_sessions=AsyncMock(),
         upsert_sandbox_admission_grant=AsyncMock(
@@ -658,113 +723,6 @@ async def test_cloud_e2b_without_deployment_key_rejects_managed_workspace_withou
         AsyncMock(return_value={'backend': None, 'e2b': None, 'limits': None}),
     )
 
-    with pytest.raises(BoxAdmissionError, match='Configure workspace E2B'):
+    with pytest.raises(BoxAdmissionError, match='Platform OpenSandbox configuration is unavailable'):
         await service.get_status(_CONTEXT)
     client.upsert_sandbox_admission_grant.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_runtime_cloud_e2b_readiness_without_deployment_api_key(monkeypatch):
-    from langbot_plugin.box.e2b_backend import E2BSandboxBackend
-    from langbot_plugin.box.runtime import BoxRuntime
-
-    monkeypatch.delenv('E2B_API_KEY', raising=False)
-    monkeypatch.delenv('E2B_API_URL', raising=False)
-    monkeypatch.setattr('langbot_plugin.box.e2b_backend._check_e2b_available', lambda: True)
-
-    runtime = BoxRuntime(
-        logger=Mock(),
-        backends=[E2BSandboxBackend(Mock())],
-    )
-    runtime.init(
-        {
-            'backend': 'e2b',
-            'admission': {
-                'required': True,
-                'logical_session_id': 'global',
-                'required_backend': 'e2b',
-                'max_sessions': 1,
-                'max_managed_processes': 0,
-                'max_grant_ttl_sec': 300,
-                'workspace_quota_mb': 32,
-            },
-        }
-    )
-
-    readiness = await runtime.get_readiness(force=True)
-    assert readiness['ready'] is True
-    assert readiness['checks']['sdk_available'] is True
-    assert 'workspace_mount' not in readiness['checks']
-    assert readiness['backend']['name'] == 'e2b'
-    assert readiness['backend']['available'] is True
-    assert readiness['backend']['details']['credentials_configured'] is False
-
-    info = await runtime.get_backend_info()
-    assert info['name'] == 'e2b'
-    assert info['available'] is True
-
-    monkeypatch.setattr('langbot_plugin.box.e2b_backend._check_e2b_available', lambda: False)
-    runtime._backend = None
-    not_ready = await runtime.get_readiness(force=True)
-    assert not_ready['ready'] is False
-
-
-@pytest.mark.asyncio
-async def test_runtime_cloud_e2b_probes_workspace_config(monkeypatch):
-    from langbot_plugin.box.e2b_backend import E2BSandboxBackend
-    from langbot_plugin.box.models import E2BConnectionConfig
-    from langbot_plugin.box.runtime import BoxRuntime
-
-    monkeypatch.delenv('E2B_API_KEY', raising=False)
-    monkeypatch.setattr('langbot_plugin.box.e2b_backend._check_e2b_available', lambda: True)
-
-    calls: list[tuple[str | None, bool]] = []
-
-    async def fake_inspect_template(self, *, validate: bool = False):
-        calls.append((self._api_url, validate))
-        if not self._api_key:
-            return {'name': 'e2b', 'available': False, 'reason': 'missing_credentials'}
-        return {'name': 'e2b', 'available': True, 'reason': None, 'managed_processes': False}
-
-    monkeypatch.setattr(E2BSandboxBackend, 'inspect_template', fake_inspect_template)
-
-    runtime = BoxRuntime(
-        logger=Mock(),
-        backends=[E2BSandboxBackend(Mock())],
-    )
-    runtime.init(
-        {
-            'backend': 'e2b',
-            'admission': {
-                'required': True,
-                'logical_session_id': 'global',
-                'required_backend': 'e2b',
-                'max_sessions': 1,
-                'max_managed_processes': 0,
-                'max_grant_ttl_sec': 300,
-                'workspace_quota_mb': 32,
-            },
-        }
-    )
-
-    user_cfg = E2BConnectionConfig(
-        api_url='https://api.e2b.example',
-        sandbox_url='https://sandbox.e2b.example',
-        api_key='e2b_user_key',
-        template='base',
-    )
-    items = await runtime.get_backends(refresh=True, e2b_config=user_cfg)
-    e2b_item = next(item for item in items if item['name'] == 'e2b')
-    assert e2b_item['available'] is True
-    assert calls == [('https://api.e2b.example', False)]
-    calls.clear()
-
-    validated = await runtime.get_backends(refresh=True, e2b_config=user_cfg, validate_e2b_template=True)
-    e2b_validated = next(item for item in validated if item['name'] == 'e2b')
-    assert e2b_validated['available'] is True
-    assert calls == [('https://api.e2b.example', True)]
-    calls.clear()
-    monkeypatch.setenv('E2B_API_KEY', 'test-managed-key')
-    items = await runtime.get_backends(refresh=True, validate_e2b_template=True)
-    assert next(item for item in items if item['name'] == 'e2b')['available'] is False
-    assert calls == []

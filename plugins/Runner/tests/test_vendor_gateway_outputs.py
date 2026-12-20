@@ -48,8 +48,8 @@ async def test_vendor_files_require_grant_and_confirmed_completion(monkeypatch, 
         "langbot-assets-gateway-port": 0,
         "output-files-enabled": scenario != "disabled",
     }
-    original = _native_ctx(config)
-    ctx = SimpleNamespace(**original.__dict__, api=api)
+    ctx = _native_ctx(config)
+    ctx._api = api
     ctx.delivery.automatic_reply = True
     object.__setattr__(ctx.context.available_apis, "run_outputs", scenario != "denied")
     allowed = scenario in ("success", "with_text", "truncated", "failed")

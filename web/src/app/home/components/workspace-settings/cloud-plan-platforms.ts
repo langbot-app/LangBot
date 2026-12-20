@@ -161,6 +161,11 @@ export const KNOWN_ADAPTERS = [
     label: 'WeCom Customer Service (Omni)',
     icon: '/platforms/wecomcs.png',
   },
+  {
+    name: 'zalo-omni',
+    label: 'Zalo Bot',
+    icon: '/platforms/zalo.svg',
+  },
 ];
 
 export function supportedPlanAdapters(disabled: string[] = []) {

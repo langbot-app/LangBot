@@ -56,10 +56,15 @@ sender_id = event.sender_id
 | `await event_context.create_new_conversation()` | `dict[str, Any]` | 清除聊天当前使用的对话，后续请求会创建新对话 |
 | `await event_context.list_pipeline_knowledge_bases()` | `list[dict[str, Any]]` | 列出当前聊天的 Local Agent 绑定的知识库 |
 | `await event_context.retrieve_knowledge(kb_id, query_text, top_k=5, filters=None)` | `list[dict[str, Any]]` | 检索当前聊天已绑定的知识库 |
+| `await event_context.read_knowledge(kb_id, chunk_id=hit["id"], window=1)` | `dict[str, Any]` | 读取同一知识库中命中块的相邻原文 |
 | `event_context.prevent_default()` | - | 阻止当前事件的默认处理 |
 | `event_context.prevent_postorder()` | - | 阻止后续插件继续处理当前事件 |
 
 `reply()` 使用 [MessageChain](/zh/plugin/dev/apis/messages)。请求变量、回复和聊天知识库方法依赖当前请求；没有关联请求的事件不能调用这些方法。`retrieve_knowledge()` 的 `kb_id` 必须来自 `list_pipeline_knowledge_bases()`。
+
+每次指定 `chunk_id`（命中结果的 `id`）或 `document_id`（来自命中元数据）中的一个。按块读取时，`window=1` 表示同时读取前后各一段。按文档读取时传 `offset` 和 `limit`，用返回的 `next_offset` 继续，直到它为 null。单段过长时，用该段的 `chunk_id`、`window=0` 和 `text_offset=next_text_offset` 继续读取。读取沿用当前请求绑定的知识库权限。
+
+使用支持段落阅读的 Core、Runtime 和 SDK 时，Runner 还可调用 `await ctx.api.read_knowledge_base(kb_id, chunk_id=hit["id"], window=1)`。只读取当前运行有检索权限的 LangRAG 全文库中已完成索引的文档。每次最多读取前后各 3 段，按文档分页时每页最多 10 段。返回值包含 `document_id`、`items` 和 `next_offset`。向量库和旧库继续使用检索接口。
 
 `prevent_default()` 只对支持中止默认流程的事件生效，具体事件见[消息生命周期事件](/zh/plugin/dev/apis/pipeline-events#阻止默认行为)。
 
@@ -101,6 +106,7 @@ session = context.session
 | `await context.create_new_conversation()` | `dict[str, Any]` | 清除聊天当前使用的对话，后续请求会创建新对话 |
 | `await context.list_pipeline_knowledge_bases()` | `list[dict[str, Any]]` | 列出当前聊天的 Local Agent 绑定的知识库 |
 | `await context.retrieve_knowledge(kb_id, query_text, top_k=5, filters=None)` | `list[dict[str, Any]]` | 检索当前聊天已绑定的知识库 |
+| `await context.read_knowledge(kb_id, chunk_id=hit["id"], window=1)` | `dict[str, Any]` | 读取同一知识库中命中块的相邻原文 |
 
 这些请求方法的行为与 EventListener 相同。命令的注册和返回值见 [Command 组件](/zh/plugin/dev/components/command)。
 
@@ -145,6 +151,12 @@ SDK `Runner` 类型的自定义 `run(ctx)` 和事件处理函数都接收 `Runne
 text = ctx.input.to_text()
 event_type = ctx.event.event_type
 ```
+
+`ctx.input.to_text()` 只读原始消息，定时任务中可能为空。每轮选择以下一种方式。这两个方法需要 `langbot-plugin>=0.7.37,<0.8`。联调时使用同一工作树的 Core、插件运行时和开发版 SDK。运行时在加载 Runner 前检查 SDK 版本。
+
+**文本 Runner** 用 `ctx.get_turn_input(text=None)` 获取包含任务和本轮不可信参考资料的单条文本。传入处理后的文本可保留附件标记。会话控制命令原样返回。
+
+**结构化 Runner** 用 `ctx.get_scheduled_task()` 获取 `ScheduledTurn` 或 `None`。通过 `task.system_instruction()` 和 `task.task_data()` 组织消息，保持 Agent 和终端用户提供的任务为用户级数据。用 `await ctx.get_prompt()` 获取有效提示词和本轮参考资料（`GET_PROMPT`，需要 `prompt_get`），避免再次追加文本版。
 
 ### 上下文数据
 
@@ -290,9 +302,9 @@ Runner 可以从自己的执行目录回传文件，无需申请 Box。先检查
 
 通过聊天运行时，`ctx.delivery.automatic_reply` 为 `True`，可以在 `RunnerResult.message_completed(ctx.run_id, message, file_ids=[...])` 返回附件；Agent 和插件处理器使用 `ctx.reply_files()` 显式发送。
 
-自动回复时，每个 `RunnerResult.message_completed` 都作为一条独立消息发送，因此 Runner 可以在答案之前先发进度消息。`RunnerResult.message_delta` 在支持流式的平台上更新同一条流式消息；其他平台只发送完成的消息，只产出 delta 的运行在结束时发送最后一个结果。
+自动回复时，每个 `RunnerResult.message_completed` 都作为一条独立消息发送，因此 Runner 可以在答案之前先发进度消息。`RunnerResult.message_delta` 在支持流式的平台上更新同一条流式消息；其他平台只发送完成的消息，只产出 delta 的运行在结束时发送最后一个结果。如果完成消息的内容是内容块列表，会按顺序拼接其中的文本块，作为一条消息发送。
 
-外部运行器通过 `AgentRunExternalTools` 工具网关使用相同流程：`langbot_get_box_status`、`langbot_list_boxes`、`langbot_acquire_box`、`langbot_bind_box`、`langbot_import_box_attachments`、`langbot_export_box_files` 和 `langbot_read_run_file`；可读取输入附件时还提供 `langbot_read_input_attachment`。具有当前事件回复权限时还可使用 `langbot_reply_files`；这些调用均携带当前运行的授权。commit 是 Runner API 的显式调用，不是默认模型工具。
+外部运行器通过 `AgentRunExternalTools` 工具网关使用相同流程：`langbot_get_box_status`、`langbot_list_boxes`、`langbot_acquire_box`、`langbot_bind_box`、`langbot_import_box_attachments`、`langbot_export_box_files` 和 `langbot_read_run_file`；可读取输入附件时还提供 `langbot_read_input_attachment`。具有当前事件回复权限时还可使用 `langbot_reply_files`；省略 `reuse_key` 时按状态要求的 key、会话 ID、运行 ID 的顺序选择默认值；这些调用均携带当前运行的授权。commit 是 Runner API 的显式调用，不是默认模型工具。
 
 ### 提示词、历史与事件
 

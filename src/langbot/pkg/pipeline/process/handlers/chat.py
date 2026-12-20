@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from ....i18n import pipeline_notice
+from ....i18n import pipeline_notice, t
 
 import uuid
 import typing
@@ -303,6 +303,11 @@ class ChatMessageHandler(handler.MessageHandler):
                     user_notice = pipeline_notice(
                         query, 'runner-not-authorized-hint', 'Agent runner not authorized for this chat.'
                     )
+                elif isinstance(e, RunnerExecutionError) and e.error_code == 'runner.content_policy':
+                    user_notice = t(
+                        "The model provider's content review blocked this input. "
+                        'Rephrase it and try again, or start a new conversation with /new.'
+                    )
                 elif isinstance(e, RunnerExecutionError):
                     if e.retryable:
                         user_notice = pipeline_notice(
@@ -362,7 +367,7 @@ class ChatMessageHandler(handler.MessageHandler):
                     if not locals().get('error_info') and adapter_name and 'WebSocket' not in adapter_name:
                         if self.ap.survey:
                             await self.ap.survey.trigger_event('first_bot_response_success')
-                            # Counts toward the bot_response_success_100 milestone event
+                            # Counts toward the bot_response_success_<N> milestone events (20, 100)
                             await self.ap.survey.record_bot_response_success()
                 except Exception as ex:
                     self.ap.logger.warning(f'Failed to trigger survey event: {ex}')

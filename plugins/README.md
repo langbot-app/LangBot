@@ -38,10 +38,12 @@ publication. Plugins are not included in Core release artifacts.
 - [LangRAG](KnowledgeEngine/LangRAG/README.md)
 - [LongTermMemory](KnowledgeEngine/LongTermMemory/README.md)
 - [RAGFlowConnector](KnowledgeEngine/RAGFlowConnector/README.md)
+- [WeKnoraConnector](KnowledgeEngine/WeKnoraConnector/README.md)
 
 ## misc
 
 - [AgenticRAG](misc/AgenticRAG/README.md)
+- [AgentTeam](misc/AgentTeam/README.md)
 - [AIImagePlugin](misc/AIImagePlugin/README.md)
 - [AutoTranslate](misc/AutoTranslate/README.md)
 - [DailyLimitPlugin](misc/DailyLimitPlugin/README.md)
@@ -66,6 +68,7 @@ publication. Plugins are not included in Core release artifacts.
 - [URLSummary](misc/URLSummary/README.md)
 - [WebSearch](misc/WebSearch/README.md)
 - [WordFSRS](misc/WordFSRS/README.md)
+- [XmasHat](misc/XmasHat/README.md)
 
 ## Deployment: dedicated and shared placement
 

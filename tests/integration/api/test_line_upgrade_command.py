@@ -54,7 +54,8 @@ async def test_upgraded_line_command_keeps_text_and_usable_image(line_stack, mon
     replies = []
     pushes = []
 
-    async def execute_command(command, *, bound_plugins):
+    async def execute_command(command, *, bound_plugins, runner_id=None):
+        assert runner_id is None
         assert bound_plugins == [plugin_id]
         calls.append(command)
         yield CommandReturn(**{'text': 'Drawing ready', **outputs[command]})

@@ -13,7 +13,7 @@ AI が、チャットの中で働く。LangBot は、OpenAI、Anthropic Claude�
 
 - **AI 対話 & Agent** — マルチターン対話、ツール呼び出し（function calling）、マルチモーダル（画像/音声/ファイル）、ストリーミング出力にすぐ対応。
 - **ワークフロー（Beta）** — ビジュアルなキャンバスで決まった手順を組み立てる：メッセージ、コマンド、スケジュール、プラットフォームイベント、Webhook から始め、分類、モデル・Agent・API の呼び出し、データの保存、返信へ。一文で伝えれば、ワークスペースアシスタントがキャンバス上で組み立て、テストし、有効化まで行います。詳しくは[ワークフロー](/ja/usage/workflows)。
-- **RAG ナレッジベース** — ナレッジベースエンジン（ベクトル検索 + Rerank 再順位付け）を内蔵し、あなたのプライベートな知識に基づいて回答。さらにプラグインで拡張でき、RAGFlow、Dify、FastGPT などの外部ナレッジベースサービスとシームレスに接続できます。
+- **RAG ナレッジベース** — ナレッジベースエンジン（ベクトル検索 + Rerank 再順位付け）を内蔵し、あなたのプライベートな知識に基づいて回答。さらにプラグインで拡張でき、RAGFlow、Dify、FastGPT、WeKnora などの外部ナレッジベースサービスとシームレスに接続できます。
 - **全プラットフォーム対応** — 単一コードベースで LINE、Slack、Discord、Telegram、KOOK、Matrix、QQ、WeChat、企業微信、Lark、DingTalk などに到達。
 - **Agent プラットフォームとの深い統合** — Dify、Coze、n8n、Langflow、Deerflow、Aliyun Bailian、Ant TBox などのオーケストレーション/ワークフロープラットフォーム向けネイティブコネクタ。
 - **スキル & コードサンドボックス** — オンデマンドで起動する命令パックと、安全に隔離されたコード実行サンドボックスを組み合わせ、エージェントが実際に「作業をこなす」。
@@ -71,6 +71,7 @@ LangBot は **LiteLLM を統一的なモデルリクエストバックエンド*
 | [Mistral](https://mistral.ai/) | ✅ |  |
 | [Groq](https://groq.com/) | ✅ |  |
 | [OpenRouter](https://openrouter.ai/) | ✅ | グローバル LLM ゲートウェイ |
+| [OpenCode Go](https://opencode.ai/docs/console/go) | ✅ | サブスクリプション型のモデルプラン。個人 API キー（`oc_sk_…`）を使用 |
 | [Ollama](https://ollama.com/) | ✅ | ローカル LLM 実行プラットフォーム |
 | [LMStudio](https://lmstudio.ai/) | ✅ | ローカル LLM 実行プラットフォーム |
 | [Rapid-MLX](https://github.com/raullenchai/Rapid-MLX) | ✅ | ローカル LLM（Apple Silicon） |
@@ -116,7 +117,7 @@ LangBot は主流の LLM アプリケーションパラダイムをすぐに使�
 | パラダイム | ステータス | 説明 |
 | --- | --- | --- |
 | Agent | ✅ | ツール呼び出し、マルチターン推論、マルチモーダル、ストリーミング出力に対応した内蔵エージェント |
-| RAG（ナレッジベース） | ✅ | ナレッジベースエンジンを内蔵（デフォルトは Chroma ベクトルストア + Rerank 再順位付け）。RAGFlow、Dify、FastGPT などの外部ナレッジベースにプラグインで接続可能 |
+| RAG（ナレッジベース） | ✅ | ナレッジベースエンジンを内蔵（デフォルトは Chroma ベクトルストア + Rerank 再順位付け）。RAGFlow、Dify、FastGPT、WeKnora などの外部ナレッジベースにプラグインで接続可能 |
 | MCP | ✅ | MCP クライアントとしてツールエコシステムに接続、Stdio と HTTP に対応 |
 | スキル（Skills） | ✅ | オンデマンドで起動する命令パック。マッチしたときだけコンテキストに読み込まれ、追加オーバーヘッドはゼロ |
 | コードサンドボックス | ✅ | Docker / nsjail / E2B バックエンドを備えた、安全に隔離されたコード実行環境 |

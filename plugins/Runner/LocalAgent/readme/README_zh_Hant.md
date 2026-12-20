@@ -4,10 +4,12 @@
 
 內建 Agent，支援模型備援、工具呼叫與知識庫檢索。
 
+此版本需要 `langbot-plugin>=0.7.37,<0.8`。請搭配同一工作樹的 Core、外掛執行環境和 SDK。SDK 版本不符時，執行環境會在載入 Runner 前拒絕該套件。
+
 ## 套件資訊
 
 - **運行器 ID**: `plugin:langbot-team/LocalAgent/default`
-- **版本**: `0.1.0`
+- **版本**: `0.2.22`
 - **程式碼儲存庫**: [https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/LocalAgent](https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/LocalAgent)
 
 ## 主要能力

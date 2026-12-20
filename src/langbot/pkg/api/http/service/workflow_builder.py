@@ -227,6 +227,8 @@ async def merge(ap, context, draft, stored=None) -> dict:
     settings = base.get('settings') if settings is None else copy.deepcopy(settings)
     if settings:
         graph['settings'] = settings
+    if 'share_sandbox' in draft or 'share_sandbox' in base:
+        graph['share_sandbox'] = draft.get('share_sandbox', base.get('share_sandbox'))
     return keep_secrets(graph, (stored or {}).get('graph') or {'nodes': []})
 
 
@@ -634,11 +636,12 @@ async def compact_graph(ap, context, workflow, only=None) -> dict:
         'uuid': workflow['uuid'],
         'name': workflow['name'],
         'description': workflow.get('description') or '',
-        'is_enabled': workflow.get('is_enabled'),
         'nodes': [node for node in nodes if not only or node['id'] in only],
         'edges': graph['edges'],
         'settings': graph.get('settings') or [],
     }
+    if 'share_sandbox' in graph:
+        result['share_sandbox'] = graph['share_sandbox']
     if not only and len(json.dumps(result, ensure_ascii=False)) > MAX_GRAPH_CHARS:
         result['nodes'] = [{key: node[key] for key in ('id', 'type', 'name')} for node in nodes]
         result['note'] = 'Too large to show at once. Read the configs you need with "steps".'

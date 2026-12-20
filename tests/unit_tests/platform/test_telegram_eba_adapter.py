@@ -11,6 +11,8 @@ import yaml
 import telegram
 from telegram.ext import CallbackQueryHandler, ChatMemberHandler, MessageHandler, MessageReactionHandler
 
+from langbot.pkg.message_policy import schema
+from langbot.pkg.message_policy.runtime import MessagePolicyRuntime
 from langbot.pkg.platform.adapters.telegram.event_converter import TelegramEventConverter
 from langbot.pkg.platform.adapters.telegram.platform_api import PLATFORM_API_MAP
 from langbot.pkg.platform.adapters.telegram.adapter import TelegramAdapter
@@ -19,6 +21,7 @@ from langbot.pkg.platform.adapters.telegram.interaction import (
     parse_interaction_callback,
 )
 from langbot.pkg.platform.botmgr import RuntimeBot
+from langbot.pkg.platform.sources.telegram import TelegramAdapter as LegacyTelegramAdapter
 from langbot_plugin.api.definition.abstract.platform.event_logger import AbstractEventLogger
 from langbot_plugin.api.entities.builtin.platform import entities as platform_entities
 from langbot_plugin.api.entities.builtin.platform import events as platform_events
@@ -278,12 +281,18 @@ async def test_telegram_update_interaction_removes_buttons():
     )
 
 
-def test_telegram_interaction_callback_builds_scoped_host_event():
+@pytest.mark.parametrize(
+    ('topic_fields', 'expected_target'),
+    [({}, '-1001'), ({'is_topic_message': False}, '-1001'), ({'is_topic_message': True}, '-1001#7')],
+    ids=['ordinary-implicit', 'ordinary-explicit', 'forum-topic'],
+)
+def test_telegram_interaction_callback_builds_scoped_host_event(topic_fields, expected_target):
     update = SimpleNamespace(
         callback_query=SimpleNamespace(
             message=SimpleNamespace(
                 chat=SimpleNamespace(id=-1001, type='supergroup'),
                 message_thread_id=7,
+                **topic_fields,
             ),
             from_user=SimpleNamespace(id=456),
         )
@@ -299,7 +308,7 @@ def test_telegram_interaction_callback_builds_scoped_host_event():
     assert event.raw_submission['action_ref'] == 1
     assert event.actor_id == '456'
     assert event.target_type == 'group'
-    assert event.target_id == '-1001#7'
+    assert event.target_id == expected_target
 
 
 @pytest.mark.asyncio
@@ -339,6 +348,80 @@ async def test_telegram_interaction_callback_answers_and_dispatches_once():
     assert event.raw_submission['action_ref'] == 0
 
 
+@pytest.fixture(params=[LegacyTelegramAdapter, TelegramAdapter], ids=['legacy', 'omni'])
+def group_adapter(request):
+    bot = SimpleNamespace(send_message=AsyncMock(return_value=SimpleNamespace(message_id=901)))
+    return request.param.model_construct(bot=bot, config={}, msg_stream_id={}, seq=1, listeners={})
+
+
+@pytest.fixture(
+    params=[
+        pytest.param((False, {}, None), id='ordinary-implicit'),
+        pytest.param((False, {'is_topic_message': False}, None), id='ordinary-explicit'),
+        pytest.param((True, {}, None), id='forum-general'),
+        pytest.param((True, {'is_topic_message': True}, 7), id='forum-topic'),
+    ]
+)
+async def group_reply(request, group_adapter):
+    # Telegram also supplies the root message id for a reply outside a forum topic.
+    forum, fields, expected_thread = request.param
+    chat = {'id': -100123, 'type': 'supergroup', 'title': 'Group', 'is_forum': forum}
+    root = base_message_payload(chat=chat, message_id=7)
+    message = base_message_payload(chat=chat, message_thread_id=7, reply_to_message=root, **fields)
+    update = make_update({'message': message})
+    event = await group_adapter.event_converter.target2yiri(update, update.get_bot(), 'test_bot')
+    if isinstance(event, platform_events.MessageReceivedEvent):
+        event = event.to_legacy_event()
+    return event, expected_thread
+
+
+@pytest.mark.asyncio
+async def test_telegram_group_reply_session_and_access(group_adapter, group_reply):
+    event, thread = group_reply
+    # RuntimeBot uses the group id unless the adapter selects a more specific session.
+    launcher = group_adapter.get_launcher_id(event) or event.group.id
+    policy = schema.neutral_policy()
+    policy['trigger']['access-control'] = {'mode': 'whitelist', 'blacklist': [], 'whitelist': ['group_-100123']}
+    runtime = MessagePolicyRuntime(SimpleNamespace(), policy)
+    verdict = runtime.check_access('group', launcher, event.sender.id)
+
+    assert verdict.allowed == (thread is None), verdict.console_notice
+    assert launcher == (-100123 if thread is None else '-100123#7')
+
+
+@pytest.mark.asyncio
+async def test_telegram_group_reply_routing(group_adapter, group_reply):
+    event, thread = group_reply
+    chain = platform_message.MessageChain([platform_message.Plain(text='answer')])
+    await group_adapter.reply_message(event, chain, quote_origin=True)
+    await group_adapter.create_message_card('stream', event)
+
+    reply, card = group_adapter.bot.send_message.await_args_list
+    assert reply.kwargs['text'] == 'answer'
+    assert reply.kwargs['reply_to_message_id'] == 10
+    for call in (reply, card):
+        assert call.kwargs['chat_id'] == -100123
+        if thread is None:
+            assert 'message_thread_id' not in call.kwargs
+        else:
+            assert call.kwargs['message_thread_id'] == thread
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('group', [False, True])
+@pytest.mark.parametrize('is_topic', [True, False, None])
+async def test_telegram_converter_distinguishes_topics_from_ordinary_replies(group, is_topic):
+    chat = {'id': -100123, 'type': 'supergroup', 'title': 'Group'} if group else {'id': 123, 'type': 'private'}
+    reply = base_message_payload(chat=chat, message_id=7)
+    message = base_message_payload(chat=chat, message_thread_id=7, reply_to_message=reply)
+    if is_topic is not None:
+        message['is_topic_message'] = is_topic
+    update = make_update({'message': message})
+    event = await TelegramEventConverter.target2yiri(update, make_adapter().bot, 'test_bot')
+    assert event.thread_id == ('7' if is_topic else None)
+    assert event.chat_id == chat['id']
+
+
 @pytest.mark.asyncio
 async def test_telegram_converter_maps_message_and_edited_message_events():
     update = make_update(
@@ -354,6 +437,7 @@ async def test_telegram_converter_maps_message_and_edited_message_events():
     assert event.type == 'message.received'
     assert event.chat_type == platform_entities.ChatType.PRIVATE
     assert event.chat_id == 123
+    assert event.thread_id is None
     assert event.sender.id == 456
     assert platform_message.At in event.message_chain
     assert isinstance(event.message_chain[0], platform_message.At)

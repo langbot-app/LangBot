@@ -4,10 +4,12 @@
 
 Запускает Codex CLI как LangBot Runner.
 
+Для этой версии нужен `langbot-plugin>=0.7.37,<0.8`. Используйте Core, Plugin Runtime и SDK из одной рабочей копии. При несовместимой версии SDK среда выполнения отклонит пакет до загрузки Runner.
+
 ## Информация о пакете
 
 - **Runner ID**: `plugin:langbot-team/CodexAgent/default`
-- **Версия**: `0.1.9`
+- **Версия**: `0.1.25`
 - **Репозиторий**: [https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/codex-agent](https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/codex-agent)
 
 ## Основные возможности
@@ -35,6 +37,8 @@
 | `timeout` | `integer` | Нет | `300` |
 | `streaming` | `boolean` | Нет | true |
 | `reuse-session` | `boolean` | Нет | true |
+| `desktop-owners-json` | `string` | Нет | `""` |
+| `desktop-queue` | `boolean` | Нет | false |
 | `approval-policy` | `select` | Нет | `never` |
 | `sandbox-mode` | `select` | Нет | `danger-full-access` |
 | `knowledge-bases` | `knowledge-base-multi-selector` | Нет | `[]` |
@@ -63,3 +67,5 @@
 
 
 > Shared runtime / daemon upgrade: [required setup and safety contract](../README.md#shared-worker-candidate--daemon-upgrade). Shared 模式必须配置独立强 token 和端口；默认本地工作目录为 `/data/workspace`。请同时升级 daemon.py 与完整 pkg 目录；旧客户端不兼容。
+
+Только для доверенного владельца. Открывает доступ к локальным проектам. [Desktop mode (English)](https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/codex-agent#private-desktop-threads)

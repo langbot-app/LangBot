@@ -26,13 +26,13 @@ const warnings = [
   ),
 ];
 
-test('every converter warning has a specific explanation in all eight locales', () => {
+test('every converter warning has a specific explanation in all nine locales', () => {
   const { migrationIssueKey } = load(
     'src/app/home/pipelines/pipeline-migration-issues.ts',
   );
   const base = 'src/i18n/locales/pipeline-migration';
   const locales = readdirSync(base).filter((name) => name.endsWith('.ts'));
-  assert.equal(locales.length, 8);
+  assert.equal(locales.length, 9);
   assert.ok(
     warnings.length > 10,
     'warning discovery must not silently go empty',

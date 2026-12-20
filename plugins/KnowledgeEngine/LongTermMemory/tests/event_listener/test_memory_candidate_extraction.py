@@ -25,12 +25,16 @@ class FakeAPI:
 
 class FakePlugin:
     def __init__(self, config: dict):
+        self.config = {}
         self.storage = {
             "kb_configs": json.dumps({"kb-1": config}).encode("utf-8"),
         }
         self.memory_store = MemoryStore(self)
         self.plugin_runtime_handler = object()
         self.upserts = []
+
+    def get_config(self):
+        return self.config
 
     async def get_plugin_storage_keys(self) -> list[str]:
         return list(self.storage)
@@ -93,7 +97,8 @@ async def test_candidate_extraction_disabled_by_default(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_candidate_extraction_creates_pending_candidate_without_auto_apply(monkeypatch):
+@pytest.mark.parametrize("auto_recall", [True, False])
+async def test_candidate_extraction_creates_pending_candidate_without_auto_apply(monkeypatch, auto_recall):
     FakeAPI.query_vars = {
         "user_message_text": "Alice has a meeting tomorrow",
         "sender_name": "Alice",
@@ -109,6 +114,7 @@ async def test_candidate_extraction_creates_pending_candidate_without_auto_apply
         "candidate_auto_apply": False,
         "candidate_max_per_turn": 3,
     })
+    plugin.config["auto_recall_enabled"] = auto_recall
     injector = MemoryInjector()
     injector.plugin = plugin
 

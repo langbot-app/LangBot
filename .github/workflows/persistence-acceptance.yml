@@ -4,7 +4,7 @@ on:
   workflow_call:
     inputs:
       uploaded_artifacts:
-        description: Require the real two-Core uploaded Artifact PostgreSQL and MinIO contract
+        description: Require uploaded Artifact recovery, reference and lease contracts on PostgreSQL and MinIO
         type: boolean
         default: false
 
@@ -125,6 +125,38 @@ jobs:
             --basetemp=.qa/persistence-runtime/artifact-upload-processes \
             --junitxml=.qa/persistence-runtime/artifact-upload.xml
           python3 tools/verify_junit.py .qa/persistence-runtime/artifact-upload.xml
+      - name: Require Artifact GC, leases and replica recovery on PostgreSQL and MinIO
+        if: inputs.uploaded_artifacts
+        run: |
+          # Each fixture owns its PostgreSQL schema and, for external content, its MinIO bucket.
+          cases=(
+            test_artifacts.py::test_gc_checks_existing_content_references_before_deleting_bytes
+            test_artifacts.py::test_gc_protects_pins_and_retries_failed_object_deletion
+            test_artifacts.py::test_retain_and_delete_serialize_across_replicas
+            test_artifacts.py::test_upload_download_survives_core_replacement
+            test_artifact_management.py::test_read_lease_blocks_delete_and_gc_without_pinning_retention
+            test_artifact_management.py::test_read_cancellation_timeout_and_abandoned_lease_are_recoverable
+            test_artifact_management.py::test_crashed_input_consumer_does_not_leave_a_permanent_pin
+            test_skill_artifacts.py::test_skill_artifact_gc_never_deletes_package_or_other_reference
+          )
+          nodes=()
+          for backend in postgres-database postgres-minio; do
+            for case_id in "${cases[@]}"; do
+              nodes+=("tests/integration/storage/${case_id}[${backend}]")
+            done
+          done
+          report=.qa/persistence-runtime/artifact-gc.xml
+          uv run --no-sync pytest "${nodes[@]}" -q --tb=short -rs -o xfail_strict=true --junitxml="$report"
+          python3 - "$report" "${#nodes[@]}" <<'PY_VERIFY'
+          from pathlib import Path
+          import sys
+          from tools.verify_junit import verify_report
+
+          passed = verify_report(Path(sys.argv[1]))
+          if passed != int(sys.argv[2]):
+              raise SystemExit(f'Expected {sys.argv[2]} Artifact cases, found {passed}')
+          print(f'{passed} mandatory Artifact cases passed on PostgreSQL and MinIO.')
+          PY_VERIFY
       - name: Preserve execution scope and service logs
         if: always()
         run: |

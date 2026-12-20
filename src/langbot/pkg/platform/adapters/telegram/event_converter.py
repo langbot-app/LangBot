@@ -143,11 +143,16 @@ class TelegramEventConverter(abstract_platform_adapter.AbstractEventConverter):
         if ct == platform_entities.ChatType.GROUP:
             group = _make_user_group(chat)
 
+        # Ordinary replies can also carry a message_thread_id without belonging to a topic.
+        thread_id = None
+        if getattr(message, 'is_topic_message', None) is True:
+            thread_id = getattr(message, 'message_thread_id', None)
         return platform_events.MessageReceivedEvent(
             type='message.received',
             timestamp=message.date.timestamp() if message.date else 0.0,
             adapter_name='telegram-omni',
             message_id=message.message_id,
+            thread_id=str(thread_id) if thread_id not in (None, '') else None,
             message_chain=lb_message,
             sender=sender,
             chat_type=ct,

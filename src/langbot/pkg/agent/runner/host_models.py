@@ -8,6 +8,8 @@ from __future__ import annotations
 import typing
 import pydantic
 
+from .concurrency import MAX_CONCURRENT_RUNS
+
 from langbot_plugin.api.entities.builtin.runner.event import (
     ActorContext,
     SubjectContext,
@@ -126,10 +128,16 @@ class ResourcePolicy(pydantic.BaseModel):
     """Platform and event action tools explicitly granted by the Agent owner."""
 
     allow_all_tools: bool = False
-    """Whether all tools visible to the current Host scope are granted."""
+    """Whether the Agent follows the live Host tool catalog."""
+
+    excluded_tool_names: list[str] = pydantic.Field(default_factory=list)
+    """Names omitted from the live Host tool catalog, independent of platform selections."""
 
     allowed_kb_uuids: list[str] | None = None
     """Additional knowledge base UUID grants. None means no additional KB grants."""
+
+    editable_knowledge_base_uuids: list[str] = pydantic.Field(default_factory=list)
+    """Agent owner grants for versioned document editing, independent of retrieval and tool selection."""
 
     allowed_skill_names: list[str] | None = None
     """Allowed skill names. None means all currently visible skills are allowed."""
@@ -250,6 +258,9 @@ class AgentBinding(pydantic.BaseModel):
 
     agent_id: str | None = None
     """Host-side Agent/config identifier for this binding."""
+
+    max_concurrent_runs: int = pydantic.Field(default=0, ge=0, le=MAX_CONCURRENT_RUNS, strict=True)
+    """Per-Agent invocation cap on this Core. Zero preserves unlimited concurrency."""
 
     processor_type: typing.Literal['agent', 'pipeline', 'event_processor'] = 'agent'
     """Product processor kind selected for this binding."""

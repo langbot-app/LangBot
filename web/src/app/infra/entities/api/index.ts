@@ -744,6 +744,16 @@ export interface ApiRespKnowledgeBase {
   base: KnowledgeBase;
 }
 
+export interface VectorIndexStatus {
+  status: 'idle' | 'enabling' | 'disabling' | 'failed';
+  enabled: boolean;
+  target_enabled: boolean | null;
+  embedding_model_uuid: string | null;
+  processed: number;
+  total: number;
+  error: string | null;
+}
+
 export interface KnowledgeBase {
   uuid?: string;
   name: string;
@@ -753,8 +763,10 @@ export interface KnowledgeBase {
   emoji?: string;
   // New unified fields
   knowledge_engine_plugin_id?: string;
+  retain_originals?: boolean;
   creation_settings?: Record<string, unknown>;
   retrieval_settings?: Record<string, unknown>;
+  retrieval_mode?: 'legacy' | 'full_text' | 'vector' | 'hybrid';
   initialized?: boolean;
   defer_initialization?: boolean;
   initialize_engine?: boolean;
@@ -798,10 +810,32 @@ export interface ApiRespKnowledgeBaseFiles {
   files: KnowledgeBaseFile[];
 }
 
+export interface KnowledgeDocument {
+  file_id: string;
+  version: number;
+  markdown: string;
+  created_at?: string;
+}
+
+export interface KnowledgeDocumentVersion {
+  version: number;
+  created_at: string;
+}
+
 export interface KnowledgeBaseFile {
+  document_version?: number | null;
   uuid: string;
   file_name: string;
+  display_name?: string | null;
   status: string;
+  artifact_id?: string | null;
+  created_at?: string;
+}
+
+export interface KnowledgeFileChunk {
+  id: string;
+  document?: string | null;
+  metadata?: { text?: string; chunk_index?: number };
 }
 
 // plugins
@@ -1291,6 +1325,7 @@ export type WorkflowStepType =
   | 'knowledge'
   | 'tts'
   | 'asr'
+  | 'convert'
   | 'random'
   | 'code'
   | 'history'
@@ -1335,6 +1370,7 @@ export interface WorkflowGraph {
   nodes: WorkflowStep[];
   edges: WorkflowEdge[];
   settings?: WorkflowSetting[];
+  share_sandbox?: boolean;
 }
 
 export interface WorkflowTrigger {
@@ -1347,7 +1383,6 @@ export interface Workflow {
   name: string;
   description?: string | null;
   emoji?: string | null;
-  is_enabled?: boolean;
   timezone?: string;
   triggers?: WorkflowTrigger[];
   graph: WorkflowGraph;
@@ -1360,7 +1395,6 @@ export interface WorkflowSummary {
   name: string;
   description?: string | null;
   emoji?: string | null;
-  is_enabled?: boolean;
   /** Event patterns a bot route can send to this workflow. */
   event_patterns?: string[];
   step_count?: number;
@@ -1500,6 +1534,36 @@ export interface WorkflowTestRequest {
   history?: WorkflowTestMessage[];
   /** Requests and tools only pretend to run (default). */
   simulate?: boolean;
+  /** Stop at ask steps and return their question instead of taking the first choice. */
+  interactive?: boolean;
+  /** Answer the question of a waiting interactive test. */
+  answer?: WorkflowTestAnswer;
+}
+
+export interface WorkflowTestAnswer {
+  interaction_id: string;
+  action_id?: string;
+  values?: Record<string, unknown>;
+  cancel?: boolean;
+}
+
+export interface WorkflowTestQuestionField {
+  id: string;
+  label: string;
+  type: 'text' | 'number' | 'boolean' | 'select' | 'textarea';
+  required: boolean;
+  options?: { value: string; label: string }[];
+}
+
+/** What an ask step asks the tester in an interactive test run. */
+export interface WorkflowTestQuestion {
+  interaction_id: string;
+  kind: 'choice' | 'form';
+  title: string;
+  description?: string | null;
+  actions: { id: string; label: string; style?: string }[];
+  fields: WorkflowTestQuestionField[];
+  expires_at: number;
 }
 
 export interface WorkflowTestMessage {
@@ -1513,18 +1577,19 @@ export interface ApiRespWorkflowTest {
   history?: WorkflowTestMessage[];
   memory?: Record<string, Record<string, unknown>>;
   execution_uuid: string;
-  status: WorkflowExecution['status'];
+  status: WorkflowExecution['status'] | 'cancelled';
   error?: string | null;
   replies: string[];
   handoff?: WorkflowHandoff | null;
   steps: WorkflowStepRun[];
+  /** Set while the run waits for the tester to answer. */
+  question?: WorkflowTestQuestion | null;
 }
 
 export interface CreateWorkflowRequest {
   name: string;
   description?: string;
   emoji?: string;
-  is_enabled?: boolean;
   timezone?: string;
   graph?: WorkflowGraph;
 }
@@ -1533,7 +1598,6 @@ export interface UpdateWorkflowRequest {
   name?: string;
   description?: string;
   emoji?: string;
-  is_enabled?: boolean;
   graph?: WorkflowGraph;
   triggers?: WorkflowTrigger[];
   timezone?: string;
@@ -1577,6 +1641,25 @@ export type {
 } from './monitoring-executions';
 
 /** How long the Workspace keeps assistant conversations and their turn records. */
+export type SearchServiceProvider = 'space' | 'deepseek';
+
+/** Where the Workspace's web search goes; the key is never returned, only `***`. */
+export interface SearchServiceSettings {
+  services: {
+    search: { provider: SearchServiceProvider; api_key: string };
+  };
+}
+
+/** `null` lets Core choose: the instance renderer, else Space when logged in (always Space on Cloud). */
+export type RenderServiceProvider = 'space' | 'custom' | 'off' | null;
+
+/** The renderer the Workspace uses; the token is never returned, only `***`. */
+export interface RenderServiceSettings {
+  services: {
+    render: { provider: RenderServiceProvider; url: string; token: string };
+  };
+}
+
 export interface AssistantRecordSettings {
   /** 0 keeps them until they are deleted. */
   retention_days: number;
@@ -1596,4 +1679,14 @@ export interface AssistantSandboxState {
   running?: boolean;
   size_bytes?: number;
   quota_bytes?: number;
+  /** Cloud: a temporary sandbox whose files are cleared once idle. */
+  ephemeral?: boolean;
+  /** Cloud: seconds the files stay after the last turn before the sandbox is cleared. */
+  retention_sec?: number;
+  /** Cloud: /workspace files are kept on disk for retention_sec, apart from compute. */
+  persistent_files?: boolean;
+  workspace_disk_reserved_bytes?: number;
+  workspace_disk_limit_bytes?: number;
+  /** Whether the running sandbox actually has outbound network access. */
+  effective_network?: boolean;
 }

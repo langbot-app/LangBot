@@ -2,789 +2,565 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Parser Observability</title>
   <style>
+    /* Older hosts serve the Page SDK without the optional Page UI stylesheet. */
+    @layer fallback, langbot;
+    @layer fallback {
+      body, dialog {
+        background: var(--langbot-bg, white);
+        color: var(--langbot-text, #18181b);
+        margin: 0;
+        padding: 1rem;
+        font: 14px/1.45 system-ui, sans-serif;
+      }
+      :root.dark { color-scheme: dark; }
+      dialog { margin: auto; max-width: min(30rem, 100% - 4rem); }
+      button, input { padding: .45rem .7rem; font: inherit; }
+      .lb-card { border: 1px solid var(--langbot-border, #e4e4e7); border-radius: .7rem; }
+      .lb-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+      .lb-stack { display: grid; gap: 1rem; }
+      .lb-title { margin: 0; font-size: 1.125rem; }
+      .lb-muted { color: var(--langbot-text-muted, #71717a); }
+      .lb-empty { padding: 1.5rem; text-align: center; }
+    }
+  </style>
+  <link rel="stylesheet" href="/api/v1/plugins/_sdk/page-ui.css">
+  <style>
     :root {
-      --bg: var(--langbot-bg, #f7f8f5);
-      --panel: var(--langbot-bg-card, #ffffff);
-      --panel-strong: #f0f3ea;
-      --text: var(--langbot-text, #18201b);
-      --muted: var(--langbot-text-muted, #69736b);
-      --border: var(--langbot-border, #d9ded2);
-      --accent: #256f5a;
-      --accent-strong: #17493c;
-      --warn: #b45309;
-      --danger: #b42318;
-      --ok: #28724f;
-      --shadow: 0 10px 28px rgba(24, 32, 27, 0.08);
-      color-scheme: light;
+      --line: var(--lb-border, var(--langbot-border, #e4e4e7));
+      --subtle: var(--lb-muted, var(--langbot-bg-card, #f8fafc));
+      --accent: var(--lb-action, var(--langbot-accent, #2563eb));
+      --error: var(--lb-danger, #b91c1c);
     }
-
-    html.dark {
-      --bg: var(--langbot-bg, #0d1110);
-      --panel: var(--langbot-bg-card, #151b19);
-      --panel-strong: #1d2622;
-      --text: var(--langbot-text, #f2f5ee);
-      --muted: var(--langbot-text-muted, #a8b2aa);
-      --border: var(--langbot-border, #2b3631);
-      --accent: #63c7a4;
-      --accent-strong: #97e2c8;
-      --warn: #f1a33c;
-      --danger: #ff8f86;
-      --ok: #7bd7a8;
-      --shadow: none;
-      color-scheme: dark;
-    }
-
-    * {
-      box-sizing: border-box;
-    }
-
-    body {
-      margin: 0;
-      background:
-        linear-gradient(180deg, color-mix(in srgb, var(--panel-strong) 72%, transparent), transparent 360px),
-        var(--bg);
-      color: var(--text);
-      font-family: ui-sans-serif, "Aptos", "Segoe UI", "Helvetica Neue", sans-serif;
-      font-size: 14px;
-      line-height: 1.45;
-    }
-
-    button,
-    input {
-      font: inherit;
-    }
-
-    .shell {
-      width: min(1480px, 100%);
-      margin: 0 auto;
-      padding: 20px;
-    }
-
-    .topbar {
+    :root.dark { --error: var(--lb-danger, #fca5a5); }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    main { max-width: 88rem; margin: auto; font-variant-numeric: tabular-nums; }
+    main > *, .breakdown > * { min-width: 0; }
+    h1.lb-title { font-size: 1.25rem; }
+    h2.lb-title { font-size: 1rem; }
+    p, dl, dd { margin: 0; }
+    .spread { justify-content: space-between; }
+    .end { justify-content: flex-end; }
+    .lb-muted, dt { font-size: .8125rem; }
+    .lb-card { padding: 1rem; }
+    #error, .failed { color: var(--error); }
+    #status:empty { display: none; }
+    #summary {
       display: grid;
-      grid-template-columns: minmax(0, 1fr) auto;
-      gap: 16px;
-      align-items: end;
-      margin-bottom: 16px;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      padding: 0;
     }
-
-    h1 {
-      margin: 0 0 4px;
-      font-size: 24px;
-      font-weight: 760;
-      letter-spacing: 0;
-    }
-
-    .subtitle,
-    .timestamp,
-    .empty,
-    .status {
-      color: var(--muted);
-    }
-
-    .timestamp {
-      font-size: 12px;
-    }
-
-    .actions {
-      display: flex;
-      gap: 8px;
-      align-items: center;
-      justify-content: flex-end;
-      flex-wrap: wrap;
-    }
-
-    .button {
-      min-height: 34px;
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      background: var(--panel);
-      color: var(--text);
-      padding: 7px 11px;
-      cursor: pointer;
-      display: inline-flex;
-      align-items: center;
-      gap: 7px;
-      box-shadow: var(--shadow);
-    }
-
-    .button:hover {
-      border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
-    }
-
-    .button:disabled {
-      cursor: wait;
-      opacity: 0.62;
-    }
-
-    .button.primary {
-      background: var(--accent);
+    .metric { padding: 1rem; overflow-wrap: anywhere; }
+    .metric + .metric { border-inline-start: 1px solid var(--line); }
+    .metric strong { display: block; margin-block: .35rem; font-size: 1.45rem; line-height: 1.2; font-weight: 600; }
+    .toolbar { margin-block: .75rem; }
+    .toolbar button { padding-inline: .65rem; min-height: 2rem; }
+    .toolbar [aria-pressed="true"] {
       border-color: var(--accent);
-      color: #fff;
+      background: color-mix(in srgb, var(--accent) 10%, transparent);
     }
-
-    html.dark .button.primary {
-      color: #07110d;
+    #search { flex: 0 1 18rem; min-width: 0; width: 100%; }
+    #limit { margin-top: .75rem; }
+    .table-wrap { max-height: 25rem; overflow: auto; border-block-start: 1px solid var(--line); }
+    table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: .8125rem; }
+    th, td { padding: .625rem .5rem; text-align: start; vertical-align: middle; }
+    th { position: sticky; top: 0; background: var(--subtle); font-weight: 500; }
+    th.time { width: 8.5rem; }
+    th.format { width: 7rem; }
+    th.numeric { width: 6rem; }
+    th.action { width: 5.5rem; }
+    .numeric, .action { text-align: end; }
+    tbody tr + tr { border-top: 1px solid var(--line); }
+    tbody tr:hover, tbody tr:focus-within { background: var(--subtle); }
+    .filename, .excerpt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .filename { font-weight: 500; }
+    .excerpt { font-size: .75rem; }
+    .action button { padding: .25rem .5rem; min-height: 2rem; font-size: .8125rem; }
+    .breakdown { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+    .breakdown h2 { margin-bottom: .5rem; }
+    .distribution { display: grid; grid-template-columns: minmax(4rem, 1fr) 2fr auto; gap: .75rem; align-items: center; padding-block: .25rem; }
+    .distribution progress { width: 100%; height: .65rem; accent-color: var(--accent); }
+    .pairs > div { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .75rem; padding-block: .4rem; }
+    .pairs > div + div { border-top: 1px solid var(--line); }
+    .pairs dd { text-align: end; }
+    dialog { overflow-wrap: anywhere; }
+    #recordDetails .failed { white-space: pre-wrap; text-align: start; }
+    @media (max-width: 72rem) {
+      #summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .metric:nth-child(4) { border-inline-start: 0; }
+      .metric:nth-child(n+4) { border-top: 1px solid var(--line); }
+      .metric { padding: .75rem; }
     }
-
-    .button.danger {
-      color: var(--danger);
+    @media (max-width: 56rem) {
+      .optional { display: none; }
+      th.time { width: 8rem; }
     }
-
-    .icon {
-      width: 16px;
-      height: 16px;
-      display: inline-block;
-      flex: 0 0 16px;
-    }
-
-    .summary {
-      display: grid;
-      grid-template-columns: repeat(6, minmax(150px, 1fr));
-      gap: 10px;
-      margin-bottom: 16px;
-    }
-
-    .metric {
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 12px;
-      min-height: 92px;
-      box-shadow: var(--shadow);
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-    }
-
-    .metric .label {
-      color: var(--muted);
-      font-size: 12px;
-      text-transform: uppercase;
-      letter-spacing: 0.06em;
-    }
-
-    .metric .value {
-      font-size: 27px;
-      font-weight: 780;
-      letter-spacing: 0;
-      margin-top: 6px;
-      overflow-wrap: anywhere;
-    }
-
-    .metric .detail {
-      color: var(--muted);
-      font-size: 12px;
-      margin-top: 2px;
-    }
-
-    .grid {
-      display: grid;
-      grid-template-columns: minmax(280px, 0.72fr) minmax(0, 1.28fr);
-      gap: 16px;
-      align-items: start;
-    }
-
-    .panel {
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      box-shadow: var(--shadow);
-      overflow: hidden;
-    }
-
-    .panel + .panel {
-      margin-top: 16px;
-    }
-
-    .panel-header {
-      padding: 12px 14px;
-      border-bottom: 1px solid var(--border);
-      background: color-mix(in srgb, var(--panel-strong) 58%, transparent);
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-    }
-
-    .panel-title {
-      margin: 0;
-      font-size: 14px;
-      font-weight: 720;
-      letter-spacing: 0;
-    }
-
-    .panel-body {
-      padding: 12px 14px 14px;
-    }
-
-    .stack {
-      display: grid;
-      gap: 10px;
-    }
-
-    .dist-row {
-      display: grid;
-      grid-template-columns: minmax(42px, 0.52fr) minmax(96px, 1fr) 48px;
-      gap: 10px;
-      align-items: center;
-      min-height: 26px;
-    }
-
-    .dist-key {
-      font-weight: 690;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-
-    .bar {
-      height: 8px;
-      background: color-mix(in srgb, var(--border) 75%, transparent);
-      border-radius: 999px;
-      overflow: hidden;
-    }
-
-    .bar span {
-      display: block;
-      height: 100%;
-      width: 0%;
-      background: linear-gradient(90deg, var(--accent), var(--accent-strong));
-      border-radius: inherit;
-    }
-
-    .dist-count {
-      color: var(--muted);
-      font-size: 12px;
-      text-align: right;
-    }
-
-    .table-wrap {
-      overflow-x: auto;
-    }
-
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      min-width: 880px;
-    }
-
-    th,
-    td {
-      border-bottom: 1px solid var(--border);
-      padding: 8px 10px;
-      vertical-align: top;
-      text-align: left;
-      white-space: nowrap;
-    }
-
-    th {
-      color: var(--muted);
-      font-size: 11px;
-      font-weight: 720;
-      text-transform: uppercase;
-      letter-spacing: 0.06em;
-      background: color-mix(in srgb, var(--panel-strong) 42%, transparent);
-    }
-
-    tbody tr:hover td {
-      background: color-mix(in srgb, var(--panel-strong) 40%, transparent);
-    }
-
-    .filename {
-      max-width: 220px;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-
-    .error-text {
-      max-width: 320px;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      color: var(--danger);
-    }
-
-    .pill {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      min-width: 48px;
-      min-height: 22px;
-      border-radius: 999px;
-      border: 1px solid var(--border);
-      padding: 2px 8px;
-      font-size: 12px;
-      font-weight: 680;
-      color: var(--muted);
-      background: color-mix(in srgb, var(--panel-strong) 48%, transparent);
-    }
-
-    .pill.ok {
-      color: var(--ok);
-      border-color: color-mix(in srgb, var(--ok) 38%, var(--border));
-    }
-
-    .pill.fail {
-      color: var(--danger);
-      border-color: color-mix(in srgb, var(--danger) 38%, var(--border));
-    }
-
-    .pill.warn {
-      color: var(--warn);
-      border-color: color-mix(in srgb, var(--warn) 38%, var(--border));
-    }
-
-    .empty {
-      min-height: 88px;
-      display: grid;
-      place-items: center;
-      border: 1px dashed var(--border);
-      border-radius: 8px;
-      background: color-mix(in srgb, var(--panel-strong) 30%, transparent);
-    }
-
-    .status {
-      min-height: 18px;
-      font-size: 12px;
-      text-align: right;
-    }
-
-    @media (max-width: 1180px) {
-      .summary {
-        grid-template-columns: repeat(3, minmax(150px, 1fr));
-      }
-
-      .grid {
-        grid-template-columns: 1fr;
-      }
-    }
-
-    @media (max-width: 700px) {
-      .shell {
-        padding: 14px;
-      }
-
-      .topbar {
-        grid-template-columns: 1fr;
-        align-items: start;
-      }
-
-      .actions {
-        justify-content: flex-start;
-      }
-
-      .summary {
-        grid-template-columns: repeat(2, minmax(130px, 1fr));
-      }
-
-      h1 {
-        font-size: 21px;
-      }
-
-      .metric .value {
-        font-size: 23px;
-      }
+    @media (max-width: 42rem) {
+      #summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .metric:nth-child(odd) { border-inline-start: 0; }
+      .metric:nth-child(even) { border-inline-start: 1px solid var(--line); }
+      .metric:nth-child(n+3) { border-top: 1px solid var(--line); }
+      .metric strong { font-size: 1.15rem; }
+      .breakdown { grid-template-columns: minmax(0, 1fr); }
+      .time, .numeric { display: none; }
+      th.format { width: 5rem; }
+      th.action { width: 4.5rem; }
+      th, td { padding-inline: .2rem; }
+      #search { flex-basis: 100%; }
+      .lb-card { padding: .75rem; }
     }
   </style>
 </head>
-<body>
-  <main class="shell">
-    <header class="topbar">
+<body class="lb-page">
+  <main class="lb-stack">
+    <header class="lb-row spread">
       <div>
-        <h1 data-i18n="title">Parser Observability</h1>
-        <div class="subtitle" data-i18n="subtitle">GeneralParsers in-memory telemetry</div>
-        <div id="timestamp" class="timestamp" data-i18n="snapshot.none">Updated: never</div>
+        <h1 class="lb-title" data-i18n="title">Parser Observability</h1>
+        <p class="lb-muted" data-i18n="scope"></p>
       </div>
-      <div>
-        <div class="actions">
-          <button id="refreshBtn" class="button primary" type="button" title="Refresh telemetry" data-i18n-title="actions.refreshTitle">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <path d="M20 6v5h-5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-              <path d="M4 18v-5h5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-              <path d="M6.1 9A7 7 0 0 1 18.7 6.8L20 11" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-              <path d="M17.9 15A7 7 0 0 1 5.3 17.2L4 13" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
-            <span data-i18n="actions.refresh">Refresh</span>
-          </button>
-          <button id="clearBtn" class="button danger" type="button" title="Clear telemetry" data-i18n-title="actions.clearTitle">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <path d="M3 6h18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-              <path d="M8 6V4h8v2" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-              <path d="M6 6l1 15h10l1-15" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-              <path d="M10 11v6M14 11v6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-            </svg>
-            <span data-i18n="actions.clear">Clear</span>
-          </button>
-        </div>
-        <div id="status" class="status"></div>
+      <div class="lb-row">
+        <button type="button" id="refreshBtn" class="lb-button lb-primary" data-i18n="actions.refresh" disabled>Refresh</button>
+        <button type="button" id="clearBtn" class="lb-button" data-i18n="actions.clear" disabled>Clear data</button>
       </div>
     </header>
-
-    <section id="summary" class="summary" aria-label="Summary metrics"></section>
-
-    <section class="grid">
-      <div>
-        <section class="panel">
-          <div class="panel-header">
-            <h2 class="panel-title" data-i18n="sections.extensions">Extension Distribution</h2>
+    <div id="status" class="lb-loading" role="status">Loading…</div>
+    <div id="error" role="alert" hidden></div>
+    <div id="dashboard" class="lb-stack" hidden>
+      <dl id="summary" class="lb-card"></dl>
+      <section class="lb-card" aria-labelledby="recordsTitle">
+        <div class="lb-row spread">
+          <h2 id="recordsTitle" class="lb-title" data-i18n="records.title"></h2>
+          <span id="timestamp" class="lb-muted"></span>
+        </div>
+        <div class="lb-row spread toolbar">
+          <div class="lb-row" role="group" aria-labelledby="recordsTitle">
+            <button id="parsesBtn" class="lb-button" type="button" aria-pressed="true">
+              <span data-i18n="records.parses"></span> <span id="parseCount"></span>
+            </button>
+            <button id="errorsBtn" class="lb-button" type="button" aria-pressed="false">
+              <span data-i18n="records.errors"></span> <span id="errorCount"></span>
+            </button>
           </div>
-          <div class="panel-body">
-            <div id="extensions" class="stack"></div>
+          <input type="search" id="search" class="lb-input">
+        </div>
+        <div id="recordTable" class="table-wrap" role="region" aria-labelledby="recordsTitle" tabindex="0">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col" class="time" data-i18n="table.time"></th>
+                <th scope="col" data-i18n="table.file"></th>
+                <th scope="col" class="format" data-i18n="table.status"></th>
+                <th scope="col" class="numeric" data-i18n="table.duration"></th>
+                <th scope="col" class="numeric optional" data-i18n="table.chars"></th>
+                <th scope="col" class="numeric optional" data-i18n="table.sections"></th>
+                <th scope="col" class="action" data-i18n="actions.details"></th>
+              </tr>
+            </thead>
+            <tbody id="records"></tbody>
+          </table>
+        </div>
+        <div id="empty" class="lb-empty" role="status" hidden></div>
+        <p id="limit" class="lb-muted"></p>
+      </section>
+      <div class="breakdown">
+        <section class="lb-card">
+          <div class="lb-row spread">
+            <h2 class="lb-title" data-i18n="extensions.title"></h2>
+            <span class="lb-muted" data-i18n="extensions.subtitle"></span>
           </div>
+          <div id="extensions"></div>
         </section>
-
-        <section class="panel">
-          <div class="panel-header">
-            <h2 class="panel-title" data-i18n="sections.vision">Vision</h2>
-          </div>
-          <div class="panel-body">
-            <div id="vision" class="stack"></div>
-          </div>
-        </section>
-      </div>
-
-      <div>
-        <section class="panel">
-          <div class="panel-header">
-            <h2 class="panel-title" data-i18n="sections.recentParses">Recent Parses</h2>
-          </div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th data-i18n="table.time">Time</th>
-                  <th data-i18n="table.file">File</th>
-                  <th data-i18n="table.ext">Ext</th>
-                  <th data-i18n="table.mime">MIME</th>
-                  <th data-i18n="table.duration">Duration</th>
-                  <th data-i18n="table.chars">Chars</th>
-                  <th data-i18n="table.sections">Sections</th>
-                  <th data-i18n="table.media">Media</th>
-                  <th data-i18n="table.status">Status</th>
-                </tr>
-              </thead>
-              <tbody id="recentParses"></tbody>
-            </table>
-          </div>
-        </section>
-
-        <section class="panel">
-          <div class="panel-header">
-            <h2 class="panel-title" data-i18n="sections.recentErrors">Recent Errors</h2>
-          </div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th data-i18n="table.time">Time</th>
-                  <th data-i18n="table.file">File</th>
-                  <th data-i18n="table.ext">Ext</th>
-                  <th data-i18n="table.duration">Duration</th>
-                  <th data-i18n="table.error">Error</th>
-                  <th data-i18n="table.visionFail">Vision Fail</th>
-                </tr>
-              </thead>
-              <tbody id="recentErrors"></tbody>
-            </table>
-          </div>
+        <section class="lb-card">
+          <h2 class="lb-title" data-i18n="vision.title"></h2>
+          <dl class="pairs" id="vision"></dl>
         </section>
       </div>
-    </section>
+    </div>
   </main>
 
+  <dialog id="clearDialog" class="lb-dialog" aria-labelledby="clearTitle" aria-describedby="clearDescription">
+    <form class="lb-stack" method="dialog" id="clearForm">
+      <h2 id="clearTitle" class="lb-title" data-i18n="clear.title"></h2>
+      <p id="clearDescription" data-i18n="clear.description"></p>
+      <div class="lb-row end">
+        <button class="lb-button" autofocus data-i18n="actions.cancel"></button>
+        <button class="lb-button lb-danger" id="confirmClear" data-i18n="actions.clear"></button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="recordDialog" class="lb-dialog" aria-labelledby="recordTitle">
+    <form class="lb-stack" method="dialog">
+      <h2 id="recordTitle" class="lb-title" data-i18n="records.detail"></h2>
+      <dl id="recordDetails" class="pairs"></dl>
+      <div class="lb-row end"><button class="lb-button" data-i18n="actions.close"></button></div>
+    </form>
+  </dialog>
+
+  <!-- Generated from i18n/*.json for Blob pages without a relative base URL. -->
+  <script type="application/json" id="pageMessages">
+{
+  "en_US": {
+    "title": "Parser Observability",
+    "scope": "In-memory statistics for this installation. Restarting the plugin resets the counters and history.",
+    "actions.refresh": "Refresh",
+    "actions.clear": "Clear data",
+    "actions.cancel": "Cancel",
+    "actions.close": "Close",
+    "actions.details": "Details",
+    "clear.title": "Clear parser statistics?",
+    "clear.description": "This permanently clears all counters and recent parse and error records for this installation. Knowledge base documents and other installations are unaffected.",
+    "status.refreshing": "Refreshing…",
+    "status.clearing": "Clearing data…",
+    "status.cleared": "Parser statistics cleared.",
+    "status.refreshFailed": "Could not load parser statistics. Select Refresh to retry.",
+    "status.clearFailed": "Could not confirm that the data was cleared. Refresh to check the current state.",
+    "status.stale": "Showing the previous snapshot.",
+    "snapshot.started": "Since",
+    "snapshot.updated": "Last parse",
+    "metrics.parses": "Total parses",
+    "metrics.successful": "Successful",
+    "metrics.failures": "Failed parses",
+    "metrics.failureRate": "Failure rate",
+    "metrics.avgDuration": "Avg. duration",
+    "metrics.maxDuration": "Longest",
+    "metrics.textChars": "Text characters",
+    "metrics.sections": "Sections",
+    "metrics.average": "Per parse",
+    "metrics.visionTasks": "Vision tasks",
+    "metrics.visionFailures": "Failed tasks",
+    "records.title": "Recent activity",
+    "records.parses": "Recent parses",
+    "records.errors": "Recent errors",
+    "records.limit": "Up to {limit} records per list, newest first.",
+    "records.search": "Search files, formats or errors",
+    "records.empty": "No parses yet. Select GeneralParsers when importing a document, then refresh.",
+    "records.noErrors": "No parser errors recorded.",
+    "records.noMatches": "No matching records. Try a different search.",
+    "records.detail": "Parse details",
+    "table.time": "Time (UTC)",
+    "table.file": "File",
+    "table.ext": "Extension",
+    "table.mime": "MIME type",
+    "table.duration": "Duration",
+    "table.chars": "Characters",
+    "table.sections": "Sections",
+    "table.status": "Status",
+    "table.error": "Error",
+    "table.media": "Media",
+    "media.tables": "Tables",
+    "media.images": "Images",
+    "media.vision": "Vision",
+    "status.failed": "Failed",
+    "status.ok": "Success",
+    "status.unknownError": "No error message recorded.",
+    "extensions.title": "Top file extensions",
+    "extensions.subtitle": "Share of all parses",
+    "extensions.empty": "No file types recorded.",
+    "vision.title": "Vision usage",
+    "vision.used": "Parses using vision",
+    "vision.imagesDescribed": "Images described",
+    "vision.scannedPages": "Scanned pages processed"
+  },
+  "zh_Hans": {
+    "title": "解析器观测",
+    "scope": "统计仅保存在当前安装的内存中，重启插件后计数和记录会重置。",
+    "actions.refresh": "刷新",
+    "actions.clear": "清空数据",
+    "actions.cancel": "取消",
+    "actions.close": "关闭",
+    "actions.details": "详情",
+    "clear.title": "清空解析统计？",
+    "clear.description": "当前安装的全部计数、最近解析和错误记录将被清空，无法恢复。知识库文档和其他安装不受影响。",
+    "status.refreshing": "正在刷新…",
+    "status.clearing": "正在清空…",
+    "status.cleared": "已清空解析统计。",
+    "status.refreshFailed": "无法加载解析统计，请点击刷新重试。",
+    "status.clearFailed": "无法确认是否已清空，请刷新以查看最新状态。",
+    "status.stale": "当前显示上次加载的数据。",
+    "snapshot.started": "统计起点",
+    "snapshot.updated": "最近解析",
+    "metrics.parses": "解析总数",
+    "metrics.successful": "成功",
+    "metrics.failures": "解析失败",
+    "metrics.failureRate": "失败率",
+    "metrics.avgDuration": "平均耗时",
+    "metrics.maxDuration": "最长",
+    "metrics.textChars": "文本字符数",
+    "metrics.sections": "章节数",
+    "metrics.average": "每次平均",
+    "metrics.visionTasks": "视觉任务",
+    "metrics.visionFailures": "失败任务",
+    "records.title": "近期活动",
+    "records.parses": "最近解析",
+    "records.errors": "最近错误",
+    "records.limit": "每个列表最多保留 {limit} 条记录，按时间倒序排列。",
+    "records.search": "搜索文件、格式或错误",
+    "records.empty": "暂无解析记录。导入知识库文档时选择 GeneralParsers，然后刷新此页。",
+    "records.noErrors": "暂无解析错误。",
+    "records.noMatches": "没有匹配的记录，请更换关键词。",
+    "records.detail": "解析详情",
+    "table.time": "时间 (UTC)",
+    "table.file": "文件",
+    "table.ext": "扩展名",
+    "table.mime": "MIME 类型",
+    "table.duration": "耗时",
+    "table.chars": "字符数",
+    "table.sections": "章节数",
+    "table.status": "状态",
+    "table.error": "错误信息",
+    "table.media": "媒体",
+    "media.tables": "表格",
+    "media.images": "图片",
+    "media.vision": "视觉识别",
+    "status.failed": "失败",
+    "status.ok": "成功",
+    "status.unknownError": "未记录具体错误信息。",
+    "extensions.title": "常见文件扩展名",
+    "extensions.subtitle": "占全部解析次数的比例",
+    "extensions.empty": "暂无文件类型记录。",
+    "vision.title": "视觉识别用量",
+    "vision.used": "使用视觉识别的解析次数",
+    "vision.imagesDescribed": "已描述图片数",
+    "vision.scannedPages": "已识别扫描页数"
+  }
+}
+</script>
   <script src="/api/v1/plugins/_sdk/page-sdk.js"></script>
   <script>
-    (function () {
+    (() => {
       'use strict';
 
-      var state = {
-        loading: false,
-        lastSnapshot: null,
-        status: null
-      };
+      const byId = id => document.getElementById(id);
+      const messages = JSON.parse(byId('pageMessages').textContent);
+      const search = byId('search');
+      const recordDialog = byId('recordDialog');
+      const clearDialog = byId('clearDialog');
+      let copy = messages.en_US;
+      let snapshot = null;
+      let errorsOnly = false;
+      let currentRecord = null;
+      let pending = false;
+      let statusKey = 'status.refreshing';
+      let errorKey = '';
+      let diagnostic = '';
 
-      var els = {
-        summary: document.getElementById('summary'),
-        extensions: document.getElementById('extensions'),
-        vision: document.getElementById('vision'),
-        recentParses: document.getElementById('recentParses'),
-        recentErrors: document.getElementById('recentErrors'),
-        timestamp: document.getElementById('timestamp'),
-        status: document.getElementById('status'),
-        refreshBtn: document.getElementById('refreshBtn'),
-        clearBtn: document.getElementById('clearBtn')
-      };
+      const t = key => copy[key];
+      const number = value => Number.isFinite(value) ? value.toLocaleString(document.documentElement.lang) : '—';
+      const duration = value => Number.isFinite(value) ? number(value) + ' ms' : '—';
+      const timestamp = value => value ? value.replace('T', ' ').replace(/Z$/, '') : '—';
 
-      function t(key, fallback) {
-        return window.langbot && langbot.t ? langbot.t(key, fallback || key) : (fallback || key);
+      function node(tag, text, className) {
+        const el = document.createElement(tag);
+        if (className) el.className = className;
+        if (text != null) el.textContent = text;
+        return el;
       }
 
-      function applyStaticI18n() {
-        document.title = t('title', 'Parser Observability');
-        document.querySelectorAll('[data-i18n-title]').forEach(function (el) {
-          el.setAttribute('title', t(el.getAttribute('data-i18n-title'), el.getAttribute('title') || ''));
-        });
+      function pair(label, value, className) {
+        const row = node('div');
+        row.append(node('dt', t(label), 'lb-muted'), node('dd', value, className));
+        return row;
       }
 
-      function escapeHtml(value) {
-        return String(value == null ? '' : value).replace(/[&<>"']/g, function (char) {
-          return {
-            '&': '&amp;',
-            '<': '&lt;',
-            '>': '&gt;',
-            '"': '&quot;',
-            "'": '&#39;'
-          }[char];
-        });
-      }
-
-      function number(value) {
-        return Number(value || 0).toLocaleString();
-      }
-
-      function ms(value) {
-        return Number(value || 0).toLocaleString(undefined, {
-          maximumFractionDigits: 1
-        }) + ' ms';
-      }
-
-      function shortTime(value) {
-        if (!value) return '';
-        var date = new Date(value);
-        if (Number.isNaN(date.getTime())) return value;
-        return date.toLocaleTimeString(undefined, {
-          hour: '2-digit',
-          minute: '2-digit',
-          second: '2-digit'
-        });
-      }
-
-      function setLoading(loading) {
-        state.loading = loading;
-        els.refreshBtn.disabled = loading;
-        els.clearBtn.disabled = loading;
-      }
-
-      function setStatus(text, isError) {
-        state.status = {
-          text: text || '',
-          isError: Boolean(isError)
-        };
-        applyStatus();
-      }
-
-      function setStatusKey(key, fallback, isError) {
-        state.status = {
-          key: key,
-          fallback: fallback,
-          isError: Boolean(isError)
-        };
-        applyStatus();
-      }
-
-      function applyStatus() {
-        var status = state.status || {};
-        els.status.textContent = status.key ? t(status.key, status.fallback) : (status.text || '');
-        els.status.style.color = status.isError ? 'var(--danger)' : '';
-      }
-
-      function renderSummary(summary) {
-        var metrics = [
-          [
-            t('metrics.parses', 'Parses'),
-            number(summary.total_parses),
-            number(summary.successful_parses) + ' ' + t('labels.successful', 'successful')
-          ],
-          [
-            t('metrics.failures', 'Failures'),
-            number(summary.failed_parses),
-            summary.failure_rate + '% ' + t('metrics.failureRate', 'failure rate')
-          ],
-          [
-            t('metrics.avgDuration', 'Avg Duration'),
-            ms(summary.avg_duration_ms),
-            t('labels.max', 'max') + ' ' + ms(summary.max_duration_ms)
-          ],
-          [
-            t('metrics.textChars', 'Text Chars'),
-            number(summary.total_text_chars),
-            number(summary.avg_text_chars) + ' ' + t('labels.avg', 'avg')
-          ],
-          [
-            t('metrics.sections', 'Sections'),
-            number(summary.total_sections),
-            number(summary.avg_sections) + ' ' + t('labels.avg', 'avg')
-          ],
-          [
-            t('metrics.visionTasks', 'Vision Tasks'),
-            number(summary.vision_tasks_count),
-            number(summary.vision_failed_count) + ' ' + t('labels.failed', 'failed')
-          ]
+      function renderSummary(s) {
+        const hasData = s.total_parses > 0;
+        const failureRate = hasData && Number.isFinite(s.failure_rate) ? number(s.failure_rate) + '%' : '—';
+        const metrics = [
+          ['metrics.parses', number(s.total_parses), 'metrics.successful', number(s.successful_parses)],
+          ['metrics.failures', number(s.failed_parses), 'metrics.failureRate', failureRate, s.failed_parses],
+          ['metrics.avgDuration', hasData ? duration(s.avg_duration_ms) : '—', 'metrics.maxDuration', hasData ? duration(s.max_duration_ms) : '—'],
+          ['metrics.textChars', number(s.total_text_chars), 'metrics.average', hasData ? number(s.avg_text_chars) : '—'],
+          ['metrics.sections', number(s.total_sections), 'metrics.average', hasData ? number(s.avg_sections) : '—'],
+          ['metrics.visionTasks', number(s.vision_tasks_count), 'metrics.visionFailures', number(s.vision_failed_count)]
         ];
-
-        els.summary.innerHTML = metrics.map(function (metric) {
-          return '<article class="metric">' +
-            '<div class="label">' + escapeHtml(metric[0]) + '</div>' +
-            '<div class="value">' + escapeHtml(metric[1]) + '</div>' +
-            '<div class="detail">' + escapeHtml(metric[2]) + '</div>' +
-            '</article>';
-        }).join('');
+        byId('summary').replaceChildren(...metrics.map(([label, value, note, detail, failed]) => {
+          const item = node('div', null, 'metric');
+          const data = node('dd');
+          data.append(node('strong', value, failed ? 'failed' : ''), node('span', t(note) + ' ' + detail, 'lb-muted'));
+          item.append(node('dt', t(label), 'lb-muted'), data);
+          return item;
+        }));
+        const times = [t('snapshot.started') + ' ' + timestamp(s.started_at)];
+        if (hasData) times.push(t('snapshot.updated') + ' ' + timestamp(s.updated_at));
+        byId('timestamp').textContent = times.join(' · ') + ' UTC';
+        byId('limit').textContent = t('records.limit').replace('{limit}', number(s.recent_limit));
       }
 
-      function renderDistribution(rows) {
-        if (!rows || !rows.length) {
-          return '<div class="empty">' + escapeHtml(t('empty.noParseEvents', 'No parse events')) + '</div>';
+      function renderBreakdown(rows, counters) {
+        const list = byId('extensions');
+        list.replaceChildren(...rows.map(item => {
+          const row = node('div', null, 'distribution');
+          const bar = node('progress');
+          bar.max = 100;
+          bar.value = item.percent;
+          bar.setAttribute('aria-label', item.key);
+          row.append(node('span', item.key), bar, node('span', number(item.count) + ' · ' + number(item.percent) + '%'));
+          return row;
+        }));
+        if (!rows.length) list.append(node('p', t('extensions.empty'), 'lb-muted'));
+        byId('vision').replaceChildren(
+          pair('vision.used', number(counters.vision_used)),
+          pair('metrics.visionTasks', number(counters.vision_tasks_count)),
+          pair('vision.imagesDescribed', number(counters.vision_images_described_count)),
+          pair('vision.scannedPages', number(counters.vision_scanned_pages_count)),
+          pair('metrics.visionFailures', number(counters.vision_failed_count))
+        );
+      }
+
+      function describeRecord(row) {
+        const media = [];
+        if (row.has_tables) media.push(t('media.tables'));
+        if (row.has_images) media.push(t('media.images'));
+        if (row.vision_used) media.push(t('media.vision'));
+        const details = byId('recordDetails');
+        details.replaceChildren(
+          pair('table.file', row.filename),
+          pair('table.status', t(row.parser_failed ? 'status.failed' : 'status.ok')),
+          pair('table.time', timestamp(row.timestamp)),
+          pair('table.ext', row.extension),
+          pair('table.mime', row.mime_type),
+          pair('table.duration', duration(row.duration_ms)),
+          pair('table.chars', number(row.text_chars)),
+          pair('table.sections', number(row.sections_count)),
+          pair('table.media', media.join(' · ') || '—'),
+          pair('metrics.visionTasks', number(row.vision_tasks_count)),
+          pair('metrics.visionFailures', number(row.vision_failed_count))
+        );
+        if (row.parser_failed || row.parse_error) {
+          details.append(pair('table.error', row.parse_error || t('status.unknownError'), 'failed'));
         }
-        return rows.map(function (row) {
-          var percent = Math.max(0, Math.min(100, Number(row.percent || 0)));
-          return '<div class="dist-row">' +
-            '<div class="dist-key" title="' + escapeHtml(row.key) + '">' + escapeHtml(row.key) + '</div>' +
-            '<div class="bar" aria-label="' + escapeHtml(row.key) + ' ' + percent + '%"><span style="width:' + percent + '%"></span></div>' +
-            '<div class="dist-count">' + number(row.count) + '</div>' +
-            '</div>';
-        }).join('');
       }
 
-      function renderVision(counters) {
-        var rows = [
-          [t('vision.used', 'Used'), counters.vision_used],
-          [t('vision.tasks', 'Tasks'), counters.vision_tasks_count],
-          [t('vision.imagesDescribed', 'Images described'), counters.vision_images_described_count],
-          [t('vision.scannedPages', 'Scanned pages'), counters.vision_scanned_pages_count],
-          [t('vision.failures', 'Failures'), counters.vision_failed_count]
-        ];
-        els.vision.innerHTML = rows.map(function (row) {
-          return '<div class="dist-row">' +
-            '<div class="dist-key">' + escapeHtml(row[0]) + '</div>' +
-            '<div class="bar"><span style="width:' + (Number(row[1] || 0) > 0 ? 100 : 0) + '%"></span></div>' +
-            '<div class="dist-count">' + number(row[1]) + '</div>' +
-            '</div>';
-        }).join('');
+      function recordRow(row) {
+        const tr = node('tr');
+        const file = node('td');
+        file.append(node('div', row.filename, 'filename'));
+        const metadata = [row.extension, row.mime_type].filter(Boolean).join(' · ');
+        file.append(node('div', row.parse_error || metadata, row.parse_error ? 'excerpt failed' : 'excerpt lb-muted'));
+        const status = node('td');
+        status.append(row.parser_failed
+          ? node('span', t('status.failed'), 'lb-badge lb-danger')
+          : node('span', t('status.ok'), 'lb-badge lb-success'));
+        const action = node('td', null, 'action');
+        const button = node('button', t('actions.details'), 'lb-button');
+        button.setAttribute('aria-label', t('actions.details') + ' · ' + row.filename);
+        button.onclick = () => {
+          currentRecord = row;
+          describeRecord(row);
+          recordDialog.showModal();
+        };
+        action.append(button);
+        tr.append(
+          node('td', timestamp(row.timestamp).replace(/^\d{4}-/, ''), 'time'),
+          file,
+          status,
+          node('td', duration(row.duration_ms), 'numeric'),
+          node('td', number(row.text_chars), 'numeric optional'),
+          node('td', number(row.sections_count), 'numeric optional'),
+          action
+        );
+        return tr;
       }
 
-      function renderParses(rows) {
-        if (!rows || !rows.length) {
-          els.recentParses.innerHTML = '<tr><td colspan="9"><div class="empty">' +
-            escapeHtml(t('empty.noParseEvents', 'No parse events')) + '</div></td></tr>';
-          return;
-        }
-
-        els.recentParses.innerHTML = rows.map(function (row) {
-          var media = [];
-          if (row.has_tables) media.push(t('media.tables', 'tables'));
-          if (row.has_images) media.push(t('media.images', 'images'));
-          if (row.vision_used) media.push(t('media.vision', 'vision'));
-          return '<tr>' +
-            '<td>' + escapeHtml(shortTime(row.timestamp)) + '</td>' +
-            '<td class="filename" title="' + escapeHtml(row.filename) + '">' + escapeHtml(row.filename) + '</td>' +
-            '<td><span class="pill">' + escapeHtml(row.extension) + '</span></td>' +
-            '<td>' + escapeHtml(row.mime_type) + '</td>' +
-            '<td>' + escapeHtml(ms(row.duration_ms)) + '</td>' +
-            '<td>' + number(row.text_chars) + '</td>' +
-            '<td>' + number(row.sections_count) + '</td>' +
-            '<td>' + escapeHtml(media.join(', ') || '-') + '</td>' +
-            '<td><span class="pill ' + (row.parser_failed ? 'fail' : 'ok') + '">' +
-            escapeHtml(row.parser_failed ? t('status.failed', 'failed') : t('status.ok', 'ok')) + '</span></td>' +
-            '</tr>';
-        }).join('');
+      function renderRecords() {
+        if (!snapshot) return;
+        byId('parseCount').textContent = number(snapshot.recent_parses.length);
+        byId('errorCount').textContent = number(snapshot.recent_errors.length);
+        byId('parsesBtn').setAttribute('aria-pressed', String(!errorsOnly));
+        byId('errorsBtn').setAttribute('aria-pressed', String(errorsOnly));
+        // The two bounded histories can contain different events.
+        const records = errorsOnly ? snapshot.recent_errors : snapshot.recent_parses;
+        const query = search.value.trim().toLowerCase();
+        const rows = records.filter(row => [row.filename, row.extension, row.mime_type, row.parse_error]
+          .some(value => (value || '').toLowerCase().includes(query)));
+        byId('records').replaceChildren(...rows.map(recordRow));
+        byId('recordTable').hidden = !rows.length;
+        byId('recordTable').scrollTop = 0;
+        byId('empty').hidden = !!rows.length;
+        const emptyKey = records.length ? 'records.noMatches' : errorsOnly ? 'records.noErrors' : 'records.empty';
+        byId('empty').textContent = rows.length ? '' : t(emptyKey);
       }
 
-      function renderErrors(rows) {
-        if (!rows || !rows.length) {
-          els.recentErrors.innerHTML = '<tr><td colspan="6"><div class="empty">' +
-            escapeHtml(t('empty.noParserErrors', 'No parser errors')) + '</div></td></tr>';
-          return;
-        }
-
-        els.recentErrors.innerHTML = rows.map(function (row) {
-          return '<tr>' +
-            '<td>' + escapeHtml(shortTime(row.timestamp)) + '</td>' +
-            '<td class="filename" title="' + escapeHtml(row.filename) + '">' + escapeHtml(row.filename) + '</td>' +
-            '<td><span class="pill fail">' + escapeHtml(row.extension) + '</span></td>' +
-            '<td>' + escapeHtml(ms(row.duration_ms)) + '</td>' +
-            '<td class="error-text" title="' + escapeHtml(row.parse_error) + '">' + escapeHtml(row.parse_error || t('status.parserFailed', 'parser_failed')) + '</td>' +
-            '<td>' + number(row.vision_failed_count) + '</td>' +
-            '</tr>';
-        }).join('');
+      function renderSnapshot() {
+        if (!snapshot) return;
+        renderSummary(snapshot.summary);
+        renderRecords();
+        renderBreakdown(snapshot.distributions.extensions, snapshot.counters);
+        byId('dashboard').hidden = false;
       }
 
-      function render(snapshot) {
-        var summary = snapshot.summary || {};
-        applyStaticI18n();
-        renderSummary(summary);
-        els.extensions.innerHTML = renderDistribution(((snapshot.distributions || {}).extensions) || []);
-        renderVision(snapshot.counters || {});
-        renderParses(snapshot.recent_parses || []);
-        renderErrors(snapshot.recent_errors || []);
-        els.timestamp.textContent = t('snapshot.updated', 'Updated') + ': ' + (summary.updated_at || t('labels.never', 'never')) +
-          ' | ' + t('snapshot.started', 'Started') + ': ' + (summary.started_at || t('labels.na', 'n/a'));
+      function renderStatus() {
+        byId('refreshBtn').disabled = pending;
+        byId('clearBtn').disabled = pending || !snapshot?.summary.total_parses;
+        byId('status').className = pending ? 'lb-loading' : 'lb-muted';
+        byId('status').textContent = statusKey ? t(statusKey) : '';
+        byId('error').hidden = !errorKey;
+        byId('error').textContent = errorKey
+          ? [t(errorKey), snapshot ? t('status.stale') : '', diagnostic].filter(Boolean).join(' ')
+          : '';
       }
 
-      async function refresh() {
-        if (state.loading) return;
-        setLoading(true);
-        setStatusKey('statusText.refreshing', 'Refreshing...', false);
+      async function load(clear = false) {
+        if (pending) return;
+        pending = true;
+        statusKey = clear ? 'status.clearing' : 'status.refreshing';
+        errorKey = '';
+        renderStatus();
         try {
-          var snapshot = await langbot.api('/snapshot', null, 'GET');
-          state.lastSnapshot = snapshot;
-          render(snapshot || {});
-          setStatusKey('statusText.ready', 'Ready', false);
-        } catch (err) {
-          if (err && err.message) {
-            setStatus(err.message, true);
-          } else {
-            setStatusKey('statusText.refreshFailed', 'Refresh failed', true);
+          const data = clear
+            ? await langbot.api('/clear', {}, 'POST')
+            : await langbot.api('/snapshot', null, 'GET');
+          if (!data?.summary || !Array.isArray(data.recent_parses) || !Array.isArray(data.recent_errors)
+              || !data.counters || !Array.isArray(data.distributions?.extensions)) throw new Error();
+          snapshot = data;
+          if (clear) {
+            search.value = '';
+            errorsOnly = false;
           }
+          renderSnapshot();
+          statusKey = clear ? 'status.cleared' : '';
+        } catch (error) {
+          statusKey = '';
+          errorKey = clear ? 'status.clearFailed' : 'status.refreshFailed';
+          diagnostic = error?.message === '[object Object]' ? '' : (error?.message || '');
         } finally {
-          setLoading(false);
+          pending = false;
+          renderStatus();
         }
       }
 
-      async function clearTelemetry() {
-        if (state.loading) return;
-        setLoading(true);
-        setStatusKey('statusText.clearing', 'Clearing...', false);
-        try {
-          var snapshot = await langbot.api('/clear', {}, 'POST');
-          state.lastSnapshot = snapshot;
-          render(snapshot || {});
-          setStatusKey('statusText.cleared', 'Cleared', false);
-        } catch (err) {
-          if (err && err.message) {
-            setStatus(err.message, true);
-          } else {
-            setStatusKey('statusText.clearFailed', 'Clear failed', true);
-          }
-        } finally {
-          setLoading(false);
-        }
+      function localize() {
+        const chinese = /^zh(?:-|_|$)/i.test(langbot.language);
+        document.documentElement.lang = chinese ? 'zh-Hans' : 'en';
+        copy = chinese ? messages.zh_Hans : messages.en_US;
+        document.title = t('title');
+        document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t(el.dataset.i18n); });
+        search.placeholder = t('records.search');
+        search.setAttribute('aria-label', t('records.search'));
+        renderStatus();
+        renderSnapshot();
+        if (currentRecord) describeRecord(currentRecord);
       }
 
-      els.refreshBtn.addEventListener('click', refresh);
-      els.clearBtn.addEventListener('click', clearTelemetry);
-
-      langbot.onLanguageChange(function () {
-        applyStaticI18n();
-        applyStatus();
-        if (state.lastSnapshot) {
-          render(state.lastSnapshot);
-        }
-      });
-
-      langbot.onReady(function () {
-        applyStaticI18n();
-        refresh();
-      });
-
-      render({
-        summary: {},
-        counters: {},
-        distributions: { extensions: [] },
-        recent_parses: [],
-        recent_errors: []
+      search.oninput = renderRecords;
+      byId('parsesBtn').onclick = () => { errorsOnly = false; renderRecords(); };
+      byId('errorsBtn').onclick = () => { errorsOnly = true; renderRecords(); };
+      byId('refreshBtn').onclick = () => load();
+      byId('clearBtn').onclick = () => clearDialog.showModal();
+      byId('clearForm').onsubmit = event => {
+        if (event.submitter === byId('confirmClear')) load(true);
+      };
+      recordDialog.onclose = () => {
+        currentRecord = null;
+        byId('recordDetails').replaceChildren();
+      };
+      langbot.onLanguageChange(localize);
+      langbot.onReady(() => {
+        localize();
+        load();
       });
     })();
   </script>

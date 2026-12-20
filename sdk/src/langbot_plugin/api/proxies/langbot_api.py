@@ -38,6 +38,7 @@ class LangBotAPIProxy:
     """The proxy for langbot API."""
 
     plugin_runtime_handler: Handler
+    _api_features: frozenset[str] | None = None
 
     def __init__(self, plugin_runtime_handler: Handler):
         self.plugin_runtime_handler = plugin_runtime_handler
@@ -78,21 +79,24 @@ class LangBotAPIProxy:
             self._schedules_proxy = ScheduledTasksProxy(self.workspace)
         return self._schedules_proxy
 
+    async def _host_features(self, timeout: float = 15.0) -> frozenset[str]:
+        if self._api_features is None:
+            info = await self.plugin_runtime_handler.call_action(
+                PluginToRuntimeAction.GET_LANGBOT_VERSION, {}, timeout
+            )
+            self._api_features = frozenset(info.get("api_features", []))
+        return self._api_features
+
     async def _reasoning_payload(self, level: ReasoningLevel | None) -> dict[str, Any]:
         """Keep legacy calls unchanged and reject unsupported explicit options."""
         if level is None:
             return {}
         if level not in get_args(ReasoningLevel):
             raise ValueError("Unsupported reasoning level")
-        if not getattr(self, "_supports_reasoning_level", False):
-            info = await self.plugin_runtime_handler.call_action(
-                PluginToRuntimeAction.GET_LANGBOT_VERSION, {}
+        if "llm.reasoning_level" not in await self._host_features():
+            raise RuntimeError(
+                "This LangBot Host does not support reasoning_level; upgrade LangBot or omit the parameter."
             )
-            if "llm.reasoning_level" not in info.get("api_features", []):
-                raise RuntimeError(
-                    "This LangBot Host does not support reasoning_level; upgrade LangBot or omit the parameter."
-                )
-            self._supports_reasoning_level = True
         return {"reasoning_level": level}
 
     @run_scoped
@@ -723,20 +727,19 @@ class LangBotAPIProxy:
     async def vector_upsert(
         self,
         collection_id: str,
-        vectors: list[list[float]],
+        vectors: list[list[float]] | None,
         ids: list[str],
         metadata: list[dict[str, Any]] | None = None,
         documents: list[str] | None = None,
     ) -> None:
-        """Upsert vectors to Host's vector store.
+        """Upsert chunks into a Host knowledge base.
 
         Args:
             collection_id: Target collection ID.
-            vectors: List of vectors.
+            vectors: Embeddings, or None for a text-only knowledge base.
             ids: List of unique IDs for vectors.
             metadata: Optional list of metadata dicts corresponding to vectors.
-            documents: Optional raw text documents. Required for full-text
-                and hybrid search in backends that support them.
+            documents: Chunk texts, required for Host-indexed knowledge bases.
         """
         data: dict[str, Any] = {
             "collection_id": collection_id,
@@ -756,7 +759,7 @@ class LangBotAPIProxy:
     async def vector_search(
         self,
         collection_id: str,
-        query_vector: list[float],
+        query_vector: list[float] | None = None,
         top_k: int = 5,
         filters: dict[str, Any] | None = None,
         search_type: str = "vector",
@@ -767,7 +770,7 @@ class LangBotAPIProxy:
 
         Args:
             collection_id: Target collection ID.
-            query_vector: Query vector for similarity search.
+            query_vector: Omit for full_text search with query_text.
             top_k: Number of results to return.
             filters: Optional metadata filters.
             search_type: One of 'vector', 'full_text', 'hybrid'.
@@ -780,6 +783,12 @@ class LangBotAPIProxy:
             Some hosts may also include an optional score field, but distance
             is the stable field and lower values mean more similar results.
         """
+        if query_vector is None:
+            if search_type != "full_text":
+                raise ValueError(
+                    "A query vector is required for vector and hybrid search"
+                )
+            query_vector = []
         data = {
             "collection_id": collection_id,
             "query_vector": query_vector,

@@ -1,0 +1,217 @@
+"""Daily cases are mandatory when selected. Skips and missing evidence are not passes."""
+
+import json
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import tempfile
+import unittest
+from xml.etree import ElementTree as ET
+
+import yaml
+
+
+ROOT = Path(__file__).resolve().parents[2]
+WORKFLOWS = ROOT / '.github/workflows'
+HISTORY = runpy.run_path(str(ROOT / 'scripts/gates/check_regression_history.py'))
+
+
+def workflow(name):
+    return yaml.safe_load((WORKFLOWS / (name + '.yml')).read_text())
+
+
+class DailyJourneyTests(unittest.TestCase):
+    def test_no_additional_pr_workers(self):
+        jobs = workflow('daily-endurance')['jobs']
+        for job in ('user-journeys', 'agent-team', 'real-clock-soak', 'external-runners-protocol'):
+            self.assertIn(job, jobs['verdict']['needs'])
+            triggers = yaml.safe_load((ROOT / jobs[job]['uses']).read_text())[True]
+            self.assertEqual(set(triggers), {'workflow_call', 'workflow_dispatch'})
+        self.assertIn("github.event_name == 'schedule'", jobs['real-clock-soak']['if'])
+        self.assertNotIn('inputs.extended_load', jobs['real-clock-soak']['if'])
+        self.assertFalse(
+            workflow('daily-endurance')[True]['workflow_dispatch']['inputs']['include_long_soak']['default']
+        )
+
+    def test_public_and_database_journeys_reuse_daily_workers(self):
+        daily = workflow('daily-endurance')['jobs']
+        core = workflow('run-tests')
+        self.assertTrue(daily['core-matrix']['with']['daily_public'])
+        self.assertFalse(core[True]['workflow_call']['inputs']['daily_public']['default'])
+        for job, suite, condition in (
+            (core['jobs']['e2e'], 'daily_public', 'inputs.daily_public'),
+            (
+                workflow('test-migrations')['jobs']['test-migrations-postgres'],
+                'daily_postgres',
+                "github.event_name != 'pull_request'",
+            ),
+        ):
+            (step,) = [s for s in job['steps'] if '--required-suite ' + suite in s.get('run', '')]
+            self.assertIn(condition, step['if'])
+            self.assertIn('!cancelled()', step['if'])
+            ready = 'built' if suite == 'daily_public' else 'pg_ready'
+            self.assertIn(f"steps.{ready}.outcome == 'success'", step['if'])
+            self.assertIn(ready, [s.get('id') for s in job['steps'][: job['steps'].index(step)]])
+            self.assertIn('tools/verify_junit.py', step['run'])
+            self.assertNotIn('continue-on-error', step)
+
+    def test_valkey_index_checks_cannot_skip_the_server(self):
+        job = workflow('daily-journeys')['jobs']['valkey']
+        self.assertNotIn('ports', job['services']['valkey'])
+        self.assertIn('container', job)
+        (check,) = [s for s in job['steps'] if 'test_valkey_search.py' in s.get('run', '')]
+        self.assertEqual(check['env']['TEST_VALKEY_URL'], 'valkey://valkey:6379/0')
+        self.assertIn('tools/verify_junit.py valkey.xml', check['run'])
+
+    def test_browser_journeys_are_isolated_and_report_every_feature(self):
+        job = workflow('daily-journeys')['jobs']['browser']
+        steps = job['steps']
+        commands = '\n'.join(step.get('run', '') for step in steps)
+        self.assertIn('playwright install --with-deps chromium', commands)
+        self.assertIn('pnpm build', commands)
+        self.assertIn('core/previous-*/*.log', commands)
+        self.assertIn('scripts/gates/check_browser_journeys.py', commands)
+        self.assertEqual(steps[-1]['with']['path'], '.qa/browser/results/*.json')
+        self.assertFalse(any(s.get('continue-on-error') for s in steps))
+        catalog = json.loads((ROOT / 'tests/daily/browser_cases.json').read_text())
+        self.assertEqual(set(catalog), {'bot', 'console', 'dispatch', 'extensions', 'knowledge', 'workspace', 'media'})
+        for group, names in catalog.items():
+            self.assertTrue(names)
+            self.assertEqual(len(names), len(set(names)))
+            self.assertTrue((ROOT / 'web/tests/daily' / (group + '.spec.ts')).is_file())
+
+    def test_browser_votes_require_every_case_restart_and_receiver(self):
+        check = runpy.run_path(str(ROOT / 'scripts/gates/check_browser_journeys.py'))['check']
+        catalog = {'console': ['save', 'read']}
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder)
+            with self.assertRaises(ValueError):
+                check(directory, catalog)
+            for fault in ('none', 'duplicate', 'skip', 'receiver', 'missing', 'crash', 'reply'):
+                with self.subTest(fault=fault):
+                    cases = [{'name': name, 'status': 'passed'} for name in catalog['console']]
+                    if fault == 'duplicate':
+                        cases[0] = cases[1]
+                    if fault == 'skip':
+                        cases[1]['status'] = 'skipped'
+                    restarts = [
+                        {'mode': 'restart', 'exit_code': 0, 'runner_reply': fault != 'reply'},
+                        {'mode': 'crash', 'exit_code': 0 if fault == 'crash' else -9, 'runner_reply': True},
+                    ]
+                    evidence = {
+                        'cases': cases,
+                        'passed': fault != 'receiver',
+                        'restarts': restarts[:-1] if fault == 'missing' else restarts,
+                    }
+                    (directory / 'console.json').write_text(json.dumps(evidence))
+                    if fault == 'none':
+                        check(directory, catalog)
+                    else:
+                        with self.assertRaises(ValueError):
+                            check(directory, catalog)
+
+    def test_required_contracts_and_diagnostics(self):
+        for filename, job, suites in (
+            ('daily-agent-team', 'team', ('agent_team_journey',)),
+            ('daily-journeys', 'journeys', ('daily_journey', 'historical_escapes')),
+            ('daily-journeys', 'lifecycle', ()),
+            ('daily-journeys', 'browser', ('daily_browser',)),
+        ):
+            steps = workflow(filename)['jobs'][job]['steps']
+            commands = '\n'.join(step.get('run', '') for step in steps)
+            for suite in suites:
+                self.assertIn('--required-suite ' + suite, commands)
+            self.assertIn('tools/verify_junit.py', commands)
+            self.assertIn('tools.runners.log_scan', commands)
+            self.assertTrue(any(step.get('uses', '').startswith('actions/upload-artifact@') for step in steps))
+
+    def test_history_has_16_distinct_reports_and_daily_owners(self):
+        expected = {
+            '2582',
+            '2707',
+            '2712',
+            '2720',
+            '2814',
+            '2850',
+            '2890',
+            '2999',
+            '3021',
+            '3060',
+            '3274',
+            '3351',
+            '3435',
+            '3517',
+            '3702',
+            '3728',
+        }
+        required = HISTORY['REQUIRED']
+        self.assertEqual(set().union(*required.values()), expected)
+        self.assertEqual(sum(map(len, required.values())), len(expected))
+        for group, filename in [
+            ('core', 'run-tests'),
+            ('local-agent', 'plugins-runner-tests'),
+            ('runner', 'plugins-runner-tests'),
+            ('browser', 'frontend-tests'),
+            ('protocol', 'external-runner-protocol'),
+        ]:
+            steps = [
+                s
+                for job in workflow(filename)['jobs'].values()
+                for s in job['steps']
+                if 'check_regression_history.py ' + group + ' ' in s.get('run', '')
+            ]
+            self.assertEqual(len(steps), 1)
+            self.assertIn("github.event_name == 'schedule'", steps[0]['if'])
+
+    def test_absent_duplicate_and_nonpassing_cases_block_their_issue(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'results.xml'
+            for group, issues in HISTORY['REQUIRED'].items():
+                for outcome in ('ok', 'absent', 'duplicate', 'skipped', 'failure', 'error'):
+                    with self.subTest(group=group, outcome=outcome):
+                        report = ET.Element('testsuite')
+                        for names in issues.values():
+                            for name in names:
+                                case = ET.SubElement(report, 'testcase', name=name)
+                            if outcome == 'absent':
+                                report.remove(case)
+                            elif outcome == 'duplicate':
+                                ET.SubElement(report, 'testcase', name=case.get('name'))
+                            elif outcome != 'ok':
+                                ET.SubElement(case, outcome)
+                        ET.ElementTree(report).write(path)
+                        verdict = HISTORY['evaluate'](group, path)
+                        self.assertEqual(
+                            {key for key, v in verdict.items() if v}, set() if outcome == 'ok' else set(issues)
+                        )
+
+    def test_performance_status_is_distinct_from_execution(self):
+        steps = workflow('daily-endurance')['jobs']['coverage']['steps']
+        command = next(s['run'] for s in steps if s.get('id') == 'performance')
+        for pair, expected in [
+            (['PASS', 'PASS'], 'PASS'),
+            (['PASS', 'BASELINE_ONLY'], 'BASELINE_ONLY'),
+            (['PASS'], 'INCOMPLETE'),
+            (['REGRESSION', 'INCOMPLETE'], 'REGRESSION'),
+            (['PASS', 'other'], 'INCOMPLETE'),
+        ]:
+            with self.subTest(pair=pair), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                directory = root / '.qa/performance'
+                directory.mkdir(parents=True)
+                for backend, status in zip(['sqlite', 'postgresql'], pair):
+                    (directory / (backend + '.json')).write_text(json.dumps({'status': status}))
+                output = root / 'output'
+                subprocess.run(
+                    ['bash', '-ec', command],
+                    cwd=root,
+                    check=True,
+                    env={
+                        **os.environ,
+                        'GITHUB_OUTPUT': str(output),
+                        'COMPARE_OPENSANDBOX': 'false',
+                        'COMPARE_NIGHTLY': 'true',
+                    },
+                )
+                self.assertEqual(output.read_text().strip(), 'status=' + expected)

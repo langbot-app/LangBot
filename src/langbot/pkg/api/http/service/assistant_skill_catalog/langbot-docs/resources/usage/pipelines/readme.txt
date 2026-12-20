@@ -4,7 +4,7 @@
 
 A Chat (formerly Pipeline) defines how AI handles and answers messages: which runner, model and prompt to use, and which plugin tools, MCP servers and skills the AI may call. In a bot's event routing, hand "message received" to a Chat; one Chat can be used by several bots.
 LangBot automatically creates a default Chat when first started. A new bot routes its messages to the default Chat. When you create the first model, it becomes the default Chat's model.
-Trigger settings (group response rules, access control, ignore rules, message aggregation), safety (content filter, rate limit) and general output (long text, forced delay, @sender, quote, exception notices) have moved to the bot's "Message policy", and plugin commands and event listeners are now enabled on the bot. See Bots. The plugin list in a Chat only controls which plugin tools the AI may call.
+Trigger settings (group response rules, access control, ignore rules, message aggregation), safety (content filter, rate limit) and general output (message conversion, forced delay, @sender, quote, exception notices) have moved to the bot's "Message policy", and plugin commands and event listeners are now enabled on the bot. See Bots. The plugin list in a Chat only controls which plugin tools the AI may call.
 You can create multiple Chats for different bots to adapt to different scenarios.
 A Chat can be configured with the following features:
 
@@ -16,6 +16,7 @@ The runner defines how to schedule the large model to process messages. The defa
 You can also choose to use external Agent platforms such as `Dify`, `n8n` (https://n8n.io/). In this case, the models, prompts, tools, and other resources used will be provided by the Agent platform.
 - For detailed steps on connecting to Dify, you can refer to the tutorial.
 - For detailed steps on connecting to n8n, you can refer to the tutorial.
+On a dedicated machine, the Codex Agent runner (https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/codex-agent#private-desktop-threads) can let a trusted owner search and resume local threads from a private chat. The optional desktop mode grants access to projects outside the configured workspace. Keep the private-chat allowlist enabled. Use `/sessions`, `/resume 1` and `/codex model` to select a thread and inspect its settings.
 
 ### Group chat context
 **Group chat context** under Runner decides how conversation memory is split in group chats:
@@ -37,6 +38,17 @@ When using external Agent platforms, LangBot explicitly passes the following par
 - `group_name`: Group name, only set when receiving group messages
 - `sender_name`: Sender name
 You can customize any variable through plugins.
+
+### Choose tools for an independent Agent
+Edit the Agent in Processors. With the default tool settings, each run picks up available tools that the Runner has permission to use, including tools from newly enabled plugins. In automatic mode, deselect a tool to exclude it while continuing to pick up new tools.
+To use a fixed list, switch to manual selection and select the tools you need. Leave the manual list empty to disable these tools. Existing manual selections are preserved. Platform actions have separate grants. Schedules and Agent Team assignments require explicit selections even when automatic mode is available for interactive runs.
+
+### Set instructions for an Agent
+Open an Agent under **Processors** and choose a Runner that supports prompts. In **Preset instructions**, describe its role, working style and expected output. Use **Preview** to check Markdown, then save the Agent. A task brief can add requirements for one run.
+- **LocalAgent** uses the system message in the existing prompt. Example messages stay in the prompt. Choose a primary model, optional fallback models and a reasoning level where the model supports it.
+  If a streaming or non-streaming model call times out before the first usable output and the run still has time, LocalAgent tries the next configured model. After accepting text or a tool call, it keeps the current model to avoid repeating work.
+- **Codex Agent** applies the session prompt when a new session starts. A resumed session keeps its original instructions. Enter a model name or leave it blank for the Codex default. Thinking budget options depend on the model.
+Available fields depend on the Runner. For a managed external Agent, edit instructions in its own platform if the Runner provides no instruction field.
 
 ### Prompt library
 With the built-in Agent, the **Prompt** field has two buttons:

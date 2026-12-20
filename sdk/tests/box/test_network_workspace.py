@@ -188,7 +188,7 @@ async def test_uncertain_start_is_fenced_and_capacity_bounds_allocations(
     spec = _spec()
     with pytest.raises(RuntimeError, match="uncertain startup"):
         await runtime.create_session(spec, _CONTEXT)
-    owner, _ = runtime._failed_start_workspaces[spec.session_id]
+    owner = runtime._failed_start_workspaces[spec.session_id].owned_workspace
     assert Path(owner[0]).is_dir()
     with pytest.raises(BoxError, match="fenced"):
         await runtime.create_session(spec, _CONTEXT)

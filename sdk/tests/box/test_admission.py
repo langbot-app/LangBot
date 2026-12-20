@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import logging
+import time
 from unittest import mock
 
 import pytest
@@ -33,6 +34,108 @@ from langbot_plugin.entities.io.context import ActionContext
 
 
 _UTC = dt.timezone.utc
+
+
+async def test_workspace_queue_fifo_and_atomic_unit_reservation(tmp_path):
+    from langbot_plugin.box.errors import BoxQueueFullError, BoxQueueTimeoutError
+
+    runtime, _ = _runtime(tmp_path)
+    ctx = _context()
+    await runtime.upsert_sandbox_admission_grant(
+        _grant(ctx, max_sessions=16).model_copy(
+            update={"custom_scope": True, "max_units": 2}
+        )
+    )
+    runtime.queue_length = 2
+    key = (ctx.instance_uuid, ctx.workspace_uuid)
+    order = []
+
+    async def reserve(name):
+        sid = namespace_session_id(ctx, name)
+        await runtime._reserve_managed_start(
+            BoxSpec(session_id=sid, credential_source="platform", memory_mb=768), ctx
+        )
+        order.append(name)
+        return sid
+
+    def release(sid):
+        runtime._creating_session_tasks.pop(sid)
+        runtime._release_workspace_slot_locked(key, sid)
+
+    holder = await reserve("holder")
+    assert runtime._units_used(key) == 2
+    first = asyncio.create_task(reserve("first"))
+    cancelled = asyncio.create_task(reserve("cancelled"))
+    await asyncio.sleep(0)
+    with pytest.raises(BoxQueueFullError):
+        await reserve("full")
+    cancelled.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await cancelled
+    second = asyncio.create_task(reserve("second"))
+    await asyncio.sleep(0)
+    assert runtime.peek_usage_records() == []
+    release(holder)
+    release(await first)
+    release(await second)
+    assert order == ["holder", "first", "second"]
+    runtime.queue_timeout = 0.1
+    holder = await reserve("last")
+    with pytest.raises(BoxQueueTimeoutError):
+        await reserve("expired")
+    release(holder)
+    assert runtime._workspace_queue.facts()["length"] == runtime._units_used() == 0
+    await runtime.shutdown()
+
+
+async def test_provider_open_circuit_blocks_creation_until_cooldown(tmp_path):
+    from langbot_plugin.box.e2b_recovery import E2BCreateBusy
+    from langbot_plugin.box.errors import BoxQueueTimeoutError
+
+    runtime, backend = _runtime(tmp_path)
+    ctx = _context()
+    await runtime.upsert_sandbox_admission_grant(_grant(ctx))
+    runtime.provider_threshold = 1
+    runtime.provider_cooldown = 0.5
+    start = mock.AsyncMock(side_effect=[E2BCreateBusy("capacity"), "started"])
+    runtime._managed_recovery.start = start
+    spec = BoxSpec(session_id="global")
+
+    async def acquire(budget):
+        return await runtime._start_managed_provider(
+            backend, spec, ctx, time.monotonic() + budget, lambda: False
+        )
+
+    retry = asyncio.create_task(acquire(2))
+    await asyncio.sleep(0)
+    with pytest.raises(BoxQueueTimeoutError):
+        await acquire(0.1)
+    assert start.await_count == 1
+    assert await retry == "started"
+    assert start.await_count == 2 and runtime._provider_retries == 1
+    await runtime.shutdown()
+
+
+async def test_scope_downgrade_while_starting_retires_scoped_session(
+    tmp_path, monkeypatch
+):
+    runtime, backend = _runtime(tmp_path)
+    ctx = _context()
+    await runtime.upsert_sandbox_admission_grant(
+        _grant(ctx).model_copy(update={"custom_scope": True})
+    )
+    start = backend.start_session
+
+    async def downgrade(spec):
+        await runtime.upsert_sandbox_admission_grant(_grant(ctx, revision=2))
+        return await start(spec)
+
+    monkeypatch.setattr(backend, "start_session", downgrade)
+    with pytest.raises(BoxAdmissionError, match="scope changed"):
+        await runtime.create_session(BoxSpec(session_id="chat"), ctx)
+    assert not runtime.get_sessions()
+    assert backend.stopped_sessions == [namespace_session_id(ctx, "chat")]
+    await runtime.shutdown()
 
 
 class AdmissionBackend(BaseSandboxBackend):
@@ -157,6 +260,82 @@ def _runtime(
         }
     )
     return runtime, backend
+
+
+@pytest.mark.anyio
+async def test_managed_fifo_bound_cancel_timeout_and_workspace_rotation(tmp_path):
+    from langbot_plugin.box.errors import BoxQueueFullError, BoxQueueTimeoutError
+
+    runtime, _ = _runtime(tmp_path)
+    contexts = [_context(workspace=name) for name in ("one", "two")]
+    for context in contexts:
+        grant = _grant(context, max_sessions=16).model_copy(
+            update={"custom_scope": True, "max_units": 8}
+        )
+        await runtime.upsert_sandbox_admission_grant(grant)
+    runtime.create_limit = 1
+    runtime.queue_length = 2
+    order = []
+
+    async def reserve(name, context, hold=None):
+        sid = namespace_session_id(context, name)
+        await runtime._reserve_managed_start(
+            BoxSpec(session_id=sid, credential_source="platform"), context
+        )
+        order.append(name)
+        try:
+            if hold:
+                await hold.wait()
+        finally:
+            runtime._creating_session_tasks.pop(sid)
+            runtime._release_workspace_slot_locked(
+                (context.instance_uuid, context.workspace_uuid), sid
+            )
+
+    gate = asyncio.Event()
+    holder = asyncio.create_task(reserve("holder", contexts[1], gate))
+    await asyncio.sleep(0)
+    first, second, third = [
+        asyncio.create_task(reserve(name, contexts[index]))
+        for name, index in [("first", 0), ("second", 0), ("third", 1)]
+    ]
+    await asyncio.sleep(0)
+    with pytest.raises(BoxQueueFullError):
+        await reserve("rejected", contexts[0])
+    gate.set()
+    await asyncio.gather(holder, first, second, third)
+    assert order == ["holder", "first", "third", "second"]
+    runtime.queue_timeout = 0.1
+    runtime.max_units = 0
+    cancelled = asyncio.create_task(reserve("cancelled", contexts[0]))
+    await asyncio.sleep(0)
+    cancelled.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await cancelled
+    with pytest.raises(BoxQueueTimeoutError):
+        await reserve("expired", contexts[0])
+    assert runtime._global_queue.facts()["length"] == 0
+    assert runtime._global_queue.facts()["timeout"] == 1
+    await runtime.shutdown()
+
+
+@pytest.mark.anyio
+async def test_scoped_workspace_session_reuse_is_namespaced(tmp_path):
+    runtime, _ = _runtime(tmp_path)
+    for workspace in ("left", "right"):
+        ctx = _context(workspace=workspace)
+        grant = _grant(ctx, max_sessions=2).model_copy(update={"custom_scope": True})
+        await runtime.upsert_sandbox_admission_grant(grant)
+        first = await runtime.create_session(
+            BoxSpec(session_id="chat"), action_context=ctx
+        )
+        assert first["session_id"] == namespace_session_id(ctx, "chat")
+        again = await runtime.create_session(
+            BoxSpec(session_id="chat"), action_context=ctx
+        )
+        assert first["session_generation"] == again["session_generation"]
+    assert len(runtime._sessions) == 2
+    await runtime.shutdown()
 
 
 @pytest.mark.anyio
@@ -607,7 +786,7 @@ async def test_workspace_backend_selection_cannot_override_managed_policy(tmp_pa
 def _e2b_policy_runtime(tmp_path):
     runtime, _ = _runtime(tmp_path)
     runtime._admission_policy = runtime._admission_policy.model_copy(
-        update={"required_backend": "e2b"}
+        update={"required_backend": "opensandbox", "workspace_backends": ["e2b"]}
     )
     return runtime
 
@@ -636,7 +815,47 @@ def test_byo_e2b_sandbox_keeps_profile_network_and_resources(tmp_path):
     assert spec.host_path is None and spec.extra_mounts == []
 
 
-def test_platform_e2b_sandbox_still_fails_closed_on_network(tmp_path):
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://evil.e2b.app.attacker.com",
+        "https://E2B.APP.EVIL.",
+        "https://api.e2b.app:18090",
+    ],
+)
+async def test_workspace_e2b_rejected_before_probe_or_start(tmp_path, url):
+    from langbot_plugin.box.models import E2BConnectionConfig
+
+    runtime = _e2b_policy_runtime(tmp_path)
+    config = E2BConnectionConfig(api_key="test", sandbox_url=url)
+    assert (await runtime._probe_backend("e2b", config))[
+        "reason"
+    ] == "policy_restricted"
+    with pytest.raises(BoxAdmissionError, match="restricted"):
+        runtime._normalize_admitted_spec(
+            BoxSpec(session_id="global", backend="e2b", e2b_config=config), _context()
+        )
+    with pytest.raises(BoxAdmissionError, match="restricted"):
+        await runtime._get_backend("e2b", config)
+
+
+def test_workspace_e2b_rejects_platform_credentials(tmp_path):
+    from langbot_plugin.box.models import E2BConnectionConfig
+
+    runtime = _e2b_policy_runtime(tmp_path)
+    with pytest.raises(BoxAdmissionError, match="restricted"):
+        runtime._normalize_admitted_spec(
+            BoxSpec(
+                session_id="global",
+                backend="e2b",
+                credential_source="platform",
+                e2b_config=E2BConnectionConfig(api_key="test"),
+            ),
+            _context(),
+        )
+
+
+def test_platform_sandbox_still_fails_closed_on_network(tmp_path):
     runtime = _e2b_policy_runtime(tmp_path)
     with pytest.raises(BoxAdmissionError, match="network access is disabled"):
         runtime._normalize_admitted_spec(
@@ -648,3 +867,60 @@ def test_platform_e2b_sandbox_still_fails_closed_on_network(tmp_path):
     )
     assert spec.network == BoxNetworkMode.OFF
     assert spec.cpus == runtime._admission_policy.cpus
+
+
+async def test_acquire_session_cancel_stops_provider_busy_retries(tmp_path):
+    from langbot_plugin.box.e2b_backend import E2BSandboxBackend
+    from langbot_plugin.box.e2b_recovery import E2BCreateBusy
+    from langbot_plugin.box.models import E2BConnectionConfig
+
+    logger = logging.getLogger("test.box.admission")
+    e2b = E2BSandboxBackend(logger)
+    e2b._check_available = lambda: None
+    runtime = BoxRuntime(logger, backends=[e2b], data_dir=tmp_path / "box")
+    runtime.init(
+        {
+            "backend": "opensandbox",
+            "admission": {
+                "required": True,
+                "required_backend": "opensandbox",
+                "workspace_backends": ["e2b"],
+            },
+        }
+    )
+    await runtime.initialize()
+    runtime.provider_backoff = 0.05
+    runtime.provider_max_backoff = 0.05
+    ctx = _context()
+    await runtime.upsert_sandbox_admission_grant(_grant(ctx))
+    runtime._allows_workspace_e2b = lambda _cfg: True
+
+    async def ready(*args, **kwargs):
+        return {"ready": True, "mode": "grant_enforced"}
+
+    runtime.get_readiness = ready
+    entered = asyncio.Event()
+
+    async def busy(*args, **kwargs):
+        entered.set()
+        raise E2BCreateBusy("capacity")
+
+    start = mock.AsyncMock(side_effect=busy)
+    runtime._managed_recovery.start = start
+    spec = BoxSpec(
+        session_id="global",
+        backend="e2b",
+        credential_source="workspace",
+        e2b_config=E2BConnectionConfig(api_key="test-key", template="base"),
+    )
+
+    task = asyncio.create_task(runtime.create_session(spec, ctx))
+    await asyncio.wait_for(entered.wait(), timeout=2)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    # Ensure waiting slightly past one backoff interval triggers zero extra start attempts.
+    await asyncio.sleep(0.1)
+    assert start.await_count == 1
+    assert runtime._occupied_session_slots() == 0
+    await runtime.shutdown()

@@ -245,6 +245,18 @@ async def run_step(
 
     if kind in API_STEPS:
         return await via_api(kind, step_id, config, message, ap, runtime), None
+    if kind == 'convert':
+        args = {key: config[key] for key in ('mode', 'input', 'template', 'width', 'data') if key in config}
+        response = await access.invoke(
+            ap,
+            runtime,
+            'call_application_operation',
+            {'operation_id': 'render.convert', 'arguments': args},
+            message=message,
+        )
+        if not response['ok']:
+            raise ValueError(response['error']['message'])
+        return response['result'], None
     if kind == 'random':
         return {'value': operations.draw(config, now)}, None
     if kind == 'loop':
@@ -351,6 +363,16 @@ async def run_step(
                     parts.append(At(target=part['user_id']))
                 case 'image' | 'voice':
                     ref = part.get('ref') or part.get('url')
+                    if (
+                        part['type'] == 'image'
+                        and isinstance(ref, str)
+                        and ap.storage_mgr.is_scoped_object_key(ref, expected_owner_type='upload_image')
+                    ):
+                        data = await ap.storage_mgr.load_scoped_object_key(
+                            runtime.execution_context, ref, expected_owner_type='upload_image'
+                        )
+                        parts.append(Image(base64=base64.b64encode(data).decode('ascii')))
+                        continue
                     if isinstance(ref, str) and ref.startswith('/api/v1/files/media/'):
                         # Cached media (incoming files, synthesized speech) is embedded:
                         # adapters cannot fetch a relative LangBot URL.

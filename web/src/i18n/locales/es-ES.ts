@@ -58,6 +58,26 @@ const esES = {
     },
   },
   cloudPlans: {
+    dedicated: {
+      title: 'Entorno dedicado',
+      description:
+        '¿Necesitas un entorno propio? Suscríbete a un entorno dedicado en LangBot Space.',
+      isolated:
+        'Instancia de LangBot propia, con base de datos y almacenamiento aislados de otros espacios',
+      publicUrl: 'URL pública propia y procesamiento de mensajes 24/7',
+      business: 'Pensado para producción y funcionamiento a largo plazo',
+      cta: 'Ver planes dedicados',
+    },
+    sandboxHelp:
+      'Los Agentes y el asistente pueden ejecutar código y trabajar con archivos en un sandbox. Cada sandbox tiene 1 vCPU / 512 MiB y consume créditos por segundo de ejecución; el tiempo en pausa no se cobra. Con tu propio E2B no se consumen créditos de la plataforma.',
+    sandboxScopeCustom:
+      'Puedes definir el alcance del sandbox en cada app de chat, por ejemplo uno por conversación.',
+    sandboxScopeGlobal:
+      'Todos los Agentes y el asistente del espacio de trabajo comparten un sandbox.',
+    sandboxLabel: 'Sandbox en la nube',
+    sandboxNone: 'Sin sandbox en la nube de la plataforma',
+    sandbox: 'Sandbox en la nube · hasta {{count}} a la vez',
+    annualSave: '-17%',
     subscriptionUnavailable: 'Suscripción no disponible',
     subscriptionUnavailableHint:
       'Este plan no acepta nuevas suscripciones. Elige otro plan. Las suscripciones existentes y sus renovaciones automáticas no se ven afectadas.',
@@ -112,10 +132,10 @@ const esES = {
     retentionLabel: 'Retención del historial',
     retentionHelp:
       'El historial se elimina automáticamente al superar este periodo.',
-    credits: '{{count}} créditos de modelo al mes',
-    creditsLabel: 'Créditos mensuales',
+    credits: '{{count}} créditos al mes',
+    creditsLabel: 'Créditos',
     creditsHelp:
-      'Los créditos se conceden cada mes de suscripción, también en los planes anuales.',
+      'Se otorgan cada mes de suscripción, también en los planes anuales. Los créditos sirven para LangBot Models, la búsqueda web y el sandbox en la nube de la plataforma. Cuando se agoten, recarga en LangBot Space o usa tu propio proveedor de modelos.',
     platforms: 'Plataformas principales compatibles',
     excludedPlatforms: 'No compatibles: {{platforms}}',
     allPlatforms: 'Todas las plataformas disponibles',
@@ -129,6 +149,14 @@ const esES = {
     },
   },
   workspaceSandbox: {
+    boxDisabled: 'Box está desactivado',
+    enableHint:
+      'Para usar Box, pide al administrador de la instancia que establezca box.enabled en true en data/config.yaml y reinicie LangBot.',
+    noneDetected: 'No se detectaron entornos de ejecución',
+    runtimeHint:
+      'Box está activado. Comprueba que Box Runtime esté en ejecución y conectado a LangBot y vuelve a intentarlo.',
+    cloudHint:
+      'Inténtalo más tarde o contacta con el administrador de la plataforma.',
     available: 'Disponible',
     activeBadge: 'Activo',
     selectTitle: 'Seleccionar entorno de ejecución',
@@ -144,6 +172,11 @@ const esES = {
       docker: 'Aislamiento en contenedor local',
       e2b: 'Sandbox remoto en la nube',
       nsjail: 'Aislamiento ligero de kernel',
+      opensandbox: 'Sandbox remoto en contenedor',
+      platform:
+        'Alojado por LangBot; se cobra por segundo de los créditos del espacio de trabajo',
+      e2bWorkspace:
+        'Usa tu propia cuenta de E2B; no consume créditos de la plataforma',
     },
     limitGroups: {
       perSandbox: 'Recursos por sandbox',
@@ -181,11 +214,6 @@ const esES = {
       'Vacío hereda los valores del despliegue. Solo afecta a tareas nuevas.',
     inherit: 'Heredar valor',
     limitMax: 'Máximo: {{value}}',
-    limitUnsupported: 'No compatible con el entorno o la política',
-    e2bLimitUnsupported:
-      'Controlado por la plantilla o el servicio E2B; no configurable',
-    nsjailCgroupUnsupported:
-      'Los límites cgroup de nsjail no están habilitados en este host; se habilitan automáticamente con cgroup v2 (o configurando box.nsjail.cgroup_v1_parent)',
     invalidLimits: 'Introduzca valores dentro de los límites',
 
     confirm: 'Confirmar y guardar',
@@ -193,18 +221,13 @@ const esES = {
     current: 'Activo: {{backend}}',
     unsaved: 'Sin guardar',
     configureE2b: 'Configurar E2B',
+    configureE2bWorkspace: 'Tu cuenta de E2B',
+    billingTitle: 'Facturación',
     e2bModes: {
-      platformCheckHint:
-        'Solo comprueba la conexión. No se crea ningún sandbox ni se descuentan créditos.',
-      title: 'Origen de credenciales E2B',
-      platformTitle: 'Sandbox oficial de LangBot',
-      platformDesc:
-        'CubeSandbox administrado con facturación por segundo con créditos.',
-      customTitle: 'E2B propio (BYO)',
-      customDesc:
-        'Usa tu propio endpoint y clave E2B; sin consumo de créditos.',
       platformSummary:
         'Especificación base: {{cpus}} vCPU / {{gib}} GiB · Tarifa: {{perSec}} créditos/s ({{perHour}} créditos/h)',
+      openSandboxPolicy:
+        'Mínimo de {{minSeconds}} s por sandbox en total. Las pausas son gratuitas y al reanudar solo se cobra la diferencia. Saldo mínimo de {{minBalance}} créditos.',
       platformPolicy:
         'Mínimo inicial: {{minSeconds}}s · Saldo mínimo: {{minBalance}} créditos',
       billingRulesLink: 'Ver reglas de facturación del sandbox',
@@ -281,6 +304,13 @@ const esES = {
       nsjail_missing: 'nsjail no está instalado',
       cgroup_unavailable: 'Los límites cgroup de nsjail no están listos',
       isolation_unavailable: 'Falló el aislamiento de nsjail',
+      opensandbox_sdk_missing: 'Instala el SDK de OpenSandbox en Box Runtime',
+      opensandbox_authentication_failed:
+        'Falló la autenticación de OpenSandbox. Comprueba la clave del servicio.',
+      opensandbox_profile:
+        'OpenSandbox requiere escritura en el sistema raíz. Revisa box.opensandbox.allow_writable_rootfs.',
+      opensandbox_offline:
+        'Box no ha confirmado el bloqueo del tráfico saliente de OpenSandbox.',
       sdk_missing: 'E2B SDK no está instalado',
       missing_credentials: 'Falta la clave API de E2B',
       connection_failed: 'No se puede conectar a E2B; revise URL y red',
@@ -298,6 +328,11 @@ const esES = {
     saveFailed: 'No se pudo guardar el idioma',
   },
   workspaceSettings: {
+    services: {
+      title: 'Servicios',
+      description:
+        'Servicios externos que usa este espacio de trabajo, como la búsqueda web',
+    },
     preferences: 'Preferencias',
     seats: '{{used}} / {{max}} puestos',
     memberCount: '{{count}} miembros',
@@ -308,7 +343,8 @@ const esES = {
     },
     members: {
       title: 'Miembros',
-      description: 'Invita a personas y elige qué puede hacer cada una',
+      description:
+        'Servicios externos que usa este espacio de trabajo, como la búsqueda web y el renderizado de mensajes',
     },
     sandbox: {
       title: 'Entorno de ejecución',
@@ -391,6 +427,84 @@ const esES = {
       'Las conversaciones y los registros antiguos se eliminan cada hora.',
     exportLabel: 'Exportar registros',
   },
+  renderTemplate: {
+    label: 'Plantilla',
+    builtIn: 'Integrada',
+    custom: 'Personalizada',
+    reset: 'Restaurar la plantilla integrada',
+    help: 'Variables: {{variables}}. Las páginas no ejecutan JavaScript ni cargan recursos externos; las plantillas de altura fija no se dividen en páginas.',
+  },
+  workspaceServices: {
+    loadFailed: 'No se pudo cargar la configuración de servicios',
+    saved: 'Guardado',
+    saveFailed: 'No se pudo guardar',
+    saveBeforeTest: 'Guarda antes de probar',
+    testButton: 'Probar',
+    search: {
+      title: 'Búsqueda web',
+      description:
+        'El servicio que usan el asistente, los Agents y los flujos de trabajo para buscar en la web',
+      provider: 'Servicio de búsqueda',
+      space: 'LangBot Space',
+      deepseek: 'DeepSeek',
+      spaceHelp:
+        'Requiere una cuenta de LangBot; cada búsqueda consume créditos',
+      deepseekHelp:
+        'Usa la clave de API de DeepSeek propia del espacio de trabajo; no consume créditos de LangBot',
+      apiKey: 'Clave de API',
+      apiKeyHelp: 'Tu clave de API de la plataforma DeepSeek',
+      apiKeySaved:
+        'Hay una clave guardada; si escribes una nueva, la reemplaza',
+      apiKeyKeep: 'Déjalo vacío para conservarla',
+      test: 'Probar conexión',
+      testHelp: 'Hace una búsqueda real con la configuración guardada',
+      testSpaceHelp:
+        'Hace una búsqueda real con la configuración guardada y consume los créditos de una búsqueda',
+      testPassed: 'El servicio de búsqueda funciona',
+      testFailed: 'La prueba falló',
+    },
+    render: {
+      title: 'Renderizado de mensajes',
+      description:
+        'El servicio que usan la conversión de mensajes del bot, los flujos de trabajo y los plugins para convertir texto o HTML en imágenes',
+      provider: 'Servicio de renderizado',
+      auto: 'Automático',
+      space: 'LangBot Space',
+      custom: 'Autoalojado',
+      off: 'Desactivado',
+      autoHelp:
+        'Usa el renderizador de la instancia si hay uno configurado; si no, Space cuando hay una cuenta de LangBot iniciada',
+      spaceHelp:
+        'Renderiza a través de la pasarela de LangBot Models; cada imagen consume 0,01 créditos y requiere una cuenta de LangBot',
+      customHelp:
+        'Usa tu propio langbot-renderer, como el que inicia docker compose --profile all',
+      offHelp:
+        'Sin servicio de renderizado: el texto a imagen usa el dibujo integrado y el renderizado HTML no está disponible',
+      url: 'URL del servicio',
+      urlHelp: 'URL base del renderizador, sin /v1/render',
+      token: 'Token de acceso',
+      tokenHelp: 'Obligatorio si el renderizador define RENDERER_TOKEN',
+      tokenSaved:
+        'Hay un token guardado; cambiar la URL o escribir uno nuevo lo reemplaza',
+      tokenOptional: 'Opcional',
+      test: 'Probar conexión',
+      testSpaceHelp:
+        'Renderiza una imagen pequeña con Space y consume 0,01 créditos',
+      testCustomHelp: 'Llama a /healthz del servicio guardado',
+      testOffHelp:
+        'No hay ningún servicio que probar mientras está desactivado',
+      testPassed: 'El servicio de renderizado funciona',
+      testFailed: 'La prueba falló',
+      errors: {
+        needsAccount:
+          'Inicia sesión con una cuenta de LangBot en Cuenta para renderizar con Space',
+        noCredits: 'La cuenta de LangBot no tiene créditos suficientes',
+        unavailable:
+          'El servicio de renderizado no está disponible; revisa la URL o inténtalo más tarde',
+        unauthorized: 'El servicio de renderizado rechazó el token de acceso',
+      },
+    },
+  },
   workspaceTimezone: {
     label: 'Zona horaria del espacio de trabajo',
     description:
@@ -433,6 +547,34 @@ const esES = {
     close: 'Cerrar',
   },
   assistant: {
+    approvalMode: {
+      label: 'Modo de aprobación',
+      current: 'Modo de aprobación: {{mode}}',
+      default: 'Predeterminado',
+      scopeHint:
+        'Se aplica a esta conversación. Las nuevas conversaciones empiezan con tu última elección.',
+      auto: 'Automático',
+      autoDescription:
+        'Ejecuta todos los pasos, incluidos los cambios, y solo se detiene cuando debes elegir un plan.',
+      pre_approval: 'Aprobación previa',
+      pre_approvalDescription:
+        'Pregunta antes de cada cambio. Las operaciones peligrosas requieren una confirmación adicional.',
+      checkpoint: 'Punto de control',
+      checkpointDescription:
+        'Primero apruebas un plan. Los cambios del plan se ejecutan solos; los pasos peligrosos o fuera del plan se detienen.',
+      unsupported: 'Este servidor aún no admite modos de aprobación.',
+      saveFailed: 'No se pudo cambiar el modo de aprobación.',
+      autoApproved: 'Ejecutado automáticamente',
+      autoApprovedHint: 'Se ejecutó sin preguntar por el modo de aprobación.',
+      confirmDangerous:
+        'Entiendo que esta operación es peligrosa y puede no ser reversible.',
+      planTitle: 'Aprobar este plan',
+      planHint:
+        'Los cambios de este plan se ejecutarán solos. Los pasos peligrosos o no planificados seguirán esperando tu confirmación.',
+      outsidePlanTitle: 'Confirmar pasos fuera del plan',
+      outsidePlanHint:
+        'Los cambios del plan aprobado ya se ejecutaron. Los pasos siguientes están fuera del plan o son peligrosos, así que necesitan tu confirmación.',
+    },
     feedback: {
       up: 'Útil',
       down: 'No útil',
@@ -446,8 +588,20 @@ const esES = {
       title: 'Entorno del asistente',
       about:
         'Aquí el asistente ejecuta código, trabaja con archivos y crea plugins. Hay uno por espacio de trabajo; los archivos y paquetes se conservan y los miembros ven los archivos de los demás.',
+      aboutEphemeral:
+        'En Cloud el sandbox del asistente es temporal: se borra tras unos {{minutes}} minutos de inactividad y no conserva archivos ni paquetes instalados. Pide al asistente que exporte lo que quieras conservar.',
+      aboutPersistent:
+        'En Cloud, los archivos de /workspace se conservan {{duration}} tras el último uso y luego se borran automáticamente. Cada sandbox admite hasta 4 GB. Los paquetes instalados fuera de /workspace se restablecen cada vez.',
+      workspaceDisk:
+        'Espacio de archivos del espacio de trabajo: {{used}} / {{limit}} reservado',
+      durationMinutes: '{{count}} min',
+      durationHours: '{{count}} h',
       enabled: 'Activado',
       network: 'Acceso a la red',
+      networkUnavailable:
+        'El acceso a la red aún no está disponible para este sandbox. Sigue sin conexión.',
+      networkIsolated:
+        'Con el acceso a la red activado, el asistente usa su propio sandbox. Puede acceder a internet pública, pero no a redes privadas, y no comparte archivos con los Agents.',
       usage: 'Espacio usado',
       check: 'Comprobar de nuevo',
       reset: 'Vaciar el entorno',
@@ -458,6 +612,7 @@ const esES = {
         'El archivo ha caducado o no se puede descargar. Pide al asistente que lo exporte otra vez.',
       states: {
         running: 'En ejecución',
+        ephemeral: 'Listo (temporal)',
         awake: 'Listo',
         asleep: 'En reposo',
         empty: 'Sin usar',
@@ -646,6 +801,15 @@ const esES = {
       'Se ha denegado el acceso al modelo seleccionado. Comprueba los permisos o cambia de modelo e inténtalo de nuevo.',
     modelQuotaExceeded:
       'El modelo seleccionado no tiene cuota suficiente. Añade saldo o cambia de modelo e inténtalo de nuevo.',
+    quotaTitle: 'Créditos insuficientes',
+    quotaLangBotModels:
+      'Tus créditos de LangBot Models se agotaron antes de completar esta solicitud. Recarga para continuar o cambia a un modelo propio.',
+    quotaLangBotModelsMember:
+      'Los créditos de LangBot Models se agotaron antes de completar esta solicitud. Se cobran a la cuenta de LangBot del propietario del espacio de trabajo. Pide al propietario que recargue o cambia a otro modelo.',
+    quotaOwnModel:
+      'El proveedor del modelo seleccionado informó de cuota insuficiente. Comprueba el saldo con ese proveedor o cambia a otro modelo.',
+    quotaTopUp: 'Recargar',
+    quotaModelSettings: 'Ajustes de modelos',
     modelRequestFailed:
       'Falló la solicitud al modelo seleccionado. Revisa el servicio o cambia de modelo e inténtalo de nuevo.',
     error:
@@ -1031,6 +1195,9 @@ const esES = {
       'Lo que debe hacer en ese momento. Se le da como instrucción, no como mensaje de usuario.',
     instructionPlaceholder:
       'p. ej. Saluda a todos y enumera las reuniones de hoy.',
+    sandboxGroup: 'Grupo de sandbox compartido (opcional)',
+    sandboxGroupHint:
+      'Usa el mismo grupo en tus programaciones de este espacio para compartir archivos temporales y procesos. En blanco se usa la configuración predeterminada.',
     backgroundHint:
       'No se publica nada en un chat; el resultado se conserva en Ejecuciones.',
     allowSkip: 'Permitir que guarde silencio',
@@ -1121,6 +1288,8 @@ const esES = {
     errors: {
       name: 'Ponle un nombre a la tarea programada.',
       weekdays: 'Elige al menos un día.',
+      sandboxGroup:
+        'El grupo admite entre 1 y 128 caracteres de las letras A–Z, a–z, números y . _ : -',
       runAt: 'Elige una hora futura.',
       cron: 'Introduce una expresión cron.',
       interval: 'Repite como máximo una vez por minuto.',
@@ -1208,6 +1377,8 @@ const esES = {
         'La tarea programada se pausó o archivó antes del reintento.',
       invalid_action_spec:
         'Los ajustes de la tarea programada están incompletos.',
+      sandbox_scope_denied:
+        'Esta programación no tiene acceso al sandbox compartido.',
       workflow_delivery_failed: 'El flujo de trabajo no pudo responder.',
     },
     confirm: {
@@ -1272,6 +1443,7 @@ const esES = {
     },
   },
   common: {
+    advancedSettings: 'Configuración avanzada',
     refresh: 'Actualizar',
     clickToCopy: 'Clic para copiar',
     finish: 'Finalizar',
@@ -1677,7 +1849,7 @@ const esES = {
     },
     langbotModels: 'Modelos LangBot',
     spaceTrialTooltip:
-      '¡Créditos de prueba gratuitos disponibles! Inicia sesión con una cuenta de LangBot para acceder a modelos en la nube sin configuración.',
+      '¡Tus créditos de prueba gratis están listos! Inicia sesión con una cuenta de LangBot para usar modelos en la nube sin configurar nada. Los créditos también sirven para la búsqueda web.',
     unlockModels: 'Inicia sesión para usar',
     editProvider: 'Editar proveedor',
     addProvider: 'Añadir proveedor',
@@ -1946,18 +2118,29 @@ const esES = {
           wait: 'Esperar',
         },
         long: {
-          title: 'Texto largo',
+          title: 'Conversión de mensajes',
           none: 'Sin cambios',
           summary: 'Más de {{threshold}} caracteres: {{strategy}}',
+          summaryAll: 'Todas las respuestas de texto: {{strategy}}',
           when: 'Más de',
-          chars: 'caracteres:',
+          chars: 'caracteres',
+          zeroMeansAll: '0 convierte todas las respuestas de texto',
           strategy: {
             none: 'Sin cambios',
-            forward: 'Reenvío combinado',
             image: 'Imagen',
+            html: 'Plantilla HTML',
+            forward: 'Reenvío combinado',
           },
-          font: 'Ruta de la fuente de la imagen',
-          fontPlaceholder: 'Vacío para la fuente predeterminada',
+          hint: {
+            image:
+              'Convierte el Markdown de la respuesta en una tarjeta de imagen con el servicio de renderizado de la configuración del espacio de trabajo',
+            html: 'Convierte la respuesta en imagen con una plantilla HTML que puedes reemplazar',
+            forward:
+              'Envía un mensaje de reenvío combinado; algunas plataformas no lo admiten',
+          },
+          font: 'Ruta de fuente de respaldo',
+          fontPlaceholder:
+            'Se usa en el dibujo integrado si el servicio de renderizado no está disponible; vacío para la fuente predeterminada',
         },
         errors: {
           title: 'Si algo falla',
@@ -2211,6 +2394,7 @@ const esES = {
     botName: 'Nombre del Bot',
     botDescription: 'Descripción del Bot',
     botNameRequired: 'El nombre del Bot no puede estar vacío',
+    botTextTooLong: 'Debe tener como máximo 255 caracteres',
     botDescriptionRequired: 'La descripción del Bot no puede estar vacía',
     adapterRequired: 'El adaptador no puede estar vacío',
     connectionMode: 'Método de conexión',
@@ -3016,10 +3200,24 @@ const esES = {
     basicInfoDescription: 'Establece el nombre, icono y descripción',
     runnerSettings: 'Runner',
     advanced: 'Avanzado',
+    instructionsTitle: 'Instrucciones del agente',
+    instructionsPreview: 'Vista previa',
+    instructionsPlaceholder:
+      'Describe la función, los objetivos y el formato de respuesta del agente. Puedes usar Markdown.',
+    instructionsEmpty: 'Aún no hay contenido para mostrar.',
     eventsAndTools: 'Eventos y herramientas',
     eventsAndToolsDescription:
       'Define los eventos de activación y las herramientas disponibles.',
     bindableEvents: 'Rango de eventos vinculables',
+    concurrencyTitle: 'Ejecuciones simultáneas',
+    concurrencyHint:
+      'Elige cuántas tareas puede procesar este agente a la vez (1–64). Al alcanzar el límite, las tareas nuevas esperan en la cola. Usa 0 para no establecer ningún límite.',
+    concurrencyQueued: 'Esperando en cola',
+    knowledgeEdits: 'Acceso a documentos',
+    knowledgeReadOnly: 'Solo lectura',
+    knowledgeEditable: 'Puede editar',
+    knowledgeEditsHint:
+      'Las bases recién vinculadas se configuran como «Puede editar». Cualquiera que escriba al agente puede provocar cambios que se publican de inmediato sin aprobación. Si el chat no es de confianza, elige «Solo lectura» antes de guardar.',
     bindableEventsDescription:
       'Limita qué rutas de eventos del bot pueden seleccionar este Agent. El valor predeterminado sirve para la mayoría de los casos.',
     configuredEvents: 'Eventos añadidos',
@@ -3057,6 +3255,11 @@ const esES = {
     mcpTools: 'MCP',
     pluginTools: 'Plugins',
     skillTools: 'Habilidades',
+    followHostTools: 'Activar nuevas herramientas automáticamente',
+    followHostToolsHint:
+      'Desmarca las herramientas integradas, de MCP, plugins o habilidades que quieras excluir. Al desactivar esta opción, la selección manual empieza vacía. Las tareas programadas y Agent Team requieren una selección explícita.',
+    manualHostToolsHint:
+      'Solo se usan las herramientas elegidas manualmente. Desmárcalas todas para desactivarlas. Para las tareas programadas y Agent Team, selecciona y guarda las herramientas en este agente.',
     langbotBuiltIn: 'LangBot',
     apiToolDetails: 'Detalles',
     apiToolHideDetails: 'Ocultar',
@@ -3509,7 +3712,7 @@ const esES = {
         noCreatorProfile:
           'Debes configurar un perfil de creador en Space antes de subir plugins',
         authorMismatch:
-          'El autor del plugin "{{author}}" no coincide con tu identificador de creador en Space "@{slug}"',
+          'El autor del plugin "{{author}}" no coincide con tu identificador de creador en Space "@{{slug}}"',
         pendingReview:
           'Ya tienes un envío de plugin pendiente de revisión. Espera a que finalice',
         sessionExpired:
@@ -4175,6 +4378,7 @@ const esES = {
       'Configurar bases de conocimiento para mejorar las respuestas del LLM',
     metadata: 'Metadatos',
     documents: 'Documentos',
+    resizeDirectory: 'Ajustar el ancho de la lista de documentos',
     kbNameRequired: 'El nombre de la base de conocimiento no puede estar vacío',
     kbDescriptionRequired:
       'La descripción de la base de conocimiento no puede estar vacía',
@@ -4199,16 +4403,97 @@ const esES = {
     updateKnowledgeBaseSuccess:
       'Base de conocimiento actualizada correctamente',
     updateKnowledgeBaseFailed: 'Error al actualizar la base de conocimiento: ',
+    editor: {
+      insertImage: 'Insertar imagen',
+      imageTotalLimit:
+        'Cada versión admite hasta 32 imágenes y un máximo de 40 MiB en total.',
+      justEdited: 'Editado hace un momento',
+      discard: 'Descartar cambios',
+      leaveWarning:
+        'Al salir de esta base de conocimientos, se perderán los documentos nuevos y los cambios sin guardar.',
+      untitled: 'Sin título',
+      draft: 'Borrador',
+      emptyHint: 'Pulsa + para crear o subir un documento',
+      actions: 'Opciones del documento',
+      title: 'Título del documento',
+      updated: 'Editado {{time}}',
+      currentVersion: 'Versión actual',
+      source: 'Código Markdown',
+      placeholder: 'Empieza a escribir o pulsa / para ver los comandos…',
+      format: 'Formato de texto',
+      commands: 'Insertar bloque',
+      paragraph: 'Párrafo',
+      heading1: 'Encabezado 1',
+      heading2: 'Encabezado 2',
+      orderedList: 'Lista numerada',
+      quote: 'Cita',
+      codeBlock: 'Bloque de código',
+      inlineCode: 'Código en línea',
+      strike: 'Tachado',
+      link: 'Enlace',
+      linkUrl: 'URL del enlace',
+      removeLink: 'Quitar enlace',
+      add: 'Añadir documento',
+      create: 'Nuevo documento',
+      body: 'Contenido del documento',
+      richText: 'Texto enriquecido',
+      sourceRequired: 'Edita el código Markdown para conservar el formato.',
+      heading: 'Encabezado',
+      bold: 'Negrita',
+      italic: 'Cursiva',
+      list: 'Lista con viñetas',
+      history: 'Historial de versiones',
+      version: 'Versión {{version}}',
+      restore: 'Restaurar esta versión',
+      historyChanged:
+        'El documento ha cambiado. Selecciona una versión de nuevo.',
+      conflict:
+        'Hay una versión más reciente. Copia los cambios de tu borrador antes de cancelar y abrir la última versión.',
+      unavailable: 'No está disponible el texto completo para editar.',
+      pdfHint:
+        'El agente utiliza el texto y las imágenes extraídos. El PDF original no se envía al modelo.',
+      parsedText: 'Texto extraído',
+      original: 'Archivo original',
+    },
     documentsTab: {
+      image: 'Imagen',
+      imageLimit:
+        'Cada imagen admite hasta 10 MiB y 25 megapíxeles, con un máximo de 32 768 píxeles por lado.',
+      invalidImage:
+        'Elige una imagen PNG, JPEG, WebP o GIF válida y sin animación.',
+      imageUnavailable: 'Imagen no disponible',
+      loadImage: 'Cargar imagen externa',
+      openExternalImage: 'Abrir imagen externa',
+      enlargeImage: 'Ampliar {{name}}',
+      fullImage: 'Mostrar tamaño real',
+      fitImage: 'Ajustar a la pantalla',
+      interrupted: 'Interrumpido',
+      cleanupHint:
+        'Se interrumpió el procesamiento. Elimina esta entrada antes de volver a subir el archivo original.',
+      cleanup: 'Eliminar entrada interrumpida',
+      contactAdmin:
+        'Se interrumpió el procesamiento. Pide al administrador que compruebe el estado del documento.',
+      confirmCleanup:
+        'Se eliminarán el documento y sus entradas del índice. Tendrás que volver a subir el archivo original.',
+      parseFailed:
+        'No se pudo procesar el documento. Comprueba que puedes abrir el archivo y vuelve a subirlo.',
+      invalidPdf: 'Falta la cabecera del PDF. Elige un archivo PDF válido.',
+      fileActions: 'Acciones para {{name}}',
+      rename: 'Cambiar nombre',
       name: 'Nombre',
       status: 'Estado',
       noResults: 'No hay documentos',
-      dragAndDrop: 'Arrastra y suelta archivos aquí o haz clic para subir',
+      dragAndDrop: 'Arrastra un archivo aquí o haz clic para elegirlo',
       uploading: 'Subiendo...',
-      supportedFormats:
-        'Admite PDF, Word, TXT, Markdown, HTML, ZIP y otros formatos de documentos',
-      uploadSuccess: '¡Archivo subido correctamente!',
-      uploadError: 'Error al subir el archivo: ',
+      supportedFormats: 'PDF, DOCX, TXT, Markdown, HTML, ZIP · Hasta 10 MB',
+      uploadSuccess: 'Se ha subido {{name}}',
+      uploadError: 'Error al subir el archivo. Inténtalo de nuevo.',
+      checkingFile: 'Comprobando el formato del archivo…',
+      singleFileOnly:
+        'Sube un archivo a la vez o usa un ZIP para subir varios.',
+      emptyFile: 'El archivo está vacío. Elige un archivo con contenido.',
+      convertDoc:
+        'Guarda el archivo DOC como DOCX antes de subirlo o instala un analizador compatible con DOC.',
       uploadingFile: 'Subiendo archivo...',
       fileSizeExceeded:
         'El tamaño del archivo supera el límite de 10MB. Por favor, divídelo en archivos más pequeños.',
@@ -4267,10 +4552,62 @@ const esES = {
     basicInfo: 'Información básica',
     basicInfoDescription:
       'Establece el nombre, icono y descripción de la base de conocimiento',
+    page: {
+      settings: 'Configuración',
+      chooseEngine: 'Elige un motor de conocimiento',
+      retrieveDescription:
+        'Ejecuta una consulta para ver qué fragmentos devuelve esta base de conocimiento con la configuración actual.',
+      retrieveAfterSetup:
+        'La prueba de recuperación estará disponible después de guardar la configuración del motor.',
+      setupRequired: 'Configuración pendiente',
+      setupRequiredHint:
+        'Completa la configuración del motor de conocimiento y guarda para empezar a añadir contenido a esta base de conocimiento.',
+      engineHint:
+        'El motor determina cómo se almacena y se busca el contenido. No se puede cambiar después de crearla.',
+      setupAfterCreate:
+        'La configuración propia de este motor se completa después de crear la base de conocimiento.',
+      indexing: 'Indexación',
+      indexingDescription:
+        'Elige cómo se indexan los documentos y si se conservan los archivos originales subidos.',
+      capabilities: {
+        doc_ingestion: 'Subida de documentos',
+        doc_parsing: 'Análisis integrado',
+        parsed_markdown: 'Markdown editable',
+        retrieve_only: 'Solo recuperación',
+      },
+    },
+    librarySettings: 'Configuración de la base de conocimiento',
+    documentExcerpts: 'Fragmentos del documento',
+    originalUnavailable: 'El archivo original no está disponible.',
+    passagesUnavailable:
+      'No hay fragmentos disponibles. Puedes buscar en esta base de conocimiento.',
+    passageNumber: 'Fragmento {{number}}',
+    previewUnavailable: 'La vista previa no está disponible para este archivo.',
+    vectorIndex: {
+      loadFailed: 'No se pudo cargar el estado del índice vectorial.',
+      enableHint: 'Al guardar se indexarán los documentos existentes.',
+      disableHint:
+        'Al guardar se eliminará el índice vectorial. Los documentos seguirán disponibles en la búsqueda de texto completo.',
+      building: 'Creando el índice vectorial · {{done}} / {{total}} fragmentos',
+      removing: 'Eliminando el índice vectorial…',
+      failed: 'No se pudo actualizar el índice vectorial.',
+      legacy:
+        'Esta base de conocimiento heredada utiliza su índice vectorial original. Permite buscar, pero no editar, leer pasajes adyacentes ni cambiar la indexación vectorial.',
+      partialSave:
+        'Los demás ajustes se guardaron, pero no se inició la actualización del índice vectorial.',
+    },
+    retainOriginals: 'Conservar los archivos originales',
+    retainOriginalsHint:
+      'Se aplica a las próximas cargas y permite previsualizar los archivos. Al desactivarlo se conservan los originales guardados.',
+    enableVectors: 'Activar la búsqueda vectorial',
+    vectorRequirements:
+      'Requiere un modelo de embeddings y una base de datos vectorial. Consume más recursos de cómputo y almacenamiento. Al activarla, se usa la búsqueda híbrida de forma predeterminada.',
     engineSettings: 'Configuración del motor',
     engineSettingsDescription:
       'Configuración del motor de conocimiento seleccionado',
-    engineSettingsReadonly: 'solo lectura en modo de edición',
+    retrievalTuning: 'Ajustes de recuperación',
+    indexSettings: 'Indexación de documentos',
+    engineSettingsReadonly: 'Solo lectura después de la inicialización',
     engineSettingsInvalid:
       'La configuración del motor no es válida, verifique los campos obligatorios',
     retrievalSettingsInvalid:
@@ -4286,6 +4623,9 @@ const esES = {
     noEnginesAvailable: 'No hay motores de base de conocimiento disponibles',
     installEngineHint:
       'Por favor, instala primero un plugin de "Motor de conocimiento"',
+    createKnowledgeBaseSuccess: 'Base de conocimiento creada.',
+    knowledgeBaseDraftSaved:
+      'Borrador guardado. Revisa la configuración y vuelve a guardar para finalizar.',
     createKnowledgeBaseFailed: 'Error al crear la base de conocimiento: ',
     loadKnowledgeBaseFailed: 'Error al cargar la base de conocimiento: ',
     deleteKnowledgeBaseFailed: 'Error al eliminar la base de conocimiento: ',
@@ -4332,11 +4672,11 @@ const esES = {
     register: 'Registrarse',
     initWithSpace: 'Inicializar con una cuenta de LangBot',
     spaceRecommended:
-      'Recomendado: Usa API de modelos oficiales estables y servicios en la nube',
+      'Recomendado: usa la API de modelos oficial, la búsqueda web y otros servicios en la nube',
     spaceInfoTip1:
       'Space proporciona servicios de autenticación unificada de cuentas sin subir ninguna de tu información sensible.',
     spaceInfoTip2:
-      'Iniciar sesión con una cuenta de LangBot te da acceso a los modelos de LangBot y otros servicios en la nube, incluyendo créditos gratuitos de llamadas a modelos para ayudarte a comenzar rápidamente.',
+      'Inicia sesión con una cuenta de LangBot para usar créditos en LangBot Models y la búsqueda web, con créditos gratis para empezar.',
     spaceInfoTip3:
       'Tu método de inicio de sesión no afecta otras funciones. Puedes configurar y usar modelos de otras fuentes en cualquier momento.',
     registerLocal: 'Registrar cuenta local',
@@ -4429,7 +4769,7 @@ const esES = {
     spaceBound: 'Vinculada',
     spaceNotBound: 'No vinculada',
     spaceBoundDescription:
-      'Cuenta de LangBot vinculada, API de modelos oficiales y servicios en la nube disponibles',
+      'Cuenta de LangBot vinculada. Puedes usar la API de modelos oficial, la búsqueda web y otros servicios en la nube',
     bindSpace: 'Vincular cuenta de LangBot',
     bindSpaceDescription:
       'Vincular para usar API de modelos oficiales y servicios en la nube',
@@ -5183,6 +5523,7 @@ const esES = {
   settingsDialog: {
     title: 'Configuración',
     nav: {
+      services: 'Servicios',
       workspace: 'Espacio de trabajo',
       operationTrace: 'Registro',
       alerts: 'Alertas',
@@ -5769,6 +6110,19 @@ const esES = {
     connecting: 'Conectando con el servicio de WeChat...',
     waitingForScan: 'Esperando escaneo',
     retry: 'Reintentar',
+    enterVerifyCode: 'Introduce el número que aparece en tu teléfono',
+    verifyCodeHint:
+      'Tras escanear, WeChat muestra un número en tu teléfono. Introdúcelo aquí para continuar.',
+    verifyCodePlaceholder: 'Número',
+    verifySubmit: 'Continuar',
+    verifying: 'Verificando...',
+    verifyCodeWrong:
+      'El número no coincide. Vuelve a introducir el número que aparece en tu teléfono.',
+    verifyCodeInvalid: 'Introduce el número que aparece en tu teléfono',
+    verifyCodeBlocked:
+      'Demasiados números incorrectos. Vuelve a escanear más tarde.',
+    verifyCodeRequired:
+      'WeChat pidió el número que aparece en tu teléfono. Vuelve a escanear.',
   },
   dingtalk: {
     createApp: 'Crear aplicación de DingTalk con un clic',
@@ -5795,6 +6149,16 @@ const esES = {
     retry: 'Reintentar',
     robotNameNote:
       'El nombre del robot no puede obtenerse automáticamente. Introdúcelo manualmente.',
+  },
+  zalo: {
+    connect: 'Conectar bot privado de Zalo',
+    connecting: 'Conectando con Zalo…',
+    scanQRCode:
+      'Escanea con Zalo y confirma en tu teléfono. Solo tú podrás hablar con este bot.',
+    waitingForScan: 'Esperando el escaneo',
+    success: 'Token del bot rellenado',
+    failed: 'No se pudo conectar con Zalo',
+    retry: 'Reintentar',
   },
   qqofficial: {
     createBinding: 'Vinculación QR con un clic para el bot oficial de QQ',
@@ -5845,7 +6209,7 @@ const esES = {
       share: 'Compartir en el mercado de plantillas',
       useTitle: 'Usar una plantilla de flujo',
       useHint:
-        'Crea un flujo desactivado en este espacio de trabajo con los modelos ya elegidos. Revísalo y actívalo.',
+        'Crea un flujo en este espacio de trabajo con los modelos ya elegidos. Revísalo y vincúlalo a un bot.',
       createFromTemplate: 'Crear flujo',
       created: 'Flujo «{{name}}» creado',
       notFound: 'La plantilla no existe o fue retirada',
@@ -5920,6 +6284,7 @@ const esES = {
       loop: 'Bucle',
       delay: 'Esperar',
       table: 'Tabla de datos',
+      convert: 'Conversión de mensajes',
     },
     stepDesc: {
       start: 'Cuándo se ejecuta este flujo',
@@ -5950,6 +6315,7 @@ const esES = {
       loop: 'Ejecuta los pasos siguientes una vez por cada elemento de una lista',
       delay: 'Hace una pausa y luego continúa',
       table: 'Añade, busca, actualiza o elimina filas de una tabla de datos',
+      convert: 'Convierte texto o HTML en imágenes',
     },
     picker: {
       search: 'Buscar pasos',
@@ -5999,6 +6365,7 @@ const esES = {
       is_group: 'Es grupo',
       group_id: 'ID del grupo',
       platform: 'Plataforma',
+      image: 'Primera imagen',
       images: 'Imágenes',
       voice: 'Voz',
       args: 'Argumentos',
@@ -6282,6 +6649,10 @@ const esES = {
       startFrom: 'Empezar desde',
       live: 'Enviar peticiones y usar herramientas de verdad',
       liveHint: 'Se ejecutan de verdad y pueden enviar o cambiar cosas',
+      questionWaiting: 'Esperando tu respuesta…',
+      questionAnswer: 'Enviar',
+      questionCancelled: 'Detenido',
+      questionChoose: 'Elige',
     },
     run: {
       status: {
@@ -6390,6 +6761,18 @@ const esES = {
       codeHint: 'Se ejecuta en el sandbox hasta 10 s; devuelve un dict',
       outputs: 'Resultados',
       outputsHint: 'Claves del dict devuelto para usarlas después',
+    },
+    convert: {
+      mode: 'Conversión',
+      modes: {
+        text_image: 'Texto a imagen',
+        html: 'Renderizar HTML',
+      },
+      inputText: 'Texto a convertir',
+      inputHtml: 'HTML a renderizar',
+      hint: 'Usa el image del resultado como imagen en un paso de respuesta. Si falla, text contiene el original para responder igualmente. Con LangBot Space cada imagen consume 0,01 créditos.',
+      width: 'Ancho',
+      widthHint: 'Ancho de página en píxeles CSS; 800 por defecto',
     },
     tts: {
       text: 'Texto a leer',
@@ -6780,6 +7163,9 @@ const esES = {
       defaultKey: 'ajuste',
       valuePlaceholder: 'Valor',
       listPlaceholder: 'Uno por línea',
+      shareSandbox: 'Compartir el sandbox de esta ejecución',
+      shareSandboxHint:
+        'Los pasos de código y de Agente local autorizados comparten archivos temporales y procesos. Si la tarea de origen proporciona un sandbox, se utiliza ese.',
       secretPlaceholder: 'Oculto tras guardar',
     },
     listeners: {
@@ -6876,7 +7262,7 @@ const esES = {
       timeoutHint: 'Sin respuesta sigue por «Otro»',
       minutes: '{{count}} min',
       hours: '{{count}} h',
-      note: 'Sin botones se pregunta con texto. Reiniciar LangBot termina la espera. Las pruebas eligen el primer botón.',
+      note: 'Sin botones se pregunta con texto. Reiniciar LangBot termina la espera. Las pruebas muestran aquí los botones o el formulario y esperan tu respuesta.',
     },
     ai: {
       title: 'Descríbelo a la IA',

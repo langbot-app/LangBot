@@ -934,3 +934,45 @@ class TestBotServiceSendMessage:
         assert isinstance(sent_chain, MessageChain)
         assert sent_chain.model_dump() == expected_chain.model_dump()
         assert str(sent_chain) == 'Hello'
+
+
+class TestBotServiceTextFieldLength:
+    """Over-long name/description are rejected before the VARCHAR(255) write."""
+
+    @staticmethod
+    def _service():
+        ap = SimpleNamespace(
+            persistence_mgr=SimpleNamespace(execute_async=AsyncMock()),
+            instance_config=SimpleNamespace(data={'system': {'limitation': {'max_bots': -1}}}),
+            platform_mgr=SimpleNamespace(load_bot=AsyncMock(), get_bot_by_uuid=AsyncMock(return_value=None)),
+            pipeline_service=SimpleNamespace(get_pipelines=AsyncMock(return_value=[{'uuid': 'default-pipeline'}])),
+        )
+        return ap, BotService(ap)
+
+    @pytest.mark.parametrize('field', ['name', 'description'])
+    async def test_create_rejects_over_long_text_without_writing(self, field):
+        ap, service = self._service()
+        bot_data = {'name': 'Bot', 'description': '', 'adapter': 'telegram', 'adapter_config': {}}
+        bot_data[field] = '机' * 256
+
+        with pytest.raises(ValueError, match=f'bot_data.{field} must be at most 255 characters'):
+            await service.create_bot(WORKSPACE_UUID, bot_data)
+
+        assert all(not call.args[0].is_insert for call in ap.persistence_mgr.execute_async.await_args_list)
+        ap.platform_mgr.load_bot.assert_not_awaited()
+
+    @pytest.mark.parametrize('field', ['name', 'description'])
+    async def test_update_rejects_over_long_text_without_writing(self, field):
+        ap, service = self._service()
+
+        with pytest.raises(ValueError, match=f'bot_data.{field} must be at most 255 characters'):
+            await service.update_bot(WORKSPACE_UUID, 'bot-uuid', {field: 'x' * 256})
+
+        ap.persistence_mgr.execute_async.assert_not_awaited()
+
+    async def test_text_at_the_limit_is_accepted(self):
+        _, service = self._service()
+        data = await service._prepare_bot_data(
+            WORKSPACE_UUID, {'name': '机' * 255, 'description': 'x' * 255}, include_uuid=False
+        )
+        assert len(data['name']) == 255 and len(data['description']) == 255

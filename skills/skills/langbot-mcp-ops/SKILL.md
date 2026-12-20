@@ -130,7 +130,7 @@ Manual runs do not send messages to a bot; nodes requiring an explicit bot fail.
 `session_type` is `person` or `group`. `list_workflow_runs(workflow_uuid, status?)` and
 `get_workflow_run(workflow_uuid, execution_uuid)` read saved runs with every step's inputs, outputs and error;
 runs of every trigger (message, command, event, schedule, webhook, called by another processor) also appear in
-`get_monitoring_executions` with `source: workflow`. `copy_workflow` makes a disabled copy without secrets;
+`get_monitoring_executions` with `source: workflow`. `copy_workflow` makes a copy without secrets;
 `delete_workflow` is refused while a bot routes to the workflow.
 Every save that changes the graph, name or timezone keeps a version (last 50): `list_workflow_versions`,
 `get_workflow_version(workflow_uuid, version)` and `restore_workflow_version` (the restored state is saved as
@@ -206,6 +206,8 @@ with `enable_all_plugins=false` denies its AI-callable tools, while allowing its
 | `list_pipelines` / `get_pipeline` / `create_pipeline` / `update_pipeline` / `delete_pipeline` | Manage Chats |
 | `list_llm_models` / `get_llm_model` / `list_embedding_models` / `list_asr_models` / `list_tts_models` / `list_model_providers` | Inspect models & providers |
 | `list_knowledge_bases` / `get_knowledge_base` / `retrieve_knowledge_base` | RAG knowledge bases (incl. semantic search) |
+| `list_knowledge_files` / `get_knowledge_document` / `create_knowledge_document` / `edit_knowledge_document` | Find, read and update LangRAG Markdown documents |
+| `list_knowledge_document_versions` / `get_knowledge_document_version` | Inspect document history |
 | `list_mcp_servers` | External MCP servers LangBot connects to (as a client) |
 | `list_skills` / `get_skill` | Installed skills |
 | `list_workflows` / `get_workflow` / `get_workflow_options` / `create_workflow` / `update_workflow` / `copy_workflow` / `delete_workflow` | Manage workflows; `get_workflow_options` lists step types, platform actions and operations a graph may use |
@@ -574,6 +576,22 @@ Skill package. Filesystem-only sources are unsupported. See
 `docs/en/develop/artifacts.mdx` and `dev-docs/architecture/artifacts.md` for bounds
 and run-consumer authorization. Do not claim that byte transfer proves a model
 understands an image or PDF.
+
+## LangRAG document edits
+
+Use `list_knowledge_bases` and `list_knowledge_files(kb_uuid)` to identify a completed file.
+Use its `uuid` as `file_id`. For a new document, check for a matching file before calling
+`create_knowledge_document(kb_uuid, name, markdown)`.
+
+Read `get_knowledge_document(kb_uuid, file_id)` immediately before editing. Show the proposed
+wording and obtain authorization. Pass the returned `version` as `expected_version` to
+`edit_knowledge_document(kb_uuid, file_id, expected_version, old_text, new_text)`. Copy a unique
+passage exactly, including any whitespace. If the version changed or the match is ambiguous,
+read again and revise the proposal. Verify the returned version. A truncated preview or a search
+hit cannot establish the entire document. Legacy knowledge bases do not support these edits.
+
+For comparisons use `list_knowledge_document_versions(kb_uuid, file_id)` and
+`get_knowledge_document_version(kb_uuid, file_id, version)`. Historical text is read-only.
 
 ## Artifact knowledge-file imports
 

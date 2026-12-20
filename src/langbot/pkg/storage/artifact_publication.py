@@ -48,15 +48,19 @@ class ArtifactPublicationService:
             ArtifactPublication.producer_id == producer_id,
         )
 
-    async def _producer(self, uow, context, producer_type, producer_id):
-        self._scope(context, producer_type, producer_id)
+    @staticmethod
+    def _producer_query(context, producer_type, producer_id):
         model = LegacyPipeline if producer_type == 'pipeline' else Agent
         statement = sa.select(model.uuid).where(
             model.workspace_uuid == context.workspace_uuid, model.uuid == producer_id
         )
         if model is Agent:
             statement = statement.where(Agent.kind == producer_type)
-        if (await uow.execute(statement)).first() is None:
+        return statement
+
+    async def _producer(self, uow, context, producer_type, producer_id):
+        self._scope(context, producer_type, producer_id)
+        if (await uow.execute(self._producer_query(context, producer_type, producer_id))).first() is None:
             raise FileNotFoundError('Resource not found')
 
     @staticmethod
@@ -139,19 +143,18 @@ class ArtifactPublicationService:
             return None
         await self.ap.storage_mgr.content_store._validate(context)
         async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
-            await self._producer(uow, context, producer_type, producer_id)
-            row = (
-                (
-                    await uow.execute(
-                        sa.select(ArtifactPublication.__table__).where(
-                            *self._scope(context, producer_type, producer_id), ArtifactPublication.enabled.is_(True)
-                        )
-                    )
-                )
-                .mappings()
-                .first()
+            # One snapshot distinguishes a missing producer from an existing
+            # producer with no enabled publication grant.
+            scope = self._scope(context, producer_type, producer_id)
+            statement = (
+                self._producer_query(context, producer_type, producer_id)
+                .outerjoin(ArtifactPublication.__table__, sa.and_(*scope, ArtifactPublication.enabled.is_(True)))
+                .add_columns(ArtifactPublication.__table__)
             )
-            return self._public(row) if row is not None else None
+            row = (await uow.execute(statement)).mappings().first()
+            if row is None:
+                raise FileNotFoundError('Resource not found')
+            return self._public(row) if row['enabled'] else None
 
     async def manager_for_commit(self, context, snapshot):
         if not isinstance(snapshot, dict):

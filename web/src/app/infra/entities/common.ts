@@ -7,6 +7,7 @@ export interface I18nObject {
   vi_VN?: string;
   es_ES?: string;
   ru_RU?: string;
+  pt_BR?: string;
 }
 
 export interface ComponentManifest {
@@ -25,5 +26,6 @@ export interface ComponentManifest {
 }
 
 export interface CustomApiError {
+  code?: string | number;
   msg?: string;
 }

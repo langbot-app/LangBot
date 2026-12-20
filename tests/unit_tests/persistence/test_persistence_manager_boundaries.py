@@ -174,6 +174,24 @@ async def test_execute_async_commits_in_oss_mode_and_requires_a_scope_in_cloud_m
 
 
 @pytest.mark.asyncio
+async def test_workspace_read_grouping_preserves_scope_and_session_ownership(tmp_path):
+    manager, engine = await _sqlite_manager(tmp_path)
+    try:
+        assert not manager.can_group_workspace_reads('a')
+        manager.db.name = 'postgresql'
+        assert manager.can_group_workspace_reads('a')
+        async with manager.tenant_scope('a'):
+            assert manager.can_group_workspace_reads('a')
+            assert not manager.can_group_workspace_reads('b')
+            async with manager.tenant_uow('a'):
+                assert not manager.can_group_workspace_reads('a')
+        manager.mode = PersistenceMode.CLOUD_RUNTIME
+        assert not manager.can_group_workspace_reads('a')
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
 async def test_scope_helpers_track_the_transaction_and_release_the_after_commit_gate(tmp_path) -> None:
     manager, engine = await _sqlite_manager(tmp_path)
     try:

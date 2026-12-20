@@ -23,8 +23,8 @@ async def test_explicit_export_error_then_retry():
     box = LocalAgentBox(ctx, None)
     box.prepare = AsyncMock()
     executor = LangBotToolExecutor(None, set())
-    assembly = SimpleNamespace(tools=[], tool_executor=executor)
-    box.install_tool(assembly)
+    tools = []
+    box.install_tool(tools, executor)
     request = ToolCallRequest.from_raw(
         {
             "id": "export",
@@ -75,7 +75,7 @@ async def test_platform_failure_is_fatal_and_cannot_reexport_or_redeliver(failur
     box = LocalAgentBox(ctx, None)
     box.prepare = AsyncMock()
     executor = LangBotToolExecutor(None, set())
-    box.install_tool(SimpleNamespace(tools=[], tool_executor=executor))
+    box.install_tool([], executor)
     request = ToolCallRequest.from_raw(
         {"id": "call", "function": {"name": "export_box_files", "arguments": '{"paths":["/out/a"]}'}}
     )
@@ -104,14 +104,11 @@ async def test_invalid_host_response_is_not_a_generation_retry():
 
 
 @pytest.mark.asyncio
-async def test_legacy_sdk_fails_before_acquiring_a_box(monkeypatch):
-    from langbot_plugin.api.entities.builtin.runner.context import RunnerContext
-
-    async def old_export(self):
-        raise AssertionError("must not be called")
-
-    monkeypatch.setattr(RunnerContext, "export_box_files", old_export)
-    api = SimpleNamespace(get_box_status=AsyncMock())
-    with pytest.raises(RuntimeError, match="upgrade them together"):
+async def test_unavailable_box_does_not_attempt_acquisition():
+    api = SimpleNamespace(
+        get_box_status=AsyncMock(return_value=SimpleNamespace(available=False, reason="Box disabled")),
+        acquire_box=AsyncMock(),
+    )
+    with pytest.raises(RuntimeError, match="Box disabled"):
         await LocalAgentBox(SimpleNamespace(), api).prepare()
-    api.get_box_status.assert_not_called()
+    api.acquire_box.assert_not_awaited()

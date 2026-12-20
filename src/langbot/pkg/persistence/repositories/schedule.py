@@ -659,6 +659,7 @@ class SchedulerRepository:
         error_bucket: str | None = None,
         status_reason: str | None = None,
         result_summary: str | None = None,
+        agent_run_id: str | None = None,
         error_code: str | None = None,
         error_message: str | None = None,
         finished_at: datetime.datetime | None = None,
@@ -684,6 +685,8 @@ class SchedulerRepository:
             run.error_bucket = error_bucket
             run.status_reason = status_reason
             run.result_summary = result_summary
+            if agent_run_id is not None:
+                run.agent_run_id = agent_run_id
             run.error_code = error_code
             run.error_message = error_message
             run.finished_at = finished_at

@@ -6,8 +6,10 @@ from textwrap import indent
 
 import sqlalchemy as sa
 from langbot_plugin.api.entities.builtin.platform.message import MessageChain, Plain
+from langbot_plugin.box.models import BoxExecutionStatus
 
 from ..entity.persistence.monitoring import MonitoringMessage
+from ..i18n import t
 
 MAX_HISTORY = 1000
 
@@ -34,16 +36,23 @@ async def code(config, ap, runtime):
         + indent(config['code'], '    ')
         + '\nprint(json.dumps(main(json.loads(sys.argv[1])),allow_nan=False))'
     )
+    scope = getattr(runtime, 'sandbox_scope', None)
     result = await box.execute_in_context(
         runtime.execution_context,
         {
             'timeout_sec': 10,
             'cmd': shlex.join(['python3', '-c', program, json.dumps(config.get('inputs', {}))]),
         },
-        ephemeral=True,
+        **({'shared_sandbox': scope} if scope is not None else {'ephemeral': True}),
     )
     if not result.ok:
-        raise ValueError(result.stderr.strip() or 'Box execution failed')
+        if diagnostic := result.stderr.strip():
+            raise ValueError(diagnostic)
+        if result.status == BoxExecutionStatus.TIMED_OUT:
+            raise ValueError(t('Box execution timed out'))
+        if result.exit_code is not None:
+            raise ValueError(t('Box execution failed with exit code {code}', code=result.exit_code))
+        raise ValueError(t('Box execution failed'))
     value = json.loads(result.stdout)
     if not isinstance(value, dict):
         raise ValueError('Code must return a JSON object')

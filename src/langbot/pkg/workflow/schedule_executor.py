@@ -3,19 +3,24 @@
 from __future__ import annotations
 
 import inspect
+import json
 from typing import Any
 
+from ..agent.schedule_executor import resolve_schedule_plugin
 from ..schedule.reconciler import WorkflowScheduleReconciler
 from ..schedule.schemas import WorkflowActionSpec
-from ..schedule.spi import ErrorBucket, ScheduledExecutionResult
+from ..schedule.spi import ErrorBucket, MemberSandboxResolver, ScheduledExecutionResult
 from .entities import MessageContext
+from .receipts import WorkflowExecutionFailedError, hide, plain_text, secret_settings
+from .runtime import WorkflowRuntime
 
 
 class WorkflowScheduledExecutor:
     """Execute a workflow when triggered by ``SchedulerEngine``."""
 
-    def __init__(self, ap: Any):
+    def __init__(self, ap: Any, *, member_sandbox: MemberSandboxResolver | None = None):
         self.ap = ap
+        self.member_sandbox = member_sandbox
 
     async def _execution_context(self, workspace_uuid: str) -> Any:
         workflow_service = getattr(self.ap, 'workflow_service', None)
@@ -61,14 +66,15 @@ class WorkflowScheduledExecutor:
             return ScheduledExecutionResult.failure(
                 ErrorBucket.PERMANENT_INVALID, reason='workflow_not_found', error_code='workflow_not_found'
             )
-        if not workflow.get('is_enabled', True):
-            return ScheduledExecutionResult.failure(ErrorBucket.SKIPPED, reason='workflow_disabled')
 
         slot = (
             context.scheduled_for.isoformat()
             if hasattr(context.scheduled_for, 'isoformat')
             else str(context.scheduled_for or '')
         )
+
+        if spec.input_text is not None:
+            return await self._message_run(context, spec, workflow, execution_context)
 
         if spec.bot_uuid:
             return await self._execute_via_bot(context, spec, workflow, slot)
@@ -114,6 +120,69 @@ class WorkflowScheduledExecutor:
         elif isinstance(execution, dict) and execution.get('uuid'):
             summary = f'workflow execution {execution["uuid"]}'
         return ScheduledExecutionResult.success(summary)
+
+    async def _message_run(self, context, spec, workflow, execution_context):
+        """Run a saved message flow in a private schedule session. Collect only its text replies."""
+        from .triggers import derive_triggers
+
+        if spec.expected_updated_at is not None and workflow.get('updated_at') != spec.expected_updated_at:
+            return ScheduledExecutionResult.failure(ErrorBucket.PERMANENT_INVALID, reason='workflow_changed')
+        graph = workflow['graph']
+        starts = [t['start'] for t in derive_triggers(graph) if t.get('type') == 'message']
+        if len(starts) != 1:
+            return ScheduledExecutionResult.failure(
+                ErrorBucket.PERMANENT_INVALID, reason='workflow_message_start_required'
+            )
+        runtime = None
+        if spec.sandbox_scope or spec.sandbox_group:
+            try:
+                if spec.sandbox_group:
+                    if not context.is_member_task or self.member_sandbox is None:
+                        raise PermissionError('Member sandbox unavailable')
+                    scope = await self.member_sandbox(context, spec.sandbox_group)
+                else:
+                    scope = (await resolve_schedule_plugin(self.ap, context, spec.sandbox_scope)).sandbox_scope
+            except PermissionError:
+                return ScheduledExecutionResult.failure(ErrorBucket.PERMISSION_DENIED, reason='sandbox_scope_denied')
+            runtime = WorkflowRuntime(execution_context, sandbox_scope=scope)
+        session = f'schedule:{context.task_uuid}'
+        service = self.ap.workflow_service
+        secrets = list(secret_settings(graph).values())
+        try:
+            execution_id, runtime = await service.execute_workflow(
+                execution_context,
+                spec.workflow_uuid,
+                trigger_type='schedule',
+                message_context=MessageContext(
+                    message_id=str(context.run_uuid),
+                    message_content=spec.input_text,
+                    sender_id=session,
+                    platform='schedule',
+                    conversation_id=session,
+                ),
+                session_id=session,
+                runtime=runtime,
+                graph=graph,
+                start=starts[0],
+            )
+            output = hide('\n'.join(filter(None, map(plain_text, runtime.replies))).strip(), secrets)
+        except WorkflowExecutionFailedError as exc:
+            return ScheduledExecutionResult.failure(
+                ErrorBucket.PERMANENT_INVALID,
+                reason='workflow_failed',
+                result_summary=json.dumps({'execution_uuid': exc.execution_id, 'workflow_uuid': spec.workflow_uuid}),
+            )
+        except Exception:
+            # An action may already have run. Do not replay it on an ambiguous receipt.
+            return ScheduledExecutionResult.failure(ErrorBucket.DELIVERY_UNKNOWN, reason='workflow_receipt_unknown')
+        receipt = {
+            'workflow_uuid': spec.workflow_uuid,
+            'execution_uuid': execution_id,
+            'output': output[:4000],
+            'truncated': len(output) > 4000,
+        }
+        receipt.update(step_count=runtime.step_count, steps=hide(runtime.step_summaries, secrets))
+        return ScheduledExecutionResult.success(json.dumps(receipt, ensure_ascii=False, separators=(',', ':')))
 
     async def _execute_via_bot(
         self, context: Any, spec: WorkflowActionSpec, workflow: dict[str, Any], slot: str

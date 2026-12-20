@@ -320,18 +320,21 @@ class MonitoringHelper:
     @staticmethod
     async def finish_query(ap, query, message_id: str, status: str) -> None:
         """Bound terminal writes and retry transient failures without blocking cleanup."""
+        from ..utils import perf
+
         if not message_id:
             return
         for attempt in range(3):
             try:
-                async with asyncio.timeout(2):
-                    await ap.monitoring_service.update_message_status(
-                        get_query_execution_context(query),
-                        message_id=message_id,
-                        status=status,
-                        level='error' if status == 'error' else 'info',
-                        **_terminal_attribution(query),
-                    )
+                with perf.span('monitoring.terminal', operation='retry' if attempt else 'first'):
+                    async with asyncio.timeout(2):
+                        await ap.monitoring_service.update_message_status(
+                            get_query_execution_context(query),
+                            message_id=message_id,
+                            status=status,
+                            level='error' if status == 'error' else 'info',
+                            **_terminal_attribution(query),
+                        )
                 return
             except Exception as exc:
                 ap.logger.warning(f'Terminal monitoring write failed (attempt {attempt + 1}): {exc!r}')

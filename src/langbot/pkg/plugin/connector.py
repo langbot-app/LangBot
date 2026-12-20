@@ -13,6 +13,7 @@ import json
 import math
 import time
 import uuid
+import weakref
 from typing import Any
 import typing
 import os
@@ -32,6 +33,7 @@ from .errors import (
     PluginRuntimeNotConnectedError,
     PluginInstallationFailedError,
     PluginNotInstalledError,
+    PluginTombstonedError,
     MarketplacePluginVersionNotFoundError,
 )
 from .archive import inspect_plugin_archive_metadata
@@ -324,6 +326,20 @@ def _select_marketplace_plugin_version(
     )
 
 
+class _WorkspaceSyncCache(dict[tuple[str, str, int, str, int], tuple[int, list[persistence_plugin.PluginSetting]]]):
+    """A child task may reuse a cache hit, but must own its writes."""
+
+    def __init__(self, owner: asyncio.Task):
+        super().__init__()
+        self.owner = weakref.ref(owner)
+        # Completed tasks retain their Context for inspection. Keep the callback
+        # itself out of the request context and release its settings on completion.
+        owner.add_done_callback(self._release, context=contextvars.Context())
+
+    def _release(self, _task: asyncio.Task) -> None:
+        self.clear()
+
+
 class PluginRuntimeConnector(ManagedRuntimeConnector):
     """Plugin runtime connector"""
 
@@ -370,9 +386,7 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         self._workspace_installations: dict[str, set[str]] = {}
         self._installation_failures: dict[str, dict[str, str]] = {}
         self._workspace_sync_revision = 0
-        self._workspace_sync_cache: contextvars.ContextVar[
-            dict[tuple[str, str, int, str, int], tuple[int, list[persistence_plugin.PluginSetting]]] | None
-        ] = contextvars.ContextVar(
+        self._workspace_sync_cache: contextvars.ContextVar[_WorkspaceSyncCache | None] = contextvars.ContextVar(
             f'{self.__class__.__name__}_{id(self)}_workspace_sync_cache',
             default=None,
         )
@@ -399,7 +413,9 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         """Invalidate request-local synchronization observations."""
 
         self._workspace_sync_revision += 1
-        self._workspace_sync_cache.set({})
+        cache = self._workspace_sync_cache.get()
+        if cache is not None:
+            cache.clear()
 
     @staticmethod
     def _workspace_sync_cache_key(execution_context: ExecutionContext) -> tuple[str, str, int, str, int] | None:
@@ -465,9 +481,12 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         key = self._workspace_sync_cache_key(execution_context)
         if key is None or settings is None:
             return
+        task = asyncio.current_task()
+        if task is None:
+            return
         cache = self._workspace_sync_cache.get()
-        if cache is None:
-            cache = {}
+        if cache is None or cache.owner() is not task:
+            cache = _WorkspaceSyncCache(task)
             self._workspace_sync_cache.set(cache)
         cache.clear()
         cache[key] = (self._workspace_sync_revision, settings)
@@ -1871,17 +1890,27 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
                 settings = None
         if settings is None:
             settings = await self._load_workspace_settings(execution_context)
+        return execution_context, self._select_setting(settings, plugin_author, plugin_name, require_enabled)
+
+    async def runner_installations(self, context: ExecutionContext, author: str, name: str):
+        """Share the Runner's fresh grant read with automatic retrieval and context providers."""
+        execution = await self.require_workspace_context(context)
+        settings = await self._load_workspace_settings(execution)
+        return self._select_setting(settings, author, name, True), settings
+
+    @staticmethod
+    def _select_setting(settings, plugin_author: str, plugin_name: str, require_enabled: bool):
         for setting in settings:
             if setting.plugin_author == plugin_author and setting.plugin_name == plugin_name:
                 if require_enabled and getattr(setting, 'tombstoned_at', None):
-                    raise ValueError(
+                    raise PluginTombstonedError(
                         f'Plugin {plugin_author}/{plugin_name} was unloaded due to inactivity. Reinstall it in the workspace.'
                     )
                 if require_enabled and not setting.enabled:
                     from ..api.application.plugin_permissions import fail
 
                     fail('permission_denied', f'Plugin {plugin_author}/{plugin_name} is disabled')
-                return execution_context, setting
+                return setting
         raise PluginNotInstalledError(f'Plugin {plugin_author}/{plugin_name} is not installed in this Workspace')
 
     async def _target_binding(
@@ -2661,6 +2690,7 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
                         outcome='failed',
                         unfilled='no',
                     )
+                    usage.install_failed(self.ap, execution_context.workspace_uuid, 'skill', source)
                     raise
                 await self._install_skill_from_zip(
                     execution_context,
@@ -2764,6 +2794,8 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
                         outcome=outcome,
                         unfilled='no',
                     )
+                    if outcome == 'failed':
+                        usage.install_failed(self.ap, getattr(context, 'workspace_uuid', None), 'plugin', source)
             except Exception:
                 pass
             finally:
@@ -3997,8 +4029,6 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
                 'if installation failed, check the installation task and runtime logs, then retry.'
             ) from None
         if getattr(setting, 'tombstoned_at', None):
-            from .errors import PluginTombstonedError
-
             raise PluginTombstonedError(
                 'The Runner plugin was unloaded due to inactivity. Open Plugins in the workspace to reinstall it.'
             )

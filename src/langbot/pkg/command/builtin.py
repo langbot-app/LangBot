@@ -1,6 +1,6 @@
 import sqlalchemy as sa
 
-from ..agent.runner import config_schema
+from ..agent.runner import config_schema, session_controls
 from ..agent.runner.config_resolver import RunnerConfigResolver
 from ..agent.runner.context_reset import reset_conversation
 from ..agent.runner.descriptor import is_local_agent
@@ -13,30 +13,43 @@ from ..i18n import language, t
 from ..persistence.session_summary_contract import conversation_scope
 from ..platform.command_registration import descriptions
 from ..utils import constants
+from . import runner_sessions
 from .catalog import DESCRIPTIONS
-from .permissions import builtin_settings, can_run
+from .permissions import builtin_settings, command_allowed
 
 
-async def _help(bot, event, settings, is_admin):
+async def _help(bot, event, settings, is_admin, adapter=None):
+    capabilities = None
     prefix = settings.get('prefixes', ['/'])[0]
     lines = []
-    seen = set()
+    manifests = await bot._effective_plugin_commands(event, settings.get('processors', []))
+    delegated = {
+        m.metadata.name: (owner, m) for owner, _, m in manifests if isinstance(m, runner_sessions.SessionCommand)
+    }
+    candidates = {}
     for name, description in DESCRIPTIONS.items():
-        config = builtin_settings(settings, name)
-        if config['enabled']:
-            seen.add(name)
-            if name == 'new':
-                seen.add('reset')
-            if can_run(config['permission'], is_admin):
-                lines.append(f'{prefix}{name} — {t(description)}')
-    for owner, _, manifest in await bot._effective_plugin_commands(event, settings.get('processors', [])):
+        if builtin_settings(settings, name)['enabled']:
+            owner, manifest = delegated.get(name, ('', None))
+            candidates[name] = (owner, manifest, t(description))
+    seen = set(candidates)
+    if 'new' in seen:
+        seen.add('reset')
+    for owner, _, manifest in manifests:
         name = manifest.metadata.name
         if name in seen:
             continue
         seen.add(name)
-        if can_run(settings.get('plugin_permissions', {}).get(f'{owner}/{name}', 'everyone'), is_admin):
-            localized = descriptions(manifest)
-            lines.append(f'{prefix}{name} — {localized.get(language.get()) or localized.get("en_US", name)}')
+        localized = descriptions(manifest)
+        candidates[name] = (owner, manifest, localized.get(language.get()) or localized.get('en_US', name))
+    for name, (owner, manifest, description) in candidates.items():
+        if not command_allowed(settings, owner, name, is_admin):
+            continue
+        if isinstance(manifest, runner_sessions.SessionCommand) and session_controls.is_setting(name):
+            if capabilities is None:
+                capabilities = await runner_sessions.visible_settings(bot, event, adapter, manifest.route)
+            if name not in capabilities:
+                continue
+        lines.append(f'{prefix}{name} — {description}')
     service = getattr(getattr(bot, 'ap', None), 'workflow_service', None)
     if service is not None:
         for workflow in await service.command_workflows(bot.execution_context):
@@ -104,7 +117,7 @@ async def execute_builtin(bot, event, adapter, name, text, query, session, is_ad
     ap = bot.ap
     unsupported = t('This processor does not support this command')
     if name == 'help':
-        return await _help(bot, event, settings, is_admin)
+        return await _help(bot, event, settings, is_admin, adapter)
     if name == 'version':
         return f'LangBot {constants.semantic_version}'
     launcher = f'{query.launcher_type.value}_{query.launcher_id}'

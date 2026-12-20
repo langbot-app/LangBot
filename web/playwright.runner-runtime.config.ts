@@ -7,17 +7,23 @@ if (!port || !process.env.LANGBOT_RUNNER_API_URL) {
   );
 }
 
+const daily = process.env.LANGBOT_DAILY_PUBLIC === '1';
+
+const suite = process.env.LANGBOT_BROWSER_SUITE ?? 'public-journeys';
+
 export default defineConfig({
-  testDir: './tests/e2e',
-  testMatch: 'runner-real-runtime.spec.ts',
+  forbidOnly: true,
+  testDir: daily ? './tests/daily' : './tests/e2e',
+  testMatch: daily ? `${suite}.spec.ts` : 'runner-real-runtime.spec.ts',
   workers: 1,
   retries: 0,
-  timeout: 120_000,
+  timeout: daily ? 360_000 : 120_000,
   reporter: 'list',
   outputDir: process.env.LANGBOT_RUNNER_BROWSER_OUTPUT,
   use: {
+    actionTimeout: daily ? 15_000 : 0,
     baseURL: `http://127.0.0.1:${port}`,
-    trace: 'retain-on-failure',
+    trace: daily ? 'off' : 'retain-on-failure',
     ...devices['Desktop Chrome'],
   },
   webServer: {

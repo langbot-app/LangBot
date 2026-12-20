@@ -27,7 +27,7 @@ class ContentStore:
         self._provider_lock = asyncio.Lock()
         self._cleanup_tasks = set()
 
-    def _delete_after_transaction(self, provider, key, *, committed):
+    def delete_after_transaction(self, provider, key, *, committed):
         gate = self.ap.persistence_mgr.create_after_commit_gate()
         if gate is None:
             raise RuntimeError('Content cleanup requires an active transaction')
@@ -138,7 +138,7 @@ class ContentStore:
 
             # shortcut: process crashes can leave UUID uploads; reclaim only aged keys absent from committed locators.
             object_key = f'content/{workspace}/{uuid.uuid4().hex}'
-            self._delete_after_transaction(provider, object_key, committed=False)
+            self.delete_after_transaction(provider, object_key, committed=False)
             await self._save_complete(provider, object_key, value)
             locator = {**location, 'key': object_key}
         values = dict(
@@ -162,7 +162,7 @@ class ContentStore:
             .on_conflict_do_nothing(index_elements=['ref'])
         )
         if locator is not None and inserted.rowcount == 0:
-            self._delete_after_transaction(provider, object_key, committed=True)
+            self.delete_after_transaction(provider, object_key, committed=True)
         return ref
 
     @staticmethod
@@ -232,7 +232,7 @@ class ContentStore:
             )
             if row['backend'] != 'database':
                 provider, _ = await self._s3(row['backend'], row['locator'])
-                self._delete_after_transaction(provider, row['locator']['key'], committed=True)
+                self.delete_after_transaction(provider, row['locator']['key'], committed=True)
 
     async def save_alias(self, context, object_key, *, owner_type, owner, value):
         await self._validate(context)

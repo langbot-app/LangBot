@@ -13,7 +13,7 @@ description: "让 AI 在对话里干活。LangBot 是开源的多平台 AI 助�
 
 - **AI 对话与 Agent** —— 多轮对话、工具调用（Function Calling）、多模态（图片/语音/文件）、流式输出，开箱即用。
 - **工作流（Beta）** —— 在可视化画布上编排固定步骤：从消息、命令、定时、平台事件或 Webhook 开始，再分类、调用模型、Agent 或 API、存数据、回复。说一句需求，工作区助手会在画布上全自动搭好、自测并启用。详见[工作流](/zh/usage/workflows)。
-- **RAG 知识库** —— 内置知识库引擎（向量检索 + Rerank 重排序），让机器人基于你的私有知识作答；并支持通过插件扩展，可无缝接入 RAGFlow、Dify、FastGPT 等外部知识库服务。
+- **RAG 知识库** —— 内置知识库引擎（向量检索 + Rerank 重排序），让机器人基于你的私有知识作答；并支持通过插件扩展，可无缝接入 RAGFlow、Dify、FastGPT、WeKnora 等外部知识库服务。
 - **全平台覆盖** —— 一套代码同时接入 QQ、微信、企业微信、飞书、钉钉、Discord、Telegram、Slack、LINE、KOOK、Matrix 等平台。
 - **深度集成 Agent 平台** —— 原生对接 Dify、Coze、n8n、Langflow、Deerflow、阿里云百炼、蚂蚁百宝箱等编排与工作流平台。
 - **技能（Skills）与代码沙箱** —— 按需激活的指令包，配合安全隔离的代码执行沙箱，让 Agent 真正"动手做事"。
@@ -71,6 +71,7 @@ LangBot 以 **LiteLLM 作为统一的模型请求后端**，因此除下表内�
 | [Mistral](https://mistral.ai/) | ✅ |  |
 | [Groq](https://groq.com/) | ✅ |  |
 | [OpenRouter](https://openrouter.ai/) | ✅ | 全球大模型聚合 |
+| [OpenCode Go](https://opencode.ai/docs/console/go) | ✅ | 订阅制模型套餐，填写个人 API Key（`oc_sk_…`） |
 | [Ollama](https://ollama.com/) | ✅ | 本地大模型运行平台 |
 | [LMStudio](https://lmstudio.ai/) | ✅ | 本地大模型运行平台 |
 | [Rapid-MLX](https://github.com/raullenchai/Rapid-MLX) | ✅ | 本地大模型（Apple Silicon） |
@@ -116,7 +117,7 @@ LangBot 把主流的 LLM 应用范式做成了开箱即用的能力，覆盖从"
 | 应用范式 | 状态 | 说明 |
 | --- | --- | --- |
 | Agent | ✅ | 内置 Agent，支持工具调用、多轮推理、多模态与流式输出 |
-| RAG（知识库） | ✅ | 内置知识库引擎（默认 Chroma 向量库 + Rerank 重排序），并可经插件接入 RAGFlow、Dify、FastGPT 等外部知识库 |
+| RAG（知识库） | ✅ | 内置知识库引擎（默认 Chroma 向量库 + Rerank 重排序），并可经插件接入 RAGFlow、Dify、FastGPT、WeKnora 等外部知识库 |
 | MCP | ✅ | 作为 MCP 客户端接入工具生态，支持 Stdio 与 HTTP |
 | 技能（Skills） | ✅ | 按需激活的指令包，匹配时才拉入上下文，零额外开销 |
 | 代码沙箱（Sandbox） | ✅ | 安全隔离的代码执行环境，支持 Docker / nsjail / E2B 后端 |

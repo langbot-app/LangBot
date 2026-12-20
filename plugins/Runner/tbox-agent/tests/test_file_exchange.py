@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+from langbot_plugin.api.entities.builtin.runner import RunnerContext
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PLUGIN_ROOT))
@@ -135,16 +136,20 @@ async def test_runner_only_publishes_a_successful_scoped_image(monkeypatch, capa
     pytest.importorskip("langbot_plugin.api.agent_tools.remote_outputs")
     from components.runner import default as module
 
-    ctx = SimpleNamespace(
+    ctx = RunnerContext(
         run_id="run",
+        trigger={"type": "message.received"},
+        event={"event_id": "image", "event_type": "message.received", "source": "test"},
         config={"app-id": "fixture", "api-key": "fixture", "streaming": True},
-        input=SimpleNamespace(attachments=[], contents=[], to_text=lambda: "draw"),
-        context=SimpleNamespace(available_apis=SimpleNamespace(run_outputs=capability)),
-        delivery=SimpleNamespace(automatic_reply=True),
-        state=SimpleNamespace(conversation={"external.conversation_id": prior}),
-        actor=SimpleNamespace(actor_type="user", actor_id="fixture"),
-        api=SimpleNamespace(register_run_output=AsyncMock(return_value=SimpleNamespace(id="f-id"))),
+        input={"text": "draw"},
+        context={"available_apis": {"run_outputs": capability}},
+        delivery={"surface": "test", "automatic_reply": True},
+        state={"conversation": {"external.conversation_id": prior}},
+        actor={"actor_type": "user", "actor_id": "fixture"},
+        resources={},
+        runtime={},
     )
+    ctx._api = SimpleNamespace(register_run_output=AsyncMock(return_value=SimpleNamespace(id="f-id")))
     runner = object.__new__(DefaultRunner)
     monkeypatch.setattr(runner, "_get_user_id", lambda ctx: "fixture-user")
     called = []

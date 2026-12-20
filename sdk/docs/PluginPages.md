@@ -49,6 +49,10 @@ metadata:
     zh_Hans: 演示仪表盘
 spec:
   path: index.html
+execution:
+  python:
+    path: dashboard.py
+    attr: DashboardPage
 ```
 
 - `kind` — 固定为 `Page`
@@ -72,12 +76,14 @@ MyPlugin/
 │   └── pages/                   # 页面组件
 │       ├── dashboard/           # 第一个页面
 │       │   ├── dashboard.yaml   # 页面元数据
+│       │   ├── dashboard.py     # Page 子类
 │       │   ├── index.html       # 页面入口
 │       │   └── i18n/            # 翻译文件
 │       │       ├── en_US.json
 │       │       └── zh_Hans.json
 │       └── settings/            # 第二个页面
 │           ├── settings.yaml
+│           ├── settings.py
 │           ├── index.html
 │           └── i18n/
 │               ├── en_US.json
@@ -94,7 +100,7 @@ MyPlugin/
 
 ## 页面 HTML 开发
 
-在 HTML 文件中引入 JS SDK：
+在 HTML 文件中引入 JS SDK 即可同步主题并调用插件后端。需要复用 WebUI 样式时，可在 `<head>` 中添加 `<link rel="stylesheet" href="/api/v1/plugins/_sdk/page-ui.css">`，直接给原生 HTML 元素添加 `lb-*` 类。参见 [Page UI 用法](../../docs/zh/plugin/dev/components/page.mdx#page-ui)和[完整示例](../../examples/plugin-page-ui/index.html)。仅使用下方 JS SDK 的页面会保留自己的样式和原有六个主题变量。
 
 ```html
 <!DOCTYPE html>
@@ -197,7 +203,7 @@ langbot.applyI18n();
 
 #### `langbot.api(endpoint, body?, method?)`
 
-调用插件后端的 `handle_page_api` 方法。返回 `Promise`。
+调用该页面的 `Page.handle_api` 方法。返回 `Promise`。
 
 | 参数 | 类型 | 默认值 | 说明 |
 |------|------|--------|------|
@@ -217,44 +223,7 @@ const result = await langbot.api('/counter/increment', { step: 1 });
 
 ## 后端 API 处理
 
-在插件类中重写 `handle_page_api` 方法：
-
-```python
-from langbot_plugin import BasePlugin
-
-class MyPlugin(BasePlugin):
-
-    async def initialize(self):
-        self.counter = 0
-
-    async def handle_page_api(self, page_id: str, endpoint: str, method: str, body=None):
-        """处理来自插件页面的 API 请求。
-
-        Args:
-            page_id:  页面 ID（manifest.yaml 中定义的 id）
-            endpoint: 前端请求的端点路径
-            method:   HTTP 方法 (GET/POST/PUT/DELETE)
-            body:     请求体 (dict 或 None)
-
-        Returns:
-            任意可 JSON 序列化的数据，将作为响应返回给前端
-        """
-        if endpoint == '/counter/get':
-            return {"count": self.counter}
-
-        elif endpoint == '/counter/increment':
-            step = (body or {}).get('step', 1)
-            self.counter += step
-            return {"count": self.counter}
-
-        elif endpoint == '/counter/reset':
-            self.counter = 0
-            return {"count": 0}
-
-        return {"error": "Unknown endpoint"}
-```
-
-`handle_page_api` 可在插件内的任何组件（事件处理器、工具等）中复用同一份状态，因为它们共享同一个插件实例。
+Runtime 会加载清单指定的 `Page` 子类。仅使用 HTML 的页面可以保留 `lbp comp Page` 生成的默认类。要处理 `langbot.api()` 请求，请在该类中实现 `handle_api`，示例见[页面组件文档](../../docs/zh/plugin/dev/components/page.mdx#后端处理)。
 
 ---
 
@@ -334,7 +303,7 @@ class MyPlugin(BasePlugin):
             → WebSocket (LangBotToRuntimeAction.PAGE_API)
               → Runtime control handler
                 → WebSocket (RuntimeToPluginAction.PAGE_API)
-                  → Plugin: handle_page_api()
+                  → Plugin: Page.handle_api()
   ← postMessage (langbot:api:response)
 ```
 
@@ -462,4 +431,4 @@ sandbox="allow-scripts allow-forms"
 - `allow-scripts` — 允许执行 JavaScript
 - `allow-forms` — 允许提交表单
 
-不允许弹窗、导航等操作，确保插件页面在受控环境中运行。
+页面不能打开新窗口或导航父页面。需要在页面内显示对话框时，可使用原生 `<dialog>` 和 `showModal()`。

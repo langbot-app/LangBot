@@ -193,11 +193,16 @@ The Plugin Runtime supports stdio and WebSocket control transports. Direct local
 
 ## Box Runtime and Skills
 
-Runner plugins own sandbox policy: enablement, reuse-key interpolation, acquisition,
+Core owns Workspace settings, entitlement projection, retention and transfer limits,
+and turn ownership. Core reads deployment policy through `pkg/box/config.py` and
+Workspace settings through `pkg/box/settings.py`. Box Runtime advertises capabilities
+during INIT and enforces physical capacity, process limits and filesystem boundaries.
+
+Runner plugins choose sandbox enablement, reuse-key interpolation, acquisition,
 binding, and explicit file import/export. The Host exposes authenticated resource
 APIs (`get_box_status`, `list_boxes`, `acquire_box`) and run-bound operations
 (`bind_box`, `import_box_attachments`, `export_box_files`, `reply_files`). Box Runtime
-owns atomic capacity enforcement and container reuse/lifecycle. Reusing an existing
+owns backend lifecycle and atomically enforces capacity on acquisition. Reusing an existing
 Box is allowed when no additional capacity remains.
 
 A run binds one Box before native sandbox tools or file transfer. The Host does not
@@ -215,15 +220,24 @@ The Pipeline wrapper never scans a Box. Binding ends with the run; the reusable 
 remains subject to Runtime idle expiry. Legacy shared workspace files survive expiry.
 In explicit network mode Runtime owns the workspace and removes it after the backend
 has stopped; reusable session files last only for that session.
-Network runs bind a Runtime session generation. Bound execution and transfer
-cannot use a replacement with the same Box ID; stale cleanup leaves that
-replacement intact. A new run must acquire and bind explicitly.
+Network runs bind a Runtime session generation. External deletion, TTL expiry
+and unrelated replacement fence both execution and file transfer, even when
+the Box ID is reused. Stale cleanup leaves the replacement intact.
+Only a trusted Runtime `command_timeout` retirement permits an open run to
+recover its binding. Runtime checks the retired generation and Workspace
+placement before creating or returning its recorded successor. Core rechecks
+the run, placement, Box ID, backend and configuration revision before adopting
+that generation. A command rejected before execution for that retirement may
+be retried once. Timed-out commands and commands with unknown outcomes are
+never automatically replayed.
 Box is the optional sandbox subsystem used by native execution tools, stdio MCP servers, agent-side skill authoring, and managed processes. Skill storage and read-only access are Core responsibilities and remain available without Box. Core and Box communicate exclusively over authenticated RPC; Core never shares a filesystem with Box and user host mounts are not supported.
 
 In this repo:
 
 - `pkg/box/service.py` is the application-facing facade for exec, sessions, managed processes, status, reconnects, and sandbox profiles.
-- Its internal `prepare_skill_artifact` seam checks a pinned repository publication and prepares the Runtime's own verified cache over authenticated RPC. Each execution composes artifact references from authorized run pins; user execution payloads cannot choose cache digests or host mounts. See [Runtime artifact cache](dev-docs/BOX_ARTIFACT_CACHE.md).
+- `pkg/box/backend_policy.py` applies deployment defaults and checks Runtime capabilities for the selected Workspace. Assistant and private Agent operations share the storage policy for backend compatibility, SDK support and mount requirements. A conflicting storage advertisement blocks acquisition and retirement. Core retains control of authorization and Cloud admission. Runners keep the existing Box calls.
+- `pkg/box/billing.py` checks the Runtime billing protocol, balance and pricing revision for platform-funded compute. It reports confirmed windows to Space and acknowledges only accepted batches. The backend policy maps the signed connection to provider-specific options. Workspace and deployment credentials do not create platform usage events. Every Cloud session still requires a fresh admission grant. E2B uses the original usage protocol. Managed OpenSandbox verifies the signed account binding against the Box deployment and only accepts platform funding. The Runner cannot supply a connection, billing revision or credentials.
+- BoxService's internal `prepare_skill_artifact` seam checks a pinned repository publication and prepares the Runtime's own verified cache over authenticated RPC. Each execution composes artifact references from authorized run pins; user execution payloads cannot choose cache digests or host mounts. See [Runtime artifact cache](dev-docs/BOX_ARTIFACT_CACHE.md).
 - [Outbox export failures](dev-docs/BOX_OUTBOX_EXPORT.md) documents bounded reads, permission fallback, and cleanup after Runner acceptance.
 - `pkg/box/connector.py` connects to the Box Runtime over stdio when Core launches it (Windows, Linux and macOS alike), or over WebSocket for Docker, `--standalone-box`, or an explicit `box.runtime.endpoint`. The rule is shared with the Plugin Runtime connector through `ManagedRuntimeConnector.select_runtime_transport()`.
 - Core-launched Box subprocesses receive a stable `LANGBOT_BOX_INSTANCE_ID`:
@@ -253,7 +267,7 @@ In `sdk/`:
 
 - `src/langbot_plugin/box/server.py` implements `lbp box` and the WebSocket endpoints on `:5410`.
 - `src/langbot_plugin/box/runtime.py` owns sandbox sessions, Runtime-private workspaces, artifact cache mounts, quotas, and managed processes.
-- `backend.py`, `nsjail_backend.py`, and `e2b_backend.py` implement sandbox backends.
+- `backend.py`, `nsjail_backend.py`, `e2b_backend.py` and `opensandbox_backend.py` implement sandbox backends. OpenSandbox uses Runtime-owned connection settings. Assistant and private Agent workspaces can use Docker named volumes or remote lifecycle API snapshots. Only Box resolves the service account and image for the trusted Workspace. Network policy and storage capabilities travel through Box RPC.
 - `src/langbot_plugin/skill_store.py` is consumed by Core, not Box. Activation
   pins the first revision for a run in Host-owned run ledger metadata; instructions,
   resource reads, execution mounts, and revision-scoped dependency state use that

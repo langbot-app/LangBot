@@ -38,10 +38,12 @@ from langbot_plugin.api.entities.builtin.runner import (
     HistoryPage,
     TranscriptItem,
 )
+from langbot_plugin.api.entities.builtin.runner.box import BoxStatus
 from langbot_plugin.api.entities.builtin.runner.context_access import (
     ContextAccess,
     ContextAPICapabilities,
 )
+from langbot_plugin.api.entities.builtin.runner.event import ConversationContext
 
 
 def _ctx() -> RunnerContext:
@@ -216,6 +218,35 @@ async def test_external_box_tools_use_authorized_run_api(
     assert name in {tool["name"] for tool in tools.mcp_tools()}
     assert await tools.call_tool(name, args) == {"ok": True}
     operation.assert_awaited_once_with(*forwarded, **kwargs)
+
+
+@pytest.mark.asyncio
+async def test_acquire_box_reuses_conversation_key_across_runs():
+    first = _authorized_ctx()
+    first.context.available_apis.box = True
+    first.conversation = ConversationContext(conversation_id="conversation-1")
+    second = first.model_copy(update={"run_id": "run_2"})
+    third = first.model_copy(
+        update={
+            "run_id": "run_3",
+            "conversation": ConversationContext(conversation_id="conversation-2"),
+        }
+    )
+    api = MagicMock()
+    api.get_box_status = AsyncMock(
+        return_value=BoxStatus(available=True, enabled=True, required_reuse_key=None)
+    )
+    api.acquire_box = AsyncMock(return_value={"ok": True})
+
+    await AgentRunExternalTools(api, first).call_tool("langbot_acquire_box", {})
+    await AgentRunExternalTools(api, second).call_tool("langbot_acquire_box", {})
+    await AgentRunExternalTools(api, third).call_tool("langbot_acquire_box", {})
+
+    assert [call.args[0] for call in api.acquire_box.await_args_list] == [
+        "conversation-conversation-1",
+        "conversation-conversation-1",
+        "conversation-conversation-2",
+    ]
 
 
 @pytest.mark.asyncio

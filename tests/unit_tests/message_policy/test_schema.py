@@ -53,7 +53,7 @@ def test_split_moves_trigger_safety_and_general_output_only():
     assert policy['trigger']['access-control'] == LEGACY['trigger']['access-control']
     assert policy['safety']['content-filter'] == LEGACY['safety']['content-filter']
     assert policy['output'] == {
-        'long-text-processing': LEGACY['output']['long-text-processing'],
+        'message-conversion': LEGACY['output']['long-text-processing'],
         'force-delay': LEGACY['output']['force-delay'],
         'misc': {
             'exception-handling': 'show-error',
@@ -152,7 +152,7 @@ def test_neutral_policy_admits_everything_and_changes_nothing():
     assert neutral['trigger']['message-aggregation']['enabled'] is False
     assert neutral['safety']['content-filter']['check-sensitive-words'] is False
     assert neutral['safety']['rate-limit']['enabled'] is False
-    assert neutral['output']['long-text-processing']['strategy'] == 'none'
+    assert neutral['output']['message-conversion']['strategy'] == 'none'
     assert neutral['output']['force-delay'] == {'min': 0, 'max': 0}
     assert neutral['output']['misc']['at-sender'] is False
     assert neutral['output']['misc']['quote-origin'] is False
@@ -178,7 +178,12 @@ def test_default_policy_keeps_the_defaults_new_messaging_processors_used_to_get(
         'limitation': 60,
         'strategy': 'drop',
     }
-    assert default['output']['long-text-processing'] == {'threshold': 1000, 'strategy': 'none', 'font-path': ''}
+    assert default['output']['message-conversion'] == {
+        'threshold': 0,
+        'strategy': 'none',
+        'font-path': '',
+        'template': '',
+    }
     assert default['output']['misc']['at-sender'] is True
     assert default['output']['misc']['quote-origin'] is True
     assert default['output']['misc']['exception-handling'] == 'show-hint'

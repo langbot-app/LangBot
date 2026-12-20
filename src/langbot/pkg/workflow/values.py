@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 
 import regex
 
-TRUE_WORDS = {'true', 'yes', 'y', 'on', '1', '是', '对', '真', 'はい', 'sí', 'si', 'да', 'ใช่', 'có', 'đúng'}
+TRUE_WORDS = {'true', 'yes', 'y', 'on', '1', '是', '对', '真', 'はい', 'sí', 'si', 'да', 'ใช่', 'có', 'đúng', 'sim'}
 FALSE_WORDS = {
     'false',
     'no',
@@ -21,6 +21,7 @@ FALSE_WORDS = {
     'ไม่',
     'ไม่ใช่',
     'không',
+    'não',
     '',
     'null',
     'none',
@@ -37,6 +38,7 @@ YES_NO = {
     'ru_RU': ('Да', 'Нет'),
     'th_TH': ('ใช่', 'ไม่'),
     'vi_VN': ('Có', 'Không'),
+    'pt_BR': ('Sim', 'Não'),
 }
 
 

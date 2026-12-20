@@ -1,591 +1,507 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title data-i18n="title">Memory Console</title>
   <style>
+    /* Keep the console usable when the host predates Page UI. */
+    @layer fallback, langbot;
+    @layer fallback {
+      body, dialog { background: var(--langbot-bg,white); color: var(--langbot-text,#18181b); font: 14px/1.5 system-ui,sans-serif; padding: 1rem; }
+      body { margin: 0; }
+      :root.dark { color-scheme: dark; }
+      dialog { width: min(30rem, 90%); }
+      input, textarea, select, button { font: inherit; padding: .45rem; max-width: 100%; }
+      button { border: 1px solid var(--langbot-border, #ddd); border-radius: .375rem; background: var(--langbot-bg-card, white); color: inherit; }
+      button:disabled { opacity: .55; }
+      .lb-input, .lb-select { width: 100%; }
+      .lb-row, .lb-tabs { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+      .lb-stack, .lb-field { display: flex; flex-direction: column; gap: .6rem; }
+      .lb-card { border: 1px solid var(--langbot-border,#ddd); border-radius: .75rem; }
+      .lb-muted { color: var(--langbot-text-muted,#71717a); }
+      .lb-empty { text-align: center; padding: 1rem; }
+      [aria-selected="true"] { font-weight: 700; }
+    }
+  </style>
+  <link rel="stylesheet" href="/api/v1/plugins/_sdk/page-ui.css">
+  <style>
+    * { box-sizing: border-box; min-width: 0; }
+    [hidden] { display: none !important; }
     :root {
-      color-scheme: light dark;
-      --bg: var(--langbot-bg, #f6f7f9);
-      --surface: var(--langbot-bg-card, #ffffff);
-      --surface-soft: #f8fafc;
-      --text: var(--langbot-text, #111827);
-      --muted: var(--langbot-text-muted, #64748b);
-      --border: var(--langbot-border, #dbe2ea);
-      --accent: var(--langbot-accent, #2563eb);
-      --accent-soft: rgba(37, 99, 235, .09);
-      --ok: #047857;
-      --warn: #b45309;
-      --danger: #b91c1c;
+      --subtle: var(--lb-muted, var(--langbot-bg-card, #f7f7f8));
+      --line: var(--lb-border, var(--langbot-border, #e4e4e7));
+      --muted: var(--lb-muted-foreground, var(--langbot-text-muted, #71717a));
+      --danger: var(--lb-danger, #b91c1c);
     }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      background: var(--bg);
-      color: var(--text);
-      font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      font-size: 14px;
-      line-height: 1.45;
+    :root.dark { --danger: var(--lb-danger, #fca5a5); }
+    body { overflow-wrap: anywhere; }
+    h1, h2, h3, h4, p, pre { margin: 0; }
+    h1.lb-title { font-size: 1.25rem; }
+    h2, h3, h4 { font-size: .95rem; }
+    .shell { max-width: 76rem; margin: auto; }
+    .spread, .item-head { justify-content: space-between; }
+    .actions { justify-content: flex-end; }
+    .muted, .caption { font-size: .8125rem; color: var(--muted); }
+    .error, .remove { color: var(--danger); }
+    .lb-card { padding: 1rem; }
+    .lb-row > .lb-badge { align-self: center; }
+    .records > .lb-badge { justify-self: start; }
+    .grid, .records, .list { display: grid; gap: .75rem; grid-template-columns: minmax(0,1fr); }
+    .episode .records { gap: .45rem; }
+    .grid { grid-template-columns: repeat(auto-fit,minmax(min(13rem,100%),1fr)); }
+    .scope { background: var(--subtle); border-radius: .75rem; padding: .875rem; }
+    .scope .lb-select { background-color: var(--lb-background,var(--langbot-bg)); }
+    summary { cursor: pointer; font-weight: 500; width: fit-content; }
+    details[open] > summary { margin-bottom: .75rem; }
+    .scope details { margin-top: .75rem; }
+    .scope .details-row { align-items: end; }
+    .lb-tabs { max-width: 100%; }
+    .lb-tab { padding-inline: .875rem; }
+    .toolbar { display: flex; align-items: center; gap: .625rem; flex-wrap: wrap; }
+    #episodeQuery { flex: 1 1 14rem; height: 2.25rem; min-height: 2.25rem; padding-block: .45rem; }
+    #episodeStatus, #exportStatus { width: auto; }
+    .pager { justify-content: center; }
+    .page-number { width: 5rem; }
+    .item, .notice { border: 1px solid var(--line); border-radius: .75rem; padding: 1rem; }
+    .item-head, .tags { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+    .item-title { font-weight: 600; }
+    .item-content, pre, #detail { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .item-content { margin: .35rem 0; line-height: 1.6; }
+    .episode { display: grid; align-items: center; grid-template-columns: minmax(0,1fr) auto; gap: 1rem; }
+    .episode .item-content { font-size: .9375rem; margin: 0; }
+    .episode details { font-size: .8125rem; color: var(--muted); }
+    .episode .lb-button { padding-inline: .75rem; min-height: 2rem; }
+    .episode .meta { color: var(--muted); font-size: .8125rem; display: flex; gap: .5rem; flex-wrap: wrap; }
+    pre { padding: .75rem; background: var(--subtle); border-radius: .5rem; font-size: .8125rem; }
+    #exportOutput { max-height: 60vh; overflow: auto; }
+    :is(.list, .records, pre, #status, #scopeInfo):empty { display: none; }
+    .lb-loading { justify-self: center; padding: 1.5rem; }
+    .diagnostics { display: grid; gap: 1rem; grid-template-columns: minmax(0,1fr); }
+    @media (max-width: 48rem) {
+      .scope > .grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+      .scope > .grid > :last-child { grid-column: 1/-1; }
+      .scope, .lb-card, .item { padding: .75rem; }
+      .episode { grid-template-columns: minmax(0,1fr); gap: .625rem; }
+      .lb-tab { padding-inline: .5rem; }
+      .toolbar .lb-button { padding-inline: .75rem; }
     }
-    button, input, select, textarea { font: inherit; }
-    button {
-      min-height: 34px;
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      background: var(--surface);
-      color: var(--text);
-      padding: 0 12px;
-      cursor: pointer;
-      white-space: nowrap;
-    }
-    button:hover { border-color: var(--accent); }
-    button.primary {
-      border-color: var(--accent);
-      background: var(--accent);
-      color: #fff;
-    }
-    button.danger {
-      color: var(--danger);
-      border-color: #efb4b4;
-      background: #fff7f7;
-    }
-    button:disabled { cursor: not-allowed; opacity: .55; }
-    input, select, textarea {
-      width: 100%;
-      min-height: 36px;
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      background: var(--surface);
-      color: var(--text);
-      padding: 7px 9px;
-      outline: none;
-    }
-    textarea {
-      min-height: 78px;
-      resize: vertical;
-    }
-    label {
-      display: block;
-      margin-bottom: 5px;
-      color: var(--muted);
-      font-size: 12px;
-    }
-    h1, h2, h3 {
-      margin: 0;
-      letter-spacing: 0;
-    }
-    .review-approval { display: inline-flex; align-items: center; gap: 8px; margin: 0; }
-    .review-approval input[type="checkbox"] { width: 16px; height: 16px; min-height: 16px; padding: 0; margin: 0; flex-shrink: 0; }
-    h1 {
-      font-size: 24px;
-      line-height: 1.2;
-    }
-    h2 { font-size: 16px; }
-    h3 { font-size: 14px; }
-    pre {
-      margin: 0;
-      max-height: 420px;
-      overflow: auto;
-      white-space: pre-wrap;
-      word-break: break-word;
-    }
-    .shell {
-      width: min(1240px, calc(100vw - 32px));
-      margin: 0 auto;
-      padding: 22px 0 36px;
-    }
-    .topbar {
-      display: flex;
-      align-items: flex-start;
-      justify-content: space-between;
-      gap: 16px;
-      margin-bottom: 16px;
-    }
-    .subtitle {
-      margin-top: 5px;
-      color: var(--muted);
-    }
-    .muted { color: var(--muted); }
-    .metrics {
-      display: grid;
-      grid-template-columns: 1.15fr repeat(3, minmax(0, .75fr));
-      gap: 10px;
-      margin-bottom: 14px;
-    }
-    .metric, .surface {
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      background: var(--surface);
-    }
-    .metric { padding: 13px; }
-    .metric-label {
-      color: var(--muted);
-      font-size: 12px;
-    }
-    .metric-value {
-      margin-top: 6px;
-      font-size: 23px;
-      font-weight: 720;
-      line-height: 1;
-    }
-    .status-row, .actions, .tags, .item-actions {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-    .status-row { margin-top: 8px; }
-    .pill {
-      display: inline-flex;
-      align-items: center;
-      min-height: 23px;
-      border: 1px solid var(--border);
-      border-radius: 999px;
-      background: var(--surface-soft);
-      color: var(--muted);
-      padding: 2px 8px;
-      font-size: 12px;
-    }
-    .pill.ok {
-      color: var(--ok);
-      border-color: #a7dfc4;
-      background: #ecfdf5;
-    }
-    .pill.warn {
-      color: var(--warn);
-      border-color: #f1c27d;
-      background: #fff7ed;
-    }
-    .pill.danger {
-      color: var(--danger);
-      border-color: #efb4b4;
-      background: #fff7f7;
-    }
-    .layout {
-      display: grid;
-      grid-template-columns: 330px minmax(0, 1fr);
-      gap: 14px;
-      align-items: start;
-    }
-    .side-stack, .content-stack, .list {
-      display: grid;
-      gap: 12px;
-    }
-    .surface { padding: 14px; }
-    .section-head {
-      display: flex;
-      justify-content: space-between;
-      gap: 12px;
-      align-items: flex-start;
-      margin-bottom: 12px;
-    }
-    .field { margin-bottom: 10px; }
-    .grid-2 {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 10px;
-    }
-    .scope-card {
-      border-left: 3px solid var(--accent);
-      padding-left: 10px;
-      overflow-wrap: anywhere;
-    }
-    .scope-key {
-      display: block;
-      color: var(--muted);
-      font-size: 12px;
-    }
-    .tabs {
-      display: flex;
-      gap: 6px;
-      border-bottom: 1px solid var(--border);
-      padding: 0 0 8px;
-      margin-bottom: 14px;
-      overflow-x: auto;
-    }
-    .tab.active {
-      color: #fff;
-      border-color: var(--accent);
-      background: var(--accent);
-    }
-    .toolbar {
-      display: grid;
-      grid-template-columns: minmax(220px, 1fr) 150px 110px;
-      gap: 10px;
-      align-items: end;
-      margin-bottom: 12px;
-    }
-    .toolbar.compact {
-      grid-template-columns: 170px 110px auto;
-    }
-    .notice, .empty, .item {
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      background: var(--surface-soft);
-      padding: 12px;
-    }
-    .empty, .notice { color: var(--muted); }
-    .error {
-      color: var(--danger);
-      border-color: #fecaca;
-      background: #fff7f7;
-    }
-    .item {
-      display: grid;
-      gap: 8px;
-      background: var(--surface);
-    }
-    .item-head {
-      display: flex;
-      justify-content: space-between;
-      gap: 12px;
-      align-items: flex-start;
-    }
-    .item-title {
-      min-width: 0;
-      overflow-wrap: anywhere;
-      font-weight: 650;
-    }
-    .item-content { overflow-wrap: anywhere; }
-    .raw {
-      display: none;
-      margin-top: 12px;
-    }
-    .raw.open { display: block; }
-    .pager {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 12px;
-      margin-top: 12px;
-    }
-    @media (max-width: 980px) {
-      .metrics, .layout, .grid-2, .toolbar, .toolbar.compact {
-        grid-template-columns: 1fr;
-      }
-      .topbar { flex-direction: column; }
+    @media (max-width: 34rem) {
+      #episodeQuery { flex-basis: 100%; }
+      #episodeStatus { flex: 1; }
+      .lb-tabs { width: 100%; }
+      .lb-tab { flex-basis: 30%; padding-inline: .25rem; min-height: 2rem; }
     }
   </style>
 </head>
-<body>
-  <div class="shell">
-    <header class="topbar">
-      <div>
-        <h1 data-i18n="title">Memory Console</h1>
-        <div class="subtitle" data-i18n="consoleSubtitle">Manage profiles, episodic memories, and maintenance records.</div>
+<body class="lb-page">
+  <main class="shell lb-stack">
+    <header class="lb-row spread">
+      <div class="lb-row">
+        <h1 class="lb-title" data-i18n="title">Memory Console</h1>
+        <span class="lb-badge" id="kbStatus"></span>
       </div>
-      <div class="actions">
-        <button id="refreshBtn" class="primary" data-i18n="refresh">Refresh</button>
-      </div>
+      <button id="refreshBtn" class="lb-button" data-i18n="refresh" disabled>Refresh</button>
     </header>
-
-    <section class="metrics">
-      <div class="metric">
-        <div class="metric-label" data-i18n="systemStatus">System Status</div>
-        <div class="status-row">
-          <span id="kbStatus" class="pill warn">-</span>
-          <span id="scopeStatus" class="pill warn">-</span>
+    <p id="status" role="status" class="lb-muted"></p>
+    <section class="scope" id="selector" aria-labelledby="selectorTitle" hidden>
+      <div class="grid" id="scopePickers">
+        <label class="lb-field"><span data-i18n="memoryKb">Memory KB</span><select id="kbSelect" class="lb-select"></select></label>
+        <label class="lb-field"><span data-i18n="memorySpace" id="selectorTitle">Memory space</span><select id="scopeSelect" class="lb-select"></select></label>
+        <label class="lb-field"><span data-i18n="speakerFilter">Speaker (profiles and search)</span><select id="speakerSelect" class="lb-select"></select></label>
+      </div>
+      <p id="scopeNote" class="caption" hidden></p>
+      <details id="scopeDetails">
+        <summary data-i18n="advancedLocation">Scope details</summary>
+        <div class="lb-stack">
+          <p id="scopeInfo" class="caption"></p>
+          <div class="grid details-row" id="deriveFields">
+            <label class="lb-field">bot_uuid<input class="lb-input" id="botUuid" autocomplete="off"></label>
+            <label class="lb-field">session_name<input class="lb-input" id="sessionName" placeholder="group_123" autocomplete="off"></label>
+            <label class="lb-field">isolation<select id="isolation" class="lb-select"><option>session</option><option>bot</option></select></label>
+            <button class="lb-button" id="deriveBtn" data-i18n="derive">Derive</button>
+          </div>
+          <div><button id="toggleRawBtn" class="lb-button" data-i18n="toggleRaw">Raw fields</button></div>
         </div>
-      </div>
-      <div class="metric">
-        <div class="metric-label" data-i18n="memorySpaces">Memory Spaces</div>
-        <div id="scopeCount" class="metric-value">-</div>
-      </div>
-      <div class="metric">
-        <div class="metric-label" data-i18n="profiles">Profiles</div>
-        <div id="profileCount" class="metric-value">-</div>
-      </div>
-      <div class="metric">
-        <div class="metric-label" data-i18n="speakers">Speakers</div>
-        <div id="speakerProfileCount" class="metric-value">-</div>
-      </div>
+      </details>
     </section>
 
-    <section class="layout">
-      <aside class="side-stack">
-        <div class="surface">
-          <div class="section-head">
-            <h2 data-i18n="memorySpace">Memory Space</h2>
-          </div>
-          <div class="field">
-            <label for="scopeSelect" data-i18n="knownScope">Known space</label>
-            <select id="scopeSelect"></select>
-          </div>
-          <div class="field">
-            <label for="speakerSelect" data-i18n="speaker">Speaker</label>
-            <select id="speakerSelect"></select>
-          </div>
-          <div class="scope-card">
-            <span class="scope-key">scope_key</span>
-            <div id="scopePreview">-</div>
-            <span class="scope-key" style="margin-top: 8px;">user_key</span>
-            <div id="userPreview">-</div>
-          </div>
-          <div class="actions" style="margin-top: 12px;">
-            <button id="loadProfileBtn" class="primary" data-i18n="loadProfiles">Load Profiles</button>
-          </div>
+    <div class="lb-tabs" role="tablist" aria-labelledby="selectorTitle" hidden>
+      <button type="button" role="tab" id="episodesButton" class="lb-tab tab" data-tab="episodes" aria-controls="episodesTab" aria-selected="true" tabindex="0" data-i18n="episodes">Episodes</button>
+      <button type="button" role="tab" id="profilesButton" class="lb-tab tab" data-tab="profiles" aria-controls="profilesTab" aria-selected="false" tabindex="-1" data-i18n="profiles">Profiles</button>
+      <button type="button" role="tab" id="injectionButton" class="lb-tab tab" data-tab="injection" aria-controls="injectionTab" aria-selected="false" tabindex="-1" data-i18n="injection">Injection</button>
+      <button type="button" role="tab" id="auditButton" class="lb-tab tab" data-tab="audit" aria-controls="auditTab" aria-selected="false" tabindex="-1" data-i18n="audit">Audit</button>
+      <button type="button" role="tab" id="exportsButton" class="lb-tab tab" data-tab="exports" aria-controls="exportsTab" aria-selected="false" tabindex="-1" data-i18n="exports">Exports</button>
+      <button type="button" role="tab" id="diagnosticsButton" class="lb-tab tab" data-tab="diagnostics" aria-controls="diagnosticsTab" aria-selected="false" tabindex="-1" data-i18n="diagnostics">Diagnostics</button>
+    </div>
+    <section id="episodesTab" class="lb-stack" role="tabpanel" aria-labelledby="episodesButton" hidden>
+      <form id="searchForm" class="toolbar">
+        <textarea class="lb-input" id="episodeQuery" rows="1" data-label="query"></textarea>
+        <select class="lb-select" id="episodeStatus" data-label="status">
+          <option value="active" data-i18n="statusActive">Active</option>
+          <option value="superseded" data-i18n="statusSuperseded">Superseded</option>
+          <option value="archived" data-i18n="statusArchived">Archived</option>
+          <option value="deleted" data-i18n="statusDeleted">Deleted</option>
+          <option value="all" data-i18n="statusAll">All</option>
+        </select>
+        <button type="button" class="lb-button" id="listEpisodesBtn" data-i18n="listEpisodes">List</button>
+        <button type="submit" class="lb-button lb-primary" id="searchEpisodesBtn" data-i18n="searchEpisodes">Search</button>
+      </form>
+      <details>
+        <summary class="caption" data-i18n="searchFilters">Search filters</summary>
+        <div class="grid">
+          <label class="lb-field"><span data-i18n="source">Source</span><input id="source" class="lb-input" autocomplete="off"></label>
+          <label class="lb-field"><span data-i18n="importanceMin">Minimum importance</span><input id="importanceMin" form="searchForm" class="lb-input" type="number" min="1" max="5"></label>
         </div>
-
-        <div class="surface">
-          <div class="section-head">
-            <h2 data-i18n="knowledgeBase">Knowledge Base</h2>
-          </div>
-          <div class="field">
-            <label for="kbSelect" data-i18n="memoryKb">Memory KB</label>
-            <select id="kbSelect"></select>
-          </div>
-          <div id="kbDetail" class="muted">-</div>
-        </div>
-
-        <div class="surface">
-          <div class="section-head">
-            <h2 data-i18n="advancedLocation">Advanced</h2>
-            <button id="toggleRawBtn" data-i18n="toggleRaw">Raw</button>
-          </div>
-          <div class="field">
-            <label for="botUuid">bot_uuid</label>
-            <input id="botUuid" autocomplete="off">
-          </div>
-          <div class="field">
-            <label for="sessionName">session_name</label>
-            <input id="sessionName" autocomplete="off" placeholder="group_123">
-          </div>
-          <div class="grid-2">
-            <div class="field">
-              <label for="isolation">isolation</label>
-              <select id="isolation">
-                <option value="session">session</option>
-                <option value="bot">bot</option>
-              </select>
-            </div>
-            <div class="field">
-              <label>&nbsp;</label>
-              <button id="deriveBtn" data-i18n="derive">Derive</button>
-            </div>
-          </div>
-          <div class="raw" id="rawFields">
-            <div class="field">
-              <label for="scopeKey">scope_key</label>
-              <input id="scopeKey" autocomplete="off">
-            </div>
-            <div class="field">
-              <label for="userKey">user_key</label>
-              <input id="userKey" autocomplete="off">
-            </div>
-            <div class="field">
-              <label for="senderId">sender_id</label>
-              <input id="senderId" autocomplete="off">
-            </div>
-            <div class="field">
-              <label for="collectionId">collection_id</label>
-              <input id="collectionId" autocomplete="off">
-            </div>
-            <div class="field">
-              <label for="embeddingModel">embedding_model_uuid</label>
-              <input id="embeddingModel" autocomplete="off">
-            </div>
-          </div>
-        </div>
-      </aside>
-
-      <main class="surface">
-        <div class="tabs">
-          <button class="tab active" data-tab="profiles" data-i18n="profiles">Profiles</button>
-          <button class="tab" data-tab="episodes" data-i18n="episodes">Episodes</button>
-          <button class="tab" data-tab="injection" data-i18n="injection">Injection</button>
-          <button class="tab" data-tab="audit" data-i18n="audit">Audit</button>
-          <button class="tab" data-tab="exports" data-i18n="exports">Export</button>
-          <button class="tab" data-tab="diagnostics" data-i18n="diagnostics">Diagnostics</button>
-        </div>
-
-        <section id="profilesTab" class="tab-panel">
-          <div id="profileOutput" class="content-stack"></div>
-        </section>
-
-        <section id="episodesTab" class="tab-panel" style="display:none;">
-          <div class="toolbar">
-            <div class="field">
-              <label for="episodeQuery" data-i18n="query">Query</label>
-              <textarea id="episodeQuery"></textarea>
-            </div>
-            <div class="field">
-              <label for="episodeStatus" data-i18n="status">Status</label>
-              <select id="episodeStatus">
-                <option value="active" data-i18n="statusActive">Active</option>
-                <option value="superseded" data-i18n="statusSuperseded">Superseded</option>
-                <option value="archived" data-i18n="statusArchived">Archived</option>
-                <option value="deleted" data-i18n="statusDeleted">Deleted</option>
-                <option value="all" data-i18n="statusAll">All</option>
-              </select>
-            </div>
-            <div class="field">
-              <label for="pageNo" data-i18n="page">Page</label>
-              <input id="pageNo" type="number" min="1" value="1">
-            </div>
-          </div>
-          <div class="grid-2">
-            <div class="field">
-              <label for="source">source</label>
-              <input id="source" autocomplete="off">
-            </div>
-            <div class="field">
-              <label for="importanceMin">importance_min</label>
-              <input id="importanceMin" type="number" min="1" max="5">
-            </div>
-          </div>
-          <div class="actions" style="margin-bottom: 12px;">
-            <button id="listEpisodesBtn" data-i18n="listEpisodes">List</button>
-            <button id="searchEpisodesBtn" class="primary" data-i18n="searchEpisodes">Search</button>
-          </div>
-          <div id="episodesOutput" class="list"></div>
-          <div id="episodesPager" class="pager" style="display:none;">
-            <button id="episodesPrev" data-i18n="prev">Prev</button>
-            <span id="episodesPageInfo" class="muted"></span>
-            <button id="episodesNext" data-i18n="next">Next</button>
-          </div>
-        </section>
-
-        <section id="injectionTab" class="tab-panel" style="display:none;">
-          <div class="actions" style="margin-bottom: 12px;">
-            <button id="loadInjectionBtn" class="primary" data-i18n="loadInjection">Load Last Injection</button>
-            <span class="muted" data-i18n="injectionHint">What memory the bot actually injected on the latest turn for this space.</span>
-          </div>
-          <div id="injectionOutput" class="content-stack"></div>
-        </section>
-
-        <section id="auditTab" class="tab-panel" style="display:none;">
-          <div class="toolbar compact">
-            <div class="field">
-              <label for="auditPage" data-i18n="page">Page</label>
-              <input id="auditPage" type="number" min="1" value="1">
-            </div>
-            <div class="field">
-              <label>&nbsp;</label>
-              <button id="loadAuditBtn" class="primary" data-i18n="loadAudit">Load Audit</button>
-            </div>
-            <div class="field">
-              <label>&nbsp;</label>
-              <button id="exportAuditBtn" data-i18n="exportAudit">Export Audit</button>
-            </div>
-          </div>
-          <div id="auditOutput" class="list"></div>
-          <div id="auditPager" class="pager" style="display:none;">
-            <button id="auditPrev" data-i18n="prev">Prev</button>
-            <span id="auditPageInfo" class="muted"></span>
-            <button id="auditNext" data-i18n="next">Next</button>
-          </div>
-        </section>
-
-        <section id="exportsTab" class="tab-panel" style="display:none;">
-          <div class="toolbar compact">
-            <div class="field">
-              <label for="exportStatus" data-i18n="episodeExportStatus">Episode status</label>
-              <select id="exportStatus">
-                <option value="active" data-i18n="statusActive">Active</option>
-                <option value="all" data-i18n="statusAll">All</option>
-                <option value="superseded" data-i18n="statusSuperseded">Superseded</option>
-                <option value="archived" data-i18n="statusArchived">Archived</option>
-                <option value="deleted" data-i18n="statusDeleted">Deleted</option>
-              </select>
-            </div>
-            <div class="field">
-              <label>&nbsp;</label>
-              <button id="exportProfilesBtn" data-i18n="exportProfiles">Export Profiles</button>
-            </div>
-            <div class="field">
-              <label>&nbsp;</label>
-              <button id="exportEpisodesBtn" class="primary" data-i18n="exportEpisodes">Export Episodes</button>
-            </div>
-          </div>
-          <div class="notice"><pre id="exportOutput"></pre></div>
-        </section>
-
-        <section id="diagnosticsTab" class="tab-panel" style="display:none;">
-          <div class="actions" style="margin-bottom: 12px;">
-            <button id="runHealthBtn" class="primary" data-i18n="runHealth">Run Health Check</button>
-            <span id="healthSummary" class="pill">-</span>
-          </div>
-          <div id="healthOutput" class="list"></div>
-          <div class="actions" style="margin-top: 16px; margin-bottom: 12px;">
-            <button id="clearFenceBtn" data-i18n="clearFence">Clear Fence</button>
-            <span id="fenceSummary" class="pill">-</span>
-            <span class="muted" data-i18n="fenceHint">An ambiguous Host write fences its memory space until it is reconciled.</span>
-          </div>
-          <div id="fenceOutput" class="list"></div>
-          <div class="section-head" style="margin-top: 16px;">
-            <h3 data-i18n="consolidationReview">Review Memory Summary</h3>
-          </div>
-          <p class="muted" data-i18n="consolidationHint">The summary is an inference, not a verified fact. Compare it with every complete source record before applying. The model and run policy are configured on the memory KB.</p>
-          <div class="actions">
-            <button id="previewConsolidationBtn" data-i18n="previewConsolidation">Preview Summary</button>
-            <label class="review-approval"><input id="reviewConsolidation" type="checkbox" disabled> <span data-i18n="consolidationReviewed">I checked the inference against the source records.</span></label>
-            <button id="applyConsolidationBtn" disabled data-i18n="applyConsolidation">Apply Reviewed Summary</button>
-          </div>
-          <div id="consolidationOutput" class="list" style="margin-top:12px;"></div>
-          <div class="section-head" style="margin-top: 16px;">
-            <h3 data-i18n="rawSummary">Raw summary</h3>
-          </div>
-          <div class="notice"><pre id="diagnosticsOutput"></pre></div>
-        </section>
-      </main>
+      </details>
+      <p class="caption" id="episodeMode" hidden></p>
+      <div id="episodesOutput" class="records" aria-live="polite"></div>
+      <div id="episodesPager" class="pager lb-row" hidden>
+        <button class="lb-button" id="episodesPrev" data-i18n="prev">Prev</button>
+        <input id="pageNo" class="lb-input page-number" type="number" min="1" value="1" data-label="page">
+        <span id="episodesPageInfo" class="muted"></span>
+        <button class="lb-button" id="episodesNext" data-i18n="next">Next</button>
+      </div>
     </section>
-  </div>
-
+    <section id="profilesTab" class="lb-stack" role="tabpanel" aria-labelledby="profilesButton" hidden>
+      <div class="lb-row"><button id="loadProfileBtn" class="lb-button" data-i18n="loadProfiles">Load profiles</button></div>
+      <div id="profileOutput" class="grid" aria-live="polite"></div>
+    </section>
+    <section id="injectionTab" class="lb-stack" role="tabpanel" aria-labelledby="injectionButton" hidden>
+      <div class="lb-row">
+        <button id="loadInjectionBtn" class="lb-button" data-i18n="loadInjection">Load last injection</button>
+        <span class="muted" data-i18n="injectionHint"></span>
+      </div>
+      <div id="injectionOutput" class="records" aria-live="polite"></div>
+    </section>
+    <section id="auditTab" class="lb-stack" role="tabpanel" aria-labelledby="auditButton" hidden>
+      <div class="lb-row">
+        <button id="loadAuditBtn" class="lb-button" data-i18n="loadAudit">Load audit</button>
+        <button id="exportAuditBtn" class="lb-button" data-i18n="exportAudit">Export audit</button>
+      </div>
+      <div id="auditOutput" class="records" aria-live="polite"></div>
+      <div id="auditPager" class="pager lb-row" hidden>
+        <button class="lb-button" id="auditPrev" data-i18n="prev">Prev</button>
+        <input id="auditPage" class="lb-input page-number" type="number" min="1" value="1" data-label="page">
+        <span id="auditPageInfo" class="muted"></span>
+        <button class="lb-button" id="auditNext" data-i18n="next">Next</button>
+      </div>
+    </section>
+    <section id="exportsTab" class="lb-stack" role="tabpanel" aria-labelledby="exportsButton" hidden>
+      <div class="lb-row">
+        <select class="lb-select" id="exportStatus" data-label="episodeExportStatus">
+          <option value="active" data-i18n="statusActive">Active</option>
+          <option value="all" data-i18n="statusAll">All</option>
+          <option value="superseded" data-i18n="statusSuperseded">Superseded</option>
+          <option value="archived" data-i18n="statusArchived">Archived</option>
+          <option value="deleted" data-i18n="statusDeleted">Deleted</option>
+        </select>
+        <button id="exportEpisodesBtn" class="lb-button lb-primary" data-i18n="exportEpisodes">Export episodes</button>
+        <button id="exportProfilesBtn" class="lb-button" data-i18n="exportProfiles">Export profiles</button>
+      </div>
+      <p id="exportLabel" role="status" class="lb-muted"></p>
+      <pre id="exportOutput" tabindex="0"></pre>
+    </section>
+    <section id="diagnosticsTab" role="tabpanel" aria-labelledby="diagnosticsButton" class="diagnostics" hidden>
+      <section class="lb-card lb-stack">
+        <div class="lb-row">
+          <button id="runHealthBtn" class="lb-button" data-i18n="runHealth">Run health check</button>
+          <span id="healthSummary" hidden></span>
+        </div>
+        <div id="healthOutput" class="list" aria-live="polite"></div>
+      </section>
+      <section class="lb-card lb-stack">
+        <div class="lb-row">
+          <span id="fenceSummary" class="lb-badge"></span>
+          <button id="clearFenceBtn" class="lb-button" data-i18n="clearFence">Clear fence</button>
+        </div>
+        <p class="lb-muted" data-i18n="fenceHint"></p>
+        <div id="fenceOutput" class="list"></div>
+      </section>
+      <section class="lb-card lb-stack">
+        <h3 data-i18n="consolidationReview">Review memory summary</h3>
+        <p class="lb-muted" data-i18n="consolidationHint"></p>
+        <div><button class="lb-button" id="previewConsolidationBtn" data-i18n="previewConsolidation">Preview summary</button></div>
+        <div id="consolidationOutput" class="list" aria-live="polite"></div>
+        <label class="lb-row"><input id="reviewConsolidation" type="checkbox" disabled> <span data-i18n="consolidationReviewed"></span></label>
+        <div><button class="lb-button lb-primary" id="applyConsolidationBtn" disabled data-i18n="applyConsolidation">Apply reviewed summary</button></div>
+      </section>
+      <details class="lb-card" id="rawSummary">
+        <summary data-i18n="rawSummary">Raw summary</summary>
+        <pre id="diagnosticsOutput"></pre>
+      </details>
+    </section>
+  </main>
+  <dialog class="lb-dialog" id="rawDialog" aria-labelledby="rawTitle">
+    <form method="dialog" id="rawFields" class="lb-stack">
+      <h2 id="rawTitle" class="lb-title" data-i18n="toggleRaw">Raw fields</h2>
+      <label class="lb-field">scope_key<input class="lb-input" id="scopeKey" autocomplete="off"></label>
+      <label class="lb-field">user_key<input class="lb-input" id="userKey" autocomplete="off"></label>
+      <label class="lb-field">sender_id<input class="lb-input" id="senderId" autocomplete="off"></label>
+      <label class="lb-field">collection_id<input class="lb-input" id="collectionId" autocomplete="off"></label>
+      <label class="lb-field">embedding_model_uuid<input class="lb-input" id="embeddingModel" autocomplete="off"></label>
+      <div class="lb-row actions">
+        <button class="lb-button" value="cancel" data-i18n="cancel">Cancel</button>
+        <button class="lb-button lb-primary" value="apply" id="applyRawBtn" data-i18n="applyScope">Apply scope</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog class="lb-dialog" id="confirmation" aria-labelledby="confirmationTitle" aria-describedby="detail">
+    <form method="dialog" class="lb-stack">
+      <h2 class="lb-title" id="confirmationTitle"></h2>
+      <p id="detail"></p>
+      <div class="lb-row actions">
+        <button value="cancel" class="lb-button" autofocus data-i18n="cancel">Cancel</button>
+        <button value="confirm" class="lb-button lb-danger" id="confirmAction"></button>
+      </div>
+    </form>
+  </dialog>
+  <!-- Generated by plugins/scripts/sync_page_i18n.py. Edit i18n/*.json. -->
+  <script type="application/json" id="pageMessages">
+{
+  "en_US": {
+    "title": "Memory Console",
+    "refresh": "Refresh",
+    "memoryKb": "Memory KB",
+    "memorySpaces": "Memory Spaces",
+    "memorySpace": "Memory Space",
+    "profiles": "Profiles",
+    "speakers": "Speakers",
+    "speaker": "Speaker",
+    "derive": "Derive",
+    "episodes": "Episodes",
+    "injection": "Injection",
+    "audit": "Audit",
+    "exports": "Export",
+    "diagnostics": "Diagnostics",
+    "loadProfiles": "Load Profiles",
+    "query": "Search episodic memories",
+    "status": "Status",
+    "page": "Page",
+    "prev": "Prev",
+    "next": "Next",
+    "listEpisodes": "List",
+    "searchEpisodes": "Search",
+    "runHealth": "Run Health Check",
+    "rawSummary": "Raw summary",
+    "loadInjection": "Load Last Injection",
+    "injectionHint": "What memory the bot actually injected on the latest turn for this space.",
+    "injectedEpisodes": "Recalled Episodes",
+    "noInjection": "No injection has been recorded for this space yet.",
+    "injectedYes": "Injected into prompt",
+    "injectedNo": "Nothing injected",
+    "clearFence": "Clear Fence",
+    "fenceHint": "An ambiguous Host write fences its memory space until it is reconciled.",
+    "fenceCleared": "Fence cleared for the selected memory space.",
+    "fenceRequired": "Select a memory space or knowledge base first.",
+    "noFences": "No fenced space",
+    "fencedSpaces": "fenced",
+    "pageInfo": "Page {page} / {pages}",
+    "exportProfiles": "Export Profiles",
+    "exportEpisodes": "Export Episodes",
+    "exportAudit": "Export Audit",
+    "loadAudit": "Load Audit",
+    "episodeExportStatus": "Episode status",
+    "advancedLocation": "Scope details",
+    "toggleRaw": "Raw",
+    "empty": "No data",
+    "noScope": "No memory space selected.",
+    "noKb": "Create a knowledge base using LongTermMemory under Knowledge to list episodes.",
+    "deriveFirst": "Choose a memory space, or open Scope details and derive one from a session name.",
+    "queryRequired": "Enter a search query.",
+    "delete": "Delete",
+    "archive": "Archive",
+    "restore": "Restore",
+    "confirmDelete": "Permanently delete this episode?",
+    "kbReady": "KB configured",
+    "kbMissing": "No memory KB",
+    "allSpeakers": "All speakers",
+    "noEmbedding": "embedding_model_uuid is required.",
+    "total": "total",
+    "statusActive": "Active",
+    "statusSuperseded": "Superseded",
+    "statusArchived": "Archived",
+    "statusDeleted": "Deleted",
+    "statusAll": "All",
+    "Session Profile": "Session Profile",
+    "Speaker Profile": "Speaker Profile",
+    "Name": "Name",
+    "Traits": "Traits",
+    "Preferences": "Preferences",
+    "Notes": "Notes",
+    "Updated": "Updated",
+    "consolidationReview": "Review Memory Summary",
+    "consolidationHint": "The summary is an inference, not a verified fact. Compare it with every complete source record before applying. The model and run policy are configured on the memory KB.",
+    "previewConsolidation": "Preview Summary",
+    "consolidationReviewed": "I checked the inference against the source records.",
+    "applyConsolidation": "Apply Reviewed Summary",
+    "consolidationLoading": "Generating a proposal for review...",
+    "consolidationInference": "Inferred summary — verify against the sources",
+    "consolidationSources": "Complete source records",
+    "consolidationApplied": "Reviewed summary applied. Source records remain available.",
+    "consolidationUnavailable": "No reviewable summary proposal is available. Check the KB configuration and risk notes.",
+    "consolidationApplying": "Applying reviewed summary...",
+    "applyScope": "Apply scope",
+    "speakerFilter": "Speaker (profiles and search)",
+    "pageUnknown": "Page {page}",
+    "failed": "Could not load data. Try again.",
+    "loading": "Loading…",
+    "cancel": "Cancel",
+    "details": "Record details",
+    "importance": "Importance",
+    "importanceMin": "Minimum importance",
+    "source": "Source",
+    "searchFilters": "Search filters",
+    "blocks": "blocks",
+    "chars": "characters",
+    "notFound": "This episode no longer exists.",
+    "deleted": "Episode deleted.",
+    "updated": "Episode status updated.",
+    "results": "Search results",
+    "episodeScope": "Episode scope"
+  },
+  "zh_Hans": {
+    "title": "记忆控制台",
+    "refresh": "刷新",
+    "memoryKb": "记忆知识库",
+    "memorySpaces": "记忆空间",
+    "memorySpace": "记忆空间",
+    "profiles": "画像",
+    "speakers": "说话人",
+    "speaker": "说话人",
+    "derive": "推导",
+    "episodes": "情景记忆",
+    "injection": "注入快照",
+    "audit": "审计",
+    "exports": "导出",
+    "diagnostics": "诊断",
+    "loadProfiles": "加载画像",
+    "query": "搜索情景记忆",
+    "status": "状态",
+    "page": "页码",
+    "prev": "上一页",
+    "next": "下一页",
+    "listEpisodes": "列表",
+    "searchEpisodes": "搜索",
+    "runHealth": "运行健康检查",
+    "rawSummary": "原始概要",
+    "loadInjection": "加载最近注入",
+    "injectionHint": "展示该空间最近一轮机器人实际注入的记忆内容。",
+    "injectedEpisodes": "召回的情景记忆",
+    "noInjection": "该空间还没有记录过注入快照。",
+    "injectedYes": "已注入到提示词",
+    "injectedNo": "未注入任何内容",
+    "clearFence": "解除栅栏",
+    "fenceHint": "Host 写入结果未知时，该记忆空间会被锁定，需人工对账后才能继续写入。",
+    "fenceCleared": "已解除所选记忆空间的栅栏。",
+    "fenceRequired": "请先选择记忆空间或知识库。",
+    "noFences": "无待对账空间",
+    "fencedSpaces": "个空间待对账",
+    "pageInfo": "第 {page} / {pages} 页",
+    "exportProfiles": "导出画像",
+    "exportEpisodes": "导出情景记忆",
+    "exportAudit": "导出审计",
+    "loadAudit": "加载审计",
+    "episodeExportStatus": "情景记忆状态",
+    "advancedLocation": "范围详情",
+    "toggleRaw": "原始字段",
+    "empty": "暂无数据",
+    "noScope": "还没有选择记忆空间。",
+    "noKb": "暂无记忆知识库。请先在「知识库」中使用 LongTermMemory 创建知识库。",
+    "deriveFirst": "暂无可用的记忆空间。请选择已有空间，或打开「范围详情」填写会话名并推导。",
+    "queryRequired": "请输入搜索内容。",
+    "delete": "删除",
+    "archive": "归档",
+    "restore": "恢复",
+    "confirmDelete": "确定永久删除这条情景记忆？",
+    "kbReady": "知识库已配置",
+    "kbMissing": "未配置知识库",
+    "allSpeakers": "全部说话人",
+    "noEmbedding": "需要 embedding_model_uuid。",
+    "total": "条",
+    "statusActive": "活跃",
+    "statusSuperseded": "已替代",
+    "statusArchived": "已归档",
+    "statusDeleted": "已删除",
+    "statusAll": "全部",
+    "Session Profile": "会话画像",
+    "Speaker Profile": "说话人画像",
+    "Name": "名称",
+    "Traits": "特征",
+    "Preferences": "偏好",
+    "Notes": "备注",
+    "Updated": "更新时间",
+    "consolidationReview": "审核记忆摘要",
+    "consolidationHint": "摘要是推断，不是已核实事实。应用前请逐条核对完整来源。模型和执行开关在记忆知识库中配置。",
+    "previewConsolidation": "预览摘要",
+    "consolidationReviewed": "我已将推断摘要与来源记录核对。",
+    "applyConsolidation": "应用已审核摘要",
+    "consolidationLoading": "正在生成待审核提案……",
+    "consolidationInference": "推断摘要——请与来源核对",
+    "consolidationSources": "完整来源记录",
+    "consolidationApplied": "已应用审核后的摘要，来源记录仍保留。",
+    "consolidationUnavailable": "没有可审核的摘要提案。请检查知识库配置与风险说明。",
+    "consolidationApplying": "正在应用已审核摘要……",
+    "applyScope": "应用范围",
+    "speakerFilter": "说话人（画像与搜索）",
+    "pageUnknown": "第 {page} 页",
+    "failed": "加载失败，请重试。",
+    "loading": "加载中…",
+    "cancel": "取消",
+    "details": "记录详情",
+    "importance": "重要性",
+    "importanceMin": "最低重要性",
+    "source": "来源",
+    "searchFilters": "搜索筛选",
+    "blocks": "个片段",
+    "chars": "字符",
+    "notFound": "这条情景记忆已不存在。",
+    "deleted": "已删除情景记忆。",
+    "updated": "已更新情景记忆状态。",
+    "results": "搜索结果",
+    "episodeScope": "情景记忆范围"
+  }
+}
+</script>
   <script src="/api/v1/plugins/_sdk/page-sdk.js"></script>
   <script>
-    const $ = (id) => document.getElementById(id);
+    const $ = id => document.getElementById(id);
     const EPISODE_STATUSES = ['active', 'superseded', 'archived', 'deleted'];
     let summary = null;
-    let lastEpisodeMode = 'list';
+    let selectedSpace = null;
+    let activeTab = 'episodes';
+    let lastSearch = null;
     let consolidationProposal = null;
     let consolidationEpoch = 0;
+    let text = {};
+    let scopeVersion = 0;
+    const requests = new Map();
 
-    const text = {
-      consolidationLoading: 'Generating a proposal for review...',
-      consolidationApplying: 'Applying reviewed summary...',
-      consolidationInference: 'Inferred summary — verify against the sources',
-      consolidationSources: 'Complete source records',
-      consolidationApplied: 'Reviewed summary applied. Source records remain available.',
-      consolidationUnavailable: 'No reviewable summary proposal is available. Check the KB configuration and risk notes.',
-      empty: 'No data',
-      noScope: 'No memory space selected.',
-      noKb: 'No memory knowledge base is configured.',
-      deriveFirst: 'Choose a known memory space or derive one from session_name.',
-      queryRequired: 'Enter a search query.',
-      delete: 'Delete',
-      archive: 'Archive',
-      restore: 'Restore',
-      confirmDelete: 'Permanently delete this episode?',
-      kbReady: 'KB configured',
-      kbMissing: 'KB missing',
-      scopeReady: 'Space selected',
-      scopeMissing: 'No space',
-      allSpeakers: 'Session profile',
-      noEmbedding: 'embedding_model_uuid is required.',
-      total: 'total',
-      copiedJson: 'JSON exported below.',
-      healthRunning: 'Running health check...',
-      noInjection: 'No injection has been recorded for this space yet.',
-      injectionLoading: 'Loading last injection...',
-      injectedYes: 'Injected into prompt',
-      injectedNo: 'Nothing injected',
-      clearFence: 'Clear Fence',
-      fenceHint: 'An ambiguous Host write fences its memory space until it is reconciled.',
-      fenceCleared: 'Fence cleared for the selected memory space.',
-      fenceRequired: 'Select a memory space or knowledge base first.',
-      noFences: 'No fenced space',
-      fencedSpaces: 'fenced',
-      pageInfo: 'Page {page} / {pages}',
-    };
-
-    function syncText() {
-      Object.keys(text).forEach((key) => {
-        text[key] = langbot.t(key, text[key]);
+    // Blob documents cannot resolve the SDK's relative i18n directory.
+    function localize() {
+      const messages = JSON.parse($('pageMessages').textContent);
+      const chinese = /^zh(?:-|_|$)/i.test(langbot.language);
+      text = chinese ? messages.zh_Hans : messages.en_US;
+      document.documentElement.lang = chinese ? 'zh-Hans' : 'en';
+      document.querySelectorAll('[data-i18n]').forEach(el => {
+        el.textContent = text[el.dataset.i18n];
       });
+      document.querySelectorAll('[data-label]').forEach(el => {
+        el.setAttribute('aria-label', text[el.dataset.label]);
+      });
+      $('episodeQuery').placeholder = text.query;
     }
-    function value(id) { return $(id).value.trim(); }
-    function setValue(id, next) { $(id).value = next || ''; }
+
+    // While the dialog is open, in-flight reads must still see the committed keys.
+    function value(id) {
+      const el = $(id);
+      return (el.form === $('rawFields') ? el.defaultValue : el.value).trim();
+    }
+    function setValue(id, next) {
+      const el = $(id);
+      el.value = next || '';
+      if (el.form === $('rawFields')) el.defaultValue = el.value;
+    }
     function numeric(id, fallback) {
       const parsed = Number.parseInt($(id).value, 10);
       return Number.isFinite(parsed) ? parsed : fallback;
@@ -599,44 +515,70 @@
         .replaceAll("'", '&#039;');
     }
     function readableError(err) {
-      if (!err) return 'Unknown error';
-      if (typeof err === 'string') return err;
-      if (err.message && err.message !== '[object Object]') return err.message;
-      try { return JSON.stringify(err, null, 2); } catch (_) { return String(err); }
+      const message = typeof err === 'string' ? err : err?.message;
+      return message && message !== '[object Object]' ? message : text.failed;
     }
+
     function renderNotice(target, message, isError) {
-      target.innerHTML = '<div class="' + (isError ? 'notice error' : 'empty') + '">' + escapeHtml(message) + '</div>';
+      target.replaceChildren();
+      const notice = document.createElement('div');
+      notice.className = isError ? 'notice error' : 'lb-empty';
+      notice.setAttribute('role', isError ? 'alert' : 'status');
+      notice.textContent = message;
+      target.append(notice);
     }
     function renderError(target, err) { renderNotice(target, readableError(err), true); }
-    async function api(endpoint, body, method) {
+    function api(endpoint, body, method) {
       return langbot.api(endpoint, body || null, method || 'POST');
     }
 
-    function renderPager(pagerId, infoId, data, reload) {
-      const pager = $(pagerId);
-      const total = Number(data.total);
-      const pageSize = Number(data.page_size) || 10;
-      const page = Number(data.page) || 1;
-      if (!Number.isFinite(total) || total < 0) {
-        pager.style.display = 'none';
-        return;
+    // Only the latest request for a panel can replace its content. Changing
+    // scope invalidates every panel, including ones that are currently hidden.
+    async function loadPanel(id, endpoint, body, render) {
+      const target = $(id);
+      const token = Symbol();
+      requests.set(id, token);
+      const loading = document.createElement('span');
+      loading.className = 'lb-loading';
+      loading.setAttribute('role', 'status');
+      loading.textContent = text.loading;
+      target.replaceChildren(loading);
+      try {
+        const data = await api(endpoint, body);
+        if (requests.get(id) === token) render(data);
+      } catch (err) {
+        if (requests.get(id) === token) renderError(target, err);
       }
-      const pages = Math.max(1, Math.ceil(total / pageSize));
-      pager.style.display = pages > 1 ? 'flex' : 'none';
-      $(infoId).textContent = text.pageInfo.replace('{page}', page).replace('{pages}', pages)
-        + ' · ' + total + ' ' + text.total;
-      const prev = pager.querySelector('button:first-child');
-      const next = pager.querySelector('button:last-child');
+    }
+
+    function renderPager(kind, data, reload) {
+      const pager = $(kind + 'Pager');
+      const page = Number(data.page) || 1;
+      const total = data.total ?? -1;
+      const pages = total < 0 ? null : Math.max(1, Math.ceil(total / (data.page_size || 10)));
+      const more = pages == null ? data.has_more : page < pages;
+      pager.hidden = page === 1 && !more;
+      const input = $(kind === 'episodes' ? 'pageNo' : 'auditPage');
+      input.value = page;
+      input.max = pages || 100000;
+      $(kind + 'PageInfo').textContent = pages == null
+        ? text.pageUnknown.replace('{page}', page)
+        : text.pageInfo.replace('{page}', page).replace('{pages}', pages) + ' · ' + total + ' ' + text.total;
+      const prev = $(kind + 'Prev'), next = $(kind + 'Next');
       prev.disabled = page <= 1;
-      next.disabled = page >= pages;
-      prev.onclick = () => { if (page > 1) reload(page - 1); };
-      next.onclick = () => { if (page < pages) reload(page + 1); };
+      next.disabled = !more;
+      prev.onclick = () => reload(page - 1);
+      next.onclick = () => reload(page + 1);
+      input.onchange = () => {
+        if (input.value && input.checkValidity()) reload(input.valueAsNumber);
+        else input.value = page;
+      };
     }
 
     function statusClassOf(status) {
-      if (status === 'OK') return 'ok';
-      if (status === 'ERROR') return 'danger';
-      return 'warn';
+      if (status === 'OK') return 'lb-success';
+      if (status === 'ERROR') return 'lb-danger';
+      return 'lb-warning';
     }
 
     function selectedScope() {
@@ -660,7 +602,7 @@
     function requireScope(target) {
       const scope = selectedScope();
       if (!scope.scopeKey || !scope.userKey) {
-        renderNotice(target, text.deriveFirst, true);
+        renderNotice(target, text.deriveFirst, false);
         return null;
       }
       return scope;
@@ -668,7 +610,7 @@
     function requireKb(target, needEmbedding) {
       const kb = selectedKb();
       if (!kb.collectionId) {
-        renderNotice(target, text.noKb, true);
+        renderNotice(target, text.noKb, false);
         return null;
       }
       if (needEmbedding && !kb.embeddingModel) {
@@ -677,36 +619,34 @@
       }
       return kb;
     }
-    function setStatus(el, ok, label) {
-      el.textContent = label;
-      el.classList.toggle('ok', ok);
-      el.classList.toggle('warn', !ok);
+    function setStatus(message, error = false) {
+      $('status').className = error ? 'error' : 'lb-muted';
+      $('status').textContent = message;
     }
 
-    function renderSummary(data) {
-      summary = data;
-      const kbEntries = data.kb_entries || [];
-      const scopes = data.scopes || [];
-      $('scopeCount').textContent = scopes.length;
-      $('profileCount').textContent = data.profile_key_count;
-      $('speakerProfileCount').textContent = data.speaker_profile_count;
-      setStatus($('kbStatus'), kbEntries.length > 0, kbEntries.length > 0 ? text.kbReady : text.kbMissing);
-      setStatus($('scopeStatus'), scopes.length > 0, scopes.length > 0 ? text.scopeReady : text.scopeMissing);
-      renderKb(kbEntries);
-      renderScopeOptions(scopes);
-      renderFences(data.fences || []);
-      $('diagnosticsOutput').textContent = JSON.stringify(data, null, 2);
+    function confirmAction(title, label, detail, action) {
+      const dialog = $('confirmation');
+      const version = scopeVersion;
+      $('confirmationTitle').textContent = title;
+      $('confirmAction').textContent = label;
+      $('detail').textContent = detail;
+      dialog.returnValue = '';
+      dialog.onclose = () => {
+        if (dialog.returnValue === 'confirm' && version === scopeVersion) action();
+      };
+      dialog.showModal();
     }
 
     function renderFences(fences) {
       const pill = $('fenceSummary');
+      $('clearFenceBtn').disabled = fences.length === 0;
       if (!fences.length) {
-        pill.className = 'pill ok';
+        pill.className = 'lb-badge lb-success';
         pill.textContent = text.noFences;
         $('fenceOutput').innerHTML = '';
         return;
       }
-      pill.className = 'pill danger';
+      pill.className = 'lb-badge lb-danger';
       pill.textContent = fences.length + ' ' + text.fencedSpaces;
       $('fenceOutput').innerHTML = fences.map((fence) => (
         '<article class="item"><div class="item-head">'
@@ -715,283 +655,273 @@
       )).join('');
     }
 
-    async function clearFence() {
-      const target = $('fenceOutput');
-      const scope = selectedScope();
-      const kb = selectedKb();
+    function clearFence() {
       const body = {};
-      if (scope.scopeKey) body.scope_key = scope.scopeKey;
-      if (kb.collectionId) body.collection_id = kb.collectionId;
-      if (!body.scope_key && !body.collection_id) {
-        renderNotice(target, text.fenceRequired, true);
-        return;
-      }
-      $('clearFenceBtn').disabled = true;
-      try {
-        const data = await api('/fences/clear', body);
-        // The refreshed summary re-renders the fence list, so re-state the
-        // acknowledgment after it.
-        await refresh();
-        renderNotice(target, text.fenceCleared + ' ' + (data.cleared || []).join(', '), false);
-      } catch (err) {
-        renderError(target, err);
-      } finally {
-        $('clearFenceBtn').disabled = false;
-      }
+      if (value('scopeKey')) body.scope_key = value('scopeKey');
+      if (value('collectionId')) body.collection_id = value('collectionId');
+      if (!body.scope_key && !body.collection_id) return setStatus(text.fenceRequired, true);
+      confirmAction(text.clearFence, text.clearFence, text.fenceHint + '\n' + Object.values(body).join(' · '), async () => {
+        const version = scopeVersion;
+        $('clearFenceBtn').disabled = true;
+        try {
+          const result = await api('/fences/clear', body);
+          if (version === scopeVersion) await refresh(text.fenceCleared + ' ' + result.cleared.join(', '));
+        } catch (err) {
+          if (version === scopeVersion) setStatus(readableError(err), true);
+        } finally {
+          $('clearFenceBtn').disabled = !summary?.fences?.length;
+        }
+      });
     }
 
-    function renderKb(entries) {
-      const select = $('kbSelect');
-      const current = value('collectionId');
-      select.innerHTML = entries.length
-        ? entries.map((kb, index) => '<option value="' + index + '">' + escapeHtml(kb.id) + '</option>').join('')
-        : '<option value="">' + text.noKb + '</option>';
-      if (!entries.length) {
-        setValue('collectionId', '');
-        setValue('embeddingModel', '');
-        $('kbDetail').textContent = text.noKb;
-        return;
+    function invalidate() {
+      scopeVersion++;
+      requests.clear();
+      clearConsolidation();
+      if ($('confirmation').open) $('confirmation').close('cancel');
+      if ($('rawDialog').open) $('rawDialog').close('cancel');
+      for (const id of ['episodesOutput', 'profileOutput', 'injectionOutput', 'auditOutput',
+                        'exportOutput', 'exportLabel', 'healthOutput', 'healthSummary']) {
+        $(id).replaceChildren();
       }
-      const selectedIndex = Math.max(0, entries.findIndex((kb) => kb.id === current));
-      select.value = String(selectedIndex);
-      applyKb(entries[selectedIndex]);
+      $('healthSummary').hidden = true;
+      $('episodeMode').hidden = true;
+      $('episodesPager').hidden = $('auditPager').hidden = true;
+      $('pageNo').value = $('auditPage').value = 1;
+      setStatus('');
+    }
+
+    function renderSpace() {
+      const select = $('scopeSelect');
+      const scopes = summary.scopes || [];
+      select.replaceChildren(...scopes.map((scope, i) => new Option(scope.scope_key, i)));
+      const index = scopes.findIndex(s => s.scope_key === selectedSpace?.scope_key);
+      if (index < 0) select.add(new Option(selectedSpace?.scope_key || text.noScope, ''));
+      select.value = index < 0 ? '' : String(index);
+      const speakers = selectedSpace?.speaker_ids || [];
+      const speaker = value('senderId');
+      $('speakerSelect').replaceChildren(new Option(text.allSpeakers, ''),
+        ...speakers.map(id => new Option(id, id)));
+      if (speaker && !speakers.includes(speaker)) $('speakerSelect').add(new Option(speaker, speaker));
+      $('speakerSelect').value = speaker;
+    }
+
+    function applySpace(space, preserveSpeaker = false) {
+      selectedSpace = space;
+      const kb = summary.kb_entries?.[value('kbSelect')];
+      // The derivation form is a draft, not the isolation of a known space.
+      const isolation = space?.manual ? space.isolation : kb?.isolation;
+      setValue('isolation', isolation || 'session');
+      setValue('scopeKey', space?.scope_key);
+      setValue('userKey', space?.user_keys?.[isolation] ?? space?.user_key ?? space?.scope_key);
+      const note = $('scopeNote');
+      note.hidden = !value('userKey') || value('userKey') === value('scopeKey');
+      note.textContent = text.episodeScope + ' · ' + value('userKey');
+      if (!preserveSpeaker) setValue('senderId', '');
+      renderSpace();
     }
 
     function applyKb(kb) {
-      if (!kb) return;
-      clearConsolidation();
-      setValue('collectionId', kb.id || '');
-      setValue('embeddingModel', kb.embedding_model_uuid || '');
-      setValue('isolation', kb.isolation || 'session');
-      $('kbDetail').innerHTML = '<span class="pill ok">' + escapeHtml(kb.isolation || 'session') + '</span> '
-        + escapeHtml(kb.embedding_model_uuid || '-');
+      setValue('collectionId', kb?.id);
+      setValue('embeddingModel', kb?.embedding_model_uuid);
+      setValue('isolation', kb?.isolation || 'session');
     }
 
-    function renderScopeOptions(scopes) {
-      const scopeSelect = $('scopeSelect');
-      const currentScope = value('scopeKey');
-      scopeSelect.innerHTML = scopes.length
-        ? scopes.map((scope, index) => '<option value="' + index + '">' + escapeHtml(scope.scope_key) + '</option>').join('')
-        : '<option value="">' + text.noScope + '</option>';
-      if (scopes.length) {
-        const selectedIndex = Math.max(0, scopes.findIndex((scope) => scope.scope_key === currentScope));
-        scopeSelect.value = String(selectedIndex);
-        applyScope(scopes[selectedIndex]);
-      } else {
-        if (!currentScope) {
-          setValue('scopeKey', '');
-          setValue('userKey', '');
-          setValue('senderId', '');
-        }
-        updateScopePreview();
-        renderNotice($('profileOutput'), text.deriveFirst, false);
-      }
+    function renderSummary(data) {
+      summary = data;
+      const entries = data.kb_entries || [];
+      const index = Math.max(0, entries.findIndex(kb => kb.id === value('collectionId')));
+      $('kbSelect').replaceChildren(...entries.map((kb, i) => new Option(kb.id, i)));
+      if (!entries.length) $('kbSelect').add(new Option(text.kbMissing, ''));
+      $('kbSelect').selectedIndex = index;
+      applyKb(entries[index]);
+      const scopes = data.scopes || [];
+      const current = scopes.find(s => s.scope_key === value('scopeKey'));
+      const space = current || (selectedSpace?.manual ? selectedSpace : scopes[0]);
+      applySpace(space, space?.scope_key === value('scopeKey'));
+      $('scopeInfo').textContent = [
+        text.memorySpaces + ' ' + scopes.length, text.profiles + ' ' + (data.profile_key_count ?? 0),
+        text.speakers + ' ' + (data.speaker_profile_count ?? 0)
+      ].join(' · ');
+      renderFences(data.fences || []);
+      $('diagnosticsOutput').textContent = $('rawSummary').open ? JSON.stringify(data, null, 2) : '';
     }
 
-    function applyScope(scope) {
-      setValue('scopeKey', scope.scope_key || '');
-      setValue('userKey', scope.user_key || scope.scope_key || '');
-      const speakerSelect = $('speakerSelect');
-      const speakers = scope.speaker_ids || [];
-      speakerSelect.innerHTML = '<option value="">' + text.allSpeakers + '</option>'
-        + speakers.map((speaker) => '<option value="' + escapeHtml(speaker) + '">' + escapeHtml(speaker) + '</option>').join('');
-      setValue('senderId', speakerSelect.value || '');
-      updateScopePreview();
-    }
-
-    function updateScopePreview() {
-      clearConsolidation();
-      $('scopePreview').textContent = value('scopeKey') || '-';
-      $('userPreview').textContent = value('userKey') || '-';
-    }
-
-    async function refresh() {
+    async function refresh(message = '') {
+      invalidate();
+      const version = scopeVersion;
       $('refreshBtn').disabled = true;
+      $('selector').hidden = true;
+      $('kbStatus').hidden = true;
+      document.querySelector('[role=tablist]').hidden = true;
+      $(activeTab + 'Tab').hidden = true;
+      setStatus(text.loading);
       try {
-        renderSummary(await langbot.api('/summary', null, 'GET'));
+        const data = await api('/summary', null, 'GET');
+        if (scopeVersion !== version) return;
+        const previousScope = consolidationKey();
+        renderSummary(data);
+        if (previousScope !== consolidationKey()) clearSearch();
+        $('selector').hidden = false;
+        $('kbStatus').hidden = false;
+        document.querySelector('[role=tablist]').hidden = false;
+        $(activeTab + 'Tab').hidden = false;
+        setStatus(message);
+        loadActive();
       } catch (err) {
-        renderError($('profileOutput'), err);
+        if (scopeVersion === version) setStatus(readableError(err), true);
       } finally {
-        $('refreshBtn').disabled = false;
+        if (scopeVersion === version) $('refreshBtn').disabled = false;
       }
+    }
+
+    function clearSearch() {
+      lastSearch = null;
+      for (const id of ['episodeQuery', 'source', 'importanceMin']) setValue(id, '');
+    }
+
+    function scopeChanged(preserveSearch = false) {
+      invalidate();
+      if (!preserveSearch) clearSearch();
+      loadActive();
     }
 
     async function deriveScope() {
+      const version = scopeVersion;
+      $('deriveBtn').disabled = true;
       try {
         const result = await api('/derive-scope', {
-          bot_uuid: value('botUuid'),
-          session_name: value('sessionName'),
-          isolation: value('isolation'),
+          bot_uuid: value('botUuid'), session_name: value('sessionName'), isolation: value('isolation'),
         });
-        setValue('scopeKey', result.session_key);
-        setValue('userKey', result.user_key);
-        updateScopePreview();
-        await loadProfile();
+        if (scopeVersion !== version) return;
+        applySpace({ ...result, scope_key: result.session_key, manual: true });
+        scopeChanged();
       } catch (err) {
-        renderError($('profileOutput'), err);
+        if (scopeVersion === version) setStatus(readableError(err), true);
+      } finally {
+        $('deriveBtn').disabled = false;
       }
+    }
+
+    function loadProfile() {
+      const scope = requireScope($('profileOutput'));
+      if (!scope) return;
+      return loadPanel('profileOutput', '/profile', { scope_key: scope.scopeKey, sender_id: scope.senderId }, data => {
+        $('profileOutput').innerHTML = profilePanel('Session Profile', data.session_profile)
+          + profilePanel('Speaker Profile', data.speaker_profile);
+      });
     }
 
     function profilePanel(title, profile) {
-      const lines = [];
-      if (profile && profile.name) lines.push(['Name', profile.name]);
-      if (profile && profile.traits && profile.traits.length) lines.push(['Traits', profile.traits.join(', ')]);
-      if (profile && profile.preferences && profile.preferences.length) lines.push(['Preferences', profile.preferences.join(', ')]);
-      if (profile && profile.notes) lines.push(['Notes', profile.notes]);
-      if (profile && profile.updated_at) lines.push(['Updated', profile.updated_at]);
-      return '<div class="item"><h3>' + escapeHtml(langbot.t(title, title)) + '</h3>'
-        + (lines.length ? lines.map(([k, v]) => '<div><span class="muted">' + escapeHtml(langbot.t(k, k)) + ':</span> ' + escapeHtml(v) + '</div>').join('') : '<div class="muted">' + text.empty + '</div>')
-        + '</div>';
+      return '<section class="lb-card lb-stack"><h3>' + text[title] + '</h3>' + profileLines(profile) + '</section>';
     }
 
-    async function loadProfile() {
-      const target = $('profileOutput');
-      const scope = requireScope(target);
-      if (!scope) return;
-      try {
-        const data = await api('/profile', {
-          scope_key: scope.scopeKey,
-          sender_id: scope.senderId,
-        });
-        target.innerHTML = profilePanel('Session Profile', data.session_profile)
-          + profilePanel('Speaker Profile', data.speaker_profile);
-      } catch (err) {
-        renderError(target, err);
-      }
+
+    function displayTime(raw) {
+      if (!raw) return '';
+      const date = new Date(raw);
+      return Number.isNaN(date.getTime()) ? raw : date.toLocaleString(document.documentElement.lang,
+        { dateStyle: 'medium', timeStyle: 'short' });
     }
 
-    function renderEpisodes(target, data, mode) {
+    function renderEpisodes(target, data) {
       const episodes = data.episodes || [];
       if (!episodes.length) {
         renderNotice(target, text.empty, false);
         return;
       }
-      const total = data.total == null || data.total < 0 ? '' : '<span class="pill">' + escapeHtml(data.total) + ' ' + text.total + '</span>';
-      target.innerHTML = total + episodes.map((ep) => {
-        const tags = (ep.tags || []).filter(Boolean).map((tag) => '<span class="pill">' + escapeHtml(tag) + '</span>').join('');
+      target.replaceChildren();
+      for (const ep of episodes) {
         const status = ep.status || 'active';
-        const statusClass = status === 'active' ? 'ok' : (status === 'archived' || status === 'superseded' ? 'warn' : 'danger');
-        const canRestore = status !== 'active';
-        const statusAction = canRestore
-          ? '<button data-status="active" data-episode="' + escapeHtml(ep.id || '') + '">' + text.restore + '</button>'
-          : '<button data-status="archived" data-episode="' + escapeHtml(ep.id || '') + '">' + text.archive + '</button>';
-        return '<article class="item">'
-          + '<div class="item-head"><div class="item-title">' + escapeHtml(ep.id || '-') + '</div><span class="muted">' + escapeHtml(ep.timestamp || '-') + '</span></div>'
-          + '<div class="item-content">' + escapeHtml(ep.content || '') + '</div>'
-          + '<div class="tags">'
-          + '<span class="pill ' + statusClass + '">' + escapeHtml(status) + '</span>'
-          + '<span class="pill">importance ' + escapeHtml(ep.importance || 2) + '</span>'
-          + (ep.sender_name ? '<span class="pill">' + escapeHtml(ep.sender_name) + '</span>' : '')
-          + (ep.sender_id ? '<span class="pill">' + escapeHtml(ep.sender_id) + '</span>' : '')
-          + (ep.source ? '<span class="pill">' + escapeHtml(ep.source) + '</span>' : '')
-          + tags
-          + '</div>'
-          + '<div class="item-actions">' + statusAction
-          + '<button class="danger" data-delete="' + escapeHtml(ep.id || '') + '">' + text.delete + '</button></div>'
-          + '</article>';
-      }).join('');
-      target.querySelectorAll('[data-status]').forEach((button) => {
-        button.addEventListener('click', () => setEpisodeStatus(button.getAttribute('data-episode'), button.getAttribute('data-status')));
+        const active = status === 'active';
+        const color = active ? 'lb-success' : status === 'deleted' ? 'lb-danger' : 'lb-warning';
+        const statusKey = 'status' + status[0].toUpperCase() + status.slice(1);
+        const article = document.createElement('article');
+        article.className = 'lb-card episode';
+        const meta = [ep.sender_name || ep.sender_id, displayTime(ep.timestamp)].filter(Boolean);
+        const details = [ep.id, ep.source, ep.sender_name && ep.sender_id, text.importance + ' ' + (ep.importance ?? 2),
+          ...(ep.tags || [])].filter(Boolean);
+        article.innerHTML =
+          '<div class="records"><div class="meta"><span class="lb-badge ' + color + '">'
+          + escapeHtml(text[statusKey] || status) + '</span>' + escapeHtml(meta.join(' · ')) + '</div>'
+          + '<p class="item-content">' + escapeHtml(ep.content || '') + '</p>'
+          + '<details><summary>' + text.details + '</summary>' + escapeHtml(details.join(' · ')) + '</details></div>'
+          + '<div class="lb-row actions"><button class="lb-button" data-status>' + (active ? text.archive : text.restore)
+          + '</button><button class="lb-button remove" data-delete>' + text.delete + '</button></div>';
+        const change = article.querySelector('[data-status]');
+        const remove = article.querySelector('[data-delete]');
+        change.dataset.status = active ? 'archived' : 'active';
+        remove.dataset.delete = ep.id;
+        change.onclick = () => changeEpisode(ep, change.dataset.status);
+        remove.onclick = () => {
+          const location = [text.memoryKb + ' · ' + value('collectionId'), text.memorySpace + ' · ' + value('scopeKey')];
+          if (value('userKey') !== value('scopeKey')) location.push('user_key · ' + value('userKey'));
+          confirmAction(text.confirmDelete, text.delete,
+            location.join('\n') + '\n\n' + (ep.content || '') + '\n' + ep.id,
+            () => changeEpisode(ep, 'delete'));
+        };
+        target.append(article);
+      }
+    }
+
+    function showEpisodes(page = 1) {
+      const target = $('episodesOutput');
+      $('episodesPager').hidden = true;
+      $('episodeMode').hidden = !lastSearch;
+      $('episodeMode').textContent = lastSearch ? text.results + ' · ' + lastSearch.query : '';
+      requests.delete('episodesOutput');
+      const kb = requireKb(target, !!lastSearch);
+      if (!kb) return;
+      const scope = requireScope(target);
+      if (!scope) return;
+      const body = { collection_id: kb.collectionId, user_key: scope.userKey, statuses: statusList('episodeStatus') };
+      const search = lastSearch;
+      if (search) {
+        Object.assign(body, search, {
+          embedding_model_uuid: kb.embeddingModel, top_k: 10, sender_id: scope.senderId,
+        });
+      } else {
+        body.page = page;
+        body.page_size = 10;
+      }
+      return loadPanel('episodesOutput', search ? '/episodes/search' : '/episodes/list', body, data => {
+        renderEpisodes(target, data);
+        if (!search) renderPager('episodes', data, showEpisodes);
       });
-      target.querySelectorAll('[data-delete]').forEach((button) => {
-        button.addEventListener('click', () => deleteEpisode(button.getAttribute('data-delete')));
-      });
-      lastEpisodeMode = mode;
     }
 
-    async function reloadEpisodes() {
-      if (lastEpisodeMode === 'search') await searchEpisodes();
-      else await listEpisodes();
-    }
-
-    async function listEpisodes(page) {
+    async function changeEpisode(episode, action) {
       const target = $('episodesOutput');
-      const kb = requireKb(target, false);
+      const deleting = action === 'delete';
+      const kb = requireKb(target, !deleting);
       const scope = requireScope(target);
-      if (!kb || !scope) return;
-      if (Number.isFinite(page) && page >= 1) setValue('pageNo', String(page));
+      if (!episode.id || !kb || !scope) return;
+      const body = {
+        collection_id: kb.collectionId, scope_key: scope.scopeKey,
+        user_key: scope.userKey, episode_id: episode.id,
+      };
+      if (!deleting) Object.assign(body, { embedding_model_uuid: kb.embeddingModel, status: action });
+      const version = scopeVersion;
+      const controls = target.querySelectorAll('button');
+      controls.forEach(button => { button.disabled = true; });
       try {
-        const data = await api('/episodes/list', {
-          collection_id: kb.collectionId,
-          user_key: scope.userKey,
-          page: numeric('pageNo', 1),
-          page_size: 10,
-          statuses: statusList('episodeStatus'),
-        });
-        renderEpisodes(target, data, 'list');
-        renderPager('episodesPager', 'episodesPageInfo', data, listEpisodes);
+        const result = await api(deleting ? '/episodes/delete' : '/episodes/status', body);
+        if (version !== scopeVersion) return;
+        if (deleting && !result.deleted) setStatus(text.notFound, true);
+        else setStatus(deleting ? text.deleted : text.updated);
+        clearConsolidation();
+        requests.delete('exportOutput');
+        $('exportOutput').replaceChildren();
+        $('exportLabel').textContent = '';
+        if (activeTab === 'episodes') {
+          const page = numeric('pageNo', 1);
+          const goBack = page > 1 && target.querySelectorAll('article').length === 1;
+          await showEpisodes(goBack ? page - 1 : page);
+        } else if (activeTab === 'audit') loadAudit();
       } catch (err) {
-        renderError(target, err);
-        $('episodesPager').style.display = 'none';
-      }
-    }
-
-    async function searchEpisodes() {
-      const target = $('episodesOutput');
-      const kb = requireKb(target, true);
-      const scope = requireScope(target);
-      if (!kb || !scope) return;
-      if (!value('episodeQuery')) {
-        renderNotice(target, text.queryRequired, true);
-        return;
-      }
-      try {
-        const importanceRaw = $('importanceMin').value;
-        const data = await api('/episodes/search', {
-          collection_id: kb.collectionId,
-          embedding_model_uuid: kb.embeddingModel,
-          user_key: scope.userKey,
-          query: value('episodeQuery'),
-          top_k: 10,
-          sender_id: scope.senderId,
-          source: value('source'),
-          importance_min: importanceRaw ? Number.parseInt(importanceRaw, 10) : null,
-          statuses: statusList('episodeStatus'),
-        });
-        renderEpisodes(target, data, 'search');
-        $('episodesPager').style.display = 'none';
-      } catch (err) {
-        renderError(target, err);
-        $('episodesPager').style.display = 'none';
-      }
-    }
-
-    async function setEpisodeStatus(episodeId, status) {
-      const target = $('episodesOutput');
-      const kb = requireKb(target, true);
-      const scope = requireScope(target);
-      if (!episodeId || !kb || !scope) return;
-      try {
-        await api('/episodes/status', {
-          collection_id: kb.collectionId,
-          embedding_model_uuid: kb.embeddingModel,
-          scope_key: scope.scopeKey,
-          user_key: scope.userKey,
-          episode_id: episodeId,
-          status,
-        });
-        await reloadEpisodes();
-      } catch (err) {
-        renderError(target, err);
-      }
-    }
-
-    async function deleteEpisode(episodeId) {
-      const target = $('episodesOutput');
-      if (!episodeId || !window.confirm(text.confirmDelete)) return;
-      const kb = requireKb(target, false);
-      const scope = requireScope(target);
-      if (!kb || !scope) return;
-      try {
-        await api('/episodes/delete', {
-          collection_id: kb.collectionId,
-          scope_key: scope.scopeKey,
-          user_key: scope.userKey,
-          episode_id: episodeId,
-        });
-        await reloadEpisodes();
-      } catch (err) {
-        renderError(target, err);
+        if (version === scopeVersion) setStatus(readableError(err), true);
+      } finally {
+        controls.forEach(button => { button.disabled = false; });
       }
     }
 
@@ -1002,116 +932,62 @@
         renderNotice(target, text.empty, false);
         return;
       }
-      const total = data.total == null ? '' : '<span class="pill">' + escapeHtml(data.total) + ' ' + text.total + '</span>';
+      const total = data.total == null ? '' : '<span class="lb-badge">' + escapeHtml(data.total) + ' ' + text.total + '</span>';
       target.innerHTML = total + entries.map((entry) => (
         '<article class="item">'
-        + '<div class="item-head"><div class="item-title">' + escapeHtml(entry.operation || '-') + '</div><span class="muted">' + escapeHtml(entry.timestamp || '-') + '</span></div>'
+        + '<div class="item-head"><div class="item-title">' + escapeHtml(entry.operation || '-') + '</div><span class="muted">' + escapeHtml(displayTime(entry.timestamp) || '-') + '</span></div>'
         + '<div class="item-content">' + escapeHtml(entry.summary || '') + '</div>'
         + '<div class="tags">'
-        + '<span class="pill">' + escapeHtml(entry.target_type || '-') + '</span>'
-        + '<span class="pill">' + escapeHtml(entry.target_id || '-') + '</span>'
-        + (entry.sender_name ? '<span class="pill">' + escapeHtml(entry.sender_name) + '</span>' : '')
+        + '<span class="lb-badge">' + escapeHtml(entry.target_type || '-') + '</span>'
+        + '<span class="lb-badge">' + escapeHtml(entry.target_id || '-') + '</span>'
+        + (entry.sender_name ? '<span class="lb-badge">' + escapeHtml(entry.sender_name) + '</span>' : '')
         + '</div>'
         + '</article>'
       )).join('');
     }
 
-    async function loadAudit(page) {
-      const target = $('auditOutput');
+    function loadAudit(page = 1) {
+      $('auditPager').hidden = true;
+      const scope = requireScope($('auditOutput'));
+      if (!scope) return;
+      return loadPanel('auditOutput', '/audit/list', {scope_key: scope.scopeKey, page, page_size: 10}, data => {
+        renderAudit(data);
+        renderPager('audit', data, loadAudit);
+      });
+    }
+
+    async function exportData(endpoint, label) {
+      selectTab('exports');
+      $('exportLabel').textContent = label;
+      const target = $('exportOutput');
       const scope = requireScope(target);
       if (!scope) return;
-      if (Number.isFinite(page) && page >= 1) setValue('auditPage', String(page));
+      const body = { scope_key: scope.scopeKey, user_key: scope.userKey };
+      if (endpoint === '/episodes/export') {
+        const kb = requireKb(target, false);
+        if (!kb) return;
+        Object.assign(body, { collection_id: kb.collectionId, statuses: statusList('exportStatus') });
+      }
+      const buttons = [$('exportProfilesBtn'), $('exportEpisodesBtn'), $('exportAuditBtn')];
+      buttons.forEach(button => { button.disabled = true; });
       try {
-        const data = await api('/audit/list', {
-          scope_key: scope.scopeKey,
-          page: numeric('auditPage', 1),
-          page_size: 10,
+        await loadPanel('exportOutput', endpoint, body, data => {
+          target.textContent = JSON.stringify(data, null, 2);
         });
-        renderAudit(data);
-        renderPager('auditPager', 'auditPageInfo', data, loadAudit);
-      } catch (err) {
-        renderError(target, err);
-        $('auditPager').style.display = 'none';
-      }
-    }
-
-    async function exportProfiles() {
-      const target = $('exportOutput');
-      const scope = selectedScope();
-      if (!scope.scopeKey) {
-        target.textContent = text.deriveFirst;
-        return;
-      }
-      try {
-        target.textContent = JSON.stringify(await api('/export-profiles', {
-          scope_key: scope.scopeKey,
-          user_key: scope.userKey,
-        }), null, 2);
-      } catch (err) {
-        target.textContent = readableError(err);
-      }
-    }
-
-    async function exportEpisodes() {
-      const target = $('exportOutput');
-      const kb = selectedKb();
-      const scope = selectedScope();
-      if (!kb.collectionId) {
-        target.textContent = text.noKb;
-        return;
-      }
-      if (!scope.scopeKey || !scope.userKey) {
-        target.textContent = text.deriveFirst;
-        return;
-      }
-      try {
-        target.textContent = JSON.stringify(await api('/episodes/export', {
-          collection_id: kb.collectionId,
-          scope_key: scope.scopeKey,
-          user_key: scope.userKey,
-          statuses: statusList('exportStatus'),
-        }), null, 2);
-      } catch (err) {
-        target.textContent = readableError(err);
-      }
-    }
-
-    async function exportAudit() {
-      const target = $('exportOutput');
-      const scope = selectedScope();
-      if (!scope.scopeKey) {
-        target.textContent = text.deriveFirst;
-        return;
-      }
-      try {
-        target.textContent = JSON.stringify(await api('/audit/export', {
-          scope_key: scope.scopeKey,
-          user_key: scope.userKey,
-        }), null, 2);
-      } catch (err) {
-        target.textContent = readableError(err);
+      } finally {
+        buttons.forEach(button => { button.disabled = false; });
       }
     }
 
     async function runHealth() {
-      const target = $('healthOutput');
-      const kb = requireKb(target, false);
+      const kb = requireKb($('healthOutput'), false);
       if (!kb) return;
       $('runHealthBtn').disabled = true;
-      const summaryPill = $('healthSummary');
-      summaryPill.className = 'pill warn';
-      summaryPill.textContent = text.healthRunning;
-      renderNotice(target, text.healthRunning, false);
+      $('healthSummary').hidden = true;
       try {
-        const data = await api('/health', {
-          collection_id: kb.collectionId,
-          embedding_model_uuid: kb.embeddingModel,
-        });
-        renderHealth(data);
-      } catch (err) {
-        summaryPill.className = 'pill danger';
-        summaryPill.textContent = 'ERROR';
-        renderError(target, err);
+        await loadPanel('healthOutput', '/health', {
+          collection_id: kb.collectionId, embedding_model_uuid: kb.embeddingModel,
+        }, renderHealth);
       } finally {
         $('runHealthBtn').disabled = false;
       }
@@ -1120,14 +996,15 @@
     function renderHealth(data) {
       const status = data.status || 'WARN';
       const summaryPill = $('healthSummary');
-      summaryPill.className = 'pill ' + statusClassOf(status);
+      summaryPill.hidden = false;
+      summaryPill.className = 'lb-badge ' + statusClassOf(status);
       summaryPill.textContent = status;
       const checks = data.checks || [];
       const note = data.note ? '<div class="notice">' + escapeHtml(data.note) + '</div>' : '';
       $('healthOutput').innerHTML = note + checks.map((check) => (
         '<article class="item"><div class="item-head">'
         + '<div class="item-title">' + escapeHtml(check.id || '-') + '</div>'
-        + '<span class="pill ' + statusClassOf(check.status) + '">' + escapeHtml(check.status || '-') + '</span>'
+        + '<span class="lb-badge ' + statusClassOf(check.status) + '">' + escapeHtml(check.status || '-') + '</span>'
         + '</div><div class="item-content">' + escapeHtml(check.detail || '') + '</div></article>'
       )).join('');
     }
@@ -1140,7 +1017,7 @@
       if (profile && profile.notes) lines.push(['Notes', profile.notes]);
       if (profile && profile.updated_at) lines.push(['Updated', profile.updated_at]);
       return lines.length
-        ? lines.map(([k, v]) => '<div><span class="muted">' + escapeHtml(langbot.t(k, k)) + ':</span> ' + escapeHtml(v) + '</div>').join('')
+        ? lines.map(([k, v]) => '<div><span class="muted">' + escapeHtml(text[k] || k) + ':</span> ' + escapeHtml(v) + '</div>').join('')
         : '<div class="muted">' + text.empty + '</div>';
     }
 
@@ -1154,34 +1031,28 @@
       const speaker = snapshot.speaker || {};
       const episodes = snapshot.episodes || [];
       const meta = [
-        '<span class="pill ' + (injected ? 'ok' : 'warn') + '">' + (injected ? text.injectedYes : text.injectedNo) + '</span>',
-        '<span class="pill">' + escapeHtml(snapshot.recorded_at || '-') + '</span>',
-        '<span class="pill">' + escapeHtml(snapshot.block_count || 0) + ' blocks</span>',
-        '<span class="pill">' + escapeHtml(snapshot.episode_count || 0) + ' episodes</span>',
-        '<span class="pill">' + escapeHtml(snapshot.injection_chars || 0) + ' chars</span>',
-        (speaker.name || speaker.id ? '<span class="pill">' + escapeHtml(speaker.name || speaker.id) + '</span>' : ''),
+        '<span class="lb-badge ' + (injected ? 'lb-success' : 'lb-warning') + '">' + (injected ? text.injectedYes : text.injectedNo) + '</span>',
+        '<span class="lb-badge">' + escapeHtml(snapshot.recorded_at || '-') + '</span>',
+        '<span class="lb-badge">' + escapeHtml(snapshot.block_count || 0) + ' ' + text.blocks + '</span>',
+        '<span class="lb-badge">' + escapeHtml(snapshot.episode_count || 0) + ' ' + text.episodes + '</span>',
+        '<span class="lb-badge">' + escapeHtml(snapshot.injection_chars || 0) + ' ' + text.chars + '</span>',
+        (speaker.name || speaker.id ? '<span class="lb-badge">' + escapeHtml(speaker.name || speaker.id) + '</span>' : ''),
       ].join('');
       const episodesHtml = episodes.length
         ? episodes.map((ep) => '<div class="item-content">• ' + escapeHtml(ep.content || '') + '</div>').join('')
         : '<div class="muted">' + text.empty + '</div>';
       target.innerHTML =
         '<div class="item"><div class="tags">' + meta + '</div></div>'
-        + '<div class="item"><h3>' + escapeHtml(langbot.t('Session Profile', 'Session Profile')) + '</h3>' + profileLines(snapshot.session_profile) + '</div>'
-        + '<div class="item"><h3>' + escapeHtml(langbot.t('Speaker Profile', 'Speaker Profile')) + '</h3>' + profileLines(snapshot.speaker_profile) + '</div>'
-        + '<div class="item"><h3>' + escapeHtml(langbot.t('injectedEpisodes', 'Recalled Episodes')) + '</h3>' + episodesHtml + '</div>';
+        + '<div class="item"><h3>' + escapeHtml(text['Session Profile']) + '</h3>' + profileLines(snapshot.session_profile) + '</div>'
+        + '<div class="item"><h3>' + escapeHtml(text['Speaker Profile']) + '</h3>' + profileLines(snapshot.speaker_profile) + '</div>'
+        + '<div class="item"><h3>' + escapeHtml(text['injectedEpisodes']) + '</h3>' + episodesHtml + '</div>';
     }
 
-    async function loadInjection() {
-      const target = $('injectionOutput');
-      const scope = requireScope(target);
+    function loadInjection() {
+      const scope = requireScope($('injectionOutput'));
       if (!scope) return;
-      renderNotice(target, text.injectionLoading, false);
-      try {
-        const data = await api('/injection', { scope_key: scope.scopeKey });
-        renderInjection(data.snapshot);
-      } catch (err) {
-        renderError(target, err);
-      }
+      return loadPanel('injectionOutput', '/injection', { scope_key: scope.scopeKey },
+        data => renderInjection(data.snapshot));
     }
 
     function consolidationKey() {
@@ -1269,65 +1140,144 @@
       }
     }
 
+
+    function loadActive() {
+      if (!summary) return;
+      const hasKb = !!value('collectionId');
+      $('kbStatus').className = 'lb-badge ' + (hasKb ? 'lb-success' : 'lb-warning');
+      $('kbStatus').textContent = hasKb ? text.kbReady : text.kbMissing;
+      if (activeTab === 'episodes') showEpisodes();
+      if (activeTab === 'profiles') loadProfile();
+      if (activeTab === 'injection') loadInjection();
+      if (activeTab === 'audit') loadAudit();
+    }
+
+    function selectTab(name) {
+      const changed = name !== activeTab;
+      activeTab = name;
+      document.querySelectorAll('.tab').forEach(button => {
+        const selected = button.dataset.tab === name;
+        button.tabIndex = selected ? 0 : -1;
+        button.setAttribute('aria-selected', String(selected));
+        $(button.getAttribute('aria-controls')).hidden = !selected;
+      });
+      if (changed) {
+        setStatus('');
+        $(name + 'Button').focus();
+        loadActive();
+      }
+    }
+
     function bindTabs() {
-      document.querySelectorAll('.tab').forEach((button) => {
-        button.addEventListener('click', () => {
-          document.querySelectorAll('.tab').forEach((tab) => tab.classList.remove('active'));
-          document.querySelectorAll('.tab-panel').forEach((panel) => panel.style.display = 'none');
-          button.classList.add('active');
-          $(button.dataset.tab + 'Tab').style.display = '';
-        });
+      const tabs = Array.from(document.querySelectorAll('.tab'));
+      tabs.forEach((tab, index) => {
+        tab.onclick = () => selectTab(tab.dataset.tab);
+        tab.onkeydown = event => {
+          const positions = { Home: 0, End: tabs.length - 1,
+            ArrowLeft: (index + tabs.length - 1) % tabs.length, ArrowRight: (index + 1) % tabs.length };
+          if (!Object.hasOwn(positions, event.key)) return;
+          event.preventDefault();
+          selectTab(tabs[positions[event.key]].dataset.tab);
+        };
       });
     }
 
-    langbot.onReady(async function () {
-      bindTabs();
-      syncText();
-      $('refreshBtn').addEventListener('click', refresh);
-      $('deriveBtn').addEventListener('click', deriveScope);
-      $('loadProfileBtn').addEventListener('click', loadProfile);
-      $('listEpisodesBtn').addEventListener('click', listEpisodes);
-      $('searchEpisodesBtn').addEventListener('click', searchEpisodes);
-      $('loadAuditBtn').addEventListener('click', loadAudit);
-      $('runHealthBtn').addEventListener('click', runHealth);
-      $('previewConsolidationBtn').addEventListener('click', previewConsolidation);
-      $('applyConsolidationBtn').addEventListener('click', applyConsolidation);
-      $('reviewConsolidation').addEventListener('change', () => {
-        $('applyConsolidationBtn').disabled = !consolidationProposal || !$('reviewConsolidation').checked;
-      });
-      ['collectionId', 'scopeKey', 'userKey'].forEach((id) => {
-        $(id).addEventListener('input', clearConsolidation);
-      });
-      $('clearFenceBtn').addEventListener('click', clearFence);
-      $('loadInjectionBtn').addEventListener('click', loadInjection);
-      $('exportProfilesBtn').addEventListener('click', exportProfiles);
-      $('exportEpisodesBtn').addEventListener('click', exportEpisodes);
-      $('exportAuditBtn').addEventListener('click', exportAudit);
-      $('toggleRawBtn').addEventListener('click', () => $('rawFields').classList.toggle('open'));
-      $('scopeSelect').addEventListener('change', () => {
-        const scopes = (summary && summary.scopes) || [];
-        const selected = scopes[Number.parseInt($('scopeSelect').value, 10)];
-        if (selected) {
-          applyScope(selected);
-          loadProfile();
+    function bindRawFields() {
+      const dialog = $('rawDialog');
+      $('toggleRawBtn').onclick = () => {
+        $('rawFields').reset();
+        dialog.returnValue = '';
+        dialog.showModal();
+      };
+      dialog.onclose = () => {
+        if (dialog.returnValue !== 'apply') return;
+        for (const input of $('rawFields').querySelectorAll('input')) setValue(input.id, input.value.trim());
+        const select = $('kbSelect');
+        const entries = summary.kb_entries || [];
+        const index = entries.findIndex(kb => kb.id === value('collectionId'));
+        select.replaceChildren(...entries.map((kb, i) => new Option(kb.id, i)));
+        if (index < 0) select.add(new Option(value('collectionId') || text.kbMissing, ''));
+        select.selectedIndex = index < 0 ? entries.length : index;
+        applySpace({scope_key: value('scopeKey'), user_key: value('userKey'), manual: true}, true);
+        scopeChanged();
+      };
+    }
+
+    function bindScope() {
+      $('scopeSelect').onchange = () => {
+        const space = summary.scopes[value('scopeSelect')];
+        if (space) {
+          applySpace(space);
+          scopeChanged();
         }
+      };
+      $('speakerSelect').onchange = () => {
+        setValue('senderId', value('speakerSelect'));
+        scopeChanged(true);
+      };
+      $('kbSelect').onchange = () => {
+        const kb = summary.kb_entries[value('kbSelect')];
+        applyKb(kb);
+        const space = selectedSpace;
+        if (space?.manual && !space.user_keys) applySpace(summary.scopes?.[0]);
+        else applySpace(space?.manual ? {...space, isolation: kb.isolation} : space, true);
+        scopeChanged();
+      };
+      bindRawFields();
+      $('deriveBtn').onclick = deriveScope;
+    }
+
+    let initialized = false;
+    langbot.onReady(() => {
+      if (initialized) return;
+      initialized = true;
+      localize();
+      bindTabs();
+      bindScope();
+      $('refreshBtn').onclick = () => refresh();
+      $('loadProfileBtn').onclick = loadProfile;
+      $('listEpisodesBtn').onclick = () => {
+        clearSearch();
+        setStatus('');
+        showEpisodes();
+      };
+      $('episodeStatus').onchange = () => showEpisodes();
+      $('searchForm').onsubmit = event => {
+        event.preventDefault();
+        if (!value('episodeQuery')) return setStatus(text.queryRequired, true);
+        setStatus('');
+        lastSearch = {
+          query: value('episodeQuery'), source: value('source'),
+          importance_min: value('importanceMin') ? Number(value('importanceMin')) : null,
+        };
+        showEpisodes();
+      };
+      $('episodeQuery').onkeydown = event => {
+        if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+          event.preventDefault();
+          $('searchForm').requestSubmit();
+        }
+      };
+      $('loadAuditBtn').onclick = () => loadAudit();
+      $('runHealthBtn').onclick = runHealth;
+      $('previewConsolidationBtn').onclick = previewConsolidation;
+      $('applyConsolidationBtn').onclick = applyConsolidation;
+      $('reviewConsolidation').onchange = () => {
+        $('applyConsolidationBtn').disabled = !consolidationProposal || !$('reviewConsolidation').checked;
+      };
+      $('clearFenceBtn').onclick = clearFence;
+      $('loadInjectionBtn').onclick = loadInjection;
+      $('exportProfilesBtn').onclick = () => exportData('/export-profiles', text.exportProfiles);
+      $('exportEpisodesBtn').onclick = () => exportData('/episodes/export', text.exportEpisodes);
+      $('exportAuditBtn').onclick = () => exportData('/audit/export', text.exportAudit);
+      $('rawSummary').ontoggle = () => {
+        $('diagnosticsOutput').textContent = $('rawSummary').open && summary ? JSON.stringify(summary, null, 2) : '';
+      };
+      langbot.onLanguageChange(() => {
+        localize();
+        refresh();
       });
-      $('speakerSelect').addEventListener('change', () => {
-        setValue('senderId', $('speakerSelect').value);
-        updateScopePreview();
-        loadProfile();
-      });
-      $('kbSelect').addEventListener('change', () => {
-        const entries = (summary && summary.kb_entries) || [];
-        const selected = entries[Number.parseInt($('kbSelect').value, 10)];
-        if (selected) applyKb(selected);
-      });
-      ['scopeKey', 'userKey', 'senderId'].forEach((id) => {
-        $(id).addEventListener('input', updateScopePreview);
-      });
-      await refresh();
-      await loadProfile();
-      langbot.applyI18n();
+      refresh();
     });
   </script>
 </body>

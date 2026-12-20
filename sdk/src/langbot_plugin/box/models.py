@@ -4,9 +4,14 @@ import datetime as dt
 import enum
 import ntpath
 import posixpath
-from typing import Annotated, Literal
+import re
+from urllib.parse import urlsplit
+from typing import TYPE_CHECKING, Annotated, Literal
 
 import pydantic
+
+if TYPE_CHECKING:
+    from .workspace_storage import LocalWorkspace
 
 
 DEFAULT_BOX_IMAGE = "rockchin/langbot-sandbox:latest"
@@ -50,6 +55,8 @@ class SandboxAdmissionGrant(pydantic.BaseModel):
     expires_at: dt.datetime
     max_sessions: int
     max_managed_processes: int
+    max_units: int = pydantic.Field(default=1, ge=0, strict=True)
+    custom_scope: bool = pydantic.Field(default=False, strict=True)
 
     model_config = pydantic.ConfigDict(extra="forbid", frozen=True)
 
@@ -150,8 +157,38 @@ class SandboxAdmissionPolicy(pydantic.BaseModel):
 
     required: bool = False
     logical_session_id: Literal["global"] = "global"
-    required_backend: Literal["nsjail", "e2b"] = "nsjail"
-    max_sessions: int = 1
+    required_backend: Literal["nsjail", "opensandbox"] = "nsjail"
+    assistant_public_network: bool = False
+    workspace_backends: list[Literal["e2b"]] = pydantic.Field(default_factory=list)
+    workspace_e2b_allowed_hosts: list[str] = pydantic.Field(
+        default_factory=lambda: ["api.e2b.app", "*.e2b.app"]
+    )
+
+    def allows_workspace_endpoint(self, endpoint: str) -> bool:
+        parts = urlsplit(endpoint)
+        if parts.scheme != "https" or parts.port not in (None, 443):
+            return False
+        try:
+            host = (
+                (parts.hostname or "").encode("idna").decode().lower().removesuffix(".")
+            )
+            patterns = [
+                pattern.encode("idna").decode().lower().removesuffix(".")
+                for pattern in self.workspace_e2b_allowed_hosts
+            ]
+        except UnicodeError:
+            return False
+        if not all(
+            re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+            for label in host.split(".")
+        ):
+            return False
+        return any(
+            host == pattern or (pattern.startswith("*.") and host.endswith(pattern[1:]))
+            for pattern in patterns
+        )
+
+    max_sessions: int = 16
     max_managed_processes: int = 0
     max_grant_ttl_sec: int = 300
     max_timeout_sec: int = 120
@@ -191,8 +228,8 @@ class SandboxAdmissionPolicy(pydantic.BaseModel):
     @pydantic.field_validator("max_sessions")
     @classmethod
     def validate_session_cap(cls, value: int) -> int:
-        if value < 0 or value > 1:
-            raise ValueError("max_sessions must be between 0 and 1")
+        if not 0 <= value <= 1024:
+            raise ValueError("max_sessions must be between 0 and 1024")
         return value
 
     @pydantic.field_validator("max_managed_processes")
@@ -372,20 +409,33 @@ class E2BConnectionConfig(pydantic.BaseModel):
 
 
 class BoxSpec(pydantic.BaseModel):
+    _managed_mount: tuple[str, str, int, int] | None = pydantic.PrivateAttr(
+        default=None
+    )
     # Runtime-only bind sources must not be auto-created by a container daemon.
     _workspace_bind_identity: tuple[int, int] | None = pydantic.PrivateAttr(
         default=None
     )
+    _start_backend_session_id: str | None = pydantic.PrivateAttr(default=None)
+    _start_container_name: str | None = pydantic.PrivateAttr(default=None)
+    _start_session_dir: str | None = pydantic.PrivateAttr(default=None)
+    _start_resolved: bool = pydantic.PrivateAttr(default=False)
     _workspace_start_pending: bool = pydantic.PrivateAttr(default=False)
+    _local_workspace: LocalWorkspace | None = pydantic.PrivateAttr(default=None)
     e2b_config: E2BConnectionConfig | None = pydantic.Field(default=None, repr=False)
-    backend: Literal["docker", "nsjail", "e2b", "host"] | None = None
+    backend: Literal["docker", "nsjail", "e2b", "opensandbox", "host"] | None = None
     cmd: str = ""
     workdir: str = DEFAULT_BOX_MOUNT_PATH
     timeout_sec: int = 30
     network: BoxNetworkMode = BoxNetworkMode.OFF
     session_id: str
+    # Only conditional CREATE_SESSION requests carry this field on the wire.
+    recover_from_generation: str | None = pydantic.Field(
+        default=None, min_length=1, exclude=True
+    )
     # Bound executions must target one Runtime incarnation, never auto-create.
     expected_session_generation: str | None = pydantic.Field(default=None, min_length=1)
+    preserve_existing: bool = False
     env: dict[str, str] = pydantic.Field(default_factory=dict)
     image: str = DEFAULT_BOX_IMAGE
     host_path: str | None = None
@@ -419,7 +469,16 @@ class BoxSpec(pydantic.BaseModel):
     read_only_rootfs: bool = True
     workspace_quota_mb: int = 0
     sandbox_config_revision: int | None = pydantic.Field(default=None, ge=1)
+    platform_connection_id: str | None = pydantic.Field(
+        default=None,
+        pattern=r"^[0-9a-f]{64}$",
+        repr=False,
+        exclude_if=lambda v: v is None,
+    )
     credential_source: Literal["platform", "workspace", "local"] = "local"
+    managed_assistant: bool = pydantic.Field(
+        default=False, exclude_if=lambda value: not value
+    )
 
     model_config = pydantic.ConfigDict(extra="forbid")
 
@@ -637,6 +696,7 @@ class BoxSessionInfo(pydantic.BaseModel):
     # The owner of the durable workspace, and whether stopping deletes it.
     _durable_owner: str | None = pydantic.PrivateAttr(default=None)
     _durable_purge: bool = pydantic.PrivateAttr(default=False)
+    _require_confirmed_stop: bool = pydantic.PrivateAttr(default=False)
     _e2b_timeout_sec: int | None = pydantic.PrivateAttr(default=None)
     _e2b_managed_owner: str | None = pydantic.PrivateAttr(default=None)
 
@@ -663,9 +723,16 @@ class BoxSessionInfo(pydantic.BaseModel):
 
 
 class SandboxUsageRecord(pydantic.BaseModel):
+    backend: str | None = pydantic.Field(default=None, exclude_if=lambda v: v is None)
     event_id: str
     workspace_uuid: str
     session_id: str
+    session_generation: str | None = pydantic.Field(
+        default=None, pattern=r"^[0-9a-f]{32}$", exclude_if=lambda v: v is None
+    )
+    cumulative_active_ms: int | None = pydantic.Field(
+        default=None, gt=0, exclude_if=lambda v: v is None
+    )
     sandbox_id: str
     template: str = ""
     cpus: float

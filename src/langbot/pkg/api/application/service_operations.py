@@ -48,6 +48,9 @@ _PROVIDER_RESOURCE = replace(_PROVIDER, adapt_result=_require_resource)
 _MANAGED = _ServicePolicy(secret_permission=Permission.RESOURCE_MANAGE)
 _MANAGED_RESOURCE = replace(_MANAGED, adapt_result=_require_resource)
 _MEMBER = _ServicePolicy(principals=frozenset({PrincipalType.ACCOUNT, PrincipalType.API_KEY}))
+_MEMBER_RESOURCE = replace(_MEMBER, adapt_result=_require_resource)
+_DOCUMENT_EDITOR = _ServicePolicy(principals=_MEMBER.principals | {PrincipalType.PROCESSOR})
+_DOCUMENT_READER = replace(_DOCUMENT_EDITOR, adapt_result=_require_resource)
 _PLUGIN = _ServicePolicy(principals=frozenset({PrincipalType.PLUGIN}), authorization_order='permission_first')
 _PLUGIN_RESOURCE = replace(_PLUGIN, adapt_result=_require_resource)
 
@@ -682,6 +685,116 @@ _BINDINGS = (
         False,
     ),
     (
+        'knowledge.vector_index.get',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'get_vector_index',
+        'RESOURCE_VIEW',
+        False,
+        _MEMBER_RESOURCE,
+    ),
+    (
+        'knowledge.vector_index.set',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'set_vector_index',
+        'RESOURCE_MANAGE',
+        True,
+        _MEMBER,
+    ),
+    (
+        'knowledge.image.create',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'create_document_image',
+        'RESOURCE_MANAGE',
+        True,
+        _MEMBER,
+    ),
+    (
+        'knowledge.image.get',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'read_document_image',
+        'RESOURCE_VIEW',
+        False,
+        _MEMBER_RESOURCE,
+    ),
+    (
+        'knowledge.document.create',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'create_document',
+        'RESOURCE_MANAGE',
+        True,
+        _DOCUMENT_EDITOR,
+    ),
+    (
+        'knowledge.document.get',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'read_document',
+        'RESOURCE_VIEW',
+        False,
+        _DOCUMENT_READER,
+    ),
+    (
+        'knowledge.document.save',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'save_document',
+        'RESOURCE_MANAGE',
+        True,
+        _MEMBER,
+    ),
+    (
+        'knowledge.document.edit',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'edit_document',
+        'RESOURCE_MANAGE',
+        True,
+        _DOCUMENT_EDITOR,
+    ),
+    (
+        'knowledge.document.versions',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'list_document_versions',
+        'RESOURCE_VIEW',
+        False,
+        _MEMBER,
+    ),
+    (
+        'knowledge.document.version',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'read_document_version',
+        'RESOURCE_VIEW',
+        False,
+        _MEMBER,
+    ),
+    (
+        'knowledge.document.restore',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'restore_document_version',
+        'RESOURCE_MANAGE',
+        True,
+        _MEMBER,
+    ),
+    (
         'knowledge.file.list',
         'knowledge_service',
         'knowledge',
@@ -689,6 +802,36 @@ _BINDINGS = (
         'get_files_by_knowledge_base',
         'RESOURCE_VIEW',
         False,
+    ),
+    (
+        'knowledge.file.rename',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'rename_file',
+        'RESOURCE_MANAGE',
+        True,
+        _MEMBER,
+    ),
+    (
+        'knowledge.file.original',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'read_file_original',
+        'RESOURCE_VIEW',
+        False,
+        _MEMBER,
+    ),
+    (
+        'knowledge.file.chunks',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'list_file_chunks',
+        'RESOURCE_VIEW',
+        False,
+        _MEMBER,
     ),
     (
         'knowledge.file.store_artifact',
@@ -1105,6 +1248,7 @@ _LIST_OPS_BY_ENTITY = {
     'bot': 'bot.list',
     'agent': 'agent.list',
     'model': 'model.llm.list',
+    'embedding_model': 'model.embedding.list',
     'provider': 'provider.list',
     'server': 'mcp.server.list',
     'kb': 'knowledge.base.list',
@@ -1188,7 +1332,12 @@ def _contract(operation_id, method):
                     'adapter_config': {'type': 'object'},
                 },
             }
-        if name in {'limit', 'max_count', 'max_entries'}:
+        if operation_id.startswith('knowledge.document.') and name in {'version', 'expected_version'}:
+            # MCP builds a separate argument model from field metadata, outside Input's strict config.
+            constraints = {'ge': 1, 'strict': True}
+        elif operation_id == 'knowledge.file.chunks' and name == 'limit':
+            constraints = {'ge': 1, 'le': 100}
+        elif name in {'limit', 'max_count', 'max_entries'}:
             constraints = {'ge': 1, 'le': 100_000 if '.export.' in operation_id else 1000}
         elif name in {'offset', 'from_index', 'after_sequence', 'before_id'}:
             constraints = {'ge': 0}
@@ -1264,7 +1413,7 @@ class WorkflowGetInput(WorkflowInput):
 
 
 class WorkflowCreateInput(Input):
-    workflow_data: dict = Field(description='name, description, emoji, graph, timezone and is_enabled; all optional')
+    workflow_data: dict = Field(description='name, description, emoji, graph and timezone; all optional')
     include_secret: bool = False
 
 
@@ -1294,6 +1443,15 @@ class WorkflowTestInput(WorkflowGetInput):
     history: list | None = None
     session_id: str | None = None
     simulate: bool = Field(default=True, description='Simulate tools, writes and requests other than GET')
+    interactive: bool = Field(
+        default=False,
+        description='Stop at ask steps with status waiting and a question, instead of taking the first choice',
+    )
+    answer: dict | None = Field(
+        default=None,
+        description='Answer the question of a waiting test: interaction_id plus action_id (choice), '
+        'values (form) or cancel: true; the run goes on to its next question or end',
+    )
 
 
 def _workflow_result(context, payload, data):

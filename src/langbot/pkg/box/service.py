@@ -1,119 +1,102 @@
 from __future__ import annotations
 
 import asyncio
-import base64
-import contextlib
 import collections
 import datetime as _dt
-import enum
 import functools
 import hashlib
-import ipaddress
 import json
-import mimetypes
-import os
-import posixpath
-import re
 import time
 import uuid
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
-from types import MappingProxyType
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Literal
-from urllib.parse import urlsplit
 
 import pydantic
 
+from langbot_plugin.box.async_utils import await_shielded_deferred_cancel
 from langbot_plugin.box.client import BoxRuntimeClient
 from langbot_plugin.entities.io.context import ActionContext
 from .admission import SandboxAdmissionController
+from .backend_policy import BackendPolicy
+from .billing import SandboxBilling
 from ..cloud.box_policy import cloud_box_policy
-from .connector import BoxRuntimeConnector, _get_box_config
-from .export_errors import export_error, script_export_error, transport_export_error
+from .config import get_box_config
+from . import transfers
+from .artifacts import BoxArtifactCoordinator
+from .binding_recovery import BoxBindingRecoveryCoordinator
+from .connection import BoxConnectionCoordinator
+from .connector import BoxRuntimeConnector
+from .policy import BoxPolicyManager, WorkspaceSandboxSelection
+from .transfers import BoxTransferCoordinator
+from .usage_reporting import BoxUsageReporterCoordinator
 from ..telemetry import features as telemetry_features
+from ..utils import perf
 from ..api.http.context import ExecutionContext
 from ..api.http.service.tenant import TenantContext, require_workspace_uuid
+from ..entity.shared_sandbox import SharedSandbox
 from langbot_plugin.box.errors import (
     BoxAdmissionError,
     BoxError,
+    BoxExecutionOutcomeUnknownError,
+    BoxQueueFullError,
+    BoxQueueTimeoutError,
     BoxRuntimeUnavailableError,
     BoxSessionNotFoundError,
+    BoxSessionRetiredByTimeoutError,
     BoxValidationError,
 )
 from langbot_plugin.box.models import (
-    BUILTIN_PROFILES,
     BoxExecutionResult,
     BoxExecutionStatus,
-    BoxHostMountMode,
     BoxManagedProcessInfo,
     BoxManagedProcessSpec,
     BoxProfile,
     BoxSpec,
+    SandboxAdmissionGrant,
 )
+
+from .managed_turn import ManagedBoxTurn
 
 _INT_ADAPTER = pydantic.TypeAdapter(int)
 _UTC = _dt.timezone.utc
 _MAX_RECENT_ERRORS = 50
 _MIB = 1024 * 1024
-_WORKSPACE_LIMIT_KEYS = (
-    'timeout_sec',
-    'idle_ttl_sec',
-    'max_sessions',
-    'cpus',
-    'memory_mb',
-    'pids_limit',
-    'workspace_quota_mb',
-)
-
-
-def _validate_filename_component(value: str) -> str:
-    normalized = str(value or '').strip()
-    if (
-        not normalized
-        or normalized in {'.', '..'}
-        or '/' in normalized
-        or '\\' in normalized
-        or '\x00' in normalized
-        or len(os.fsencode(normalized)) > 240
-    ):
-        raise BoxValidationError('Unsafe Workspace path component')
-    return normalized
-
 
 if TYPE_CHECKING:
     from langbot_plugin.box.models import E2BConnectionConfig
 
-    from ..cloud.sandbox_config import CloudSandboxConfigSnapshot, CloudUsageReporter
     from ..core import app as core_app
     import langbot_plugin.api.entities.builtin.pipeline.query as pipeline_query
 
 
-@dataclass(frozen=True, slots=True)
-class WorkspaceSandboxSelection(Mapping):
-    backend: str | None
-    credential_source: Literal['workspace', 'deployment', 'platform', 'none']
-    settings_revision: str | None
-    e2b_config: Mapping | None = field(repr=False)
-    limits: Mapping
-    platform_config: CloudSandboxConfigSnapshot | None = field(default=None, repr=False)
+def _connection_for(box: BoxService) -> BoxConnectionCoordinator:
+    coordinator = getattr(box, '_connection', None)
+    return coordinator if isinstance(coordinator, BoxConnectionCoordinator) else BoxConnectionCoordinator(box)
 
-    def __getitem__(self, key):
-        # Runner and MCP contexts carry the historical serializable selection fields.
-        if key == 'backend':
-            return self.backend
-        if key == 'e2b':
-            if self.e2b_config is None:
-                return {}
-            return {'revision': self.settings_revision, 'config': dict(self.e2b_config)}
-        if key == 'limits':
-            return {**self.limits, 'config': dict(self.limits['config'])} if self.limits else {}
-        raise KeyError(key)
 
-    def __iter__(self):
-        return iter(('backend', 'e2b', 'limits'))
+def _usage_for(box: BoxService) -> BoxUsageReporterCoordinator:
+    coordinator = getattr(box, '_usage', None)
+    return coordinator if isinstance(coordinator, BoxUsageReporterCoordinator) else BoxUsageReporterCoordinator(box)
 
-    def __len__(self):
-        return 3
+
+def _artifacts_for(box: BoxService) -> BoxArtifactCoordinator:
+    coordinator = getattr(box, '_artifacts', None)
+    return coordinator if isinstance(coordinator, BoxArtifactCoordinator) else BoxArtifactCoordinator(box)
+
+
+def _recovery_for(box: BoxService) -> BoxBindingRecoveryCoordinator:
+    coordinator = getattr(box, '_recovery', None)
+    return coordinator if isinstance(coordinator, BoxBindingRecoveryCoordinator) else BoxBindingRecoveryCoordinator(box)
+
+
+def _transfers_for(box: BoxService) -> BoxTransferCoordinator:
+    coordinator = getattr(box, '_transfers', None)
+    return coordinator if isinstance(coordinator, BoxTransferCoordinator) else BoxTransferCoordinator(box)
+
+
+def _policy_for(box: BoxService) -> BoxPolicyManager:
+    coordinator = getattr(box, '_policy', None)
+    return coordinator if isinstance(coordinator, BoxPolicyManager) else BoxPolicyManager(box)
 
 
 class BoxService:
@@ -124,6 +107,12 @@ class BoxService:
         output_limit_chars: int = 4000,
     ):
         self.ap = ap
+        self._connection = BoxConnectionCoordinator(self)
+        self._usage = BoxUsageReporterCoordinator(self)
+        self._artifacts = BoxArtifactCoordinator(self)
+        self._recovery = BoxBindingRecoveryCoordinator(self)
+        self._transfers = BoxTransferCoordinator(self)
+        self._policy = BoxPolicyManager(self)
         self._cloud_managed = bool(getattr(getattr(ap, 'deployment', None), 'multi_workspace_enabled', False))
         self._enabled = self._load_enabled()
         self._runtime_connector: BoxRuntimeConnector | None = None
@@ -149,10 +138,11 @@ class BoxService:
             raise BoxValidationError('Network Box execution requires an updated Core and Box SDK')
         self.output_limit_chars = output_limit_chars
         self.profile = self._load_profile()
+        self._backend_policy = BackendPolicy.from_config(get_box_config(ap))
         self.custom_image = self._load_custom_image()
         self.workspace_quota_mb = self._load_workspace_quota_mb()
         self.default_env = self._load_default_env()
-        self._admission_policy = cloud_box_policy(_get_box_config(ap)) if self._cloud_managed else None
+        self._admission_policy = cloud_box_policy(get_box_config(ap)) if self._cloud_managed else None
         self._admission = (
             SandboxAdmissionController(
                 ap,
@@ -165,6 +155,9 @@ class BoxService:
         self._recent_errors: collections.deque[dict] = collections.deque(maxlen=_MAX_RECENT_ERRORS)
         self._shutdown_task = None
         self._reconnect_task: asyncio.Task | None = None
+        self._connection_epoch: int = 0
+        self._pending_disconnect: bool = False
+        self._sync_max_sessions_lock = asyncio.Lock()
         self._closing = False
         self._available = False
         # Backend identity is stable for one connected Box Runtime. Avoid a
@@ -177,8 +170,15 @@ class BoxService:
         self._connector_error: str = ''
         self._reconnecting = False
         self._usage_report_task: asyncio.Task | None = None
-        self._usage_offset = 0
-        self._metering_ready = False
+        self._billing = SandboxBilling(ap, client)
+        # Aggregate usage-delivery counters for the Cloud runtime ops channel.
+        self._usage_stats: dict[str, object] = {
+            'flushes': 0,
+            'acked_total': 0,
+            'failures': 0,
+            'last_acked_at': None,
+            'last_error': None,
+        }
 
     @functools.cached_property
     def assistant(self):
@@ -200,160 +200,19 @@ class BoxService:
         return self._cloud_managed
 
     async def initialize(self):
-        self._runtime_backend_info = None
-        self._managed_process_capabilities.clear()
-        self._runtime_max_sessions = None
-        if not self._enabled:
-            # Disabled by config: do NOT connect to a remote runtime, do NOT
-            # fork a stdio subprocess. Every consumer of box_service should
-            # gate on ``available`` and degrade gracefully.
-            self._available = False
-            self._connector_error = 'Box runtime is disabled in config (box.enabled = false)'
-            self.ap.logger.info(
-                'Box runtime disabled by config; sandbox features (exec/read/write/edit, '
-                'stdio MCP, executable package scripts) will be unavailable.'
-            )
-            return
-        try:
-            if self._runtime_connector is not None:
-                await self._runtime_connector.initialize()
-            else:
-                await self.client.initialize()
-            await self._verify_cloud_runtime()
-            self._available = True
-            self._connector_error = ''
-            await self._sync_runtime_max_sessions(self.workspace_limit_defaults().get('max_sessions'))
-            if getattr(self.ap, 'cloud_usage_reporter', None) is not None and self._usage_report_task is None:
-                self._usage_report_task = asyncio.create_task(self._usage_report_loop())
-            self.ap.logger.info(f'LangBot Box runtime initialized: profile={self.profile.name}')
-        except Exception as exc:
-            from langbot_plugin.box import errors as sdk_box_errors
-
-            compatibility_error = getattr(sdk_box_errors, 'BoxRuntimeCompatibilityError', None)
-            if compatibility_error is not None and (
-                isinstance(exc, compatibility_error) or isinstance(exc.__cause__, compatibility_error)
-            ):
-                if self._cloud_managed:
-                    await self._abort_failed_cloud_initialization()
-                raise
-            self.ap.logger.warning(f'LangBot Box runtime unavailable, sandbox features disabled: {exc}')
-            self._available = False
-            self._connector_error = str(exc)
-            if self._cloud_managed:
-                await self._abort_failed_cloud_initialization()
-                raise
+        return await _connection_for(self).initialize()
 
     async def _abort_failed_cloud_initialization(self) -> None:
-        """Close a connected Cloud transport before propagating readiness failure.
-
-        Connector initialization starts control and heartbeat tasks before Core
-        performs the stricter Cloud readiness challenge. If that challenge
-        fails, startup must remain fail-closed without leaving those tasks free
-        to schedule reconnect work while the application loop is unwinding.
-        """
-
-        self._closing = True
-        self._available = False
-        reconnect_task = self._reconnect_task
-        self._reconnect_task = None
-        self._reconnecting = False
-        if reconnect_task is not None and reconnect_task is not asyncio.current_task():
-            reconnect_task.cancel()
-            await asyncio.gather(reconnect_task, return_exceptions=True)
-
-        connector = self._runtime_connector
-        if connector is None:
-            return
-        connector.runtime_disconnect_callback = None
-        try:
-            await connector.aclose()
-        except Exception:
-            # Cleanup failure must not replace the readiness error which caused
-            # Cloud startup to fail closed.
-            self.ap.logger.exception('Failed to close Box runtime after Cloud readiness validation failed')
+        return await _connection_for(self).abort_failed_cloud_initialization()
 
     async def _on_runtime_disconnect(self, connector: BoxRuntimeConnector) -> None:
-        """Called by the connector when the Box runtime connection drops.
-
-        Spawns a background reconnection loop so the caller is not blocked.
-        Skipped entirely when Box is disabled by config — that path should
-        never have connected in the first place.
-        """
-        if not self._enabled or self._closing:
-            return
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            return
-        if loop.is_closed():
-            return
-        if self._reconnect_task is not None and not self._reconnect_task.done():
-            return  # Another reconnect loop is already running
-        self._reconnecting = True
-        self._available = False
-        self._runtime_backend_info = None
-        self._managed_process_capabilities.clear()
-        self._runtime_max_sessions = None
-        self._connector_error = 'Disconnected from Box runtime'
-        self.ap.logger.warning('Box runtime disconnected, sandbox features temporarily disabled.')
-        reconnect = self._reconnect_loop(connector)
-        try:
-            self._reconnect_task = loop.create_task(reconnect)
-        except RuntimeError:
-            # The loop may begin closing between get_running_loop() and task
-            # creation. Explicitly close the coroutine so shutdown emits no
-            # "coroutine was never awaited" warning.
-            reconnect.close()
-            self._reconnecting = False
-            self._reconnect_task = None
+        return await _connection_for(self).on_runtime_disconnect(connector)
 
     async def _reconnect_loop(self, connector: BoxRuntimeConnector) -> None:
-        """Retry reconnection with exponential backoff (3s → 60s max)."""
-        delay = 3
-        max_delay = 60
-        try:
-            while not self._closing:
-                self.ap.logger.info(f'Attempting to reconnect to Box runtime in {delay}s...')
-                await asyncio.sleep(delay)
-                try:
-                    await connector.reconnect()
-                    await self._verify_cloud_runtime()
-                    self._available = True
-                    self._runtime_backend_info = None
-                    self._managed_process_capabilities.clear()
-                    self._runtime_max_sessions = None
-                    self._connector_error = ''
-                    await self._sync_runtime_max_sessions(self.workspace_limit_defaults().get('max_sessions'))
-                    self.ap.logger.info('Box runtime reconnected, sandbox features restored.')
-                    return
-                except Exception as exc:
-                    self._connector_error = str(exc)
-                    self.ap.logger.warning(f'Box runtime reconnection failed: {exc}')
-                    delay = min(delay * 2, max_delay)
-        finally:
-            self._reconnecting = False
-            self._reconnect_task = None
+        return await _connection_for(self).reconnect_loop(connector)
 
     async def _verify_cloud_runtime(self) -> None:
-        if not self._cloud_managed:
-            return
-        assert self._admission_policy is not None
-        expected_backend = self._admission_policy.required_backend
-        backend_info = await self.client.get_backend_info()
-        if (
-            not isinstance(backend_info, dict)
-            or backend_info.get('name') != expected_backend
-            or backend_info.get('available') is not True
-            or not isinstance(backend_info.get('readiness'), dict)
-            or backend_info['readiness'].get('mode') != 'grant_enforced'
-        ):
-            raise BoxValidationError(f'Cloud Box {expected_backend} isolation readiness failed')
-        self._metering_ready = (
-            expected_backend == 'e2b'
-            and backend_info.get('sandbox_billing_version') == 1
-            and 'sandbox_config_revision' in BoxSpec.model_fields
-            and getattr(self.ap, 'cloud_usage_reporter', None) is not None
-        )
+        return await _connection_for(self).verify_cloud_runtime()
 
     @property
     def available(self) -> bool:
@@ -433,97 +292,11 @@ class BoxService:
         await self._require_validated_workspace_sandbox(execution_context)
         return execution_context
 
-    def _platform_sandbox_config(self):
-        sync_service = getattr(self.ap, 'cloud_sandbox_config_service', None)
-        if sync_service is None:
-            return None
-        getter = getattr(sync_service, 'get_config', None)
-        return getter() if callable(getter) else None
-
-    async def _deliver_sandbox_usage(self, reporter: CloudUsageReporter, events: list[dict]) -> int:
-        try:
-            receipt = await reporter.report_usage_events(events)
-        except Exception as exc:
-            # Only split explicit rejections. Retrying every row on a transport outage
-            # would amplify load and delay recovery.
-            if not getattr(exc, 'batch_rejected', False):
-                raise
-            if len(events) == 1:
-                self.ap.logger.warning(
-                    f'Space rejected sandbox usage event {events[0]["event_id"]}; retained for retry'
-                )
-                return 0
-            mid = len(events) // 2
-            first = await self._deliver_sandbox_usage(reporter, events[:mid])
-            return first + await self._deliver_sandbox_usage(reporter, events[mid:])
-        if receipt.get('accepted') != len(events):
-            raise BoxError('Space did not confirm the entire sandbox usage batch')
-        return await self.client.ack_usage_records([event['event_id'] for event in events])
-
     async def flush_cloud_sandbox_usage(self) -> int:
-        """Keep unconfirmed rows durable while allowing later Workspaces to progress."""
-        reporter = getattr(self.ap, 'cloud_usage_reporter', None)
-        if reporter is None or not self._available or not self._metering_ready:
-            return 0
-        acked_total = 0
-        for _ in range(20):
-            records = await self.client.peek_usage_records(limit=200, offset=self._usage_offset)
-            if not records:
-                self._usage_offset = 0
-                break
-            events = []
-            for rec in records:
-                if (
-                    rec.get('credential_source') != 'platform'
-                    or not rec.get('workspace_uuid')
-                    or not rec.get('event_id')
-                ):
-                    self.ap.logger.warning('Invalid sandbox usage record retained for investigation')
-                    continue
-                events.append(
-                    {
-                        'event_id': rec['event_id'],
-                        'workspace_uuid': rec['workspace_uuid'],
-                        'metric': 'sandbox.compute_seconds',
-                        'quantity': rec['duration_seconds'],
-                        'occurred_at': rec['ended_at'],
-                        'attributes': {
-                            key: rec[key]
-                            for key in (
-                                'credential_source',
-                                'cpus',
-                                'memory_mb',
-                                'sandbox_id',
-                                'session_id',
-                                'template',
-                                'window_index',
-                                'started_at',
-                                'ended_at',
-                                'sandbox_config_revision',
-                            )
-                            if rec.get(key) is not None
-                        },
-                    }
-                )
-            acked = await self._deliver_sandbox_usage(reporter, events) if events else 0
-            acked_total += acked
-            self._usage_offset += len(records) - acked
-            if len(records) < 200:
-                self._usage_offset = 0
-                break
-        return acked_total
+        return await _usage_for(self).flush_cloud_sandbox_usage()
 
     async def _usage_report_loop(self) -> None:
-        while not self._closing:
-            try:
-                await asyncio.sleep(30)
-                if self._closing:
-                    break
-                await self.flush_cloud_sandbox_usage()
-            except asyncio.CancelledError:
-                break
-            except Exception as err:
-                self.ap.logger.warning(f'Cloud sandbox usage report failed ({type(err).__name__})')
+        return await _usage_for(self).usage_report_loop()
 
     async def _require_validated_workspace_sandbox(
         self,
@@ -531,7 +304,7 @@ class BoxService:
         selection: WorkspaceSandboxSelection | None = None,
         *,
         may_create: bool = False,
-    ) -> None:
+    ) -> SandboxAdmissionGrant | None:
         if not self._available or self._closing:
             raise BoxRuntimeUnavailableError(
                 'Box runtime is not available. Configure an available Box backend before using Box features.'
@@ -541,18 +314,29 @@ class BoxService:
                 raise BoxAdmissionError('Cloud Box sandbox admission is unavailable')
             if selection is None:
                 selection = await self.resolve_workspace_selection(execution_context)
-            if selection.credential_source == 'platform' and may_create:
-                if not self._metering_ready or selection.platform_config is None:
-                    raise BoxAdmissionError('Cloud sandbox usage reporting is unavailable')
-                try:
-                    credits = await self.ap.cloud_sandbox_config_service.get_balance(execution_context.workspace_uuid)
-                except Exception as exc:
-                    raise BoxAdmissionError('Cloud sandbox balance is unavailable') from exc
-                if type(credits) is not int:
-                    raise BoxAdmissionError('Cloud sandbox balance is unavailable')
-                if credits < selection.platform_config.min_balance_credits:
-                    raise BoxAdmissionError('Insufficient credits to start cloud sandbox')
-            await self._admission.require(execution_context, credential_source=selection.credential_source)
+            if may_create and selection.credential_source == 'platform':
+                await self._billing.require_balance(execution_context.workspace_uuid, selection.platform_config)
+            return await self._admission.require(
+                execution_context, backend=selection.backend, credential_source=selection.credential_source
+            )
+
+    async def custom_session_scope(self, context: TenantContext) -> bool:
+        execution = await self._validated_execution_context(context)
+        grant = await self._require_validated_workspace_sandbox(execution)
+        return bool(grant and grant.custom_scope)
+
+    async def assistant_session_name(self, context: TenantContext) -> str:
+        return 'assistant' if await self.custom_session_scope(context) else 'global'
+
+    @property
+    def assistant_public_network(self) -> bool:
+        policy = self._admission_policy
+        return bool(
+            self._cloud_managed
+            and policy
+            and policy.required_backend == 'opensandbox'
+            and policy.assistant_public_network
+        )
 
     async def is_workspace_sandbox_available(self, context: TenantContext) -> bool:
         """Return tenant-specific availability for UI and tool discovery.
@@ -578,90 +362,7 @@ class BoxService:
         *,
         skip_probe: bool = False,
     ) -> dict:
-        """Prepare an already-authorized pinned publication in the Runtime cache.
-
-        This Host-only seam does not grant a plugin or run access to a Skill.
-        Callers must resolve their resource authorization before using it.
-        """
-        timing_started = time.perf_counter()
-        execution_context = await self.require_workspace_sandbox(context)
-        placement_ms = (time.perf_counter() - timing_started) * 1000
-        prepare = getattr(self.client, 'prepare_artifact', None)
-        if not callable(prepare):
-            raise BoxValidationError('Runtime artifact caching requires a compatible SDK; update Core and SDK together')
-        from langbot_plugin.box.models import ARTIFACT_MOUNT_ROOT, BoxArtifactDescriptor
-
-        if not revision:
-            raise BoxValidationError('Runtime artifacts require an explicit pinned revision')
-        metadata_uow_ms = 0.0
-        probe_rpc_ms = 0.0
-        content_read_ms = 0.0
-        transfer_rpc_ms = 0.0
-        cache_hit = False
-        archive_bytes = 0
-        if skip_probe:
-            content_started = time.perf_counter()
-            package = await self.ap.skill_repository.get_skill_package(execution_context, name, revision)
-            content_read_ms = (time.perf_counter() - content_started) * 1000
-        else:
-            metadata_started = time.perf_counter()
-            package = await self.ap.skill_repository.get_skill_package(
-                execution_context, name, revision, metadata_only=True
-            )
-            metadata_uow_ms = (time.perf_counter() - metadata_started) * 1000
-        descriptor = BoxArtifactDescriptor(
-            content_digest=package['revision'],
-            manifest=package['manifest'],
-            archive_size=package['size'],
-            archive_sha256=package['sha256'],
-        )
-        if descriptor.content_digest != revision:
-            raise BoxValidationError('Skill package does not match the pinned revision')
-        initial_content = package.get('content')
-        if initial_content is not None:
-            archive_bytes = len(initial_content)
-            transfer_started = time.perf_counter()
-            receipt = await prepare(descriptor, initial_content, action_context=self._action_context(execution_context))
-            transfer_rpc_ms = (time.perf_counter() - transfer_started) * 1000
-        else:
-            probe_started = time.perf_counter()
-            receipt = await prepare(descriptor, None, action_context=self._action_context(execution_context))
-            probe_rpc_ms = (time.perf_counter() - probe_started) * 1000
-            if receipt.get('ready') is True:
-                cache_hit = True
-            else:
-                content_started = time.perf_counter()
-                content_package = await self.ap.skill_repository.get_skill_package(execution_context, name, revision)
-                content_read_ms = (time.perf_counter() - content_started) * 1000
-                if any(content_package[key] != package[key] for key in ('revision', 'manifest', 'size', 'sha256')):
-                    raise BoxValidationError('Skill package metadata changed during artifact preparation')
-                archive_bytes = len(content_package['content'])
-                transfer_started = time.perf_counter()
-                receipt = await prepare(
-                    descriptor, content_package['content'], action_context=self._action_context(execution_context)
-                )
-                transfer_rpc_ms = (time.perf_counter() - transfer_started) * 1000
-        post_started = time.perf_counter()
-        await self._validated_execution_context(execution_context)
-        post_placement_ms = (time.perf_counter() - post_started) * 1000
-        expected_mount = f'{ARTIFACT_MOUNT_ROOT}/{revision[7:]}'
-        if (
-            receipt.get('ready') is not True
-            or receipt.get('content_digest') != revision
-            or receipt.get('mount_path') != expected_mount
-        ):
-            raise BoxValidationError('Runtime artifact receipt does not match the pinned publication')
-        self.ap.logger.info(
-            'box_artifact_prepare_timing '
-            f'workspace_uuid={execution_context.workspace_uuid} skill={name} '
-            f'skip_probe={skip_probe} cache_hit={cache_hit} '
-            f'placement_ms={placement_ms:.3f} metadata_uow_ms={metadata_uow_ms:.3f} '
-            f'probe_rpc_ms={probe_rpc_ms:.3f} content_read_ms={content_read_ms:.3f} '
-            f'transfer_rpc_ms={transfer_rpc_ms:.3f} post_placement_ms={post_placement_ms:.3f} '
-            f'archive_bytes={archive_bytes} '
-            f'total_ms={(time.perf_counter() - timing_started) * 1000:.3f}'
-        )
-        return receipt
+        return await _artifacts_for(self).prepare_skill_artifact(context, name, revision, skip_probe=skip_probe)
 
     async def prepare_execution_artifacts(
         self,
@@ -670,61 +371,10 @@ class BoxService:
         *,
         on_cache_miss: bool = False,
     ) -> list[dict]:
-        """Compose Runtime references only from the current run's authorized pins."""
-        if query is None:
-            return []
-        from ..provider.tools.loaders.skill import get_activated_skills
-
-        context = context or self._query_execution_context(query)
-        unique_skills: dict[str, str] = {}
-        for name, skill in get_activated_skills(query).items():
-            revision = str(skill.get('revision') or '')
-            unique_skills.setdefault(revision, name)
-        skip_probe = on_cache_miss and len(unique_skills) == 1
-        references = {}
-        for revision, name in unique_skills.items():
-            receipt = await self.prepare_skill_artifact(context, name, revision, skip_probe=skip_probe)
-            references[revision] = {'content_digest': receipt['content_digest']}
-        return list(references.values())
+        return await _artifacts_for(self).prepare_execution_artifacts(query, context, on_cache_miss=on_cache_miss)
 
     async def cleanup_run_files(self, query) -> None:
-        """Release only the bound run's transient inbox/outbox/snapshot files."""
-        from .runner import binding_for
-
-        binding = binding_for(query, allow_closed=True)
-        # Binding a paused VM alone creates no inbox, outbox or snapshot.
-        # Never wake it just to delete directories this run could not have written.
-        if not binding.needs_file_cleanup and not binding.import_scopes:
-            return
-        context = self._query_execution_context(query)
-
-        async def clean_scopes():
-            for scope in sorted({binding.io_scope, *binding.import_scopes}):
-                await self.client.cleanup_run_files(
-                    binding.session_id,
-                    scope,
-                    action_context=self._action_context(context),
-                    expected_session_generation=binding.session_generation,
-                )
-
-        task = asyncio.create_task(clean_scopes())
-        deadline = asyncio.get_running_loop().time() + 20
-        while not task.done():
-            remaining = deadline - asyncio.get_running_loop().time()
-            if remaining <= 0:
-                task.cancel()
-                task.add_done_callback(lambda done: done.exception() if not done.cancelled() else None)
-                raise BoxError('Timed out cleaning transient Box run files')
-            try:
-                await asyncio.wait_for(asyncio.shield(task), remaining)
-            except asyncio.CancelledError:
-                # Run finalization must finish even if cancellation is repeated.
-                continue
-            except asyncio.TimeoutError:
-                continue
-        if task.cancelled():
-            raise BoxError('Box run file cleanup was cancelled')
-        task.result()
+        return await _artifacts_for(self).cleanup_run_files(query)
 
     def _managed_policy_payload(
         self,
@@ -733,132 +383,32 @@ class BoxService:
         *,
         trusted_artifact_mounts: list[dict] | None = None,
         workspace_credentials: bool = False,
+        managed_assistant: bool = False,
     ) -> dict:
-        """Reject tenant-owned policy fields and apply the Cloud hard policy.
-
-        ``workspace_credentials`` marks a Cloud E2B sandbox that runs on the
-        Workspace's own (BYO) E2B account. Those sandboxes keep the instance
-        Box profile defaults for network and resources (the ``default`` profile
-        allows network access); session, mount, timeout and quota policy still
-        apply.
-        """
-
-        payload = dict(spec_payload)
-        if payload.get('local_mounts'):
-            raise BoxAdmissionError('Local host mounts are not supported')
-        if payload.get('artifact_mounts'):
-            raise BoxAdmissionError('Runtime artifact mounts must be composed by the Host')
-        if payload.get('host_path') or payload.get('extra_mounts'):
-            raise BoxAdmissionError('Host filesystem mounts are not supported')
-        if trusted_artifact_mounts:
-            from langbot_plugin.box.models import BoxArtifactMountSpec
-
-            payload['artifact_mounts'] = [
-                BoxArtifactMountSpec.model_validate(mount).model_dump(mode='json') for mount in trusted_artifact_mounts
-            ]
-        if not self._cloud_managed:
-            payload.pop('credential_source', None)
-            payload.pop('sandbox_config_revision', None)
-            return payload
-        policy = self._admission_policy
-        if policy is None:
-            raise BoxAdmissionError('Cloud Box sandbox admission policy is unavailable')
-
-        forged_fields = {
-            'plan',
-            'subscription',
-            'managed_sandbox',
-            'entitlement',
-            'entitlement_revision',
-            'max_sessions',
-            'max_managed_processes',
-            'backend',
-            'credential_source',
-            'sandbox_config_revision',
-        }
-        submitted_forged_fields = sorted(forged_fields.intersection(payload))
-        if submitted_forged_fields:
-            raise BoxAdmissionError(
-                'Managed sandbox policy fields are host-controlled: ' + ', '.join(submitted_forged_fields)
-            )
-
-        submitted_session_id = str(payload.get('session_id', '') or '').strip()
-        if submitted_session_id and submitted_session_id != policy.logical_session_id:
-            raise BoxAdmissionError('Managed sandbox session_id is runtime-owned')
-        byo = workspace_credentials and policy.required_backend == 'e2b'
-        submitted_network = str(getattr(payload.get('network'), 'value', payload.get('network', 'off')) or 'off')
-        if submitted_network != 'off' and not byo:
-            raise BoxAdmissionError('Managed sandbox network access is disabled')
-        submitted_mount_path = str(payload.get('mount_path', '/workspace') or '/workspace')
-        if submitted_mount_path != '/workspace':
-            raise BoxAdmissionError('Managed sandbox mount_path is runtime-owned')
-
-        timeout = payload.get('timeout_sec', policy.max_timeout_sec)
-        if isinstance(timeout, bool) or not isinstance(timeout, int):
-            raise BoxValidationError('timeout_sec must be an integer')
-        payload.update(
-            {
-                'session_id': policy.logical_session_id,
-                'host_path': None,
-                'mount_path': '/workspace',
-                'extra_mounts': [],
-                'persistent': True,
-                'timeout_sec': min(timeout, policy.max_timeout_sec),
-                'workspace_quota_mb': policy.workspace_quota_mb,
-            }
+        return _policy_for(self).managed_policy_payload(
+            context,
+            spec_payload,
+            trusted_artifact_mounts=trusted_artifact_mounts,
+            workspace_credentials=workspace_credentials,
+            managed_assistant=managed_assistant,
         )
-        if not byo:
-            payload.update(
-                {
-                    'network': 'off',
-                    'cpus': policy.cpus,
-                    'memory_mb': policy.memory_mb,
-                    'pids_limit': policy.pids_limit,
-                    'read_only_rootfs': policy.read_only_rootfs,
-                }
-            )
-        return payload
 
     def _reject_cloud_managed_process(self) -> None:
         if self._cloud_managed:
             raise BoxAdmissionError('Managed processes are disabled for Cloud sandboxes')
 
-    async def _recover_timed_out_binding(self, query: pipeline_query.Query, binding) -> None:
-        """Re-acquire the run's bound Box session after Runtime tore it down on command timeout."""
-        from .runner import acquire_run_session, binding_for
-
-        async with binding.lock:
-            binding_for(query)
-            if not binding.timed_out_reset or binding.session_generation is None:
-                return
-            execution_context = await self._validated_execution_context(self._query_execution_context(query))
-            reacquire_spec = {
-                key: value
-                for key, value in binding.spec.items()
-                if key not in ('backend', 'e2b_config', 'credential_source', 'expected_session_generation')
-            }
-            reacquire_spec['session_id'] = binding.session_id
-            recreated = await acquire_run_session(
-                self, execution_context, query, reacquire_spec, binding.spec.get('backend')
-            )
-            generation = recreated.get('session_generation')
-            if not isinstance(generation, str) or not generation:
-                raise BoxValidationError(
-                    'Box Runtime does not expose session generations; upgrade Core and Box Runtime together'
-                )
-            binding.session_generation = generation
-            binding.timed_out_reset = False
+    async def _recover_timed_out_binding(
+        self, query: pipeline_query.Query, binding, *, retired_generation: str | None = None
+    ) -> None:
+        return await _recovery_for(self).recover_timed_out_binding(
+            query, binding, retired_generation=retired_generation
+        )
 
     async def execute_spec_payload(
         self,
         spec_payload: dict,
         query: pipeline_query.Query,
     ) -> dict:
-        from .runner import binding_for
-
-        binding = binding_for(query)
-        if binding.timed_out_reset and binding.session_generation is not None:
-            await self._recover_timed_out_binding(query, binding)
         result = await self._execute_spec_payload_result(spec_payload, query)
         return self._serialize_result(result)
 
@@ -868,27 +418,38 @@ class BoxService:
         query: pipeline_query.Query,
         *,
         prepare_artifacts: bool = True,
+        allow_timeout_recovery: bool = True,
+        expected_session_generation: str | None = None,
     ) -> BoxExecutionResult:
         """Execute within the bound Workspace and preserve the raw result for file transfers."""
         timing_started = time.perf_counter()
-        if not self._available:
-            raise BoxError(
-                'Box runtime is not available. Configure an available Box backend before using Box features.'
-            )
         from .runner import binding_for
 
         binding = binding_for(query)
         if spec_payload.get('session_id') not in (None, '', binding.session_id):
             raise BoxValidationError('session_id must match the bound Box')
+        run_id, session_id = binding.run_id, binding.session_id
+        if allow_timeout_recovery and binding.timed_out_reset and binding.session_generation is not None:
+            await self._recover_timed_out_binding(query, binding)
+        if not self._available:
+            raise BoxError(
+                'Box runtime is not available. Configure an available Box backend before using Box features.'
+            )
+        generation = (
+            expected_session_generation if expected_session_generation is not None else binding.session_generation
+        )
         backend = binding.spec.get('backend')
         e2b_config = binding.spec.get('e2b_config')
         spec_payload = {**binding.spec, **spec_payload, 'session_id': binding.session_id}
+        requested_timeout = spec_payload.get('timeout_sec')
         spec_payload.pop('expected_session_generation', None)
-        if binding.session_generation is not None:
-            spec_payload['expected_session_generation'] = binding.session_generation
+        spec_payload.pop('recover_from_generation', None)
+        if generation is not None:
+            spec_payload['expected_session_generation'] = generation
         spec_payload.pop('backend', None)
         spec_payload.pop('e2b_config', None)
-        execution_context = await self._validated_execution_context(self._query_execution_context(query))
+        with perf.span('box.placement', run_id=binding.run_id):
+            execution_context = await self._validated_execution_context(self._query_execution_context(query))
         placement_ms = (time.perf_counter() - timing_started) * 1000
         artifact_mounts = []
         if prepare_artifacts:
@@ -906,6 +467,7 @@ class BoxService:
             spec_payload,
             trusted_artifact_mounts=artifact_mounts,
             workspace_credentials=selected is not None and selected.credential_source == 'workspace',
+            managed_assistant=getattr(query, '_managed_assistant', False) is True,
         )
         limits_selection = getattr(query, '_sandbox_limits', {}) or {}
         if selected is not None:
@@ -928,9 +490,13 @@ class BoxService:
             self._record_error(exc, query)
             raise
         await self._sync_runtime_max_sessions(spec.workspace_max_sessions)
+        session_ref = hashlib.sha256(generation.encode()).hexdigest()[:16] if generation else None
         self.ap.logger.info(
             'LangBot Box request: '
-            f'query_id={query.query_id} '
+            f'query_id={query.query_id} session_ref={session_ref} '
+            f'requested_timeout_sec={requested_timeout if type(requested_timeout) is int else None} '
+            f'workspace_timeout_sec={workspace_timeout} '
+            f'policy_max_timeout_sec={self._admission_policy.max_timeout_sec if self._admission_policy else None} '
             f'spec={json.dumps(self._summarize_spec(spec), ensure_ascii=False)}'
         )
         telemetry_features.increment(self.ap, 'sandbox', 'execs', query=query)
@@ -940,12 +506,16 @@ class BoxService:
         artifact_cache_miss = False
         # Mark before sending: even a lost RPC reply can leave files behind.
         binding.needs_file_cleanup = True
-        try:
+        action_context = self._action_context(execution_context)
+
+        async def execute_once():
+            nonlocal artifact_cache_miss, artifact_prepare_ms
             try:
-                result = await self.client.execute(
-                    spec,
-                    action_context=self._action_context(execution_context),
-                )
+                with perf.span('box.client', run_id=binding.run_id):
+                    return await self.client.execute(
+                        spec,
+                        action_context=action_context,
+                    )
             except BoxError as exc:
                 if not artifact_mounts:
                     raise
@@ -955,18 +525,50 @@ class BoxService:
                     raise
                 artifact_cache_miss = True
                 artifact_prepare_started = time.perf_counter()
-                await self.prepare_execution_artifacts(query, execution_context, on_cache_miss=True)
+                with perf.span('box.artifacts', run_id=binding.run_id):
+                    await self.prepare_execution_artifacts(query, execution_context, on_cache_miss=True)
                 artifact_prepare_ms = (time.perf_counter() - artifact_prepare_started) * 1000
-                result = await self.client.execute(spec, action_context=self._action_context(execution_context))
+                with perf.span('box.client', run_id=binding.run_id, operation='retry'):
+                    return await self.client.execute(spec, action_context=action_context)
+
+        try:
+            try:
+                result = await execute_once()
+            except BoxSessionRetiredByTimeoutError as exc:
+                if not allow_timeout_recovery:
+                    raise
+                # Only this pre-execution rejection is safe to retry, and only once.
+                if (
+                    not generation
+                    or exc.retired_generation != generation
+                    or not binding.session_generation
+                    or (
+                        binding.session_generation != generation
+                        and not binding.is_timeout_recovery_ancestor(generation, binding.session_generation)
+                    )
+                    or binding_for(query) is not binding
+                    or (binding.run_id, binding.session_id) != (run_id, session_id)
+                    or self._query_execution_context(query) != execution_context
+                ):
+                    raise
+                await self._recover_timed_out_binding(query, binding, retired_generation=generation)
+                generation = binding.session_generation
+                spec = spec.model_copy(update={'expected_session_generation': generation})
+                result = await execute_once()
             rpc_ms = (time.perf_counter() - rpc_started) * 1000
             # A placement may be cut over while a long-running sandbox call is
             # in flight.  Never accept a result produced by the superseded
             # generation.  Runtime-side generation fencing prevents new work;
             # this second Core check closes the response race.
             post_started = time.perf_counter()
-            await self._validated_execution_context(execution_context)
+            with perf.span('box.revalidate', run_id=binding.run_id):
+                await self._validated_execution_context(execution_context)
         except BoxError as exc:
             self._record_error(exc, query)
+            if isinstance(exc, (BoxQueueFullError, BoxQueueTimeoutError)):
+                from ..i18n import t
+
+                raise type(exc)(t('Sandbox is busy; try again later.')) from exc
             raise
         post_ms = (time.perf_counter() - post_started) * 1000
         self.ap.logger.info(
@@ -983,7 +585,7 @@ class BoxService:
             f'query_id={query.query_id} '
             f'summary={json.dumps(self._summarize_result(result), ensure_ascii=False)}'
         )
-        if result.status == BoxExecutionStatus.TIMED_OUT:
+        if result.status == BoxExecutionStatus.TIMED_OUT and binding.session_generation == generation:
             binding.timed_out_reset = True
         if not result.ok:
             telemetry_features.increment(self.ap, 'sandbox', 'errors', query=query)
@@ -1022,11 +624,20 @@ class BoxService:
         session_id: str,
         action_context: ActionContext,
         *,
+        expected_generation: str | None = None,
         timeout_sec: float = 15.0,
+        require_confirmation: bool = False,
     ) -> asyncio.CancelledError | None:
+        async def cleanup() -> None:
+            if expected_generation is not None:
+                current = await self.client.get_session(session_id, action_context=action_context)
+                if current.get('session_generation') != expected_generation:
+                    return
+            await self.client.delete_session(session_id, action_context=action_context)
+
         deferred_cancel: asyncio.CancelledError | None = None
         deadline = asyncio.get_running_loop().time() + timeout_sec
-        task = asyncio.create_task(self.client.delete_session(session_id, action_context=action_context))
+        task = asyncio.create_task(cleanup())
         try:
             while not task.done():
                 remaining = deadline - asyncio.get_running_loop().time()
@@ -1046,8 +657,27 @@ class BoxService:
         except Exception as exc:
             logger = getattr(self.ap, 'logger', None)
             if logger is not None:
-                logger.warning(f'Failed to clean up ephemeral Box session {session_id}: {exc}')
+                logger.warning(f'Failed to clean up ephemeral Box session {session_id}: {type(exc).__name__}')
+            if require_confirmation and deferred_cancel is None:
+                raise BoxError('Box session cleanup was not confirmed') from None
         return deferred_cancel
+
+    async def release_workflow_sandbox(self, context: TenantContext, shared_sandbox: SharedSandbox) -> None:
+        """Release only a run's own temporary session. Scheduled groups survive the run."""
+        if not shared_sandbox.scope.startswith('workflow-') or shared_sandbox.receipt is None:
+            return
+        shared_sandbox.require_workspace(require_workspace_uuid(context))
+        session_id, generation = shared_sandbox.receipt
+        try:
+            execution_context = await self._validated_execution_context(context)
+        except Exception as exc:
+            self.ap.logger.warning(f'Failed to validate workflow Box cleanup: {type(exc).__name__}')
+            return
+        deferred_cancel = await self._cleanup_ephemeral_session(
+            session_id, self._action_context(execution_context), expected_generation=generation
+        )
+        if deferred_cancel is not None:
+            raise deferred_cancel
 
     async def execute_in_context(
         self,
@@ -1058,11 +688,25 @@ class BoxService:
         selected_e2b_config: dict | None = None,
         selected_limits: dict | None = None,
         ephemeral: bool = False,
+        shared_sandbox: SharedSandbox | None = None,
+        require_cleanup: bool = False,
         on_session_resolved: Callable[[str], None] | None = None,
     ) -> BoxExecutionResult:
         """Execute trusted internal Box work inside one Workspace namespace."""
 
         raw_payload = dict(spec_payload)
+        if shared_sandbox is not None:
+            shared_sandbox.require_workspace(require_workspace_uuid(context))
+            identity_fields = {
+                'session_id',
+                'expected_session_generation',
+                'durable_workspace',
+                'durable_turn_id',
+                'managed_turn_id',
+            }
+            if ephemeral or identity_fields.intersection(raw_payload):
+                raise BoxValidationError('Shared execution must use its own sandbox identity')
+            raw_payload['session_id'] = shared_sandbox.scope
         if ephemeral:
             if raw_payload.get('session_id'):
                 raise BoxValidationError('Ephemeral execution allocates its own session_id')
@@ -1078,22 +722,64 @@ class BoxService:
         payload = self._managed_policy_payload(
             execution_context, raw_payload, workspace_credentials=selected.credential_source == 'workspace'
         )
-        await self._require_validated_workspace_sandbox(execution_context, selected, may_create=True)
+        grant = await self._require_validated_workspace_sandbox(execution_context, selected, may_create=True)
+        if shared_sandbox is not None and self._cloud_managed and not (grant and grant.custom_scope):
+            raise BoxValidationError('Isolated sandbox scopes are unavailable on this plan')
         payload = self._workspace_backend_payload(payload, selected)
         workspace_timeout = (selected.limits.get('config') or {}).get('timeout_sec')
         spec = self.build_spec(payload, max_timeout_sec=workspace_timeout)
         await self._sync_runtime_max_sessions(spec.workspace_max_sessions)
         action_context = self._action_context(execution_context)
+        if shared_sandbox is not None:
+            # Acquire before the first command so even that command is generation-fenced.
+            receipt = shared_sandbox.receipt
+            if receipt is None:
+                session = await self.client.create_session(spec, action_context=action_context)
+                receipt = shared_sandbox.pin(session)
+            if receipt[0] != spec.session_id:
+                raise BoxSessionNotFoundError('The shared sandbox configuration changed. Restart the task.')
+            spec = spec.model_copy(update={'expected_session_generation': receipt[1]})
         if on_session_resolved is not None:
             on_session_resolved(spec.session_id)
+        managed_turn = None
         try:
+            if (
+                selected.backend == 'e2b'
+                and self.managed_admission_required
+                and not spec.expected_session_generation
+                and all(
+                    callable(getattr(self.client, method, None))
+                    for method in ('create_session', 'retain_managed_turn', 'finish_managed_turn')
+                )
+            ):
+                managed_turn = ManagedBoxTurn(f'internal-{uuid.uuid4().hex}', action_context)
+                acquired = await managed_turn.acquire(
+                    self.client,
+                    lambda token: self.client.create_session(
+                        spec.model_copy(update={'cmd': '', 'managed_turn_id': token}),
+                        action_context=action_context,
+                    ),
+                )
+                if isinstance(acquired, dict):
+                    generation = acquired.get('session_generation')
+                    if isinstance(generation, str) and generation:
+                        spec = spec.model_copy(update={'expected_session_generation': generation})
             result = await self.client.execute(spec, action_context=action_context)
         finally:
+            if managed_turn is not None:
+                await await_shielded_deferred_cancel(managed_turn.finish(self.client))
             if ephemeral and not self._cloud_managed:
-                deferred_cancel = await self._cleanup_ephemeral_session(spec.session_id, action_context)
+                deferred_cancel = await self._cleanup_ephemeral_session(
+                    spec.session_id, action_context, require_confirmation=require_cleanup
+                )
                 if deferred_cancel is not None:
                     raise deferred_cancel
-        await self._validated_execution_context(execution_context)
+        try:
+            await self._validated_execution_context(execution_context)
+        except Exception as exc:
+            raise BoxExecutionOutcomeUnknownError(
+                f'Box execution finished but workspace validation failed: {exc}'
+            ) from exc
         return result
 
     # ── Attachment passthrough (inbound / outbound) ──────────────────
@@ -1109,47 +795,23 @@ class BoxService:
     OUTBOX_SUBDIR = 'outbox'
     # Hard cap on a single attachment. The HTTP upload endpoints already cap
     # uploads at 10MiB; keep parity.
-    _ATTACHMENT_MAX_BYTES = 10 * _MIB
-    _ATTACHMENT_MAX_FILES = 20
-    _ATTACHMENT_MAX_TOTAL_BYTES = 50 * _MIB
+    _ATTACHMENT_MAX_BYTES = transfers.ATTACHMENT_MAX_BYTES
+    _ATTACHMENT_MAX_FILES = transfers.ATTACHMENT_MAX_FILES
+    _ATTACHMENT_MAX_TOTAL_BYTES = transfers.ATTACHMENT_MAX_TOTAL_BYTES
+    ATTACHMENT_MAX_BYTES = transfers.AttachmentLimit()
+    ATTACHMENT_MAX_FILES = transfers.AttachmentLimit()
+    ATTACHMENT_MAX_TOTAL_BYTES = transfers.AttachmentLimit()
 
     def _attachment_query_key(self, query: pipeline_query.Query) -> str:
-        binding = getattr(query, '_box_binding', None)
-        if binding is not None:
-            return binding.io_scope
-        query_uuid = str(getattr(query, 'query_uuid', '') or '').strip()
-        if query_uuid:
-            if query_uuid in {'.', '..'} or '/' in query_uuid or '\\' in query_uuid or '\x00' in query_uuid:
-                raise BoxValidationError('Query attachment identity is invalid')
-            return query_uuid
-        if self._cloud_managed:
-            raise BoxValidationError('Cloud attachment transfer requires query_uuid')
-        return str(query.query_id)
+        return _transfers_for(self).attachment_query_key(query)
 
     @staticmethod
     def _sanitize_attachment_name(name: str, fallback: str) -> str:
-        """Reduce an arbitrary attachment name to a safe basename.
+        return BoxTransferCoordinator.sanitize_attachment_name(name, fallback)
 
-        Strips directory separators and parent refs so a crafted file name
-        can never escape the inbox/outbox directory.
-        """
-        base = os.path.basename(str(name or '').replace('\\', '/').strip())
-        base = base.lstrip('.') or ''
-        # Drop anything that is not a conservative filename charset.
-        cleaned = ''.join(c for c in base if c.isalnum() or c in ('.', '_', '-', ' ')).strip()
-        cleaned = cleaned.replace(' ', '_')
-        return cleaned or fallback
-
-    @staticmethod
-    async def _component_to_bytes(component, adapter=None) -> tuple[bytes, str] | None:
-        """Best-effort extraction of (bytes, mime) from a platform component.
-
-        Handles base64, http(s) url and local path sources. Returns None when
-        no payload can be resolved.
-        """
-        from ..agent.runner.input_media import read_component_bytes
-
-        return await read_component_bytes(component, max_bytes=BoxService._ATTACHMENT_MAX_BYTES, adapter=adapter)
+    @classmethod
+    async def _component_to_bytes(cls, component, adapter=None) -> tuple[bytes, str] | None:
+        return await BoxTransferCoordinator.component_to_bytes(component, adapter, max_bytes=cls._ATTACHMENT_MAX_BYTES)
 
     async def _write_files_into_sandbox(
         self,
@@ -1158,417 +820,76 @@ class BoxService:
         target_mount_dir: str,
         files: list[tuple[str, bytes]],
     ) -> list[str]:
-        """Write *files* (name, bytes) into the per-query sandbox directory via Box RPC."""
-        if not files:
-            return []
-        return await self._write_files_network(query, target_mount_dir, files)
+        return await _transfers_for(self).write_files_into_sandbox(query, subdir, target_mount_dir, files)
 
     async def _write_files_network(self, query, target_dir, files):
-        from .runner import binding_for
+        return await _transfers_for(self).write_files_network(query, target_dir, files)
 
-        binding = binding_for(query)
-        if (
-            len(files) > self._ATTACHMENT_MAX_FILES
-            or sum(len(data) for _, data in files) > self._ATTACHMENT_MAX_TOTAL_BYTES
-        ):
-            raise BoxValidationError('Input attachments exceed the file count or total size limit')
-        names = [_validate_filename_component(name) for name, _ in files]
-        if len(set(names)) != len(names):
-            raise BoxValidationError('Input attachment filenames must be unique within a batch')
-        if any(len(data) > self._ATTACHMENT_MAX_BYTES for _, data in files):
-            raise BoxValidationError('Input attachment exceeds the per-file size limit')
-        context = await self.require_workspace_sandbox(self._query_execution_context(query))
-        written = []
-        try:
-            for name, data in files:
-                path = f'{target_dir}/{name}'
-                written.append(path)
-                binding.needs_file_cleanup = True
-                await self.client.upload_file(
-                    binding.session_id,
-                    path,
-                    data,
-                    action_context=self._action_context(context),
-                    expected_session_generation=binding.session_generation,
-                )
-            await self._validated_execution_context(context)
-            return written
-        except BaseException:
-            if written:
-                from .selected_files import selected_files_script
-
-                digests = {f'{target_dir}/{name}': hashlib.sha256(data).hexdigest() for name, data in files}
-                script = selected_files_script(
-                    written,
-                    max_file_bytes=self._ATTACHMENT_MAX_BYTES,
-                    max_total_bytes=self._ATTACHMENT_MAX_TOTAL_BYTES,
-                    cleanup=digests,
-                )
-                await self._cleanup_network_script(query, script, 'incomplete attachment batch')
-            raise
-
-    async def _execute_file_script(self, query, script, *, prepare_artifacts: bool = True):
-        return await self._execute_spec_payload_result(
-            {
-                'cmd': f"python3 - <<'LBPY'\n{script}\nLBPY",
-                'timeout_sec': 30,
-                'session_id': self.resolve_box_session_id(query),
-            },
+    async def _execute_file_script(
+        self,
+        query,
+        script,
+        *,
+        prepare_artifacts: bool = True,
+        allow_timeout_recovery: bool = True,
+        expected_session_generation: str | None = None,
+    ):
+        return await _transfers_for(self).execute_file_script(
             query,
+            script,
             prepare_artifacts=prepare_artifacts,
+            allow_timeout_recovery=allow_timeout_recovery,
+            expected_session_generation=expected_session_generation,
         )
 
-    async def _cleanup_network_script(self, query, script, subject):
-        cleanup = asyncio.create_task(self._execute_file_script(query, script, prepare_artifacts=False))
-        interrupted = False
-        while not cleanup.done():
-            try:
-                await asyncio.shield(cleanup)
-            except asyncio.CancelledError:
-                interrupted = True
-            except Exception:
-                break
-        if cleanup.cancelled() or cleanup.exception() is not None or not cleanup.result().ok:
-            self.ap.logger.warning(f'Failed to clean network {subject}')
-        if interrupted:
-            raise asyncio.CancelledError
+    async def _cleanup_network_script(self, query, script, subject, *, expected_session_generation: str | None = None):
+        return await _transfers_for(self).cleanup_network_script(
+            query, script, subject, expected_session_generation=expected_session_generation
+        )
 
-    async def _file_metadata(self, query, script, paths=None):
-        result = await self._execute_file_script(query, script)
-        if not result.ok:
-            failure = script_export_error(
-                result.stderr or '',
-                result.exit_code,
-                {
-                    'file_bytes': self._ATTACHMENT_MAX_BYTES,
-                    'collection_bytes': self._ATTACHMENT_MAX_TOTAL_BYTES,
-                    'file_count': self._ATTACHMENT_MAX_FILES,
-                    'depth': 8,
-                    'entries': 512,
-                    'directories': 64,
-                },
-                selected_paths=paths,
-            )
-            raise failure or BoxValidationError(
-                f'Failed to prepare sandbox files (exit code {result.exit_code}); no files were accepted by this attempt: '
-                f'{(result.stderr or "")[-4000:]}'
-            )
-        failure = transport_export_error(result.stdout)
-        if failure is not None:
-            raise failure
-        try:
-            result = json.loads(result.stdout)
-            if not isinstance(result, list) or len(result) > self._ATTACHMENT_MAX_FILES:
-                raise ValueError('Invalid file list')
-            return result
-        except (TypeError, ValueError) as exc:
-            raise export_error('invalid_response') from exc
+    async def _file_metadata(
+        self,
+        query,
+        script,
+        paths=None,
+        *,
+        allow_timeout_recovery: bool = True,
+        expected_session_generation: str | None = None,
+    ):
+        return await _transfers_for(self).file_metadata(
+            query,
+            script,
+            paths,
+            allow_timeout_recovery=allow_timeout_recovery,
+            expected_session_generation=expected_session_generation,
+        )
 
     async def _read_selected_files_network(self, query, paths):
-        from .selected_files import selected_files_script, selected_files_cleanup_script
-
-        if not paths:
-            return []
-        context = await self.require_workspace_sandbox(self._query_execution_context(query))
-        binding = getattr(query, '_box_binding', None)
-        if (
-            binding is not None
-            and self.build_spec({'session_id': binding.session_id, **binding.spec}).host_path_mode
-            == BoxHostMountMode.READ_ONLY
-        ):
-            raise BoxValidationError(
-                'Network export requires a writable workspace for temporary snapshots; use a writable profile'
-            )
-        root = (
-            '/workspace/.langbot-snapshots/'
-            + self._attachment_query_key(query)
-            + '/.langbot-export-'
-            + uuid.uuid4().hex
-        )
-        script = selected_files_script(
-            paths,
-            max_file_bytes=self._ATTACHMENT_MAX_BYTES,
-            max_total_bytes=self._ATTACHMENT_MAX_TOTAL_BYTES,
-            snapshot_root=root,
-        )
-        try:
-            preparation = asyncio.create_task(self._file_metadata(query, script, paths))
-            try:
-                metadata = await asyncio.shield(preparation)
-            except asyncio.CancelledError:
-                while not preparation.done():
-                    try:
-                        await asyncio.shield(preparation)
-                    except asyncio.CancelledError:
-                        continue
-                    except Exception:
-                        break
-                if not preparation.cancelled():
-                    preparation.exception()
-                raise
-            if len(metadata) != len(paths):
-                raise export_error('invalid_response')
-            entries = []
-            total = 0
-            for index, (source_path, item) in enumerate(zip(paths, metadata, strict=True)):
-                if not isinstance(item, dict) or type(item.get('index')) is not int or item['index'] != index:
-                    raise export_error('invalid_response')
-                snapshot_path = item.get('snapshot_path')
-                if not isinstance(snapshot_path, str) or posixpath.basename(
-                    posixpath.dirname(snapshot_path)
-                ) != posixpath.basename(root):
-                    raise export_error('invalid_response')
-                filename = posixpath.basename(snapshot_path)
-                if not re.fullmatch(r'[0-9a-f]{32}[.]bin', filename):
-                    raise export_error('invalid_response')
-                size = item.get('size')
-                if type(size) is not int or size < 0 or size > self._ATTACHMENT_MAX_BYTES:
-                    raise export_error('invalid_response')
-                total += size
-                if total > self._ATTACHMENT_MAX_TOTAL_BYTES:
-                    raise export_error('invalid_response')
-                content = await self.client.download_file(
-                    self.resolve_box_session_id(query),
-                    root + '/' + filename,
-                    action_context=self._action_context(context),
-                    expected_session_generation=binding.session_generation,
-                )
-                digest = hashlib.sha256(content).hexdigest()
-                if len(content) != size or digest != item.get('sha256'):
-                    raise export_error('invalid_response')
-                entries.append({'name': source_path, 'content': content, 'digest': digest})
-            await self._validated_execution_context(context)
-            return entries
-        finally:
-            await self._cleanup_network_script(query, selected_files_cleanup_script(root), 'export snapshot')
+        return await _transfers_for(self).read_selected_files_network(query, paths)
 
     async def export_skill_draft(self, query, sandbox_path: str) -> bytes:
-        from .runner import binding_for
-
-        binding = binding_for(query)
-        if (
-            not isinstance(sandbox_path, str)
-            or '\\' in sandbox_path
-            or '\x00' in sandbox_path
-            or posixpath.normpath(sandbox_path) != sandbox_path
-            or (sandbox_path != '/workspace' and not sandbox_path.startswith('/workspace/'))
-        ):
-            raise BoxValidationError('Skill draft path must be a normalized absolute path under /workspace')
-        context = await self.require_workspace_sandbox(self._query_execution_context(query))
-        if (
-            self.build_spec({'session_id': binding.session_id, **binding.spec}).host_path_mode
-            == BoxHostMountMode.READ_ONLY
-        ):
-            raise BoxValidationError('Network Skill draft export requires a writable workspace')
-        content = await self.client.download_file(
-            self.resolve_box_session_id(query),
-            sandbox_path,
-            action_context=self._action_context(context),
-            directory_archive=True,
-            expected_session_generation=binding.session_generation,
-        )
-        if len(content) > 20 * _MIB:
-            raise BoxValidationError('Skill draft archive exceeds the size limit (20 MiB)')
-        await self._validated_execution_context(context)
-        return content
+        return await _transfers_for(self).export_skill_draft(query, sandbox_path)
 
     async def materialize_inbound_attachments(
         self, query: pipeline_query.Query, *, resolved: tuple[object, bytes] | None = None
     ) -> list[dict]:
-        """Persist message-chain attachments into the sandbox inbox.
-
-        Returns a list of ``{path, name, type, size}`` describing what was
-        written, so the runner can tell the LLM the exact in-sandbox paths.
-        Returns ``[]`` when sandbox is unavailable or there are no attachments.
-        """
-        if not self._available:
-            return []
-        if self._cloud_managed:
-            await self.require_workspace_sandbox(self._query_execution_context(query))
-
-        import langbot_plugin.api.entities.builtin.platform.message as platform_message
-
-        message_chain = [resolved[0]] if resolved is not None else getattr(query, 'message_chain', None)
-        if not message_chain:
-            return []
-
-        type_map = [
-            (platform_message.Image, 'Image', 'image', 'png'),
-            (platform_message.Voice, 'Voice', 'voice', 'wav'),
-            (platform_message.File, 'File', 'file', 'bin'),
-        ]
-
-        pending: list[tuple[str, bytes]] = []
-        descriptors: list[dict] = []
-        index = 0
-        for component in message_chain:
-            matched = None
-            for cls, kind, prefix, default_ext in type_map:
-                if isinstance(component, cls):
-                    matched = (kind, prefix, default_ext)
-                    break
-            if matched is None:
-                continue
-            kind, prefix, default_ext = matched
-
-            if resolved is not None:
-                data = resolved[1]
-            else:
-                payload = await self._component_to_bytes(component, getattr(query, 'adapter', None))
-                if payload is None:
-                    continue
-                data, _mime = payload
-            if not data or len(data) > self._ATTACHMENT_MAX_BYTES:
-                continue
-
-            index += 1
-            raw_name = getattr(component, 'name', None) or f'{prefix}_{index}.{default_ext}'
-            safe_name = self._sanitize_attachment_name(raw_name, f'{prefix}_{index}.{default_ext}')
-            pending.append((safe_name, data))
-            descriptors.append(
-                {
-                    'name': safe_name,
-                    'type': kind,
-                    'size': len(data),
-                }
-            )
-
-        if not pending:
-            return []
-
-        query_key = self._attachment_query_key(query)
-        target_dir = f'{self.INBOX_MOUNT_DIR}/{query_key}'
-        written = await self._write_files_into_sandbox(query, self.INBOX_SUBDIR, target_dir, pending)
-        written_basenames = {os.path.basename(p) for p in written}
-
-        result: list[dict] = []
-        for desc in descriptors:
-            if desc['name'] in written_basenames:
-                desc['path'] = f'{target_dir}/{desc["name"]}'
-                result.append(desc)
-        if result:
-            self.ap.logger.info(
-                f'Materialized {len(result)} inbound attachment(s) into sandbox: '
-                f'query_id={query.query_id} dir={target_dir}'
-            )
-        return result
+        return await _transfers_for(self).materialize_inbound_attachments(query, resolved=resolved)
 
     async def collect_selected_files(self, query, paths):
-        if not self._available:
-            raise BoxError('Box runtime is not available')
-        entries = await self._read_selected_files_network(query, paths)
-        if len(entries) != len(paths) or {e['name'] for e in entries} != set(paths):
-            raise BoxValidationError('Incomplete selected file export; files were retained')
-        return self._classify_outbound_entries(entries, include_source_path=True)
+        return await _transfers_for(self).collect_selected_files(query, paths)
 
     async def clear_selected_files(self, query, items):
-        from .selected_files import selected_files_script
-
-        digests = {
-            item['_outbox_path']: (
-                item['digest']
-                if 'content' in item
-                else hashlib.sha256(base64.b64decode(item['base64'].split(';base64,')[-1])).hexdigest()
-            )
-            for item in items
-        }
-        script = selected_files_script(
-            list(digests),
-            max_file_bytes=self._ATTACHMENT_MAX_BYTES,
-            max_total_bytes=self._ATTACHMENT_MAX_TOTAL_BYTES,
-            cleanup=digests,
-        )
-        result = await self._execute_spec_payload_result(
-            {
-                'cmd': f"python3 - <<'LBPY'\n{script}\nLBPY",
-                'timeout_sec': 120,
-                'session_id': self.resolve_box_session_id(query),
-            },
-            query,
-        )
-        return None if result.ok else 'Files accepted, but cleanup failed; do not repeat delivery.'
+        return await _transfers_for(self).clear_selected_files(query, items)
 
     @staticmethod
     def _classify_outbound_entries(entries: list[dict], *, include_source_path: bool = False) -> list[dict]:
-        """Classify outbox files into Image/Voice/File component descriptors."""
-        image_exts = {'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'}
-        voice_exts = {'wav', 'mp3', 'silk', 'amr', 'ogg', 'm4a', 'aac'}
-        mime_by_ext = {
-            'png': 'image/png',
-            'jpg': 'image/jpeg',
-            'jpeg': 'image/jpeg',
-            'gif': 'image/gif',
-            'webp': 'image/webp',
-            'bmp': 'image/bmp',
-        }
-        attachments: list[dict] = []
-        for entry in entries or []:
-            name = str(entry.get('name', '') or '')
-            b64 = entry.get('b64')
-            content = entry.get('content')
-            if not name or (not isinstance(b64, str) and not isinstance(content, bytes)):
-                continue
-            ext = name.rsplit('.', 1)[-1].lower() if '.' in name else ''
-            base_name = os.path.basename(name)
-            if ext in image_exts:
-                kind, mime = 'Image', mime_by_ext.get(ext, 'image/png')
-            elif ext in voice_exts:
-                kind, mime = 'Voice', f'audio/{ext}'
-            else:
-                kind, mime = 'File', None
-            item = {'type': kind, 'name': base_name}
-            if isinstance(content, bytes):
-                item.update(
-                    content=content,
-                    digest=entry['digest'],
-                    mime_type=mime or mimetypes.guess_type(base_name)[0] or 'application/octet-stream',
-                )
-            else:
-                item['base64'] = f'data:{mime};base64,{b64}' if mime else b64
-            if include_source_path:
-                item['_outbox_path'] = name
-            attachments.append(item)
-        return attachments
+        return BoxTransferCoordinator.classify_outbound_entries(entries, include_source_path=include_source_path)
 
     async def shutdown(self):
-        if self._closing:
-            return
-        self._closing = True
-        self._runtime_backend_info = None
-        reconnect_task = self._reconnect_task
-        self._reconnect_task = None
-        if reconnect_task is not None and reconnect_task is not asyncio.current_task():
-            reconnect_task.cancel()
-            await asyncio.gather(reconnect_task, return_exceptions=True)
-        usage_task = self._usage_report_task
-        self._usage_report_task = None
-        if usage_task is not None and usage_task is not asyncio.current_task():
-            usage_task.cancel()
-            await asyncio.gather(usage_task, return_exceptions=True)
-        if self._available and self._metering_ready:
-            try:
-                await self.client.finalize_usage()
-            except Exception as exc:
-                self.ap.logger.warning(f'Cloud sandbox finalization failed ({type(exc).__name__})')
-            try:
-                async with asyncio.timeout(15):
-                    await self.flush_cloud_sandbox_usage()
-            except Exception as exc:
-                self.ap.logger.warning(f'Unconfirmed sandbox usage retained for retry ({type(exc).__name__})')
-        self._available = False
-        # The runtime may already be offline. A failed best-effort SHUTDOWN RPC
-        # must not prevent us from cancelling transports and reaping children.
-        with contextlib.suppress(Exception):
-            await self.client.shutdown()
-        if self._runtime_connector is not None:
-            await self._runtime_connector.aclose()
+        return await _connection_for(self).shutdown()
 
     def dispose(self):
-        loop = getattr(self.ap, 'event_loop', None)
-        if loop is not None and not loop.is_closed() and (self._shutdown_task is None or self._shutdown_task.done()):
-            self._shutdown_task = loop.create_task(self.shutdown())
-        elif self._runtime_connector is not None:
-            self._runtime_connector.dispose()
+        return _connection_for(self).dispose()
 
     async def get_sessions(self, context: TenantContext) -> list[dict]:
         if not self._enabled:
@@ -1591,384 +912,70 @@ class BoxService:
         return await self.client.get_storage_analysis(action_context=self._action_context(execution_context))
 
     def build_spec(self, spec_payload: dict, *, max_timeout_sec: int | None = None) -> BoxSpec:
-        spec_payload = dict(spec_payload)
-        if spec_payload.get('host_path') or spec_payload.get('extra_mounts') or spec_payload.get('local_mounts'):
-            raise BoxValidationError('Host filesystem mounts are not supported')
-        spec_payload.setdefault('env', {})
-        if self.default_env:
-            merged_env = dict(self.default_env)
-            merged_env.update(spec_payload.get('env') or {})
-            spec_payload['env'] = merged_env
-
-        configured_defaults = self.configured_workspace_limit_defaults()
-        caps = self.workspace_limit_caps()
-        if (configured_defaults or caps) and 'backend' not in BoxSpec.model_fields:
-            raise BoxValidationError('Workspace sandbox limits require an upgraded Box SDK and Runtime')
-
-        if not self._cloud_managed:
-            for key, value in configured_defaults.items():
-                if key in self.profile.locked:
-                    continue
-                if key == 'max_sessions':
-                    spec_payload.setdefault('workspace_max_sessions', value)
-                elif key == 'workspace_quota_mb':
-                    if spec_payload.get('workspace_quota_mb') in (None, ''):
-                        spec_payload['workspace_quota_mb'] = value
-                else:
-                    spec_payload.setdefault(key, value)
-
-        if spec_payload.get('workspace_quota_mb') in (None, '') and self.workspace_quota_mb is not None:
-            spec_payload['workspace_quota_mb'] = self.workspace_quota_mb
-
-        # Global custom image overrides profile default (but not caller-specified image)
-        if self.custom_image and 'image' not in spec_payload:
-            spec_payload['image'] = self.custom_image
-
-        effective_max_timeout = max(
-            self.profile.max_timeout_sec,
-            configured_defaults.get('timeout_sec') or 0,
-            max_timeout_sec or 0,
-        )
-        self._apply_profile(spec_payload, max_timeout_sec=effective_max_timeout)
-        try:
-            spec = BoxSpec.model_validate(spec_payload)
-        except pydantic.ValidationError as exc:
-            first_error = exc.errors()[0]
-            raise BoxValidationError(first_error.get('msg', 'invalid box arguments')) from None
-
-        # Inherited defaults must respect explicit administrator ceilings too.
-        updates = {}
-        for key, cap_value in caps.items():
-            field = 'workspace_max_sessions' if key == 'max_sessions' else key
-            if spec.backend == 'e2b' and key not in (
-                'timeout_sec',
-                'max_sessions',
-                'idle_ttl_sec',
-                'workspace_quota_mb',
-            ):
-                continue
-            raw = getattr(spec, field)
-            if key in self.profile.locked and raw is not None and raw > cap_value:
-                raise BoxValidationError('Deployment profile exceeds workspace limit caps')
-            updates[field] = min(raw, cap_value) if raw is not None and raw > 0 else cap_value
-        spec = spec.model_copy(update=updates)
-
-        if spec.backend == 'e2b' and spec.host_path_mode == BoxHostMountMode.READ_WRITE:
-            # Network transfers own writable E2B data; a host mirror resurrects deleted files.
-            spec = spec.model_copy(update={'host_path': None, 'host_path_mode': BoxHostMountMode.NONE})
-
-        return spec
+        return _policy_for(self).build_spec(spec_payload, max_timeout_sec=max_timeout_sec)
 
     async def resolve_workspace_selection(self, context: TenantContext) -> WorkspaceSandboxSelection:
-        from .settings import get_settings
+        return await _policy_for(self).resolve_workspace_selection(context)
 
-        timing_started = time.perf_counter()
-        saved = await get_settings(self.ap, require_workspace_uuid(context))
-        settings_ms = (time.perf_counter() - timing_started) * 1000
-        if 'backend' not in BoxSpec.model_fields:
-            if any(saved.values()):
-                raise BoxValidationError('Workspace sandbox settings require an upgraded Box SDK and Runtime')
-            return self._selection(None, {}, {})
-        backend = self._admission_policy.required_backend if self._admission_policy else saved['backend']
-        backend_info_ms = 0.0
-        backend_cache_hit = False
-        if backend is None and self._available:
-            async with self._runtime_backend_info_lock:
-                if self._runtime_backend_info is None:
-                    backend_started = time.perf_counter()
-                    backend_info = await self.client.get_backend_info()
-                    backend_info_ms = (time.perf_counter() - backend_started) * 1000
-                    if backend_info.get('available') is True and backend_info.get('name'):
-                        self._runtime_backend_info = dict(backend_info)
-                else:
-                    backend_info = self._runtime_backend_info
-                    backend_cache_hit = True
-            backend = backend_info.get('name')
-        self.ap.logger.info(
-            'box_selection_timing '
-            f'workspace_uuid={require_workspace_uuid(context)} '
-            f'settings_ms={settings_ms:.3f} backend_info_ms={backend_info_ms:.3f} '
-            f'backend_cache_hit={backend_cache_hit} '
-            f'total_ms={(time.perf_counter() - timing_started) * 1000:.3f}'
-        )
-        e2b = None if saved.get('e2b_source') == 'platform' else saved['e2b']
-        return self._selection(backend, e2b, saved.get('limits'))
+    def _requires_platform_choice(self, backend, saved: dict) -> bool:
+        # A deployment switch must not silently turn a Workspace's own
+        # provider account into a charge against the Workspace owner.
+        return _policy_for(self).requires_platform_choice(backend, saved)
+
+    def _saved_selection(self, backend, saved: dict) -> WorkspaceSandboxSelection:
+        return _policy_for(self).saved_selection(backend, saved)
 
     def _selection(self, backend, e2b, limits) -> WorkspaceSandboxSelection:
-        source = 'none'
-        platform = None
-        config = None
-        revision = None
-        if backend == 'e2b':
-            if e2b:
-                model = self._validate_workspace_e2b(e2b['config'])
-                config = MappingProxyType(model.model_dump())
-                revision = e2b['revision']
-                source = 'workspace'
-            else:
-                platform_cfg = self._platform_sandbox_config() if self._cloud_managed else None
-                if platform_cfg is not None and platform_cfg.is_ready():
-                    source = 'platform'
-                    platform = platform_cfg
-                elif str(self._deployment_e2b_config().get('api_key') or '').strip():
-                    source = 'deployment'
-        limits = {**limits, 'config': MappingProxyType(dict(limits['config']))} if limits else {}
-        return WorkspaceSandboxSelection(backend, source, revision, config, MappingProxyType(limits), platform)
+        return _policy_for(self).selection(backend, e2b, limits)
 
     async def _execution_selection(self, context, backend, e2b, limits) -> WorkspaceSandboxSelection:
         # Cloud must admit and execute using the current server-owned settings.
-        if self._cloud_managed:
-            return await self.resolve_workspace_selection(context)
-        if backend is None or limits is None or (backend == 'e2b' and e2b is None):
-            saved = await self.resolve_workspace_selection(context)
-            backend = backend or saved['backend']
-            e2b = saved['e2b'] if e2b is None else e2b
-            limits = saved.get('limits', {}) if limits is None else limits
-        return self._selection(backend, e2b, limits)
+        return await _policy_for(self).execution_selection(context, backend, e2b, limits)
 
     async def resolve_workspace_backend(self, context: TenantContext) -> str | None:
-        return (await self.resolve_workspace_selection(context))['backend']
+        return await _policy_for(self).resolve_workspace_backend(context)
 
     def _deployment_e2b_config(self) -> dict:
-        config = _get_box_config(self.ap).get('e2b') or {}
-        return {
-            'api_url': os.getenv('E2B_API_URL') or config.get('api_url', ''),
-            'sandbox_url': os.getenv('E2B_SANDBOX_URL') or config.get('sandbox_url', ''),
-            'api_key': os.getenv('E2B_API_KEY') or config.get('api_key', ''),
-            'template': config.get('template') or 'base',
-        }
+        return _policy_for(self).deployment_e2b_config()
 
-    def _cloud_allows_e2b(self) -> bool:
-        return (
-            self._cloud_managed
-            and self._admission_policy is not None
-            and self._admission_policy.required_backend == 'e2b'
-        )
+    @property
+    def allows_workspace_e2b(self) -> bool:
+        return _policy_for(self).allows_workspace_e2b
+
+    def _uses_workspace_e2b(self, saved: dict) -> bool:
+        return _policy_for(self).uses_workspace_e2b(saved)
 
     @staticmethod
     def _reject_disallowed_cloud_e2b_endpoint(url: str) -> None:
-        parts = urlsplit(url)
-        if parts.scheme != 'https':
-            raise BoxValidationError('Cloud E2B endpoints require HTTPS')
-        try:
-            host = (parts.hostname or '').encode('idna').decode('ascii').lower().rstrip('.')
-        except UnicodeError:
-            raise BoxValidationError('Invalid E2B endpoint hostname') from None
-        try:
-            addr = ipaddress.ip_address(host)
-        except ValueError:
-            labels = host.split('.')
-            # A numeric final label may be interpreted as a non-canonical IP address.
-            public = (
-                len(labels) > 1
-                and not host.endswith(('.localhost', '.local', '.internal', '.svc'))
-                and not re.fullmatch(r'(?:0x[0-9a-f]+|[0-9]+)', labels[-1])
-                and all(re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', label) for label in labels)
-            )
-        else:
-            if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
-                addr = addr.ipv4_mapped
-            public = addr.is_global and not addr.is_multicast and not addr.is_reserved
-        if not public:
-            raise BoxValidationError('E2B endpoints cannot target local, private, or cluster-internal addresses')
+        return BoxPolicyManager.reject_disallowed_cloud_e2b_endpoint(url)
 
     async def _prepare_e2b_config(self, context: TenantContext, draft: dict) -> E2BConnectionConfig:
-        from .settings import get_settings
-
-        if 'backend' not in BoxSpec.model_fields:
-            raise BoxValidationError('Workspace sandbox settings require an upgraded Box SDK and Runtime')
-        if self._cloud_managed and not self._cloud_allows_e2b():
-            raise BoxValidationError('Custom E2B configuration is restricted by platform policy')
-        if not isinstance(draft, dict) or set(draft) - {'api_url', 'sandbox_url', 'api_key', 'template'}:
-            raise BoxValidationError('Invalid E2B connection configuration')
-        entry = (await get_settings(self.ap, context.workspace_uuid))['e2b']
-        from langbot_plugin.box.models import DEFAULT_E2B_API_URL, DEFAULT_E2B_SANDBOX_URL
-
-        if entry:
-            current = entry['config']
-            config = {**current, **draft}
-        else:
-            if self._cloud_managed:
-                # Never inherit platform-managed deployment credentials into a tenant workspace draft.
-                current = {
-                    'api_url': DEFAULT_E2B_API_URL,
-                    'sandbox_url': DEFAULT_E2B_SANDBOX_URL,
-                    'api_key': '',
-                    'template': 'base',
-                }
-            else:
-                dep = self._deployment_e2b_config()
-                current = {
-                    'api_url': dep.get('api_url') or DEFAULT_E2B_API_URL,
-                    'sandbox_url': dep.get('sandbox_url') or DEFAULT_E2B_SANDBOX_URL,
-                    'api_key': dep.get('api_key', ''),
-                    'template': dep.get('template') or 'base',
-                }
-            config = {**current}
-            for key in ('api_url', 'sandbox_url', 'template'):
-                if isinstance(draft.get(key), str) and draft[key].strip():
-                    config[key] = draft[key].strip()
-            if 'api_key' in draft:
-                config['api_key'] = draft['api_key']
-        if not draft.get('api_key'):
-            if any(
-                str(config.get(key, '')).strip().rstrip('/') != str(current.get(key, '')).strip().rstrip('/')
-                for key in ('api_url', 'sandbox_url')
-            ):
-                raise BoxValidationError('A new API key is required when E2B addresses change')
-            config['api_key'] = current.get('api_key', '')
-        return self._validate_workspace_e2b(config)
+        return await _policy_for(self).prepare_e2b_config(context, draft)
 
     def _validate_workspace_e2b(self, config: dict) -> E2BConnectionConfig:
-        from langbot_plugin.box.models import E2BConnectionConfig
-
-        try:
-            model = E2BConnectionConfig.model_validate(config)
-        except (pydantic.ValidationError, ValueError):
-            raise BoxValidationError('Provide valid E2B API URL, sandbox URL and API key') from None
-        if self._cloud_managed:
-            if not model.api_key.strip():
-                raise BoxValidationError('Provide a valid E2B API key')
-            self._reject_disallowed_cloud_e2b_endpoint(model.api_url)
-            self._reject_disallowed_cloud_e2b_endpoint(model.sandbox_url)
-        return model
+        return _policy_for(self).validate_workspace_e2b(config)
 
     def configured_workspace_limit_defaults(self) -> dict:
-        config = _get_box_config(self.ap)
-        from .settings import WorkspaceLimits
-
-        try:
-            return WorkspaceLimits.model_validate(config.get('workspace_limit_defaults') or {}).model_dump(
-                exclude_none=True
-            )
-        except pydantic.ValidationError:
-            raise BoxValidationError('Invalid deployment workspace limit defaults') from None
+        return _policy_for(self).configured_workspace_limit_defaults()
 
     def workspace_limit_caps(self) -> dict:
-        config = _get_box_config(self.ap)
-        from .settings import WorkspaceLimits
-
-        try:
-            return WorkspaceLimits.model_validate(config.get('workspace_limit_caps') or {}).model_dump(
-                exclude_none=True
-            )
-        except pydantic.ValidationError:
-            raise BoxValidationError('Invalid deployment workspace limit caps') from None
+        return _policy_for(self).workspace_limit_caps()
 
     def workspace_limit_defaults(self, *, session_ttl_sec: int | None = None) -> dict:
-        caps = self.workspace_limit_caps()
-        effective_ttl = session_ttl_sec if (isinstance(session_ttl_sec, int) and session_ttl_sec > 0) else 300
-        if self._cloud_managed and self._admission_policy is not None:
-            policy = self._admission_policy
-            quota = policy.workspace_quota_mb if policy.workspace_quota_mb > 0 else None
-            defaults = {
-                'timeout_sec': policy.max_timeout_sec,
-                'idle_ttl_sec': effective_ttl,
-                'max_sessions': policy.max_sessions,
-                'cpus': policy.cpus,
-                'memory_mb': policy.memory_mb,
-                'pids_limit': policy.pids_limit,
-                'workspace_quota_mb': quota,
-            }
-        else:
-            config = _get_box_config(self.ap)
-            raw_max_sessions = (config.get('limits') or {}).get('max_sessions', 64)
-            base_max_sessions = (
-                raw_max_sessions
-                if isinstance(raw_max_sessions, int)
-                and not isinstance(raw_max_sessions, bool)
-                and raw_max_sessions >= 1
-                else 64
-            )
-            raw_quota = (
-                self.workspace_quota_mb if self.workspace_quota_mb is not None else self.profile.workspace_quota_mb
-            )
-            quota = raw_quota if (isinstance(raw_quota, int) and raw_quota > 0) else None
-            defaults = {
-                'timeout_sec': self.profile.timeout_sec,
-                'idle_ttl_sec': effective_ttl,
-                'max_sessions': base_max_sessions,
-                'cpus': self.profile.cpus,
-                'memory_mb': self.profile.memory_mb,
-                'pids_limit': self.profile.pids_limit,
-                'workspace_quota_mb': quota,
-            }
-            for key, value in self.configured_workspace_limit_defaults().items():
-                if key not in self.profile.locked:
-                    defaults[key] = value
-        for key, cap_value in caps.items():
-            current = defaults.get(key)
-            defaults[key] = min(current, cap_value) if current is not None else cap_value
-        return defaults
+        return _policy_for(self).workspace_limit_defaults(session_ttl_sec=session_ttl_sec)
 
     def _limit_capabilities(self, item: dict) -> dict:
-        capabilities = dict(item.get('limit_capabilities') or {})
-        if self._cloud_managed:
-            return dict.fromkeys(_WORKSPACE_LIMIT_KEYS, False)
-        for key in getattr(self.profile, 'locked', ()):
-            capabilities[key] = False
-        capabilities['workspace_quota_mb'] = (
-            capabilities.get('workspace_quota_mb') is True and 'workspace_quota_mb' not in self.profile.locked
-        )
-        return capabilities
+        return _policy_for(self).limit_capabilities(item)
 
     def _prepare_limits(self, limits: dict, backend: str, settings: dict) -> dict:
-        from .settings import WorkspaceLimits
-
-        try:
-            values = WorkspaceLimits.model_validate(limits).model_dump(exclude_none=True)
-        except pydantic.ValidationError:
-            raise BoxValidationError('Invalid workspace sandbox limits') from None
-        item = next((item for item in settings['backends'] if item['name'] == backend), {})
-        capabilities = item.get('limit_capabilities') or {}
-        caps = self.workspace_limit_caps()
-        for key, value in values.items():
-            if not capabilities.get(key):
-                raise BoxValidationError(f'{key} is not supported by this backend or deployment policy')
-            if key in caps and value > caps[key]:
-                raise BoxValidationError(f'{key} exceeds the deployment limit')
-        return values
+        return _policy_for(self).prepare_limits(limits, backend, settings)
 
     async def _sync_runtime_max_sessions(self, desired_max_sessions: int | None) -> None:
-        if self._cloud_managed or not self._available or not desired_max_sessions:
-            return
-        init_fn = getattr(self.client, 'init', None)
-        if not callable(init_fn):
-            return
-        base_limits = dict(_get_box_config(self.ap).get('limits') or {})
-        raw_base_max = base_limits.get('max_sessions', 64)
-        base_max = (
-            raw_base_max
-            if isinstance(raw_base_max, int) and not isinstance(raw_base_max, bool) and raw_base_max >= 1
-            else 64
-        )
-        effective_max = max(base_max, desired_max_sessions)
-        if self._runtime_max_sessions is not None and effective_max <= self._runtime_max_sessions:
-            return
-        if self._runtime_max_sessions is None and effective_max <= base_max:
-            return
-        updated_limits = {**base_limits, 'max_sessions': effective_max}
-        await init_fn({'limits': updated_limits})
-        self._runtime_max_sessions = effective_max
-        if self._runtime_connector is not None and isinstance(self._runtime_connector._filtered_box_config, dict):
-            connector_limits = dict(self._runtime_connector._filtered_box_config.get('limits') or {})
-            connector_limits['max_sessions'] = effective_max
-            self._runtime_connector._filtered_box_config['limits'] = connector_limits
+        return await _connection_for(self).sync_runtime_max_sessions(desired_max_sessions)
 
     @staticmethod
     def _apply_workspace_limits(payload: dict, entry: dict) -> dict:
-        payload = dict(payload)
-        values = entry.get('config', {})
-        for key, value in values.items():
-            if key == 'timeout_sec':
-                try:
-                    requested = _INT_ADAPTER.validate_python(payload.get(key, value))
-                except pydantic.ValidationError:
-                    raise BoxValidationError('timeout_sec must be an integer') from None
-                payload[key] = min(requested, value)
-            else:
-                payload['workspace_max_sessions' if key == 'max_sessions' else key] = value
-        return payload
+        return BoxPolicyManager.apply_workspace_limits(payload, entry)
 
     def _record_managed_process_capabilities(self, items: list[dict]) -> None:
         for item in items:
@@ -1991,6 +998,9 @@ class BoxService:
             self._record_managed_process_capabilities(items)
             return any(item['name'] == backend and item.get('managed_processes', False) for item in items)
 
+    def _check_backend_profile(self, item: dict) -> dict:
+        return _policy_for(self).check_backend_profile(item)
+
     async def get_workspace_backend_settings(
         self,
         context: TenantContext,
@@ -2001,100 +1011,17 @@ class BoxService:
         e2b_source: Literal['platform', 'workspace'] | None = None,
         validate_e2b_template: bool = False,
     ) -> dict:
-        from .settings import get_settings
+        return await _policy_for(self).get_workspace_backend_settings(
+            context,
+            refresh=refresh,
+            e2b_draft=e2b_draft,
+            e2b_model=e2b_model,
+            e2b_source=e2b_source,
+            validate_e2b_template=validate_e2b_template,
+        )
 
-        await self._validated_execution_context(context)
-        if 'backend' not in BoxSpec.model_fields:
-            raise BoxValidationError('Workspace sandbox settings require an upgraded Box SDK and Runtime')
-        saved = await get_settings(self.ap, context.workspace_uuid)
-        entry = saved['e2b']
-        requested_platform = e2b_source == 'platform' or (
-            e2b_source is None and e2b_draft is None and e2b_model is None and saved.get('e2b_source') == 'platform'
-        )
-        model = (
-            e2b_model
-            if e2b_model is not None
-            else await self._prepare_e2b_config(context, e2b_draft)
-            if e2b_draft is not None
-            else None
-            if requested_platform
-            else self._validate_workspace_e2b(entry['config'])
-            if entry
-            else None
-        )
-        if requested_platform and model is not None:
-            raise BoxValidationError('Platform sandbox cannot include workspace credentials')
-        if requested_platform:
-            private = dict(entry['config']) if entry else {}
-        elif self._cloud_managed and not entry:
-            private = {}
-        elif model is not None:
-            private = model.model_dump()
-        else:
-            private = self._deployment_e2b_config()
-        public = {key: private.get(key, '') for key in ('api_url', 'sandbox_url', 'template')}
-        public.update(
-            api_key_configured=bool(private.get('api_key')),
-            source='deployment'
-            if requested_platform
-            else ('workspace' if (entry or model is not None) else 'deployment'),
-        )
-        backends = []
-        if self._available:
-            options = {'refresh': refresh, 'validate_e2b_template': validate_e2b_template}
-            if model is not None:
-                options['e2b_config'] = model
-            elif (
-                self._cloud_managed
-                and (platform_cfg := self._platform_sandbox_config()) is not None
-                and platform_cfg.is_ready()
-            ):
-                from langbot_plugin.box.models import E2BConnectionConfig
-
-                # Only the Space admin test may create a chargeable probe.
-                options['validate_e2b_template'] = False
-                options['e2b_config'] = E2BConnectionConfig(
-                    api_url=platform_cfg.api_url,
-                    sandbox_url=platform_cfg.sandbox_url,
-                    api_key=platform_cfg.api_key.get_secret_value(),
-                    template=platform_cfg.default_template or 'base',
-                )
-            backends = await self.client.get_backends(**options)
-            self._record_managed_process_capabilities(backends)
-            backends = [dict(item, limit_capabilities=self._limit_capabilities(item)) for item in backends]
-            if self._cloud_managed:
-                backends = [
-                    dict(item, available=False, reason='policy_restricted')
-                    if item['name'] != self._admission_policy.required_backend
-                    else item
-                    for item in backends
-                ]
-        effective = saved['backend'] or (
-            (await self.client.get_backend_info()).get('name') if self._available else None
-        )
-        session_ttl_sec: int | None = None
-        if self._available:
-            try:
-                runtime_status = await self.client.get_status(action_context=self._action_context(context))
-                raw_ttl = runtime_status.get('session_ttl_sec') if isinstance(runtime_status, dict) else None
-                if isinstance(raw_ttl, int) and not isinstance(raw_ttl, bool) and raw_ttl > 0:
-                    session_ttl_sec = raw_ttl
-            except Exception:
-                pass
-        result = {
-            'backend': saved['backend'],
-            'effective_backend': effective,
-            'backends': backends,
-            'enabled': self._enabled,
-            'e2b': public,
-            'e2b_configurable': not self._cloud_managed or self._cloud_allows_e2b(),
-            'limits': (saved.get('limits') or {}).get('config', {}),
-            'limit_defaults': self.workspace_limit_defaults(session_ttl_sec=session_ttl_sec),
-            'limit_caps': self.workspace_limit_caps(),
-        }
-        if self._cloud_managed and (platform_cfg := self._platform_sandbox_config()) is not None:
-            result['platform_sandbox'] = platform_cfg.public_summary()
-        return result
+    async def test_workspace_backend(self, context: TenantContext, backend: str) -> dict:
+        return await _policy_for(self).test_workspace_backend(context, backend)
 
     async def set_workspace_backend(
         self,
@@ -2105,119 +1032,18 @@ class BoxService:
         e2b_source: Literal['platform', 'workspace'] | None = None,
         limits: dict | None = None,
     ) -> dict:
-        from .settings import SELECTABLE_BACKENDS, get_settings, set_backend
-
-        if backend not in SELECTABLE_BACKENDS:
-            raise BoxValidationError('Unsupported sandbox backend')
-        model = None
-        e2b_to_save: dict | None = None
-        persisted_source: Literal['platform', 'workspace'] | None = e2b_source
-        check_source: Literal['platform', 'workspace'] | None = e2b_source
-        if backend == 'e2b':
-            if e2b_source == 'platform':
-                if e2b_draft is not None:
-                    raise BoxValidationError('Platform sandbox cannot include workspace credentials')
-                platform_cfg = self._platform_sandbox_config() if self._cloud_managed else None
-                has_static = bool(str(self._deployment_e2b_config().get('api_key') or '').strip())
-                if (
-                    self._cloud_managed
-                    and not (platform_cfg is not None and platform_cfg.is_ready())
-                    and not has_static
-                ):
-                    raise BoxValidationError('Platform sandbox is not available')
-                check_source = 'platform'
-                persisted_source = 'platform'
-            elif e2b_draft is not None:
-                model = await self._prepare_e2b_config(context, e2b_draft)
-                e2b_to_save = model.model_dump()
-                check_source = 'workspace'
-                persisted_source = 'workspace'
-            elif e2b_source == 'workspace':
-                saved = await get_settings(self.ap, context.workspace_uuid)
-                entry = saved.get('e2b')
-                if not entry:
-                    raise BoxValidationError('E2B credentials are required')
-                model = self._validate_workspace_e2b(entry['config'])
-                check_source = 'workspace'
-                persisted_source = 'workspace'
-        elif e2b_draft is not None:
-            model = await self._prepare_e2b_config(context, e2b_draft)
-            e2b_to_save = model.model_dump()
-        settings = await self.get_workspace_backend_settings(
-            context, refresh=True, e2b_model=model, e2b_source=check_source
+        return await _policy_for(self).set_workspace_backend(
+            context, backend, e2b_draft=e2b_draft, e2b_source=e2b_source, limits=limits
         )
-        if not any(item['name'] == backend and item['available'] for item in settings['backends']):
-            raise BoxValidationError('The selected sandbox backend is unavailable')
-        values = limits if limits is not None else settings.get('limits', {})
-        checked_limits = self._prepare_limits(values, backend, settings)
-        await set_backend(
-            self.ap,
-            context.workspace_uuid,
-            backend,
-            e2b_config=e2b_to_save,
-            e2b_source=persisted_source,
-            limits=checked_limits if limits is not None else None,
-        )
-        await self._sync_runtime_max_sessions(checked_limits.get('max_sessions'))
-        return await self.get_workspace_backend_settings(context)
 
     async def reset_workspace_backend(self, context: TenantContext) -> dict:
-        from .settings import reset_settings
+        return await _policy_for(self).reset_workspace_backend(context)
 
-        await self._validated_execution_context(context)
-        await reset_settings(self.ap, context.workspace_uuid)
-        return {'reset': True}
+    def workspace_backend_payload(self, payload: dict, selection: WorkspaceSandboxSelection) -> dict:
+        return _policy_for(self).workspace_backend_payload(payload, selection)
 
     def _workspace_backend_payload(self, payload: dict, selection: WorkspaceSandboxSelection) -> dict:
-        payload = self._apply_workspace_limits(payload, selection.limits)
-        payload.pop('e2b_config', None)
-        backend = selection.backend
-        if backend is not None:
-            payload['backend'] = backend
-        if backend == 'e2b':
-            config = selection.e2b_config
-            if config is not None:
-                payload['e2b_config'] = dict(config)
-            payload['image'] = (config or self._deployment_e2b_config()).get('template') or 'base'
-            if selection.credential_source == 'workspace':
-                payload['credential_source'] = 'workspace'
-            elif selection.credential_source == 'platform':
-                platform_cfg = selection.platform_config
-                current = self._platform_sandbox_config()
-                if (
-                    platform_cfg is None
-                    or current is None
-                    or current.revision != platform_cfg.revision
-                    or not current.is_ready()
-                ):
-                    raise BoxAdmissionError('Platform sandbox configuration changed; retry acquisition')
-                payload['credential_source'] = 'platform'
-                payload['sandbox_config_revision'] = platform_cfg.revision
-                payload['e2b_config'] = {
-                    'api_url': platform_cfg.api_url,
-                    'sandbox_url': platform_cfg.sandbox_url,
-                    'api_key': platform_cfg.api_key.get_secret_value(),
-                    'template': platform_cfg.default_template or 'base',
-                }
-                payload['image'] = payload['e2b_config']['template']
-                payload['cpus'], payload['memory_mb'] = platform_cfg.normalize_fixed_ratio_resources()
-            else:
-                payload['credential_source'] = 'local'
-        if self._cloud_managed:
-            payload['session_id'] = self._admission_policy.logical_session_id
-            return payload
-
-        if selection.limits.get('config'):
-            marker = '-limits-' + selection.limits['revision']
-            if marker not in payload['session_id']:
-                payload['session_id'] += marker
-        if backend is not None:
-            suffix = '-backend-' + backend
-            if selection.settings_revision:
-                suffix += '-' + selection.settings_revision
-            if not payload['session_id'].endswith(suffix):
-                payload['session_id'] += suffix
-        return payload
+        return _policy_for(self).workspace_backend_payload(payload, selection)
 
     async def create_session(
         self,
@@ -2239,13 +1065,25 @@ class BoxService:
             spec_payload,
             trusted_artifact_mounts=artifact_mounts,
             workspace_credentials=selected.credential_source == 'workspace',
+            managed_assistant=getattr(query, '_managed_assistant', False) is True,
         )
-        await self._require_validated_workspace_sandbox(execution_context, selected, may_create=True)
+        grant = await self._require_validated_workspace_sandbox(execution_context, selected, may_create=True)
+        if (
+            getattr(query, '_sandbox_scope', None) is not None
+            and self._cloud_managed
+            and not (grant and grant.custom_scope)
+        ):
+            raise BoxValidationError('Isolated sandbox scopes are unavailable on this plan')
         spec_payload = self._workspace_backend_payload(spec_payload, selected)
         workspace_timeout = (selected.limits.get('config') or {}).get('timeout_sec')
         spec = self.build_spec(spec_payload, max_timeout_sec=workspace_timeout)
         await self._sync_runtime_max_sessions(spec.workspace_max_sessions)
-        return await self.client.create_session(spec, action_context=self._action_context(execution_context))
+        try:
+            return await self.client.create_session(spec, action_context=self._action_context(execution_context))
+        except (BoxQueueFullError, BoxQueueTimeoutError) as exc:
+            from ..i18n import t
+
+            raise type(exc)(t('Sandbox is busy; try again later.')) from exc
 
     async def start_managed_process(
         self,
@@ -2388,10 +1226,6 @@ class BoxService:
         return truncated[: self.output_limit_chars], True
 
     def _summarize_spec(self, spec: BoxSpec) -> dict:
-        cmd = spec.cmd.strip()
-        if len(cmd) > 400:
-            cmd = f'{cmd[:397]}...'
-
         return {
             'session_id': spec.session_id,
             'workdir': spec.workdir,
@@ -2406,138 +1240,40 @@ class BoxService:
             'pids_limit': spec.pids_limit,
             'read_only_rootfs': spec.read_only_rootfs,
             'workspace_quota_mb': spec.workspace_quota_mb,
-            'env_keys': sorted(spec.env.keys()),
-            'cmd': cmd,
+            'env_count': len(spec.env),
         }
 
     def _summarize_result(self, result: BoxExecutionResult) -> dict:
-        stdout_preview = result.stdout[:200]
-        stderr_preview = result.stderr[:200]
-        if len(result.stdout) > 200:
-            stdout_preview = f'{stdout_preview}...'
-        if len(result.stderr) > 200:
-            stderr_preview = f'{stderr_preview}...'
-
         return {
             'session_id': result.session_id,
             'backend': result.backend_name,
             'status': result.status.value,
             'exit_code': result.exit_code,
             'duration_ms': result.duration_ms,
-            'stdout_preview': stdout_preview,
-            'stderr_preview': stderr_preview,
+            'stdout_chars': len(result.stdout),
+            'stderr_chars': len(result.stderr),
         }
 
     def _local_config(self) -> dict:
-        """Return ``box.local`` from instance config.
-
-        Environment overrides are applied uniformly by
-        ``LoadConfigStage._apply_env_overrides_to_config`` before this is read,
-        so no box-specific env parsing happens here.
-        """
-        return dict(_get_box_config(self.ap).get('local') or {})
+        return _policy_for(self).local_config()
 
     def _load_enabled(self) -> bool:
-        """Read ``box.enabled`` (top-level, not ``box.local.*``). Default True
-        — disabling is opt-in. Accepts bool, ``'true'``/``'false'`` strings,
-        and the standard env-overridden truthy values that
-        ``LoadConfigStage._apply_env_overrides_to_config`` produces."""
-        raw = _get_box_config(self.ap).get('enabled', True)
-        if isinstance(raw, bool):
-            return raw
-        return str(raw).strip().lower() not in ('false', '0', 'no', 'off', '')
+        return _policy_for(self).load_enabled()
 
     def _load_custom_image(self) -> str | None:
-        raw = str(self._local_config().get('image', '') or '').strip()
-        return raw or None
+        return _policy_for(self).load_custom_image()
 
     def _load_workspace_quota_mb(self) -> int | None:
-        raw_value = self._local_config().get('workspace_quota_mb')
-        if raw_value in (None, ''):
-            return None
-        try:
-            value = _INT_ADAPTER.validate_python(raw_value)
-        except pydantic.ValidationError as exc:
-            raise BoxValidationError('workspace_quota_mb must be an integer greater than or equal to 0') from exc
-        if value < 0:
-            raise BoxValidationError('workspace_quota_mb must be greater than or equal to 0')
-        return value
+        return _policy_for(self).load_workspace_quota_mb()
 
     def _load_default_env(self) -> dict[str, str]:
-        """Return ``box.local.env`` as operator-provided sandbox defaults.
-
-        These values are merged into every Box exec payload so sandbox commands
-        can read settings such as a service base URL. A per-call ``env`` supplied
-        by the agent or caller overrides the matching defaults. Non-dict configs
-        and non-string keys or values are ignored.
-
-        The setting is instance-wide, so it is disabled in multi-workspace
-        deployments to keep operator values from reaching every tenant's sandbox.
-        """
-        raw_env = self._local_config().get('env')
-        if not isinstance(raw_env, dict):
-            return {}
-        if self._cloud_managed:
-            if raw_env:
-                self.ap.logger.warning('box.local.env is ignored in multi-workspace deployments.')
-            return {}
-
-        env: dict[str, str] = {}
-        for key, value in raw_env.items():
-            if not isinstance(key, str) or not isinstance(value, str):
-                continue
-            normalized_key = key.strip()
-            if not normalized_key:
-                continue
-            env[normalized_key] = value
-        return env
+        return _policy_for(self).load_default_env()
 
     def _load_profile(self) -> BoxProfile:
-        profile_name = str(self._local_config().get('profile', 'default')).strip() or 'default'
-
-        profile = BUILTIN_PROFILES.get(profile_name)
-        if profile is None:
-            available = ', '.join(sorted(BUILTIN_PROFILES))
-            raise BoxValidationError(f"unknown box profile '{profile_name}', available profiles: {available}")
-        return profile
+        return _policy_for(self).load_profile()
 
     def _apply_profile(self, params: dict, *, max_timeout_sec: int | None = None):
-        """Merge profile defaults into *params* in-place, enforce locked fields and clamp timeout."""
-        profile = self.profile
-        _PROFILE_FIELDS = (
-            'image',
-            'network',
-            'timeout_sec',
-            'host_path_mode',
-            'cpus',
-            'memory_mb',
-            'pids_limit',
-            'read_only_rootfs',
-            'workspace_quota_mb',
-        )
-
-        for field in _PROFILE_FIELDS:
-            profile_value = getattr(profile, field)
-            raw_value = profile_value.value if isinstance(profile_value, enum.Enum) else profile_value
-
-            if field in profile.locked:
-                params[field] = raw_value
-            elif field not in params:
-                params[field] = raw_value
-
-        timeout = params.get('timeout_sec')
-        try:
-            normalized_timeout = _INT_ADAPTER.validate_python(timeout)
-        except pydantic.ValidationError:
-            return
-
-        timeout_ceiling = (
-            profile.max_timeout_sec
-            if 'timeout_sec' in profile.locked or max_timeout_sec is None
-            else max(profile.max_timeout_sec, max_timeout_sec)
-        )
-        if normalized_timeout > timeout_ceiling:
-            params['timeout_sec'] = timeout_ceiling
+        return _policy_for(self).apply_profile(params, max_timeout_sec=max_timeout_sec)
 
     # ── Observability ─────────────────────────────────────────────────
 
@@ -2564,28 +1300,19 @@ class BoxService:
         ]
 
     def _sync_runtime_backend_info(self, backend_info: object) -> None:
-        if isinstance(backend_info, dict) and backend_info.get('available') is True and backend_info.get('name'):
-            self._runtime_backend_info = dict(backend_info)
-        elif isinstance(backend_info, dict) and backend_info.get('available') is False:
-            self._runtime_backend_info = None
+        return _connection_for(self).sync_runtime_backend_info(backend_info)
 
     def _can_reuse_runtime_backend_status(self, selected: str, backend_info: object) -> bool:
-        if not isinstance(backend_info, dict):
-            return False
-        if backend_info.get('name') != selected or not isinstance(backend_info.get('available'), bool):
-            return False
-        if self._cloud_managed:
-            return self._admission_policy is not None and selected == self._admission_policy.required_backend
-        return selected == 'docker'
+        return _connection_for(self).can_reuse_runtime_backend_status(selected, backend_info)
+
+    def runtime_readiness_url(self) -> str | None:
+        return _connection_for(self).runtime_readiness_url()
+
+    def runtime_ops_summary(self) -> dict:
+        return _connection_for(self).runtime_ops_summary()
 
     async def get_backend_status(self) -> dict:
-        """Return instance-level backend readiness without tenant resource data."""
-
-        if not self._available:
-            return {'available': False, 'enabled': self._enabled, 'connector_error': self._connector_error}
-        backend = await self.client.get_backend_info()
-        self._sync_runtime_backend_info(backend)
-        return {'available': bool(backend.get('available', False)), 'enabled': self._enabled, 'backend': backend}
+        return await _connection_for(self).get_backend_status()
 
     async def get_status(self, context: TenantContext) -> dict:
         timing_started = time.perf_counter()
@@ -2607,10 +1334,10 @@ class BoxService:
         saved = await get_settings(self.ap, execution_context.workspace_uuid)
         settings_uow_ms = (time.perf_counter() - settings_started) * 1000
         if self._cloud_managed:
-            e2b = None if saved.get('e2b_source') == 'platform' else saved.get('e2b')
-            selection = self._selection(self._admission_policy.required_backend, e2b, saved.get('limits'))
+            selection = self._saved_selection(self._admission_policy.required_backend, saved)
             await self._require_validated_workspace_sandbox(execution_context, selection)
         runtime_rpc_started = time.perf_counter()
+        epoch = self._connection_epoch
         try:
             runtime_status = await self.client.get_status(action_context=action_context)
         except Exception as exc:
@@ -2633,8 +1360,19 @@ class BoxService:
         # detailed ``backend`` object stays in the payload so the dialog
         # can still show which backend was tried.
         backend_info = runtime_status.get('backend') if isinstance(runtime_status, dict) else None
-        self._sync_runtime_backend_info(backend_info)
+        async with self._runtime_backend_info_lock:
+            if epoch != self._connection_epoch:
+                return {
+                    'available': False,
+                    'enabled': self._enabled,
+                    'profile': self.profile.name,
+                    'recent_error_count': recent_error_count,
+                    'connector_error': self._connector_error,
+                }
+            self._sync_runtime_backend_info(backend_info)
         selected = saved.get('backend')
+        if selected is None and isinstance(backend_info, dict) and backend_info.get('workspace_scoped'):
+            selected = backend_info.get('name')
         probe_mode = 'default_only'
         probe_ms = 0.0
         post_placement_ms = 0.0
@@ -2648,6 +1386,7 @@ class BoxService:
                 self._cloud_managed
                 and self._admission_policy is not None
                 and selected != self._admission_policy.required_backend
+                and not self._uses_workspace_e2b(saved)
             ):
                 probe_mode = 'cloud_policy_restricted'
                 post_started = time.perf_counter()
@@ -2684,6 +1423,9 @@ class BoxService:
                 **runtime_status,
                 'capacity': {**capacity, 'limit': limit, 'remaining': max(0, limit - capacity.get('used', 0))},
             }
+        if backend_info:
+            backend_info = self._check_backend_profile(backend_info)
+            runtime_status = {**runtime_status, 'backend': backend_info}
         backend_ok = bool(backend_info and backend_info.get('available', False))
         payload = {
             **runtime_status,
@@ -2698,7 +1440,7 @@ class BoxService:
                 payload['connector_error'] = f'Configured sandbox backend "{backend_name}" is unavailable'
             else:
                 payload['connector_error'] = (
-                    'No supported sandbox backend (Docker / nsjail / E2B) is available. '
+                    'No supported sandbox backend (Docker / nsjail / E2B / OpenSandbox) is available. '
                     'Trusted local development may explicitly select the unsafe host backend.'
                 )
         self.ap.logger.info(

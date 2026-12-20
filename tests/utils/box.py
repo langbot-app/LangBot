@@ -19,6 +19,7 @@ from langbot_plugin.box.models import (
     BoxSessionInfo,
     BoxSpec,
 )
+from langbot_plugin.box.start_recovery import StartProbeResult
 from langbot_plugin.box.runtime import BoxRuntime
 from langbot_plugin.entities.io.context import ActionContext
 from langbot.pkg.api.http.context import ExecutionContext
@@ -98,6 +99,11 @@ class InProcessBoxRuntimeClient(BoxRuntimeClient):
             spec = spec.model_copy(update={'session_id': self._physical_session_id(spec.session_id, ctx)})
         created = await self._runtime.create_session(spec, action_context=ctx)
         return self._logical_session_dict(created, ctx)
+
+    async def finish_managed_turn(self, session_id, generation, turn_id, action_context=None):
+        return await self._runtime.finish_managed_turn(
+            self._physical_session_id(session_id, action_context), generation, turn_id, action_context
+        )
 
     async def upload_file(
         self,
@@ -201,6 +207,11 @@ class FakeBackend(BaseSandboxBackend):
         self.start_specs: list[BoxSpec] = []
         self.exec_calls: list[tuple[str, str]] = []
         self.stop_calls: list[str] = []
+
+    probe_result = StartProbeResult.UNKNOWN
+
+    async def probe_failed_start(self, attempt):
+        return self.probe_result
 
     async def is_available(self) -> bool:
         return self.available

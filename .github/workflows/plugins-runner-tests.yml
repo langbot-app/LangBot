@@ -10,6 +10,7 @@ on:
       - "src/langbot/pkg/plugin/**"
       - "src/langbot/pkg/workspace/**"
       - "scripts/build/generate_plugin_workspace_api.py"
+      - "scripts/gates/check_agent_mutations.py"
       - "pyproject.toml"
       - "uv.lock"
       - "src/langbot/pkg/agent/**"
@@ -43,7 +44,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      RELEASED_SDK: "0.7.35"
+      RELEASED_SDK: "0.7.36"
       OFFICIAL_EXTERNAL_RUNNERS: acp-agent-runner claude-code-agent codex-agent dify-agent multica-agent n8n-agent
     defaults:
       run:
@@ -65,21 +66,27 @@ jobs:
           printf 'UV_PROJECT_ENVIRONMENT=%s/runner-venv\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
           printf 'RUNNER_EVIDENCE_DIR=%s/runner-evidence\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
-      - name: Install Runner dependencies with the released SDK
+      - name: Check that the previous SDK rejects Runners requiring the turn API
         run: |
-          uv sync --locked --dev --no-install-package langbot-plugin
-          uv pip install --python "$UV_PROJECT_ENVIRONMENT/bin/python" "langbot-plugin==$RELEASED_SDK"
+          released="$RUNNER_TEMP/runner-released"
+          UV_PROJECT_ENVIRONMENT="$released" uv sync --locked --dev --no-install-project --no-install-package langbot-plugin
+          uv pip install --python "$released/bin/python" "langbot-plugin==$RELEASED_SDK"
+          uv pip check --python "$released/bin/python"
+          "$released/bin/python" -m pytest -q tests/test_turn_sdk_contract.py
+      - name: Install Runner dependencies with the in-tree SDK
+        run: |
+          uv sync --locked --dev
           uv pip check --python "$UV_PROJECT_ENVIRONMENT/bin/python"
       - name: Prepare isolated certified coding Runner SDK environment
         run: |
           uv venv "$RUNNER_TEMP/coding-sdk"
           uv pip install --python "$RUNNER_TEMP/coding-sdk/bin/python" \
-            "langbot-plugin==$RELEASED_SDK" \
+            ../../sdk \
             -r acp-agent-runner/requirements.txt -r claude-code-agent/requirements.txt -r codex-agent/requirements.txt pytest pyyaml packaging
           printf 'CODING_RUNNER_TEST_PYTHON=%s/coding-sdk/bin/python\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
-      - name: Prepare isolated LocalAgent environment with the latest stable SDK
+      - name: Prepare isolated LocalAgent environment with the coordinated SDK
         run: |
-          UV_PROJECT_ENVIRONMENT="$RUNNER_TEMP/localagent-latest" uv sync --project LocalAgent --extra dev --upgrade-package langbot-plugin
+          UV_PROJECT_ENVIRONMENT="$RUNNER_TEMP/localagent-latest" uv sync --locked --project LocalAgent --extra dev
           "$RUNNER_TEMP/localagent-latest/bin/python" -c 'from importlib.metadata import version; print("langbot-plugin", version("langbot-plugin")); from inspect import signature; from langbot_plugin.api.entities.builtin.runner.context import RunnerContext; assert "paths" in signature(RunnerContext.export_box_files).parameters'
           printf 'LOCALAGENT_TEST_PYTHON=%s/localagent-latest/bin/python\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
       # Preserve the external Runner lint scope; LocalAgent has its own Ruff config.
@@ -123,12 +130,27 @@ jobs:
           uv pip check --python "$LOCALAGENT_TEST_PYTHON"
           "$LOCALAGENT_TEST_PYTHON" -c 'import json; from importlib.metadata import distribution; from pathlib import Path; sdk = distribution("langbot-plugin"); origin = json.loads(sdk.read_text("direct_url.json"))["url"]; assert origin == Path("../../../sdk").resolve().as_uri(), origin; print(sdk.version, origin)'
           "$LOCALAGENT_TEST_PYTHON" -m pytest --junitxml="$RUNNER_EVIDENCE_DIR/localagent-in-tree.xml"
+      - name: Prove LocalAgent rejects weakened cancellation and premature steering acknowledgement
+        run: '"$LOCALAGENT_TEST_PYTHON" ../../scripts/gates/check_agent_mutations.py delivery steering'
       - name: Test Runner RPC consumers with the in-tree SDK
+        id: sdk_rpc
         run: |
           uv pip install --python "$UV_PROJECT_ENVIRONMENT/bin/python" ../../sdk
           uv pip install --python "$RUNNER_TEMP/coding-sdk/bin/python" ../../sdk
           RUNNER_EVIDENCE_DIR="$RUNNER_EVIDENCE_DIR/in-tree" uv run --no-sync python -m pytest \
             tests/test_real_sdk_runtime.py -q --junitxml="${RUNNER_EVIDENCE_DIR}/in-tree.xml"
+      - name: Verify external inputs with the in-tree SDK
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.sdk_rpc.outcome == 'success' }}
+        run: |
+          uv run --no-sync python -m pytest -q \
+            tests/test_external_schedule.py tests/test_input_attachment_refs.py::test_host_image_upload \
+            --junitxml="$RUNNER_EVIDENCE_DIR/in-tree-inputs.xml"
+          python ../../tools/verify_junit.py "$RUNNER_EVIDENCE_DIR/in-tree-inputs.xml"
+      - name: Verify historical Runner and LocalAgent regressions
+        if: github.event_name == 'schedule'
+        run: |
+          python ../../scripts/gates/check_regression_history.py runner "$RUNNER_EVIDENCE_DIR/runner.xml"
+          python ../../scripts/gates/check_regression_history.py local-agent "$RUNNER_EVIDENCE_DIR/localagent-in-tree.xml"
       - name: Upload test evidence
         if: always()
         uses: actions/upload-artifact@v4

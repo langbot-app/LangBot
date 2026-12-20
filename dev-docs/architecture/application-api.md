@@ -23,10 +23,11 @@ bases and plugin binding. Both use assistant exposure.
 ## HTTP operation transport
 
 `OperationsRouterGroup` exposes `/api/v1/operations` with `USER_TOKEN_OR_API_KEY`
-authentication. Catalog and individual-description GETs use `operation_catalog()`,
-filter principal constraints and effective permissions with `authz.has_permission`,
-and omit `exposure: none`. Discovery is not the authorization boundary: explicit
-POSTs may invoke known IDs, including streaming operations omitted from discovery.
+authentication. Only the catalog GET uses `operation_catalog()`. An individual
+GET uses `lookup_operation()` and builds schemas for the selected operation.
+Both apply principal and permission filters and omit `exposure: none`.
+POSTs look up the requested ID without generating catalog schemas. They can
+invoke known IDs, including streaming operations omitted from discovery.
 `execute()` and `stream()` enforce their existing principal, permission, input,
 placement and audit rules. No operation handlers are duplicated in the transport.
 
@@ -197,6 +198,24 @@ keep separate checks. If the caller already owns a tenant transaction, admission
 uses the existing session without nesting a unit of work. A permission denial
 that the caller handles must not force a rollback of unrelated writes. This
 internal setting stays out of the public catalog.
+
+### LangRAG storage
+
+Core decides the storage path when a knowledge base is initialized, including
+the second save of a draft. Only LangRAG without an embedding model uses
+`full_text`. The existing `vector_upsert` action accepts explicit null vectors
+for that path and requires text and the processing file ID for each chunk.
+Search and list expose only completed files in the current Workspace and base.
+The SDK sends an empty query vector for a text query. The existing
+`knowledge.vector` grant still applies. New LangRAG bases with an embedding
+model use `vector` storage and retain their configured retrieval settings.
+Pre-upgrade bases and other engines keep the `legacy` storage path.
+
+### Editing LangRAG documents
+
+The Workspace assistant and MCP use the catalog operations for listing files, reading the current or a past revision, creating documents and replacing one unique passage. The assistant asks for approval on writes. Account and API key clients can use the operation endpoint directly, including full saves and version restores. `knowledge.document.edit` requires the exact old text and the expected version. Both the read and the final publication check the version.
+
+A chat Agent gets the Host tool `knowledge_document` only on an incoming platform message. Its owner selects `config.editable_knowledge_base_uuids` from the active Runner's `knowledge-bases`. The Host intersects that list with resolved resources and checks the Runner's tool permissions and installation's `knowledge.read` grant. The tool uses the existing Runner tool protocol. The run snapshot and current Agent config must both authorize the target. A tool call builds a processor context scoped to one of `knowledge.file.list`, `knowledge.document.get`, `knowledge.document.create` and `knowledge.document.edit`. The tool cannot publish a full replacement, restore a version, delete a file or change index settings. Existing independently granted Workspace operations retain their own scopes.
 
 ### Workflow runs
 

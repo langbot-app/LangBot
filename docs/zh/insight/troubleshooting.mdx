@@ -1,9 +1,9 @@
 ---
 title: "故障排查"
-description: "收集 LangBot 本地部署和使用过程中的常见故障、症状、原因与解决办法；当前包含 Docker 部署问题。"
+description: "收集 LangBot 部署和使用过程中的常见报错、原因与解决办法，包括 Docker 部署、模型请求、Runner、机器人平台和 LangBot Cloud。可以直接搜索报错原文。"
 ---
 
-本文用于集中记录常见故障的排查路径。当前先覆盖 Docker 部署时容易遇到的问题，后续可以继续补充模型、机器人适配器、MCP、Skill 等章节。
+本文集中记录常见故障的排查路径，覆盖 Docker 部署、模型请求、Runner、机器人平台和 LangBot Cloud。条目中保留了报错原文（英文和中文），可以直接复制日志或机器人回复里的报错搜索本页。
 
 <Tip>
 用一行命令安装或已[接入 lbctl](/zh/deploy/lbctl) 的部署，先运行 `lbctl doctor` 自动检查环境（Docker、端口、磁盘、网络、沙箱等），再用 `lbctl logs` 查看日志（Docker 部署可加 `--service langbot_box` 或 `--service langbot_plugin_runtime`）。
@@ -15,16 +15,18 @@ description: "收集 LangBot 本地部署和使用过程中的常见故障、症
 
 ### 启动前快速确认
 
-需要使用沙箱、stdio MCP 托管、Skill 添加/编辑等能力时，请使用 `all` profile 启动：
+需要使用沙箱、stdio MCP 托管、Skill 添加/编辑等能力时，请使用 `default` profile 启动：
 
 ```bash
-docker compose --profile all up -d
+docker compose --profile default up -d
 ```
+
+需要 HTML 渲染服务时，请改用 `--profile all`。
 
 确认服务状态：
 
 ```bash
-docker compose --profile all ps
+docker compose --profile default ps
 ```
 
 正常情况下应看到：
@@ -62,7 +64,7 @@ Get-Process -Id <PID>
 如果确认是旧的 LangBot、插件运行时或测试进程，可以停止该进程后重新启动：
 
 ```bash
-docker compose --profile all up -d
+docker compose --profile default up -d
 ```
 
 如果不能停止占用进程，请修改 `docker-compose.yaml` 中对应端口映射，避免与现有服务冲突。
@@ -77,7 +79,7 @@ docker compose --profile all up -d
 
 #### 常见原因
 
-- 没有使用 `--profile all` 或 `--profile box` 启动。
+- 没有使用 `--profile default` 或 `--profile box` 启动。
 - `langbot_box` 没有运行。
 - 当前用户或 Docker Desktop 无法访问 Docker。
 - Linux 主机上当前用户没有 Docker socket 权限。
@@ -87,7 +89,7 @@ docker compose --profile all up -d
 确认 `langbot_box` 已启动：
 
 ```bash
-docker compose --profile all ps
+docker compose --profile default ps
 docker logs langbot_box --tail 100
 ```
 
@@ -108,7 +110,7 @@ docker info
 之后重新创建容器：
 
 ```bash
-docker compose --profile all up -d --force-recreate
+docker compose --profile default up -d --force-recreate
 ```
 
 ### Box 根目录挂载失败
@@ -140,7 +142,7 @@ LANGBOT_BOX_ROOT=/host_mnt/c/Users/<user>/code/projects/langbot/LangBot/docker/d
 确保目录存在后重建容器：
 
 ```bash
-docker compose --profile all up -d --force-recreate
+docker compose --profile default up -d --force-recreate
 ```
 
 Core 的 `docker/data/config.yaml` 中无需再配置 `box.local.host_root` 或 `box.local.allowed_mount_roots`（旧字段会打印弃用警告并忽略）。
@@ -172,17 +174,17 @@ box:
 Linux/macOS：
 
 ```bash
-docker compose --profile all stop langbot langbot_box
+docker compose --profile default stop langbot langbot_box
 docker rm -f $(docker ps -aq --filter "name=langbot-box-mcp-shared")
-docker compose --profile all up -d --force-recreate
+docker compose --profile default up -d --force-recreate
 ```
 
 Windows PowerShell：
 
 ```powershell
-docker compose --profile all stop langbot langbot_box
+docker compose --profile default stop langbot langbot_box
 docker ps -a --filter "name=langbot-box-mcp-shared" --format "{{.Names}}" | ForEach-Object { docker rm -f $_ }
-docker compose --profile all up -d --force-recreate
+docker compose --profile default up -d --force-recreate
 ```
 
 等待 MCP 冷启动完成后，在 MCP 管理页面确认状态为 `connected`，并检查工具数量是否大于 `0`。
@@ -229,7 +231,7 @@ docker logs langbot_box --tail 200
 
 ```bash
 docker pull rockchin/langbot:latest
-docker compose --profile all up -d --force-recreate
+docker compose --profile default up -d --force-recreate
 ```
 
 如果你明确需要部署其他标签，请确保 `docker-compose.yaml` 中 `langbot`、`langbot_plugin_runtime`、`langbot_box` 三处镜像同时修改。
@@ -239,7 +241,7 @@ docker compose --profile all up -d --force-recreate
 完成修复后建议做一次完整检查：
 
 ```bash
-docker compose --profile all ps
+docker compose --profile default ps
 docker inspect langbot langbot_plugin_runtime langbot_box --format '{{.Name}} {{.Config.Image}} {{.State.Status}}'
 ```
 
@@ -255,3 +257,274 @@ curl -I http://127.0.0.1:5300/
 - Box / 沙箱能力可用。
 - MCP 列表中的目标 MCP 状态为 `connected`。
 - stdio MCP 的工具数量正常显示。
+
+## 模型请求
+
+机器人回复或日志中的模型报错通常形如 `Model request failed: <原因>`（中文为 `模型请求失败: <原因>`）。使用内置 Agent（LocalAgent）时，前面还会带上 `Agent runner plugin:langbot-team/LocalAgent/default execution failed: All models failed. Last error: ...`，按冒号后面的原因查找下面的条目即可。
+
+### 该模型供应商未配置 API Key（No API key is configured for this model provider）
+
+**报错信息**
+
+```text
+Model request failed: No API key is configured for this model provider
+模型请求失败: 该模型供应商未配置 API Key
+```
+
+**原因**
+
+聊天选中的模型属于一个没有 API Key 的供应商。最常见的情况是选择了 LangBot Models 的模型（例如 `claude-haiku-5-5`），但当前实例是用本地账号初始化的，工作区所有者没有登录 LangBot 账号，因此没有可用的 Key。
+
+**处理方式**
+
+- 想用 LangBot Models：以工作区所有者身份，在「模型」页面点击「使用 LangBot 账号登录」，登录后重试。详见[模型配置](/zh/usage/models/readme)。
+- 使用自己的模型服务：在「模型」页面编辑对应的供应商，填写 API Key；或在聊天的 AI 设置里换成已配置好 Key 的模型。
+
+### API 密钥无效（Invalid API key）
+
+**报错信息**
+
+```text
+Model request failed: Invalid API key
+模型请求失败: API 密钥无效
+```
+
+**原因**
+
+模型服务商拒绝了这个 Key（HTTP 401），常见于 Key 填错、多复制了空格、已被删除或过期，或者 Key 和基础 URL 不属于同一家服务商。
+
+**处理方式**
+
+到服务商控制台确认 Key 仍然有效，重新复制后在「模型」页面更新供应商配置。使用 OpenAI 兼容的第三方服务时，确认基础 URL 是该服务商提供的地址。
+
+### 余额或额度不足（Insufficient balance or quota / Rate limit exceeded or insufficient balance）
+
+**报错信息**
+
+```text
+Model request failed: Insufficient balance or quota for this model. Please top up and try again.
+模型请求失败: 该模型的余额或额度不足，请充值后重试。
+
+Model request failed: Rate limit exceeded or insufficient balance
+模型请求失败: 请求过于频繁或余额不足
+```
+
+**原因**
+
+模型服务商账户余额或额度用完，或者请求频率超过了账户的限额（HTTP 429）。这是服务商账户侧的限制，LangBot 无法绕过。
+
+**处理方式**
+
+- 到模型服务商控制台充值，或升级账户的速率限制等级。
+- 使用 LangBot Models 时，费用从工作区所有者的 LangBot 账号积分中扣除，请由所有者在 [LangBot Space](https://space.langbot.app) 充值。
+- 频率限制只在高峰时出现时，可以在聊天的 AI 设置里添加备用模型，主模型失败时会自动切换。
+
+### 模型或接口地址无效（Invalid model or endpoint）
+
+**报错信息**
+
+```text
+Model request failed: Invalid model or endpoint
+模型请求失败: 模型或接口地址无效
+```
+
+**原因**
+
+服务商返回 HTTP 404：模型名称不存在或当前账户无权使用，或者基础 URL 路径不对（例如缺少或多写了 `/v1`）。
+
+**处理方式**
+
+- 对照服务商文档核对模型名称，注意大小写和版本后缀；支持「扫描模型」的供应商可以直接扫描后选择。
+- 核对基础 URL，OpenAI 兼容接口通常以 `/v1` 结尾，具体以服务商文档为准。
+
+### 没有可用的模型（No available model for local-agent）
+
+**报错信息**
+
+```text
+No available model for local-agent: the configured model is missing, deleted or temporarily unavailable. Check the model selection in this pipeline's Agent settings.
+```
+
+**原因**
+
+聊天的 Agent 设置里没有选择模型，或者选择的模型已经被删除、对应供应商被移除。
+
+**处理方式**
+
+打开该聊天的 AI 设置，重新选择一个可用的模型后保存。
+
+
+### 输入被模型服务商的内容审核拦截
+
+#### 症状
+
+- 机器人回复「模型服务商的内容审核拦截了这条输入。请修改后重试，或发送 /new 开始新会话。」
+- 监控中的错误为 `content_policy`。账号额度充足，换一句普通的话也可能被拦截。
+
+#### 原因
+
+模型服务商的内容审核拒绝了这次请求。被拒绝的消息没有得到回复，但仍会留在会话历史里。
+
+#### 处理方式
+
+- 修改被拦截的那条消息后重新发送。
+- 使用内置 Agent（LocalAgent）时，下一条消息会先去掉没有得到回复的历史消息再重试一次；仍被拦截时，只带当前这条消息重试。当前消息本身被拦截时，需要修改后再发。
+- 使用其他 Runner，或问题持续出现时，发送 `/new` 开始新会话。
+
+## Runner
+
+### 聊天没有选择 Runner（no runner selected）
+
+**报错信息**
+
+```text
+Agent runner not found: no runner selected; choose a Runner in this pipeline's AI settings
+```
+
+**原因**
+
+这个聊天还没有选择用哪个 Runner（例如内置 Agent、Dify、Coze）来处理消息。
+
+**处理方式**
+
+打开该聊天的 AI 设置，选择一个 Runner 并保存。
+
+### 旧版聊天需要迁移（legacy (pre-4.11) pipelines must be migrated）
+
+**报错信息**
+
+```text
+Agent runner not found: no runner configured; legacy (pre-4.11) pipelines must be migrated with the pipeline migration assistant
+```
+
+**原因**
+
+聊天配置来自 4.11 之前的版本，还没有迁移到新的 Runner 配置格式。
+
+**处理方式**
+
+在「聊天」页面顶部的迁移提示中点击「检查迁移」，选择需要迁移的聊天并完成迁移。升级时的其他变化见[更新 LangBot](/zh/deploy/update)。
+
+### Runner 插件未安装或已被卸载（The Runner plugin is not installed / was unloaded due to inactivity）
+
+**报错信息**
+
+```text
+Agent runner not found: plugin:langbot-team/LocalAgent/default. The Runner plugin is not installed in this Workspace. Open Plugins to install it; if installation failed, check the installation task and runtime logs, then retry.
+
+Agent runner not found: plugin:langbot-team/LocalAgent/default. The Runner plugin was unloaded due to inactivity. Open Plugins in the workspace to reinstall it.
+```
+
+**原因**
+
+聊天选中的 Runner 来自一个插件（例如 `langbot-team/LocalAgent`），而这个插件在当前工作区没有安装、安装失败，或者已被删除。LangBot Cloud 上长期未使用的插件会被自动卸载以释放资源，出现第二条报错。
+
+**处理方式**
+
+到「插件」页面安装（或重新安装）报错中提到的插件，安装完成后重试。如果安装失败，查看安装任务的报错和插件运行时日志。
+
+### 找不到 Claude Code / Codex 命令（command not found: claude / codex）
+
+**报错信息**
+
+```text
+Claude Code command not found: claude
+Codex command not found: codex
+```
+
+**原因**
+
+Claude Code 和 Codex Runner 会调用本机的 `claude` / `codex` 命令行。使用本地模式（`local`）时，运行插件的环境里没有安装这个命令，或者命令不在 `PATH` 中。Docker 部署时，插件运行在 `langbot_plugin_runtime` 容器里，宿主机上装的命令在容器内找不到。
+
+**处理方式**
+
+- 在运行插件的环境中安装对应命令行并完成登录，或在 Runner 配置的高级设置里把 `command` 改成命令的绝对路径。
+- 不方便在插件运行环境安装时，把 Runner 的位置改为 SSH 或 daemon 模式，连接到已经装好命令行的机器。
+
+### Dify 连接失败或鉴权失败（All connection attempts failed / Access token is invalid）
+
+**报错信息**
+
+```text
+Dify runner error: All connection attempts failed
+Dify API error: 401 - {"code":"unauthorized","message":"Access token is invalid","status":401}
+```
+
+**原因**
+
+- `All connection attempts failed`：LangBot 连不上 Runner 配置里的基础 URL。Docker 部署时最常见的原因是填了 `localhost` 或 `127.0.0.1`，容器内的这个地址指向容器自己，而不是宿主机。
+- `Access token is invalid`：填写的 API Key 不属于该 Dify 应用，或者已被重置。
+
+**处理方式**
+
+- 基础 URL 填写 LangBot 能访问到的地址：同一台机器上的 Docker 部署可以用宿主机局域网 IP，或 `http://host.docker.internal`（Linux 需在 compose 中配置 `extra_hosts`）；也可以把两个服务放进同一个 Docker 网络后使用服务名。LangBot Cloud 只能访问公网地址。
+- 在 Dify 应用的「访问 API」页面重新生成 API Key 并填入 Runner 配置。详见 [Dify](/zh/usage/pipelines/dify)。
+
+## 机器人平台
+
+### 企业微信 60020：not allow to access from your ip
+
+**报错信息**
+
+```text
+Failed to send message: {'errcode': 60020, 'errmsg': 'not allow to access from your ip, hint: [...], from ip: x.x.x.x, more info at https://open.work.weixin.qq.com/devtool/query?e=60020'}
+```
+
+**原因**
+
+企业微信只允许「企业可信 IP」中的服务器调用接口发送消息。报错中 `from ip` 后面就是 LangBot 服务器当前的出口 IP，它没有加入可信 IP 列表。
+
+**处理方式**
+
+在企业微信管理后台打开对应应用，在「企业可信 IP」中加入报错里的 `from ip`，保存后重试。出口 IP 会变化时（例如家庭宽带），需要固定出口 IP。详见[企业微信](/zh/usage/platforms/wecom/wecom)。
+
+### 微信公众号 40164：IP 不在白名单（not in the Official Account IP whitelist）
+
+**报错信息**
+
+```text
+OfficialAccount customer message rejected: errcode=40164 (this server's egress IP (x.x.x.x) is not in the Official Account IP whitelist; add it under WeChat Official Accounts Platform > Settings and Development > Basic Configuration)
+```
+
+**原因**
+
+微信公众号只接受 API IP 白名单中的服务器调用接口，LangBot 服务器的出口 IP 不在白名单里。
+
+**处理方式**
+
+把报错中的 IP 加入公众号的 API IP 白名单，保存后重试。详见[微信公众号](/zh/usage/platforms/wxoa)。
+
+## LangBot Cloud
+
+### 今日消息额度已用完（Daily message quota reached）
+
+**报错信息**
+
+```text
+Daily message quota reached (N per day). It resets at 00:00 UTC. Upgrade your plan for a higher quota.
+今日消息额度已用完（每天 N 条），将于 UTC 00:00 重置。升级套餐可提高额度。
+```
+
+**原因**
+
+工作区当天处理的消息数达到了当前套餐的每日上限。
+
+**处理方式**
+
+等待 UTC 00:00（北京时间 08:00）额度重置，或在 [LangBot Cloud](https://cloud.langbot.app) 升级套餐。
+
+### 积分不足，无法启动云端沙箱（Insufficient credits to start cloud sandbox）
+
+**报错信息**
+
+```text
+ActionCallError: BoxAdmissionError: Insufficient credits to start cloud sandbox
+```
+
+**原因**
+
+Agent 需要执行代码或使用沙箱工具时会启动云端沙箱，沙箱按积分计费，工作区积分不足时无法启动。
+
+**处理方式**
+
+由工作区所有者充值积分后重试；不需要执行代码或处理文件时，可以在聊天的 AI 设置里关闭「沙箱」开关（内置 Agent）。

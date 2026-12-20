@@ -1,9 +1,9 @@
 ---
 title: "沙箱配置"
-description: "配置 LangBot Box Runtime，选择 Docker、nsjail、E2B，或显式启用不具备隔离能力的 Host 后端。"
+description: "配置 LangBot Box Runtime，选择 Docker、nsjail、E2B、OpenSandbox，或显式启用不具备隔离能力的 Host 后端。"
 ---
 
-Box 由 LangBot 主进程配置，Box Runtime 负责实际执行。常规部署只需要选择后端、设置工作目录和安全预设。Docker、nsjail 和 E2B 提供沙箱环境；Host 后端则直接在 Box Runtime 所在机器上执行命令。
+Box 由 LangBot 主进程配置，Box Runtime 负责实际执行。常规部署只需要选择后端、设置工作目录和安全预设。Docker、nsjail、E2B 和 OpenSandbox 提供沙箱环境；Host 后端则直接在 Box Runtime 所在机器上执行命令。
 
 <Note>
 本页所有 `box.*` 配置都写在 `data/config.yaml` 中。配置文件的位置和加载机制详见[系统环境设置](../../deploy/settings)。
@@ -31,6 +31,15 @@ box:
 Skill 管理、激活和只读资源由 Core 提供，不要求 Box；执行脚本和沙箱草稿发布需要 Box。Core 与 Box 始终通过认证网络 RPC 传输文件，不共享 Skill 或工作目录；升级与数据库存储见[Skills](../skills/readme)。
 </Note>
 
+## 检查执行环境
+
+打开**设置 → 执行环境**。点击**重新检测**只会刷新检测结果，不会启用 Box 或保存配置。
+
+- **Box 未启用**。自部署实例的管理员可将 `data/config.yaml` 中的 `box.enabled` 设为 `true`，然后重启 LangBot。
+- **未检测到执行环境**。Box 已启用，请确认 Box 运行时已启动并连接到 LangBot，再重新检测。
+- **已列出环境但均不可用**。请查看各张卡片上的原因，例如缺少 E2B API 密钥或平台策略限制。
+- **环境检测失败**。请重试。请求失败时无法判断 Box 是否已启用。
+
 ## 后端选择
 
 Box 可以跑在**本机容器**、**云端沙箱**，也可以直接使用 **Box Runtime 主机进程**。`box.backend` 选择走哪一种：
@@ -40,6 +49,7 @@ Box 可以跑在**本机容器**、**云端沙箱**，也可以直接使用 **Bo
 | `local`（默认） | 本机容器 | 自动从 Docker / Nsjail 里选可用的（Docker 优先） |
 | `docker` | 本机容器 | 强制使用 Docker，需要 Docker daemon |
 | `nsjail` | 本机容器 | 强制使用 Nsjail（仅 Linux），不支持自定义镜像 |
+| `opensandbox` | 自托管服务 | 支持临时会话、远程快照和单机 Docker 命名卷 |
 | `e2b` | 云端 | 使用 [E2B](https://e2b.dev) 云沙箱，需要 API Key |
 | `host` | Box Runtime 主机 | 直接以 Box Runtime 用户权限启动本机进程；仅支持 POSIX 系统且需要 `sh` |
 
@@ -137,6 +147,79 @@ Host 后端不提供 cgroup 内存隔离，因此该值不能限制 Host 上的 
 |--------|--------|------|
 | `docker.cpu_limit_enabled` | `true` | 仅 Docker 后端生效。设为 `false` 时，Docker 沙箱容器启动时不会附带 `--cpus`；`--memory` 和 `--pids-limit` 仍会照常应用。 |
 
+## OpenSandbox
+
+先按[官方快速入门](https://open-sandbox.ai/getting-started/)部署 OpenSandbox 服务，启用 API Key。使用含 Bash 和 Python 3 的可信 Linux 镜像。Box 需要以 root 初始化工作区，用户命令以 UID 65534 执行。
+
+在 **Box Runtime** 的 Python 环境安装可选依赖并设置以下环境变量。密钥文件只包含 API Key，限制为运行用户可读。由 Core 启动本地 Box 时，在启动 Core 前设置。
+
+```bash
+uv sync --extra opensandbox
+export LANGBOT_OPENSANDBOX_URL=http://127.0.0.1:8080
+export LANGBOT_OPENSANDBOX_API_KEY_FILE=/run/secrets/opensandbox-key
+export LANGBOT_OPENSANDBOX_IMAGE=python:3.12-slim-trixie
+```
+
+源码部署用 `uv run --extra opensandbox main.py`。独立部署时在 `sdk/` 下运行 `uv run --extra opensandbox lbp box`，在 Core 配置 `box.runtime.endpoint`。两个进程应使用相同的强随机 `LANGBOT_BOX_CONTROL_TOKEN`。跨主机请使用加密连接并限制访问范围。
+
+- **Box 与 OpenSandbox 同机**，Core 只需访问 Box。可以把服务和执行端口都限制在回环地址。容器内的回环地址指向容器本身。
+- **Box 与 OpenSandbox 分机**，Box 必须能访问服务地址和服务返回的执行端点。仅能访问服务 API 时，列举沙箱可能成功，执行命令仍会失败。用工作区执行环境里的“测试连接”验证临时沙箱的创建、执行和回收。刷新和保存不会启动沙箱。
+
+将以下字段合并到 Core 的 `data/config.yaml`。只需临时执行时，去掉 `workspace_storage` 和 `agent_workspaces`。只有助手需要保留文件时，去掉 `agent_workspaces`。启用持久化时还要选择下文的一种存储方式。
+
+```yaml
+box:
+  backend: opensandbox
+  opensandbox:
+    allow_writable_rootfs: true
+  local:
+    profile: default
+  workspace_storage:
+    provider: opensandbox
+  agent_workspaces:
+    enabled: true
+    max_directories: 32
+    retention_days: 30
+```
+
+`allow_writable_rootfs` 只允许 OpenSandbox 使用可写的根文件系统，其他后端不变。已有的 `network_extended` 仍可使用。需要只读根文件系统或只读工作区的请求会被拒绝。工作区容量限制在命令前后检查，进程数由服务端限制。运行中的会话不能跨服务商迁移。
+
+### Cloud 托管会话
+
+自部署的 OpenSandbox 不产生平台扣费。部署方启用托管后，工作区会展示资源规格、单价、最低计费时长和最低余额。平台从当前工作区所有者的账户扣费，暂停期间不计费。原先使用自有 E2B 凭据的工作区需要在设置中选择并保存平台沙箱。确认前不会启动付费实例，原凭据会保留。托管会话使用运营方配置的镜像，关闭网络，使用可写的临时工作区。仅支持整数核，启动前须确认实际内存和 CPU 配额。自部署的持久卷、快照和工作区独立账户沿用原有配置。
+
+构建带可选客户端的 Box 容器可使用 `docker build --target langbot-extra --build-arg LANGBOT_EXTRA=opensandbox .`。Cloud 运营方还须配置相互兼容的 Space、Core 和 Box 版本、专用服务账户及准入授权。单独安装客户端不会启用计费。
+
+选择 `box.backend: opensandbox` 时，实例默认关闭 stdio MCP。旧配置如已写入 `mcp.stdio.enabled: true`，请改成 `false`，或设置 `MCP__STDIO__ENABLED=false`。即使实例显式打开该开关，OpenSandbox 也不能托管 stdio 进程。HTTP 和 SSE MCP 以及 Core 启动本地 Box 的 stdio 通道均不受影响。
+
+### 持久化和恢复
+
+两种方式都要保留 Box 的数据目录、实例标识和服务端存储。Box 根据可信的工作区和私聊身份选择资源。重置和过期清理只回收已核实归属的资源。
+
+- **远程快照**。在 Box 设置 `LANGBOT_OPENSANDBOX_STORAGE=snapshot`。在 OpenSandbox 1.3.1 的 Docker 运行时验证过此模式，Box 无需 Docker 权限。会话释放时暂停、创建快照并确认就绪，后续用 API 恢复。Docker 快照会保留整个容器可写层，包括 `/tmp`，不保留进程内存，也不包含外部卷。不要写入持久密钥。默认释放容器，设置 `LANGBOT_OPENSANDBOX_PAUSE_SECONDS=60` 可在 60 秒内优先恢复暂停的原容器。暂停可能仍占用内存，超时或取消不会恢复被中断的进程。若容器在新快照确认前消失，Box 会阻止自动回退，需人工核对。
+- **Docker 命名卷**。仅在 Box 和服务共用同一个 Docker 守护进程时，改用 `LANGBOT_OPENSANDBOX_DOCKER_VOLUMES=1`。只保留 `/workspace`。可信的 Box 需要 Docker CLI 和管理卷权限，不要把 Docker 套接字挂进用户沙箱。两种模式不能同时启用，已有文件不会自动迁移。
+
+建议把项目和依赖都放在 `/workspace`，例如 `python3 -m venv /workspace/.venv`。更换服务、镜像或网络策略前，先导出需要保留的项目文件。已有 CubeSandbox 快照不能直接导入 OpenSandbox。
+
+### 网络和工作区配置
+
+需要限制出站访问时，先在服务端部署并验证 [dns+nft 出站控制](https://open-sandbox.ai/guides/network-security)。仅 DNS 过滤无法阻断直连 IP。确认后在 Box 设置 `LANGBOT_OPENSANDBOX_EGRESS_MODE=dns+nft`，在 Core 选择 `box.local.profile: offline`。Box 会请求默认拒绝策略并回读，不符合要求时拒绝执行。此设置不等于断开所有网络接口。
+
+管理员可在 Box 用 `LANGBOT_OPENSANDBOX_WORKSPACES_FILE` 指向 JSON 文件，按工作区 UUID 指定服务、密钥文件和镜像。未列出的工作区使用默认配置。每个服务单独确认出站策略，不支持时省略 `egress_mode`。重启 Box 让配置生效。不要把密钥放入 `box.local.env` 或 Runner 参数。
+
+```json
+{
+  "WORKSPACE_UUID": {
+    "url": "https://sandbox.example.com",
+    "api_key_file": "/run/secrets/workspace-key",
+    "image": "python:3.12-slim-trixie",
+    "egress_mode": "dns+nft"
+  }
+}
+```
+
+Box 日志中的 `box_provider` 记录各阶段耗时和结果。设置 `LANGBOT_OPENSANDBOX_METRICS=1` 可在启动后异步采样 CPU 和内存。采样结果用于诊断，不用于计费。
+
 ## 云端后端配置（box.e2b.*）
 
 设为 `backend: 'e2b'` 后配置：
@@ -148,18 +231,31 @@ Host 后端不提供 cgroup 内存隔离，因此该值不能限制 Host 上的 
 | `e2b.sandbox_url` | 空 | 自建 E2B 沙箱数据面代理地址（如 CubeSandbox 的 `http://host`），也可用 `E2B_SANDBOX_URL` |
 | `e2b.template` | 空 | 默认 E2B 模板 ID |
 
+只读模板检查根据 E2B 的构建状态或 CubeSandbox 返回的模板状态判断是否就绪，不会创建沙盒。
+
 E2B 不需要本机 Docker 或 Nsjail，每次执行都走远程沙箱。
 
-在 LangBot Cloud 的工作区设置中打开「执行环境」，选择 E2B。平台提供托管沙箱时，可在两种来源之间切换，保存后重新获取全局 Box 即可使用新配置。
+在 Cloud 的工作区设置中打开「执行环境」。选择并保存 **OpenSandbox** 即确认使用平台付费算力；选择 **E2B** 并保存自己的 API Key 则使用自有账户，由 E2B 服务商计费，不扣 LangBot 积分。两者均受工作区会话数限制。
 
-- **平台沙箱**使用平台凭据，禁止访问外网。「测试连接」只检查连通性，不会启动沙箱或扣费。切换到平台沙箱会保留工作区已保存的自有凭据。
-- **自有 E2B（BYO）**需要 API Key 和公网 HTTPS 地址。API 地址默认为 `https://api.e2b.app`，沙箱代理地址默认为 `https://sandbox.e2b.app`。可改用 CubeSandbox 等兼容服务。更换地址时需重新填写密钥。「测试连接」会创建临时沙箱并执行命令，服务商可能收费。网络权限沿用 `box.local.profile`，`default` 允许联网。
+运维通过 `box.admission.workspace_backends: [e2b]` 开放自有账户。两个端点都必须使用 HTTPS 的 443 端口，并匹配 `workspace_e2b_allowed_hosts`（默认 `api.e2b.app` 和 `*.e2b.app`）。其他端点需要运维批准。更换地址时需重新填写密钥。
+
+### 命令超时
+
+在「工作区设置 → 执行环境」展开工作区限制。若「命令超时（秒）」可编辑，可填写从 1 到页面所示上限的整数，清空并保存即可恢复继承。例如，工作区设置为 45 秒时，请求 180 秒的命令最多执行 45 秒，请求 8 秒的命令仍限 8 秒。
+
+Cloud 的平台策略 `box.admission.max_timeout_sec` 默认是 120 秒。安全预设或管理员设置的 `box.workspace_limit_caps.timeout_sec` 可以进一步缩短时限。命令超时会重置当前沙箱，与会话空闲回收时间相互独立。E2B 命令以非零状态退出时，执行结果会保留退出码，便于区分命令失败、执行超时和连接异常。
 
 ### 平台沙箱计费
 
 启动前会向 Space 查询工作区所有者的当前积分。余额不足或无法确认时，不能新建平台沙箱。已绑定的会话仍可导出结果。
 
-Space 按沙箱运行秒数，从所有者账户扣除 CPU 和内存费用。执行环境页面显示规格、预估费率和最低计费时长。默认每个 vCPU 配 2 GiB 内存。最低计费时长仅适用于每个会话的第一段用量，后续按实际秒数结算。自有 E2B 和开源自部署实例不消耗 Space 沙箱积分。
+普通平台沙箱默认由 Box 在空闲 300 秒后回收。其他聊天消息不会延长沙箱的空闲时限。服务商的兜底回收时间会稍晚，暂停时间不计费。若远端沙箱已被回收，新任务可申请新的空沙箱。已绑定旧沙箱的任务不会自动切换或重放命令。请及时导出需要保留的文件。
+
+启动时若无法确认 CPU 和内存规格，该次启动不会产生沙箱用量费用。
+
+Space 按沙箱运行秒数，从所有者账户扣除 CPU 和内存费用。执行环境页面显示规格、预估费率和最低计费时长。默认每个 vCPU 配 2 GiB 内存。托管 E2B 只对第一段用量应用最低时长。托管 OpenSandbox 按同一个沙箱的累计运行时长结算。暂停免费，恢复后只收差额。例如最低计费 10 秒时，先运行 1 秒，暂停后再运行 9 秒，合计只收 10 秒。暂停的计算沙箱默认最多保留 120 秒，由 `box.limits.opensandbox_pause_ttl_sec` 单独设置（0–3600），不受运行中沙箱 300 秒空闲回收的限制。容量紧张时可能提前回收。回收后重新分配的沙箱另算最低时长。自有 E2B 和开源自部署实例不消耗 Space 沙箱积分。
+
+启用托管文件池时，文件从最后一次使用起保留 1 小时（`box.limits.managed_workspace_ttl_sec`），存储不计费。每卷硬上限 4 GiB，工作区和节点默认最多预留 40、64 GiB（`workspace_disk_quota_mb`、`node_disk_quota_mb`）。任一额度用满时，会提前删除最久未使用的空闲卷，不会拒绝启动沙箱。助手切换联网保留文件；重置只删除助手卷。
 
 ## 纯网络传输与升级说明
 

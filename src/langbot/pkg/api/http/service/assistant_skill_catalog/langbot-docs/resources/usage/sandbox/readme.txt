@@ -28,6 +28,15 @@ The Chat's AI configuration lets you choose how the sandbox is shared across mes
 | Per message | `{query_id}` | Fully stateless |
 Commands within the same scope share filesystem state. Choose "per message" for a separate workspace. Scope controls session reuse; it is not a security boundary. Host has no host-level isolation even when different scopes are used.
 
+### Pass files between workflow steps
+Turn on **Share this run’s sandbox** in workflow settings. For example, a LocalAgent can write `/workspace/data.csv`, a Python step can process the file, and a second Agent can read the result. Calls and handoffs to child workflows inherit the sandbox. Each Agent still needs permission for the tools it uses.
+Sharing is off by default. When enabled, the workflow allocates a sandbox on first use and releases it at the end. Running again in the same chat starts fresh. If the caller supplies a shared sandbox, the workflow uses it and leaves its lifetime to the caller. If the sandbox expires during execution, the run reports an error. Restart from saved outputs.
+
+### Scheduled and collaborative tasks
+With the default setting, an isolated Agent schedule without a chat target can reuse its sandbox across runs of that schedule. Different schedules have separate defaults. Custom templates still apply. Avoid chat-specific variables when there is no chat target.
+To pass files between two background Agent schedules, enter the same **Shared sandbox group**, such as `reports`. Only schedules created by the same member in the same Workspace share that group. When creating a targetless Agent schedule or a message workflow schedule with `input_text` via the API, set `action_spec.sandbox_group`. Use 1–128 ASCII letters, digits or `._:-`. Only group tasks you trust together and save important outputs elsewhere.
+When an authorized plugin requests an isolated scope for collaboration, that scope takes precedence over the ordinary LocalAgent template. Only tasks with the same scope in the same plugin installation and Workspace can share files and processes this way. Deployments restricted to a global sandbox cannot provide this isolation. Save deliverables before the sandbox expires.
+
 ## Lifecycle
 | Condition | Behavior |
 |-----------|----------|
@@ -56,6 +65,18 @@ Set `box.enabled: false`. Everything that depends on the sandbox (built-in tools
 - Sandbox Configuration — backends, security profiles, mounts, environment variables
 - Runtimes & Extensions Compared — how the sandbox, Skills, MCP, and plugins divide responsibilities
 
+## Keep files across private Agent messages
+On self-hosted Docker, nsjail or OpenSandbox with persistence, enable this option in Core's `config.yaml`. It is off by default. It applies when a bot routes a private message to an Agent that uses Box through an installed Runner. Group chats and other runs keep their existing behavior.
+```yaml
+box:
+  agent_workspaces:
+    enabled: true
+    max_directories: 32
+    retention_days: 30
+```
+Box allocates a directory on first use. The next turn can read files in `/workspace` even after the idle sandbox has been released. Each directory belongs to a Workspace, bot, Agent binding, Runner installation, sender and conversation. When a private message includes a platform thread ID, each thread gets its own directory. Messages without a thread ID use the main directory for that chat. Rebinding the Agent or reinstalling the Runner can select a new directory. The Runner cannot select another directory through `reuse_key`.
+Each Workspace allows 32 directories by default (1–1024). At the limit, new allocations fail. While enabled, hourly maintenance removes sleeping directories after 30 days of inactivity by default. Set `retention_days: 0` to disable expiry. Cleanup skips directories whose backend or storage provider no longer matches. With the default `local` storage, persist the Box data directory across container replacements. JuiceFS requires automatic mounting as described below.
+
 ## Assistant sandbox
 The Workspace assistant has a sandbox of its own to run code, work with files and write and build plugins. The box icon at the top of the assistant panel shows its state, size and settings.
 - There is one per Workspace, shared by every member who can use the assistant: **members see each other's files**. Plugins, Agents and workflows do not see it.
@@ -65,11 +86,13 @@ The Workspace assistant has a sandbox of its own to run code, work with files an
 - The limit is 2 GB unless the disk quota under **Settings → Workspace → Execution → Workspace limits** sets another. When it is full, ask the assistant to tidy up, or have an administrator **empty the sandbox**, which cannot be undone.
 - Files the assistant exports can be downloaded below its answer. A plugin it built is previewed first and installed when you confirm.
 - Do not put passwords or keys into it.
-It needs Docker, nsjail or E2B with `box.file_transfer_mode: network` and `box.workspace_mode: private`, the defaults. The `host` backend is not isolated and is not used by the assistant; the cloud is not supported yet. The panel says why it is not available.
-With local storage, Docker and nsjail keep files below `.langbot-durable-workspaces` in the working directory of Box Runtime: include it in backups, and keep it on a persistent volume in container deployments. With E2B they are in the paused sandbox.
+It needs Docker, nsjail, E2B or OpenSandbox with persistence with `box.file_transfer_mode: network` and `box.workspace_mode: private`, the defaults. The `host` backend is not isolated and is not used by the assistant; the cloud is not supported yet. The panel says why it is not available.
+With local storage, Docker and nsjail keep files under `workspaces/.langbot-durable-workspaces` in the Box Runtime data directory. Include it in backups and keep it on a persistent volume in container deployments. E2B keeps files in the paused sandbox.
+If Docker startup fails and Box cannot confirm container removal, Box keeps an `<owner>.docker-start` file in that directory and blocks reuse of the affected workspace. This applies to the assistant and private Agent chats. Stop Box Runtime and check the recorded container name and workspace owner. Once you confirm that the container is gone and all other writers have stopped, remove only that workspace's `.docker-start` file and restart Box Runtime. Keep the file if you cannot confirm this.
 
 ### Use JuiceFS for the assistant workspace
 Consider JuiceFS when a large workspace moves between hosts and the first task reads only a few files. The assistant keeps using `/workspace`. This option applies to self-hosted Linux Docker and nsjail. It leaves ordinary Agent scratch space, attachment import and Artifact publication unchanged. Managed Cloud, E2B and Host do not support it.
+The following steps cover manual mounts for the assistant (`LANGBOT_BOX_JUICEFS_AUTO=0`, the default). For automatic mounts, skip manual directory, marker and quota creation.
 1. Upgrade Core, the SDK and Box Runtime together. From the target row in Core's `workspaces` table, set `INSTANCE_UUID` to `instance_uuid` and `WORKSPACE_UUID` to `uuid`. In the SDK environment, use the Core instance UUID and workspace UUID to compute the owner. The Box Runtime instance ID is a separate identity.
 ```sh
 owner=$(python - "$INSTANCE_UUID" "$WORKSPACE_UUID" <<'PY'
@@ -93,12 +116,27 @@ box:
 **Operation and recovery**. Allow one writer at a time. Keep `box.assistant_workspace_checkpoints` off. If mount, owner or quota verification fails, Box rejects access without falling back to local storage. Verify the setup by writing a test file and reading it in the next assistant turn. Reset and retention cleanup delete the remote working files.
 An interrupted session can leave `.langbot-active`. Before removing this marker and retrying, verify the mount and owner, confirm the old Runtime, container and all writers have stopped, and back up the files. Preserve the owner and placement markers.
 
+### Automatic JuiceFS mounts
+Only trusted deployment administrators should configure this mode. Upgrade Core, the SDK and Box Runtime together. Set `box.workspace_storage.provider` to `juicefs` in Core and disable assistant checkpoints. This mode serves the assistant and private Agent chats with file retention enabled.
+The Docker daemon also needs access to `files/` on each automatic mount. If the Box user can read the directory but Docker reports `stat ... permission denied` during the bind mount, check the daemon's access to the FUSE mount.
+1. On each Box node, keep the root of the same dedicated volume mounted without `--subdir`. Apply the cache and writeback restrictions above. The Box account needs access to that admin mount, permission to create directories and set quotas, and permission to mount and unmount FUSE. Provide `/dev/fuse`, `fusermount3` and the JuiceFS client.
+2. Create a private local directory owned by the Box account with mode `0700`. Use separate, non-nested absolute paths without symlinks for this directory and the admin mount. Adapt the following settings to your deployment in the Box Runtime service environment only.
+```sh
+LANGBOT_BOX_JUICEFS_AUTO=1
+LANGBOT_BOX_JUICEFS_ADMIN=/srv/juicefs/admin
+LANGBOT_BOX_JUICEFS_ROOT=/srv/box/mounts
+LANGBOT_BOX_JUICEFS_META_URL=postgres://box@db.example.org/juicefs
+LANGBOT_BOX_JUICEFS_BIN=/usr/local/bin/juicefs
+```
+Point the metadata URL at the same volume. If required, inject the password through the protected `META_PASSWORD` environment variable. Keep passwords out of URLs and keep the admin mount and credentials out of the sandbox. Restart Core and Box. Write a file in one turn and read it back in the next.
+On first use, Box creates a directory, ownership markers and native quotas, then mounts the directory. Only `files/` enters the sandbox. Box unmounts it on safe session release. Checking a sleeping workspace does not mount it. Reset and expiry remove the files but preserve owner, automatic management and placement generation markers and the quotas. After changing limits, have an administrator reconcile existing byte and inode quotas with Box. Both must match exactly. Box does not adopt manual directories, migrate data or provide automatic failover.
+
 ### Restore an assistant workspace on another Runtime
 On a self-hosted POSIX Docker or nsjail Runtime, enable `box.assistant_workspace_checkpoints: true`. Hourly maintenance saves recently used workspaces after their sessions have gone idle. A workspace administrator can also call `POST /api/v1/assistant/sandbox/checkpoint` while the workspace is asleep. The tenant's private ContentStore keeps the latest successful manifest and changed files. A hard shutdown can lose edits made after that checkpoint.
 On a new placement generation, the first assistant tool call restores a missing workspace. To transfer ownership manually within the same generation, call `POST /api/v1/assistant/sandbox/restore`. A destination with different local files rejects the restore. After takeover, the previous Runtime cannot publish a newer version. Reset and retention cleanup clear the saved contents as well. Checkpoints stay private to the workspace.
 The workspace quota covers the entire snapshot, with at most 16,384 entries. Each file plus the manifest must fit in one RPC transfer (20 MiB by default). Directories, empty directories, file permissions and safe relative links to existing files or directories inside the tree are supported. Hard links, external symlinks, special files and unreadable inputs cause the checkpoint to fail while preserving the local tree and previous revision. Restored files are owned by the destination Runtime user.
 
 ## Workspace sandbox settings
-Select Docker, E2B or nsjail in **Settings → Workspace → Execution** and confirm before saving. Changes apply to new tasks. Running tasks and stdio MCP connections retain their backend, E2B credentials, template and limits. This feature requires matching Core, SDK and Box Runtime versions; the older SDK can still start Core but cannot use these settings.
+Select Docker, E2B, OpenSandbox or nsjail in **Settings → Workspace → Execution** and confirm before saving. Changes apply to new tasks. Running tasks and stdio MCP connections retain their backend, E2B credentials, template and limits. This feature requires matching Core, SDK and Box Runtime versions; the older SDK can still start Core but cannot use these settings.
 Connection checks and saving create no sandbox. Test run creates, executes in and deletes a temporary E2B sandbox, consuming capacity and potentially incurring charges. Disk usage is checked around commands rather than continuously enforced. Settings are available to members and API keys and are excluded from plugin and Runner Workspace tools. Administrative MCP clients can call them explicitly; HTTP and MCP share the Application API.
 In network mode, E2B supports a workspace disk limit. LangBot checks it before and after commands. If the Box exceeds the limit after a command, LangBot removes the Box and its working files may be lost.

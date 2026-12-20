@@ -13,11 +13,13 @@ import typing
 import sqlalchemy
 import sqlalchemy.ext.asyncio as sqlalchemy_asyncio
 import sqlalchemy.orm as sqlalchemy_orm
+from sqlalchemy.dialects.postgresql import TSVECTOR, websearch_to_tsquery
 from sqlalchemy.dialects.postgresql.dml import OnConflictDoNothing as PostgreSQLOnConflictDoNothing
 from sqlalchemy.dialects.postgresql.dml import OnConflictDoUpdate as PostgreSQLOnConflictDoUpdate
 from sqlalchemy.dialects.sqlite.dml import OnConflictDoNothing as SQLiteOnConflictDoNothing
 from sqlalchemy.dialects.sqlite.dml import OnConflictDoUpdate as SQLiteOnConflictDoUpdate
 
+from ..utils import perf
 from .write_admission import commit_write, is_independent_write_connection
 from .media import MediaReferenceText, MediaReferenceJSON
 
@@ -86,6 +88,9 @@ TENANT_TABLE_COLUMNS: dict[str, str] = {
     'knowledge_bases': 'workspace_uuid',
     'knowledge_base_files': 'workspace_uuid',
     'knowledge_base_chunks': 'workspace_uuid',
+    'knowledge_file_versions': 'workspace_uuid',
+    'knowledge_documents': 'workspace_uuid',
+    'knowledge_text_chunks': 'workspace_uuid',
     'webhooks': 'workspace_uuid',
     'session_push_webhooks': 'workspace_uuid',
     'monitoring_messages': 'workspace_uuid',
@@ -267,9 +272,10 @@ _ALLOWED_SCOPED_BUILTIN_FUNCTION_TYPES = {
     'max': sqlalchemy.sql.functions.max,
     'now': sqlalchemy.sql.functions.now,
     'sum': sqlalchemy.sql.functions.sum,
+    'websearch_to_tsquery': websearch_to_tsquery,
 }
 _ALLOWED_SCOPED_GENERIC_FUNCTIONS = frozenset(
-    {'date_trunc', 'length', 'nullif', 'row_number', 'strftime', 'substr', 'trim'}
+    {'date_trunc', 'length', 'nullif', 'row_number', 'strftime', 'substr', 'trim', 'ts_rank'}
 )
 _ALLOWED_SCOPED_CUSTOM_OPERATORS = frozenset({'<=>'})
 _ALLOWED_SCOPED_STATEMENT_TYPES = (
@@ -616,7 +622,14 @@ def _validate_scoped_statement_call(args: tuple[typing.Any, ...], kwargs: dict[s
             if not (
                 isinstance(element, sqlalchemy.sql.elements.BinaryExpression)
                 and operator_attribute == 'operator'
-                and operator_name in _ALLOWED_SCOPED_CUSTOM_OPERATORS
+                and (
+                    operator_name in _ALLOWED_SCOPED_CUSTOM_OPERATORS
+                    or (
+                        operator_name == '@@'
+                        and type(element.left.type) is TSVECTOR
+                        and type(element.right) is websearch_to_tsquery
+                    )
+                )
             ):
                 raise ScopedSessionTransactionError(
                     f'TenantUnitOfWork does not allow custom SQL operator {operator_name!r}'
@@ -1044,7 +1057,9 @@ class TenantScopedAsyncSession(sqlalchemy_asyncio.AsyncSession):
         try:
             # Give the OSS begin listener the scope of this checkout, never the pooled connection.
             options = {'langbot_explicit_workspace': setting_value} if setting_name == TENANT_SETTING else None
-            connection = await super().connection(execution_options=options)
+            # Includes checkout and any ping on first use. A second setting can reuse the connection.
+            with perf.span('db.scope_connection'):
+                connection = await super().connection(execution_options=options)
             await connection.execute(
                 sqlalchemy.text('SELECT set_config(:setting_name, :setting_value, true)'),
                 {'setting_name': setting_name, 'setting_value': setting_value},

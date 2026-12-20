@@ -5,7 +5,13 @@ import {
   stepOutputs,
   writesMemory,
 } from './catalog';
-import { startsOf, triggerOf, upstreamSteps, withContent } from './flow';
+import {
+  startsOf,
+  stepById,
+  triggerOf,
+  upstreamSteps,
+  withContent,
+} from './flow';
 import { eventFields } from './platform';
 import { refToken, templateRefs } from './template';
 
@@ -117,6 +123,8 @@ function primaryFields(step: WorkflowStep): string[] {
       );
     case 'knowledge':
       return ['query'];
+    case 'convert':
+      return ['input'];
     case 'tts':
     case 'reply':
     case 'ask':
@@ -214,9 +222,12 @@ export interface DataLink {
 /** Where every variable on the canvas comes from. */
 export function dataLinks(graph: WorkflowGraph): DataLink[] {
   const links: DataLink[] = [];
+  const ids = new Set<string>();
   for (const target of graph.nodes) {
     if (target.type === 'start') continue;
-    const upstream = upstreamSteps(graph, target.id);
+    // Most fields only name a step directly, so look upstream only when asked.
+    let upstream: WorkflowStep[] | undefined;
+    const before = () => (upstream ??= upstreamSteps(graph, target.id));
     for (const field of inputFields(target)) {
       const text = readField(target.config, field);
       if (typeof text !== 'string') continue;
@@ -226,29 +237,30 @@ export function dataLinks(graph: WorkflowGraph): DataLink[] {
         const rest = tail.join('.');
         const add = (source: WorkflowStep, key: string) => {
           const id = `data:${source.id}:${key}:${target.id}:${field}:${path}`;
-          if (!links.some((link) => link.id === id))
-            links.push({
-              id,
-              source: source.id,
-              key,
-              target: target.id,
-              field,
-              path,
-              simple: simple.has(path),
-            });
+          if (ids.has(id)) return;
+          ids.add(id);
+          links.push({
+            id,
+            source: source.id,
+            key,
+            target: target.id,
+            field,
+            path,
+            simple: simple.has(path),
+          });
         };
         if (head === 'trigger') {
-          for (const step of upstream)
+          for (const step of before())
             if (step.type === 'start') {
               const key = matchKey(step, rest);
               if (startOutputs(step).includes(key)) add(step, key);
             }
         } else if (head === 'memory') {
-          for (const step of upstream)
+          for (const step of before())
             for (const key of writesMemory(step) ? outputKeys(step) : [])
               if (path === key || path.startsWith(`${key}.`)) add(step, key);
         } else {
-          const step = graph.nodes.find((node) => node.id === head);
+          const step = stepById(graph, head);
           if (step) add(step, matchKey(step, rest));
         }
       }

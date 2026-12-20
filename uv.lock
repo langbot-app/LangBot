@@ -2114,7 +2114,7 @@ wheels = [
 
 [[package]]
 name = "langbot"
-version = "4.12.3.dev0"
+version = "4.12.3"
 source = { editable = "." }
 dependencies = [
     { name = "aiocqhttp" },
@@ -2144,6 +2144,7 @@ dependencies = [
     { name = "gewechat-client" },
     { name = "html2text" },
     { name = "httpx", extra = ["socks"] },
+    { name = "jinja2" },
     { name = "langbot-plugin" },
     { name = "langchain" },
     { name = "langchain-core" },
@@ -2204,6 +2205,9 @@ audio = [
 milvus = [
     { name = "pymilvus" },
 ]
+opensandbox = [
+    { name = "opensandbox" },
+]
 seekdb = [
     { name = "pylibseekdb", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or sys_platform == 'linux'" },
     { name = "pyseekdb" },
@@ -2253,6 +2257,7 @@ requires-dist = [
     { name = "gewechat-client", specifier = ">=0.1.5" },
     { name = "html2text", specifier = ">=2024.2.26" },
     { name = "httpx", extras = ["socks"], specifier = ">=0.28.1" },
+    { name = "jinja2", specifier = ">=3.1.6" },
     { name = "langbot-plugin", editable = "sdk" },
     { name = "langchain", specifier = ">=1.3.9" },
     { name = "langchain-core", specifier = ">=1.3.3" },
@@ -2269,6 +2274,7 @@ requires-dist = [
     { name = "oauthlib", specifier = ">=4.0.1" },
     { name = "ollama", specifier = ">=0.4.8" },
     { name = "openai", specifier = ">1.0.0" },
+    { name = "opensandbox", marker = "extra == 'opensandbox'", specifier = ">=1.3.1,<2" },
     { name = "pgvector", specifier = ">=0.4.1" },
     { name = "pilk", marker = "extra == 'audio'", specifier = ">=0.1.0" },
     { name = "pillow", specifier = ">=13.0.0" },
@@ -2308,7 +2314,7 @@ requires-dist = [
     { name = "websockets", specifier = ">=15.0.1" },
     { name = "xxhash", specifier = ">=3.5.0" },
 ]
-provides-extras = ["audio", "milvus", "valkey", "seekdb"]
+provides-extras = ["opensandbox", "audio", "milvus", "valkey", "seekdb"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -2324,7 +2330,7 @@ dev = [
 
 [[package]]
 name = "langbot-plugin"
-version = "0.7.35"
+version = "0.7.37"
 source = { editable = "sdk" }
 dependencies = [
     { name = "aiofiles" },
@@ -2358,6 +2364,7 @@ requires-dist = [
     { name = "e2b", specifier = ">=2.15" },
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "jinja2", specifier = ">=3.1.6" },
+    { name = "opensandbox", marker = "extra == 'opensandbox'", specifier = ">=1.3.1,<2" },
     { name = "packaging", specifier = ">=24.0" },
     { name = "pip", specifier = ">=25.2" },
     { name = "pydantic", specifier = ">=2.11.5" },
@@ -2370,10 +2377,13 @@ requires-dist = [
     { name = "watchdog", specifier = ">=6.0.0" },
     { name = "websockets", specifier = ">=15.0.1" },
 ]
+provides-extras = ["opensandbox"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "hypothesis", specifier = ">=6.130.0" },
     { name = "mypy", specifier = ">=1.16.0" },
+    { name = "opensandbox", specifier = ">=1.3.1,<2" },
     { name = "pytest-asyncio", specifier = ">=1.3.0" },
     { name = "pytest-cov", specifier = ">=7.0.0" },
     { name = "ruff", specifier = "==0.12.10" },
@@ -3562,6 +3572,27 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/40/36/4c926a91554483977608951360c18c2e911592785eb87a6437813f6123f7/openai-2.41.1.tar.gz", hash = "sha256:23d617a0432457ad844973bee8f540be9da90894f7c5686852d2d365da058f57", size = 783584, upload-time = "2026-06-10T16:10:37.667Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/20/74/925d7b3892927e9804aaf58d374a45dc28e4420ff90e992272b77286343e/openai-2.41.1-py3-none-any.whl", hash = "sha256:a939565f350cb7443cb843b801b88c716ac8024b492fb94ca269d5f6b1bbefd6", size = 1353380, upload-time = "2026-06-10T16:10:35.756Z" },
+]
+
+[[package]]
+name = "opensandbox"
+version = "1.3.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "attrs" },
+    { name = "cryptography" },
+    { name = "httpcore" },
+    { name = "httpx" },
+    { name = "httpx-sse" },
+    { name = "opentelemetry-api" },
+    { name = "pydantic", version = "2.12.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.15'" },
+    { name = "pydantic", version = "2.14.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.15'" },
+    { name = "pyjwt", extra = ["crypto"] },
+    { name = "python-dateutil" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/62/d2/e829f639c996ba8c0ccde6a8c7c998a7f8771010f247851fb99cda0cb860/opensandbox-1.3.1.tar.gz", hash = "sha256:4bbddb710c20a84eb14e13e132ff466fecc434d29e91c2032e6f82bbe89c7501", size = 356995, upload-time = "2026-12-14T03:33:14.596Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/0e/96/62b8dc5c58bc44e8e1ef01c46aebb94fafcb4ac836ff7c497b2abc73b27f/opensandbox-1.3.1-py3-none-any.whl", hash = "sha256:a82fb6a8e909ea4a8b20d745b500c79acbae7504e9b905a64b2e15cf37794356", size = 773705, upload-time = "2026-12-14T03:33:13.452Z" },
 ]
 
 [[package]]

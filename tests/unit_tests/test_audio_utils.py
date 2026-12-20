@@ -35,6 +35,22 @@ class TestAudioUtils(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(audio_utils.detect_audio_format(b''), 'unknown')
         self.assertEqual(audio_utils.detect_audio_format(b'12'), 'unknown')
 
+    def test_estimate_streamed_wav_duration(self):
+        # ffmpeg cannot seek back to fill in either size on a pipe.
+        sample = _create_sample_wav()
+        unknown = b'\xff' * 4
+        stream = b'RIFF' + unknown + sample[8:40] + unknown + sample[44:] * 15
+        self.assertEqual(audio_utils.estimate_audio_duration(stream), 1.5)
+
+    def test_estimate_wav_duration_excludes_metadata_and_padding(self):
+        sample = _create_sample_wav()
+        # Odd chunks have one padding byte. Only the data chunk holds samples.
+        junk = b'JUNK' + (3).to_bytes(4, 'little') + b'abc\x00'
+        tail = b'JUNK' + (32000).to_bytes(4, 'little') + bytes(32000)
+        body = b'WAVE' + junk + sample[12:] + tail
+        wav = b'RIFF' + len(body).to_bytes(4, 'little') + body
+        self.assertEqual(audio_utils.estimate_audio_duration(wav), 0.1)
+
     def test_is_ffmpeg_and_silk_available(self):
         with patch.object(audio_utils.shutil, 'which', return_value='/usr/bin/ffmpeg'):
             self.assertTrue(audio_utils.is_ffmpeg_available())

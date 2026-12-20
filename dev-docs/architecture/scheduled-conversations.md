@@ -74,6 +74,14 @@ LocalAgent 0.2.17:
 - A `member` instruction is a developer instruction (system). `agent` / `end_user` instructions stay in the "treat as data" event message, and the system section says so.
 - The date-grounding block adds: only promise a reminder after a reminder tool call succeeded.
 
+### External Runner input
+
+Dify, Coze, n8n, DashScope, Tbox, DeerFlow, Langflow, WeKnora and Multica pass the literal scheduled instruction to the provider. Explicit text takes precedence. Pinned MCP content in an otherwise empty input accompanies the instruction. Multica treats scheduled text as task data and skips chat commands and issue shortcuts.
+
+With SDK 0.7.37 and later, these plugins use `ctx.get_scheduled_task()`. If it returns no task, they never recover the instruction or scheduled identity from the raw event. For earlier SDKs without this method, each standalone package checks the scheduler trigger, source, actor, attempt ID, task mode and author before using the instruction.
+
+For Dify, Coze and n8n, `user-id-source=legacy-session` prefers the existing launcher. A scheduled conversation with no launcher uses the Host's `delivery.reply_target` (group or person) under the usual installation scope. An isolated task without either identity still fails in this mode. The default sender policy is unchanged.
+
 ## Legacy actions
 
 - `agent` with `response_delivery.mode='bot_target'` (condition `always` / `on_non_empty`) now runs as a `conversation` task with `mode=agent` at execution time. No data migration is needed: old rows keep working and the semantics change in one place. `on_non_empty` maps to `allow_skip`.
@@ -102,3 +110,27 @@ A reminder is a scheduled task with `owner_type='conversation'` and `owner_ref='
 
 - Unit: `tests/unit_tests/schedule/test_conversation_schedule.py` (event shape, routes to Agent/Chat/workflow/discard/filters, fixed Agent, `[NO_REPLY]`, ban, block, bot states, transcript and monitoring ids, legacy actions) and `plugins/Runner/LocalAgent/tests/test_schedule_event.py`.
 - Real E2E (LANG-781): real Core, HTTP Bot callback to a local server, in-tree LocalAgent package, mock OpenAI model recording requests. Both Chat and Agent routes pass: the callback receives the message, the model sees local time and the instruction in system with no fabricated user turn, the next user turn's history contains the proactive message, and `[NO_REPLY]` is not delivered and is recorded as `agent_skipped`.
+
+## Isolated sandbox scope
+
+The optional boolean `graph.share_sandbox` requires runtime permission to enable. The workflow that first opts in owns a lazy, per-execution sandbox and releases it on exit, including cancellation. Inline and saved Agents, Python steps and nested workflows inherit one Host-only receipt. A child never releases a parent sandbox. A changed generation fails the operation. Unscoped Python steps retain their per-step ephemeral sessions.
+
+Members can set `action_spec.sandbox_group` on isolated Agent or message workflow schedules. Only the original account with resource management and runtime permissions can edit, resume or trigger a grouped task. Dispatch rechecks current membership and account state. Group identities include the Workspace and account, separate from plugin scopes. A scheduled scope takes precedence over a workflow's local switch and remains eligible for normal idle cleanup between runs.
+
+A targetless Agent schedule uses its stable schedule conversation ID as the Runner session ID. Custom Runner templates still apply. Bot deliveries keep the usual chat identity.
+
+A plugin may request `sandbox_scope` for an isolated Agent or an isolated message workflow. The scheduler stamps the installation separately from the action. Execution requires current `schedule.create` and `schedule.sandbox` grants. The Host hashes the Workspace UUID, installation UUID and label into a separate Box namespace and passes it through the private adapter context. No model input, conversation data or public variable sets this identity. Workflow Agent calls inherit it through their runtime.
+
+Direct assignments intersect the requested built-in sandbox tools with the Agent selection, resolved catalog and Runner grants. The scheduling capability provides no direct Box commands. The Runner must honor the required reuse key and acquire before binding. The acquisition receipt pins the actual backend-specific session and generation. Ordinary Runner lists and bindings exclude scheduled Boxes, and global-only deployments reject isolated acquisition. Scopes do not preserve files across cleanup.
+
+## Delegated plugin tools
+
+Only a direct isolated Agent action with `sandbox_scope` and no bot delivery may request another plugin's tools. The creating installation needs `schedule.create`, `schedule.sandbox` and an explicit `schedule.plugin_tools` grant. Its `delegated_plugin_tools` configuration lists up to 25 exact `author/plugin:tool` choices. A different enabled installation in the same Workspace must declare the name in `spec.permissions.scheduled_tools`. Workflow nodes do not inherit this delegation.
+
+At submission, include each name in `requested_tools` and pin its owner in `requested_tool_sources`. At execution, Core rechecks the creator, current choices, target declaration, resolved catalog, explicit Agent `allowed_tools` and Runner `plugin_tools` grant. A queued job cannot change owners or substitute a same-named callback. Built-in sandbox tools remain separate.
+
+## Scheduled turn input
+
+Core validates the scheduler envelope and freezes the task and transient references. Text Runners call `ctx.get_turn_input()` once. Structured Runners use `ctx.get_scheduled_task()` for the task and `GET_PROMPT` for the effective prompt and references. Use Core, the Plugin Runtime and SDK from this checkout. LocalAgent, Codex, Claude Code and ACP require `langbot-plugin>=0.7.37,<0.8`. The Runtime checks this range before loading them.
+
+An isolated member task uses its saved instruction for retrieval. An eligible plugin assignment uses the explicit `action_spec.retrieval_query`, never text extracted from the formatted prompt. This field grants no authority. Query-aware providers need both context grants, a matching scope and their own callable tool. Scheduled context contains no personal chat identity.

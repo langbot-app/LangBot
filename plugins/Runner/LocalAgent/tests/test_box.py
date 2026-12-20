@@ -71,7 +71,7 @@ async def test_zero_remaining_still_attempts_reuse_and_imports_explicitly():
         acquire_box=AsyncMock(return_value=BoxSession(id="box", status="ready")),
     )
     box = LocalAgentBox(ctx, api)
-    assert box.needed()
+    assert box.needed({"exec"})
     await box.prepare()
     api.acquire_box.assert_awaited_once_with("group_room")
     ctx.bind_box.assert_awaited_once_with("box")
@@ -127,8 +127,8 @@ async def test_completion_returns_files_for_pipeline_or_explicitly_replies(autom
 def test_disabled_box_never_prepares():
     ctx = context()
     ctx.config["box-enabled"] = False
-    box = LocalAgentBox(ctx, SimpleContext(get_allowed_tools=lambda: [SimpleContext(tool_name="exec")]))
-    assert not box.needed()
+    box = LocalAgentBox(ctx, SimpleContext())
+    assert not box.needed({"exec"})
 
 
 @pytest.mark.asyncio

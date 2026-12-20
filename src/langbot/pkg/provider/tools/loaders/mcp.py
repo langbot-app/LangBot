@@ -58,6 +58,7 @@ MCP_TOOL_LIST_RESOURCES = 'langbot_mcp_list_resources'
 MCP_TOOL_READ_RESOURCE = 'langbot_mcp_read_resource'
 
 MCP_RESOURCE_DISCOVERY_MAX_PAGES = 20
+MCP_TOOL_DISCOVERY_MAX_PAGES = 20
 MCP_RESOURCE_CACHE_TTL_SECONDS = 30
 MCP_RESOURCE_CACHE_MAX_ENTRIES = 32
 MCP_RESOURCE_PREVIEW_MAX_BYTES = 64 * 1024
@@ -1211,12 +1212,20 @@ class RuntimeMCPSession:
         except Exception:
             self.resource_capabilities = {}
 
-        tools = await self.session.list_tools()
-        await self._assert_execution_active()
+        tools = []
+        cursor: str | None = None
+        for _ in range(MCP_TOOL_DISCOVERY_MAX_PAGES):
+            await self._assert_execution_active()
+            tools_result = await self.session.list_tools(cursor)
+            await self._assert_execution_active()
+            tools.extend(tools_result.tools)
+            cursor = getattr(tools_result, 'nextCursor', None)
+            if not cursor:
+                break
 
         self.ap.logger.debug(f'Refresh MCP tools: {tools}')
 
-        for tool in tools.tools:
+        for tool in tools:
 
             async def func(*, _tool=tool, **kwargs):
                 return await self.invoke_mcp_tool(_tool.name, kwargs)
@@ -2839,14 +2848,20 @@ class MCPLoader(loader.ToolLoader):
         default_max_bytes: int = MCP_RESOURCE_CONTEXT_MAX_BYTES,
     ) -> str:
         """Build host-controlled MCP resource context for the current query."""
-        execution_context = await self._assert_execution_active(_execution_context_from_query(query))
-        if getattr(query, 'variables', {}).get('_pipeline_mcp_resource_agent_read_enabled', True) is not True:
+        context = _execution_context_from_query(query)
+        variables = query.variables or {}
+        attachments = variables.get('_pipeline_mcp_resource_attachments')
+        if (
+            variables.get('_pipeline_mcp_resource_agent_read_enabled', True) is not True
+            or not isinstance(attachments, list)
+            or not attachments
+        ):
+            # An existing runtime may need retirement even on a text-only turn.
+            if (context.instance_uuid, context.workspace_uuid) in self._scope_generations:
+                await self._assert_execution_active(context)
             return ''
 
-        attachments = (query.variables or {}).get('_pipeline_mcp_resource_attachments', [])
-        if not isinstance(attachments, list) or not attachments:
-            return ''
-
+        execution_context = await self._assert_execution_active(context)
         bound = self._get_bound_mcp_from_query(query)
         eligible = self._eligible_resource_sessions_for_bound(execution_context, bound)
         eligible_by_uuid = {session.server_uuid: session for session in eligible}

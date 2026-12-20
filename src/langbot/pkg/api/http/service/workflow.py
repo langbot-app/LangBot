@@ -18,7 +18,7 @@ from ....entity.persistence.bot import Bot
 from ....entity.persistence.agent import Agent
 from ....entity.persistence.pipeline import LegacyPipeline
 from ...graph_secrets import masked_leftovers, restore_graph
-from ...secrets import SECRET_MASK
+from ....workflow.receipts import SECRET_MASK, WorkflowExecutionFailedError, hide, plain_text, secret_settings
 from ....workflow.graph import CATALOG, validate
 from ....workflow.flow import blocking_issue, execute_flow
 from ....workflow.triggers import (
@@ -36,6 +36,7 @@ from ....workflow import access
 from ....workflow.memory import RunMemory
 from ...application.workflow_catalog import step_operations
 from ...application.workflow_operations import bind
+from ...authz import Permission, require_permission
 from ....workflow.runtime import WorkflowRuntime
 from ....workflow.values import YES_NO
 from ....telemetry.execution import describe_exception, is_cancellation
@@ -94,14 +95,6 @@ def without_secrets(graph):
     }
 
 
-def secret_settings(graph):
-    return {
-        item['key']: str(item['value'])
-        for item in (graph or {}).get('settings') or []
-        if isinstance(item, dict) and item.get('type') == 'secret' and item.get('key') and item.get('value')
-    }
-
-
 def public_graph(graph):
     """A graph to show: the values of secret settings stay on the server."""
     if not isinstance(graph, dict) or not graph.get('settings'):
@@ -148,30 +141,6 @@ def payload(value, secrets=()):
     return json.dumps(hide(MediaCache.redact_inline_images(value), secrets), ensure_ascii=False)
 
 
-def hide(value, secrets):
-    """Records never hold what a secret setting says."""
-    if not secrets:
-        return value
-    if isinstance(value, str):
-        for secret in secrets:
-            value = value.replace(secret, SECRET_MASK)
-        return value
-    if isinstance(value, dict):
-        return {key: hide(item, secrets) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [hide(item, secrets) for item in value]
-    return value
-
-
-class WorkflowExecutionFailedError(Exception):
-    """Raised when a workflow execution finishes with failed status."""
-
-    def __init__(self, execution_id: str, message: str) -> None:
-        super().__init__(message)
-        self.execution_id = execution_id
-        self.message = message
-
-
 class WorkflowService:
     """Workflow processors owned by a Workspace."""
 
@@ -195,7 +164,7 @@ class WorkflowService:
         result = await self.ap.persistence_mgr.execute_async(statement)
         return [
             {
-                **{key: getattr(row, key) for key in ('uuid', 'name', 'description', 'emoji', 'is_enabled')},
+                **{key: getattr(row, key) for key in ('uuid', 'name', 'description', 'emoji')},
                 'updated_at': row.updated_at.isoformat(),
                 'event_patterns': event_patterns({'triggers': row.triggers}),
                 'step_count': len(row.graph.get('nodes', []))
@@ -206,11 +175,9 @@ class WorkflowService:
         ]
 
     async def workflows_with_trigger(self, context, kind: str) -> list[dict]:
-        """Enabled workflows of the Workspace that declare a trigger of ``kind``."""
+        """Workflows of the Workspace that declare a trigger of ``kind``."""
         model = persistence_workflow.Workflow
-        rows = await self.ap.persistence_mgr.execute_async(
-            scope_statement(sqlalchemy.select(model).where(model.is_enabled.is_(True)), model, context)
-        )
+        rows = await self.ap.persistence_mgr.execute_async(scope_statement(sqlalchemy.select(model), model, context))
         workflows = []
         for row in rows.all():
             triggers = row.triggers if isinstance(row.triggers, list) else []
@@ -244,12 +211,9 @@ class WorkflowService:
 
     async def _create(self, context, workflow_data, action):
         workspace_uuid = require_workspace_uuid(context)
-        from .workspace_limits import workspace_limits
+        from .workspace_limits import ensure_processor_capacity
 
-        limitation = await workspace_limits(self.ap, workspace_uuid)
-        max_workflows = limitation.get('max_workflows', -1)
-        if max_workflows >= 0 and len(await self.get_workflows(context)) >= max_workflows:
-            raise ValueError(f'Maximum number of workflows ({max_workflows}) reached')
+        await ensure_processor_capacity(self.ap, context, workspace_uuid, 'workflow', self)
 
         workflow_uuid = str(uuid.uuid4())
         data = dict(workflow_data)
@@ -273,9 +237,7 @@ class WorkflowService:
     @staticmethod
     def definition_values(data):
         values = {
-            key: data[key]
-            for key in ('name', 'description', 'emoji', 'graph', 'triggers', 'timezone', 'is_enabled')
-            if key in data
+            key: data[key] for key in ('name', 'description', 'emoji', 'graph', 'triggers', 'timezone') if key in data
         }
         if 'graph' in values and not isinstance(values['graph'], dict):
             raise ValueError('graph must be an object')
@@ -307,10 +269,7 @@ class WorkflowService:
             )
             stored, values = await self._update_definition(context, workflow_uuid, workflow_data, note)
         changed = {key for key, value in values.items() if stored.get(key) != value}
-        if 'is_enabled' in changed:
-            action = 'enable' if values['is_enabled'] else 'disable'
-            workflow_usage.workflow_saved(self.ap, context, workspace, action, None, None)
-        if changed - {'is_enabled', 'triggers'}:
+        if changed - {'triggers'}:
             workflow_usage.workflow_saved(
                 self.ap,
                 context,
@@ -513,7 +472,7 @@ class WorkflowService:
         from ....schedule.reconciler import WorkflowScheduleReconciler
 
         nodes: list[dict] = []
-        if workflow is not None and workflow.get('is_enabled', True):
+        if workflow is not None:
             timezone_name = str(workflow.get('timezone') or 'UTC')
             workflow_name = str(workflow.get('name') or 'Workflow')
             schedules = triggers_of(workflow, 'schedule')
@@ -571,18 +530,37 @@ class WorkflowService:
         """Adding a Workspace operation to a workflow takes the permission that operation needs."""
         from ...application.tool_grants import validate_grant_change
 
+        if graph is not None and 'share_sandbox' in graph:
+            if type(graph['share_sandbox']) is not bool:
+                raise ValueError('share_sandbox must be a boolean')
+            if graph['share_sandbox'] and (stored or {}).get('share_sandbox') is not True:
+                require_permission(context, Permission.RUNTIME_OPERATE)
         wanted = access.workspace_operations(graph)
         if wanted:
             validate_grant_change(self.ap, context, access.workspace_operations(stored), wanted)
 
-    async def delete_workflow(self, context: TenantContext, workflow_uuid: str) -> None:
+    async def bound_bots(self, context: TenantContext, workflow_uuid: str) -> list[str]:
+        """Names of the bots that route events to the workflow."""
         result = await self.ap.persistence_mgr.execute_async(scope_statement(sqlalchemy.select(Bot), Bot, context))
-        for bot in result.all():
+        return [
+            bot.name
+            for bot in result.all()
             if any(
                 binding.get('target_type') == 'workflow' and binding.get('target_uuid') == workflow_uuid
                 for binding in (bot.event_bindings or [])
-            ) or any(item.get('processor_uuid') == workflow_uuid for item in (bot.plugin_processors or [])):
-                raise ValueError(f'Workflow is referenced by bot {bot.name}')
+            )
+            or any(item.get('processor_uuid') == workflow_uuid for item in (bot.plugin_processors or []))
+        ]
+
+    async def in_use(self, context: TenantContext, workflow: dict) -> bool:
+        """Whether the workflow runs on its own: a bot routes to it, or it has a schedule or webhook start."""
+        if triggers_of(workflow, 'schedule') or triggers_of(workflow, 'webhook'):
+            return True
+        return bool(await self.bound_bots(context, workflow['uuid']))
+
+    async def delete_workflow(self, context: TenantContext, workflow_uuid: str) -> None:
+        for name in await self.bound_bots(context, workflow_uuid):
+            raise ValueError(f'Workflow is referenced by bot {name}')
         executions = scope_statement(
             sqlalchemy.select(persistence_workflow.WorkflowExecution.uuid).where(
                 persistence_workflow.WorkflowExecution.workflow_uuid == workflow_uuid
@@ -621,7 +599,6 @@ class WorkflowService:
                 'name': f'{original["name"]} (Copy)',
                 'description': original.get('description', ''),
                 'emoji': original.get('emoji'),
-                'is_enabled': False,
                 'graph': without_secrets(original['graph']),
                 'timezone': original['timezone'],
             },
@@ -829,6 +806,48 @@ class WorkflowService:
                     )
         raise failure
 
+    async def _externalize_message_chain(self, workspace: str, chain):
+        """Move inline images of the trigger message into the media cache.
+
+        Persistent storage (the default) publishes media under a Workspace
+        scope. Self-hosted message handling runs without one, so bind the
+        run's Workspace here; Cloud already holds the same scope and nests.
+        """
+        tenant_scope = getattr(self.ap.persistence_mgr, 'tenant_scope', None)
+        scope = tenant_scope(workspace) if callable(tenant_scope) else contextlib.nullcontext()
+        async with scope:
+            return await self.ap.storage_mgr.media_cache.externalize_chain_dump(chain)
+
+    def _shared_workflow_caller(self, parent, message_context):
+        """Run a nested message workflow when the scheduled parent has no bot dispatcher."""
+
+        async def call(kind, target, text, deliver):
+            if kind != 'workflow':
+                raise ValueError('This processor cannot be called here')
+            child = WorkflowRuntime(
+                parent.execution_context,
+                depth=parent.depth + 1,
+                sandbox_scope=parent.sandbox_scope,
+                test=parent.test,
+                simulate=parent.simulate,
+            )
+            await self.execute_workflow(
+                parent.execution_context,
+                target,
+                trigger_type='workflow',
+                session_id=parent.session_id,
+                message_context=message_context.model_copy(update={'message_content': text}),
+                runtime=child,
+            )
+            if deliver:
+                for reply in child.replies:
+                    reason = await parent.reply(reply)
+                    if reason:
+                        raise ValueError(reason)
+            return {'text': '\n'.join(filter(None, map(plain_text, child.replies)))}
+
+        return call
+
     async def _execute(
         self,
         execution_context,
@@ -853,11 +872,19 @@ class WorkflowService:
         # Long enough not to blank out ordinary words.
         secrets = [value for value in secret_settings(graph).values() if len(value) >= 4]
         runtime = runtime or WorkflowRuntime(execution_context)
+        owned = runtime.prepare_sandbox(workspace, execution_uuid, share=graph.get('share_sandbox') is True)
         runtime.session_id = session_id
         runtime.user_id = str(user_id or '')
         runtime.workflow_uuid = workflow_uuid
         runtime.workflow_name = workflow.get('name') or ''
         runtime.run_id = execution_uuid
+        if runtime.sandbox_scope is not None and runtime.call is None:
+            if trigger_type == 'workflow':
+                starts = [t['start'] for t in triggers if t.get('type') == 'message']
+                if len(starts) != 1:
+                    raise ValueError('The called workflow requires a single message start')
+                start = starts[0]
+            runtime.call = self._shared_workflow_caller(runtime, message_context)
         runtime.failures = {}
         runtime.operations = access.workspace_operations(graph)
         bind(self.ap, runtime)
@@ -900,7 +927,7 @@ class WorkflowService:
         )
         chain = (trigger_data or {}).get('message_chain', [])
         if chain:
-            chain = await self.ap.storage_mgr.media_cache.externalize_chain_dump(chain)
+            chain = await self._externalize_message_chain(workspace, chain)
             message['images'] = [part['url'] for part in chain if part.get('type') == 'Image' and part.get('url')]
             message['voice'] = next(
                 (part['url'] for part in chain if part.get('type') == 'Voice' and part.get('url')), None
@@ -1027,11 +1054,33 @@ class WorkflowService:
                     handoff['name'] = name
                     if runtime.dispatch is not None:
                         await runtime.dispatch(handoff)
+                    elif runtime.sandbox_scope is not None and handoff['target_type'] in ('agent', 'workflow'):
+                        # Bot-less scheduled runs collect replies through the same authorized call as a step.
+                        await access.invoke(
+                            self.ap,
+                            runtime,
+                            'run_processor',
+                            {
+                                'target_type': handoff['target_type'],
+                                'target_uuid': handoff['target_uuid'],
+                                'text': handoff.get('text') or message['text'],
+                                'deliver': True,
+                                'step_id': 'handoff',
+                            },
+                            message=message,
+                        )
         except asyncio.CancelledError as exc:
             cancellation = exc
             error = 'Workflow cancelled'
         except Exception as exc:
             error = str(exc) or type(exc).__name__
+        finally:
+            if owned is not None and owned.receipt is not None:
+                try:
+                    await self.ap.box_service.release_workflow_sandbox(execution_context, owned)
+                except asyncio.CancelledError as exc:
+                    cancellation = exc
+                    error = 'Workflow cancelled'
         await db(
             scope_statement(
                 sqlalchemy.update(model).where(model.uuid == execution_uuid), model, execution_context
@@ -1058,6 +1107,12 @@ class WorkflowService:
             raise cancellation
         if error:
             raise WorkflowExecutionFailedError(execution_uuid, hide(error, secrets))
+        if trigger_type == 'schedule' and not execution_context.bot_uuid:
+            runtime.step_count = len(steps)
+            runtime.step_summaries = [
+                {'name': str(step['node_name'])[:100], 'type': step['node_type'], 'state': step['status']}
+                for step in steps[:32]
+            ]
         return execution_uuid, runtime
 
     async def fail_stale_runs(self, context) -> int:
@@ -1178,7 +1233,7 @@ class WorkflowService:
         )
         result = await self.ap.persistence_mgr.execute_async(
             scope_statement(sqlalchemy.select(model).where(*filters), model, context)
-            .order_by(model.started_at.desc())
+            .order_by(model.started_at.desc(), model.uuid.desc())
             .limit(limit)
             .offset(offset)
         )

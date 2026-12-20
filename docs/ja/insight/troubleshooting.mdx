@@ -1,9 +1,9 @@
 ---
 title: "トラブルシューティング"
-description: "LangBot のローカルデプロイと実行時によくある問題を、症状・原因・解決方法ごとにまとめます。現在は Docker デプロイの問題を扱います。"
+description: "LangBot でよくあるエラーの原因と解決方法をまとめます。Docker デプロイ、モデルリクエスト、Runner、ボットプラットフォーム、LangBot Cloud を扱い、エラー原文で検索できます。"
 ---
 
-このページは、よくある問題の調査手順をまとめるためのものです。現在は Docker デプロイ時の問題を扱います。今後、モデル、ボットアダプター、MCP、Skills などの章を追加できます。
+このページは、よくある問題の調査手順をまとめたものです。Docker デプロイ、モデルリクエスト、Runner、ボットプラットフォーム、LangBot Cloud を扱います。各項目にはエラー原文（英語と日本語）を載せているので、ログやボットの返信に出たエラーをそのまま検索できます。
 
 <Tip>
 ワンラインインストール、または [lbctl に移行](/ja/deploy/lbctl)したデプロイでは、まず `lbctl doctor` で環境（Docker、ポート、ディスク、ネットワーク、サンドボックスなど）を自動チェックし、`lbctl logs` でログを確認してください（Docker では `--service langbot_box` や `--service langbot_plugin_runtime` を指定できます）。
@@ -15,16 +15,18 @@ description: "LangBot のローカルデプロイと実行時によくある問�
 
 ### 起動前の確認
 
-サンドボックス、stdio MCP ホスティング、Skill の追加/編集を使う場合は、`all` profile で起動してください:
+サンドボックス、stdio MCP ホスティング、Skill の追加/編集を使う場合は、`default` profile で起動してください:
 
 ```bash
-docker compose --profile all up -d
+docker compose --profile default up -d
 ```
+
+HTML レンダリングサービスも起動するには、`--profile all` を使用してください。
 
 サービス状態を確認します:
 
 ```bash
-docker compose --profile all ps
+docker compose --profile default ps
 ```
 
 通常は次のサービスが表示されます:
@@ -62,7 +64,7 @@ Get-Process -Id <PID>
 古い LangBot、プラグインランタイム、テストプロセスであることを確認できた場合は停止し、再起動します:
 
 ```bash
-docker compose --profile all up -d
+docker compose --profile default up -d
 ```
 
 停止できないプロセスの場合は、`docker-compose.yaml` の該当ポートマッピングを変更してください。
@@ -77,7 +79,7 @@ docker compose --profile all up -d
 
 #### 主な原因
 
-- `--profile all` または `--profile box` で起動していない。
+- `--profile default` または `--profile box` で起動していない。
 - `langbot_box` が起動していない。
 - Docker Desktop または現在のユーザーが Docker にアクセスできない。
 - Linux で現在のユーザーに Docker socket への権限がない。
@@ -87,7 +89,7 @@ docker compose --profile all up -d
 `langbot_box` が起動しているか確認します:
 
 ```bash
-docker compose --profile all ps
+docker compose --profile default ps
 docker logs langbot_box --tail 100
 ```
 
@@ -108,7 +110,7 @@ docker info
 その後、コンテナを再作成します:
 
 ```bash
-docker compose --profile all up -d --force-recreate
+docker compose --profile default up -d --force-recreate
 ```
 
 ### Box root のマウントに失敗する
@@ -140,7 +142,7 @@ LANGBOT_BOX_ROOT=/host_mnt/c/Users/<user>/code/projects/langbot/LangBot/docker/d
 ディレクトリが存在することを確認し、コンテナを再作成します:
 
 ```bash
-docker compose --profile all up -d --force-recreate
+docker compose --profile default up -d --force-recreate
 ```
 
 Core の `docker/data/config.yaml` に `box.local.host_root` や `box.local.allowed_mount_roots` を記述する必要はありません（旧キーは非推奨警告を出して無視されます）。
@@ -172,17 +174,17 @@ box:
 Linux/macOS:
 
 ```bash
-docker compose --profile all stop langbot langbot_box
+docker compose --profile default stop langbot langbot_box
 docker rm -f $(docker ps -aq --filter "name=langbot-box-mcp-shared")
-docker compose --profile all up -d --force-recreate
+docker compose --profile default up -d --force-recreate
 ```
 
 Windows PowerShell:
 
 ```powershell
-docker compose --profile all stop langbot langbot_box
+docker compose --profile default stop langbot langbot_box
 docker ps -a --filter "name=langbot-box-mcp-shared" --format "{{.Names}}" | ForEach-Object { docker rm -f $_ }
-docker compose --profile all up -d --force-recreate
+docker compose --profile default up -d --force-recreate
 ```
 
 MCP のコールドスタート完了後、MCP 管理ページで対象サーバーが `connected` になり、ツール数が `0` ではないことを確認します。
@@ -229,7 +231,7 @@ docker logs langbot_box --tail 200
 
 ```bash
 docker pull rockchin/langbot:latest
-docker compose --profile all up -d --force-recreate
+docker compose --profile default up -d --force-recreate
 ```
 
 既定以外のタグを意図的に使う場合は、`docker-compose.yaml` の `langbot`、`langbot_plugin_runtime`、`langbot_box` の 3 箇所をすべて同じタグに変更してください。
@@ -239,7 +241,7 @@ docker compose --profile all up -d --force-recreate
 修正後は、次の確認を行うことを推奨します:
 
 ```bash
-docker compose --profile all ps
+docker compose --profile default ps
 docker inspect langbot langbot_plugin_runtime langbot_box --format '{{.Name}} {{.Config.Image}} {{.State.Status}}'
 ```
 
@@ -255,3 +257,274 @@ UI でも以下を確認します:
 - Box / サンドボックス機能が利用できる。
 - 対象 MCP サーバーが `connected` になっている。
 - stdio MCP のツール数が想定どおり表示される。
+
+## モデルリクエスト
+
+ボットの返信やログに出るモデルのエラーは、通常 `Model request failed: <理由>`（日本語では `モデルへのリクエストに失敗しました: <理由>`）の形です。組み込み Agent（LocalAgent）では、先頭に `Agent runner plugin:langbot-team/LocalAgent/default execution failed: All models failed. Last error: ...` が付きます。最後のコロンの後ろの理由で、以下の項目を探してください。
+
+### このモデルプロバイダーには API キーが設定されていません（No API key is configured for this model provider）
+
+**エラー**
+
+```text
+Model request failed: No API key is configured for this model provider
+モデルへのリクエストに失敗しました: このモデルプロバイダーには API キーが設定されていません
+```
+
+**原因**
+
+チャットで選んだモデルのプロバイダーに API キーがありません。よくあるのは、LangBot Models のモデル（例: `claude-haiku-5-5`）を選んでいるのに、インスタンスがローカルアカウントで初期化され、ワークスペースのオーナーが LangBot アカウントでログインしていないケースです。
+
+**解決方法**
+
+- LangBot Models を使う場合: ワークスペースのオーナーが「モデル」ページで「LangBot アカウントでログイン」をクリックし、ログイン後に再試行します。詳しくは[モデル](/ja/usage/models/readme)を参照してください。
+- 自分のモデルサービスを使う場合: 「モデル」ページで該当プロバイダーを編集して API キーを入力するか、チャットの AI 設定でキー設定済みのモデルに切り替えます。
+
+### API キーが無効です（Invalid API key）
+
+**エラー**
+
+```text
+Model request failed: Invalid API key
+モデルへのリクエストに失敗しました: API キーが無効です
+```
+
+**原因**
+
+モデルプロバイダーがキーを拒否しました（HTTP 401）。キーの入力ミスや余分な空白、削除・期限切れ、あるいはキーとベース URL のプロバイダーが一致していないことが考えられます。
+
+**解決方法**
+
+プロバイダーのコンソールでキーが有効か確認し、コピーし直して「モデル」ページのプロバイダー設定を更新します。OpenAI 互換のサードパーティサービスでは、ベース URL がそのサービスの案内どおりか確認してください。
+
+### 残高・クォータ不足（Insufficient balance or quota / Rate limit exceeded or insufficient balance）
+
+**エラー**
+
+```text
+Model request failed: Insufficient balance or quota for this model. Please top up and try again.
+モデルへのリクエストに失敗しました: このモデルの残高またはクォータが不足しています。チャージしてから再試行してください。
+
+Model request failed: Rate limit exceeded or insufficient balance
+モデルへのリクエストに失敗しました: リクエスト制限を超えたか、残高が不足しています
+```
+
+**原因**
+
+モデルプロバイダーのアカウント残高やクォータが尽きたか、リクエスト頻度がアカウントの上限を超えました（HTTP 429）。プロバイダーアカウント側の制限のため、LangBot では回避できません。
+
+**解決方法**
+
+- プロバイダーのコンソールでチャージするか、アカウントのレート制限枠を引き上げます。
+- LangBot Models の利用料はワークスペースオーナーの LangBot アカウントのクレジットから支払われます。オーナーが [LangBot Space](https://space.langbot.app) でチャージしてください。
+- ピーク時だけレート制限にかかる場合は、チャットの AI 設定で予備モデルを追加すると、メインモデルが失敗したときに自動で切り替わります。
+
+### モデルまたはエンドポイントが無効です（Invalid model or endpoint）
+
+**エラー**
+
+```text
+Model request failed: Invalid model or endpoint
+モデルへのリクエストに失敗しました: モデルまたはエンドポイントが無効です
+```
+
+**原因**
+
+プロバイダーが HTTP 404 を返しました。モデル名が存在しないかアカウントで使えない、またはベース URL のパスが間違っています（例: `/v1` の欠落や重複）。
+
+**解決方法**
+
+- プロバイダーのドキュメントでモデル名を確認します（大文字小文字やバージョン接尾辞にも注意）。「モデルをスキャン」に対応したプロバイダーでは、スキャンして一覧から選べます。
+- ベース URL を確認します。OpenAI 互換エンドポイントは通常 `/v1` で終わりますが、プロバイダーのドキュメントに従ってください。
+
+### 利用できるモデルがありません（No available model for local-agent）
+
+**エラー**
+
+```text
+No available model for local-agent: the configured model is missing, deleted or temporarily unavailable. Check the model selection in this pipeline's Agent settings.
+```
+
+**原因**
+
+チャットの Agent 設定でモデルが選ばれていないか、選んだモデルやそのプロバイダーが削除されています。
+
+**解決方法**
+
+チャットの AI 設定を開き、利用できるモデルを選び直して保存します。
+
+
+### 入力がモデル提供元のコンテンツ審査でブロックされる
+
+#### 症状
+
+- ボットが「モデル提供元のコンテンツ審査により、この入力はブロックされました。言い換えて再試行するか、/new で新しい会話を始めてください。」と返信します。
+- モニタリングのエラーコードは `content_policy` です。残高は十分にあり、普通の続きのメッセージもブロックされることがあります。
+
+#### 原因
+
+モデル提供元のコンテンツ審査がリクエストを拒否しました。拒否されたメッセージには返信がありませんが、会話履歴には残ります。
+
+#### 対処方法
+
+- ブロックされたメッセージを言い換えて送り直します。
+- 組み込み Agent（LocalAgent）では、次のメッセージを、返信のない履歴メッセージを除いて一度だけ再試行します。それでもブロックされる場合は、現在のメッセージだけで再試行します。現在のメッセージ自体がブロックされる場合は、言い換えてください。
+- ほかの Runner を使っている場合や問題が続く場合は、`/new` で新しい会話を始めてください。
+
+## Runner
+
+### Runner が選択されていません（no runner selected）
+
+**エラー**
+
+```text
+Agent runner not found: no runner selected; choose a Runner in this pipeline's AI settings
+```
+
+**原因**
+
+このチャットでは、メッセージを処理する Runner（組み込み Agent、Dify、Coze など）がまだ選ばれていません。
+
+**解決方法**
+
+チャットの AI 設定を開き、Runner を選んで保存します。
+
+### 旧バージョンのチャットの移行が必要です（legacy (pre-4.11) pipelines must be migrated）
+
+**エラー**
+
+```text
+Agent runner not found: no runner configured; legacy (pre-4.11) pipelines must be migrated with the pipeline migration assistant
+```
+
+**原因**
+
+チャットの設定が 4.11 より前のバージョンのもので、新しい Runner 設定形式に移行されていません。
+
+**解決方法**
+
+「チャット」ページ上部の移行バナーで「移行を確認」をクリックし、移行するチャットを選んで移行を完了します。アップグレード時のその他の変更は [LangBot の更新](/ja/deploy/update)を参照してください。
+
+### Runner プラグインが未インストール、またはアンロードされた（The Runner plugin is not installed / was unloaded due to inactivity）
+
+**エラー**
+
+```text
+Agent runner not found: plugin:langbot-team/LocalAgent/default. The Runner plugin is not installed in this Workspace. Open Plugins to install it; if installation failed, check the installation task and runtime logs, then retry.
+
+Agent runner not found: plugin:langbot-team/LocalAgent/default. The Runner plugin was unloaded due to inactivity. Open Plugins in the workspace to reinstall it.
+```
+
+**原因**
+
+チャットの Runner を提供するプラグイン（例: `langbot-team/LocalAgent`）が、このワークスペースにインストールされていない、インストールに失敗した、または削除されています。LangBot Cloud では、長期間使われていないプラグインはリソース解放のため自動でアンロードされ、2 つ目のエラーになります。
+
+**解決方法**
+
+「プラグイン」ページで、エラーに出ているプラグインをインストール（または再インストール）してから再試行します。インストールに失敗する場合は、インストールタスクのエラーとプラグインランタイムのログを確認してください。
+
+### Claude Code / Codex のコマンドが見つかりません（command not found: claude / codex）
+
+**エラー**
+
+```text
+Claude Code command not found: claude
+Codex command not found: codex
+```
+
+**原因**
+
+Claude Code と Codex の Runner は `claude` / `codex` コマンドラインを呼び出します。`local` モードでは、プラグインを実行する環境にコマンドがインストールされていないか、`PATH` にありません。Docker デプロイではプラグインは `langbot_plugin_runtime` コンテナ内で動くため、ホストにインストールしたコマンドは見えません。
+
+**解決方法**
+
+- プラグインを実行する環境に CLI をインストールしてログインするか、Runner の詳細設定で `command` にコマンドの絶対パスを指定します。
+- そこにインストールできない場合は、Runner の実行場所を SSH または daemon モードに変え、CLI をインストール済みのマシンに接続します。
+
+### Dify: All connection attempts failed / Access token is invalid
+
+**エラー**
+
+```text
+Dify runner error: All connection attempts failed
+Dify API error: 401 - {"code":"unauthorized","message":"Access token is invalid","status":401}
+```
+
+**原因**
+
+- `All connection attempts failed`: Runner 設定のベース URL に LangBot から接続できません。Docker デプロイでは、`localhost` や `127.0.0.1` を指定しているケースが最も多く、コンテナ内ではこのアドレスはホストではなくコンテナ自身を指します。
+- `Access token is invalid`: 入力した API キーがその Dify アプリのものではないか、リセットされています。
+
+**解決方法**
+
+- LangBot から到達できるベース URL を指定します。同じマシン上の Docker ならホストの LAN IP か `http://host.docker.internal`（Linux では compose に `extra_hosts` を追加）を使うか、両方のサービスを同じ Docker ネットワークに入れてサービス名で指定します。LangBot Cloud からは公開アドレスにしか接続できません。
+- Dify アプリの「API アクセス」ページで API キーを再発行し、Runner 設定に入力します。詳しくは [Dify](/ja/usage/pipelines/dify) を参照してください。
+
+## ボットプラットフォーム
+
+### WeCom 60020: not allow to access from your ip
+
+**エラー**
+
+```text
+Failed to send message: {'errcode': 60020, 'errmsg': 'not allow to access from your ip, hint: [...], from ip: x.x.x.x, more info at https://open.work.weixin.qq.com/devtool/query?e=60020'}
+```
+
+**原因**
+
+WeCom は、アプリの信頼済み IP（企业可信 IP）に登録されたサーバーからの API 呼び出しだけを受け付けます。`from ip` の後ろが LangBot サーバーの現在の送信元 IP で、これが一覧にありません。
+
+**解決方法**
+
+WeCom 管理画面で該当アプリを開き、`from ip` のアドレスを信頼済み IP に追加して再試行します。送信元 IP が変わる環境（家庭用回線など）では、固定の送信元 IP が必要です。詳しくは [WeCom](/ja/usage/platforms/wecom/wecom) を参照してください。
+
+### WeChat 公式アカウント 40164: IP ホワイトリスト外（not in the Official Account IP whitelist）
+
+**エラー**
+
+```text
+OfficialAccount customer message rejected: errcode=40164 (this server's egress IP (x.x.x.x) is not in the Official Account IP whitelist; add it under WeChat Official Accounts Platform > Settings and Development > Basic Configuration)
+```
+
+**原因**
+
+WeChat 公式アカウントは API IP ホワイトリストにあるサーバーからの呼び出しだけを受け付けます。LangBot サーバーの送信元 IP がホワイトリストにありません。
+
+**解決方法**
+
+エラーに出ている IP を公式アカウントの API IP ホワイトリストに追加し、保存してから再試行します。詳しくは [WeChat 公式アカウント](/ja/usage/platforms/wxoa)を参照してください。
+
+## LangBot Cloud
+
+### 本日のメッセージ上限に達しました（Daily message quota reached）
+
+**エラー**
+
+```text
+Daily message quota reached (N per day). It resets at 00:00 UTC. Upgrade your plan for a higher quota.
+本日のメッセージ上限（1 日 N 件）に達しました。UTC 00:00 にリセットされます。プランのアップグレードで上限を増やせます。
+```
+
+**原因**
+
+ワークスペースが当日に処理したメッセージ数が、プランの 1 日の上限に達しました。
+
+**解決方法**
+
+UTC 00:00（日本時間 9:00）のリセットを待つか、[LangBot Cloud](https://cloud.langbot.app) でプランをアップグレードします。
+
+### クレジット不足でクラウドサンドボックスを起動できません（Insufficient credits to start cloud sandbox）
+
+**エラー**
+
+```text
+ActionCallError: BoxAdmissionError: Insufficient credits to start cloud sandbox
+```
+
+**原因**
+
+Agent がコードを実行したりサンドボックスツールを使ったりするときに、クラウドサンドボックスを起動します。サンドボックスはクレジットで課金され、ワークスペースのクレジットが足りないと起動できません。
+
+**解決方法**
+
+ワークスペースのオーナーがクレジットをチャージしてから再試行します。コードの実行やファイル処理が不要なチャットでは、チャットの AI 設定で「Sandbox」スイッチをオフにします（組み込み Agent）。

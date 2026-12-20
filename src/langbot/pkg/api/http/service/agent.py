@@ -45,8 +45,11 @@ from ....agent.runner.platform_tools import (
 from ....command import processor as command_processor
 from ....command import runs as command_runs
 from ....entity.persistence import agent as persistence_agent
+from ....entity.shared_sandbox import SharedSandbox
 from ....storage.artifacts import ArtifactError
 from ....workspace.errors import WorkspaceNotFoundError
+from ...authz import Permission, PermissionDeniedError, require_permission
+from ...context import PrincipalType
 from ...application.contracts import ApplicationAPIException
 from ...application.errors import error_from_exception
 from ...application.tool_grants import get_workspace_operations_catalog, validate_operation_preferences
@@ -173,7 +176,23 @@ class AgentService:
         delivers outputs to a real platform, and supports both message and
         non-message event envelopes.
         """
+        return await self.run_debug_event(context, agent_uuid, payload, on_result=on_result)
+
+    async def run_debug_event(
+        self,
+        context: RequestContext,
+        agent_uuid: str,
+        payload: dict[str, typing.Any],
+        *,
+        on_result: typing.Callable[[dict[str, typing.Any]], typing.Awaitable[None]] | None = None,
+        shared_sandbox: SharedSandbox | None = None,
+    ) -> dict[str, typing.Any]:
+        """Keep the host-only workflow handoff outside the agent.debug input contract."""
         agent = await self.get_agent(context, agent_uuid)
+        if shared_sandbox is not None:
+            shared_sandbox.require_workspace(context.workspace_uuid)
+            if not agent or agent.get('kind') != AGENT_KIND_AGENT:
+                raise ValueError('Agent not found')
         if agent is not None and agent.get('kind') == AGENT_KIND_COMMAND_PROCESSOR:
             result = await self._debug_command_processor(context, agent, payload)
             if on_result is not None:
@@ -346,6 +365,7 @@ class AgentService:
             event_types=[event_type],
             runner_id=runner_id,
             runner_config=runner_config,
+            max_concurrent_runs=config.get('max_concurrent_runs', 0),
             resource_policy=ResourcePolicyProjector.from_agent_config(
                 config,
                 runner_config,
@@ -393,6 +413,7 @@ class AgentService:
                 'run.completed',
                 'run.failed',
                 'processor.log',
+                'run.progress',
             }:
                 return
             visible_result = copy.deepcopy(
@@ -433,6 +454,7 @@ class AgentService:
                         '_query': execution_query,
                         '_execution_context': execution_context,
                         '_result_observer': observe_result,
+                        **({'_sandbox_scope': shared_sandbox} if shared_sandbox is not None else {}),
                     },
                 )
             ) as owned_stream:
@@ -522,6 +544,8 @@ class AgentService:
         if isinstance(config, dict) and 'allowed_workspace_operations' in config:
             new_ops = config['allowed_workspace_operations']
             config['allowed_workspace_operations'] = validate_operation_preferences(self.ap, context, [], new_ops)
+        if kind == AGENT_KIND_AGENT:
+            await self._validate_knowledge_editors(context, config)
         new_uuid = str(uuid.uuid4())
         values = {
             'workspace_uuid': workspace_uuid,
@@ -581,6 +605,13 @@ class AgentService:
 
         if 'config' in update_data and isinstance(update_data['config'], dict):
             new_config = update_data['config']
+            if existing_agent.kind == AGENT_KIND_AGENT:
+                await self._validate_knowledge_editors(context, new_config, old_config)
+            # An unrelated edit from a client without a catalog must not reset the tool policy.
+            if existing_agent.kind == AGENT_KIND_AGENT and not {'allowed_tools', 'excluded_tools'} & new_config.keys():
+                for key in ('allowed_tools', 'excluded_tools'):
+                    if key in old_config:
+                        new_config[key] = old_config[key]
             if 'allowed_skills' not in new_config and 'allowed_skills' in old_config:
                 new_config['allowed_skills'] = old_config['allowed_skills']
             if 'allowed_workspace_operations' in new_config:
@@ -592,6 +623,37 @@ class AgentService:
                 new_config['allowed_workspace_operations'] = old_ops
 
         await self._write_agent_update(context, agent_uuid, update_data)
+
+    async def _validate_knowledge_editors(self, context, config, old_config=None):
+        key = 'editable_knowledge_base_uuids'
+        old = old_config or {}
+        if key not in config and not old.get(key):
+            return
+        runner = RunnerConfigResolver.resolve_agent_id(config)
+        selected = config['runner_config'].get(runner, {}).get('knowledge-bases', [])
+        if not isinstance(selected, list):
+            selected = []
+        if key not in config:
+            # Older clients do not send this field. Never transfer a grant to a new Runner.
+            if runner == RunnerConfigResolver.resolve_agent_id(old):
+                config[key] = [kb for kb in old.get(key, []) if kb in selected]
+            else:
+                config[key] = []
+        grants = config[key]
+        if not isinstance(grants, list) or any(
+            not isinstance(kb, str) or not kb.strip() or kb not in selected for kb in grants
+        ):
+            raise ValueError('Editable knowledge bases must be selected on this Agent')
+        if not grants:
+            return
+        if not isinstance(context, RequestContext) or context.principal.principal_type not in {
+            PrincipalType.ACCOUNT,
+            PrincipalType.API_KEY,
+        }:
+            raise PermissionDeniedError('knowledge.document.edit')
+        require_permission(context, Permission.RESOURCE_MANAGE)
+        config[key] = list(dict.fromkeys(grants))
+        await self.ap.knowledge_service.validate_editable_bases(context, config[key])
 
     async def _write_agent_update(self, context: TenantContext, agent_uuid: str, update_data: dict) -> None:
         result = await self.ap.persistence_mgr.execute_async(
@@ -860,6 +922,11 @@ class AgentService:
             return command_runs.binding_id(processor_id)
         return None
 
+    def _visible_run(self, run):
+        orchestrator = getattr(self.ap, 'agent_run_orchestrator', None)
+        concurrency = getattr(orchestrator, 'concurrency', None)
+        return concurrency.visible_run(run) if concurrency is not None else run
+
     async def get_processor_runs(self, context, processor_id, *, before_id=None):
         """Read only this Workspace's Agent or plugin processor runs."""
         from ....agent.runner.run_ledger_store import RunLedgerStore
@@ -874,6 +941,7 @@ class AgentService:
             **({'binding_id': binding_id} if binding_id else {'agent_id': processor_id}),
             before_id=before_id,
         )
+        items = [self._visible_run(item) for item in items]
         return {'items': items, 'next_cursor': cursor, 'has_more': has_more, 'total': total}
 
     async def get_processor_run_events(self, context, processor_id, run_id, *, after_sequence=None):
@@ -905,7 +973,7 @@ class AgentService:
             after_sequence=after_sequence,
             limit=100,
         )
-        return {'run': run, 'items': items, 'next_cursor': next_cursor, 'has_more': has_more}
+        return {'run': self._visible_run(run), 'items': items, 'next_cursor': next_cursor, 'has_more': has_more}
 
     async def _get_agent_rows(self, context: TenantContext) -> list[persistence_agent.Agent]:
         result = await self.ap.persistence_mgr.execute_async(

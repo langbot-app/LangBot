@@ -56,10 +56,15 @@ sender_id = event.sender_id
 | `await event_context.create_new_conversation()` | `dict[str, Any]` | 現在のチャット会話をクリアし、後続リクエストで新しい会話を作成 |
 | `await event_context.list_pipeline_knowledge_bases()` | `list[dict[str, Any]]` | 現在のチャットの Local Agent に設定されたナレッジベースを取得 |
 | `await event_context.retrieve_knowledge(kb_id, query_text, top_k=5, filters=None)` | `list[dict[str, Any]]` | 現在のチャットに設定されたナレッジベースを検索 |
+| `await event_context.read_knowledge(kb_id, chunk_id=hit["id"], window=1)` | `dict[str, Any]` | 同じナレッジベース内でヒットした断片の前後を読む |
 | `event_context.prevent_default()` | - | 現在のイベントのデフォルト処理を停止 |
 | `event_context.prevent_postorder()` | - | 後続プラグインによる現在のイベント処理を停止 |
 
 `reply()` は [MessageChain](/ja/plugin/dev/apis/messages) を受け取ります。リクエスト変数、返信、チャットのナレッジベース API には、関連付けられたリクエストが必要です。`retrieve_knowledge()` の `kb_id` は `list_pipeline_knowledge_bases()` の結果から指定します。
+
+各リクエストで `chunk_id`（検索結果の `id`）または `document_id`（検索結果のメタデータ）のどちらかを指定します。断片を指定した場合、`window=1` は前後 1 件ずつを含みます。文書を指定した場合は `offset` と `limit` を渡し、`next_offset` が null になるまで続きを取得できます。長い断片の続きは同じ `chunk_id` と `window=0` を使い、`next_text_offset` を `text_offset` に指定します。読み取りは現在のリクエストに関連付けられたナレッジベースに限られます。
+
+Core、Runtime、SDK が本文の読み取りに対応している場合、Runner は `await ctx.api.read_knowledge_base(kb_id, chunk_id=hit["id"], window=1)` を呼び出せます。現在の実行に検索が許可された LangRAG 全文検索用ナレッジベースのうち、索引作成が完了した文書だけが対象です。前後各 3 件、文書単位では 1 ページあたり 10 件まで取得できます。戻り値は `document_id`、`items`、`next_offset` を含みます。ベクトル検索と旧形式のナレッジベースでは引き続き検索を使用してください。
 
 `prevent_default()` はデフォルトフローを停止できるイベントにのみ作用します。詳細は[メッセージライフサイクルイベント](/ja/plugin/dev/apis/pipeline-events#デフォルト動作を阻止)を参照してください。
 
@@ -101,6 +106,7 @@ SDK は現在のサブコマンドに入る前に `context.shift()` を呼び出
 | `await context.create_new_conversation()` | `dict[str, Any]` | 現在のチャット会話をクリアし、後続リクエストで新しい会話を作成 |
 | `await context.list_pipeline_knowledge_bases()` | `list[dict[str, Any]]` | 現在のチャットの Local Agent に設定されたナレッジベースを取得 |
 | `await context.retrieve_knowledge(kb_id, query_text, top_k=5, filters=None)` | `list[dict[str, Any]]` | 現在のチャットに設定されたナレッジベースを検索 |
+| `await context.read_knowledge(kb_id, chunk_id=hit["id"], window=1)` | `dict[str, Any]` | 同じナレッジベース内でヒットした断片の前後を読む |
 
 これらのリクエストメソッドは EventListener と同じ動作です。登録方法と戻り値は [Command コンポーネント](/ja/plugin/dev/components/command)を参照してください。
 
@@ -143,6 +149,12 @@ sender_id = session.sender_id
 text = ctx.input.to_text()
 event_type = ctx.event.event_type
 ```
+
+`ctx.input.to_text()` は元のメッセージを読みます。スケジュールでは空の場合があります。各ターンで次のどちらかを選んでください。両方のメソッドに `langbot-plugin>=0.7.37,<0.8` が必要です。Core、Plugin Runtime、開発版 SDK は同じチェックアウトのものを使ってください。Runtime は Runner の読み込み前に SDK のバージョンを確認します。
+
+**テキスト Runner** は `ctx.get_turn_input(text=None)` でタスクと信頼できない参考情報を一つの文字列として取得します。加工したテキストを渡せば添付ファイルのラベルを維持できます。セッション制御コマンドはそのまま返ります。
+
+**構造化 Runner** は `ctx.get_scheduled_task()` で `ScheduledTurn` または `None` を取得します。`task.system_instruction()` と `task.task_data()` を使い、Agent やエンドユーザーの指示はユーザー権限のデータとして扱います。`await ctx.get_prompt()`（`GET_PROMPT`、`prompt_get` が必要）で有効なプロンプトと今回の参考情報を一度取得し、テキスト版を重ねて追加しないでください。
 
 ### コンテキストデータ
 
@@ -288,9 +300,9 @@ Runner は自身の実行ディレクトリで生成したファイルを、Box 
 
 チャットでは `ctx.delivery.automatic_reply` が `True` になり、`RunnerResult.message_completed(ctx.run_id, message, file_ids=[...])` で添付を返せます。Agent とプラグインプロセッサーは `ctx.reply_files()` で明示的に送信します。
 
-自動返信では、`RunnerResult.message_completed` はそれぞれ独立したメッセージとして送信されるため、Runner は回答の前に進捗メッセージを送れます。`RunnerResult.message_delta` はストリーミング対応プラットフォームでは 1 つのストリーミングメッセージを更新します。それ以外では完了したメッセージだけが送信され、delta だけで終わる実行は最後の結果を 1 回送信します。
+自動返信では、`RunnerResult.message_completed` はそれぞれ独立したメッセージとして送信されるため、Runner は回答の前に進捗メッセージを送れます。`RunnerResult.message_delta` はストリーミング対応プラットフォームでは 1 つのストリーミングメッセージを更新します。それ以外では完了したメッセージだけが送信され、delta だけで終わる実行は最後の結果を 1 回送信します。完了メッセージの内容がコンテンツブロックのリストの場合は、テキストブロックを順に連結して 1 件のメッセージとして送信します。
 
-外部ランナーも `AgentRunExternalTools` で同じ手順を使用できます：`langbot_get_box_status`、`langbot_list_boxes`、`langbot_acquire_box`、`langbot_bind_box`、`langbot_import_box_attachments`、`langbot_export_box_files`、`langbot_read_run_file`。入力添付ファイルを読み取れる場合は `langbot_read_input_attachment` も利用できます。イベントへの返信権限がある場合は `langbot_reply_files` も利用できます。すべての呼び出しに現在の実行の権限が適用されます。commit は明示的な Runner API 呼び出しであり、既定のモデルツールには含まれません。
+外部ランナーも `AgentRunExternalTools` で同じ手順を使用できます：`langbot_get_box_status`、`langbot_list_boxes`、`langbot_acquire_box`、`langbot_bind_box`、`langbot_import_box_attachments`、`langbot_export_box_files`、`langbot_read_run_file`。入力添付ファイルを読み取れる場合は `langbot_read_input_attachment` も利用できます。イベントへの返信権限がある場合は `langbot_reply_files` も利用できます。`reuse_key` を省略した場合は、status の必須キー、会話 ID、実行 ID の順に使用します。すべての呼び出しに現在の実行の権限が適用されます。commit は明示的な Runner API 呼び出しであり、既定のモデルツールには含まれません。
 
 ### プロンプト、履歴、イベント
 
@@ -357,11 +369,11 @@ Runner の実行中に `self.plugin` から呼び出すモデル、ツール、�
 
 | コンポーネントの入口 | 主なデータ | コンポーネントガイド |
 | --- | --- | --- |
-| `KnowledgeEngine.ingest(context: IngestionContext)` | ファイル、対象ナレッジベース、作成設定、解析結果 | [KnowledgeEngine](/ja/plugin/dev/components/knowledge-engine#ドキュメント取り込み) |
+| `KnowledgeEngine.ingest(context: IngestionContext)` | ファイル、対象ナレッジベース、作成設定、解析結果 | [KnowledgeEngine](/ja/plugin/dev/components/knowledge-engine#ドキュメントの取り込み) |
 | `KnowledgeEngine.retrieve(context: RetrievalContext)` | クエリ、対象ナレッジベース、検索設定、フィルター | [KnowledgeEngine](/ja/plugin/dev/components/knowledge-engine#ナレッジ検索) |
 | `KnowledgeRetriever.retrieve(context: RetrievalContext)` | クエリと外部ナレッジベース設定 | [KnowledgeRetriever](/ja/plugin/dev/components/knowledge-retriever#検索コンテキスト) |
 | `Parser.parse(context: ParseContext)` | ファイル内容、ファイル名、MIME タイプ、メタデータ | [Parser](/ja/plugin/dev/components/parser#解析メソッド) |
-| `Page.handle_api(request: PageRequest)` | エンドポイント、HTTP メソッド、本文、ヘッダー | [Page](/ja/plugin/dev/components/page#pagerequest-フィールド) |
+| `Page.handle_api(request: PageRequest)` | エンドポイント、HTTP メソッド、本文、ヘッダー | [Page](/ja/plugin/dev/components/page#pagerequestフィールド) |
 
 ## ACP daemon のファイル返信
 

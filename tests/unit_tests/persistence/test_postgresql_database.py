@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import asyncio
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -8,6 +11,88 @@ import pytest
 # importing a concrete manager first would enter the historical app/mgr cycle.
 from langbot.pkg.persistence import mgr as _persistence_mgr  # noqa: F401
 from langbot.pkg.persistence.databases import postgresql
+
+
+def test_checkout_preserves_live_driver_errors():
+    failure = RuntimeError('query failed')
+
+    def fail(probe):
+        raise failure
+
+    connection = SimpleNamespace(run_async=fail, driver_connection=SimpleNamespace(is_closed=lambda: False))
+    with pytest.raises(RuntimeError) as error:
+        postgresql._ping_asyncpg(connection, None, None)
+    assert error.value is failure
+
+
+@pytest.mark.asyncio
+async def test_scope_probe_is_bound_to_the_engine_and_checkout_task(monkeypatch):
+    app = SimpleNamespace(instance_config=SimpleNamespace(data={'database': {'postgresql': {}}}))
+    manager = _persistence_mgr.PersistenceManager(app)
+    db = manager.db = postgresql.PostgreSQLDatabaseManager(app)
+    db.persistence_mode = 'oss_compat'
+    await db.initialize()
+    original = db.engine
+    ping = Mock()
+    monkeypatch.setattr(postgresql, '_ping_asyncpg', ping)
+    connection = SimpleNamespace(driver_connection=SimpleNamespace(is_closed=lambda: False))
+
+    @asynccontextmanager
+    async def standard():
+        yield 'standard'
+
+    async def nested_checkout():
+        db._checkout_asyncpg(connection, None, None)
+
+    async def interrupted():
+        db._checkout_asyncpg(connection, None, None)
+        ping.assert_not_called()
+        await asyncio.create_task(nested_checkout())
+        ping.assert_called_once()
+        raise asyncio.CancelledError
+
+    try:
+        db.engine = SimpleNamespace(connect=interrupted, begin=standard)
+        manager._oss_scope_engine = original
+        async with manager._ledger_read_transaction() as conn:
+            assert conn == 'standard'
+        manager._oss_scope_engine = db.engine
+        db.max_overflow = 1
+        async with manager._ledger_read_transaction() as conn:
+            assert conn == 'standard'
+        db.max_overflow = 0
+        with pytest.raises(asyncio.CancelledError):
+            async with manager._ledger_read_transaction():
+                pytest.fail('interrupted checkout yielded a connection')
+        db._checkout_asyncpg(connection, None, None)
+        assert ping.call_count == 2
+    finally:
+        await original.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'mode,config,expected',
+    [
+        ('oss_compat', {}, (20, 0)),
+        ('cloud_runtime', {}, (10, 10)),
+        ('release_migration', {}, (10, 10)),
+        ('oss_compat', {'pool_size': 5}, (5, 10)),
+        ('oss_compat', {'max_overflow': 2}, (10, 2)),
+        ('oss_compat', {'pool_size': 10, 'max_overflow': 10}, (10, 10)),
+    ],
+)
+async def test_postgres_pool_defaults_are_mode_specific_and_preserve_overrides(mode, config, expected):
+    ap = SimpleNamespace(instance_config=SimpleNamespace(data={'database': {'postgresql': config}}))
+    manager = postgresql.PostgreSQLDatabaseManager(ap)
+    manager.persistence_mode = mode
+    await manager.initialize()
+    try:
+        assert (manager.pool_size, manager.max_overflow) == expected
+        assert manager.engine.pool.size() == expected[0]
+        assert manager.engine.pool.checkedout() == 0
+    finally:
+        await manager.engine.dispose()
 
 
 @pytest.mark.asyncio

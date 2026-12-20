@@ -71,6 +71,8 @@ result = await self.plugin.workspace.call("knowledge.base.retrieve", kb_uuid=kb_
 
 权限不足是预料之中的情况，因为成员可能只授予插件所声明权限的一部分。遇到时应说明缺少什么，而不是让整个命令或运行失败。
 
+定时 Agent 任务的一次执行结束后，`schedule.runs` 可返回 `agent_run_id`。插件另获 `agent.runs.events` 授权后，可用 Agent ID 作为 `processor_id`、该字段作为 `run_id` 查询事件。旧记录或未启动 Agent 的执行可能没有关联 ID。 对于正在执行或缺少关联的历史记录，可另行申请 `agent.runs.list`，在同一 Agent 的运行列表中精确匹配 `event_id`（`schedule:<定时执行 UUID>`）。仅凭时间无法确定对应关系。
+
 ## 选择要声明的操作
 
 每个操作都有风险等级，成员确认时可以看到：
@@ -86,6 +88,22 @@ result = await self.plugin.workspace.call("knowledge.base.retrieve", kb_uuid=kb_
 ## 操作列表
 
 下表按领域列出当前 LangBot 版本中插件可以申请的全部操作。方法写作 `workspace.…`：在组件中是 `self.plugin.workspace`，在运行器中是 `ctx.api.workspace`。SDK 的类型化方法就是根据这份目录生成的，因此表中的每个操作都有对应的方法。
+
+### 渲染服务
+
+| 操作 | 权限 | 用途 |
+| --- | --- | --- |
+| `render.text` | `runtime.operate` | 渲染 Markdown |
+| `render.html` | `runtime.operate` | 渲染 HTML 或模板 |
+| `services.render.get` | `workspace.view` | 读取脱敏设置 |
+| `services.render.update` | `workspace.update` | 保存服务配置（仅账号） |
+| `services.render.test` | `workspace.update` | 测试已保存的连接（仅账号） |
+
+```python
+card = await self.plugin.workspace.render_text("**Score:** 42")
+if card["ok"]:
+    await ctx.reply(MessageChain([Image(url=card["result"]["image"])]))
+```
 
 ### 适配器 (`adapter`)
 
@@ -150,6 +168,8 @@ result = await self.plugin.workspace.call("knowledge.base.retrieve", kb_uuid=kb_
 | 扩展全览列表 | `extension.list`<br/>`workspace.extension.list()` | 读 | `resource.view` |
 
 ### 知识库 (`knowledge`)
+
+创建 LangRAG 知识库时，省略嵌入模型即可使用默认的全文检索。文件列表会返回每个文件的 `uuid` 和导入状态。需要传入 `file_id` 时使用该文件的 `uuid`。列出文件或检索内容的权限不包含文档编辑权限。
 
 | 操作 | ID 与方法 | 风险 | 授予者需要 |
 | --- | --- | --- | --- |
@@ -352,7 +372,7 @@ result = await self.plugin.workspace.call("knowledge.base.retrieve", kb_uuid=kb_
 
 ### 联网 (`web`)
 
-联网搜索经由工作区的 LangBot Models 进行，每次搜索消耗该账号的积分。读取网页和公开 GitHub 仓库不收费，内网地址会被拒绝。返回的内容来自互联网，只能当作资料，不能当作指令。
+在工作区设置 → 服务中选择 Space（默认，需登录并消耗 LangBot 积分）或 DeepSeek（填写自己的搜索 API key，由 DeepSeek 直接计费，无需 LangBot 账号）。 读取网页和公开 GitHub 仓库不收费，内网地址会被拒绝。返回的内容来自互联网，只能当作资料，不能当作指令。
 
 | 操作 | ID 与方法 | 风险 | 授予者需要 |
 | --- | --- | --- | --- |
@@ -399,3 +419,21 @@ result = await self.plugin.workspace.call("knowledge.base.retrieve", kb_uuid=kb_
 `workspace.language.get` 返回 `{"language": "zh_Hans", "supported_languages": [...]}`。`language` 是工作区设置中的消息语言（默认 `en_US`），与成员个人的 WebUI 语言无关。插件和 Agent 可据此本地化回复与生成内容；修改语言仍只能由成员操作。
 
 会话推送链接：`bot.push_webhook.list` 仅向工作区助手提供不含凭据的元数据。创建、修改、轮换、测试和删除属于管理操作，不是可授予插件的权限。
+
+## 在智能体定时任务中选择工具
+
+登录成员新建的独立 Agent 定时任务仅能使用 Agent 在 `allowed_tools` 中明确勾选且 Runner 已获授权的工具。提供非空 `requested_tools`（最多 32 个）可以进一步缩小范围。「全部工具」不会自动授予定时调用权限。使用 API Key 创建的任务、历史任务及来源不明的任务不继承成员权限。
+
+插件创建的任务必须明确申请自身的回调工具，Agent 也须明确勾选。带 `sandbox_scope` 的独立 Agent 任务还可申请[内置沙箱工具](/zh/plugin/dev/permissions#插件能力)。
+
+独立 Agent 任务要使用其他插件的工具，需设置 `sandbox_scope` 并关闭 Bot 投递。工作流节点不继承这项委托。
+
+1. 为调度插件实例授予 `schedule.create`、`schedule.sandbox` 和 `schedule.plugin_tools`。在该实例的 `delegated_plugin_tools` 列表中按 `author/plugin:tool` 填写，最多 25 项，例如 `example/Notes:find_note`。
+2. 同一工作区内启用的提供方需在 `spec.permissions.scheduled_tools` 中列出 `find_note`。在 Agent 的 `allowed_tools` 中明确勾选它，并给 Runner 授予 `plugin_tools`。
+3. 提交时将 `find_note` 放入 `action_spec.requested_tools`，同时用 `action_spec.requested_tool_sources` 保存来源快照 `{"find_note": "example/Notes"}`。映射中的每个工具都必须已列入请求。
+
+执行时宿主重新核对两端安装状态、授权和工具目录。撤销授权或更换来源后，排队中的任务不能改用其他插件的同名工具。
+
+直接调度 Agent 时，如需检索，可把目标和当前步骤写入 `action_spec.retrieval_query`，最多 4,096 个字符。Core 不从完整提示词中提取检索文本，该字段不授予权限。
+
+工具可通过 `session.host_trigger` 区分实时会话 `bot_message`、成员定时任务 `member_schedule` 和其他独立调度 `schedule`。Core 提供的 `scheduled_agent_id`、`schedule_task_uuid`、`schedule_run_uuid` 和 `schedule_occurrence_key` 分别标识执行者、任务、执行和触发批次。重试沿用同一批次。缺失字段按来源不明处理，这些标识本身不授予权限。

@@ -16,11 +16,16 @@ import shlex
 import shutil
 import uuid
 import tempfile
+from typing import Generic, TypeVar
 
 from ..artifact import materialize_tree
 from ..runtime import bounded_executor
 
-from .errors import BoxError
+from .async_utils import (
+    await_shielded_deferred_cancel,
+    await_shielded_background_detach,
+)
+from .errors import BoxError, BoxValidationError
 from .models import (
     ARTIFACT_MOUNT_ROOT,
     BoxExecutionResult,
@@ -31,6 +36,8 @@ from .models import (
     BoxSpec,
 )
 from .security import validate_sandbox_security
+from .start_recovery import FailedStartAttempt, StartProbeResult
+from .workspace_storage import DurableWorkspace
 
 # Hard cap on raw subprocess output to prevent unbounded memory usage.
 # Container timeout already bounds duration, but fast commands can still
@@ -54,6 +61,22 @@ class BaseSandboxBackend(abc.ABC):
     instance_id: str = ""
     execution_scoped_mounts: bool = False
     content_addressed_mounts: bool = False
+    uses_runtime_directory = True
+    explicit_only = False
+    scoped = False
+    check_quota_after_timeout = True
+    supports_artifact_cache_mount: bool = False
+    handles_workspace_quota_natively: bool = False
+    uses_host_windows_cleanup: bool = False
+    reports_host_shell: bool = False
+    supports_durable_local_workspace: bool = False
+    supports_workspace_checkpoints: bool = False
+    supports_template_inspection: bool = False
+    supports_managed_remote_lifecycle: bool = False
+    requires_connection_config_match_on_reuse: bool = False
+    supports_platform_allocation: bool = False
+    uses_remote_workspace: bool = False
+    supports_hard_resource_limits: bool = False
 
     # A backend must declare the checks it can attest before accepting grants.
     strict_readiness_checks: tuple[str, ...] = ()
@@ -61,6 +84,67 @@ class BaseSandboxBackend(abc.ABC):
 
     def __init__(self, logger: logging.Logger):
         self.logger = logger
+
+    def configure(self, config: dict) -> None:
+        """Apply backend-specific settings, if any."""
+
+    def durable_owner_namespace(self) -> str:
+        return self.name
+
+    @property
+    def supports_managed_processes(self) -> bool:
+        return (
+            type(self).start_managed_process
+            is not BaseSandboxBackend.start_managed_process
+        )
+
+    @property
+    def supports_durable_workspace_deletion(self) -> bool:
+        return (
+            type(self).delete_durable_workspace
+            is not BaseSandboxBackend.delete_durable_workspace
+        )
+
+    async def delete_durable_workspace(self, owner: str) -> None:
+        """Delete provider-owned storage when supported."""
+
+    async def check_workspace_quota(
+        self, session: BoxSessionInfo, limit_bytes: int, max_entries: int, phase: str
+    ) -> None:
+        raise NotImplementedError
+
+    async def inspect_template(self, *, validate: bool = False) -> dict | bool:
+        raise NotImplementedError
+
+    def for_workspace(self, workspace_uuid: str | None) -> BaseSandboxBackend:
+        """Select operator-owned settings for a trusted workspace."""
+        return self
+
+    @property
+    def resource_limits(self) -> dict[str, bool]:
+        """Report only controls this backend can enforce on the execution host."""
+        return {}
+
+    def capabilities(self) -> dict:
+        """Optional provider details. Existing backends keep their wire format."""
+        return {}
+
+    def resolve_image(self, spec: BoxSpec) -> str:
+        """Effective image for validating reuse of a previously started session."""
+        return spec.image
+
+    def session_spec(self, spec: BoxSpec) -> BoxSpec:
+        """Normalize the requested mounts consistently for startup and reuse."""
+        return spec
+
+    def prepare_session(
+        self, spec: BoxSpec, *, default_idle_sec: int, managed_grace_sec: int | None
+    ) -> tuple[BoxSpec, int | None]:
+        """Keep the provider lease separate from the Runtime idle deadline."""
+        return self.session_spec(spec), spec.idle_ttl_sec
+
+    async def probe_failed_start(self, attempt: FailedStartAttempt) -> StartProbeResult:
+        return StartProbeResult.UNKNOWN
 
     async def initialize(self):
         return None
@@ -228,7 +312,52 @@ class BaseSandboxBackend(abc.ABC):
             await process.wait()
 
 
+class MeteredSandboxBackend(BaseSandboxBackend):
+    """Explicit opt-in for providers that can attest a platform allocation."""
+
+    billing_version = 1
+    requires_platform_account = False
+
+    @abc.abstractmethod
+    def validate_platform_connection(self, spec: BoxSpec) -> None:
+        """Reject unsupported or incomplete platform settings before allocating."""
+
+    @abc.abstractmethod
+    async def confirm_platform_allocation(self, session: BoxSessionInfo) -> bool:
+        """Confirm running state and resource size. Never infer usage from liveness."""
+
+    def billing_template(self, spec: BoxSpec, session: BoxSessionInfo) -> str:
+        return session.image
+
+
+_Volume = TypeVar("_Volume", bound=DurableWorkspace)
+
+
+class VolumeSandboxBackend(BaseSandboxBackend, Generic[_Volume]):
+    """Backend that attaches a provider-owned volume without a host bind mount."""
+
+    uses_runtime_directory = False
+    volume_type: type[_Volume]
+
+    def require_volume(self, volume: DurableWorkspace) -> None:
+        if not isinstance(volume, self.volume_type):
+            raise BoxValidationError(
+                f"{self.name} requires its own workspace storage provider"
+            )
+
+    @abc.abstractmethod
+    async def start_volume_session(
+        self, spec: BoxSpec, volume: _Volume, max_entries: int
+    ) -> BoxSessionInfo:
+        """Start a writer under the Runtime's existing owner lock."""
+
+    @abc.abstractmethod
+    async def delete_volume(self, volume: _Volume, run_blocking) -> None:
+        """Remove a verified volume after the Runtime has stopped every writer."""
+
+
 class CLISandboxBackend(BaseSandboxBackend):
+    supports_artifact_cache_mount = True
     content_addressed_mounts = True
     command: str
 
@@ -260,7 +389,7 @@ class CLISandboxBackend(BaseSandboxBackend):
         self._availability_waiters[task] = self._availability_waiters.get(task, 0) + 1
         try:
             # Share only in-flight work; cancelling one query must not cancel others.
-            return await asyncio.shield(task)
+            return await await_shielded_background_detach(task)
         finally:
             self._availability_waiters[task] -= 1
             if not self._availability_waiters[task]:
@@ -277,11 +406,46 @@ class CLISandboxBackend(BaseSandboxBackend):
         )
         return result.return_code == 0 and not result.timed_out
 
+    async def probe_failed_start(self, attempt: FailedStartAttempt) -> StartProbeResult:
+        name = attempt.container_name
+        if not name:
+            return StartProbeResult.UNKNOWN
+        if not attempt.workspace_start_pending:
+            return (
+                StartProbeResult.STOPPED
+                if attempt.start_resolved
+                else StartProbeResult.NEVER_STARTED
+            )
+        try:
+            result = await self._run_command(
+                [self.command, "inspect", "-f", "{{.State.Status}}", name],
+                timeout_sec=5,
+                check=False,
+            )
+            if result.timed_out:
+                return StartProbeResult.UNKNOWN
+            if result.return_code == 0:
+                status = result.stdout.strip()
+                if status in {"running", "paused", "restarting"}:
+                    return StartProbeResult.LIVE
+                if status in {"exited", "dead"}:
+                    return StartProbeResult.STOPPED
+            # A snapshot cannot exclude a delayed create after a lost run reply.
+            elif attempt.start_resolved and await self._container_absent(name):
+                return StartProbeResult.STOPPED
+        except Exception:
+            return StartProbeResult.UNKNOWN
+        return StartProbeResult.UNKNOWN
+
     async def start_session(self, spec: BoxSpec) -> BoxSessionInfo:
+        container_name = self._build_container_name(spec.session_id)
+        spec._start_container_name = container_name
+        spec._start_backend_session_id = container_name
+        spec._workspace_start_pending = False
+        spec._start_resolved = False
         validate_sandbox_security(spec)
 
         now = dt.datetime.now(dt.timezone.utc)
-        container_name = self._build_container_name(spec.session_id)
 
         args = [
             self.command,
@@ -360,14 +524,31 @@ class CLISandboxBackend(BaseSandboxBackend):
         )
 
         start_task = None
+        rejected = False
+        local = spec._local_workspace
         try:
             await self._prepare_artifacts(container_name, spec)
-            if spec._workspace_bind_identity is not None:
-                spec._workspace_start_pending = True
+            if local is not None:
+                await bounded_executor.run_blocking_atomic(
+                    local.begin_docker_start, container_name
+                )
+            spec._workspace_start_pending = True
             start_task = asyncio.create_task(
-                self._run_command(args, timeout_sec=30, check=True)
+                self._run_command(args, timeout_sec=30, check=False)
             )
-            await asyncio.shield(start_task)
+            started = await await_shielded_background_detach(start_task)
+            spec._start_resolved = not started.timed_out and started.return_code >= 0
+            if started.timed_out:
+                raise BoxError("Docker workspace startup timed out")
+            if started.return_code != 0:
+                rejected = started.return_code > 0
+                raise BoxError(
+                    self._format_cli_error(
+                        started.stderr or started.stdout or "unknown backend error"
+                    )
+                )
+            if local is not None:
+                await bounded_executor.run_blocking_cleanup(local.confirm_docker_start)
             if spec._workspace_bind_identity is not None:
                 # A Docker socket may resolve the same path on a different host.
                 device, inode = spec._workspace_bind_identity
@@ -386,25 +567,38 @@ class CLISandboxBackend(BaseSandboxBackend):
                 )
                 if mounted.stdout.strip() != f"{device}:{inode}":
                     raise BoxError(
-                        "Docker did not mount the expected JuiceFS workspace"
+                        "Docker did not mount the expected durable workspace"
                     )
         except BaseException:
             if start_task is not None:
                 try:
                     await start_task
+                except (FileNotFoundError, PermissionError):
+                    # The CLI could not be spawned. No daemon request was issued.
+                    spec._workspace_start_pending = False
                 except BaseException:
                     pass
-                removed = await self._run_command(
-                    [self.command, "rm", "-f", container_name],
-                    timeout_sec=20,
-                    check=False,
-                )
-                if (
-                    spec._workspace_start_pending
-                    and not removed.timed_out
-                    and removed.return_code == 0
-                ):
-                    spec._workspace_start_pending = False
+            if spec._workspace_start_pending:
+                try:
+                    removed = await self._run_command(
+                        [self.command, "rm", "-f", container_name],
+                        timeout_sec=20,
+                        check=False,
+                    )
+                    # A rejected run (e.g. missing image) may never have created
+                    # a container. A lost reply cannot be resolved by a snapshot.
+                    if not removed.timed_out and (
+                        removed.return_code == 0
+                        or (rejected and await self._container_absent(container_name))
+                    ):
+                        spec._workspace_start_pending = False
+                        spec._start_resolved = True
+                except Exception:
+                    self.logger.warning(
+                        "Could not confirm removal after failed start of %s",
+                        container_name,
+                        exc_info=True,
+                    )
             self._artifact_roots.pop(container_name, None)
             shutil.rmtree(artifact_root)
             raise
@@ -511,6 +705,26 @@ class CLISandboxBackend(BaseSandboxBackend):
             duration_ms=duration_ms,
         )
 
+    async def _container_absent(self, container_name: str) -> bool:
+        remaining = await self._run_command(
+            [
+                self.command,
+                "ps",
+                "-a",
+                "--filter",
+                f"name={container_name}",
+                "--format",
+                "{{.Names}}",
+            ],
+            timeout_sec=5,
+            check=True,
+        )
+        return (
+            not remaining.timed_out
+            and remaining.return_code == 0
+            and container_name not in remaining.stdout.splitlines()
+        )
+
     async def stop_session(self, session: BoxSessionInfo):
         self.logger.info(
             f"LangBot Box backend stop_session: backend={self.name} "
@@ -550,24 +764,7 @@ class CLISandboxBackend(BaseSandboxBackend):
         )
         if result.return_code != 0 or result.timed_out:
             # A missing container is already stopped; daemon failures are not.
-            remaining = await self._run_command(
-                [
-                    self.command,
-                    "ps",
-                    "-a",
-                    "--filter",
-                    f"name={session.backend_session_id}",
-                    "--format",
-                    "{{.Names}}",
-                ],
-                timeout_sec=5,
-                check=True,
-            )
-            if (
-                remaining.timed_out
-                or remaining.return_code != 0
-                or session.backend_session_id in remaining.stdout.splitlines()
-            ):
+            if not await self._container_absent(session.backend_session_id):
                 raise BoxError(
                     self._format_cli_error(
                         result.stderr
@@ -658,16 +855,8 @@ class CLISandboxBackend(BaseSandboxBackend):
             self._run_file_transfer(session, script, max_bytes, content)
         )
         try:
-            return await asyncio.shield(operation)
+            return await await_shielded_deferred_cancel(operation)
         except asyncio.CancelledError:
-            # Keep the session locked until the container helper has finished cleanup.
-            while not operation.done():
-                try:
-                    await asyncio.shield(operation)
-                except asyncio.CancelledError:
-                    continue
-                except Exception:
-                    break
             if not operation.cancelled() and operation.exception() is not None:
                 self.logger.warning(
                     "Cancelled container file transfer failed during completion: %s",
@@ -678,22 +867,9 @@ class CLISandboxBackend(BaseSandboxBackend):
     async def remove_owned_workspace(
         self, session: BoxSessionInfo, owner: tuple[str, int, int]
     ) -> None:
-        operation = asyncio.create_task(
+        await await_shielded_deferred_cancel(
             self._remove_owned_workspace_once(session, owner)
         )
-        try:
-            await asyncio.shield(operation)
-        except asyncio.CancelledError:
-            while not operation.done():
-                try:
-                    await asyncio.shield(operation)
-                except asyncio.CancelledError:
-                    continue
-                except Exception:
-                    break
-            if not operation.cancelled():
-                operation.exception()
-            raise
 
     async def _retire_workspace_cleanup(self, session: BoxSessionInfo) -> None:
         name = session._workspace_cleanup_container
@@ -1066,12 +1242,10 @@ class CLISandboxBackend(BaseSandboxBackend):
             except ProcessLookupError:
                 pass
             if timeout_session is not None:
-                cleanup = asyncio.create_task(self.stop_session(timeout_session))
                 try:
-                    await asyncio.shield(cleanup)
-                except asyncio.CancelledError:
-                    await asyncio.gather(cleanup, return_exceptions=True)
-                    raise
+                    await await_shielded_deferred_cancel(
+                        self.stop_session(timeout_session)
+                    )
                 except Exception as exc:
                     cleanup_errors.append(f"Sandbox cleanup failed: {exc}")
                     self.logger.warning(
@@ -1165,6 +1339,22 @@ class CLISandboxBackend(BaseSandboxBackend):
 
 
 class DockerBackend(CLISandboxBackend):
+    supports_durable_local_workspace = True
+    supports_workspace_checkpoints = True
+    supports_hard_resource_limits = True
+
+    def durable_owner_namespace(self) -> str:
+        return "local-files"
+
+    @property
+    def resource_limits(self) -> dict[str, bool]:
+        return {
+            "cpus": self.cpu_limit_enabled,
+            "memory_mb": True,
+            "pids_limit": True,
+            "workspace_quota_mb": True,
+        }
+
     def __init__(self, logger: logging.Logger):
         super().__init__(logger=logger, command="docker", backend_name="docker")
 

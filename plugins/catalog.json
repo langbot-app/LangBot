@@ -15,14 +15,14 @@
   },
   {
     "id": "langbot-team/LangRAG",
-    "version": "0.2.5",
+    "version": "0.2.7",
     "category": "KnowledgeEngine",
     "path": "KnowledgeEngine/LangRAG",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/KnowledgeEngine/LangRAG"
   },
   {
     "id": "langbot-team/LongTermMemory",
-    "version": "0.2.13",
+    "version": "0.2.14",
     "category": "KnowledgeEngine",
     "path": "KnowledgeEngine/LongTermMemory",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/KnowledgeEngine/LongTermMemory"
@@ -35,8 +35,15 @@
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/KnowledgeEngine/RAGFlowConnector"
   },
   {
+    "id": "langbot-team/WeKnoraConnector",
+    "version": "0.1.0",
+    "category": "KnowledgeEngine",
+    "path": "KnowledgeEngine/WeKnoraConnector",
+    "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/KnowledgeEngine/WeKnoraConnector"
+  },
+  {
     "id": "langbot-team/LocalAgent",
-    "version": "0.2.21",
+    "version": "0.2.22",
     "category": "Runner",
     "path": "Runner/LocalAgent",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/LocalAgent"
@@ -140,6 +147,13 @@
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/misc/AIImagePlugin"
   },
   {
+    "id": "huanghuoguoguo/AgentTeam",
+    "version": "1.0.0",
+    "category": "misc",
+    "path": "misc/AgentTeam",
+    "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/misc/AgentTeam"
+  },
+  {
     "id": "langbot-team/AgenticRAG",
     "version": "0.1.7",
     "category": "misc",
@@ -176,7 +190,7 @@
   },
   {
     "id": "langbot-team/GeneralParsers",
-    "version": "0.1.13",
+    "version": "0.1.14",
     "category": "misc",
     "path": "misc/GeneralParsers",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/misc/GeneralParsers"
@@ -306,5 +320,12 @@
     "category": "misc",
     "path": "misc/WordFSRS",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/misc/WordFSRS"
+  },
+  {
+    "id": "langbot-team/XmasHat",
+    "version": "0.1.1",
+    "category": "misc",
+    "path": "misc/XmasHat",
+    "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/misc/XmasHat"
   }
 ]

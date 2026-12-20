@@ -38,7 +38,8 @@ difference between detected changes, skips and inconclusive runs.
 ## CI tiers and evidence
 
 [Core Smoke](../.github/workflows/core-smoke.yml) still runs on every PR and on
-protected-branch pushes. Its `Regression tools` and `Core smoke (60s)` check
+protected-branch pushes; a PR limited to documentation and other files the stack
+never reads skips its tool tests and runtime smoke. Its `Regression tools` and `Core smoke (60s)` check
 names are unchanged, as is `CLAAssistant`. The smoke uses real Core, the
 installed Runtime and plugins, Runner and the configured Docker Box/file
 delivery path. The required smoke also waits for the selected P0 gates below. A
@@ -46,16 +47,27 @@ green selector or coverage summary is not a substitute.
 
 | Previous check | PR lane after #3055 | Full daily / manual lane |
 | --- | --- | --- |
-| Core 3.11 / 3.12 / 3.13 unit and smoke | Affected 3.12 suites plus existing root-level unit regressions for source changes; full 3.12 with coverage for Core-wide or unmapped changes; all versions for affected SDK/compatibility inputs | All three versions, real 3.12 line-coverage gate |
+| Core unit and smoke | Affected 3.12 suites, full coverage on broad changes and 3.11–3.14 for compatibility inputs | Scheduled 3.11 and 3.14, adding 3.12 and 3.13 on Shanghai Sundays. Coverage on 3.14. Manual full runs keep all four with coverage on 3.12 |
 | Core with in-tree SDK | Retire the duplicate unit and smoke pass; assert the local SDK import in the main Core job; run SDK protocol and Runtime Artifact contracts on affected changes | Same explicit SDK provenance and both contracts |
 | Fast integration, SQLAlchemy, Core Browser and Box | Scoped integration in the main Python job; keep independent broad integration, DB, browser, security, Runner and Box lanes when selected | Full integration, SQLAlchemy variants, PostgreSQL, browser startup and LocalAgent/Box |
 | Dependency Contracts | Route compiled CLI/HTTP, released plugin identity and SeekDB independently by affected boundary | All three; separate environments and mandatory results |
 | SQLite and PostgreSQL migrations | Select storage/schema/Core-shared or CI/dependency changes; run the original migration paths with strict JUnit evidence | Both database engines, no skipped mandatory cases |
-| SDK matrix and independent checks | Select SDK and shared compatibility inputs; combine lint/format/type/protocol/package preparation without dropping diagnostics | SDK 3.10 / 3.11 / 3.12 / 3.13 / 3.14, package and Docker Box acceptance |
+| SDK matrix and independent checks | Preserve the SDK, packaging and shared compatibility selection | Scheduled 3.10 and 3.14, all five versions on Shanghai Sundays and manual full runs. Package, Windows and Docker Box acceptance stay independent |
 | Frontend lint, i18n and browser | One install for lint, key parity, type checks, units and dev-browser scenarios; actual Core/Chromium wiring is a separate Core boundary test | Adds the production bundle; raw dev-only test fixtures cannot use that bundle |
 | Official plugins | Route by consumer; Runner and KnowledgeEngine preserve separate released/candidate environments, including LocalAgent/LangRAG; keep standalone repro entries | Released/candidate checks for both groups plus misc and catalog |
 | Core packaging | Tar/wheel/source/Docker exclusions on packaging changes; production-image builds on image dependency, SDK, deployment and build-configuration changes. Plugin/tool changes keep lightweight exclusions | Full production-image build, SHA, image, checksum and installed SDK metadata |
-| Daily workload/recovery | Not a replacement for PR smoke | Preserve mixed load / weekly recovery, API cycles, real managed n8n and persistence/Runtime; full daily adds uploaded Artifact recovery across two Core processes; scheduled Dify is required; explicitly opt in on manual runs |
+| Daily workload and recovery | Preserve targeted PR smoke and file exchange checks | Scheduled [pressure and recovery](../tools/docs/regression.md#daily-mixed-workload-contracts-and-faults) on SQLite and PostgreSQL, API, faults, n8n and persistence. Full runs include Workflow E2E, remote Runner files and uploaded Artifact recovery. Dify is required on schedule and opt-in on manual runs |
+
+The primary interpreter runs the Core/SDK protocol and Runtime artifact contracts.
+After SDK provenance succeeds, independent selected steps still run after an earlier
+test failure. Each failed step keeps the job red. Scheduled fast integration
+delegates SQLite migrations to the required migration job. The full frontend run verifies
+the schedule spec in its own JUnit subset. The scheduler job keeps the separate
+backend E2E and runs the sustained cleanup exercise for 600 seconds.
+
+Full persistence acceptance runs eight GC, lease, reference and replica cases
+against each of PostgreSQL inline storage and PostgreSQL with MinIO. Check the
+16 mandatory cases in `artifact-gc.xml` separately from the two-Core upload run.
 
 Optional PR jobs may be deliberately unselected; selected jobs must succeed.
 The Git-based selector checks the full base-to-tested-merge diff and both ends
@@ -66,8 +78,8 @@ checks; for a very large change explicitly run the full matrix. Do not change
 branch protection to compensate for skipped optional jobs.
 
 Run [Daily Endurance](../.github/workflows/daily-endurance.yml) with
-`validation_scope=full` on the actual branch/tag to reproduce the daily
-compatibility and migration matrix before release. The PR key contexts, not
+`validation_scope=full` and `extended_load=true` on the actual branch/tag for
+the complete interpreter matrix, migrations and longer mixed load. The PR key contexts, not
 the daily run, govern ordinary merges. Confirm the tested SHA and final
 `Daily regression verdict` before treating the matrix as complete. The
 `workload_only` option intentionally omits the matrix; without
@@ -194,6 +206,94 @@ Core. Box is disabled here; Runtime acceptance remains the separate network suit
 The normal daily suite does not provision historical Core interpreters.
 
 `daily-endurance.yml` calls the same reusable persistence acceptance on GitHub-hosted Linux, with the local SDK and temporary loopback PostgreSQL/MinIO services. Only scheduled and full manual Daily runs opt in to the uploaded Artifact lane; the existing P0 persistence checks and workload-only runs keep their previous scope. The mixed media and soak lanes stay in their dedicated workflows; generic strict startup tests do not pick up their opt-in cases. The other endurance/API/provider jobs retain their existing scope.
+
+For platform sandbox metering, use the Core and SDK test roots separately.
+
+```sh
+uv run --no-sync pytest -q tests/unit_tests/box/test_cloud_sandbox_billing.py \
+  tests/unit_tests/box/test_box_admission.py tests/unit_tests/agent/test_managed_box_turn.py
+(cd sdk && uv run pytest -q tests/box/test_platform_usage.py tests/box/test_managed_e2b_recovery.py)
+```
+
+The SDK tests use a local provider API and a durable outbox. Check the original
+price revision, distinct event IDs, no charge for paused time, and no cursor
+advance on failed writes. The Core tests verify the balance gate, the credential
+source, retry after a rejected batch, and concurrent flushes. The test reporter
+never sends a debit to Space. Test real settlement separately in a designated
+billing environment before enabling any new paid provider.
+
+For managed OpenSandbox, provision a disposable account with network-off
+enforcement, a trusted image and a persistent private Box data directory. Set
+the three operator connection variables in the [Box setup](../docs/en/usage/sandbox/config.mdx#opensandbox).
+Keep the self-hosted volume and workspace-profile flags unset. Use the
+development environment with the OpenSandbox extra installed.
+
+```sh
+export LANGBOT_OPENSANDBOX_CLOUD=1 LANGBOT_OPENSANDBOX_EGRESS_MODE=dns+nft
+export LANGBOT_TEST_OPENSANDBOX_BILLING=1
+python -m pytest tests/unit_tests/box/test_cloud_sandbox_billing.py -k live_opensandbox -q
+(cd sdk && python -m pytest tests/box/test_opensandbox_managed.py -q)
+```
+
+Require a rejected underfunded start, a real Runner command, a confirmed
+usage event, non-overlapping windows across pause and resume, a stable
+`session_generation`, cumulative active milliseconds excluding the paused
+interval, a bounded paused allocation count under memory pressure, and deletion
+of only the recorded sandbox on restart. Verify that no test sandbox remains.
+The Core fixture uses a test reporter. The Space repository owns the opt-in
+signed HTTP settlement test with isolated PostgreSQL. Unset the Cloud flag
+before exercising the self-hosted backend.
+
+For a backend change, run `sdk/tests/box/test_runtime.py` with the SDK dev
+environment. Its synthetic providers exercise scoped probes, automatic
+selection, mismatched storage, and the order of shutdown and volume reset.
+Run the same installed Runner and file delivery suite on host and Docker
+before checking an optional provider. Run the official Runner suite with
+both the released and in-tree SDK without installing the optional provider.
+
+For OpenSandbox, follow the [Box setup](../docs/en/usage/sandbox/config.mdx#opensandbox)
+and run the network suite with `LANGBOT_CORE_NETWORK_BACKEND=opensandbox` and
+`LANGBOT_NETWORK_PLUGIN_E2E=1` on an authorized test service. Install the extra
+with `uv sync --dev --extra opensandbox --frozen`. Repeat
+`tests/unit_tests/box/test_network_file_transfer.py` with the same backend.
+For the SDK file smoke set `LANGBOT_FILE_TRANSFER_BACKEND=opensandbox` and run
+`pytest sdk/tests/e2e/test_box_file_transfer_live.py::test_single_sandbox_file_transfer`.
+For a single Docker daemon shared by Box and OpenSandbox, opt in with
+`LANGBOT_OPENSANDBOX_DOCKER_VOLUMES=1`. Run the entire SDK file smoke module
+for the offline wheel and reset cases, then repeat the network suite with
+`LANGBOT_NETWORK_AGENT_WORKSPACES=1` to verify restart and conversation isolation.
+For remote Docker snapshots unset `LANGBOT_OPENSANDBOX_DOCKER_VOLUMES` and use
+`LANGBOT_OPENSANDBOX_STORAGE=snapshot`. Repeat the SDK file smoke with and
+without `LANGBOT_OPENSANDBOX_PAUSE_SECONDS=60`. It checks active-owner recovery,
+a local Python wheel, resumption and verified deletion. Repeat network_plugin
+with `LANGBOT_TEST_EXTERNAL_BOX=1` and `LANGBOT_NETWORK_AGENT_WORKSPACES=1` to
+restart an independently authenticated Box process. Core receives no provider
+settings in that run. On an operator-verified dns+nft server, additionally set
+`LANGBOT_OPENSANDBOX_EGRESS_MODE=dns+nft` and `LANGBOT_TEST_OPENSANDBOX_OFFLINE=1`.
+These are opt-in checks on an isolated service. They do not establish production
+routing, snapshot capacity, billing compatibility or cross-host TLS.
+The suite exercises an installed Runner, grants, file delivery and provider
+cleanup. The SDK dev suite runs provider contract tests without a live service.
+
+For explicit model acceptance, use an isolated snapshot service with verified
+`dns+nft` egress controls and an approved tool-calling model. Configure the
+four live provider settings described in [Artifact QA](ARTIFACT_QA.md) and the
+OpenSandbox runtime settings above. Keep credentials outside the checkout.
+
+```sh
+LANGBOT_OPENSANDBOX_STORAGE=snapshot LANGBOT_OPENSANDBOX_EGRESS_MODE=dns+nft \
+  LANGBOT_LEGACY_PLUGIN_ROOT="$PWD/plugins" LANGBOT_LIVE_LOCALAGENT_OPENSANDBOX=1 \
+  uv run --no-sync pytest -q tests/manual/local_agent_opensandbox.py --tb=short
+```
+
+The signed HTTP Bot sends synthetic inventory data to the installed LocalAgent.
+The test checks the returned CSV against an independent sum, restarts Core and
+the external Box worker, checks a second user's isolation, and reruns the saved
+script in a replacement sandbox. It verifies the three terminal ledger records,
+tool execution and workspace deletion. The test consumes model and sandbox
+resources and runs only on explicit request. A deployment-specific provider
+adapter can reuse `run_scenario` with a real model requester in place of the
+standard LiteLLM profile.
 
 For nsjail, use an already prepared host and its delegated `LANGBOT_NSJAIL_CGROUP_V1_PARENT`. For E2B, use explicitly authorized `E2B_API_KEY`, `E2B_API_URL`, `E2B_SANDBOX_URL` and optional `E2B_TEMPLATE`. Set `LANGBOT_CORE_NETWORK_BACKEND=nsjail` or `e2b` for the same network suite. Do not add credentials, change machine configuration, or expose private development machines as runners for public PR code. These backend runs remain developer acceptance until suitable dedicated infrastructure exists.
 

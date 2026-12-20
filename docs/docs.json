@@ -540,6 +540,7 @@
                   "en/deploy/langbot/kubernetes",
                   "en/deploy/langbot/one-click/1panel",
                   "en/deploy/langbot/one-click/bt",
+                  "en/deploy/langbot/one-click/fnos",
                   "en/deploy/langbot/manual",
                   "en/deploy/settings",
                   "en/deploy/alerts",
@@ -560,6 +561,7 @@
                   "en/usage/platforms/mattermost",
                   "en/usage/platforms/line",
                   "en/usage/platforms/whatsapp",
+                  "en/usage/platforms/zalo",
                   "en/usage/platforms/webpage",
                   "en/usage/platforms/http-bot",
                   "en/usage/platforms/kook",
@@ -622,7 +624,8 @@
                       "en/usage/pipelines/langflow",
                       "en/usage/pipelines/coze",
                       "en/usage/pipelines/weknora",
-                      "en/usage/pipelines/deerflow"
+                      "en/usage/pipelines/deerflow",
+                      "en/usage/pipelines/katonic"
                     ]
                   },
                   "en/usage/knowledge/readme",
@@ -1041,6 +1044,7 @@
                   "zh/deploy/langbot/kubernetes",
                   "zh/deploy/langbot/one-click/1panel",
                   "zh/deploy/langbot/one-click/bt",
+                  "zh/deploy/langbot/one-click/fnos",
                   "zh/deploy/langbot/manual",
                   "zh/deploy/settings",
                   "zh/deploy/alerts",
@@ -1106,6 +1110,7 @@
                   "zh/usage/platforms/mattermost",
                   "zh/usage/platforms/line",
                   "zh/usage/platforms/whatsapp",
+                  "zh/usage/platforms/zalo",
                   "zh/usage/platforms/webpage",
                   "zh/usage/platforms/http-bot"
                 ]
@@ -1570,6 +1575,7 @@
                   "ja/deploy/langbot/kubernetes",
                   "ja/deploy/langbot/one-click/1panel",
                   "ja/deploy/langbot/one-click/bt",
+                  "ja/deploy/langbot/one-click/fnos",
                   "ja/deploy/langbot/manual",
                   "ja/deploy/settings",
                   "ja/deploy/alerts",
@@ -1590,6 +1596,7 @@
                   "ja/usage/platforms/mattermost",
                   "ja/usage/platforms/line",
                   "ja/usage/platforms/whatsapp",
+                  "ja/usage/platforms/zalo",
                   "ja/usage/platforms/webpage",
                   "ja/usage/platforms/http-bot",
                   "ja/usage/platforms/kook",

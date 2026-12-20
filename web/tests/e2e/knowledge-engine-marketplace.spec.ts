@@ -1,6 +1,30 @@
 import { expect, test } from '@playwright/test';
 import { installLangBotApiMocks } from './fixtures/langbot-api';
 
+test('the default knowledge engine is valid without clicking its card', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  await page.goto('/home/knowledge?id=new');
+  const engine = page.locator('[data-guide="knowledge-engine"]');
+  const selected = engine.getByRole('radio', {
+    name: /Minimal Knowledge Engine/,
+  });
+  await expect(selected).toBeChecked();
+  await page.locator('input[name="name"]').fill('Handbook');
+  await page.locator('input[name="description"]').focus();
+  await expect(selected).toBeChecked();
+  await expect(engine.getByText('Knowledge engine is required')).toHaveCount(0);
+  await expect(engine.locator('[data-slot="form-message"]')).toHaveCount(0);
+  const creation = page.waitForRequest(
+    (req) => req.method() === 'POST' && req.url().endsWith('/knowledge/bases'),
+  );
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  expect((await creation).postDataJSON().knowledge_engine_plugin_id).toBe(
+    'builtin/minimal-knowledge',
+  );
+});
+
 for (const reload of [false, true]) {
   test(`knowledge engine installation keeps fields and requires explicit selection${reload ? ' after reload' : ''}`, async ({
     page,
@@ -76,15 +100,15 @@ for (const reload of [false, true]) {
     await page.goto('/home/knowledge?id=new');
     await page.locator('input[name="name"]').fill('Engine choice test');
     await expect(page.locator('input[name="description"]')).toBeVisible();
-    const selector = page.getByRole('combobox', {
+    const gallery = page.getByRole('radiogroup', {
       name: 'Knowledge Engine',
       exact: true,
     });
+    const checked = gallery.locator('[role="radio"][aria-checked="true"]');
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(
       page.getByText('Knowledge engine is required', { exact: true }),
     ).toBeVisible();
-    await selector.click();
     const first = page.getByRole('button', {
       name: 'Install QA Engine',
       exact: true,
@@ -94,24 +118,20 @@ for (const reload of [false, true]) {
       exact: true,
     });
     await expect(first).toBeVisible();
-    const positions = await Promise.all([
-      first.boundingBox(),
-      second.boundingBox(),
-    ]);
-    expect(positions.every(Boolean)).toBe(true);
-    expect(Math.abs(positions[0]!.x - positions[1]!.x)).toBeLessThanOrEqual(1);
-    expect(
-      Math.abs(positions[0]!.width - positions[1]!.width),
-    ).toBeLessThanOrEqual(1);
+    await expect(second).toBeVisible();
+    // The install can only resume after a reload once its task exists.
+    const taskPolled =
+      reload && page.waitForRequest('**/api/v1/system/tasks/42');
     await first.click();
     await expect(first).toContainText('%');
     await expect(second).toBeDisabled();
     if (reload) {
       await expect.poll(() => installs).toBe(1);
+      await taskPolled;
       await page.reload();
       await expect(page.locator('input[name="name"]')).toBeVisible();
       await page.locator('input[name="name"]').fill('Recovered engine choice');
-      await expect(selector).toHaveText('Select Knowledge Engine');
+      await expect(checked).toHaveCount(0);
     }
     finished = true;
     await expect(
@@ -119,25 +139,22 @@ for (const reload of [false, true]) {
         exact: true,
       }),
     ).toBeVisible({ timeout: 15000 });
-    await page.keyboard.press('Escape');
-    await expect(selector).toHaveText('Select Knowledge Engine');
+    await expect(checked).toHaveCount(0);
     if (reload)
       await page.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(
       page.getByText('Knowledge engine is required', { exact: true }),
     ).toBeVisible();
-    await selector.click();
-    const option = page.getByRole('option', { name: /Installed QA Engine/ });
+    const option = gallery.getByRole('radio', { name: /Installed QA Engine/ });
     await expect(
       option.getByText('Registered knowledge engine description'),
     ).toBeVisible();
     await option.click();
-    await expect(selector).toHaveText('Installed QA Engine');
+    await expect(option).toHaveAttribute('aria-checked', 'true');
+    await expect(checked).toHaveCount(1);
     await expect(
       page.getByText('Knowledge engine is required', { exact: true }),
     ).toHaveCount(0);
-    const selectedBox = await selector.boundingBox();
-    expect(selectedBox!.height).toBeLessThanOrEqual(40);
     expect(installs).toBe(1);
     expect(searches.length).toBeGreaterThan(0);
     for (const request of searches)

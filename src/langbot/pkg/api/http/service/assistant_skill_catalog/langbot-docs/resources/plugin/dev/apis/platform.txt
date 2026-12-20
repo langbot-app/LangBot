@@ -27,6 +27,10 @@ if message_id is not None and message_id != "":
 ```
 Use IDs from the same bot and conversation. `Quote` preserves reference metadata in serialization but adds no text to `str(message_chain)`, so it does not change command or keyword matching.
 
+### Read the thread ID of an incoming message
+In private and group chats, `MessageReceivedEvent.thread_id` holds the platform's thread or topic ID as a string. Ordinary messages and older events may omit the field. It defaults to `None`.
+Slack uses `thread_ts` and Lark uses `thread_id`. Telegram uses `message_thread_id` only when `is_topic_message` is true. This field describes the incoming message only. It leaves `chat_id`, Runner session scope, and message routing for sends and replies unchanged.
+
 ## Call a platform API
 ```python
 async def call_platform_api(

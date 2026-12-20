@@ -58,7 +58,19 @@ Runner の `ctx.api.invoke_llm*` でも同じ `extra_args` を使えますが、
 
 LiteLLM を使用するモデルの `count_tokens` は、生成時の思考能力の検証とは独立して入力メッセージとツールを数えます。応答の生成時には reasoning 能力と対応するレベルが引き続き検証されます。計数の成功は生成設定の有効性を保証しません。
 
-LiteLLM の tokenizer 処理は最大 4 秒、LocalAgent の Host 計数待機は最大 5 秒です。計数エラー、タイムアウト、不正な結果の場合、警告を記録し、その実行の残りでは保守的なローカルテキスト推定を使います。推定にはシリアライズしたメッセージ、ツール定義、形式上の余裕を含むため、コンテキストが早めに圧縮されることがあります。キャンセルと権限拒否は引き続き伝播します。メディアの token 数は URL や base64 の長さから安全に推定できません。メディアの計数ができない場合、または固定入力が予算に収まらない場合は、過小評価したリクエストを送らず実行を停止します。
+Runner 専用の `ctx.api.count_tokens_with_suffix` で、追加したメッセージが予算内に収まるか確認できます。対象モデルの既存の `count_tokens` 権限を使います。
+
+```python
+suffix_tokens, full_tokens = await ctx.api.count_tokens_with_suffix(
+    model_uuid, messages, funcs=tools, suffix_start=2, max_suffix_tokens=512
+)
+```
+
+`suffix_start` は 0 始まりです。上の例では`funcs` のツール定義を渡さずに `messages[2:]` のトークンを数えます。`suffix_tokens` が 512 を超えると `full_tokens` は `None` になり、512 以下なら全メッセージとツール定義の合計トークン数が入ります。旧 Host に接続すると、新しい SDK は必要に応じて 2 回の呼び出しに分けて順に処理します。旧 SDK でも引き続き `count_tokens` を使えます。
+
+Runner ではモデルの `count_tokens` 権限で `await ctx.api.find_history_suffix(model_uuid, messages, max_tokens=4096)` を呼び出せます。ツール呼び出しと結果を分けずに予算内に収まる最長の `messages[start:]` を探し、開始位置とトークン数を `(start, tokens)` で返します。予算が 0 の場合や残せる履歴がない場合は `(len(messages), None)` を返します。旧 Host を使う場合、テキスト以外の内容がある場合、または 1,024 件を超える場合は `None` を返します。この場合や旧 SDK にメソッドがない場合は、呼び出し側で検索してください。
+
+LiteLLM の tokenizer 処理は最大 4 秒です。LocalAgent が Host の計数を待つ時間は、単独なら最大 5 秒、2 回分をまとめる場合は最大 10 秒です。履歴が `n` 件なら、Host の二分探索は最大 11 ステップで、全体の待ち時間は `5 * n.bit_length()` 秒が上限です。どの処理も実行期限を超えて待つことはありません。LocalAgent は最終的なモデル入力も検証します。計数エラー、タイムアウト、不正な結果の場合、警告を記録し、その実行の残りでは保守的なローカルテキスト推定を使います。推定にはシリアライズしたメッセージ、ツール定義、形式上の余裕を含むため、コンテキストが早めに圧縮されることがあります。キャンセルと権限拒否は引き続き伝播します。メディアの token 数は URL や base64 の長さから安全に推定できません。メディアの計数ができない場合、または固定入力が予算に収まらない場合は、過小評価したリクエストを送らず実行を停止します。
 
 既存の `reasoning_level` は変わりません。数値予算は以下を `extra_args` またはモデルの詳細パラメーターに指定します。`level` を省略すると `enabled` です：
 

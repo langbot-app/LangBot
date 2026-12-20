@@ -21,6 +21,7 @@ export default {
   revoke: 'Revocar',
   dangerous: 'Peligroso',
   sendsMessages: 'Envía mensajes del bot',
+  sameAs: 'Equivale a las operaciones del espacio de trabajo {{operations}}',
   requires: 'Requiere {{permissions}}',
   review: 'Revisar',
   reviewLabel: 'Revisar permisos',
@@ -60,6 +61,16 @@ export default {
     bot_read: {
       label: 'Leer bots',
       description: 'Listar bots y leer sus detalles',
+    },
+    agent_context_query: {
+      label: 'Leer la consulta actual',
+      description:
+        'Lee la pregunta o el resumen de la tarea, la identidad verificada del chat y los identificadores de las bases autorizadas del plugin.',
+    },
+    agent_context: {
+      label: 'Contexto del agente',
+      description:
+        'Añade contexto de sistema a este turno sin otorgar permisos de herramientas.',
     },
     bot_message_send: {
       label: 'Enviar mensajes',
@@ -112,6 +123,16 @@ export default {
     sandbox: {
       label: 'Sandbox',
       description: 'Obtener un sandbox Box y ejecutar código',
+    },
+    schedule_plugin_tools: {
+      label: 'Herramientas de plugins para tareas programadas',
+      description:
+        'Permite a los agentes programados usar las herramientas elegidas explícitamente de los plugins indicados. Cada herramienta se ejecuta con los permisos de su plugin.',
+    },
+    schedule_sandbox: {
+      label: 'Herramientas de sandbox para tareas programadas',
+      description:
+        'Permite al plugin programar agentes que ejecuten comandos o gestionen archivos con herramientas autorizadas en un sandbox aislado. El plugin no obtiene acceso directo al sandbox.',
     },
     plugin_read: {
       label: 'Leer plugins',

@@ -65,6 +65,11 @@ const OUTPUTS: Record<string, Record<string, ValueInfo>> = {
   knowledge: { chunks: { type: 'list' } },
   history: { messages: { type: 'list' }, count: { type: 'number' } },
   tts: { voice: { type: 'voice' } },
+  convert: {
+    images: { type: 'list' },
+    width: { type: 'number' },
+    height: { type: 'number' },
+  },
   reply: { sent: { type: 'boolean' } },
   send: { sent: { type: 'boolean' } },
   ask: { answered: { type: 'boolean' } },

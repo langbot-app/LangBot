@@ -28,7 +28,7 @@ from ..schedule.spi import ErrorBucket, ScheduledExecutionContext, ScheduledExec
 from .schedule_delivery import ScheduleDeliveryError, ScheduleDeliveryService
 
 # Platform tools that send a message on the Agent's own initiative.
-_SEND_TOOLS = frozenset({'send_message', 'event_reply', 'reply_message'})
+_SEND_TOOLS = frozenset({'platform_send_message', 'send_message', 'event_reply', 'reply_message'})
 
 
 @dataclasses.dataclass
@@ -47,19 +47,32 @@ class _Skip(Exception):
         self.bucket = bucket
 
 
+def _content_text(content: typing.Any) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return ''.join(getattr(part, 'text', '') or '' for part in content if getattr(part, 'type', '') == 'text')
+    return ''
+
+
 def _final_text(items: list[typing.Any]) -> str:
-    """The last complete assistant answer of a run."""
+    """The last complete assistant answer of a run.
+
+    Streaming Runners such as Dify, Coze, n8n and Tbox never emit
+    ``message.completed``; their answer is the final ``message.delta`` snapshot.
+    """
+    final_chunk = None
     for item in reversed(items):
         if isinstance(item, provider_message.MessageChunk):
+            if final_chunk is None and item.is_final and item.role == 'assistant' and not item.tool_calls:
+                final_chunk = item
             continue
         if isinstance(item, provider_message.Message) and item.role == 'assistant' and not item.tool_calls:
-            content = item.content
-            if isinstance(content, str):
-                return content
-            if isinstance(content, list):
-                return ''.join(
-                    getattr(part, 'text', '') or '' for part in content if getattr(part, 'type', '') == 'text'
-                )
+            return _content_text(item.content)
+    if final_chunk is not None:
+        if final_chunk.all_content is not None:
+            return final_chunk.all_content
+        return _content_text(final_chunk.content)
     return ''
 
 
@@ -288,6 +301,12 @@ class ConversationScheduledExecutor:
                 run_ids.append(str(result['run_id']))
             if result.get('type') == 'tool.call.started' and data.get('tool_name') in _SEND_TOOLS:
                 params = data.get('parameters') if isinstance(data.get('parameters'), dict) else {}
+                destination = event.delivery.reply_target or {}
+                if any(
+                    params.get(key, destination.get(key)) != destination.get(key)
+                    for key in ('target_type', 'target_id')
+                ):
+                    return
                 pending[str(data.get('tool_call_id') or '')] = str(params.get('text') or '')
             elif result.get('type') == 'tool.call.completed' and not data.get('error'):
                 text = pending.pop(str(data.get('tool_call_id') or ''), None)

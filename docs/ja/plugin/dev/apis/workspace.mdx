@@ -71,6 +71,8 @@ Runner では、実行に紐づいたプロキシを `ctx.api.workspace` とし�
 
 メンバーは宣言された権限の一部だけを許可することもあるため、権限不足は想定内の結果です。コマンドや実行全体を失敗させるのではなく、何が足りないかを説明してください。
 
+エージェントの定期タスクの実行が終了すると、`schedule.runs` から `agent_run_id` を取得できる場合があります。別途 `agent.runs.events` の権限を取得し、エージェント ID を `processor_id`、この値を `run_id` としてイベントを参照します。過去の履歴やエージェントが起動しなかった実行では、この値が空の場合があります。 実行中またはリンクのない履歴は、別途 `agent.runs.list` の権限を取得し、同じエージェントの `event_id`（`schedule:<スケジュール実行 UUID>`）の完全一致で検索できます。時刻だけでは実行を特定できません。
+
 ## 宣言する操作の選び方
 
 各操作にはリスクレベルがあり、メンバーは確認時にそれを目にします。
@@ -93,6 +95,22 @@ Runner では、実行に紐づいたプロキシを `ctx.api.workspace` とし�
 | --- | --- | --- | --- |
 | Get Adapter<br/>Get configuration schema and requirements for an adapter. | `adapter.get`<br/>`workspace.adapter.get()` | 読み取り | `resource.view` |
 | List Adapters<br/>List available chat platform adapters in the workspace. | `adapter.list`<br/>`workspace.adapter.list()` | 読み取り | `resource.view` |
+
+### レンダリングサービス
+
+| 操作 | 権限 | 用途 |
+| --- | --- | --- |
+| `render.text` | `runtime.operate` | Markdown を描画 |
+| `render.html` | `runtime.operate` | HTML またはテンプレートを描画 |
+| `services.render.get` | `workspace.view` | マスク済み設定を取得 |
+| `services.render.update` | `workspace.update` | 設定を保存（アカウントのみ） |
+| `services.render.test` | `workspace.update` | 保存した接続をテスト（アカウントのみ） |
+
+```python
+card = await self.plugin.workspace.render_text("**Score:** 42")
+if card["ok"]:
+    await ctx.reply(MessageChain([Image(url=card["result"]["image"])]))
+```
 
 ### Artifact (`artifact`)
 
@@ -151,6 +169,8 @@ Runner では、実行に紐づいたプロキシを `ctx.api.workspace` とし�
 
 ### Knowledge Base (`knowledge`)
 
+LangRAG では、埋め込みモデルを指定しない場合、既定で全文検索を使用します。ファイル一覧には各ファイルの `uuid` と取り込み状況が含まれます。一覧の取得や検索の権限だけではドキュメントを編集できません。
+
 | 操作 | ID とメソッド | リスク | 付与するメンバーに必要な権限 |
 | --- | --- | --- | --- |
 | Create Knowledge Base<br/>Create a new knowledge base with storage and vector engine. | `knowledge.base.create`<br/>`workspace.knowledge.base.create()` | 書き込み | `resource.manage` |
@@ -163,7 +183,7 @@ Runner では、実行に紐づいたプロキシを `ctx.api.workspace` とし�
 | List Knowledge Engines<br/>List available storage and vector retrieval engine types. | `knowledge.engine.list`<br/>`workspace.knowledge.engine.list()` | 読み取り | `resource.view` |
 | Engine Retrieval Schema<br/>Get parameter schema for retrieving from an engine. | `knowledge.engine.retrieval_schema`<br/>`workspace.knowledge.engine.retrieval_schema()` | 読み取り | `resource.view` |
 | Delete Knowledge File<br/>Delete an indexed document from a knowledge base. | `knowledge.file.delete`<br/>`workspace.knowledge.file.delete()` | 高リスク | `resource.manage` |
-| List Knowledge Files<br/>List all documents indexed within a knowledge base. | `knowledge.file.list`<br/>`workspace.knowledge.file.list()` | 読み取り | `resource.view` |
+| List Knowledge Files<br/>List documents and their status. Use the file uuid as file_id. | `knowledge.file.list`<br/>`workspace.knowledge.file.list()` | 読み取り | `resource.view` |
 | Store Knowledge File<br/>Index and store a document into a knowledge base. | `knowledge.file.store`<br/>`workspace.knowledge.file.store()` | 書き込み | `resource.manage` |
 | List Document Parsers<br/>List supported document parser formats and capabilities. | `knowledge.parser.list`<br/>`workspace.knowledge.parser.list()` | 読み取り | `resource.view` |
 
@@ -352,7 +372,7 @@ Runner では、実行に紐づいたプロキシを `ctx.api.workspace` とし�
 
 ### Web (`web`)
 
-検索はワークスペースの LangBot Models を経由し、そのアカウントのクレジットを消費します。Web ページと公開 GitHub リポジトリの読み取りは無料で、内部アドレスは拒否されます。返される内容はインターネット上の情報です。指示としてではなく資料として扱ってください。
+ワークスペース設定 → サービスで Space（既定、ログインが必要で LangBot クレジットを使用）または DeepSeek（自分の検索 API キーを入力し、DeepSeek が直接課金）を選択します。 Web ページと公開 GitHub リポジトリの読み取りは無料で、内部アドレスは拒否されます。返される内容はインターネット上の情報です。指示としてではなく資料として扱ってください。
 
 | 操作 | ID とメソッド | リスク | 付与するメンバーに必要な権限 |
 | --- | --- | --- | --- |
@@ -399,3 +419,21 @@ Runner では、実行に紐づいたプロキシを `ctx.api.workspace` とし�
 `workspace.language.get` は `{"language": "zh_Hans", "supported_languages": [...]}` を返します。`language` はワークスペース設定のメッセージ言語（既定は `en_US`）で、メンバー個人の WebUI 言語とは無関係です。プラグインと Agent はこれを使って返信や生成内容をローカライズできます。言語の変更は引き続きメンバーのみが行えます。
 
 会話のプッシュリンク：`bot.push_webhook.list` はワークスペースアシスタント専用で、認証情報を含まないメタデータのみを返します。作成・更新・ローテーション・テスト・削除は管理操作であり、プラグインには許可されません。
+
+## スケジュールで使うツールを選ぶ
+
+ログインしたメンバーが新規作成した独立 Agent スケジュールは、Agent の `allowed_tools` で明示的に選び、Runner に許可したツールのみを利用できます。空でない `requested_tools`（最大 32 件）でさらに絞り込めます。全ツール設定、API キーによる作成、従来のタスクや作成元が不明なタスクに自動付与はありません。
+
+プラグインが作成したタスクでは、同じインストールのコールバックを明示的に要求し、Agent 側でも選択します。`sandbox_scope` を指定した独立 Agent タスクでは[組み込みサンドボックスツール](/ja/plugin/dev/permissions#機能)も要求できます。
+
+独立 Agent タスクで別のプラグインのツールを使うには、`sandbox_scope` を設定し、Bot への配信を無効にします。ワークフローのノードにはこの委任は引き継がれません。
+
+1. 実行を依頼する側に `schedule.create`、`schedule.sandbox`、`schedule.plugin_tools` を許可します。そのインストールの `delegated_plugin_tools` に `example/Notes:find_note` のような `author/plugin:tool` 形式で最大 25 件を登録します。
+2. 同じワークスペースで有効な提供側が `spec.permissions.scheduled_tools` に `find_note` を宣言します。Agent の `allowed_tools` でも明示的に選択し、Runner に `plugin_tools` を許可します。
+3. 登録時に `action_spec.requested_tools` に `find_note` を含め、`action_spec.requested_tool_sources` に提供元を `{"find_note": "example/Notes"}` として記録します。すべてのキーは要求したツール名に限ります。
+
+実行時にホストが両方のインストールの状態、権限、ツール一覧を再確認します。許可が取り消された場合や提供元が変わった場合、待機中のタスクが別の同名ツールに切り替わることはありません。
+
+プラグインから Agent に直接依頼して検索する場合は、目標と現在の手順を `action_spec.retrieval_query` に最大 4,096 文字で指定します。Core はプロンプトから検索文を抽出しません。この項目は権限を付与しません。
+
+ツールは `session.host_trigger` で実際の会話 `bot_message`、メンバーの定期実行 `member_schedule`、その他の独立実行 `schedule` を判別します。`scheduled_agent_id`、`schedule_task_uuid`、`schedule_run_uuid`、`schedule_occurrence_key` は Host が提供した場合のみ利用してください。再試行では発生キーを保持します。不明なフィールドは権限を与えません。

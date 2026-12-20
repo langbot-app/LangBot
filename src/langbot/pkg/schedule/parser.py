@@ -40,7 +40,8 @@ def _parse_field(raw: str, index: int) -> frozenset[int]:
         if not item:
             raise ValueError('cron contains an empty list item')
         step = 1
-        if '/' in item:
+        has_step = '/' in item
+        if has_step:
             item, step_raw = item.split('/', 1)
             try:
                 step = int(step_raw)
@@ -52,13 +53,14 @@ def _parse_field(raw: str, index: int) -> frozenset[int]:
             start, end = low, high
         elif '-' in item:
             start_raw, end_raw = item.split('-', 1)
-            start = _field_value(start_raw, index)
             end = _field_value(end_raw, index)
+            start = _field_value(start_raw, index, range_end=end)
             if end < start:
                 raise ValueError('cron ranges must be ascending')
         else:
             start = _field_value(item, index)
-            end = start
+            # 5/15 starts at 5 and repeats to the end of the field, as cron does.
+            end = high if has_step else start
         if start < low or end > high:
             raise ValueError(f'cron value {start}-{end} outside {low}-{high}')
         values.update(range(start, end + 1, step))
@@ -68,11 +70,15 @@ def _parse_field(raw: str, index: int) -> frozenset[int]:
     return frozenset(values)
 
 
-def _field_value(raw: str, index: int) -> int:
+def _field_value(raw: str, index: int, *, range_end: int | None = None) -> int:
     token = raw.strip()
-    names = _NAME_FIELDS[index]
-    if token.upper() in names:
-        return names[token.upper()]
+    value = _NAME_FIELDS[index].get(token.upper())
+    if value is not None:
+        # A named Sunday can also mean 0 at the start of an ascending range.
+        # Keep 7 when the range already ends on 7 (SUN-SUN or SUN-7).
+        if index == 4 and value == 7 and range_end is not None and range_end < value:
+            return 0
+        return value
     try:
         return int(token)
     except ValueError as exc:
@@ -237,7 +243,9 @@ class ScheduleSpec:
         if self.schedule_type == 'interval':
             return after + dt.timedelta(seconds=self.interval_seconds)  # type: ignore[arg-type]
         zone = ZoneInfo(self.timezone)
-        local_after = after.replace(tzinfo=dt.timezone.utc).astimezone(zone).replace(tzinfo=None)
+        # Search in unshifted UTC so a pending occurrence is not skipped when its cron minute has passed.
+        jitter = dt.timedelta(seconds=_jitter(self.task_uuid, self.jitter_seconds))
+        local_after = (after - jitter).replace(tzinfo=dt.timezone.utc).astimezone(zone).replace(tzinfo=None)
         start = local_after.replace(second=0, microsecond=0) + dt.timedelta(minutes=1)
         assert self._cron is not None
         for candidate in self._cron.matching_minutes(start):
@@ -248,7 +256,7 @@ class ScheduleSpec:
                 if warning_sink is not None:
                     warning_sink.append(message)
             due = aware.astimezone(dt.timezone.utc).replace(tzinfo=None)
-            due += dt.timedelta(seconds=_jitter(self.task_uuid, self.jitter_seconds))
+            due += jitter
             if due > after:
                 return due
         raise ValueError('could not find a matching cron occurrence within search horizon')

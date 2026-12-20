@@ -36,6 +36,7 @@ import {
   PluginTombstoneSummary,
 } from '@/app/home/plugins/components/plugin-tombstone';
 
+import { uiLocale } from '@/i18n/locale';
 export default function PluginConfigPage() {
   const [searchParams] = useSearchParams();
   const detailId = searchParams.get('id');
@@ -337,7 +338,9 @@ function PluginListView() {
                   {debugInfo?.expires_at && (
                     <p className="text-xs text-muted-foreground pl-[58px]">
                       {t('plugins.debugKeyExpires', {
-                        time: new Date(debugInfo.expires_at).toLocaleString(),
+                        time: new Date(debugInfo.expires_at).toLocaleString(
+                          uiLocale(),
+                        ),
                       })}
                     </p>
                   )}
