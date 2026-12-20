@@ -58,6 +58,10 @@ class SlackMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
         for file in event.get('event', {}).get('files', []):
             url = file.get('url_private_download') or file.get('url_private')
             if not url:
+                # Slack Connect can deliver metadata before it exposes the file.
+                if file.get('file_access') == 'check_file_info':
+                    components.append(platform_message.Plain(text='[Slack Connect attachment unavailable]'))
+                    continue
                 raise ValueError('Slack attachment is missing its download URL')
             data, mime = await download_media(url, bot_token)
             mime = file.get('mimetype') or mime
