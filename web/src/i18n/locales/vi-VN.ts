@@ -2005,7 +2005,7 @@ const viVN = {
           whitelistEmpty: 'Danh sách trống: không trả lời ai',
           note: 'Ghi chú (không bắt buộc)',
           format:
-            'Định dạng: person_<id người dùng> cho chat riêng, group_<id nhóm> cho nhóm; person_* / group_* = mọi chat riêng / mọi nhóm.',
+            'Định dạng: person_<id người dùng> cho chat riêng, group_<id nhóm> cho nhóm. Mục này cũng gồm mọi chủ đề diễn đàn, chủ đề chat riêng và chuỗi bình luận kênh đã liên kết trong cuộc chat đó; thêm #<id chủ đề> để khớp một chủ đề. person_* / group_* = mọi chat riêng / mọi nhóm.',
         },
         ignore: {
           title: 'Tin nhắn bỏ qua',

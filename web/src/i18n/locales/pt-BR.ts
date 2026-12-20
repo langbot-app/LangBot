@@ -2047,7 +2047,7 @@ const ptBR = {
           whitelistEmpty: 'A lista está vazia: nenhum chat recebe respostas',
           note: 'Observação (opcional)',
           format:
-            'Formato do chat: person_<user id> para chats privados, group_<group id> para grupos; person_* / group_* correspondem a todos os chats privados / todos os grupos.',
+            'Formato do chat: person_<user id> para chats privados, group_<group id> para grupos. Essa entrada também cobre todos os tópicos de fórum, tópicos de chat privado e threads de comentários de canal vinculados desse chat; acrescente #<id do tópico> para um só. person_* / group_* correspondem a todos os chats privados / todos os grupos.',
         },
         ignore: {
           title: 'Mensagens ignoradas',

@@ -1892,7 +1892,7 @@ const zhHans = {
           whitelistEmpty: '名单为空，不会回复任何会话',
           note: '备注（可选）',
           format:
-            '会话格式：私聊 person_QQ号，群聊 group_群号；person_* / group_* 表示所有私聊 / 所有群聊。',
+            '会话格式：私聊 person_QQ号，群聊 group_群号。这两类条目也覆盖该会话的论坛话题、私聊话题和频道评论串；只匹配其中一个时加上 #<话题ID>。person_* / group_* 表示所有私聊 / 所有群聊。',
         },
         ignore: {
           title: '忽略的消息',

@@ -1890,7 +1890,7 @@ const zhHant = {
           whitelistEmpty: '名單為空，不會回覆任何會話',
           note: '備註（可選）',
           format:
-            '會話格式：私聊 person_帳號，群聊 group_群號；person_* / group_* 表示所有私聊 / 所有群聊。',
+            '會話格式：私聊 person_帳號，群聊 group_群號。這兩類項目也涵蓋該會話的論壇話題、私聊話題和頻道評論串；只匹配其中一個時加上 #<話題ID>。person_* / group_* 表示所有私聊 / 所有群聊。',
         },
         ignore: {
           title: '忽略的訊息',

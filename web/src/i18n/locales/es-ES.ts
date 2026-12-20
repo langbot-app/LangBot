@@ -2045,7 +2045,7 @@ const esES = {
           whitelistEmpty: 'La lista está vacía: ningún chat recibe respuesta',
           note: 'Nota (opcional)',
           format:
-            'Formato: person_<id de usuario> para chats privados, group_<id de grupo> para grupos; person_* / group_* = todos los privados / todos los grupos.',
+            'Formato: person_<id de usuario> para chats privados, group_<id de grupo> para grupos. Esa entrada también cubre todos los temas del foro, los temas del chat privado y los hilos de comentarios de canal vinculados de ese chat; añade #<id del tema> para uno solo. person_* / group_* = todos los privados / todos los grupos.',
         },
         ignore: {
           title: 'Mensajes ignorados',
