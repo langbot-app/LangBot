@@ -509,6 +509,19 @@ test("localized static search shards fit Cloudflare Pages and return localized r
     const results = await client.search("LangBot");
     assert.ok(results.length, `${locale}: expected LangBot search results`);
     for (const { url } of results) assert.match(url, new RegExp(`^/${locale}/`));
+    // Users paste error text from logs; troubleshooting entries deep in the
+    // page must still be reachable from search.
+    for (const error of [
+      "No API key is configured for this model provider",
+      "Insufficient credits to start cloud sandbox",
+      "not allow to access from your ip",
+    ]) {
+      const hits = await client.search(error);
+      assert.ok(
+        hits.some(({ url }) => url.startsWith(`/${locale}/insight/troubleshooting`)),
+        `${locale}: "${error}" should find the troubleshooting page`,
+      );
+    }
   }
   assert.deepEqual(requested, locales);
 });
