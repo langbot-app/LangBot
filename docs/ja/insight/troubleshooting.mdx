@@ -354,6 +354,24 @@ No available model for local-agent: the configured model is missing, deleted or 
 チャットの AI 設定を開き、利用できるモデルを選び直して保存します。
 
 
+### モデルから長時間応答がない（Action invoke_llm_stream call timed out）
+
+**エラーメッセージ**
+
+```text
+Agent runner plugin:langbot-team/LocalAgent/default execution failed: Action invoke_llm_stream call timed out
+```
+
+**原因**
+
+内蔵 Agent がストリーミングでモデルを呼び出すとき、モデルから 120 秒間続けて何も返ってこないとリクエストを打ち切ります。CPU で動かしている、GPU メモリが足りない、初回ロード中といったローカルの小型モデル（Ollama、LM Studio など）でよく起こります。モデルサービスの待ち行列や過負荷、ネットワークプロキシの停止が原因のこともあります。
+
+**対処方法**
+
+- モデルサービスのあるマシンから直接リクエストを送り、数十秒以内に出力が始まるか確認します。ローカルモデルは事前にロードしておくか、より小さい・量子化の強いモデルに切り替えます。
+- 「モデル」ページでより速いモデルに切り替えるか、チャットの AI 設定で「Advanced Settings」をオンにし、「History Fetch Limit」を下げて 1 回のリクエストを短くします。
+- サードパーティの中継サービスやプロキシを使う場合は、ストリーミングに対応しているか、モデル提供元とのネットワークに問題がないか確認します。詳しくは[モデル設定](/ja/usage/models/readme)を参照してください。
+
 ### 入力がモデル提供元のコンテンツ審査でブロックされる
 
 #### 症状
@@ -423,6 +441,24 @@ Agent runner not found: plugin:langbot-team/LocalAgent/default. The Runner plugi
 
 「プラグイン」ページで、エラーに出ているプラグインをインストール（または再インストール）してから再試行します。インストールに失敗する場合は、インストールタスクのエラーとプラグインランタイムのログを確認してください。
 
+### プラグインの権限が付与されていない（Plugin capability has not been granted）
+
+**エラーメッセージ**
+
+```text
+Agent runner plugin:langbot-team/LocalAgent/default execution failed: ActionCallError: Plugin capability has not been granted: models.invoke. Grant it under Plugin permissions on the Plugins page.
+```
+
+古いバージョンでは後ろの能力名がありません：`Plugin capability has not been granted`。
+
+**原因**
+
+プラグインに必要な能力（モデルを呼び出す `models.invoke`、ナレッジベースを読む `knowledge.read` など）が付与されていないか、メンバーによって取り消されています。アップグレード後にプラグインが新しい能力を申請し、まだ誰も確認していない場合にも発生します。Runner のほか、LongTermMemory などのプラグインもモデル呼び出し時に同じエラーを出します。
+
+**対処方法**
+
+「プラグイン」ページでエラーに出ているプラグインを開き、「プラグイン権限」の「確認」をクリックし、必要な能力を選んで「許可」をクリックします。許可できるのはワークスペースメンバーのアカウントだけで、API キーは既存の許可を取り消すことしかできません。各能力の意味は[プラグイン権限](/ja/plugin/dev/permissions)を参照してください。
+
 ### Claude Code / Codex のコマンドが見つかりません（command not found: claude / codex）
 
 **エラー**
@@ -461,6 +497,24 @@ Dify API error: 401 - {"code":"unauthorized","message":"Access token is invalid"
 - Dify アプリの「API アクセス」ページで API キーを再発行し、Runner 設定に入力します。詳しくは [Dify](/ja/usage/pipelines/dify) を参照してください。
 
 ## ボットプラットフォーム
+
+### QQ 公式ボットがグループで自分からメッセージを送れない（群聊主动消息需要群主在群机器人资料卡中打开"机器人主动在群聊内发言"开关）
+
+**エラーメッセージ**
+
+```text
+Exception: {'message': '消息发送失败，群聊主动消息需要群主在群机器人资料卡中打开"机器人主动在群聊内发言"开关', 'code': 40034105, 'err_code': 40034105, ...}
+```
+
+QQ はこのメッセージを中国語でのみ返します。「送信失敗。グループへの能動的なメッセージには、グループのオーナーがボットのプロフィールカードで『ボットがグループで自発的に発言する』をオンにする必要があります」という意味です。
+
+**原因**
+
+QQ オープンプラットフォームは、グループメッセージへの直接の返信ではない送信をすべて能動的なメッセージとして扱います。定期タスクのプッシュ、ワークフローの送信ステップ、1 つの回答を複数のメッセージに分けて送るプラグインなどが該当します。グループのオーナーがボットの「机器人主动在群聊内发言」スイッチをオンにしていないと、QQ はこれらを拒否します。
+
+**対処方法**
+
+グループのオーナーに、QQ グループでボットのプロフィールカードを開き「机器人主动在群聊内发言」をオンにしてもらってから再試行します。返信を分割して送るプラグインが原因の場合は、このボットでそのプラグインをオフにし、回答を 1 通の返信として送ることもできます。詳しくは [QQ 公式ボット](/ja/usage/platforms/qq/official_webhook)と[能動メッセージ](/ja/usage/platforms/proactive-messages)を参照してください。
 
 ### WeCom 60020: not allow to access from your ip
 

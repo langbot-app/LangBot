@@ -354,6 +354,24 @@ No available model for local-agent: the configured model is missing, deleted or 
 打开该聊天的 AI 设置，重新选择一个可用的模型后保存。
 
 
+### 模型长时间没有返回内容（Action invoke_llm_stream call timed out）
+
+**报错信息**
+
+```text
+Agent runner plugin:langbot-team/LocalAgent/default execution failed: Action invoke_llm_stream call timed out
+```
+
+**原因**
+
+内置 Agent 以流式方式调用模型时，如果连续 120 秒没有收到模型返回的任何内容，就会结束这次请求。常见于本地部署的小模型（如 Ollama、LM Studio）在 CPU 上运行、显存不足或首次加载模型，也可能是模型服务排队、过载，或者网络代理卡住。
+
+**处理方式**
+
+- 在模型服务所在的机器上直接发一次请求，确认它能在几十秒内开始输出。本地模型可以先预加载，或换用更小、量化程度更高的模型。
+- 在「模型」页面换用响应更快的模型，或在聊天的 AI 设置里打开「高级设置」，调低「历史消息拉取数量」，缩短单次请求的上下文。
+- 使用第三方中转或代理时，确认它支持流式输出，并检查它和模型服务商之间的网络。详见[模型配置](/zh/usage/models/readme)。
+
 ### 输入被模型服务商的内容审核拦截
 
 #### 症状
@@ -423,6 +441,24 @@ Agent runner not found: plugin:langbot-team/LocalAgent/default. The Runner plugi
 
 到「插件」页面安装（或重新安装）报错中提到的插件，安装完成后重试。如果安装失败，查看安装任务的报错和插件运行时日志。
 
+### 插件权限未授予（Plugin capability has not been granted）
+
+**报错信息**
+
+```text
+Agent runner plugin:langbot-team/LocalAgent/default execution failed: ActionCallError: Plugin capability has not been granted: models.invoke. Grant it under Plugin permissions on the Plugins page.
+```
+
+较早版本的报错不带后面的能力名：`Plugin capability has not been granted`。
+
+**原因**
+
+插件需要的某项能力（例如 `models.invoke` 调用模型、`knowledge.read` 读取知识库）没有被授予，或者被成员撤销了。插件升级后申请了新的能力、但还没有人确认时，也会出现这个报错。除了 Runner，LongTermMemory 等插件调用模型时也会报同样的错误。
+
+**处理方式**
+
+到「插件」页面打开报错中提到的插件，在「插件权限」里点击「审阅」，勾选需要的能力后点击「授权」。只有工作区成员账号可以授权，API Key 只能撤销已有授权。各项能力的含义见[插件权限](/zh/plugin/dev/permissions)。
+
 ### 找不到 Claude Code / Codex 命令（command not found: claude / codex）
 
 **报错信息**
@@ -461,6 +497,22 @@ Dify API error: 401 - {"code":"unauthorized","message":"Access token is invalid"
 - 在 Dify 应用的「访问 API」页面重新生成 API Key 并填入 Runner 配置。详见 [Dify](/zh/usage/pipelines/dify)。
 
 ## 机器人平台
+
+### QQ 官方机器人无法在群里主动发消息（群聊主动消息需要群主在群机器人资料卡中打开"机器人主动在群聊内发言"开关）
+
+**报错信息**
+
+```text
+Exception: {'message': '消息发送失败，群聊主动消息需要群主在群机器人资料卡中打开"机器人主动在群聊内发言"开关', 'code': 40034105, 'err_code': 40034105, ...}
+```
+
+**原因**
+
+QQ 开放平台把不是直接回复某条群消息的发送都算作主动消息，例如定时任务推送、工作流的发送步骤，以及插件把一条回复拆成多条分开发送。群主没有在群里打开机器人的「机器人主动在群聊内发言」开关时，这些消息会被 QQ 拒绝。
+
+**处理方式**
+
+请群主在 QQ 群里打开机器人的资料卡，开启「机器人主动在群聊内发言」开关后重试。如果是插件分段发送导致的，也可以在这个机器人上停用该插件，让回复作为一条消息直接回复用户。详见 [QQ 官方机器人](/zh/usage/platforms/qq/official)和[主动消息](/zh/usage/platforms/proactive-messages)。
 
 ### 企业微信 60020：not allow to access from your ip
 
