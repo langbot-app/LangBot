@@ -131,6 +131,25 @@ def test_split_closes_and_reopens_code_fences():
     assert body_lines == code.split('\n')
 
 
+def test_split_one_line_code_block_does_not_open_a_fence():
+    text = '```pip install langbot```\n' + long_reply(4000)
+    chunks = split_discord_text(text)
+    # Plain text stays plain: no fence is closed or reopened around it.
+    assert '\n'.join(chunks) == text
+
+    code = '\n'.join(f'print({i})' for i in range(400))
+    text = '```pip install langbot```\n```python\n' + code + '\n```'
+    chunks = split_discord_text(text)
+    assert len(chunks) > 1
+    assert chunks[0].startswith('```pip install langbot```\n```python\n')
+    for chunk in chunks[1:]:
+        assert chunk.startswith('```python\nprint(')
+    for chunk in chunks[:-1]:
+        assert chunk.endswith('\n```')
+    body_lines = [line for chunk in chunks for line in chunk.split('\n') if line.startswith('print(')]
+    assert body_lines == code.split('\n')
+
+
 def test_split_outside_code_fence_does_not_add_fences():
     text = '```\nshort\n```\n' + long_reply(4000)
     chunks = split_discord_text(text)
