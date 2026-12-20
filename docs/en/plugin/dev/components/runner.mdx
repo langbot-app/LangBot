@@ -36,6 +36,8 @@ Use `ctx.api` inside `run(ctx)` to call the Host. For an external agent that sup
 
 For a text-only client, process native commands and attachments first, then pass `ctx.get_turn_input()` once. If you have already prepared text, pass it to `ctx.get_turn_input(text)`. This includes task data and turn references. Structured Runners use `ctx.get_scheduled_task()` and `await ctx.get_prompt()` instead. These methods require `langbot-plugin>=0.7.37,<0.8`. Use Core, the Plugin Runtime and the development SDK from this checkout. The Runtime checks the SDK requirement before loading the Runner. The `lbp` Runner generator adds the requirement to `requirements.txt`. Add it manually when updating an existing Runner.
 
+For a workflow field that requires literal text, call `turn = ctx.get_provider_input()` and send `turn.text`. This uses the Host-validated assignment, preserves explicit text and leaves ordinary chat formatting intact. Parse chat commands only when `turn.allow_commands` is true. For legacy sessions, scope `turn.legacy_session_id` to the installation and report a configuration error if the identifier is missing. Requires `langbot-plugin>=0.7.37,<0.8`.
+
 ```python
 from langbot_plugin.api.agent_tools import AgentRunMCPAccess
 

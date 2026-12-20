@@ -38,7 +38,6 @@ from pkg.dify_client import (
     process_thinking_content,
 )
 from pkg.http_limits import MAX_STREAM_BUDGET_MB
-from pkg.scheduled_input import scheduled_input, scheduled_session
 from pkg.scoped_identity import scoped_identity
 
 try:
@@ -600,12 +599,7 @@ class DefaultRunner(Runner):
         if source not in ("sender", "legacy-session"):
             raise DifyConfigError("user-id-source is invalid", code="dify.config_invalid")
         if source == "legacy-session":
-            conversation = ctx.conversation
-            if conversation and conversation.launcher_type in ("group", "person"):
-                launcher_id = conversation.launcher_id
-                if isinstance(launcher_id, str) and launcher_id:
-                    return scoped_identity(self, ctx, f"{conversation.launcher_type}_{launcher_id}")
-            if session := scheduled_session(ctx):
+            if session := ctx.get_provider_input().legacy_session_id:
                 return scoped_identity(self, ctx, session)
             raise DifyConfigError("user-id-source requires trusted Host identity", code="dify.identity_unavailable")
         shared_group = _shared_group_session(ctx)
@@ -857,7 +851,7 @@ class DefaultRunner(Runner):
 
     def _get_input_text(self, ctx: RunnerContext, base_prompt: str) -> str:
         """Get text input, fallback to base_prompt if empty."""
-        text = scheduled_input(ctx) or ctx.input.to_text()
+        text = ctx.get_provider_input().text
         if not text:
             return base_prompt
         return text

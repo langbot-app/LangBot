@@ -1,4 +1,4 @@
-# Shared runtime candidate (SDK >=0.7.4)
+# Shared runtime candidate
 
 This source declares the SDK shared-runtime contract. That declaration is not a
 certificate or a claim of live vendor acceptance. Exact archives require a separate

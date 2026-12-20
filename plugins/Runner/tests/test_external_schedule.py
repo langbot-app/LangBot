@@ -10,7 +10,8 @@ from tests.test_coding_schedule_input import scheduled
 from tests.test_native_parity_external import contents, ctx, kind, load_runner
 from tests.test_self_hosted_file_exchange import AGENT, CONFIG, REPLY, SESSION, Vendor
 
-INSTRUCTION = "汇总今天的工单"
+# A command prefix and issue key in an assignment are data, even for Multica.
+INSTRUCTION = "/multica status\n汇总今天的工单 LB-42  "
 PINNED = "MCP resource context selected by LangBot host:\npinned resource"
 CLIENTS = {
     "dify": ("AsyncDifyClient", {"base-prompt": "file fallback"}),
@@ -41,6 +42,8 @@ def turn(request, tmp_path):
         context.event.data["instruction"] = "unrelated event data"
         return context, request.param
     context = conversation_task(tmp_path)
+    context.context.scheduled_task = context.get_scheduled_task()
+    context.event.data["instruction"] = "stale event data"
     if request.param == "pinned":
         context.input.contents = [ContentElement.from_text(PINNED)]
     return context, request.param
@@ -50,10 +53,24 @@ def assert_turn_text(text, mode):
     if mode == "chat":
         assert text == "ordinary chat"
         return
-    # Older SDKs may send plain text. Newer SDKs can wrap task data in a JSON prompt.
-    assert text.count(INSTRUCTION) == 1
-    assert text.count("pinned resource") == int(mode == "pinned")
+    expected = INSTRUCTION + "\n\n" + PINNED if mode == "pinned" else INSTRUCTION
+    assert text == expected, "literal provider input differs from the assignment"
     assert "private-task-id" not in text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider", [*CLIENTS, "deerflow", "langflow", "weknora", "multica"])
+async def test_host_denial_precedes_plugin_and_provider_side_effects(tmp_path, monkeypatch, provider):
+    context = conversation_task(tmp_path)
+    context.context.scheduled_task = None
+    context.input.text = "must not be submitted"
+    context.config["base-prompt"] = "must not be used"
+    with load_runner(provider + "-agent") as (_, runner):
+        monkeypatch.setattr(runner, "run", lambda *_: pytest.fail("rejected assignment reached plugin code"))
+        (result,) = [frame async for frame in runner.invoke(context)]
+    assert kind(result) == "run.failed"
+    assert result.data["code"] == "runner.invalid_schedule"
+    assert result.data["retryable"] is False
 
 
 async def run_client(monkeypatch, provider, context, **config):
@@ -142,17 +159,20 @@ async def test_provider_input(turn, monkeypatch, provider, mode):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("provider", ["dify", "coze", "n8n"])
-@pytest.mark.parametrize("scope", ["person", "group", "missing", "ordinary"])
+@pytest.mark.parametrize("scope", ["person", "group", "missing", "ordinary", "isolated"])
 async def test_legacy_session_identity(monkeypatch, tmp_path, provider, scope):
     # No launcher on a timed turn. Only a scheduled conversation can use its frozen target.
     context = conversation_task(tmp_path, scope)
     if scope == "missing":
         context.delivery.reply_target = None
+    elif scope == "isolated":
+        context.event.data["task_mode"] = "isolated"
+        context.delivery.reply_target = {"target_type": "group", "target_id": "42"}
     elif scope == "ordinary":
         context = ctx()
         context.delivery.reply_target = {"target_type": "group", "target_id": "42"}
     requests, events = await run_client(monkeypatch, provider, context, **{"user-id-source": "legacy-session"})
-    if scope in ("missing", "ordinary"):
+    if scope in ("missing", "ordinary", "isolated"):
         assert requests == []
         assert kind(events[-1]) == "run.failed"
         assert events[-1].data["code"] == f"{provider}.identity_unavailable"
@@ -191,7 +211,10 @@ async def test_self_hosted_input(monkeypatch, provider, turn):
         return original(*args, **kwargs)
 
     monkeypatch.setattr(httpx, "AsyncClient", client)
-    with load_runner(provider + "-agent") as (_, runner):
+    with load_runner(provider + "-agent") as (module, runner):
+        if provider == "multica" and turn_type != "chat":
+            monkeypatch.setattr(module, "_parse_command", lambda *_: pytest.fail("assignment parsed as a command"))
+            monkeypatch.setattr(runner, "_issue_cards", lambda *_: pytest.fail("assignment triggered issue lookup"))
         runner.bind_runtime(plugin_runtime_handler=None)
         events = [event async for event in runner.run(context)]
 
@@ -205,32 +228,3 @@ async def test_self_hosted_input(monkeypatch, provider, turn):
         key = {"multica": "content", "weknora": "query", "langflow": "input_value"}[provider]
         assert_turn_text(payload[key], turn_type)
     assert contents(events) == [REPLY]
-
-
-@pytest.mark.parametrize("provider", [*CLIENTS, "deerflow", "langflow", "weknora", "multica"])
-def test_scheduled_input_respects_host_projection(tmp_path, provider):
-    context = conversation_task(tmp_path)
-    with load_runner(provider + "-agent") as (module, _):
-        context.event.event_id = "schedule:another-attempt"
-        assert module.scheduled_input(context) is None
-        context.event.event_id = "schedule:job"
-        assert module.scheduled_input(context) == INSTRUCTION
-
-        if hasattr(context, "get_scheduled_task"):
-            # The validated Host projection wins even if a stale raw event is still present.
-            task = context.get_scheduled_task()
-            context.context.scheduled_task = task.model_copy(update={"instruction": "from Host"})
-            assert module.scheduled_input(context) == "from Host"
-            context.context.scheduled_task = None
-            assert module.scheduled_input(context) is None
-            if provider in ("dify", "coze", "n8n"):
-                assert module.scheduled_session(context) is None
-
-
-@pytest.mark.parametrize("provider", ["dify", "coze", "n8n"])
-def test_isolated_task_has_no_legacy_chat_identity(tmp_path, provider):
-    context = conversation_task(tmp_path)
-    context.event.data["task_mode"] = "isolated"
-    with load_runner(provider + "-agent") as (module, _):
-        assert module.scheduled_input(context) == INSTRUCTION
-        assert module.scheduled_session(context) is None

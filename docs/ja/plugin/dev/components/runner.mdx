@@ -36,6 +36,8 @@ Agent でこの Runner とモデルを選び、短い質問を送ります。テ
 
 テキスト入力だけを使う場合は、コマンドと添付ファイルを先に処理し、`ctx.get_turn_input()` を一度呼び出します。加工した文があれば `ctx.get_turn_input(text)` を使います。タスクと今回の参考情報が含まれます。構造化 Runner は `ctx.get_scheduled_task()` と `await ctx.get_prompt()` を使い、同じテキストを追加しません。両方のメソッドに `langbot-plugin>=0.7.37,<0.8` が必要です。Core、Plugin Runtime、開発版 SDK は同じチェックアウトのものを使ってください。Runtime は Runner の読み込み前に SDK のバージョンを確認します。`lbp` で Runner を生成すると、この依存関係が `requirements.txt` に追加されます。既存の Runner を更新する場合は手動で追加します。
 
+外部ワークフローに入力の原文を渡す場合は、`turn = ctx.get_provider_input()` を呼び出して `turn.text` を送ります。Host が検証したタスクを使い、明示された入力や通常のチャットの書式を維持します。`turn.allow_commands` が真の場合のみチャットコマンドを解析します。従来のセッションでは `turn.legacy_session_id` をインストール単位で分離し、識別子がなければ設定エラーを返します。`langbot-plugin>=0.7.37,<0.8` が必要です。
+
 ```python
 from langbot_plugin.api.agent_tools import AgentRunMCPAccess
 

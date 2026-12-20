@@ -25,7 +25,6 @@ from pkg.dashscope_client import (
     extract_references_from_chunk,
     replace_references,
 )
-from pkg.scheduled_input import scheduled_input
 
 logger = logging.getLogger(__name__)
 
@@ -255,7 +254,7 @@ class DefaultRunner(Runner):
 
     def _get_input_text(self, ctx: RunnerContext) -> str:
         """Get text input from context."""
-        return scheduled_input(ctx) or ctx.input.to_text()
+        return ctx.get_provider_input().text
 
     def _get_biz_params(self, ctx: RunnerContext) -> dict[str, typing.Any]:
         """Get business parameters for workflow from adapter params."""

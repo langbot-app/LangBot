@@ -36,6 +36,8 @@ lbp comp Runner
 
 文本客户端先处理原生命令和附件，再调用一次 `ctx.get_turn_input()`。已有处理过的文本时用 `ctx.get_turn_input(text)`，其中已包含任务数据和本轮参考资料。结构化 Runner 通过 `ctx.get_scheduled_task()` 和 `await ctx.get_prompt()` 读取，不再拼接这份文本。这两个方法需要 `langbot-plugin>=0.7.37,<0.8`。联调时使用同一工作树的 Core、插件运行时和开发版 SDK。运行时在加载 Runner 前检查 SDK 版本。用 `lbp` 生成 Runner 时会自动将该依赖写入 `requirements.txt`。升级已有 Runner 时请自行更新依赖。
 
+外部工作流需要输入原文时，调用 `turn = ctx.get_provider_input()`，把 `turn.text` 传给服务。此方法使用 Host 已校验的任务，保留显式文本和普通消息的格式，不额外拼接提示词。仅在 `turn.allow_commands` 为真时解析聊天命令。兼容旧会话时使用 `turn.legacy_session_id`，再按插件安装范围隔离。缺少标识时请报告配置错误。需要 `langbot-plugin>=0.7.37,<0.8`。
+
 ```python
 from langbot_plugin.api.agent_tools import AgentRunMCPAccess
 
