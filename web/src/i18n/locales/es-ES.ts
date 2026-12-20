@@ -5608,23 +5608,24 @@ const esES = {
     },
     platform: {
       title: 'Selecciona una plataforma',
-      description:
-        'Elige la plataforma de mensajería a la que se conectará tu Bot.',
+      search: 'Buscar plataformas',
     },
     botConfig: {
       title: 'Configura tu Bot',
-      description:
-        'Configura tu Bot y verifica que funcione antes de continuar.',
       saveBot: 'Guardar y activar Bot',
       resaveBot: 'Volver a guardar configuración',
-      botSaved:
-        'Configuración del Bot guardada y activada. Consulta los registros para verificar la conexión.',
+      testConnection: 'Probar la conexión',
+      beforeTest:
+        'Guarda y activa el bot. Luego envíale un mensaje para comprobar la conexión.',
+      checkSettings:
+        'Se ha producido un error. Revisa la configuración o abre los registros de abajo.',
+      awaitingTest: 'Esperando un mensaje',
       waitingForMessage:
         'El Bot está activado. Envíale un mensaje desde tu plataforma de mensajería para continuar.',
       messageReceived:
         'El Bot recibió un mensaje. Puedes continuar al siguiente paso.',
       messageReceivedLocalAccountWarning:
-        'La conexión del Bot está configurada correctamente y recibió un mensaje. Como no has iniciado sesión con una cuenta de LangBot, las llamadas al modelo pueden fallar; continúa al siguiente paso para añadir tu propio modelo.',
+        'Sin iniciar sesión en LangBot, es posible que el bot no responda. Puedes añadir tu propio modelo en el siguiente paso.',
       pageBotPreviewFailed:
         'No se pudo cargar el chat de prueba. Guarda la configuración de nuevo para reintentar.',
       pageBotTestPrompt:
@@ -5642,9 +5643,6 @@ const esES = {
       httpTestMissingSecret:
         'Introduce un secreto de firma entrante y guarda primero la configuración.',
       httpTestFailed: 'No se pudo enviar el mensaje de prueba: {{error}}',
-      logsTitle: 'Registros del Bot',
-      logsDescription:
-        'Monitorea la actividad del Bot para verificar que la conexión con la plataforma funcione.',
     },
     aiEngine: {
       defaultModelUnavailable:
@@ -5655,17 +5653,11 @@ const esES = {
       title: 'Configura el motor de IA',
       description:
         'Elige el motor de IA que impulsará la inteligencia de tu Bot.',
-      optionalDescription:
-        'La IA ya está configurada. Puedes usarla o cambiar la conexión.',
       externalTitle: 'Conectar un Agent de una plataforma externa',
-      externalDescription:
-        'Conecta Dify, n8n, Coze u otro Agent externo mediante un plugin Runner.',
+      externalDescription: 'Conecta Dify, n8n, Coze u otra plataforma',
       ownModelTitle: 'Usar mi propio modelo',
-      ownModelDescription:
-        'Añade un proveedor y luego escanea o introduce manualmente un modelo para completar la configuración.',
+      ownModelDescription: 'Añade un proveedor y elige un modelo',
       ownModelSetupTitle: 'Añade tu propio modelo',
-      ownModelSetupDescription:
-        'Añade un proveedor de modelos. Los modelos de chat se detectan automáticamente, o puedes introducir un ID de modelo manualmente.',
       addProviderTitle: 'Añadir proveedor',
       addProviderDescription:
         'Introduce los datos del proveedor y la clave de API usados para conectar y detectar modelos.',
@@ -5692,8 +5684,7 @@ const esES = {
       editProvider: 'Editar proveedor',
       rescanModels: 'Volver a detectar modelos',
       moreFeaturesTitle: 'Usar la configuración predeterminada',
-      moreFeaturesDescription:
-        'Usa Local Agent y el modelo recomendado. Podrás añadir herramientas y bases de conocimiento después.',
+      moreFeaturesDescription: 'Agente integrado y modelo recomendado',
       runnerDescription:
         'Selecciona un Runner para el Agent externo y configura su conexión.',
       backToChoices: 'Volver a las opciones',
@@ -5738,7 +5729,6 @@ const esES = {
       backToWorkbench: 'Volver al panel de trabajo',
     },
     scenario: {
-      pickHint: 'Elige un escenario para ver qué configura por ti',
       profile: {
         who: 'Quién puede hablarle',
         where: 'Dónde responde',
@@ -5758,8 +5748,6 @@ const esES = {
         web: 'Búsqueda web',
       },
       title: '¿Qué debe hacer tu bot?',
-      description:
-        'Elige el uso más parecido. LangBot configura a quién responde, dónde responde y qué puede hacer. Puedes cambiarlo todo después.',
       loadError: 'No se pudieron cargar los escenarios.',
       chatPerson: 'Chat privado',
       chatGroup: 'Chat de grupo',
@@ -5767,33 +5755,21 @@ const esES = {
       customDescription:
         'Conecta solo la plataforma y un modelo. Define después las reglas de respuesta y los permisos.',
       ownerHintTitle: 'Escribe al bot en privado desde tu propia cuenta',
-      ownerHintDescription:
-        'Un asistente personal solo habla con su propietario. Tras guardar, envía un mensaje privado al bot desde tu cuenta. LangBot tomará ese chat como el del propietario.',
       setupTitle: 'Configurar {{scenario}}',
-      setupDescription:
-        'Responde algunas preguntas. El panel de la derecha muestra lo que LangBot cambiará. Aplica cuando esté correcto.',
       optional: ' (opcional)',
       ownerLabel: 'Propietario',
-      ownerHint:
-        'Se selecciona a quien escribió al bot en privado por última vez. Solo el propietario puede hablar con él.',
       ownerEmpty:
         'Aún no hay mensajes privados. Escribe primero al bot desde tu cuenta o introduce person_<tu ID de usuario>.',
       ownerPlaceholder: 'Elige tu chat privado',
       groupsLabel: 'Responder solo en estos grupos',
-      groupsHint:
-        'Déjalo vacío para permitir todos los grupos (al mencionarlo con @). Si eliges grupos, solo responde en ellos y ya no en chats privados.',
       groupsAdd: 'Añadir grupo',
       knowledgeLabel: 'Bases de conocimiento',
       knowledgeEmpty:
-        'Aún no hay bases de conocimiento. Omite este paso y vincula una después desde la página de Conocimiento.',
-      knowledgeRecommended:
-        'Elige una base de conocimiento para que responda con tu propio material.',
+        'Aún no hay bases de conocimiento. Puedes vincular una más tarde.',
       noQuestions: 'Este escenario no necesita información adicional.',
       previewTitle: 'Qué cambiará',
-      previewIncomplete:
-        'Completa los campos obligatorios para ver los cambios aquí.',
       dangerAcknowledge:
-        'Entiendo que el asistente personal puede cambiar y eliminar recursos de LangBot (como bots, procesadores y bases de conocimiento) cuando se lo pida, y que solo yo puedo hablar con él.',
+        'Entiendo que puede cambiar y eliminar recursos de LangBot cuando se lo pida.',
       apply: 'Aplicar',
       applyError: 'No se pudo aplicar el escenario',
       doneDescription:
@@ -5816,23 +5792,15 @@ const esES = {
       },
     },
     onboarding: {
-      askTitle:
-        '¿No sabes por dónde empezar? Deja que el asistente lo configure',
-      askDescription:
-        'Cuéntale dónde debe estar el bot y para qué lo quieres. El asistente lo crea y configura paso a paso.',
       askButton: 'Configurar con el asistente',
       setupRequest:
         'Es la primera vez que uso LangBot y quiero conectar un bot de chat. Primero pregúntame qué plataforma quiero usar y para qué es el bot; después ayúdame paso a paso a crear el bot y configurar sus respuestas.',
       nextTitle: 'Qué hacer ahora',
       refineTitle: 'Mejora tu bot con el asistente',
-      refineDescription:
-        'Revisa el bot que acabas de conectar y añade un prompt de personalidad, una base de conocimiento o reglas de respuesta.',
       refineButton: 'Abrir el asistente',
       refineRequest:
         'Acabo de conectar este bot con el inicio rápido. Revisa su configuración, dime qué puedo mejorar (por ejemplo, un prompt de personalidad, una base de conocimiento o un flujo de trabajo automatizado) y ayúdame con el primer paso.',
       templatesTitle: 'Empieza con una plantilla',
-      templatesDescription:
-        'Flujos de trabajo listos compartidos por la comunidad. Elige uno para abrirlo en el editor.',
       browseTemplates: 'Ver todas las plantillas',
     },
   },

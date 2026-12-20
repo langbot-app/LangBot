@@ -56,15 +56,17 @@ export function readProfile(
   const onboarding = preview.pipeline_config?.onboarding as
     { knowledge_only?: boolean } | undefined;
   const dangerous = preview.summary?.find((item) => item.kind === 'dangerous');
+  const who = scenario.requires.owner_binding
+    ? ('owner' as const)
+    : groups.length > 0 ||
+        (access?.mode === 'whitelist' && (access.whitelist?.length ?? 0) > 0)
+      ? ('groups' as const)
+      : ('everyone' as const);
   return {
-    who: scenario.requires.owner_binding
-      ? ('owner' as const)
-      : groups.length > 0 ||
-          (access?.mode === 'whitelist' && (access.whitelist?.length ?? 0) > 0)
-        ? ('groups' as const)
-        : ('everyone' as const),
+    who,
     groupCount: groups.length || access?.whitelist?.length || 0,
-    person: scenario.chat_types.includes('person'),
+    // A group allowlist admits those groups only, so private chats go quiet.
+    person: scenario.chat_types.includes('person') && who !== 'groups',
     group: scenario.chat_types.includes('group'),
     prefix: respond?.prefix?.filter(Boolean) ?? [],
     knowledge: knowledgeCount > 0,
@@ -80,7 +82,7 @@ export function readProfile(
 function Row({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="space-y-2">
-      <p className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+      <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
         {title}
       </p>
       {children}
@@ -110,7 +112,7 @@ function Tile({
           ? tone === 'danger'
             ? 'border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100'
             : 'bg-background'
-          : 'border-dashed text-muted-foreground/70',
+          : 'border-transparent bg-muted/50 text-muted-foreground line-through',
       )}
     >
       <Icon
@@ -124,13 +126,61 @@ function Tile({
         )}
       />
       <span className="min-w-0">
-        <span className="block truncate text-xs">{label}</span>
+        <span className="block text-xs [overflow-wrap:anywhere]">{label}</span>
         {note && (
-          <span className="block truncate text-[11px] text-muted-foreground">
+          <span className="mt-0.5 block text-xs [overflow-wrap:anywhere]">
             {note}
           </span>
         )}
       </span>
+    </div>
+  );
+}
+
+/** The profile card's outline, shown until there is a preview to fill it. */
+export function ProfileCardPlaceholder({
+  scenarioId,
+  pulse,
+  artClassName = 'h-20',
+}: {
+  scenarioId: string;
+  pulse?: boolean;
+  artClassName?: string;
+}) {
+  const bar = cn('rounded bg-muted', pulse && 'animate-pulse');
+  const tile = cn(
+    'h-9 rounded-md border border-dashed',
+    pulse && 'animate-pulse bg-muted/40',
+  );
+  return (
+    <div
+      data-testid="wizard-bot-profile-placeholder"
+      aria-busy={pulse}
+      className="overflow-hidden rounded-xl border bg-card"
+    >
+      <ScenarioArt
+        id={scenarioId}
+        className={cn(artClassName, 'opacity-50 grayscale')}
+      />
+      <div className="space-y-4 p-4">
+        <div className={cn(bar, 'h-5 w-1/3')} />
+        {[1, 2, 5].map((tiles) => (
+          <div key={tiles} className="space-y-2">
+            <div className={cn(bar, 'h-3 w-20')} />
+            <div className="grid grid-cols-2 gap-2">
+              {Array.from({ length: tiles }, (_, i) => (
+                <div
+                  key={i}
+                  className={cn(
+                    tile,
+                    tiles % 2 === 1 && i === 0 && 'col-span-2',
+                  )}
+                />
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
@@ -145,7 +195,7 @@ export function BotProfileCard({
   groups,
   knowledgeCount,
   botName,
-  artClassName = 'h-28',
+  artClassName = 'h-20',
   className,
 }: {
   scenario: OnboardingScenario;
@@ -167,7 +217,7 @@ export function BotProfileCard({
       className={cn('overflow-hidden rounded-xl border bg-card', className)}
     >
       <ScenarioArt id={scenario.id} className={artClassName} />
-      <div className="space-y-5 p-4 sm:p-5">
+      <div className="space-y-4 p-4">
         <div>
           {botName && (
             <p
@@ -254,7 +304,7 @@ export function BotProfileCard({
             {preview.warnings!.map((warning, index) => (
               <li
                 key={index}
-                className="flex items-start gap-1.5 text-[11px] text-muted-foreground"
+                className="flex items-start gap-1.5 text-xs text-muted-foreground"
               >
                 <Info className="mt-px size-3 shrink-0" />
                 {extractI18nObject(warning)}

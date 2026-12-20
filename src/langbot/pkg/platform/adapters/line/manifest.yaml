@@ -15,7 +15,6 @@ metadata:
 
 spec:
   categories:
-    - popular
     - global
   help_links:
     zh: https://langbot.app/docs/zh/usage/platforms/line

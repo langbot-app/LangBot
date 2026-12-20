@@ -9,12 +9,12 @@ The first time you open a workspace, LangBot starts the Quick Start wizard. You 
 
 ## Pick a scenario
 
-Pick the closest use. LangBot then sets who the bot replies to, where it replies and which capabilities it may use. You can change every setting later on the bot and processor pages.
+Select a card to see its reply rules and permissions. LangBot then sets who the bot replies to, where it replies and which capabilities it may use. You can change every setting later on the bot and processor pages.
 
 | Scenario | For | What the wizard sets |
 |---|---|---|
 | Personal agent | Only you, in private chat, asking it to change LangBot for you | Replies only in private chat and only to the owner; enables all plugins, MCP servers and skills; grants every grantable workspace operation, including deleting resources; turns on the sandbox when available; can set reminders |
-| Chat companion | Playing a character in private or group chats | Writes a prompt from the character you describe; in groups replies when @-mentioned, and optionally when a message starts with a nickname you choose; no plugins, MCP or sandbox, and cannot change LangBot |
+| Character companion | Playing a character in private or group chats | Writes a prompt from the character you describe; in groups replies when @-mentioned, and optionally when a message starts with a nickname you choose; no plugins, MCP or sandbox, and cannot change LangBot |
 | Team assistant | Answering questions in team groups | Can use knowledge bases; in groups replies when @-mentioned; can be limited to chosen groups; can set reminders; cannot change LangBot |
 | Customer service | Answering customers about your business | Writes a prompt from your business name, supported topics and human contact; a knowledge base is recommended; uses knowledge retrieval only, no other tools; hides tool-call hints; cannot change LangBot |
 | Set it up myself | Choosing every setting yourself | Connects the platform and a model only and skips the Setup step |
@@ -23,7 +23,9 @@ When the workspace assistant is available, the scenario step also lets you hand 
 
 ## Connect the platform and verify a message
 
-Choose a chat platform, fill in its settings, save, and verify the connection with a real message. For a **personal agent**, send the bot a private message from your own account. LangBot treats that chat as the owner.
+Search by platform name. For example, both “Lark” and “飞书” find Lark. Hover over the info icon on the right of a card or tap it on mobile to see the full name and description. Select a platform to access its setup guide in the bottom bar when available.
+
+After saving and enabling your bot, follow the prompt to send a message. Once the bot receives it, you can continue. Expand “View Detailed Logs” for troubleshooting. The wizard keeps checking for messages even with the logs closed. For a **personal agent**, send the bot a private message from your own account. LangBot treats that chat as the owner.
 
 ## Choose the AI engine
 
@@ -31,7 +33,7 @@ With a LangBot account you can keep the default setup (LocalAgent with the recom
 
 ## Setup
 
-Answer the scenario's questions. The panel on the right shows what LangBot will change and which capabilities are unavailable, for example when the deployment has no sandbox or web search. Nothing is saved until you click "Apply".
+Answer the scenario's questions. The preview shows what LangBot will change and which capabilities are unavailable, for example when the deployment has no sandbox or web search. Nothing is saved until you click "Apply".
 
 ![The Setup step for a personal agent](/images/en/insight/wizard-personal-agent.png)
 

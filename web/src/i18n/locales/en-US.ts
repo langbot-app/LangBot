@@ -5510,21 +5510,23 @@ const enUS = {
     },
     platform: {
       title: 'Select a Platform',
-      description: 'Choose the messaging platform your bot will connect to.',
+      search: 'Search platforms',
     },
     botConfig: {
       title: 'Configure Your Bot',
-      description: 'Set up your bot and verify it works before continuing.',
       saveBot: 'Save & Enable Bot',
       resaveBot: 'Re-save Configuration',
-      botSaved:
-        'Bot configuration saved and enabled. Check the logs to verify the connection.',
+      testConnection: 'Test the connection',
+      beforeTest:
+        'Save and enable your bot, then send it a message to check the connection.',
+      checkSettings:
+        'An error occurred. Check your settings or open the logs below.',
+      awaitingTest: 'Waiting for a message',
       waitingForMessage:
-        'The bot is enabled. Send it a message from your IM platform to continue.',
-      messageReceived:
-        'The bot received an IM message. You can continue to the next step.',
+        'The bot is enabled. Send it a message in your chat app.',
+      messageReceived: 'The bot received your message. You can continue.',
       messageReceivedLocalAccountWarning:
-        'The bot-side connection is configured correctly and received an IM message. Because you are not signed in with a LangBot Account, model calls may fail; continue to the next step to add your own model.',
+        'Your bot may not reply without a LangBot Account. You can add your own model in the next step.',
       pageBotPreviewFailed:
         'Failed to load the test chat. Please save the configuration again to retry.',
       pageBotTestPrompt:
@@ -5542,9 +5544,6 @@ const enUS = {
       httpTestMissingSecret:
         'Enter an inbound signing secret and save the configuration first.',
       httpTestFailed: 'Failed to send the test message: {{error}}',
-      logsTitle: 'Bot Logs',
-      logsDescription:
-        'Monitor bot activity to verify the platform connection is working.',
     },
     aiEngine: {
       defaultModelUnavailable:
@@ -5554,17 +5553,11 @@ const enUS = {
       title: 'Select an AI Engine',
       description:
         "Choose the AI engine that will power your bot's intelligence.",
-      optionalDescription:
-        'The default AI is ready. Keep it or choose another way to connect.',
       externalTitle: 'Connect an External Agent',
-      externalDescription:
-        'Connect Dify, n8n, Coze, or another external Agent through a Runner plugin.',
+      externalDescription: 'Connect Dify, n8n, Coze or another platform',
       ownModelTitle: 'Use My Own Model',
-      ownModelDescription:
-        'Add a provider, then scan or manually enter a model to finish setup.',
+      ownModelDescription: 'Add a provider and pick a model',
       ownModelSetupTitle: 'Add Your Own Model',
-      ownModelSetupDescription:
-        'Add a model provider. Chat models are scanned automatically, or you can enter a model ID manually.',
       addProviderTitle: 'Add Provider',
       addProviderDescription:
         'Enter the provider details and API key used to connect and scan models.',
@@ -5591,8 +5584,7 @@ const enUS = {
       editProvider: 'Edit provider',
       rescanModels: 'Scan models again',
       moreFeaturesTitle: 'Use the default setup',
-      moreFeaturesDescription:
-        'Keep Local Agent and the recommended model. You can add tools and knowledge bases later.',
+      moreFeaturesDescription: 'Built-in agent and recommended model',
       runnerDescription:
         'Select a runner for the external agent and configure its connection.',
       backToChoices: 'Back to options',
@@ -5638,7 +5630,6 @@ const enUS = {
       backToWorkbench: 'Back to Workbench',
     },
     scenario: {
-      pickHint: 'Pick a scenario to see what it sets up for you',
       profile: {
         who: 'Who can talk to it',
         where: 'Where it replies',
@@ -5658,8 +5649,6 @@ const enUS = {
         web: 'Web search',
       },
       title: 'What should your bot do?',
-      description:
-        'Pick the closest use. LangBot sets who it replies to, where it replies and what it may do. You can change all of it later.',
       loadError: 'Could not load the scenarios.',
       chatPerson: 'Private chat',
       chatGroup: 'Group chat',
@@ -5667,32 +5656,20 @@ const enUS = {
       customDescription:
         'Connect the platform and a model only. Set reply rules and permissions yourself later.',
       ownerHintTitle: 'Message the bot privately from your own account',
-      ownerHintDescription:
-        'A personal agent only talks to its owner. After saving, send the bot a private message from your own account. LangBot treats that chat as the owner.',
       setupTitle: 'Set up {{scenario}}',
-      setupDescription:
-        'Answer a few questions. The panel on the right shows what LangBot will change. Apply when it looks right.',
       optional: ' (optional)',
       ownerLabel: 'Owner',
-      ownerHint:
-        'The person who last messaged the bot privately is selected. Only the owner can talk to it.',
       ownerEmpty:
         'No private message yet. Message the bot from your own account first, or enter person_<your user ID>.',
       ownerPlaceholder: 'Choose your private chat',
       groupsLabel: 'Only reply in these groups',
-      groupsHint:
-        'Leave empty to allow every group (when @-mentioned). Once you pick groups, it replies only there and no longer in private chats.',
       groupsAdd: 'Add group',
       knowledgeLabel: 'Knowledge bases',
-      knowledgeEmpty:
-        'No knowledge base yet. Skip this and link one later from the Knowledge page.',
-      knowledgeRecommended:
-        'Pick a knowledge base so it answers from your own material.',
+      knowledgeEmpty: 'No knowledge base yet. You can link one later.',
       noQuestions: 'This scenario needs no extra information.',
       previewTitle: 'What will change',
-      previewIncomplete: 'Fill in the required fields to see the changes here.',
       dangerAcknowledge:
-        'I understand that the personal agent can change and delete LangBot resources (such as bots, processors and knowledge bases) when I ask, and that only I can talk to it.',
+        'I understand it can change and delete LangBot resources when I ask.',
       apply: 'Apply',
       applyError: 'Could not apply the scenario',
       doneDescription:
@@ -5713,22 +5690,15 @@ const enUS = {
       },
     },
     onboarding: {
-      askTitle: 'Not sure where to start? Let the assistant set it up',
-      askDescription:
-        'Tell it where the bot should live and what it should do. The assistant creates and configures it step by step.',
       askButton: 'Set up with the assistant',
       setupRequest:
         "I'm new to LangBot and want to connect a chat bot. First ask me which platform I want to use and what the bot is for, then help me create the bot and set up its replies step by step.",
       nextTitle: 'What to do next',
       refineTitle: 'Refine your bot with the assistant',
-      refineDescription:
-        'Review the bot you just connected and add a persona prompt, a knowledge base or reply rules.',
       refineButton: 'Open the assistant',
       refineRequest:
         'I just connected this bot through the quick start. Please review its setup, tell me what to improve next (for example a persona prompt, a knowledge base or an automation workflow), and help me with the first step.',
       templatesTitle: 'Start from a template',
-      templatesDescription:
-        'Ready-made workflows shared by the community. Pick one to open it in the editor.',
       browseTemplates: 'Browse all templates',
     },
   },

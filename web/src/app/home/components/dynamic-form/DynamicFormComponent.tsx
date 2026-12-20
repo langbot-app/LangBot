@@ -1,3 +1,4 @@
+import { toast } from 'sonner';
 import {
   IDynamicFormItemSchema,
   SYSTEM_FIELD_PREFIX,
@@ -11,6 +12,7 @@ import { z } from 'zod';
 import {
   Form,
   FormControl,
+  FormDescription,
   FormField,
   FormItem,
   FormLabel,
@@ -149,6 +151,51 @@ function getValueSchema(spec: DynamicFormValueSpec) {
   }
 }
 
+const hintClass =
+  'text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]';
+
+function CopyValue({ label, value }: { label: string; value: string }) {
+  const { t } = useTranslation();
+  const [copied, setCopied] = useState(false);
+
+  async function copy() {
+    const ok = await copyToClipboard(value).catch(() => false);
+    if (!ok) {
+      toast.error(t('common.copyFailed'));
+      return;
+    }
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  }
+
+  return (
+    <div className="relative min-w-0">
+      <Input
+        readOnly
+        value={value}
+        aria-label={label}
+        onClick={(event) => event.currentTarget.select()}
+        className="rounded-lg bg-muted/50 pr-11 font-mono text-xs shadow-none md:text-xs"
+      />
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        className="absolute right-0.5 top-0.5 size-8 text-muted-foreground"
+        aria-label={t(copied ? 'common.copySuccess' : 'common.copy')}
+        title={t('common.copy')}
+        onClick={copy}
+      >
+        {copied ? (
+          <Check className="size-4 text-emerald-600" />
+        ) : (
+          <Copy className="size-4" />
+        )}
+      </Button>
+    </div>
+  );
+}
+
 /**
  * Display-only component for embed code fields with copy animation.
  */
@@ -161,6 +208,7 @@ function EmbedCodeField({
   description?: string;
   snippet: string;
 }) {
+  const { t } = useTranslation();
   const [copied, setCopied] = useState(false);
 
   const handleCopy = () => {
@@ -172,11 +220,7 @@ function EmbedCodeField({
   return (
     <div className="min-w-0 max-w-full space-y-2">
       <label className="text-sm font-medium leading-none">{label}</label>
-      {description && (
-        <p className="break-words text-sm text-muted-foreground">
-          {description}
-        </p>
-      )}
+      {description && <p className={hintClass}>{description}</p>}
       <div className="flex min-w-0 max-w-full items-center gap-2">
         <pre className="min-w-0 max-w-full flex-1 overflow-x-auto rounded-md bg-muted p-3 text-sm font-mono select-all">
           <code>{snippet}</code>
@@ -186,6 +230,7 @@ function EmbedCodeField({
           variant="outline"
           size="icon"
           className="shrink-0"
+          aria-label={t('common.copy')}
           onClick={handleCopy}
         >
           {copied ? (
@@ -215,70 +260,17 @@ function WebhookUrlField({
   url: string;
   extraUrl?: string;
 }) {
-  const [copied, setCopied] = useState(false);
-  const [extraCopied, setExtraCopied] = useState(false);
   const { t } = useTranslation();
-
-  const handleCopy = (text: string, setter: (v: boolean) => void) => {
-    copyToClipboard(text).catch(() => {});
-    setter(true);
-    setTimeout(() => setter(false), 2000);
-  };
-
   return (
-    <FormItem className="min-w-0">
-      <FormLabel className="break-words">{label}</FormLabel>
-      <div className="flex min-w-0 items-center gap-2">
-        <Input
-          value={url}
-          readOnly
-          className="min-w-0 flex-1 bg-muted"
-          onClick={(e) => (e.target as HTMLInputElement).select()}
-        />
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => handleCopy(url, setCopied)}
-        >
-          {copied ? (
-            <Check className="h-4 w-4 text-green-600" />
-          ) : (
-            <Copy className="h-4 w-4" />
-          )}
-        </Button>
-      </div>
-      {extraUrl && (
-        <div className="mt-2 flex min-w-0 items-center gap-2">
-          <Input
-            value={extraUrl}
-            readOnly
-            className="min-w-0 flex-1 bg-muted"
-            onClick={(e) => (e.target as HTMLInputElement).select()}
-          />
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => handleCopy(extraUrl, setExtraCopied)}
-          >
-            {extraCopied ? (
-              <Check className="h-4 w-4 text-green-600" />
-            ) : (
-              <Copy className="h-4 w-4" />
-            )}
-          </Button>
-        </div>
-      )}
-      {description && (
-        <p className="text-sm break-words text-muted-foreground">
-          {description}
-        </p>
-      )}
+    <FormItem>
+      <span className="text-sm font-medium">{label}</span>
+      <CopyValue label={label} value={url} />
+      {extraUrl && <CopyValue label={label} value={extraUrl} />}
+      {description && <p className={hintClass}>{description}</p>}
       {systemInfo.edition === 'community' && (
         <div className="mt-1 flex max-w-full min-w-0 items-start gap-2.5 rounded-md border border-border/60 bg-muted/40 px-3 py-2.5">
           <Globe className="h-4 w-4 text-muted-foreground shrink-0 mt-0.5" />
-          <p className="text-sm leading-relaxed break-words text-muted-foreground">
+          <p className={hintClass}>
             {t('bots.webhookSaasHint')}{' '}
             <a
               href="https://space.langbot.app/cloud?utm_source=local_webui&utm_medium=webhook_alert&utm_campaign=saas_conversion"
@@ -375,11 +367,7 @@ function DownloadLinkField({
           {t('common.operationFailed')}
         </p>
       )}
-      {description && (
-        <p className="max-w-2xl text-sm break-words text-muted-foreground">
-          {description}
-        </p>
-      )}
+      {description && <p className={hintClass}>{description}</p>}
     </FormItem>
   );
 }
@@ -400,46 +388,13 @@ function SystemInfoField({
   description?: string;
   values: string[];
 }) {
-  const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
-
-  const handleCopy = (text: string, index: number) => {
-    copyToClipboard(text).catch(() => {});
-    setCopiedIndex(index);
-    setTimeout(() => setCopiedIndex(null), 2000);
-  };
-
   return (
-    <FormItem className="min-w-0">
-      <FormLabel className="break-words">{label}</FormLabel>
-      <div className="space-y-2">
-        {values.map((value, index) => (
-          <div key={index} className="flex min-w-0 items-center gap-2">
-            <Input
-              value={value}
-              readOnly
-              className="min-w-0 flex-1 bg-muted"
-              onClick={(e) => (e.target as HTMLInputElement).select()}
-            />
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => handleCopy(value, index)}
-            >
-              {copiedIndex === index ? (
-                <Check className="h-4 w-4 text-green-600" />
-              ) : (
-                <Copy className="h-4 w-4" />
-              )}
-            </Button>
-          </div>
-        ))}
-      </div>
-      {description && (
-        <p className="text-sm break-words text-muted-foreground">
-          {description}
-        </p>
-      )}
+    <FormItem>
+      <span className="text-sm font-medium">{label}</span>
+      {values.map((value, index) => (
+        <CopyValue key={index} label={label} value={value} />
+      ))}
+      {description && <p className={hintClass}>{description}</p>}
     </FormItem>
   );
 }
@@ -766,7 +721,7 @@ function DynamicFormFieldList({
   >('feishu');
 
   return (
-    <div className="min-w-0 max-w-full space-y-4 overflow-x-hidden">
+    <div data-slot="dynamic-form" className="min-w-0 max-w-full space-y-5">
       {/* QR code login dialog */}
       {qrDialogPlatform === 'slack' ? (
         <SlackSetupDialog
@@ -969,13 +924,7 @@ function DynamicFormFieldList({
           return (
             <FormItem key={fieldKey}>
               <div
-                className="relative flex items-center gap-4 p-4 rounded-xl border-2 border-dashed cursor-pointer transition-all hover:border-solid hover:shadow-md group"
-                style={{
-                  borderColor:
-                    'color-mix(in srgb, var(--primary) 25%, transparent)',
-                  background:
-                    'color-mix(in srgb, var(--primary) 3%, transparent)',
-                }}
+                className="flex cursor-pointer items-center gap-3 rounded-xl border border-primary/20 bg-primary/5 p-3 transition-colors hover:bg-primary/10"
                 onClick={() => {
                   if (!isEditing) {
                     setQrDialogPlatform(
@@ -986,15 +935,15 @@ function DynamicFormFieldList({
                   }
                 }}
               >
-                <div className="flex items-center justify-center h-12 w-12 rounded-lg bg-primary/10 shrink-0">
-                  <QrCode className="h-6 w-6 text-primary" />
+                <div className="flex items-center justify-center size-9 rounded-lg bg-primary/10 shrink-0">
+                  <QrCode className="size-5 text-primary" />
                 </div>
                 <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <span className="text-sm font-semibold text-foreground">
                       {extractI18nObject(config.label)}
                     </span>
-                    <span className="px-1.5 py-0.5 text-[10px] font-bold rounded bg-primary text-primary-foreground">
+                    <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
                       {t('common.recommend')}
                     </span>
                   </div>
@@ -1018,7 +967,6 @@ function DynamicFormFieldList({
                     setQrDialogOpen(true);
                   }}
                 >
-                  <QrCode className="h-3.5 w-3.5 mr-1" />
                   {t('common.start')}
                 </Button>
               </div>
@@ -1072,19 +1020,19 @@ function DynamicFormFieldList({
                 <FormItem className="min-w-0">
                   <div
                     className={cn(
-                      'flex w-full min-w-0 max-w-full flex-row items-center justify-between rounded-lg border p-4',
+                      'flex min-w-0 items-center justify-between gap-4 rounded-xl bg-muted/50 px-3.5 py-3',
                       isFieldDisabled && 'pointer-events-none opacity-60',
                     )}
                   >
                     <div className="min-w-0 space-y-0.5">
-                      <FormLabel className="flex min-w-0 items-center gap-1.5 text-base">
+                      <FormLabel className="flex min-w-0 items-center gap-1.5 leading-snug">
                         {extractI18nObject(config.label)}
                         {renderDisabledTooltipIcon()}
                       </FormLabel>
                       {config.description && (
-                        <p className="text-sm break-words text-muted-foreground">
+                        <FormDescription className={hintClass}>
                           {extractI18nObject(config.description)}
-                        </p>
+                        </FormDescription>
                       )}
                     </div>
                     <FormControl>
@@ -1122,11 +1070,11 @@ function DynamicFormFieldList({
                   className={cn('min-w-0', isHiddenByCondition && 'hidden')}
                   hidden={isHiddenByCondition}
                 >
-                  <FormLabel className="flex min-w-0 items-center gap-1.5">
-                    <span className="min-w-0 break-words">
+                  <FormLabel className="flex min-w-0 items-center gap-1.5 leading-snug">
+                    <span className="min-w-0 [overflow-wrap:anywhere]">
                       {extractI18nObject(config.label)}{' '}
                       {config.required && (
-                        <span className="text-red-500">*</span>
+                        <span className="text-destructive">*</span>
                       )}
                     </span>
                     {renderDisabledTooltipIcon()}
@@ -1134,7 +1082,7 @@ function DynamicFormFieldList({
                   <FormControl>
                     <div
                       className={cn(
-                        'min-w-0 max-w-full overflow-x-hidden',
+                        'min-w-0 max-w-full',
                         isFieldDisabled && 'pointer-events-none opacity-60',
                       )}
                     >
@@ -1153,9 +1101,9 @@ function DynamicFormFieldList({
                     </div>
                   </FormControl>
                   {config.description && (
-                    <p className="text-sm break-words text-muted-foreground">
+                    <FormDescription className={hintClass}>
                       {extractI18nObject(config.description)}
-                    </p>
+                    </FormDescription>
                   )}
                   <FormMessage />
                 </FormItem>

@@ -21,6 +21,7 @@ export function BotLogListComponent({
   hideDetailedLogsLink = false,
   hideToolbar = false,
   onMessageReceived,
+  onLogUpdate,
 }: {
   botId: string;
   /** When true, log entries with images are rendered expanded by default */
@@ -31,12 +32,15 @@ export function BotLogListComponent({
   hideToolbar?: boolean;
   /** Called after an inbound person/group message appears in the bot log. */
   onMessageReceived?: () => void;
+  onLogUpdate?: (summary: { error: boolean; imageId?: number }) => void;
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const manager = useRef(new BotLogManager(botId)).current;
   const [botLogList, setBotLogList] = useState<BotLog[]>([]);
   const [autoFlush, setAutoFlush] = useState(true);
+  const autoFlushRef = useRef(autoFlush);
+  autoFlushRef.current = autoFlush;
   const [selectedLevels, setSelectedLevels] = useState<string[]>([
     'info',
     'warning',
@@ -46,6 +50,14 @@ export function BotLogListComponent({
   const botLogListRef = useRef<BotLog[]>(botLogList);
   const onMessageReceivedRef = useRef(onMessageReceived);
   onMessageReceivedRef.current = onMessageReceived;
+
+  const onLogUpdateRef = useRef(onLogUpdate);
+  onLogUpdateRef.current = onLogUpdate;
+  const error = botLogList[0]?.level === 'error';
+  const imageId = botLogList.find((log) => log.images.length)?.seq_id;
+  useEffect(() => {
+    onLogUpdateRef.current?.({ error, imageId });
+  }, [error, imageId]);
 
   const logLevels = [
     { value: 'error', label: 'ERROR' },
@@ -98,8 +110,10 @@ export function BotLogListComponent({
       .join(', ');
   };
 
+  // Scrolling pauses list updates, but verification must still receive messages.
+  const listen = autoFlush || !!onMessageReceived;
   useEffect(() => {
-    if (autoFlush) {
+    if (listen) {
       manager.startListenServerPush();
     } else {
       manager.stopServerPush();
@@ -107,7 +121,7 @@ export function BotLogListComponent({
     return () => {
       manager.stopServerPush();
     };
-  }, [autoFlush]);
+  }, [listen, manager]);
 
   function initComponent() {
     manager.subscribeLogPush(handleBotLogPush);
@@ -137,6 +151,7 @@ export function BotLogListComponent({
 
   function loadMore() {
     const list = botLogListRef.current;
+    if (!list.length) return;
     const lastSeq = list[list.length - 1].seq_id;
     if (lastSeq === 0) return;
     manager.loadMore(lastSeq - 1, 10).then((response) => {
@@ -145,7 +160,7 @@ export function BotLogListComponent({
   }
 
   function handleBotLogPush(response: BotLog[]) {
-    setBotLogList(response.reverse());
+    if (autoFlushRef.current) setBotLogList(response.reverse());
     if (response.some((log) => Boolean(log.message_session_id))) {
       onMessageReceivedRef.current?.();
     }

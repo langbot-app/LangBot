@@ -5220,32 +5220,30 @@ const zhHans = {
     },
     platform: {
       title: '选择平台',
-      description: '选择机器人要接入的消息平台。',
+      search: '搜索平台',
     },
     botConfig: {
       title: '配置机器人',
-      description: '配置好机器人并确认其正常运行后再继续。',
       saveBot: '保存并启用',
       resaveBot: '重新保存配置',
-      botSaved: '机器人配置已保存并启用，请查看日志确认连接正常。',
-      waitingForMessage: '机器人已启用。请在 IM 中向机器人发送一条消息以继续。',
-      messageReceived: '机器人已成功收到 IM 消息，可以进入下一步。',
+      testConnection: '测试连接',
+      beforeTest: '启用后，发条消息试试。',
+      checkSettings: '检测到错误，请核对配置或查看下方日志。',
+      awaitingTest: '等待测试消息',
+      waitingForMessage: '机器人已启用。请在聊天软件里给它发一条消息。',
+      messageReceived: '机器人已收到消息，可以继续了。',
       messageReceivedLocalAccountWarning:
-        '机器人侧已配置正常并成功收到 IM 消息。当前未通过 LangBot Account 登录，模型调用可能报错；可以进入下一步添加自己的模型。',
+        '未登录 LangBot 账号，机器人可能无法回复。下一步可以添加自己的模型。',
       pageBotPreviewFailed: '测试聊天加载失败，请重新保存配置后重试。',
-      pageBotTestPrompt:
-        '页面机器人已启用。点击右下角聊天气泡并发送一条消息，验证完整对话链路。',
+      pageBotTestPrompt: '点击右下角的聊天气泡，发一条消息试试。',
       pageBotTestNotice: '仅供测试使用，请嵌入代码到真实外部网页。',
-      webhookTestPrompt:
-        '回调地址已就绪。将它配置到外部平台，然后向机器人发送一条真实消息。',
-      httpTestPrompt: 'HTTP Bot 已启用。可直接发送一条真实入站消息验证连接。',
+      webhookTestPrompt: '将回调地址填到平台设置中，再给机器人发一条消息。',
+      httpTestPrompt: '发送下方的测试消息，确认机器人能收到。',
       httpTestDefaultMessage: '你好，这是一条连接测试消息。',
       sendHttpTest: '发送测试消息',
       httpTestAccepted: '测试消息已被机器人接收，请稍候查看日志。',
       httpTestMissingSecret: '请先填写入站签名密钥并重新保存。',
       httpTestFailed: '测试消息发送失败：{{error}}',
-      logsTitle: '机器人日志',
-      logsDescription: '监控机器人活动，确认平台连接是否正常工作。',
     },
     aiEngine: {
       defaultModelUnavailable: '暂无可用的默认对话模型，请重试。',
@@ -5253,17 +5251,11 @@ const zhHans = {
       preparingDefault: '正在准备默认 AI…',
       title: '选择 AI 引擎',
       description: '选择驱动机器人智能的 AI 引擎。',
-      optionalDescription:
-        '默认 AI 已配置好，你可以直接使用，也可以选择其他接入方式。',
       externalTitle: '接入外部平台 Agent',
-      externalDescription:
-        '通过运行器插件接入 Dify、n8n、Coze 等外部 Agent 平台。',
-      ownModelTitle: '改成使用自己的模型',
-      ownModelDescription:
-        '添加模型供应商，自动扫描或手动填写模型以快速完成引导。',
+      externalDescription: '连接 Dify、n8n、Coze 等平台',
+      ownModelTitle: '使用自己的模型',
+      ownModelDescription: '添加供应商并选择模型',
       ownModelSetupTitle: '添加你自己的模型',
-      ownModelSetupDescription:
-        '先添加模型供应商，保存后会自动扫描，也可以手动填写模型 ID。',
       addProviderTitle: '添加供应商',
       addProviderDescription: '填写供应商和 API Key，用于连接并扫描模型。',
       selectModelTitle: '选择模型',
@@ -5285,8 +5277,7 @@ const zhHans = {
       editProvider: '修改供应商',
       rescanModels: '重新扫描模型',
       moreFeaturesTitle: '使用默认配置',
-      moreFeaturesDescription:
-        '继续使用本地 Agent 和推荐模型，之后可在聊天中添加工具、知识库等功能。',
+      moreFeaturesDescription: '内置 Agent 和推荐模型',
       runnerDescription: '选择外部 Agent 的运行器并完成连接配置。',
       backToChoices: '返回选项',
       backToList: '返回列表',
@@ -5327,7 +5318,6 @@ const zhHans = {
       backToWorkbench: '返回工作台',
     },
     scenario: {
-      pickHint: '选一个场景，看看它会帮你配好什么',
       profile: {
         who: '谁能和它说话',
         where: '在哪里回复',
@@ -5347,37 +5337,25 @@ const zhHans = {
         web: '联网搜索',
       },
       title: '你想让机器人做什么？',
-      description:
-        '选一个最接近的用途，LangBot 会替你配置它回复谁、在哪里回复、能做什么。之后都可以修改。',
       loadError: '场景列表加载失败。',
       chatPerson: '私聊',
       chatGroup: '群聊',
       customTitle: '自己配置',
       customDescription: '只接通平台和模型，回复范围和权限之后再自己设置。',
       ownerHintTitle: '请用你自己的账号私聊机器人',
-      ownerHintDescription:
-        '个人助理只和主人对话。保存后，用你自己的账号给机器人发一条私聊消息，LangBot 会把这个私聊认作主人。',
       setupTitle: '设置{{scenario}}',
-      setupDescription:
-        '回答几个问题，右侧会显示 LangBot 将要做的改动。确认无误后再应用。',
       optional: '（可选）',
       ownerLabel: '主人',
-      ownerHint: '默认选中最近一次私聊机器人的人。只有主人能和它对话。',
       ownerEmpty:
         '还没有收到私聊消息。请先用你自己的账号私聊机器人，或手动输入 person_<你的用户 ID>。',
       ownerPlaceholder: '选择你的私聊',
       groupsLabel: '只在这些群里回复',
-      groupsHint:
-        '不选则所有群都可用（需要 @ 它）。选了以后，只在所选的群里回复，私聊也不再回复。',
       groupsAdd: '添加群',
       knowledgeLabel: '知识库',
-      knowledgeEmpty: '还没有知识库。可以先跳过，之后在知识库页面创建再关联。',
-      knowledgeRecommended: '建议选择知识库，让它按你的资料回答。',
+      knowledgeEmpty: '还没有知识库，可以之后再关联。',
       noQuestions: '这个场景不需要额外信息。',
       previewTitle: '将要做的改动',
-      previewIncomplete: '填完必填项后，这里会显示具体改动。',
-      dangerAcknowledge:
-        '我知道个人助理可以按我的要求修改和删除 LangBot 里的资源（例如机器人、处理器、知识库），并且只有我能和它对话。',
+      dangerAcknowledge: '我知道它可以按我的要求修改和删除 LangBot 里的资源。',
       apply: '应用设置',
       applyError: '应用场景失败',
       doneDescription:
@@ -5396,22 +5374,15 @@ const zhHans = {
       },
     },
     onboarding: {
-      askTitle: '不确定怎么选？让助手带你接入',
-      askDescription:
-        '说说你想把机器人接到哪里、用来做什么，助手会一步步帮你创建和配置。',
       askButton: '让助手帮我',
       setupRequest:
         '我第一次使用 LangBot，想接入一个聊天机器人。请先问我要接入哪个平台、用来做什么，然后一步步帮我创建机器人并配置好回复。',
       nextTitle: '接下来可以',
       refineTitle: '让助手帮你完善机器人',
-      refineDescription:
-        '检查刚接入的机器人，补上人设提示词、知识库或自动回复规则。',
       refineButton: '打开助手',
       refineRequest:
         '我刚通过快速开始接入了这个机器人。请检查它的配置，告诉我接下来可以怎么完善（比如人设提示词、知识库、自动化工作流），并帮我做第一步。',
       templatesTitle: '从模板市场开始',
-      templatesDescription:
-        '社区分享的现成工作流，选一个即可在工作台里打开编辑。',
       browseTemplates: '浏览全部模板',
     },
   },

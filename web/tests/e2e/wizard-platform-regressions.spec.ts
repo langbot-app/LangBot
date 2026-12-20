@@ -152,6 +152,116 @@ test.describe('wizard and QR platform regressions', () => {
     ).toBeEnabled();
   });
 
+  test('searches translated platform names and supports keyboard selection on mobile', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await installLangBotApiMocks(page, { authenticated: true });
+    const adapter = adapterWithQrLogin('lark', 'Lark', 'feishu');
+    adapter.label.zh_Hans = '飞书';
+    await page.route('**/api/v1/platform/adapters', (route) =>
+      route.fulfill({
+        contentType: 'application/json',
+        body: ok({
+          adapters: [
+            adapter,
+            adapterWithQrLogin('other', 'Other platform', 'weixin'),
+          ],
+        }),
+      }),
+    );
+    await page.goto('/wizard');
+    const personal = page.getByTestId('wizard-scenario-personal-agent');
+    await expect(personal).toBeInViewport();
+    await expect(page.getByTestId('wizard-scenario-custom')).toBeInViewport();
+    await personal.press('Space');
+    await expect(page.getByTestId('wizard-scenario-highlights')).toContainText(
+      'Only the owner',
+    );
+    const next = page.getByRole('button', { name: 'Next' });
+    await expect(next).toBeInViewport();
+    await next.click();
+
+    const search = page.getByRole('searchbox', { name: 'Search platforms' });
+    await search.fill('unknown');
+    await expect(page.getByText('No matching adapters found')).toBeVisible();
+    await search.fill(' 飞书 ');
+    await expect(page.getByText('Other platform')).toHaveCount(0);
+    const lark = page.getByRole('button', { name: 'Lark', exact: true });
+    await lark.press('Enter');
+    await expect(lark).toHaveAttribute('aria-pressed', 'true');
+    await search.clear();
+    await expect(lark).toHaveAttribute('aria-pressed', 'true');
+    await expect(
+      page.getByRole('button', { name: 'Confirm, Create Bot' }),
+    ).toBeEnabled();
+  });
+
+  test('shows adapter descriptions on hover and focus without selecting the adapter', async ({
+    page,
+  }) => {
+    await installLangBotApiMocks(page, { authenticated: true });
+    const adapter = adapterWithQrLogin('lark', 'Lark', 'feishu');
+    Object.assign(adapter.spec, { community_maintained: true });
+    await page.route('**/api/v1/platform/adapters', (route) =>
+      route.fulfill({
+        contentType: 'application/json',
+        body: ok({ adapters: [adapter] }),
+      }),
+    );
+    await page.goto('/wizard');
+    await chooseWizardScenario(page);
+    const info = page.getByRole('button', { name: 'Lark · Description' });
+    const tooltip = page.getByRole('tooltip');
+    const select = page.getByRole('button', { name: 'Lark', exact: true });
+    await expect(tooltip).toHaveCount(0);
+    await expect(page.getByText('Community maintained')).toHaveCount(0);
+    await info.hover();
+    await expect(tooltip.getByText('Community maintained')).toBeVisible();
+    await expect(tooltip).toContainText(adapter.description.en_US);
+    await expect(select).toHaveAttribute('aria-pressed', 'false');
+    await select.hover();
+    await expect(tooltip).toHaveCount(0);
+    await select.click();
+    await info.focus();
+    await expect(tooltip).toContainText(adapter.description.en_US);
+    await page.keyboard.press('Escape');
+    await expect(tooltip).toHaveCount(0);
+    await expect(select).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test.describe('touch platform picker', () => {
+    test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+    test('tapping the info icon toggles the full name and description without selecting', async ({
+      page,
+    }) => {
+      await installLangBotApiMocks(page, { authenticated: true });
+      const label = 'Long platform name that does not fit on a small phone';
+      const adapter = adapterWithQrLogin('lark', label, 'feishu');
+      await page.route('**/api/v1/platform/adapters', (route) =>
+        route.fulfill({
+          contentType: 'application/json',
+          body: ok({ adapters: [adapter] }),
+        }),
+      );
+      await page.goto('/wizard');
+      await chooseWizardScenario(page);
+      const name = page.getByText(label, { exact: true });
+      await expect(name).toHaveCSS('white-space', 'nowrap');
+      const info = page.getByRole('button', { name: label + ' · Description' });
+      const tooltip = page.getByRole('tooltip');
+      await info.tap();
+      await expect(tooltip).toContainText(label);
+      await expect(tooltip).toContainText(adapter.description.en_US);
+      await info.tap();
+      await expect(tooltip).toHaveCount(0);
+      await expect(
+        page.getByRole('button', { name: 'Confirm, Create Bot' }),
+      ).toBeDisabled();
+    });
+  });
+
   test('old non-message drafts start fresh without modifying their Agent or bot', async ({
     page,
   }) => {
@@ -656,12 +766,18 @@ test.describe('wizard and QR platform regressions', () => {
       await page.getByRole('button', { name: 'Confirm, Create Bot' }).click();
       await page.getByRole('button', { name: 'Save & Enable Bot' }).click();
       await expect(page.getByRole('button', { name: 'Next' })).toBeDisabled();
+      await expect(
+        page.getByText(
+          'The bot is enabled. Send it a message in your chat app.',
+          { exact: true },
+        ),
+      ).toBeVisible();
       messageReceived = true;
       await expect(
         page.getByRole('button', { name: 'Next', exact: true }),
       ).toBeEnabled();
       const localWarning = page.getByText(
-        'The bot-side connection is configured correctly and received an IM message. Because you are not signed in with a LangBot Account, model calls may fail; continue to the next step to add your own model.',
+        'Your bot may not reply without a LangBot Account. You can add your own model in the next step.',
         { exact: true },
       );
       if (accountType === 'local') await expect(localWarning).toBeVisible();

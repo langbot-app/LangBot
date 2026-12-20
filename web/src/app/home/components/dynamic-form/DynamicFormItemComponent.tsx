@@ -97,7 +97,7 @@ import { sortModelsByCatalog } from '@/app/home/components/model-availability/so
 import { useLangBotModelAvailability } from '@/app/home/components/model-availability/useLangBotModelAvailability';
 
 const MODEL_SELECT_TRIGGER_CLASS =
-  'w-full min-w-0 bg-[#ffffff] dark:bg-[#2a2a2e] *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:flex-1';
+  'w-full min-w-0 bg-background *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:flex-1';
 const MODEL_SELECT_ITEM_CLASS = '*:[span]:last:min-w-0 *:[span]:last:flex-1';
 
 function hasUsableUuid<T extends { uuid?: string | null }>(
@@ -424,7 +424,7 @@ export default function DynamicFormItemComponent({
       return (
         <Input
           type="number"
-          className="w-full max-w-xs"
+          className="w-full rounded-lg shadow-none"
           {...field}
           value={field.value ?? ''}
           onChange={(e) => field.onChange(Number(e.target.value))}
@@ -434,7 +434,7 @@ export default function DynamicFormItemComponent({
     case DynamicFormItemType.STRING:
       if (config.options && config.options.length > 0) {
         return (
-          <div className="flex w-full max-w-md min-w-0 items-center gap-1.5">
+          <div className="flex w-full min-w-0 items-center gap-1.5">
             <Input
               className="min-w-0 flex-1"
               {...field}
@@ -472,7 +472,7 @@ export default function DynamicFormItemComponent({
       }
       return (
         <Input
-          className="w-full max-w-md"
+          className="w-full rounded-lg shadow-none"
           {...field}
           value={field.value ?? ''}
         />
@@ -480,11 +480,11 @@ export default function DynamicFormItemComponent({
 
     case DynamicFormItemType.SECRET:
       return (
-        <div className="relative w-full max-w-md">
+        <div className="relative w-full">
           <Input
             type={secretVisible ? 'text' : 'password'}
             autoComplete="new-password"
-            className="pr-10"
+            className="rounded-lg pr-10 shadow-none"
             {...field}
             value={field.value ?? ''}
           />
@@ -547,7 +547,7 @@ export default function DynamicFormItemComponent({
 
     case DynamicFormItemType.STRING_ARRAY:
       return (
-        <div className="w-full max-w-md min-w-0 space-y-2">
+        <div className="w-full min-w-0 space-y-2">
           {field.value.map((item: string, index: number) => (
             <div key={index} className="flex min-w-0 items-center gap-1.5">
               <Input
@@ -598,7 +598,7 @@ export default function DynamicFormItemComponent({
       );
       return (
         <Select value={field.value ?? ''} onValueChange={field.onChange}>
-          <SelectTrigger className="w-full max-w-md bg-[#ffffff] dark:bg-[#2a2a2e]">
+          <SelectTrigger className="w-full min-w-0 rounded-lg bg-background shadow-none">
             {selectedOption ? (
               <SelectOptionContent
                 label={extractI18nObject(selectedOption.label)}
@@ -678,7 +678,7 @@ export default function DynamicFormItemComponent({
       ];
 
       return (
-        <div className="flex w-full max-w-md min-w-0 items-center gap-1.5">
+        <div className="flex w-full min-w-0 items-center gap-1.5">
           <div className="min-w-0 flex-1">
             <Select
               value={field.value}
@@ -896,7 +896,7 @@ export default function DynamicFormItemComponent({
       ];
 
       return (
-        <div className="flex w-full max-w-md min-w-0 items-center gap-1.5">
+        <div className="flex w-full min-w-0 items-center gap-1.5">
           <div className="min-w-0 flex-1">
             <Select value={field.value} onValueChange={field.onChange}>
               <SelectTrigger className={MODEL_SELECT_TRIGGER_CLASS}>
@@ -1072,7 +1072,7 @@ export default function DynamicFormItemComponent({
       }
 
       return (
-        <div className="w-full max-w-md min-w-0">
+        <div className="w-full min-w-0">
           <Select
             value={field.value || '__none__'}
             onValueChange={(v) => field.onChange(v === '__none__' ? '' : v)}
@@ -1125,7 +1125,7 @@ export default function DynamicFormItemComponent({
       }
 
       return (
-        <div className="w-full max-w-md min-w-0">
+        <div className="w-full min-w-0">
           <Select
             value={field.value || '__none__'}
             onValueChange={(v) => field.onChange(v === '__none__' ? '' : v)}
@@ -1178,7 +1178,7 @@ export default function DynamicFormItemComponent({
       }
 
       return (
-        <div className="w-full max-w-md min-w-0">
+        <div className="w-full min-w-0">
           <Select
             value={field.value || '__none__'}
             onValueChange={(v) => field.onChange(v === '__none__' ? '' : v)}
@@ -1655,7 +1655,7 @@ export default function DynamicFormItemComponent({
 
       return (
         <Select value={field.value} onValueChange={field.onChange}>
-          <SelectTrigger className="min-w-0 bg-[#ffffff] dark:bg-[#2a2a2e]">
+          <SelectTrigger className="min-w-0 bg-background">
             {field.value && field.value !== '__none__' ? (
               (() => {
                 const selectedKb = validKnowledgeBases.find(
@@ -1862,7 +1862,7 @@ export default function DynamicFormItemComponent({
     case DynamicFormItemType.BOT_SELECTOR:
       return (
         <Select value={field.value} onValueChange={field.onChange}>
-          <SelectTrigger className="min-w-0 bg-[#ffffff] dark:bg-[#2a2a2e]">
+          <SelectTrigger className="min-w-0 bg-background">
             <SelectValue placeholder={t('bots.selectBot')} />
           </SelectTrigger>
           <SelectContent>
@@ -2097,7 +2097,7 @@ export default function DynamicFormItemComponent({
                       field.onChange(newValue);
                     }}
                   >
-                    <SelectTrigger className="w-[120px] bg-[#ffffff] dark:bg-[#2a2a2e]">
+                    <SelectTrigger className="w-[120px] bg-background">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -2159,7 +2159,7 @@ export default function DynamicFormItemComponent({
       return (
         <div className="space-y-2">
           {field.value && (field.value as IFileConfig).file_key ? (
-            <Card className="py-3 max-w-full overflow-hidden bg-gray-900">
+            <Card className="min-w-0 max-w-full overflow-hidden rounded-lg bg-muted/40 py-2.5">
               <CardContent className="flex items-center gap-3 p-0 px-4 min-w-0">
                 <div className="flex-1 min-w-0 overflow-hidden">
                   <div
@@ -2233,7 +2233,7 @@ export default function DynamicFormItemComponent({
             (fileConfig: IFileConfig, index: number) => (
               <Card
                 key={index}
-                className="py-3 max-w-full overflow-hidden bg-gray-900"
+                className="min-w-0 max-w-full overflow-hidden rounded-lg bg-muted/40 py-2.5"
               >
                 <CardContent className="flex items-center gap-3 p-0 px-4 min-w-0">
                   <div className="flex-1 min-w-0 overflow-hidden">

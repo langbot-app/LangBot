@@ -5531,23 +5531,23 @@ const jaJP = {
     },
     platform: {
       title: 'プラットフォームを選択',
-      description:
-        'ボットが接続するメッセージングプラットフォームを選択してください。',
+      search: 'プラットフォームを検索',
     },
     botConfig: {
       title: 'ボットを設定',
-      description:
-        'ボットをセットアップし、正常に動作することを確認してから続行してください。',
       saveBot: '保存して有効化',
       resaveBot: '設定を再保存',
-      botSaved:
-        'ボット設定が保存され、有効になりました。ログを確認して接続を検証してください。',
+      testConnection: '接続テスト',
+      beforeTest:
+        'ボットを保存して有効にしたら、メッセージを送って接続を確認します。',
+      checkSettings:
+        'エラーが発生しました。設定または下のログを確認してください。',
+      awaitingTest: 'メッセージを待っています',
       waitingForMessage:
-        'ボットが有効になりました。続行するには IM からメッセージを送信してください。',
-      messageReceived:
-        'ボットが IM メッセージを受信しました。次のステップに進めます。',
+        'ボットが有効になりました。チャットアプリでボットにメッセージを送ってください。',
+      messageReceived: 'ボットがメッセージを受信しました。次に進めます。',
       messageReceivedLocalAccountWarning:
-        'ボット側の接続設定は正常で、IM メッセージを受信できています。LangBot Account でログインしていないためモデル呼び出しが失敗する場合がありますが、次のステップで独自のモデルを追加できます。',
+        'LangBot アカウントに未ログインのため、ボットが返信できない場合があります。次のステップで自分のモデルを追加できます。',
       pageBotPreviewFailed:
         'テストチャットを読み込めませんでした。設定を再保存してお試しください。',
       pageBotTestPrompt:
@@ -5565,9 +5565,6 @@ const jaJP = {
       httpTestMissingSecret:
         '受信署名シークレットを入力し、先に設定を保存してください。',
       httpTestFailed: 'テストメッセージの送信に失敗しました：{{error}}',
-      logsTitle: 'ボットログ',
-      logsDescription:
-        'ボットの活動を監視して、プラットフォーム接続が正常に動作していることを確認します。',
     },
     aiEngine: {
       defaultModelUnavailable:
@@ -5578,17 +5575,11 @@ const jaJP = {
       title: 'AIエンジンを選択',
       description:
         'ボットのインテリジェンスを駆動するAIエンジンを選択してください。',
-      optionalDescription:
-        '既定の AI は設定済みです。そのまま使うか、接続方法を変更できます。',
       externalTitle: '外部プラットフォームの Agent を接続',
-      externalDescription:
-        'ランナープラグインで Dify、n8n、Coze などの外部 Agent に接続します。',
+      externalDescription: 'Dify、n8n、Coze などに接続',
       ownModelTitle: '自分のモデルを使用',
-      ownModelDescription:
-        'プロバイダーを追加し、モデルをスキャンまたは手動入力して設定を完了します。',
+      ownModelDescription: 'プロバイダーを追加してモデルを選択',
       ownModelSetupTitle: '自分のモデルを追加',
-      ownModelSetupDescription:
-        'モデルプロバイダーを追加すると自動スキャンされます。モデル ID の手動入力も可能です。',
       addProviderTitle: 'プロバイダーを追加',
       addProviderDescription:
         '接続とモデルスキャンに使用するプロバイダー情報と API キーを入力します。',
@@ -5615,8 +5606,7 @@ const jaJP = {
       editProvider: 'プロバイダーを編集',
       rescanModels: 'モデルを再スキャン',
       moreFeaturesTitle: '既定の設定を使う',
-      moreFeaturesDescription:
-        'ローカル Agent と推奨モデルを使います。ツールやナレッジベースは後から追加できます。',
+      moreFeaturesDescription: '内蔵エージェントと推奨モデル',
       runnerDescription: '外部 Agent の Runner を選択し、接続を設定します。',
       backToChoices: '選択肢に戻る',
       backToList: '一覧に戻る',
@@ -5661,7 +5651,6 @@ const jaJP = {
       backToWorkbench: 'ワークベンチに戻る',
     },
     scenario: {
-      pickHint: 'シナリオを選ぶと、設定される内容がここに表示されます',
       profile: {
         who: '話せる人',
         where: '返信する場所',
@@ -5681,8 +5670,6 @@ const jaJP = {
         web: 'ウェブ検索',
       },
       title: 'ボットに何をさせますか？',
-      description:
-        '一番近い用途を選ぶと、誰に・どこで返信し・何ができるかを LangBot が設定します。後からすべて変更できます。',
       loadError: 'シナリオを読み込めませんでした。',
       chatPerson: '個人チャット',
       chatGroup: 'グループチャット',
@@ -5691,32 +5678,20 @@ const jaJP = {
         'プラットフォームとモデルだけを接続し、返信範囲と権限は後で自分で設定します。',
       ownerHintTitle:
         '自分のアカウントからボットに個人メッセージを送ってください',
-      ownerHintDescription:
-        '個人アシスタントは所有者とだけ会話します。保存後、自分のアカウントからボットに個人メッセージを送ると、LangBot はそのチャットを所有者として扱います。',
       setupTitle: '{{scenario}}を設定',
-      setupDescription:
-        'いくつかの質問に答えると、右側に LangBot が行う変更が表示されます。内容を確認してから適用してください。',
       optional: '（任意）',
       ownerLabel: '所有者',
-      ownerHint:
-        '最後にボットへ個人メッセージを送った人が選択されています。所有者だけが会話できます。',
       ownerEmpty:
         'まだ個人メッセージがありません。先に自分のアカウントからボットに送るか、person_<ユーザー ID> を入力してください。',
       ownerPlaceholder: '自分の個人チャットを選択',
       groupsLabel: '返信するグループ',
-      groupsHint:
-        '空欄ならすべてのグループで使えます（@ が必要）。選ぶと、選んだグループでのみ返信し、個人チャットには返信しません。',
       groupsAdd: 'グループを追加',
       knowledgeLabel: 'ナレッジベース',
-      knowledgeEmpty:
-        'ナレッジベースがまだありません。ここは飛ばして、後でナレッジページから関連付けられます。',
-      knowledgeRecommended:
-        '自分の資料をもとに答えられるよう、ナレッジベースを選ぶことをおすすめします。',
+      knowledgeEmpty: 'ナレッジベースはまだありません。後で関連付けられます。',
       noQuestions: 'このシナリオでは追加の情報は不要です。',
       previewTitle: '変更内容',
-      previewIncomplete: '必須項目を入力すると、ここに変更内容が表示されます。',
       dangerAcknowledge:
-        '個人アシスタントは私の依頼で LangBot のリソース（ボット、処理設定、ナレッジベースなど）を変更・削除でき、会話できるのは私だけであることを理解しました。',
+        '私の依頼で LangBot のリソースを変更・削除できることを理解しました。',
       apply: '適用',
       applyError: 'シナリオを適用できませんでした',
       doneDescription:
@@ -5738,22 +5713,15 @@ const jaJP = {
       },
     },
     onboarding: {
-      askTitle: '迷ったらアシスタントにおまかせ',
-      askDescription:
-        'どこにボットを置き、何に使いたいかを伝えるだけで、アシスタントが作成と設定を順に手伝います。',
       askButton: 'アシスタントに任せる',
       setupRequest:
         'LangBot を初めて使います。チャットボットを接続したいです。まずどのプラットフォームに接続し、何に使うのかを質問してから、ボットの作成と返信の設定を一歩ずつ手伝ってください。',
       nextTitle: '次にできること',
       refineTitle: 'アシスタントとボットを仕上げる',
-      refineDescription:
-        '接続したばかりのボットを確認し、ペルソナのプロンプト、ナレッジベース、返信ルールを追加します。',
       refineButton: 'アシスタントを開く',
       refineRequest:
         'クイックスタートでこのボットを接続しました。設定を確認し、次に何を改善できるか（ペルソナのプロンプト、ナレッジベース、自動化ワークフローなど）を教えて、最初の一歩を手伝ってください。',
       templatesTitle: 'テンプレートから始める',
-      templatesDescription:
-        'コミュニティが共有した既製のワークフローです。選ぶとエディターで開きます。',
       browseTemplates: 'すべてのテンプレート',
     },
   },

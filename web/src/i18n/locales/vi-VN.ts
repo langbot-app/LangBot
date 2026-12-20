@@ -5491,21 +5491,24 @@ const viVN = {
     },
     platform: {
       title: 'Chọn nền tảng',
-      description: 'Chọn nền tảng nhắn tin mà Bot của bạn sẽ kết nối.',
+      search: 'Tìm nền tảng',
     },
     botConfig: {
       title: 'Cấu hình Bot của bạn',
-      description: 'Thiết lập Bot và xác minh hoạt động trước khi tiếp tục.',
       saveBot: 'Lưu & Bật Bot',
       resaveBot: 'Lưu lại cấu hình',
-      botSaved:
-        'Cấu hình Bot đã lưu và bật. Kiểm tra nhật ký để xác minh kết nối.',
+      testConnection: 'Kiểm tra kết nối',
+      beforeTest:
+        'Lưu và bật bot, sau đó gửi một tin nhắn để kiểm tra kết nối.',
+      checkSettings:
+        'Đã xảy ra lỗi. Kiểm tra cài đặt hoặc mở nhật ký bên dưới.',
+      awaitingTest: 'Đang chờ tin nhắn',
       waitingForMessage:
         'Bot đã được bật. Hãy gửi cho Bot một tin nhắn từ nền tảng nhắn tin để tiếp tục.',
       messageReceived:
         'Bot đã nhận được tin nhắn. Bạn có thể tiếp tục sang bước tiếp theo.',
       messageReceivedLocalAccountWarning:
-        'Kết nối phía Bot đã được cấu hình đúng và đã nhận được tin nhắn. Vì bạn không đăng nhập bằng tài khoản LangBot, lệnh gọi mô hình có thể thất bại; hãy tiếp tục sang bước tiếp theo để thêm mô hình của riêng bạn.',
+        'Bot có thể không trả lời nếu bạn chưa đăng nhập LangBot. Bạn có thể thêm mô hình của mình ở bước tiếp theo.',
       pageBotPreviewFailed:
         'Không thể tải cuộc trò chuyện thử nghiệm. Hãy lưu lại cấu hình để thử lại.',
       pageBotTestPrompt:
@@ -5523,9 +5526,6 @@ const viVN = {
       httpTestMissingSecret:
         'Hãy nhập khóa bí mật ký yêu cầu đến và lưu cấu hình trước.',
       httpTestFailed: 'Không thể gửi tin nhắn kiểm tra: {{error}}',
-      logsTitle: 'Nhật ký Bot',
-      logsDescription:
-        'Giám sát hoạt động Bot để xác minh kết nối nền tảng đang hoạt động.',
     },
     aiEngine: {
       defaultModelUnavailable: 'Chưa có mô hình mặc định. Vui lòng thử lại.',
@@ -5533,17 +5533,11 @@ const viVN = {
       preparingDefault: 'Đang chuẩn bị AI mặc định…',
       title: 'Cấu hình công cụ AI',
       description: 'Chọn công cụ AI sẽ cung cấp trí tuệ cho Bot của bạn.',
-      optionalDescription:
-        'AI mặc định đã sẵn sàng. Bạn có thể dùng ngay hoặc đổi cách kết nối.',
       externalTitle: 'Kết nối Agent từ nền tảng bên ngoài',
-      externalDescription:
-        'Kết nối Dify, n8n, Coze hoặc Agent bên ngoài qua plugin Runner.',
+      externalDescription: 'Kết nối Dify, n8n, Coze hoặc nền tảng khác',
       ownModelTitle: 'Sử dụng mô hình của riêng tôi',
-      ownModelDescription:
-        'Thêm nhà cung cấp, sau đó quét hoặc nhập mô hình thủ công để hoàn tất thiết lập.',
+      ownModelDescription: 'Thêm nhà cung cấp và chọn mô hình',
       ownModelSetupTitle: 'Thêm mô hình của riêng bạn',
-      ownModelSetupDescription:
-        'Thêm nhà cung cấp mô hình. Các mô hình trò chuyện sẽ được quét tự động, hoặc bạn có thể nhập ID mô hình thủ công.',
       addProviderTitle: 'Thêm nhà cung cấp',
       addProviderDescription:
         'Nhập thông tin nhà cung cấp và API Key dùng để kết nối và quét mô hình.',
@@ -5570,8 +5564,7 @@ const viVN = {
       editProvider: 'Chỉnh sửa nhà cung cấp',
       rescanModels: 'Quét lại mô hình',
       moreFeaturesTitle: 'Dùng cấu hình mặc định',
-      moreFeaturesDescription:
-        'Tiếp tục dùng Local Agent và mô hình đề xuất. Có thể thêm công cụ và cơ sở tri thức sau.',
+      moreFeaturesDescription: 'Agent tích hợp và mô hình đề xuất',
       runnerDescription: 'Chọn Runner cho Agent bên ngoài và cấu hình kết nối.',
       backToChoices: 'Quay lại các tùy chọn',
       backToList: 'Quay lại danh sách',
@@ -5615,7 +5608,6 @@ const viVN = {
       backToWorkbench: 'Quay lại bàn làm việc',
     },
     scenario: {
-      pickHint: 'Chọn một kịch bản để xem nó thiết lập gì cho bạn',
       profile: {
         who: 'Ai được trò chuyện',
         where: 'Trả lời ở đâu',
@@ -5635,8 +5627,6 @@ const viVN = {
         web: 'Tìm kiếm web',
       },
       title: 'Bạn muốn bot làm gì?',
-      description:
-        'Chọn mục đích gần nhất. LangBot sẽ thiết lập bot trả lời ai, ở đâu và được làm gì. Bạn có thể đổi tất cả về sau.',
       loadError: 'Không tải được danh sách kịch bản.',
       chatPerson: 'Trò chuyện riêng',
       chatGroup: 'Trò chuyện nhóm',
@@ -5644,32 +5634,20 @@ const viVN = {
       customDescription:
         'Chỉ kết nối nền tảng và mô hình. Quy tắc trả lời và quyền hạn tự thiết lập sau.',
       ownerHintTitle: 'Nhắn riêng cho bot từ tài khoản của chính bạn',
-      ownerHintDescription:
-        'Trợ lý cá nhân chỉ trò chuyện với chủ nhân. Sau khi lưu, hãy nhắn riêng cho bot từ tài khoản của bạn. LangBot sẽ coi cuộc trò chuyện đó là của chủ nhân.',
       setupTitle: 'Thiết lập {{scenario}}',
-      setupDescription:
-        'Trả lời vài câu hỏi. Bảng bên phải cho thấy LangBot sẽ thay đổi những gì. Áp dụng khi đã đúng.',
       optional: ' (không bắt buộc)',
       ownerLabel: 'Chủ nhân',
-      ownerHint:
-        'Người nhắn riêng cho bot gần nhất đã được chọn. Chỉ chủ nhân có thể trò chuyện với bot.',
       ownerEmpty:
         'Chưa có tin nhắn riêng. Hãy nhắn cho bot từ tài khoản của bạn trước, hoặc nhập person_<ID người dùng của bạn>.',
       ownerPlaceholder: 'Chọn cuộc trò chuyện riêng của bạn',
       groupsLabel: 'Chỉ trả lời trong các nhóm này',
-      groupsHint:
-        'Để trống để cho phép mọi nhóm (khi được @). Khi đã chọn nhóm, bot chỉ trả lời trong các nhóm đó và không trả lời trò chuyện riêng nữa.',
       groupsAdd: 'Thêm nhóm',
       knowledgeLabel: 'Cơ sở tri thức',
-      knowledgeEmpty:
-        'Chưa có cơ sở tri thức. Bỏ qua bước này và liên kết sau ở trang Tri thức.',
-      knowledgeRecommended:
-        'Nên chọn cơ sở tri thức để bot trả lời theo tài liệu của bạn.',
+      knowledgeEmpty: 'Chưa có cơ sở tri thức. Bạn có thể liên kết sau.',
       noQuestions: 'Kịch bản này không cần thêm thông tin.',
       previewTitle: 'Những gì sẽ thay đổi',
-      previewIncomplete: 'Điền các trường bắt buộc để xem thay đổi tại đây.',
       dangerAcknowledge:
-        'Tôi hiểu rằng trợ lý cá nhân có thể thay đổi và xóa tài nguyên LangBot (như bot, bộ xử lý, cơ sở tri thức) khi tôi yêu cầu, và chỉ tôi có thể trò chuyện với nó.',
+        'Tôi hiểu rằng nó có thể thay đổi và xóa tài nguyên LangBot khi tôi yêu cầu.',
       apply: 'Áp dụng',
       applyError: 'Không áp dụng được kịch bản',
       doneDescription:
@@ -5690,22 +5668,15 @@ const viVN = {
       },
     },
     onboarding: {
-      askTitle: 'Chưa biết bắt đầu từ đâu? Để trợ lý thiết lập giúp',
-      askDescription:
-        'Cho trợ lý biết bot sẽ hoạt động ở đâu và dùng để làm gì. Trợ lý sẽ tạo và cấu hình từng bước.',
       askButton: 'Thiết lập cùng trợ lý',
       setupRequest:
         'Tôi mới dùng LangBot và muốn kết nối một chatbot. Trước tiên hãy hỏi tôi muốn dùng nền tảng nào và bot dùng để làm gì, sau đó giúp tôi tạo bot và cấu hình trả lời từng bước.',
       nextTitle: 'Tiếp theo',
       refineTitle: 'Hoàn thiện bot cùng trợ lý',
-      refineDescription:
-        'Kiểm tra bot vừa kết nối và thêm prompt nhân vật, cơ sở tri thức hoặc quy tắc trả lời.',
       refineButton: 'Mở trợ lý',
       refineRequest:
         'Tôi vừa kết nối bot này qua bắt đầu nhanh. Hãy kiểm tra cấu hình, cho tôi biết nên cải thiện gì tiếp (ví dụ prompt nhân vật, cơ sở tri thức hoặc quy trình tự động) và giúp tôi làm bước đầu tiên.',
       templatesTitle: 'Bắt đầu từ mẫu',
-      templatesDescription:
-        'Quy trình có sẵn do cộng đồng chia sẻ. Chọn một mẫu để mở trong trình chỉnh sửa.',
       browseTemplates: 'Xem tất cả mẫu',
     },
   },

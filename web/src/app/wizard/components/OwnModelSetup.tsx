@@ -169,12 +169,9 @@ export default function OwnModelSetup({
   return (
     <div className="mx-auto w-full max-w-4xl space-y-6">
       <div className="text-center">
-        <h2 className="text-xl font-semibold">
+        <h2 className="text-2xl font-semibold tracking-tight">
           {t('wizard.aiEngine.ownModelSetupTitle')}
         </h2>
-        <p className="mt-1 text-sm text-muted-foreground">
-          {t('wizard.aiEngine.ownModelSetupDescription')}
-        </p>
       </div>
 
       <div>

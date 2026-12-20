@@ -5215,18 +5215,20 @@ const zhHant = {
     },
     platform: {
       title: '選擇平台',
-      description: '選擇機器人要接入的訊息平台。',
+      search: '搜尋平台',
     },
     botConfig: {
       title: '配置機器人',
-      description: '配置好機器人並確認其正常運作後再繼續。',
       saveBot: '儲存並啟用',
       resaveBot: '重新儲存配置',
-      botSaved: '機器人配置已儲存並啟用，請查看日誌確認連接正常。',
-      waitingForMessage: '機器人已啟用。請在 IM 中向機器人傳送一則訊息以繼續。',
-      messageReceived: '機器人已成功收到 IM 訊息，可以進入下一步。',
+      testConnection: '測試連線',
+      beforeTest: '儲存並啟用機器人後，傳一則訊息就能確認連線。',
+      checkSettings: '偵測到錯誤，請核對設定或查看下方日誌。',
+      awaitingTest: '等待測試訊息',
+      waitingForMessage: '機器人已啟用。請在通訊軟體裡傳一則訊息給它。',
+      messageReceived: '機器人已收到訊息，可以繼續了。',
       messageReceivedLocalAccountWarning:
-        '機器人側已配置正常並成功收到 IM 訊息。目前未透過 LangBot Account 登入，模型呼叫可能報錯；可以進入下一步新增自己的模型。',
+        '未登入 LangBot 帳號，機器人可能無法回覆。下一步可以新增自己的模型。',
       pageBotPreviewFailed: '測試聊天載入失敗，請重新儲存設定後重試。',
       pageBotTestPrompt:
         '頁面機器人已啟用。點擊右下角聊天氣泡並傳送一則訊息，驗證完整對話流程。',
@@ -5240,8 +5242,6 @@ const zhHant = {
       httpTestAccepted: '測試訊息已被接受，稍後將顯示在日誌中。',
       httpTestMissingSecret: '請先填寫入站簽章密鑰並儲存配置。',
       httpTestFailed: '傳送測試訊息失敗：{{error}}',
-      logsTitle: '機器人日誌',
-      logsDescription: '監控機器人活動，確認平台連接是否正常運作。',
     },
     aiEngine: {
       defaultModelUnavailable: '暫無可用的預設對話模型，請重試。',
@@ -5249,17 +5249,11 @@ const zhHant = {
       preparingDefault: '正在準備預設 AI…',
       title: '配置 AI 引擎',
       description: '選擇驅動機器人智慧的 AI 引擎。',
-      optionalDescription:
-        '預設 AI 已設定好，你可以直接使用，也可以選擇其他接入方式。',
       externalTitle: '接入外部平台 Agent',
-      externalDescription:
-        '透過執行器外掛接入 Dify、n8n、Coze 等外部 Agent 平台。',
-      ownModelTitle: '改成使用自己的模型',
-      ownModelDescription:
-        '新增模型供應商，自動掃描或手動填寫模型以快速完成引導。',
+      externalDescription: '連接 Dify、n8n、Coze 等平台',
+      ownModelTitle: '使用自己的模型',
+      ownModelDescription: '新增供應商並選擇模型',
       ownModelSetupTitle: '新增你自己的模型',
-      ownModelSetupDescription:
-        '先新增模型供應商，儲存後會自動掃描，也可以手動填寫模型 ID。',
       addProviderTitle: '新增供應商',
       addProviderDescription: '填寫供應商和 API Key，用於連接並掃描模型。',
       selectModelTitle: '選擇模型',
@@ -5280,8 +5274,7 @@ const zhHant = {
       editProvider: '編輯供應商',
       rescanModels: '重新掃描模型',
       moreFeaturesTitle: '使用預設設定',
-      moreFeaturesDescription:
-        '繼續使用本地 Agent 和推薦模型，之後可在聊天中新增工具、知識庫等功能。',
+      moreFeaturesDescription: '內建 Agent 和推薦模型',
       runnerDescription: '選擇外部 Agent 的運行器並完成連接配置。',
       backToChoices: '返回選項',
       backToList: '返回列表',
@@ -5322,7 +5315,6 @@ const zhHant = {
       backToWorkbench: '返回工作台',
     },
     scenario: {
-      pickHint: '選一個場景，看看它會幫你設好什麼',
       profile: {
         who: '誰能和它說話',
         where: '在哪裡回覆',
@@ -5342,37 +5334,26 @@ const zhHant = {
         web: '網路搜尋',
       },
       title: '你想讓機器人做什麼？',
-      description:
-        '選一個最接近的用途，LangBot 會替你設定它回覆誰、在哪裡回覆、能做什麼。之後都可以修改。',
       loadError: '場景列表載入失敗。',
       chatPerson: '私聊',
       chatGroup: '群聊',
       customTitle: '自己設定',
       customDescription: '只接通平台和模型，回覆範圍和權限之後再自己設定。',
       ownerHintTitle: '請用你自己的帳號私聊機器人',
-      ownerHintDescription:
-        '個人助理只和主人對話。儲存後，用你自己的帳號給機器人發一則私聊訊息，LangBot 會把這個私聊認作主人。',
       setupTitle: '設定{{scenario}}',
-      setupDescription:
-        '回答幾個問題，右側會顯示 LangBot 將要做的變更。確認無誤後再套用。',
       optional: '（選填）',
       ownerLabel: '主人',
-      ownerHint: '預設選取最近一次私聊機器人的人。只有主人能和它對話。',
       ownerEmpty:
         '還沒有收到私聊訊息。請先用你自己的帳號私聊機器人，或手動輸入 person_<你的使用者 ID>。',
       ownerPlaceholder: '選擇你的私聊',
       groupsLabel: '只在這些群裡回覆',
-      groupsHint:
-        '不選則所有群都可用（需要 @ 它）。選了以後，只在所選的群裡回覆，私聊也不再回覆。',
       groupsAdd: '新增群',
       knowledgeLabel: '知識庫',
-      knowledgeEmpty: '還沒有知識庫。可以先略過，之後在知識庫頁面建立再關聯。',
-      knowledgeRecommended: '建議選擇知識庫，讓它依照你的資料回答。',
+      knowledgeEmpty: '還沒有知識庫，可以之後再關聯。',
       noQuestions: '這個場景不需要額外資訊。',
       previewTitle: '將要做的變更',
-      previewIncomplete: '填完必填項後，這裡會顯示具體變更。',
       dangerAcknowledge:
-        '我知道個人助理可以依照我的要求修改和刪除 LangBot 裡的資源（例如機器人、處理器、知識庫），並且只有我能和它對話。',
+        '我知道它可以依照我的要求修改和刪除 LangBot 裡的資源。',
       apply: '套用設定',
       applyError: '套用場景失敗',
       doneDescription:
@@ -5391,22 +5372,15 @@ const zhHant = {
       },
     },
     onboarding: {
-      askTitle: '不確定怎麼選？讓助手帶你接入',
-      askDescription:
-        '說說你想把機器人接到哪裡、用來做什麼，助手會一步步幫你建立和設定。',
       askButton: '讓助手幫我',
       setupRequest:
         '我第一次使用 LangBot，想接入一個聊天機器人。請先問我要接入哪個平台、用來做什麼，然後一步步幫我建立機器人並設定好回覆。',
       nextTitle: '接下來可以',
       refineTitle: '讓助手幫你完善機器人',
-      refineDescription:
-        '檢查剛接入的機器人，補上人設提示詞、知識庫或自動回覆規則。',
       refineButton: '開啟助手',
       refineRequest:
         '我剛透過快速開始接入了這個機器人。請檢查它的設定，告訴我接下來可以怎麼完善（例如人設提示詞、知識庫、自動化工作流），並幫我做第一步。',
       templatesTitle: '從模板市場開始',
-      templatesDescription:
-        '社群分享的現成工作流，選一個即可在工作台中開啟編輯。',
       browseTemplates: '瀏覽全部模板',
     },
   },

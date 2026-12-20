@@ -36,7 +36,6 @@ export function useAssistantReady(): boolean {
   return allowed && ready;
 }
 
-/** On the platform step: hand the whole setup to the assistant instead. */
 export function AssistantSetupHint({
   busy,
   onAsk,
@@ -46,25 +45,19 @@ export function AssistantSetupHint({
 }) {
   const { t } = useTranslation();
   return (
-    <div
-      data-testid="wizard-assistant-hint"
-      className="flex flex-col gap-3 rounded-lg border bg-muted/40 px-4 py-3 sm:flex-row sm:items-center"
-    >
-      <Sparkles className="hidden size-5 shrink-0 text-primary sm:block" />
-      <div className="min-w-0 flex-1">
-        <p className="text-sm font-medium">{t('wizard.onboarding.askTitle')}</p>
-        <p className="text-xs text-muted-foreground mt-0.5">
-          {t('wizard.onboarding.askDescription')}
-        </p>
-      </div>
+    <div data-testid="wizard-assistant-hint">
       <Button
-        variant="outline"
+        variant="ghost"
         size="sm"
-        className="shrink-0"
+        className="h-auto rounded-full text-muted-foreground whitespace-normal"
         disabled={busy}
         onClick={onAsk}
       >
-        {busy && <Loader2 className="size-4 animate-spin" />}
+        {busy ? (
+          <Loader2 className="size-4 animate-spin" />
+        ) : (
+          <Sparkles className="size-4 text-[#2288ee]" />
+        )}
         {t('wizard.onboarding.askButton')}
       </Button>
     </div>
@@ -121,14 +114,9 @@ export function WizardNextSteps({
           <span className="hidden size-8 shrink-0 place-items-center rounded-md border bg-background sm:grid">
             <Sparkles className="size-4 text-primary" />
           </span>
-          <div className="min-w-0 flex-1">
-            <p className="text-sm font-medium">
-              {t('wizard.onboarding.refineTitle')}
-            </p>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              {t('wizard.onboarding.refineDescription')}
-            </p>
-          </div>
+          <p className="min-w-0 flex-1 text-sm font-medium">
+            {t('wizard.onboarding.refineTitle')}
+          </p>
           <Button
             size="sm"
             variant="outline"
@@ -166,9 +154,6 @@ export function WizardNextSteps({
               </a>
             </Button>
           </div>
-          <p className="text-xs text-muted-foreground">
-            {t('wizard.onboarding.templatesDescription')}
-          </p>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {templates === null
               ? Array.from({ length: FEATURED_TEMPLATES }, (_, i) => (

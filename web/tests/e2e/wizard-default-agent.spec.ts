@@ -174,7 +174,22 @@ for (const failsFirst of [false, true]) {
     await expect.poll(() => configs.length).toBe(2);
     expect(installCount).toBe(failsFirst ? 2 : 1);
     expect(modelCount).toBe(1);
+    const details = page
+      .locator('details')
+      .filter({ hasText: 'View Detailed Logs' });
+    await expect(details).not.toHaveAttribute('open', '');
+    await expect(
+      page.getByText('Waiting for a message', { exact: true }),
+    ).toBeVisible();
     messageReceived = true;
+    const entry = details.getByText('Received message', { exact: true });
+    await expect(entry).toHaveCount(1, { timeout: 10000 });
+    await expect(entry).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Next' })).toBeEnabled();
+    await details.locator('summary').click();
+    await expect(entry).toBeVisible();
+    await details.locator('summary').press('Enter');
+    await expect(entry).toBeHidden();
     await page.getByRole('button', { name: 'Next' }).click();
     await expect(
       page.getByText('Use the default setup', { exact: true }),

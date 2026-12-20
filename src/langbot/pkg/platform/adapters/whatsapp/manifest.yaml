@@ -18,7 +18,6 @@ metadata:
 spec:
   community_maintained: true
   categories:
-    - popular
     - global
   help_links:
     zh: https://langbot.app/docs/zh/usage/platforms/whatsapp
