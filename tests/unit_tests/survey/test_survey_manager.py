@@ -221,7 +221,7 @@ class TestTriggerEvent:
 
 
 class TestRecordBotResponseSuccess:
-    """Tests for the bot_response_success_100 milestone counter."""
+    """Tests for the bot_response_success_<N> milestone counters (20, 100)."""
 
     def _make_manager(self, survey_module, mock_app):
         manager = survey_module.SurveyManager(mock_app)
@@ -267,11 +267,67 @@ class TestRecordBotResponseSuccess:
         assert survey_module.BOT_RESPONSE_MILESTONE_EVENT not in manager._triggered_events
 
     @pytest.mark.asyncio
+    async def test_milestones_are_20_and_100(self):
+        survey_module = get_survey_module()
+        assert survey_module.BOT_RESPONSE_MILESTONE_EVENTS == (
+            'bot_response_success_20',
+            'bot_response_success_100',
+        )
+        assert survey_module.BOT_RESPONSE_MILESTONE_EVENT == 'bot_response_success_100'
+
+    @pytest.mark.asyncio
+    async def test_fires_20_milestone_only_at_20(self):
+        survey_module = get_survey_module()
+        mock_app = create_mock_app()
+        manager = self._make_manager(survey_module, mock_app)
+        manager._bot_response_count = 18
+
+        await manager.record_bot_response_success()
+        assert 'bot_response_success_20' not in manager._triggered_events
+
+        await manager.record_bot_response_success()
+        assert manager._bot_response_count == 20
+        assert 'bot_response_success_20' in manager._triggered_events
+        assert 'bot_response_success_100' not in manager._triggered_events
+        fetches = [c.kwargs['name'] for c in mock_app.task_mgr.create_task.call_args_list]
+        assert fetches == ['survey-fetch-bot_response_success_20']
+
+    @pytest.mark.asyncio
+    async def test_keeps_counting_to_100_after_20_triggered(self):
+        survey_module = get_survey_module()
+        mock_app = create_mock_app()
+        manager = self._make_manager(survey_module, mock_app)
+        manager._triggered_events.add('bot_response_success_20')
+        manager._bot_response_count = 99
+
+        await manager.record_bot_response_success()
+
+        assert manager._bot_response_count == 100
+        assert 'bot_response_success_100' in manager._triggered_events
+        fetches = [c.kwargs['name'] for c in mock_app.task_mgr.create_task.call_args_list]
+        assert fetches == ['survey-fetch-bot_response_success_100']
+
+    @pytest.mark.asyncio
+    async def test_instance_past_100_before_upgrade_gets_20_milestone(self):
+        """Instances that stopped counting at 100 before the 20 anchor existed fire it once."""
+        survey_module = get_survey_module()
+        mock_app = create_mock_app()
+        manager = self._make_manager(survey_module, mock_app)
+        manager._triggered_events.add('bot_response_success_100')
+        manager._bot_response_count = 100
+
+        await manager.record_bot_response_success()
+
+        assert 'bot_response_success_20' in manager._triggered_events
+        fetches = [c.kwargs['name'] for c in mock_app.task_mgr.create_task.call_args_list]
+        assert fetches == ['survey-fetch-bot_response_success_20']
+
+    @pytest.mark.asyncio
     async def test_stops_counting_after_milestone_triggered(self):
         survey_module = get_survey_module()
         mock_app = create_mock_app()
         manager = self._make_manager(survey_module, mock_app)
-        manager._triggered_events.add(survey_module.BOT_RESPONSE_MILESTONE_EVENT)
+        manager._triggered_events.update(survey_module.BOT_RESPONSE_MILESTONE_EVENTS)
         manager._bot_response_count = survey_module.BOT_RESPONSE_MILESTONE
 
         await manager.record_bot_response_success()
@@ -406,3 +462,34 @@ async def test_survey_write_checks_actual_transport_and_pending_state(monkeypatc
             ('POST', f'https://space.example.invalid/api/v1/survey/{operation}')
         ]
         assert json.loads(requests[0].content) == body
+
+
+@pytest.mark.asyncio
+async def test_submit_response_attaches_login_account(monkeypatch):
+    """Responses carry the WebUI account so Space can attribute adopted answers."""
+    survey_module = get_survey_module()
+    app = create_mock_app()
+    app.persistence_mgr.execute_async.return_value = scalar_result()
+    app.user_service.get_user_by_email = AsyncMock(
+        return_value=Mock(account_type='space', space_account_uuid='space-acc-1')
+    )
+    manager = survey_module.SurveyManager(app)
+    await manager.initialize()
+    requests = []
+
+    def record(request):
+        requests.append(request)
+        return httpx.Response(200)
+
+    real_async_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx,
+        'AsyncClient',
+        lambda **kwargs: real_async_client(transport=httpx.MockTransport(record), **kwargs),
+    )
+
+    assert await manager.submit_response('survey-123', {'q': 'a'}, user_email='user@example.com')
+    metadata = json.loads(requests[0].content)['metadata']
+    assert metadata['login_account'] == 'user@example.com'
+    assert metadata['account_type'] == 'space'
+    assert metadata['space_account_uuid'] == 'space-acc-1'

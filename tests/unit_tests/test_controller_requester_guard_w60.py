@@ -174,3 +174,16 @@ async def test_survey_respond_requires_id_before_optional_service():
     payload = await response.get_json()
     assert payload['code'] == 1
     survey.submit_response.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_survey_respond_forwards_login_account():
+    survey = SimpleNamespace(submit_response=AsyncMock(return_value=True))
+    client, _ = await _client(SurveyRouterGroup, SimpleNamespace(survey=survey))
+    response = await client.post(
+        '/api/v1/survey/respond',
+        headers={'Authorization': 'Bearer fixture-token'},
+        json={'survey_id': 's1', 'answers': {'q': 'a'}},
+    )
+    assert (await response.get_json())['code'] == 0
+    survey.submit_response.assert_awaited_once_with('s1', {'q': 'a'}, True, user_email='test-user@example.com')
