@@ -746,3 +746,18 @@ def test_every_capability_is_plugin_native_or_a_workspace_alias():
     assert not PLUGIN_NATIVE_CAPABILITIES & aliases
     assert PLUGIN_NATIVE_CAPABILITIES | aliases == set(CAPABILITY_PERMISSIONS)
     assert LEGACY_CAPABILITIES is COMPATIBILITY_DEFAULT_GRANTS
+
+
+@pytest.mark.asyncio
+async def test_denied_capability_is_named_in_message(app, monkeypatch):
+    # Runner failures only surface the message, so it must say what to grant.
+    from langbot.pkg.api.application import plugin_permissions
+
+    binding = SimpleNamespace(workspace_uuid='workspace', installation_uuid='install')
+    setting = installation({'workspace_operations': [], 'capabilities': ['bot.read']}, {'capabilities': ['bot.read']})
+    monkeypatch.setattr(plugin_permissions, 'load_installation', AsyncMock(return_value=setting))
+    with pytest.raises(ApplicationAPIException) as error:
+        await plugin_permissions.authorize_action(app, binding, PluginToRuntimeAction.INVOKE_LLM.value, {})
+    assert error.value.error.code == 'permission_denied'
+    assert error.value.error.message.startswith('Plugin capability has not been granted: models.invoke.')
+    assert 'Plugin permissions' in error.value.error.message

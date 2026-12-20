@@ -295,9 +295,7 @@ async def authorize_action(ap, binding, action: str, data: dict) -> None:
                     return
                 capability = 'bot.message.send' if definition.api == 'send_message' else 'bot.platform_api'
                 if capability not in effective_grants(ap, setting)['capabilities']:
-                    fail(
-                        'permission_denied', 'Plugin capability has not been granted', denied_capabilities=[capability]
-                    )
+                    deny_capability(capability)
                 data['_permission_tool_source'] = {'source': 'platform', 'source_id': definition.name}
                 return
         if tool is None:
@@ -307,7 +305,17 @@ async def authorize_action(ap, binding, action: str, data: dict) -> None:
     if capability is None:
         fail('permission_denied', 'Plugin action has no capability mapping')
     if capability not in effective_grants(ap, setting)['capabilities']:
-        fail('permission_denied', 'Plugin capability has not been granted', denied_capabilities=[capability])
+        deny_capability(capability)
+
+
+def deny_capability(capability: str):
+    # Name the capability: Runner failures only surface this message, and the
+    # user has to find it under Plugin permissions to grant it.
+    fail(
+        'permission_denied',
+        f'Plugin capability has not been granted: {capability}. Grant it under Plugin permissions on the Plugins page.',
+        denied_capabilities=[capability],
+    )
 
 
 def describe_permissions(ap, context, setting) -> dict:
