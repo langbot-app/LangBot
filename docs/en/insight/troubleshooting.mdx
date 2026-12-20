@@ -348,6 +348,24 @@ No model is selected in the Chat's Agent settings, or the selected model or its 
 Open the Chat's AI settings, select an available model and save.
 
 
+### Model returns nothing for a long time (Action invoke_llm_stream call timed out)
+
+**Error message**
+
+```text
+Agent runner plugin:langbot-team/LocalAgent/default execution failed: Action invoke_llm_stream call timed out
+```
+
+**Cause**
+
+When the built-in Agent streams from a model, it gives up if nothing arrives from the model for 120 seconds in a row. This usually happens with small local models (Ollama, LM Studio) running on CPU, short on GPU memory, or loading for the first time. It can also come from a queued or overloaded model service, or a stalled network proxy.
+
+**How to fix**
+
+- Send a request directly from the machine running the model service and confirm it starts answering within a few tens of seconds. Preload local models, or switch to a smaller or more heavily quantized model.
+- On the **Models** page switch to a faster model, or turn on **Advanced Settings** in the chat's AI settings and lower **History Fetch Limit** to shorten each request.
+- If you use a third-party relay or proxy, make sure it supports streaming and check its network to the model provider. See [Models](/en/usage/models/readme).
+
 ### Input Blocked by the Model Provider's Content Review
 
 #### Symptoms
@@ -417,6 +435,24 @@ The Chat's Runner comes from a plugin (for example `langbot-team/LocalAgent`) th
 
 Install (or reinstall) the plugin named in the error on the Plugins page, then retry. If installation fails, check the installation task error and the plugin runtime logs.
 
+### Plugin capability has not been granted
+
+**Error message**
+
+```text
+Agent runner plugin:langbot-team/LocalAgent/default execution failed: ActionCallError: Plugin capability has not been granted: models.invoke. Grant it under Plugin permissions on the Plugins page.
+```
+
+Older versions omit the capability name: `Plugin capability has not been granted`.
+
+**Cause**
+
+A capability the plugin needs (for example `models.invoke` to call models, or `knowledge.read` to read knowledge bases) was never granted or was revoked by a member. It also happens after an upgrade when the plugin asks for a new capability that nobody has confirmed yet. Besides Runners, plugins such as LongTermMemory report the same error when they call a model.
+
+**How to fix**
+
+Open the plugin named in the error on the **Plugins** page, click **Review** under **Plugin permissions**, select the capabilities it needs and click **Grant**. Only workspace member accounts can grant; API keys can only revoke existing grants. See [Plugin permissions](/en/plugin/dev/permissions) for what each capability allows.
+
 ### Claude Code / Codex command not found
 
 **Error**
@@ -455,6 +491,24 @@ Dify API error: 401 - {"code":"unauthorized","message":"Access token is invalid"
 - Generate a new API key on the Dify app's API Access page and enter it in the Runner settings. See [Dify](/en/usage/pipelines/dify).
 
 ## Bot Platforms
+
+### QQ Official bot cannot post in a group on its own (群聊主动消息需要群主在群机器人资料卡中打开"机器人主动在群聊内发言"开关)
+
+**Error message**
+
+```text
+Exception: {'message': '消息发送失败，群聊主动消息需要群主在群机器人资料卡中打开"机器人主动在群聊内发言"开关', 'code': 40034105, 'err_code': 40034105, ...}
+```
+
+QQ returns this message in Chinese only. It means: "Send failed. For proactive group messages, the group owner must turn on 'Bot can speak proactively in the group' on the bot's profile card."
+
+**Cause**
+
+The QQ Open Platform treats every send that is not a direct reply to a group message as a proactive message: scheduled pushes, workflow send steps, and plugins that split one answer into several messages. If the group owner has not turned on the bot's **Bot can speak proactively in the group** switch, QQ rejects them.
+
+**How to fix**
+
+Ask the group owner to open the bot's profile card in the QQ group and turn on **机器人主动在群聊内发言** (bot speaks proactively in the group chat), then retry. If a plugin that splits replies causes it, you can also turn that plugin off for this bot so the answer goes out as a single reply. See [QQ Official Bot](/en/usage/platforms/qq/official_webhook) and [Proactive messages](/en/usage/platforms/proactive-messages).
 
 ### WeCom 60020: not allow to access from your ip
 
