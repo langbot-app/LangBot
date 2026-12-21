@@ -2,10 +2,14 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 import asyncio
 import base64
+import json
+import threading
 
 import pytest
 from langbot_plugin.api.entities.builtin.platform.message import File, MessageChain
 from langbot_plugin.box.errors import BoxSessionNotFoundError, BoxValidationError
+from langbot.pkg.agent.runner import output_files
+from langbot.pkg.storage.artifact_reader import read_artifact_content
 from langbot.pkg.box.runner import RunnerBoxService, RunBoxBinding, exported_message
 from langbot.pkg.entity.shared_sandbox import SharedSandbox
 from tests.utils.artifact_store import seed_run, _artifact_store  # noqa: F401 -- fixture
@@ -782,3 +786,57 @@ async def test_shared_workflow_box_rejects_invalid_or_conflicting_scopes_before_
             await api.bind('ws', query, 'invocation', shared.scope)
     api.box.create_session.assert_not_awaited()
     api.box.client.get_sessions.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('operation', ['text', 'image', 'delivery', 'budget'])
+async def test_large_output_yields_to_event_loop(operation, monkeypatch):
+    loop = asyncio.get_running_loop()
+    heartbeat = asyncio.Event()
+    if operation == 'text':
+        data = '猫'.encode() * 1024**2
+        loop.call_soon(heartbeat.set)
+        result = await read_artifact_content(data, {}, offset=1)
+        assert heartbeat.is_set()
+        window = json.loads(result[0]['text'])
+        assert window['text'] == '猫' * 8192
+        assert window['total_chars'] == 1024**2
+        return
+
+    data = b'\x89PNG\r\n\x1a\n' + bytes(3 * 1024**2)
+    meta = {'name': '猫".png', 'mime_type': 'image/png', 'size': len(data)}
+    url = 'data:image/png;base64,' + base64.b64encode(data).decode('ascii')
+    outputs = output_files.RunOutputs('run', exported={'item': {**meta, 'type': 'Image', 'artifact_id': 'x'}})
+    query = SimpleNamespace(_run_outputs=outputs, _execution_context=_CONTEXT)
+    source = AsyncMock(return_value={'content': data, 'metadata': meta})
+    ap = SimpleNamespace(artifact_service=SimpleNamespace(read_run_output=source))
+
+    loop.call_soon(heartbeat.set)
+    if operation == 'image':
+        result = await read_artifact_content(data, meta)
+        assert result[1]['image_base64'] == url
+    elif operation == 'delivery':
+        message = await exported_message(ap, query, ['item'])
+        assert message[0].base64 == url
+    else:
+        expected = [
+            {'type': 'text', 'text': json.dumps({'artifact': meta, 'mode': 'image'}, ensure_ascii=False)},
+            {'type': 'image_base64', 'image_base64': url},
+        ]
+        size = len(json.dumps(expected, ensure_ascii=False).encode())
+        owner = threading.get_ident()
+
+        def measure(value, **kwargs):
+            assert threading.get_ident() != owner
+            serialized = json.dumps(value, **kwargs)
+            assert len(serialized) < 1024
+            return serialized
+
+        monkeypatch.setattr(output_files, 'json', SimpleNamespace(dumps=measure))
+        with pytest.raises(BoxValidationError, match='budget'):
+            await output_files.read_run_file(ap, query, 'item', max_total_bytes=size - 1)
+        assert outputs.read_content_bytes == 0
+        result = await output_files.read_run_file(ap, query, 'item', max_total_bytes=size)
+        assert result == {'contents': expected}
+        assert outputs.read_content_bytes == size
+    assert heartbeat.is_set()
