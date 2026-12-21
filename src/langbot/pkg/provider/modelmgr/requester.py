@@ -379,6 +379,10 @@ class RuntimeProvider:
             else:
                 return result
 
+        except asyncio.CancelledError:
+            status = 'error'
+            error_message = 'Embedding invocation cancelled'
+            raise
         except Exception as e:
             status = 'error'
             error_message = str(e)
