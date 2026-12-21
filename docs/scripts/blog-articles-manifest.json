@@ -66,6 +66,13 @@
     },
     {
       "locale": "en",
+      "slug": "github-trending-2026-12",
+      "page": "en/articles/github-trending-2026-12",
+      "sourceLocale": "en",
+      "fallback": false
+    },
+    {
+      "locale": "en",
       "slug": "langbot-cloud-multi-user-workspaces",
       "page": "en/articles/langbot-cloud-multi-user-workspaces",
       "sourceLocale": "en",
@@ -213,6 +220,13 @@
     },
     {
       "locale": "zh",
+      "slug": "github-trending-2026-12",
+      "page": "zh/articles/github-trending-2026-12",
+      "sourceLocale": "zh",
+      "fallback": false
+    },
+    {
+      "locale": "zh",
       "slug": "langbot-cloud-multi-user-workspaces",
       "page": "zh/articles/langbot-cloud-multi-user-workspaces",
       "sourceLocale": "zh",
@@ -350,6 +364,13 @@
       "page": "ja/articles/dify-new-agent",
       "sourceLocale": "en",
       "fallback": true
+    },
+    {
+      "locale": "ja",
+      "slug": "github-trending-2026-12",
+      "page": "ja/articles/github-trending-2026-12",
+      "sourceLocale": "ja",
+      "fallback": false
     },
     {
       "locale": "ja",
@@ -1012,6 +1033,26 @@
       "path": "/images/articles/source/images/dify-langbot/082-release-chinese-reply-detail.png",
       "sha256": "f8a96b5411c7d84c05cde603de04f73ec2989e1748c22bb470457383ee3887d9",
       "bytes": 39159
+    },
+    {
+      "path": "/images/articles/source/images/github-trending-2026-12/01.png",
+      "sha256": "2810e250e163112117fa5984f2f2c10c77d73480ef8574bf00d1374e8b1a9821",
+      "bytes": 224530
+    },
+    {
+      "path": "/images/articles/source/images/github-trending-2026-12/02.png",
+      "sha256": "2f5b0a46a7444d3366e63588bb9675319c2e80d90e00c12106b7a20cccae9708",
+      "bytes": 259838
+    },
+    {
+      "path": "/images/articles/source/images/github-trending-2026-12/03.png",
+      "sha256": "d01a6dcd57cee53bc7c002e753bcd2defd513660108e1253bc7553c0488d0f50",
+      "bytes": 311387
+    },
+    {
+      "path": "/images/articles/source/images/github-trending-2026-12/04.png",
+      "sha256": "cacfee2209cd6eb6ad48720cc789e391b65d5978df94f136507a4def22820136",
+      "bytes": 311666
     },
     {
       "path": "/images/articles/source/images/langbot-411/account-security.png",

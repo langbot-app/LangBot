@@ -995,6 +995,7 @@
               {
                 "group": "Announcements",
                 "pages": [
+                  "en/articles/github-trending-2026-12",
                   "en/articles/welcome"
                 ]
               }
@@ -1537,6 +1538,7 @@
               {
                 "group": "公告",
                 "pages": [
+                  "zh/articles/github-trending-2026-12",
                   "zh/articles/welcome"
                 ]
               }
@@ -2048,6 +2050,7 @@
               {
                 "group": "お知らせ",
                 "pages": [
+                  "ja/articles/github-trending-2026-12",
                   "ja/articles/welcome"
                 ]
               }
