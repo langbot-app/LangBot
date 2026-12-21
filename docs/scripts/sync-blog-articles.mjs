@@ -15,6 +15,8 @@ const LOCAL_ARTICLES = {
   zh: ["langbot-telegram-sandbox-agent", "langbot-wechat-official-account", "langbot-wecom-customer-service-knowledge-base"],
   ja: [],
 };
+// Articles published as our own content: no "synchronized from the Blog" banner (Chin Rock, LANG-1176).
+const NO_SOURCE_LABEL = new Set(["powercontext-handoff"]);
 const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
 const LANGUAGE_CONFIG = {
   en: { mintlify: "en", tab: "Articles", introTitle: "LangBot Articles", introDescription: "Product updates, engineering deep dives, tutorials, integrations, and announcements from the LangBot Blog.", sourceLabel: "This article is synchronized from the LangBot Blog.", sourceAction: "Read the canonical version", fallbackLabel: "", overviewGroup: "Browse", groups: { updates: "Product Updates", engineering: "Engineering", tutorials: "Tutorials & Integrations", announcements: "Announcements" } },
@@ -243,7 +245,7 @@ async function renderArticle(sourceRoot, post, locale, fallback, assetRoot, imag
   const bodyHasCover = cover && body.includes(`](${cover})`);
   const notice = fallback ? `\n> ${config.fallbackLabel}\n` : "";
   const coverBlock = cover && !bodyHasCover ? `\n![${post.data.cover.alt || title}](${cover})\n` : "";
-  return `---\ntitle: ${yamlQuote(title)}\ndescription: ${yamlQuote(post.data.description)}\n---\n\n${config.sourceLabel} [${config.sourceAction}](${canonicalUrl(post.locale, post.slug)}).\n\n${attribution(locale, post)}\n${notice}${coverBlock}\n${body.trim()}\n`;
+  return `---\ntitle: ${yamlQuote(title)}\ndescription: ${yamlQuote(post.data.description)}\n---\n\n${NO_SOURCE_LABEL.has(post.slug) ? "" : `${config.sourceLabel} [${config.sourceAction}](${canonicalUrl(post.locale, post.slug)}).\n\n`}${attribution(locale, post)}\n${notice}${coverBlock}\n${body.trim()}\n`;
 }
 function articlePage(locale, slug) { return `${locale}/articles/${slug}`; }
 function renderIndex(locale, posts) {
