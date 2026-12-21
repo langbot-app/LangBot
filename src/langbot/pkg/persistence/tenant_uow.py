@@ -22,6 +22,7 @@ from sqlalchemy.dialects.sqlite.dml import OnConflictDoUpdate as SQLiteOnConflic
 from ..utils import perf
 from .write_admission import commit_write, is_independent_write_connection
 from .media import MediaReferenceText, MediaReferenceJSON
+from .sqlite_artifact_blob import insert_sqlite_artifact_content, supports_incremental_blob
 
 
 TENANT_SETTING = 'langbot.workspace_uuid'
@@ -1067,6 +1068,25 @@ class TenantScopedAsyncSession(sqlalchemy_asyncio.AsyncSession):
         finally:
             self._exit_internal_access()
 
+    async def _insert_sqlite_artifact_content(
+        self, capability: object, ref: str, artifact_id: str, size: int, digest: str, stream: typing.BinaryIO
+    ) -> None:
+        self._require_control_capability(capability, 'SQLite Artifact upload')
+        self._require_owner_task()
+        state = object.__getattribute__(self, '_langbot_guard_state').transaction_state
+        if state is None or state.scope.kind != PersistenceScopeKind.WORKSPACE:
+            raise TenantScopeRequiredError('SQLite Artifact uploads require an active Workspace transaction')
+        if not supports_incremental_blob(state.engine):
+            raise ValueError('SQLite Artifact uploads require incremental BLOB support')
+        self._enter_internal_access()
+        try:
+            await super().flush()
+            connection = await super().connection()
+        finally:
+            self._exit_internal_access()
+        workspace = dict(state.scope.settings)[TENANT_SETTING]
+        await insert_sqlite_artifact_content(connection, workspace, ref, artifact_id, size, digest, stream)
+
     async def execute_on_transaction_connection(
         self,
         *args: typing.Any,
@@ -1597,6 +1617,19 @@ class TenantUnitOfWork:
         session = self.session
         try:
             return await session.execute(*args, **kwargs)
+        except BaseException as exc:
+            self._mark_rollback_only(exc)
+            raise
+
+    async def insert_sqlite_artifact_content(
+        self, *, ref: str, artifact_id: str, size: int, digest: str, stream: typing.BinaryIO
+    ) -> None:
+        """Reserve and fill one immutable upload in the current Workspace transaction."""
+        session = typing.cast(TenantScopedAsyncSession, self.session)
+        try:
+            await session._insert_sqlite_artifact_content(
+                _UOW_SESSION_CONTROL_CAPABILITY, ref, artifact_id, size, digest, stream
+            )
         except BaseException as exc:
             self._mark_rollback_only(exc)
             raise
