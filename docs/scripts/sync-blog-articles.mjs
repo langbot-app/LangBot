@@ -9,10 +9,10 @@ import process from "node:process";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const ARTICLE_LOCALES = ["en", "zh", "ja"];
-// These documentation-only articles are not owned by the Blog synchronizer.
+// These locally maintained articles are not owned by the Blog synchronizer.
 const LOCAL_ARTICLES = {
   en: [],
-  zh: ["langbot-telegram-sandbox-agent", "langbot-wechat-official-account", "langbot-wecom-customer-service-knowledge-base"],
+  zh: ["langbot-telegram-sandbox-agent", "langbot-wechat-official-account", "langbot-wecom-customer-service-knowledge-base", "powercontext-handoff"],
   ja: [],
 };
 const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
@@ -218,6 +218,7 @@ async function loadPosts(sourceRoot) {
       const file = path.join(dir, name);
       const parsed = parseFrontmatter(await readRegularFileWithin(dir, file, `Blog ${locale} article`, "utf8"), file);
       const slug = name.slice(0, -3);
+      if (LOCAL_ARTICLES[locale].includes(slug)) continue;
       posts.set(slug, { ...parsed, slug, locale, file });
     }
     byLocale.set(locale, posts);
