@@ -1377,6 +1377,7 @@ const ptBR = {
       misfire_grace_exceeded:
         'O LangBot não estava em execução no horário agendado.',
       user_cancelled: 'Parada por um membro.',
+      runner_cancelled: 'O Runner do Agente cancelou esta execução.',
       host_lease_expired: 'O LangBot foi reiniciado durante esta execução.',
       host_shutdown: 'O LangBot foi desligado durante esta execução.',
       timeout: 'Excedeu o tempo limite.',

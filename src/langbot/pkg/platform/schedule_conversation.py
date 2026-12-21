@@ -351,12 +351,10 @@ class ConversationScheduledExecutor:
             adapter_context['_execution_context'] = execution_context
             processor = {'id': target.uuid, 'name': agent.get('name') or target.uuid}
 
-        items: list[typing.Any] = []
         stream = orchestrator.run(event, binding, bound_plugins=bound_plugins, adapter_context=adapter_context)
         if inspect.isawaitable(stream):
             stream = await stream
-        async for item in stream:
-            items.append(item)
+        items = await run.collect(stream)
         return _final_text(items), run, sent, processor
 
 
