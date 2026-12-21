@@ -1,0 +1,24 @@
+tests/unit_tests/box/test_agent_workspace.py
+  s_ae221d35c515cb::t_f78f15804c5346 297-298
+tests/unit_tests/agent/test_run_recovery.py
+  s_ae221d35c515cb::t_f78f15804c5346 367,405-412,427-428
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "c6c7e81d2a3809b28995d6850ebabac2e28a398e",
+  "prompts": {},
+  "sessions": {
+    "s_ae221d35c515cb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28c47-2817-7f61-a7af-a797868fb1a9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_f78f15804c5346": 8
+  }
+}

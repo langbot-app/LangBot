@@ -1,0 +1,27 @@
+web/tests/daily/workspace.spec.ts
+  s_e34f9e031ec474::t_eeb0a0311a40ff 144-146,149,163-164,178
+web/tests/daily/console.spec.ts
+  s_e34f9e031ec474::t_fdf4fbb3920ace 184
+  s_e34f9e031ec474::t_eeb0a0311a40ff 80-81,85-87,95-97
+  s_e34f9e031ec474::t_1248cb49eedbb1 82-84
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "c169f0809d3082894bf12977c13504690d23ae7c",
+  "prompts": {},
+  "sessions": {
+    "s_e34f9e031ec474": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28d04-eff2-7f73-a005-c8500ede84c2",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_eeb0a0311a40ff": 15,
+    "t_fdf4fbb3920ace": 15
+  }
+}

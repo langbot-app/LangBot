@@ -1,0 +1,89 @@
+dev-docs/evaluation/2026-12-20-single-four/verify.py
+  s_ae221d35c515cb::t_3e691353b835ec 1-7,28-30,40,47-48,53,56-57,66,75-76,81,87-92,102,105,119
+  s_ae221d35c515cb::t_980e2196c8b439 8-27,31-39,41-46,49-52,54-55,58-65,67-74,77-80,82-86,93-101,103-104,106-118
+dev-docs/evaluation/2026-12-20-single-four/README.md
+  s_ae221d35c515cb::t_c33b2be560ea08 1-64
+dev-docs/evaluation/2026-12-20-single-four/REPRODUCE.md
+  s_ae221d35c515cb::t_2ef27c45775d2c 1-20,22-96
+  s_ae221d35c515cb::t_676a7d9ecf25dd 21
+tools/evaluation/single_pc.py
+  s_ae221d35c515cb::t_fa697b97be7cc9 189-201,318-319,332-342,354-358,377-379,406,408-409,414-415
+  s_ae221d35c515cb::t_615b77a774d4eb 48-49,52-53,56,108,113-114,164,173,187-188,202,235-236,250-251,286,314,330-331,343-345,404,407,410-411,413,416-419
+  s_ae221d35c515cb::t_8b0d62b91936b5 320
+tools/evaluation/single_pc_report.py
+  s_ae221d35c515cb::t_3c0e3a8065157d 97-101
+  s_ae221d35c515cb::t_dac76f2d7cedbb 22,52-53,55-56,58-59,61-68,74-77,79,92-96,102,119-120,126-127,164-165,175-178,207,233,235,246,248,276-288,290-299
+  s_ae221d35c515cb::t_b055f3befc6074 21,42,57,60,106,108,117,141-142,172,199,204,213,238,243,247,289,305,320,337,342,350
+tools/tests/test_single_four.py
+  s_ae221d35c515cb::t_3e691353b835ec 1-14,21-22,24-26,31-34,39,41,49-50,52-54,59
+  s_ae221d35c515cb::t_980e2196c8b439 15-20,23,27-30,35-38,40,42-48,51,55-58,60
+tools/evaluation/single_mcp_audit.py
+  s_ae221d35c515cb::t_fa697b97be7cc9 15,19-29,34,36-54,56,59
+  s_ae221d35c515cb::t_3e593ed34f8596 1-14,16-18,30-33,35,55,57-58
+tools/tests/test_single_swe_case.py
+  s_ae221d35c515cb::t_032ebda1c26184 1-98
+tools/evaluation/single_four.py
+  s_ae221d35c515cb::t_fa697b97be7cc9 17-22,27-34,37-41,43-45,47-69,72-90,94-97,99,101,103-104,106-108,111
+  s_ae221d35c515cb::t_3e593ed34f8596 1-16,23-26,35-36,42,46,70-71,91-93,98,100,102,105,109-110,112
+tools/evaluation/single_four_report.py
+  s_ae221d35c515cb::t_3c0e3a8065157d 62-65,68-72,74
+  s_ae221d35c515cb::t_e96385e51cb4ae 1,3-17,35-38,40-43,48-51,67,79-80,84-85,88,101-103,119-121,136-138,159-161,178,184,196,198,206
+  s_ae221d35c515cb::t_f0dce57508fd0e 2,18-34,39,44-47,52-61,66,73,75-78,81-83,86-87,89-100,104-118,122-135,139-158,162-177,179-183,185-195,197,199-205,207-232
+dev-docs/evaluation/2026-12-20-single-four/continuation/pairs.json
+  s_ae221d35c515cb::t_aa158f6a86dc53 1-322
+dev-docs/evaluation/2026-12-20-single-four/continuation/protocol.json
+  s_ae221d35c515cb::t_c95466223155bf 1-80
+dev-docs/evaluation/2026-12-20-single-four/continuation/summary.json
+  s_ae221d35c515cb::t_aa8de185047ce6 1-146
+dev-docs/evaluation/2026-12-20-single-four/continuation/trials.json
+  s_ae221d35c515cb::t_f981f749673570 1-1393
+dev-docs/evaluation/2026-12-20-single-four/handoff/pairs.json
+  s_ae221d35c515cb::t_f53470ec801f74 1-322
+dev-docs/evaluation/2026-12-20-single-four/handoff/protocol.json
+  s_ae221d35c515cb::t_73078798e32c8f 1-80
+dev-docs/evaluation/2026-12-20-single-four/handoff/summary.json
+  s_ae221d35c515cb::t_81892565ac737c 1-146
+dev-docs/evaluation/2026-12-20-single-four/handoff/trials.json
+  s_ae221d35c515cb::t_64049b81b14fe4 1-1350
+dev-docs/evaluation/2026-12-20-single-four/public/pairs.json
+  s_ae221d35c515cb::t_4976752e22532a 1-322
+dev-docs/evaluation/2026-12-20-single-four/public/protocol.json
+  s_ae221d35c515cb::t_fe423913a5d8e4 1-75
+dev-docs/evaluation/2026-12-20-single-four/public/summary.json
+  s_ae221d35c515cb::t_54e6ede6c1c572 1-130
+dev-docs/evaluation/2026-12-20-single-four/public/trials.json
+  s_ae221d35c515cb::t_693269c3794763 1-1589
+tools/evaluation/single_swe_case.py
+  s_ae221d35c515cb::t_adce947531d8c6 1-114
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "efbc0e8e4741e1d75926ab11c6bd73c5cfaa48bd",
+  "prompts": {},
+  "sessions": {
+    "s_ae221d35c515cb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28c47-2817-7f61-a7af-a797868fb1a9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_2ef27c45775d2c": 11,
+    "t_3c0e3a8065157d": 11,
+    "t_3e593ed34f8596": 11,
+    "t_3e691353b835ec": 11,
+    "t_615b77a774d4eb": 11,
+    "t_676a7d9ecf25dd": 11,
+    "t_980e2196c8b439": 11,
+    "t_b055f3befc6074": 11,
+    "t_c33b2be560ea08": 11,
+    "t_dac76f2d7cedbb": 11,
+    "t_e96385e51cb4ae": 11,
+    "t_f0dce57508fd0e": 11,
+    "t_fa697b97be7cc9": 11
+  }
+}

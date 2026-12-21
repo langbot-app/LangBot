@@ -1,0 +1,51 @@
+dev-docs/evaluation/2026-12-19-swe-strategy/replacement/README.md
+  s_ae221d35c515cb::t_1863a9bfccdba1 1-89
+dev-docs/evaluation/2026-12-19-swe-strategy/replacement/SHA256SUMS
+  s_e34f9e031ec474::t_0031a7d6bbf1f3 1-4
+dev-docs/evaluation/2026-12-19-swe-strategy/replacement/other-attempts.json
+  s_ae221d35c515cb::t_59209ab934e2d7 1
+dev-docs/evaluation/2026-12-19-swe-strategy/replacement/replacement.json
+  s_ae221d35c515cb::t_b3715153d7431b 1-1601
+dev-docs/evaluation/2026-12-19-swe-strategy/replacement/summary.json
+  s_ae221d35c515cb::t_116184587b233c 1-209
+dev-docs/evaluation/2026-12-19-swe-strategy/replacement/trials.csv
+  s_ae221d35c515cb::t_204b6d3f908e9c 1-3
+tests/manual/fixtures/team_memory_board.py
+  s_e34f9e031ec474::t_77379a42ace3b6 104,108-111,181,262,264
+tools/evaluation/datasets/swe_combination.json
+  s_e34f9e031ec474::t_af566462875048 1-23
+tools/evaluation/swe_pr_experiment.py
+  s_e34f9e031ec474::t_b5d756e0fdf4db 17,32-38,41,45,79-80,93-96
+tools/evaluation/swe_strategy_evidence.py
+  s_e34f9e031ec474::t_c99e30a866b5a4 413-414,422,424,436,449
+tools/evaluation/swe_team_run.py
+  s_e34f9e031ec474::t_572299db0f637a 24,171,200-202,205,377
+tools/evaluation/swe_v2_trace.py
+  s_e34f9e031ec474::t_79c1ad6db62adc 29
+tools/tests/test_swe_combination.py
+  s_e34f9e031ec474::t_84a794ec931117 1-54
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "d0473605c8bb5e3d40e6d7dc7aa1f0316f68d32d",
+  "prompts": {},
+  "sessions": {
+    "s_ae221d35c515cb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28c47-2817-7f61-a7af-a797868fb1a9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    },
+    "s_e34f9e031ec474": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28d04-eff2-7f73-a005-c8500ede84c2",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

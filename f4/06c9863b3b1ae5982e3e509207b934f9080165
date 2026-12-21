@@ -1,0 +1,97 @@
+dev-docs/evaluation/2026-12-19-team-metered/SHA256SUMS
+  s_ae221d35c515cb::t_a36afd1e75a001 1-36
+dev-docs/evaluation/2026-12-19-team-metered/probes/new-plain.json
+  s_ae221d35c515cb::t_701f1aab480955 1-42
+dev-docs/evaluation/2026-12-19-team-metered/probes/new-tool.json
+  s_ae221d35c515cb::t_324755ac691bf1 1-42
+dev-docs/evaluation/2026-12-19-team-metered/probes/old-plain.json
+  s_ae221d35c515cb::t_dfdacd6277eb52 1-30
+dev-docs/evaluation/2026-12-19-team-metered/probes/old-tool.json
+  s_ae221d35c515cb::t_f906a16386d8cf 1-35
+dev-docs/evaluation/2026-12-19-team-metered/probes/store-L.json
+  s_ae221d35c515cb::t_d9d6fb3d287276 1-37
+dev-docs/evaluation/2026-12-19-team-metered/probes/store-P.json
+  s_ae221d35c515cb::t_754ae4a484ad40 1-37
+dev-docs/evaluation/2026-12-19-team-metered/protocol.json
+  s_ae221d35c515cb::t_d91dd74da15498 1-62
+dev-docs/evaluation/2026-12-19-team-metered/r1/controls/replacement.json
+  s_ae221d35c515cb::t_6dd71a49e34d71 1-3991
+dev-docs/evaluation/2026-12-19-team-metered/r1/controls/transfer.json
+  s_ae221d35c515cb::t_30792b664f362f 1-1440
+dev-docs/evaluation/2026-12-19-team-metered/r1/interruptions.json
+  s_ae221d35c515cb::t_21c93ff8a93164 1-106
+dev-docs/evaluation/2026-12-19-team-metered/r1/published/other-attempts.json
+  s_ae221d35c515cb::t_a0caf9ff7e5953 1-551
+dev-docs/evaluation/2026-12-19-team-metered/r1/published/pairs.json
+  s_ae221d35c515cb::t_960cc11fd29147 1-2738
+dev-docs/evaluation/2026-12-19-team-metered/r1/published/summary.json
+  s_ae221d35c515cb::t_bc8d6c81d142f6 1-1441
+dev-docs/evaluation/2026-12-19-team-metered/r1/published/trials.csv
+  s_ae221d35c515cb::t_27a92becbd4e70 1-18
+dev-docs/evaluation/2026-12-19-team-metered/r1/published/trials.json
+  s_ae221d35c515cb::t_0967d5b6fe149d 1-15018
+dev-docs/evaluation/2026-12-19-team-metered/r2/controls/replacement.json
+  s_ae221d35c515cb::t_c3b79832bcb268 1-4040
+dev-docs/evaluation/2026-12-19-team-metered/r2/controls/transfer.json
+  s_ae221d35c515cb::t_d6acfc66b7a865 1-1454
+dev-docs/evaluation/2026-12-19-team-metered/r2/published/other-attempts.json
+  s_ae221d35c515cb::t_7d9db352f9b5d3 1
+dev-docs/evaluation/2026-12-19-team-metered/r2/published/pairs.json
+  s_ae221d35c515cb::t_f1ab1637b5315e 1-2621
+dev-docs/evaluation/2026-12-19-team-metered/r2/published/summary.json
+  s_ae221d35c515cb::t_5ecad7f28f52c1 1-1431
+dev-docs/evaluation/2026-12-19-team-metered/r2/published/trials.csv
+  s_ae221d35c515cb::t_715260ff9de1e2 1-17
+dev-docs/evaluation/2026-12-19-team-metered/r2/published/trials.json
+  s_ae221d35c515cb::t_7a112427c009d4 1-14084
+dev-docs/evaluation/2026-12-19-team-metered/r3/controls/replacement.json
+  s_ae221d35c515cb::t_db0febeceb9663 1-4009
+dev-docs/evaluation/2026-12-19-team-metered/r3/controls/transfer.json
+  s_ae221d35c515cb::t_4698d1a3f60043 1-1456
+dev-docs/evaluation/2026-12-19-team-metered/r3/interruptions.json
+  s_ae221d35c515cb::t_a4978f925e9769 1-184
+dev-docs/evaluation/2026-12-19-team-metered/r3/published/other-attempts.json
+  s_ae221d35c515cb::t_8bb8a18f51dc78 1-250
+dev-docs/evaluation/2026-12-19-team-metered/r3/published/pairs.json
+  s_ae221d35c515cb::t_fb8b2510a8fe3a 1-2738
+dev-docs/evaluation/2026-12-19-team-metered/r3/published/summary.json
+  s_ae221d35c515cb::t_8696107a475649 1-1492
+dev-docs/evaluation/2026-12-19-team-metered/r3/published/trials.csv
+  s_ae221d35c515cb::t_a8fa6c2b2e2791 1-18
+dev-docs/evaluation/2026-12-19-team-metered/r3/published/trials.json
+  s_ae221d35c515cb::t_c880e99e67362e 1-14781
+dev-docs/evaluation/2026-12-19-team-metered/summary/first-pass.json
+  s_ae221d35c515cb::t_2d9d62c68a95a4 1-7000
+dev-docs/evaluation/2026-12-19-team-metered/summary/matched.json
+  s_ae221d35c515cb::t_220c9c907c36d3 1-7009
+dev-docs/evaluation/2026-12-19-team-metered/summary/pairs.json
+  s_ae221d35c515cb::t_7dde693ae8982d 1-14554
+dev-docs/evaluation/2026-12-19-team-metered/summary/rounds.csv
+  s_ae221d35c515cb::t_8e74c25a4d97f9 1-37
+dev-docs/evaluation/2026-12-19-team-metered/summary/rounds.json
+  s_ae221d35c515cb::t_c11647ce7dddc0 1-3617
+dev-docs/evaluation/2026-12-19-team-metered/summary/summary.json
+  s_ae221d35c515cb::t_a6a297ce705979 1-3384
+dev-docs/evaluation/2026-12-19-team-metered/verify.py
+  s_ae221d35c515cb::t_666f93aea9bf6c 1-164
+tools/evaluation/series_compare.py
+  s_ae221d35c515cb::t_869317200a19b4 492-531,567-574,590-593
+tools/evaluation/series_interruptions.py
+  s_ae221d35c515cb::t_3d577f9504a610 65
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "f406c9863b3b1ae5982e3e509207b934f9080165",
+  "prompts": {},
+  "sessions": {
+    "s_ae221d35c515cb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28c47-2817-7f61-a7af-a797868fb1a9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

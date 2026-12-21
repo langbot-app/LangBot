@@ -1,0 +1,59 @@
+tests/unit_tests/platform/test_telegram_eba_adapter.py
+  s_e34f9e031ec474::t_35389d3a1cc349 408-409
+  s_e34f9e031ec474::t_7d4497ddd8e226 365,372-375
+  s_e34f9e031ec474::t_7f76cdac0d2097 14-15,24,284-289,295,311,351-364,366-371,376-407
+tests/e2e/utils/external_runner_simulators.py
+  s_e34f9e031ec474::t_560db16881c3c8 801-805
+plugins/Runner/tests/test_external_schedule.py
+  s_e34f9e031ec474::t_5259f2b533910c 14,26-27,42,45-46,49-58,121,127,130-132,135,137,139,168,201-203,206
+  s_e34f9e031ec474::t_c3314d6ebcb2a2 1-13,15-25,28-41,43-44,47-48,59-120,122-126,128-129,133-134,136,138,140-167,169-200,204-205,207
+tests/unit_tests/platform/test_openclaw_weixin_client.py
+  s_e34f9e031ec474::t_df5b6981696edc 4,165-182
+  s_e34f9e031ec474::t_687bb563f9965e 183-184
+plugins/Runner/tests/test_input_attachment_refs.py
+  s_e34f9e031ec474::t_f4c454cea37bd7 1,7,9-13,41-76,78-79
+tests/unit_tests/platform/test_line_eba_adapter.py
+  s_e34f9e031ec474::t_449b54f5aaf11f 225,229-232,235-240
+  s_e34f9e031ec474::t_c94015ec406db5 455-456
+  s_e34f9e031ec474::t_8ee1db56607a62 5,11,22,152-160,175,209-224,226-228,233-234,241-242,439-454
+tests/e2e/test_external_runners_protocol_e2e.py
+  s_e34f9e031ec474::t_44f04629d63878 815-816
+  s_e34f9e031ec474::t_f7595b625d68b3 811-813
+  s_e34f9e031ec474::t_560db16881c3c8 735-751,762-810,814
+  s_e34f9e031ec474::t_d1c0b912554b37 148
+  s_e34f9e031ec474::t_546edb76ca3051 570-574,752-761
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "23a1b3f300b26da214df81403726ff68fd894fb3",
+  "prompts": {},
+  "sessions": {
+    "s_e34f9e031ec474": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28d04-eff2-7f73-a005-c8500ede84c2",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": null
+    }
+  },
+  "trace_turns": {
+    "t_449b54f5aaf11f": 1,
+    "t_5259f2b533910c": 2,
+    "t_546edb76ca3051": 1,
+    "t_560db16881c3c8": 1,
+    "t_74f9b4f4203505": 1,
+    "t_7d4497ddd8e226": 1,
+    "t_7f76cdac0d2097": 1,
+    "t_8ee1db56607a62": 1,
+    "t_c3314d6ebcb2a2": 2,
+    "t_d1c0b912554b37": 1,
+    "t_dcaa2a72b25058": 1,
+    "t_df5b6981696edc": 1,
+    "t_ea3d5b969be995": 1,
+    "t_f4c454cea37bd7": 2,
+    "t_f7595b625d68b3": 1,
+    "t_fc857444399089": 1
+  }
+}

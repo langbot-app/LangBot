@@ -1,0 +1,49 @@
+tools/evaluation/series_compare.py
+  s_ae221d35c515cb::t_f5557ea9744c18 68-91,107-108
+tools/evaluation/series_ap_report.py
+  s_ae221d35c515cb::t_77627c3fd5f82d 51-56,59-64,66,84-93,96,100,102,115-116,120-121,134,136,140,143,149,155,184,193,255-256,283,307
+  s_ae221d35c515cb::t_3a87467f90b90f 57-58,65,67-83,94-95,97-99,101,103-109,156-176,182,185-188,191-192,215-216,226-228
+  s_ae221d35c515cb::t_3609e54721fff8 123-128,183,231-234
+  s_ae221d35c515cb::t_73e1085f5c1b43 131,144,151-154,189-190,195-206,217,236,273-275,316
+  s_ae221d35c515cb::t_002342b25ca77d 1-50,110-114,117-119,122,129-130,132-133,135,137-139,141-142,145-148,150,177-181,194,207-214,218-225,229-230,235,237-254,257-272,276-282,284-306,308-315,317-319
+dev-docs/evaluation/2026-12-19-team-pc-only/replay.json
+  s_ae221d35c515cb::t_103137863022d2 1-154
+dev-docs/evaluation/2026-12-19-team-pc-only/verify.py
+  s_ae221d35c515cb::t_86a376b657c8b6 1-81
+tools/evaluation/series_ap.py
+  s_e34f9e031ec474::t_31f45b4a716a34 1-189
+tools/evaluation/series_ap_diagnose.py
+  s_e34f9e031ec474::t_35d31ea5755522 1-92
+tools/tests/test_series_ap.py
+  s_e34f9e031ec474::t_85409a25f068ad 1-53
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "ae144134b7665ceea262ddf69facb44985c1308f",
+  "prompts": {},
+  "sessions": {
+    "s_ae221d35c515cb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28c47-2817-7f61-a7af-a797868fb1a9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    },
+    "s_e34f9e031ec474": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28d04-eff2-7f73-a005-c8500ede84c2",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_3609e54721fff8": 11,
+    "t_73e1085f5c1b43": 11,
+    "t_77627c3fd5f82d": 11,
+    "t_f5557ea9744c18": 11
+  }
+}

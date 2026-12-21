@@ -1,0 +1,16 @@
+tools/evaluation/series_remove.py
+  h_646b9ba2de3fc4 39-50,54,56,59,66-67,69,130-136,148-151,161,177
+tools/tests/test_series_remove.py
+  h_646b9ba2de3fc4 8,71-85
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "64814d2c46d9bcf99e1ec8dae874661138cf5501",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

@@ -1,0 +1,22 @@
+tools/evaluation/swe_gateway_evidence.py
+  s_ae221d35c515cb::t_811a910ed9dd48 34-42,80
+  s_ae221d35c515cb::t_ccb67f1918a744 1-33,43-79,81-98
+dev-docs/evaluation/2026-12-19-swe-strategy/GATEWAY.md
+  s_ae221d35c515cb::t_4658fada93aeec 1-86
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "96dd028cf06293a685ad5dbe6357d8be1715cf0a",
+  "prompts": {},
+  "sessions": {
+    "s_ae221d35c515cb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28c47-2817-7f61-a7af-a797868fb1a9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

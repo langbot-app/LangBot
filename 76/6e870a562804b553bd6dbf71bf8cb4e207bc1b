@@ -1,0 +1,55 @@
+tools/evaluation/series_store.py
+  s_ae221d35c515cb::t_34972a2a576d5a 231
+  s_ae221d35c515cb::t_d23465ac19c752 1-230,232-489
+tools/tests/test_series_store.py
+  s_ae221d35c515cb::t_e25a59061f2608 1-172
+tools/evaluation/series_rounds.py
+  s_ae221d35c515cb::t_f726514b568c9c 1-114,125-217,219-221,228-280,286-290,294-312,318-335,337-341,345-351,356-357,360-380
+  s_ae221d35c515cb::t_57446fda96ffd8 115-124,218,222-227,281-285,291-293,313-317,336,342-344,352-355,358-359
+tests/manual/fixtures/team_memory_board.py
+  s_e34f9e031ec474::t_724c3687e6dcb8 256
+tools/evaluation/series_batch.py
+  s_ae221d35c515cb::t_74cf7e9b9b783d 35-37,45
+tools/evaluation/series_compare.py
+  s_ae221d35c515cb::t_52d0cd0c812b43 35,281,283-293,313,426
+tools/evaluation/series_probe.py
+  s_ae221d35c515cb::t_45936ea2b8b731 1-96
+tools/evaluation/series_remove.py
+  s_ae221d35c515cb::t_7914a82ded9f04 19,22,24,79,88,114,139-142,156,164
+tools/evaluation/series_repeat.py
+  s_ae221d35c515cb::t_79f8ae78f79cca 1-98
+tools/evaluation/series_run.py
+  s_ae221d35c515cb::t_d666f73f407f59 20,24,48,66,71,80-81,107,109,119,288,294,296-298,300-311,357,366,389
+tools/evaluation/series_store_probe.py
+  s_ae221d35c515cb::t_8e54df0e57d3b5 1-56
+tools/evaluation/series_trace.py
+  s_ae221d35c515cb::t_8cc7de8a1e6843 182-183,511-519,522,524,583-599
+tools/tests/test_series_rounds.py
+  s_ae221d35c515cb::t_36647472eface8 1-191
+tools/tests/test_series_trace.py
+  s_ae221d35c515cb::t_9245c115293853 178,189
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "766e870a562804b553bd6dbf71bf8cb4e207bc1b",
+  "prompts": {},
+  "sessions": {
+    "s_ae221d35c515cb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28c47-2817-7f61-a7af-a797868fb1a9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    },
+    "s_e34f9e031ec474": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28d04-eff2-7f73-a005-c8500ede84c2",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

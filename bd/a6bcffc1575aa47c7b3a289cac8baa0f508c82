@@ -1,0 +1,28 @@
+tests/unit_tests/provider/test_local_embedding_init.py
+  s_b12673403733df::t_d2faffbc7d9fd1 1-14,16-22,24-26,28-31,38-40,43-51,53,56-81,83-118,124-125,129-130,132
+  s_b12673403733df::t_a24926f5c21263 41,52,82,123,127,131
+  s_b12673403733df::t_77d5fc9ad6df8e 119,128
+  s_b12673403733df::t_f2781a30f0845e 15,23,27,32-37,42,54-55,120-122,126
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "bda6bcffc1575aa47c7b3a289cac8baa0f508c82",
+  "prompts": {},
+  "sessions": {
+    "s_b12673403733df": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29735-e92a-7472-8098-d78d3b90f54c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": null
+    }
+  },
+  "trace_turns": {
+    "t_77d5fc9ad6df8e": 5,
+    "t_a24926f5c21263": 5,
+    "t_d2faffbc7d9fd1": 5,
+    "t_f2781a30f0845e": 5
+  }
+}

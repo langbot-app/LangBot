@@ -1,0 +1,52 @@
+tools/evaluation/single_pc_report.py
+  s_ae221d35c515cb::t_7752c8046edae4 1-346
+  s_e34f9e031ec474::t_273a2ea326a162 347-355
+tools/evaluation/single_pc.py
+  s_ae221d35c515cb::t_2b30e1ccca3cd1 1-151,153-309,311-396
+  s_ae221d35c515cb::t_7d998661fcccfd 152,310
+tests/integration/api/test_plugin_permission_lifecycle.py
+  s_ae221d35c515cb::t_01b173423666aa 254-255,274,302
+dev-docs/evaluation/2026-12-20-single-agent-pc/README.md
+  s_e34f9e031ec474::t_78705ca7482db3 1-71
+dev-docs/evaluation/2026-12-20-single-agent-pc/comparison.json
+  s_e34f9e031ec474::t_2499d15abc4c52 1-66
+dev-docs/evaluation/2026-12-20-single-agent-pc/protocol.json
+  s_e34f9e031ec474::t_1dad30a63ddc3e 1-59
+dev-docs/evaluation/2026-12-20-single-agent-pc/trials.json
+  s_e34f9e031ec474::t_9206543972f097 1-518
+dev-docs/evaluation/2026-12-20-single-agent-pc/verify.py
+  s_e34f9e031ec474::t_7d29ecc26d6c69 1-50
+tools/tests/test_single_pc.py
+  s_e34f9e031ec474::t_fad610a6d606af 1-57
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "38e76267972417c78952fc42906e763a698ef118",
+  "prompts": {},
+  "sessions": {
+    "s_ae221d35c515cb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28c47-2817-7f61-a7af-a797868fb1a9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    },
+    "s_e34f9e031ec474": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28d04-eff2-7f73-a005-c8500ede84c2",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_01b173423666aa": 11,
+    "t_2b30e1ccca3cd1": 11,
+    "t_7752c8046edae4": 11,
+    "t_7d998661fcccfd": 11,
+    "t_81e4de50ec53a8": 76
+  }
+}

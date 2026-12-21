@@ -1,0 +1,770 @@
+plugins/misc/AgentTeam/manifest.yaml
+  s_ae221d35c515cb::t_16cde07596527b 82,90
+  s_ae221d35c515cb::t_5d0ff4128e217e 80-81,83-89,91,137
+tests/unit_tests/agent/test_debug_prompt.py
+  s_ae221d35c515cb::t_e14137ff825f6a 545-573
+  s_ae221d35c515cb::t_97596256608964 129-133,290,539
+  s_ae221d35c515cb::t_9fe6e3f01c0cf7 283-289,291-303,385
+  s_ae221d35c515cb::t_cd2db30a10866d 382-384
+  s_ae221d35c515cb::t_8de5d3b55a9634 386-388,536-538
+  s_ae221d35c515cb::t_b8f4a66b5eda35 540-544
+  s_ae221d35c515cb::t_b52108da93f153 574
+plugins/Runner/LocalAgent/pkg/messages.py
+  s_ae221d35c515cb::t_76adae437e90eb 344-345,348-350,355-357,360,369
+  s_ae221d35c515cb::t_e529a8e751a012 351-354
+sdk/src/langbot_plugin/assets/templates/components/runner/{runner_name}.yaml.example
+  s_ae221d35c515cb::t_58c6eb228aff9c 13,15,17-18,20-24
+docs/en/plugin/dev/apis/workspace.mdx
+  s_ae221d35c515cb::t_7d76dc5b7f07c4 429-435
+  s_ae221d35c515cb::t_e02c3308e34dd6 437
+  s_ae221d35c515cb::t_1d15d36d8c7c27 425-428
+  s_ae221d35c515cb::t_b681c3221c4016 436
+sdk/src/langbot_plugin/cli/commands/gencomponent.py
+  s_ae221d35c515cb::t_d9e6dfcca60619 5,82-91
+plugins/misc/AgentTeam/readme/README_zh_Hans.md
+  s_ae221d35c515cb::t_d60390d8a16871 29,31,33
+  s_ae221d35c515cb::t_721d8579570df4 18-22
+  s_ae221d35c515cb::t_b2b7a2a5647b98 28,30,32
+plugins/misc/AgentTeam/README.md
+  s_ae221d35c515cb::t_b2b7a2a5647b98 30,32,34
+  s_ae221d35c515cb::t_721d8579570df4 20-24
+  s_ae221d35c515cb::t_d60390d8a16871 31,33,35
+plugins/Runner/claude-code-agent/readme/README_ru_RU.md
+  s_ae221d35c515cb::t_6146f2f061583c 7-8,12
+plugins/Runner/acp-agent-runner/readme/README_es_ES.md
+  s_ae221d35c515cb::t_6146f2f061583c 7-8,12
+plugins/Runner/claude-code-agent/README.md
+  s_ae221d35c515cb::t_c33e41fa1452e7 12
+  s_ae221d35c515cb::t_6146f2f061583c 11,16,93
+docs/ja/plugin/dev/permissions.mdx
+  s_ae221d35c515cb::t_1d15d36d8c7c27 120,129
+  s_ae221d35c515cb::t_98358a8f63bde7 119
+plugins/misc/PowerContext/components/tools/remember.py
+  s_ae221d35c515cb::t_4d4fb3f17e7af6 3,76-83,85-91
+  s_ae221d35c515cb::t_88ad41b2553c9c 73-75
+  s_ae221d35c515cb::t_efd13212f38190 84
+  s_ae221d35c515cb::t_c588fe8774d479 92-94
+plugins/misc/PowerContext/readme/README_zh_Hans.md
+  s_ae221d35c515cb::t_f869596d8ae7b2 8-10,24,38,49-58
+  s_ae221d35c515cb::t_cf4a91a0f76b06 43-45
+  s_ae221d35c515cb::t_e02897f7634e68 47
+  s_ae221d35c515cb::t_11671c68a324b7 59
+  s_ae221d35c515cb::t_b72a152bdf2a0c 48
+  s_ae221d35c515cb::t_45c020acc3faf4 46
+plugins/Runner/acp-agent-runner/readme/README_zh_Hans.md
+  s_ae221d35c515cb::t_c33e41fa1452e7 10-12
+  s_ae221d35c515cb::t_6146f2f061583c 9
+src/langbot/pkg/agent/runner/resource_policy.py
+  s_ae221d35c515cb::t_a3c6521b19f1f7 181
+  s_ae221d35c515cb::t_ffdf78aba57bd6 35-39,186
+  s_ae221d35c515cb::t_1edb468639bf10 182-184,187-189
+plugins/KnowledgeEngine/LongTermMemory/components/knowledge_engine/memory_engine.py
+  s_ae221d35c515cb::t_4d2a7fd1ba4852 129-135,137-149,209,226,228,243-247,273,276,292,295
+  s_ae221d35c515cb::t_87504fba169652 174
+tests/unit_tests/agent/test_run_journal.py
+  s_ae221d35c515cb::t_f44d4723c6d3cc 111,116-123
+web/tests/e2e/agent-host-tools.spec.ts
+  s_ae221d35c515cb::t_a95338d1d52147 1-104
+plugins/Runner/acp-agent-runner/README.md
+  s_ae221d35c515cb::t_6146f2f061583c 20,384
+  s_ae221d35c515cb::t_c33e41fa1452e7 21-23
+src/langbot/pkg/plugin/connector.py
+  s_ae221d35c515cb::t_89651c473eb98a 1893-1902,1913
+web/src/i18n/locales/plugin-permissions/ja-JP.ts
+  s_ae221d35c515cb::t_062d33d342b699 63-67
+  s_ae221d35c515cb::t_9f598e72dcec7d 127,129
+  s_ae221d35c515cb::t_acae455cabd06d 125-126,128
+docs/zh/plugin/dev/components/runner.mdx
+  s_ae221d35c515cb::t_03093705ae9b03 38,46
+  s_ae221d35c515cb::t_fd5d3736b7e94c 37
+  s_ae221d35c515cb::t_546addd38f904f 23,25,27,29
+src/langbot/pkg/api/http/service/schedule.py
+  s_ae221d35c515cb::t_3feb0644420801 243
+  s_ae221d35c515cb::t_3c229bfaaf9e1b 246-247
+docs/ja/usage/pipelines/readme.mdx
+  s_ae221d35c515cb::t_6f2211bac410b3 73-78
+plugins/Runner/LocalAgent/pkg/context_pipeline.py
+  s_ae221d35c515cb::t_60485cda8e1dc8 565,606
+  s_ae221d35c515cb::t_848a9cbe62d3a2 608-609,611,618,719,729,731-732,735,742
+  s_ae221d35c515cb::t_900696f3a0bf64 566-568,603,605,612
+  s_ae221d35c515cb::t_35b6b29224940e 25
+  s_ae221d35c515cb::t_8dab7808e1446b 604
+  s_ae221d35c515cb::t_c52fb70026dc8b 610
+web/src/i18n/locales/ja-JP.ts
+  s_ae221d35c515cb::t_8f8aaaf0009668 3205-3209
+docs/en/plugin/dev/components/runner.mdx
+  s_ae221d35c515cb::t_14088e3de41bdb 23,25,27,29
+  s_ae221d35c515cb::t_403648ea89f3c2 38,46
+  s_ae221d35c515cb::t_fd5d3736b7e94c 37
+.github/workflows/plugins-runner-tests.yml
+  s_ae221d35c515cb::t_cb8995025a3df2 47,69,71-79,85,88,90
+web/src/app/home/agents/components/AgentFormComponent.tsx
+  s_ae221d35c515cb::t_69eec338fc26ad 107-111,300-303,324,464,600-618,910,1238,1493,1542-1564,1575-1576
+  s_ae221d35c515cb::t_6239442fa5228a 950
+web/src/i18n/locales/plugin-permissions/zh-Hans.ts
+  s_ae221d35c515cb::t_9f598e72dcec7d 102,104
+  s_ae221d35c515cb::t_062d33d342b699 57-61
+  s_ae221d35c515cb::t_acae455cabd06d 100-101,103
+src/langbot/pkg/agent/runner/config_resolver.py
+  s_ae221d35c515cb::t_ffdf78aba57bd6 58-66
+sdk/src/langbot_plugin/api/entities/builtin/runner/context.py
+  s_ae221d35c515cb::t_69606dd1905a65 294-301
+  s_ae221d35c515cb::t_fb1b4c520f5858 274-278,286-287,290-291
+  s_ae221d35c515cb::t_81d271a08cf0a5 283-285,288
+  s_ae221d35c515cb::t_cf39d6914bd3e4 47-50,279-282,289,292
+  s_ae221d35c515cb::t_540f2a822478d3 293
+tests/unit_tests/agent/test_resource_builder.py
+  s_ae221d35c515cb::t_a3c6521b19f1f7 15,617-656
+  s_ae221d35c515cb::t_2aa0b6646d7959 657-658
+src/langbot/pkg/agent/runner/orchestrator.py
+  s_ae221d35c515cb::t_62f10a382f05e6 298-304,364-372
+  s_ae221d35c515cb::t_dec6e8f1bd1c77 37,350
+  s_ae221d35c515cb::t_fb1b4c520f5858 348-349,351-352
+  s_ae221d35c515cb::t_2fc1975e81f7e1 345-347
+  s_ae221d35c515cb::t_8431c2587e6fbe 363
+  s_ae221d35c515cb::t_e927fa34a24b4e 373-375
+docs/en/plugin/dev/permissions.mdx
+  s_ae221d35c515cb::t_1d15d36d8c7c27 120,129
+  s_ae221d35c515cb::t_209565c4b2374a 119
+src/langbot/pkg/plugin/handler.py
+  s_ae221d35c515cb::t_1b9cd06514c4cf 2895-2898,2900,2907
+sdk/src/langbot_plugin/api/entities/builtin/runner/turn_input.py
+  s_ae221d35c515cb::t_900696f3a0bf64 139
+  s_ae221d35c515cb::t_f0270b6ed1c048 141-142
+  s_ae221d35c515cb::t_fb1b4c520f5858 138
+  s_ae221d35c515cb::t_c993c0e58819bc 1,7,9-10,13-52,58-61,67-69,71-81,83-85,87-133,137,143-145,149
+  s_ae221d35c515cb::t_992a53db5e536f 6,147-148,150-152
+  s_ae221d35c515cb::t_dcead046055efd 8,11-12,82,86,134-136,146,154-158
+  s_ae221d35c515cb::t_81d271a08cf0a5 53-57,62-66
+plugins/KnowledgeEngine/LongTermMemory/tests/event_listener/test_memory_candidate_extraction.py
+  s_ae221d35c515cb::t_9721ae172cdcfa 28,36-38,100-101,117
+sdk/tests/api/test_scheduled_tasks.py
+  s_ae221d35c515cb::t_62a4d2c6a89b06 34-46
+plugins/Runner/LocalAgent/tests/test_knowledge_tool.py
+  s_ae221d35c515cb::t_dec6e8f1bd1c77 43-44,65-67,69-72
+plugins/Runner/LocalAgent/readme/README_th_TH.md
+  s_ae221d35c515cb::t_6146f2f061583c 7-8,12
+plugins/Runner/acp-agent-runner/readme/README_ja_JP.md
+  s_ae221d35c515cb::t_6146f2f061583c 11,18
+  s_ae221d35c515cb::t_c33e41fa1452e7 12-14
+plugins/Runner/LocalAgent/tests/test_run_assembly.py
+  s_322e4de99d8e82::t_3afbb3d4f1c829 9,21,36,55,87
+tests/unit_tests/agent/test_resource_policy.py
+  s_ae221d35c515cb::t_a3c6521b19f1f7 117-135
+src/langbot/pkg/agent/runner/host_models.py
+  s_ae221d35c515cb::t_ffdf78aba57bd6 131-134
+plugins/Runner/LocalAgent/README.md
+  s_ae221d35c515cb::t_6146f2f061583c 11-13,93,98
+  s_ae221d35c515cb::t_11671c68a324b7 106
+web/src/app/home/agents/components/host-tool-policy.ts
+  s_ae221d35c515cb::t_69eec338fc26ad 1-57
+plugins/Runner/claude-code-agent/readme/README_es_ES.md
+  s_ae221d35c515cb::t_6146f2f061583c 7-8,12
+sdk/src/langbot_plugin/api/entities/permissions.py
+  s_ae221d35c515cb::t_69606dd1905a65 12
+  s_ae221d35c515cb::t_0704a63295e9f7 3-4,27,32-68,74-75
+docs/zh/plugin/dev/components/event-listener.mdx
+  s_ae221d35c515cb::t_6001346db49715 127-129,132
+  s_ae221d35c515cb::t_b086b002975f5d 125-126,130-131,135
+  s_ae221d35c515cb::t_ed8c6f23d98ecf 133-134
+plugins/Runner/tests/test_acp_local_outputs.py
+  s_ae221d35c515cb::t_3aa97ef79808b6 34-40
+plugins/Runner/codex-agent/readme/README_es_ES.md
+  s_ae221d35c515cb::t_6146f2f061583c 7-8,12
+plugins/Runner/claude-code-agent/readme/README_th_TH.md
+  s_ae221d35c515cb::t_6146f2f061583c 7-8,12
+plugins/Runner/LocalAgent/readme/README_zh_Hant.md
+  s_ae221d35c515cb::t_6146f2f061583c 7-8,12
+plugins/Runner/claude-code-agent/readme/README_vi_VN.md
+  s_ae221d35c515cb::t_6146f2f061583c 7-8,12
+docs/zh/plugin/dev/apis/workspace.mdx
+  s_ae221d35c515cb::t_1d15d36d8c7c27 425-428
+  s_ae221d35c515cb::t_7882d454d4dcf9 429-435
+  s_ae221d35c515cb::t_70726ef49f9923 437
+  s_ae221d35c515cb::t_35fe320810311e 436
+web/src/i18n/locales/plugin-permissions/es-ES.ts
+  s_ae221d35c515cb::t_9f598e72dcec7d 129,131
+  s_ae221d35c515cb::t_062d33d342b699 65-69
+  s_ae221d35c515cb::t_acae455cabd06d 127-128,130
+docs/zh/plugin/dev/permissions.mdx
+  s_ae221d35c515cb::t_1d15d36d8c7c27 120,129
+  s_ae221d35c515cb::t_fa1db37f56cdb9 119
+tests/unit_tests/workflow/test_workflow_schedule_bridge.py
+  s_ae221d35c515cb::t_1188a63f26c7ea 448
+plugins/misc/PowerContext/tests/test_shared_runtime.py
+  s_ae221d35c515cb::t_f0c825343e300e 149,152-153,162-164,166-167,170,176-177
+  s_ae221d35c515cb::t_67e2cfbd558a05 150
+  s_ae221d35c515cb::t_ca13cbc557cdf9 151
+  s_ae221d35c515cb::t_7e12078f6f2d6f 154-156,159-161
+  s_ae221d35c515cb::t_8dc90cd9a2410d 165
+  s_ae221d35c515cb::t_d48a7cdf980a62 168-169
+  s_ae221d35c515cb::t_b8735321d3ca77 171-175
+plugins/Runner/codex-agent/readme/README_zh_Hans.md
+  s_ae221d35c515cb::t_c33e41fa1452e7 10
+  s_ae221d35c515cb::t_6146f2f061583c 9
+plugins/Runner/LocalAgent/readme/README_ja_JP.md
+  s_ae221d35c515cb::t_6146f2f061583c 7-8,12
+plugins/Runner/tests/test_codex_session_prompt.py
+  s_ae221d35c515cb::t_a8bdd940a8979e 13-14,91-119
+  s_ae221d35c515cb::t_b14bde84494ea1 120-121
+plugins/misc/PowerContext/tests/test_memory_tools.py
+  s_ae221d35c515cb::t_3395d4699ce6e2 1-8,10-11,13-51,86,105
+  s_ae221d35c515cb::t_31f58639f63f41 9,12,52-78,81,89,91,93,95,103
+  s_ae221d35c515cb::t_bb40b0b415d38b 79-80
+  s_ae221d35c515cb::t_675103725fb613 82-85
+  s_ae221d35c515cb::t_7b074c7cc6bc6f 87-88
+  s_ae221d35c515cb::t_4795a8ef053412 90
+  s_ae221d35c515cb::t_1873a6f138d15e 92
+  s_ae221d35c515cb::t_24e8fafc0e776d 94
+  s_ae221d35c515cb::t_f000fc7ef1fc34 96-98,100-102
+  s_ae221d35c515cb::t_2564b66c506b6f 104
+  s_ae221d35c515cb::t_b3bb2131998b17 106-107
+dev-docs/agent-runner-pluginization/PLATFORM_ACTION_TOOLS.md
+  s_ae221d35c515cb::t_6f2211bac410b3 7,10-14
+plugins/KnowledgeEngine/LongTermMemory/readme/README_es_ES.md
+  s_ae221d35c515cb::t_4c2fe91179a2d0 8-13
+plugins/Runner/claude-code-agent/readme/README_en_US.md
+  s_ae221d35c515cb::t_c33e41fa1452e7 12
+  s_ae221d35c515cb::t_6146f2f061583c 11,16,93
+docs/ja/plugin/dev/components/event-listener.mdx
+  s_ae221d35c515cb::t_f30dcee9b3b0f5 125-126,130-131,135
+  s_ae221d35c515cb::t_d769f810f544aa 127-129,132
+  s_ae221d35c515cb::t_53707b0dd703db 133-134
+web/src/i18n/locales/pt-BR.ts
+  s_ae221d35c515cb::t_8f8aaaf0009668 3259-3263
+plugins/misc/AgentTeam/tests/test_board.py
+  s_ae221d35c515cb::t_8846ec908242d4 744-747
+plugins/Runner/codex-agent/readme/README_ja_JP.md
+  s_ae221d35c515cb::t_c33e41fa1452e7 12
+  s_ae221d35c515cb::t_6146f2f061583c 11,16
+plugins/Runner/claude-code-agent/readme/README_ja_JP.md
+  s_ae221d35c515cb::t_6146f2f061583c 11,16
+  s_ae221d35c515cb::t_c33e41fa1452e7 12
+src/langbot/pkg/agent/runner/context_builder.py
+  s_ae221d35c515cb::t_42bb011547180f 115
+sdk/tests/api/entities/test_agent_context_extension.py
+  s_ae221d35c515cb::t_9fe6e3f01c0cf7 23-24
+plugins/KnowledgeEngine/LongTermMemory/components/event_listener/memory_injector.py
+  s_ae221d35c515cb::t_447060d4cefb5a 9,134,136-137,140,142,146-147,149-154
+  s_ae221d35c515cb::t_c880789519ab28 77-81,83-86,126,129-131,156-158
+  s_ae221d35c515cb::t_e7b0edbf432a38 61-64,99,206,210,263,284-285
+  s_ae221d35c515cb::t_7073c8fc22c935 50-53,74-76,82,87-98,101-107,112,115-123,127-128,132-133,135,138-139,148,155,159-160,162,164,168-171,296-297
+  s_ae221d35c515cb::t_c16952201664bc 15-24,161,163,165-167,172
+  s_ae221d35c515cb::t_81628286953cad 10
+  s_ae221d35c515cb::t_294e5bcb36bc94 100
+  s_ae221d35c515cb::t_4885d4b60ca282 108-111
+  s_ae221d35c515cb::t_d2ab46977f223e 113-114
+  s_ae221d35c515cb::t_c2b2acbe4d23cd 124-125
+  s_ae221d35c515cb::t_6234c6665cf478 141
+  s_ae221d35c515cb::t_c247dba57f4718 143-145
+  s_ae221d35c515cb::t_90bcb0893acb7a 173
+  s_ae221d35c515cb::t_6f9bc413968958 286
+docs/zh/plugin/dev/apis/agent-run.mdx
+  s_ae221d35c515cb::t_609413b6e47409 156-160
+  s_ae221d35c515cb::t_fd5d3736b7e94c 155
+plugins/Runner/claude-code-agent/readme/README_zh_Hans.md
+  s_ae221d35c515cb::t_c33e41fa1452e7 10
+  s_ae221d35c515cb::t_6146f2f061583c 9
+src/langbot/pkg/api/application/plugin_permissions.py
+  s_ae221d35c515cb::t_3c229bfaaf9e1b 9,60,152,157-178
+  s_ae221d35c515cb::t_9ea14dd31781f6 151,153-156,179-180,441-443
+  s_ae221d35c515cb::t_1188a63f26c7ea 340
+  s_ae221d35c515cb::t_d094cef3164a80 23,339,439-440,444,447
+plugins/misc/AgentTeam/readme/README_th_TH.md
+  s_ae221d35c515cb::t_d60390d8a16871 22,24,26
+  s_ae221d35c515cb::t_721d8579570df4 27-28
+  s_ae221d35c515cb::t_b2b7a2a5647b98 21,23,25
+plugins/Runner/acp-agent-runner/readme/README_vi_VN.md
+  s_ae221d35c515cb::t_6146f2f061583c 7-8,12
+plugins/Runner/LocalAgent/readme/README_ru_RU.md
+  s_ae221d35c515cb::t_6146f2f061583c 7-8,12
+plugins/Runner/README.md
+  s_ae221d35c515cb::t_7b6fa47d860975 7,9,11,74,129
+sdk/src/langbot_plugin/api/entities/events.py
+  s_ae221d35c515cb::t_69606dd1905a65 691,697-706
+plugins/Runner/codex-agent/pkg/native_cli.py
+  s_ae221d35c515cb::t_ff81cd4407e9e3 961-962,972-974,976-978
+  s_ae221d35c515cb::t_95ed1420321649 959-960
+  s_ae221d35c515cb::t_9663b806939af4 975
+plugins/Runner/acp-agent-runner/components/runner/default.py
+  s_ae221d35c515cb::t_ff81cd4407e9e3 922
+  s_ae221d35c515cb::t_18140388ca104f 474,478-479,481,508-509
+  s_ae221d35c515cb::t_3aa97ef79808b6 933
+  s_ae221d35c515cb::t_c6df4614c7146f 473
+  s_ae221d35c515cb::t_e98c4ff8a3c87f 480
+  s_ae221d35c515cb::t_016ee4ecc72ddd 934
+tests/unit_tests/api/test_plugin_permissions.py
+  s_ae221d35c515cb::t_f931bec927fe57 245
+  s_ae221d35c515cb::t_1188a63f26c7ea 243-244,246-248,260-261,264,269-271,273
+  s_ae221d35c515cb::t_d094cef3164a80 328-338
+  s_ae221d35c515cb::t_29bf500c05f06c 327
+plugins/Runner/LocalAgent/readme/README_es_ES.md
+  s_ae221d35c515cb::t_6146f2f061583c 7-8,12
+sdk/src/langbot_plugin/api/definition/components/runner/runner.py
+  s_ae221d35c515cb::t_fb1b4c520f5858 104-115
+sdk/tests/api/entities/test_turn_input.py
+  s_ae221d35c515cb::t_f0270b6ed1c048 166
+  s_ae221d35c515cb::t_80e4da59184752 4,8-9,104-130,132-143,147-150,154-165,168
+  s_ae221d35c515cb::t_9fe6e3f01c0cf7 1-3,5-7,10-24,30-35,44-54,58-71,75-78,81-89,91-103
+  s_ae221d35c515cb::t_81d271a08cf0a5 25-29,36-43,55-57,72,74,144-146,151-153
+  s_ae221d35c515cb::t_900696f3a0bf64 90,131
+  s_ae221d35c515cb::t_60485cda8e1dc8 73,79-80,167
+plugins/KnowledgeEngine/LongTermMemory/tests/event_listener/test_memory_recall_scope.py
+  s_ae221d35c515cb::t_e52e2174ab2ed7 5-6,94-108,149-151,155-157,171-172,179-192,194-196,220-248,250,252,259-263,268-272
+  s_ae221d35c515cb::t_115d83e0453eb0 152-154,158-170,173-178,264-265,267
+  s_ae221d35c515cb::t_87504fba169652 348-350
+  s_ae221d35c515cb::t_35a4dc04942b31 4,15,17,249,251,253-258,273-287,290,302-303,305-347,351-360
+  s_ae221d35c515cb::t_9721ae172cdcfa 23,30-32,109-148
+  s_ae221d35c515cb::t_ba35c86f787f8f 288-289,291-301,304
+  s_ae221d35c515cb::t_b681cf96d4c8a2 10-14,193,197-219,266
+src/langbot/pkg/agent/schedule_executor.py
+  s_ae221d35c515cb::t_f931bec927fe57 115,131,158,189,210,340
+  s_ae221d35c515cb::t_1188a63f26c7ea 124
+  s_ae221d35c515cb::t_3c229bfaaf9e1b 134,140-150,154-155
+  s_ae221d35c515cb::t_5da0f3b8e1b188 338-339
+tests/manual/agent_team_memory.py
+  s_ae221d35c515cb::t_1a5e89f31bc3e4 1-4,6-15,17,26,29,35-36,39-42,44-46,48-55,57-59,61-72,74,79-80,87-88,90-96,99-101
+  s_ae221d35c515cb::t_e94eb598284554 5,89,102,104-105,107,109-113,115
+  s_ae221d35c515cb::t_e1847054c57c5d 37,47,60,81-85,103,108,114
+  s_ae221d35c515cb::t_98e54f8007f194 16
+  s_ae221d35c515cb::t_e38551aec80abf 18-20,23-25
+  s_ae221d35c515cb::t_30bfb90167aab1 27-28
+  s_ae221d35c515cb::t_318765fa2085c9 30-34
+  s_ae221d35c515cb::t_8f0c98586c2fd7 38
+  s_ae221d35c515cb::t_d9bb81f5fdf012 43
+  s_ae221d35c515cb::t_2467eac8c46c9c 56
+  s_ae221d35c515cb::t_af45b0ac8debbc 73
+  s_ae221d35c515cb::t_1a4140e66898aa 75-78
+  s_ae221d35c515cb::t_a244e8fc7bdf31 86
+  s_ae221d35c515cb::t_8c9c9b5275986c 97-98
+  s_ae221d35c515cb::t_69ecd75742da7f 106
+src/langbot/pkg/agent/runner/context_extensions.py
+  s_ae221d35c515cb::t_ecb745f02a1b82 6,16,130-133,190,204,210-213,220-227,232,235-237,264-265,275-276,288-289,332
+  s_ae221d35c515cb::t_97596256608964 8,10-11,15,86,102,165
+  s_ae221d35c515cb::t_62f10a382f05e6 28-35,101
+  s_ae221d35c515cb::t_3feb0644420801 71-81,205-209,214-219,228-231,233-234
+  s_ae221d35c515cb::t_992a53db5e536f 157-160,312-315
+  s_ae221d35c515cb::t_42bb011547180f 22,45-46,70,82,99-100,113-115,141,152,176-189,191-203,238-242,244-258,262-263,287,292-300,303-305,318-319,328-330
+  s_ae221d35c515cb::t_959b97f953b215 26-27
+  s_ae221d35c515cb::t_599870cf5ff37f 36-37
+  s_ae221d35c515cb::t_6bcdd19cbab1a7 98
+  s_ae221d35c515cb::t_8865d121cdb05f 116-118,127-129
+  s_ae221d35c515cb::t_9b6e587393e35b 175
+  s_ae221d35c515cb::t_31b4ac352f5059 286
+  s_ae221d35c515cb::t_28b2d08a0a49a1 331
+web/src/i18n/locales/plugin-permissions/vi-VN.ts
+  s_ae221d35c515cb::t_9f598e72dcec7d 118,120
+  s_ae221d35c515cb::t_062d33d342b699 60-64
+  s_ae221d35c515cb::t_acae455cabd06d 116-117,119
+docs/en/plugin/dev/apis/agent-run.mdx
+  s_ae221d35c515cb::t_fd5d3736b7e94c 153
+  s_ae221d35c515cb::t_ebb5fc027830dd 154-158
+web/tests/unit/plugin-permissions.test.mjs
+  s_ae221d35c515cb::t_acae455cabd06d 158,244,246
+  s_ae221d35c515cb::t_9a9d581becd593 139,157,159-163,245,247-248
+  s_ae221d35c515cb::t_9fe6e3f01c0cf7 164-170
+plugins/Runner/codex-agent/readme/README_zh_Hant.md
+  s_ae221d35c515cb::t_6146f2f061583c 7-8,12
+plugins/Runner/codex-agent/readme/README_th_TH.md
+  s_ae221d35c515cb::t_6146f2f061583c 7-8,12
+plugins/misc/PowerContext/README.md
+  s_ae221d35c515cb::t_f869596d8ae7b2 8-10,42,60,72-81
+  s_ae221d35c515cb::t_11671c68a324b7 82
+  s_ae221d35c515cb::t_cf4a91a0f76b06 65-68
+  s_ae221d35c515cb::t_e02897f7634e68 70-71
+  s_ae221d35c515cb::t_fef783e9b99f12 69
+plugins/misc/PowerContext/tests/test_event_bridge.py
+  s_ae221d35c515cb::t_9e35f016494e4b 39,54,57
+  s_ae221d35c515cb::t_ce122e636f031d 4,7,120-148,150-156,158-169,200-212,214-245
+  s_ae221d35c515cb::t_b681cf96d4c8a2 9-13,157,170-174,178-199
+  s_ae221d35c515cb::t_f0ff1d92ff1d35 175-177
+  s_ae221d35c515cb::t_ee7247242f9ce7 246-269
+  s_ae221d35c515cb::t_67e2cfbd558a05 213
+  s_ae221d35c515cb::t_88a6806e351ad1 149
+sdk/src/langbot_plugin/api/entities/builtin/runner/context_access.py
+  s_ae221d35c515cb::t_69606dd1905a65 125-127,131-132
+  s_ae221d35c515cb::t_fb1b4c520f5858 128-130
+  s_ae221d35c515cb::t_cf39d6914bd3e4 12,133-136
+  s_ae221d35c515cb::t_c993c0e58819bc 161-170
+  s_ae221d35c515cb::t_6a56c2dcdad593 13
+src/langbot/pkg/api/application/plugin_capabilities.py
+  s_ae221d35c515cb::t_f931bec927fe57 24,50,103-111,118
+  s_ae221d35c515cb::t_1188a63f26c7ea 102,112,121
+  s_ae221d35c515cb::t_bf068aa55eff68 51
+  s_ae221d35c515cb::t_c3917d40bb6da3 113
+  s_ae221d35c515cb::t_15b97a94a8376a 122
+plugins/KnowledgeEngine/LongTermMemory/manifest.yaml
+  s_ae221d35c515cb::t_0aff26ee7fe632 31-32
+  s_ae221d35c515cb::t_5a4f66ad7e1788 37-38,40
+  s_ae221d35c515cb::t_e7b0edbf432a38 46-54
+  s_ae221d35c515cb::t_b1de5bfc22a5ef 39
+  s_ae221d35c515cb::t_dd1cd97a4ad32e 41-43
+tests/integration/plugin/test_runner_managed_knowledge.py
+  s_ae221d35c515cb::t_0c39257b7c0930 17-134,142-145
+  s_ae221d35c515cb::t_fb1b4c520f5858 137
+  s_ae221d35c515cb::t_337fdfa26569b7 14-16
+  s_ae221d35c515cb::t_db5b8702767cdf 135-136
+  s_ae221d35c515cb::t_1cc8871414085e 138-141
+  s_ae221d35c515cb::t_590ad3244e97dd 146-148
+tests/manual/fixtures/team_memory_runner.py
+  s_ae221d35c515cb::t_e1847054c57c5d 36,45,53,61
+  s_ae221d35c515cb::t_e94eb598284554 1-18,23-32,34-35,37-44,46-52,54,62,64-66,68,70-72,75-89,91-96
+  s_ae221d35c515cb::t_2ba67c665a4ed5 19-22
+  s_ae221d35c515cb::t_3796497d96bcd7 33
+  s_ae221d35c515cb::t_4373dc97163ba0 55-60
+  s_ae221d35c515cb::t_fae97ae91d9e1a 63
+  s_ae221d35c515cb::t_41caec1ed24e92 67
+  s_ae221d35c515cb::t_e2a13af24252c9 69
+  s_ae221d35c515cb::t_3ebb1d38e31ed3 73-74
+  s_ae221d35c515cb::t_1803d0fd97fa01 90
+tools/tests/test_public_evaluation_team_memory.py
+  s_ae221d35c515cb::t_62b9b4fb588c63 1-56
+tests/unit_tests/agent/test_context_extensions.py
+  s_ae221d35c515cb::t_97596256608964 63
+  s_ae221d35c515cb::t_f44d4723c6d3cc 105-200,313-346,511
+  s_ae221d35c515cb::t_9ea14dd31781f6 292-293,461-465,503-504,510
+  s_ae221d35c515cb::t_3feb0644420801 364-368,372-373
+  s_ae221d35c515cb::t_20445054d91101 467-468,470-501
+  s_ae221d35c515cb::t_e98c7f129a712d 299,347-363,369-371,374-379
+  s_ae221d35c515cb::t_b53dca06acd926 380-381
+  s_ae221d35c515cb::t_350f823d0799cb 458-460
+  s_ae221d35c515cb::t_b998a5bf20acac 466
+  s_ae221d35c515cb::t_70430158a4f780 469
+  s_ae221d35c515cb::t_8d6e55be4b15b9 502
+  s_ae221d35c515cb::t_2bb999c3901a31 505-509
+  s_ae221d35c515cb::t_4c34b10e295fd2 512-514
+plugins/Runner/tests/test_coding_schedule_input.py
+  s_ae221d35c515cb::t_a8bdd940a8979e 11-17,281,296-298,344-359
+  s_ae221d35c515cb::t_3aa97ef79808b6 144-159,204-206,209-212,219,221-223,225
+  s_ae221d35c515cb::t_c6e178c6c766d5 143,299-343
+  s_ae221d35c515cb::t_b547fdf2d6f9d2 207-208,213-218,220
+  s_ae221d35c515cb::t_08fe1f856e318e 8,20,160-203
+  s_ae221d35c515cb::t_d0aad233067423 7,139,243-280,282-295
+  s_ae221d35c515cb::t_f46ebfb5b76264 138
+  s_ae221d35c515cb::t_345ca787234139 140-142
+  s_ae221d35c515cb::t_b7ea160029f621 224
+  s_ae221d35c515cb::t_4ebf1a9b1a0e84 360-361
+plugins/Runner/acp-agent-runner/readme/README_ru_RU.md
+  s_ae221d35c515cb::t_6146f2f061583c 7-8,12
+plugins/misc/PowerContext/manifest.yaml
+  s_ae221d35c515cb::t_0aff26ee7fe632 29-31
+  s_ae221d35c515cb::t_5a4f66ad7e1788 32-38
+  s_ae221d35c515cb::t_e1f44eb8a441cc 86-87,89-90,132-133
+plugins/Runner/LocalAgent/readme/README_vi_VN.md
+  s_ae221d35c515cb::t_6146f2f061583c 7-8,12
+tools/evaluation/datasets/team_memory_v1.json
+  s_ae221d35c515cb::t_62b9b4fb588c63 1-32
+web/src/i18n/locales/plugin-permissions/pt-BR.ts
+  s_ae221d35c515cb::t_acae455cabd06d 128-129,131
+  s_ae221d35c515cb::t_9f598e72dcec7d 130,132
+  s_ae221d35c515cb::t_062d33d342b699 64-68
+plugins/misc/AgentTeam/tests/test_settings.py
+  s_ae221d35c515cb::t_92484929f2f2f0 75-78,85-87,94-98,100-101,104,112,116-117,140-141
+  s_ae221d35c515cb::t_b4720ec6d4cdfc 6,53-58,73-74,80-84,90-93,99,102-103,105-111,113-115,118-122,136-139,142-152,251
+  s_ae221d35c515cb::t_8846ec908242d4 123-135
+  s_ae221d35c515cb::t_f44d4723c6d3cc 79,88-89
+  s_ae221d35c515cb::t_90b3e6dc7f7330 153-154,247-250,252-284
+plugins/Runner/LocalAgent/tests/test_sdk_runtime.py
+  s_ae221d35c515cb::t_2ac1bd147c601d 517-524,529-530
+  s_ae221d35c515cb::t_80e4da59184752 548-549,565-568
+  s_ae221d35c515cb::t_e2890d3044455c 491-492,497-501,513-516,525-528,541-547,550,552,554-555
+  s_ae221d35c515cb::t_985cf2ec0be55f 20
+  s_ae221d35c515cb::t_6e8428c74c2485 488-490
+.github/workflows/plugins-local-agent-tests.yml
+  s_ae221d35c515cb::t_cb8995025a3df2 32-33
+sdk/tests/cli/test_gencomponent.py
+  s_ae221d35c515cb::t_078cfd717d757e 227,238-244,276,284-286,292-293
+  s_ae221d35c515cb::t_fb1b4c520f5858 260-262
+  s_ae221d35c515cb::t_d9e6dfcca60619 208-210
+  s_ae221d35c515cb::t_81a4e4bfe93372 155-156,165,169,172,176-181,194,196,201,204-207,211-226,228-237,245-258,263-275,277-283,287-291,295-309,311-312
+  s_ae221d35c515cb::t_dd38b09a63bac3 259
+plugins/Runner/tests/test_codex_desktop.py
+  s_ae221d35c515cb::t_d0aad233067423 116-121
+docs/zh/usage/pipelines/readme.mdx
+  s_ae221d35c515cb::t_6f2211bac410b3 74-79
+plugins/Runner/acp-agent-runner/readme/README_zh_Hant.md
+  s_ae221d35c515cb::t_6146f2f061583c 7-8,12
+plugins/misc/AgentTeam/readme/README_es_ES.md
+  s_ae221d35c515cb::t_b2b7a2a5647b98 21,23,25
+  s_ae221d35c515cb::t_d60390d8a16871 22,24,26
+  s_ae221d35c515cb::t_721d8579570df4 27-28
+plugins/Runner/codex-agent/README.md
+  s_ae221d35c515cb::t_c33e41fa1452e7 12
+  s_ae221d35c515cb::t_6146f2f061583c 11,16,96
+plugins/misc/PowerContext/SHARED_RUNTIME.md
+  s_ae221d35c515cb::t_11671c68a324b7 11,32
+plugins/Runner/claude-code-agent/pkg/native_cli.py
+  s_ae221d35c515cb::t_ff81cd4407e9e3 554
+plugins/KnowledgeEngine/LongTermMemory/tests/tools/test_memory_audit_tools.py
+  s_ae221d35c515cb::t_9721ae172cdcfa 99-100,102
+dev-docs/review/agent-team-coordination.md
+  s_ae221d35c515cb::t_a23fa22dd01e98 23-27,31,39,41,43
+  s_ae221d35c515cb::t_0ecab60d3a7ce6 40,42,44
+  s_ae221d35c515cb::t_11671c68a324b7 45-46
+web/src/i18n/locales/plugin-permissions/zh-Hant.ts
+  s_ae221d35c515cb::t_acae455cabd06d 97-98,100
+  s_ae221d35c515cb::t_9f598e72dcec7d 99,101
+  s_ae221d35c515cb::t_062d33d342b699 57-61
+tests/unit_tests/api/service/test_agent_service.py
+  s_ae221d35c515cb::t_a3c6521b19f1f7 562-600
+plugins/Runner/codex-agent/readme/README_en_US.md
+  s_ae221d35c515cb::t_c33e41fa1452e7 12
+  s_ae221d35c515cb::t_6146f2f061583c 11,16,96
+src/langbot/pkg/agent/runner/run_journal.py
+  s_ae221d35c515cb::t_992a53db5e536f 176,191-197
+plugins/misc/AgentTeam/readme/README_ja_JP.md
+  s_ae221d35c515cb::t_721d8579570df4 30-31
+  s_ae221d35c515cb::t_b2b7a2a5647b98 24,26,28
+  s_ae221d35c515cb::t_d60390d8a16871 25,27,29
+plugins/Runner/LocalAgent/readme/README_en_US.md
+  s_ae221d35c515cb::t_6146f2f061583c 12,14
+plugins/KnowledgeEngine/LongTermMemory/readme/README_ja_JP.md
+  s_ae221d35c515cb::t_4c2fe91179a2d0 8-13
+plugins/Runner/LocalAgent/readme/README_zh_Hans.md
+  s_ae221d35c515cb::t_6146f2f061583c 9-14,91,96
+web/src/i18n/locales/plugin-permissions/th-TH.ts
+  s_ae221d35c515cb::t_acae455cabd06d 118-119,121
+  s_ae221d35c515cb::t_9f598e72dcec7d 120,122
+  s_ae221d35c515cb::t_062d33d342b699 60-64
+web/src/i18n/locales/es-ES.ts
+  s_ae221d35c515cb::t_8f8aaaf0009668 3244-3248
+plugins/misc/PowerContext/components/tools/forget.yaml
+  s_ae221d35c515cb::t_cf4a91a0f76b06 39-40
+src/langbot/pkg/agent/runner/session_registry.py
+  s_ae221d35c515cb::t_89651c473eb98a 99,146
+  s_ae221d35c515cb::t_1b9cd06514c4cf 227
+web/src/i18n/locales/plugin-permissions/ru-RU.ts
+  s_ae221d35c515cb::t_acae455cabd06d 125-126,128
+  s_ae221d35c515cb::t_062d33d342b699 63-67
+  s_ae221d35c515cb::t_9f598e72dcec7d 127,129
+docs/en/usage/pipelines/readme.mdx
+  s_ae221d35c515cb::t_6f2211bac410b3 73-78
+tests/integration/api/test_plugin_permission_lifecycle.py
+  s_ae221d35c515cb::t_af06233056479a 255-256,301-302
+  s_ae221d35c515cb::t_e6edeaece8e877 254
+plugins/misc/AgentTeam/readme/README_zh_Hant.md
+  s_ae221d35c515cb::t_721d8579570df4 27-28
+  s_ae221d35c515cb::t_b2b7a2a5647b98 21,23,25
+  s_ae221d35c515cb::t_d60390d8a16871 22,24,26
+tools/evaluation/team_memory.py
+  s_ae221d35c515cb::t_62b9b4fb588c63 1-36
+plugins/KnowledgeEngine/LongTermMemory/readme/README_th_TH.md
+  s_ae221d35c515cb::t_4c2fe91179a2d0 8-13
+.github/workflows/plugins-knowledgeengine-shared-tests.yml
+  s_ae221d35c515cb::t_f9a52d79ab8e4e 87-89
+src/langbot/pkg/agent/runner/resource_builder.py
+  s_ae221d35c515cb::t_42bb011547180f 479,483
+  s_ae221d35c515cb::t_89651c473eb98a 53,56,58-105,270
+  s_ae221d35c515cb::t_ffdf78aba57bd6 360-361
+src/langbot/pkg/provider/tools/loaders/plugin.py
+  s_ae221d35c515cb::t_ecb745f02a1b82 122-126,130
+plugins/KnowledgeEngine/LongTermMemory/readme/README_vi_VN.md
+  s_ae221d35c515cb::t_4c2fe91179a2d0 8-13
+web/src/i18n/locales/vi-VN.ts
+  s_ae221d35c515cb::t_8f8aaaf0009668 3179-3183
+sdk/src/langbot_plugin/assets/templates/components/runner/{runner_name}.py.example
+  s_ae221d35c515cb::t_58c6eb228aff9c 11-18,20,22,26-33,35
+  s_ae221d35c515cb::t_078cfd717d757e 21,23-25
+plugins/Runner/LocalAgent/components/runner/default.py
+  s_ae221d35c515cb::t_60485cda8e1dc8 29,81,225-228
+plugins/misc/PowerContext/tests/test_live_server.py
+  s_ae221d35c515cb::t_7f6b173f7dbdfc 9,11,115,122-128,130-135
+  s_ae221d35c515cb::t_24d4752fc8f40d 3,5,12-14,92-98,100-102,104-105,107-108,110-112,114,120
+  s_ae221d35c515cb::t_5c74d93add368e 64-75
+  s_ae221d35c515cb::t_e1f44eb8a441cc 136
+  s_ae221d35c515cb::t_bac6b8cffd4eeb 99
+  s_ae221d35c515cb::t_591c2f51686724 103
+  s_ae221d35c515cb::t_92960305d6d6be 106
+  s_ae221d35c515cb::t_5a1b6bf4609a98 109
+  s_ae221d35c515cb::t_e69c7ee7add6d1 113
+  s_ae221d35c515cb::t_97f02c6d368b76 116-119
+  s_ae221d35c515cb::t_c22d869ca251f4 121
+  s_ae221d35c515cb::t_de61dfdb30b092 129
+plugins/Runner/acp-agent-runner/readme/README_th_TH.md
+  s_ae221d35c515cb::t_6146f2f061583c 7-8,12
+plugins/misc/AgentTeam/main.py
+  s_ae221d35c515cb::t_f931bec927fe57 518-521
+  s_ae221d35c515cb::t_5d0ff4128e217e 512,515-516
+  s_ae221d35c515cb::t_8846ec908242d4 513-514
+  s_ae221d35c515cb::t_16cde07596527b 511
+  s_ae221d35c515cb::t_3feb0644420801 52,198-212,237,371-378
+  s_ae221d35c515cb::t_962c6beae01157 51
+  s_ae221d35c515cb::t_7064c36de4b199 517
+plugins/Runner/acp-agent-runner/readme/README_en_US.md
+  s_ae221d35c515cb::t_c33e41fa1452e7 21-23
+  s_ae221d35c515cb::t_6146f2f061583c 20,382
+docs/en/plugin/dev/components/event-listener.mdx
+  s_ae221d35c515cb::t_adc36602ae3f95 125-126,130-131,135
+  s_ae221d35c515cb::t_a9b1ea487f3af0 127-129,132
+  s_ae221d35c515cb::t_bdfc22bebbcee8 133-134
+plugins/Runner/codex-agent/readme/README_vi_VN.md
+  s_ae221d35c515cb::t_6146f2f061583c 7-8,12
+plugins/Runner/codex-agent/readme/README_ru_RU.md
+  s_ae221d35c515cb::t_6146f2f061583c 7-8,12
+plugins/Runner/LocalAgent/pkg/run_assembly.py
+  s_ae221d35c515cb::t_fb1b4c520f5858 82,84-86
+  s_ae221d35c515cb::t_87c8c85c7d4bfd 83
+plugins/misc/AgentTeam/team_settings.py
+  s_ae221d35c515cb::t_5d0ff4128e217e 3-4,16,27
+web/src/app/home/plugins/components/PluginPermissions.tsx
+  s_ae221d35c515cb::t_acae455cabd06d 50
+  s_ae221d35c515cb::t_62f10a382f05e6 48
+plugins/Runner/tests/test_turn_sdk_contract.py
+  s_ae221d35c515cb::t_d9e6dfcca60619 1-2,4-13,15-18,23-24
+  s_ae221d35c515cb::t_cb8995025a3df2 3,14,19-22
+docs/ja/plugin/dev/apis/workspace.mdx
+  s_ae221d35c515cb::t_1d15d36d8c7c27 425-428
+  s_ae221d35c515cb::t_03398c0834f947 437
+  s_ae221d35c515cb::t_09cdfdae398ac8 429-435
+  s_ae221d35c515cb::t_61d2c0aa6e8fab 436
+web/tests/unit/agent-host-tools.test.mjs
+  s_ae221d35c515cb::t_a95338d1d52147 1-87
+web/src/i18n/locales/zh-Hans.ts
+  s_ae221d35c515cb::t_8f8aaaf0009668 2996-3000
+web/src/i18n/locales/zh-Hant.ts
+  s_ae221d35c515cb::t_8f8aaaf0009668 2995-2999
+plugins/misc/PowerContext/components/event_listener/context_bridge.py
+  s_ae221d35c515cb::t_87504fba169652 11-15
+  s_ae221d35c515cb::t_c16952201664bc 27-30,123
+  s_ae221d35c515cb::t_880bdc48af23f2 33-47,119-122,125-126,190-191
+  s_ae221d35c515cb::t_67e2cfbd558a05 104-109,130-132
+  s_ae221d35c515cb::t_e3d7d9eb3a7306 19-26,86-100,102,110-118,124,128-129,202
+  s_ae221d35c515cb::t_d5eef75c3e9691 10
+  s_ae221d35c515cb::t_685cf32de56ebc 31-32
+  s_ae221d35c515cb::t_090d7535090103 101
+  s_ae221d35c515cb::t_497ac952409ba8 103
+  s_ae221d35c515cb::t_48840654601357 127
+  s_ae221d35c515cb::t_6bcf4b3598051b 133
+src/langbot/pkg/schedule/schemas.py
+  s_ae221d35c515cb::t_f931bec927fe57 46-47
+  s_ae221d35c515cb::t_3feb0644420801 60-61
+  s_ae221d35c515cb::t_3c229bfaaf9e1b 7,53,68-71
+  s_ae221d35c515cb::t_e94eb598284554 48-49
+docs/ja/plugin/dev/components/runner.mdx
+  s_ae221d35c515cb::t_fd5d3736b7e94c 37
+  s_ae221d35c515cb::t_787b540ad8d599 38,46
+  s_ae221d35c515cb::t_48a60d3fe3411a 23,25,27,29
+plugins/misc/AgentTeam/readme/README_ru_RU.md
+  s_ae221d35c515cb::t_b2b7a2a5647b98 21,23,25
+  s_ae221d35c515cb::t_d60390d8a16871 22,24,26
+  s_ae221d35c515cb::t_721d8579570df4 27-28
+web/src/i18n/locales/th-TH.ts
+  s_ae221d35c515cb::t_8f8aaaf0009668 3120-3124
+web/src/i18n/locales/ru-RU.ts
+  s_ae221d35c515cb::t_8f8aaaf0009668 3224-3228
+plugins/misc/AgentTeam/readme/README_vi_VN.md
+  s_ae221d35c515cb::t_b2b7a2a5647b98 21,23,25
+  s_ae221d35c515cb::t_d60390d8a16871 22,24,26
+  s_ae221d35c515cb::t_721d8579570df4 27-28
+web/src/i18n/locales/en-US.ts
+  s_ae221d35c515cb::t_8f8aaaf0009668 3192-3196
+tests/manual/fixtures/agent_team_runner.py
+  s_ae221d35c515cb::t_1b9cd06514c4cf 52-53
+  s_ae221d35c515cb::t_f44d4723c6d3cc 51,54-58
+plugins/KnowledgeEngine/LongTermMemory/README.md
+  s_ae221d35c515cb::t_e02897f7634e68 29-30,49
+  s_ae221d35c515cb::t_e7b0edbf432a38 31-37
+  s_ae221d35c515cb::t_e174a5bc257cc2 38-48
+web/src/i18n/locales/plugin-permissions/en-US.ts
+  s_ae221d35c515cb::t_9f598e72dcec7d 124,126
+  s_ae221d35c515cb::t_062d33d342b699 63-67
+  s_ae221d35c515cb::t_acae455cabd06d 122-123,125
+docs/ja/plugin/dev/apis/agent-run.mdx
+  s_ae221d35c515cb::t_fd5d3736b7e94c 153
+  s_ae221d35c515cb::t_9916e2643dc0c9 154-158
+src/langbot/pkg/api/http/service/agent.py
+  s_ae221d35c515cb::t_ffdf78aba57bd6 610-614
+plugins/Runner/claude-code-agent/readme/README_zh_Hant.md
+  s_ae221d35c515cb::t_6146f2f061583c 7-8,12
+plugins/KnowledgeEngine/LongTermMemory/readme/README_zh_Hant.md
+  s_ae221d35c515cb::t_4c2fe91179a2d0 8-13
+plugins/KnowledgeEngine/LongTermMemory/RECALL_POLICY.md
+  s_ae221d35c515cb::t_11671c68a324b7 3-5
+.github/workflows/plugins-misc-tests.yml
+  s_ae221d35c515cb::t_81a46fe8a230b8 111-119
+  s_ae221d35c515cb::t_f9a52d79ab8e4e 92-110,120-121
+plugins/misc/AgentTeam/components/pages/board/index.html
+  s_ae221d35c515cb::t_f9e90dae79ff99 4592,5195,5199-5202,5225,5241,5243
+plugins/misc/PowerContext/main.py
+  s_ae221d35c515cb::t_041063712d151c 21-22
+  s_ae221d35c515cb::t_e1847054c57c5d 150-151
+  s_ae221d35c515cb::t_67e2cfbd558a05 170
+  s_ae221d35c515cb::t_0aff26ee7fe632 159,165,185,200
+  s_ae221d35c515cb::t_8dc70afbb0ee87 160-164
+  s_ae221d35c515cb::t_1465cba5475077 166-169
+  s_ae221d35c515cb::t_1f234179b82742 171-173,182-184
+  s_ae221d35c515cb::t_a2c9fa17604edb 186-188,197-199
+plugins/Runner/LocalAgent/tests/test_schedule_event.py
+  s_ae221d35c515cb::t_900696f3a0bf64 167,172
+  s_ae221d35c515cb::t_d89d9fee14d40b 158
+  s_ae221d35c515cb::t_2ac1bd147c601d 8,12,26-28,63,66,68,74,77,81,85,89-94,97-113,139,150
+  s_ae221d35c515cb::t_60485cda8e1dc8 88,95-96
+  s_ae221d35c515cb::t_af08eee7fb3531 9,143-149,151-157,159-166,168-171,173-188
+  s_ae221d35c515cb::t_0719bf358df837 86-87
+plugins/KnowledgeEngine/LongTermMemory/readme/README_zh_Hans.md
+  s_ae221d35c515cb::t_e02897f7634e68 24-25,42
+  s_ae221d35c515cb::t_e174a5bc257cc2 31-41
+  s_ae221d35c515cb::t_e7b0edbf432a38 26-30
+dev-docs/architecture/scheduled-conversations.md
+  s_ae221d35c515cb::t_77f6160c7d011b 118,120,122,124-125,127-128
+  s_ae221d35c515cb::t_0ecab60d3a7ce6 116-117,119,121,123
+  s_ae221d35c515cb::t_fd5d3736b7e94c 126
+dev-docs/evaluation/2026-12-19-team-memory/ltm.json
+  s_ae221d35c515cb::t_a69b1c3aee72f3 1-115
+dev-docs/evaluation/2026-12-19-team-memory/pc.json
+  s_ae221d35c515cb::t_31af82989b7e2b 1-119
+src/langbot/pkg/api/http/service/assistant_skill_catalog/langbot-docs/resources/plugin/dev/apis/agent-run.txt
+  s_ae221d35c515cb::t_c6e0da45a41ee7 123-125,234
+src/langbot/pkg/api/http/service/assistant_skill_catalog/langbot-docs/resources/plugin/dev/components/event-listener.txt
+  s_ae221d35c515cb::t_d62dfef3905e97 93-98
+src/langbot/pkg/api/http/service/assistant_skill_catalog/langbot-docs/resources/plugin/dev/components/runner.txt
+  s_ae221d35c515cb::t_8c6415979cc2a9 15-18,23,29
+tools/evaluation/team_memory_embeddings.py
+  s_ae221d35c515cb::t_a77d0e7b51c238 1-95
+tools/evaluation/team_memory_report.py
+  s_ae221d35c515cb::t_2b9c2261c5939b 1-179
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "8d3f6f92c9d2b4d6a1bf3edae0cc394dfc59e100",
+  "prompts": {},
+  "sessions": {
+    "s_322e4de99d8e82": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28c4d-9867-77b3-a0ea-a79a49810329",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    },
+    "s_ae221d35c515cb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28c47-2817-7f61-a7af-a797868fb1a9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1a5e89f31bc3e4": 8,
+    "t_2d46e0578178ee": 8,
+    "t_3afbb3d4f1c829": 44,
+    "t_3feb0644420801": 8,
+    "t_6239442fa5228a": 4,
+    "t_af06233056479a": 8,
+    "t_cb8995025a3df2": 8,
+    "t_ccd6c816863bff": 38,
+    "t_d9e6dfcca60619": 8,
+    "t_dec6e8f1bd1c77": 8,
+    "t_e14137ff825f6a": 8,
+    "t_e1847054c57c5d": 8,
+    "t_e1f44eb8a441cc": 8,
+    "t_e94eb598284554": 8,
+    "t_e98c7f129a712d": 8,
+    "t_ecb745f02a1b82": 8,
+    "t_f9e90dae79ff99": 8,
+    "t_fb1b4c520f5858": 8
+  }
+}

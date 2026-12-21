@@ -1,0 +1,25 @@
+plugins/misc/AgentTeam/tests/test_board.py
+  s_ae221d35c515cb::t_2f06eea25703d4 358,373-393
+  s_ae221d35c515cb::t_6485265fe41c92 394-395
+tools/evaluation/series_interruptions.py
+  s_ae221d35c515cb::t_927b31b2bb004e 1-83
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "c23a6b85afae857bbf673b4942b33b7a188fd6fa",
+  "prompts": {},
+  "sessions": {
+    "s_ae221d35c515cb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28c47-2817-7f61-a7af-a797868fb1a9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_2f06eea25703d4": 10
+  }
+}

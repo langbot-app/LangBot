@@ -1,0 +1,90 @@
+tools/evaluation/swe_team_trace.py
+  s_ae221d35c515cb::t_add6ceb7620bd2 1-15,17-72,75,82,87-88,90-91,97-98,128-154,163-165,175-180,187-193,195,209-215,217-218,220-255,257-259,264-268,270-274,280-287,291-292,318-327,330,332-333,335-341,343-344,347,357-359,364,367-370,372-373,385-393,411,436-438,463,465,476-479,483,485-486,488-490,493-495,518,522,527,532-536,538,540,542,545,570,593-596,603,606-607,609,621-622,624
+  s_ae221d35c515cb::t_24369d9ca54e25 99-101
+  s_ae221d35c515cb::t_252b35d5123edb 127,194,196,198,203,555
+  s_ae221d35c515cb::t_5d9a4d3eee7d16 73-74,76-81,83-86,89,92-96,102-126,155-162,166-174,181-186,197,199-202,204,206-208,216,219,256,260-263,269,275-279,288-290,293-317,328-329,331,334,342,345-346,348-356,360-363,365-366,371,374-384,394-410,412-435,439-462,464,466-475,480-482,484,487,491-492,496-517,519-521,523-526,528-531,537,539,541,543-544,546-554,556-557,559,561-563,565,567-569,571-592,597-602,604-605,608,610-620,623
+  s_ae221d35c515cb::t_97a77004c9fcc3 564
+  s_ae221d35c515cb::t_3340cf1c0b36b1 16,205,558,560,566
+tools/evaluation/datasets/swe_history_nav.json
+  s_ae221d35c515cb::t_df772707813005 1-6,8-9
+  s_ae221d35c515cb::t_37d0589d5d7467 7
+tools/evaluation/swe_grade_inputs.py
+  s_ae221d35c515cb::t_18ed92ffd101b7 1-118
+tools/tests/test_swe_rag.py
+  s_ae221d35c515cb::t_9db15a9f2bda95 64-65
+  s_ae221d35c515cb::t_1c0c8e45d287ab 1-15,18-34,38-63,66-74
+  s_ae221d35c515cb::t_273dd471239ccd 16-17,35-37
+tools/tests/test_swe_team_trace.py
+  s_ae221d35c515cb::t_24212dcb0f4c3f 1-18,23-25,27-29,31-40,42,47-48,52-53,56-57,59-60,62-63,66,68-69,75,77-78,83-84,90-91,94,98,100-101,118-119,121-130,143,145,148-149,151,178-179,185-186
+  s_ae221d35c515cb::t_e4faf928895244 19-22,26,30,41,43-46,49-51,54-55,58,61,64-65,67,70-74,76,79-82,85-89,92-93,95-97,99,102-117,120,131-142,144,146-147,150,152-177,180-184,187,190,192-193,195-203,205-206,208,211,213,215
+  s_ae221d35c515cb::t_30e52ece210acb 188-189,191,194,204,207,209-210,212,214,216-217
+tools/tests/test_swe_pr_history.py
+  s_ae221d35c515cb::t_f78af0a6f5cbb9 1-79
+tools/evaluation/swe_history.py
+  s_ae221d35c515cb::t_5cbe91dda14318 1-88,96-101,111-116,121-122,136-142
+  s_ae221d35c515cb::t_d8349dbf77a080 89-95,102-110,117-120,123-135
+tools/evaluation/swe_grade_reason.py
+  s_ae221d35c515cb::t_080f1c4e4f63c6 1-106
+tools/evaluation/swe_pr_history.py
+  s_ae221d35c515cb::t_a4169bbfe844bb 203
+  s_ae221d35c515cb::t_36945b5670eef0 1-67,71,75-81,85-202,204-218
+  s_ae221d35c515cb::t_aaf5fa6b069add 68-70,72-74,82-84
+tools/tests/test_swe_grade_reason.py
+  s_ae221d35c515cb::t_080f1c4e4f63c6 1-17,21-42
+  s_ae221d35c515cb::t_c885ffddaf647b 18-20
+tools/evaluation/swe_grade.py
+  s_ae221d35c515cb::t_a399a96e923c6a 156
+  s_ae221d35c515cb::t_bcf6a10576587e 261-272,283,286-287,290-293,324-329,339-340
+  s_ae221d35c515cb::t_2a6bd97effa4a7 94-155,157-162,166-169,231-234,242-244,275-278
+  s_ae221d35c515cb::t_41054ae5c4a5a6 1-93,163-165,170-230,235-241,245-260,273-274,279-282,284-285,288-289,294-323,330-338,341-348
+tools/evaluation/swe_rag.py
+  s_ae221d35c515cb::t_c49f025d44c86a 63-71,121-124
+  s_ae221d35c515cb::t_b9b9e195d39f1f 72-76
+  s_ae221d35c515cb::t_73629d02e15c0a 1-62,77-120,125-196
+dev-docs/evaluation/2026-12-19-swe-team/excluded.json
+  s_e34f9e031ec474::t_344f2cb95a7442 1-1776
+dev-docs/evaluation/2026-12-19-swe-team/pairs.json
+  s_e34f9e031ec474::t_e67b9da7529436 1-632
+dev-docs/evaluation/2026-12-19-swe-team/summary.json
+  s_e34f9e031ec474::t_ff138a59d35f25 1-483
+dev-docs/evaluation/2026-12-19-swe-team/trials.csv
+  s_e34f9e031ec474::t_840a46ebf7c692 1-22
+dev-docs/evaluation/2026-12-19-swe-team/trials.json
+  s_e34f9e031ec474::t_bf8f3373c902ba 1-9317
+tests/manual/fixtures/team_memory_board.py
+  s_ae221d35c515cb::t_b1e4a167879454 96,100-101,135-137,169-171,195-199,205,237-253,261-262,268-269
+tools/evaluation/datasets/swe_team_v1.json
+  s_ae221d35c515cb::t_97ed86a31813e7 1-55
+tools/evaluation/swe_team_batch.py
+  s_ae221d35c515cb::t_f4c4cbb7318d76 1-167
+tools/evaluation/swe_team_compare.py
+  s_ae221d35c515cb::t_834b338d225f5c 1-393
+tools/evaluation/swe_team_plan.py
+  s_ae221d35c515cb::t_465becc71217dc 1-104
+tools/evaluation/swe_team_run.py
+  s_ae221d35c515cb::t_20fb622afa329a 1-325
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "dd43cb14d038bf026622507904d9221c4f036497",
+  "prompts": {},
+  "sessions": {
+    "s_ae221d35c515cb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28c47-2817-7f61-a7af-a797868fb1a9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    },
+    "s_e34f9e031ec474": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28d04-eff2-7f73-a005-c8500ede84c2",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

@@ -1,0 +1,25 @@
+sdk/tests/api/test_agent_tools_mcp_bridge.py
+  s_322e4de99d8e82::t_45f479f1b79c6f 146-183
+sdk/src/langbot_plugin/api/agent_tools/external_tools.py
+  s_322e4de99d8e82::t_4cc111eb749bcc 444-460,465
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "d0bd4a0d7783ecf5249e6259b3ba1a37d584a06a",
+  "prompts": {},
+  "sessions": {
+    "s_322e4de99d8e82": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28c4d-9867-77b3-a0ea-a79a49810329",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_45f479f1b79c6f": 80,
+    "t_4cc111eb749bcc": 80
+  }
+}

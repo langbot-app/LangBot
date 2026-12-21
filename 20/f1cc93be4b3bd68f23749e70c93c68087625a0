@@ -1,0 +1,48 @@
+sdk/src/langbot_plugin/box/opensandbox_backend.py
+  s_21f71a615feb90::t_c72b76c6987d0e 773,778,921-922,924,931
+  s_21f71a615feb90::t_9efb13b2419b15 761-767,881-884,923,925-930,932
+  s_21f71a615feb90::t_4d1e7434c64812 933-934
+sdk/tests/box/test_opensandbox_backend.py
+  s_21f71a615feb90::t_a6597b44700740 250-251
+  s_21f71a615feb90::t_556939f0d54205 239-241,258-260,268-270,299-301,305-311,315-316,320-321,325,330-335,338-341,346,357-359
+  s_21f71a615feb90::t_03ef3ff3ce6820 30,273,312-314,322-324,326-329,336,360
+  s_21f71a615feb90::t_50173e7e56caca 11-15,21,27,238,242-249,252-257,261-267,271-272,274-298,350-356,361-370
+  s_21f71a615feb90::t_60a5bd70114090 302-304,317-319,337,342-345,347-349,371-372
+  s_21f71a615feb90::t_81bb69fd207122 31,373-374
+sdk/src/langbot_plugin/box/runtime.py
+  s_21f71a615feb90::t_9efb13b2419b15 1344-1346,1429-1430,1436-1438
+  s_21f71a615feb90::t_a7be6eac908a18 1439-1441
+sdk/src/langbot_plugin/box/session_acquisition.py
+  s_21f71a615feb90::t_9efb13b2419b15 677-680
+sdk/src/langbot_plugin/box/runtime_files.py
+  s_21f71a615feb90::t_9efb13b2419b15 736,739,744-751
+  s_21f71a615feb90::t_f0b43bbe93e2d2 25,35,733-735,737-738
+  s_21f71a615feb90::t_68764f04937366 752-754
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "20f1cc93be4b3bd68f23749e70c93c68087625a0",
+  "prompts": {},
+  "sessions": {
+    "s_21f71a615feb90": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2830a-215c-79e3-9a7e-e7738ddb53f9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_03ef3ff3ce6820": 10,
+    "t_50173e7e56caca": 9,
+    "t_556939f0d54205": 10,
+    "t_60a5bd70114090": 9,
+    "t_9efb13b2419b15": 10,
+    "t_a51bea610a2f67": 9,
+    "t_a6597b44700740": 9,
+    "t_c72b76c6987d0e": 9,
+    "t_f0b43bbe93e2d2": 9
+  }
+}

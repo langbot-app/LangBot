@@ -1,0 +1,34 @@
+src/langbot/pkg/platform/telegram_topics.py
+  s_e34f9e031ec474::t_dcaa2a72b25058 1-39
+src/langbot/pkg/platform/sources/telegram.py
+  s_e34f9e031ec474::t_dcaa2a72b25058 19,584-585,665-666,688-689,863-864,930-931,933-935
+tests/unit_tests/platform/test_telegram_reply_thread.py
+  s_e34f9e031ec474::t_ea3d5b969be995 95-97,114-120
+  s_e34f9e031ec474::t_fc857444399089 1-94,98-113,121-146
+docs/en/usage/platforms/telegram.mdx
+  s_e34f9e031ec474::t_74f9b4f4203505 39-42
+docs/ja/usage/platforms/telegram.mdx
+  s_e34f9e031ec474::t_74f9b4f4203505 39-42
+dev-docs/event-based-agents/adapters/telegram.md
+  s_e34f9e031ec474::t_74f9b4f4203505 46-47
+docs/zh/usage/platforms/telegram.mdx
+  s_e34f9e031ec474::t_74f9b4f4203505 39-42
+src/langbot/pkg/platform/adapters/telegram/adapter.py
+  s_e34f9e031ec474::t_dcaa2a72b25058 36,360-361,370-371,373-374,476-477,499-500,602,608-609,611-613
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "86ac24ac6766aaf8439d773923a2a8defdad7c3e",
+  "prompts": {},
+  "sessions": {
+    "s_e34f9e031ec474": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28d04-eff2-7f73-a005-c8500ede84c2",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": null
+    }
+  }
+}

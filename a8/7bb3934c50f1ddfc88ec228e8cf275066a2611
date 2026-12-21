@@ -1,0 +1,126 @@
+plugins/Runner/multica-agent/pkg/scheduled_input.py
+  s_a22419bc1f2af8::t_62de45c433b085 1-5,7-8,10-23,25-30,33,38-43
+  s_a22419bc1f2af8::t_4f3747c35e1258 6,9,24,31-32,34-37
+plugins/Runner/dashscope-agent/pkg/scheduled_input.py
+  s_a22419bc1f2af8::t_4f3747c35e1258 6,9,24,31-32,34-37
+  s_a22419bc1f2af8::t_62de45c433b085 1-5,7-8,10-23,25-30,33,38-43
+plugins/Runner/dify-agent/readme/README_vi_VN.md
+  s_a22419bc1f2af8::t_95dff6802d2b33 62-65
+plugins/Runner/dify-agent/tests/test_scheduled_input.py
+  s_a22419bc1f2af8::t_8b87af3fe3ebc0 1-90
+plugins/Runner/dify-agent/README.md
+  s_a22419bc1f2af8::t_95dff6802d2b33 330-333
+plugins/Runner/dify-agent/readme/README_th_TH.md
+  s_a22419bc1f2af8::t_95dff6802d2b33 62-65
+plugins/Runner/n8n-agent/readme/README_zh_Hant.md
+  s_a22419bc1f2af8::t_95dff6802d2b33 67-70
+plugins/Runner/dify-agent/readme/README_ru_RU.md
+  s_a22419bc1f2af8::t_95dff6802d2b33 62-65
+plugins/Runner/coze-agent/readme/README_es_ES.md
+  s_a22419bc1f2af8::t_95dff6802d2b33 66-69
+plugins/Runner/n8n-agent/readme/README_en_US.md
+  s_a22419bc1f2af8::t_95dff6802d2b33 186-189
+plugins/Runner/n8n-agent/readme/README_zh_Hans.md
+  s_a22419bc1f2af8::t_95dff6802d2b33 105-108
+plugins/Runner/n8n-agent/readme/README_ru_RU.md
+  s_a22419bc1f2af8::t_95dff6802d2b33 67-70
+plugins/Runner/weknora-agent/pkg/scheduled_input.py
+  s_a22419bc1f2af8::t_62de45c433b085 1-5,7-8,10-23,25-30,33,38-43
+  s_a22419bc1f2af8::t_4f3747c35e1258 6,9,24,31-32,34-37
+plugins/Runner/coze-agent/readme/README_th_TH.md
+  s_a22419bc1f2af8::t_95dff6802d2b33 66-69
+plugins/Runner/n8n-agent/pkg/scheduled_input.py
+  s_a22419bc1f2af8::t_62de45c433b085 1-5,7-8,10-23,25-30,33,38-47,49-54
+  s_a22419bc1f2af8::t_4f3747c35e1258 6,9,24,31-32,34-37,48
+plugins/Runner/dify-agent/readme/README_es_ES.md
+  s_a22419bc1f2af8::t_95dff6802d2b33 62-65
+plugins/Runner/langflow-agent/pkg/scheduled_input.py
+  s_a22419bc1f2af8::t_4f3747c35e1258 6,9,24,31-32,34-37
+  s_a22419bc1f2af8::t_62de45c433b085 1-5,7-8,10-23,25-30,33,38-43
+plugins/Runner/coze-agent/pkg/scheduled_input.py
+  s_a22419bc1f2af8::t_62de45c433b085 1-5,7-8,10-23,25-30,33,38-47,49-54
+  s_a22419bc1f2af8::t_4f3747c35e1258 6,9,24,31-32,34-37,48
+plugins/Runner/n8n-agent/readme/README_ja_JP.md
+  s_a22419bc1f2af8::t_95dff6802d2b33 96-99
+plugins/Runner/n8n-agent/README.md
+  s_a22419bc1f2af8::t_95dff6802d2b33 189-192
+plugins/Runner/coze-agent/readme/README_ja_JP.md
+  s_a22419bc1f2af8::t_95dff6802d2b33 66-69
+plugins/Runner/coze-agent/readme/README_vi_VN.md
+  s_a22419bc1f2af8::t_95dff6802d2b33 66-69
+plugins/Runner/tests/test_self_hosted_schedule.py
+  s_a22419bc1f2af8::t_6bcf7c5a37f386 1-69
+plugins/Runner/tbox-agent/pkg/scheduled_input.py
+  s_a22419bc1f2af8::t_4f3747c35e1258 6,9,24,31-32,34-37
+  s_a22419bc1f2af8::t_62de45c433b085 1-5,7-8,10-23,25-30,33,38-43
+plugins/Runner/dify-agent/readme/README_zh_Hans.md
+  s_a22419bc1f2af8::t_95dff6802d2b33 92-95
+plugins/Runner/dify-agent/readme/README_ja_JP.md
+  s_a22419bc1f2af8::t_95dff6802d2b33 66-69
+plugins/Runner/coze-agent/readme/README_ru_RU.md
+  s_a22419bc1f2af8::t_95dff6802d2b33 66-69
+plugins/Runner/coze-agent/readme/README_zh_Hant.md
+  s_a22419bc1f2af8::t_95dff6802d2b33 66-69
+plugins/Runner/n8n-agent/readme/README_th_TH.md
+  s_a22419bc1f2af8::t_95dff6802d2b33 67-70
+plugins/Runner/coze-agent/readme/README_en_US.md
+  s_a22419bc1f2af8::t_95dff6802d2b33 112-115
+plugins/Runner/coze-agent/readme/README_zh_Hans.md
+  s_a22419bc1f2af8::t_95dff6802d2b33 64-67
+plugins/Runner/n8n-agent/readme/README_es_ES.md
+  s_a22419bc1f2af8::t_95dff6802d2b33 67-70
+plugins/Runner/coze-agent/README.md
+  s_a22419bc1f2af8::t_95dff6802d2b33 112-115
+plugins/Runner/dify-agent/readme/README_zh_Hant.md
+  s_a22419bc1f2af8::t_95dff6802d2b33 64-67
+plugins/Runner/n8n-agent/readme/README_vi_VN.md
+  s_a22419bc1f2af8::t_95dff6802d2b33 67-70
+plugins/Runner/dify-agent/readme/README_en_US.md
+  s_a22419bc1f2af8::t_95dff6802d2b33 311-314
+plugins/Runner/deerflow-agent/pkg/scheduled_input.py
+  s_a22419bc1f2af8::t_62de45c433b085 1-5,7-8,10-23,25-30,33,38-43
+  s_a22419bc1f2af8::t_4f3747c35e1258 6,9,24,31-32,34-37
+plugins/Runner/tests/test_vendor_schedule.py
+  s_a22419bc1f2af8::t_28ec98233d3b3d 1-68
+  s_a22419bc1f2af8::t_46b5a02dabc8f8 69-92
+plugins/Runner/dify-agent/pkg/scheduled_input.py
+  s_a22419bc1f2af8::t_62de45c433b085 1-5,7-8,10-23,25-30,33,38-47,49-54
+  s_a22419bc1f2af8::t_4f3747c35e1258 6,9,24,31-32,34-37,48
+dev-docs/architecture/scheduled-conversations.md
+  s_a22419bc1f2af8::t_f22ba044692c2f 77-82
+plugins/Runner/tests/test_native_identity.py
+  s_a22419bc1f2af8::t_da17ef6b001b82 8,95-98,124-130,140-144,154-173
+tests/fixtures/legacy_plugin_identity_sources.json
+  s_a22419bc1f2af8::t_40425b81d23139 6-7,10-11,14-15,18
+tests/utils/legacy_plugin_contract.py
+  s_a22419bc1f2af8::t_5e2361f3d26fef 57-67
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "a87bb3934c50f1ddfc88ec228e8cf275066a2611",
+  "prompts": {},
+  "sessions": {
+    "s_a22419bc1f2af8": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28c5b-a009-74b3-857b-38241f7cf0ad",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_28ec98233d3b3d": 1,
+    "t_46b5a02dabc8f8": 2,
+    "t_4ad561f3a874bc": 3,
+    "t_4f3747c35e1258": 2,
+    "t_62de45c433b085": 2,
+    "t_6bcf7c5a37f386": 1,
+    "t_8b87af3fe3ebc0": 2,
+    "t_95dff6802d2b33": 2,
+    "t_bc99a39e12d108": 3,
+    "t_c5e7b691749d50": 2,
+    "t_de73886b96d6c0": 3
+  }
+}

@@ -1,0 +1,47 @@
+dev-docs/evaluation/2026-12-19-team-30/REPRODUCE.md
+  s_e34f9e031ec474::t_a435b4210ace3b 1-72
+dev-docs/evaluation/2026-12-19-team-30/SHA256SUMS
+  s_e34f9e031ec474::t_c487d4f5a73ccc 1-9
+dev-docs/evaluation/2026-12-19-team-30/fixed.json
+  s_e34f9e031ec474::t_e788f0cc0348bb 1-9372
+dev-docs/evaluation/2026-12-19-team-30/pairs.json
+  s_e34f9e031ec474::t_7e4ce5097ac6be 1-668
+dev-docs/evaluation/2026-12-19-team-30/preparation-failures.json
+  s_e34f9e031ec474::t_ec420305fdf4b6 1-116
+dev-docs/evaluation/2026-12-19-team-30/protocol.json
+  s_e34f9e031ec474::t_ed5008d096906a 1-174
+dev-docs/evaluation/2026-12-19-team-30/sources.json
+  s_e34f9e031ec474::t_9eb780c85ae2a3 1-712
+dev-docs/evaluation/2026-12-19-team-30/summary.json
+  s_e34f9e031ec474::t_7768baf5244f30 1-352
+dev-docs/evaluation/2026-12-19-team-30/technical.json
+  s_e34f9e031ec474::t_4f0e46a038f86d 1-5349
+dev-docs/evaluation/2026-12-19-team-30/trials.csv
+  s_e34f9e031ec474::t_a4f02cb1d7094d 1-9
+dev-docs/evaluation/2026-12-19-team-30/trials.json
+  s_e34f9e031ec474::t_f92209489e39f9 1-10758
+dev-docs/evaluation/2026-12-19-team-30/verify.py
+  s_e34f9e031ec474::t_8c0d06867feb20 1-100
+tools/evaluation/series30_batch.py
+  s_e34f9e031ec474::t_41d4d76e3a7719 20,26-27,87-109,174-178,186-189
+tools/evaluation/series30_report.py
+  s_e34f9e031ec474::t_864fcb447d6649 117-165,172,183-211,232,247,290-291
+tools/tests/test_series30_report.py
+  s_e34f9e031ec474::t_ae3b484d5bded9 52-59
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "51084a603af1487a92cd5badd19fe740a3bd95b6",
+  "prompts": {},
+  "sessions": {
+    "s_e34f9e031ec474": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28d04-eff2-7f73-a005-c8500ede84c2",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

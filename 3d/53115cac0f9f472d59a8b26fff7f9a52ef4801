@@ -1,0 +1,105 @@
+.github/workflows/plugins-runner-tests.yml
+  s_e34f9e031ec474::t_5d03b530b76b8f 69,136,142-143,145,147-148
+docs/en/plugin/dev/components/runner.mdx
+  s_e34f9e031ec474::t_9712ec31b21099 39-40
+docs/ja/plugin/dev/components/runner.mdx
+  s_e34f9e031ec474::t_85e19c1745a50c 39-40
+docs/zh/plugin/dev/components/runner.mdx
+  s_e34f9e031ec474::t_c7aa02cb956529 39-40
+plugins/Runner/coze-agent/SHARED_RUNTIME.md
+  s_e34f9e031ec474::t_54571de1f0b321 1
+plugins/Runner/coze-agent/components/runner/default.py
+  s_e34f9e031ec474::t_648bae44a1a27b 347,471
+plugins/Runner/coze-agent/requirements.txt
+  s_e34f9e031ec474::t_0eb5bc05b431bf 1
+plugins/Runner/dashscope-agent/SHARED_RUNTIME.md
+  s_e34f9e031ec474::t_eb8924507c291e 1
+plugins/Runner/dashscope-agent/components/runner/default.py
+  s_e34f9e031ec474::t_23ed6eed21229f 257
+plugins/Runner/dashscope-agent/requirements.txt
+  s_e34f9e031ec474::t_3b08dceab6c23d 1
+plugins/Runner/deerflow-agent/SHARED_RUNTIME.md
+  s_e34f9e031ec474::t_c270c26a36315e 1
+plugins/Runner/deerflow-agent/components/runner/default.py
+  s_e34f9e031ec474::t_a7a7c46ff1a749 413
+plugins/Runner/deerflow-agent/requirements.txt
+  s_e34f9e031ec474::t_ef89dfabadff61 1
+plugins/Runner/dify-agent/SHARED_RUNTIME.md
+  s_e34f9e031ec474::t_c5ca1aac1ef1b2 1
+plugins/Runner/dify-agent/components/runner/default.py
+  s_e34f9e031ec474::t_5b67fc746743b4 602,854
+plugins/Runner/dify-agent/requirements.txt
+  s_e34f9e031ec474::t_ce269e0f3657bf 1
+plugins/Runner/dify-agent/tests/test_scheduled_input.py
+  s_e34f9e031ec474::t_e11339b2f6ce52 87-89
+plugins/Runner/langflow-agent/SHARED_RUNTIME.md
+  s_e34f9e031ec474::t_0cd579e7685436 1
+plugins/Runner/langflow-agent/components/runner/default.py
+  s_e34f9e031ec474::t_7c7f725154819f 213
+plugins/Runner/langflow-agent/requirements.txt
+  s_e34f9e031ec474::t_ede780b87b929c 1
+plugins/Runner/multica-agent/components/runner/default.py
+  s_e34f9e031ec474::t_f5dbb81475946f 177-178,183,207
+plugins/Runner/multica-agent/requirements.txt
+  s_e34f9e031ec474::t_7c0d2e887c53e4 1
+plugins/Runner/n8n-agent/SHARED_RUNTIME.md
+  s_e34f9e031ec474::t_5d86aee32e3893 1
+plugins/Runner/n8n-agent/components/runner/default.py
+  s_e34f9e031ec474::t_6c524b52ccefd4 197,316
+plugins/Runner/n8n-agent/requirements.txt
+  s_e34f9e031ec474::t_1dc695026da509 1
+plugins/Runner/tbox-agent/SHARED_RUNTIME.md
+  s_e34f9e031ec474::t_67f1aa192d44a5 1
+plugins/Runner/tbox-agent/components/runner/default.py
+  s_e34f9e031ec474::t_37dfe2123c5322 370
+plugins/Runner/tbox-agent/requirements.txt
+  s_e34f9e031ec474::t_63721a8bc011f4 1
+plugins/Runner/tests/test_external_schedule.py
+  s_322e4de99d8e82::t_12d34479f598a3 13-14,45-46,56-57,61-75,162,168-170,175,214-217
+plugins/Runner/tests/test_turn_sdk_contract.py
+  s_e34f9e031ec474::t_175424d0bbb298 13-30
+plugins/Runner/tests/test_vendor_gateway_outputs.py
+  s_322e4de99d8e82::t_59266a4e0f30c6 51-52
+plugins/Runner/weknora-agent/SHARED_RUNTIME.md
+  s_e34f9e031ec474::t_50779b021b8fdf 1
+plugins/Runner/weknora-agent/components/runner/default.py
+  s_e34f9e031ec474::t_a157e3f8cc44d1 90
+plugins/Runner/weknora-agent/requirements.txt
+  s_e34f9e031ec474::t_d6d81358ee2abc 1
+sdk/src/langbot_plugin/api/entities/builtin/runner/__init__.py
+  s_e34f9e031ec474::t_828138e36bf744 11,174
+sdk/src/langbot_plugin/api/entities/builtin/runner/context.py
+  s_e34f9e031ec474::t_5435e195456841 48,50,296-303
+sdk/src/langbot_plugin/api/entities/builtin/runner/turn_input.py
+  s_e34f9e031ec474::t_4cd6b6c6578c31 7,16-57
+sdk/tests/api/entities/test_turn_input.py
+  s_e34f9e031ec474::t_2f91a49255c9ac 7-11,96-97,139-173
+tests/daily/test_historical_escapes.py
+  s_e34f9e031ec474::t_cac09b4e6dadb9 50,53
+tests/fixtures/legacy_plugin_identity_sources.json
+  s_e34f9e031ec474::t_5cbc54c706ba4e 6,9,12,15
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "3d53115cac0f9f472d59a8b26fff7f9a52ef4801",
+  "prompts": {},
+  "sessions": {
+    "s_322e4de99d8e82": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28c4d-9867-77b3-a0ea-a79a49810329",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    },
+    "s_e34f9e031ec474": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28d04-eff2-7f73-a005-c8500ede84c2",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

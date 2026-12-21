@@ -1,0 +1,59 @@
+dev-docs/evaluation/2026-12-20-project-isolation/SHA256SUMS
+  s_ae221d35c515cb::t_32d9fb5ed9c464 1-51
+tools/evaluation/handoff_monitor.cjs
+  s_ae221d35c515cb::t_caa2917b8387e0 17-19,26-27,30,33
+dev-docs/evaluation/2026-12-20-project-isolation/verify.py
+  s_ae221d35c515cb::t_234c2eea5a0e3c 1,3-22,25,66-68,70
+  s_ae221d35c515cb::t_79848d35ca814d 2,23-24,26-65,69
+dev-docs/evaluation/2026-12-20-project-isolation/artifacts/cards.json
+  s_ae221d35c515cb::t_8d58d6ac78f766 1-55
+tools/evaluation/handoff_isolation.py
+  s_ae221d35c515cb::t_18afd7104942f3 22-26,30-104,106-107,109-116,118-127,130-151,153-165,169-188,190-191,193-197,201,203-205
+  s_ae221d35c515cb::t_0e697025ae6448 1-21,27-29,105,108,117,128-129,152,166-168,189,192,198-200,202,206
+dev-docs/evaluation/2026-12-20-project-isolation/index.html
+  s_ae221d35c515cb::t_32d9fb5ed9c464 1-29
+tools/evaluation/handoff_pc_ui.cjs
+  s_ae221d35c515cb::t_bde706246908d4 79-80
+  s_ae221d35c515cb::t_529e7f2b0d4d4e 1-31,36-39,41-78,81-97,163,165-179,181-188,200-231,237-244,246-253,256-257
+  s_ae221d35c515cb::t_f7bf77fd0ae94b 32-35,40,99-114,140-142,148-162,164,180,189-192,194-196,198,232,234-236,245
+  s_ae221d35c515cb::t_b95685f6070e98 98,136-139,143-147,193,197,199
+  s_ae221d35c515cb::t_0e8870707ef9d7 254-255
+  s_ae221d35c515cb::t_a8aeb8d1a79f19 115-135,233
+dev-docs/evaluation/2026-12-20-project-isolation/README.md
+  s_ae221d35c515cb::t_d4a3e639a18992 1-68
+tools/evaluation/handoff_isolation_evidence.py
+  s_ae221d35c515cb::t_d12dedca1ee479 257,351,378
+  s_ae221d35c515cb::t_d280a5977b4aab 23,25,29,33,38-39,44-68,71-79,84-85,90-95,98-135,137-183,185-203,205-248,250-254,256,258-266,270-271,273,279,281-288,290-319,323-336,339,344-350,352-358,360,362-376,388-395,399-402,406-408,410-411
+  s_ae221d35c515cb::t_6975db2bba356e 274
+  s_ae221d35c515cb::t_9f01a223a1d8d9 1-22,24,26-28,30-32,34-37,40-43,69-70,80-83,86-89,96-97,136,184,249,255,269,272,280,289,320-322,337,359,361,384,397-398,403-405,409
+  s_ae221d35c515cb::t_c15b1cdc1d0824 204,267-268,275-278,338,340-343,377,379-383,385-387,396
+dev-docs/evaluation/2026-12-20-project-isolation/artifacts/evidence.json
+  s_ae221d35c515cb::t_9112090b5256a7 1-719
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "7767f92e4b919025686b35b1d08ec5842a582b8d",
+  "prompts": {},
+  "sessions": {
+    "s_ae221d35c515cb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28c47-2817-7f61-a7af-a797868fb1a9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0e697025ae6448": 12,
+    "t_18afd7104942f3": 12,
+    "t_234c2eea5a0e3c": 12,
+    "t_32d9fb5ed9c464": 12,
+    "t_529e7f2b0d4d4e": 12,
+    "t_79848d35ca814d": 12,
+    "t_8d58d6ac78f766": 12,
+    "t_caa2917b8387e0": 12,
+    "t_d4a3e639a18992": 12
+  }
+}
