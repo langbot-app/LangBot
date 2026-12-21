@@ -94,13 +94,26 @@ def _relative_path(document: str, destination: str) -> str | None:
     return None if path == '..' or path.startswith('../') else path
 
 
+def _has_image_marker(content: bytes | str) -> bool:
+    # A single large regex search holds the GIL even in a worker thread.
+    # Overlap windows so a marker split across the boundary still matches.
+    pattern = (
+        re.compile(rb'data:image/|kb-image:', re.I)
+        if isinstance(content, bytes)
+        else re.compile(r'data:image/|kb-image:', re.I)
+    )
+    step = 64 * 1024
+    overlap = len('data:image/') - 1
+    return any(pattern.search(content, start, start + step + overlap) for start in range(0, len(content), step))
+
+
 def markdown_with_images(raw: bytes, archive) -> str | None:
     """Leave ordinary files on the engine's existing decoding path."""
     if raw.startswith((b'\xff\xfe\0\0', b'\0\0\xfe\xff')):
         return raw.decode('utf-32')
     if raw.startswith((b'\xff\xfe', b'\xfe\xff')):
         return raw.decode('utf-16')
-    if not archive and not re.search(rb'data:image/|kb-image:', raw, re.I):
+    if not archive and not _has_image_marker(raw):
         return None
     try:
         return raw.decode('utf-8-sig')
@@ -190,7 +203,7 @@ def pdf_content(markdown: str) -> dict:
 
 async def prepare_images(ap, context, file_id: str, markdown: str, *, archive=None) -> tuple[str, set[str]]:
     """Replace data URIs and referenced ZIP members. Never fetch a URL from the server."""
-    if not re.search(r'data:image/|kb-image:', markdown, re.I) and archive is None:
+    if archive is None and not await asyncio.to_thread(_has_image_marker, markdown):
         return markdown, set()
     created = {}
     total = 0

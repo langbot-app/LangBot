@@ -229,7 +229,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                     markdown = parsed_content.get('text')
                 elif file.extension in {'md', 'markdown', 'txt'}:
                     raw = (await self._read_artifact_file(execution_context, file))['content']
-                    markdown = document_images.markdown_with_images(raw, archive)
+                    markdown = await asyncio.to_thread(document_images.markdown_with_images, raw, archive)
                     del raw
                 elif file.extension == 'pdf':
                     raw = (await self._read_artifact_file(execution_context, file))['content']
