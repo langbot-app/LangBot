@@ -44,12 +44,7 @@ Windows 下通过环境变量传参，例如 `$env:LANGBOT_DRIVER="docker"`、`$
 lbctl status              # 查看运行状态和版本
 lbctl logs                # 查看日志
 lbctl doctor              # 诊断环境问题
-lbctl stop / start / restart
 lbctl upgrade --yes       # 升级到最新 LangBot
-lbctl update              # 更新 lbctl 本身
-lbctl autostart disable   # 关闭开机自启
-lbctl uninstall --yes     # 卸载（默认保留数据）
-lbctl list                # 列出本机所有实例
 ```
 
 `lbctl` 默认按系统语言输出中文或英文，可用 `--lang en` / `--lang zh-Hans` 指定。
@@ -59,6 +54,8 @@ lbctl list                # 列出本机所有实例
 ## 其他部署方式
 
 - [Docker Compose](/zh/deploy/langbot/docker)：适合需要自行管理容器编排的场景
+- [宝塔](/zh/deploy/langbot/one-click/bt)、[1Panel](/zh/deploy/langbot/one-click/1panel)、[飞牛 fnOS](/zh/deploy/langbot/one-click/fnos)：面板 / NAS 图形化安装
 - [Kubernetes](/zh/deploy/langbot/kubernetes)
-- [宝塔](/zh/deploy/langbot/one-click/bt)、[1Panel](/zh/deploy/langbot/one-click/1panel) 面板一键部署
 - [包管理器（uvx）](/zh/deploy/langbot/package)：适合开发调试，不推荐日常部署
+- [手动部署](/zh/deploy/langbot/manual)：从 Release 压缩包运行
+- [社区部署脚本](/zh/deploy/community-scripts)：社区维护，非官方

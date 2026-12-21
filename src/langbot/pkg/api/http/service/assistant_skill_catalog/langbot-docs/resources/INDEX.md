@@ -50,7 +50,7 @@ resources/
 ## deploy
 
 - `deploy/alerts.txt` — Alerts
-- `deploy/command.txt` — Command
+- `deploy/community-scripts.txt` — Community Deployment Scripts
 - `deploy/langbot/docker.txt` — Docker Deployment
 - `deploy/langbot/kubernetes.txt` — Kubernetes Deployment
 - `deploy/langbot/manual.txt` — Manual Deployment

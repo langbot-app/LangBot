@@ -50,6 +50,18 @@
   },
   "redirects": [
     {
+      "source": "/en/deploy/command",
+      "destination": "/en/deploy/system-commands"
+    },
+    {
+      "source": "/zh/deploy/command",
+      "destination": "/zh/deploy/system-commands"
+    },
+    {
+      "source": "/ja/deploy/command",
+      "destination": "/ja/deploy/system-commands"
+    },
+    {
       "source": "/en/usage/sandbox/backend",
       "destination": "/en/usage/sandbox/config"
     },
@@ -533,20 +545,21 @@
                 "group": "Installation",
                 "pages": [
                   "en/deploy/langbot/one-line",
-                  "en/deploy/lbctl",
-                  "en/deploy/mcp-server",
-                  "en/deploy/langbot/package",
                   "en/deploy/langbot/docker",
+                  {
+                    "group": "Panels & NAS",
+                    "pages": [
+                      "en/deploy/langbot/one-click/1panel",
+                      "en/deploy/langbot/one-click/bt",
+                      "en/deploy/langbot/one-click/fnos"
+                    ]
+                  },
                   "en/deploy/langbot/kubernetes",
-                  "en/deploy/langbot/one-click/1panel",
-                  "en/deploy/langbot/one-click/bt",
-                  "en/deploy/langbot/one-click/fnos",
+                  "en/deploy/langbot/package",
                   "en/deploy/langbot/manual",
-                  "en/deploy/settings",
-                  "en/deploy/alerts",
-                  "en/deploy/update",
-                  "en/deploy/command",
-                  "en/deploy/system-commands"
+                  "en/deploy/community-scripts",
+                  "en/deploy/lbctl",
+                  "en/deploy/update"
                 ]
               },
               {
@@ -555,6 +568,7 @@
                   "en/usage/platforms/readme",
                   "en/usage/platforms/proactive-messages",
                   "en/usage/platforms/push-links",
+                  "en/deploy/system-commands",
                   "en/usage/platforms/discord",
                   "en/usage/platforms/telegram",
                   "en/usage/platforms/slack",
@@ -840,6 +854,8 @@
               {
                 "group": "Advanced Operations",
                 "pages": [
+                  "en/deploy/settings",
+                  "en/deploy/alerts",
                   "en/workshop/production/proxy-and-ssl",
                   "en/workshop/network-details",
                   "en/workshop/mcp-details",
@@ -988,7 +1004,8 @@
                 "group": "Service API",
                 "pages": [
                   "en/tags/readme",
-                  "en/tags/webhook"
+                  "en/tags/webhook",
+                  "en/deploy/mcp-server"
                 ]
               },
               {
@@ -1037,20 +1054,21 @@
                 "group": "安装部署",
                 "pages": [
                   "zh/deploy/langbot/one-line",
-                  "zh/deploy/lbctl",
-                  "zh/deploy/mcp-server",
-                  "zh/deploy/langbot/package",
                   "zh/deploy/langbot/docker",
+                  {
+                    "group": "面板 / NAS 一键部署",
+                    "pages": [
+                      "zh/deploy/langbot/one-click/1panel",
+                      "zh/deploy/langbot/one-click/bt",
+                      "zh/deploy/langbot/one-click/fnos"
+                    ]
+                  },
                   "zh/deploy/langbot/kubernetes",
-                  "zh/deploy/langbot/one-click/1panel",
-                  "zh/deploy/langbot/one-click/bt",
-                  "zh/deploy/langbot/one-click/fnos",
+                  "zh/deploy/langbot/package",
                   "zh/deploy/langbot/manual",
-                  "zh/deploy/settings",
-                  "zh/deploy/alerts",
-                  "zh/deploy/update",
-                  "zh/deploy/command",
-                  "zh/deploy/system-commands"
+                  "zh/deploy/community-scripts",
+                  "zh/deploy/lbctl",
+                  "zh/deploy/update"
                 ]
               },
               {
@@ -1059,6 +1077,7 @@
                   "zh/usage/platforms/readme",
                   "zh/usage/platforms/proactive-messages",
                   "zh/usage/platforms/push-links",
+                  "zh/deploy/system-commands",
                   {
                     "group": "企业微信",
                     "icon": "/images/platforms/wecom.svg",
@@ -1346,6 +1365,8 @@
               {
                 "group": "进阶运维",
                 "pages": [
+                  "zh/deploy/settings",
+                  "zh/deploy/alerts",
                   "zh/workshop/production/proxy-and-ssl",
                   "zh/workshop/network-details",
                   "zh/workshop/mcp-details",
@@ -1519,7 +1540,8 @@
                 "group": "Service API",
                 "pages": [
                   "zh/tags/readme",
-                  "zh/tags/webhook"
+                  "zh/tags/webhook",
+                  "zh/deploy/mcp-server"
                 ]
               },
               {
@@ -1568,20 +1590,21 @@
                 "group": "インストール",
                 "pages": [
                   "ja/deploy/langbot/one-line",
-                  "ja/deploy/lbctl",
-                  "ja/deploy/mcp-server",
-                  "ja/deploy/langbot/package",
                   "ja/deploy/langbot/docker",
+                  {
+                    "group": "パネル / NAS",
+                    "pages": [
+                      "ja/deploy/langbot/one-click/1panel",
+                      "ja/deploy/langbot/one-click/bt",
+                      "ja/deploy/langbot/one-click/fnos"
+                    ]
+                  },
                   "ja/deploy/langbot/kubernetes",
-                  "ja/deploy/langbot/one-click/1panel",
-                  "ja/deploy/langbot/one-click/bt",
-                  "ja/deploy/langbot/one-click/fnos",
+                  "ja/deploy/langbot/package",
                   "ja/deploy/langbot/manual",
-                  "ja/deploy/settings",
-                  "ja/deploy/alerts",
-                  "ja/deploy/update",
-                  "ja/deploy/command",
-                  "ja/deploy/system-commands"
+                  "ja/deploy/community-scripts",
+                  "ja/deploy/lbctl",
+                  "ja/deploy/update"
                 ]
               },
               {
@@ -1590,6 +1613,7 @@
                   "ja/usage/platforms/readme",
                   "ja/usage/platforms/proactive-messages",
                   "ja/usage/platforms/push-links",
+                  "ja/deploy/system-commands",
                   "ja/usage/platforms/discord",
                   "ja/usage/platforms/telegram",
                   "ja/usage/platforms/slack",
@@ -1874,6 +1898,8 @@
               {
                 "group": "運用ガイド",
                 "pages": [
+                  "ja/deploy/settings",
+                  "ja/deploy/alerts",
                   "ja/workshop/production/proxy-and-ssl",
                   "ja/workshop/network-details",
                   "ja/workshop/mcp-details",
@@ -2022,7 +2048,8 @@
                 "group": "Service API",
                 "pages": [
                   "ja/tags/readme",
-                  "ja/tags/webhook"
+                  "ja/tags/webhook",
+                  "ja/deploy/mcp-server"
                 ]
               },
               {

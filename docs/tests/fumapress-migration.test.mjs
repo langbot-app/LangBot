@@ -235,7 +235,7 @@ test("prebuild is deterministic and preserves local assets and SEO files", async
     assert.equal(first.documents, expectedDocuments);
     assert.equal(first.fallbackDefaults, 0);
     assert.equal(first.localeOnlyDocuments, 17);
-    assert.equal(first.redirects, 103);
+    assert.equal(first.redirects, 106);
     assert.deepEqual(first.locales, ["en", "zh", "ja"]);
     await readFile(path.join(temp, "content/docs/insight/guide.mdx"), "utf8");
     await readFile(path.join(temp, "content/docs/insight/guide.zh.mdx"), "utf8");
