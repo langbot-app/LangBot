@@ -347,3 +347,41 @@ test('marketplace skill requires explicit confirmation after preview', async ({
       },
     ]);
 });
+
+test('a recommendation keeps keyboard focus across a full preview cycle', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 700 });
+  await page.clock.install();
+  await installQuotaFixtures(page, 'local', unlimited);
+  await page.route('**/api/v1/marketplace/recommendation-lists**', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          lists: [
+            {
+              uuid: 'rotating',
+              label: { en_US: 'Picks' },
+              plugins: ['First', 'Second'].map((name) =>
+                marketplaceEntry(name, 'skill'),
+              ),
+            },
+          ],
+        },
+      },
+    }),
+  );
+  await page.goto('/home/add-extension');
+  const card = page.getByRole('button', { name: 'View Details: First' });
+  await expect(page.getByText('1 / 2', { exact: true })).toBeVisible();
+  await card.press('Enter');
+  await expect(page.getByRole('dialog', { name: 'First' })).toBeVisible();
+  await page.clock.fastForward(11000);
+  await page.keyboard.press('Escape');
+  await expect(card).toBeFocused();
+  await page.clock.fastForward(11000);
+  await expect(
+    page.getByRole('button', { name: 'View Details: Second' }),
+  ).toBeVisible();
+});

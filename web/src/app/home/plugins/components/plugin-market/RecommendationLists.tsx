@@ -70,6 +70,7 @@ function RecommendationListRow({
   list,
   tagNames,
   onPreview,
+  previewOpen,
   installDisabled,
   installDisabledTooltip,
   isLast,
@@ -77,6 +78,7 @@ function RecommendationListRow({
 }: {
   list: RecommendationList;
   tagNames: Record<string, string>;
+  previewOpen: boolean;
   onPreview: (cardVO: PluginMarketCardVO) => void;
   installDisabled?: boolean;
   installDisabledTooltip?: string;
@@ -143,7 +145,8 @@ function RecommendationListRow({
   // the cycle on manual navigation and pause freezes it without re-creating the
   // interval.
   useEffect(() => {
-    if (plugins.length <= perPage) return;
+    // Keep the trigger mounted until the preview returns keyboard focus.
+    if (previewOpen || plugins.length <= perPage) return;
     resetCountdown();
     const timer = setInterval(() => {
       const now = Date.now();
@@ -164,7 +167,7 @@ function RecommendationListRow({
       }
     }, 50);
     return () => clearInterval(timer);
-  }, [plugins.length, perPage, resetCountdown]);
+  }, [plugins.length, perPage, previewOpen, resetCountdown]);
 
   const totalPages = Math.max(1, Math.ceil(plugins.length / perPage));
   const safePage = Math.min(page, totalPages - 1);
@@ -301,12 +304,14 @@ export function RecommendationLists({
   lists,
   tagNames,
   onPreview,
+  previewOpen,
   installDisabled,
   installDisabledTooltip,
   installedIndex,
 }: {
   lists: RecommendationList[];
   tagNames: Record<string, string>;
+  previewOpen: boolean;
   onPreview: (cardVO: PluginMarketCardVO) => void;
   installDisabled?: boolean;
   installDisabledTooltip?: string;
@@ -322,6 +327,7 @@ export function RecommendationLists({
           list={list}
           tagNames={tagNames}
           onPreview={onPreview}
+          previewOpen={previewOpen}
           installDisabled={installDisabled}
           installDisabledTooltip={installDisabledTooltip}
           isLast={index === lists.length - 1}

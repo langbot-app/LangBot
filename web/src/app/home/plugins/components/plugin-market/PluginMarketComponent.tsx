@@ -952,6 +952,7 @@ function MarketPageContent({
           selectedTags.length === 0 && (
             <RecommendationLists
               lists={recommendationLists}
+              previewOpen={preview !== null}
               tagNames={tagNames}
               onPreview={setPreview}
               installDisabled={installDisabled}
