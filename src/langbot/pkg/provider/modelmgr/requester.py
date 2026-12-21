@@ -849,3 +849,37 @@ class ProviderAPIRequester(metaclass=abc.ABCMeta):
             tuple[bytes, str]: (音频字节数据, mime 类型)
         """
         raise NotImplementedError('This requester does not support tts')
+
+
+class LocalEmbeddingRequester(ProviderAPIRequester):
+    """Share one off-loop initialization attempt per local embedding requester."""
+
+    _embedding_function = None
+    _initializing: asyncio.Task[None] | None = None
+
+    @staticmethod
+    @abc.abstractmethod
+    def _create_embedding_function():
+        """Import the backend and construct its embedding function on a worker."""
+
+    async def initialize(self) -> None:
+        if self._embedding_function is not None:
+            return
+
+        if self._initializing is None:
+            self._initializing = asyncio.create_task(self._initialize())
+            self._initializing.add_done_callback(self._initialization_done)
+
+        # Cancelling a caller cannot stop a running constructor. Keep it available
+        # for other callers, including one arriving after the last waiter left.
+        await asyncio.shield(self._initializing)
+
+    async def _initialize(self) -> None:
+        self._embedding_function = await asyncio.to_thread(self._create_embedding_function)
+
+    def _initialization_done(self, task: asyncio.Task[None]) -> None:
+        self._initializing = None
+        if not task.cancelled():
+            # Retrieve failures even if all waiters were cancelled. Awaiters
+            # still receive the original exception and a later call can retry.
+            task.exception()
