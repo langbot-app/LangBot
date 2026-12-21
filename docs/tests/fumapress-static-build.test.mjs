@@ -4,14 +4,14 @@ import path from "node:path";
 import test from "node:test";
 import { flexsearchStaticClient } from "fumadocs-core/search/client/flexsearch-static";
 import { collectMdxDocuments } from "../scripts/prepare-fumapress.mjs";
-import { zhOnlyArticleRoutes } from "./article-routes.mjs";
+import { zhOnlyArticleRoutes, zhOnlyBlogArticleRoutes } from "./article-routes.mjs";
 import { LANGS, PLATFORMS, SOURCES } from "../scripts/recipes-data.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const articleManifest = JSON.parse(await readFile(path.join(root, "scripts/blog-articles-manifest.json"), "utf8"));
 // The fixed documentation baseline excludes synchronized Blog pages.
 const recipeDocuments = LANGS.length * (1 + SOURCES.length * PLATFORMS.length);
-const expectedDocuments = 349 + articleManifest.articles.length + recipeDocuments;
+const expectedDocuments = 348 + articleManifest.articles.length + recipeDocuments;
 
 const publicRoot = path.join(root, "dist/public");
 
@@ -245,7 +245,7 @@ const zhOnlyRoutes = [
   "usage/platforms/wechat/wechatpad",
   "workshop/shengsuanyun-integration",
   "workshop/tokenpony-integration",
-];
+].concat(zhOnlyBlogArticleRoutes).sort();
 
 function routeFromHtml(file) {
   const relative = path.relative(publicRoot, path.dirname(file)).split(path.sep).join("/");
@@ -374,7 +374,7 @@ test("the Chinese quick-start navigation keeps the incumbent troubleshooting pag
   assert.doesNotMatch(sidebar, /href="\/docs\/zh\/develop\/adapter\/discord\/troubleshooting"/);
 });
 
-test("the exact 17 zh-only sources publish no fallback en or ja routes", async () => {
+test("the exact zh-only sources publish no fallback en or ja routes", async () => {
   const documents = await collectMdxDocuments(root);
   const byLocale = Object.fromEntries(locales.map((locale) => [
     locale,
