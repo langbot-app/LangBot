@@ -1,0 +1,24 @@
+---
+title: "How do I upgrade LangBot? Will upgrading lose data?"
+description: "Run lbctl upgrade --yes for automatic backup and upgrade, or pull and recreate your Docker containers. Your persistent data directory is preserved."
+---
+
+Upgrading LangBot normally preserves all your data, including bots, models, chat history, and knowledge bases, as long as your `data/` directory or volumes are intact.
+
+## Upgrade Steps by Deployment Method
+
+- **One-line install (`lbctl`)**: Run `lbctl upgrade --yes`. It backs up your data automatically before upgrading and verifies health checks afterward.
+- **Docker Compose**: Run `docker compose up --force-recreate --pull always -d` in your `docker/` directory (or link your Compose stack to `lbctl` for managed upgrades).
+- **uvx / Manual**: Re-run `uvx langbot@latest`, or extract the latest `langbot-<version>-all.zip` from GitHub Releases over your installation directory.
+
+If a release includes configuration migrations, an Upgrade Check banner will appear at the top of the WebUI to guide you.
+
+## Related Docs
+
+- [Update LangBot](/en/deploy/update)
+- [Manage LangBot with lbctl](/en/deploy/lbctl)
+
+## Related FAQs
+
+- [How do I back up and migrate LangBot to a new server?](/en/faq/backup-migrate)
+- [What should I do if I forget the LangBot admin password?](/en/faq/reset-password)

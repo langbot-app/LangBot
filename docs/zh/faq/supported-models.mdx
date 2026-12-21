@@ -1,0 +1,24 @@
+---
+title: "支持哪些大模型？能用 DeepSeek、通义千问、Ollama 吗？"
+description: "LangBot 基于 LiteLLM 支持 OpenAI、Claude、Gemini、DeepSeek、通义千问、Ollama、LMStudio、OpenRouter 及任意 OpenAI/Anthropic 兼容接口。"
+---
+
+支持。LangBot 以 **LiteLLM** 作为统一的模型请求后端，既内置了主流大模型供应商，也支持接入任意 OpenAI 或 Anthropic 接口格式的模型服务。
+
+## 内置与兼容的模型生态
+
+- **云端商业模型**：OpenAI、Anthropic Claude、Google Gemini、DeepSeek、阿里云百炼（通义千问）、智谱 AI、Moonshot、xAI、Groq、Mistral 等。
+- **聚合与中转平台**：OpenRouter、SiliconFlow（硅基流动）、火山方舟、ModelScope、302.AI 等。
+- **本地私有模型**：支持 **Ollama**、**LMStudio** 以及 Apple Silicon 上的 Rapid-MLX，可完全离线运行。
+
+除了对话模型（LLM），LangBot 还支持配置嵌入模型（Embedding，内置 Chroma/SeekDB 或外部 API）和重排序模型（Rerank）用于知识库检索。
+
+## 相关文档
+
+- [模型配置指南](/zh/usage/models/readme)
+- [特性规格：模型支持列表](/zh/insight/features)
+
+## 相关问题
+
+- [没有模型 API Key 能用 LangBot 吗？](/zh/faq/no-api-key)
+- [怎么让机器人基于公司文档回答？（知识库 / RAG）](/zh/faq/knowledge-base)

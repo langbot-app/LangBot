@@ -1,0 +1,22 @@
+---
+title: "チャットアプリから Claude Code や Codex を使えますか？"
+description: "はい。マーケットプレイスの公式 Claude Code、Codex、ACP ランナープラグインを使うと、Telegram・Discord・Slack・Lark・WeChat などから操作できます。"
+---
+
+はい。プラグインマーケットプレイスで公式の **Claude Code**、**Codex**、**ACP** ランナーが提供されており、普段のチャットアプリからコーディングエージェントを呼び出せます。
+
+## 利用のポイント
+
+- **ランナーの導入**：マーケットプレイスから **Claude Code** または **Codex** ランナーを導入し、チャット設定でランナーに指定します（プラグイン実行環境に `claude` / `codex` CLI が導入されている必要があります）。
+- **ローカルスレッドの再開**：個人専用のセルフホスト環境では、Codex Agent ランナーで `/sessions` や `/resume` を使ってローカルプロジェクトの会話スレッドを再開できます（プライベートチャットのホワイトリスト併用を推奨します）。
+- **ファイルの返信**：共有ワークスペースで生成されたファイルをそのままチャットへ返送できます。
+
+## 関連ドキュメント
+
+- [チャットとランナー概要](/ja/usage/pipelines/readme)
+- [サンドボックス（Box Runtime）](/ja/usage/sandbox/readme)
+
+## 関連する質問
+
+- [Dify、n8n、Coze などのエージェントプラットフォームを接続するには？](/ja/faq/agent-platforms)
+- [ボットの利用者を制限するには？（ホワイトリスト・ブラックリスト）](/ja/faq/access-control)

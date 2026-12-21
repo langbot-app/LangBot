@@ -1,0 +1,19 @@
+# What server specs are required to deploy LangBot?
+
+> When using cloud LLM APIs, LangBot runs smoothly on an entry-level VPS or personal PC. Allocate extra RAM and CPU if running local embeddings, sandboxes, or Ollama.
+
+When calling cloud LLM APIs, LangBot itself is lightweight and runs comfortably on a standard entry-level VPS or personal computer.
+
+## Sizing by Workload
+- **Cloud-API bots**: Connecting chat platforms to external LLM or agent APIs typically works well on 1–2 vCPUs and 1–2 GB of RAM.
+- **Knowledge base & sandbox**: Enabling built-in local embedding models (Chroma / SeekDB), running the Box code sandbox, or hosting many plugins benefits from 2+ vCPUs, 4+ GB of RAM, and extra disk space.
+- **Local LLMs (Ollama / LMStudio)**: If you host local models on the same machine, requirements are dictated by the model size and GPU VRAM.
+
+## Related Docs
+- One-Line Installation
+- Docker Deployment
+- Configuration Settings
+
+## Related FAQs
+- Can I use LangBot without a server or public IP?
+- Does LangBot run on Windows or macOS? Is there a desktop app?

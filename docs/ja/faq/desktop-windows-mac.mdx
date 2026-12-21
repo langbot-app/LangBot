@@ -1,0 +1,23 @@
+---
+title: "Windows / macOS で使えますか？デスクトップアプリはありますか？"
+description: "はい、Windows と macOS の両方で動作します。独立したデスクトップアプリはなく、バックグラウンドサービスとして起動しブラウザ（localhost:5300）から操作します。"
+---
+
+Windows と macOS のどちらでも LangBot を実行できます。ただし**専用のデスクトップ GUI アプリはなく**、ローカルサービスとして起動し、ブラウザで `http://localhost:5300` にアクセスして操作する仕組みです。
+
+## Windows / macOS での導入方法
+
+- **ワンラインインストール（推奨）**：macOS / Linux はターミナル、Windows は PowerShell からスクリプトを実行して導入でき、ログイン時の自動起動にも対応します。
+- **Docker Desktop**：Windows / macOS 向けの Docker Desktop 上で公式 Docker Compose を起動できます。
+- **Python パッケージ / ソース実行**：`uvx langbot@latest` やソースから起動できます（`valkey` extra は Windows 非対応、Apple Silicon での組み込み SeekDB は macOS 15 以降が必要です）。
+
+## 関連ドキュメント
+
+- [ワンラインインストール](/ja/deploy/langbot/one-line)
+- [Docker デプロイ](/ja/deploy/langbot/docker)
+- [パッケージマネージャー導入（uvx）](/ja/deploy/langbot/package)
+
+## 関連する質問
+
+- [サーバーやパブリック IP がなくても使えますか？](/ja/faq/no-server-public-ip)
+- [LangBot のデプロイにはどのようなサーバースペックが必要ですか？](/ja/faq/system-requirements)

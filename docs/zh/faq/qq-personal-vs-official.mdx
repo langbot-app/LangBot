@@ -1,0 +1,24 @@
+---
+title: "QQ 个人号和 QQ 官方机器人有什么区别？该选哪个？"
+description: "QQ 官方机器人走腾讯开放平台官方 API，合规稳定但主动消息和接口受限；QQ 个人号通过 OneBot v11 协议端（NapCat/Lagrange）接入，功能自由度高但存在账号风控风险。"
+---
+
+LangBot 同时支持 **QQ 官方机器人**和 **QQ 个人号（OneBot v11）**，两者的协议来源、合规性与使用限制差异很大。
+
+## 核心区别对比
+
+- **QQ 官方机器人**：通过 QQ 开放平台官方 Webhook 或 WebSocket 接入。优势是官方合规、无需担心封号、支持频道/群聊/私聊与 LangBot Cloud 直接托管；限制是主动消息（定时推送）受腾讯时间窗和条数配额约束，且回复中对链接、图片等有平台审核规则。
+- **QQ 个人号（OneBot v11）**：需自行搭配 NapCat、Lagrange 或 LiteLoaderQQNT 等第三方协议端，把普通 QQ 号作为机器人使用。优势是群聊互动和主动消息限制较少；风险在于属于非官方协议，频繁发言或主动推送可能触发 QQ 账号风控。
+
+**选型建议**：商用、对外服务或长期稳定运行优先选 **QQ 官方机器人**；个人测试或小范围亲友群可按需评估 OneBot 方案。
+
+## 相关文档
+
+- [QQ 官方机器人接入](/zh/usage/platforms/qq/official_webhook)
+- [NapCat（OneBot v11）接入](/zh/usage/platforms/qq/aiocqhttp/napcat)
+- [各平台主动消息规则](/zh/usage/platforms/proactive-messages)
+
+## 相关问题
+
+- [LangBot 能接入个人微信吗？和公众号、企业微信有什么区别？](/zh/faq/personal-wechat)
+- [LangBot 能主动发消息、定时推送吗？](/zh/faq/proactive-scheduled)

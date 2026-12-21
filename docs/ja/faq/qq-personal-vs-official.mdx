@@ -1,0 +1,24 @@
+---
+title: "QQ 個人アカウント（OneBot）と QQ 公式ボットの違いは何ですか？"
+description: "QQ 公式ボットは公式 API を使い規約準拠で安定していますが能動送信に制限があります。個人 QQ（OneBot v11）は自由度が高い反面、アカウント制限リスクを伴います。"
+---
+
+LangBot は **QQ 公式ボット** と **個人 QQ（OneBot v11）** の両方に対応していますが、規約面の安全性や機能制限が大きく異なります。
+
+## 主な違い
+
+- **QQ 公式ボット**：Tencent 公式の Webhook / WebSocket API を使用します。規約準拠でアカウント停止リスクがなく、LangBot Cloud でもそのまま運用できますが、能動的メッセージの時間窓や送信数、リンク表現などに公式側の制限があります。
+- **個人 QQ（OneBot v11）**：NapCat、Lagrange、LiteLoaderQQNT などのサードパーティ製クライアントを併用して通常の QQ アカウントをボット化します。機能面の制約は少ないものの、非公式プロトコルのため過度な自動送信はアカウント制限につながるリスクがあります。
+
+**選び方**：商用利用や長期運用には **QQ 公式ボット** を推奨します。OneBot は個人検証用途としてリスクを理解したうえでご検討ください。
+
+## 関連ドキュメント
+
+- [QQ 公式ボット連携](/ja/usage/platforms/qq/official_webhook)
+- [NapCat（OneBot v11）連携](/ja/usage/platforms/qq/aiocqhttp/napcat)
+- [能動的メッセージとプラットフォーム制限](/ja/usage/platforms/proactive-messages)
+
+## 関連する質問
+
+- [個人向け WeChat に接続できますか？公式アカウントや WeCom との違いは？](/ja/faq/personal-wechat)
+- [ボットから能動的にメッセージを送ったり定期配信したりできますか？](/ja/faq/proactive-scheduled)

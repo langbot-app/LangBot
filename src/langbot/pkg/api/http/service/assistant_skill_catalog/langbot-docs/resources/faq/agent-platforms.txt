@@ -1,0 +1,22 @@
+# How do I connect Dify, n8n, Coze, or other agent platforms?
+
+> Select Dify, n8n, Coze, Langflow, Deerflow, or WeKnora as your runner in Chat settings and enter its API key or webhook URL to expose your agent to any messaging app.
+
+LangBot lets you connect existing workflows and agents from external orchestration platforms directly to all supported messaging apps without writing custom bot adapters.
+
+## Supported Agent Platforms
+LangBot natively supports **Dify**, **n8n**, **Coze**, **Langflow**, **Deerflow**, and **WeKnora**, among others.
+
+## How to Connect
+1. Open your **Chat** settings and switch the **Runner** to your target platform (e.g., `Dify` or `n8n`; install the official runner plugin from the Marketplace if needed).
+2. Enter the platform's API Base URL, API key, or Webhook credentials and save.
+3. Route any connected bot to that Chat—LangBot forwards user messages and session variables (`session_id`, `sender_name`, etc.) automatically.
+
+## Related Docs
+- Chat & Runners Overview
+- Connect Dify
+- Connect n8n
+
+## Related FAQs
+- Which chat platforms does LangBot support?
+- How do I set a persona and system prompt for my bot?

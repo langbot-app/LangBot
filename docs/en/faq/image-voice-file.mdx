@@ -1,0 +1,25 @@
+---
+title: "Can LangBot understand images, voice messages, and files?"
+description: "Yes. Vision-enabled models process images, built-in speech-to-text handles voice messages (with ffmpeg/pilk preinstalled in Docker), and RAG or Sandbox handles PDF/Office files."
+---
+
+Yes. LangBot supports multimodal inputs including images, voice messages, and files, depending on your messaging platform and model configuration.
+
+## Multimodal Capabilities
+
+- **Images**: Enable **Vision** on a multimodal LLM in your model settings so the bot can read and analyze images sent in chat.
+- **Voice**: Enable speech-to-text to transcribe incoming voice clips before sending them to the LLM (official Docker images preinstall `ffmpeg` and `pilk`). Workflows also support text-to-speech (TTS).
+- **Files & Documents**: Upload PDF, `.docx`, Markdown, and TXT files into a **Knowledge Base** for Q&A, or enable the **Box Sandbox** so Agents can read, write, and process files directly.
+
+Exact media support varies by messaging platform—check the platform feature matrix for details.
+
+## Related Docs
+
+- [Platform Feature Matrix](/en/insight/platform-features)
+- [Model Configuration](/en/usage/models/readme)
+- [Knowledge Base (RAG)](/en/usage/knowledge/readme)
+
+## Related FAQs
+
+- [Which LLMs does LangBot support? Can I use DeepSeek, Qwen, or Ollama?](/en/faq/supported-models)
+- [How do I make the bot answer from company documents (Knowledge Base / RAG)?](/en/faq/knowledge-base)

@@ -1,0 +1,24 @@
+---
+title: "NAS、1Panel、Baota、fnOS にデプロイできますか？"
+description: "はい。1Panel、Baota パネル、fnOS 向けの専用ガイドがあるほか、Docker Compose を使って Synology や QNAP などの NAS でも運用できます。"
+---
+
+はい。主要なサーバー管理パネルや NAS 環境でのデプロイに対応しています。
+
+## パネル・NAS での導入方法
+
+- **1Panel / Baota / fnOS**：ドキュメントの「パネル / NAS」セクションに、それぞれの管理画面から導入する手順を掲載しています。
+- **その他の NAS（Synology、QNAP 等）**：Docker と Docker Compose に対応した NAS であれば、公式の Docker Compose 構成でそのまま起動できます。
+
+コンテナ再作成時に設定や会話データが消えないよう、データディレクトリを NAS 上の永続ボリュームにマウントしてください。
+
+## 関連ドキュメント
+
+- [1Panel デプロイ](/ja/deploy/langbot/one-click/1panel)
+- [Baota デプロイ](/ja/deploy/langbot/one-click/bt)
+- [fnOS デプロイ](/ja/deploy/langbot/one-click/fnos)
+
+## 関連する質問
+
+- [LangBot のデプロイにはどのようなサーバースペックが必要ですか？](/ja/faq/system-requirements)
+- [LangBot のアップグレード方法は？データは消えませんか？](/ja/faq/upgrade)

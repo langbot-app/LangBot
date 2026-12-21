@@ -1,0 +1,23 @@
+---
+title: "Does LangBot run on Windows or macOS? Is there a desktop app?"
+description: "Yes, LangBot runs on Windows, macOS, and Linux. Instead of a standalone desktop GUI installer, it runs as a local service managed in your browser at localhost:5300."
+---
+
+Yes, LangBot runs on both Windows and macOS. There is **no standalone desktop GUI installer**; instead, LangBot runs as a local background service and provides a full web management panel at `http://localhost:5300`.
+
+## Ways to Run on Windows / macOS
+
+- **One-line installer (recommended)**: Installs `lbctl` via Terminal (macOS/Linux) or PowerShell (Windows), with optional login auto-start.
+- **Docker Desktop**: Run the official Docker Compose stack via Docker Desktop on Windows or macOS.
+- **Python package / source**: Launch directly with `uvx langbot@latest` or from source (note: optional `valkey` extra is unsupported on Windows, and embedded SeekDB on Apple Silicon requires macOS 15+).
+
+## Related Docs
+
+- [One-Line Installation](/en/deploy/langbot/one-line)
+- [Docker Deployment](/en/deploy/langbot/docker)
+- [Package Deployment (uvx)](/en/deploy/langbot/package)
+
+## Related FAQs
+
+- [Can I use LangBot without a server or public IP?](/en/faq/no-server-public-ip)
+- [What server specs are required to deploy LangBot?](/en/faq/system-requirements)
