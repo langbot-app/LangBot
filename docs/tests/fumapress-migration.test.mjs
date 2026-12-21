@@ -19,7 +19,7 @@ const articleManifest = JSON.parse(await readFile(path.join(root, "scripts/blog-
 // Generated integration recipes: one index plus one page per source/platform, per locale.
 const recipeDocuments = LANGS.length * (1 + SOURCES.length * PLATFORMS.length);
 // The fixed documentation baseline excludes synchronized Blog pages and recipes.
-const expectedDocuments = 351 + articleManifest.articles.length + recipeDocuments;
+const expectedDocuments = 348 + articleManifest.articles.length + recipeDocuments;
 
 
 test("Mintlify locales are mapped to public URL locales", () => {
@@ -178,7 +178,7 @@ test("canonical MDX and nested OpenAPI sources are discovered", async () => {
   const docs = JSON.parse(await readFile(path.join(root, "docs.json"), "utf8"));
   const pages = await collectMdxDocuments(root);
   assert.equal(pages.length, expectedDocuments);
-  assert.deepEqual(Object.fromEntries([...pages.reduce((acc, page) => acc.set(page.split("/", 1)[0], (acc.get(page.split("/", 1)[0]) ?? 0) + 1), new Map()).entries()]), Object.fromEntries(Object.entries({ en: 112, zh: 128, ja: 111 }).map(([locale, count]) => [locale, count + recipeDocuments / LANGS.length + articleManifest.articles.filter((article) => article.locale === locale).length])));
+  assert.deepEqual(Object.fromEntries([...pages.reduce((acc, page) => acc.set(page.split("/", 1)[0], (acc.get(page.split("/", 1)[0]) ?? 0) + 1), new Map()).entries()]), Object.fromEntries(Object.entries({ en: 111, zh: 127, ja: 110 }).map(([locale, count]) => [locale, count + recipeDocuments / LANGS.length + articleManifest.articles.filter((article) => article.locale === locale).length])));
   for (const locale of ["en", "zh", "ja"]) {
     assert.ok(pages.includes(`${locale}/develop/artifacts.mdx`));
   }
@@ -235,7 +235,7 @@ test("prebuild is deterministic and preserves local assets and SEO files", async
     assert.equal(first.documents, expectedDocuments);
     assert.equal(first.fallbackDefaults, 0);
     assert.equal(first.localeOnlyDocuments, 17);
-    assert.equal(first.redirects, 103);
+    assert.equal(first.redirects, 106);
     assert.deepEqual(first.locales, ["en", "zh", "ja"]);
     await readFile(path.join(temp, "content/docs/insight/guide.mdx"), "utf8");
     await readFile(path.join(temp, "content/docs/insight/guide.zh.mdx"), "utf8");

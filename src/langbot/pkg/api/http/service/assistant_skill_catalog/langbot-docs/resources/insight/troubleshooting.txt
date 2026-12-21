@@ -1,8 +1,8 @@
 # Troubleshooting
 
-> Common LangBot local deployment and runtime issues, with symptoms, causes, and fixes. Currently covers Docker deployment issues.
+> Common LangBot errors with causes and fixes: Docker deployment, model requests, Runners, bot platforms and LangBot Cloud. Search for the exact error text.
 
-This page collects practical troubleshooting paths for common issues. It currently covers Docker deployment problems. More sections for models, bot adapters, MCP, and Skills can be added later.
+This page collects troubleshooting paths for common issues: Docker deployment, model requests, Runners, bot platforms and LangBot Cloud. Entries keep the original error text, so you can paste an error from the logs or a bot reply into search to find the matching fix.
 If you installed with the one-line installer or brought your deployment under lbctl, run `lbctl doctor` first to check the environment automatically (Docker, ports, disk, network, sandbox and more), then read logs with `lbctl logs` (on Docker add `--service langbot_box` or `--service langbot_plugin_runtime`).
 The commands below assume you are running them from `LangBot/docker`.
 
@@ -191,3 +191,211 @@ Then confirm in the UI:
 - Box / sandbox features are available.
 - Target MCP servers show `connected`.
 - stdio MCP servers show the expected tool count.
+
+## Model Requests
+Model errors in bot replies and logs usually look like `Model request failed: <reason>`. With the built-in Agent (LocalAgent) they are prefixed with `Agent runner plugin:langbot-team/LocalAgent/default execution failed: All models failed. Last error: ...`. Look up the reason after the last colon below.
+
+### No API key is configured for this model provider
+**Error**
+```text
+Model request failed: No API key is configured for this model provider
+```
+**Cause**
+The Chat uses a model whose provider has no API key. Most often the model is a LangBot Models model (for example `claude-haiku-5-5`), but the instance was set up with a local account and the Workspace owner has not signed in with a LangBot account, so there is no key to use.
+**Fix**
+- To use LangBot Models: as the Workspace owner, click "Login with LangBot Account" on the Models page and retry. See Models.
+- To use your own model service: edit the provider on the Models page and fill in its API key, or switch the Chat to a model that already has a key.
+
+### Invalid API key
+**Error**
+```text
+Model request failed: Invalid API key
+```
+**Cause**
+The model provider rejected the key (HTTP 401). The key may be mistyped, contain extra spaces, be deleted or expired, or belong to a different provider than the base URL.
+**Fix**
+Check that the key is still valid in the provider's console, copy it again and update the provider on the Models page. For OpenAI-compatible third-party services, make sure the base URL is the one that service documents.
+
+### Insufficient balance or quota / Rate limit exceeded or insufficient balance
+**Error**
+```text
+Model request failed: Insufficient balance or quota for this model. Please top up and try again.
+Model request failed: Rate limit exceeded or insufficient balance
+```
+**Cause**
+The model provider account is out of balance or quota, or the request rate is above the account's limit (HTTP 429). This is a limit on the provider account that LangBot cannot bypass.
+**Fix**
+- Top up in the provider's console, or raise the account's rate-limit tier.
+- With LangBot Models, usage is paid from the Workspace owner's LangBot account credits. The owner can top up on LangBot Space (https://space.langbot.app).
+- If rate limits only appear at peak times, add fallback models in the Chat's AI settings so requests switch automatically when the primary model fails.
+
+### Invalid model or endpoint
+**Error**
+```text
+Model request failed: Invalid model or endpoint
+```
+**Cause**
+The provider returned HTTP 404: the model name does not exist or the account cannot use it, or the base URL path is wrong (for example a missing or extra `/v1`).
+**Fix**
+- Check the model name against the provider's documentation, including case and version suffix. For providers that support "Scan models", scan and pick from the list.
+- Check the base URL. OpenAI-compatible endpoints usually end with `/v1`, but follow the provider's documentation.
+
+### No available model for local-agent
+**Error**
+```text
+No available model for local-agent: the configured model is missing, deleted or temporarily unavailable. Check the model selection in this pipeline's Agent settings.
+```
+**Cause**
+No model is selected in the Chat's Agent settings, or the selected model or its provider was deleted.
+**Fix**
+Open the Chat's AI settings, select an available model and save.
+
+### Model returns nothing for a long time (Action invoke_llm_stream call timed out)
+**Error message**
+```text
+Agent runner plugin:langbot-team/LocalAgent/default execution failed: Action invoke_llm_stream call timed out
+```
+**Cause**
+When the built-in Agent streams from a model, it gives up if nothing arrives from the model for 120 seconds in a row. This usually happens with small local models (Ollama, LM Studio) running on CPU, short on GPU memory, or loading for the first time. It can also come from a queued or overloaded model service, or a stalled network proxy.
+**How to fix**
+- Send a request directly from the machine running the model service and confirm it starts answering within a few tens of seconds. Preload local models, or switch to a smaller or more heavily quantized model.
+- On the **Models** page switch to a faster model, or turn on **Advanced Settings** in the chat's AI settings and lower **History Fetch Limit** to shorten each request.
+- If you use a third-party relay or proxy, make sure it supports streaming and check its network to the model provider. See Models.
+
+### Input Blocked by the Model Provider's Content Review
+
+#### Symptoms
+- The bot replies "The model provider's content review blocked this input. Rephrase it and try again, or start a new conversation with /new."
+- Monitoring shows the error code `content_policy`. The account has enough credits, and even an ordinary follow-up message may be blocked.
+
+#### Cause
+The model provider's content review refused the request. The refused message got no reply, but it stays in the conversation history.
+
+#### Fix
+- Rephrase the blocked message and send it again.
+- With the built-in Agent (LocalAgent), the next message is retried once without history messages that never got a reply. If it is still blocked, it is retried with only the current message. If the current message itself is blocked, rephrase it.
+- With other Runners, or if the problem persists, send `/new` to start a new conversation.
+
+## Runners
+
+### Agent runner not found: no runner selected
+**Error**
+```text
+Agent runner not found: no runner selected; choose a Runner in this pipeline's AI settings
+```
+**Cause**
+The Chat has no Runner (such as the built-in Agent, Dify or Coze) selected to handle messages.
+**Fix**
+Open the Chat's AI settings, select a Runner and save.
+
+### Legacy (pre-4.11) pipelines must be migrated
+**Error**
+```text
+Agent runner not found: no runner configured; legacy (pre-4.11) pipelines must be migrated with the pipeline migration assistant
+```
+**Cause**
+The Chat configuration comes from a version before 4.11 and has not been migrated to the Runner configuration format.
+**Fix**
+Click "Review migration" in the migration banner at the top of the Chats page, select the Chats to migrate and finish the migration. Other upgrade changes are listed in Update LangBot.
+
+### The Runner plugin is not installed / was unloaded due to inactivity
+**Error**
+```text
+Agent runner not found: plugin:langbot-team/LocalAgent/default. The Runner plugin is not installed in this Workspace. Open Plugins to install it; if installation failed, check the installation task and runtime logs, then retry.
+Agent runner not found: plugin:langbot-team/LocalAgent/default. The Runner plugin was unloaded due to inactivity. Open Plugins in the workspace to reinstall it.
+```
+**Cause**
+The Chat's Runner comes from a plugin (for example `langbot-team/LocalAgent`) that is not installed in this Workspace, failed to install or was removed. On LangBot Cloud, plugins that stay unused for a long time are unloaded automatically to free resources, which produces the second error.
+**Fix**
+Install (or reinstall) the plugin named in the error on the Plugins page, then retry. If installation fails, check the installation task error and the plugin runtime logs.
+
+### Plugin capability has not been granted
+**Error message**
+```text
+Agent runner plugin:langbot-team/LocalAgent/default execution failed: ActionCallError: Plugin capability has not been granted: models.invoke. Grant it under Plugin permissions on the Plugins page.
+```
+Older versions omit the capability name: `Plugin capability has not been granted`.
+**Cause**
+A capability the plugin needs (for example `models.invoke` to call models, or `knowledge.read` to read knowledge bases) was never granted or was revoked by a member. It also happens after an upgrade when the plugin asks for a new capability that nobody has confirmed yet. Besides Runners, plugins such as LongTermMemory report the same error when they call a model.
+**How to fix**
+Open the plugin named in the error on the **Plugins** page, click **Review** under **Plugin permissions**, select the capabilities it needs and click **Grant**. Only workspace member accounts can grant; API keys can only revoke existing grants. See Plugin permissions for what each capability allows.
+
+### Claude Code / Codex command not found
+**Error**
+```text
+Claude Code command not found: claude
+Codex command not found: codex
+```
+**Cause**
+The Claude Code and Codex Runners call the `claude` / `codex` command-line tools. In `local` mode the command is not installed where the plugin runs, or it is not on `PATH`. In a Docker deployment plugins run inside the `langbot_plugin_runtime` container, so commands installed on the host are not visible there.
+**Fix**
+- Install and sign in to the CLI in the environment that runs the plugin, or set `command` in the Runner's advanced settings to the command's absolute path.
+- If you cannot install it there, switch the Runner location to SSH or daemon mode and connect to a machine that has the CLI installed.
+
+### Dify: All connection attempts failed / Access token is invalid
+**Error**
+```text
+Dify runner error: All connection attempts failed
+Dify API error: 401 - {"code":"unauthorized","message":"Access token is invalid","status":401}
+```
+**Cause**
+- `All connection attempts failed`: LangBot cannot reach the base URL in the Runner settings. In Docker deployments the most common cause is `localhost` or `127.0.0.1`, which points to the container itself, not the host.
+- `Access token is invalid`: the API key does not belong to that Dify app, or it was reset.
+**Fix**
+- Use a base URL LangBot can reach: for Docker on the same machine, use the host's LAN IP or `http://host.docker.internal` (on Linux add `extra_hosts` in compose), or put both services on one Docker network and use the service name. LangBot Cloud can only reach public addresses.
+- Generate a new API key on the Dify app's API Access page and enter it in the Runner settings. See Dify.
+
+## Bot Platforms
+
+### QQ Official bot cannot post in a group on its own (群聊主动消息需要群主在群机器人资料卡中打开"机器人主动在群聊内发言"开关)
+**Error message**
+```text
+Exception: {'message': '消息发送失败，群聊主动消息需要群主在群机器人资料卡中打开"机器人主动在群聊内发言"开关', 'code': 40034105, 'err_code': 40034105, ...}
+```
+QQ returns this message in Chinese only. It means: "Send failed. For proactive group messages, the group owner must turn on 'Bot can speak proactively in the group' on the bot's profile card."
+**Cause**
+The QQ Open Platform treats every send that is not a direct reply to a group message as a proactive message: scheduled pushes, workflow send steps, and plugins that split one answer into several messages. If the group owner has not turned on the bot's **Bot can speak proactively in the group** switch, QQ rejects them.
+**How to fix**
+Ask the group owner to open the bot's profile card in the QQ group and turn on **机器人主动在群聊内发言** (bot speaks proactively in the group chat), then retry. If a plugin that splits replies causes it, you can also turn that plugin off for this bot so the answer goes out as a single reply. See QQ Official Bot and Proactive messages.
+
+### WeCom 60020: not allow to access from your ip
+**Error**
+```text
+Failed to send message: {'errcode': 60020, 'errmsg': 'not allow to access from your ip, hint: [...], from ip: x.x.x.x, more info at https://open.work.weixin.qq.com/devtool/query?e=60020'}
+```
+**Cause**
+WeCom only accepts API calls from servers in the app's trusted IP list. The address after `from ip` is the LangBot server's current egress IP, and it is not in that list.
+**Fix**
+In the WeCom admin console, open the app and add the `from ip` address to its trusted IPs (企业可信 IP), then retry. If the egress IP changes (for example on home broadband), you need a fixed egress IP. See WeCom.
+
+### WeChat Official Account 40164: not in the Official Account IP whitelist
+**Error**
+```text
+OfficialAccount customer message rejected: errcode=40164 (this server's egress IP (x.x.x.x) is not in the Official Account IP whitelist; add it under WeChat Official Accounts Platform > Settings and Development > Basic Configuration)
+```
+**Cause**
+WeChat Official Accounts only accept API calls from servers in the API IP whitelist, and the LangBot server's egress IP is not in it.
+**Fix**
+Add the IP from the error to the Official Account's API IP whitelist, save and retry. See WeChat Official Account.
+
+## LangBot Cloud
+
+### Daily message quota reached
+**Error**
+```text
+Daily message quota reached (N per day). It resets at 00:00 UTC. Upgrade your plan for a higher quota.
+```
+**Cause**
+The Workspace has handled as many messages today as its plan allows.
+**Fix**
+Wait for the quota to reset at 00:00 UTC, or upgrade the plan on LangBot Cloud (https://cloud.langbot.app).
+
+### Insufficient credits to start cloud sandbox
+**Error**
+```text
+ActionCallError: BoxAdmissionError: Insufficient credits to start cloud sandbox
+```
+**Cause**
+The Agent starts a cloud sandbox when it runs code or uses sandbox tools. The sandbox is billed in credits and cannot start when the Workspace is out of credits.
+**Fix**
+Have the Workspace owner top up credits and retry. If the Chat does not need to run code or process files, turn off the "Sandbox" switch in the Chat's AI settings (built-in Agent).

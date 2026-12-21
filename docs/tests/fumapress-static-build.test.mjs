@@ -11,7 +11,7 @@ const root = path.resolve(import.meta.dirname, "..");
 const articleManifest = JSON.parse(await readFile(path.join(root, "scripts/blog-articles-manifest.json"), "utf8"));
 // The fixed documentation baseline excludes synchronized Blog pages.
 const recipeDocuments = LANGS.length * (1 + SOURCES.length * PLATFORMS.length);
-const expectedDocuments = 351 + articleManifest.articles.length + recipeDocuments;
+const expectedDocuments = 348 + articleManifest.articles.length + recipeDocuments;
 
 const publicRoot = path.join(root, "dist/public");
 
@@ -207,6 +207,9 @@ test("canonical sitemap preserves legacy routes and includes current documents",
   // Mintlify accidentally indexed this repository maintenance note; preserve
   // its URL as a redirect without treating it as public documentation.
   legacy.delete("/scripts/README-blog-articles");
+  // The one-line Command page was merged into System commands; its URL is kept
+  // as a redirect (docs.json) instead of a sitemap entry.
+  for (const locale of ["en", "zh", "ja"]) legacy.delete(`/${locale}/deploy/command`);
   // New guides added after migration extend, rather than replace, the legacy routes.
   for (const locale of ["en", "zh", "ja"]) {
     legacy.add(`/${locale}/usage/platforms/mattermost`);
