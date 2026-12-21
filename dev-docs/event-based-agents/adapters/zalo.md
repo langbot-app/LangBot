@@ -1,6 +1,6 @@
 # Zalo Bot adapter
 
-The built-in `zalo-omni` adapter lives in `src/langbot/pkg/platform/adapters/zalo/`. It uses the [Zalo Bot Platform](https://bot.zaloplatforms.com/) JSON API. Polling and Webhook delivery share the same event converter, bounded duplicate cache and sequential dispatch. The adapter does not take over a webhook registered to another URL.
+The built-in `zalo-omni` adapter lives in `src/langbot/pkg/platform/adapters/zalo/`. It uses the [Zalo Bot Platform](https://bot.zaloplatforms.com/) JSON API. It is community maintained (`spec.community_maintained: true`). Polling and Webhook delivery share the same event converter, bounded duplicate cache and sequential dispatch. The adapter does not take over a webhook registered to another URL.
 
 ## Setup
 

@@ -133,6 +133,7 @@ Các adapter sau do cộng đồng duy trì và không nằm trong phạm vi ki�
 - **Mattermost**
 - **Satori**
 - **WhatsApp** (Business Cloud API)
+- **Zalo** (Zalo Bot API)
 
 Chi tiết theo từng nền tảng xem tại [Tính năng theo nền tảng](https://langbot.app/docs/en/insight/platform-features).
 

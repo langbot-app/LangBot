@@ -133,6 +133,7 @@ Estes adaptadores são mantidos pela comunidade e ficam fora da cobertura de tes
 - **Mattermost**
 - **Satori**
 - **WhatsApp** (Business Cloud API)
+- **Zalo** (Zalo Bot API)
 
 Para detalhes de cada plataforma, como streaming e suporte a mídia, veja [Recursos por plataforma](https://langbot.app/docs/en/insight/platform-features).
 

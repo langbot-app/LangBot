@@ -42,7 +42,7 @@ Raw HTML is not split: at scale 1 a size rejection gives the `convert` step the 
 | ------ | ---- | ---- | ---- |
 | Discord | ✅ |  | Tutorial |
 | Telegram | ✅ |  | Tutorial |
-| Zalo Bot | ✅ | Use a Bot Token or scan for a private bot. Supports long polling and webhooks. | Tutorial |
+| Zalo Bot | ✅ | Use a Bot Token or scan for a private bot. Supports long polling and webhooks. Community maintained | Tutorial |
 | Slack | ✅ |  | Tutorial |
 | Mattermost | ✅ | Supports the open-source, Free, Professional, and Enterprise editions | Tutorial |
 | LINE | ✅ |  | Tutorial |

@@ -132,6 +132,7 @@ HTML रेंडरर शामिल करने के लिए इसक�
 - **Mattermost**
 - **Satori**
 - **WhatsApp** (Business Cloud API)
+- **Zalo** (Zalo Bot API)
 
 स्ट्रीमिंग और मीडिया समर्थन जैसे प्रति-प्लेटफ़ॉर्म विवरण के लिए [Platform Features](https://langbot.app/docs/en/insight/platform-features) देखें।
 
