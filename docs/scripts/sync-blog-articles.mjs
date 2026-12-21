@@ -12,7 +12,7 @@ const ARTICLE_LOCALES = ["en", "zh", "ja"];
 // These locally maintained articles are not owned by the Blog synchronizer.
 const LOCAL_ARTICLES = {
   en: [],
-  zh: ["langbot-telegram-sandbox-agent", "langbot-wechat-official-account", "langbot-wecom-customer-service-knowledge-base", "powercontext-handoff"],
+  zh: ["langbot-telegram-sandbox-agent", "langbot-wechat-official-account", "langbot-wecom-customer-service-knowledge-base"],
   ja: [],
 };
 const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
@@ -223,10 +223,10 @@ async function loadPosts(sourceRoot) {
     }
     byLocale.set(locale, posts);
   }
-  const enSlugs = [...byLocale.get("en").keys()].sort();
-  const zhSlugs = [...byLocale.get("zh").keys()].sort();
-  if (JSON.stringify(enSlugs) !== JSON.stringify(zhSlugs)) throw new Error("English and Chinese blog slug sets differ");
-  return { byLocale, slugs: enSlugs };
+  // Blog posts may be monolingual (e.g. Chinese-only community articles). Each locale publishes
+  // its own posts; Japanese additionally falls back to the English version when untranslated.
+  const slugs = [...new Set(ARTICLE_LOCALES.flatMap((locale) => [...byLocale.get(locale).keys()]))].sort();
+  return { byLocale, slugs };
 }
 async function renderArticle(sourceRoot, post, locale, fallback, assetRoot, imageCache) {
   const config = LANGUAGE_CONFIG[locale];
@@ -369,10 +369,11 @@ async function main() {
     const renderedPosts = [];
     for (const slug of slugs) {
       const localized = byLocale.get(locale).get(slug);
-      const post = localized || byLocale.get("en").get(slug);
+      const post = localized || (locale === "ja" ? byLocale.get("en").get(slug) : undefined);
+      if (!post) continue;
       const fallback = !localized;
       const title = locale === "ja" && fallback ? (JAPANESE_TITLES[slug] || post.data.title) : post.data.title;
-      renderedPosts.push({ slug, title, date: post.data.date, group: classify(byLocale.get("en").get(slug)), fallback });
+      renderedPosts.push({ slug, title, date: post.data.date, group: classify(byLocale.get("en").get(slug) || post), fallback });
       const target = path.join(outputRoot, locale, "articles", `${slug}.mdx`);
       await mkdir(path.dirname(target), { recursive: true });
       await writeFile(target, await renderArticle(args.source, post, locale, fallback, assetRoot, imageCache));

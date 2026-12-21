@@ -1261,6 +1261,27 @@
     <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/articles" />
   </url>
   <url>
+    <loc>https://langbot.app/docs/en/articles/community-bot-workflow-signups</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/articles/community-bot-workflow-signups" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/articles/community-bot-workflow-signups" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/articles/community-bot-workflow-signups" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/articles/community-bot-workflow-signups" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/articles/community-bot-workflow-signups</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/articles/community-bot-workflow-signups" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/articles/community-bot-workflow-signups" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/articles/community-bot-workflow-signups" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/articles/community-bot-workflow-signups" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/articles/community-bot-workflow-signups</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/articles/community-bot-workflow-signups" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/articles/community-bot-workflow-signups" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/articles/community-bot-workflow-signups" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/articles/community-bot-workflow-signups" />
+  </url>
+  <url>
     <loc>https://langbot.app/docs/en/articles/connect-deepseek-to-wechat</loc>
     <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/articles/connect-deepseek-to-wechat" />
     <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/articles/connect-deepseek-to-wechat" />
@@ -1408,6 +1429,27 @@
     <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/articles/dify-langbot-writing-assistant" />
   </url>
   <url>
+    <loc>https://langbot.app/docs/en/articles/dify-new-agent</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/articles/dify-new-agent" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/articles/dify-new-agent" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/articles/dify-new-agent" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/articles/dify-new-agent" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/articles/dify-new-agent</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/articles/dify-new-agent" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/articles/dify-new-agent" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/articles/dify-new-agent" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/articles/dify-new-agent" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/articles/dify-new-agent</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/articles/dify-new-agent" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/articles/dify-new-agent" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/articles/dify-new-agent" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/articles/dify-new-agent" />
+  </url>
+  <url>
     <loc>https://langbot.app/docs/en/articles/langbot-cloud-multi-user-workspaces</loc>
     <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/articles/langbot-cloud-multi-user-workspaces" />
     <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/articles/langbot-cloud-multi-user-workspaces" />
@@ -1490,6 +1532,27 @@
     <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/articles/langbot-v411-event-driven-agents" />
     <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/articles/langbot-v411-event-driven-agents" />
     <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/articles/langbot-v411-event-driven-agents" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/en/articles/langbot-v412-workflows</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/articles/langbot-v412-workflows" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/articles/langbot-v412-workflows" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/articles/langbot-v412-workflows" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/articles/langbot-v412-workflows" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/articles/langbot-v412-workflows</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/articles/langbot-v412-workflows" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/articles/langbot-v412-workflows" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/articles/langbot-v412-workflows" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/articles/langbot-v412-workflows" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/articles/langbot-v412-workflows</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/articles/langbot-v412-workflows" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/articles/langbot-v412-workflows" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/articles/langbot-v412-workflows" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/articles/langbot-v412-workflows" />
   </url>
   <url>
     <loc>https://langbot.app/docs/en/articles/langbot-v490-rag-plugin-architecture</loc>
