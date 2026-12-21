@@ -166,6 +166,14 @@ is not a filesystem path or independent permission. Deleting a file/base release
 only its holder. Existing uploads and file IDs remain compatible; denied Artifact
 reads must not fall back to unscoped legacy storage access.
 
+When an external parser is selected for a LangRAG Artifact of at least
+512 KiB or unknown size, Core claims the file before waiting for a local
+slot keyed by Workspace and knowledge base. The wait happens before reading
+the original and outside the database transaction. This limits how many
+large parser inputs and results are held while LangRAG serializes ingestion.
+The slot is shared across knowledge base reloads in one Core process.
+Legacy upload keys, smaller files and other engines bypass this queue.
+
 LangRAG checks the knowledge base's `retain_originals` setting for each new upload,
 including legacy vector bases, Artifact imports and individual ZIP members.
 This setting defaults to false and is independent of vector indexing. On successful
