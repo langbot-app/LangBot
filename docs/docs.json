@@ -656,6 +656,41 @@
                 ]
               },
               {
+                "group": "Advanced Operations",
+                "pages": [
+                  "en/deploy/settings",
+                  "en/deploy/alerts",
+                  "en/workshop/production/proxy-and-ssl",
+                  "en/workshop/network-details",
+                  "en/workshop/mcp-details",
+                  "en/insight/platform-features",
+                  {
+                    "group": "Third-Party Model Providers",
+                    "pages": [
+                      "en/workshop/newapi-integration",
+                      "en/workshop/ppio-integration",
+                      "en/workshop/302ai-integration"
+                    ]
+                  }
+                ]
+              },
+              {
+                "group": "Using Plugins",
+                "pages": [
+                  "en/plugin/plugin-intro",
+                  "en/plugin/compatibility"
+                ]
+              },
+              {
+                "group": "Enterprise support",
+                "pages": [
+                  "en/enterprise/overview",
+                  "en/enterprise/service-scope",
+                  "en/enterprise/submit-ticket",
+                  "en/enterprise/procurement"
+                ]
+              },
+              {
                 "group": "FAQ",
                 "pages": [
                   "en/faq/index",
@@ -908,41 +943,6 @@
                       "en/recipes/ollama/web-page"
                     ]
                   }
-                ]
-              },
-              {
-                "group": "Advanced Operations",
-                "pages": [
-                  "en/deploy/settings",
-                  "en/deploy/alerts",
-                  "en/workshop/production/proxy-and-ssl",
-                  "en/workshop/network-details",
-                  "en/workshop/mcp-details",
-                  "en/insight/platform-features",
-                  {
-                    "group": "Third-Party Model Providers",
-                    "pages": [
-                      "en/workshop/newapi-integration",
-                      "en/workshop/ppio-integration",
-                      "en/workshop/302ai-integration"
-                    ]
-                  }
-                ]
-              },
-              {
-                "group": "Using Plugins",
-                "pages": [
-                  "en/plugin/plugin-intro",
-                  "en/plugin/compatibility"
-                ]
-              },
-              {
-                "group": "Enterprise support",
-                "pages": [
-                  "en/enterprise/overview",
-                  "en/enterprise/service-scope",
-                  "en/enterprise/submit-ticket",
-                  "en/enterprise/procurement"
                 ]
               }
             ]
@@ -1226,6 +1226,53 @@
                 ]
               },
               {
+                "group": "进阶运维",
+                "pages": [
+                  "zh/deploy/settings",
+                  "zh/deploy/alerts",
+                  "zh/workshop/production/proxy-and-ssl",
+                  "zh/workshop/network-details",
+                  "zh/workshop/mcp-details",
+                  "zh/insight/platform-features",
+                  {
+                    "group": "第三方模型接入",
+                    "pages": [
+                      "zh/workshop/newapi-integration",
+                      "zh/workshop/shengsuanyun-integration",
+                      "zh/workshop/tokenpony-integration",
+                      "zh/workshop/ppio-integration",
+                      "zh/workshop/302ai-integration"
+                    ]
+                  },
+                  {
+                    "group": "规模使用",
+                    "hidden": true,
+                    "pages": [
+                      "zh/tob/index",
+                      "zh/tob/platform",
+                      "zh/tob/provider",
+                      "zh/tob/contact"
+                    ]
+                  }
+                ]
+              },
+              {
+                "group": "插件使用",
+                "pages": [
+                  "zh/plugin/plugin-intro",
+                  "zh/plugin/compatibility"
+                ]
+              },
+              {
+                "group": "企业支持",
+                "pages": [
+                  "zh/enterprise/overview",
+                  "zh/enterprise/service-scope",
+                  "zh/enterprise/submit-ticket",
+                  "zh/enterprise/procurement"
+                ]
+              },
+              {
                 "group": "常见问题",
                 "pages": [
                   "zh/faq/index",
@@ -1478,53 +1525,6 @@
                       "zh/recipes/ollama/web-page"
                     ]
                   }
-                ]
-              },
-              {
-                "group": "进阶运维",
-                "pages": [
-                  "zh/deploy/settings",
-                  "zh/deploy/alerts",
-                  "zh/workshop/production/proxy-and-ssl",
-                  "zh/workshop/network-details",
-                  "zh/workshop/mcp-details",
-                  "zh/insight/platform-features",
-                  {
-                    "group": "第三方模型接入",
-                    "pages": [
-                      "zh/workshop/newapi-integration",
-                      "zh/workshop/shengsuanyun-integration",
-                      "zh/workshop/tokenpony-integration",
-                      "zh/workshop/ppio-integration",
-                      "zh/workshop/302ai-integration"
-                    ]
-                  },
-                  {
-                    "group": "规模使用",
-                    "hidden": true,
-                    "pages": [
-                      "zh/tob/index",
-                      "zh/tob/platform",
-                      "zh/tob/provider",
-                      "zh/tob/contact"
-                    ]
-                  }
-                ]
-              },
-              {
-                "group": "插件使用",
-                "pages": [
-                  "zh/plugin/plugin-intro",
-                  "zh/plugin/compatibility"
-                ]
-              },
-              {
-                "group": "企业支持",
-                "pages": [
-                  "zh/enterprise/overview",
-                  "zh/enterprise/service-scope",
-                  "zh/enterprise/submit-ticket",
-                  "zh/enterprise/procurement"
                 ]
               }
             ]
@@ -1818,6 +1818,41 @@
                 ]
               },
               {
+                "group": "運用ガイド",
+                "pages": [
+                  "ja/deploy/settings",
+                  "ja/deploy/alerts",
+                  "ja/workshop/production/proxy-and-ssl",
+                  "ja/workshop/network-details",
+                  "ja/workshop/mcp-details",
+                  "ja/insight/platform-features",
+                  {
+                    "group": "サードパーティモデル接続",
+                    "pages": [
+                      "ja/workshop/newapi-integration",
+                      "ja/workshop/ppio-integration",
+                      "ja/workshop/302ai-integration"
+                    ]
+                  }
+                ]
+              },
+              {
+                "group": "プラグインの利用",
+                "pages": [
+                  "ja/plugin/plugin-intro",
+                  "ja/plugin/compatibility"
+                ]
+              },
+              {
+                "group": "企業サポート",
+                "pages": [
+                  "ja/enterprise/overview",
+                  "ja/enterprise/service-scope",
+                  "ja/enterprise/submit-ticket",
+                  "ja/enterprise/procurement"
+                ]
+              },
+              {
                 "group": "よくある質問",
                 "pages": [
                   "ja/faq/index",
@@ -2070,41 +2105,6 @@
                       "ja/recipes/ollama/web-page"
                     ]
                   }
-                ]
-              },
-              {
-                "group": "運用ガイド",
-                "pages": [
-                  "ja/deploy/settings",
-                  "ja/deploy/alerts",
-                  "ja/workshop/production/proxy-and-ssl",
-                  "ja/workshop/network-details",
-                  "ja/workshop/mcp-details",
-                  "ja/insight/platform-features",
-                  {
-                    "group": "サードパーティモデル接続",
-                    "pages": [
-                      "ja/workshop/newapi-integration",
-                      "ja/workshop/ppio-integration",
-                      "ja/workshop/302ai-integration"
-                    ]
-                  }
-                ]
-              },
-              {
-                "group": "プラグインの利用",
-                "pages": [
-                  "ja/plugin/plugin-intro",
-                  "ja/plugin/compatibility"
-                ]
-              },
-              {
-                "group": "企業サポート",
-                "pages": [
-                  "ja/enterprise/overview",
-                  "ja/enterprise/service-scope",
-                  "ja/enterprise/submit-ticket",
-                  "ja/enterprise/procurement"
                 ]
               }
             ]
