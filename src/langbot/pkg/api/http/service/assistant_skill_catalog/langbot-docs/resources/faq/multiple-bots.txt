@@ -1,14 +1,14 @@
 # Can one LangBot instance connect multiple bots and platforms?
 
-> Yes. A single LangBot instance can run multiple bots across different platforms simultaneously, with shared or per-bot Chats, Agents, Workflows, and Message Policies.
+> Yes. One LangBot instance can run multiple bots across different chat platforms simultaneously, sharing or binding separate Chats, Agents, and Message Policies.
 
-Yes. One LangBot instance can manage multiple bots across different messaging platforms at the same time—you do not need a separate deployment per platform.
+Yes. A single LangBot instance can connect multiple bots and multiple chat platforms simultaneously—you do not need to deploy a separate instance for each platform.
 
-## How Multi-Bot Routing Works
-- **Multiple platforms in one workspace**: Run a Discord bot, a Telegram bot, a Slack app, and a WeCom bot side by side from the same console.
-- **Flexible AI routing**: Bots can share a single Chat or Agent, or use **Event Routes** to send different bots—or even specific group chats—to different models, knowledge bases, or workflows.
-- **Per-bot Message Policies**: Each bot maintains its own group triggers, allowlists/denylists, rate limits, and output rules, with optional per-route overrides.
-*(Note: The LangBot Cloud free tier includes 1 bot; paid Cloud plans and self-hosted instances support multiple bots.)*
+## How Multi-Bot & Multi-Route Collaboration Works
+- **Multiple platforms online together**: Create multiple bots in one workspace, such as connecting a WeCom Customer Service bot, a Lark group bot, and a Telegram Bot at the same time.
+- **Flexible AI processor binding**: Multiple bots can share the same Chat or Agent, or use **Event Routes** to assign different models, knowledge bases, or workflows to different bots—or even different group chats under the same bot.
+- **Independent Message Policies**: Each bot has its own access control, group triggers, rate limits, and output policy, which can also be overridden per route.
+*(Note: The LangBot Cloud free tier includes 1 bot; upgrade your plan or self-host the open-source edition to create more bots.)*
 
 ## Related Docs
 - Bots & Event Routes

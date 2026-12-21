@@ -1,17 +1,17 @@
 ---
 title: "Can LangBot understand images, voice messages, and files?"
-description: "Yes. Vision-enabled models process images, built-in speech-to-text handles voice messages (with ffmpeg/pilk preinstalled in Docker), and RAG or Sandbox handles PDF/Office files."
+description: "Yes. Vision-capable LLMs understand images, built-in speech-to-text/text-to-speech handles voice messages (including WeChat SILK in Docker), and Knowledge Bases or Sandbox parse PDF, Word, and other files."
 ---
 
-Yes. LangBot supports multimodal inputs including images, voice messages, and files, depending on your messaging platform and model configuration.
+Yes. LangBot supports multimodal inputs including images, voice messages, and files, depending on your messaging platform and model/tool configuration.
 
-## Multimodal Capabilities
+## Multimodal Support Overview
 
-- **Images**: Enable **Vision** on a multimodal LLM in your model settings so the bot can read and analyze images sent in chat.
-- **Voice**: Enable speech-to-text to transcribe incoming voice clips before sending them to the LLM (official Docker images preinstall `ffmpeg` and `pilk`). Workflows also support text-to-speech (TTS).
-- **Files & Documents**: Upload PDF, `.docx`, Markdown, and TXT files into a **Knowledge Base** for Q&A, or enable the **Box Sandbox** so Agents can read, write, and process files directly.
+- **Image recognition**: Enable **Vision** on a multimodal LLM in model settings so your bot can understand images sent in chat.
+- **Voice messages**: Enable speech recognition to transcribe voice messages segment by segment for the LLM (official Docker images preinstall `ffmpeg` and `pilk`, supporting WeChat SILK and other voice formats out of the box). Workflows also support text-to-speech (TTS).
+- **Files & documents**: Parse PDF, Word (`.docx`), Markdown, and TXT documents in a **Knowledge Base** for Q&A; when **Box Sandbox** is enabled, Agents can also read, write, and process files directly.
 
-Exact media support varies by messaging platform—check the platform feature matrix for details.
+Support for sending and receiving images, voice, and files varies slightly by platform—check the platform feature matrix to confirm.
 
 ## Related Docs
 

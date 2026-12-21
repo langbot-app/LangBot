@@ -1,16 +1,16 @@
 # Can I use LangBot without a server or public IP?
 
-> Yes. Use LangBot Cloud with built-in HTTPS, or run LangBot on your local PC for WebSocket/long-polling platforms like Discord, Telegram, Slack, Lark, and DingTalk.
+> Yes. Use managed LangBot Cloud, or run LangBot on your local PC for platforms that do not require a public IP such as Telegram, Discord, Lark long-connection, DingTalk Stream, and personal WeChat.
 
-Yes. You do not necessarily need a cloud server or public IP to use LangBot.
+Yes. You can use LangBot without a cloud server or public IP, depending on your deployment mode and target messaging platforms.
 
-## Option 1: Use LangBot Cloud
-LangBot Cloud (https://cloud.langbot.app) provides managed hosting, a public domain, and HTTPS endpoints out of the box—no server, public IP, or SSL certificate setup needed.
+## Option 1: Use LangBot Cloud (Easiest)
+Use LangBot Cloud (https://cloud.langbot.app) directly. It provides managed hosting, a domain, and HTTPS callback URLs out of the box—no server, public IP, or SSL certificate required.
 
-## Option 2: Run Locally with Long-Connection / Polling Platforms
-If you run LangBot on a local PC or home network without a public IP, platforms that use WebSocket or outbound polling work directly:
-- Discord, Telegram, Slack (Socket Mode), Lark long-connection, DingTalk Stream mode, WeCom Smart Bot (long-connection), personal WeChat assistant, and OneBot QQ clients.
-Platforms that require an inbound public Webhook URL (such as WeChat Official Account or LINE) will require either LangBot Cloud, a public server, or a tunnel when self-hosting.
+## Option 2: Run Locally + Long-Connection / Polling Platforms
+If you run LangBot on your own Windows/macOS computer or an intranet machine, platforms that do not require a public Webhook callback work directly:
+- Telegram, Discord, Slack (Socket Mode), Lark long-connection, DingTalk Stream mode, WeCom Smart Bot (long-connection), personal WeChat QR assistant, and QQ OneBot clients.
+Platforms that require a public Webhook URL (such as WeChat Official Account or WeCom internal app) require a public endpoint or tunneling if self-hosted.
 
 ## Related Docs
 - Quickstart Guide
