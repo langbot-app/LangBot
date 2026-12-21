@@ -1,12 +1,27 @@
 """Adapter metadata stays available without importing unused platform SDKs."""
 
+import asyncio
+import threading
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from langbot.pkg.api.http.context import ExecutionContext
 from langbot.pkg.entity.errors.platform import AdapterNotFoundError
+from langbot.pkg.entity.persistence.bot import Bot
 from langbot.pkg.platform.botmgr import PlatformManager
+
+
+CONTEXT = ExecutionContext('instance', 'workspace', 1)
+
+
+class ProbeAdapter:
+    def __init__(self, _config, _logger):
+        self.kill = AsyncMock(return_value=True)
+
+    def register_listener(self, *_args):
+        pass
 
 
 def component(name, loader):
@@ -15,6 +30,22 @@ def component(name, loader):
         get_python_component_class=loader,
         to_plain_dict=lambda: {'name': name},
     )
+
+
+def bot(adapter):
+    return Bot(uuid=adapter, workspace_uuid='workspace', name=adapter, adapter=adapter, adapter_config={}, enable=True)
+
+
+def manager_with(**loaders):
+    manager = PlatformManager(
+        SimpleNamespace(
+            logger=Mock(),
+            task_mgr=Mock(),
+            workspace_service=SimpleNamespace(get_execution_binding=AsyncMock(return_value=CONTEXT)),
+        )
+    )
+    manager.adapter_components = [component(name, loader) for name, loader in loaders.items()]
+    return manager
 
 
 @pytest.mark.asyncio
@@ -60,3 +91,58 @@ def test_first_use_normalizes_alias_and_caches_only_successful_import():
     assert manager._get_adapter_class('lark-eba') is adapter
     assert manager._get_adapter_class('lark-omni') is adapter
     assert loader.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_cold_import_keeps_the_loop_and_running_bots_available():
+    loop = asyncio.get_running_loop()
+    seen = {}
+
+    def load():
+        # Some SDKs store the current loop on import and run their tasks on it later.
+        seen['loop'] = asyncio.get_event_loop()
+        lookup = asyncio.run_coroutine_threadsafe(manager.get_bot_by_uuid(CONTEXT, 'warm'), loop)
+        seen['bot'] = lookup.result(timeout=5)
+        return ProbeAdapter
+
+    manager = manager_with(warm=lambda: ProbeAdapter, cold=load)
+    warm = await manager.load_bot(CONTEXT, bot('warm'))
+    cold = await manager.load_bot(CONTEXT, bot('cold'))
+    assert seen == {'loop': loop, 'bot': warm}
+    assert manager.bots == [warm, cold]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'stop',
+    [lambda manager: manager.remove_bot(CONTEXT, 'cold'), PlatformManager.shutdown],
+    ids=['remove', 'shutdown'],
+)
+async def test_bot_stopped_during_its_cold_import_is_not_left_running(stop):
+    loop = asyncio.get_running_loop()
+    importing = asyncio.Event()
+    finish = threading.Event()
+
+    def load():
+        loop.call_soon_threadsafe(importing.set)
+        assert finish.wait(5), 'the import blocked the event loop'
+        return ProbeAdapter
+
+    manager = manager_with(cold=load)
+    loading = asyncio.create_task(manager.load_bot(CONTEXT, bot('cold')))
+    await asyncio.wait_for(importing.wait(), 5)
+    stopping = asyncio.create_task(stop(manager))
+    await asyncio.sleep(0.01)
+    finish.set()
+    runtime, _ = await asyncio.gather(loading, stopping)
+    runtime.adapter.kill.assert_awaited_once_with()
+    assert manager.bots == []
+
+
+@pytest.mark.asyncio
+async def test_failed_cold_import_reaches_the_caller_and_the_next_load_retries():
+    manager = manager_with(cold=Mock(side_effect=[ModuleNotFoundError('missing SDK'), ProbeAdapter]))
+    with pytest.raises(ModuleNotFoundError, match='missing SDK'):
+        await manager.load_bot(CONTEXT, bot('cold'))
+    runtime = await manager.load_bot(CONTEXT, bot('cold'))
+    assert manager.bots == [runtime]

@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 import os
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
 import langbot
-from langbot.pkg.utils import importutil
+from langbot.pkg.utils import bounded_executor, importutil
 
 
 @pytest.fixture
@@ -84,6 +87,25 @@ def test_dot_style_directory_is_forwarded_as_path(monkeypatch):
     assert paths == [os.path.join('my', 'pkg', 'test')]
 
 
+@pytest.mark.asyncio
+async def test_import_off_loop_exposes_the_running_loop_only_during_the_import(tmp_path, monkeypatch):
+    (tmp_path / 'fake_sdk.py').write_text('import asyncio\nloop = asyncio.get_event_loop()\n', encoding='utf-8')
+    monkeypatch.syspath_prepend(str(tmp_path))
+    loop = asyncio.get_running_loop()
+    # One worker, so that the checks below run on the thread that did the import.
+    loop.set_default_executor(ThreadPoolExecutor(max_workers=1))
+    try:
+        sdk = await importutil.import_off_loop(importlib.import_module, 'fake_sdk')
+    finally:
+        sys.modules.pop('fake_sdk', None)
+    assert sdk.loop is loop
+
+    with pytest.raises(ModuleNotFoundError, match='missing_sdk'):
+        await importutil.import_off_loop(importlib.import_module, 'missing_sdk')
+    with pytest.raises(RuntimeError, match='no current event loop'):
+        await asyncio.to_thread(asyncio.get_event_loop)
+
+
 @pytest.mark.parametrize(
     ('read', 'api', 'edition'),
     [
@@ -114,3 +136,16 @@ def test_lists_packaged_files():
 
     assert {'config.yaml', 'default-pipeline-config.json'} <= set(files)
     assert all(isinstance(file, str) for file in files)
+
+
+async def test_import_off_loop_runs_when_a_workspace_has_used_up_its_blocking_jobs():
+    executor = bounded_executor.configure_bounded_default_executor(asyncio.get_running_loop())
+    release = threading.Event()
+    with bounded_executor.blocking_work_scope('workspace'):
+        jobs = [asyncio.create_task(asyncio.to_thread(release.wait)) for _ in range(executor.max_inflight_per_scope)]
+        await asyncio.sleep(0)
+        try:
+            assert await importutil.import_off_loop(lambda: 'sdk') == 'sdk'
+        finally:
+            release.set()
+            await asyncio.gather(*jobs)

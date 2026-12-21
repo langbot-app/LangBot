@@ -55,7 +55,7 @@ from ..workspace.errors import WorkspaceInvariantError
 from .logger import EventLogger
 from ..plugin.message_received import message_received_event
 from ..message_policy import schema as policy_schema
-from ..utils import constants
+from ..utils import constants, importutil
 from .adapter_names import canonical_adapter_name
 from .command_registration import PlatformCommandEvent, PlatformCommandRegistrar
 
@@ -3483,6 +3483,8 @@ class PlatformManager:
         self._scope_generations: dict[tuple[str, str], int] = {}
         self._proxy_last_accessed: dict[str, float] = {}
         self._runtime_mutation_lock = asyncio.Lock()
+        # Keeps loads and removals in order while a load imports its platform SDK.
+        self._bot_load_lock = asyncio.Lock()
 
     @staticmethod
     def _runtime_bot_key(bot: RuntimeBot) -> tuple[str, str, str]:
@@ -3630,6 +3632,28 @@ class PlatformManager:
                 if bot.enable:
                     await bot.shutdown()
         self._scope_generations[scope] = context.placement_generation
+
+    @contextlib.asynccontextmanager
+    async def _bot_mutation(self, adapter: str | None = None) -> typing.AsyncIterator[None]:
+        """Serialize bot loads and removals, importing a cold ``adapter`` first.
+
+        The import finishes before the runtime lock is taken. Bot lookups need
+        that lock, so running bots would otherwise wait for the new platform SDK.
+        """
+        async with self._bot_load_lock:
+            if adapter is not None:
+                await self._import_cold_adapter(adapter)
+            async with self._runtime_mutation_lock:
+                yield
+
+    async def prepare_adapter(self, adapter: str) -> None:
+        """Import a cold adapter now, so that loading its bot does not have to wait."""
+        async with self._bot_load_lock:
+            await self._import_cold_adapter(adapter)
+
+    async def _import_cold_adapter(self, adapter: str) -> None:
+        if canonical_adapter_name(adapter) not in self.adapter_dict:
+            await importutil.import_off_loop(self._get_adapter_class, adapter)
 
     async def initialize(self):
         # delete all bot log images
@@ -3808,7 +3832,7 @@ class PlatformManager:
     async def load_bots_from_db(self):
         self.ap.logger.info('Loading bots from db...')
 
-        async with self._runtime_mutation_lock:
+        async with self._bot_mutation():
             old_bots = [*self.websocket_proxy_bots.values(), *self.bots]
             self.websocket_proxy_bots = {}
             self._proxy_last_accessed = {}
@@ -3943,7 +3967,7 @@ class PlatformManager:
                 execution_context.workspace_uuid,
                 expected_generation=execution_context.placement_generation,
             )
-        async with self._runtime_mutation_lock:
+        async with self._bot_mutation(bot_entity.adapter):
             if not _binding_validated:
                 await self.ap.workspace_service.get_execution_binding(
                     execution_context.workspace_uuid,
@@ -4054,7 +4078,7 @@ class PlatformManager:
             execution_context.workspace_uuid,
             expected_generation=execution_context.placement_generation,
         )
-        async with self._runtime_mutation_lock:
+        async with self._bot_mutation():
             await self.ap.workspace_service.get_execution_binding(
                 execution_context.workspace_uuid,
                 expected_generation=execution_context.placement_generation,
@@ -4142,7 +4166,7 @@ class PlatformManager:
                 await bot.run()
 
     async def shutdown(self):
-        async with self._runtime_mutation_lock:
+        async with self._bot_mutation():
             runtime_bots = [*self.websocket_proxy_bots.values(), *self.bots]
             self.websocket_proxy_bots = {}
             self._proxy_last_accessed = {}

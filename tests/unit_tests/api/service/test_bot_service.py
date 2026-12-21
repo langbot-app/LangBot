@@ -501,6 +501,7 @@ class TestBotServiceCreateBot:
         ap = SimpleNamespace(
             instance_config=SimpleNamespace(data={'system': {'limitation': {'max_bots': -1}}}),
             platform_mgr=SimpleNamespace(
+                prepare_adapter=AsyncMock(),
                 load_bot=AsyncMock(
                     side_effect=[
                         RuntimeError('Invalid token: original-secret'),

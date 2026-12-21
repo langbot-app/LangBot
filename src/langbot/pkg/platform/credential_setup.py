@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import importlib
 import logging
 import os
 import re
@@ -12,7 +13,7 @@ import time
 
 from langbot.pkg.api.context import RequestContext
 from langbot.pkg.core.errors import TaskCapacityError
-from langbot.pkg.utils import httpclient
+from langbot.pkg.utils import httpclient, importutil
 
 # DingTalk's one-click app registration (Device Flow) only honours sources on
 # DingTalk's allowlist; any other value (including the old 'langbot') yields a
@@ -232,7 +233,9 @@ class CredentialSetupService:
             """Start Feishu one-click app registration. Returns session_id + QR code URL."""
             import uuid
             import time
-            import lark_oapi as lark
+
+            # The first import of the SDK takes seconds.
+            lark = await importutil.import_off_loop(importlib.import_module, 'lark_oapi')
             from lark_oapi.scene.registration.errors import AppAccessDeniedError, AppExpiredError
 
             _cleanup_expired_sessions()

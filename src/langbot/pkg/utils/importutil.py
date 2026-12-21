@@ -1,7 +1,33 @@
+import asyncio
 import importlib
 import importlib.resources
 import os
 import typing
+
+from . import bounded_executor
+
+T = typing.TypeVar('T')
+
+
+async def import_off_loop(load: typing.Callable[..., T], *args: typing.Any) -> T:
+    """Run a slow import in a worker thread so the running event loop stays responsive.
+
+    SDKs such as lark_oapi keep whichever loop is current while they are imported
+    and schedule their receive and reconnect tasks on it later. The worker thread
+    therefore uses the caller's loop as its current loop during the import.
+    """
+    loop = asyncio.get_running_loop()
+
+    def run() -> T:
+        asyncio.set_event_loop(loop)
+        try:
+            return load(*args)
+        finally:
+            asyncio.set_event_loop(None)
+
+    # The import serves every Workspace, so a busy one must not have it rejected.
+    with bounded_executor.blocking_work_scope('system:platform-import'):
+        return await asyncio.to_thread(run)
 
 
 def import_modules_in_pkg(pkg: typing.Any) -> None:
