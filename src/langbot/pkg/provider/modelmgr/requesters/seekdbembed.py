@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+import threading
 import typing
 
 from .. import requester
 
 REQUESTER_NAME: str = 'seekdb-embedding'
 
+# pyseekdb lazily constructs a process-wide singleton without its own lock.
+_default_embedding_lock = threading.Lock()
 
-class SeekDBEmbedding(requester.ProviderAPIRequester):
+
+class SeekDBEmbedding(requester.LocalEmbeddingRequester):
     """SeekDB built-in embedding requester.
 
     Uses pyseekdb's local embedding function (all-MiniLM-L6-v2).
@@ -18,9 +22,8 @@ class SeekDBEmbedding(requester.ProviderAPIRequester):
         'base_url': '',
     }
 
-    _embedding_function = None
-
-    async def initialize(self):
+    @staticmethod
+    def _create_embedding_function():
         try:
             import pyseekdb
         except ImportError:
@@ -30,7 +33,8 @@ class SeekDBEmbedding(requester.ProviderAPIRequester):
                 'or use the rockchin/langbot:<tag>-seekdb Docker image.'
             )
 
-        self._embedding_function = pyseekdb.get_default_embedding_function()
+        with _default_embedding_lock:
+            return pyseekdb.get_default_embedding_function()
 
     async def invoke_llm(
         self,

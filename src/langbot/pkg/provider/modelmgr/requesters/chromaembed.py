@@ -7,7 +7,7 @@ from .. import requester
 REQUESTER_NAME: str = 'chroma-embedding'
 
 
-class ChromaEmbedding(requester.ProviderAPIRequester):
+class ChromaEmbedding(requester.LocalEmbeddingRequester):
     """Chroma built-in embedding requester.
 
     Uses chromadb's DefaultEmbeddingFunction (all-MiniLM-L6-v2).
@@ -18,15 +18,14 @@ class ChromaEmbedding(requester.ProviderAPIRequester):
         'base_url': '',
     }
 
-    _embedding_function = None
-
-    async def initialize(self):
+    @staticmethod
+    def _create_embedding_function():
         try:
             from chromadb.utils import embedding_functions
         except ImportError:
             raise ImportError('chromadb is not installed. Install it with: pip install chromadb')
 
-        self._embedding_function = embedding_functions.DefaultEmbeddingFunction()
+        return embedding_functions.DefaultEmbeddingFunction()
 
     async def invoke_llm(
         self,
