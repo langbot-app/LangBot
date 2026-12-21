@@ -195,6 +195,7 @@ async def tenant_services(tmp_path):
             rerank_models=[],
             load_provider=AsyncMock(),
             cache_provider=AsyncMock(),
+            is_requester_available=lambda name: True,
             get_provider_by_uuid=AsyncMock(return_value=runtime_provider_a),
             reload_provider=AsyncMock(),
             remove_provider=AsyncMock(),

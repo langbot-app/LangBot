@@ -24,6 +24,8 @@ class SeekDBEmbedding(requester.LocalEmbeddingRequester):
         'base_url': '',
     }
 
+    required_modules = ('pyseekdb',)
+
     @staticmethod
     def _create_embedding_function():
         try:
