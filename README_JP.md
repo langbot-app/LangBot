@@ -133,6 +133,7 @@ HTML レンダリングサービスも起動するには、`--profile all` を�
 - **Mattermost**
 - **Satori**
 - **WhatsApp**（Business Cloud API）
+- **Zalo**（Zalo Bot API）
 
 プラットフォームごとの対応状況は[プラットフォーム機能一覧](https://langbot.app/docs/ja/insight/platform-features)を参照してください。
 

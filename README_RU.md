@@ -133,6 +133,7 @@ docker compose --profile default up -d
 - **Mattermost**
 - **Satori**
 - **WhatsApp** (Business Cloud API)
+- **Zalo** (Zalo Bot API)
 
 Подробности по каждой платформе — в разделе [Возможности платформ](https://langbot.app/docs/en/insight/platform-features).
 

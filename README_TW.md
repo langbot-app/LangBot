@@ -134,6 +134,7 @@ docker compose --profile default up -d
 - **Mattermost**
 - **Satori**
 - **WhatsApp**（Business Cloud API）
+- **Zalo**（Zalo Bot API）
 
 各平台具體支援的訊息類型和互動細節，見[完整平台說明](https://langbot.app/docs/zh/insight/platform-features)。
 

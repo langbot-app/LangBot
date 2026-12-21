@@ -133,6 +133,7 @@ HTML 렌더링 서비스도 시작하려면 `--profile all`을 사용하세요.
 - **Mattermost**
 - **Satori**
 - **WhatsApp** (Business Cloud API)
+- **Zalo** (Zalo Bot API)
 
 플랫폼별 세부 지원 내용은 [플랫폼별 기능](https://langbot.app/docs/en/insight/platform-features)을 참고하세요.
 

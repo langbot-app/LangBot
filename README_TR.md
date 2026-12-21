@@ -131,6 +131,8 @@ Bu adaptörlerin bakımı topluluk tarafından yapılır ve resmî test kapsamı
 - **Matrix** (Signal, WhatsApp ve daha fazlasına köprü kurabilir)
 - **Mattermost**
 - **Satori**
+- **WhatsApp** (Business Cloud API)
+- **Zalo** (Zalo Bot API)
 
 Akış (streaming) ve medya desteği gibi platforma özgü ayrıntılar için [Platform Özellikleri](https://langbot.app/docs/en/insight/platform-features) sayfasına bakın.
 

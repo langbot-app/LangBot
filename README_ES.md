@@ -133,6 +133,7 @@ Estos adaptadores los mantiene la comunidad y quedan fuera de las pruebas oficia
 - **Mattermost**
 - **Satori**
 - **WhatsApp** (Business Cloud API)
+- **Zalo** (Zalo Bot API)
 
 Para ver los detalles de cada plataforma, consulta [Funciones por plataforma](https://langbot.app/docs/en/insight/platform-features).
 
