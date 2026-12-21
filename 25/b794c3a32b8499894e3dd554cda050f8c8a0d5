@@ -1,0 +1,70 @@
+tests/unit_tests/schedule/test_runner_cancellation.py
+  s_a22419bc1f2af8::t_2064007820e0b8 1-15,17-19,24-33,35-37,39-51,53-54,56-94
+  s_a22419bc1f2af8::t_73aa0a9c2e0a3e 16
+  s_a22419bc1f2af8::t_6d845af20a1cec 20-23
+  s_a22419bc1f2af8::t_33e1a4d7225320 34
+  s_a22419bc1f2af8::t_a47bbcce0f0692 38
+  s_a22419bc1f2af8::t_2c60bfa7afdff5 52
+  s_a22419bc1f2af8::t_14238aa3ed48d7 55
+dev-docs/architecture/scheduled-conversations.md
+  s_a22419bc1f2af8::t_8175442d75858d 39
+docs/en/plugin/dev/components/runner.mdx
+  s_a22419bc1f2af8::t_1af96f0afd4829 33
+docs/ja/plugin/dev/components/runner.mdx
+  s_a22419bc1f2af8::t_731a2e752eb422 33
+docs/zh/plugin/dev/components/runner.mdx
+  s_a22419bc1f2af8::t_ce2159fb70463e 33
+src/langbot/pkg/agent/schedule_event.py
+  s_a22419bc1f2af8::t_a28a3888b9e547 19-20,43-44,47-56
+src/langbot/pkg/agent/schedule_executor.py
+  s_a22419bc1f2af8::t_29d201524c5d60 216
+src/langbot/pkg/platform/schedule_conversation.py
+  s_a22419bc1f2af8::t_80ee9d17ba53dc 357
+src/langbot/pkg/telemetry/usage.py
+  s_a22419bc1f2af8::t_7147895a1ee231 93
+tests/unit_tests/schedule/test_conversation_schedule.py
+  s_a22419bc1f2af8::t_4e3e207829e45a 12,20,419-420,428-438,449-456
+tests/unit_tests/telemetry/test_schedule_usage.py
+  s_a22419bc1f2af8::t_5bb41870b48fbe 93,103,109,114,259-260
+web/src/app/home/schedules/helpers.ts
+  s_a22419bc1f2af8::t_203cfa7294947e 683
+web/src/i18n/locales/en-US.ts
+  s_a22419bc1f2af8::t_651a82e72f561d 1345
+web/src/i18n/locales/es-ES.ts
+  s_a22419bc1f2af8::t_13bade37092e4c 1369
+web/src/i18n/locales/ja-JP.ts
+  s_a22419bc1f2af8::t_1bcd22d98024c3 1353
+web/src/i18n/locales/pt-BR.ts
+  s_a22419bc1f2af8::t_b31f0d5f1277a0 1380
+web/src/i18n/locales/ru-RU.ts
+  s_a22419bc1f2af8::t_10cbcee194b00a 1356
+web/src/i18n/locales/th-TH.ts
+  s_a22419bc1f2af8::t_88748187ca4c19 1322
+web/src/i18n/locales/vi-VN.ts
+  s_a22419bc1f2af8::t_05209cfb63a88c 1345
+web/src/i18n/locales/zh-Hans.ts
+  s_a22419bc1f2af8::t_be6b79d99af35c 1266
+web/src/i18n/locales/zh-Hant.ts
+  s_a22419bc1f2af8::t_a36af2f5b0f72f 1264
+web/tests/unit/schedules.test.mjs
+  s_a22419bc1f2af8::t_410d4152c462d5 3,444-455
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "25b794c3a32b8499894e3dd554cda050f8c8a0d5",
+  "prompts": {},
+  "sessions": {
+    "s_a22419bc1f2af8": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28c5b-a009-74b3-857b-38241f7cf0ad",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_2064007820e0b8": 4
+  }
+}
