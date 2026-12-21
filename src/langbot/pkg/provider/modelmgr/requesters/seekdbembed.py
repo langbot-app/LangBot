@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import typing
 
+from ....utils.bounded_executor import BlockingWorkCapacityError
 from .. import requester
 from .local_embedding import run_local_embedding
 
@@ -55,7 +56,11 @@ class SeekDBEmbedding(requester.ProviderAPIRequester):
             await self.initialize()
 
         try:
-            return await run_local_embedding(self._embedding_function, input_text)
+            return await run_local_embedding(
+                self._embedding_function, input_text, model.execution_context.workspace_uuid
+            )
+        except BlockingWorkCapacityError:
+            raise
         except Exception as e:
             from .. import errors
 
