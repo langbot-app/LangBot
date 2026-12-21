@@ -21,6 +21,14 @@ The account-facing operations accept only authenticated accounts and API keys. E
 
 HTTP and MCP execute the same ApplicationAPI operations and Artifact service. HTTP downloads use attachment disposition, `nosniff`, `private, no-store` and a digest ETag. Raw downloads return the complete bounded object: an object larger than `max_bytes` is rejected. Structured content reads support the text and PDF ranges described below. Uploads and source reads are limited to 10 MiB. Field validation diagnostics retain their technical wording; owned business errors use the Workspace message language.
 
+For database-backed SQLite uploads, Quart handles the multipart body as usual.
+Core reads the completed file spool in 256 KiB chunks to measure its size and
+compute SHA-256 before acquiring the writer. Uploads larger than 2 MiB wait
+for a local write slot. The Workspace transaction reserves a new BLOB, fills it
+from the rewound spool on the SQLite worker and inserts the Artifact metadata.
+Cancellation waits for the worker before rollback. Other backends and SQLite
+builds without incremental BLOB support keep the existing byte-based path.
+
 MCP tools are `create_artifact`, `get_artifact`, `read_artifact`, `read_artifact_content`, `retain_artifact`, `release_artifact` and `delete_artifact`. Creation accepts strict base64 with a pre-decode encoded-length limit; raw reads return base64 plus metadata. Fixed-version Skill resources use the source boundary described below.
 
 The existing file upload and Runner `file_id` APIs retain their contracts. No existing storage key or run handle is accepted as an Artifact ID. The separate `lbctl` client can continue using its existing routes; it has no Artifact commands in this phase.
