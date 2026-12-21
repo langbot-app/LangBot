@@ -880,6 +880,36 @@
       "bytes": 31013
     },
     {
+      "path": "/images/articles/source/images/powercontext-handoff/01.png",
+      "sha256": "eeecc0344e0ac8b3f56a5268d7a9d75482fbedcbccc51697eb5c7e38bb38718f",
+      "bytes": 87738
+    },
+    {
+      "path": "/images/articles/source/images/powercontext-handoff/02.png",
+      "sha256": "0f25ffdf2a0769ea366c8cfe6514e8ec9dea8d7ae88b0bebefc71d7c3d62124d",
+      "bytes": 64243
+    },
+    {
+      "path": "/images/articles/source/images/powercontext-handoff/03.png",
+      "sha256": "81a5977f3ad47fa2dcea5660dc3fdfffacb1739b7a848532a4fc788e307226ee",
+      "bytes": 110809
+    },
+    {
+      "path": "/images/articles/source/images/powercontext-handoff/04.png",
+      "sha256": "5a6980888c1e4b4dc0a5743cacf646eaa16c17dbe7ca1f8ab85c2b84dff2d9b9",
+      "bytes": 149703
+    },
+    {
+      "path": "/images/articles/source/images/powercontext-handoff/05.png",
+      "sha256": "0358b84045d47656744e4a1ba17f0c150980b531973a31fdb3d2dd1f154cc38d",
+      "bytes": 57670
+    },
+    {
+      "path": "/images/articles/source/images/powercontext-handoff/06.png",
+      "sha256": "dcb1b1e84b3d451cec361ecc24ca21290322404e47fc8542332844a776e0c4ef",
+      "bytes": 39448
+    },
+    {
       "path": "/images/articles/source/images/rag-plugin/data-flow.png",
       "sha256": "9f6f331d4ed508a983e7cc9aeb34914ba47cf0e00a1bd2df87c7424eab93c156",
       "bytes": 31760
