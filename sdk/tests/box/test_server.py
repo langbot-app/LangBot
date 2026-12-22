@@ -66,6 +66,7 @@ from langbot_plugin.entities.io.context import ActionContext
 from langbot_plugin.entities.io.actions.enums import CommonAction
 from langbot_plugin.entities.io.errors import ConnectionClosedError
 from langbot_plugin.entities.io.resp import ActionResponse
+from langbot_plugin.runtime.io.connections.stdio import StdioConnection
 
 
 _ACTION_CONTEXT = ActionContext(
@@ -1090,6 +1091,54 @@ async def test_shutdown(handler, mock_runtime):
     assert resp.code == 0
     assert resp.data == {}
     mock_runtime.shutdown.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    "case", ["success", "unexpected", "unauthorized", "failed", "reinit", "retry"]
+)
+async def test_box_stdio_eof_after_shutdown(case, mock_runtime, caplog):
+    reader = asyncio.StreamReader()
+    conn = StdioConnection(reader, None)
+    handler = _new_handler(conn, mock_runtime, authenticated=case != "unauthorized")
+    if case != "unexpected":
+        if case == "failed":
+            mock_runtime.shutdown.side_effect = RuntimeError("cleanup failed")
+        result = await _invoke(handler, LangBotToBoxAction.SHUTDOWN, {})
+        assert (result.code == 0) == (case not in {"unauthorized", "failed"})
+        if case == "unauthorized":
+            mock_runtime.shutdown.assert_not_awaited()
+        if case == "reinit":
+            assert (await _invoke(handler, LangBotToBoxAction.INIT, {})).code == 0
+        if case == "retry":
+            mock_runtime.shutdown.side_effect = RuntimeError("retry failed")
+            assert (await _invoke(handler, LangBotToBoxAction.SHUTDOWN, {})).code != 0
+
+    reader.feed_eof()
+    with caplog.at_level("INFO"), pytest.raises(ConnectionClosedError):
+        await conn.receive()
+    assert caplog.records[-1].levelname == ("INFO" if case == "success" else "ERROR")
+
+
+async def test_box_late_shutdown_cannot_mark_reinitialized_stdio(mock_runtime):
+    conn = StdioConnection(asyncio.StreamReader(), None)
+    handler = _new_handler(conn, mock_runtime)
+    started, resume = asyncio.Event(), asyncio.Event()
+
+    async def shutdown(**kwargs):
+        started.set()
+        await resume.wait()
+
+    mock_runtime.shutdown.side_effect = shutdown
+    task = asyncio.create_task(_invoke(handler, LangBotToBoxAction.SHUTDOWN, {}))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=2)
+        assert not conn.expecting_eof
+        assert (await _invoke(handler, LangBotToBoxAction.INIT, {})).code == 0
+    finally:
+        resume.set()
+        result = await task
+    assert result.code == 0
+    assert not conn.expecting_eof
 
 
 # ── App factory ──────────────────────────────────────────────────────
