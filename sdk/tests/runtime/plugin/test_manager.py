@@ -573,7 +573,8 @@ async def test_launch_all_plugins_waits_for_trusted_workspace_binding(monkeypatc
     await launch_task
 
 
-def test_find_plugin_and_component_lists_respect_include_filters():
+@pytest.mark.asyncio
+async def test_find_plugin_and_component_lists_respect_include_filters():
     manager = _manager()
     tool = _component("Tool", "lookup")
     command = _component("Command", "admin")
@@ -586,9 +587,9 @@ def test_find_plugin_and_component_lists_respect_include_filters():
     assert manager.find_plugin("tester", "demo") is manager.plugins[0]
     assert manager.find_plugin("tester", "missing") is None
 
-    tools = asyncio.run(manager.list_tools(include_plugins=["tester/demo"]))
-    commands = asyncio.run(manager.list_commands(include_plugins=["tester/demo"]))
-    parsers = asyncio.run(manager.list_parsers())
+    tools = await manager.list_tools(include_plugins=["tester/demo"])
+    commands = await manager.list_commands(include_plugins=["tester/demo"])
+    parsers = await manager.list_parsers()
 
     assert [tool.metadata.name for tool in tools] == ["lookup"]
     assert [command.metadata.name for command in commands] == ["admin"]
