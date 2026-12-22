@@ -1,0 +1,30 @@
+tests/integration/api/test_workspace_sandbox_live.py
+  s_e34f9e031ec474::t_65d33c1438a09b 45-47
+  s_e34f9e031ec474::t_0bc0b4206e759e 42-44,48-59,112,147-148,156-157,189,513,527,569,587-588
+  s_e34f9e031ec474::t_a4db14cc8ed043 34,36-39,41,62,139,252-256,260,285,405,472-481,505,529
+  s_e34f9e031ec474::t_154609043d282b 60-61
+tests/unit_tests/platform/test_omni_mainline_parity.py
+  s_e34f9e031ec474::t_62a7b30781ceeb 41-51
+tests/integration/api/test_plugin_permission_lifecycle.py
+  s_e34f9e031ec474::t_fcadf438765dd5 356-361
+tools/docs/workspace-sandbox-live.md
+  s_e34f9e031ec474::t_a5bd672f837608 1-56
+tests/unit_tests/rag/test_rag_edge_files_hypothesis.py
+  s_e34f9e031ec474::t_62a7b30781ceeb 1,4,6-7,170-197
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "6a3a4c3ab34906a1e5f939deb0333e21489ac6f0",
+  "prompts": {},
+  "sessions": {
+    "s_e34f9e031ec474": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28d04-eff2-7f73-a005-c8500ede84c2",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
