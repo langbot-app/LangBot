@@ -1,4 +1,4 @@
-"""QQ official attachment downloads may only reach public HTTPS destinations."""
+"""QQ official attachment downloads may only reach public destinations (http or https)."""
 
 from __future__ import annotations
 
@@ -22,7 +22,6 @@ BODY = b'\x89PNG\r\n\x1a\nfixture'
         '',
         'file:///etc/passwd',
         'gopher://example.com/',
-        'http://multimedia.nt.qq.com.cn/download?appid=1',
         'https://127.0.0.1/secret',
         'https://[::1]/secret',
         'https://10.0.0.1/secret',
@@ -31,7 +30,7 @@ BODY = b'\x89PNG\r\n\x1a\nfixture'
         'https://localhost/secret',
     ],
 )
-async def test_qq_official_attachment_refuses_non_public_or_non_https_targets(url):
+async def test_qq_official_attachment_refuses_non_public_or_unsupported_scheme_targets(url):
     with pytest.raises(UnsafeOutboundUrlError):
         await image.get_qq_official_image_base64(url, 'image/png')
 
@@ -81,8 +80,8 @@ async def test_qq_official_attachment_follows_only_validated_redirects(monkeypat
             return web.Response(status=302, headers={'Location': '/image.png'})
         if request.path == '/internal':
             return web.Response(status=302, headers={'Location': 'https://10.0.0.1/secret'})
-        if request.path == '/plain':
-            return web.Response(status=302, headers={'Location': 'http://multimedia.nt.qq.com.cn/x'})
+        if request.path == '/plain-private':
+            return web.Response(status=302, headers={'Location': 'http://10.0.0.1/secret'})
         if request.path == '/loop':
             return web.Response(status=302, headers={'Location': '/loop'})
         return web.Response(body=BODY, content_type='image/png')
@@ -94,8 +93,23 @@ async def test_qq_official_attachment_follows_only_validated_redirects(monkeypat
         with pytest.raises(UnsafeOutboundUrlError):
             await image.get_qq_official_image_base64(base + '/internal', 'image/png')
         with pytest.raises(UnsafeOutboundUrlError):
-            await image.get_qq_official_image_base64(base + '/plain', 'image/png')
+            await image.get_qq_official_image_base64(base + '/plain-private', 'image/png')
         with pytest.raises(ValueError, match='redirect limit'):
             await image.get_qq_official_image_base64(base + '/loop', 'image/png')
     finally:
         await runner.cleanup()
+
+
+async def test_qq_official_attachment_accepts_http_scheme_for_public_destinations(monkeypatch):
+    # Legacy QQ attachment links are plain http, so http must pass the scheme
+    # check (the destination checks still apply to every hop).
+    captured = {}
+
+    def spy(url, **kwargs):
+        captured.update(kwargs)
+        raise RuntimeError('stop-after-scheme-policy')
+
+    monkeypatch.setattr(image, 'assert_safe_outbound_url', spy)
+    with pytest.raises(RuntimeError, match='stop-after-scheme-policy'):
+        await image.get_qq_official_image_base64('http://multimedia.nt.qq.com.cn/download?appid=1', 'image/png')
+    assert set(captured['allowed_schemes']) == {'http', 'https'}
