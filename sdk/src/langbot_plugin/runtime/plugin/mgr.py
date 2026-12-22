@@ -645,10 +645,13 @@ class PluginManager:
     def _revoke_registration_capabilities_for_binding(
         self,
         binding: InstallationBinding,
-    ) -> None:
+    ) -> bool:
+        pending = False
         for key, registration in list(self._pending_registrations.items()):
             if registration.binding == binding:
                 self._pending_registrations.pop(key, None)
+                pending = True
+        return pending
 
     @staticmethod
     def _windows_plugin_environment() -> dict[str, str]:
@@ -2503,17 +2506,19 @@ class PluginManager:
         self,
         binding: InstallationBinding,
     ) -> None:
-        self._revoke_registration_capabilities_for_binding(binding)
+        pending = self._revoke_registration_capabilities_for_binding(binding)
         runtime = self._installations.get(binding)
         if runtime is None:
             return
-        await self._stop_installation_worker(runtime)
+        await self._stop_installation_worker(runtime, registration_revoked=pending)
         if self._installations.get(binding) is runtime:
             self._installations.pop(binding, None)
 
     async def _stop_installation_worker(
         self,
         runtime: PluginInstallationRuntime,
+        *,
+        registration_revoked: bool = False,
     ) -> None:
         if runtime.shared_worker is not None:
             await self._detach_shared_worker_slot(runtime)
@@ -2523,8 +2528,16 @@ class PluginManager:
         if handler is not None:
             handler.cancel_inflight_messages()
             self._mark_connection_expecting_eof(handler.conn)
+            process = handler.stdio_process
             try:
-                await _await_worker_cleanup(handler.shutdown_plugin())
+                if registration_revoked and process is not None:
+                    # An unregistered child sends REGISTER_PLUGIN before it can
+                    # acknowledge SHUTDOWN. Stop it before yielding to that RPC.
+                    if process.returncode is None:
+                        with contextlib.suppress(ProcessLookupError):
+                            process.terminate()
+                else:
+                    await _await_worker_cleanup(handler.shutdown_plugin())
             except Exception as exc:
                 logger.warning("Failed to notify revoked plugin worker: %s", exc)
             close = getattr(handler, "close", None)
@@ -2539,7 +2552,6 @@ class PluginManager:
                 if handler in self.plugin_handlers:
                     self.plugin_handlers.remove(handler)
                 runtime.plugin_handler = None
-            process = handler.stdio_process
             if process is not None and process.returncode is None:
                 try:
                     stopped = await stdio_client_controller.stop_process(process)

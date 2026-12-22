@@ -15,7 +15,7 @@ jobs:
   persistence-runtime:
     name: Daily Skill persistence and Plugin Runtime contracts
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: ${{ inputs.uploaded_artifacts && 50 || 20 }}
     env:
       SPACE__DISABLE_TELEMETRY: 'true'
       LANGBOT_NETWORK_PLUGIN_E2E: '1'
@@ -53,6 +53,7 @@ jobs:
         run: |
           uv sync --dev --frozen
       - name: Prepare disposable PostgreSQL and MinIO
+        id: stores
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -146,6 +147,7 @@ jobs:
             done
           done
           report=.qa/persistence-runtime/artifact-gc.xml
+          printf -- '--deselect=%s\n' "${nodes[@]}" > .qa/persistence-runtime/gc-selection.args
           uv run --no-sync pytest "${nodes[@]}" -q --tb=short -rs -o xfail_strict=true --junitxml="$report"
           python3 - "$report" "${#nodes[@]}" <<'PY_VERIFY'
           from pathlib import Path
@@ -157,6 +159,18 @@ jobs:
               raise SystemExit(f'Expected {sys.argv[2]} Artifact cases, found {passed}')
           print(f'{passed} mandatory Artifact cases passed on PostgreSQL and MinIO.')
           PY_VERIFY
+      - name: Run remaining PostgreSQL and MinIO storage combinations
+        if: ${{ !cancelled() && inputs.uploaded_artifacts && steps.stores.outcome == 'success' }}
+        run: |
+          # The Skill suite owns the legacy migration file. Run every other
+          # storage parameter except the exact GC cases selected above.
+          out=.qa/persistence-runtime
+          extra=()
+          if [[ -s "$out/gc-selection.args" ]]; then extra=("@$out/gc-selection.args"); fi
+          uv run --no-sync pytest tests/integration/storage -m 'not skill_persistence' \
+            -k 'postgres-database or postgres-minio' "${extra[@]}" \
+            -q --tb=short -rs -o xfail_strict=true --junitxml="$out/storage-backends.xml"
+          python tools/verify_junit.py "$out/storage-backends.xml"
       - name: Preserve execution scope and service logs
         if: always()
         run: |

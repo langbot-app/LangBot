@@ -5,6 +5,10 @@ on:
     types: [opened, ready_for_review, synchronize, reopened]
   workflow_dispatch:
   workflow_call:
+    outputs:
+      python_versions:
+        description: Core unit test versions selected by the plan
+        value: ${{ jobs.plan.outputs.python_versions }}
     inputs:
       daily_public:
         description: Include public user journeys on the Daily stack

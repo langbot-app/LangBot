@@ -92,7 +92,6 @@ jobs:
       SPACE__DISABLE_TELEMETRY: 'true'
       LANGBOT_TEST_WORKFLOW_BOX: '1'
       ANONYMIZED_TELEMETRY: 'False'
-      LANGBOT_TEST_RENDER_URL: http://127.0.0.1:18080
       LANGBOT_TEST_WORKFLOW_BOX_IMAGE: python:3.12-alpine
     steps:
       - uses: actions/checkout@v4
@@ -109,6 +108,48 @@ jobs:
         run: |
           docker info
           docker pull "$LANGBOT_TEST_WORKFLOW_BOX_IMAGE"
+      - name: Run workflow full-stack tests
+        id: workflows
+        run: |
+          uv run --no-sync pytest tests/e2e/test_workflow_e2e.py \
+            --deselect=tests/e2e/test_workflow_e2e.py::test_renderer_onebot_image \
+            --basetemp=workflow-work \
+            -o xfail_strict=true -q --tb=short -rs --durations=10 --junitxml=workflow-e2e.xml
+          python tools/verify_junit.py workflow-e2e.xml
+      - name: Check OneBot workflow Core logs
+        if: ${{ !cancelled() && steps.workflows.outcome != 'skipped' }}
+        run: |
+          uv run --no-sync python -m tools.runners.log_scan \
+            --input 'workflow-work/langbot_workflow_e2e[0-9]*/*.log' 'workflow-work/langbot_workflow_box_e2e[0-9]*/*.log' \
+            --allowlist tools/log_scan_allowlist.yaml --output .qa/workflow-log-scan
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: workflow-e2e
+          path: workflow-e2e.xml
+          if-no-files-found: warn
+
+  # A hung workflow or a failed Box startup must not consume the renderer's time budget.
+  renderer-e2e:
+    name: Renderer Full-Stack E2E (OneBot + Plugin)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SPACE__DISABLE_TELEMETRY: 'true'
+      ANONYMIZED_TELEMETRY: 'False'
+      LANGBOT_TEST_RENDER_URL: http://127.0.0.1:18080
+      LANGBOT_KEEP_RUNNER_E2E: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+      - run: uv sync --dev --frozen
       - name: Check out renderer source when not bundled
         uses: actions/checkout@v4
         if: ${{ hashFiles('renderer/Dockerfile') == '' }}
@@ -117,12 +158,6 @@ jobs:
           path: renderer-source
           sparse-checkout: renderer
           persist-credentials: false
-      - name: Run workflow full-stack tests
-        run: |
-          uv run --no-sync pytest tests/e2e/test_workflow_e2e.py \
-            --deselect=tests/e2e/test_workflow_e2e.py::test_renderer_onebot_image \
-            -o xfail_strict=true -q --tb=short -rs --durations=10 --junitxml=workflow-e2e.xml
-          python tools/verify_junit.py workflow-e2e.xml
       - name: Start test renderer
         id: renderer-start
         run: |
@@ -132,22 +167,24 @@ jobs:
           docker run -d --name workflow-test-renderer -p 127.0.0.1:18080:8080 workflow-test-renderer
           curl --fail --retry 15 --retry-all-errors --retry-delay 1 "$LANGBOT_TEST_RENDER_URL/healthz"
       - name: Run renderer full-stack tests
+        if: ${{ !cancelled() && steps.renderer-start.outcome == 'success' }}
         run: |
           uv run --no-sync pytest tests/e2e/test_workflow_e2e.py::test_renderer_onebot_image tests/e2e/test_render_plugin.py \
+            --basetemp=renderer-work \
             -o xfail_strict=true -q --tb=short -rs --durations=10 --junitxml=renderer-e2e.xml
           python tools/verify_junit.py renderer-e2e.xml
       - name: Check renderer logs
         if: ${{ !cancelled() && steps.renderer-start.outcome == 'success' }}
         run: |
           docker logs workflow-test-renderer > renderer.log 2>&1
-          uv run --no-sync python -m tools.runners.log_scan --input renderer.log --allowlist tools/log_scan_allowlist.yaml --output .qa/renderer-log-scan
+          uv run --no-sync python -m tools.runners.log_scan \
+            --input renderer.log 'renderer-work/render-workspace[0-9]*/*.log' '.qa/lang54/runner-runtime-*/*.log' \
+            --allowlist tools/log_scan_allowlist.yaml --output .qa/renderer-log-scan
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: workflow-e2e
-          path: |
-            workflow-e2e.xml
-            renderer-e2e.xml
+          name: renderer-e2e
+          path: renderer-e2e.xml
           if-no-files-found: warn
 
   workflow-webui-e2e:

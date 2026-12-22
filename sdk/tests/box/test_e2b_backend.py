@@ -370,7 +370,20 @@ async def test_start_session_with_api_url(backend, mock_e2b_module):
     assert "domain" not in call_kwargs
 
     # Verify stop_session and is_session_alive forward the same connection kwargs
+    from e2b import SandboxState
+
+    mock_e2b_module.list.return_value = SimpleNamespace(
+        has_next=False, next_items=mock.AsyncMock(return_value=[])
+    )
+    mock_e2b_module.get_info.return_value = SimpleNamespace(
+        sandbox_id=info.backend_session_id,
+        metadata=call_kwargs["metadata"],
+        state=SandboxState.RUNNING,
+    )
     assert await backend.is_session_alive(info) is True
+    listing = mock_e2b_module.list.call_args.kwargs
+    for key in ("api_key", "api_url", "sandbox_url"):
+        assert listing[key] == call_kwargs[key]
     mock_e2b_module.get_info.assert_awaited_once_with(
         sandbox_id="sandbox-test-123",
         api_key="dummy",

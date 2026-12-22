@@ -5,6 +5,7 @@ Manages LangBot subprocess lifecycle for E2E testing.
 
 from __future__ import annotations
 
+import contextlib
 import subprocess
 import time
 import signal
@@ -183,7 +184,7 @@ precision = 2
         self.stop()
         return False
 
-    def stop(self, *, timeout: float = 5, abrupt: bool = False) -> None:
+    def stop(self, *, timeout: float = 5, abrupt: bool = False, core_first: bool = False) -> None:
         """Stop Core, optionally simulating a crash in an isolated test."""
         if self.process is None:
             return
@@ -191,7 +192,23 @@ precision = 2
         logger.info('Stopping LangBot process...')
 
         # Try graceful shutdown first
-        if os.name != 'nt':
+        if os.name != 'nt' and core_first and not abrupt:
+            # A simultaneous SIGTERM closes stdio before Core can shut down its Box worker.
+            self.process.terminate()
+            try:
+                self.process.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                logger.warning('Core shutdown timed out, stopping its process group')
+            # start() uses setsid. The group can outlive the reaped Core PID.
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(self.process.pid, signal.SIGTERM)
+                deadline = time.monotonic() + timeout
+                while time.monotonic() < deadline:
+                    self.process.poll()
+                    os.killpg(self.process.pid, 0)
+                    time.sleep(0.05)
+                os.killpg(self.process.pid, signal.SIGKILL)
+        elif os.name != 'nt':
             os.killpg(os.getpgid(self.process.pid), signal.SIGKILL if abrupt else signal.SIGTERM)
         elif abrupt:
             self.process.kill()

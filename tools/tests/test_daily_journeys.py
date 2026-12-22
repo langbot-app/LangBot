@@ -1,6 +1,8 @@
 """Daily cases are mandatory when selected. Skips and missing evidence are not passes."""
 
 import json
+from contextlib import redirect_stdout
+from io import StringIO
 import os
 from pathlib import Path
 import runpy
@@ -72,6 +74,9 @@ class DailyJourneyTests(unittest.TestCase):
         self.assertIn('pnpm build', commands)
         self.assertIn('core/previous-*/*.log', commands)
         self.assertIn('scripts/gates/check_browser_journeys.py', commands)
+        details = next(step for step in steps if '--blocked-logs' in step.get('run', ''))
+        self.assertIn("steps.browser_logs.outcome == 'failure'", details['if'])
+        self.assertIn('GITHUB_STEP_SUMMARY', details['run'])
         self.assertEqual(steps[-1]['with']['path'], '.qa/browser/results/*.json')
         self.assertFalse(any(s.get('continue-on-error') for s in steps))
         catalog = json.loads((ROOT / 'tests/daily/browser_cases.json').read_text())
@@ -80,6 +85,33 @@ class DailyJourneyTests(unittest.TestCase):
             self.assertTrue(names)
             self.assertEqual(len(names), len(set(names)))
             self.assertTrue((ROOT / 'web/tests/daily' / (group + '.spec.ts')).is_file())
+
+    def test_browser_log_origins_follow_the_aggregate_gate_without_exposing_messages(self):
+        from tools.base.log_scan import scan
+
+        explain = runpy.run_path(str(ROOT / 'scripts/gates/check_browser_journeys.py'))['explain_log_failures']
+        with tempfile.TemporaryDirectory() as folder:
+            work = Path(folder)
+            case = work / 'test_browser_workspace0'
+            core = case / 'core'
+            previous = core / 'previous-0'
+            previous.mkdir(parents=True)
+            (case / 'feature').write_text('workspace')
+            (work / 'test_browser_workspacecurrent').symlink_to(case, target_is_directory=True)
+            logs = [d / 'langbot.stdout.log' for d in (previous, core)]
+            for log in logs:
+                log.write_text('[2026-12-22 03:12:01] [1] [ERROR] private user content\n')
+            # This error is allowed once, but not once in every generation.
+            report = scan([(log, log.stem) for log in logs], [{'pattern': '*', 'max_count': 1}], [])
+            output = StringIO()
+            with redirect_stdout(output):
+                explain(work, report, {'workspace'})
+            summary = output.getvalue()
+            for generation in (0, 1):
+                self.assertEqual(summary.count(f'| workspace | Core {generation} | 1 | error | 1 |'), 1)
+            self.assertIn('03:12:01', summary)
+            self.assertNotIn('private user content', summary)
+            self.assertNotIn(folder, summary)
 
     def test_browser_votes_require_every_case_restart_and_receiver(self):
         check = runpy.run_path(str(ROOT / 'scripts/gates/check_browser_journeys.py'))['check']

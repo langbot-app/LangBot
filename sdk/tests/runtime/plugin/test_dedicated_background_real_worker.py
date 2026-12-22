@@ -8,17 +8,23 @@ import hashlib
 import io
 import json
 import zipfile
+from unittest.mock import AsyncMock
 
 import pytest
 
 from langbot_plugin.entities.io.actions.enums import RuntimeToPluginAction
-from langbot_plugin.entities.io.context import InstallationBinding, PluginWorkerPolicy
+from langbot_plugin.entities.io.context import (
+    InstallationBinding,
+    PluginWorkerPolicy,
+    RuntimeIdentity,
+)
 from langbot_plugin.runtime.context import RuntimeContext
 from langbot_plugin.runtime.io.handlers.plugin import PluginConnectionHandler
 from langbot_plugin.runtime.plugin.artifact import PluginArtifactStore
 from langbot_plugin.runtime.plugin.dependency_environment import (
     PluginDependencyEnvironment,
 )
+from langbot_plugin.runtime.plugin.mgr import PluginManager
 from langbot_plugin.runtime.plugin.worker_launcher import (
     PluginWorkerLauncher,
     PluginWorkerLaunchSpec,
@@ -103,8 +109,7 @@ def _binding_and_spec(tmp_path):
     return binding, spec
 
 
-@pytest.mark.asyncio
-async def test_dedicated_worker_initialize_config_and_background_host_call(tmp_path):
+def _launcher():
     launcher = PluginWorkerLauncher(
         nsjail_path="", cgroup_v2_available=False, platform="linux"
     )
@@ -119,6 +124,60 @@ async def test_dedicated_worker_initialize_config_and_background_host_call(tmp_p
         ),
         "oss_dev",
     )
+    return launcher
+
+
+@pytest.mark.asyncio
+async def test_replace_worker_while_registration_is_pending(tmp_path, monkeypatch):
+    """Roll back a revision between opening its stdio transport and registration."""
+    binding, spec = _binding_and_spec(tmp_path)
+    context = RuntimeContext()
+    launcher = _launcher()
+    context.bind_runtime(
+        RuntimeIdentity(instance_uuid=binding.instance_uuid, runtime_id="test"),
+        launcher.policy,
+    )
+    manager = PluginManager(context)
+    context.plugin_mgr = manager
+    manager.worker_launcher = launcher
+    manager.artifact_store = PluginArtifactStore(tmp_path / "plugin-runtime")
+    monkeypatch.setattr(
+        launcher,
+        "prepare_dependency_environment",
+        AsyncMock(return_value=spec.dependency_environment),
+    )
+    connected = asyncio.get_running_loop().create_future()
+    add = manager.add_plugin_handler
+
+    async def record(handler):
+        connected.set_result(handler)
+        await add(handler)
+
+    monkeypatch.setattr(manager, "add_plugin_handler", record)
+    replacement = binding.model_copy(update={"runtime_revision": 2})
+    try:
+        await manager.apply_plugin_installation(binding)
+        worker = await asyncio.wait_for(connected, 10)
+        assert manager._pending_registrations
+        process = worker.stdio_process
+        assert process is not None and process.returncode is None
+        shutdown = AsyncMock(wraps=worker.shutdown_plugin)
+        monkeypatch.setattr(worker, "shutdown_plugin", shutdown)
+        await manager.apply_plugin_installation(replacement, enabled=False)
+        assert context.is_current_installation_binding(replacement)
+        assert binding not in manager.installation_runtimes
+        assert worker not in manager.plugin_handlers
+        assert not manager._pending_registrations
+        assert process.returncode is not None
+        assert not worker.log_buffer.get_logs(level="ERROR")
+        shutdown.assert_not_awaited()
+    finally:
+        await manager.shutdown_all_plugins()
+
+
+@pytest.mark.asyncio
+async def test_dedicated_worker_initialize_config_and_background_host_call(tmp_path):
+    launcher = _launcher()
     binding, spec = _binding_and_spec(tmp_path)
     controller = launcher.create_controller(spec)
     context = RuntimeContext()

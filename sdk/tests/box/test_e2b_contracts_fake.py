@@ -3,10 +3,12 @@
 import asyncio
 from unittest.mock import AsyncMock, Mock
 
+from aiohttp import web
 import pytest
 
 from langbot_plugin.box import e2b_backend
 from langbot_plugin.box.errors import (
+    BoxBackendUnavailableError,
     BoxError,
     BoxExecutionOutcomeUnknownError,
     BoxSessionNotFoundError,
@@ -188,6 +190,111 @@ async def byok_runtime(provider, tmp_path, monkeypatch):
         )
     finally:
         await runtime.shutdown()
+
+
+@pytest.fixture
+async def byok_probe(byok_runtime, provider):
+    runtime, spec = byok_runtime
+    fake, _ = provider
+    created = await runtime.create_session(spec, _CTX)
+    session = runtime._sessions[created["session_id"]]
+    bound = spec.model_copy(
+        update={"expected_session_generation": session.info.session_generation}
+    )
+    session.liveness_checked_at = None
+    fake.calls.clear()
+    return runtime, bound, session, fake, fake.rows[session.info.backend_session_id]
+
+
+async def test_byok_reuses_only_its_live_sandbox_when_detail_disabled(byok_probe):
+    runtime, bound, session, fake, vm = byok_probe
+    fake.errors["info"] = 404
+    fake.add("other", {})
+    result = await runtime.create_session(bound, _CTX)
+    assert result["backend_session_id"] == vm.sandbox_id
+    assert runtime._sessions[bound.session_id] is session
+    assert fake.calls == [("GET", "/sandboxes")]
+    marker = vm.metadata["langbot-session"]
+    assert fake.queries[-1]["metadata"] == f"langbot-session={marker}"
+    assert marker and marker not in str(result)
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "owner",
+        "untagged",
+        "id",
+        "duplicate",
+        "paused",
+        "managed",
+        "durable",
+        "denied",
+        "list-404",
+        "empty",
+        "disabled",
+        "timeout",
+    ],
+)
+async def test_byok_uncertain_probe_preserves_bound_generation(
+    byok_probe, fault, monkeypatch
+):
+    runtime, bound, session, fake, vm = byok_probe
+    row = fake.detail(vm)
+    if fault == "owner":
+        row["metadata"] = {"langbot-session": "another-generation"}
+    elif fault == "untagged":
+        row["metadata"] = {}
+    elif fault == "id":
+        row["sandboxID"] = "foreign"
+    elif fault == "paused":
+        row["state"] = "paused"
+    elif fault in ("managed", "durable"):
+        key = (
+            "langbot-managed-owner"
+            if fault == "managed"
+            else "langbot-durable-workspace"
+        )
+        row["metadata"][key] = "other"
+    elif fault in ("denied", "list-404"):
+        fake.errors["list"] = 403 if fault == "denied" else 404
+    elif fault in ("empty", "disabled"):
+        fake.errors["info"] = 401 if fault == "empty" else 404
+        if fault == "disabled":
+            # Some providers omit the error code required by the E2B SDK.
+            monkeypatch.setattr(
+                fake,
+                "error",
+                lambda status: web.json_response(
+                    {"error": "route disabled"}, status=status
+                ),
+            )
+    elif fault == "timeout":
+        monkeypatch.setattr(
+            e2b_backend._AsyncSandbox,
+            "list",
+            Mock(side_effect=TimeoutError(fake.api_key)),
+        )
+    rows = [row, row] if fault == "duplicate" else [row]
+    fake.listings.append([] if fault in ("empty", "disabled") else rows)
+    with pytest.raises(BoxBackendUnavailableError) as error:
+        await runtime.create_session(bound, _CTX)
+    assert fake.api_key not in str(error.value)
+    assert all(method == "GET" for method, _ in fake.calls)
+    assert runtime._sessions[bound.session_id] is session and not session.closing
+    assert session.lease_count == 0 and vm.state == "running"
+
+
+async def test_byok_list_miss_needs_explicit_confirmation(byok_probe):
+    runtime, bound, session, fake, vm = byok_probe
+    fake.listings.append([])
+    await runtime.create_session(bound, _CTX)
+    assert fake.calls == [("GET", "/sandboxes"), ("GET", f"/sandboxes/{vm.sandbox_id}")]
+    session.liveness_checked_at = None
+    fake.disappear(vm.sandbox_id)
+    with pytest.raises(BoxSessionNotFoundError):
+        await runtime.create_session(bound, _CTX)
+    assert all(method != "POST" for method, _ in fake.calls)
 
 
 async def test_cleanup_timeout_requires_stop_without_command_recovery(

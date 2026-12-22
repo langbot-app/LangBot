@@ -353,6 +353,12 @@ def instance(request):
                 polling_started = datetime.now(timezone.utc)
                 unavailable = 0
                 while time.monotonic() < deadline:
+                    # The HTTP server starts before the separate Runtime. Confirm
+                    # the connection milestone before probing the live status.
+                    if not team_probe and b'plugin_runtime_ready' not in (directory / 'core.stdout.log').read_bytes():
+                        assert process.poll() is None, f'Core exited; inspect {directory.name} logs'
+                        time.sleep(0.1)
+                        continue
                     readiness = client.get('/api/v1/system/status/plugin-system', headers=running.member)
                     if team_probe and readiness.status_code == 503:
                         unavailable += 1

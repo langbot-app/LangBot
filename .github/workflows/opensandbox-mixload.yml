@@ -194,6 +194,14 @@ jobs:
             .qa/osb/gate/suite/*/summary.json
             .qa/osb/perf/summary.*
           retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.database == 'sqlite'
+        with:
+          name: daily-opensandbox-checks
+          path: |
+            meter.xml
+            managed.xml
+          if-no-files-found: error
       - name: Upload OpenSandbox diagnostic logs on failure
         if: failure()
         uses: actions/upload-artifact@v4

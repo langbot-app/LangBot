@@ -791,11 +791,33 @@ async def test_shared_workflow_box_rejects_invalid_or_conflicting_scopes_before_
 @pytest.mark.asyncio
 @pytest.mark.parametrize('operation', ['text', 'image', 'delivery', 'budget'])
 async def test_large_output_yields_to_event_loop(operation, monkeypatch):
+    from langbot.pkg.box import runner as box_runner
+    from langbot.pkg.storage import artifact_reader
+
     loop = asyncio.get_running_loop()
-    heartbeat = asyncio.Event()
+    owner = threading.get_ident()
+    heartbeat = threading.Event()
+    module, name = {
+        'text': (artifact_reader, '_read_content'),
+        'image': (artifact_reader, '_read_content'),
+        'delivery': (box_runner, '_encode_attachment'),
+        'budget': (output_files, '_content_bytes'),
+    }[operation]
+    worker = getattr(module, name)
+
+    def check_responsiveness(*args, **kwargs):
+        # A fast executor future can already be done when awaited. Keep the
+        # worker in flight until the loop has answered its own callback.
+        assert threading.get_ident() != owner
+        heartbeat.clear()
+        loop.call_soon_threadsafe(heartbeat.set)
+        result = worker(*args, **kwargs)
+        assert heartbeat.wait(timeout=5), 'Event loop did not respond while the worker was running'
+        return result
+
+    monkeypatch.setattr(module, name, check_responsiveness)
     if operation == 'text':
         data = '猫'.encode() * 1024**2
-        loop.call_soon(heartbeat.set)
         result = await read_artifact_content(data, {}, offset=1)
         assert heartbeat.is_set()
         window = json.loads(result[0]['text'])
@@ -811,7 +833,6 @@ async def test_large_output_yields_to_event_loop(operation, monkeypatch):
     source = AsyncMock(return_value={'content': data, 'metadata': meta})
     ap = SimpleNamespace(artifact_service=SimpleNamespace(read_run_output=source))
 
-    loop.call_soon(heartbeat.set)
     if operation == 'image':
         result = await read_artifact_content(data, meta)
         assert result[1]['image_base64'] == url
@@ -824,7 +845,6 @@ async def test_large_output_yields_to_event_loop(operation, monkeypatch):
             {'type': 'image_base64', 'image_base64': url},
         ]
         size = len(json.dumps(expected, ensure_ascii=False).encode())
-        owner = threading.get_ident()
 
         def measure(value, **kwargs):
             assert threading.get_ident() != owner
