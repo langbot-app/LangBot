@@ -13,6 +13,8 @@ from .artifacts import ArtifactError, MAX_ARTIFACT_BYTES
 
 
 MAX_TEXT_CHARS = 16384
+_CONTROL_CHAR = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]')
+_SCAN_WINDOW = 65536
 MAX_PDF_PAGES = 10
 MAX_PDF_EXTRACTED_CHARS = 1024 * 1024
 MAX_PDF_STREAM_BYTES = 2 * 1024 * 1024
@@ -211,6 +213,8 @@ def _read_content(content, metadata, mode, offset, max_chars, page_start, page_e
         text = content.decode('utf-8')
     except UnicodeDecodeError as exc:
         raise _unsupported('This file type cannot be read by the model. Download the original file instead.') from exc
-    if re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]', text):
-        raise _unsupported('This file type cannot be read by the model. Download the original file instead.')
+    # Bound each regex search so the worker can release the GIL between windows.
+    for start in range(0, len(text), _SCAN_WINDOW):
+        if _CONTROL_CHAR.search(text, start, start + _SCAN_WINDOW):
+            raise _unsupported('This file type cannot be read by the model. Download the original file instead.')
     return _text_result(metadata, 'text', **_slice(text, offset, max_chars))
