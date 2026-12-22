@@ -1,0 +1,34 @@
+.github/workflows/workflow-e2e.yml
+  s_e34f9e031ec474::t_8bb0b8647a6779 123,141,181
+  s_e34f9e031ec474::t_b7b35a090e131e 111-122,124,170,173,180,182
+  s_e34f9e031ec474::t_0aeb90733a27aa 125-140,142-152,186-187
+sdk/src/langbot_plugin/box/server.py
+  s_e34f9e031ec474::t_a53dbd98c7b480 1225-1228
+  s_e34f9e031ec474::t_81381bd548c4bc 43,503,597-603,1152,1223,1229
+sdk/tests/box/test_server.py
+  s_e34f9e031ec474::t_4b3e2a2009506d 69,1096-1141
+  s_e34f9e031ec474::t_4860a888371146 1142-1143
+tests/e2e/utils/process_manager.py
+  s_e34f9e031ec474::t_4a823b21163288 8,187,195-211
+tests/e2e/test_workflow_e2e.py
+  s_e34f9e031ec474::t_4a823b21163288 1234
+  s_e34f9e031ec474::t_daa8d9e38a60fe 178,184,190-198,207-209,335,820-828,832,838,841,847
+  s_e34f9e031ec474::t_48976afb13553e 199-206,829-831,835-837,844-846
+  s_e34f9e031ec474::t_313242fdc50ab0 24,1123-1152,1154,1176
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "8fb914da9de9a11db738a20797f778c30e9930b0",
+  "prompts": {},
+  "sessions": {
+    "s_e34f9e031ec474": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28d04-eff2-7f73-a005-c8500ede84c2",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
