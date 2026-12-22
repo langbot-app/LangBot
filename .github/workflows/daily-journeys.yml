@@ -108,11 +108,17 @@ jobs:
         if: ${{ !cancelled() && steps.browser.outcome != 'skipped' }}
         run: python scripts/gates/check_browser_journeys.py "$LANGBOT_BROWSER_RESULTS" >> "$GITHUB_STEP_SUMMARY"
       - name: Inspect logs across Core generations
+        id: browser_logs
         if: ${{ !cancelled() && steps.browser.outcome != 'skipped' }}
         run: |
           uv run --no-sync python -m tools.runners.log_scan \
             --input '.qa/browser/work/test_browser_*/core/*.log' '.qa/browser/work/test_browser_*/core/previous-*/*.log' \
             --allowlist tools/log_scan_allowlist.yaml --output .qa/browser/log-scan
+      - name: Identify affected browser features and Core generations
+        if: ${{ !cancelled() && steps.browser_logs.outcome == 'failure' }}
+        run: |
+          uv run --no-sync python -m scripts.gates.check_browser_journeys .qa/browser/work \
+            --blocked-logs .qa/browser/log-scan/log-anomalies.json >> "$GITHUB_STEP_SUMMARY"
       # Only publish test titles, timings, pass/fail results and process outcomes. Playwright
       # diagnostics, test accounts, logs and browser storage stay on the worker.
       - uses: actions/upload-artifact@v4

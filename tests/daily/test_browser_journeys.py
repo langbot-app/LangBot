@@ -158,6 +158,8 @@ def _run_browser(suite, client, token, pipeline_id, core, tmp_path, extra, evide
 
 @pytest.mark.parametrize('suite', [pytest.param(name, marks=pytest.mark.contract(f'browser_{name}')) for name in CASES])
 def test_browser_roundtrip(suite, tmp_path, mock_llm):
+    # Pytest truncates path names. Keep the feature name even if Chromium exits early.
+    (tmp_path / 'feature').write_text(suite)
     work = tmp_path / 'core'
     work.mkdir()
     ports = runtime_ports()
