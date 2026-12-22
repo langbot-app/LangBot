@@ -1,0 +1,22 @@
+tests/unit_tests/box/test_runner_box.py
+  s_e34f9e031ec474::t_cea1c201064919 794-796,798-818
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "64baf1f662702c5d84fb8d4644f41b777f050d0d",
+  "prompts": {},
+  "sessions": {
+    "s_e34f9e031ec474": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28d04-eff2-7f73-a005-c8500ede84c2",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_cea1c201064919": 30
+  }
+}
