@@ -6,6 +6,7 @@ import inspect
 import mimetypes
 import os.path
 import uuid
+import weakref
 import zipfile
 from typing import Any
 
@@ -35,6 +36,7 @@ _MAX_ZIP_DOCUMENTS = 8
 _MAX_ZIP_FILE_BYTES = 10 * 1024 * 1024
 _MAX_ZIP_UNCOMPRESSED_BYTES = 40 * 1024 * 1024
 _MAX_ZIP_COMPRESSION_RATIO = 100
+_LARGE_PARSED_FILE_BYTES = 512 * 1024
 
 
 class RuntimeKnowledgeBase(KnowledgeBaseInterface):
@@ -133,6 +135,13 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         except (WorkspaceRequiredError, ValueError) as exc:
             raise WorkspaceNotFoundError('Upload not found') from exc
 
+    async def _reserve_langrag_input(self) -> asyncio.Lock:
+        """Share a slot across KB reloads only while a task holds or waits for it."""
+        locks = self.ap.__dict__.setdefault('_knowledge_parsed_file_locks', weakref.WeakValueDictionary())
+        lock = locks.setdefault((self.execution_context.workspace_uuid, self.get_uuid()), asyncio.Lock())
+        await lock.acquire()
+        return lock
+
     @usage.observe_runtime('kb.file.ingest')
     async def _store_file_task(
         self,
@@ -158,6 +167,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         confirmed_failure = False
         cleanup_upload = False
         status_visible = False
+        input_slot = None
         try:
             await run_in_workspace_uow(
                 self.ap,
@@ -183,10 +193,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
 
             task_context.set_current_action('Processing file')
 
-            # Get file size from storage
-            if file.artifact_id and file_size is None:
-                file_size = (await self._read_artifact_file(execution_context, file))['metadata']['size']
-            if file_size is None:
+            if file_size is None and not file.artifact_id:
                 file_size = await self.ap.storage_mgr.size_scoped_object_key(
                     execution_context,
                     file.file_name,
@@ -203,7 +210,18 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             if parser_plugin_id:
                 task_context.set_current_action('Parsing file')
                 if file.artifact_id:
-                    file_bytes = (await self._read_artifact_file(execution_context, file))['content']
+                    # LangRAG serializes indexing per collection. Wait with just the
+                    # file's own Artifact binding, outside the admission transaction.
+                    # Legacy upload keys may be shared and removed by another task.
+                    if self.get_knowledge_engine_plugin_id() == LANGRAG_PLUGIN_ID and (
+                        file_size is None or file_size >= _LARGE_PARSED_FILE_BYTES
+                    ):
+                        input_slot = await self._reserve_langrag_input()
+                    artifact = await self._read_artifact_file(execution_context, file)
+                    if file_size is None:
+                        file_size = artifact['metadata']['size']
+                    file_bytes = artifact['content']
+                    del artifact
                 else:
                     file_bytes = await self.ap.storage_mgr.load_scoped_object_key(
                         execution_context,
@@ -220,6 +238,8 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                 parsed_content = await self.ap.plugin_connector.call_parser(parser_plugin_id, parse_context, file_bytes)
                 del file_bytes  # Ingestion only needs the parser result and the storage handle.
                 dispatched = False
+            elif file.artifact_id and file_size is None:
+                file_size = (await self._read_artifact_file(execution_context, file))['metadata']['size']
 
             # Extract images before releasing the upload. Only references enter Markdown.
             images = set()
@@ -345,6 +365,8 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                 self.ap.logger.warning(f'Knowledge ingestion recovery incomplete for file {file.uuid}', exc_info=True)
             raise
         finally:
+            if input_slot is not None:
+                input_slot.release()
             if self._ingestion_tasks.get(key) is current_task:
                 self._ingestion_tasks.pop(key, None)
             # Only release recovery material after an acknowledged terminal write.
