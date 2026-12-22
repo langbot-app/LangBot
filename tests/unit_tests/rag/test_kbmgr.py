@@ -1,9 +1,12 @@
 """Tests for Workspace-scoped RAG manager and runtime knowledge bases."""
 
 from __future__ import annotations
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 
+import asyncio
 import dataclasses
+import random
+import re
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -12,6 +15,7 @@ import pytest
 from langbot.pkg.api.http.context import ExecutionContext
 from langbot.pkg.entity.persistence.rag import KnowledgeBase
 from langbot.pkg.plugin.errors import PluginNotInstalledError
+from langbot.pkg.rag.knowledge import document_images
 from langbot.pkg.rag.knowledge.kbmgr import RAGManager, RuntimeKnowledgeBase
 from langbot.pkg.workspace.entities import WorkspaceExecutionBinding
 from langbot.pkg.workspace.errors import WorkspaceInvariantError, WorkspaceNotFoundError
@@ -1025,3 +1029,163 @@ async def test_only_new_langrag_without_a_model_uses_host_full_text():
     )
     assert dual.retrieval_mode == 'hybrid'
     assert dual.retrieval_settings == {'search_type': 'vector'}
+
+
+@pytest.mark.asyncio
+async def test_plain_markdown_upload_yields_before_ingestion():
+    app = _app()
+    app.persistence_mgr.tenant_write_uow = Mock(return_value=nullcontext())
+    runtime = RuntimeKnowledgeBase(app, _entity(), CONTEXT_A)
+    runtime._supports_markdown_index = Mock(return_value=True)
+    runtime._set_file_status = AsyncMock(return_value=True)
+    runtime.publish_markdown_index = AsyncMock()
+    file = SimpleNamespace(uuid='doc', file_name='doc.md', extension='md', artifact_id='artifact')
+    raw = b'Weekly status: operations.\n' * 50000
+    heartbeat = asyncio.Event()
+
+    async def read(*args):
+        asyncio.get_running_loop().call_soon(heartbeat.set)
+        return {'content': raw}
+
+    async def ingest(context, metadata, handle, *, parsed_content):
+        assert heartbeat.is_set()
+        assert parsed_content is None
+        return {'status': 'completed', 'document_id': metadata['document_id']}
+
+    runtime._read_artifact_file = read
+    runtime._ingest_document = ingest
+    await runtime._store_file_task(CONTEXT_A, file, Mock(), file_size=len(raw), source_context=CONTEXT_A)
+
+
+@pytest.mark.asyncio
+async def test_plain_markdown_save_yields_during_image_scan():
+    markdown = 'Weekly status: operations.\n' * 50000
+    heartbeat = asyncio.Event()
+    asyncio.get_running_loop().call_soon(heartbeat.set)
+    result = await document_images.prepare_images(None, None, 'doc', markdown)
+    assert heartbeat.is_set()
+    assert result == (markdown, set())
+
+
+@pytest.mark.parametrize('encoding', ['utf-8-sig', 'gb18030', 'utf-16', 'utf-32'])
+def test_markdown_image_marker_encoding(encoding):
+    markdown = '中文 ![图][id]\n[id]: Kb-ImAgE:example'
+    assert document_images.markdown_with_images(markdown.encode(encoding), None) == markdown
+
+
+@pytest.mark.asyncio
+async def test_markdown_image_marker_across_scan_boundary():
+    prefix = 'x' * (65536 - 12) + '\n[id]: '
+    markdown = prefix + 'DaTa:ImAgE/png;invalid\n![figure][id]'
+    assert document_images.markdown_with_images(markdown.encode(), None) == markdown
+    with pytest.raises(document_images.InvalidImage):
+        await document_images.prepare_images(None, None, 'doc', markdown)
+
+
+@pytest.mark.asyncio
+async def test_markdown_reference_style_image():
+    app = _app()
+    image_id = 'art_' + 'a' * 32
+    markdown = f'![figure][id]\n\n[id]: kb-image:{image_id}'
+    app.persistence_mgr.execute_async.return_value = _Result([SimpleNamespace(id=image_id, size=32)])
+    assert await document_images.prepare_images(app, CONTEXT_A, 'doc', markdown) == (markdown, set())
+    app.persistence_mgr.execute_async.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_markdown_reference_scan_heartbeat():
+    app = _app()
+    image_id = 'art_' + 'a' * 32
+    line = 'Weekly status: operations.\n'
+    markdown = f'![figure][id]\n\n[id]: kb-image:{image_id}\n' + line * (4 * 1024 * 1024 // len(line))
+    app.persistence_mgr.execute_async.return_value = _Result([SimpleNamespace(id=image_id, size=32)])
+    loop = asyncio.get_running_loop()
+    ticks = []
+    done = asyncio.Event()
+
+    async def heartbeat():
+        ticks.append(loop.time())
+        while not done.is_set():
+            await asyncio.sleep(0.005)
+            ticks.append(loop.time())
+
+    task = asyncio.create_task(heartbeat())
+    await asyncio.sleep(0)
+    try:
+        result = await document_images.prepare_images(app, CONTEXT_A, 'doc', markdown)
+    finally:
+        done.set()
+        await task  # Include the first tick after prepare_images returns.
+
+    assert result == (markdown, set())
+    assert max(b - a for a, b in zip(ticks, ticks[1:])) < 0.040
+
+
+@pytest.mark.asyncio
+async def test_image_scan_matches_whole_document_regexes():
+    step = 64 * 1024
+    reference = 'kb-image:art_' + 'a' * 32
+    data = 'DaTa:ImAgE/png;base64,' + 'A' * (2 * step)
+    destination = '![figure](<' + 'a' * (2 * step) + ' file.png>)'
+    rng = random.Random(3815)
+    fragments = [
+        'ordinary text\n',
+        reference,
+        reference.upper(),
+        'Kb-image:art_' + 'a' * 32,
+        'data:image/broken',
+        'DATA:İMAGE/png;base64,YQ==',
+        '![broken',
+        '![ok](figure.png "title")',
+        r'![a\]b](<a b.png>)',
+        '![nested](![image](path))',
+    ]
+    documents = [
+        'x' * (step - offset) + token + '\n' + reference
+        for token in (reference, data, destination)
+        for offset in (1, 5, 32)
+    ]
+    documents.append('x' * (step - len(reference)) + reference + 'z')
+    documents.append(' '.join(rng.choices(fragments, k=10000)))
+
+    for markdown in documents:
+        for prefix, pattern in [
+            ('![', document_images._DESTINATION),
+            ('data:image/', document_images._DATA),
+            ('kb-image:', document_images._REFERENCE),
+        ]:
+            expected = [match.regs for match in pattern.finditer(markdown)]
+            actual = [match.regs async for match in document_images._scan_images(markdown, prefix, pattern)]
+            assert actual == expected
+        marker = re.compile(r'data:image/', re.I)
+        assert document_images._has_marker(markdown, marker) == bool(marker.search(markdown))
+
+
+@pytest.mark.asyncio
+async def test_image_replacements_across_scan_boundaries(monkeypatch):
+    step = 64 * 1024
+    path = 'a' * (2 * step) + ' file.png'
+    link = f'![figure](<{path}> "title")'
+    data = 'DaTa:ImAgE/png;base64,' + 'A' * (2 * step)
+    markdown = 'x' * (step - 1) + link + '\n'
+    markdown += 'x' * (step - len(markdown) % step - 3) + data + '\n' + link
+    archive = ('doc.md', {path: b'archive'})
+    ids = ['art_' + letter * 32 for letter in 'ab']
+    create = AsyncMock(side_effect=[{'id': image_id} for image_id in ids])
+    monkeypatch.setattr(document_images, 'create_image', create)
+
+    expected = document_images._DESTINATION.sub(lambda m: m[0].replace(m['angle'], 'kb-image:' + ids[0]), markdown)
+    expected = document_images._DATA.sub('kb-image:' + ids[1], expected)
+    result = await document_images.prepare_images(_app(), CONTEXT_A, 'doc', markdown, archive=archive)
+    assert result == (expected, set(document_images._REFERENCE.findall(expected)))
+    assert [call.args[2] for call in create.await_args_list] == [b'archive', bytes(2 * step * 3 // 4)]
+
+
+@pytest.mark.asyncio
+async def test_invalid_data_after_replacement_across_scan_boundary(monkeypatch):
+    image_id = 'art_' + 'b' * 32
+    monkeypatch.setattr(document_images, 'create_image', AsyncMock(return_value={'id': image_id}))
+    padding = ' ' * (65536 - len('kb-image:' + image_id) - 4)
+    markdown = 'data:image/png;base64,YQ==' + padding + 'DaTa:ImAgE/broken'
+    with pytest.raises(document_images.InvalidImage, match='Use a valid Base64'):
+        await document_images.prepare_images(_app(), CONTEXT_A, 'doc', markdown)
