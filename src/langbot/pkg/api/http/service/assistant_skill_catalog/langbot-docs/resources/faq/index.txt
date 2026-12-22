@@ -1,0 +1,46 @@
+# Frequently Asked Questions (FAQ)
+
+> Common product questions about LangBot: open-source licensing and pricing, supported platforms and LLMs, deployment options, group triggers, RAG, MCP, and workflows.
+
+This section answers common product questions when evaluating, deploying, and configuring LangBot. For runtime errors or troubleshooting steps, see Troubleshooting.
+
+## Product & Selection
+- What is LangBot and what can it do?
+- Is LangBot free? Open-source license and pricing
+- Can I use LangBot for commercial purposes?
+- What is the difference between LangBot Cloud and self-hosting?
+- Which chat platforms does LangBot support?
+- Which LLMs does LangBot support? Can I use DeepSeek, Qwen, or Ollama?
+- Can I use LangBot without my own LLM API key?
+- Where is LangBot data stored? Are chat logs private?
+
+## Deployment & Operations
+- What server specs are required to deploy LangBot?
+- Does LangBot run on Windows or macOS? Is there a desktop app?
+- Can I use LangBot without a server or public IP?
+- Can LangBot be deployed on NAS, 1Panel, Baota, or fnOS?
+- How do I upgrade LangBot? Will upgrading lose data?
+- How do I back up and migrate LangBot to a new server?
+- What should I do if I forget the LangBot admin password?
+
+## Bots & Conversations
+- Can one LangBot instance connect multiple bots and platforms?
+- Do I have to @mention the bot in groups? How do triggers work?
+- How do I set a persona and system prompt for my bot?
+- Does the bot remember conversation context? How do I reset it?
+- Can LangBot understand images, voice messages, and files?
+- Can LangBot send proactive or scheduled messages?
+- How do I control who can use the bot (allowlist and denylist)?
+- Can LangBot search the web?
+- Does LangBot support streaming? Will long replies be truncated?
+- Can LangBot connect to personal WeChat? How does it differ from Official Account and WeCom?
+- What is the difference between personal QQ (OneBot) and QQ Official Bot?
+
+## AI Extensions
+- How do I make the bot answer from company documents (Knowledge Base / RAG)?
+- How do I connect Dify, n8n, Coze, or other agent platforms?
+- What are LangBot plugins and how do I install them?
+- Does LangBot support MCP (Model Context Protocol)?
+- Can I use Claude Code or Codex inside chat apps?
+- What are LangBot Workflows and what can they do?
+- What is the LangBot Workspace Assistant?

@@ -1,0 +1,27 @@
+---
+title: "怎么备份 LangBot 数据并迁移到新服务器？"
+description: "备份实例的 data/ 目录（以及外接数据库或 Docker 挂载卷）即可完整保留配置与数据；在新服务器安装相同或更新版本并还原目录即可完成迁移。"
+---
+
+LangBot 的核心状态都保存在实例的数据目录（以及你额外配置的外接数据库/对象存储）中，备份和迁移只需完整保留这些持久化数据。
+
+## 备份什么
+
+- **实例数据目录**：包含 `data/config.yaml`、本地数据库、知识库文件、已上传素材与插件数据。使用 `lbctl` 时，升级产生的自动备份存放在数据目录旁的 `backups/` 下。
+- **外部存储（如启用）**：如果你在配置中接入了独立的 PostgreSQL、向量数据库（如 Qdrant、Milvus）或 S3 对象存储，请一并按对应数据库的方式备份。
+
+## 迁移到新服务器
+
+1. 在旧服务器停止 LangBot 服务后打包复制 `data/` 目录（Docker 部署还需带上 Compose 配置与挂载卷）。
+2. 在新服务器安装 LangBot，将备份的 `data/` 目录还原到新实例对应位置后启动即可。
+
+## 相关文档
+
+- [使用 lbctl 管理 LangBot](/zh/deploy/lbctl)
+- [Docker 部署指南](/zh/deploy/langbot/docker)
+- [系统配置说明](/zh/deploy/settings)
+
+## 相关问题
+
+- [怎么升级 LangBot？升级会丢数据吗？](/zh/faq/upgrade)
+- [LangBot 的数据存在哪里？聊天记录安全吗？](/zh/faq/data-privacy)

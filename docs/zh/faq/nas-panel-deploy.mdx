@@ -1,0 +1,24 @@
+---
+title: "LangBot 能部署在 NAS、宝塔、1Panel、飞牛上吗？"
+description: "可以。LangBot 提供 1Panel、宝塔面板、飞牛（fnOS）的专属部署教程，也支持通过 Docker Compose 部署在群晖、威联通等各类 NAS 设备上。"
+---
+
+可以。LangBot 支持主流服务器运维面板和 NAS 系统，并提供了对应的部署指南。
+
+## 面板与 NAS 部署方式
+
+- **1Panel / 宝塔面板 / 飞牛（fnOS）**：文档的「部署 → 面板 / NAS」分类下提供了 1Panel、宝塔面板和飞牛 fnOS 的图形化一键部署步骤。
+- **其他 NAS 设备（如群晖、威联通等）**：只要设备支持 Docker 和 Docker Compose，就可以直接使用 LangBot 的 Docker Compose 配置启动。
+
+部署时注意将容器数据目录持久化挂载到 NAS 本地路径，并避免将目录放在受限的系统路径下。
+
+## 相关文档
+
+- [1Panel 一键部署](/zh/deploy/langbot/one-click/1panel)
+- [宝塔面板部署](/zh/deploy/langbot/one-click/bt)
+- [飞牛 fnOS 部署](/zh/deploy/langbot/one-click/fnos)
+
+## 相关问题
+
+- [部署 LangBot 需要什么服务器配置？](/zh/faq/system-requirements)
+- [怎么升级 LangBot？升级会丢数据吗？](/zh/faq/upgrade)
