@@ -1,8 +1,10 @@
 """Model-facing ranges, media inputs and real PDF decoding budgets."""
 
+import asyncio
 import base64
 import io
 import json
+from itertools import pairwise
 
 from PIL import Image, ImageChops
 import pytest
@@ -64,6 +66,44 @@ async def test_text_ranges_use_characters_and_preserve_exact_resume_position():
     remainder = _text(await read_artifact_content('a猫🙂z'.encode(), _META, offset=3))
     assert remainder['text'] == 'z' and remainder['next_offset'] is None
     assert remainder['truncated'] is False
+
+
+@pytest.mark.parametrize('offset', [65535, 65536, 131072])
+async def test_text_rejects_control_characters_beyond_returned_slice(offset):
+    content = bytearray(b'a' * 131073)
+    content[offset] = 0x7F
+    with pytest.raises(ArtifactError) as failure:
+        await read_artifact_content(bytes(content), _META, max_chars=8192)
+    assert failure.value.error_code == 'artifact_read_unsupported' and failure.value.status_code == 415
+
+
+async def test_large_text_read_keeps_event_loop_responsive():
+    content = b'line\t1\r\n' * (9 * 1024 * 1024 // 8)
+    loop = asyncio.get_running_loop()
+    ticks = []
+    done = False
+
+    async def heartbeat():
+        ticks.append(loop.time())
+        while not done:
+            await asyncio.sleep(0.005)
+            ticks.append(loop.time())
+
+    task = asyncio.create_task(heartbeat())
+    await asyncio.sleep(0)
+    start = loop.time()
+    try:
+        elements = await read_artifact_content(content, _META, max_chars=8192)
+        duration = loop.time() - start
+    finally:
+        done = True
+        await task  # Include the first tick after the read returns.
+
+    longest_gap = max(b - a for a, b in pairwise(ticks))
+    assert longest_gap < duration * 0.6, f'{longest_gap=:.4f}s, {duration=:.4f}s'
+    result = _text(elements)
+    assert result['text'] == content[:8192].decode()
+    assert result['total_chars'] == len(content)
 
 
 async def test_media_fixtures_have_stable_bytes_without_markers_in_metadata():

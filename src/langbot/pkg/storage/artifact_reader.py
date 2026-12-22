@@ -13,6 +13,8 @@ from .artifacts import ArtifactError, MAX_ARTIFACT_BYTES
 
 
 MAX_TEXT_CHARS = 16384
+_CONTROL_CHAR = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]')
+_SCAN_WINDOW = 65536
 MAX_PDF_PAGES = 10
 MAX_PDF_EXTRACTED_CHARS = 1024 * 1024
 MAX_PDF_STREAM_BYTES = 2 * 1024 * 1024
@@ -165,6 +167,10 @@ async def read_artifact_content(
         type(page_end) is not int or page_end < page_start or page_end - page_start >= MAX_PDF_PAGES
     ):
         raise ValueError('PDF page range must contain between 1 and 10 pages')
+    return await asyncio.to_thread(_read_content, content, metadata, mode, offset, max_chars, page_start, page_end)
+
+
+def _read_content(content, metadata, mode, offset, max_chars, page_start, page_end):
     mime_type = metadata.get('mime_type') or 'application/octet-stream'
     is_pdf = content.lstrip(b'\r\n\t ').startswith(b'%PDF-')
     if mode == 'pages':
@@ -189,7 +195,7 @@ async def read_artifact_content(
         if mode == 'native':
             if offset or page_start != 1 or page_end is not None:
                 raise ValueError('Native PDF mode reads the complete document, without text offsets or page ranges')
-            await asyncio.to_thread(_read_pdf, content, page_start, page_end, extract_text=False)
+            _read_pdf(content, page_start, page_end, extract_text=False)
             return _text_result(metadata, 'native') + [
                 {
                     'type': 'file_base64',
@@ -197,7 +203,7 @@ async def read_artifact_content(
                     'file_base64': 'data:application/pdf;base64,' + base64.b64encode(content).decode('ascii'),
                 }
             ]
-        text, pages = await asyncio.to_thread(_read_pdf, content, page_start, page_end)
+        text, pages = _read_pdf(content, page_start, page_end)
         return _text_result(metadata, 'text', **pages, **_slice(text, offset, max_chars))
     if mode == 'native' or image_mime:
         raise _unsupported('This file type cannot be read by the model. Download the original file instead.')
@@ -207,6 +213,8 @@ async def read_artifact_content(
         text = content.decode('utf-8')
     except UnicodeDecodeError as exc:
         raise _unsupported('This file type cannot be read by the model. Download the original file instead.') from exc
-    if re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]', text):
-        raise _unsupported('This file type cannot be read by the model. Download the original file instead.')
+    # Bound each regex search so the worker can release the GIL between windows.
+    for start in range(0, len(text), _SCAN_WINDOW):
+        if _CONTROL_CHAR.search(text, start, start + _SCAN_WINDOW):
+            raise _unsupported('This file type cannot be read by the model. Download the original file instead.')
     return _text_result(metadata, 'text', **_slice(text, offset, max_chars))

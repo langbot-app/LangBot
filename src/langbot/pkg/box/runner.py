@@ -196,15 +196,20 @@ def mark_exported_files(query, file_ids: list[str]):
     outputs_for(query, allow_closed=True).submitted.update(file_ids)
 
 
+def _encode_attachment(content: bytes, item: dict) -> str:
+    encoded = base64.b64encode(content).decode('ascii')
+    if item['type'] in {'Image', 'Voice'}:
+        return f'data:{item["mime_type"]};base64,{encoded}'
+    return encoded
+
+
 async def exported_message(ap, query, file_ids: list[str], *, consume: bool = False) -> pm.MessageChain:
     items = validate_exported_files(query, file_ids)
     context = run_artifact_context(query)
     components = []
     for item in items:
         result = await ap.artifact_service.read_run_output(context, item['artifact_id'])
-        encoded = base64.b64encode(result['content']).decode('ascii')
-        if item['type'] in {'Image', 'Voice'}:
-            encoded = f'data:{item["mime_type"]};base64,{encoded}'
+        encoded = await asyncio.to_thread(_encode_attachment, result['content'], item)
         if item['type'] == 'Image':
             components.append(pm.Image(base64=encoded))
         elif item['type'] == 'Voice':
