@@ -218,6 +218,9 @@ async def get_wecom_image_base64(pic_url: str) -> tuple[str, str]:
 
 
 _QQ_OFFICIAL_ATTACHMENT_MAX_REDIRECTS = 5
+# Legacy QQ attachment links (e.g. gchat.qpic.cn) can be plain http; the guard
+# still requires every hop to resolve to a public address.
+_QQ_OFFICIAL_ATTACHMENT_SCHEMES = ('http', 'https')
 
 
 def _qq_official_attachment_session() -> aiohttp.ClientSession:
@@ -228,12 +231,16 @@ def _qq_official_attachment_session() -> aiohttp.ClientSession:
 async def get_qq_official_image_base64(pic_url: str, content_type: str) -> tuple[str, str]:
     """下载QQ官方图片，并且转换为base64格式。
 
-    Attachment URLs come from inbound platform events, so only public HTTPS
-    destinations are fetched. Redirects are followed manually and validated hop
-    by hop, and the connector re-checks the addresses it resolves so a name
-    cannot change into an internal address between the check and the connect.
+    Attachment URLs come from inbound platform events, so only public
+    destinations are fetched. Plain http is still accepted because legacy QQ
+    attachment links use it; the risk is the destination, not the scheme.
+    Redirects are followed manually and validated hop by hop, and the connector
+    re-checks the addresses it resolves so a name cannot change into an internal
+    address between the check and the connect.
     """
-    current = await asyncio.to_thread(assert_safe_outbound_url, pic_url, allowed_schemes=('https',))
+    current = await asyncio.to_thread(
+        assert_safe_outbound_url, pic_url, allowed_schemes=_QQ_OFFICIAL_ATTACHMENT_SCHEMES
+    )
     async with _qq_official_attachment_session() as session:
         for _ in range(_QQ_OFFICIAL_ATTACHMENT_MAX_REDIRECTS + 1):
             async with session.get(current, allow_redirects=False) as response:
@@ -244,7 +251,7 @@ async def get_qq_official_image_base64(pic_url: str, content_type: str) -> tuple
                     current = await asyncio.to_thread(
                         assert_safe_outbound_url,
                         urljoin(current, location),
-                        allowed_schemes=('https',),
+                        allowed_schemes=_QQ_OFFICIAL_ATTACHMENT_SCHEMES,
                     )
                     continue
                 response.raise_for_status()
