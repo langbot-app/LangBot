@@ -1,0 +1,27 @@
+tests/daily/test_browser_journeys.py
+  s_e34f9e031ec474::t_82f4a1f8d0d1c4 161-162
+.github/workflows/daily-journeys.yml
+  s_e34f9e031ec474::t_82f4a1f8d0d1c4 111,117-121
+tools/tests/test_daily_journeys.py
+  s_e34f9e031ec474::t_c922a87d778918 4-5,77-79,89-114
+  s_e34f9e031ec474::t_d88061465f02a7 115
+scripts/gates/check_browser_journeys.py
+  s_e34f9e031ec474::t_8e9ec156c8b426 17
+  s_e34f9e031ec474::t_82f4a1f8d0d1c4 12-16,18-43,83-89
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "48ca1d48f27192599dda06bdfee0e5b41c42cae2",
+  "prompts": {},
+  "sessions": {
+    "s_e34f9e031ec474": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28d04-eff2-7f73-a005-c8500ede84c2",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
