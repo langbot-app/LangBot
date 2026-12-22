@@ -1,0 +1,85 @@
+src/langbot/pkg/persistence/databases/sqlite.py
+  s_e34f9e031ec474::t_cf151acf14e035 46-48,56-57,66-67
+  s_e34f9e031ec474::t_a9d2e74295cabc 7,49-55
+src/langbot/pkg/persistence/tenant_uow.py
+  s_e34f9e031ec474::t_a9d2e74295cabc 1002-1003,1026
+  s_e34f9e031ec474::t_78bfba9b7f9526 1291-1292,1296-1302
+  s_e34f9e031ec474::t_a4f499489b28b4 243,1004-1006,1027-1028,1265-1273,1288-1290,1293-1295
+tests/integration/persistence/test_sqlite_concurrency.py
+  s_e34f9e031ec474::t_8e326c961cbbbd 52
+  s_e34f9e031ec474::t_d89b8a97f66d92 15,26-27,36-51,53-54
+  s_e34f9e031ec474::t_b74e8e4033d17c 3,64-98
+  s_e34f9e031ec474::t_82f4a1f8d0d1c4 102-104,116
+  s_e34f9e031ec474::t_87c2e959780c2d 2,21-25,28-35,55-63,99-101,105-115,117-130
+  s_e34f9e031ec474::t_0f4be1eb3d6b07 131-132
+tests/integration/persistence/test_sqlite_ingress_cancellation.py
+  s_e34f9e031ec474::t_05c62a1106534b 1-25,27,32-63,65-66
+  s_e34f9e031ec474::t_2b3df0513b4b2d 26,28-31,64
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "0bc45b77a91dd474af5b655681aebc238dab4457",
+  "prompts": {},
+  "sessions": {
+    "s_e34f9e031ec474": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28d04-eff2-7f73-a005-c8500ede84c2",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_05c62a1106534b": 9,
+    "t_0aeb90733a27aa": 28,
+    "t_0bc0b4206e759e": 9,
+    "t_0fe07feafd72bd": 9,
+    "t_17bce021f65052": 9,
+    "t_2671d9652b7bf4": 9,
+    "t_2b3df0513b4b2d": 9,
+    "t_313242fdc50ab0": 9,
+    "t_38d55cdfe0eaec": 26,
+    "t_3d4844f8eb2b3b": 9,
+    "t_402c910143104c": 9,
+    "t_43fbd864158a6b": 26,
+    "t_46f38bcfb1d796": 26,
+    "t_478e74d5ebf5b5": 26,
+    "t_48976afb13553e": 9,
+    "t_4a823b21163288": 9,
+    "t_4b3e2a2009506d": 9,
+    "t_62a7b30781ceeb": 26,
+    "t_65d33c1438a09b": 9,
+    "t_78bfba9b7f9526": 9,
+    "t_812d028432ed0a": 9,
+    "t_81381bd548c4bc": 9,
+    "t_82ca8a3d1b522d": 28,
+    "t_82f4a1f8d0d1c4": 9,
+    "t_87c2e959780c2d": 9,
+    "t_8b53c2852f1a81": 9,
+    "t_8bb0b8647a6779": 28,
+    "t_8e326c961cbbbd": 9,
+    "t_8e6e87b9b8f758": 9,
+    "t_8e9ec156c8b426": 9,
+    "t_992188bf648d0a": 9,
+    "t_a4db14cc8ed043": 9,
+    "t_a4f499489b28b4": 9,
+    "t_a53dbd98c7b480": 9,
+    "t_a5bd672f837608": 9,
+    "t_a9d2e74295cabc": 9,
+    "t_b5cd3b3915cdb7": 9,
+    "t_b74e8e4033d17c": 9,
+    "t_b7b35a090e131e": 9,
+    "t_beb9fba8d8e9b0": 9,
+    "t_bf466579d9ca6c": 9,
+    "t_c922a87d778918": 9,
+    "t_cf151acf14e035": 9,
+    "t_d89b8a97f66d92": 9,
+    "t_daa8d9e38a60fe": 9,
+    "t_f488874062bb09": 9,
+    "t_f6684fbf2a0bbc": 27,
+    "t_fcadf438765dd5": 26,
+    "t_fd5ee16ad72c5c": 26
+  }
+}
