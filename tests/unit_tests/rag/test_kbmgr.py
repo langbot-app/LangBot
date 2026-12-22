@@ -5,6 +5,8 @@ from contextlib import asynccontextmanager, nullcontext
 
 import asyncio
 import dataclasses
+import random
+import re
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -1088,3 +1090,102 @@ async def test_markdown_reference_style_image():
     app.persistence_mgr.execute_async.return_value = _Result([SimpleNamespace(id=image_id, size=32)])
     assert await document_images.prepare_images(app, CONTEXT_A, 'doc', markdown) == (markdown, set())
     app.persistence_mgr.execute_async.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_markdown_reference_scan_heartbeat():
+    app = _app()
+    image_id = 'art_' + 'a' * 32
+    line = 'Weekly status: operations.\n'
+    markdown = f'![figure][id]\n\n[id]: kb-image:{image_id}\n' + line * (4 * 1024 * 1024 // len(line))
+    app.persistence_mgr.execute_async.return_value = _Result([SimpleNamespace(id=image_id, size=32)])
+    loop = asyncio.get_running_loop()
+    ticks = []
+    done = asyncio.Event()
+
+    async def heartbeat():
+        ticks.append(loop.time())
+        while not done.is_set():
+            await asyncio.sleep(0.005)
+            ticks.append(loop.time())
+
+    task = asyncio.create_task(heartbeat())
+    await asyncio.sleep(0)
+    try:
+        result = await document_images.prepare_images(app, CONTEXT_A, 'doc', markdown)
+    finally:
+        done.set()
+        await task  # Include the first tick after prepare_images returns.
+
+    assert result == (markdown, set())
+    assert max(b - a for a, b in zip(ticks, ticks[1:])) < 0.040
+
+
+@pytest.mark.asyncio
+async def test_image_scan_matches_whole_document_regexes():
+    step = 64 * 1024
+    reference = 'kb-image:art_' + 'a' * 32
+    data = 'DaTa:ImAgE/png;base64,' + 'A' * (2 * step)
+    destination = '![figure](<' + 'a' * (2 * step) + ' file.png>)'
+    rng = random.Random(3815)
+    fragments = [
+        'ordinary text\n',
+        reference,
+        reference.upper(),
+        'Kb-image:art_' + 'a' * 32,
+        'data:image/broken',
+        'DATA:İMAGE/png;base64,YQ==',
+        '![broken',
+        '![ok](figure.png "title")',
+        r'![a\]b](<a b.png>)',
+        '![nested](![image](path))',
+    ]
+    documents = [
+        'x' * (step - offset) + token + '\n' + reference
+        for token in (reference, data, destination)
+        for offset in (1, 5, 32)
+    ]
+    documents.append('x' * (step - len(reference)) + reference + 'z')
+    documents.append(' '.join(rng.choices(fragments, k=10000)))
+
+    for markdown in documents:
+        for prefix, pattern in [
+            ('![', document_images._DESTINATION),
+            ('data:image/', document_images._DATA),
+            ('kb-image:', document_images._REFERENCE),
+        ]:
+            expected = [match.regs for match in pattern.finditer(markdown)]
+            actual = [match.regs async for match in document_images._scan_images(markdown, prefix, pattern)]
+            assert actual == expected
+        marker = re.compile(r'data:image/', re.I)
+        assert document_images._has_marker(markdown, marker) == bool(marker.search(markdown))
+
+
+@pytest.mark.asyncio
+async def test_image_replacements_across_scan_boundaries(monkeypatch):
+    step = 64 * 1024
+    path = 'a' * (2 * step) + ' file.png'
+    link = f'![figure](<{path}> "title")'
+    data = 'DaTa:ImAgE/png;base64,' + 'A' * (2 * step)
+    markdown = 'x' * (step - 1) + link + '\n'
+    markdown += 'x' * (step - len(markdown) % step - 3) + data + '\n' + link
+    archive = ('doc.md', {path: b'archive'})
+    ids = ['art_' + letter * 32 for letter in 'ab']
+    create = AsyncMock(side_effect=[{'id': image_id} for image_id in ids])
+    monkeypatch.setattr(document_images, 'create_image', create)
+
+    expected = document_images._DESTINATION.sub(lambda m: m[0].replace(m['angle'], 'kb-image:' + ids[0]), markdown)
+    expected = document_images._DATA.sub('kb-image:' + ids[1], expected)
+    result = await document_images.prepare_images(_app(), CONTEXT_A, 'doc', markdown, archive=archive)
+    assert result == (expected, set(document_images._REFERENCE.findall(expected)))
+    assert [call.args[2] for call in create.await_args_list] == [b'archive', bytes(2 * step * 3 // 4)]
+
+
+@pytest.mark.asyncio
+async def test_invalid_data_after_replacement_across_scan_boundary(monkeypatch):
+    image_id = 'art_' + 'b' * 32
+    monkeypatch.setattr(document_images, 'create_image', AsyncMock(return_value={'id': image_id}))
+    padding = ' ' * (65536 - len('kb-image:' + image_id) - 4)
+    markdown = 'data:image/png;base64,YQ==' + padding + 'DaTa:ImAgE/broken'
+    with pytest.raises(document_images.InvalidImage, match='Use a valid Base64'):
+        await document_images.prepare_images(_app(), CONTEXT_A, 'doc', markdown)

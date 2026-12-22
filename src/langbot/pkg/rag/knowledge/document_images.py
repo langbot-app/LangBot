@@ -8,6 +8,7 @@ import io
 import logging
 import posixpath
 import re
+from itertools import islice
 from urllib.parse import unquote
 
 import sqlalchemy as sa
@@ -23,6 +24,7 @@ MAX_PIXELS = 25_000_000
 MAX_IMAGES = 32
 MAX_TOTAL = 40 * 1024 * 1024
 MAX_PDF_IMAGE_PAGES = 100
+_SCAN_STEP = 64 * 1024
 HOLDER = 'knowledge_image'
 IMAGE_ID = re.compile(r'art_[0-9a-f]{32}')
 _FORMATS = {'PNG': 'image/png', 'JPEG': 'image/jpeg', 'WEBP': 'image/webp', 'GIF': 'image/gif'}
@@ -102,9 +104,38 @@ def _has_image_marker(content: bytes | str) -> bool:
         if isinstance(content, bytes)
         else re.compile(r'data:image/|kb-image:', re.I)
     )
-    step = 64 * 1024
+    return _has_marker(content, pattern)
+
+
+def _has_marker(content, pattern) -> bool:
     overlap = len('data:image/') - 1
-    return any(pattern.search(content, start, start + step + overlap) for start in range(0, len(content), step))
+    return any(
+        pattern.search(content, start, start + _SCAN_STEP + overlap) for start in range(0, len(content), _SCAN_STEP)
+    )
+
+
+def _image_matches(markdown: str, prefix: str, pattern: re.Pattern[str]):
+    candidate = re.compile(re.escape(prefix), pattern.flags)
+    start = 0
+    while start < len(markdown):
+        # Only limit the literal search. Payloads and word boundaries need the full text.
+        stop = start + _SCAN_STEP
+        hit = candidate.search(markdown, start, stop + len(prefix) - 1)
+        if not hit:
+            start = stop
+        elif match := pattern.match(markdown, hit.start()):
+            yield match
+            start = match.end()
+        else:
+            start = hit.start() + 1
+
+
+async def _scan_images(markdown: str, prefix: str, pattern: re.Pattern[str]):
+    # Batch dense matches without collecting the entire document.
+    matches = _image_matches(markdown, prefix, pattern)
+    while batch := await asyncio.to_thread(list, islice(matches, 64)):
+        for match in batch:
+            yield match
 
 
 def markdown_with_images(raw: bytes, archive) -> str | None:
@@ -222,7 +253,7 @@ async def prepare_images(ap, context, file_id: str, markdown: str, *, archive=No
         document, members = archive
         parts, start = [], 0
         resolved = {}
-        for match in _DESTINATION.finditer(markdown):
+        async for match in _scan_images(markdown, '![', _DESTINATION):
             lo, hi = match.span('angle' if match['angle'] else 'dest')
             path = _relative_path(document, markdown[lo:hi])
             if path not in members:
@@ -234,15 +265,15 @@ async def prepare_images(ap, context, file_id: str, markdown: str, *, archive=No
         markdown = ''.join([*parts, markdown[start:]])
 
     parts, start = [], 0
-    for match in _DATA.finditer(markdown):
+    async for match in _scan_images(markdown, 'data:image/', _DATA):
         content = await asyncio.to_thread(_decode_image, match)
         parts.extend((markdown[start : match.start()], await store(content)))
         start = match.end()
     markdown = ''.join([*parts, markdown[start:]])
-    if re.search(r'data:image/', markdown, re.I):
+    if await asyncio.to_thread(_has_marker, markdown, re.compile(r'data:image/', re.I)):
         raise InvalidImage('Use a valid Base64 PNG, JPEG, WebP or GIF image.')
 
-    ids = set(_REFERENCE.findall(markdown))
+    ids = {match[1] async for match in _scan_images(markdown, 'kb-image:', _REFERENCE)}
     if len(ids) > MAX_IMAGES:
         raise ImageBudget('A document can contain up to 32 images.')
     if not ids:
