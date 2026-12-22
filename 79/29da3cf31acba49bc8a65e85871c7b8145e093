@@ -1,0 +1,33 @@
+sdk/tests/box/test_e2b_backend.py
+  s_e34f9e031ec474::t_3d4844f8eb2b3b 373-382,384-386
+sdk/src/langbot_plugin/box/models.py
+  s_e34f9e031ec474::t_992188bf648d0a 702
+sdk/src/langbot_plugin/box/session_acquisition.py
+  s_e34f9e031ec474::t_992188bf648d0a 20,659-662
+sdk/tests/box/test_e2b_contracts_fake.py
+  s_e34f9e031ec474::t_bf466579d9ca6c 268-270
+  s_e34f9e031ec474::t_8b53c2852f1a81 6,224-237,246-247,253-257,259-267,271,274-276,279
+  s_e34f9e031ec474::t_b5cd3b3915cdb7 11,195-223,238-245,248-252,258,272-273,277-278,280-297
+  s_e34f9e031ec474::t_683c1b353cfe05 298-299
+sdk/src/langbot_plugin/box/e2b_backend.py
+  s_e34f9e031ec474::t_bf466579d9ca6c 741-743,1927-1929,1942
+  s_e34f9e031ec474::t_992188bf648d0a 29,46,143,735-740,745-746,1894,1899-1926,1930
+  s_e34f9e031ec474::t_8e6e87b9b8f758 1895-1898,1935-1941,1943-1949
+  s_e34f9e031ec474::t_d7de7913ba7aeb 1931
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "7929da3cf31acba49bc8a65e85871c7b8145e093",
+  "prompts": {},
+  "sessions": {
+    "s_e34f9e031ec474": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28d04-eff2-7f73-a005-c8500ede84c2",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
