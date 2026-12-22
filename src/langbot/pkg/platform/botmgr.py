@@ -3483,8 +3483,9 @@ class PlatformManager:
         self._scope_generations: dict[tuple[str, str], int] = {}
         self._proxy_last_accessed: dict[str, float] = {}
         self._runtime_mutation_lock = asyncio.Lock()
-        # Keeps loads and removals in order while a load imports its platform SDK.
-        self._bot_load_lock = asyncio.Lock()
+        # The adapter whose platform SDK is being imported, and the task that imports it.
+        self._adapter_import: tuple[str, asyncio.Task[None]] | None = None
+        self._stopping = False
 
     @staticmethod
     def _runtime_bot_key(bot: RuntimeBot) -> tuple[str, str, str]:
@@ -3633,27 +3634,34 @@ class PlatformManager:
                     await bot.shutdown()
         self._scope_generations[scope] = context.placement_generation
 
-    @contextlib.asynccontextmanager
-    async def _bot_mutation(self, adapter: str | None = None) -> typing.AsyncIterator[None]:
-        """Serialize bot loads and removals, importing a cold ``adapter`` first.
+    async def prepare_adapter(self, adapter: str) -> bool:
+        """Return whether ``adapter`` is imported, after waiting for at most one import.
 
-        The import finishes before the runtime lock is taken. Bot lookups need
-        that lock, so running bots would otherwise wait for the new platform SDK.
+        The first import of a platform SDK takes seconds, so it runs in a worker thread,
+        one SDK at a time. After a wait the result is False: the caller should check that
+        it still needs the adapter before it asks again.
         """
-        async with self._bot_load_lock:
-            if adapter is not None:
-                await self._import_cold_adapter(adapter)
-            async with self._runtime_mutation_lock:
-                yield
-
-    async def prepare_adapter(self, adapter: str) -> None:
-        """Import a cold adapter now, so that loading its bot does not have to wait."""
-        async with self._bot_load_lock:
-            await self._import_cold_adapter(adapter)
+        adapter = canonical_adapter_name(adapter)
+        if adapter in self.adapter_dict or self._stopping:
+            return True
+        if self._adapter_import is None:
+            # A task of its own: the thread goes on when the caller is cancelled, and
+            # whoever asks next should find this import instead of starting it again.
+            self._adapter_import = adapter, asyncio.create_task(self._import_cold_adapter(adapter))
+            self._adapter_import[1].add_done_callback(self._adapter_import_done)
+        importing, task = self._adapter_import
+        await asyncio.wait({task})
+        if importing == adapter and not task.cancelled():
+            task.result()
+        return False
 
     async def _import_cold_adapter(self, adapter: str) -> None:
-        if canonical_adapter_name(adapter) not in self.adapter_dict:
-            await importutil.import_off_loop(self._get_adapter_class, adapter)
+        await importutil.import_off_loop(self._get_adapter_class, adapter)
+
+    def _adapter_import_done(self, task: asyncio.Task[None]) -> None:
+        self._adapter_import = None
+        if not task.cancelled():
+            task.exception()  # Collected here, because everyone who waited may have left.
 
     async def initialize(self):
         # delete all bot log images
@@ -3832,7 +3840,7 @@ class PlatformManager:
     async def load_bots_from_db(self):
         self.ap.logger.info('Loading bots from db...')
 
-        async with self._bot_mutation():
+        async with self._runtime_mutation_lock:
             old_bots = [*self.websocket_proxy_bots.values(), *self.bots]
             self.websocket_proxy_bots = {}
             self._proxy_last_accessed = {}
@@ -3949,8 +3957,15 @@ class PlatformManager:
         bot_entity: persistence_bot.Bot | sqlalchemy.Row[persistence_bot.Bot] | dict,
         *,
         _binding_validated: bool = False,
-    ) -> RuntimeBot:
-        """加载机器人"""
+        read_saved: typing.Callable[[], typing.Awaitable[sqlalchemy.Row[persistence_bot.Bot] | None]] | None = None,
+    ) -> RuntimeBot | None:
+        """加载机器人
+
+        ``read_saved`` reads the Bot again under the lock that every change takes after it
+        is saved. That version is loaded, so nothing saved since ``bot_entity`` was read is
+        undone. The result is None if there is nothing to start: the Bot was deleted, disabled
+        or given another adapter meanwhile, or LangBot is shutting down.
+        """
         if isinstance(bot_entity, sqlalchemy.Row):
             bot_entity = persistence_bot.Bot(**bot_entity._mapping)
         elif isinstance(bot_entity, dict):
@@ -3967,13 +3982,27 @@ class PlatformManager:
                 execution_context.workspace_uuid,
                 expected_generation=execution_context.placement_generation,
             )
-        async with self._bot_mutation(bot_entity.adapter):
+        # A cold SDK is imported before taking the lock, because every Bot lookup needs that lock.
+        while not await self.prepare_adapter(bot_entity.adapter):
+            pass
+        async with self._runtime_mutation_lock:
+            if self._stopping:
+                return None
             if not _binding_validated:
                 await self.ap.workspace_service.get_execution_binding(
                     execution_context.workspace_uuid,
                     expected_generation=execution_context.placement_generation,
                 )
             await self._observe_execution_context_unlocked(execution_context)
+            if read_saved is not None:
+                saved = await read_saved()
+                if (
+                    saved is None
+                    or not saved.enable
+                    or canonical_adapter_name(saved.adapter) != canonical_adapter_name(bot_entity.adapter)
+                ):
+                    return None
+                bot_entity = persistence_bot.Bot(**saved._mapping)
 
             logger = EventLogger(
                 name=f'platform-adapter-{bot_entity.name}',
@@ -4018,7 +4047,8 @@ class PlatformManager:
                 raise
             self._register_runtime_bot(runtime_bot)
 
-            return runtime_bot
+            # A shutdown that began meanwhile gets the lock next and removes this Bot.
+            return None if self._stopping else runtime_bot
 
     async def get_bot_by_uuid(
         self,
@@ -4078,7 +4108,7 @@ class PlatformManager:
             execution_context.workspace_uuid,
             expected_generation=execution_context.placement_generation,
         )
-        async with self._bot_mutation():
+        async with self._runtime_mutation_lock:
             await self.ap.workspace_service.get_execution_binding(
                 execution_context.workspace_uuid,
                 expected_generation=execution_context.placement_generation,
@@ -4166,7 +4196,12 @@ class PlatformManager:
                 await bot.run()
 
     async def shutdown(self):
-        async with self._bot_mutation():
+        # Set before waiting for the lock: a load that gets it later must not start its Bot.
+        self._stopping = True
+        if self._adapter_import is not None:
+            # The thread can't be stopped, but whoever waits for it can go on.
+            self._adapter_import[1].cancel()
+        async with self._runtime_mutation_lock:
             runtime_bots = [*self.websocket_proxy_bots.values(), *self.bots]
             self.websocket_proxy_bots = {}
             self._proxy_last_accessed = {}

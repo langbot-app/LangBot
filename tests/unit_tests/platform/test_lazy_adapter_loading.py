@@ -113,12 +113,7 @@ async def test_cold_import_keeps_the_loop_and_running_bots_available():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    'stop',
-    [lambda manager: manager.remove_bot(CONTEXT, 'cold'), PlatformManager.shutdown],
-    ids=['remove', 'shutdown'],
-)
-async def test_bot_stopped_during_its_cold_import_is_not_left_running(stop):
+async def test_shutdown_does_not_wait_for_a_cold_import_and_its_bot_is_not_loaded():
     loop = asyncio.get_running_loop()
     importing = asyncio.Event()
     finish = threading.Event()
@@ -128,15 +123,43 @@ async def test_bot_stopped_during_its_cold_import_is_not_left_running(stop):
         assert finish.wait(5), 'the import blocked the event loop'
         return ProbeAdapter
 
-    manager = manager_with(cold=load)
+    late = Mock(return_value=ProbeAdapter)
+    manager = manager_with(cold=load, late=late)
     loading = asyncio.create_task(manager.load_bot(CONTEXT, bot('cold')))
     await asyncio.wait_for(importing.wait(), 5)
-    stopping = asyncio.create_task(stop(manager))
-    await asyncio.sleep(0.01)
-    finish.set()
-    runtime, _ = await asyncio.gather(loading, stopping)
-    runtime.adapter.kill.assert_awaited_once_with()
+    try:
+        await asyncio.wait_for(manager.shutdown(), 3)
+        assert await asyncio.wait_for(loading, 3) is None
+        assert await manager.load_bot(CONTEXT, bot('late')) is None
+    finally:
+        finish.set()
+    late.assert_not_called()
     assert manager.bots == []
+
+
+@pytest.mark.asyncio
+async def test_failed_import_that_nobody_waits_for_any_more_leaves_no_warning_and_can_be_retried():
+    loop = asyncio.get_running_loop()
+    importing = asyncio.Event()
+    finish = threading.Event()
+
+    def fail_once():
+        if finish.is_set():
+            return ProbeAdapter
+        loop.call_soon_threadsafe(importing.set)
+        assert finish.wait(5), 'the import blocked the event loop'
+        raise ModuleNotFoundError('missing SDK')
+
+    manager = manager_with(cold=fail_once)
+    waiting = asyncio.create_task(manager.prepare_adapter('cold'))
+    await asyncio.wait_for(importing.wait(), 5)
+    _, task = manager._adapter_import
+    waiting.cancel()
+    finish.set()
+    await asyncio.wait({waiting, task})
+    assert not task._log_traceback  # While set, asyncio logs that the exception was never retrieved.
+    runtime = await manager.load_bot(CONTEXT, bot('cold'))
+    assert manager.bots == [runtime]
 
 
 @pytest.mark.asyncio

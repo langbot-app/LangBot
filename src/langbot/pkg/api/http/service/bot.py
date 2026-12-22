@@ -1364,7 +1364,7 @@ class BotService:
         try:
             if bot.get('enable'):
                 async with self._finish_without_client(context, bot['uuid']):
-                    await self._start_bot(context, bot)
+                    await self._start_bot(context, bot['uuid'])
         except Exception as exc:
             raise BotApplyError(bot_error_message(exc, bot), bot['uuid']) from exc
 
@@ -1573,7 +1573,7 @@ class BotService:
             async with self._finish_without_client(context, bot_uuid):
                 await self.ap.platform_mgr.remove_bot(context, bot_uuid)
                 if bot.get('enable'):
-                    await self._start_bot(context, bot)
+                    await self._start_bot(context, bot_uuid)
         except Exception as exc:
             raise BotApplyError(bot_error_message(exc, bot), bot['uuid']) from exc
 
@@ -1586,21 +1586,26 @@ class BotService:
             ):
                 session.using_conversation = None
 
-    async def _start_bot(self, context: TenantContext, bot: dict) -> None:
-        await self.ap.platform_mgr.prepare_adapter(bot['adapter'])
-        # The import can take seconds. Start what is saved now, so that a change,
-        # disable or delete made meanwhile is not undone.
-        bot = await self.get_bot(context, bot['uuid'], include_secret=True)
-        if bot is None or not bot.get('enable'):
-            return
-        runtime_bot = await self.ap.platform_mgr.load_bot(context, bot)
-        await runtime_bot.run()
+    async def _start_bot(self, context: TenantContext, bot_uuid: str) -> None:
+        while True:
+            # Read the Bot before every import. This start may have waited for seconds, and a Bot
+            # that was disabled or deleted meanwhile must not load its platform SDK for nothing.
+            bot = await self.get_bot(context, bot_uuid, include_secret=True)
+            if bot is None or not bot.get('enable'):
+                return
+            if await self.ap.platform_mgr.prepare_adapter(bot['adapter']):
+                break
+        runtime_bot = await self.ap.platform_mgr.load_bot(
+            context, bot, read_saved=lambda: self._get_bot_row(context, bot_uuid)
+        )
+        if runtime_bot is not None:
+            await runtime_bot.run()
 
     @contextlib.asynccontextmanager
     async def _finish_without_client(self, context: TenantContext, bot_uuid: str) -> typing.AsyncIterator[None]:
         """Apply a saved change in the background if the client leaves first.
 
-        Loads and removals wait while another Bot imports its platform SDK.
+        Importing a platform SDK or stopping an adapter can take many seconds.
         """
         try:
             yield

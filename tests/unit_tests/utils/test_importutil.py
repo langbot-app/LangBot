@@ -149,3 +149,22 @@ async def test_import_off_loop_runs_when_a_workspace_has_used_up_its_blocking_jo
         finally:
             release.set()
             await asyncio.gather(*jobs)
+
+
+async def test_import_off_loop_waits_for_a_worker_when_another_import_runs():
+    # Two workers allow one import at a time.
+    asyncio.get_running_loop().set_default_executor(bounded_executor.BoundedThreadPoolExecutor(max_workers=2))
+    started, release = threading.Event(), threading.Event()
+
+    def slow():
+        started.set()
+        assert release.wait(5)
+        return 'slow'
+
+    first = asyncio.create_task(importutil.import_off_loop(slow))
+    assert await asyncio.to_thread(started.wait, 5)
+    second = asyncio.create_task(importutil.import_off_loop(lambda: 'fast'))
+    await asyncio.sleep(0.1)
+    assert not second.done()
+    release.set()
+    assert await asyncio.gather(first, second) == ['slow', 'fast']

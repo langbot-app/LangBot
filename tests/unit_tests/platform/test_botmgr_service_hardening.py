@@ -7,12 +7,15 @@ import pytest
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from langbot.pkg.api.http.context import ExecutionContext
+from langbot.pkg.api.http.service import bot as bot_service
 from langbot.pkg.api.http.service.bot import BotService
 from langbot.pkg.api.http.service.bot_errors import BotApplyError
 from langbot.pkg.core.taskmgr import AsyncTaskManager
 from langbot.pkg.entity.persistence.bot import Bot
 from langbot.pkg.persistence.mgr import PersistenceManager
 from langbot.pkg.platform import botmgr
+from langbot.pkg.platform.command_registration import TELEGRAM_COMMANDS
+from langbot.pkg.utils.bounded_executor import BoundedThreadPoolExecutor
 from langbot.pkg.workspace.errors import WorkspaceNotFoundError
 
 
@@ -119,7 +122,10 @@ async def test_delete_before_create_reread_reports_not_found(service, monkeypatc
 
 
 def import_held_until_finish(service, adapter):
-    """Make ``adapter`` cold; its import starts by setting the event and waits for ``finish``."""
+    """Make ``adapter`` cold; its import starts by setting the event and waits for ``finish``.
+
+    Other cold adapters stay available.
+    """
     loop = asyncio.get_running_loop()
     importing = asyncio.Event()
     finish = threading.Event()
@@ -132,7 +138,8 @@ def import_held_until_finish(service, adapter):
     manager = service.ap.platform_mgr
     manager.adapter_dict.pop(adapter, None)
     manager.adapter_components = [
-        SimpleNamespace(metadata=SimpleNamespace(name=adapter), get_python_component_class=load)
+        *manager.adapter_components,
+        SimpleNamespace(metadata=SimpleNamespace(name=adapter), get_python_component_class=load),
     ]
     return importing, finish
 
@@ -146,45 +153,201 @@ async def until_saved(service, bot_uuid, reached):
 
 async def test_saved_bot_starts_when_its_client_leaves_during_the_first_sdk_import(service):
     manager = service.ap.platform_mgr
+    # Two workers allow one import at a time, and it goes on without its client.
+    executor = BoundedThreadPoolExecutor(max_workers=2)
+    asyncio.get_running_loop().set_default_executor(executor)
     importing, finish = import_held_until_finish(service, 'probe')
     creating = asyncio.create_task(create(service, enabled=True))
     await asyncio.wait_for(importing.wait(), timeout=5)
     creating.cancel()
     with pytest.raises(asyncio.CancelledError):
         await creating
+    await asyncio.sleep(0.05)
     finish.set()
     await service.ap.task_mgr.wait_all()
 
     (saved,) = await service.get_bots(OWNER)
     runtime = await manager.get_bot_by_uuid(OWNER, saved['uuid'])
     runtime.adapter.run_async.assert_awaited_once_with()
+    assert executor.snapshot()['rejected_total'] == 0
 
 
 @pytest.mark.parametrize('change', ['delete', 'disable'])
-async def test_removed_bot_stops_when_its_client_leaves_during_another_bots_import(service, change):
+async def test_removed_bot_stops_when_its_client_leaves_while_the_adapter_is_stopping(service, change):
     manager = service.ap.platform_mgr
     bot_uuid = await create(service, enabled=True)
     runtime = await manager.get_bot_by_uuid(OWNER, bot_uuid)
+    stopping = asyncio.Event()
+
+    async def hang_once():
+        runtime.adapter.kill.side_effect = None
+        stopping.set()
+        await asyncio.Event().wait()
+
+    runtime.adapter.kill.side_effect = hang_once
+    if change == 'delete':
+        removing = asyncio.create_task(service.delete_bot(OWNER, bot_uuid))
+    else:
+        removing = asyncio.create_task(service.update_bot(OWNER, bot_uuid, {'enable': False}))
+    await asyncio.wait_for(stopping.wait(), timeout=5)
+    removing.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await removing
+    await service.ap.task_mgr.wait_all()
+
+    assert await manager.get_bot_by_uuid(OWNER, bot_uuid) is None
+    assert runtime.adapter.kill.await_count == 2
+
+
+async def test_other_bots_can_be_changed_during_an_import(service):
+    manager = service.ap.platform_mgr
+    first, second = await create(service, enabled=True), await create(service)
     importing, finish = import_held_until_finish(service, 'cold')
     creating = asyncio.create_task(
         service.create_bot(OWNER, {'adapter': 'cold', 'name': 'Cold', 'adapter_config': {}, 'enable': True})
     )
     await asyncio.wait_for(importing.wait(), timeout=5)
-    if change == 'delete':
-        removing = asyncio.create_task(service.delete_bot(OWNER, bot_uuid))
-    else:
-        removing = asyncio.create_task(service.update_bot(OWNER, bot_uuid, {'enable': False}))
-    await until_saved(service, bot_uuid, lambda bot: bot is None or not bot['enable'])
-    assert not removing.done(), 'the removal should wait for the import'
-    removing.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await removing
-    finish.set()
-    await creating
-    await service.ap.task_mgr.wait_all()
+    try:
+        async with asyncio.timeout(3):
+            await service.delete_bot(OWNER, first)
+            await service.update_bot(OWNER, second, {'enable': True})
+            await service.update_bot(OWNER, second, {'name': 'New name'})
+            assert await manager.get_bot_by_uuid(OWNER, first) is None
+            runtime = await manager.get_bot_by_uuid(OWNER, second)
+    finally:
+        finish.set()
+        await creating
+    assert runtime.bot_entity.name == 'New name'
+    runtime.adapter.run_async.assert_awaited_once_with()
 
+
+@pytest.mark.parametrize('change', ['delete', 'disable', 'edit', 'adapter'])
+async def test_change_saved_after_a_start_read_the_bot_wins(service, monkeypatch, change):
+    manager = service.ap.platform_mgr
+    manager.adapter_dict['other'] = type('OtherAdapter', (ProbeAdapter,), {})
+    # Reading a Bot whose adapter has a native command menu also looks up the language.
+    monkeypatch.setattr(
+        ProbeAdapter, 'command_registration_capability', staticmethod(lambda: TELEGRAM_COMMANDS), raising=False
+    )
+    bot_uuid = await create(service)
+    importing, finish = import_held_until_finish(service, 'probe')
+    has_read, resume = asyncio.Event(), asyncio.Event()
+
+    async def language(_ap, _workspace_uuid):
+        if asyncio.current_task() is enabling:
+            has_read.set()
+            await resume.wait()
+        return 'en_US'
+
+    monkeypatch.setattr(bot_service, 'get_workspace_language', language)
+    enabling = asyncio.create_task(service.update_bot(OWNER, bot_uuid, {'enable': True}))
+    await asyncio.wait_for(importing.wait(), timeout=5)
+    finish.set()
+    await asyncio.wait_for(has_read.wait(), timeout=5)
+    policy = {'output': {'misc': {'quote-origin': True}}}
+    if change == 'delete':
+        await service.delete_bot(OWNER, bot_uuid)
+    elif change == 'disable':
+        await service.update_bot(OWNER, bot_uuid, {'enable': False})
+    elif change == 'edit':
+        await service.update_bot(OWNER, bot_uuid, {'name': 'New name', 'message_policy': policy})
+    else:
+        await service.update_bot(OWNER, bot_uuid, {'adapter': 'other'})
+    resume.set()
+    await enabling
+
+    runtime = await manager.get_bot_by_uuid(OWNER, bot_uuid)
+    if change in ('delete', 'disable'):
+        assert runtime is None
+        return
+    saved = await service.get_bot(OWNER, bot_uuid)
+    assert (runtime.bot_entity.name, runtime.bot_entity.message_policy) == (saved['name'], saved['message_policy'])
+    assert type(runtime.adapter) is manager.adapter_dict[saved['adapter']]
+    runtime.adapter.run_async.assert_awaited_once_with()
+
+
+async def test_shutdown_during_a_first_import_leaves_no_bot_running(service):
+    manager = service.ap.platform_mgr
+    bot_uuid = await create(service)
+    importing, finish = import_held_until_finish(service, 'probe')
+    enabling = asyncio.create_task(service.update_bot(OWNER, bot_uuid, {'enable': True}))
+    await asyncio.wait_for(importing.wait(), timeout=5)
+    try:
+        await asyncio.wait_for(manager.shutdown(), timeout=3)
+    finally:
+        finish.set()
+    await enabling
+
+    assert manager.bots == []
+    assert (await service.get_bot(OWNER, bot_uuid))['enable'] is True
+
+
+async def test_bot_does_not_start_when_the_shutdown_begins_during_its_load(service, monkeypatch):
+    manager = service.ap.platform_mgr
+    bot_uuid = await create(service)
+    loading, resume, loaded = asyncio.Event(), asyncio.Event(), []
+    initialize = botmgr.RuntimeBot.initialize
+
+    async def slow_kill():
+        await asyncio.sleep(0.01)
+
+    async def held_initialize(runtime):
+        runtime.adapter.kill.side_effect = slow_kill
+        loaded.append(runtime)
+        loading.set()
+        await resume.wait()
+        await initialize(runtime)
+
+    monkeypatch.setattr(botmgr.RuntimeBot, 'initialize', held_initialize)
+    enabling = asyncio.create_task(service.update_bot(OWNER, bot_uuid, {'enable': True}))
+    await asyncio.wait_for(loading.wait(), timeout=5)
+    stopping = asyncio.create_task(manager.shutdown())
+    await asyncio.sleep(0)
+    resume.set()
+    await asyncio.gather(enabling, stopping)
+
+    (runtime,) = loaded
+    runtime.adapter.run_async.assert_not_called()
+    runtime.adapter.kill.assert_awaited_once_with()
+    assert manager.bots == []
+
+
+@pytest.mark.parametrize('waits_for', ['import', 'stop'])
+async def test_disabled_bot_does_not_import_its_sdk_after_waiting_for_another_bot(service, waits_for):
+    manager = service.ap.platform_mgr
+    load = Mock(return_value=ProbeAdapter)
+    manager.adapter_components = [
+        SimpleNamespace(metadata=SimpleNamespace(name='unused'), get_python_component_class=load)
+    ]
+    bot_uuid = await service.create_bot(
+        OWNER, {'adapter': 'unused', 'name': 'Bot', 'adapter_config': {}, 'enable': False}
+    )
+    if waits_for == 'import':
+        waiting, finish = import_held_until_finish(service, 'cold')
+        other = asyncio.create_task(
+            service.create_bot(OWNER, {'adapter': 'cold', 'name': 'Cold', 'adapter_config': {}, 'enable': True})
+        )
+    else:
+        waiting, finish = asyncio.Event(), asyncio.Event()
+        other_uuid = await create(service, enabled=True)
+
+        async def slow_kill():
+            waiting.set()
+            await finish.wait()
+
+        (await manager.get_bot_by_uuid(OWNER, other_uuid)).adapter.kill.side_effect = slow_kill
+        other = asyncio.create_task(service.delete_bot(OWNER, other_uuid))
+    await asyncio.wait_for(waiting.wait(), timeout=5)
+    enabling = asyncio.create_task(service.update_bot(OWNER, bot_uuid, {'enable': True}))
+    await until_saved(service, bot_uuid, lambda bot: bot['enable'])
+    await asyncio.sleep(0.05)
+    disabling = asyncio.create_task(service.update_bot(OWNER, bot_uuid, {'enable': False}))
+    await until_saved(service, bot_uuid, lambda bot: not bot['enable'])
+    finish.set()
+    await asyncio.gather(other, enabling, disabling)
+
+    load.assert_not_called()
     assert await manager.get_bot_by_uuid(OWNER, bot_uuid) is None
-    runtime.adapter.kill.assert_awaited()
 
 
 @pytest.mark.parametrize('last', ['delete', 'disable'])

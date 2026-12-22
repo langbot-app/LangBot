@@ -25,9 +25,13 @@ async def import_off_loop(load: typing.Callable[..., T], *args: typing.Any) -> T
         finally:
             asyncio.set_event_loop(None)
 
-    # The import serves every Workspace, so a busy one must not have it rejected.
-    with bounded_executor.blocking_work_scope('system:platform-import'):
-        return await asyncio.to_thread(run)
+    # The import serves every Workspace, so it waits for a free worker instead of failing.
+    while True:
+        try:
+            with bounded_executor.blocking_work_scope('system:platform-import'):
+                return await asyncio.to_thread(run)
+        except bounded_executor.BlockingWorkCapacityError:
+            await asyncio.sleep(0.05)
 
 
 def import_modules_in_pkg(pkg: typing.Any) -> None:
