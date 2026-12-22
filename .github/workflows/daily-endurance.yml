@@ -1487,6 +1487,98 @@ jobs:
     if: github.event_name == 'schedule' || (inputs.validation_scope == 'full' && inputs.include_long_soak)
     uses: ./.github/workflows/long-soak.yml
 
+  supplemental:
+    name: Dedicated permission, audio and Docker checks
+    if: github.event_name == 'schedule' || inputs.validation_scope == 'full'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SPACE__DISABLE_TELEMETRY: 'true'
+      ANONYMIZED_TELEMETRY: 'False'
+      LITELLM_LOCAL_MODEL_COST_MAP: 'True'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v4
+      - id: setup
+        run: |
+          mkdir -p .qa/supplemental
+          uv sync --dev --frozen
+      - name: Exercise grants, revocations and reinstallation in a real Core
+        id: permissions
+        env:
+          LANGBOT_PERMISSION_E2E: '1'
+        run: |
+          uv run --no-sync pytest tests/integration/api/test_plugin_permission_lifecycle.py \
+            tests/integration/api/test_application_foundation.py --required-suite p0_permissions \
+            -q --tb=short -rs -o xfail_strict=true --junitxml=.qa/supplemental/permissions.xml
+          python tools/verify_junit.py .qa/supplemental/permissions.xml
+      - name: Check permission service logs
+        if: ${{ !cancelled() && steps.permissions.outcome != 'skipped' }}
+        run: |
+          uv run --no-sync python -m tools.runners.log_scan \
+            --input '.qa/permissions/permissions-e2e-*/core.*.log' \
+            --service-map core.stdout.log=core,core.stderr.log=core \
+            --allowlist tools/log_scan_allowlist.yaml --output .qa/supplemental/log-scan
+      - name: Exercise real audio conversion
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          uv run --no-sync pytest tests/unit_tests/test_audio_utils.py \
+            -q --tb=short -rs --junitxml=.qa/supplemental/audio.xml
+          python tools/verify_junit.py .qa/supplemental/audio.xml
+      - name: Verify Docker workspace limits against the kernel
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        env:
+          LANGBOT_DAILY_DOCKER_LIMITS: '1'
+        run: |
+          docker pull python:3.12-alpine
+          uv run --no-sync pytest \
+            'tests/integration/api/test_workspace_sandbox_live.py::test_live_workspace_limits_snapshot_capacity_timeout_and_kernel[docker]' \
+            -q --tb=short -rs --junitxml=.qa/supplemental/docker-limits.xml
+          python tools/verify_junit.py .qa/supplemental/docker-limits.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: daily-supplemental
+          path: .qa/supplemental/*.xml
+          include-hidden-files: true
+          if-no-files-found: error
+
+  skip-audit:
+    name: Account for skipped Core tests
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.validation_scope == 'full') }}
+    needs: [core-matrix, sdk-matrix, dependency-contracts, migrations, persistence-runtime, opensandbox, supplemental, frontend]
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '{core-test-results-*,integration-results,postgres-contract-results,session-summary-results,postgres-daily,migrations-postgres,daily-persistence-runtime-*,box-results,compiled-cli-contract-result,daily-opensandbox-checks,daily-windows-host,daily-supplemental,frontend-browser-*}'
+          path: .qa/skip-inputs
+      - name: Check exact case identities across the current run
+        if: ${{ !cancelled() }}
+        env:
+          CORE_VERSIONS: ${{ needs.core-matrix.outputs.python_versions }}
+        run: |
+          python3 scripts/gates/audit_daily_skips.py .qa/skip-inputs .qa/skip-audit.json \
+            --versions "$CORE_VERSIONS" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: daily-skip-audit-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .qa/skip-audit.json
+          include-hidden-files: true
+          if-no-files-found: error
+
   verdict:
     name: Daily regression verdict
     if: always()
@@ -1523,6 +1615,8 @@ jobs:
       - user-journeys
       - agent-team
       - real-clock-soak
+      - supplemental
+      - skip-audit
     steps:
       - name: Confirm selected jobs succeeded
         env:
@@ -1547,7 +1641,7 @@ jobs:
                     'migrations', 'scheduled-tasks', 'workflow-stack', 'remote-runner-files',
                     'frontend', 'packaging', 'plugin-runner',
                     'plugin-knowledgeengine', 'plugin-misc', 'plugin-catalog', 'opensandbox',
-                    'user-journeys', 'agent-team'}
+                    'user-journeys', 'agent-team', 'supplemental', 'skip-audit'}
           required = {
               'endurance',
               'api-contracts',
