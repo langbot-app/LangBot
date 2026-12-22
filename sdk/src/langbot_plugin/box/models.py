@@ -699,6 +699,7 @@ class BoxSessionInfo(pydantic.BaseModel):
     _require_confirmed_stop: bool = pydantic.PrivateAttr(default=False)
     _e2b_timeout_sec: int | None = pydantic.PrivateAttr(default=None)
     _e2b_managed_owner: str | None = pydantic.PrivateAttr(default=None)
+    _e2b_session_marker: str | None = pydantic.PrivateAttr(default=None)
 
     session_id: str
     backend_name: str

@@ -17,6 +17,7 @@ from .durable_workspaces import durable_owner_fingerprint
 from .e2b_recovery import E2BCreateBusy, E2BCreateUnconfirmed
 from .errors import (
     BoxAdmissionError,
+    BoxBackendUnavailableError,
     BoxCapacityExceededError,
     BoxError,
     BoxQueueTimeoutError,
@@ -655,7 +656,10 @@ class SessionAcquisitionCoordinator:
                                         existing.info
                                     )
                             except Exception as exc:
-                                if existing.recovery_owner is not None:
+                                # A failed probe does not authorize retiring the bound VM.
+                                if existing.recovery_owner is not None or isinstance(
+                                    exc, BoxBackendUnavailableError
+                                ):
                                     raise
                                 alive = False
                                 self._runtime.logger.warning(
