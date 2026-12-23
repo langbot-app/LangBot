@@ -230,7 +230,7 @@ async def execute_builtin(bot, event, adapter, name, text, query, session, is_ad
         model_uuid, _ = config_schema.extract_model_selection(descriptor, runner_config)
         if pipeline and is_local_agent(descriptor):
             model_uuid = getattr(session, '_command_model_uuid', None) or model_uuid
-        models = ap.model_mgr.runtime_llm_models_for_workspace(context.workspace_uuid)
+        models = await ap.model_mgr.runtime_llm_models_for_workspace(context)
         model = models.get(model_uuid)
         model_name = model.model_entity.name if model else '—'
         if name == 'status':

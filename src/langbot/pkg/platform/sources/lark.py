@@ -333,6 +333,29 @@ def _lark_extract_action_form_inputs(action: typing.Any, action_value_obj: dict)
     return form_inputs
 
 
+async def connect_lark_ws(bot):
+    from ...entity.errors.platform import AdapterConfigurationError
+
+    try:
+        try:
+            await bot._connect()
+        except lark_oapi.ws.exception.ClientException:
+            raise
+        except Exception:
+            await bot._disconnect()
+            if not bot._auto_reconnect:
+                raise
+            await bot._reconnect()
+    except lark_oapi.ws.exception.ClientException as exc:
+        raise AdapterConfigurationError(str(exc)) from exc
+
+
+def bind_lark_runtime(adapter, runtime):
+    if adapter.startup_returns_when_connected:
+        adapter.bot.on_reconnecting = lambda: runtime.adapter_reconnecting(adapter)
+        adapter.bot.on_reconnected = lambda: runtime.adapter_connected(adapter)
+
+
 class NonBlockingLarkWSClient(lark_oapi.ws.Client):
     """Keep the SDK's synchronous connection lookup off LangBot's event loop.
 
@@ -3325,21 +3348,18 @@ class LarkAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
             await self.logger.error(f'Error in lark callback: {traceback.format_exc()}')
             return {'code': 500, 'message': 'error'}
 
-    @localized_adapter
+    @property
+    def startup_returns_when_connected(self) -> bool:
+        return not self.config['enable-webhook']
+
+    def bind_runtime(self, runtime):
+        bind_lark_runtime(self, runtime)
+
     async def run_async(self):
         enable_webhook = self.config['enable-webhook']
 
         if not enable_webhook:
-            try:
-                await self.bot._connect()
-            except lark_oapi.ws.exception.ClientException as e:
-                raise e
-            except Exception as e:
-                await self.bot._disconnect()
-                if self.bot._auto_reconnect:
-                    await self.bot._reconnect()
-                else:
-                    raise e
+            await connect_lark_ws(self.bot)
         else:
             # 统一 webhook 模式下，不启动独立的 Quart 应用
             # 保持运行但不启动独立端口

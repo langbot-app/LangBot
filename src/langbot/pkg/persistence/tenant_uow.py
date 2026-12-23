@@ -22,6 +22,7 @@ from sqlalchemy.dialects.sqlite.dml import OnConflictDoUpdate as SQLiteOnConflic
 from ..utils import perf
 from .write_admission import commit_write, is_independent_write_connection
 from .media import MediaReferenceText, MediaReferenceJSON
+from .sqlite_artifact_blob import insert_sqlite_artifact_content, supports_incremental_blob
 
 
 TENANT_SETTING = 'langbot.workspace_uuid'
@@ -240,6 +241,7 @@ class ActiveScopedTransaction:
     rollback_only: bool = False
     rollback_only_cause: BaseException | None = None
     after_commit_waiters: list[asyncio.Future[None]] = dataclasses.field(default_factory=list)
+    sqlite_commit_checkout: int | None = None
 
     def mark_rollback_only(self, cause: BaseException | None = None) -> None:
         """Remember that this transaction must never release commit-gated work."""
@@ -998,6 +1000,11 @@ class TenantScopedAsyncSession(sqlalchemy_asyncio.AsyncSession):
             # can still hold PENDING/RESERVED locks. Session.close()/rollback()
             # alone can then return that poisoned connection to the pool.
             connection = await super().connection()
+            # A scoped Session cannot expose the driver or queue concurrent
+            # work. Only its own checkout is known to be idle after COMMIT.
+            state = _DATABASE_OPERATION_TRANSACTION.get()
+            if connection.dialect.name == 'sqlite' and state is not None:
+                state.sqlite_commit_checkout = id(connection.sync_connection.connection.dbapi_connection)
             try:
                 await commit_write(transaction)
             except BaseException as exc:
@@ -1017,6 +1024,9 @@ class TenantScopedAsyncSession(sqlalchemy_asyncio.AsyncSession):
                 except BaseException as cleanup_error:
                     exc.add_note(f'Failed to invalidate transaction connection: {cleanup_error!r}')
                 raise
+            finally:
+                if state is not None:
+                    state.sqlite_commit_checkout = None
         finally:
             self._exit_internal_access()
 
@@ -1066,6 +1076,25 @@ class TenantScopedAsyncSession(sqlalchemy_asyncio.AsyncSession):
             )
         finally:
             self._exit_internal_access()
+
+    async def _insert_sqlite_artifact_content(
+        self, capability: object, ref: str, artifact_id: str, size: int, digest: str, stream: typing.BinaryIO
+    ) -> None:
+        self._require_control_capability(capability, 'SQLite Artifact upload')
+        self._require_owner_task()
+        state = object.__getattribute__(self, '_langbot_guard_state').transaction_state
+        if state is None or state.scope.kind != PersistenceScopeKind.WORKSPACE:
+            raise TenantScopeRequiredError('SQLite Artifact uploads require an active Workspace transaction')
+        if not supports_incremental_blob(state.engine):
+            raise ValueError('SQLite Artifact uploads require incremental BLOB support')
+        self._enter_internal_access()
+        try:
+            await super().flush()
+            connection = await super().connection()
+        finally:
+            self._exit_internal_access()
+        workspace = dict(state.scope.settings)[TENANT_SETTING]
+        await insert_sqlite_artifact_content(connection, workspace, ref, artifact_id, size, digest, stream)
 
     async def execute_on_transaction_connection(
         self,
@@ -1253,6 +1282,15 @@ _DATABASE_OPERATION_TRANSACTION: contextvars.ContextVar[ActiveScopedTransaction 
 )
 
 
+def is_sqlite_uow_commit(dbapi_connection: object) -> bool:
+    state = _DATABASE_OPERATION_TRANSACTION.get()
+    return (
+        state is not None
+        and state.owner_task is asyncio.current_task()
+        and state.sqlite_commit_checkout == id(dbapi_connection)
+    )
+
+
 def _mark_current_transaction_rollback_only(exception_context: typing.Any) -> None:
     state = _DATABASE_OPERATION_TRANSACTION.get()
     if state is None:
@@ -1267,6 +1305,21 @@ def _mark_current_transaction_rollback_only(exception_context: typing.Any) -> No
         return
     cause = exception_context.sqlalchemy_exception or exception_context.original_exception
     state.mark_rollback_only(cause)
+    if (
+        isinstance(exception_context.original_exception, asyncio.CancelledError)
+        and exception_context.execution_context is not None
+        and exception_context.is_disconnect
+        and exception_context.connection is not None
+        and state.engine.dialect.name == 'sqlite'
+        and state.engine.dialect.driver == 'aiosqlite'
+    ):
+        # SQLite may defer close until a live cursor is finalized. Roll back
+        # behind any queued work before SQLAlchemy discards the connection.
+        # Reusing it can retain a cancelled SELECT's read snapshot.
+        try:
+            exception_context.connection.connection.dbapi_connection.rollback()
+        except BaseException as cleanup_error:
+            cause.add_note(f'Failed to roll back cancelled statement: {cleanup_error!r}')
 
 
 def _install_rollback_only_error_listener(engine: sqlalchemy_asyncio.AsyncEngine) -> None:
@@ -1597,6 +1650,19 @@ class TenantUnitOfWork:
         session = self.session
         try:
             return await session.execute(*args, **kwargs)
+        except BaseException as exc:
+            self._mark_rollback_only(exc)
+            raise
+
+    async def insert_sqlite_artifact_content(
+        self, *, ref: str, artifact_id: str, size: int, digest: str, stream: typing.BinaryIO
+    ) -> None:
+        """Reserve and fill one immutable upload in the current Workspace transaction."""
+        session = typing.cast(TenantScopedAsyncSession, self.session)
+        try:
+            await session._insert_sqlite_artifact_content(
+                _UOW_SESSION_CONTROL_CAPABILITY, ref, artifact_id, size, digest, stream
+            )
         except BaseException as exc:
             self._mark_rollback_only(exc)
             raise

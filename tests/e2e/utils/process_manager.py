@@ -7,12 +7,13 @@ from __future__ import annotations
 
 import subprocess
 import time
-import signal
 import os
 import sys
 from pathlib import Path
 from typing import Optional
 import logging
+
+from tools.base.env import stop_owned_process
 
 logger = logging.getLogger(__name__)
 
@@ -143,7 +144,7 @@ precision = 2
             env=env,
             stdout=self._stdout_file,
             stderr=self._stderr_file,
-            preexec_fn=os.setsid if os.name != 'nt' else None,
+            start_new_session=os.name != 'nt',
         )
 
         # Wait for startup
@@ -183,33 +184,15 @@ precision = 2
         self.stop()
         return False
 
-    def stop(self, *, timeout: float = 5, abrupt: bool = False) -> None:
-        """Stop Core, optionally simulating a crash in an isolated test."""
+    def stop(self, *, timeout: float = 5, abrupt: bool = False) -> bool:
+        """Stop Core and collect logs. Return False on timeout or an explicit crash."""
         if self.process is None:
-            return
+            return True
 
         logger.info('Stopping LangBot process...')
 
-        # Try graceful shutdown first
-        if os.name != 'nt':
-            os.killpg(os.getpgid(self.process.pid), signal.SIGKILL if abrupt else signal.SIGTERM)
-        elif abrupt:
-            self.process.kill()
-        else:
-            self.process.terminate()
-
-        # Wait for graceful shutdown
-        try:
-            self.process.wait(timeout=timeout)
-            logger.info('Core exited with code %s', self.process.returncode)
-        except subprocess.TimeoutExpired:
-            # Force kill
-            logger.warning('Force killing LangBot process')
-            if os.name != 'nt':
-                os.killpg(os.getpgid(self.process.pid), signal.SIGKILL)
-            else:
-                self.process.kill()
-            self.process.wait()
+        graceful = stop_owned_process(self.process, timeout, abrupt=abrupt, group_grace=timeout)
+        logger.info('Core exited with code %s', self.process.returncode)
 
         # Collect output for debugging
         if self._stdout_file:
@@ -222,6 +205,7 @@ precision = 2
         self._stderr_data = self._stderr_path.read_bytes() if self._stderr_path.exists() else b''
 
         self.process = None
+        return graceful
 
     def is_running(self) -> bool:
         """Check if process is still running."""

@@ -23,7 +23,7 @@ from langbot.pkg.api.http.service.apikey import ApiKeyService
 from langbot.pkg.entity.persistence.artifact import Artifact, ArtifactReference
 from langbot.pkg.entity.persistence.content import ContentAlias, ContentObject
 from langbot.pkg.entity.persistence.workspace import Workspace, WorkspaceExecutionState
-from langbot.pkg.storage.artifacts import ArtifactService
+from langbot.pkg.storage.artifacts import ArtifactService, MAX_ARTIFACT_BYTES
 from langbot.pkg.storage.artifact_publication import ArtifactPublicationService
 from tests.integration.skill.test_persistent_skill_replicas import (
     _auth,
@@ -106,6 +106,60 @@ async def _expire(replica, context, artifact_id):
             .where(Artifact.workspace_uuid == context.workspace_uuid, Artifact.id == artifact_id)
             .values(expires_at=dt.datetime.now(dt.timezone.utc).replace(tzinfo=None) - dt.timedelta(seconds=1))
         )
+
+
+async def test_multipart_upload_byte_limit(artifact_replicas):
+    case = artifact_replicas
+    body = b'x' * MAX_ARTIFACT_BYTES
+    for value in (b'', body):
+        metadata = await _upload(case, body=value)
+        assert metadata['size'] == len(value)
+        assert metadata['digest'] == hashlib.sha256(value).hexdigest()
+        download = await case.b.client.get(f'/api/v1/artifacts/{metadata["id"]}/content', headers=case.headers)
+        assert download.status_code == 200 and await download.get_data() == value
+    response = await case.a.client.post(
+        '/api/v1/artifacts',
+        headers=case.headers,
+        files={'file': FileStorage(io.BytesIO(body + b'x'), filename='too-large.bin')},
+    )
+    assert response.status_code == 413
+    assert (await response.get_json())['code'] == 'artifact_too_large'
+
+
+async def test_multipart_boundary_keeps_exact_file_bytes(artifact_replicas):
+    case = artifact_replicas
+    prefix = b'--test\r\nContent-Disposition: form-data; name="file"; filename="f.bin"\r\n\r\n'
+    suffix = b'\r\n--test--\r\n'
+    # Splitting the HTTP body at the BLOB copy size can bisect the closing
+    # delimiter and cause the parser to append a spurious CR to the file.
+    for offset in (256 * 1024, 5 * 1024 * 1024, MAX_ARTIFACT_BYTES):
+        body = b'a' * (offset - len(prefix) - len(suffix) + 3)
+        wire = prefix + body + suffix
+        headers = {
+            **case.headers,
+            'Content-Type': 'multipart/form-data; boundary=test',
+            'Content-Length': str(len(wire)),
+        }
+        metadata = await _data(await case.a.client.post('/api/v1/artifacts', headers=headers, data=wire))
+        assert metadata['size'] == len(body)
+        assert metadata['digest'] == hashlib.sha256(body).hexdigest()
+        download = await case.b.client.get(f'/api/v1/artifacts/{metadata["id"]}/content', headers=case.headers)
+        assert download.status_code == 200 and await download.get_data() == body
+
+
+async def test_chunked_oversize_file_returns_artifact_error(artifact_replicas):
+    case = artifact_replicas
+    headers = {**case.headers, 'Content-Type': 'multipart/form-data; boundary=test'}
+    async with case.a.client.request('/api/v1/artifacts', method='POST', headers=headers) as conn:
+        await conn.send(b'--test\r\nContent-Disposition: form-data; name="file"; filename="f.bin"\r\n\r\n')
+        for _ in range(22):
+            await conn.send(b'x' * (512 * 1024))
+            await asyncio.sleep(0)
+        await conn.send(b'\r\n--test--\r\n')
+        await conn.send_complete()
+    response = await conn.as_response()
+    assert response.status_code == 413
+    assert (await response.get_json())['code'] == 'artifact_too_large'
 
 
 async def _content_ref(replica, context, artifact_id):

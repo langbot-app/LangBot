@@ -1,0 +1,19 @@
+# How do I set a persona and system prompt for my bot?
+
+> Write preset prompts in your Chat or standalone Agent settings to define persona, tone, and reply rules, or apply community templates in one click from the Prompt Library.
+
+You can write a system prompt directly in your **Chat** or **Agent** configuration page to define the bot's role, tone, and business rules.
+
+## Steps to Configure Persona & Prompt
+1. Open your bound **Chat** or standalone **Agent** and confirm the runner is the built-in **LocalAgent** (or another runner that supports preset instructions).
+2. In the **Prompt / Preset Instructions** box, specify the bot's role, output format, and constraints, then save.
+3. **Apply from the Prompt Library**: When using the built-in Agent, click **Prompt Library** at the top-right of the prompt box to search community-shared chat or agent prompts and replace or append them in one click.
+If you connect external agent platforms such as Dify, n8n, or Coze, configure prompts inside that platform's studio.
+
+## Related Docs
+- Chat & Prompt Library
+- Workspace Assistant
+
+## Related FAQs
+- How do I connect Dify, n8n, Coze, or other agent platforms?
+- Does the bot remember conversation context? How do I reset it?

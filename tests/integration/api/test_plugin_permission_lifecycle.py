@@ -14,7 +14,6 @@ from importlib.metadata import version
 import os
 from pathlib import Path
 import secrets
-import signal
 import socket
 import subprocess
 import sys
@@ -27,6 +26,7 @@ import pytest
 import yaml
 
 from tests.e2e.utils.config_factory import create_minimal_config, create_test_directories
+from tools.base.env import stop_owned_process
 
 
 pytestmark = [
@@ -353,6 +353,12 @@ def instance(request):
                 polling_started = datetime.now(timezone.utc)
                 unavailable = 0
                 while time.monotonic() < deadline:
+                    # The HTTP server starts before the separate Runtime. Confirm
+                    # the connection milestone before probing the live status.
+                    if not team_probe and b'plugin_runtime_ready' not in (directory / 'core.stdout.log').read_bytes():
+                        assert process.poll() is None, f'Core exited; inspect {directory.name} logs'
+                        time.sleep(0.1)
+                        continue
                     readiness = client.get('/api/v1/system/status/plugin-system', headers=running.member)
                     if team_probe and readiness.status_code == 503:
                         unavailable += 1
@@ -376,19 +382,7 @@ def instance(request):
                 yield running
     finally:
         if process is not None:
-            stopping = datetime.now(timezone.utc)
-            try:
-                os.killpg(process.pid, signal.SIGTERM)
-                process.wait(timeout=15)
-            except subprocess.TimeoutExpired:
-                os.killpg(process.pid, signal.SIGKILL)
-                process.wait(timeout=5)
-            except ProcessLookupError:
-                pass
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            graceful = stop_owned_process(process, timeout=15, group_grace=5)
             metadata['exit_code'] = process.poll()
             metadata['stopped'] = process.poll() is not None
             members = subprocess.check_output(['ps', '-eo', 'pid,pgid,stat'], text=True).splitlines()[1:]
@@ -400,17 +394,8 @@ def instance(request):
             (directory / 'instance-metadata.json').write_text(json.dumps(metadata, indent=2))
             assert not metadata['remaining_live_processes'], 'Owned process group did not stop'
             if team_probe:
-                expected_logs.append(
-                    {
-                        'case': request.param,
-                        'pattern': 'core|CORE.RUNTIME|receive||Error receiving message: Connection closed',
-                        'reason': 'SIGTERM of the fixture process group can close the Runtime stdio peer before Core.',
-                        'max_count': 1,
-                        'not_before': stopping.isoformat(),
-                        'not_after': datetime.now(timezone.utc).isoformat(),
-                    }
-                )
                 (directory / 'expected-log-anomalies.json').write_text(json.dumps(expected_logs), encoding='utf-8')
+                assert graceful and process.returncode == 0, 'Team Core did not exit cleanly'
 
 
 @pytest.mark.contract('permission_lifecycle')

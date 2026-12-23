@@ -3,11 +3,11 @@ kind: Plugin
 metadata:
   author: langbot-team
   name: LocalAgent
-  version: 0.2.22
+  version: 0.2.23
   compatibility:
     langbot:
-      # schedule.*, workflow.* and web.* operations first ship in 4.12.0.
-      min: "4.12.0"
+      # Requires langbot-plugin>=0.7.37 (Agent Team schedule scopes), first bundled in 4.12.4.
+      min: "4.12.4"
   repository: https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/LocalAgent
   label:
     en_US: Local Agent

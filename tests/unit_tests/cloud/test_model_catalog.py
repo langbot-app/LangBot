@@ -173,7 +173,7 @@ async def test_catalog_reconciles_every_workspace_idempotently_and_tracks_owner_
     ]
     workspace_service = SimpleNamespace(list_active_execution_bindings=lambda: _async_value(bindings))
     reload_counter = _AsyncCounter()
-    runtime_reload = SimpleNamespace(load_models_from_db=reload_counter)
+    runtime_reload = SimpleNamespace(refresh_workspace_models=reload_counter)
     app = SimpleNamespace(
         persistence_mgr=manager,
         workspace_service=workspace_service,
@@ -229,7 +229,7 @@ async def test_catalog_reconciles_every_workspace_idempotently_and_tracks_owner_
 
         first = await service.sync_once()
         assert first == {'workspaces': 2, 'created': 6, 'updated': 0, 'deleted': 0}
-        assert reload_counter.calls == 1
+        assert reload_counter.workspaces == [WORKSPACE_A, WORKSPACE_B]
         assert service.get_workspace_credits(WORKSPACE_A) == 25000
         assert service.get_workspace_credits(WORKSPACE_B) == 5000
 
@@ -257,7 +257,7 @@ async def test_catalog_reconciles_every_workspace_idempotently_and_tracks_owner_
 
         second = await service.sync_once()
         assert second == {'workspaces': 2, 'created': 0, 'updated': 0, 'deleted': 0}
-        assert reload_counter.calls == 1
+        assert reload_counter.workspaces == [WORKSPACE_A, WORKSPACE_B]
 
         provider.snapshot = _snapshot(
             key_a='new-owner-key',
@@ -266,7 +266,7 @@ async def test_catalog_reconciles_every_workspace_idempotently_and_tracks_owner_
         )
         third = await service.sync_once()
         assert third == {'workspaces': 2, 'created': 0, 'updated': 3, 'deleted': 2}
-        assert reload_counter.calls == 2
+        assert reload_counter.workspaces == [WORKSPACE_A, WORKSPACE_B] * 2
 
         async with engine.connect() as connection:
             provider_a_keys = await connection.scalar(
@@ -308,7 +308,7 @@ async def test_catalog_reconciles_every_workspace_idempotently_and_tracks_owner_
         provider.snapshot = _snapshot(key_a=None, model_id='gpt-renamed', include_embedding=False)
         fourth = await service.sync_once()
         assert fourth == {'workspaces': 2, 'created': 0, 'updated': 1, 'deleted': 0}
-        assert reload_counter.calls == 3
+        assert reload_counter.workspaces == [WORKSPACE_A, WORKSPACE_B] * 2 + [WORKSPACE_A]
         async with engine.connect() as connection:
             provider_a_keys = await connection.scalar(
                 sqlalchemy.select(ModelProvider.api_keys).where(ModelProvider.uuid == system_provider_uuid(WORKSPACE_A))
@@ -366,7 +366,7 @@ async def test_periodic_sync_discovers_workspace_created_after_startup_cache_rel
     app = SimpleNamespace(
         persistence_mgr=manager,
         workspace_service=workspace_service,
-        model_mgr=SimpleNamespace(load_models_from_db=_AsyncCounter()),
+        model_mgr=SimpleNamespace(refresh_workspace_models=_AsyncCounter()),
         logger=logging.getLogger(__name__),
     )
     service = CloudModelCatalogSyncService(app, _CatalogProvider(_snapshot()), INSTANCE_UUID)
@@ -436,9 +436,12 @@ async def _async_value(value):
 class _AsyncCounter:
     def __init__(self) -> None:
         self.calls = 0
+        self.workspaces = []
 
-    async def __call__(self) -> None:
+    async def __call__(self, binding) -> bool:
         self.calls += 1
+        self.workspaces.append(binding.workspace_uuid)
+        return True
 
 
 async def test_partial_workspace_failure_reloads_already_committed_changes() -> None:
@@ -449,7 +452,7 @@ async def test_partial_workspace_failure_reloads_already_committed_changes() -> 
     reload_counter = _AsyncCounter()
     app = SimpleNamespace(
         workspace_service=SimpleNamespace(list_active_execution_bindings=lambda: _async_value(bindings)),
-        model_mgr=SimpleNamespace(load_models_from_db=reload_counter),
+        model_mgr=SimpleNamespace(refresh_workspace_models=reload_counter),
         logger=logging.getLogger(__name__),
     )
     service = CloudModelCatalogSyncService(app, _CatalogProvider(_snapshot()), INSTANCE_UUID)
@@ -478,15 +481,16 @@ async def test_failed_runtime_reload_is_retried_after_noop_sync() -> None:
         def __init__(self) -> None:
             self.calls = 0
 
-        async def __call__(self) -> None:
+        async def __call__(self, binding) -> bool:
             self.calls += 1
             if self.calls == 1:
-                raise RuntimeError('reload failed')
+                raise RuntimeError('synthetic-secret')
+            return True
 
     runtime_reload = _FlakyReload()
     app = SimpleNamespace(
         workspace_service=SimpleNamespace(list_active_execution_bindings=lambda: _async_value(bindings)),
-        model_mgr=SimpleNamespace(load_models_from_db=runtime_reload),
+        model_mgr=SimpleNamespace(refresh_workspace_models=runtime_reload),
         logger=logging.getLogger(__name__),
     )
     service = CloudModelCatalogSyncService(app, _CatalogProvider(_snapshot()), INSTANCE_UUID)
@@ -541,7 +545,7 @@ async def test_incremental_sync_only_reconciles_workspaces_whose_desired_state_c
     ]
     app = SimpleNamespace(
         workspace_service=SimpleNamespace(list_active_execution_bindings=lambda: _async_value(bindings)),
-        model_mgr=SimpleNamespace(load_models_from_db=_AsyncCounter()),
+        model_mgr=SimpleNamespace(refresh_workspace_models=_AsyncCounter()),
         logger=logging.getLogger(__name__),
     )
     provider = _CatalogProvider(_snapshot())
@@ -642,7 +646,7 @@ async def test_boot_skips_workspaces_whose_persisted_catalog_marker_matches(tmp_
     app = SimpleNamespace(
         persistence_mgr=manager,
         workspace_service=SimpleNamespace(list_active_execution_bindings=lambda: _async_value(bindings)),
-        model_mgr=SimpleNamespace(load_models_from_db=_AsyncCounter()),
+        model_mgr=SimpleNamespace(refresh_workspace_models=_AsyncCounter()),
         logger=logging.getLogger(__name__),
     )
     provider = _CatalogProvider(_snapshot())
@@ -692,3 +696,32 @@ async def test_boot_skips_workspaces_whose_persisted_catalog_marker_matches(tmp_
         assert await chat_model_names() == ['gpt-test-2']
     finally:
         await engine.dispose()
+
+
+async def test_runtime_retry_only_refreshes_failed_workspace(caplog):
+    bindings = [SimpleNamespace(workspace_uuid=ws) for ws in (WORKSPACE_A, WORKSPACE_B)]
+    refreshed = []
+
+    async def refresh(binding):
+        refreshed.append(binding.workspace_uuid)
+        if len(refreshed) == 1:
+            raise RuntimeError('synthetic-secret')
+        return True
+
+    async def changed(*args, **kwargs):
+        return {'created': 0, 'updated': 1, 'deleted': 0}
+
+    app = SimpleNamespace(
+        workspace_service=SimpleNamespace(list_active_execution_bindings=lambda: _async_value(bindings)),
+        model_mgr=SimpleNamespace(refresh_workspace_models=refresh),
+        logger=logging.getLogger(__name__),
+    )
+    service = CloudModelCatalogSyncService(app, _CatalogProvider(_snapshot()), INSTANCE_UUID)
+    service._sync_workspace = changed
+    with caplog.at_level(logging.INFO):
+        with pytest.raises(RuntimeError, match='reload failed') as error:
+            await service.sync_once()
+        await service.sync_once(incremental=True)
+    assert refreshed == [WORKSPACE_A, WORKSPACE_B, WORKSPACE_A]
+    assert 'synthetic-secret' not in caplog.text + str(error.value)
+    assert caplog.text.count('Refreshed runtime models for 1 Workspaces in ') == 2

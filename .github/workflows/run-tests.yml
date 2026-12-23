@@ -5,13 +5,17 @@ on:
     types: [opened, ready_for_review, synchronize, reopened]
   workflow_dispatch:
   workflow_call:
+    outputs:
+      python_versions:
+        description: Core unit test versions selected by the plan
+        value: ${{ jobs.plan.outputs.python_versions }}
     inputs:
       daily_public:
         description: Include public user journeys on the Daily stack
         type: boolean
         default: false
       nightly_matrix:
-        description: Use the Daily Python matrix with full compatibility on Sundays in Shanghai
+        description: Run the full Daily Python matrix with coverage on 3.14
         type: boolean
         default: false
     secrets:
@@ -44,11 +48,12 @@ jobs:
       python_versions: ${{ steps.plan.outputs.python_versions }}
       primary_python: ${{ fromJSON(steps.plan.outputs.python_versions)[0] }}
       unit_targets: ${{ steps.plan.outputs.unit_targets }}
+      secondary_smoke: ${{ steps.plan.outputs.secondary_smoke }}
       integration_targets: ${{ steps.plan.outputs.integration_targets }}
       full_unit: ${{ steps.plan.outputs.full_unit }}
       runtime_contracts: ${{ steps.plan.outputs.runtime_contracts }}
       full_e2e: ${{ steps.plan.outputs.full_e2e }}
-      heartbeat_e2e: ${{ steps.plan.outputs.heartbeat_e2e }}
+      startup_lanes: ${{ steps.plan.outputs.startup_lanes }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -71,36 +76,40 @@ jobs:
           NIGHTLY_MATRIX: ${{ inputs.nightly_matrix || false }}
         run: python3 tools/ci_core_tests.py plan
 
-  test:
-    name: Unit Tests
+  unit-shards:
+    name: Full Core (${{ needs.plan.outputs.primary_python }}, ${{ matrix.shard }})
     needs: plan
-    if: fromJSON(needs.plan.outputs.selection).test
+    if: fromJSON(needs.plan.outputs.selection)['unit-shards']
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ inputs.nightly_matrix && 40 || 25 }}
+    timeout-minutes: 25
     strategy:
       matrix:
-        python-version: ${{ fromJSON(needs.plan.outputs.python_versions) }}
+        shard: [api, runner, rest]
       fail-fast: false
     steps:
-      - name: Checkout code
+      - &unit-checkout
+        name: Checkout code
         uses: actions/checkout@v4
         with:
           persist-credentials: false
 
-      - name: Set up Python ${{ matrix.python-version }}
+      - name: Set up Python ${{ needs.plan.outputs.primary_python }}
         uses: actions/setup-python@v5
         with:
-          python-version: ${{ matrix.python-version }}
+          python-version: ${{ needs.plan.outputs.primary_python }}
 
-      - name: Install uv
+      - &unit-uv
+        name: Install uv
         uses: astral-sh/setup-uv@v4
         with:
           enable-cache: true
 
-      - name: Install locked dependencies
+      - &unit-install
+        name: Install locked dependencies
         run: uv sync --dev --frozen --extra opensandbox
 
-      - name: Verify SDK provenance
+      - &unit-sdk
+        name: Verify SDK provenance
         id: sdk
         run: |
           uv run --no-sync python - <<'PY' | tee sdk-source.txt
@@ -121,9 +130,60 @@ jobs:
           PY
           cat sdk-source.txt >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Run full Core shard
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: uv run --no-sync python -m tools.ci_core_shards "$SHARD" .qa/core
+
+      - name: Upload test manifest, JUnit and branch data
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: core-shard-${{ matrix.shard }}
+          path: .qa/core/core-shard-${{ matrix.shard }}/
+          include-hidden-files: true
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  test:
+    name: Unit Tests
+    needs: [plan, unit-shards]
+    # A skipped shard job is normal for focused PRs and Daily. Keep independent
+    # contract checks running when a selected shard fails.
+    if: ${{ !cancelled() && needs.plan.result == 'success' && fromJSON(needs.plan.outputs.selection).test }}
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.nightly_matrix && 40 || 25 }}
+    strategy:
+      matrix:
+        python-version: ${{ fromJSON(needs.plan.outputs.python_versions) }}
+      fail-fast: false
+    steps:
+      - *unit-checkout
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - *unit-uv
+      - *unit-install
+      - *unit-sdk
+
+      - name: Download Core shards
+        if: &combine-core fromJSON(needs.plan.outputs.selection)['unit-shards'] && matrix.python-version == needs.plan.outputs.primary_python
+        uses: actions/download-artifact@v4
+        with:
+          pattern: core-shard-*
+          path: .qa/core
+
+      - name: Verify Core shards and combine coverage
+        if: *combine-core
+        run: uv run --no-sync python -m tools.ci_core_shards combine .qa/core
+
       - name: Run unit + smoke tests
+        if: ${{ !fromJSON(needs.plan.outputs.selection)['unit-shards'] || matrix.python-version != needs.plan.outputs.primary_python }}
         env:
           UNIT_TARGETS: ${{ needs.plan.outputs.unit_targets }}
+          SECONDARY_SMOKE: ${{ needs.plan.outputs.secondary_smoke }}
           FULL_UNIT: ${{ needs.plan.outputs.full_unit }}
           PYTHON_VERSION: ${{ matrix.python-version }}
           PRIMARY_PYTHON: ${{ needs.plan.outputs.primary_python }}
@@ -131,7 +191,11 @@ jobs:
           mapfile -d '' -t targets < <(python -c 'import json,os,sys; sys.stdout.write("".join(p + chr(0) for p in json.loads(os.environ["UNIT_TARGETS"])))')
           test "${#targets[@]}" -gt 0
           args=()
-          if [[ "$FULL_UNIT" == 'true' && "$PYTHON_VERSION" == "$PRIMARY_PYTHON" ]]; then
+          if [[ "$SECONDARY_SMOKE" == true && "$PYTHON_VERSION" != "$PRIMARY_PYTHON" ]]; then
+            # Compatibility PRs still install the locked environment, verify
+            # the in-tree SDK and run smoke and required security on every version.
+            targets=(tests/smoke)
+          elif [[ "$FULL_UNIT" == 'true' && "$PYTHON_VERSION" == "$PRIMARY_PYTHON" ]]; then
             # Include the local restore interleavings in the uploaded coverage.
             # The PostgreSQL lane separately requires the entire file without skips.
             targets+=(tests/integration/plugin/test_tombstone.py)
@@ -177,15 +241,6 @@ jobs:
             --ignore=tests/integration/skill/test_runtime_artifact_cache.py \
             -q --tb=short -rs --junitxml=focused-integration-results.xml
 
-      - name: Check heartbeat delivery when the full E2E suite is not selected
-        if: >-
-          ${{ !cancelled() && steps.sdk.outcome == 'success' &&
-              matrix.python-version == needs.plan.outputs.primary_python && needs.plan.outputs.heartbeat_e2e == 'true' }}
-        run: |
-          uv run --no-sync pytest tests/e2e/test_message_policy_telemetry.py \
-            -o xfail_strict=true -q --tb=short -rs --junitxml=heartbeat-results.xml
-          python tools/verify_junit.py heartbeat-results.xml
-
       - name: Verify historical Core regressions
         if: github.event_name == 'schedule' && matrix.python-version == needs.plan.outputs.primary_python
         run: python scripts/gates/check_regression_history.py core core-unit-results.xml
@@ -202,7 +257,6 @@ jobs:
             sdk-core-results.xml
             runtime-artifact-results.xml
             focused-integration-results.xml
-            heartbeat-results.xml
           if-no-files-found: warn
 
       - name: Check line coverage threshold
@@ -448,6 +502,10 @@ jobs:
     name: E2E Startup Tests
     runs-on: ubuntu-latest
     timeout-minutes: ${{ inputs.daily_public && 40 || 30 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: ${{ fromJSON(needs.plan.outputs.startup_lanes) }}
 
     steps:
       - name: Checkout code
@@ -469,11 +527,13 @@ jobs:
         run: uv sync --dev --frozen
 
       - name: Install pnpm
+        if: matrix.lane == 'browser'
         uses: pnpm/action-setup@v4
         with:
           version: 8.9.2
 
       - name: Set up Node.js for real-stack browser tests
+        if: matrix.lane == 'browser'
         uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -481,6 +541,7 @@ jobs:
           cache-dependency-path: web/pnpm-lock.yaml
 
       - name: Install frontend dependencies and Chromium
+        if: matrix.lane == 'browser'
         working-directory: web
         run: |
           pnpm install --frozen-lockfile
@@ -488,16 +549,19 @@ jobs:
 
       - name: Build frontend for real-stack browser tests
         id: built
+        if: matrix.lane == 'browser'
         working-directory: web
         run: pnpm build
 
       - name: Run E2E startup tests
         if: needs.plan.outputs.full_e2e == 'true'
+        env:
+          LANE: ${{ matrix.lane }}
         # P0 owns production-image upgrades, Artifact QA runs mixed acceptance,
         # Artifact accelerated soak owns long runs, and Full Daily owns
         # two-Core Artifact persistence.
         run: |
-          uv run --no-sync pytest tests/e2e -m "not local_agent and not p0_image" \
+          uv run --no-sync python -m tools.ci_startup "$LANE" tests/e2e -m "not local_agent and not p0_image" \
             --ignore=tests/e2e/test_external_runners_protocol_e2e.py \
             --ignore=tests/e2e/test_remote_runner_file_delivery.py \
             --ignore=tests/e2e/test_artifact_mixed_acceptance.py \
@@ -516,11 +580,13 @@ jobs:
             -o xfail_strict=true -q --tb=short -rs --junitxml=e2e-results.xml
           python tools/verify_junit.py e2e-results.xml
 
-      - name: Run focused real-stack browser test
+      - name: Run focused browser or receiver tests
         if: needs.plan.outputs.full_e2e != 'true'
+        env:
+          LANE: ${{ matrix.lane }}
+          STARTUP_LANES: ${{ needs.plan.outputs.startup_lanes }}
         run: |
-          uv run --no-sync pytest \
-            tests/e2e/test_runner_plugin_runtime.py::test_chromium_pipeline_save_copy_execute_real_runtime \
+          uv run --no-sync python -m tools.ci_startup "$LANE" --focused \
             -o xfail_strict=true -q --tb=short -rs --junitxml=e2e-results.xml
           python tools/verify_junit.py e2e-results.xml
 
@@ -528,12 +594,15 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-startup-results
-          path: e2e-results.xml
-          if-no-files-found: ignore
+          name: e2e-startup-results-${{ matrix.lane }}
+          path: |
+            e2e-results.xml
+            startup-collection.json
+          overwrite: true
+          if-no-files-found: error
 
       - name: Check user-visible outcomes on the built application
-        if: ${{ !cancelled() && inputs.daily_public && steps.built.outcome == 'success' }}
+        if: ${{ !cancelled() && inputs.daily_public && matrix.lane == 'browser' && steps.built.outcome == 'success' }}
         id: public
         env:
           LANGBOT_KEEP_RUNNER_E2E: '1'
@@ -547,14 +616,14 @@ jobs:
           python tools/verify_junit.py .qa/public/journeys.xml
 
       - name: Check Daily public journey logs
-        if: ${{ !cancelled() && inputs.daily_public && steps.public.outcome != 'skipped' }}
+        if: ${{ !cancelled() && inputs.daily_public && matrix.lane == 'browser' && steps.public.outcome != 'skipped' }}
         run: |
           uv run --no-sync python -m tools.runners.log_scan \
             --input .qa/lang54/runner-runtime-*/*.log --allowlist tools/log_scan_allowlist.yaml \
             --output .qa/public/log-scan
 
       - name: Preserve public journey receipts
-        if: ${{ always() && inputs.daily_public && steps.public.outcome != 'skipped' }}
+        if: ${{ always() && inputs.daily_public && matrix.lane == 'browser' && steps.public.outcome != 'skipped' }}
         uses: actions/upload-artifact@v4
         with:
           name: daily-public-journeys
@@ -780,7 +849,7 @@ jobs:
     name: Coverage Gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [plan, test, integration, api-contracts, postgres-contracts, scheduled-tasks-contracts, sqlalchemy-compat, e2e, local-agent-contracts, box-integration]
+    needs: [plan, unit-shards, test, integration, api-contracts, postgres-contracts, scheduled-tasks-contracts, sqlalchemy-compat, e2e, local-agent-contracts, box-integration]
     if: always()
 
     steps:
@@ -791,3 +860,16 @@ jobs:
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
         run: python3 tools/ci_core_tests.py gate | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Download startup results
+        if: needs.e2e.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: e2e-startup-results-*
+          path: .qa/startup
+
+      - name: Check startup cases across all selected lanes
+        if: needs.e2e.result == 'success'
+        env:
+          STARTUP_LANES: ${{ needs.plan.outputs.startup_lanes }}
+        run: python3 -m tools.ci_startup verify | tee -a "$GITHUB_STEP_SUMMARY"

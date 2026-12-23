@@ -656,6 +656,100 @@
                 ]
               },
               {
+                "group": "Advanced Operations",
+                "pages": [
+                  "en/deploy/settings",
+                  "en/deploy/alerts",
+                  "en/workshop/production/proxy-and-ssl",
+                  "en/workshop/network-details",
+                  "en/workshop/mcp-details",
+                  "en/insight/platform-features",
+                  {
+                    "group": "Third-Party Model Providers",
+                    "pages": [
+                      "en/workshop/newapi-integration",
+                      "en/workshop/ppio-integration",
+                      "en/workshop/302ai-integration"
+                    ]
+                  }
+                ]
+              },
+              {
+                "group": "Using Plugins",
+                "pages": [
+                  "en/plugin/plugin-intro",
+                  "en/plugin/compatibility"
+                ]
+              },
+              {
+                "group": "Enterprise support",
+                "pages": [
+                  "en/enterprise/overview",
+                  "en/enterprise/service-scope",
+                  "en/enterprise/submit-ticket",
+                  "en/enterprise/procurement"
+                ]
+              },
+              {
+                "group": "FAQ",
+                "pages": [
+                  "en/faq/index",
+                  {
+                    "group": "Product & Selection",
+                    "pages": [
+                      "en/faq/what-is-langbot",
+                      "en/faq/is-langbot-free",
+                      "en/faq/commercial-use",
+                      "en/faq/cloud-vs-self-hosted",
+                      "en/faq/supported-platforms",
+                      "en/faq/supported-models",
+                      "en/faq/no-api-key",
+                      "en/faq/data-privacy"
+                    ]
+                  },
+                  {
+                    "group": "Deployment & Operations",
+                    "pages": [
+                      "en/faq/system-requirements",
+                      "en/faq/desktop-windows-mac",
+                      "en/faq/no-server-public-ip",
+                      "en/faq/nas-panel-deploy",
+                      "en/faq/upgrade",
+                      "en/faq/backup-migrate",
+                      "en/faq/reset-password"
+                    ]
+                  },
+                  {
+                    "group": "Bots & Conversations",
+                    "pages": [
+                      "en/faq/multiple-bots",
+                      "en/faq/group-trigger",
+                      "en/faq/persona-prompt",
+                      "en/faq/context-memory",
+                      "en/faq/image-voice-file",
+                      "en/faq/proactive-scheduled",
+                      "en/faq/access-control",
+                      "en/faq/web-search",
+                      "en/faq/streaming-long-reply",
+                      "en/faq/personal-wechat",
+                      "en/faq/qq-personal-vs-official"
+                    ]
+                  },
+                  {
+                    "group": "AI Extensions",
+                    "pages": [
+                      "en/faq/knowledge-base",
+                      "en/faq/agent-platforms",
+                      "en/faq/plugins",
+                      "en/faq/mcp",
+                      "en/faq/coding-agents",
+                      "en/faq/workflows",
+                      "en/faq/workspace-assistant"
+                    ]
+                  }
+                ]
+              },
+              {
                 "group": "Integration Recipes",
                 "pages": [
                   "en/recipes/index",
@@ -849,41 +943,6 @@
                       "en/recipes/ollama/web-page"
                     ]
                   }
-                ]
-              },
-              {
-                "group": "Advanced Operations",
-                "pages": [
-                  "en/deploy/settings",
-                  "en/deploy/alerts",
-                  "en/workshop/production/proxy-and-ssl",
-                  "en/workshop/network-details",
-                  "en/workshop/mcp-details",
-                  "en/insight/platform-features",
-                  {
-                    "group": "Third-Party Model Providers",
-                    "pages": [
-                      "en/workshop/newapi-integration",
-                      "en/workshop/ppio-integration",
-                      "en/workshop/302ai-integration"
-                    ]
-                  }
-                ]
-              },
-              {
-                "group": "Using Plugins",
-                "pages": [
-                  "en/plugin/plugin-intro",
-                  "en/plugin/compatibility"
-                ]
-              },
-              {
-                "group": "Enterprise support",
-                "pages": [
-                  "en/enterprise/overview",
-                  "en/enterprise/service-scope",
-                  "en/enterprise/submit-ticket",
-                  "en/enterprise/procurement"
                 ]
               }
             ]
@@ -1171,6 +1230,112 @@
                 ]
               },
               {
+                "group": "进阶运维",
+                "pages": [
+                  "zh/deploy/settings",
+                  "zh/deploy/alerts",
+                  "zh/workshop/production/proxy-and-ssl",
+                  "zh/workshop/network-details",
+                  "zh/workshop/mcp-details",
+                  "zh/insight/platform-features",
+                  {
+                    "group": "第三方模型接入",
+                    "pages": [
+                      "zh/workshop/newapi-integration",
+                      "zh/workshop/shengsuanyun-integration",
+                      "zh/workshop/tokenpony-integration",
+                      "zh/workshop/ppio-integration",
+                      "zh/workshop/302ai-integration"
+                    ]
+                  },
+                  {
+                    "group": "规模使用",
+                    "hidden": true,
+                    "pages": [
+                      "zh/tob/index",
+                      "zh/tob/platform",
+                      "zh/tob/provider",
+                      "zh/tob/contact"
+                    ]
+                  }
+                ]
+              },
+              {
+                "group": "插件使用",
+                "pages": [
+                  "zh/plugin/plugin-intro",
+                  "zh/plugin/compatibility"
+                ]
+              },
+              {
+                "group": "企业支持",
+                "pages": [
+                  "zh/enterprise/overview",
+                  "zh/enterprise/service-scope",
+                  "zh/enterprise/submit-ticket",
+                  "zh/enterprise/procurement"
+                ]
+              },
+              {
+                "group": "常见问题",
+                "pages": [
+                  "zh/faq/index",
+                  {
+                    "group": "产品与选型",
+                    "pages": [
+                      "zh/faq/what-is-langbot",
+                      "zh/faq/is-langbot-free",
+                      "zh/faq/commercial-use",
+                      "zh/faq/cloud-vs-self-hosted",
+                      "zh/faq/supported-platforms",
+                      "zh/faq/supported-models",
+                      "zh/faq/no-api-key",
+                      "zh/faq/data-privacy"
+                    ]
+                  },
+                  {
+                    "group": "部署与运维",
+                    "pages": [
+                      "zh/faq/system-requirements",
+                      "zh/faq/desktop-windows-mac",
+                      "zh/faq/no-server-public-ip",
+                      "zh/faq/nas-panel-deploy",
+                      "zh/faq/upgrade",
+                      "zh/faq/backup-migrate",
+                      "zh/faq/reset-password"
+                    ]
+                  },
+                  {
+                    "group": "机器人与对话",
+                    "pages": [
+                      "zh/faq/multiple-bots",
+                      "zh/faq/group-trigger",
+                      "zh/faq/persona-prompt",
+                      "zh/faq/context-memory",
+                      "zh/faq/image-voice-file",
+                      "zh/faq/proactive-scheduled",
+                      "zh/faq/access-control",
+                      "zh/faq/web-search",
+                      "zh/faq/streaming-long-reply",
+                      "zh/faq/personal-wechat",
+                      "zh/faq/qq-personal-vs-official"
+                    ]
+                  },
+                  {
+                    "group": "AI 能力扩展",
+                    "pages": [
+                      "zh/faq/knowledge-base",
+                      "zh/faq/agent-platforms",
+                      "zh/faq/plugins",
+                      "zh/faq/mcp",
+                      "zh/faq/coding-agents",
+                      "zh/faq/workflows",
+                      "zh/faq/workspace-assistant"
+                    ]
+                  }
+                ]
+              },
+              {
                 "group": "接入实例",
                 "pages": [
                   "zh/recipes/index",
@@ -1364,53 +1529,6 @@
                       "zh/recipes/ollama/web-page"
                     ]
                   }
-                ]
-              },
-              {
-                "group": "进阶运维",
-                "pages": [
-                  "zh/deploy/settings",
-                  "zh/deploy/alerts",
-                  "zh/workshop/production/proxy-and-ssl",
-                  "zh/workshop/network-details",
-                  "zh/workshop/mcp-details",
-                  "zh/insight/platform-features",
-                  {
-                    "group": "第三方模型接入",
-                    "pages": [
-                      "zh/workshop/newapi-integration",
-                      "zh/workshop/shengsuanyun-integration",
-                      "zh/workshop/tokenpony-integration",
-                      "zh/workshop/ppio-integration",
-                      "zh/workshop/302ai-integration"
-                    ]
-                  },
-                  {
-                    "group": "规模使用",
-                    "hidden": true,
-                    "pages": [
-                      "zh/tob/index",
-                      "zh/tob/platform",
-                      "zh/tob/provider",
-                      "zh/tob/contact"
-                    ]
-                  }
-                ]
-              },
-              {
-                "group": "插件使用",
-                "pages": [
-                  "zh/plugin/plugin-intro",
-                  "zh/plugin/compatibility"
-                ]
-              },
-              {
-                "group": "企业支持",
-                "pages": [
-                  "zh/enterprise/overview",
-                  "zh/enterprise/service-scope",
-                  "zh/enterprise/submit-ticket",
-                  "zh/enterprise/procurement"
                 ]
               }
             ]
@@ -1711,6 +1829,100 @@
                 ]
               },
               {
+                "group": "運用ガイド",
+                "pages": [
+                  "ja/deploy/settings",
+                  "ja/deploy/alerts",
+                  "ja/workshop/production/proxy-and-ssl",
+                  "ja/workshop/network-details",
+                  "ja/workshop/mcp-details",
+                  "ja/insight/platform-features",
+                  {
+                    "group": "サードパーティモデル接続",
+                    "pages": [
+                      "ja/workshop/newapi-integration",
+                      "ja/workshop/ppio-integration",
+                      "ja/workshop/302ai-integration"
+                    ]
+                  }
+                ]
+              },
+              {
+                "group": "プラグインの利用",
+                "pages": [
+                  "ja/plugin/plugin-intro",
+                  "ja/plugin/compatibility"
+                ]
+              },
+              {
+                "group": "企業サポート",
+                "pages": [
+                  "ja/enterprise/overview",
+                  "ja/enterprise/service-scope",
+                  "ja/enterprise/submit-ticket",
+                  "ja/enterprise/procurement"
+                ]
+              },
+              {
+                "group": "よくある質問",
+                "pages": [
+                  "ja/faq/index",
+                  {
+                    "group": "製品と選定",
+                    "pages": [
+                      "ja/faq/what-is-langbot",
+                      "ja/faq/is-langbot-free",
+                      "ja/faq/commercial-use",
+                      "ja/faq/cloud-vs-self-hosted",
+                      "ja/faq/supported-platforms",
+                      "ja/faq/supported-models",
+                      "ja/faq/no-api-key",
+                      "ja/faq/data-privacy"
+                    ]
+                  },
+                  {
+                    "group": "デプロイと運用",
+                    "pages": [
+                      "ja/faq/system-requirements",
+                      "ja/faq/desktop-windows-mac",
+                      "ja/faq/no-server-public-ip",
+                      "ja/faq/nas-panel-deploy",
+                      "ja/faq/upgrade",
+                      "ja/faq/backup-migrate",
+                      "ja/faq/reset-password"
+                    ]
+                  },
+                  {
+                    "group": "ボットと会話",
+                    "pages": [
+                      "ja/faq/multiple-bots",
+                      "ja/faq/group-trigger",
+                      "ja/faq/persona-prompt",
+                      "ja/faq/context-memory",
+                      "ja/faq/image-voice-file",
+                      "ja/faq/proactive-scheduled",
+                      "ja/faq/access-control",
+                      "ja/faq/web-search",
+                      "ja/faq/streaming-long-reply",
+                      "ja/faq/personal-wechat",
+                      "ja/faq/qq-personal-vs-official"
+                    ]
+                  },
+                  {
+                    "group": "AI 機能の拡張",
+                    "pages": [
+                      "ja/faq/knowledge-base",
+                      "ja/faq/agent-platforms",
+                      "ja/faq/plugins",
+                      "ja/faq/mcp",
+                      "ja/faq/coding-agents",
+                      "ja/faq/workflows",
+                      "ja/faq/workspace-assistant"
+                    ]
+                  }
+                ]
+              },
+              {
                 "group": "連携レシピ",
                 "pages": [
                   "ja/recipes/index",
@@ -1904,41 +2116,6 @@
                       "ja/recipes/ollama/web-page"
                     ]
                   }
-                ]
-              },
-              {
-                "group": "運用ガイド",
-                "pages": [
-                  "ja/deploy/settings",
-                  "ja/deploy/alerts",
-                  "ja/workshop/production/proxy-and-ssl",
-                  "ja/workshop/network-details",
-                  "ja/workshop/mcp-details",
-                  "ja/insight/platform-features",
-                  {
-                    "group": "サードパーティモデル接続",
-                    "pages": [
-                      "ja/workshop/newapi-integration",
-                      "ja/workshop/ppio-integration",
-                      "ja/workshop/302ai-integration"
-                    ]
-                  }
-                ]
-              },
-              {
-                "group": "プラグインの利用",
-                "pages": [
-                  "ja/plugin/plugin-intro",
-                  "ja/plugin/compatibility"
-                ]
-              },
-              {
-                "group": "企業サポート",
-                "pages": [
-                  "ja/enterprise/overview",
-                  "ja/enterprise/service-scope",
-                  "ja/enterprise/submit-ticket",
-                  "ja/enterprise/procurement"
                 ]
               }
             ]

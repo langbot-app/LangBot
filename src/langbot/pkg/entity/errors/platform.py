@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 
+class AdapterConfigurationError(ValueError):
+    """Adapter startup needs an operator configuration change."""
+
+
 class AdapterNotFoundError(Exception):
     def __init__(self, adapter_name: str):
         self.adapter_name = adapter_name

@@ -1,3 +1,4 @@
+import { spaceLink } from '@/lib/space-link';
 import { ChevronRight, Info } from 'lucide-react';
 import EntityLoadState from '@/components/EntityLoadState';
 import {
@@ -69,8 +70,10 @@ import GuidedTour, {
   GuidedTourStep,
 } from '@/app/home/components/guided-tour/GuidedTour';
 
-const KNOWLEDGE_ENGINE_MARKETPLACE_URL =
-  'https://space.langbot.app/market?type=plugin&component=KnowledgeEngine';
+const KNOWLEDGE_ENGINE_MARKETPLACE_URL = spaceLink(
+  'https://space.langbot.app/market?type=plugin&component=KnowledgeEngine',
+  'knowledge_form',
+);
 
 const LANGRAG_CHUNK_SETTINGS = [
   'chunk_size',

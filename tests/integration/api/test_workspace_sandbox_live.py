@@ -31,13 +31,35 @@ from langbot_plugin.runtime.io.handler import Handler
 live_workspace_api = test_workspaces.workspace_api
 _auth = test_workspaces._auth
 
-pytestmark = [
-    pytest.mark.integration,
-    pytest.mark.asyncio,
-    pytest.mark.skipif(os.getenv('LANGBOT_LIVE_WORKSPACE_BACKENDS') != '1', reason='requires three live backends'),
-]
+pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
+
+FULL_STACK = os.getenv('LANGBOT_LIVE_WORKSPACE_BACKENDS') == '1'
+DOCKER_LIMITS = os.getenv('LANGBOT_DAILY_DOCKER_LIMITS') == '1'
+DOCKER_IMAGE = os.getenv('LANGBOT_WORKSPACE_TEST_IMAGE') or 'python:3.12-alpine'
+requires_full_stack = pytest.mark.skipif(not FULL_STACK, reason='requires three live backends')
 
 
+def _local_workspace(runtime, query) -> Path:
+    """Observe only the test generation's local mount. File RPCs serialize behind exec."""
+    binding = query._box_binding
+    (session,) = [
+        item for item in runtime._sessions.values() if item.info.session_generation == binding.session_generation
+    ]
+    assert session.info.backend_name in ('docker', 'nsjail') and session.owned_workspace is not None
+    return Path(session.owned_workspace[0])
+
+
+async def _wait_marker(path, pending, expected):
+    for _ in range(100):
+        if pending.done():
+            raise AssertionError(await pending)
+        if path.is_file() and path.read_text() == expected:
+            return
+        await asyncio.sleep(0.1)
+    raise AssertionError('Box did not publish the expected marker')
+
+
+@requires_full_stack
 @pytest.mark.parametrize(
     'before,after', list(itertools.permutations(('docker', 'e2b', 'nsjail'), 2)) + [('e2b', 'e2b')]
 )
@@ -87,7 +109,7 @@ async def test_live_workspace_switch_preserves_running_task(live_workspace_api, 
     sandbox = None
     nonce = uuid.uuid4().hex
     started_name, release_name = f'started-{nonce}', f'release-{nonce}'
-    old_session_id = None
+    workspace = None
 
     e2b_saves = 0
 
@@ -114,7 +136,7 @@ async def test_live_workspace_switch_preserves_running_task(live_workspace_api, 
             _execution_context=context,
             _sandbox_backend=await box.resolve_workspace_backend(context),
         )
-        image = 'base' if query._sandbox_backend == 'e2b' else 'python:3.12-alpine'
+        image = 'base' if query._sandbox_backend == 'e2b' else DOCKER_IMAGE
         acquired = await runner.acquire(context, {'reuse_key': 'shared', 'options': {'image': image}}, query)
         await runner.bind(context, query, run_id, acquired['id'])
         return query
@@ -122,13 +144,8 @@ async def test_live_workspace_switch_preserves_running_task(live_workspace_api, 
     async def release():
         if sandbox is not None:
             await sandbox.files.write(f'/home/user/workspace/{release_name}', 'release')
-        elif old_session_id is not None:
-            await client.upload_file(
-                old_session_id,
-                f'/workspace/{release_name}',
-                b'release',
-                action_context=box._action_context(context),
-            )
+        elif workspace is not None:
+            (workspace / release_name).write_text('release')
 
     try:
         response = await http.get('/api/v1/workspaces/current/sandbox?refresh=true', headers=headers)
@@ -136,7 +153,8 @@ async def test_live_workspace_switch_preserves_running_task(live_workspace_api, 
         assert {item['name'] for item in detected if item['available']} == {'docker', 'e2b', 'nsjail'}, detected
         await select(before)
         old = await acquire(f'old-{nonce}')
-        old_session_id = old._box_binding.session_id
+        if before != 'e2b':
+            workspace = _local_workspace(runtime, old)
         pending = asyncio.create_task(
             box.execute_tool(
                 {
@@ -168,22 +186,7 @@ async def test_live_workspace_switch_preserves_running_task(live_workspace_api, 
             else:
                 raise AssertionError('Old E2B task did not reach its wait loop')
         else:
-            marker = None
-            for _ in range(100):
-                try:
-                    marker = (
-                        await client.download_file(
-                            old_session_id,
-                            f'/workspace/{started_name}',
-                            action_context=box._action_context(context),
-                        )
-                    ).decode()
-                    break
-                except Exception:
-                    if pending.done():
-                        raise AssertionError(await pending)
-                    await asyncio.sleep(0.1)
-            assert marker == f'old-{before}'
+            await _wait_marker(workspace / started_name, pending, f'old-{before}')
         assert not pending.done()
         if before == 'nsjail':
             parent = os.environ['LANGBOT_NSJAIL_CGROUP_V1_PARENT']
@@ -246,18 +249,15 @@ async def sandbox_limits_live(live_workspace_api, tmp_path):
     context = ExecutionContext(
         instance_uuid=binding.instance_uuid, workspace_uuid=ws, placement_generation=binding.placement_generation
     )
-    config = {
-        'backend': 'docker',
-        'nsjail': {'cgroup_v1_parent': os.environ['LANGBOT_NSJAIL_CGROUP_V1_PARENT']},
-    }
+    config = {'backend': 'docker'}
+    backends = [DockerBackend(ap.logger)]
+    if FULL_STACK:
+        config['nsjail'] = {'cgroup_v1_parent': os.environ['LANGBOT_NSJAIL_CGROUP_V1_PARENT']}
+        backends.extend([E2BSandboxBackend(ap.logger), NsjailBackend(ap.logger, base_dir=str(tmp_path / 'jails'))])
     ap.instance_config.data['box'] = config
     runtime = BoxRuntime(
         ap.logger,
-        backends=[
-            DockerBackend(ap.logger),
-            E2BSandboxBackend(ap.logger),
-            NsjailBackend(ap.logger, base_dir=str(tmp_path / 'jails')),
-        ],
+        backends=backends,
         session_ttl_sec=0,
         data_dir=tmp_path / 'identity',
     )
@@ -282,6 +282,7 @@ async def sandbox_limits_live(live_workspace_api, tmp_path):
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
+@requires_full_stack
 @pytest.mark.parametrize('box_count', [2, 8, 16])
 async def test_live_e2b_concurrent_boxes_create_execute_isolate_and_cleanup(sandbox_limits_live, box_count):
     from e2b import AsyncSandbox
@@ -401,6 +402,7 @@ print(json.dumps(dict(own={own!r},start=start,end=time.time())))
     print('LIVE_E2B_CONCURRENT_PASS', json.dumps({'count': box_count, 'commands': results}), flush=True)
 
 
+@requires_full_stack
 async def test_live_e2b_save_never_creates_and_explicit_test_cleans_up(sandbox_limits_live, monkeypatch):
     from e2b import AsyncSandbox
     from langbot.pkg.box.settings import get_settings
@@ -467,7 +469,16 @@ async def test_live_e2b_save_never_creates_and_explicit_test_cleans_up(sandbox_l
     )
 
 
-@pytest.mark.parametrize('backend', ['docker', 'nsjail'])
+@pytest.mark.parametrize(
+    'backend',
+    [
+        pytest.param(
+            'docker',
+            marks=pytest.mark.skipif(not (DOCKER_LIMITS or FULL_STACK), reason='requires live Docker limits'),
+        ),
+        pytest.param('nsjail', marks=requires_full_stack),
+    ],
+)
 async def test_live_workspace_limits_snapshot_capacity_timeout_and_kernel(sandbox_limits_live, backend):
     from langbot_plugin.box.errors import BoxError
 
@@ -491,7 +502,7 @@ async def test_live_workspace_limits_snapshot_capacity_timeout_and_kernel(sandbo
             _sandbox_e2b_config=selected['e2b'],
             _sandbox_limits=selected['limits'],
         )
-        acquired = await runner.acquire(context, {'reuse_key': name, 'options': {'image': 'python:3.12-alpine'}}, query)
+        acquired = await runner.acquire(context, {'reuse_key': name, 'options': {'image': DOCKER_IMAGE}}, query)
         await runner.bind(context, query, name, acquired['id'])
         return query
 
@@ -499,8 +510,8 @@ async def test_live_workspace_limits_snapshot_capacity_timeout_and_kernel(sandbo
         {'timeout_sec': 10, 'idle_ttl_sec': 60, 'max_sessions': 2, 'cpus': 0.5, 'memory_mb': 128, 'pids_limit': 32}
     )
     old = await acquire('old-limits')
+    workspace = _local_workspace(runtime, old)
     # Probe the limits from inside the actual kernel/container environment.
-    parent = os.environ['LANGBOT_NSJAIL_CGROUP_V1_PARENT']
     nonce = uuid.uuid4().hex
     started_name = f'limits-started-{nonce}'
     release_name = f'limits-release-{nonce}'
@@ -513,22 +524,9 @@ async def test_live_workspace_limits_snapshot_capacity_timeout_and_kernel(sandbo
         )
     )
     try:
-        ready = False
-        for _ in range(100):
-            try:
-                await client.download_file(
-                    old._box_binding.session_id,
-                    f'/workspace/{started_name}',
-                    action_context=box._action_context(context),
-                )
-                ready = True
-                break
-            except Exception:
-                if pending.done():
-                    raise AssertionError(await pending)
-                await asyncio.sleep(0.1)
-        assert ready
+        await _wait_marker(workspace / started_name, pending, 'ready')
         if backend == 'nsjail':
+            parent = os.environ['LANGBOT_NSJAIL_CGROUP_V1_PARENT']
             root = Path('/sys/fs/cgroup')
             values = {}
             for controller, filename in [
@@ -568,12 +566,7 @@ async def test_live_workspace_limits_snapshot_capacity_timeout_and_kernel(sandbo
         with pytest.raises(BoxError):
             await acquire('capacity-blocked')
         assert not pending.done()
-        await client.upload_file(
-            old._box_binding.session_id,
-            f'/workspace/{release_name}',
-            b'release',
-            action_context=box._action_context(context),
-        )
+        (workspace / release_name).write_text('release')
         result = await asyncio.wait_for(pending, 5)
         assert result['ok'] and result['stdout'] == 'old'
         # The old task remains reusable under its original limits until explicitly released.
@@ -591,13 +584,6 @@ async def test_live_workspace_limits_snapshot_capacity_timeout_and_kernel(sandbo
         assert not runtime.get_sessions()
         print('LIVE_WORKSPACE_LIMITS_PASS', backend, 'kernel/capacity/timeout/idle/snapshot', flush=True)
     finally:
-        try:
-            await client.upload_file(
-                old._box_binding.session_id,
-                f'/workspace/{release_name}',
-                b'release',
-                action_context=box._action_context(context),
-            )
-        except Exception:
-            pass
+        if not pending.done() and workspace.is_dir():
+            (workspace / release_name).write_text('release')
         await asyncio.gather(pending, return_exceptions=True)

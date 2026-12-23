@@ -1,3 +1,4 @@
+import { spaceLink } from '@/lib/space-link';
 import { hasModelReasoningAbility } from '@/app/home/components/reasoning/model-reasoning';
 import PromptLibraryToolbar from '@/app/home/components/space-share/PromptLibraryToolbar';
 import {
@@ -313,7 +314,10 @@ export default function DynamicFormItemComponent({
       httpClient
         .getSpaceBindAuthorizeUrl(redirectUri)
         .then((response) => {
-          window.location.href = response.authorize_url;
+          window.location.href = spaceLink(
+            response.authorize_url,
+            'dynamic_form',
+          );
         })
         .catch(() => {
           toast.error(t('common.spaceLoginFailed'));

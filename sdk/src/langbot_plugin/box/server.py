@@ -40,6 +40,7 @@ from langbot_plugin.entities.io.errors import ConnectionClosedError
 from langbot_plugin.entities.io.resp import ActionResponse
 from langbot_plugin.entities.io.context import ActionContext
 from langbot_plugin.runtime.io.connection import Connection, MAX_MESSAGE_BYTES
+from langbot_plugin.runtime.io.connections.stdio import StdioConnection
 from langbot_plugin.runtime.io.handler import (
     BOX_FILE_CHUNK_LENGTH,
     Handler,
@@ -499,6 +500,7 @@ class BoxServerHandler(Handler):
             max_file_bytes=max(runtime.max_rpc_file_bytes, MAX_ARTIFACT_ARCHIVE_BYTES),
         )
         self._runtime = runtime
+        self._lifecycle_revision = 0
         self._host_control_authenticated = bool(host_control_authenticated)
         self._allow_host_backend = bool(allow_host_backend)
         self._trusted_instance_uuid = normalize_instance_uuid(trusted_instance_uuid)
@@ -591,6 +593,13 @@ class BoxServerHandler(Handler):
     def _require_host_control(self) -> None:
         if not self._host_control_authenticated:
             raise PermissionError("Box host control authentication is required")
+
+    def _begin_lifecycle_change(self) -> int:
+        # INIT can reuse the control pipe while a previous SHUTDOWN is still draining.
+        self._lifecycle_revision += 1
+        if isinstance(self.conn, StdioConnection):
+            self.conn.expecting_eof = False
+        return self._lifecycle_revision
 
     def validate_inbound_action_context(
         self,
@@ -1140,6 +1149,7 @@ class BoxServerHandler(Handler):
         @self.action(LangBotToBoxAction.INIT)
         async def init(data: dict[str, Any]) -> ActionResponse:
             self._require_host_control()
+            self._begin_lifecycle_change()
             if data.get("backend") == "host" and not self._allow_host_backend:
                 return ActionResponse.error(
                     "BoxValidationError: host backend requires local stdio control "
@@ -1210,7 +1220,13 @@ class BoxServerHandler(Handler):
         @self.action(LangBotToBoxAction.SHUTDOWN)
         async def shutdown(data: dict[str, Any]) -> ActionResponse:
             self._require_host_control()
+            revision = self._begin_lifecycle_change()
             await self._runtime.shutdown(release_identity=False)
+            if (
+                isinstance(self.conn, StdioConnection)
+                and revision == self._lifecycle_revision
+            ):
+                self.conn.expecting_eof = True
             return ActionResponse.success({})
 
 

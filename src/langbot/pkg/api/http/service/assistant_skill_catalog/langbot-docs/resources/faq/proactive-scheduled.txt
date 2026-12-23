@@ -1,0 +1,20 @@
+# Can LangBot send proactive or scheduled messages?
+
+> Yes. LangBot supports Scheduled Tasks (cron/interval), in-chat Session Reminders, Workflow send steps, and Push Links, subject to each chat platform's proactive messaging rules.
+
+Yes. LangBot supports multiple ways to send proactive and scheduled messages for daily briefings, alert notifications, and session reminders.
+
+## Ways to Send Proactive Messages
+- **Scheduled Tasks & Workflows**: Add a **Schedule** trigger (daily, weekly, interval, or custom cron) in **Workflows**, or configure **Scheduled Tasks** in the sidebar so an Agent or bot messages target groups or users on schedule.
+- **In-chat Session Reminders**: Tell the bot directly in chat (for example, *"Remind me in 5 minutes…"* or *"Wake me up every morning at 7 AM"*). Supports one-time and recurring reminders, managed via `/remind`.
+- **External system pushes (Webhooks / Push Links)**: Forward events from GitHub, monitoring alerts, or other external systems into group chats via Workflow Webhook triggers, Push Links, or the Service API.
+Note that platforms such as WeChat Official Account, QQ Official Bot, and WhatsApp enforce time windows or quotas on proactive messages—check the Proactive Messages guide for exact rules.
+
+## Related Docs
+- Proactive Messages & Platform Limits
+- Workflows (Schedule & Webhook Triggers)
+- Push Links
+
+## Related FAQs
+- What are LangBot Workflows and what can they do?
+- Which chat platforms does LangBot support?

@@ -25,8 +25,8 @@
 
 <a href="https://langbot.app">官网</a> ｜
 <a href="https://langbot.app/docs/zh/insight/guide">文档</a> ｜
-<a href="https://cloud.langbot.app">在线使用</a> ｜
-<a href="https://space.langbot.app/market">扩展市场</a> ｜
+<a href="https://cloud.langbot.app?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=signup&amp;utm_content=readme_cn_cloud">在线使用</a> ｜
+<a href="https://space.langbot.app/market?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=signup&amp;utm_content=readme_cn_market">扩展市场</a> ｜
 <a href="https://langbot.app/zh/roadmap">路线图</a>
 
 </div>
@@ -54,9 +54,9 @@
 
 ### 在线使用（推荐）
 
-[![Deploy on LangBot Cloud](res/langbot-cloud.svg)](https://cloud.langbot.app)
+[![Deploy on LangBot Cloud](res/langbot-cloud.svg)](https://cloud.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_cn_cloud)
 
-[cloud.langbot.app](https://cloud.langbot.app)
+[cloud.langbot.app](https://cloud.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_cn_cloud)
 
 不用写代码，也不用自己买服务器。免费版可以直接用 LangBot Models，不需要自己准备模型 API Key，QQ 等平台扫码就能绑定。
 
@@ -158,7 +158,7 @@ LangBot 可以接入 OpenAI、Anthropic Claude、Google Gemini、DeepSeek、通�
 - **接上你已经在用的 AI**：模型可以直接选，Dify、Coze、n8n 里搭好的应用也能接进来；把文档导入知识库后，机器人就能按你的资料回答。
 - **固定的活交给工作流**：在工作区里说一句需求，工作区助手会在画布上把流程搭好并试跑，你确认后再启用。
 
-对话能力支持多轮上下文、工具调用、收发图片和文件、流式输出，以及隔离的代码沙箱。所有机器人、处理器（聊天 / Agent / 工作流）和知识库都在 Web 管理后台操作，不用手写配置文件，也可以多人协作管理。需要更多能力时，可以从[扩展市场](https://space.langbot.app/market)安装插件、MCP 工具和 Skills，或者自己开发插件。详细说明见[特性文档](https://langbot.app/docs/zh/insight/features)。
+对话能力支持多轮上下文、工具调用、收发图片和文件、流式输出，以及隔离的代码沙箱。所有机器人、处理器（聊天 / Agent / 工作流）和知识库都在 Web 管理后台操作，不用手写配置文件，也可以多人协作管理。需要更多能力时，可以从[扩展市场](https://space.langbot.app/market?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_cn_market)安装插件、MCP 工具和 Skills，或者自己开发插件。详细说明见[特性文档](https://langbot.app/docs/zh/insight/features)。
 
 ### 用在正式业务
 
@@ -185,7 +185,7 @@ LangBot 可以接入 OpenAI、Anthropic Claude、Google Gemini、DeepSeek、通�
 - 仓库内 `skills/`：[`skills/`](skills/) 目录存放了插件开发、核心开发、端到端测试、部署以及操作 MCP Server 的指南。
 - `AGENTS.md`：仓库根目录提供 [`AGENTS.md`](AGENTS.md)，说明代码结构和开发约定。
 - `llms.txt`：官网发布了面向 AI 助手的指引文件（`https://langbot.app/llms.txt`）。
-- LangBot Space MCP Server：[LangBot Space](https://space.langbot.app) 提供 MCP Server，使用 Personal Access Token 鉴权，方便搜索和查看扩展市场里的插件、MCP 和 Skills。
+- LangBot Space MCP Server：[LangBot Space](https://space.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_cn_space) 提供 MCP Server，使用 Personal Access Token 鉴权，方便搜索和查看扩展市场里的插件、MCP 和 Skills。
 
 ---
 

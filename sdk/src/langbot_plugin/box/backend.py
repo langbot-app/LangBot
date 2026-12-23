@@ -1358,6 +1358,20 @@ class DockerBackend(CLISandboxBackend):
     def __init__(self, logger: logging.Logger):
         super().__init__(logger=logger, command="docker", backend_name="docker")
 
+    async def _probe_availability(self) -> bool:
+        # Docker info starts installed CLI plugins to collect their metadata.
+        # A status check only needs a response from the configured daemon.
+        result = await self._run_command(
+            [self.command, "version", "--format", "{{.Server.Version}}"],
+            timeout_sec=5,
+            check=False,
+        )
+        return (
+            result.return_code == 0
+            and not result.timed_out
+            and result.stdout.strip() not in ("", "<no value>")
+        )
+
     def configure(self, config: dict) -> None:
         raw_value = config.get("cpu_limit_enabled", True)
         if isinstance(raw_value, bool):

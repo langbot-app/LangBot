@@ -1,0 +1,19 @@
+# Can LangBot be deployed on NAS, 1Panel, Baota, or fnOS?
+
+> Yes. LangBot provides dedicated deployment guides for 1Panel, Baota Panel, and fnOS, and can also be deployed on Synology, QNAP, and other NAS devices via Docker Compose.
+
+Yes. LangBot supports mainstream server management panels and NAS systems, with dedicated deployment guides.
+
+## Panel and NAS Deployment Options
+- **1Panel, Baota Panel, and fnOS**: Step-by-step graphical deployment guides are available under the **Panel / NAS** section in the deployment docs.
+- **Other NAS devices (such as Synology and QNAP)**: Any NAS supporting Docker and Docker Compose can run LangBot using the official Docker Compose configuration.
+When deploying, mount the container data directory to a persistent local NAS path and avoid restricted system directories.
+
+## Related Docs
+- 1Panel Deployment
+- Baota Panel Deployment
+- fnOS Deployment
+
+## Related FAQs
+- What server specs are required to deploy LangBot?
+- How do I upgrade LangBot? Will upgrading lose data?

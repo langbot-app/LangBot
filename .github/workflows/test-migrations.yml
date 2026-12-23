@@ -141,10 +141,20 @@ jobs:
             tests/daily/test_postgres_refresh.py --junitxml=postgres-daily.xml
           python tools/verify_junit.py postgres-daily.xml
 
+      - name: Verify workflow and session migrations on PostgreSQL
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.pg_ready.outcome == 'success' }}
+        env: *postgres-test-env
+        run: |
+          uv run --no-sync pytest tests/integration/persistence/test_workflow_migration.py \
+            tests/integration/persistence/test_session_push_migration.py -k postgres \
+            -q --tb=short -rs -o xfail_strict=true --junitxml=workflow-session-migrations.xml
+          python tools/verify_junit.py workflow-session-migrations.xml
       - name: Preserve Daily PostgreSQL receipts
         if: always() && github.event_name != 'pull_request' && steps.daily_pg.outcome != 'skipped'
         uses: actions/upload-artifact@v4
         with:
           name: postgres-daily
-          path: postgres-daily.xml
+          path: |
+            postgres-daily.xml
+            workflow-session-migrations.xml
           if-no-files-found: error

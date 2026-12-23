@@ -66,6 +66,8 @@ RUNTIME_MEMORY_RESERVE_MB_ENV = "LANGBOT_PLUGIN_RUNTIME_MEMORY_RESERVE_MB"
 _DEFAULT_RUNTIME_MEMORY_RESERVE_MB = 2048
 _DEPENDENCY_INSTALL_TIMEOUT_SECONDS = 600
 _DEPENDENCY_INSTALLER_SCHEMA_VERSION = 2
+# Floor for the shared pool worker /tmp tmpfs (nsjail would default to 4 MiB).
+SHARED_WORKER_TMPFS_MIN_MB = 16
 _DEPENDENCY_INSTALL_LOG_NAME = "installer.log"
 _DEPENDENCY_INSTALL_LOG_TAIL_BYTES = 64 * 1024
 _DEPENDENCY_INSTALL_SUMMARY_LINES = 3
@@ -847,9 +849,24 @@ class PluginWorkerLauncher:
             cleaned[cleaned.index("HOME=/home")] = "HOME=/tmp"
         # Pool workers mount no installation-owned /tmp, but the worker handler
         # still needs a writable transfer root (SHARED_WORKER_FILE_STORAGE_DIR).
+        # Size it explicitly: nsjail's --tmpfsmount default is 4 MiB, which
+        # made every host->plugin file transfer above ~4 MiB (knowledge base
+        # files, attachments) fail with ENOSPC. tmpfs pages are charged to the
+        # worker cgroup, so the cap stays below the worker memory limit.
+        policy, _ = self._require_configuration()
         separator = len(cleaned) - 1 - cleaned[::-1].index("--")
-        cleaned[separator:separator] = ["--tmpfsmount", "/tmp"]
+        cleaned[separator:separator] = [
+            "--mount",
+            f"none:/tmp:tmpfs:size={self._shared_pool_tmpfs_bytes(policy)}",
+        ]
         return cleaned
+
+    @staticmethod
+    def _shared_pool_tmpfs_bytes(policy: PluginWorkerPolicy) -> int:
+        """Return the /tmp tmpfs size for a shared pool worker."""
+
+        size_mb = min(policy.max_file_size_mb, max(1, policy.max_memory_mb // 2))
+        return max(SHARED_WORKER_TMPFS_MIN_MB, size_mb) * 1024 * 1024
 
     def create_shared_pool_controller(
         self,

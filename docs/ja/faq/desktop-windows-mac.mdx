@@ -1,0 +1,25 @@
+---
+title: "Windows / macOS で使えますか？デスクトップアプリはありますか？"
+description: "はい。デスクトップ版（LangBot Desktop Beta）が公開されており、Windows x64 および macOS（arm64 / x64）インストーラーを提供しています。CLI や Docker での導入も可能です。"
+---
+
+はい。デスクトップ版の **LangBot Desktop（現在 Beta）** が提供されており、**Windows x64** と **macOS（arm64 / x64）** 向けのインストーラーを [LangBot Desktop ダウンロードページ](https://langbot.app/ja/desktop) から入手できます。
+
+## デスクトップ版とローカルサービス導入の選び方
+
+- **デスクトップ版（LangBot Desktop Beta）**：コマンドラインやコンテナ設定なしで、Windows / macOS の手元の PC ですぐに使い始めたい場合に適しています。
+- **サーバー型の運用や常駐稼働をしたい場合**：従来どおりバックグラウンドサービスとして導入し、ブラウザで `http://localhost:5300` から管理することもできます：
+  - **ワンラインインストール（`lbctl`）**：macOS / Linux はターミナル、Windows は PowerShell から導入でき、自動起動や管理コマンドに対応します。
+  - **Docker Desktop**：Windows / macOS 上の Docker Desktop で公式 Docker Compose を起動できます。
+  - **Python パッケージ / ソース実行**：`uvx langbot@latest` やソースから起動できます（※オプションの Valkey Search は Windows 非対応、Apple Silicon での組み込み SeekDB は macOS 15 以降が必要です）。
+
+## 関連ドキュメント
+
+- [LangBot Desktop ダウンロードページ](https://langbot.app/ja/desktop)
+- [ワンラインインストール](/ja/deploy/langbot/one-line)
+- [Docker デプロイ](/ja/deploy/langbot/docker)
+
+## 関連する質問
+
+- [サーバーやパブリック IP がなくても使えますか？](/ja/faq/no-server-public-ip)
+- [LangBot のデプロイにはどのようなサーバースペックが必要ですか？](/ja/faq/system-requirements)

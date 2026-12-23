@@ -1,11 +1,10 @@
-"""Malformed-file corpus at Core's plugin boundary, not a substitute parser.
-
-Core has no document decoder/chunker in this checkout. These tests establish
-byte preservation, document isolation, failure propagation and ZIP cleanup only.
-"""
+"""Malformed-file handling at the Core boundary and the real LangRAG parser."""
 
 import asyncio
+from pathlib import Path
 import socket
+import subprocess
+import sys
 from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -168,4 +167,31 @@ async def test_zip_edge_documents_preserve_distinct_bytes():
 
 
 def test_real_document_parser_and_chunker_acceptance_requires_plugin_sources():
-    pytest.skip('No plugins/KnowledgeEngine or document parser/chunker implementation in this candidate checkout')
+    # Isolate the plugin's top-level components package from other installed plugins.
+    plugin = Path(__file__).resolve().parents[3] / 'plugins' / 'KnowledgeEngine' / 'LangRAG'
+    subprocess.run(
+        [
+            sys.executable,
+            '-c',
+            """
+import asyncio
+from components.knowledge_engine.parser import FileParser
+from components.knowledge_engine.chunker import chunk_text
+
+async def check():
+    parser = FileParser()
+    inputs = ['北京Alpha' * 60, '東京Beta' * 50]
+    texts = await asyncio.gather(*(parser.parse(s.encode('utf-16'), 'same.txt') for s in inputs))
+    assert texts == inputs
+    for text in texts:
+        parts = chunk_text(text, chunk_size=48, chunk_overlap=0)
+        assert len(parts) > 1 and all(0 < len(p) <= 48 for p in parts)
+        assert ''.join(parts) == text
+
+asyncio.run(check())
+""",
+        ],
+        cwd=plugin,
+        timeout=30,
+        check=True,
+    )

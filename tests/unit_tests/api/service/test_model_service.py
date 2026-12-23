@@ -302,7 +302,7 @@ class TestSerializeLLMModel:
             model_mgr=SimpleNamespace(llm_model_dict={('workspace', model.uuid): runtime_model}),
         )
 
-        serialized = _serialize_llm_model(ap, model)
+        serialized = _serialize_llm_model(ap, model, {model.uuid: runtime_model})
 
         assert serialized['reasoning_config'] == {'level': 'high'}
         assert serialized['reasoning_capabilities'] == capabilities
@@ -1524,7 +1524,7 @@ class TestModelSecretRoundtrip:
         }
 
 
-def test_llm_model_list_resolves_runtime_capabilities_without_scanning_other_workspaces():
+async def test_llm_model_list_resolves_runtime_capabilities_without_scanning_other_workspaces():
     from langbot.pkg.api.http.service.model import _runtime_llm_models_by_uuid
     from langbot.pkg.provider.modelmgr.modelmgr import ModelManager
 
@@ -1539,6 +1539,6 @@ def test_llm_model_list_resolves_runtime_capabilities_without_scanning_other_wor
     model_mgr._cache_set(model_mgr.llm_model_dict, ('inst', 'ws-a', 2, 'm1'), new)
     model_mgr._cache_set(model_mgr.llm_model_dict, ('inst', 'ws-b', 1, 'm2'), other)
 
-    assert model_mgr.runtime_llm_models_for_workspace('ws-a') == {'m1': new}
-    assert model_mgr.runtime_llm_models_for_workspace('ws-c') == {}
-    assert _runtime_llm_models_by_uuid(SimpleNamespace(model_mgr=model_mgr), 'ws-b') == {'m2': other}
+    assert await model_mgr.runtime_llm_models_for_workspace('ws-a') == {'m1': new}
+    assert await model_mgr.runtime_llm_models_for_workspace('ws-c') == {}
+    assert await _runtime_llm_models_by_uuid(SimpleNamespace(model_mgr=model_mgr), 'ws-b') == {'m2': other}

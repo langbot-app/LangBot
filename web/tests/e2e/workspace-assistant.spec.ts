@@ -921,7 +921,9 @@ test('setup login starts the existing LangBot Account authorization flow', async
     'Bearer playwright-token',
   );
   expect(authorization.headers()['x-workspace-id']).toBeUndefined();
-  await expect(page).toHaveURL(authorizationUrl);
+  await expect(page).toHaveURL(
+    `${authorizationUrl}&utm_source=local_webui&utm_medium=app&utm_campaign=signup&utm_content=assistant`,
+  );
 });
 
 test('switches conversations, restores background progress after reload and stops only the selected task', async ({
@@ -2785,7 +2787,7 @@ test('running out of LangBot credits offers the owner a top-up, model settings a
   await expect(notice.getByText(/Top up to continue/)).toBeVisible();
   await expect(notice.getByRole('link', { name: 'Top up' })).toHaveAttribute(
     'href',
-    'https://space.langbot.app/profile?tab=billing',
+    'https://space.langbot.app/profile?tab=billing&utm_source=local_webui&utm_medium=app&utm_campaign=signup&utm_content=assistant_billing',
   );
   if (process.env.QUOTA_SHOTS)
     await assistant.screenshot({

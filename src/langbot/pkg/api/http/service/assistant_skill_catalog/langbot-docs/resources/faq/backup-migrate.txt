@@ -1,0 +1,22 @@
+# How do I back up and migrate LangBot to a new server?
+
+> Back up your instance data/ directory (and any external database or Docker volumes), then restore it to a fresh LangBot installation on the new server.
+
+All persistent LangBot state lives in your instance data directory (plus any external databases or object storage you configured).
+
+## What to Back Up
+- **Instance `data/` directory**: Stores `data/config.yaml`, local databases, knowledge base files, and plugin state. If you use `lbctl`, automatic pre-upgrade backups are stored in `backups/` alongside the data directory.
+- **External services (if configured)**: If you use an external PostgreSQL, Qdrant/Milvus vector store, or S3 storage, back those up separately using their standard tools.
+
+## Migrating to a New Server
+1. Stop LangBot on the old server and archive the `data/` directory (and your `docker-compose.yaml` / mounted volumes if using Docker).
+2. Install LangBot on the new server, restore the `data/` directory to the new instance path, and start the service.
+
+## Related Docs
+- Manage LangBot with lbctl
+- Docker Deployment
+- Configuration Settings
+
+## Related FAQs
+- How do I upgrade LangBot? Will upgrading lose data?
+- Where is LangBot data stored? Are chat logs private?

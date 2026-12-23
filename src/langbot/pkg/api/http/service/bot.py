@@ -1291,10 +1291,12 @@ class BotService:
         if persistence_bot is None:
             raise WorkspaceNotFoundError('Bot not found')
 
-        adapter_runtime_values = {}
+        adapter_runtime_values = {'status': None, 'last_error': None}
 
         runtime_bot = await self.ap.platform_mgr.get_bot_by_uuid(context, bot_uuid)
         if runtime_bot is not None:
+            adapter_runtime_values['status'] = runtime_bot.adapter_status
+            adapter_runtime_values['last_error'] = runtime_bot.last_adapter_error
             adapter_runtime_values['bot_account_id'] = runtime_bot.adapter.bot_account_id
 
         # Webhook URL for adapters that declare a generated webhook config item.

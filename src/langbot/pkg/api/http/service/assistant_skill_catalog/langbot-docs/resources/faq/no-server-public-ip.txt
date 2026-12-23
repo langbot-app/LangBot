@@ -1,0 +1,21 @@
+# Can I use LangBot without a server or public IP?
+
+> Yes. Use managed LangBot Cloud, or run LangBot on your local PC for platforms that do not require a public IP such as Telegram, Discord, Lark long-connection, DingTalk Stream, and personal WeChat.
+
+Yes. You can use LangBot without a cloud server or public IP, depending on your deployment mode and target messaging platforms.
+
+## Option 1: Use LangBot Cloud (Easiest)
+Use LangBot Cloud (https://cloud.langbot.app) directly. It provides managed hosting, a domain, and HTTPS callback URLs out of the box—no server, public IP, or SSL certificate required.
+
+## Option 2: Run Locally + Long-Connection / Polling Platforms
+If you run LangBot on your own Windows/macOS computer or an intranet machine, platforms that do not require a public Webhook callback work directly:
+- Telegram, Discord, Slack (Socket Mode), Lark long-connection, DingTalk Stream mode, WeCom Smart Bot (long-connection), personal WeChat QR assistant, and QQ OneBot clients.
+Platforms that require a public Webhook URL (such as WeChat Official Account or WeCom internal app) require a public endpoint or tunneling if self-hosted.
+
+## Related Docs
+- Quickstart Guide
+- Bots & Platforms Overview
+
+## Related FAQs
+- What is the difference between LangBot Cloud and self-hosting?
+- Does LangBot run on Windows or macOS? Is there a desktop app?

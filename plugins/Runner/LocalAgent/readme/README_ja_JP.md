@@ -9,7 +9,7 @@
 ## パッケージ情報
 
 - **Runner ID**: `plugin:langbot-team/LocalAgent/default`
-- **バージョン**: `0.2.22`
+- **バージョン**: `0.2.23`
 - **リポジトリ**: [https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/LocalAgent](https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/LocalAgent)
 
 ## 主な機能

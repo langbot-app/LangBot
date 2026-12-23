@@ -1,0 +1,25 @@
+---
+title: "LangBot 的数据存在哪里？聊天记录安全吗？"
+description: "自部署版将配置、数据库与知识库文件保存在本地实例目录或你自己的数据库中，可关闭产品遥测；消息内容会按你的配置发送给所选大模型和平台。"
+---
+
+在自部署模式下，LangBot 的配置、对话历史、知识库文档和插件数据都保存在你自己的服务器或本机数据目录中，不会自动把聊天正文上传到 LangBot 官方。
+
+## 自部署数据存储位置
+
+- **本地数据目录**：原生或 Docker 部署默认保存在实例的 `data/` 目录（含配置文件与 SQLite/向量库数据），也可配置为外接 PostgreSQL、Qdrant、Milvus 等数据库。
+- **大模型与平台链路**：机器人回复时，消息文本会发送给你配置的大模型供应商和对应聊天平台；如果重视隐私，可以接入本地 Ollama 模型。
+
+## 关于产品遥测
+
+LangBot 默认开启用于改进稳定性的执行遥测（不主动采集消息正文、提示词和模型回复），你可以在配置中将 `space.disable_telemetry` 设为 `true` 完全关闭。
+
+## 相关文档
+
+- [数据收集政策](/zh/insight/data-collection-policy)
+- [系统配置说明](/zh/deploy/settings)
+
+## 相关问题
+
+- [LangBot Cloud 和自部署有什么区别？该选哪个？](/zh/faq/cloud-vs-self-hosted)
+- [怎么备份 LangBot 数据并迁移到新服务器？](/zh/faq/backup-migrate)

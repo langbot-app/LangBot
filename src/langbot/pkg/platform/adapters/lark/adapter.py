@@ -5,6 +5,8 @@ from langbot.pkg.i18n.adapters import adapter_t, localized_adapter
 from langbot.pkg.platform.sources.lark import (
     LarkAdapter as LegacyLarkAdapter,
     NonBlockingLarkWSClient,
+    bind_lark_runtime,
+    connect_lark_ws,
 )
 
 import threading
@@ -57,7 +59,6 @@ from lark_oapi.api.im.v1 import (
     ReplyMessageRequestBody,
     ReplyMessageResponse,
 )
-import lark_oapi.ws.exception
 import pydantic
 import quart
 
@@ -129,6 +130,8 @@ class LarkAdapter(LarkAPIMixin, abstract_platform_adapter.AbstractPlatformAdapte
     threadsafe_event_futures: set[typing.Any] = pydantic.Field(default_factory=set, exclude=True)
     threadsafe_event_lock: typing.Any = pydantic.Field(default_factory=threading.Lock, exclude=True)
     _MAX_INBOUND_EVENTS: typing.ClassVar[int] = 100
+    _MAX_MESSAGE_CACHE_SIZE: typing.ClassVar[int] = 512
+    _MAX_METADATA_CACHE_SIZE: typing.ClassVar[int] = 2048
     config: dict
     lark_tenant_key: str = pydantic.Field(exclude=True, default='')
     app_ticket: str | None = None
@@ -941,7 +944,13 @@ class LarkAdapter(LarkAPIMixin, abstract_platform_adapter.AbstractPlatformAdapte
     def _webhook_header(self, data: dict):
         return type('LarkWebhookHeader', (), data.get('header', {}))()
 
-    @localized_adapter
+    @property
+    def startup_returns_when_connected(self) -> bool:
+        return not self.config.get('enable-webhook', False)
+
+    def bind_runtime(self, runtime):
+        bind_lark_runtime(self, runtime)
+
     async def run_async(self):
         self.event_loop = asyncio.get_running_loop()
         if self.config.get('app_type', 'self') != 'isv':
@@ -950,16 +959,7 @@ class LarkAdapter(LarkAPIMixin, abstract_platform_adapter.AbstractPlatformAdapte
             except Exception as exc:
                 await self.logger.warning(f'Lark bot identity lookup failed; will retry on incoming message: {exc}')
         if not self.config.get('enable-webhook', False):
-            try:
-                await self.bot._connect()
-            except lark_oapi.ws.exception.ClientException:
-                raise
-            except Exception:
-                await self.bot._disconnect()
-                if self.bot._auto_reconnect:
-                    await self.bot._reconnect()
-                else:
-                    raise
+            await connect_lark_ws(self.bot)
         else:
             while True:
                 await asyncio.sleep(1)
@@ -1098,16 +1098,20 @@ class LarkAdapter(LarkAPIMixin, abstract_platform_adapter.AbstractPlatformAdapte
         try:
             tenant_key = getattr(getattr(event, 'header', None), 'tenant_key', None)
             open_id = await self._get_bot_open_id(tenant_key if self.config.get('app_type', 'self') == 'isv' else None)
-            if platform_events.FriendMessage in self.listeners or platform_events.GroupMessage in self.listeners:
-                legacy_event = await self.event_converter.target2legacy(event, self.api_client)
-                self._normalize_bot_mention(legacy_event, open_id)
-                if legacy_event and type(legacy_event) in self.listeners:
-                    await self.listeners[type(legacy_event)](legacy_event, self)
             eba_event = await self.event_converter.target2yiri(event, self.api_client)
+            if not eba_event:
+                return
             self._normalize_bot_mention(eba_event, open_id)
-            if eba_event:
-                self._cache_event(eba_event)
-                await self._dispatch_eba_event(eba_event)
+            if platform_events.FriendMessage in self.listeners or platform_events.GroupMessage in self.listeners:
+                legacy_event = eba_event.to_legacy_event()
+                if legacy_event and type(legacy_event) in self.listeners:
+                    # Isolate list mutations on the legacy chain without duplicating media payloads.
+                    legacy_event = legacy_event.model_copy(
+                        update={'message_chain': platform_message.MessageChain(list(eba_event.message_chain))}
+                    )
+                    await self.listeners[type(legacy_event)](legacy_event, self)
+            self._cache_event(eba_event)
+            await self._dispatch_eba_event(eba_event)
         except Exception:
             await self.logger.error(f'Error in lark message event: {traceback.format_exc()}')
 
@@ -1118,19 +1122,86 @@ class LarkAdapter(LarkAPIMixin, abstract_platform_adapter.AbstractPlatformAdapte
                 await callback(event, self)
                 return
 
+    @classmethod
+    def _strip_chain_inline_media(
+        cls,
+        chain: platform_message.MessageChain,
+    ) -> tuple[platform_message.MessageChain, bool]:
+        """Return a chain with inline base64 media payloads cleared for bounded caching."""
+        changed = False
+        new_components: list[platform_message.MessageComponent] = []
+        for component in chain:
+            if isinstance(component, (platform_message.Image, platform_message.Voice, platform_message.File)):
+                if getattr(component, 'base64', None):
+                    new_components.append(component.model_copy(update={'base64': None}))
+                    changed = True
+                else:
+                    new_components.append(component)
+            elif isinstance(component, platform_message.Quote) and component.origin:
+                stripped_origin, origin_changed = cls._strip_chain_inline_media(component.origin)
+                if origin_changed:
+                    new_components.append(component.model_copy(update={'origin': stripped_origin}))
+                    changed = True
+                else:
+                    new_components.append(component)
+            elif isinstance(component, platform_message.Forward) and component.node_list:
+                nodes_changed = False
+                new_nodes = []
+                for node in component.node_list:
+                    if node.message_chain:
+                        stripped_node_chain, node_changed = cls._strip_chain_inline_media(node.message_chain)
+                        if node_changed:
+                            new_nodes.append(node.model_copy(update={'message_chain': stripped_node_chain}))
+                            nodes_changed = True
+                        else:
+                            new_nodes.append(node)
+                    else:
+                        new_nodes.append(node)
+                if nodes_changed:
+                    new_components.append(component.model_copy(update={'node_list': new_nodes}))
+                    changed = True
+                else:
+                    new_components.append(component)
+            else:
+                new_components.append(component)
+        if not changed:
+            return chain, False
+        return platform_message.MessageChain(new_components), True
+
+    @classmethod
+    def _strip_inline_media_for_cache(
+        cls,
+        event: platform_events.MessageReceivedEvent,
+    ) -> platform_events.MessageReceivedEvent:
+        """Build a lightweight cached event copy without retaining multi-MB base64 blobs."""
+        stripped_chain, changed = cls._strip_chain_inline_media(event.message_chain)
+        if not changed:
+            return event
+        return event.model_copy(update={'message_chain': stripped_chain})
+
+    def _store_cached_message(self, event: platform_events.MessageReceivedEvent) -> None:
+        key = str(event.message_id)
+        self._message_cache.pop(key, None)
+        self._message_cache[key] = self._strip_inline_media_for_cache(event)
+        while len(self._message_cache) > self._MAX_MESSAGE_CACHE_SIZE:
+            self._message_cache.pop(next(iter(self._message_cache)), None)
+
     def _cache_event(self, event: platform_events.Event):
         if not isinstance(event, platform_events.MessageReceivedEvent):
             return
-        self._message_cache[str(event.message_id)] = event
-        self._user_cache[str(event.sender.id)] = event.sender
+        self._store_cached_message(event)
+        user_key = str(event.sender.id)
+        self._user_cache.pop(user_key, None)
+        self._user_cache[user_key] = event.sender
         if event.group:
-            self._group_cache[str(event.group.id)] = event.group
+            group_key = str(event.group.id)
+            self._group_cache.pop(group_key, None)
+            self._group_cache[group_key] = event.group
         for cache in (
-            self._message_cache,
             self._user_cache,
             self._group_cache,
         ):
-            while len(cache) > 4096:
+            while len(cache) > self._MAX_METADATA_CACHE_SIZE:
                 cache.pop(next(iter(cache)), None)
 
     def _handle_card_action_sync(self, event):
