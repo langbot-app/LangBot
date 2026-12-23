@@ -166,3 +166,24 @@ async def test_sync_collapses_agent_reply_stream_update_and_finish():
         await streams.close()
 
     assert texts(await run_sync(adapter, listener)) == ['echo: plain hello']
+
+
+async def test_same_session_replies_stay_with_their_request():
+    adapter = make_adapter()
+    adapter._enqueue_callback = AsyncMock()
+    pushed, pushed_id = inbound(adapter)
+
+    def chain(text):
+        return message.MessageChain([message.Plain(text=text)])
+
+    async def listener(event, live):
+        assert event._langbot_standalone_turn
+        await live.reply_message(pushed.to_legacy_event(), chain('async'))
+        await live.send_message('group', 's-1', chain('other group'))
+        legacy = event.to_legacy_event()
+        legacy.message_chain = chain('rewritten')
+        await live.reply_message(legacy, chain('sync'))
+
+    assert texts(await run_sync(adapter, listener)) == ['sync']
+    assert [call.args[1]['reply_to'] for call in adapter._enqueue_callback.await_args_list] == [pushed_id, '']
+    assert not adapter._sync_targets

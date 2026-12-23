@@ -16,6 +16,8 @@ Open the [Discord Developer Portal](https://discord.com/developers/applications)
 
 Create a bot using the new **Discord** adapter (`discord-omni`). Enter the Client ID and token and save.
 
+Long replies are sent as multiple Discord messages. Flag emoji stay intact when a message reaches the length limit.
+
 Configure event processing next:
 
 - **Chat**: add a received-message rule and bind `message.received` to a Chat with a configured model. Configure **Trigger conditions** on the bot's event route to limit messages by text, session type, or message elements. Route conditions only choose the processor; the group response rules in the bot message policy apply to every route (off by default on existing bots). An unconditional route hands every received message to its processor. The mention-element condition matches an @ mention, not necessarily the bot.
