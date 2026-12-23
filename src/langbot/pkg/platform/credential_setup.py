@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
-import importlib
 import logging
 import os
 import re
@@ -212,6 +211,13 @@ class CredentialSetupError(RuntimeError):
         super().__init__(message)
 
 
+def _load_lark_registration():
+    import lark_oapi
+    from lark_oapi.scene.registration.errors import AppAccessDeniedError, AppExpiredError
+
+    return lark_oapi, AppAccessDeniedError, AppExpiredError
+
+
 class CredentialSetupService:
     def __init__(self, ap):
         self.ap = ap
@@ -235,8 +241,7 @@ class CredentialSetupService:
             import time
 
             # The first import of the SDK takes seconds.
-            lark = await importutil.import_off_loop(importlib.import_module, 'lark_oapi')
-            from lark_oapi.scene.registration.errors import AppAccessDeniedError, AppExpiredError
+            lark, AppAccessDeniedError, AppExpiredError = await importutil.import_off_loop(_load_lark_registration)
 
             _cleanup_expired_sessions()
 

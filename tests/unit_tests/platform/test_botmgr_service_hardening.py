@@ -144,29 +144,6 @@ def import_held_until_finish(service, adapter):
     return importing, finish
 
 
-async def occupy_every_worker(queue_full):
-    """Keep the workers of the default executor busy until ``finish`` is set.
-
-    The returned function waits until an import was queued, or refused if the queue is full too.
-    """
-    executor = BoundedThreadPoolExecutor(max_workers=2, max_pending=1)
-    asyncio.get_running_loop().set_default_executor(executor)
-    finish = threading.Event()
-    slots = executor.max_workers + (executor.max_pending if queue_full else 0)
-    jobs = asyncio.gather(*(asyncio.to_thread(finish.wait, 5) for _ in range(slots)))
-
-    async def until(reached):
-        async with asyncio.timeout(5):
-            while not reached(executor.snapshot()):
-                await asyncio.sleep(0.001)
-
-    async def import_waits():
-        await until(lambda state: state['global_rejected_total' if queue_full else 'pending'])
-
-    await until(lambda state: state['inflight'] == slots and state['running'] == executor.max_workers)
-    return import_waits, finish, jobs
-
-
 async def until_saved(service, bot_uuid, reached):
     """Wait until a change is in the database; applying it may still wait for an import."""
     async with asyncio.timeout(5):
@@ -174,25 +151,45 @@ async def until_saved(service, bot_uuid, reached):
             await asyncio.sleep(0.01)
 
 
-async def test_saved_bot_starts_when_its_client_leaves_during_the_first_sdk_import(service):
+def observe_import_waiters(manager, monkeypatch, adapter, count):
+    """Signal when distinct starts have reached the import, without polling or sleeping."""
+    prepare = manager.prepare_adapter
+    waiting = asyncio.Event()
+    waiters = set()
+
+    async def observe(name):
+        if name == adapter:
+            waiters.add(asyncio.current_task())
+            if len(waiters) == count:
+                waiting.set()
+        return await prepare(name)
+
+    monkeypatch.setattr(manager, 'prepare_adapter', observe)
+    return waiting
+
+
+async def test_saved_bot_starts_when_its_client_leaves_during_the_first_sdk_import(service, monkeypatch):
     manager = service.ap.platform_mgr
-    # Two workers allow one import at a time, and it goes on without its client.
-    executor = BoundedThreadPoolExecutor(max_workers=2)
-    asyncio.get_running_loop().set_default_executor(executor)
     importing, finish = import_held_until_finish(service, 'probe')
+    component = manager.get_available_adapter_manifest_by_name('probe')
+    load = Mock(wraps=component.get_python_component_class)
+    component.get_python_component_class = load
     creating = asyncio.create_task(create(service, enabled=True))
     await asyncio.wait_for(importing.wait(), timeout=5)
-    creating.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await creating
-    await asyncio.sleep(0.05)
-    finish.set()
+    recovery = observe_import_waiters(manager, monkeypatch, 'probe', 1)
+    try:
+        creating.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await creating
+        await asyncio.wait_for(recovery.wait(), timeout=3)
+    finally:
+        finish.set()
     await service.ap.task_mgr.wait_all()
 
     (saved,) = await service.get_bots(OWNER)
     runtime = await manager.get_bot_by_uuid(OWNER, saved['uuid'])
     runtime.adapter.run_async.assert_awaited_once_with()
-    assert executor.snapshot()['rejected_total'] == 0
+    load.assert_called_once_with()
 
 
 @pytest.mark.parametrize('change', ['delete', 'disable'])
@@ -335,37 +332,67 @@ async def test_bot_does_not_start_when_the_shutdown_begins_during_its_load(servi
     assert manager.bots == []
 
 
-@pytest.mark.parametrize('queue_full', [True, False], ids=['queue_full', 'queued'])
-async def test_disabled_bot_does_not_import_its_sdk_after_waiting_for_a_worker(service, queue_full):
+@pytest.mark.parametrize('queue_full', [False, True], ids=['workers_busy', 'queue_full'])
+async def test_cold_adapter_does_not_compete_with_default_executor_jobs(service, queue_full):
     manager = service.ap.platform_mgr
     load = Mock(return_value=ProbeAdapter)
     manager.adapter_components = [
+        SimpleNamespace(metadata=SimpleNamespace(name='cold'), get_python_component_class=load)
+    ]
+    executor = BoundedThreadPoolExecutor(max_workers=2, max_pending=1)
+    asyncio.get_running_loop().set_default_executor(executor)
+    finish = threading.Event()
+    slots = executor.max_workers + int(queue_full)
+    jobs = asyncio.gather(*(asyncio.to_thread(finish.wait, 10) for _ in range(slots)))
+    try:
+        async with asyncio.timeout(5):
+            while executor.snapshot()['running'] < executor.max_workers or executor.snapshot()['inflight'] < slots:
+                await asyncio.sleep(0.001)
+            bot_id = await service.create_bot(
+                OWNER, {'name': 'Cold', 'adapter': 'cold', 'adapter_config': {}, 'enable': True}
+            )
+            runtime = await manager.get_bot_by_uuid(OWNER, bot_id)
+            await runtime.task_wrapper.task
+            runtime.adapter.run_async.assert_awaited_once_with()
+            load.assert_called_once_with()
+            assert executor.snapshot()['submitted_total'] == slots
+            assert executor.snapshot()['rejected_total'] == 0
+    finally:
+        finish.set()
+        await jobs
+
+
+@pytest.mark.parametrize('second_enabled', [False, True])
+async def test_waiting_starts_recheck_their_own_bot_before_importing(service, monkeypatch, second_enabled):
+    manager = service.ap.platform_mgr
+    importing, finish = import_held_until_finish(service, 'busy')
+    load = Mock(return_value=ProbeAdapter)
+    manager.adapter_components.append(
         SimpleNamespace(metadata=SimpleNamespace(name='shared'), get_python_component_class=load)
-    ]
-    disabled, needed = [
+    )
+    first, second = [
         await service.create_bot(OWNER, {'adapter': 'shared', 'name': name, 'adapter_config': {}, 'enable': False})
-        for name in ('Disabled', 'Needed')
+        for name in ('First', 'Second')
     ]
-    import_waits, finish, jobs = await occupy_every_worker(queue_full)
+    waiting = observe_import_waiters(manager, monkeypatch, 'shared', 2)
+    busy = asyncio.create_task(
+        service.create_bot(OWNER, {'name': 'Busy', 'adapter': 'busy', 'adapter_config': {}, 'enable': True})
+    )
+    await asyncio.wait_for(importing.wait(), 5)
+    starts = [asyncio.create_task(service.update_bot(OWNER, key, {'enable': True})) for key in (first, second)]
+    try:
+        await asyncio.wait_for(waiting.wait(), 3)
+        await service.update_bot(OWNER, first, {'enable': False})
+        if not second_enabled:
+            await service.delete_bot(OWNER, second)
+        load.assert_not_called()
+    finally:
+        finish.set()
+        await asyncio.gather(busy, *starts)
 
-    enabling = asyncio.create_task(service.update_bot(OWNER, disabled, {'enable': True}))
-    await import_waits()
-    await service.update_bot(OWNER, disabled, {'enable': False})
-    finish.set()
-    await asyncio.gather(enabling, jobs)
-    load.assert_not_called()
-    assert await manager.get_bot_by_uuid(OWNER, disabled) is None
-
-    # Another Bot that waits for the same SDK still gets it.
-    import_waits, finish, jobs = await occupy_every_worker(queue_full)
-    enabling = [asyncio.create_task(service.update_bot(OWNER, bot, {'enable': True})) for bot in (disabled, needed)]
-    await import_waits()
-    await service.update_bot(OWNER, disabled, {'enable': False})
-    finish.set()
-    await asyncio.gather(*enabling, jobs)
-    load.assert_called_once()
-    assert await manager.get_bot_by_uuid(OWNER, disabled) is None
-    assert await manager.get_bot_by_uuid(OWNER, needed) is not None
+    assert await manager.get_bot_by_uuid(OWNER, first) is None
+    assert (await manager.get_bot_by_uuid(OWNER, second) is not None) == second_enabled
+    assert load.call_count == int(second_enabled)
 
 
 @pytest.mark.parametrize('waits_for', ['import', 'stop'])

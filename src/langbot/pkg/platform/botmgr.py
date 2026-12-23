@@ -23,6 +23,8 @@ import time
 import traceback
 import typing
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+
 import sqlalchemy
 
 from ..core import app, entities as core_entities, taskmgr
@@ -55,7 +57,7 @@ from ..workspace.errors import WorkspaceInvariantError
 from .logger import EventLogger
 from ..plugin.message_received import message_received_event
 from ..message_policy import schema as policy_schema
-from ..utils import bounded_executor, constants, importutil
+from ..utils import constants, importutil
 from .adapter_names import canonical_adapter_name
 from .command_registration import PlatformCommandEvent, PlatformCommandRegistrar
 
@@ -3483,12 +3485,10 @@ class PlatformManager:
         self._scope_generations: dict[tuple[str, str], int] = {}
         self._proxy_last_accessed: dict[str, float] = {}
         self._runtime_mutation_lock = asyncio.Lock()
-        # The adapter whose platform SDK is being imported, and the task that imports it.
+        # Submit at most one cold import. Other starts wait on Core, outside
+        # the runtime lock, so they can recheck their Bot before submitting.
+        self._import_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix='langbot-adapter')
         self._adapter_import: tuple[str, asyncio.Task[None]] | None = None
-        # Whether a start has asked for that adapter since a Bot was last changed, and the
-        # future that the next change resolves: every waiting start then reads its Bot again.
-        self._adapter_requested = False
-        self._bot_changed: asyncio.Future[None] | None = None
         self._stopping = False
 
     @staticmethod
@@ -3639,41 +3639,29 @@ class PlatformManager:
         self._scope_generations[scope] = context.placement_generation
 
     async def prepare_adapter(self, adapter: str) -> bool:
-        """Return whether ``adapter`` is imported, after waiting for at most one attempt.
-
-        The first import of a platform SDK takes seconds, so it runs in a worker thread,
-        one SDK at a time. The wait also ends if the worker queue is full, or when a Bot is
-        changed or deleted. After a wait the result is False: the caller should check that it
-        still needs the adapter before it asks again. An import that is still queued keeps
-        its place, and it is skipped if nobody has asked again when a worker gets to it.
-        """
+        """Return False after waiting so the caller rechecks the saved Bot."""
         adapter = canonical_adapter_name(adapter)
         if adapter in self.adapter_dict or self._stopping:
             return True
         if self._adapter_import is None:
-            # A task of its own: the thread goes on when the caller is cancelled, and
-            # whoever asks next should find this import instead of starting it again.
-            self._adapter_import = adapter, asyncio.create_task(self._import_cold_adapter(adapter))
-            self._adapter_import[1].add_done_callback(self._adapter_import_done)
+            task = asyncio.create_task(self._import_cold_adapter(adapter))
+            self._adapter_import = adapter, task
+            task.add_done_callback(self._adapter_import_done)
+
+        # Cancelling a request must not cancel a shared import. Only callers
+        # asking for this platform should see its import error.
         importing, task = self._adapter_import
-        if importing == adapter:
-            self._adapter_requested = True
-        if self._bot_changed is None:
-            self._bot_changed = asyncio.get_running_loop().create_future()
-        await asyncio.wait({task, self._bot_changed}, return_when=asyncio.FIRST_COMPLETED)
-        if importing == adapter and task.done() and not task.cancelled():
+        await asyncio.wait({task})
+        if importing == adapter and not task.cancelled():
             task.result()
         return False
 
     async def _import_cold_adapter(self, adapter: str) -> None:
-        def load() -> None:
-            if self._adapter_requested:
-                self._get_adapter_class(adapter)
-
-        try:
-            await importutil.import_off_loop(load, wait_for_worker=False)
-        except bounded_executor.BlockingWorkCapacityError:
-            await asyncio.sleep(0.05)
+        component = self._require_adapter_component(adapter)
+        # Publish only successful results on Core. Constructors and listeners also belong there.
+        self.adapter_dict[adapter] = await importutil.import_off_loop(
+            component.get_python_component_class, executor=self._import_worker
+        )
 
     def _adapter_import_done(self, task: asyncio.Task[None]) -> None:
         self._adapter_import = None
@@ -4125,11 +4113,6 @@ class PlatformManager:
             execution_context.workspace_uuid,
             expected_generation=execution_context.placement_generation,
         )
-        if self._bot_changed is not None:
-            # Starts that wait for an import read their Bots again and ask for what they still need.
-            self._adapter_requested = False
-            self._bot_changed.set_result(None)
-            self._bot_changed = None
         async with self._runtime_mutation_lock:
             await self.ap.workspace_service.get_execution_binding(
                 execution_context.workspace_uuid,
@@ -4147,14 +4130,17 @@ class PlatformManager:
                     await bot.shutdown()
                 self._pop_runtime_bot(key)
 
+    def _require_adapter_component(self, name: str) -> engine.Component:
+        component = self.get_available_adapter_manifest_by_name(name)
+        if component is None:
+            raise platform_errors.AdapterNotFoundError(name)
+        return component
+
     def _get_adapter_class(self, name: str) -> type[abstract_platform_adapter.AbstractMessagePlatformAdapter]:
         name = canonical_adapter_name(name)
         if name not in self.adapter_dict:
-            component = self.get_available_adapter_manifest_by_name(name)
-            if component is None:
-                raise platform_errors.AdapterNotFoundError(name)
-            # Keep unused platform SDKs out of the process until a Bot needs them.
-            self.adapter_dict[name] = component.get_python_component_class()
+            # The built-in WebSocket proxy has no external platform SDK.
+            self.adapter_dict[name] = self._require_adapter_component(name).get_python_component_class()
         return self.adapter_dict[name]
 
     def get_available_adapters_info(self) -> list[dict]:
@@ -4221,8 +4207,9 @@ class PlatformManager:
         # Set before waiting for the lock: a load that gets it later must not start its Bot.
         self._stopping = True
         if self._adapter_import is not None:
-            # The thread can't be stopped, but whoever waits for it can go on.
+            # Stop waiting without joining a thread in the middle of an import.
             self._adapter_import[1].cancel()
+        self._import_worker.shutdown(wait=False, cancel_futures=True)
         async with self._runtime_mutation_lock:
             runtime_bots = [*self.websocket_proxy_bots.values(), *self.bots]
             self.websocket_proxy_bots = {}
