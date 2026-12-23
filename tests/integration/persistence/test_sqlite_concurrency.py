@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import AsyncExitStack
 import sqlite3
 import threading
 from importlib import resources
@@ -27,6 +28,49 @@ async def reset_engine(tmp_path):
     engine = manager.get_engine()
     try:
         yield engine
+    finally:
+        await engine.dispose()
+
+
+async def test_file_sqlite_reuses_workers_across_bursts_without_raising_capacity(reset_engine):
+    engine = reset_engine
+
+    async def burst():
+        async with AsyncExitStack() as stack:
+            connections = [await stack.enter_async_context(engine.connect()) for _ in range(15)]
+            assert engine.pool.checkedout() == 15
+            with pytest.raises(TimeoutError):
+                async with asyncio.timeout(0.1), engine.connect():
+                    pytest.fail('SQLite admitted a sixteenth concurrent checkout')
+            workers = set()
+            for connection in connections:
+                assert (await connection.exec_driver_sql('SELECT 1')).scalar_one() == 1
+                workers.add((await connection.get_raw_connection()).driver_connection)
+            return workers
+
+    async with asyncio.timeout(10):
+        first = await burst()
+        second = await burst()
+    assert len(first) == 15
+    assert len(second - first) == 0
+    assert engine.pool.checkedout() == 0
+    await engine.dispose()
+    assert engine.pool.checkedin() == 0
+
+
+@pytest.mark.parametrize('path', [':memory:', 'file:shared?mode=memory&uri=true'])
+async def test_memory_sqlite_preserves_single_database(path):
+    config = {'database': {'sqlite': {'path': path}}}
+    manager = SQLiteDatabaseManager(SimpleNamespace(instance_config=SimpleNamespace(data=config)))
+    await manager.initialize()
+    engine = manager.get_engine()
+    try:
+        assert isinstance(engine.pool, sa.pool.StaticPool)
+        async with engine.begin() as connection:
+            await connection.exec_driver_sql('CREATE TABLE in_memory (value INTEGER)')
+            await connection.exec_driver_sql('INSERT INTO in_memory VALUES (42)')
+        async with engine.connect() as connection:
+            assert (await connection.exec_driver_sql('SELECT value FROM in_memory')).scalar_one() == 42
     finally:
         await engine.dispose()
 
