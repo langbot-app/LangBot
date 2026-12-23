@@ -121,6 +121,14 @@ best-effort scoped cancellation, and producers explicitly close their iterators.
 The wire timeout bounds idle reads and ACK waits, not arbitrary time spent by
 application code processing a yielded value.
 
+Event and tool calls propagate timeouts and caller cancellation from Core to
+the Runtime and from the Runtime to the active plugin. Each hop sends a
+best-effort `__cancel_action` for its own request sequence and installation
+binding. For a batch, Core uses the first binding and the Runtime uses the
+binding currently being dispatched. Closing a command stream also closes
+the downstream iterators. Cancellation is cooperative and cannot undo
+side effects a handler has already performed.
+
 The runtime protocol is a bidirectional action RPC protocol over stdio or WebSocket. It is implemented by `runtime/io/handler.py` and data models under `entities/io/`.
 
 Core opts into inline JSON decoding and envelope validation for ASCII text

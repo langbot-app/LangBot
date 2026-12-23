@@ -15,12 +15,14 @@ from langbot_plugin.api.proxies.runner import RunnerAPIProxy
 from langbot_plugin.box.actions import LangBotToBoxAction
 from langbot_plugin.box.client import ActionRPCBoxClient
 from langbot_plugin.box.models import BoxSpec
+from langbot_plugin.cli.run.handler import PluginRuntimeHandler
 from langbot_plugin.entities.io.actions.enums import (
     PluginToRuntimeAction,
     RuntimeToLangBotAction,
     RuntimeToPluginAction,
 )
 from langbot_plugin.entities.io.context import ActionContext, InstallationBinding
+from langbot_plugin.entities.io.errors import ActionCallTimeoutError
 from langbot_plugin.runtime.io.handler import ActionResponse, Handler
 from langbot_plugin.runtime.io.handlers import plugin as plugin_handler_module
 from langbot_plugin.runtime.io.handlers.plugin import PluginConnectionHandler
@@ -1384,11 +1386,89 @@ async def test_plugin_handler_lists_commands():
     assert control.calls == [(PluginToRuntimeAction.LIST_COMMANDS, {}, 30)]
 
 
+@pytest.fixture
+async def dispatch_pair():
+    binding = _installation_binding()
+    runtime, manager, _ = _handler(runtime_profile="shared")
+    manager._current_control_binding = lambda: binding
+    runtime.set_shared_pool_bindings(binding.artifact_digest, [binding])
+    plugin = PluginRuntimeHandler(ProtocolConnection(), AsyncMock())
+    plugin._slot_containers[binding.installation_uuid] = SimpleNamespace(
+        binding=binding, plugin_config={}
+    )
+    runtime.conn.send = plugin.conn.incoming.put
+    plugin.conn.send = runtime.conn.incoming.put
+    async with ProtocolSession(runtime), ProtocolSession(plugin):
+        yield runtime, plugin
+
+
+async def test_closing_command_stream_releases_queue_and_cancels_plugin(dispatch_pair):
+    runtime, plugin = dispatch_pair
+    cancelled = asyncio.Event()
+
+    @plugin.action(RuntimeToPluginAction.EXECUTE_COMMAND)
+    async def command(data):
+        yield ActionResponse.success({"text": "started"})
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    stream = runtime.execute_command({})
+    assert await anext(stream) == {"text": "started"}
+    await stream.aclose()
+    assert not runtime.resp_queues
+    await asyncio.wait_for(cancelled.wait(), 2)
+
+
+@pytest.mark.parametrize("operation", ["emit_event", "call_tool", "execute_command"])
+async def test_plugin_timeout_cancels_handler_and_releases_slot(
+    monkeypatch, dispatch_pair, operation
+):
+    runtime, plugin = dispatch_pair
+    monkeypatch.setattr(plugin_handler_module, "LONG_RUNNING_OPERATION_TIMEOUT", 0.2)
+    outcomes = []
+    finished = asyncio.Event()
+
+    @plugin.action(RuntimeToPluginAction.EMIT_EVENT)
+    @plugin.action(RuntimeToPluginAction.CALL_TOOL)
+    async def slow_action(data):
+        try:
+            await asyncio.sleep(0.5)
+            outcomes.append("side effect")
+            return ActionResponse.success({})
+        except asyncio.CancelledError:
+            outcomes.append("cancelled")
+            raise
+        finally:
+            finished.set()
+
+    @plugin.action(RuntimeToPluginAction.EXECUTE_COMMAND)
+    async def command(data):
+        yield await slow_action(data)
+
+    with pytest.raises(ActionCallTimeoutError):
+        if operation == "call_tool":
+            await runtime.call_tool("slow", {}, {}, 1)
+        elif operation == "emit_event":
+            await runtime.emit_event({})
+        else:
+            await anext(runtime.execute_command({}))
+
+    await asyncio.wait_for(finished.wait(), 2)
+    assert outcomes == ["cancelled"]
+    assert not plugin._action_tasks
+    assert not plugin._action_tasks_by_seq
+    assert not runtime.resp_waiters
+    assert not runtime.resp_queues
+
+
 async def test_plugin_connection_handler_peer_call_helpers(monkeypatch):
     handler, _manager, _control = _handler()
     calls = []
 
-    async def fake_call_action(action, data, timeout=15.0):
+    async def fake_call_action(action, data, timeout=15.0, cancel_peer_on_cancel=False):
         calls.append((action, data, timeout))
         return {"action": action.value, "data": data}
 
