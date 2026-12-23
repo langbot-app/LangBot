@@ -97,6 +97,32 @@ INTEGRATION_AREAS = {
 TEST_ROOTS = ('tests/unit_tests', 'tests/integration', 'tests/smoke', 'tests/e2e')
 FULL = (['tests/unit_tests', 'tests/smoke'], ['tests/integration'])
 PYTHON_INPUTS = {'pyproject.toml', 'uv.lock', 'sdk/pyproject.toml', 'sdk/uv.lock', '.python-version', 'pytest.ini'}
+# A receiver observes the real heartbeat window and command/permission delivery.
+# Include these paths on broad PRs even if the change also touches unrelated files.
+RECEIVER_INPUTS = (
+    'src/langbot/pkg/telemetry/',
+    'src/langbot/pkg/command/',
+    'src/langbot/pkg/message_policy/',
+    'src/langbot/pkg/agent/',
+    'src/langbot/pkg/core/',
+    'src/langbot/pkg/pipeline/',
+    'src/langbot/pkg/plugin/',
+    'src/langbot/pkg/platform/adapters/http_bot/',
+    'src/langbot/pkg/api/application/plugin_permissions.py',
+    'src/langbot/pkg/api/http/controller/groups/agents.py',
+    'src/langbot/pkg/api/http/controller/groups/monitoring.py',
+    'src/langbot/pkg/api/http/controller/groups/platform/bots.py',
+    'src/langbot/pkg/api/http/service/monitoring',
+    'src/langbot/pkg/api/http/service/bot',
+    'sdk/src/langbot_plugin/runtime/',
+    'tests/e2e/test_message_policy_telemetry.py',
+    'tests/e2e/conftest.py',
+    'tests/e2e/utils/',
+    'tests/conftest.py',
+    'tools/base/http_bot.py',
+    'tools/ci_startup.py',
+    '.github/workflows/run-tests.yml',
+)
 SCHEDULED_TASK_PATHS = (
     'src/langbot/pkg/schedule/',
     'src/langbot/pkg/persistence/repositories/schedule.py',
@@ -220,6 +246,12 @@ def build_plan():
         }
         for path in paths
     )
+    receiver_changed = heartbeat or any(path.startswith(RECEIVER_INPUTS) for path in paths)
+    # Keep a focused browser or receiver check independent of the unit/coverage job.
+    startup_lanes = ['browser', 'startup'] if full_e2e else (['browser'] if flags['frontend'] else [])
+    sweep = os.environ.get('GITHUB_EVENT_NAME') != 'pull_request' or not paths or not PYTHON_INPUTS.isdisjoint(paths)
+    if (full_e2e and sweep) or (unit and receiver_changed):
+        startup_lanes.extend(['telemetry', 'permissions'])
     box = flags['box'] or flags['sdk'] or flags['compatibility']
     box = box or any(path.startswith('tests/integration/box/') for path in paths)
     scheduled_tasks = (
@@ -237,7 +269,7 @@ def build_plan():
         'api-contracts': unit and os.environ.get('GITHUB_EVENT_NAME') == 'pull_request',
         'postgres-contracts': heartbeat or flags['persistence'] or flags['permissions'] or flags['compatibility'],
         'scheduled-tasks-contracts': scheduled_tasks,
-        'e2e': full_e2e or flags['frontend'],
+        'e2e': bool(startup_lanes),
         'local-agent-contracts': full_e2e,
         'box-integration': box,
     }
@@ -254,7 +286,7 @@ def build_plan():
         'full_unit': full_unit,
         'runtime_contracts': full_unit or any(flags[name] for name in ('sdk', 'permissions', 'box', 'persistence')),
         'full_e2e': full_e2e,
-        'heartbeat_e2e': heartbeat and not full_e2e,
+        'startup_lanes': startup_lanes,
         'unit_targets': targets,
         'integration_targets': [] if plan['integration'] else integration,
     }

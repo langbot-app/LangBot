@@ -66,6 +66,15 @@ exactly one result per test and complete JUnit reports before combining raw
 branch data for the existing line coverage gate. Daily runs each version
 without shards and audits skips in the original per-version reports.
 
+The startup matrix keeps the Runner module and its shared processes on the
+browser worker. Other startup modules run on a separate worker without a web
+build. Five independent receiver tests wait for real telemetry or permission
+events. Full Daily, manual runs, unavailable diffs and relevant PR changes
+run these in two more jobs. See `RECEIVER_INPUTS` in `tools/ci_core_tests.py`.
+New tests default to PR coverage. The gate compares the original collection
+and strict JUnit results across selected jobs and lists any deferred IDs.
+Only the browser job runs the Daily public journeys and scans their logs.
+
 The primary interpreter runs the Core/SDK protocol and Runtime artifact contracts.
 After SDK provenance succeeds, independent selected steps still run after an earlier
 test failure. Each failed step keeps the job red. Scheduled fast integration

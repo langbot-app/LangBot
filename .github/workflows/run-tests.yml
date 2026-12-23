@@ -53,7 +53,7 @@ jobs:
       full_unit: ${{ steps.plan.outputs.full_unit }}
       runtime_contracts: ${{ steps.plan.outputs.runtime_contracts }}
       full_e2e: ${{ steps.plan.outputs.full_e2e }}
-      heartbeat_e2e: ${{ steps.plan.outputs.heartbeat_e2e }}
+      startup_lanes: ${{ steps.plan.outputs.startup_lanes }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -241,15 +241,6 @@ jobs:
             --ignore=tests/integration/skill/test_runtime_artifact_cache.py \
             -q --tb=short -rs --junitxml=focused-integration-results.xml
 
-      - name: Check heartbeat delivery when the full E2E suite is not selected
-        if: >-
-          ${{ !cancelled() && steps.sdk.outcome == 'success' &&
-              matrix.python-version == needs.plan.outputs.primary_python && needs.plan.outputs.heartbeat_e2e == 'true' }}
-        run: |
-          uv run --no-sync pytest tests/e2e/test_message_policy_telemetry.py \
-            -o xfail_strict=true -q --tb=short -rs --junitxml=heartbeat-results.xml
-          python tools/verify_junit.py heartbeat-results.xml
-
       - name: Verify historical Core regressions
         if: github.event_name == 'schedule' && matrix.python-version == needs.plan.outputs.primary_python
         run: python scripts/gates/check_regression_history.py core core-unit-results.xml
@@ -266,7 +257,6 @@ jobs:
             sdk-core-results.xml
             runtime-artifact-results.xml
             focused-integration-results.xml
-            heartbeat-results.xml
           if-no-files-found: warn
 
       - name: Check line coverage threshold
@@ -512,6 +502,10 @@ jobs:
     name: E2E Startup Tests
     runs-on: ubuntu-latest
     timeout-minutes: ${{ inputs.daily_public && 40 || 30 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: ${{ fromJSON(needs.plan.outputs.startup_lanes) }}
 
     steps:
       - name: Checkout code
@@ -533,11 +527,13 @@ jobs:
         run: uv sync --dev --frozen
 
       - name: Install pnpm
+        if: matrix.lane == 'browser'
         uses: pnpm/action-setup@v4
         with:
           version: 8.9.2
 
       - name: Set up Node.js for real-stack browser tests
+        if: matrix.lane == 'browser'
         uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -545,6 +541,7 @@ jobs:
           cache-dependency-path: web/pnpm-lock.yaml
 
       - name: Install frontend dependencies and Chromium
+        if: matrix.lane == 'browser'
         working-directory: web
         run: |
           pnpm install --frozen-lockfile
@@ -552,16 +549,19 @@ jobs:
 
       - name: Build frontend for real-stack browser tests
         id: built
+        if: matrix.lane == 'browser'
         working-directory: web
         run: pnpm build
 
       - name: Run E2E startup tests
         if: needs.plan.outputs.full_e2e == 'true'
+        env:
+          LANE: ${{ matrix.lane }}
         # P0 owns production-image upgrades, Artifact QA runs mixed acceptance,
         # Artifact accelerated soak owns long runs, and Full Daily owns
         # two-Core Artifact persistence.
         run: |
-          uv run --no-sync pytest tests/e2e -m "not local_agent and not p0_image" \
+          uv run --no-sync python -m tools.ci_startup "$LANE" tests/e2e -m "not local_agent and not p0_image" \
             --ignore=tests/e2e/test_external_runners_protocol_e2e.py \
             --ignore=tests/e2e/test_remote_runner_file_delivery.py \
             --ignore=tests/e2e/test_artifact_mixed_acceptance.py \
@@ -580,11 +580,13 @@ jobs:
             -o xfail_strict=true -q --tb=short -rs --junitxml=e2e-results.xml
           python tools/verify_junit.py e2e-results.xml
 
-      - name: Run focused real-stack browser test
+      - name: Run focused browser or receiver tests
         if: needs.plan.outputs.full_e2e != 'true'
+        env:
+          LANE: ${{ matrix.lane }}
+          STARTUP_LANES: ${{ needs.plan.outputs.startup_lanes }}
         run: |
-          uv run --no-sync pytest \
-            tests/e2e/test_runner_plugin_runtime.py::test_chromium_pipeline_save_copy_execute_real_runtime \
+          uv run --no-sync python -m tools.ci_startup "$LANE" --focused \
             -o xfail_strict=true -q --tb=short -rs --junitxml=e2e-results.xml
           python tools/verify_junit.py e2e-results.xml
 
@@ -592,12 +594,15 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-startup-results
-          path: e2e-results.xml
-          if-no-files-found: ignore
+          name: e2e-startup-results-${{ matrix.lane }}
+          path: |
+            e2e-results.xml
+            startup-collection.json
+          overwrite: true
+          if-no-files-found: error
 
       - name: Check user-visible outcomes on the built application
-        if: ${{ !cancelled() && inputs.daily_public && steps.built.outcome == 'success' }}
+        if: ${{ !cancelled() && inputs.daily_public && matrix.lane == 'browser' && steps.built.outcome == 'success' }}
         id: public
         env:
           LANGBOT_KEEP_RUNNER_E2E: '1'
@@ -611,14 +616,14 @@ jobs:
           python tools/verify_junit.py .qa/public/journeys.xml
 
       - name: Check Daily public journey logs
-        if: ${{ !cancelled() && inputs.daily_public && steps.public.outcome != 'skipped' }}
+        if: ${{ !cancelled() && inputs.daily_public && matrix.lane == 'browser' && steps.public.outcome != 'skipped' }}
         run: |
           uv run --no-sync python -m tools.runners.log_scan \
             --input .qa/lang54/runner-runtime-*/*.log --allowlist tools/log_scan_allowlist.yaml \
             --output .qa/public/log-scan
 
       - name: Preserve public journey receipts
-        if: ${{ always() && inputs.daily_public && steps.public.outcome != 'skipped' }}
+        if: ${{ always() && inputs.daily_public && matrix.lane == 'browser' && steps.public.outcome != 'skipped' }}
         uses: actions/upload-artifact@v4
         with:
           name: daily-public-journeys
@@ -855,3 +860,16 @@ jobs:
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
         run: python3 tools/ci_core_tests.py gate | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Download startup results
+        if: needs.e2e.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: e2e-startup-results-*
+          path: .qa/startup
+
+      - name: Check startup cases across all selected lanes
+        if: needs.e2e.result == 'success'
+        env:
+          STARTUP_LANES: ${{ needs.plan.outputs.startup_lanes }}
+        run: python3 -m tools.ci_startup verify | tee -a "$GITHUB_STEP_SUMMARY"

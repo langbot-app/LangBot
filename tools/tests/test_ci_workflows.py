@@ -189,7 +189,6 @@ class CoverageWorkflowTests(unittest.TestCase):
             'Run required Core and SDK protocol contracts',
             'Run Runtime artifact transport',
             'Run focused fast integration tests',
-            'Check heartbeat delivery when the full E2E suite is not selected',
         ):
             with self.subTest(step=name):
                 step = steps[name]
@@ -327,7 +326,10 @@ class CoverageWorkflowTests(unittest.TestCase):
     def test_generic_startup_e2e_leaves_opt_in_cases_to_separate_lanes(self):
         startup = next(step['run'] for step in JOBS['e2e']['steps'] if step.get('name') == 'Run E2E startup tests')
         command = shlex.split(startup)
-        self.assertEqual(command[command.index('-m') + 1], 'not local_agent and not p0_image')
+        self.assertEqual(command[:7], ['uv', 'run', '--no-sync', 'python', '-m', 'tools.ci_startup', '$LANE'])
+        self.assertEqual(command[7:10], ['tests/e2e', '-m', 'not local_agent and not p0_image'])
+        self.assertIn('xfail_strict=true', command)
+        self.assertIn('not test_historical_sdk_proxy_and_message_entities', command)
 
         for module in (
             'test_artifact_mixed_acceptance.py',
@@ -614,7 +616,7 @@ class CoverageWorkflowTests(unittest.TestCase):
             (['web/src/app/page.tsx'], {'FRONTEND'}, True, False),
             (['src/langbot/pkg/box/service.py'], {'CORE', 'BOX', 'SDK', 'PERMISSIONS'}, True, True),
             (['src/langbot/pkg/discover/discover.py'], {'CORE'}, False, False),
-            (['src/langbot/pkg/telemetry/heartbeat.py'], {'CORE'}, False, False),
+            (['src/langbot/pkg/telemetry/heartbeat.py'], {'CORE'}, True, False),
             (['src/langbot/pkg/core/heartbeat.py'], {'CORE', 'SDK'}, True, True),
         ):
             with self.subTest(paths=paths), tempfile.NamedTemporaryFile() as output:
@@ -636,8 +638,8 @@ class CoverageWorkflowTests(unittest.TestCase):
                 self.assertEqual(selection['e2e'], expect_e2e)
                 self.assertEqual(selection['local-agent-contracts'], expect_local_agent)
                 heartbeat = paths[0].endswith('/heartbeat.py')
-                self.assertEqual(json.loads(results['heartbeat_e2e']), heartbeat and not expect_e2e)
                 if heartbeat:
+                    self.assertEqual(json.loads(results['startup_lanes'])[-2:], ['telemetry', 'permissions'])
                     self.assertTrue(selection['postgres-contracts'])
 
     def test_pr_workflows_protect_non_pr_runs_from_cancellation(self):
