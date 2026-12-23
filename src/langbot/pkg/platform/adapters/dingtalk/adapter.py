@@ -10,7 +10,7 @@ import pydantic
 
 from .subscriptions import DingTalkSubscriptionHandler
 
-from langbot.libs.dingtalk_api.api import DingTalkClient, is_stream_card_configured
+from langbot.libs.dingtalk_api.api import DingTalkClient, is_stream_card_configured, resolve_card_template_id
 from langbot.libs.dingtalk_api.dingtalkevent import DingTalkEvent
 import langbot_plugin.api.definition.abstract.platform.adapter as abstract_platform_adapter
 import langbot_plugin.api.definition.abstract.platform.event_logger as abstract_platform_logger
@@ -130,6 +130,7 @@ class DingTalkAdapter(DingTalkAPIMixin, abstract_platform_adapter.AbstractPlatfo
             robot_code=config.get('robot_code', ''),
             markdown_card=config.get('markdown_card', True),
             logger=logger,
+            card_template_id=resolve_card_template_id(config),
         )
         super().__init__(
             config=config,
