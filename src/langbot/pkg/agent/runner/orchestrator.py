@@ -1314,6 +1314,8 @@ class AgentRunOrchestrator:
         query: pipeline_query.Query,
     ) -> bool:
         """Offer an admitted Chat follow-up to the same binding as the original turn."""
+        if (getattr(query, 'variables', None) or {}).get('_standalone_turn'):
+            return False
         plan = self.query_bridge.build_plan(query)
         return await self.try_claim_steering_from_event(
             plan.event, plan.binding, get_query_execution_context(query), query=query, bound_plugins=plan.bound_plugins
