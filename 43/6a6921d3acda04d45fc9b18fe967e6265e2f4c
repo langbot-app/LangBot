@@ -1,0 +1,59 @@
+tools/tests/test_ci_selection.py
+  s_e34f9e031ec474::t_022203e4f1f8aa 318
+tools/ci_core_tests.py
+  s_e34f9e031ec474::t_022203e4f1f8aa 197,234,247-248
+  s_e34f9e031ec474::t_76970ff8cd65d7 99,252-253
+tests/README.md
+  s_e34f9e031ec474::t_6c1878ea22065f 466-472
+tools/tests/test_ci_core_shards.py
+  s_e34f9e031ec474::t_b66e748c0877a3 1-32,34-49,53-55,57-61,63-79
+  s_e34f9e031ec474::t_41dc0f13d96dba 33,50-52,56,62
+  s_e34f9e031ec474::t_beba2c88e248de 80-83
+tools/tests/test_ci_workflows.py
+  s_e34f9e031ec474::t_86a231f0fca6ac 68,71-75,84-85,89,91,98-117,122,125-126,128
+  s_e34f9e031ec474::t_76970ff8cd65d7 90,92-97
+  s_e34f9e031ec474::t_2eb70d5d81e7fc 130-135,144-145,155-160,520,524
+.github/actions/classify-test-changes/classify.py
+  s_e34f9e031ec474::t_022203e4f1f8aa 48
+dev-docs/CROSS_COMPONENT_TESTING.md
+  s_e34f9e031ec474::t_6c1878ea22065f 50,61-67
+  s_e34f9e031ec474::t_cd0d9705254392 68
+.github/workflows/run-tests.yml
+  s_e34f9e031ec474::t_86a231f0fca6ac 144
+  s_e34f9e031ec474::t_e7cfb819692f2b 18,79-80,82,84,87,90-91,96,99,101-102,107-108,111-112,133-143,145-181,183,195-198,847
+  s_e34f9e031ec474::t_76970ff8cd65d7 51,186,194
+tools/ci_core_shards.py
+  s_e34f9e031ec474::t_aca3f36d9a9da6 51-61
+  s_e34f9e031ec474::t_48ba54689a3066 1-16,18-25,28,31,42,45,47-50,62-63,65,67-69,77,79-82,84-93,97-100,114-115,117-119,124,131,134-148
+  s_e34f9e031ec474::t_8bd992939aa8e1 17,26-27,29-30,32-41,43-44,46,64,66,70-76,78,83,94-96,101-113,116,120-121
+  s_e34f9e031ec474::t_75ddd9ba54d735 122-123,125-130,132-133
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "436a6921d3acda04d45fc9b18fe967e6265e2f4c",
+  "prompts": {},
+  "sessions": {
+    "s_e34f9e031ec474": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28d04-eff2-7f73-a005-c8500ede84c2",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_022203e4f1f8aa": 36,
+    "t_41dc0f13d96dba": 36,
+    "t_48ba54689a3066": 36,
+    "t_6c1878ea22065f": 36,
+    "t_75ddd9ba54d735": 36,
+    "t_76970ff8cd65d7": 36,
+    "t_86a231f0fca6ac": 36,
+    "t_8bd992939aa8e1": 36,
+    "t_aca3f36d9a9da6": 36,
+    "t_b66e748c0877a3": 36,
+    "t_e7cfb819692f2b": 36
+  }
+}
