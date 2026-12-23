@@ -303,3 +303,7 @@ This log records implementation choices made while delivering the Workspace arch
   while still preventing legitimate registration growth or a malformed control-plane
   response from causing an unbounded startup allocation, database connection storm, or
   CPU spike.
+
+### Web page bot reply feedback
+
+The browser adapter keeps the stream choice and unique inbound ID on the individual turn. A widget can submit its UUID4 `session_id`, `session_type`, reply `message_id` and `feedback_type` (1 like, 2 dislike, 3 cancel). Core resolves the retained assistant reply in the scoped bot and visitor history. Its inbound ID distinguishes reused bubble numbers after reset. Its monitoring reference stays server-side. Unknown or expired replies return HTTP 404. Older widgets omitting the session retain independent feedback records.
