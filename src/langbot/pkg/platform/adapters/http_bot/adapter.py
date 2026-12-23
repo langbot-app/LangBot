@@ -17,6 +17,7 @@ from .event_converter import received
 
 
 class HttpBotAdapter(HttpTransport, AbstractPlatformAdapter):
+    _sync_targets: dict[str, tuple[str, str]] = pydantic.PrivateAttr(default_factory=dict)
     _activities: dict[tuple[str, str], list[dict]] = pydantic.PrivateAttr(default_factory=dict)
 
     _event_listeners: dict = pydantic.PrivateAttr(default_factory=dict)
@@ -95,7 +96,33 @@ class HttpBotAdapter(HttpTransport, AbstractPlatformAdapter):
             self.bot_uuid,
             activity_events=data.get('activity_events') is True,
         )
+        # The legacy projection keeps this trusted metadata even when a filter
+        # replaces the message chain and removes its Source component.
+        event.source_platform_object['http_bot_message_id'] = message_id
         return event, session_id, session_type, message_id
+
+    @staticmethod
+    def _extract_reply_to(message_source):
+        source = getattr(message_source, 'source_platform_object', None)
+        if isinstance(source, dict) and source.get('http_bot_message_id'):
+            return source['http_bot_message_id']
+        return HttpTransport._extract_reply_to(message_source)
+
+    async def _emit_reply(self, message_source, message, **kwargs):
+        target = self._sync_targets.get(self._extract_session_id(message_source))
+        if target and target[0] != self._extract_reply_to(message_source):
+            # Share callback queues and sequence counters without exposing a
+            # different turn's collector or mutating the live waiter registry.
+            callback = self.model_copy(update={'sync_waiters': {}})
+            return await HttpTransport._emit_reply(callback, message_source, message, **kwargs)
+        return await super()._emit_reply(message_source, message, **kwargs)
+
+    async def send_message(self, target_type, target_id, message):
+        target = self._sync_targets.get(str(target_id))
+        if target and target[1] != target_type:
+            callback = self.model_copy(update={'sync_waiters': {}})
+            return await HttpTransport.send_message(callback, target_type, target_id, message)
+        return await super().send_message(target_type, target_id, message)
 
     @staticmethod
     def _extract_session_id(message_source):
@@ -127,7 +154,7 @@ class HttpBotAdapter(HttpTransport, AbstractPlatformAdapter):
             'timestamp': datetime.now().isoformat(),
         }
         key = (session_id, reply_to)
-        if session_id in self.sync_waiters:
+        if self._sync_targets.get(session_id, (None,))[0] == reply_to:
             # Bound diagnostic storage independently of final reply collection.
             items = self._activities.get(key)
             if items is not None and len(items) < 100:
@@ -140,16 +167,22 @@ class HttpBotAdapter(HttpTransport, AbstractPlatformAdapter):
         return payload
 
     async def _run_sync(self, event, listener, session_id, message_id):
-        if not self._wants_activity(event):
-            return await super()._run_sync(event, listener, session_id, message_id)
+        if session_id in self.sync_waiters:
+            return self._err('duplicate', 'a sync request is already in flight for this session')
+        group = isinstance(event, events.GroupMessage) or getattr(event, 'chat_type', None) == 'group'
+        self._sync_targets[session_id] = (message_id, 'group' if group else 'person')
+        object.__setattr__(event, '_langbot_standalone_turn', True)
+        activity = self._wants_activity(event)
         key = (session_id, message_id)
-        self._activities[key] = []
+        if activity:
+            self._activities[key] = []
         try:
             response, status = await super()._run_sync(event, listener, session_id, message_id)
-            if status == 200:
+            if activity and status == 200:
                 body = await response.get_json()
                 body['data']['activities'] = self._activities[key]
                 response = quart.jsonify(body)
             return response, status
         finally:
             self._activities.pop(key, None)
+            self._sync_targets.pop(session_id, None)

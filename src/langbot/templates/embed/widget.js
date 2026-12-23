@@ -944,15 +944,17 @@
       dislikeBtn.innerHTML = ICON_THUMB_DOWN;
 
       (function (id, lBtn, dBtn) {
-        lBtn.addEventListener("click", function () {
-          submitFeedback(id, 1);
+        function sync() {
           lBtn.classList.toggle("lb-active", state.feedbackState[id] === 1);
-          dBtn.classList.remove("lb-active");
+          dBtn.classList.toggle("lb-active", state.feedbackState[id] === 2);
+        }
+        lBtn.addEventListener("click", function () {
+          submitFeedback(id, 1, sync);
+          sync();
         });
         dBtn.addEventListener("click", function () {
-          submitFeedback(id, 2);
-          dBtn.classList.toggle("lb-active", state.feedbackState[id] === 2);
-          lBtn.classList.remove("lb-active");
+          submitFeedback(id, 2, sync);
+          sync();
         });
       })(msg.id, likeBtn, dislikeBtn);
 
@@ -994,7 +996,7 @@
     return images;
   }
 
-  function submitFeedback(msgId, feedbackType) {
+  function submitFeedback(msgId, feedbackType, onRejected) {
     var prev = state.feedbackState[msgId];
     var actualType = prev === feedbackType ? 3 : feedbackType; // toggle = cancel
     state.feedbackState[msgId] = actualType === 3 ? 0 : actualType;
@@ -1003,11 +1005,25 @@
     if (state.sessionToken)
       headers["Authorization"] = "Bearer " + state.sessionToken;
 
+    // The visitor session lets Core attach the vote to this exact reply, so a
+    // changed or withdrawn vote updates one record instead of adding another.
     fetch(CONFIG.baseUrl + "/api/v1/embed/" + CONFIG.botUuid + "/feedback", {
       method: "POST",
       headers: headers,
-      body: JSON.stringify({ message_id: msgId, feedback_type: actualType }),
-    }).catch(function () {});
+      body: JSON.stringify({
+        session_id: state.sessionId,
+        session_type: CONFIG.sessionType,
+        message_id: msgId,
+        feedback_type: actualType,
+      }),
+    })
+      .then(function (response) {
+        // Core no longer retains this reply (for example after a restart).
+        if (response.status !== 404) return;
+        state.feedbackState[msgId] = prev;
+        if (onRejected) onRejected();
+      })
+      .catch(function () {});
   }
 
   function updateMessageEl(idx, msg) {

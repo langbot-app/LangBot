@@ -6,6 +6,8 @@ Preserves all existing functionality (messaging, streaming output, markdown card
 
 from __future__ import annotations
 
+import asyncio
+import datetime
 import typing
 import traceback
 
@@ -446,6 +448,31 @@ class TelegramAdapter(TelegramAPIMixin, abstract_platform_adapter.AbstractPlatfo
         return args
 
     _MAX_STREAM_STATES: typing.ClassVar[int] = 1000
+    _MAX_FLOOD_RETRIES: typing.ClassVar[int] = 3
+    _MAX_FLOOD_WAIT_SECONDS: typing.ClassVar[int] = 60
+
+    async def _edit_stream_text(self, args: dict, *, is_final: bool) -> None:
+        """Edit a streamed message, waiting out flood control for the final text.
+
+        Flood limits are shared by every chat of the bot. A skipped intermediate
+        edit is repaired by the next one, but a failed final edit would leave a
+        partial message behind and make the pipeline send the answer again.
+        """
+        remaining = self._MAX_FLOOD_WAIT_SECONDS
+        for attempt in range(self._MAX_FLOOD_RETRIES + 1):
+            try:
+                await self.bot.edit_message_text(**args)
+                return
+            except telegram.error.RetryAfter as exc:
+                if not is_final:
+                    return
+                delay = exc.retry_after
+                if isinstance(delay, datetime.timedelta):
+                    delay = delay.total_seconds()
+                if attempt == self._MAX_FLOOD_RETRIES or delay > remaining:
+                    raise
+                remaining -= delay
+                await asyncio.sleep(delay)
 
     async def _delete_group_stream_message(self, chat_mode: str, chat_id: int, stream_id: int | None):
         if chat_mode == 'private' or stream_id is None:
@@ -504,7 +531,8 @@ class TelegramAdapter(TelegramAPIMixin, abstract_platform_adapter.AbstractPlatfo
 
         # Media cannot be edited into a text stream. Deliver terminal attachments
         # through the regular reply path, including attachment-only completions.
-        if is_final and not bot_message.tool_calls:
+        complete = is_final and not bot_message.tool_calls
+        if complete:
             attachments = platform_message.MessageChain(
                 [
                     part
@@ -520,20 +548,19 @@ class TelegramAdapter(TelegramAPIMixin, abstract_platform_adapter.AbstractPlatfo
         has_visible_content = len(stream_state) > 2 and stream_state[2]
         components = await TelegramMessageConverter.yiri2target(message, self.bot)
 
-        if not components or components[0]['type'] != 'text':
+        texts = [
+            part['text']
+            for part in components
+            if part['type'] == 'text' and not self._is_form_placeholder_chunk(part['text'])
+        ]
+        if not texts:
             if is_final and bot_message.tool_calls is None:
                 if not has_visible_content:
                     await self._delete_group_stream_message(chat_mode, chat_id, stream_id)
                 self.msg_stream_id.pop(message_id)
             return
 
-        content = components[0]['text']
-        if self._is_form_placeholder_chunk(content):
-            if is_final and bot_message.tool_calls is None and not has_visible_content:
-                await self._delete_group_stream_message(chat_mode, chat_id, stream_id)
-                self.msg_stream_id.pop(message_id, None)
-            return
-
+        content = texts[0]
         if chat_mode == 'private':
             # Streaming via draft (ephemeral preview in the chat input area)
             if (msg_seq - 1) % 8 == 0 or is_final:
@@ -550,13 +577,12 @@ class TelegramAdapter(TelegramAPIMixin, abstract_platform_adapter.AbstractPlatfo
                     else:
                         pass  # Ignore other draft errors (cosmetic)
                 self.msg_stream_id[message_id] = (chat_mode, stream_id, True)
-            if is_final and bot_message.tool_calls is None:
+            if complete:
                 # Finalise: send the real message, discard the draft
                 args = self._build_message_args(chat_id, content, message_thread_id)
                 if quote_origin and effective_message:
                     args['reply_to_message_id'] = effective_message.id
                 await self._send_text(args, content)
-                self.msg_stream_id.pop(message_id)
         else:
             # Streaming via edit_message_text (persistent message)
             if stream_id is None:
@@ -570,11 +596,7 @@ class TelegramAdapter(TelegramAPIMixin, abstract_platform_adapter.AbstractPlatfo
                     else:
                         raise
                 self.msg_stream_id[message_id] = (chat_mode, send_msg.message_id, True)
-                if is_final and bot_message.tool_calls is None:
-                    self.msg_stream_id.pop(message_id, None)
-                return
-
-            if not has_visible_content or (msg_seq - 1) % 8 == 0 or is_final:
+            elif not has_visible_content or (msg_seq - 1) % 8 == 0 or is_final:
                 args = {
                     'message_id': stream_id,
                     'chat_id': chat_id,
@@ -583,11 +605,11 @@ class TelegramAdapter(TelegramAPIMixin, abstract_platform_adapter.AbstractPlatfo
                 if self.config.get('markdown_card', False):
                     args['parse_mode'] = 'MarkdownV2'
                 try:
-                    await self.bot.edit_message_text(**args)
+                    await self._edit_stream_text(args, is_final=is_final)
                 except telegram.error.BadRequest as exc:
                     if _is_message_too_long(exc):
                         args['text'] = self._process_markdown(content[:4000] + '\n\n… (truncated)')
-                        await self.bot.edit_message_text(**args)
+                        await self._edit_stream_text(args, is_final=is_final)
                     elif 'Message is not modified' in str(exc):
                         # The message already shows this exact content (e.g. the
                         # final chunk repeats the last edit); nothing to deliver.
@@ -596,8 +618,11 @@ class TelegramAdapter(TelegramAPIMixin, abstract_platform_adapter.AbstractPlatfo
                         raise
                 self.msg_stream_id[message_id] = (chat_mode, stream_id, True)
 
-            if is_final and bot_message.tool_calls is None:
-                self.msg_stream_id.pop(message_id)
+        if complete:
+            self.msg_stream_id.pop(message_id)
+            if len(texts) > 1:
+                remaining = platform_message.MessageChain([platform_message.Plain(text=text) for text in texts[1:]])
+                await self.reply_message(message_source, remaining, quote_origin=quote_origin)
 
     # ---- Forum topics and channel comments ----
 
