@@ -18,9 +18,8 @@ from langbot_plugin.storage import collect_storage_directories, storage_total_by
 
 from .artifact_cache import ArtifactCache
 from .async_utils import await_shielded_deferred_cancel
-from .backend import MeteredSandboxBackend
+from .execution import ExecutionRequest
 from .errors import (
-    BoxAdmissionError,
     BoxError,
     BoxExecutionInterruptedError,
     BoxReadinessError,
@@ -38,6 +37,7 @@ from .models import (
     BoxSpec,
 )
 from .tenancy import box_namespace, box_runtime_namespace, namespace_session_id
+from .session_registry import PauseState
 from .workspace_storage import MountedWorkspace
 
 if TYPE_CHECKING:
@@ -53,34 +53,7 @@ class RuntimeFiles:
     def _validate_network_spec(
         self, spec: BoxSpec, context: ActionContext | None
     ) -> None:
-        provider = next(
-            (
-                b
-                for b in self._runtime.backends
-                if b is not None and b.name == spec.backend
-            ),
-            None,
-        )
-        if (
-            isinstance(provider, MeteredSandboxBackend)
-            and provider.requires_platform_account
-        ):
-            if self._runtime.admission_required != (
-                spec.credential_source == "platform"
-            ):
-                raise BoxAdmissionError(
-                    "Platform sandbox requires a versioned, ephemeral metered connection"
-                )
-        if spec.credential_source == "platform":
-            if (
-                not isinstance(provider, MeteredSandboxBackend)
-                or spec.sandbox_config_revision is None
-                or spec.durable_workspace is not None
-            ):
-                raise BoxAdmissionError(
-                    "Platform usage requires a versioned, ephemeral metered connection"
-                )
-            provider.validate_platform_connection(spec)
+        self._runtime._providers.validate_funding(spec)
         if spec.durable_workspace and (
             self._runtime.admission_required or context is None
         ):
@@ -253,13 +226,16 @@ done
                 }
             )
         async with runtime_session.lock:
-            if runtime_session.pause_state != "active":
+            if runtime_session.pause_state != PauseState.ACTIVE:
                 return {}  # Storage diagnostics must never wake a sandbox.
             if runtime_session.closing:
                 raise BoxSessionNotFoundError(
                     f"session {runtime_session.info.session_id} is being deleted"
                 )
-            result = await runtime_session.backend.exec(runtime_session.info, spec)
+            environment, request = ExecutionRequest.split(spec)
+            result = await runtime_session.backend.execute(
+                runtime_session.info, request, environment
+            )
         if not result.ok:
             raise BoxError(result.stderr or "Sandbox storage probe failed")
 
@@ -605,7 +581,8 @@ done
                     )
                 },
             )
-            result = await session.backend.exec(session.info, spec)
+            environment, request = ExecutionRequest.split(spec)
+            result = await session.backend.execute(session.info, request, environment)
         except (BoxError, ValueError):
             return None
         return result if result.ok else None
@@ -725,7 +702,10 @@ done
                         f"session {session_id} is being deleted"
                     )
                 try:
-                    result = await session.backend.exec(session.info, spec)
+                    environment, request = ExecutionRequest.split(spec)
+                    result = await session.backend.execute(
+                        session.info, request, environment
+                    )
                 except (BoxExecutionInterruptedError, asyncio.CancelledError):
                     await self._retire_interrupted_cleanup(session)
                     raise

@@ -6,11 +6,12 @@ import datetime as dt
 from langbot_plugin.entities.io.context import ActionContext
 
 from . import runtime
+from .async_utils import await_shielded_deferred_cancel
+from .session_registry import PauseState
 from .turn_holds import validate_turn_lease
 from .errors import (
     BoxAdmissionError,
     BoxError,
-    BoxSessionNotFoundError,
     BoxValidationError,
 )
 from .tenancy import namespace_session_id, session_belongs_to_placement
@@ -169,7 +170,7 @@ class ManagedLifecycleCoordinator:
         return (
             session.managed_turns == set()
             and not session.closing
-            and session.pause_state == "active"
+            and session.pause_state == PauseState.ACTIVE
             and session.pause_timer is None
             and self._runtime.managed_turn_release
             and not self._runtime._shutdown_in_progress
@@ -208,10 +209,8 @@ class ManagedLifecycleCoordinator:
                 if policy.retains_units and not self._runtime.opensandbox_pause_ttl_sec:
                     self._runtime._drop_session_locked(sid)
                     return
-                session.liveness_checked_at = None
-                # Fence concurrent acquires while keeping an in-flight pause distinct
-                # from an unconfirmed failure so usage checkpoints do not drop it.
-                session.pause_state = "pausing"
+                if not self._runtime._registry.begin_pause(session):
+                    return
             try:
                 if session.meter is not None:
                     async with session.meter.lock:
@@ -227,11 +226,10 @@ class ManagedLifecycleCoordinator:
                 )
                 await asyncio.wait_for(pause, timeout=35)
             except (Exception, asyncio.CancelledError) as exc:
-                if self._runtime._sessions.get(sid) is session and not session.closing:
-                    session.pause_state = "pause_unknown"
                 self._runtime.event_counts.add("pause.unconfirmed")
-                if policy.retire_on_uncertain:
-                    await self._retire_unconfirmed_session(session)
+                await await_shielded_deferred_cancel(
+                    self._record_unconfirmed_pause(session)
+                )
                 if isinstance(exc, asyncio.CancelledError):
                     raise
                 self._runtime.logger.warning(
@@ -241,6 +239,20 @@ class ManagedLifecycleCoordinator:
                 return
             await self._record_managed_pause(session)
 
+    async def _record_unconfirmed_pause(self, session: runtime._RuntimeSession) -> None:
+        async with self._runtime._lock:
+            self._runtime._registry.pause_unconfirmed(session)
+            sid = session.info.session_id
+            if (
+                session.backend.managed_lifecycle.retire_on_uncertain
+                and self._runtime._sessions.get(sid) is session
+            ):
+                self._runtime._drop_session_locked(sid)
+
+    async def _publish_managed_pause(self, session: runtime._RuntimeSession) -> None:
+        async with self._runtime._lock:
+            self._publish_managed_pause_locked(session)
+
     def _publish_managed_pause_locked(self, session: runtime._RuntimeSession) -> None:
         retain = session.backend.managed_lifecycle.retains_units
         paused_at = runtime.time.monotonic() if retain else None
@@ -248,20 +260,19 @@ class ManagedLifecycleCoordinator:
             self._runtime._reaper_wakeup.set()
 
     async def _record_managed_pause(self, session: runtime._RuntimeSession) -> None:
-        if session.meter is not None:
-            try:
+        try:
+            if session.meter is not None:
                 async with session.meter.lock:
                     await session.meter.emit(final=True)
-            except asyncio.CancelledError:
-                self._publish_managed_pause_locked(session)
-                raise
-            except Exception as exc:
-                self._runtime.event_counts.add("pause.usage_failed")
-                self._runtime.logger.warning(
-                    "Failed to finalize paused usage (%s)", type(exc).__name__
-                )
-        async with self._runtime._lock:
-            self._publish_managed_pause_locked(session)
+        except Exception as exc:
+            self._runtime.event_counts.add("pause.usage_failed")
+            self._runtime.logger.warning(
+                "Failed to finalize paused usage (%s)", type(exc).__name__
+            )
+        finally:
+            # Once the provider confirms pause, cancellation must not strand
+            # the slot in PAUSING while waiting for the registry lock.
+            await await_shielded_deferred_cancel(self._publish_managed_pause(session))
 
     async def _retire_unconfirmed_session(
         self, session: runtime._RuntimeSession
@@ -293,13 +304,12 @@ class ManagedLifecycleCoordinator:
     async def _resume_managed_session(
         self, session: runtime._RuntimeSession, context: ActionContext
     ) -> None:
-        if session.pause_state != "active":
+        if session.pause_state != PauseState.ACTIVE:
             await self._runtime._reserve_managed_start(
                 session.info, context, resume=session
             )
 
     async def _connect_managed_session(self, session, context):
-        sid = session.info.session_id
         if session.meter is not None:
             async with session.meter.lock:
                 # Retry a failed outbox commit before starting another window.
@@ -311,7 +321,4 @@ class ManagedLifecycleCoordinator:
             await session.backend.resume_managed_session(session.info)
         async with self._runtime._lock:
             self._runtime._require_admission_locked(context)
-            if self._runtime._sessions.get(sid) is not session or session.closing:
-                raise BoxSessionNotFoundError("Managed session is no longer available")
-            session.pause_state = "active"
-            session.liveness_checked_at = runtime.time.monotonic()
+            self._runtime._registry.mark_resumed(session, runtime.time.monotonic())

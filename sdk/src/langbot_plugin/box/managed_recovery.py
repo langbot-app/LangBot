@@ -24,18 +24,12 @@ from ..runtime.bounded_executor import (
     run_blocking_with_backpressure,
 )
 from ..workspace import workspace_namespace
-from . import e2b_recovery, opensandbox_managed
-from .backend import managed_lifecycle_for
+from .provider_registry import profile_for
 from .e2b_recovery import E2BCreateBusy, E2BCreateRejected, E2BCreateUnconfirmed
 from .errors import BoxError
 from .facts import BoundedCounter
 from .security import BOX_CONTROL_TOKEN_ENV
 
-# Receipts must remain recoverable after the active backend changes.
-_RECOVERY = {
-    "e2b": e2b_recovery.owned_ids,
-    "opensandbox": opensandbox_managed.owned_ids,
-}
 _CREATE_GRACE_SEC = 300
 
 
@@ -195,12 +189,12 @@ class ManagedSandboxRecovery:
                     units = proof["units"]
                     if (
                         owners.get(owner) != scope
-                        or receipt.provider not in _RECOVERY
+                        or profile_for(receipt.provider).recovery is None
                         or proof["receipt"] != hashlib.sha256(data).hexdigest()
                         or type(units) is not int
                         or units < 0
                         or (units > 0)
-                        != managed_lifecycle_for(receipt.provider).retains_units
+                        != profile_for(receipt.provider).lifecycle.retains_units
                     ):
                         raise BoxError("Unverified managed sandbox reservation")
                     known[owner] = units
@@ -363,7 +357,7 @@ class ManagedSandboxRecovery:
 
     @staticmethod
     async def _owned_ids(record: _Receipt, *, remove: bool = False) -> set[str]:
-        resolve = _RECOVERY.get(record.provider)
+        resolve = profile_for(record.provider).recovery
         if resolve is None:
             raise BoxError("Unsupported sandbox recovery provider")
         return await resolve(record, remove=remove)

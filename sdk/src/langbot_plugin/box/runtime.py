@@ -14,7 +14,7 @@ from pathlib import Path
 import time
 import uuid
 import weakref
-from typing import TYPE_CHECKING, Literal, TypeVar
+from typing import TYPE_CHECKING, TypeVar
 
 
 from langbot_plugin.entities.io.context import ActionContext
@@ -30,12 +30,10 @@ from .runtime_admission import RuntimeAdmissionManager
 from .runtime_files import RuntimeFiles
 from .backend import (
     BaseSandboxBackend,
-    DockerBackend,
     ManagedLifecycle,
     managed_lifecycle_for,
 )
 from .artifact_cache import ArtifactCache
-from .host_backend import HostProcessBackend
 from .identity import BoxIdentity
 from .start_recovery import FailedStartAttempt, StartProbeResult
 from .workspace_storage import (
@@ -45,9 +43,8 @@ from .workspace_storage import (
 )
 from .managed_recovery import ManagedSandboxRecovery
 from .managed_files import ManagedFiles
-from .nsjail_backend import NsjailBackend
-from .opensandbox_backend import OpenSandboxBackend
-from .session_registry import SessionOperations, SessionRegistry
+from .provider_registry import ProviderRegistry
+from .session_registry import PauseState, SessionOperations, SessionRegistry
 from .turn_holds import TurnHolds, validate_turn_lease
 from .workspace_binding import SessionWorkspace
 from .async_utils import (
@@ -56,7 +53,6 @@ from .async_utils import (
 from .execution import ExecutionRequest
 from .errors import (
     BoxAdmissionError,
-    BoxBackendUnavailableError,
     BoxError,
     BoxExecutionInterruptedError,
     BoxExecutionOutcomeUnknownError,
@@ -81,7 +77,7 @@ from .capacity import CapacityManager
 from .facts import BoundedCounter
 
 if TYPE_CHECKING:
-    from .e2b_backend import E2BSandboxBackend
+    from .file_operations import FileRequest
     from .managed_e2b_lifecycle import ManagedLifecycleCoordinator
     from .runtime_diagnostics import RuntimeDiagnostics
     from .runtime_processes import RuntimeProcesses
@@ -117,14 +113,6 @@ _DEPRECATED_LOCAL_BOX_KEYS = (
     "allowed_mount_roots",
     "skills_root",
 )
-
-
-def _e2b_config_fingerprint(config: E2BConnectionConfig | None) -> str | None:
-    if config is None:
-        return None
-    return hashlib.sha256(
-        json.dumps(config.model_dump(mode="json"), sort_keys=True).encode()
-    ).hexdigest()
 
 
 def _unsafe_soft_storage_limits_enabled() -> bool:
@@ -210,11 +198,11 @@ class _RuntimeSession:
     # must not extend its retention deadline.
     sandbox_config_revision: int | None = None
     paused_at: float | None = None
-    pause_state: Literal["active", "pausing", "paused", "pause_unknown"] = "active"
+    pause_state: PauseState = PauseState.ACTIVE
 
     @property
     def needs_resume(self) -> bool:
-        return self.pause_state == "paused"
+        return self.pause_state == PauseState.PAUSED
 
     def cancel_pause(self) -> None:
         if self.pause_timer is not None:
@@ -280,11 +268,6 @@ def _compute_extra_mounts_key(
             )
         )
     return frozenset(key)
-
-
-# Optional providers remain invisible unless installed and configured or
-# explicitly selected. Local auto-detection and managed admission stay separate.
-_OPTIONAL_BACKENDS = (OpenSandboxBackend,)
 
 
 _T = TypeVar("_T")
@@ -386,19 +369,8 @@ class BoxRuntime:
         self._storage.validate_runtime(self._box_config)
         self._storage_initialized = False
 
-        # Build backend list
-        if backends is None:
-            backends = [
-                DockerBackend(logger),
-                NsjailBackend(logger),
-                self._create_e2b_backend(logger),
-                HostProcessBackend(logger),
-            ]
-            for provider in _OPTIONAL_BACKENDS:
-                if provider.configured():
-                    backends.append(provider(logger, session_ttl_sec))
-
-        self.backends = backends
+        self._providers = ProviderRegistry(self, backends, session_ttl_sec)
+        self.backends = self._providers.backends
         self.session_ttl_sec = session_ttl_sec
         limits = self._box_config.get("limits") or {}
         if not isinstance(limits, dict):
@@ -701,16 +673,6 @@ class BoxRuntime:
     ) -> None:
         _durable(self)._durable_owner_locks = value
 
-    def _create_e2b_backend(self, logger: logging.Logger) -> "E2BSandboxBackend | None":
-        """Create E2B backend if package is installed."""
-        try:
-            from .e2b_backend import E2BSandboxBackend
-
-            return E2BSandboxBackend(logger)
-        except ImportError:
-            logger.debug("e2b package not installed, E2B backend unavailable")
-            return None
-
     async def initialize(self):
         # Apply configuration from env var to all backends
         self._apply_config_to_backends(self._box_config)
@@ -719,17 +681,11 @@ class BoxRuntime:
         self._backend = await self._select_backend()
         self._can_cleanup_orphans = self._identity.acquire()
         if self._backend is not None:
-            self._initialized_backends.add(self._backend.name)
-            if self._can_cleanup_orphans:
-                try:
-                    await self._backend.cleanup_orphaned_containers(self.instance_id)
-                except Exception as exc:
-                    self.logger.warning(
-                        f"LangBot Box orphan container cleanup failed: {exc}"
-                    )
-                except BaseException:
-                    self._identity.release()
-                    raise
+            try:
+                await self._providers.activate(self._backend)
+            except BaseException:
+                self._identity.release()
+                raise
 
         root = self._artifact_cache_root()
         if (
@@ -1145,15 +1101,7 @@ class BoxRuntime:
         return await _admission(self).revoke_sandbox_admission_grant(revocation)
 
     def _apply_config_to_backends(self, config: dict) -> None:
-        """Apply configuration sections to corresponding backends."""
-        for backend in self.backends:
-            if backend is None:
-                continue
-            if getattr(backend, "supports_artifact_cache_mount", False):
-                backend.artifact_cache_parent = self._docker_artifact_cache_parent()
-            backend_config = config.get(backend.name, {})
-            if backend_config:
-                backend.configure(backend_config)
+        self._providers.configure(config)
 
     @property
     def artifact_cache(self) -> ArtifactCache | None:
@@ -1204,6 +1152,34 @@ class BoxRuntime:
     ) -> BoxExecutionResult:
         if not spec.cmd:
             raise BoxValidationError("cmd must not be empty")
+        return await self._execute_operation(spec, action_context)
+
+    async def execute_file_operation(
+        self,
+        spec: BoxSpec,
+        request: FileRequest,
+        action_context: ActionContext | None = None,
+    ) -> BoxExecutionResult:
+        from .file_operations import validate_mounts
+
+        if spec.cmd or spec.env:
+            raise BoxValidationError(
+                "File operations cannot supply a command or environment"
+            )
+        if not spec.expected_session_generation:
+            raise BoxValidationError(
+                "File operations require a bound session generation"
+            )
+        validate_mounts(request, spec.artifact_mounts)
+        return await self._execute_operation(spec, action_context, file_request=request)
+
+    async def _execute_operation(
+        self,
+        spec: BoxSpec,
+        action_context: ActionContext | None,
+        *,
+        file_request: FileRequest | None = None,
+    ) -> BoxExecutionResult:
         if self.admission_required:
             if action_context is None:
                 raise BoxAdmissionError(
@@ -1218,7 +1194,7 @@ class BoxRuntime:
             owner,
         ):
             return await self._execute_resolved(
-                resolved, action_context, digests, owner
+                resolved, action_context, digests, owner, file_request=file_request
             )
 
     async def _execute_resolved(
@@ -1227,6 +1203,8 @@ class BoxRuntime:
         action_context: ActionContext | None,
         artifact_digests: list[str],
         artifact_owner: str | None,
+        *,
+        file_request: FileRequest | None = None,
     ) -> BoxExecutionResult:
         execute_started = time.perf_counter()
         spec, request = ExecutionRequest.split(spec)
@@ -1237,7 +1215,6 @@ class BoxRuntime:
                 action_context=action_context,
             )
         session_acquire_ms = (time.perf_counter() - execute_started) * 1000
-        spec = request.for_backend(spec, session.info)
 
         result: BoxExecutionResult | None = None
         cleanup_task: asyncio.Task[None] | None = None
@@ -1289,7 +1266,14 @@ class BoxRuntime:
                         backend_started = time.perf_counter()
                         backend_start = perf.start()
                         try:
-                            result = await session.backend.exec(session.info, spec)
+                            if file_request is None:
+                                result = await session.backend.execute(
+                                    session.info, request, spec
+                                )
+                            else:
+                                result = await session.backend.execute_file_operation(
+                                    session.info, file_request, spec
+                                )
                             if result.status == BoxExecutionStatus.TIMED_OUT:
                                 session.info._require_confirmed_stop = True
                         except asyncio.CancelledError:
@@ -2028,9 +2012,6 @@ class BoxRuntime:
         # injected backends. Actual enforcement is owned by each provider.
         return _diagnostics(self)._limit_capabilities(name, backend)
 
-    def _allows_workspace_e2b(self, config: E2BConnectionConfig | None) -> bool:
-        return _admission(self)._allows_workspace_e2b(config)
-
     async def _probe_backend(
         self,
         name: str,
@@ -2204,136 +2185,12 @@ class BoxRuntime:
         *,
         credential_source: str = "workspace",
     ) -> BaseSandboxBackend:
-        if name is not None:
-            if (
-                self.admission_required
-                and name != self.admission_policy.required_backend
-                and not (
-                    name == "e2b"
-                    and credential_source != "platform"
-                    and self._allows_workspace_e2b(e2b_config)
-                )
-            ):
-                raise BoxAdmissionError(
-                    "policy_restricted: Backend is restricted by managed sandbox policy"
-                )
-            if name == "e2b" and e2b_config is not None:
-                from .e2b_backend import E2BSandboxBackend
-
-                backend = E2BSandboxBackend(self.logger, connection_config=e2b_config)
-                backend.instance_id = self.instance_id
-                backend.event_counts = self.backend_event_counts
-                await backend.initialize()
-                return backend
-            async with self._backend_lock:
-                backend = next(
-                    (b for b in self.backends if b is not None and b.name == name), None
-                )
-                if backend is None:
-                    raise BoxBackendUnavailableError(
-                        f"Backend {name} is not registered"
-                    )
-                if name not in self._initialized_backends:
-                    await backend.initialize()
-                    backend.instance_id = self.instance_id
-                    if self._can_cleanup_orphans:
-                        try:
-                            await backend.cleanup_orphaned_containers(self.instance_id)
-                        except Exception as exc:
-                            self.logger.warning(
-                                "Box orphan cleanup failed for %s: %s", name, exc
-                            )
-                    self._initialized_backends.add(name)
-            return backend
-        if self._backend is None:
-            async with self._backend_lock:
-                if self._backend is None:
-                    self._backend = await self._select_backend()
-        if self._backend is None:
-            raise BoxBackendUnavailableError(
-                "LangBot Box backend unavailable. Install and start Docker or "
-                "nsjail, configure E2B or OpenSandbox, or explicitly select the unsafe host backend."
-            )
-        return self._backend
-
-    # Backends grouped under each top-level box.backend choice.
-    # 'local' picks the first available local container backend (docker → nsjail).
-    _LOCAL_BACKEND_NAMES = ("docker", "nsjail")
+        return await self._providers.resolve(
+            name, e2b_config, credential_source=credential_source
+        )
 
     async def _select_backend(self) -> BaseSandboxBackend | None:
-        # Backend selection comes from box.backend only.
-        # Accepted values: 'local', 'docker', 'nsjail', 'e2b', 'opensandbox', 'host'. 'local'
-        # fans out to local sandbox backends. The unsafe host backend is never
-        # auto-selected and must be requested explicitly.
-        forced = (self._box_config.get("backend") or "").strip()
-        source_label = "box.backend"
-        if not forced and self.admission_required:
-            forced = self._admission_policy.required_backend
-            source_label = "box.admission.required_backend"
-
-        candidates: list[BaseSandboxBackend]
-        if forced == "local":
-            candidates = [
-                b
-                for b in self.backends
-                if b is not None and b.name in self._LOCAL_BACKEND_NAMES
-            ]
-            if not candidates:
-                self.logger.error(
-                    f"LangBot Box: no local backend registered "
-                    f"({source_label}={forced})"
-                )
-                return None
-        elif forced:
-            candidates = [
-                b for b in self.backends if b is not None and b.name == forced
-            ]
-            if not candidates:
-                available_names = [b.name for b in self.backends if b is not None]
-                self.logger.error(
-                    f'LangBot Box backend "{forced}" not found '
-                    f"({source_label}={forced}, available: {available_names})"
-                )
-                return None
-        else:
-            candidates = [
-                b
-                for b in self.backends
-                if b is not None
-                and not b.explicit_only
-                and not getattr(b, "unsafe_direct_execution", False)
-            ]
-
-        for backend in candidates:
-            try:
-                await backend.initialize()
-                # Strict availability is checked once, with the backend's workspace context.
-                is_ready = self.admission_required or await backend.is_available()
-                if is_ready:
-                    label = (
-                        f"{backend.name} (forced via {source_label}={forced})"
-                        if forced
-                        else backend.name
-                    )
-                    self.logger.info(f"LangBot Box using backend: {label}")
-                    return backend
-            except Exception as exc:
-                self.logger.warning(
-                    f"LangBot Box backend {backend.name} probe failed: {exc}"
-                )
-
-        if forced:
-            self.logger.error(
-                f'LangBot Box backend "{forced}" probed but not available '
-                f"({source_label}={forced})"
-            )
-
-        self.logger.warning(
-            "LangBot Box backend unavailable: no supported sandbox backend "
-            "(Docker, nsjail, E2B, OpenSandbox) is ready; the unsafe host backend is "
-            "available only through explicit box.backend=host configuration"
-        )
-        return None
+        return await self._providers.select()
 
     async def _reap_expired_sessions_locked(self) -> list[asyncio.Task[None]]:
         self._reap_completed_processes()
@@ -2487,9 +2344,7 @@ class BoxRuntime:
                 if self._registry.finish_close(
                     runtime_session,
                     stopped=cleaned_up,
-                    connection_fingerprint=_e2b_config_fingerprint(
-                        getattr(backend, "connection_config", None)
-                    )
+                    connection_fingerprint=backend.connection_fingerprint()
                     if cleaned_up and runtime_session.timed_out
                     else None,
                 ):

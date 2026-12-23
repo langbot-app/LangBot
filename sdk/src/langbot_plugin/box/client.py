@@ -23,6 +23,14 @@ from langbot_plugin.entities.io.errors import (
 )
 
 from .actions import LangBotToBoxAction
+
+# Public request contract. Backend adapters stay private to the Runtime.
+from .file_operations import (
+    FileRequest,
+    parse_request as parse_file_request,
+    READ_MAX_BYTES as FILE_READ_MAX_BYTES,
+)
+from .file_rpc import checked_record, encode_request
 from .protocol import (
     BOX_PROTOCOL_VERSION,
     CAP_FILE_CHUNK_256K,
@@ -61,6 +69,15 @@ from .models import (
 )
 
 
+__all__ = [
+    "ActionRPCBoxClient",
+    "BoxRuntimeClient",
+    "FileRequest",
+    "FILE_READ_MAX_BYTES",
+    "parse_file_request",
+]
+
+
 class BoxRuntimeClient(abc.ABC):
     """Abstract interface that BoxService uses to talk to a Box Runtime."""
 
@@ -78,6 +95,11 @@ class BoxRuntimeClient(abc.ABC):
         *,
         timeout: float | None = None,
     ) -> BoxExecutionResult: ...
+
+    @abc.abstractmethod
+    async def execute_file_operation(
+        self, spec: BoxSpec, request: FileRequest, *, action_context: ActionContext
+    ) -> BoxFileOperationResult: ...
 
     @abc.abstractmethod
     async def shutdown(self) -> None: ...
@@ -293,7 +315,6 @@ class ActionRPCBoxClient(BoxRuntimeClient):
     ) -> dict[str, Any]:
         if action in {
             LangBotToBoxAction.EXEC,
-            LangBotToBoxAction.FILE_OPERATION,
             LangBotToBoxAction.CREATE_SESSION,
         }:
             data = {
@@ -374,19 +395,27 @@ class ActionRPCBoxClient(BoxRuntimeClient):
         )
 
     async def execute_file_operation(
-        self, spec: BoxSpec, action_context: ActionContext
+        self, spec: BoxSpec, request: FileRequest, *, action_context: ActionContext
     ) -> BoxFileOperationResult:
         if CAP_FILE_OPERATION not in self.capabilities:
-            raise BoxRuntimeCompatibilityError(
-                "Structured file results are unavailable"
-            )
+            raise BoxRuntimeCompatibilityError("Typed file operations are unavailable")
         data = await self._call(
             LangBotToBoxAction.FILE_OPERATION,
-            spec.model_dump(mode="json"),
+            encode_request(spec, request),
             timeout=_exec_rpc_timeout(spec, None),
             action_context=action_context,
         )
-        return BoxFileOperationResult.model_validate(data)
+        try:
+            result = BoxFileOperationResult.model_validate(data)
+            if result.session_id != spec.session_id:
+                raise ValueError("Wrong file operation session")
+        except ValueError as exc:
+            raise BoxExecutionOutcomeUnknownError(
+                "Invalid Box file operation response"
+            ) from exc
+        if result.ok:
+            result.file_result = checked_record(request, result.file_result)
+        return result
 
     async def _cleanup_file_transfer(self, file_key, action_context, *, local):
         async def cleanup():

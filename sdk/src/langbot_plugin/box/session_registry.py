@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 from dataclasses import dataclass
+from enum import Enum
 from typing import TYPE_CHECKING
 import weakref
 
@@ -21,6 +22,15 @@ if TYPE_CHECKING:
     from .start_recovery import FailedStartAttempt
 
 WorkspaceKey = tuple[str, str]
+
+
+class PauseState(str, Enum):
+    """Provider state. A reserved resume slot alone never proves a running VM."""
+
+    ACTIVE = "active"
+    PAUSING = "pausing"
+    PAUSED = "paused"
+    UNKNOWN = "pause_unknown"
 
 
 @dataclass(slots=True)
@@ -105,9 +115,34 @@ class SessionRegistry:
         else:
             self.with_processes.discard(sid)
 
+    def begin_pause(self, session: _RuntimeSession) -> bool:
+        sid = session.info.session_id
+        if (
+            self.live.get(sid) is not session
+            or session.closing
+            or session.pause_state != PauseState.ACTIVE
+        ):
+            return False
+        session.liveness_checked_at = None
+        session.pause_state = PauseState.PAUSING
+        return True
+
+    def pause_unconfirmed(self, session: _RuntimeSession) -> None:
+        if (
+            self.live.get(session.info.session_id) is session
+            and session.pause_state == PauseState.PAUSING
+        ):
+            session.pause_state = PauseState.UNKNOWN
+
     def mark_paused(self, session: _RuntimeSession, paused_at: float | None) -> bool:
         sid = session.info.session_id
-        session.pause_state = "paused"
+        if session.pause_state != PauseState.PAUSING:
+            return False
+        # An overlapping close still needs the last confirmed state for
+        # final metering, but must never release a replacement's slot.
+        if self.live.get(sid) is not session and self.closing.get(sid) is not session:
+            return False
+        session.pause_state = PauseState.PAUSED
         if self.live.get(sid) is not session or session.closing:
             return False
         self.paused.add(sid)
@@ -120,11 +155,29 @@ class SessionRegistry:
         # Count the slot while the provider is waking. Do not publish the
         # active state until allocation and admission have been verified.
         sid = session.info.session_id
+        if (
+            self.live.get(sid) is not session
+            or session.closing
+            or session.pause_state != PauseState.PAUSED
+        ):
+            raise BoxSessionNotFoundError("Managed session is no longer paused")
         self.paused.discard(sid)
         if session.paused_at is not None:
             session.paused_at = None
             if session.info.persistent and session.idle_ttl_sec is None:
                 self.expirable.discard(sid)
+
+    def mark_resumed(self, session: _RuntimeSession, checked_at: float) -> None:
+        sid = session.info.session_id
+        if (
+            self.live.get(sid) is not session
+            or session.closing
+            or sid in self.paused
+            or session.pause_state not in (PauseState.PAUSED, PauseState.UNKNOWN)
+        ):
+            raise BoxSessionNotFoundError("Managed session is no longer available")
+        session.pause_state = PauseState.ACTIVE
+        session.liveness_checked_at = checked_at
 
     def request_delete(self, sid: str, expected_generation: str | None) -> None:
         session = self.closing.get(sid) or self.live.get(sid)
@@ -197,7 +250,7 @@ class SessionRegistry:
                 session.info.session_generation,
                 backend_name=session.info.backend_name,
                 sandbox_config_revision=session.sandbox_config_revision,
-                e2b_config_fingerprint=connection_fingerprint,
+                connection_fingerprint=connection_fingerprint,
                 durable_owner_fingerprint=session.durable_owner_fingerprint,
             )
         return True

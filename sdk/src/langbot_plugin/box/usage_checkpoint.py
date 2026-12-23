@@ -4,6 +4,7 @@ import asyncio
 
 from ..runtime.bounded_executor import run_blocking_cleanup
 from . import runtime
+from .session_registry import PauseState
 from .errors import BoxValidationError
 
 
@@ -40,7 +41,10 @@ class UsageCheckpointCoordinator:
             try:
                 meter = session.meter
                 async with meter.lock:
-                    if session.closing or session.pause_state in ("pausing", "paused"):
+                    if session.closing or session.pause_state in (
+                        PauseState.PAUSING,
+                        PauseState.PAUSED,
+                    ):
                         return
                     try:
                         running = await meter.confirm(ts)

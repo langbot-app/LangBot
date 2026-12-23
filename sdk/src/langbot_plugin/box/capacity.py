@@ -22,7 +22,7 @@ from .errors import (
     BoxSessionNotFoundError,
 )
 from .managed_files import QUOTA_MB
-from .session_registry import SessionRegistry, WorkspaceKey
+from .session_registry import PauseState, SessionRegistry, WorkspaceKey
 from .tenancy import namespace_session_id
 
 if TYPE_CHECKING:
@@ -366,7 +366,10 @@ class CapacityManager:
                     async with self._registry.lock:
                         admitted, cleanup = try_admit_locked()
                     if admitted:
-                        if resume is not None and resume.pause_state != "active":
+                        if (
+                            resume is not None
+                            and resume.pause_state != PauseState.ACTIVE
+                        ):
                             try:
                                 await self._runtime._connect_managed_session(
                                     resume, context

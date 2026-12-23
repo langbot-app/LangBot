@@ -58,14 +58,20 @@ class ExecutionRequest:
     expected_session_generation: str | None
 
     @classmethod
-    def split(cls, spec: BoxSpec) -> tuple[BoxSpec, ExecutionRequest]:
-        request = cls(
-            spec.cmd,
+    def from_spec(
+        cls, spec: BoxSpec, *, command: str | None = None
+    ) -> ExecutionRequest:
+        return cls(
+            spec.cmd if command is None else command,
             spec.workdir,
             spec.timeout_sec,
             tuple(spec.env.items()),
             spec.expected_session_generation,
         )
+
+    @classmethod
+    def split(cls, spec: BoxSpec) -> tuple[BoxSpec, ExecutionRequest]:
+        request = cls.from_spec(spec)
         # Keep the requested timeout for provider lease sizing, and the expected
         # generation for atomic lookup. Never install one command's env on a VM.
         return spec.model_copy(update={"cmd": "", "env": {}}), request

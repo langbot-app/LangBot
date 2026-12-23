@@ -1017,13 +1017,13 @@ async def test_init(handler, mock_runtime):
             "managed_process_generation",
             "managed_process_receipt",
             "structured_box_error",
-            "structured_file_operation",
             "timeout_retirement_recovery",
+            "typed_file_operations",
         ],
         "conditional_session_delete": True,
         "managed_process_generation": True,
         "managed_process_receipt": True,
-        "structured_file_operation": True,
+        "typed_file_operations": True,
         "network_workspace": False,
         "directory_archive": True,
         "artifact_cache_preflight": True,
@@ -2009,7 +2009,7 @@ async def test_admission_before_new_tenant_actions(handler, mock_runtime, action
     handler._generation_fence.activate.assert_not_awaited()
 
 
-async def test_structured_file_operation_requires_generation_and_preserves_utf8(
+async def test_typed_file_operation_requires_a_bound_session_and_no_command(
     handler, mock_runtime
 ):
     import json
@@ -2017,30 +2017,50 @@ async def test_structured_file_operation_requires_generation_and_preserves_utf8(
     record = {
         "ok": True,
         "content": "中" * 680,
-        "session_id": _physical_session_id("s1"),
+        "truncated": False,
+        "truncated_by": None,
+        "start_line": 1,
+        "end_line": 1,
+        "next_offset": None,
+        "max_lines": 2000,
+        "max_bytes": 2048,
     }
-    mock_runtime.execute.return_value = BoxExecutionResult(
-        session_id=_physical_session_id("s1"),
-        backend_name="host",
-        status=BoxExecutionStatus.COMPLETED,
-        exit_code=0,
-        stdout=json.dumps(record),
-        duration_ms=2,
+    mock_runtime.execute_file_operation = mock.AsyncMock(
+        return_value=BoxExecutionResult(
+            session_id=_physical_session_id("s1"),
+            backend_name="host",
+            status=BoxExecutionStatus.COMPLETED,
+            exit_code=0,
+            stdout=json.dumps(record),
+            duration_ms=2,
+        )
     )
+    session = {"session_id": "s1", "expected_session_generation": "g1"}
+    read = {"op": "read", "path": "/workspace/资料.txt"}
     action = LangBotToBoxAction.FILE_OPERATION
-    invalid = await _invoke(handler, action, _spec_data())
-    assert invalid.code != 0
+    payload = {"session": session, "operation": read}
+    for bad in [
+        _spec_data(expected_session_generation="g1"),
+        {**payload, "session": {"session_id": "s1"}},
+        {**payload, "session": {**session, "cmd": "echo hi"}},
+        {**payload, "session": {**session, "env": {"A": "B"}}},
+        {**payload, "operation": {**read, "script": "print(0)"}},
+        {**payload, "operation": {**read, "op": "exec"}},
+        {**payload, "cmd": "echo hi"},
+    ]:
+        invalid = await _invoke(handler, action, bad)
+        assert invalid.code != 0
     mock_runtime.execute.assert_not_awaited()
-    response = await _invoke(
-        handler, action, {**_spec_data(), "expected_session_generation": "g1"}
-    )
+    mock_runtime.execute_file_operation.assert_not_awaited()
+    response = await _invoke(handler, action, payload)
     assert response.code == 0
     assert response.data["session_id"] == "s1"
+    spec, request = mock_runtime.execute_file_operation.await_args.args
+    assert spec.session_id == _physical_session_id("s1") and not spec.cmd
+    assert request.path == read["path"] and request.op == "read"
     assert response.data["file_result"] == record and "stdout" not in response.data
-    mock_runtime.execute.return_value.stdout = '{"ok": true, "content":'
-    incomplete = await _invoke(
-        handler, action, {**_spec_data(), "expected_session_generation": "g1"}
-    )
+    mock_runtime.execute_file_operation.return_value.stdout = '{"ok": true, "content":'
+    incomplete = await _invoke(handler, action, payload)
     assert not incomplete.data["file_result"]["ok"]
 
 

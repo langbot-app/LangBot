@@ -10,6 +10,7 @@ from langbot_plugin.entities.io.context import ActionContext
 from langbot_plugin.runtime.bounded_executor import run_blocking_with_backpressure
 
 from . import runtime
+from .session_registry import PauseState
 from .admission_queue import platform_units
 from .async_utils import wait_shielded_completion
 from .backend import BaseSandboxBackend, MeteredSandboxBackend
@@ -128,7 +129,7 @@ class SessionAcquisitionCoordinator:
             if existing_session is not None and not (
                 self._runtime.admission_required
                 and existing_session.backend.requires_connection_config_match_on_reuse
-                and existing_session.backend.connection_config != spec.e2b_config
+                and not existing_session.backend.connection_matches(spec)
             ):
                 owner_backend = existing_session.backend
             else:
@@ -254,10 +255,8 @@ class SessionAcquisitionCoordinator:
                             or retirement.backend_name != backend.name
                             or retirement.sandbox_config_revision
                             != spec.sandbox_config_revision
-                            or retirement.e2b_config_fingerprint
-                            != runtime._e2b_config_fingerprint(
-                                getattr(backend, "connection_config", None)
-                            )
+                            or retirement.connection_fingerprint
+                            != backend.connection_fingerprint()
                         ):
                             raise BoxSessionNotFoundError(
                                 "Box timeout recovery generation is no longer available"
@@ -335,19 +334,8 @@ class SessionAcquisitionCoordinator:
                         elif (
                             existing is not None
                             and self._runtime.admission_required
-                            and (
-                                existing.backend.requires_connection_config_match_on_reuse
-                                or isinstance(existing.backend, MeteredSandboxBackend)
-                            )
-                            and (
-                                getattr(existing.backend, "connection_config", None)
-                                != spec.e2b_config
-                                or existing.info.credential_source
-                                != spec.credential_source
-                                or (
-                                    existing.meter is not None
-                                    and not existing.meter.matches(spec)
-                                )
+                            and existing.backend.allocation_changed(
+                                spec, existing.info, existing.meter
                             )
                         ):
                             if (
@@ -371,20 +359,15 @@ class SessionAcquisitionCoordinator:
                                 )
                             if (
                                 spec.e2b_config is not None
-                                and getattr(existing.backend, "connection_config", None)
-                                != spec.e2b_config
+                                and not existing.backend.connection_matches(spec)
                             ):
                                 raise BoxSessionConflictError(
                                     "E2B configuration cannot change after Box creation"
                                 )
                             backend = existing.backend
-                            comparison = backend.session_spec(spec).model_copy(
-                                update={
-                                    "host_path": existing.info.host_path,
-                                    "image": backend.resolve_image(spec),
-                                }
-                            )
-                            self._assert_session_compatible(existing.info, comparison)
+                            backend.reuse_environment(
+                                spec, existing.info
+                            ).require_compatible(existing.info)
                             if (
                                 not backend.execution_scoped_mounts
                                 and existing.extra_mounts_key
@@ -414,7 +397,7 @@ class SessionAcquisitionCoordinator:
                     )
                     probe_started = runtime.time.perf_counter()
                     try:
-                        if existing.pause_state != "active":
+                        if existing.pause_state != PauseState.ACTIVE:
                             await operation.aclose()
                             try:
                                 await self._runtime._resume_managed_session(

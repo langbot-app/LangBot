@@ -1530,7 +1530,7 @@ async def test_optional_backend_routes_each_probe_without_local_fallback(
             return {"network_off": self is alternate}
 
     monkeypatch.setattr(
-        "langbot_plugin.box.runtime._OPTIONAL_BACKENDS", (RoutedBackend,)
+        "langbot_plugin.box.provider_registry.OPTIONAL_BACKENDS", (RoutedBackend,)
     )
     primary = RoutedBackend(logger, name="routed")
     alternate = RoutedBackend(logger, name="routed")

@@ -11,6 +11,7 @@ from .backend import BaseSandboxBackend, MeteredSandboxBackend
 from .errors import BoxReadinessError
 from .managed_files import QUOTA_MB
 from .models import E2BConnectionConfig
+from .provider_registry import profile_for
 
 
 class RuntimeDiagnostics:
@@ -135,6 +136,7 @@ class RuntimeDiagnostics:
     async def get_readiness(self, *, force: bool = False) -> dict:
         """Return process readiness, including strict managed-mode guarantees."""
 
+        config = self._runtime._box_config
         cache_ttl = self._runtime._admission_policy.readiness_cache_sec
         now_monotonic = runtime.time.monotonic()
         if (
@@ -144,9 +146,9 @@ class RuntimeDiagnostics:
         ):
             return dict(self._runtime._readiness_cache[1])
 
-        if self._runtime._backend is None:
-            self._runtime._backend = await self._runtime._select_backend()
         backend = self._runtime._backend
+        if backend is None:
+            backend = await self._runtime._providers.default()
 
         strict = self._runtime.admission_required
         checks = {}
@@ -213,6 +215,7 @@ class RuntimeDiagnostics:
         readiness_error = details.get("error") or readiness_error
         if readiness_error:
             result["error"] = readiness_error
+        self._runtime._providers.require_current(config)
         self._runtime._readiness_cache = (now_monotonic, result)
         return dict(result)
 
@@ -235,26 +238,7 @@ class RuntimeDiagnostics:
     def _limit_capabilities(
         self, name: str, backend: BaseSandboxBackend | None = None
     ) -> dict:
-        # Keep the legacy response for unconfigured accounts and older
-        # injected backends. Actual enforcement is owned by each provider.
-        if backend is None:
-            hard_resources = name in self._runtime._LOCAL_BACKEND_NAMES
-            workspace_quota = hard_resources or name == "e2b"
-        else:
-            hard_resources = getattr(backend, "supports_hard_resource_limits", False)
-            workspace_quota = getattr(
-                backend, "supports_durable_local_workspace", False
-            ) or getattr(backend, "handles_workspace_quota_natively", False)
-        return {
-            "timeout_sec": True,
-            "idle_ttl_sec": True,
-            "max_sessions": True,
-            "cpus": hard_resources,
-            "memory_mb": hard_resources,
-            "pids_limit": hard_resources,
-            "workspace_quota_mb": workspace_quota,
-            **(backend.resource_limits if backend is not None else {}),
-        }
+        return profile_for(name).limits(backend)
 
     async def _probe_backend(
         self,
@@ -264,35 +248,16 @@ class RuntimeDiagnostics:
         validate: bool = False,
         workspace_uuid: str | None = None,
     ) -> dict:
-        if (
-            self._runtime.admission_required
-            and name != self._runtime.admission_policy.required_backend
-            and not (
-                name == "e2b"
-                and "e2b" in self._runtime.admission_policy.workspace_backends
-                and (
-                    e2b_config is None
-                    or self._runtime._allows_workspace_e2b(e2b_config)
-                )
-            )
-        ):
+        providers = self._runtime._providers
+        profile = profile_for(name)
+        if reason := providers.restriction(name, e2b_config):
             return {
                 "name": name,
                 "available": False,
-                "reason": "policy_restricted",
-                "limit_capabilities": self._limit_capabilities(name),
+                "reason": reason,
+                "limit_capabilities": profile.limits(None),
             }
-        if name == "e2b" and self._runtime.admission_required and e2b_config is None:
-            return {
-                "name": name,
-                "available": False,
-                "reason": "missing_credentials",
-                "limit_capabilities": self._limit_capabilities(name),
-            }
-        backend = next(
-            (b for b in self._runtime.backends if b is not None and b.name == name),
-            None,
-        )
+        backend = providers.registered(name)
         try:
 
             async def check():
@@ -343,7 +308,11 @@ class RuntimeDiagnostics:
             elif backend is not None:
                 reason = backend.unavailable_reason()
             else:
-                reason = "sdk_missing" if name == "e2b" else "environment_unavailable"
+                reason = (
+                    "sdk_missing"
+                    if profile.workspace_factory
+                    else "environment_unavailable"
+                )
         return {
             "name": name,
             "available": False,
@@ -366,28 +335,22 @@ class RuntimeDiagnostics:
         cacheable = e2b_config is None and not validate_e2b_template and not scoped
 
         async def probe_all():
-            probes = [
-                self._probe_backend("docker"),
-                self._probe_backend("e2b", e2b_config, validate=validate_e2b_template),
-                self._probe_backend("nsjail"),
-            ]
-            registered = {b.name for b in self._runtime.backends if b is not None}
-            for provider in runtime._OPTIONAL_BACKENDS:
-                if (
-                    self._runtime.admission_required
-                    and self._runtime.admission_policy.required_backend != provider.name
-                ):
-                    continue
-                if (
-                    provider.name in registered
-                    or self._runtime._box_config.get("backend") == provider.name
-                ):
-                    probes.append(
-                        self._probe_backend(
-                            provider.name, workspace_uuid=workspace_uuid
-                        )
+            config = self._runtime._box_config
+            rows = await asyncio.gather(
+                *(
+                    self._probe_backend(
+                        profile.name,
+                        e2b_config if profile.workspace_factory else None,
+                        validate=bool(profile.workspace_factory)
+                        and validate_e2b_template,
+                        workspace_uuid=workspace_uuid,
                     )
-            return await asyncio.gather(*probes)
+                    for profile in self._runtime._providers.probes()
+                )
+            )
+
+            self._runtime._providers.require_current(config)
+            return rows
 
         if not cacheable:
             return await probe_all()
@@ -417,11 +380,9 @@ class RuntimeDiagnostics:
                 "available": bool(readiness.get("ready", False)),
                 "readiness": readiness,
             }
-        if self._runtime._backend is None:
-            async with self._runtime._backend_lock:
-                if self._runtime._backend is None:
-                    self._runtime._backend = await self._runtime._select_backend()
         backend = self._runtime._backend
+        if backend is None:
+            backend = await self._runtime._providers.default()
         if backend is None:
             return {"name": None, "available": False}
         try:

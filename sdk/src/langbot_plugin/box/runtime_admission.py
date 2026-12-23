@@ -11,6 +11,7 @@ import pydantic
 from langbot_plugin.entities.io.context import ActionContext
 
 from .backend import managed_lifecycle_for
+from .provider_registry import profile_for
 from .errors import BoxAdmissionError, BoxReadinessError
 from .managed_files import QUOTA_MB
 from .models import (
@@ -19,7 +20,6 @@ from .models import (
     BoxHostMountMode,
     BoxNetworkMode,
     BoxSpec,
-    E2BConnectionConfig,
     SandboxAdmissionGrant,
     SandboxAdmissionPolicy,
     SandboxAdmissionRevocation,
@@ -83,15 +83,6 @@ class RuntimeAdmissionManager:
             and spec.managed_assistant
         )
 
-    def _allows_workspace_e2b(self, config: E2BConnectionConfig | None) -> bool:
-        policy = self._runtime.admission_policy
-        return (
-            "e2b" in policy.workspace_backends
-            and config is not None
-            and policy.allows_workspace_endpoint(config.api_url)
-            and policy.allows_workspace_endpoint(config.sandbox_url)
-        )
-
     def _normalize_admitted_spec(
         self,
         spec: BoxSpec,
@@ -100,17 +91,19 @@ class RuntimeAdmissionManager:
     ) -> BoxSpec:
         context = ActionContext.model_validate(action_context).without_installation()
         policy = self._policy
-        # A Workspace-owned (BYO) E2B sandbox runs on the tenant's own E2B
-        # account: it keeps the Host's profile network and resource defaults.
-        byo_e2b = (
-            spec.backend == "e2b"
-            and self._runtime._allows_workspace_e2b(spec.e2b_config)
-            and spec.credential_source != "platform"
+        # A permitted workspace connection keeps the host's profile defaults.
+        profile = profile_for(spec.backend)
+        byo = (
+            spec.credential_source != "platform"
+            and profile.workspace_factory is not None
+            and self._runtime._providers.allows_workspace_connection(
+                profile, spec.e2b_config
+            )
         )
-        if not byo_e2b and (
+        if not byo and (
             spec.backend not in (None, policy.required_backend)
             or spec.e2b_config is not None
-            or spec.backend == "e2b"
+            or profile.workspace_factory is not None
         ):
             raise BoxAdmissionError(
                 "policy_restricted: Backend is restricted by managed sandbox policy"
@@ -128,14 +121,14 @@ class RuntimeAdmissionManager:
             and spec.network == BoxNetworkMode.ON
         )
         if (
-            not byo_e2b
+            not byo
             and managed_lifecycle_for(policy.required_backend).supports_public_assistant
             and not assistant
             and namespace_session_id(context, spec.session_id)
             == namespace_session_id(context, "assistant")
         ):
             raise BoxAdmissionError("The assistant session is reserved")
-        if spec.network != BoxNetworkMode.OFF and not (byo_e2b or public):
+        if spec.network != BoxNetworkMode.OFF and not (byo or public):
             raise BoxAdmissionError("Managed sandbox network access is disabled")
         if spec.mount_path != DEFAULT_BOX_MOUNT_PATH:
             raise BoxAdmissionError("Managed sandbox mount_path is runtime-owned")
@@ -170,7 +163,7 @@ class RuntimeAdmissionManager:
                 if assistant or (grant and grant.custom_scope)
                 else policy.logical_session_id,
             ),
-            "backend": "e2b" if byo_e2b else policy.required_backend,
+            "backend": spec.backend if byo else policy.required_backend,
             "image": DEFAULT_BOX_IMAGE,
             "host_path": None,
             "host_path_mode": BoxHostMountMode.READ_WRITE,
@@ -181,10 +174,10 @@ class RuntimeAdmissionManager:
             "workspace_quota_mb": QUOTA_MB
             if self._runtime._managed_files
             and self._runtime._managed_policy.uses_file_pool
-            and not byo_e2b
+            and not byo
             else policy.workspace_quota_mb,
         }
-        if not byo_e2b:
+        if not byo:
             non_byo_update = {
                 "network": spec.network if public else BoxNetworkMode.OFF,
                 "pids_limit": policy.pids_limit,

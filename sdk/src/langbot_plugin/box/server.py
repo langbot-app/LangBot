@@ -25,7 +25,6 @@ import asyncio
 import contextlib
 import datetime as dt
 import hmac
-import json
 import hashlib
 import logging
 import os
@@ -67,6 +66,7 @@ from .errors import (
     BoxStalePlacementError,
     BoxValidationError,
 )
+from .file_rpc import decode_request, operation_result
 from .protocol import (
     CAP_ARTIFACT_CACHE_PREFLIGHT,
     CAP_DIRECTORY_ARCHIVE,
@@ -127,17 +127,6 @@ _APP_GENERATION_FENCE_KEY = "_box_generation_fence"
 
 def _result_to_dict(result: BoxExecutionResult) -> dict:
     return result.model_dump(mode="json")
-
-
-def _file_record(stdout: str) -> dict:
-    if len(stdout) <= 1_048_576:
-        try:
-            record = json.loads(stdout.rstrip().rsplit("\n", 1)[-1])
-            if isinstance(record, dict) and type(record.get("ok")) is bool:
-                return record
-        except (ValueError, RecursionError):
-            pass
-    return {"ok": False, "error": "Invalid or incomplete Box file result"}
 
 
 def _authenticate_host_request(
@@ -745,11 +734,16 @@ class BoxServerHandler(Handler):
             try:
                 try:
                     context = self._action_context()
-                    spec = BoxSpec.model_validate(data)
-                    if file_operation and not spec.expected_session_generation:
-                        raise ValueError(
-                            "File operations require a bound session generation"
-                        )
+                    if file_operation:
+                        try:
+                            spec, request = decode_request(data)
+                        except (ValueError, BoxValidationError):
+                            # Never echo request bodies or connection settings.
+                            return ActionResponse.error(
+                                "BoxValidationError: Invalid file request or session generation"
+                            )
+                    else:
+                        spec = BoxSpec.model_validate(data)
                     if not self._runtime.admission_required:
                         spec = spec.model_copy(
                             update={"session_id": self._session_id(spec.session_id)}
@@ -757,24 +751,38 @@ class BoxServerHandler(Handler):
                     validate_ms = (time.perf_counter() - started) * 1000
                     runtime_started = time.perf_counter()
                     with perf.span("box.execute"):
-                        result = await self._runtime.execute(
-                            spec,
-                            action_context=context,
-                        )
+                        if file_operation:
+                            result = await self._runtime.execute_file_operation(
+                                spec, request, action_context=context
+                            )
+                        else:
+                            result = await self._runtime.execute(
+                                spec, action_context=context
+                            )
                     runtime_ms = (time.perf_counter() - runtime_started) * 1000
                 except BoxArtifactNotPreparedError as exc:
                     return ActionResponse.error(f"BoxArtifactNotPreparedError: {exc}")
                 except (pydantic.ValidationError, ValueError) as exc:
+                    if file_operation:
+                        return ActionResponse.error(
+                            "BoxValidationError: Invalid file operation"
+                        )
                     if data.get("e2b_config") is not None:
                         return ActionResponse.error(
                             "BoxValidationError: Invalid E2B connection configuration"
                         )
                     return ActionResponse.error(f"BoxValidationError: {exc}")
                 response_started = time.perf_counter()
-                response = self._logical_session_data(_result_to_dict(result))
-                if file_operation and result.ok:
-                    # Decode only the control record. Never rewrite user data as session metadata.
-                    response["file_result"] = _file_record(response.pop("stdout", ""))
+                if file_operation:
+                    # File contents never participate in session ID translation.
+                    response = operation_result(request, result).model_dump(mode="json")
+                    response["session_id"] = logical_session_id(
+                        context, response["session_id"]
+                    )
+                    if result.ok:
+                        response.pop("stdout", None)
+                else:
+                    response = self._logical_session_data(_result_to_dict(result))
                 return ActionResponse.success(response)
             finally:
                 response_ms = (
