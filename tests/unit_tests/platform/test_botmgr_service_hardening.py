@@ -144,24 +144,27 @@ def import_held_until_finish(service, adapter):
     return importing, finish
 
 
-async def occupy_every_worker():
-    """Fill the default executor and its queue until ``finish`` is set."""
+async def occupy_every_worker(queue_full):
+    """Keep the workers of the default executor busy until ``finish`` is set.
+
+    The returned function waits until an import was queued, or refused if the queue is full too.
+    """
     executor = BoundedThreadPoolExecutor(max_workers=2, max_pending=1)
     asyncio.get_running_loop().set_default_executor(executor)
     finish = threading.Event()
-    slots = executor.max_workers + executor.max_pending
+    slots = executor.max_workers + (executor.max_pending if queue_full else 0)
     jobs = asyncio.gather(*(asyncio.to_thread(finish.wait, 5) for _ in range(slots)))
-    async with asyncio.timeout(5):
-        while executor.snapshot()['inflight'] < slots:
-            await asyncio.sleep(0.001)
-    return executor, finish, jobs
 
+    async def until(reached):
+        async with asyncio.timeout(5):
+            while not reached(executor.snapshot()):
+                await asyncio.sleep(0.001)
 
-async def until_rejected(executor):
-    """Wait until an import was refused because every worker is busy."""
-    async with asyncio.timeout(5):
-        while not executor.snapshot()['global_rejected_total']:
-            await asyncio.sleep(0.001)
+    async def import_waits():
+        await until(lambda state: state['global_rejected_total' if queue_full else 'pending'])
+
+    await until(lambda state: state['inflight'] == slots and state['running'] == executor.max_workers)
+    return import_waits, finish, jobs
 
 
 async def until_saved(service, bot_uuid, reached):
@@ -332,7 +335,8 @@ async def test_bot_does_not_start_when_the_shutdown_begins_during_its_load(servi
     assert manager.bots == []
 
 
-async def test_disabled_bot_does_not_import_its_sdk_after_waiting_for_a_worker(service):
+@pytest.mark.parametrize('queue_full', [True, False], ids=['queue_full', 'queued'])
+async def test_disabled_bot_does_not_import_its_sdk_after_waiting_for_a_worker(service, queue_full):
     manager = service.ap.platform_mgr
     load = Mock(return_value=ProbeAdapter)
     manager.adapter_components = [
@@ -342,10 +346,10 @@ async def test_disabled_bot_does_not_import_its_sdk_after_waiting_for_a_worker(s
         await service.create_bot(OWNER, {'adapter': 'shared', 'name': name, 'adapter_config': {}, 'enable': False})
         for name in ('Disabled', 'Needed')
     ]
-    executor, finish, jobs = await occupy_every_worker()
+    import_waits, finish, jobs = await occupy_every_worker(queue_full)
 
     enabling = asyncio.create_task(service.update_bot(OWNER, disabled, {'enable': True}))
-    await until_rejected(executor)
+    await import_waits()
     await service.update_bot(OWNER, disabled, {'enable': False})
     finish.set()
     await asyncio.gather(enabling, jobs)
@@ -353,9 +357,9 @@ async def test_disabled_bot_does_not_import_its_sdk_after_waiting_for_a_worker(s
     assert await manager.get_bot_by_uuid(OWNER, disabled) is None
 
     # Another Bot that waits for the same SDK still gets it.
-    executor, finish, jobs = await occupy_every_worker()
+    import_waits, finish, jobs = await occupy_every_worker(queue_full)
     enabling = [asyncio.create_task(service.update_bot(OWNER, bot, {'enable': True})) for bot in (disabled, needed)]
-    await until_rejected(executor)
+    await import_waits()
     await service.update_bot(OWNER, disabled, {'enable': False})
     finish.set()
     await asyncio.gather(*enabling, jobs)

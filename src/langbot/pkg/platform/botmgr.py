@@ -3485,6 +3485,10 @@ class PlatformManager:
         self._runtime_mutation_lock = asyncio.Lock()
         # The adapter whose platform SDK is being imported, and the task that imports it.
         self._adapter_import: tuple[str, asyncio.Task[None]] | None = None
+        # Whether a start has asked for that adapter since a Bot was last changed, and the
+        # future that the next change resolves: every waiting start then reads its Bot again.
+        self._adapter_requested = False
+        self._bot_changed: asyncio.Future[None] | None = None
         self._stopping = False
 
     @staticmethod
@@ -3638,8 +3642,10 @@ class PlatformManager:
         """Return whether ``adapter`` is imported, after waiting for at most one attempt.
 
         The first import of a platform SDK takes seconds, so it runs in a worker thread,
-        one SDK at a time. An attempt also ends if no worker is free. After a wait the result
-        is False: the caller should check that it still needs the adapter before it asks again.
+        one SDK at a time. The wait also ends if the worker queue is full, or when a Bot is
+        changed or deleted. After a wait the result is False: the caller should check that it
+        still needs the adapter before it asks again. An import that is still queued keeps
+        its place, and it is skipped if nobody has asked again when a worker gets to it.
         """
         adapter = canonical_adapter_name(adapter)
         if adapter in self.adapter_dict or self._stopping:
@@ -3650,14 +3656,22 @@ class PlatformManager:
             self._adapter_import = adapter, asyncio.create_task(self._import_cold_adapter(adapter))
             self._adapter_import[1].add_done_callback(self._adapter_import_done)
         importing, task = self._adapter_import
-        await asyncio.wait({task})
-        if importing == adapter and not task.cancelled():
+        if importing == adapter:
+            self._adapter_requested = True
+        if self._bot_changed is None:
+            self._bot_changed = asyncio.get_running_loop().create_future()
+        await asyncio.wait({task, self._bot_changed}, return_when=asyncio.FIRST_COMPLETED)
+        if importing == adapter and task.done() and not task.cancelled():
             task.result()
         return False
 
     async def _import_cold_adapter(self, adapter: str) -> None:
+        def load() -> None:
+            if self._adapter_requested:
+                self._get_adapter_class(adapter)
+
         try:
-            await importutil.import_off_loop(self._get_adapter_class, adapter, wait_for_worker=False)
+            await importutil.import_off_loop(load, wait_for_worker=False)
         except bounded_executor.BlockingWorkCapacityError:
             await asyncio.sleep(0.05)
 
@@ -4111,6 +4125,11 @@ class PlatformManager:
             execution_context.workspace_uuid,
             expected_generation=execution_context.placement_generation,
         )
+        if self._bot_changed is not None:
+            # Starts that wait for an import read their Bots again and ask for what they still need.
+            self._adapter_requested = False
+            self._bot_changed.set_result(None)
+            self._bot_changed = None
         async with self._runtime_mutation_lock:
             await self.ap.workspace_service.get_execution_binding(
                 execution_context.workspace_uuid,
