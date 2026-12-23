@@ -1,0 +1,58 @@
+dev-docs/CROSS_COMPONENT_TESTING.md
+  s_e34f9e031ec474::t_6e3c332d2749c9 69-77
+.github/actions/classify-test-changes/classify.py
+  s_e34f9e031ec474::t_f070993affadbf 50
+.github/workflows/run-tests.yml
+  s_e34f9e031ec474::t_f070993affadbf 56,505-508,530,536,544,552,558-559,564,597-602,605,619,626,863-864,866-871,873-875
+  s_e34f9e031ec474::t_38e1ff022643dc 583,585-587,589,865,872
+tools/ci_core_tests.py
+  s_e34f9e031ec474::t_38e1ff022643dc 250-254,272
+  s_e34f9e031ec474::t_f070993affadbf 100-105,107-111,116-125,289
+  s_e34f9e031ec474::t_f681a9ad0d1ad1 106,112-115,249
+tools/tests/test_ci_startup.py
+  s_e34f9e031ec474::t_4b6da90513bdb0 27-29
+  s_e34f9e031ec474::t_f681a9ad0d1ad1 6,53-68,77,127,131-132
+  s_e34f9e031ec474::t_eea5e92817eec1 95-97
+  s_e34f9e031ec474::t_384c76e6848c00 1-5,7-14,16-26,30-52,78-92,98-106,108-126,128-130,133-151
+  s_e34f9e031ec474::t_e52f938bcc7698 15,69-76,93-94,107
+tests/README.md
+  s_e34f9e031ec474::t_6e3c332d2749c9 474-477
+tools/ci_startup.py
+  s_e34f9e031ec474::t_6e3c332d2749c9 17-19,69,94-95,114-118
+  s_e34f9e031ec474::t_bcc4a9b6f34e21 1-14,20-31,40-42,45-48,53-61,63-68,76,86-92,96-100,102-105,109-113,119-120
+  s_e34f9e031ec474::t_eea5e92817eec1 72-74
+  s_e34f9e031ec474::t_f681a9ad0d1ad1 83-85
+  s_e34f9e031ec474::t_e52f938bcc7698 15-16,32-39,43-44,49-52,62,70-71,75,77-82,93,101,106-108
+tools/tests/test_ci_workflows.py
+  s_e34f9e031ec474::t_e52f938bcc7698 619,642
+  s_e34f9e031ec474::t_6e3c332d2749c9 329-332
+tools/tests/test_ci_selection.py
+  s_e34f9e031ec474::t_f070993affadbf 318
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "2bba6555d4bce46f87f4f065117f0e842dc1bcf8",
+  "prompts": {},
+  "sessions": {
+    "s_e34f9e031ec474": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28d04-eff2-7f73-a005-c8500ede84c2",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_384c76e6848c00": 37,
+    "t_38e1ff022643dc": 37,
+    "t_4b6da90513bdb0": 37,
+    "t_6e3c332d2749c9": 37,
+    "t_bcc4a9b6f34e21": 37,
+    "t_e52f938bcc7698": 37,
+    "t_eea5e92817eec1": 37,
+    "t_f070993affadbf": 37,
+    "t_f681a9ad0d1ad1": 37
+  }
+}
