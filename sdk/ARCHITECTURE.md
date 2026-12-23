@@ -537,7 +537,10 @@ provider checks. An existing compatible session can be reused at zero free slots
 A paused allocation releases a running slot while preserving ownership. Managed
 OpenSandbox also keeps its global memory reservation until confirmed deletion.
 Creation attempts, failed starts and unconfirmed cleanup continue to consume
-capacity. Read [the lifecycle tests](tests/box/test_session_lifecycle.py) for
+capacity. When a pending recovery record and a retry refer to the same
+allocation, they share one reservation until the provider confirms cleanup.
+Cancelling the retry leaves the pending record in charge of that slot.
+Read [the lifecycle tests](tests/box/test_session_lifecycle.py) for
 examples of competing Workspaces.
 
 INIT negotiates capabilities per connection. A peer supporting
@@ -545,15 +548,26 @@ INIT negotiates capabilities per connection. A peer supporting
 120 seconds and renews every 40 seconds. A renewal requires a live hold on the
 same generation and cannot create or wake a session. Expiry releases that hold
 only. Pause still waits for all turns, active commands, transfer leases and
-managed processes to finish. Legacy holds keep the explicit release and normal
-idle or admission expiry rules.
+managed processes to finish. A live renewable hold prevents ordinary idle
+expiry. Admission and provider deadlines still apply. Legacy holds keep the
+explicit release and normal idle or admission expiry rules.
 
 Use `conditional_session_delete` for generation-bound deletion. With an older
 Runtime, defer this cleanup to idle expiry. A separate GET and DELETE cannot
 atomically check ownership. `managed_process_generation` extends generation checks
-to managed-process operations and relay attachment. With
-`structured_file_operation`, native file tools receive the parsed result of a
-generation-bound command separately from its display preview.
+to managed-process operations and relay attachment.
+
+With `managed_process_receipt`, use `require_process_absent` on start and
+retain the `process_generation` returned by start or initial discovery. Send
+both `expected_session_generation` and `expected_process_generation` on
+subsequent probes and stops. Send the two generations in the corresponding
+relay headers on attachment. An old receipt cannot target a same-name restart
+inside a live session. A caller with a receipt must reject a downgrade.
+Process startup holds a session lease through publication. A failed or
+interrupted stop leaves a still-running process discoverable.
+
+With `structured_file_operation`, native file tools receive the parsed result
+of a generation-bound command separately from its display preview.
 
 ### Skills and file transfer
 
