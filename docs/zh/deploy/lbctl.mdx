@@ -1,12 +1,12 @@
 ---
 title: "使用 lbctl 管理 LangBot"
-description: "用 lbctl 安装、接管、诊断和升级 LangBot，管理多个实例及工作空间中的机器人、插件和知识库。"
+description: "用 lbctl 完成 LangBot 的安装、升级、启停、日志、诊断、开机自启、多实例和卸载，并把已有的 Docker Compose 部署接入 lbctl。"
 ---
 
-[lbctl](https://github.com/langbot-app/langbot-cli) 是 LangBot 的官方命令行工具，随[一行命令安装](/zh/deploy/langbot/one-line)提供。你可以在本机维护自部署实例，也可以连接远程实例或 LangBot Cloud 管理工作空间。
+[lbctl](https://github.com/langbot-app/langbot-cli) 是 LangBot 的官方命令行工具。[一行命令安装](/zh/deploy/langbot/one-line)会自动装好它。自部署 LangBot 的日常运维都可以交给 lbctl，不需要再手动执行 `docker compose`、`uvx` 或下载压缩包。
 
 <Info>
-默认按系统语言输出中文或英文，可用 `--lang zh-Hans` 或 `--lang en` 切换。脚本和 AI Agent 可用 `lbctl schema --command "bot list"` 查看参数和执行条件，用 `lbctl bot list -o json` 获取结构化结果。
+lbctl 默认按系统语言输出中文或英文，可用 `--lang zh-Hans` / `--lang en` 指定。脚本和 AI Agent 可用 `lbctl schema --command "bot list"` 查看参数，用 `lbctl bot list -o json` 获取结构化结果。
 </Info>
 
 ## lbctl 可以替代的旧做法
@@ -14,25 +14,25 @@ description: "用 lbctl 安装、接管、诊断和升级 LangBot，管理多个
 | 要做的事 | 以前的做法 | 现在用 lbctl |
 |---|---|---|
 | 安装 | `uvx langbot`，或 `git clone` 后 `docker compose up` | 一行命令安装，或 `lbctl install`（可加 `--driver docker`） |
-| 升级 LangBot | 手动拉取镜像或覆盖安装 | `lbctl upgrade --dry-run` 预演，确认后执行 `lbctl upgrade --yes` |
+| 升级 LangBot | `git pull` + `docker compose up --force-recreate --pull always`；重新执行 `uvx langbot@latest`；下载 Release 压缩包覆盖 | `lbctl upgrade --yes`（自动备份、健康检查） |
 | 查看运行状态和版本 | `docker compose ps`、打开 WebUI 查看 | `lbctl status` |
 | 查看日志 | `docker logs langbot` | `lbctl logs`、`lbctl logs -f` |
 | 启动 / 停止 / 重启 | `docker compose up -d` / `down` / `restart` | `lbctl start` / `stop` / `restart` |
 | 排查环境问题 | 手动检查 Docker、端口、磁盘、网络 | `lbctl doctor` |
-| 开机自启 | 手写 systemd / launchd 配置或计划任务 | `lbctl autostart status`，用 `enable` 或 `disable` 切换 |
-| 原生部署的可选依赖 | `uv sync --extra ...` | `lbctl install --driver native --extra seekdb`（也支持 `milvus`、`valkey`） |
-| 选择下载源 | 手动修改 PyPI 源或 Docker 镜像地址 | 安装和升级时自动测速选源，用 `lbctl doctor` 查看结果 |
-| 运行多个实例 | 复制目录、手动改端口 | `lbctl list` 查看实例，用 `--name` 区分部署 |
+| 开机自启 | 手写 systemd / launchd / 计划任务 | 安装时自动配置；`lbctl autostart status/enable/disable` |
+| SeekDB、Milvus、Valkey 等可选依赖 | `uv sync --extra ...`，或手动换镜像标签 | `lbctl install --extra seekdb`（或 `milvus`、`valkey`） |
+| 国内镜像源 | 手动修改 PyPI 源或 Docker 镜像地址 | 自动测速选源，可用 `lbctl doctor` 查看结果 |
+| 运行多个实例 | 复制目录、手动改端口 | `lbctl install --name <实例名> --port <端口>`、`lbctl list` |
 | 卸载 | 手动删除容器和目录 | `lbctl uninstall --yes`（默认保留数据） |
-| 更新 lbctl | 重新下载 | `lbctl update --check` 检查，`lbctl update` 更新 |
-| 连接本地实例 | 在 WebUI 创建 API Key，再 `lbctl context add` | 安装或接管时尝试自动连接，用 `lbctl whoami` 确认身份 |
+| 升级 lbctl 本身 | 重新下载 | `lbctl update` |
+| 命令行连接本地实例 | 在 WebUI 创建 API Key，再 `lbctl context add` | 安装后自动连接，直接 `lbctl bot list` |
 
 ## 查看状态与诊断
 
 ```bash
 lbctl status     # 运行状态、LangBot 和 lbctl 版本、访问地址、部署方式
 lbctl doctor     # 检查 Python/Docker、端口、磁盘、网络、镜像源、沙箱等
-lbctl list       # 列出本机已登记的实例
+lbctl list       # 列出本机已登记的 LangBot 实例
 ```
 
 遇到问题时，先运行 `lbctl doctor`，它会给出具体的失败项和建议的下一步命令。
@@ -50,50 +50,54 @@ lbctl logs --tail 1000                # 最近 1000 行（最多 5000）
 lbctl logs --service langbot_plugin_runtime   # Docker 部署下查看插件运行时日志
 ```
 
-Docker 按容器计算 `--tail` 行数。原生部署读取实例目录下自动轮转的 `logs/langbot.log`。
+原生部署的日志保存在实例目录的 `logs/langbot.log`，自动轮转。
 
 ## 升级 LangBot
 
 ```bash
-lbctl upgrade --dry-run    # 预检并查看计划，不拉取 Docker 镜像
-lbctl upgrade backups      # 列出本地升级备份
+lbctl upgrade --dry-run    # 只检查并显示升级计划，不做任何修改
+lbctl upgrade --yes        # 升级到最新稳定版
+lbctl upgrade --version v4.11.8 --yes   # 升级到指定版本
 ```
 
-核对实例和目标版本后，执行 `lbctl upgrade --yes` 升级到最新稳定版。指定版本时，预演和执行都加上 `--version <目标版本>`。
+升级过程：
 
-- **原生部署**先准备运行环境，再停服、备份、切换版本并检查 `/healthz`。启动失败时会尝试恢复原版本和数据。
-- **Docker 部署**先拉取并校验镜像，成功后才停服、备份数据和 Compose 文件、启动新版本并检查健康状态。
-- 备份位于数据目录旁的 `backups/`，原生部署保留最近 3 份。遇到 `recovery_required`，先用 `lbctl status` 和 `lbctl doctor` 排查，再核对备份。
+- **原生部署**：先准备好新版本的运行环境，再停止服务、备份数据、切换版本，并检查 `/healthz`。新版本启动失败时会尝试恢复原来的版本和数据。
+- **Docker 部署**：先拉取并校验新镜像，再停止服务、备份数据和 Compose 文件、启动新版本，并等待所有服务健康检查通过。
+- 备份保存在数据目录旁的 `backups/` 下，原生部署保留最近 3 份。用 `lbctl upgrade backups` 查看。
+- 已经是最新版本时，`lbctl upgrade --yes` 会直接提示「已是最新版本」，不会做任何改动。
 - 升级 lbctl 本身用 `lbctl update`（只更新命令行工具，不影响 LangBot）。
 
 ## 已有的 Docker Compose 部署接入 lbctl
 
-按 [Docker 部署文档](/zh/deploy/langbot/docker) 启动的实例可以直接接管。在 Compose 文件所在目录执行，按实际情况调整项目名、端口和服务组合。每个实例用单独的空目录保存管理记录。
+如果你之前按 [Docker 部署文档](/zh/deploy/langbot/docker) 用 `docker compose` 部署，不需要重装，可以先安装 lbctl，再把现有部署「接管」过来：
 
 ```bash
 # 只安装 lbctl，不部署新的 LangBot
 curl -fsSL https://langbot.app/install.sh | bash -s -- --lbctl-only
 
-lbctl context list --discover    # 发现本机 Compose 项目，不自动接管
-record="$HOME/.langbot/records/langbot"
+# 在 LangBot/docker 目录下执行，接管现有部署（端口按实际情况修改）
 lbctl --endpoint http://127.0.0.1:5300 adopt \
-  --dir "$record" --file ./docker-compose.yaml --project langbot --profile all
+  --file "$(pwd)/docker-compose.yaml" --project langbot --profile all \
+  --dir "$HOME/.langbot/records/langbot"
 
-lbctl status --dir "$record"
-lbctl upgrade --dir "$record" --dry-run
+lbctl status --dir "$HOME/.langbot/records/langbot"
+lbctl upgrade --dir "$HOME/.langbot/records/langbot" --dry-run
 ```
 
-- 用 `docker compose ls` 确认项目名。lbctl v0.6.13 起，`--profile basic` 包含 Core 和插件运行时，`all` 增加 Box（新版 Compose 的 `default`），`full` 再加 HTML 渲染器（新版 Compose 的 `all`，需 Core v4.12.3 及以上）。
-- `adopt` 保留 Compose 文件。手动修改文件后，用同一记录目录重新接管。
-- 自动升级要求直接使用官方镜像，数据保存在 Compose 文件旁的 `./data` 绑定目录中（SQLite、Chroma、本地存储）。预检未通过时，按[更新文档](/zh/deploy/update)手动升级。
+- 用 `docker compose ls` 或 `lbctl context list --discover` 确认 `--project`。每个实例用独立的 `--dir` 保存管理记录。
+- 接管不会改动你的 Compose 文件。按服务选择 `--profile`，`basic` 包含 Core 和插件运行时，`all` 增加 Box（新版 Compose 的 `default`），`full` 再加 HTML 渲染器（新版 Compose 的 `all`）。
+- 自动升级要求服务直接使用官方镜像，数据全部位于 Compose 目录下的 `data` 挂载中（SQLite、Chroma 和本地存储）。不满足时 `lbctl upgrade --dry-run` 会说明原因，这种情况请继续按 [更新文档](/zh/deploy/update) 手动升级。
+- 手动修改过 Compose 文件后，重新执行一次 `adopt`。
+- 接管后当前连接可能不变。确认实例和升级计划后，保留相同的 `--dir`，将 `--dry-run` 换成 `--yes` 执行升级。
 
 <Warning>
-接管后，当前连接可能仍指向原实例。确认目标后，保留预演命令中的 `--dir` 和目录路径，将 `--dry-run` 换成 `--yes` 执行升级。
+接管已有 Docker 部署后的升级需要 lbctl v0.5.9 及以上版本，可以用 `lbctl version` 查看，用 `lbctl update` 更新。
 </Warning>
 
 ## 开机自启
 
-原生部署在 Linux 上使用 systemd，macOS 上使用 launchd，Windows 上随当前用户登录启动。回退到普通进程模式时不支持自启。lbctl 安装的 Docker 部署默认使用 `restart: unless-stopped`。
+一行命令安装完成后默认开启开机/登录自启：Linux 使用 systemd，macOS 使用 launchd，Windows 使用当前用户的登录启动项（不需要管理员权限），Docker 部署使用 `restart: unless-stopped`。
 
 ```bash
 lbctl autostart status
@@ -101,21 +105,22 @@ lbctl autostart disable    # 关闭自启，不会停止正在运行的实例
 lbctl autostart enable
 ```
 
-Linux 用户服务可用 `loginctl enable-linger` 在注销后继续运行。接管的 Docker 部署请在 Compose 文件中设置重启策略。
+Linux 非 root 用户使用 systemd 用户服务，如果希望退出登录后服务继续运行，请执行 `loginctl enable-linger`。
 
 ## 安装选项
 
 ```bash
-lbctl install                        # 按提示选择部署方式，推荐原生部署
+lbctl install                        # 原生部署（推荐），自动准备 Python
 lbctl install --driver docker        # Docker Compose 部署
 lbctl install --port 5300            # 指定 HTTP 端口
-lbctl install --driver native --extra seekdb   # 原生部署并安装可选依赖
-lbctl install --driver docker --profile all    # 包含 Box
+lbctl install --extra seekdb         # 安装可选依赖：seekdb、milvus、valkey
+lbctl install --version v4.11.8      # 安装指定版本
 lbctl install --dry-run              # 只检查环境并显示安装计划
 ```
 
-- `--version <版本号>` 指定 Core 版本。原生部署由 lbctl 管理 uv 和 Python，安装中断可用相同实例名和端口重试。
-- 实例目录为 `<根目录>/instances/<实例名>`。根目录默认为 `~/.langbot`，Linux root 为 `/opt/langbot`，Windows 为 `%LOCALAPPDATA%\LangBot`，可用 `LANGBOT_HOME` 修改。
+- 原生部署使用 lbctl 自己管理的 uv 和 Python，不会使用或修改系统里的 Python。
+- 原生部署安装失败后，用相同的实例名和端口重新执行 `lbctl install` 即可修复，已有数据和版本会保留。
+- 实例默认安装在 `~/.langbot/instances/<实例名>`（root 用户为 `/opt/langbot/instances/<实例名>`，Windows 为 `%LOCALAPPDATA%\LangBot\instances\<实例名>`），可用 `LANGBOT_HOME` 修改。
 
 ## 多实例
 
@@ -127,49 +132,47 @@ lbctl stop --name second
 lbctl start --name second
 ```
 
-每个 Docker 实例都要使用独立的项目名和空闲的宿主机端口。无需插件调试或入站适配器时，改用 `--plugin-debug-port 0 --adapter-ports none`。
+`start`、`stop`、`restart`、`upgrade`、`uninstall`、`autostart` 可以用 `--name` 选择实例；`status`、`logs`、`doctor` 作用于当前连接，用 `lbctl context list` 查看、`lbctl context use <名称>` 切换。
 
-- 原生多实例需要 Core v4.11.5 及以上，并分别指定 `--name`、`--port` 和 `--plugin-debug-port`。若 5410 已被占用，使用非默认调试端口的实例无法在 Box 中使用 stdio MCP 服务。
-- 启停、自启、升级和卸载可用 `--name` 选择实例。`status`、`logs`、`doctor` 可用 `--dir` 指定管理目录。
-- 迁移到已安装的原生实例前，用 `lbctl migrate --from <源实例> --to <目标实例> --dry-run` 检查。正式迁移会停止两个实例。
+原生部署从 Core v4.11.5 起也支持多实例，需分别指定 `--name`、`--port` 和 `--plugin-debug-port`。若 5410 已被占用，使用非默认调试端口的实例无法在 Box 中使用 stdio MCP 服务。
 
 ## 卸载
 
 ```bash
 lbctl uninstall --yes               # 停止并移除服务，保留数据和备份
+# lbctl uninstall --purge-data --yes  # 同时删除 lbctl 管理的数据目录
 ```
-
-仅在确认要删除受管数据时加 `--purge-data`。接管的 Docker 部署不支持此选项。
 
 ## 用命令行管理机器人、插件和模型（可选）
 
-自动连接需要 lbctl v0.5.11 和 Core v4.10.11 或更高版本。安装或接管时，lbctl 会尝试复用 `data/config.yaml` 中的 `api.global_api_key`，缺少时生成并写入。若提示重启，对同一实例执行 `lbctl restart --dir <管理目录>`。
+日常配置建议在 WebUI 中完成。lbctl 也可以通过 HTTP API 管理 Workspace 内的资源，适合脚本和 AI Agent。
 
-先用 `lbctl context list` 查看连接，`lbctl context use <名称>` 切换默认连接，或用 `--context <名称>` 临时指定。可用操作取决于 Core 版本和当前身份的权限。
+安装或接管本地实例时，lbctl 会尝试自动连接（需要 lbctl v0.5.11 及以上和 Core v4.10.11 及以上）。lbctl 会复用 `data/config.yaml` 中的 `api.global_api_key`，未设置时生成并写入。
 
 ```bash
-lbctl context check       # 检查连接
-lbctl whoami              # 确认实例、工作空间和权限
-lbctl capabilities        # 查看 Core 声明的能力
+lbctl context check
+lbctl whoami
+lbctl capabilities
 lbctl bot list
-lbctl pipeline list
-lbctl model list
 lbctl plugin list
+lbctl model list
+lbctl pipeline list
 lbctl skill list
 lbctl knowledge-base list
 ```
 
-- **批量入库前**，用 `lbctl knowledge-base ingest <知识库ID> --dir ./documents --dry-run` 预览文件。确认后将 `--dry-run` 换成 `--wait`，导入并等待索引完成。
-- **管理扩展**时，用 `plugin install` 安装插件，`skill push` 从本地目录更新已有 Skill。`mcp-server`、`workflow` 和 `schedule` 分别管理 MCP 服务、工作流和定时任务。
-- **排查问题**时，用 `agent debug` 发送可带附件的测试消息，`monitoring errors` 查看错误，`sandbox status` 检查沙箱，`sysconfig` 管理本机 Core 配置。
+- 已有的实例在下一次执行 `lbctl start`、`restart` 或 `upgrade` 时会自动补上 Key；接管（adopt）的部署按提示执行一次 `lbctl restart --dir <管理目录>` 即可生效。
+- `lbctl auth show-key --yes` 会明文输出 API Key，仅在需要为 MCP 客户端等工具配置密钥时使用。
+- 本机有多个实例时，用 `lbctl context list` 查看各实例的连接，用 `--context <名称>` 指定要操作的实例。
+- 用 `lbctl knowledge-base ingest <知识库ID> --dir ./documents --dry-run` 预览批量入库，确认后将 `--dry-run` 换成 `--wait`。调试 Agent 和排查问题可用 `agent debug`、`monitoring errors` 和 `sandbox status`。
 
-连接远程实例或 LangBot Cloud 时，先在 WebUI 创建 API Key。以下 Bash 示例只在连接配置中保存环境变量名。
+连接远程实例或 LangBot Cloud 时，先在 WebUI 中创建 API Key，再添加连接：
 
 ```bash
-read -rs -p "API Key > " LANGBOT_REMOTE_KEY && echo
-export LANGBOT_REMOTE_KEY
-lbctl context add remote --endpoint https://your-langbot.example.com --api-key-env LANGBOT_REMOTE_KEY
+read -rs -p "API Key > " LANGBOT_API_KEY && echo
+export LANGBOT_API_KEY
+lbctl context add remote --endpoint https://your-langbot.example.com --api-key-env LANGBOT_API_KEY
 lbctl --context remote whoami
 ```
 
-用 `lbctl <命令> --help` 查看用法和参数，更多示例见 [lbctl 仓库](https://github.com/langbot-app/langbot-cli)。
+完整命令见 `lbctl help` 或 [lbctl 仓库](https://github.com/langbot-app/langbot-cli)。
