@@ -11,6 +11,17 @@ description: "はい。ワークスペース設定の Space / DeepSeek Web 検�
 - **検索プラグイン**：プラグインマーケットプレイスから **Tavily Search** や **Google Search** などのツールプラグインを導入し、モデルのツール呼び出し機能を有効にします。
 - **MCP サーバー**：Web 検索に対応した MCP サーバーを「MCP 管理」から追加して内蔵 Agent に利用させることもできます。
 
+## 検索後にページの本文を読む
+
+検索結果の抜粋だけでは詳細を確認できない場合は、内蔵 Agent に指定したページを読ませることができます。コミュニティプラグイン [Context.dev ウェブ検索](https://space.langbot.app/market/jerrymengue/ContextDevSearch) をインストールし、プラグイン設定に自分の Context.dev API キーを入力します。次に、Agent で `contextdev_search` と `contextdev_fetch` を有効にします。
+
+デバッグチャットで次のメッセージを順に送信します。
+
+1. `contextdev_search` で「Python asyncio」を検索し、参照先の URL を 2 件表示してください。
+2. `contextdev_fetch` で https://docs.python.org/3/library/asyncio.html を読み、イベントループの役割を出典とともに説明してください。
+
+ツールの呼び出し履歴を確認します。検索ではリンクと抜粋が返り、2 回目の呼び出しで指定したページの本文が Markdown 形式で返ります。検索語と URL は Context.dev に送信されるため、公開情報のみを使用してください。ページの取得にはキーが必要で、認証済みのリクエストはクレジットを消費する場合があります。
+
 ## 関連ドキュメント
 
 - [モデル設定とツール呼び出し](/ja/usage/models/readme)
