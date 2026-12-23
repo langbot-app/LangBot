@@ -6,12 +6,10 @@ from ...sources.web_page_bot_adapter import WebPageBotAdapter as PageBotTranspor
 
 
 class WebPageBotAdapter(PageBotTransport):
-    _owner_uuid: str = ''
-    _inbound_id: str = ''
-    _monitoring_id: str | None = None
-
     async def on_monitoring_message_created(self, query, monitoring_message_id):
-        self._monitoring_id = monitoring_message_id
+        # Non-streamed replies may be delivered by the registered bot adapter.
+        # Both paths carry the original event, including across legacy projections.
+        object.__setattr__(query.message_event, '_monitoring_id', monitoring_message_id)
 
     async def _link_answer(self, source, reply):
         # Only the retained server-side history carries the monitoring reference.
@@ -20,8 +18,10 @@ class WebPageBotAdapter(PageBotTransport):
         pipeline, session = await self._ws_adapter._get_message_context(source)
         kind = 'group' if isinstance(source, events.GroupMessage) else 'person'
         item = self._ws_adapter.feedback_target(pipeline, kind, session, reply['id'])
-        if item is not None:
-            object.__setattr__(item, '_feedback_link', (self._owner_uuid, self._monitoring_id, self._inbound_id))
+        origin = getattr(source, '_embed_origin', None)
+        if item is not None and origin:
+            bot_uuid, inbound_id = origin
+            object.__setattr__(item, '_feedback_link', (bot_uuid, getattr(source, '_monitoring_id', None), inbound_id))
         return reply
 
     async def reply_message(self, message_source, message, quote_origin=False):

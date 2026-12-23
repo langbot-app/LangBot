@@ -52,13 +52,13 @@ async def test_browser_delivery(monkeypatch, embed):
         choices.append(await adapter.is_stream_output_supported())
         ids.append(event.message_chain.message_id)
         if embed:
-            await adapter.on_monitoring_message_created(None, f'monitor-{i}')
+            await adapter.on_monitoring_message_created(SimpleNamespace(message_event=event), f'monitor-{i}')
         chain = message.MessageChain([message.Plain(text=f'answer-{i}')])
         if i:
             chunk = SimpleNamespace(resp_message_id='stream', tool_calls=None)
             await adapter.reply_message_chunk(event, chunk, chain, is_final=True)
         else:
-            await adapter.reply_message(event, chain)
+            await (page if embed else adapter).reply_message(event.model_copy(), chain)
         if embed:
             item = ws.feedback_target('p', 'person', sessions[i], 2)
             assert item._feedback_link == ('bot', f'monitor-{i}', ids[i])

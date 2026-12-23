@@ -27,8 +27,7 @@ class WebSocketAdapter(WebSocketTransport):
             if owner_bot:
                 adapter = target.model_copy()
                 adapter.set_ws_adapter(transport)
-                adapter._owner_uuid = owner_bot.bot_entity.uuid
-                adapter._inbound_id = event.message_chain.message_id
+                object.__setattr__(event, '_embed_origin', (owner_bot.bot_entity.uuid, event.message_chain.message_id))
             await listener(event, adapter)
 
         if owner_bot:
