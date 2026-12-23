@@ -414,3 +414,46 @@ async def test_concurrent_max_sessions_updates_cannot_lower_limit(siblings):
     await asyncio.gather(high, low)
     service.client.init.assert_awaited_once()
     assert service._runtime_max_sessions == 256
+
+
+@pytest.mark.parametrize('bind_first', [False, True])
+async def test_run_reacquire_cannot_allocate_an_unbindable_successor(siblings, bind_first):
+    service, backend, runtime, _, _ = siblings
+    runner = RunnerBoxService(service)
+    query = make_query(23)
+    object.__setattr__(query, '_box_binding', None)
+    request = {'reuse_key': 'same-key'}
+    item = await runner.acquire(BOX_CONTEXT, request, query)
+    if bind_first:
+        await runner.bind(BOX_CONTEXT, query, 'run', item['id'])
+    assert (await runner.acquire(BOX_CONTEXT, request, query))['id'] == item['id']
+    await runtime.delete_session(item['id'])
+    starts = len(backend.start_calls)
+    with pytest.raises((BoxSessionNotFoundError, BoxValidationError)):
+        await runner.acquire(BOX_CONTEXT, request, query)
+    assert len(backend.start_calls) == starts
+    assert item['id'] not in runtime._sessions
+    # Unrelated keys are still allowed, and a fresh run may reuse the expired name.
+    assert (await runner.acquire(BOX_CONTEXT, {'reuse_key': 'other-key'}, query))['id'] != item['id']
+    fresh = make_query(24)
+    object.__setattr__(fresh, '_box_binding', None)
+    assert (await runner.acquire(BOX_CONTEXT, request, fresh))['id'] == item['id']
+
+
+async def test_reacquire_after_timeout_preserves_the_conditional_recovery_path(siblings):
+    service, backend, runtime, _, _ = siblings
+    runner = RunnerBoxService(service)
+    query = make_query(25)
+    object.__setattr__(query, '_box_binding', None)
+    request = {'reuse_key': 'retry-key'}
+    item = await runner.acquire(BOX_CONTEXT, request, query)
+    await runner.bind(BOX_CONTEXT, query, 'run', item['id'])
+    assert (await service.execute_tool({'command': 'slow'}, query))['status'] == 'timed_out'
+    starts = len(backend.start_calls)
+    with pytest.raises((BoxSessionNotFoundError, BoxValidationError)):
+        await runner.acquire(BOX_CONTEXT, request, query)
+    assert len(backend.start_calls) == starts
+    assert (await service.execute_tool({'command': 'next'}, query))['ok']
+    assert len(backend.start_calls) == starts + 1
+    assert (await runner.acquire(BOX_CONTEXT, request, query))['id'] == item['id']
+    assert query._box_binding.session_generation == runtime.get_session(item['id'])['session_generation']

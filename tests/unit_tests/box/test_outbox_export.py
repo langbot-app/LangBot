@@ -267,3 +267,69 @@ async def test_selected_export_rejects_invalid_network_snapshot_metadata(env, mu
     box.client.download_file = AsyncMock(return_value=b'a')
     with pytest.raises(BoxExportError):
         await box.collect_selected_files(query, paths)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('operation', ['draft', 'snapshot', 'upload'])
+async def test_transfer_rejects_query_rebound_during_placement(operation):
+    box = BoxService(make_app(Mock()), client=Mock(spec=BoxRuntimeClient))
+    box._available = True
+    query = make_query()
+
+    async def rebind(context):
+        object.__setattr__(query, '_box_binding', make_query(43)._box_binding)
+        return context
+
+    box.require_workspace_sandbox = rebind
+    box.client.download_file = AsyncMock(return_value=b'old content')
+    box.client.upload_file = AsyncMock()
+    box._file_metadata = AsyncMock(return_value=[])
+    box._cleanup_network_script = AsyncMock()
+    with pytest.raises(BoxValidationError):
+        if operation == 'draft':
+            await box.export_skill_draft(query, '/workspace/draft')
+        elif operation == 'snapshot':
+            await box._read_selected_files_network(query, ['/workspace/report'])
+        else:
+            await box._write_files_network(query, '/workspace/inbox/r', [('a', b'a')])
+    box.client.download_file.assert_not_awaited()
+    box.client.upload_file.assert_not_awaited()
+    box._file_metadata.assert_not_awaited()
+    box._cleanup_network_script.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_upload_stops_after_run_closes_between_files():
+    box = BoxService(make_app(Mock()), client=Mock(spec=BoxRuntimeClient))
+    box._available = True
+    query = make_query()
+
+    async def close(*args, **kwargs):
+        query._box_binding.outputs.closed = True
+
+    box.client.upload_file = AsyncMock(side_effect=close)
+    box._cleanup_network_script = AsyncMock()
+    with pytest.raises(BoxValidationError):
+        await box._write_files_network(query, '/workspace/inbox/r', [('a', b'a'), ('b', b'b')])
+    box.client.upload_file.assert_awaited_once()
+    box._cleanup_network_script.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_inbound_media_does_not_follow_query_to_a_new_run():
+    from langbot_plugin.api.entities.builtin.platform import message
+
+    box = BoxService(make_app(Mock()), client=Mock(spec=BoxRuntimeClient))
+    box._available = True
+    query = make_query()
+    query.message_chain = message.MessageChain([message.Image(base64='aW1n')])
+
+    async def read(*args):
+        object.__setattr__(query, '_box_binding', make_query(43)._box_binding)
+        return b'old content', 'image/png'
+
+    box._component_to_bytes = read
+    box.client.upload_file = AsyncMock()
+    with pytest.raises(BoxValidationError):
+        await box.materialize_inbound_attachments(query)
+    box.client.upload_file.assert_not_awaited()

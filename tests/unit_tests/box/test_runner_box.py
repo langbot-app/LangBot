@@ -911,3 +911,63 @@ async def test_large_output_yields_to_event_loop(operation, monkeypatch):
         assert result == {'contents': expected}
         assert outputs.read_content_bytes == size
     assert heartbeat.is_set()
+
+
+@pytest.mark.asyncio
+async def test_stale_selection_cannot_change_new_run_or_allocate_resources():
+    api = service()
+    query = SimpleNamespace()
+
+    async def replace_run(context):
+        query._box_acquisitions = {}
+        query._sandbox_backend = 'docker'
+        query._sandbox_limits = {'revision': 'new'}
+        query._sandbox_e2b_config = {}
+        return {'backend': 'e2b', 'limits': {'revision': 'old'}, 'e2b': {'revision': 'old'}}
+
+    api.box.resolve_workspace_selection.side_effect = replace_run
+    with pytest.raises(BoxValidationError, match='ended'):
+        await api.acquire('ws', {'reuse_key': 'demo'}, query)
+    assert query._sandbox_limits == {'revision': 'new'}
+    assert query._sandbox_e2b_config == {}
+    api.box.create_session.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_acquisition_already_closed_does_not_reinstall_empty_receipts():
+    api = service()
+    query = SimpleNamespace(_run_files_closing=True, _box_acquisitions=None)
+    with pytest.raises(BoxValidationError, match='ended'):
+        await api.acquire('ws', {'reuse_key': 'demo'}, query)
+    assert query._box_acquisitions is None
+    api.box.resolve_workspace_selection.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_queued_acquire_uses_the_confirmed_managed_generation():
+    from langbot.pkg.box.managed_turn import ManagedBoxTurn
+
+    api = service()
+    api.box.managed_admission_required = True
+    query = SimpleNamespace(_managed_box_turn=ManagedBoxTurn('run', _CONTEXT))
+    started, proceed = asyncio.Event(), asyncio.Event()
+    create = api.box.create_session.side_effect
+
+    async def delayed(context, spec, **kwargs):
+        started.set()
+        await proceed.wait()
+        return await create(context, spec, **kwargs)
+
+    api.box.create_session.side_effect = delayed
+
+    async def acquire():
+        return await api.acquire('ws', {'reuse_key': 'global'}, query)
+
+    first = asyncio.create_task(acquire())
+    await asyncio.wait_for(started.wait(), 2)
+    second = asyncio.create_task(acquire())
+    await asyncio.sleep(0)
+    proceed.set()
+    assert await first == await second
+    assert api.box.create_session.await_args.args[1].get('expected_session_generation') == 'gen-global'
+    await query._managed_box_turn.finish(api.box.client)

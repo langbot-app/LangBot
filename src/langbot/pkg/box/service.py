@@ -425,18 +425,19 @@ class BoxService:
     ) -> BoxExecutionResult:
         """Execute within the bound Workspace and preserve the raw result for file transfers."""
         timing_started = time.perf_counter()
-        from .runner import binding_for
+        from .binding import BoxRunGuard
 
-        binding = binding_for(query)
-        if spec_payload.get('session_id') not in (None, '', binding.session_id):
+        run = BoxRunGuard(self, query)
+        binding = run.binding
+        if spec_payload.get('session_id') not in (None, '', run.session_id):
             raise BoxValidationError('session_id must match the bound Box')
-        run_id, session_id = binding.run_id, binding.session_id
         if (
             allow_timeout_recovery
             and (binding.timed_out_reset or binding.pending_inputs)
             and binding.session_generation is not None
         ):
             await self._recover_timed_out_binding(query, binding)
+            run.check()
         if not self._available:
             raise BoxError(
                 'Box runtime is not available. Configure an available Box backend before using Box features.'
@@ -455,7 +456,7 @@ class BoxService:
         spec_payload.pop('backend', None)
         spec_payload.pop('e2b_config', None)
         with perf.span('box.placement', run_id=binding.run_id):
-            execution_context = await self._validated_execution_context(self._query_execution_context(query))
+            execution_context = await self._validated_execution_context(run.context)
         placement_ms = (time.perf_counter() - timing_started) * 1000
         artifact_mounts = []
         if prepare_artifacts:
@@ -496,6 +497,7 @@ class BoxService:
             self._record_error(exc, query)
             raise
         await self._sync_runtime_max_sessions(spec.workspace_max_sessions)
+        run.check()
         session_ref = hashlib.sha256(generation.encode()).hexdigest()[:16] if generation else None
         self.ap.logger.info(
             'LangBot Box request: '
@@ -510,12 +512,13 @@ class BoxService:
         rpc_started = time.perf_counter()
         artifact_prepare_ms = 0.0
         artifact_cache_miss = False
-        # Mark before sending: even a lost RPC reply can leave files behind.
-        binding.needs_file_cleanup = True
         action_context = self._action_context(execution_context)
 
         async def execute_once():
             nonlocal artifact_cache_miss, artifact_prepare_ms
+            run.check()
+            # Mark before sending: even a lost RPC reply can leave files behind.
+            binding.needs_file_cleanup = True
             execute = self.client.execute
             if file_operation and negotiated(self.client, 'structured_file_operation', 'execute_file_operation'):
                 execute = self.client.execute_file_operation
@@ -532,11 +535,13 @@ class BoxService:
 
                 if not isinstance(exc, BoxArtifactNotPreparedError):
                     raise
+                run.check()
                 artifact_cache_miss = True
                 artifact_prepare_started = time.perf_counter()
                 with perf.span('box.artifacts', run_id=binding.run_id):
                     await self.prepare_execution_artifacts(query, execution_context, on_cache_miss=True)
                 artifact_prepare_ms = (time.perf_counter() - artifact_prepare_started) * 1000
+                run.check()
                 with perf.span('box.client', run_id=binding.run_id, operation='retry'):
                     return await execute(spec, action_context=action_context)
 
@@ -555,11 +560,9 @@ class BoxService:
                         binding.session_generation != generation
                         and not binding.is_timeout_recovery_ancestor(generation, binding.session_generation)
                     )
-                    or binding_for(query) is not binding
-                    or (binding.run_id, binding.session_id) != (run_id, session_id)
-                    or self._query_execution_context(query) != execution_context
                 ):
                     raise
+                run.check()
                 await self._recover_timed_out_binding(query, binding, retired_generation=generation)
                 generation = binding.session_generation
                 spec = spec.model_copy(update={'expected_session_generation': generation})
@@ -572,6 +575,12 @@ class BoxService:
             post_started = time.perf_counter()
             with perf.span('box.revalidate', run_id=binding.run_id):
                 await self._validated_execution_context(execution_context)
+                try:
+                    run.check()
+                except BoxValidationError as exc:
+                    raise BoxExecutionOutcomeUnknownError(
+                        'Box execution finished after the run changed. Do not replay the command.'
+                    ) from exc
         except BoxError as exc:
             self._record_error(exc, query)
             if isinstance(exc, (BoxQueueFullError, BoxQueueTimeoutError)):

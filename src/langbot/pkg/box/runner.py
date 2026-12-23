@@ -242,16 +242,39 @@ async def exported_message(ap, query, file_ids: list[str], *, consume: bool = Fa
 ASSISTANT_WORKSPACE = 'assistant'
 
 
-async def acquire_run_session(box, context, query, spec, backend):
+def _require_current_run(query, receipts):
+    # The orchestrator replaces the receipt dictionary before reusing a Query.
+    # A late await must never install the old selection onto the next run.
+    if getattr(query, '_run_files_closing', False) or getattr(query, '_box_acquisitions', None) is not receipts:
+        raise BoxValidationError(t('Run file access has ended.'))
+
+
+async def acquire_run_session(box, context, query, spec, backend, *, scope=None, shared=None):
     """Register the same run both on initial acquisition and after a command timeout."""
     agent_turn = getattr(query, '_agent_box_turn', None)
     if agent_turn is not None:
         return await agent_turn.acquire(box, context, query, spec)
     turn = getattr(query, '_managed_box_turn', None)
+    receipts = getattr(query, '_box_acquisitions', None)
 
     async def create(token=None):
-        if getattr(query, '_run_files_closing', False) or (turn and turn.closed):
+        _require_current_run(query, receipts)
+        if turn and turn.closed:
             raise BoxValidationError(t('Run file access has ended.'))
+        if shared is not None and shared.receipt is not None:
+            spec['expected_session_generation'] = shared.receipt[1]
+        elif scope is not None and receipts is not None:
+            session_id = spec['session_id']
+            # Pin the repeat CREATE itself. Rejecting its reply after a timeout
+            # would leave an unrelated VM occupying the slot and break recovery.
+            current = getattr(query, '_box_binding', None)
+            previous = current.handle if isinstance(current, RunBoxBinding) else None
+            if previous is None or not previous.matches_logical_id(session_id):
+                previous = next((h for h in receipts.values() if h.matches_logical_id(session_id)), None)
+            if previous is not None:
+                if previous.scope != scope:
+                    raise BoxValidationError(t('Box not found in the current Workspace'))
+                spec['expected_session_generation'] = previous.generation
         return await box.create_session(
             context,
             {**spec, 'managed_turn_id': token} if token else spec,
@@ -357,7 +380,12 @@ class RunnerBoxService:
 
     async def _pin_selection(self, context, query):
         if not self.box.managed_admission_required and query is not None and not hasattr(query, '_sandbox_e2b_config'):
+            receipts = getattr(query, '_box_acquisitions', None)
             selection = await self.box.resolve_workspace_selection(context)
+            _require_current_run(query, receipts)
+            if hasattr(query, '_sandbox_e2b_config'):
+                # Another acquisition already froze this run's settings.
+                return
             if not hasattr(query, '_sandbox_backend'):
                 object.__setattr__(query, '_sandbox_backend', selection['backend'])
             object.__setattr__(query, '_sandbox_e2b_config', selection['e2b'])
@@ -367,6 +395,7 @@ class RunnerBoxService:
         shared = self._shared_sandbox(context, query)
         scope = BoxScope.for_run(context, query, shared)
         receipts = getattr(query, '_box_acquisitions', None)
+        _require_current_run(query, receipts)
         if query is not None and receipts is None:
             receipts = {}
             object.__setattr__(query, '_box_acquisitions', receipts)
@@ -390,14 +419,10 @@ class RunnerBoxService:
         if set(request.options) - {'image'}:
             raise BoxValidationError('Only the Box image can be specified; resource limits are Host-owned')
         spec = {'session_id': session_id, **request.options}
-        if shared is not None and shared.receipt is not None:
-            spec['expected_session_generation'] = shared.receipt[1]
+        _require_current_run(query, receipts)
         backend = getattr(query, '_sandbox_backend', None) if query is not None else None
-        result = await acquire_run_session(self.box, context, query, spec, backend)
-        if query is not None and (
-            getattr(query, '_run_files_closing', False) or getattr(query, '_box_acquisitions', None) is not receipts
-        ):
-            raise BoxValidationError(t('Run file access has ended.'))
+        result = await acquire_run_session(self.box, context, query, spec, backend, scope=scope, shared=shared)
+        _require_current_run(query, receipts)
         if shared is not None:
             object.__setattr__(query, '_scheduled_box_receipt', shared.pin(result))
         if receipts is not None:
@@ -441,8 +466,7 @@ class RunnerBoxService:
                 raise BoxValidationError('A run cannot change its Box after binding')
             return self.binding_info(current)
         item = await self._session(context, box_id)
-        if getattr(query, '_run_files_closing', False) or getattr(query, '_box_acquisitions', None) is not receipts:
-            raise BoxValidationError(t('Run file access has ended.'))
+        _require_current_run(query, receipts)
         if (
             item is None
             or item['session_id'] != box_id
@@ -498,8 +522,7 @@ class RunnerBoxService:
         managed = bool(turn and item.get('managed_turn_supported') and not durable)
         if managed:
             await turn.bind(self.box.client, run_id, box_id, generation)
-            if getattr(query, '_run_files_closing', False) or getattr(query, '_box_acquisitions', None) is not receipts:
-                raise BoxValidationError(t('Run file access has ended.'))
+            _require_current_run(query, receipts)
         current = getattr(query, '_box_binding', None)
         if current is not None:
             binding_for(query)

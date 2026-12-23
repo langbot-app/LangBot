@@ -77,6 +77,13 @@ class SessionHandle:
     backend: str | None
     config_revision: int | None
 
+    def matches_logical_id(self, logical_id: str) -> bool:
+        # Runner IDs are stable digests, host-assigned scopes or 'global'.
+        # Core appends deployment revisions after selecting the scope.
+        return self.session_id == logical_id or self.session_id.startswith(
+            (logical_id + '-limits-', logical_id + '-backend-')
+        )
+
     @classmethod
     def from_session(cls, scope: BoxScope, item: dict) -> SessionHandle:
         generation = item.get('session_generation')
@@ -85,6 +92,55 @@ class SessionHandle:
                 'Box Runtime does not expose session generations; upgrade Core and Box Runtime together'
             )
         return cls(scope, item['session_id'], generation, item.get('backend_name'), item.get('sandbox_config_revision'))
+
+
+class BoxRunGuard:
+    """Capture the run once and recheck it at asynchronous Box boundaries.
+
+    A confirmed timeout successor may update the generation on the same
+    binding. Operation-specific receipts still fence each individual RPC.
+    """
+
+    def __init__(self, box, query):
+        from ..agent.runner.output_files import outputs_for
+        from .runner import binding_for
+
+        self._box = box
+        self._query = query
+        self.binding = binding_for(query)
+        self._run_id = self.binding.run_id
+        self.session_id = self.binding.session_id
+        self.context = box._query_execution_context(query)
+        self._outputs = outputs_for(query, run_id=self._run_id)
+        self._turn = self._current_turn()
+        self._receipts = getattr(query, '_box_acquisitions', None)
+
+    def _current_turn(self):
+        return getattr(self._query, '_agent_box_turn', None) or getattr(self._query, '_managed_box_turn', None)
+
+    def check(self):
+        from ..agent.runner.output_files import outputs_for
+        from .runner import binding_for
+
+        if (
+            binding_for(self._query) is not self.binding
+            or self.binding.run_id != self._run_id
+            or self.binding.session_id != self.session_id
+            or outputs_for(self._query, run_id=self._run_id) is not self._outputs
+            or getattr(self._query, '_box_acquisitions', None) is not self._receipts
+            or self._current_turn() is not self._turn
+            or (self._turn is not None and (self._turn.closed or self._turn.run_id != self._run_id))
+            or self._box._query_execution_context(self._query) != self.context
+        ):
+            raise BoxValidationError('Box operation no longer belongs to the active run')
+
+    def can_cleanup(self) -> bool:
+        # A late callback must not run cleanup scripts on a reused Query.
+        try:
+            self.check()
+        except BoxValidationError:
+            return False
+        return True
 
 
 @dataclass(slots=True)

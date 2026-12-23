@@ -319,3 +319,34 @@ async def test_orchestrator_releases_after_transient_file_cleanup(api, reserved,
         await task
     assert calls == ['files', 'turn']
     assert not hasattr(captured[0], '_agent_box_turn')
+
+
+async def test_queued_acquire_uses_the_confirmed_durable_generation(api, reserved):
+    query = prepare(api.box)
+    started, proceed = asyncio.Event(), asyncio.Event()
+    create = api.box.create_session.side_effect
+    receipt = None
+
+    async def delayed(context, spec, **kwargs):
+        nonlocal receipt
+        if receipt is None:
+            started.set()
+            await proceed.wait()
+            receipt = await create(context, spec, **kwargs)
+        else:
+            assert spec.get('expected_session_generation') == receipt['session_generation']
+        return receipt
+
+    api.box.create_session.side_effect = delayed
+
+    async def acquire():
+        return await api.acquire(CONTEXT, {'reuse_key': 'k'}, query, installation_uuid=INSTALL)
+
+    first = asyncio.create_task(acquire())
+    await asyncio.wait_for(started.wait(), 2)
+    second = asyncio.create_task(acquire())
+    await asyncio.sleep(0)
+    proceed.set()
+    assert await first == await second
+    await query._agent_box_turn.finish(api.box.client)
+    api.box.client.finish_durable_turn.assert_awaited_once()

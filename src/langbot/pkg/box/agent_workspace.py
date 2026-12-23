@@ -128,6 +128,10 @@ class AgentWorkspaceTurn:
                 'durable_turn_id': self.id,
                 'workspace_quota_mb': self.quota_mb,
             }
+            # A concurrent acquisition may have completed while this one
+            # waited for the turn lock. Only timeout recovery can replace it.
+            if self.receipt is not None and 'recover_from_generation' not in spec:
+                spec['expected_session_generation'] = self.receipt.generation
             task = asyncio.create_task(
                 box.create_session(
                     context,

@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 from langbot_plugin.box.errors import BoxSessionNotFoundError, BoxValidationError
 
 from ..i18n import t
+from .binding import BoxRunGuard
 
 if TYPE_CHECKING:
     import langbot_plugin.api.entities.builtin.pipeline.query as pipeline_query
@@ -20,9 +21,9 @@ class BoxBindingRecoveryCoordinator:
     ) -> None:
         """Coalesce recoveries without taking the output lock held by file operations."""
         box = self._box
-        from .runner import RunnerBoxService, acquire_run_session, binding_for
+        from .runner import RunnerBoxService, acquire_run_session
 
-        run_id, session_id = binding.run_id, binding.session_id
+        session_id = binding.session_id
         initial = binding.session_generation
         if retired_generation is None:
             if not initial or not (binding.timed_out_reset or binding.pending_inputs):
@@ -39,30 +40,17 @@ class BoxBindingRecoveryCoordinator:
             if not initial or (source != initial and not binding.is_timeout_recovery_ancestor(source, initial)):
                 raise BoxValidationError(t('Box retirement does not match the bound generation'))
 
-        def current_turn():
-            return getattr(query, '_agent_box_turn', None) or getattr(query, '_managed_box_turn', None)
-
-        turn = current_turn()
-        context = box._query_execution_context(query)
-
-        def check_run():
-            if (
-                binding_for(query) is not binding
-                or binding.run_id != run_id
-                or binding.session_id != session_id
-                or binding.outputs.closed
-                or current_turn() is not turn
-                or (turn is not None and (turn.closed or turn.run_id != run_id))
-                or box._query_execution_context(query) != context
-            ):
-                raise BoxValidationError(t('The Box binding changed during timeout recovery'))
+        run = BoxRunGuard(box, query)
+        if run.binding is not binding:
+            raise BoxValidationError(t('The Box binding changed during timeout recovery'))
+        context = run.context
 
         async with binding.recovery_lock:
-            check_run()
+            run.check()
             if getattr(query, '_sandbox_scope', None) is not None:
                 raise BoxSessionNotFoundError('The shared sandbox expired. Restart the task.')
             execution_context = await box._validated_execution_context(context)
-            check_run()
+            run.check()
             old_generation = binding.session_generation
             if old_generation != source:
                 if not old_generation or not binding.is_timeout_recovery_ancestor(source, old_generation):
@@ -71,7 +59,7 @@ class BoxBindingRecoveryCoordinator:
                 # Another caller may already have recovered the session. Retry only
                 # unfinished inputs, never allocate another successor for them.
                 await RunnerBoxService(box).restore_pending_inputs(query, binding)
-                check_run()
+                run.check()
                 return
             reacquire_spec = {
                 key: value
@@ -91,7 +79,7 @@ class BoxBindingRecoveryCoordinator:
                 box, execution_context, query, reacquire_spec, binding.spec.get('backend')
             )
             await box._validated_execution_context(execution_context)
-            check_run()
+            run.check()
             generation = recreated.get('session_generation')
             if (
                 binding.session_generation != old_generation
@@ -116,4 +104,4 @@ class BoxBindingRecoveryCoordinator:
             binding.imported_generation = generation
             binding.timed_out_reset = False
             await RunnerBoxService(box).restore_pending_inputs(query, binding)
-            check_run()
+            run.check()
