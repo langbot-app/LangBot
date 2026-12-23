@@ -41,19 +41,20 @@ from langbot_plugin.runtime.plugin import container as runtime_plugin_container
 def _package(
     *,
     body: str = "VALUE = 1",
+    name: str = "demo",
     requirements: str | None = None,
 ) -> bytes:
     output = io.BytesIO()
     with zipfile.ZipFile(output, "w") as archive:
         archive.writestr(
             "manifest.yaml",
-            """
+            f"""
 kind: Plugin
 metadata:
   author: tester
-  name: demo
+  name: {name}
   version: 1.0.0
-spec: {}
+spec: {{}}
 """,
         )
         archive.writestr("main.py", body)
@@ -80,7 +81,7 @@ def _binding(
     )
 
 
-def _manager(tmp_path) -> tuple[RuntimeContext, PluginManager]:
+def _manager(tmp_path, *, profile="shared") -> tuple[RuntimeContext, PluginManager]:
     context = RuntimeContext()
     context.bind_runtime(
         RuntimeIdentity(instance_uuid="instance-1", runtime_id="runtime-1"),
@@ -90,9 +91,9 @@ def _manager(tmp_path) -> tuple[RuntimeContext, PluginManager]:
             max_pids=128,
             max_open_files=256,
             max_file_size_mb=512,
-            require_hard_limits=True,
+            require_hard_limits=profile == "shared",
         ),
-        "shared",
+        profile,
     )
     manager = PluginManager(context)
     manager.artifact_store = PluginArtifactStore(tmp_path / "plugin-runtime")
@@ -592,6 +593,95 @@ async def test_disabled_installation_does_not_leave_a_permanent_half_open_circui
         assert coordinator.snapshot()["state"] == "closed"
     finally:
         await manager.shutdown_all_plugins()
+
+
+async def test_tombstone_keeps_dependencies_used_by_another_release(
+    tmp_path, monkeypatch
+):
+    context, manager = _manager(tmp_path, profile="oss_dev")
+    manager.configure_worker_runtime(context.worker_policy, "oss_dev")
+    monkeypatch.setattr(manager, "_schedule_installation_worker", lambda runtime: None)
+    caches = []
+
+    async def install(staging, requirements):
+        cache = staging.pip_cache_path
+        cache.mkdir(parents=True)
+        (cache / "wheel").touch()
+        caches.append(cache)
+
+    monkeypatch.setattr(
+        manager.worker_launcher, "_install_dependency_environment_direct", install
+    )
+    previous = _package(body="VALUE = -1")
+    old = _binding("a", hashlib.sha256(previous).hexdigest(), workspace_uuid="a")
+    await manager.apply_plugin_installation(old, artifact_package=previous)
+    old_root = manager.installation_runtimes[old].dependency_environment.root_path
+    monkeypatch.setenv(
+        "LANGBOT_PLUGIN_PYPI_INDEX_URL", "https://new-mirror.invalid/simple"
+    )
+    packages = [_package(body=f"VALUE = {i}") for i in range(2)]
+    bindings = [
+        _binding(
+            slot, hashlib.sha256(package).hexdigest(), workspace_uuid=slot, revision=2
+        )
+        for slot, package in zip(("a", "b"), packages)
+    ]
+    await asyncio.gather(
+        *(
+            manager.apply_plugin_installation(binding, artifact_package=package)
+            for binding, package in zip(bindings, packages)
+        )
+    )
+    a, b = (manager.installation_runtimes[binding] for binding in bindings)
+    assert a.paths.root_path != b.paths.root_path
+    assert a.artifact.digest != b.artifact.digest
+    assert a.dependency_environment.root_path == b.dependency_environment.root_path
+    await manager.remove_plugin_installation(bindings[0], tombstone=True)
+    assert b.dependency_environment.site_packages_path.is_dir()
+    assert len(caches) == 2 and all(cache.exists() for cache in caches)
+    assert old_root.is_dir()
+    await manager.remove_plugin_installation(bindings[1], tombstone=True)
+    assert not b.dependency_environment.root_path.exists()
+    assert not old_root.exists()
+    assert not any(cache.exists() for cache in caches)
+    assert not manager.dependency_environment_store.release_paths(b.artifact)
+
+
+async def test_tombstone_cleans_failed_downloads_for_one_plugin_only(
+    tmp_path, monkeypatch
+):
+    context, manager = _manager(tmp_path, profile="oss_dev")
+    manager.configure_worker_runtime(context.worker_policy, "oss_dev")
+    monkeypatch.setattr(manager, "_schedule_installation_worker", lambda runtime: None)
+    caches = []
+
+    async def install(staging, requirements):
+        cache = staging.pip_cache_path
+        cache.mkdir(parents=True)
+        (cache / "download").touch()
+        caches.append(cache)
+        if requirements:
+            raise DependencyEnvironmentPreparationError("offline")
+
+    monkeypatch.setattr(
+        manager.worker_launcher, "_install_dependency_environment_direct", install
+    )
+    packages = [_package(requirements="missing==1"), _package(name="other")]
+    bindings = []
+    for slot, package in zip(("a", "b"), packages):
+        binding = _binding(
+            slot, hashlib.sha256(package).hexdigest(), workspace_uuid=slot
+        )
+        await manager.apply_plugin_installation(binding, artifact_package=package)
+        bindings.append(binding)
+    failed, other = (manager.installation_runtimes[key] for key in bindings)
+    assert failed.error_code == "dependency_prepare_failed"
+    await manager.remove_plugin_installation(bindings[0], tombstone=True)
+    assert not caches[0].exists()
+    assert caches[1].is_dir()
+    assert other.dependency_environment.site_packages_path.is_dir()
+    await manager.remove_plugin_installation(bindings[1], tombstone=True)
+    assert not caches[1].exists()
 
 
 async def test_shared_revision_fence_detaches_only_stale_slot(tmp_path, monkeypatch):

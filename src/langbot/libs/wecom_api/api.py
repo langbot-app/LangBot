@@ -1,6 +1,7 @@
 from quart import request
 from .WXBizMsgCrypt3 import WXBizMsgCrypt
 import asyncio
+from langbot.libs.webhook_tasks import WebhookTasks
 import base64
 import binascii
 import contextvars
@@ -116,6 +117,7 @@ class WecomClient:
         self._message_handlers = {
             'example': [],
         }
+        self.webhook_tasks = WebhookTasks()
         self._http_clients: dict[bool, httpx.AsyncClient] = {}
 
     @asynccontextmanager
@@ -135,6 +137,7 @@ class WecomClient:
         yield client
 
     async def close(self) -> None:
+        await self.webhook_tasks.close()
         clients = list(self._http_clients.values())
         self._http_clients.clear()
         if clients:
@@ -396,7 +399,8 @@ class WecomClient:
                 if message_data:
                     event = WecomEvent.from_payload(message_data)  # 转换为 WecomEvent 对象
                     if event:
-                        await self._handle_message(event)
+                        if not self.webhook_tasks.submit(self._handle_message, event, self.logger):
+                            return {'error': 'webhook capacity reached'}, 503
 
                 return 'success'
         except Exception as e:

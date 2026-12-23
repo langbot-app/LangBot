@@ -475,7 +475,7 @@ const esES = {
       autoHelp:
         'Usa el renderizador de la instancia si hay uno configurado; si no, Space cuando hay una cuenta de LangBot iniciada',
       spaceHelp:
-        'Renderiza a través de la pasarela de LangBot Models; cada imagen consume 0,01 créditos y requiere una cuenta de LangBot',
+        'Renderiza a través de la pasarela de LangBot Models; cada imagen consume 0,1 créditos y requiere una cuenta de LangBot',
       customHelp:
         'Usa tu propio langbot-renderer, como el que inicia docker compose --profile all',
       offHelp:
@@ -489,7 +489,7 @@ const esES = {
       tokenOptional: 'Opcional',
       test: 'Probar conexión',
       testSpaceHelp:
-        'Renderiza una imagen pequeña con Space y consume 0,01 créditos',
+        'Renderiza una imagen pequeña con Space y consume 0,1 créditos',
       testCustomHelp: 'Llama a /healthz del servicio guardado',
       testOffHelp:
         'No hay ningún servicio que probar mientras está desactivado',
@@ -2046,7 +2046,7 @@ const esES = {
           whitelistEmpty: 'La lista está vacía: ningún chat recibe respuesta',
           note: 'Nota (opcional)',
           format:
-            'Formato: person_<id de usuario> para chats privados, group_<id de grupo> para grupos; person_* / group_* = todos los privados / todos los grupos.',
+            'Formato: person_<id de usuario> para chats privados, group_<id de grupo> para grupos. Esa entrada también cubre todos los temas del foro, los temas del chat privado y los hilos de comentarios de canal vinculados de ese chat; añade #<id del tema> para uno solo. person_* / group_* = todos los privados / todos los grupos.',
         },
         ignore: {
           title: 'Mensajes ignorados',
@@ -6758,7 +6758,7 @@ const esES = {
       },
       inputText: 'Texto a convertir',
       inputHtml: 'HTML a renderizar',
-      hint: 'Usa el image del resultado como imagen en un paso de respuesta. Si falla, text contiene el original para responder igualmente. Con LangBot Space cada imagen consume 0,01 créditos.',
+      hint: 'Usa el image del resultado como imagen en un paso de respuesta. Si falla, text contiene el original para responder igualmente. Con LangBot Space cada imagen consume 0,1 créditos.',
       width: 'Ancho',
       widthHint: 'Ancho de página en píxeles CSS; 800 por defecto',
     },

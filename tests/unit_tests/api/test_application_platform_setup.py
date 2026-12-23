@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import dataclasses
 import inspect
+import sys
 import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -102,6 +103,26 @@ async def test_task_admission_error_is_preserved_as_domain_status(ap):
         await get_credential_setup(ap).lark_start(context())
     assert exc.value.status_code == 429
     assert 'Too many active' in str(exc.value)
+
+
+@pytest.mark.asyncio
+async def test_first_lark_registration_imports_the_sdk_without_blocking_the_loop(ap, tmp_path, monkeypatch):
+    for name in tuple(sys.modules):
+        if name.partition('.')[0] == 'lark_oapi':
+            monkeypatch.delitem(sys.modules, name)
+    registration = tmp_path / 'lark_oapi' / 'scene' / 'registration'
+    registration.mkdir(parents=True)
+    # Importing this stand-in succeeds only while the loop it sees keeps running.
+    (tmp_path / 'lark_oapi' / '__init__.py').write_text(
+        'import asyncio\n'
+        'asyncio.run_coroutine_threadsafe(asyncio.sleep(0), asyncio.get_event_loop()).result(timeout=2)\n',
+        encoding='utf-8',
+    )
+    (registration / 'errors.py').write_text('AppAccessDeniedError = AppExpiredError = Exception\n', encoding='utf-8')
+    monkeypatch.syspath_prepend(str(tmp_path))
+    ap.task_mgr.create_user_task.side_effect = TaskCapacityError('stop after the import')
+    with pytest.raises(CredentialSetupError, match='Too many active'):
+        await get_credential_setup(ap).lark_start(context())
 
 
 @pytest.mark.asyncio

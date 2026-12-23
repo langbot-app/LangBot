@@ -471,7 +471,7 @@ const jaJP = {
       autoHelp:
         'インスタンスにレンダラーが設定されていればそれを使い、なければ LangBot アカウントにログインしている場合に Space を使います',
       spaceHelp:
-        'LangBot Models ゲートウェイでレンダリングし、画像 1 枚ごとに 0.01 クレジットを消費します。LangBot アカウントが必要です',
+        'LangBot Models ゲートウェイでレンダリングし、画像 1 枚ごとに 0.1 クレジットを消費します。LangBot アカウントが必要です',
       customHelp:
         '自分でデプロイした langbot-renderer（docker compose --profile all で起動したものなど）を使います',
       offHelp:
@@ -485,7 +485,7 @@ const jaJP = {
       tokenOptional: '任意',
       test: '接続テスト',
       testSpaceHelp:
-        'Space で小さな画像を 1 枚レンダリングし、0.01 クレジットを消費します',
+        'Space で小さな画像を 1 枚レンダリングし、0.1 クレジットを消費します',
       testCustomHelp: '保存済みサービスの /healthz を呼び出します',
       testOffHelp: 'オフの間はテストするサービスがありません',
       testPassed: 'レンダリングサービスは利用可能です',
@@ -2014,7 +2014,7 @@ const jaJP = {
           whitelistEmpty: 'リストが空のため、どの会話にも返信しません',
           note: 'メモ（任意）',
           format:
-            '会話の形式：個別チャットは person_ユーザーID、グループは group_グループID。person_* / group_* はすべての個別チャット / グループ。',
+            '会話の形式：個別チャットは person_ユーザーID、グループは group_グループID。どちらの項目もそのチャット内のすべてのフォーラムトピック、プライベートチャットのトピック、リンクされたチャンネルコメントスレッドに一致します。一つのスレッドだけは #<スレッドID> を付けます。person_* / group_* はすべての個別チャット / グループ。',
         },
         ignore: {
           title: '無視するメッセージ',
@@ -6665,7 +6665,7 @@ const jaJP = {
       },
       inputText: '変換するテキスト',
       inputHtml: 'レンダリングする HTML',
-      hint: '結果の image は「メッセージを返信」の画像に使えます。失敗した場合は text に元の文が入るので、そのまま返信できます。LangBot Space 経由では 1 枚ごとに 0.01 クレジットを消費します。',
+      hint: '結果の image は「メッセージを返信」の画像に使えます。失敗した場合は text に元の文が入るので、そのまま返信できます。LangBot Space 経由では 1 枚ごとに 0.1 クレジットを消費します。',
       width: '幅',
       widthHint: 'ページ幅（CSS ピクセル）。既定は 800',
     },

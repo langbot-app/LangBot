@@ -462,7 +462,7 @@ const enUS = {
       autoHelp:
         'Uses the instance renderer if one is configured, otherwise Space once a LangBot account is logged in',
       spaceHelp:
-        'Renders through the LangBot Models gateway; each image uses 0.01 credits and needs a LangBot account',
+        'Renders through the LangBot Models gateway; each image uses 0.1 credits and needs a LangBot account',
       customHelp:
         'Uses your own langbot-renderer, such as the one started by docker compose --profile all',
       offHelp:
@@ -476,7 +476,7 @@ const enUS = {
       tokenOptional: 'Optional',
       test: 'Test connection',
       testSpaceHelp:
-        'Renders one small image through Space and uses 0.01 credits',
+        'Renders one small image through Space and uses 0.1 credits',
       testCustomHelp: 'Calls /healthz on the saved service',
       testOffHelp: 'There is no service to test while it is off',
       testPassed: 'Render service is working',
@@ -2003,7 +2003,7 @@ const enUS = {
           whitelistEmpty: 'The list is empty: no chat gets replies',
           note: 'Note (optional)',
           format:
-            'Chat format: person_<user id> for private chats, group_<group id> for groups; person_* / group_* match all private chats / all groups.',
+            'Chat format: person_<user id> for private chats, group_<group id> for groups. A chat entry also covers every forum topic, private-chat topic, and linked channel comment thread in that chat; add #<thread id> to match one thread. person_* / group_* match all private chats / all groups.',
         },
         ignore: {
           title: 'Ignored messages',
@@ -6650,7 +6650,7 @@ const enUS = {
       },
       inputText: 'Text to convert',
       inputHtml: 'HTML to render',
-      hint: "Put the result's image into a Reply step image. If rendering fails, text holds the original so you can still reply. Through LangBot Space each image uses 0.01 credits.",
+      hint: "Put the result's image into a Reply step image. If rendering fails, text holds the original so you can still reply. Through LangBot Space each image uses 0.1 credits.",
       width: 'Width',
       widthHint: 'Page width in CSS pixels; default 800',
     },
