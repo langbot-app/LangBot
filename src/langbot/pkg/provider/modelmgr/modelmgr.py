@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import traceback
+from collections import OrderedDict
 from typing import TypeVar
 from weakref import WeakValueDictionary
 
@@ -92,6 +93,57 @@ class ModelManager:
         # Runtime providers a staging reload may adopt instead of rebuilding.
         self._reusable_providers: dict[_CacheKey, requester.RuntimeProvider] = {}
 
+        self._loaded_workspaces: OrderedDict[tuple[str, str], int] = OrderedDict()
+        self.evictions_total = 0
+        self.lazy_loads_total = 0
+
+    @property
+    def _cloud_runtime(self) -> bool:
+        persistence = getattr(self.ap, 'persistence_mgr', None)
+        return getattr(getattr(persistence, 'mode', None), 'value', None) == 'cloud_runtime'
+
+    @property
+    def loaded_workspaces(self) -> int:
+        return len(self._loaded_workspaces) if self._cloud_runtime else len(self._scope_generations)
+
+    def _record_workspace(self, context: ExecutionContext) -> list[requester.RuntimeProvider]:
+        scope = (context.instance_uuid, context.workspace_uuid)
+        config = self.ap.instance_config.data.get('system', {}).get('model_cache', {})
+        limit = max(1, int(config.get('max_workspaces', 1000)))
+        self._loaded_workspaces[scope] = context.placement_generation
+        retired = []
+        while len(self._loaded_workspaces) > limit:
+            oldest, _ = self._loaded_workspaces.popitem(last=False)
+            retired.extend(self._drop_scope(oldest))
+            self.evictions_total += 1
+        return retired
+
+    async def ensure_workspace_loaded(self, context: TenantContext) -> ExecutionContext:
+        """Fence every access, coalescing cold reads inside the caller's tenant boundary."""
+        resolved = await self.resolve_execution_context(context)
+        if not self._cloud_runtime:
+            return resolved
+
+        scope = (resolved.instance_uuid, resolved.workspace_uuid)
+        if self._loaded_workspaces.get(scope) != resolved.placement_generation:
+            async with self._workspace_locks.setdefault(resolved.workspace_uuid, asyncio.Lock()):
+                # Closing the previous LRU victim may yield to another Workspace.
+                while self._loaded_workspaces.get(scope) != resolved.placement_generation:
+                    # Shared runtime objects must never retain the first caller's principal.
+                    await self._stage_workspace(self._system_context(resolved))
+                    self.lazy_loads_total += 1
+        self._loaded_workspaces.move_to_end(scope)
+        return resolved
+
+    @staticmethod
+    def _system_context(context: ExecutionContext) -> ExecutionContext:
+        return ExecutionContext(
+            instance_uuid=context.instance_uuid,
+            workspace_uuid=context.workspace_uuid,
+            placement_generation=context.placement_generation,
+            trigger_principal=PrincipalContext(principal_type=PrincipalType.SYSTEM),
+        )
+
     def _cache_name(self, cache: dict) -> str:
         for name in ('provider_dict', *_MODEL_CACHE_ATTRS):
             if cache is getattr(self, name):
@@ -165,7 +217,7 @@ class ModelManager:
         self._scope_generations[scope] = context.placement_generation
         return tuple(retired)
 
-    def _drop_scope(self, scope: tuple[str, str]) -> list[requester.RuntimeProvider]:
+    def _drop_scope(self, scope: tuple[str, str], *, keep_position: bool = False) -> list[requester.RuntimeProvider]:
         retired = []
         for name in ('provider_dict', *_MODEL_CACHE_ATTRS):
             cache = getattr(self, name)
@@ -174,6 +226,8 @@ class ModelManager:
                 if name == 'provider_dict' and removed is not None:
                     retired.append(removed)
         self._scope_generations.pop(scope, None)
+        if not keep_position:
+            self._loaded_workspaces.pop(scope, None)
         return retired
 
     async def _close_runtime_providers(
@@ -220,6 +274,7 @@ class ModelManager:
     async def shutdown(self) -> None:
         """Release every requester owned by the model runtime cache."""
 
+        self._loaded_workspaces.clear()
         providers = list(self.provider_dict.values())
         self.provider_dict = {}
         self.llm_model_dict = {}
@@ -347,20 +402,14 @@ class ModelManager:
             requester_dict[component.metadata.name] = component.get_python_component_class()
 
         self.requester_dict = requester_dict
+        if self._cloud_runtime:
+            self.ap.logger.info('Cloud runtime models will load on first Workspace access.')
+            return
         await self.load_models_from_db()
 
         space_config = self.ap.instance_config.data.get('space', {})
         if space_config.get('disable_models_service', False):
             self.ap.logger.info('LangBot Space Models service is disabled, skipping sync.')
-            return
-
-        # Space model synchronization is a legacy OSS-singleton facility. Cloud
-        # receives tenant model projections from its control plane and must not
-        # resolve an OSS-local Workspace outside a tenant-scoped unit of work.
-        persistence_mgr = getattr(self.ap, 'persistence_mgr', None)
-        cloud_runtime = getattr(getattr(persistence_mgr, 'mode', None), 'value', None) == 'cloud_runtime'
-        if cloud_runtime:
-            self.ap.logger.info('Skipping legacy LangBot Space model sync in Cloud Runtime.')
             return
 
         try:
@@ -391,14 +440,22 @@ class ModelManager:
     async def load_models_from_db(self) -> None:
         """Reload every active projected Workspace without an empty-cache window.
 
-        The new cache is staged in a separate manager and swapped in at once, so
-        concurrent lookups keep resolving the previous runtime objects for the
-        whole reload instead of failing with "model not found". Providers whose
-        configuration is unchanged are adopted rather than rebuilt.
+        OSS preloads all models. An explicit Cloud reload publishes one
+        Workspace at a time and respects the same limit as lazy reads.
         """
 
         async with self._reload_lock:
             self.ap.logger.info('Loading models from db...')
+            if self._cloud_runtime:
+                # Explicit maintenance reloads share the same bounded path as catalog updates.
+                for binding in await self.ap.workspace_service.list_active_execution_bindings():
+                    try:
+                        await self.refresh_workspace_models(binding, force=True)
+                    except Exception as exc:
+                        self.ap.logger.error(
+                            f'Failed to load models for Workspace {binding.workspace_uuid} ({type(exc).__name__})'
+                        )
+                return
             staging = ModelManager(self.ap)
             staging.requester_components = self.requester_components
             staging.requester_dict = self.requester_dict
@@ -414,20 +471,39 @@ class ModelManager:
                 dirty, self._reload_dirty = self._reload_dirty, None
             await self._adopt_runtime_state(staging, dirty or set())
 
-    async def refresh_workspace_models(self, binding: WorkspaceExecutionBinding) -> bool:
+    async def refresh_workspace_models(self, binding: WorkspaceExecutionBinding, *, force: bool = False) -> bool:
         """Refresh one committed catalog projection without clearing live entries during I/O."""
         context = self._context_from_binding(
             binding, trigger_principal=PrincipalContext(principal_type=PrincipalType.SYSTEM)
         )
         async with self._workspace_locks.setdefault(context.workspace_uuid, asyncio.Lock()):
-            await self._stage_workspace(context)
-        return True
+            # A cold scope has no stale runtime state. A concurrent first load
+            # finishes under this same lock before we decide whether to refresh.
+            if (
+                self._cloud_runtime
+                and not force
+                and (context.instance_uuid, context.workspace_uuid) not in self._loaded_workspaces
+            ):
+                return False
+            return await self._stage_workspace(context)
 
-    async def _stage_workspace(self, context: ExecutionContext) -> None:
+    async def _stage_workspace(self, context: ExecutionContext) -> bool:
         scope = (context.instance_uuid, context.workspace_uuid)
+        was_loaded = scope in self._loaded_workspaces
         staging = ModelManager(self.ap)
         staging.requester_components = self.requester_components
         staging.requester_dict = self.requester_dict
+        staging._reusable_providers = {
+            key: self.provider_dict[key] for key in self._provider_keys_by_scope.get(scope, ())
+        }
+
+        def new_providers() -> list[requester.RuntimeProvider]:
+            return [
+                provider
+                for key, provider in staging.provider_dict.items()
+                if provider is not staging._reusable_providers.get(key)
+            ]
+
         dirty = self._workspace_dirty[scope] = set()
         try:
             async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid):
@@ -435,15 +511,22 @@ class ModelManager:
             if self._scope_generations.get(scope, 0) > context.placement_generation:
                 raise WorkspaceInvariantError('Model runtime placement generation rolled back')
         except BaseException:
-            await staging.shutdown()
+            await self._close_runtime_providers(new_providers())
             raise
         finally:
             del self._workspace_dirty[scope]
 
+        retired = new_providers()
+        if was_loaded and scope not in self._loaded_workspaces:
+            # Eviction retired the borrowed providers while the tenant read was in flight.
+            await self._close_runtime_providers(retired)
+            return False
+
         # Replay newer local writes (including deletions) onto the private snapshot.
         # There is no await between reading the live keys and publishing all six indexes.
-        retired = list(staging.provider_dict.values())
         for name, key in dirty:
+            if key[2] != context.placement_generation:
+                continue
             cache = getattr(staging, name)
             live = getattr(self, name).get(key)
             if live is None:
@@ -460,15 +543,19 @@ class ModelManager:
                     else:
                         model.provider = provider
 
-        retired.extend(self._drop_scope(scope))
+        # Preserve access order on background refreshes.
+        retired.extend(self._drop_scope(scope, keep_position=True))
         for name in ('provider_dict', *_MODEL_CACHE_ATTRS):
             cache = getattr(self, name)
             cache.update(getattr(staging, name))
             self._cache_index(cache).update(staging._cache_index(getattr(staging, name)))
         if staging.provider_dict:
             self._scope_generations[scope] = context.placement_generation
+        if self._cloud_runtime:
+            retired.extend(self._record_workspace(context))
         live_ids = {id(provider) for provider in staging.provider_dict.values()}
         await self._close_runtime_providers([provider for provider in retired if id(provider) not in live_ids])
+        return True
 
     async def _adopt_runtime_state(self, staging: ModelManager, dirty: set[tuple[str, _CacheKey]]) -> None:
         previous_providers = list(self.provider_dict.values())
@@ -500,6 +587,7 @@ class ModelManager:
     def _provider_fingerprint(entity: object) -> tuple:
         return (
             getattr(entity, 'workspace_uuid', None),
+            getattr(entity, 'name', None),
             getattr(entity, 'requester', None),
             getattr(entity, 'base_url', None),
             tuple(getattr(entity, 'api_keys', None) or ()),
@@ -514,34 +602,10 @@ class ModelManager:
         if reusable is not None and self._provider_fingerprint(reusable.provider_entity) == self._provider_fingerprint(
             provider_entity
         ):
-            reusable.provider_entity = self._coerce_provider(provider_entity, context)
             return reusable
         return await self._build_provider(context, provider_entity)
 
     async def _populate_from_db(self) -> None:
-        list_bindings = getattr(self.ap.workspace_service, 'list_active_execution_bindings', None)
-        tenant_uow = getattr(self.ap.persistence_mgr, 'tenant_uow', None)
-        cloud_runtime = getattr(getattr(self.ap.persistence_mgr, 'mode', None), 'value', None) == 'cloud_runtime'
-        if cloud_runtime:
-            if not callable(list_bindings) or not callable(tenant_uow):
-                raise RuntimeError('Cloud model loading requires explicit instance discovery and tenant UoWs')
-            for binding in await list_bindings():
-                context = self._context_from_binding(
-                    binding,
-                    trigger_principal=PrincipalContext(principal_type=PrincipalType.SYSTEM),
-                )
-                try:
-                    async with tenant_uow(binding.workspace_uuid):
-                        await self._load_workspace_models(context)
-                except Exception as exc:
-                    # One broken tenant must not leave every later Workspace
-                    # without models; its lookups fall back to lazy loading.
-                    self.ap.logger.error(
-                        f'Failed to load models for Workspace {binding.workspace_uuid} ({type(exc).__name__})'
-                    )
-            return
-
-        # Compatibility path for isolated manager tests and older embedders.
         contexts: dict[str, ExecutionContext] = {}
 
         async def context_for(workspace_uuid: str | None) -> ExecutionContext:
@@ -1083,19 +1147,14 @@ class ModelManager:
         execution_context = await self.resolve_execution_context(context)
         self._ensure_same_scope(execution_context, provider.execution_context, resource='Provider')
         self._ensure_entity_workspace(provider.provider_entity, execution_context, resource='Provider')
-        self._observe_execution_context(execution_context)
-        self._cache_set(
-            self.provider_dict,
-            self._cache_key(execution_context, provider.provider_entity.uuid),
-            provider,
-        )
+        await self._replace_provider(execution_context, provider)
 
     async def get_provider_by_uuid(
         self,
         context: TenantContext,
         provider_uuid: str,
     ) -> requester.RuntimeProvider:
-        execution_context = await self.resolve_execution_context(context)
+        execution_context = await self.ensure_workspace_loaded(context)
         provider = self.provider_dict.get(self._cache_key(execution_context, provider_uuid))
         if provider is None:
             raise ValueError(f'Model provider {provider_uuid} not found')
@@ -1124,7 +1183,17 @@ class ModelManager:
             raise provider_errors.ProviderNotFoundError(provider_uuid)
 
         new_provider = await self._build_provider(execution_context, provider_entity)
+        await self._replace_provider(execution_context, new_provider)
+
+    async def _replace_provider(
+        self, execution_context: ExecutionContext, new_provider: requester.RuntimeProvider
+    ) -> None:
         scope = (execution_context.instance_uuid, execution_context.workspace_uuid)
+        if self._cloud_runtime and scope not in self._loaded_workspaces and scope not in self._workspace_dirty:
+            # Cold writes are already persisted and will be read with the full scope.
+            await self._close_runtime_providers([new_provider])
+            return
+        provider_uuid = new_provider.provider_entity.uuid
         for cache, index in (
             (self.llm_model_dict, self._llm_keys_by_scope),
             (self.embedding_model_dict, self._embedding_keys_by_scope),
@@ -1280,7 +1349,7 @@ class ModelManager:
         return self._build_tts_model(execution_context, model_info, provider)
 
     async def cache_llm_model(self, context: TenantContext, model: requester.RuntimeLLMModel) -> None:
-        execution_context = await self.resolve_execution_context(context)
+        execution_context = await self.ensure_workspace_loaded(context)
         self._ensure_same_scope(execution_context, model.execution_context, resource='LLM model')
         self._observe_execution_context(execution_context)
         self._cache_set(
@@ -1294,7 +1363,7 @@ class ModelManager:
         context: TenantContext,
         model: requester.RuntimeEmbeddingModel,
     ) -> None:
-        execution_context = await self.resolve_execution_context(context)
+        execution_context = await self.ensure_workspace_loaded(context)
         self._ensure_same_scope(execution_context, model.execution_context, resource='Embedding model')
         self._observe_execution_context(execution_context)
         self._cache_set(
@@ -1304,7 +1373,7 @@ class ModelManager:
         )
 
     async def cache_rerank_model(self, context: TenantContext, model: requester.RuntimeRerankModel) -> None:
-        execution_context = await self.resolve_execution_context(context)
+        execution_context = await self.ensure_workspace_loaded(context)
         self._ensure_same_scope(execution_context, model.execution_context, resource='Rerank model')
         self._observe_execution_context(execution_context)
         self._cache_set(
@@ -1314,7 +1383,7 @@ class ModelManager:
         )
 
     async def cache_asr_model(self, context: TenantContext, model: requester.RuntimeASRModel) -> None:
-        execution_context = await self.resolve_execution_context(context)
+        execution_context = await self.ensure_workspace_loaded(context)
         self._ensure_same_scope(execution_context, model.execution_context, resource='ASR model')
         self._observe_execution_context(execution_context)
         self._cache_set(
@@ -1324,7 +1393,7 @@ class ModelManager:
         )
 
     async def cache_tts_model(self, context: TenantContext, model: requester.RuntimeTTSModel) -> None:
-        execution_context = await self.resolve_execution_context(context)
+        execution_context = await self.ensure_workspace_loaded(context)
         self._ensure_same_scope(execution_context, model.execution_context, resource='TTS model')
         self._observe_execution_context(execution_context)
         self._cache_set(
@@ -1333,13 +1402,13 @@ class ModelManager:
             model,
         )
 
-    def runtime_llm_models_for_workspace(self, workspace_uuid: str | None) -> dict[str, requester.RuntimeLLMModel]:
-        """Return cached runtime LLM models of one Workspace keyed by model UUID.
-
-        Uses the per-scope key index so the cost is O(scopes + Workspace models)
-        rather than O(all cached models across every Workspace). When several
-        placement generations are cached, the newest one wins.
-        """
+    async def runtime_llm_models_for_workspace(self, context: TenantContext) -> dict[str, requester.RuntimeLLMModel]:
+        """Return the complete runtime LLM index for one Workspace."""
+        if self._cloud_runtime:
+            resolved = await self.ensure_workspace_loaded(context)
+            scope = (resolved.instance_uuid, resolved.workspace_uuid)
+            return {key[3]: self.llm_model_dict[key] for key in self._llm_keys_by_scope.get(scope, ())}
+        workspace_uuid = require_workspace_uuid(context)
         result: dict[str, requester.RuntimeLLMModel] = {}
         generations: dict[str, int] = {}
         for scope, keys in self._llm_keys_by_scope.items():
@@ -1357,7 +1426,7 @@ class ModelManager:
         return result
 
     async def get_model_by_uuid(self, context: TenantContext, model_uuid: str) -> requester.RuntimeLLMModel:
-        execution_context = await self.resolve_execution_context(context)
+        execution_context = await self.ensure_workspace_loaded(context)
         model = self.llm_model_dict.get(self._cache_key(execution_context, model_uuid))
         if model is None:
             model = await self._load_model_on_miss(
@@ -1373,7 +1442,7 @@ class ModelManager:
         context: TenantContext,
         model_uuid: str,
     ) -> requester.RuntimeEmbeddingModel:
-        execution_context = await self.resolve_execution_context(context)
+        execution_context = await self.ensure_workspace_loaded(context)
         model = self.embedding_model_dict.get(self._cache_key(execution_context, model_uuid))
         if model is None:
             model = await self._load_model_on_miss(
@@ -1393,7 +1462,7 @@ class ModelManager:
         context: TenantContext,
         model_uuid: str,
     ) -> requester.RuntimeRerankModel:
-        execution_context = await self.resolve_execution_context(context)
+        execution_context = await self.ensure_workspace_loaded(context)
         model = self.rerank_model_dict.get(self._cache_key(execution_context, model_uuid))
         if model is None:
             model = await self._load_model_on_miss(
@@ -1413,7 +1482,7 @@ class ModelManager:
         context: TenantContext,
         model_uuid: str,
     ) -> requester.RuntimeASRModel:
-        execution_context = await self.resolve_execution_context(context)
+        execution_context = await self.ensure_workspace_loaded(context)
         model = self.asr_model_dict.get(self._cache_key(execution_context, model_uuid))
         if model is None:
             model = await self._load_model_on_miss(
@@ -1429,7 +1498,7 @@ class ModelManager:
         context: TenantContext,
         model_uuid: str,
     ) -> requester.RuntimeTTSModel:
-        execution_context = await self.resolve_execution_context(context)
+        execution_context = await self.ensure_workspace_loaded(context)
         model = self.tts_model_dict.get(self._cache_key(execution_context, model_uuid))
         if model is None:
             model = await self._load_model_on_miss(
@@ -1474,6 +1543,14 @@ class ModelManager:
                 model_entity = result.first()
                 if model_entity is None:
                     return None
+                if self._cloud_runtime:
+                    # A replica added this model since the last complete snapshot.
+                    # Publish the whole scope so eviction cannot strand an unindexed provider.
+                    async with self._workspace_locks.setdefault(context.workspace_uuid, asyncio.Lock()):
+                        key = self._cache_key(context, model_uuid)
+                        if key not in getattr(self, cache_name):
+                            await self._stage_workspace(self._system_context(context))
+                        return getattr(self, cache_name).get(key)
                 provider_key = self._cache_key(context, model_entity.provider_uuid)
                 provider = self.provider_dict.get(provider_key)
                 if provider is None:
@@ -1496,7 +1573,7 @@ class ModelManager:
                         await self._close_runtime_providers([built])
             runtime_model = builder(context, model_entity, provider)
         except Exception as exc:
-            self.ap.logger.warning(f'Failed to lazily load model {model_uuid} ({type(exc).__name__}: {exc})')
+            self.ap.logger.warning(f'Failed to lazily load model {model_uuid} ({type(exc).__name__})')
             return None
 
         cache = getattr(self, cache_name)

@@ -308,6 +308,9 @@ class Application:
         model_stats = {}
         if self.model_mgr is not None:
             model_stats = {
+                'loaded_workspaces': self.model_mgr.loaded_workspaces,
+                'evictions_total': self.model_mgr.evictions_total,
+                'lazy_loads_total': self.model_mgr.lazy_loads_total,
                 'providers': len(self.model_mgr.provider_dict),
                 'llms': len(self.model_mgr.llm_model_dict),
                 'embeddings': len(self.model_mgr.embedding_model_dict),

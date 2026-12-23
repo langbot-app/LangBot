@@ -79,6 +79,9 @@ async def test_runtime_resource_stats_are_aggregate_and_constant_time() -> None:
         active_query_count_by_workspace={'workspace-a': 1},
     )
     app.model_mgr = SimpleNamespace(
+        loaded_workspaces=1,
+        evictions_total=2,
+        lazy_loads_total=3,
         provider_dict={'provider': object()},
         llm_model_dict={},
         embedding_model_dict={},
@@ -142,6 +145,9 @@ async def test_runtime_resource_stats_are_aggregate_and_constant_time() -> None:
         'active_workspaces': 1,
     }
     assert stats['models']['providers'] == 1
+    assert stats['models']['loaded_workspaces'] == 1
+    assert stats['models']['evictions_total'] == 2
+    assert stats['models']['lazy_loads_total'] == 3
     assert stats['runtimes']['plugin_installations'] == 1
     assert stats['runtimes']['plugin_runtime_connected'] is True
 

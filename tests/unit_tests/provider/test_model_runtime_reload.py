@@ -1,6 +1,6 @@
 """Model runtime cache reload and cache-miss recovery (LANG-318).
 
-A Cloud catalog sync reloads every Workspace. The reload used to empty all
+A Cloud catalog refresh used to empty all
 runtime caches first, so any concurrent message failed with "No authorized
 model" although its model was configured.
 """
@@ -269,3 +269,122 @@ async def test_workspace_refresh_preserves_writes_during_staging(cloud_mgr):
     assert await mgr.get_model_by_uuid(ctx, 'written') is written
     assert written.provider is replacement
     assert await mgr.get_provider_by_uuid(ctx, 'provider-ws-a') is replacement
+
+
+@pytest.mark.asyncio
+async def test_cloud_first_reads_share_one_complete_workspace_load(cloud_mgr):
+    mgr, db = cloud_mgr
+    db.uow_delay = 0.01
+    extra = _llm('ws-a')
+    extra.uuid = 'second'
+    db.llm_models['ws-a'].append(extra)
+    await mgr.initialize()
+    mgr.ap.workspace_service.list_active_execution_bindings.assert_not_awaited()
+    assert mgr.loaded_workspaces == 0
+    assert not await mgr.refresh_workspace_models(_binding('ws-a'))
+    mgr.ap.persistence_mgr.execute_async = AsyncMock(side_effect=db.execute_async)
+    ctx = _context('ws-a')
+    model, provider, models = await asyncio.gather(
+        mgr.get_model_by_uuid(ctx, 'model-ws-a'),
+        mgr.get_provider_by_uuid(ctx, 'provider-ws-a'),
+        mgr.runtime_llm_models_for_workspace(ctx),
+    )
+    assert model is models['model-ws-a']
+    assert model.provider is provider
+    assert set(models) == {'model-ws-a', 'second'}
+    assert mgr.ap.persistence_mgr.execute_async.await_count == 6
+    assert mgr.lazy_loads_total == mgr.loaded_workspaces == 1
+    assert set(await mgr.runtime_llm_models_for_workspace(_context('ws-b'))) == {'model-ws-b'}
+    assert mgr.lazy_loads_total == 2
+
+
+@pytest.mark.asyncio
+async def test_cloud_lru_closes_evicted_provider_and_reloads_on_access(cloud_mgr):
+    mgr, db = cloud_mgr
+    mgr.ap.instance_config.data['system'] = {'model_cache': {'max_workspaces': 2}}
+    a, b, c = map(_context, WORKSPACES)
+    first = await mgr.get_provider_by_uuid(a, 'provider-ws-a')
+    old = await mgr.get_model_by_uuid(b, 'model-ws-b')
+    old.provider.requester.aclose = AsyncMock()
+    assert (await mgr.get_model_by_uuid(a, 'model-ws-a')).provider is first
+    await mgr.refresh_workspace_models(_binding('ws-b'))
+    await mgr.runtime_llm_models_for_workspace(c)
+    old.provider.requester.aclose.assert_awaited_once()
+    assert old.model_entity.uuid == 'model-ws-b'
+    assert mgr.loaded_workspaces == 2
+    assert mgr.evictions_total == 1
+    assert mgr.lazy_loads_total == 3
+    assert (INSTANCE, 'ws-b') not in mgr._scope_generations
+    for cache in (mgr.llm_model_dict, mgr.provider_dict):
+        assert (INSTANCE, 'ws-b') not in mgr._cache_index(cache)
+        assert all(key[1] != 'ws-b' for key in cache)
+    db.llm_models['ws-b'][0].name = 'updated'
+    reloaded = await mgr.get_model_by_uuid(b, 'model-ws-b')
+    assert reloaded is not old
+    assert reloaded.model_entity.name == 'updated'
+    assert mgr.lazy_loads_total == 4
+    assert mgr.evictions_total == 2
+    await mgr.shutdown()
+    assert mgr.loaded_workspaces == 0
+
+
+@pytest.mark.asyncio
+async def test_oss_preloads_without_eviction(cloud_mgr):
+    mgr, db = cloud_mgr
+    mgr.ap.persistence_mgr.mode = SimpleNamespace(value='oss')
+    mgr.ap.instance_config.data['system'] = {'model_cache': {'max_workspaces': 1}}
+
+    async def all_rows(query):
+        text = str(query)
+        if 'model_providers' in text:
+            return _make_mock_result([_provider(ws) for ws in WORKSPACES])
+        if 'llm_models' in text:
+            return _make_mock_result([_llm(ws) for ws in WORKSPACES])
+        return _make_mock_result([])
+
+    mgr.ap.persistence_mgr.execute_async = all_rows
+    await mgr.initialize()
+    assert mgr.loaded_workspaces == len(WORKSPACES)
+    for ws in WORKSPACES:
+        assert set(await mgr.runtime_llm_models_for_workspace(ws)) == {f'model-{ws}'}
+    assert mgr.lazy_loads_total == mgr.evictions_total == 0
+
+
+@pytest.mark.asyncio
+async def test_eviction_during_refresh_does_not_republish_closed_provider(cloud_mgr):
+    mgr, db = cloud_mgr
+    mgr.ap.instance_config.data['system'] = {'model_cache': {'max_workspaces': 1}}
+    old = await mgr.get_provider_by_uuid('ws-a', 'provider-ws-a')
+    old.requester.aclose = AsyncMock()
+    staged, release = asyncio.Event(), asyncio.Event()
+
+    @contextlib.asynccontextmanager
+    async def paused_uow(ws):
+        async with db.tenant_uow(ws):
+            yield
+            if ws == 'ws-a':
+                staged.set()
+                await release.wait()
+
+    mgr.ap.persistence_mgr.tenant_uow = paused_uow
+    refresh = asyncio.create_task(mgr.refresh_workspace_models(_binding('ws-a')))
+    await asyncio.wait_for(staged.wait(), 5)
+    current = await mgr.get_provider_by_uuid('ws-b', 'provider-ws-b')
+    release.set()
+    assert not await refresh
+    assert list(mgr.provider_dict.values()) == [current]
+    old.requester.aclose.assert_awaited_once()
+    assert await mgr.get_provider_by_uuid('ws-a', 'provider-ws-a') is not old
+
+
+@pytest.mark.asyncio
+async def test_cloud_miss_recovers_model_written_on_another_replica(cloud_mgr):
+    mgr, db = cloud_mgr
+    ctx = _context('ws-a')
+    original = await mgr.get_provider_by_uuid(ctx, 'provider-ws-a')
+    second = _llm('ws-a')
+    second.uuid = 'replica-write'
+    db.llm_models['ws-a'].append(second)
+    assert (await mgr.get_model_by_uuid(ctx, second.uuid)).provider is original
+    assert set(await mgr.runtime_llm_models_for_workspace(ctx)) == {'model-ws-a', second.uuid}
+    assert mgr.loaded_workspaces == 1
