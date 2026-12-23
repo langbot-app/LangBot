@@ -458,6 +458,46 @@ class TestInvokeLLMStreamUsage:
         assert ''.join(chunk.content or '' for chunk in collected) == 'Use  as an XML-like example.'
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize('reasoning_field', ['reasoning_content', 'thinking_blocks'])
+    async def test_stream_reopens_think_block_for_reasoning_after_content(self, reasoning_field):
+        """Interleaved reasoning must not leak into the visible answer."""
+        import langbot_plugin.api.entities.builtin.provider.message as provider_message
+
+        mock_ap = Mock()
+        mock_ap.tool_mgr.generate_tools_for_openai = AsyncMock(return_value=None)
+        requester = litellmchat.LiteLLMRequester(ap=mock_ap, config={})
+        model = MockRuntimeModel('claude-sonnet-4-5', 'test-api-key')
+
+        def reasoning_chunk(text):
+            chunk = self._make_chunk()
+            value = text if reasoning_field == 'reasoning_content' else [{'type': 'thinking', 'thinking': text}]
+            chunk.choices[0].delta.model_dump.return_value[reasoning_field] = value
+            return chunk
+
+        async def stream():
+            yield reasoning_chunk('first')
+            yield self._make_chunk(content='Let me check.')
+            yield reasoning_chunk('second')
+            yield reasoning_chunk(' thought')
+            yield self._make_chunk(content='Done.')
+            yield reasoning_chunk('third')
+            yield self._make_chunk(finish_reason='stop')
+
+        with patch.object(litellmchat, 'acompletion', new=AsyncMock(side_effect=lambda **kw: stream())):
+            collected = [
+                chunk
+                async for chunk in requester.invoke_llm_stream(
+                    query=None,
+                    model=model,
+                    messages=[provider_message.Message(role='user', content='Hi')],
+                )
+            ]
+
+        assert ''.join(chunk.content or '' for chunk in collected) == (
+            '<think>\nfirst\n</think>\nLet me check.<think>\nsecond thought\n</think>\nDone.<think>\nthird\n</think>\n'
+        )
+
+    @pytest.mark.asyncio
     async def test_stream_tool_call_delta_missing_id_and_name(self):
         """LiteLLM may stream tool-call argument deltas with id/name set to None."""
         import langbot_plugin.api.entities.builtin.pipeline.query as pipeline_query
