@@ -31,6 +31,8 @@ def get_assistant_retention_days(ap: Any, default: int = 30) -> int:
 def get_box_config(ap: Any) -> dict:
     """Validate workspace policies before using the deployment configuration."""
     config = dict(_box_section(ap) or {})
+    if type(config.get('allow_workspace_capacity_expansion', True)) is not bool:
+        raise BoxValidationError('box.allow_workspace_capacity_expansion must be a boolean')
     agent = config.get('agent_workspaces', {})
     if (
         not isinstance(agent, dict)

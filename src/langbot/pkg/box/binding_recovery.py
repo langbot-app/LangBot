@@ -20,12 +20,12 @@ class BoxBindingRecoveryCoordinator:
     ) -> None:
         """Coalesce recoveries without taking the output lock held by file operations."""
         box = self._box
-        from .runner import acquire_run_session, binding_for
+        from .runner import RunnerBoxService, acquire_run_session, binding_for
 
         run_id, session_id = binding.run_id, binding.session_id
         initial = binding.session_generation
         if retired_generation is None:
-            if not initial or not binding.timed_out_reset:
+            if not initial or not (binding.timed_out_reset or binding.pending_inputs):
                 return
             if getattr(query, '_sandbox_scope', None) is not None:
                 raise BoxSessionNotFoundError('The shared sandbox expired. Restart the task.')
@@ -67,9 +67,12 @@ class BoxBindingRecoveryCoordinator:
             if old_generation != source:
                 if not old_generation or not binding.is_timeout_recovery_ancestor(source, old_generation):
                     raise BoxValidationError(t('The Box generation changed during timeout recovery'))
-                # A concurrent recovery may itself have timed out before the reply arrived.
-                if not binding.timed_out_reset:
-                    return
+            if not binding.timed_out_reset and (old_generation != source or retired_generation is None):
+                # Another caller may already have recovered the session. Retry only
+                # unfinished inputs, never allocate another successor for them.
+                await RunnerBoxService(box).restore_pending_inputs(query, binding)
+                check_run()
+                return
             reacquire_spec = {
                 key: value
                 for key, value in binding.spec.items()
@@ -103,6 +106,14 @@ class BoxBindingRecoveryCoordinator:
                 raise BoxValidationError(t('Timeout recovery did not return a matching Box successor'))
             binding.recovered_generations[old_generation] = generation
             binding.session_generation = generation
+            binding.retains_workspace_on_timeout = recreated.get('retains_workspace_on_timeout')
+            receipts = getattr(query, '_box_acquisitions', None)
+            successor = binding.handle
+            if receipts is not None and successor is not None:
+                receipts[session_id] = successor
+            binding.pending_inputs.update(binding.imported)
             binding.imported.clear()
             binding.imported_generation = generation
             binding.timed_out_reset = False
+            await RunnerBoxService(box).restore_pending_inputs(query, binding)
+            check_run()

@@ -103,7 +103,7 @@ async def test_legacy_timeout_does_not_reacquire_for_commands_or_attachments(sib
 
 
 @pytest.mark.parametrize('immediate', [False, True])
-async def test_timeout_recovery_invalidates_imported_attachments(siblings, immediate):
+async def test_timeout_recovery_restores_imported_attachments_before_next_tool(siblings, immediate):
     service, _, _, query, _ = siblings
     runner = RunnerBoxService(service)
     binding = query._box_binding
@@ -116,7 +116,8 @@ async def test_timeout_recovery_invalidates_imported_attachments(siblings, immed
     assert binding.timed_out_reset
     if not immediate:
         await service.execute_tool({'command': 'next'}, query)
-        assert binding.imported == {} and binding.imported_generation == binding.session_generation
+        assert binding.imported['a']['path'] == '/workspace/a.txt'
+        assert binding.imported_generation == binding.session_generation
     await runner.import_attachments(query, ['a'])
     assert binding.session_generation != original and not binding.timed_out_reset
     assert binding.imported_generation == binding.session_generation
@@ -124,6 +125,124 @@ async def test_timeout_recovery_invalidates_imported_attachments(siblings, immed
         original,
         binding.session_generation,
     ]
+
+
+async def test_sibling_restores_only_its_selected_input_once_before_retry(siblings):
+    service, backend, _, a, b = siblings
+    object.__setattr__(b, '_input_components', {'a': File(name='a.txt', base64='YQ=='), 'b': File(name='b.txt')})
+    upload = service.client.upload_file = AsyncMock()
+    runner = RunnerBoxService(service)
+    result = await runner.import_attachments(b, ['a'])
+    first = b._box_binding.handle
+    assert (await service.execute_tool({'command': 'slow'}, a))['status'] == 'timed_out'
+    started, proceed = asyncio.Event(), asyncio.Event()
+
+    async def hold(*args, **kwargs):
+        started.set()
+        await proceed.wait()
+
+    upload.side_effect = hold
+    async with b._box_binding.lock:  # output delivery may hold this lock while the session changes
+        calls = asyncio.gather(*(service.execute_tool({'command': 'next'}, b) for _ in range(2)))
+        try:
+            await asyncio.wait_for(started.wait(), 3)
+            assert [cmd for _, cmd in backend.exec_calls] == ['slow']
+        finally:
+            proceed.set()
+        assert all(item['ok'] for item in await asyncio.wait_for(calls, 3))
+    assert upload.await_count == 2
+    assert all(call.args[1:] == (result['items'][0]['path'], b'a') for call in upload.await_args_list)
+    assert upload.await_args.kwargs['expected_session_generation'] == b._box_binding.handle.generation
+    assert b._box_binding.handle != first
+    assert b._box_binding.handle.scope == first.scope
+    assert [cmd for _, cmd in backend.exec_calls] == ['slow', 'next', 'next']
+
+
+@pytest.mark.parametrize('failure', [OSError, asyncio.CancelledError])
+async def test_incomplete_input_restore_retries_only_missing_ref_on_existing_generation(siblings, failure):
+    service, backend, _, query, _ = siblings
+    object.__setattr__(query, '_input_components', {'a': File(name='a.txt'), 'b': File(name='b.txt')})
+    runner = RunnerBoxService(service)
+    first = [{'path': '/workspace/a.txt'}]
+    second = [{'path': '/workspace/b.txt'}]
+    upload = service.materialize_inbound_attachments = AsyncMock(
+        side_effect=[first, second, first, failure('interrupted'), second, first, second]
+    )
+    await runner.import_attachments(query, ['a', 'b'])
+    await service.execute_tool({'command': 'slow'}, query)
+    with pytest.raises(failure):
+        await service.execute_tool({'command': 'must-not-run'}, query)
+    binding = query._box_binding
+    recovered = binding.handle
+    assert not binding.timed_out_reset and set(binding.pending_inputs) == {'b'}
+    assert list(binding.imported) == ['a']
+    await service.execute_tool({'command': 'next'}, query)
+    assert binding.handle == recovered and not binding.pending_inputs
+    assert upload.await_count == 5 and len(backend.start_calls) == 2
+    await service.execute_tool({'command': 'slow'}, query)
+    await service.execute_tool({'command': 'again'}, query)
+    assert binding.handle != recovered and upload.await_count == 7
+    assert [cmd for _, cmd in backend.exec_calls] == ['slow', 'next', 'slow', 'again']
+
+
+async def test_input_restore_rejects_changed_source_before_upload_or_execution(siblings):
+    service, backend, _, query, _ = siblings
+    component = File(name='a.txt', base64='YQ==')
+    object.__setattr__(query, '_input_components', {'a': component})
+    upload = service.client.upload_file = AsyncMock()
+    await RunnerBoxService(service).import_attachments(query, ['a'])
+    await service.execute_tool({'command': 'slow'}, query)
+    component.base64 = 'Yg=='
+    with pytest.raises(BoxValidationError, match='could not be restored'):
+        await service.execute_tool({'command': 'must-not-run'}, query)
+    assert upload.await_count == 1
+    assert [cmd for _, cmd in backend.exec_calls] == ['slow']
+
+
+async def test_retained_workspace_verifies_input_and_never_overwrites_an_edit(siblings):
+    service, _, _, query, _ = siblings
+    binding = query._box_binding
+    object.__setattr__(query, '_input_components', {'a': File(name='a.txt', base64='YQ==')})
+    upload = service.client.upload_file = AsyncMock()
+    service.client.download_file = AsyncMock(side_effect=[b'edited', b'a'])
+    runner = RunnerBoxService(service)
+    await runner.import_attachments(query, ['a'])
+    binding.spec['durable_workspace'] = 'assistant'
+    binding.pending_inputs.update(binding.imported)
+    binding.imported.clear()
+    async with binding.recovery_lock:
+        with pytest.raises(BoxValidationError, match='could not be restored'):
+            await runner.restore_pending_inputs(query, binding)
+        assert not binding.imported
+        await runner.restore_pending_inputs(query, binding)
+    assert set(binding.imported) == {'a'} and not binding.pending_inputs
+    assert upload.await_count == 1
+
+
+@pytest.mark.parametrize('retained', [True, False, None])
+async def test_managed_opensandbox_uses_runtime_retention_receipt_for_restore(siblings, retained, monkeypatch):
+    service, _, _, query, _ = siblings
+    binding = query._box_binding
+    object.__setattr__(query, '_input_components', {'a': File(name='a.txt', base64='YQ==')})
+    upload = service.client.upload_file = AsyncMock()
+    download = service.client.download_file = AsyncMock(return_value=b'a')
+    runner = RunnerBoxService(service)
+    await runner.import_attachments(query, ['a'])
+    monkeypatch.setattr(type(service), 'managed_admission_required', True)
+    binding.backend_name = 'opensandbox'
+    binding.timed_out_reset = True
+    successor = {
+        'session_id': binding.session_id,
+        'session_generation': 'new',
+        'backend_name': 'opensandbox',
+    }
+    if retained is not None:
+        successor['retains_workspace_on_timeout'] = retained
+    service.create_session = AsyncMock(return_value=successor)
+    await service._recover_timed_out_binding(query, binding)
+    assert set(binding.imported) == {'a'} and not binding.pending_inputs
+    assert download.await_count == int(retained is not False)
+    assert upload.await_count == 1 + int(retained is False)
 
 
 @pytest.mark.parametrize('change_again', [False, True])

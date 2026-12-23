@@ -2062,8 +2062,17 @@ async def test_workflow_cleanup_never_removes_an_unowned_session():
     with pytest.raises(BoxValidationError, match='another Workspace'):
         await service.release_workflow_sandbox('other', shared)
     client.get_session.assert_not_awaited()
-    client.get_session.return_value = {'session_generation': 'replacement'}
+    # Legacy peers cannot make this atomic. Leave it to the normal reaper.
     await service.release_workflow_sandbox(_CONTEXT, shared)
+    client.get_session.assert_not_awaited()
+    client.delete_session_generation.assert_not_awaited()
+    client.delete_session.assert_not_awaited()
+    client.capabilities = frozenset({'conditional_session_delete'})
+    client.delete_session_generation.side_effect = BoxSessionNotFoundError('replaced')
+    await service.release_workflow_sandbox(_CONTEXT, shared)
+    client.delete_session_generation.assert_awaited_once_with(
+        shared.receipt[0], 'original', action_context=_ACTION_CONTEXT
+    )
     client.delete_session.assert_not_awaited()
 
 
@@ -2080,14 +2089,18 @@ async def test_workflow_cleanup_finishes_before_propagating_cancellation():
         await resume.wait()
         return {'session_generation': 'original'}
 
-    client.get_session.side_effect = get_session
+    client.capabilities = frozenset({'conditional_session_delete'})
+    client.delete_session_generation.side_effect = get_session
     task = asyncio.create_task(service.release_workflow_sandbox(_CONTEXT, shared))
     await asyncio.wait_for(entered.wait(), timeout=5)
     task.cancel()
     resume.set()
     with pytest.raises(asyncio.CancelledError):
         await task
-    client.delete_session.assert_awaited_once_with(shared.receipt[0], action_context=_ACTION_CONTEXT)
+    client.delete_session_generation.assert_awaited_once_with(
+        shared.receipt[0], 'original', action_context=_ACTION_CONTEXT
+    )
+    client.delete_session.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -2451,3 +2464,20 @@ def test_runtime_ops_summary_aggregates_errors_without_tenant_data(monkeypatch: 
 
     connector.uses_websocket.return_value = False
     assert service.runtime_readiness_url() is None
+
+
+@pytest.mark.asyncio
+async def test_explicit_node_limit_remains_fixed_on_workspace_change():
+    app = make_app(Mock())
+    config = app.instance_config.data['box']
+    config.update(limits={'max_sessions': 8}, allow_workspace_capacity_expansion=False)
+    client = Mock(spec=BoxRuntimeClient)
+    client.init = AsyncMock()
+    box = BoxService(app, client=client)
+    box._available = True
+    await box._sync_runtime_max_sessions(128)
+    client.init.assert_not_awaited()
+    assert box.workspace_limit_caps()['max_sessions'] == 8
+    assert box.build_spec({'session_id': 'fixed', 'workspace_max_sessions': 99}).workspace_max_sessions == 8
+    config['workspace_limit_caps'] = {'max_sessions': 3}
+    assert box.workspace_limit_caps()['max_sessions'] == 3

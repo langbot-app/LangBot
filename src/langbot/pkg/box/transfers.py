@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 from langbot_plugin.box.errors import BoxError, BoxSessionNotFoundError, BoxValidationError
 from langbot_plugin.box.models import BoxHostMountMode
 
+from ..i18n import t
 from .compat import box_api
 from .export_errors import export_error, script_export_error, transport_export_error
 
@@ -432,7 +433,17 @@ class BoxTransferCoordinator:
 
         query_key = box._attachment_query_key(query)
         target_dir = f'{box.INBOX_MOUNT_DIR}/{query_key}'
+        binding = getattr(query, '_box_binding', None)
+        # Runner imports use one stable directory per ref. An expiring URL can
+        # resolve to different bytes later. Check before sending anything.
+        digest = None
+        if query_key in getattr(binding, 'import_scopes', ()):
+            digest = hashlib.sha256(pending[0][1]).hexdigest()
+            if binding.input_digests.get(query_key, digest) != digest:
+                raise BoxValidationError(t('The Box input could not be restored. Start a new run.'))
         written = await box._write_files_into_sandbox(query, box.INBOX_SUBDIR, target_dir, pending)
+        if digest is not None:
+            binding.input_digests[query_key] = digest
         written_basenames = {os.path.basename(p) for p in written}
 
         result: list[dict] = []

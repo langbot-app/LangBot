@@ -15,7 +15,6 @@ import datetime
 import posixpath
 import uuid
 import weakref
-from types import SimpleNamespace
 
 import pydantic
 from langbot_plugin.box.errors import BoxError, BoxValidationError
@@ -24,9 +23,11 @@ from langbot_plugin.entities.io.context import ActionContext
 
 from ..persistence.workspace_metadata import get_workspace_metadata, upsert_workspace_metadata
 from .backend_policy import BIND_MOUNT_BACKENDS, workspace_storage
+from .binding import BoxRunContext, BoxScope, SessionHandle
 from .compat import box_api
 from .config import get_assistant_retention_days, get_box_config
 from .runner import ASSISTANT_WORKSPACE, RunnerBoxService
+from .managed_turn import TurnRenewals
 
 SETTINGS_KEY = 'assistant_sandbox'
 #: When the sandbox was last used (ISO time, UTC); what idle cleanup measures.
@@ -56,6 +57,7 @@ _PREPARE = (
 @dataclasses.dataclass
 class _SandboxTurn:
     id: str = dataclasses.field(default_factory=lambda: uuid.uuid4().hex)
+    renewals: TurnRenewals = dataclasses.field(default_factory=TurnRenewals)
     # Releases are keyed by generation so retries and later uses release exactly once.
     receipts: dict[tuple[str, str, bool], ActionContext] = dataclasses.field(default_factory=dict)
 
@@ -90,6 +92,7 @@ class AssistantSandbox:
             yield
         finally:
             _current_turn.reset(token)
+            await turn.renewals.close()
             for (session_id, generation, managed), action in turn.receipts.items():
                 try:
                     finish = self.box.client.finish_managed_turn if managed else self.box.client.finish_durable_turn
@@ -490,10 +493,8 @@ class AssistantSandbox:
         payload, selection = await self._payload(context)
         execution = ExecutionContext.from_request(context)
         run_id = uuid.uuid4().hex
-        query = SimpleNamespace(
-            query_id=run_id,
-            query_uuid=run_id,
-            variables={},
+        query = BoxRunContext(
+            run_id=run_id,
             _execution_context=execution,
             _sandbox_backend=selection['backend'],
             _managed_assistant=state.get('ephemeral') is True and selection['backend'] == 'opensandbox',
@@ -530,11 +531,13 @@ class AssistantSandbox:
             query=query,
         )
         if turn is not None and item.get('managed_turn_tracked' if managed else 'durable_turn_tracked'):
-            turn.receipts[item['session_id'], item['session_generation'], managed] = box_api(self.box).action_context(
-                execution
-            )
+            action = box_api(self.box).action_context(execution)
+            turn.receipts[item['session_id'], item['session_generation'], managed] = action
+            if managed:
+                turn.renewals.track(self.box.client, (item['session_id'], item['session_generation'], turn.id), action)
         durable = payload.get('durable_workspace')
-        await service.bind(execution, query, run_id, item['session_id'], durable=durable)
+        receipt = SessionHandle.from_session(BoxScope.for_run(execution, query, None), item)
+        await service.bind(execution, query, run_id, item['session_id'], durable=durable, acquired=receipt)
         if durable:
             query._box_binding.spec.update(durable_workspace=durable, workspace_quota_mb=item['workspace_quota_mb'])
         query._box_binding.spec['env'] = dict(ENVIRONMENT)

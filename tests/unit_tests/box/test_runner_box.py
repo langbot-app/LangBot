@@ -60,6 +60,50 @@ async def test_acquire_reuses_key_and_bind_is_explicit_and_run_scoped():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('change', ['session_generation', 'backend_name', 'sandbox_config_revision', 'workspace'])
+async def test_bind_checks_run_receipt_with_point_lookup_and_keeps_legacy_wire_shape(change):
+    api = service()
+    query = SimpleNamespace()
+    item = {'session_id': 'runner-current', 'session_generation': 'g1', 'backend_name': 'docker'}
+    api.box.create_session.side_effect = None
+    api.box.create_session.return_value = dict(item)
+    acquired = await api.acquire('ws', {'reuse_key': 'example'}, query)
+    assert acquired == {'id': 'runner-current', 'status': 'idle'}
+    if change != 'workspace':
+        item[change] = 2 if change == 'sandbox_config_revision' else 'replacement'
+    api.box.client.get_session = AsyncMock(return_value=item)
+    with pytest.raises(BoxValidationError, match='no longer available'):
+        await api.bind('other' if change == 'workspace' else 'ws', query, 'run', acquired['id'])
+    assert not hasattr(query, '_box_binding')
+    api.box.client.get_sessions.assert_not_awaited()
+    api.box.client.get_session.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_stale_acquire_reply_cannot_repopulate_a_reused_query():
+    api = service()
+    query = SimpleNamespace()
+
+    async def create(*args, **kwargs):
+        query._box_acquisitions = {}
+        return {'session_id': 'runner-current', 'session_generation': 'g1'}
+
+    api.box.create_session.side_effect = create
+    with pytest.raises(BoxValidationError, match='ended'):
+        await api.acquire('workspace', {'reuse_key': 'example'}, query)
+    assert not query._box_acquisitions
+
+
+@pytest.mark.asyncio
+async def test_bind_propagates_point_lookup_failure_without_falling_back_to_listing():
+    api = service()
+    api.box.client.get_session = AsyncMock(side_effect=ConnectionError('offline'))
+    with pytest.raises(ConnectionError, match='offline'):
+        await api.bind('workspace', SimpleNamespace(), 'run', 'box')
+    api.box.client.get_sessions.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_concurrent_binding_cannot_switch_boxes():
     api = service()
     a = await api.acquire('ws', {'reuse_key': 'a'})
@@ -276,8 +320,13 @@ async def test_cleanup_retry_preserves_ids_and_never_redelivers_consumed_files(a
     assert len(first['items']) == 3
     assert all('_outbox_path' not in item for item in first['items'])
     assert await api.export_files(q, ['/workspace/a']) == first
+    api.box.collect_selected_files.return_value.reverse()
+    reordered = await api.export_files(q, ['/workspace/a'])
+    assert reordered['items'] == first['items']
+    assert reordered['selected_ids'] == [item['id'] for item in reversed(first['items'])]
+    api.box.collect_selected_files.return_value.reverse()
     await exported_message(api.box.ap, q, [item['id'] for item in first['items']], consume=True)
-    assert await api.export_files(q, ['/workspace/a']) == {'items': [], 'warning': None}
+    assert await api.export_files(q, ['/workspace/a']) == {'items': [], 'selected_ids': [], 'warning': None}
     assert len(q._box_binding.exported) == 3
     api.box.collect_selected_files.return_value[0]['base64'] = 'Yg=='
     changed = await api.export_files(q, ['/workspace/a'])
@@ -626,6 +675,8 @@ async def test_box_and_runner_outputs_share_handles_lock_and_budget(artifact_sto
     api.box.collect_selected_files = AsyncMock(return_value=[{'name': 'box.txt', 'type': 'File', 'base64': 'Yg=='}])
     result = await api.export_files(query, ['/workspace/box.txt'])
     box_file = next(row for row in result['items'] if row['name'] == 'box.txt')
+    assert result['selected_ids'] == [box_file['id']]
+    assert [item['id'] for item in result['items']] == [remote['id'], box_file['id']]
     assert query._box_binding.lock is query._run_outputs.lock
     assert remote['id'] in query._box_binding.exported
     assert box_file['id'] in query._run_outputs.exported

@@ -20,6 +20,7 @@ from .admission import SandboxAdmissionController
 from .backend_policy import BackendPolicy
 from .billing import SandboxBilling
 from ..cloud.box_policy import cloud_box_policy
+from .compat import negotiated
 from .config import get_box_config
 from . import transfers
 from .artifacts import BoxArtifactCoordinator
@@ -55,7 +56,7 @@ from langbot_plugin.box.models import (
     SandboxAdmissionGrant,
 )
 
-from .managed_turn import ManagedBoxTurn
+from .managed_turn import ManagedBoxTurn, turn_lease_options
 
 _INT_ADAPTER = pydantic.TypeAdapter(int)
 _UTC = _dt.timezone.utc
@@ -420,6 +421,7 @@ class BoxService:
         prepare_artifacts: bool = True,
         allow_timeout_recovery: bool = True,
         expected_session_generation: str | None = None,
+        file_operation: bool = False,
     ) -> BoxExecutionResult:
         """Execute within the bound Workspace and preserve the raw result for file transfers."""
         timing_started = time.perf_counter()
@@ -429,7 +431,11 @@ class BoxService:
         if spec_payload.get('session_id') not in (None, '', binding.session_id):
             raise BoxValidationError('session_id must match the bound Box')
         run_id, session_id = binding.run_id, binding.session_id
-        if allow_timeout_recovery and binding.timed_out_reset and binding.session_generation is not None:
+        if (
+            allow_timeout_recovery
+            and (binding.timed_out_reset or binding.pending_inputs)
+            and binding.session_generation is not None
+        ):
             await self._recover_timed_out_binding(query, binding)
         if not self._available:
             raise BoxError(
@@ -510,9 +516,12 @@ class BoxService:
 
         async def execute_once():
             nonlocal artifact_cache_miss, artifact_prepare_ms
+            execute = self.client.execute
+            if file_operation and negotiated(self.client, 'structured_file_operation', 'execute_file_operation'):
+                execute = self.client.execute_file_operation
             try:
                 with perf.span('box.client', run_id=binding.run_id):
-                    return await self.client.execute(
+                    return await execute(
                         spec,
                         action_context=action_context,
                     )
@@ -529,7 +538,7 @@ class BoxService:
                     await self.prepare_execution_artifacts(query, execution_context, on_cache_miss=True)
                 artifact_prepare_ms = (time.perf_counter() - artifact_prepare_started) * 1000
                 with perf.span('box.client', run_id=binding.run_id, operation='retry'):
-                    return await self.client.execute(spec, action_context=action_context)
+                    return await execute(spec, action_context=action_context)
 
         try:
             try:
@@ -619,6 +628,31 @@ class BoxService:
 
         return await self.execute_spec_payload(spec_payload, query)
 
+    async def execute_file_operation(self, command: str, query: pipeline_query.Query) -> dict:
+        """File tools exchange a bounded JSON record, never an exec preview."""
+        result = await self._execute_spec_payload_result(
+            {'cmd': command, 'timeout_sec': 30}, query, file_operation=True
+        )
+        if not result.ok:
+            failure = self._serialize_result(result)
+            return {
+                'ok': False,
+                'error': failure['stderr'] or failure['stdout'] or 'Box execution failed',
+                'status': failure['status'],
+                'exit_code': failure['exit_code'],
+            }
+        record = getattr(result, 'file_result', None)
+        if record is None:
+            # Legacy Runtime. Parse the complete record before display limits.
+            try:
+                if len(result.stdout) <= 1_048_576:
+                    record = json.loads(result.stdout.rstrip().rsplit('\n', 1)[-1])
+            except (ValueError, RecursionError):
+                pass
+        if not isinstance(record, dict) or type(record.get('ok')) is not bool:
+            return {'ok': False, 'error': 'Invalid or incomplete Box file result'}
+        return record
+
     async def _cleanup_ephemeral_session(
         self,
         session_id: str,
@@ -630,9 +664,15 @@ class BoxService:
     ) -> asyncio.CancelledError | None:
         async def cleanup() -> None:
             if expected_generation is not None:
-                current = await self.client.get_session(session_id, action_context=action_context)
-                if current.get('session_generation') != expected_generation:
+                if not negotiated(self.client, 'conditional_session_delete', 'delete_session_generation'):
+                    # A GET followed by an unconditional DELETE races a replacement.
+                    # Legacy sessions keep their normal idle expiry.
+                    self.ap.logger.warning('Workflow Box cleanup deferred: Runtime lacks conditional session deletion')
                     return
+                await self.client.delete_session_generation(
+                    session_id, expected_generation, action_context=action_context
+                )
+                return
             await self.client.delete_session(session_id, action_context=action_context)
 
         deferred_cancel: asyncio.CancelledError | None = None
@@ -734,7 +774,9 @@ class BoxService:
             # Acquire before the first command so even that command is generation-fenced.
             receipt = shared_sandbox.receipt
             if receipt is None:
-                session = await self.client.create_session(spec, action_context=action_context)
+                session = await self.client.create_session(
+                    spec.model_copy(update={'cmd': '', 'env': {}}), action_context=action_context
+                )
                 receipt = shared_sandbox.pin(session)
             if receipt[0] != spec.session_id:
                 raise BoxSessionNotFoundError('The shared sandbox configuration changed. Restart the task.')
@@ -756,8 +798,9 @@ class BoxService:
                 acquired = await managed_turn.acquire(
                     self.client,
                     lambda token: self.client.create_session(
-                        spec.model_copy(update={'cmd': '', 'managed_turn_id': token}),
+                        spec.model_copy(update={'cmd': '', 'env': {}, 'managed_turn_id': token}),
                         action_context=action_context,
+                        **turn_lease_options(self.client),
                     ),
                 )
                 if isinstance(acquired, dict):
@@ -1079,17 +1122,39 @@ class BoxService:
         spec = self.build_spec(spec_payload, max_timeout_sec=workspace_timeout)
         await self._sync_runtime_max_sessions(spec.workspace_max_sessions)
         try:
-            return await self.client.create_session(spec, action_context=self._action_context(execution_context))
+            return await self.client.create_session(
+                spec,
+                action_context=self._action_context(execution_context),
+                **(turn_lease_options(self.client) if getattr(spec, 'managed_turn_id', None) else {}),
+            )
         except (BoxQueueFullError, BoxQueueTimeoutError) as exc:
             from ..i18n import t
 
             raise type(exc)(t('Sandbox is busy; try again later.')) from exc
+
+    @property
+    def supports_managed_process_generation(self) -> bool:
+        caps = getattr(self.client, 'capabilities', ())
+        return (
+            getattr(self.client, 'supports_managed_process_generation', False) is True
+            and isinstance(caps, (set, frozenset))
+            and 'managed_process_generation' in caps
+        )
+
+    def _process_guard(self, generation: str | None) -> dict[str, str]:
+        if generation is None:
+            return {}
+        if not self.supports_managed_process_generation:
+            raise BoxValidationError('The Box Runtime cannot verify the managed process session generation')
+        return {'expected_session_generation': generation}
 
     async def start_managed_process(
         self,
         context: TenantContext,
         session_id: str,
         process_payload: dict,
+        *,
+        expected_session_generation: str | None = None,
     ) -> BoxManagedProcessInfo:
         self._reject_cloud_managed_process()
         execution_context = await self._validated_execution_context(context)
@@ -1098,6 +1163,7 @@ class BoxService:
             session_id,
             process_spec,
             action_context=self._action_context(execution_context),
+            **self._process_guard(expected_session_generation),
         )
 
     async def get_managed_process(
@@ -1105,6 +1171,8 @@ class BoxService:
         context: TenantContext,
         session_id: str,
         process_id: str = 'default',
+        *,
+        expected_session_generation: str | None = None,
     ) -> BoxManagedProcessInfo:
         self._reject_cloud_managed_process()
         execution_context = await self._validated_execution_context(context)
@@ -1112,6 +1180,7 @@ class BoxService:
             session_id,
             process_id,
             action_context=self._action_context(execution_context),
+            **self._process_guard(expected_session_generation),
         )
 
     async def stop_managed_process(
@@ -1119,6 +1188,8 @@ class BoxService:
         context: TenantContext,
         session_id: str,
         process_id: str = 'default',
+        *,
+        expected_session_generation: str | None = None,
     ) -> None:
         self._reject_cloud_managed_process()
         execution_context = await self._validated_execution_context(context)
@@ -1126,6 +1197,7 @@ class BoxService:
             session_id,
             process_id,
             action_context=self._action_context(execution_context),
+            **self._process_guard(expected_session_generation),
         )
 
     def _get_managed_process_websocket_url(
@@ -1154,6 +1226,8 @@ class BoxService:
         context: TenantContext,
         session_id: str,
         process_id: str = 'default',
+        *,
+        expected_session_generation: str | None = None,
     ) -> tuple[str, dict[str, str]]:
         """Resolve a relay URL and headers after fencing the placement.
 
@@ -1169,13 +1243,19 @@ class BoxService:
                 'box runtime connector does not support authenticated managed process websocket attach'
             )
         action_context = self._action_context(execution_context)
+        headers = self._runtime_connector.get_relay_headers(action_context)
+        if expected_session_generation is not None:
+            self._process_guard(expected_session_generation)
+            from langbot_plugin.box.security import BOX_SESSION_GENERATION_HEADER
+
+            headers = {**headers, BOX_SESSION_GENERATION_HEADER: expected_session_generation}
         return (
             self._get_managed_process_websocket_url(
                 execution_context,
                 session_id,
                 process_id,
             ),
-            self._runtime_connector.get_relay_headers(action_context),
+            headers,
         )
 
     def _serialize_result(self, result: BoxExecutionResult) -> dict:
@@ -1415,13 +1495,16 @@ class BoxService:
                 else configured_caps['max_sessions']
             )
         if workspace_cap and capacity:
-            if not self._cloud_managed and workspace_cap > capacity.get('limit', 0):
-                await self._sync_runtime_max_sessions(workspace_cap)
-                capacity = {**capacity, 'limit': workspace_cap}
+            # STATUS must never raise the node budget. Runtime's remaining value
+            # already includes competing workspaces and incomplete cleanups.
             limit = min(workspace_cap, capacity.get('limit', workspace_cap))
+            remaining = max(0, limit - capacity.get('used', 0))
+            reported = capacity.get('remaining')
+            if type(reported) is int:
+                remaining = min(remaining, max(0, reported))
             runtime_status = {
                 **runtime_status,
-                'capacity': {**capacity, 'limit': limit, 'remaining': max(0, limit - capacity.get('used', 0))},
+                'capacity': {**capacity, 'limit': limit, 'remaining': remaining},
             }
         if backend_info:
             backend_info = self._check_backend_profile(backend_info)

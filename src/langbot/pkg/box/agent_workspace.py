@@ -13,6 +13,7 @@ from langbot_plugin.box.errors import BoxValidationError
 
 from ..i18n import t
 from .backend_policy import AGENT_BACKENDS, agent_storage_matches
+from .binding import BoxScope, SessionHandle
 from .compat import box_api
 from .config import get_box_config
 
@@ -30,7 +31,7 @@ class AgentWorkspaceTurn:
         self.id = uuid.uuid4().hex
         self.lock = asyncio.Lock()
         self.closed = False
-        self.receipt: tuple[str, str] | None = None
+        self.receipt: SessionHandle | None = None
         self.quota_mb: int | None = None
 
     @classmethod
@@ -159,7 +160,7 @@ class AgentWorkspaceTurn:
                 or result.get('backend_name') != self.backend
             ):
                 raise BoxValidationError(t('Box Runtime did not confirm the Agent workspace turn'))
-            self.receipt = (session_id, generation)
+            self.receipt = SessionHandle.from_session(BoxScope.for_run(context, query, None), result)
             if self.closed:
                 # A run can end while its initial acquisition is still in flight.
                 await self._release(box.client)
@@ -171,7 +172,7 @@ class AgentWorkspaceTurn:
 
     async def _release(self, client):
         if self.receipt:
-            await client.finish_durable_turn(*self.receipt, self.id, self.context)
+            await client.finish_durable_turn(self.receipt.session_id, self.receipt.generation, self.id, self.context)
             self.receipt = None
 
     async def finish(self, client):

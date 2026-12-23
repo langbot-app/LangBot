@@ -62,6 +62,7 @@ async def assistant(artifact_store):
     }
     client.get_backend_info.return_value = client.get_status.return_value['backend']
     client.create_session.return_value = dict(SESSION)
+    client.get_session.return_value = dict(SESSION)
     client.get_sessions.return_value = [dict(SESSION)]
     client.get_durable_workspace.return_value = {'exists': True, 'awake': False}
     client.delete_durable_workspace.return_value = True
@@ -140,6 +141,8 @@ async def test_juicefs_uses_normal_durable_binding_and_idle_delete(assistant):
     sandbox, ctx = assistant
     async with sandbox._opened(ctx) as query:
         assert query._box_binding.spec['durable_workspace'] == 'assistant'
+        sandbox.box.client.get_session.assert_awaited_once()
+        sandbox.box.client.get_sessions.assert_not_awaited()
     client = sandbox.box.client
     spec = client.create_session.await_args.args[0]
     assert spec.host_path is None and spec.durable_workspace == 'assistant'

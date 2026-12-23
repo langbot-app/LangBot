@@ -44,6 +44,12 @@ _GREP_MAX_PATTERN_CHARS = 1024
 _GREP_REGEX_TIMEOUT_SECONDS = 0.25
 
 
+def _script_string(value: str) -> str:
+    # These literals are parsed by the guest Python interpreter. JSON's ASCII
+    # surrogate pairs would become two unencodable code points in Python.
+    return json.dumps(value, ensure_ascii=False)
+
+
 def _relative_workspace_parts(path: str) -> tuple[str, ...]:
     normalized = posixpath.normpath(str(path or '/workspace').strip() or '/workspace')
     if normalized == '/workspace':
@@ -256,7 +262,11 @@ class NativeToolLoader(loader.ToolLoader):
             'fi; '
             f'"$PYTHON_BIN" - <<\'PY\'\n{script}\nPY'
         )
-        result = await self.ap.box_service.execute_tool(
+        service = self.ap.box_service
+        if callable(getattr(type(service), 'execute_file_operation', None)):
+            return await service.execute_file_operation(command, query)
+        # Legacy embedders only expose the exec API.
+        result = await service.execute_tool(
             {
                 'command': command,
                 'timeout_sec': 30,
@@ -285,8 +295,7 @@ class NativeToolLoader(loader.ToolLoader):
             default=_DEFAULT_READ_MAX_LINES,
             max_value=_MAX_READ_MAX_LINES,
         )
-        # Box file fallback returns through exec stdout, which is already capped
-        # by BoxService. Keep this payload small enough to remain valid JSON.
+        # Keep the existing read page size independent of the exec display budget.
         max_bytes = min(
             self._positive_int(parameters.get('max_bytes'), default=_DEFAULT_TOOL_RESULT_MAX_BYTES),
             _BOX_FILE_SCRIPT_MAX_BYTES,
@@ -294,8 +303,8 @@ class NativeToolLoader(loader.ToolLoader):
         encoding = self._read_encoding(parameters)
         script = f"""
 import base64, json, os
-path = {json.dumps(path)}
-allowed_root = {json.dumps(allowed_root)}
+path = {_script_string(path)}
+allowed_root = {_script_string(allowed_root)}
 offset = {offset}
 byte_offset = {byte_offset}
 max_lines = {max_lines}
@@ -308,11 +317,14 @@ elif not os.path.exists(path):
 elif os.path.isdir(path):
     entries = []
     directory_truncated = False
+    directory_bytes = 0
     with os.scandir(path) as iterator:
         for entry in iterator:
-            if len(entries) >= {_DIRECTORY_MAX_ENTRIES}:
+            entry_bytes = len(entry.name.encode('utf-8', errors='replace')) + 1
+            if len(entries) >= {_DIRECTORY_MAX_ENTRIES} or directory_bytes + entry_bytes > {_DEFAULT_TOOL_RESULT_MAX_BYTES}:
                 directory_truncated = True
                 break
+            directory_bytes += entry_bytes
             entries.append(entry.name)
     entries.sort()
     content = '\\n'.join(entries)
@@ -322,7 +334,7 @@ elif os.path.isdir(path):
         'is_directory': True,
         'total': len(entries) + int(directory_truncated),
         'truncated': directory_truncated,
-        'truncated_by': 'entries' if directory_truncated else None,
+        'truncated_by': ('entries' if len(entries) >= {_DIRECTORY_MAX_ENTRIES} else 'bytes') if directory_truncated else None,
     }}))
 elif encoding == 'base64':
     size_bytes = os.path.getsize(path)
@@ -394,8 +406,8 @@ else:
         encoding, mode = self._write_options(parameters)
         script = f"""
 import base64, json, os
-path = {json.dumps(path)}
-content = {json.dumps(content)}
+path = {_script_string(path)}
+content = {_script_string(content)}
 encoding = {json.dumps(encoding)}
 mode = {json.dumps(mode)}
 if not path.startswith('/workspace'):
@@ -427,9 +439,9 @@ else:
     ) -> dict:
         script = f"""
 import json, os
-path = {json.dumps(path)}
-old_string = {json.dumps(old_string)}
-new_string = {json.dumps(new_string)}
+path = {_script_string(path)}
+old_string = {_script_string(old_string)}
+new_string = {_script_string(new_string)}
 if not path.startswith('/workspace'):
     print(json.dumps({{'ok': False, 'error': 'Path must be under /workspace.'}}))
 elif not os.path.isfile(path):
@@ -468,10 +480,10 @@ else:
         script = f"""
 import heapq, json, os
 from pathlib import Path
-path = {json.dumps(path)}
-pattern = {json.dumps(pattern)}
+path = {_script_string(path)}
+pattern = {_script_string(pattern)}
 skip_dirs = {json.dumps(sorted(_SKIP_DIRS))}
-allowed_root = {json.dumps(allowed_root)}
+allowed_root = {_script_string(allowed_root)}
 if path != allowed_root and not path.startswith(allowed_root + '/'):
     print(json.dumps({{'ok': False, 'error': 'Path is outside the authorized package or Workspace.'}}))
 elif not os.path.isdir(path):
@@ -537,11 +549,11 @@ else:
         script = f"""
 import json, os, re, signal, time
 from pathlib import Path
-path = {json.dumps(path)}
-pattern = {json.dumps(pattern)}
+path = {_script_string(path)}
+pattern = {_script_string(pattern)}
 include = {include!r}
 skip_dirs = {json.dumps(sorted(_SKIP_DIRS))}
-allowed_root = {json.dumps(allowed_root)}
+allowed_root = {_script_string(allowed_root)}
 def regex_timeout(_signum, _frame):
     raise TimeoutError
 has_timer = hasattr(signal, 'setitimer')

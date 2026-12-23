@@ -551,3 +551,54 @@ async def test_managed_late_receipt(cancel, finish_first):
         await turn.finish(client)
     assert not client.holders and not turn.receipts
     assert client.calls == [('acquire', turn.id), ('finish', turn.id)]
+
+
+async def test_renewal_tracks_only_live_receipts_and_stops_before_release(monkeypatch):
+    from langbot.pkg.box import managed_turn
+
+    monkeypatch.setattr(managed_turn, '_LEASE_SEC', 1)
+    renewed = asyncio.Event()
+    client = ManagedRuntime()
+    client.capabilities = frozenset({'managed_turn_lease'})
+    renewals = []
+
+    async def renew(session, generation, token, ctx, *, managed_turn_lease_sec):
+        assert (session, generation, managed_turn_lease_sec) == ('global', 'g1', 1)
+        assert token in client.holders
+        renewals.append(token)
+        renewed.set()
+        return True
+
+    async def retain(session, generation, token, ctx, *, managed_turn_lease_sec):
+        assert managed_turn_lease_sec == 1
+        client.holders.add(token)
+        return True
+
+    client.renew_managed_turn = renew
+    client.retain_managed_turn = retain
+    turn = ManagedBoxTurn('run', None)
+    try:
+        await turn.bind(client, 'run', 'global', 'g1')
+        original = turn.id
+        await asyncio.wait_for(renewed.wait(), timeout=2)
+        assert renewals[0] == original
+        async with turn.waiting(client):
+            assert not client.holders
+            renewed.clear()
+            assert not turn._renewals._holds
+        await asyncio.wait_for(renewed.wait(), timeout=2)
+        assert renewals[-1] == turn.id != original
+    finally:
+        await turn.finish(client)
+    assert not client.holders
+    assert turn._renewals._task.done()
+
+
+async def test_renewal_is_opt_in_even_when_peer_advertises_support_to_old_sdk():
+    client = ManagedRuntime()
+    client.capabilities = frozenset({'managed_turn_lease'})
+    turn = ManagedBoxTurn('run', None)
+    await turn.bind(client, 'run', 'global', 'g1')
+    assert turn._renewals._task is None
+    await turn.finish(client)
+    assert not client.holders

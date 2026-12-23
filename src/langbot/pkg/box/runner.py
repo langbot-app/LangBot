@@ -13,6 +13,7 @@ from dataclasses import dataclass, field, replace
 from langbot_plugin.api.entities.builtin.platform import message as pm
 from langbot_plugin.api.entities.builtin.runner.box import BoxAcquireRequest
 from langbot_plugin.box.errors import BoxSessionNotFoundError, BoxValidationError
+from .binding import BoxScope, SessionHandle
 from .compat import box_api
 from .export_errors import export_error
 from ..agent.runner.output_files import (
@@ -34,7 +35,7 @@ from ..i18n import t
 class RunBoxBinding:
     run_id: str
     session_id: str
-    spec: dict
+    spec: dict = field(repr=False)
     io_scope: str
     session_generation: str | None = None
     imported: dict = field(default_factory=dict)
@@ -50,10 +51,25 @@ class RunBoxBinding:
     needs_file_cleanup: bool = True
     recovered_generations: dict[str, str] = field(default_factory=dict)
     imported_generation: str | None = None
+    scope: BoxScope | None = None
+    pending_inputs: dict[str, dict] = field(default_factory=dict)
+    input_digests: dict[str, str] = field(default_factory=dict)
+    retains_workspace_on_timeout: bool | None = None
 
     def __post_init__(self):
         if self.outputs is None:
             self.outputs = RunOutputs(self.run_id)
+
+    @property
+    def handle(self) -> SessionHandle | None:
+        if self.scope is None or not self.session_generation:
+            return None
+        return SessionHandle(
+            self.scope, self.session_id, self.session_generation, self.backend_name, self.sandbox_config_revision
+        )
+
+    def input_scope(self, key: str) -> str:
+        return f'{self.io_scope}-{hashlib.sha256(key.encode()).hexdigest()}'
 
     def is_timeout_recovery_ancestor(self, older: str, newer: str) -> bool:
         """Follow only validated timeout successors recorded on this binding."""
@@ -308,7 +324,7 @@ class RunnerBoxService:
                 item
                 for item in await self._all_sessions(context)
                 if item.get('durable_workspace') == agent_turn.name
-                and (item['session_id'], item.get('session_generation')) == agent_turn.receipt
+                and SessionHandle.from_session(BoxScope.for_run(context, query, None), item) == agent_turn.receipt
             ]
         # Do not hide connection failures behind an empty list.
         return [
@@ -320,6 +336,20 @@ class RunnerBoxService:
     async def _all_sessions(self, context):
         context = await self.box.require_workspace_sandbox(context)
         return await self.box.client.get_sessions(action_context=box_api(self.box).action_context(context))
+
+    async def _session(self, context, box_id):
+        context = await self.box.require_workspace_sandbox(context)
+        action = box_api(self.box).action_context(context)
+        get_session = getattr(self.box.client, 'get_session', None)
+        if callable(get_session):
+            try:
+                return await get_session(box_id, action_context=action)
+            except BoxSessionNotFoundError:
+                return None
+        # Compatibility for embedded providers without point lookup. Never
+        # downgrade a failed point lookup into a new, unpinned list operation.
+        sessions = await self.box.client.get_sessions(action_context=action)
+        return next((item for item in sessions if item['session_id'] == box_id), None)
 
     @staticmethod
     def public_session(item):
@@ -335,6 +365,11 @@ class RunnerBoxService:
 
     async def acquire(self, context, data, query=None, *, installation_uuid=None):
         shared = self._shared_sandbox(context, query)
+        scope = BoxScope.for_run(context, query, shared)
+        receipts = getattr(query, '_box_acquisitions', None)
+        if query is not None and receipts is None:
+            receipts = {}
+            object.__setattr__(query, '_box_acquisitions', receipts)
         await self._pin_selection(context, query)
         request = BoxAcquireRequest.model_validate(data)
         key = request.reuse_key
@@ -344,14 +379,9 @@ class RunnerBoxService:
                 raise BoxValidationError('The run requires its own sandbox scope')
             if self.box.managed_admission_required and not await self.box.custom_session_scope(context):
                 raise BoxValidationError('Isolated sandbox scopes are unavailable on this plan')
-            session_id = shared.scope
         elif agent_turn is not None:
             agent_turn.authorize(context, installation_uuid)
-            session_id = agent_turn.name
-        elif self.box.managed_admission_required and key == 'global':
-            session_id = 'global'
-        else:
-            session_id = 'runner-' + hashlib.sha256(key.encode()).hexdigest()
+        session_id = scope.logical_id(key, managed=self.box.managed_admission_required)
         # Plugin options cannot override policy, host mounts, or execution identity.
         if 'mounts' in request.options or 'local_mounts' in request.options:
             raise BoxValidationError(
@@ -364,12 +394,36 @@ class RunnerBoxService:
             spec['expected_session_generation'] = shared.receipt[1]
         backend = getattr(query, '_sandbox_backend', None) if query is not None else None
         result = await acquire_run_session(self.box, context, query, spec, backend)
+        if query is not None and (
+            getattr(query, '_run_files_closing', False) or getattr(query, '_box_acquisitions', None) is not receipts
+        ):
+            raise BoxValidationError(t('Run file access has ended.'))
         if shared is not None:
             object.__setattr__(query, '_scheduled_box_receipt', shared.pin(result))
+        if receipts is not None:
+            # Keep the first receipt, even if a second acquire raced a replacement.
+            # A legacy bind sends only the logical ID and cannot disambiguate them.
+            handle = SessionHandle.from_session(scope, result)
+            if receipts.setdefault(handle.session_id, handle) != handle:
+                raise BoxValidationError(
+                    t('Bound Box generation is no longer available; start a new run and explicitly acquire a Box')
+                )
         return self.public_session(result)
 
-    async def bind(self, context, query, run_id, box_id, *, durable=None, installation_uuid=None):
-        self._shared_sandbox(context, query)
+    async def bind(
+        self,
+        context,
+        query,
+        run_id,
+        box_id,
+        *,
+        durable=None,
+        installation_uuid=None,
+        acquired: SessionHandle | None = None,
+    ):
+        shared = self._shared_sandbox(context, query)
+        scope = BoxScope.for_run(context, query, shared)
+        receipts = getattr(query, '_box_acquisitions', None)
         # A durable workspace belongs to its owner alone: nothing else can name it.
         if getattr(query, '_run_files_closing', False):
             raise BoxValidationError(t('Run file access has ended.'))
@@ -377,29 +431,24 @@ class RunnerBoxService:
         agent_turn = getattr(query, '_agent_box_turn', None)
         if agent_turn is not None:
             agent_turn.authorize(context, installation_uuid)
-            if run_id != agent_turn.run_id or not agent_turn.receipt or agent_turn.receipt[0] != box_id:
+            if run_id != agent_turn.run_id or not agent_turn.receipt or agent_turn.receipt.session_id != box_id:
                 raise BoxValidationError(t('Box not found in the current Workspace'))
             durable = agent_turn.name
         current = getattr(query, '_box_binding', None)
         if current is not None:
             binding_for(query)
-            if current.run_id != run_id or current.session_id != box_id:
+            if current.run_id != run_id or current.session_id != box_id or (current.scope and current.scope != scope):
                 raise BoxValidationError('A run cannot change its Box after binding')
             return self.binding_info(current)
-        sessions = await self._all_sessions(context)
-        if getattr(query, '_run_files_closing', False):
+        item = await self._session(context, box_id)
+        if getattr(query, '_run_files_closing', False) or getattr(query, '_box_acquisitions', None) is not receipts:
             raise BoxValidationError(t('Run file access has ended.'))
-        item = next(
-            (
-                item
-                for item in sessions
-                if item['session_id'] == box_id
-                and (item.get('durable_workspace') or None) == durable
-                and self._visible(query, item)
-            ),
-            None,
-        )
-        if item is None:
+        if (
+            item is None
+            or item['session_id'] != box_id
+            or (item.get('durable_workspace') or None) != durable
+            or not self._visible(query, item)
+        ):
             raise BoxValidationError(t('Box not found in the current Workspace'))
         if (
             self.box.managed_admission_required
@@ -428,27 +477,33 @@ class RunnerBoxService:
                     raise BoxValidationError('Box does not match the task E2B configuration')
             if item.get('backend_name') == 'e2b' and selected_config:
                 spec['e2b_config'] = selected_config['config']
-        generation = item.get('session_generation')
-        if not isinstance(generation, str) or not generation:
-            raise BoxValidationError(
-                'Box Runtime does not expose session generations; upgrade Core and Box Runtime together'
-            )
+        handle = SessionHandle.from_session(scope, item)
+        generation = handle.generation
         if agent_turn is not None:
-            if agent_turn.receipt != (box_id, generation):
+            if agent_turn.receipt != handle:
                 raise BoxValidationError(t('The Agent workspace session has been replaced'))
             spec.update(
                 durable_workspace=agent_turn.name,
                 durable_turn_id=agent_turn.id,
                 workspace_quota_mb=agent_turn.quota_mb,
             )
+        # Selecting a visible pre-existing Box without acquire remains supported.
+        # A run which acquired this ID must bind exactly the observed incarnation.
+        expected = acquired or (receipts or {}).get(box_id)
+        if expected is not None and expected != handle:
+            raise BoxValidationError(
+                t('Bound Box generation is no longer available; start a new run and explicitly acquire a Box')
+            )
         turn = getattr(query, '_managed_box_turn', None)
         managed = bool(turn and item.get('managed_turn_supported') and not durable)
         if managed:
             await turn.bind(self.box.client, run_id, box_id, generation)
+            if getattr(query, '_run_files_closing', False) or getattr(query, '_box_acquisitions', None) is not receipts:
+                raise BoxValidationError(t('Run file access has ended.'))
         current = getattr(query, '_box_binding', None)
         if current is not None:
             binding_for(query)
-            if current.run_id != run_id or current.session_id != box_id:
+            if current.run_id != run_id or current.session_id != box_id or (current.scope and current.scope != scope):
                 raise BoxValidationError('A run cannot change its Box after binding')
             return self.binding_info(current)
         binding = RunBoxBinding(
@@ -459,8 +514,10 @@ class RunnerBoxService:
             session_generation=generation,
             needs_file_cleanup=not managed,
             timeout_recovery_supported=item.get('timeout_recovery_supported') is True,
-            backend_name=item.get('backend_name'),
-            sandbox_config_revision=item.get('sandbox_config_revision'),
+            retains_workspace_on_timeout=item.get('retains_workspace_on_timeout'),
+            scope=handle.scope,
+            backend_name=handle.backend,
+            sandbox_config_revision=handle.config_revision,
             outputs=outputs_for(query, run_id=run_id, create=True),
         )
         object.__setattr__(query, '_box_binding', binding)
@@ -473,6 +530,66 @@ class RunnerBoxService:
             'outbox': f'/workspace/outbox/{binding.io_scope}',
         }
 
+    async def _import_one(self, query, binding: RunBoxBinding, key, component):
+        transfer = copy.copy(query)
+        # Each input has a stable directory, including on a verified successor.
+        scope = binding.input_scope(key)
+        binding.import_scopes.add(scope)
+        object.__setattr__(transfer, '_box_binding', replace(binding, io_scope=scope))
+        if key in getattr(query, '_input_artifact_ids', frozenset()):
+            authorized = await self.box.ap.artifact_service.read_bound_run_input(
+                run_artifact_context(query),
+                key,
+                max_bytes=box_api(self.box).ATTACHMENT_MAX_BYTES,
+            )
+            return await self.box.materialize_inbound_attachments(transfer, resolved=(component, authorized['content']))
+        transfer.message_chain = pm.MessageChain([component])
+        return await self.box.materialize_inbound_attachments(transfer)
+
+    async def restore_pending_inputs(self, query, binding: RunBoxBinding) -> None:
+        """Under recovery_lock, restore only refs successfully imported into the retired Box."""
+        if not binding.pending_inputs:
+            return
+        generation = binding.session_generation
+        available = input_files(query)
+        # A retained directory can contain user edits. On older managed OpenSandbox
+        # peers the presence of a file pool is unknown, so only verify the file.
+        retained = (
+            binding.spec.get('durable_workspace')
+            or binding.retains_workspace_on_timeout is True
+            or (
+                binding.retains_workspace_on_timeout is not False
+                and self.box.managed_admission_required
+                and binding.backend_name == 'opensandbox'
+            )
+        )
+        for key, previous in list(binding.pending_inputs.items()):
+            if binding_for(query) is not binding or binding.outputs.closed:
+                raise BoxValidationError(t('Run file access has ended.'))
+            if key not in available:
+                raise BoxValidationError(t('The Box input could not be restored. Start a new run.'))
+            if retained:
+                context = await self.box.require_workspace_sandbox(self.box._query_execution_context(query))
+                content = await self.box.client.download_file(
+                    binding.session_id,
+                    previous['path'],
+                    action_context=box_api(self.box).action_context(context),
+                    expected_session_generation=generation,
+                )
+                await self.box._validated_execution_context(context)
+                scope = binding.input_scope(key)
+                if hashlib.sha256(content).hexdigest() != binding.input_digests.get(scope):
+                    raise BoxValidationError(t('The Box input could not be restored. Start a new run.'))
+            else:
+                items = await self._import_one(query, binding, key, available[key])
+                if not items or items[0].get('path') != previous['path']:
+                    raise BoxValidationError(t('The Box input could not be restored. Start a new run.'))
+            if binding_for(query) is not binding or binding.outputs.closed:
+                raise BoxValidationError(t('Run file access has ended.'))
+            if generation != binding.session_generation or binding.timed_out_reset:
+                raise BoxValidationError(t('The Box generation changed during attachment import'))
+            binding.imported[key] = binding.pending_inputs.pop(key)
+
     async def import_attachments(self, query, attachment_ids):
         binding = binding_for(query)
         available = input_files(query)
@@ -482,11 +599,12 @@ class RunnerBoxService:
         if len(ids) != len(set(ids)):
             raise BoxValidationError('Duplicate input attachment reference')
         for _ in range(2):
-            if binding.timed_out_reset and binding.session_generation is not None:
+            if (binding.timed_out_reset or binding.pending_inputs) and binding.session_generation is not None:
                 await self.box._recover_timed_out_binding(query, binding)
-            async with binding.lock:
-                binding_for(query)
-                if binding.timed_out_reset and binding.session_generation is not None:
+            async with binding.recovery_lock:
+                if binding_for(query) is not binding or binding.outputs.closed:
+                    raise BoxValidationError(t('Run file access has ended.'))
+                if (binding.timed_out_reset or binding.pending_inputs) and binding.session_generation is not None:
                     continue
                 generation = binding.session_generation
                 if binding.imported_generation != generation:
@@ -501,26 +619,8 @@ class RunnerBoxService:
                     if key in binding.imported:
                         results[key] = binding.imported[key]
                         continue
-                    transfer = copy.copy(query)
-                    # Each input has its own directory: repeated imports cannot erase other files.
-                    scope = f'{binding.io_scope}-{hashlib.sha256(key.encode()).hexdigest()}'
-                    binding.import_scopes.add(scope)
-                    object.__setattr__(transfer, '_box_binding', replace(binding, io_scope=scope))
-                    component = available[key]
-                    resolved = None
-                    if key in getattr(query, '_input_artifact_ids', frozenset()):
-                        authorized = await self.box.ap.artifact_service.read_bound_run_input(
-                            run_artifact_context(query),
-                            key,
-                            max_bytes=box_api(self.box).ATTACHMENT_MAX_BYTES,
-                        )
-                        resolved = (component, authorized['content'])
                     try:
-                        if resolved is not None:
-                            items = await self.box.materialize_inbound_attachments(transfer, resolved=resolved)
-                        else:
-                            transfer.message_chain = pm.MessageChain([component])
-                            items = await self.box.materialize_inbound_attachments(transfer)
+                        items = await self._import_one(query, binding, key, available[key])
                     except BoxSessionNotFoundError:
                         migrated = (
                             generation is not None
@@ -534,6 +634,8 @@ class RunnerBoxService:
                     if binding.session_generation != generation or binding.timed_out_reset:
                         retry_generation = True
                         break
+                    if binding_for(query) is not binding or binding.outputs.closed:
+                        raise BoxValidationError(t('Run file access has ended.'))
                     if not items:
                         raise BoxValidationError(f'Failed to import input attachment {key}')
                     entry = {'id': key, **items[0]}
@@ -562,6 +664,7 @@ class RunnerBoxService:
             binding_for(query)
             items = await self.box.collect_selected_files(query, paths)
             unseen = {}
+            selected = []
             for item in items:
                 if 'content' in item:
                     data, mime_type, digest = item['content'], item['mime_type'], item['digest']
@@ -575,6 +678,7 @@ class RunnerBoxService:
                     data = base64.b64decode(payload if separator else prefix, validate=True)
                     digest = hashlib.sha256(data).hexdigest()
                 fingerprint = (item.get('_outbox_path', item['name']), item['type'], digest)
+                selected.append(fingerprint)
                 if fingerprint not in binding.exported_fingerprints:
                     unseen[fingerprint] = (item, data, mime_type)
             if len(binding.exported) + len(unseen) > MAX_RUN_OUTPUT_FILES:
@@ -636,6 +740,11 @@ class RunnerBoxService:
             await self._reject_closed_export(query, binding, context)
             return {
                 'warning': warning,
+                'selected_ids': [
+                    binding.exported_fingerprints[key]
+                    for key in selected
+                    if binding.exported_fingerprints[key] not in binding.submitted
+                ],
                 'items': [dict(item) for key, item in binding.exported.items() if key not in binding.submitted],
             }
 

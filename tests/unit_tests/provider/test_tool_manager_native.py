@@ -896,3 +896,36 @@ async def test_workspace_file_script_resolves_the_sandbox_interpreter():
     assert 'python3 required for native file tools' in command
     assert command.endswith(' - <<\'PY\'\nprint("x")\nPY')
     assert '|| command -v python)' not in command
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('content', ['a' * 2040, '中' * 680, '😀' * 510], ids=['ascii', 'chinese', 'emoji'])
+async def test_native_read_not_truncated_by_exec_preview(tmp_path, content):
+    from langbot_plugin.box.models import BoxExecutionResult, BoxExecutionStatus
+    from langbot.pkg.box.service import BoxService
+    from tests.utils.box import make_app
+
+    (tmp_path / 'text.txt').write_text(content, encoding='utf-8')
+    loader, logger = _make_loader_with_workspace(str(tmp_path))
+    run = loader.ap.box_service.execute_tool
+    service = BoxService(make_app(logger))
+    loader.ap.box_service = service
+
+    async def execute(payload, query, **options):
+        result = await run({'command': payload['cmd']}, query)
+        return BoxExecutionResult(
+            session_id='box',
+            backend_name='host',
+            status=BoxExecutionStatus.COMPLETED,
+            exit_code=result['exit_code'],
+            stdout=result['stdout'],
+            stderr=result['stderr'],
+            duration_ms=1,
+        )
+
+    service._execute_spec_payload_result = execute
+    data = await loader._read_workspace_via_box('/workspace/text.txt', {}, _make_query())
+    assert data['ok'] and data['content'] == content
+    assert not data['truncated']
+    # The end-user exec tool must still limit previews.
+    assert service._truncate('a' * 4096)[1]

@@ -46,6 +46,9 @@ class BoxWorkspaceSession:
         self.box_service = box_service
         self.execution_context = execution_context
         self.session_id = session_id
+        self.session_generation: str | None = None
+        self._fence_processes = False
+        self._conditional_delete = False
         self.workdir = workdir
         self.env = dict(env or {})
         self.network = network
@@ -154,9 +157,25 @@ class BoxWorkspaceSession:
             selected_e2b_config=self.selected_e2b_config,
             selected_limits=self.selected_limits,
         )
+        # Keep the negotiated guarantee for this handle even if the control
+        # channel reconnects to a peer with different capabilities.
+        fence = getattr(self.box_service, 'supports_managed_process_generation', False) is True
+        caps = getattr(getattr(self.box_service, 'client', None), 'capabilities', None)
+        conditional_delete = isinstance(caps, (set, frozenset)) and 'conditional_session_delete' in caps
+        generation = result.get('session_generation')
+        if (fence or conditional_delete) and (not isinstance(generation, str) or not generation):
+            raise ValueError('Box Runtime did not return a session generation')
         self.session_id = result['session_id']
         self.selected_backend = result['backend_name']
+        self.session_generation = generation
+        self._fence_processes = fence
+        self._conditional_delete = conditional_delete
         return result
+
+    def _process_options(self) -> dict[str, str]:
+        if self._fence_processes and self.session_generation:
+            return {'expected_session_generation': self.session_generation}
+        return {}
 
     def build_process_payload(
         self,
@@ -184,13 +203,19 @@ class BoxWorkspaceSession:
     ):
         payload = self.build_process_payload(command, args, env=env, cwd=cwd)
         payload['process_id'] = process_id
-        return await self.box_service.start_managed_process(self.execution_context, self.session_id, payload)
+        return await self.box_service.start_managed_process(
+            self.execution_context, self.session_id, payload, **self._process_options()
+        )
 
     async def get_managed_process(self, process_id: str = 'default'):
-        return await self.box_service.get_managed_process(self.execution_context, self.session_id, process_id)
+        return await self.box_service.get_managed_process(
+            self.execution_context, self.session_id, process_id, **self._process_options()
+        )
 
     async def stop_managed_process(self, process_id: str = 'default') -> None:
-        await self.box_service.stop_managed_process(self.execution_context, self.session_id, process_id)
+        await self.box_service.stop_managed_process(
+            self.execution_context, self.session_id, process_id, **self._process_options()
+        )
 
     async def get_managed_process_websocket_connection(
         self,
@@ -200,10 +225,14 @@ class BoxWorkspaceSession:
             self.execution_context,
             self.session_id,
             process_id,
+            **self._process_options(),
         )
 
     async def cleanup(self) -> None:
-        await self.box_service.client.delete_session(
-            self.session_id,
-            action_context=box_api(self.box_service).action_context(self.execution_context),
-        )
+        action = box_api(self.box_service).action_context(self.execution_context)
+        if self._conditional_delete:
+            await self.box_service.client.delete_session_generation(
+                self.session_id, self.session_generation, action_context=action
+            )
+            return
+        await self.box_service.client.delete_session(self.session_id, action_context=action)

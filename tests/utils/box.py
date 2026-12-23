@@ -42,6 +42,14 @@ BOX_ACTION_CONTEXT = ActionContext(
 class InProcessBoxRuntimeClient(BoxRuntimeClient):
     """Test-only client that wraps a BoxRuntime in-process (no HTTP)."""
 
+    capabilities = frozenset({'conditional_session_delete'})
+
+    async def delete_session_generation(self, session_id, generation, *, action_context):
+        await self._runtime.delete_session(
+            self._physical_session_id(session_id, action_context),
+            expected_session_generation=generation,
+        )
+
     def __init__(self, logger, runtime=None, *, namespace_sessions: bool = False):
         self._runtime = runtime or BoxRuntime(logger=logger)
         self._namespace_sessions = namespace_sessions

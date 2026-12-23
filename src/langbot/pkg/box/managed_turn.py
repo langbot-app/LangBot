@@ -12,9 +12,59 @@ from langbot_plugin.box.errors import BoxValidationError
 
 from ..i18n import t
 from .backend_policy import PLATFORM_BACKENDS
-from .compat import box_api
+from .compat import box_api, negotiated
 
 logger = logging.getLogger(__name__)
+
+
+_LEASE_SEC = 120
+
+
+def turn_lease_options(client) -> dict[str, int]:
+    if negotiated(client, 'managed_turn_lease', 'renew_managed_turn'):
+        return {'managed_turn_lease_sec': _LEASE_SEC}
+    return {}
+
+
+class TurnRenewals:
+    """Keep confirmed holds alive. Renewal can never acquire or resume a Box."""
+
+    def __init__(self):
+        self._holds = {}
+        self._task = None
+        self._closed = False
+
+    def track(self, client, receipt, context):
+        if self._closed or not turn_lease_options(client):
+            return
+        self._holds[receipt] = (client, context)
+        if self._task is None or self._task.done():
+            self._task = asyncio.create_task(self._run(), name='box-turn-renewal')
+
+    def forget(self, receipt):
+        self._holds.pop(receipt, None)
+
+    async def _renew(self, receipt, client, context):
+        try:
+            renewed = await client.renew_managed_turn(*receipt, context, managed_turn_lease_sec=_LEASE_SEC)
+            if not renewed:
+                self.forget(receipt)
+        except Exception as exc:
+            # A missing response is not proof of release. The Runtime deadline
+            # bounds a lost Core, and every new action still checks admission.
+            logger.warning('Managed Box turn renewal failed (%s)', type(exc).__name__)
+
+    async def _run(self):
+        while self._holds:
+            await asyncio.sleep(_LEASE_SEC / 3)
+            await asyncio.gather(*(self._renew(key, *args) for key, args in list(self._holds.items())))
+
+    async def close(self):
+        self._closed = True
+        self._holds.clear()
+        if self._task is not None:
+            self._task.cancel()
+            await asyncio.gather(self._task, return_exceptions=True)
 
 
 class ManagedBoxTurn:
@@ -31,6 +81,7 @@ class ManagedBoxTurn:
         self._uncertain: set[tuple[str, str, str]] = set()
         self._suspended: tuple[str, str] | None = None
         self._waiting_depth = 0
+        self._renewals = TurnRenewals()
 
     @classmethod
     def for_run(cls, box, query, run_id, context):
@@ -66,7 +117,7 @@ class ManagedBoxTurn:
                         return result
                     session, generation = result['session_id'], result['session_generation']
                     if self.id == token:
-                        self.track(session, generation)
+                        self.track(session, generation, client)
                         return result
 
                     # An interaction rotated the token while create was in flight.
@@ -83,10 +134,15 @@ class ManagedBoxTurn:
 
             return await await_shielded_deferred_cancel(collect())
 
-    def track(self, session_id, generation):
+    def track(self, session_id, generation, client=None):
         # A timeout can replace global while this invocation is still running.
-        self.receipts = {item for item in self.receipts if item[0] != session_id or item[1] == generation}
-        self.receipts.add((session_id, generation, self.id))
+        for item in tuple(self.receipts):
+            if item[0] == session_id and item[1] != generation:
+                self._renewals.forget(item)
+                self.receipts.discard(item)
+        receipt = (session_id, generation, self.id)
+        self.receipts.add(receipt)
+        self._renewals.track(client, receipt, self.context)
         self._suspended = None
 
     async def bind(self, client, run_id, session_id, generation):
@@ -102,11 +158,11 @@ class ManagedBoxTurn:
         # A cancelled or timed-out RPC may have registered the hold. Never use
         # an unconfirmed receipt to bind, but release it during finalization.
         self._uncertain.add(receipt)
-        retained = await client.retain_managed_turn(*receipt, self.context)
+        retained = await client.retain_managed_turn(*receipt, self.context, **turn_lease_options(client))
         self._uncertain.discard(receipt)
         if not retained:
             raise BoxValidationError('The managed Box session is no longer available')
-        self.track(session_id, generation)
+        self.track(session_id, generation, client)
 
     async def _release(self, client, receipts=None):
         if client is None:
@@ -114,6 +170,7 @@ class ManagedBoxTurn:
         if receipts is None:
             receipts = self.receipts | self._uncertain
         for receipt in receipts:
+            self._renewals.forget(receipt)
             try:
                 await client.finish_managed_turn(*receipt, self.context)
             except Exception as exc:
@@ -137,6 +194,7 @@ class ManagedBoxTurn:
 
     async def finish(self, client):
         self.closed = True
+        await self._renewals.close()
         async with self.lock:
             # A disconnected Runner can finish while its interaction is still pending.
             # File cleanup may have woken the VM, so release it again in that case.

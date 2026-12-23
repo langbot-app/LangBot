@@ -601,3 +601,25 @@ async def test_network_export_repeated_cancel_waits_for_preparation_and_cleans_s
     assert not box.query._box_binding.exported_fingerprints
     assert await _command(box, 'cat ' + shlex.quote(path)) == 'preserved'
     assert await _command(box, "find /workspace/.langbot-snapshots -name '.langbot-export-*'") == ''
+
+
+@pytest.mark.asyncio
+async def test_native_file_rpc_preserves_data_across_preview_limits(network_files):
+    from langbot.pkg.provider.tools.loaders.native import NativeToolLoader
+
+    box = network_files
+    box.service.ap.box_service = box.service
+    loader = NativeToolLoader(box.service.ap)
+    path = '/workspace/测试😀.txt'
+    assert 'structured_file_operation' in box.client.capabilities
+    for text in ['中' * 680, '😀' * 510]:
+        write = await loader._write_workspace_via_box(path, text, {}, box.query)
+        assert write['ok'], write
+        read = await loader._read_workspace_via_box(path, {}, box.query)
+        assert read['ok'] and read['content'] == text, read
+        assert not read['truncated']
+    edited = await loader._edit_workspace_via_box(path, text, '🌲', box.query)
+    assert edited['ok'], edited
+    assert (await loader._read_workspace_via_box(path, {}, box.query))['content'] == '🌲'
+    failure = await box.service.execute_file_operation('echo failed >&2; exit 4', box.query)
+    assert not failure['ok'] and failure['exit_code'] == 4 and 'failed' in failure['error']

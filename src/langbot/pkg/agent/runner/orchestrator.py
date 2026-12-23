@@ -268,6 +268,7 @@ class AgentRunOrchestrator:
         object.__setattr__(execution_query, '_sandbox_scope', adapter_context.get('_sandbox_scope'))
         # A live message can reuse its Query. Each Runner still needs its own acquisition.
         object.__setattr__(execution_query, '_scheduled_box_receipt', None)
+        object.__setattr__(execution_query, '_box_acquisitions', {})
         object.__setattr__(execution_query, '_sandbox_backend', adapter_context.get('_sandbox_backend'))
         object.__setattr__(execution_query, '_sandbox_e2b_config', adapter_context.get('_sandbox_e2b_config', {}))
         object.__setattr__(execution_query, '_sandbox_limits', adapter_context.get('_sandbox_limits', {}))
@@ -1073,6 +1074,7 @@ class AgentRunOrchestrator:
             cleanup_original_error = sys.exception()
             cleanup_cancellation = None
             object.__setattr__(execution_query, '_run_files_closing', True)
+            object.__setattr__(execution_query, '_box_acquisitions', None)
             binding_box = getattr(execution_query, '_box_binding', None)
             outputs = getattr(execution_query, '_run_outputs', None) or getattr(binding_box, 'outputs', None)
             if outputs is not None and outputs.run_id == run_id:
@@ -1084,7 +1086,7 @@ class AgentRunOrchestrator:
                 if callable(cleanup):
 
                     async def clean_box_files():
-                        async with binding_box.lock:
+                        async with binding_box.lock, binding_box.recovery_lock:
                             await cleanup(execution_query)
 
                     cleanup_cancellation = await _await_run_cleanup(

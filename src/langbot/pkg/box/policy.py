@@ -483,6 +483,11 @@ class BoxPolicyManager:
             )
         except pydantic.ValidationError:
             raise BoxValidationError('Invalid deployment workspace limit caps') from None
+        if not box._cloud_managed and not config.get('allow_workspace_capacity_expansion', True):
+            node_limit = (config.get('limits') or {}).get('max_sessions', 64)
+            if type(node_limit) is not int or node_limit < 1:
+                raise BoxValidationError('Invalid box.limits.max_sessions')
+            caps['max_sessions'] = min(node_limit, caps.get('max_sessions', node_limit))
         if box._cloud_managed and box._admission_policy is not None:
             ceiling = min(box._admission_policy.max_timeout_sec, box.profile.max_timeout_sec)
             if 'timeout_sec' in box.profile.locked:

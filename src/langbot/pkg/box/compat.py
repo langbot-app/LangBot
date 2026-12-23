@@ -9,6 +9,16 @@ if TYPE_CHECKING:
     from .service import BoxService
 
 
+def negotiated(client, feature: str, method: str) -> bool:
+    """A newer peer may advertise a feature unknown to the installed SDK."""
+    capabilities = getattr(client, 'capabilities', None)
+    return (
+        isinstance(capabilities, (set, frozenset))
+        and feature in capabilities
+        and callable(getattr(client, method, None))
+    )
+
+
 def _legacy_alias(name):
     """Read live overrides without manufacturing attributes on proxy objects."""
 
