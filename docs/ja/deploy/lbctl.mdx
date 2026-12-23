@@ -1,12 +1,12 @@
 ---
 title: "lbctl で LangBot を管理する"
-description: "lbctl で LangBot のインストール、アップグレード、起動・停止、ログ、診断、自動起動、複数インスタンス、アンインストールを行い、既存の Docker Compose デプロイも lbctl の管理下に移行します。"
+description: "lbctl で LangBot のインストール、既存環境の登録、診断、更新を行い、複数のインスタンスやボット、プラグイン、ナレッジベースを管理します。"
 ---
 
-[lbctl](https://github.com/langbot-app/langbot-cli) は LangBot 公式のコマンドラインツールです。[ワンラインインストール](/ja/deploy/langbot/one-line)で自動的にインストールされます。セルフホストした LangBot の日常的な運用は lbctl に任せられるので、`docker compose` や `uvx` を手で実行したり、アーカイブをダウンロードしたりする必要はありません。
+[lbctl](https://github.com/langbot-app/langbot-cli) は [ワンラインインストール](/ja/deploy/langbot/one-line) に含まれる LangBot 公式のコマンドラインツールです。ローカル環境の運用に加え、リモート環境や LangBot Cloud のワークスペースも管理できます。
 
 <Info>
-lbctl はシステムの言語に合わせて英語または中国語で出力します。`--lang en` / `--lang zh-Hans` で指定できます。すべてのコマンドで `-o json` を付けると機械可読な出力になり、スクリプトや AI エージェントから扱いやすくなります。
+出力はシステムの言語に応じて英語または中国語になります。`--lang en` または `--lang zh-Hans` で切り替えられます。スクリプトや AI エージェントでは `lbctl schema --command "bot list"` で引数と実行条件を確認し、`lbctl bot list -o json` で結果を取得できます。
 </Info>
 
 ## lbctl で置き換えられる作業
@@ -88,7 +88,7 @@ lbctl upgrade --dir "$record" --dry-run
 - 自動アップグレードには、公式イメージの直接指定と、Compose ファイルに隣接する `./data` のバインドマウント（SQLite、Chroma、ローカルストレージ）が必要です。事前確認に失敗した場合は[手動で更新](/ja/deploy/update)してください。
 
 <Warning>
-登録後も以前の接続先が選択されている場合があります。対象を確認し、`lbctl upgrade --dir "$record" --yes` で登録したインスタンスを更新してください。
+登録後も以前の接続先が選択されている場合があります。対象を確認し、事前確認と同じ `--dir` のパスを指定したまま、`--dry-run` を `--yes` に置き換えて実行してください。
 </Warning>
 
 ## 起動時の自動実行
@@ -143,28 +143,33 @@ lbctl uninstall --yes               # サービスを停止・削除し、デー
 
 ## コマンドラインでボット、プラグイン、モデルを管理する（任意）
 
-日常的な設定は WebUI で行うのが簡単です。lbctl は HTTP API 経由で Workspace のリソースも管理でき、スクリプトや AI エージェントに向いています。
+自動接続には lbctl v0.5.11 以降と Core v4.10.11 以降が必要です。インストール時や登録時に `data/config.yaml` の `api.global_api_key` を再利用し、未設定なら生成して保存します。再起動を求められたら、同じインスタンスに対して `lbctl restart --dir <管理ディレクトリ>` を実行します。
 
-lbctl でインストールまたは引き継いだローカルインスタンスは自動で接続されます（lbctl v0.5.11 以降）。lbctl はインスタンスごとに API キーを生成して `data/config.yaml` の `api.global_api_key` に書き込み、そのインスタンスの接続先に設定します。設定なしでそのまま使えます。
+`lbctl context list` で接続先を確認し、`lbctl context use <名前>` で既定の接続先を変更します。今回だけ指定するには `--context <名前>` を使います。利用できる操作は Core のバージョンと権限によって異なります。
 
 ```bash
-lbctl whoami
+lbctl context check       # 接続を確認
+lbctl whoami              # インスタンス、ワークスペース、権限を確認
+lbctl capabilities        # Core が公開する機能を確認
 lbctl bot list
-lbctl plugin list
+lbctl pipeline list
 lbctl model list
+lbctl plugin list
+lbctl skill list
 lbctl knowledge-base list
 ```
 
-- 既存のインスタンスは、次に `lbctl start`、`restart`、`upgrade` を実行したときにキーが追加されます。引き継いだデプロイでは、案内に従って `lbctl restart` を一度実行してください。
-- キーはインスタンスディレクトリにのみ保存され（権限 0600）、lbctl の設定ファイル、`-o json` の出力、ログには表示されません。MCP クライアントなどに設定する場合は `lbctl auth show-key --yes` で確認できます。
-- ローカルに複数のインスタンスがある場合は、`lbctl context list` で接続先を確認し、`--context <名前>` で対象を指定します。
+- **一括登録**の前に `lbctl knowledge-base ingest <ナレッジベースID> --dir ./documents --dry-run` で対象ファイルを確認します。`--dry-run` を `--wait` に置き換えると、登録してインデックス作成の完了を待ちます。
+- **拡張と自動化**では、`plugin install` でプラグインをインストールし、`skill push` でローカルのディレクトリから既存の Skill を更新できます。MCP サーバー、ワークフロー、定期タスクはそれぞれ `mcp-server`、`workflow`、`schedule` で管理します。
+- **トラブルシューティング**では、`agent debug` で添付ファイル付きのメッセージもテスト送信できます。`monitoring errors` でエラー、`sandbox status` でサンドボックスの状態を確認し、`sysconfig` でローカルの Core 設定を管理できます。
 
-リモートのインスタンスや LangBot Cloud に接続する場合は、WebUI で API キーを作成してから接続先を追加します。
+リモート環境や LangBot Cloud に接続するには、WebUI で API キーを作成します。以下の Bash の例では接続設定に環境変数名だけを保存します。
 
 ```bash
-export LANGBOT_API_KEY=<あなたの API キー>
-lbctl context add remote --endpoint https://your-langbot.example.com --api-key-env LANGBOT_API_KEY
+read -rs -p "API Key > " LANGBOT_REMOTE_KEY && echo
+export LANGBOT_REMOTE_KEY
+lbctl context add remote --endpoint https://your-langbot.example.com --api-key-env LANGBOT_REMOTE_KEY
 lbctl --context remote whoami
 ```
 
-すべてのコマンドは `lbctl help` または [lbctl リポジトリ](https://github.com/langbot-app/langbot-cli)を参照してください。
+各コマンドの使い方は `lbctl <コマンド> --help` で確認できます。その他の例は [lbctl リポジトリ](https://github.com/langbot-app/langbot-cli)を参照してください。

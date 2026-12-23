@@ -1,12 +1,12 @@
 ---
 title: "Manage LangBot with lbctl"
-description: "Install, upgrade, start/stop, read logs, diagnose, configure autostart, run multiple instances and uninstall LangBot with lbctl, and bring existing Docker Compose deployments under lbctl."
+description: "Install, adopt, diagnose and upgrade LangBot with lbctl. Manage multiple instances, bots, plugins and knowledge bases."
 ---
 
-[lbctl](https://github.com/langbot-app/langbot-cli) is LangBot's official command-line tool. The [one-line installer](/en/deploy/langbot/one-line) installs it for you. lbctl handles the day-to-day operation of a self-hosted LangBot, so you no longer need to run `docker compose`, `uvx` or download archives by hand.
+[lbctl](https://github.com/langbot-app/langbot-cli) is LangBot’s official CLI, included in the [one-line installer](/en/deploy/langbot/one-line). Use it to maintain local deployments and manage workspaces on local instances, remote servers or LangBot Cloud.
 
 <Info>
-lbctl prints English or Chinese based on your system language; override it with `--lang en` / `--lang zh-Hans`. Every command accepts `-o json` for machine-readable output, which is useful for scripts and AI agents.
+Output follows your system language. Select English with `--lang en` or Chinese with `--lang zh-Hans`. Scripts and AI agents can inspect arguments and requirements with `lbctl schema --command "bot list"` and read structured results with `lbctl bot list -o json`.
 </Info>
 
 ## What lbctl replaces
@@ -88,7 +88,7 @@ lbctl upgrade --dir "$record" --dry-run
 - Automatic upgrades require official images declared directly and data in the `./data` bind mount beside the Compose file (SQLite, Chroma and local storage). If preflight fails, follow the [manual upgrade guide](/en/deploy/update).
 
 <Warning>
-Adoption can leave the previous connection selected. Verify the target before running `lbctl upgrade --dir "$record" --yes` to upgrade the adopted instance.
+Adoption can leave the previous connection selected. Verify the target, then repeat the preview command with the same `--dir` path, replacing `--dry-run` with `--yes`.
 </Warning>
 
 ## Start at boot
@@ -143,28 +143,33 @@ Add `--purge-data` only to delete the managed data. This option is unavailable f
 
 ## Manage bots, plugins and models from the command line (optional)
 
-Day-to-day configuration is easiest in the WebUI. lbctl can also manage Workspace resources over the HTTP API, which suits scripts and AI agents.
+Automatic connection requires lbctl v0.5.11+ and Core v4.10.11+. During installation or adoption, lbctl tries to reuse `api.global_api_key` in `data/config.yaml` or create it if missing. If prompted, run `lbctl restart --dir <record-directory>` for the same instance.
 
-Local instances installed or adopted with lbctl connect automatically (lbctl v0.5.11 or later). lbctl generates an API key for each instance, writes it to `api.global_api_key` in `data/config.yaml`, and attaches it to that instance's connection. No setup is needed:
+List connections with `lbctl context list`. Set the default with `lbctl context use <name>` or select one for a single command with `--context <name>`. Available operations depend on the Core version and your permissions.
 
 ```bash
-lbctl whoami
+lbctl context check       # check connectivity
+lbctl whoami              # verify the instance, workspace and permissions
+lbctl capabilities        # inspect capabilities advertised by Core
 lbctl bot list
-lbctl plugin list
+lbctl pipeline list
 lbctl model list
+lbctl plugin list
+lbctl skill list
 lbctl knowledge-base list
 ```
 
-- Existing instances get a key the next time you run `lbctl start`, `restart` or `upgrade`. For adopted deployments, run `lbctl restart` once when prompted.
-- The key is stored only in the instance directory (mode 0600) and never appears in lbctl's config file, `-o json` output or logs. To configure an MCP client or another tool, show it with `lbctl auth show-key --yes`.
-- With several local instances, list their connections with `lbctl context list` and pick one with `--context <name>`.
+- **Bulk import.** Preview a directory with `lbctl knowledge-base ingest <kb-id> --dir ./documents --dry-run`. Replace `--dry-run` with `--wait` to import the files and wait for indexing.
+- **Extensions and automation.** Install plugins with `plugin install` and update an existing Skill from a local directory with `skill push`. Manage MCP servers, workflows and scheduled tasks with `mcp-server`, `workflow` and `schedule`.
+- **Troubleshooting.** Send test messages with optional attachments using `agent debug`, inspect errors with `monitoring errors`, check the sandbox with `sandbox status` and manage local Core settings with `sysconfig`.
 
-For a remote instance or LangBot Cloud, create an API key in the WebUI, then add a connection:
+For a remote instance or LangBot Cloud, create an API key in the WebUI. This Bash example saves only the variable name in the connection settings.
 
 ```bash
-export LANGBOT_API_KEY=<your API key>
-lbctl context add remote --endpoint https://your-langbot.example.com --api-key-env LANGBOT_API_KEY
+read -rs -p "API Key > " LANGBOT_REMOTE_KEY && echo
+export LANGBOT_REMOTE_KEY
+lbctl context add remote --endpoint https://your-langbot.example.com --api-key-env LANGBOT_REMOTE_KEY
 lbctl --context remote whoami
 ```
 
-See `lbctl help` or the [lbctl repository](https://github.com/langbot-app/langbot-cli) for every command.
+Run `lbctl <command> --help` for options and usage. See the [lbctl repository](https://github.com/langbot-app/langbot-cli) for more examples.

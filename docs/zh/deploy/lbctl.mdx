@@ -1,12 +1,12 @@
 ---
 title: "使用 lbctl 管理 LangBot"
-description: "用 lbctl 完成 LangBot 的安装、升级、启停、日志、诊断、开机自启、多实例和卸载，并把已有的 Docker Compose 部署接入 lbctl。"
+description: "用 lbctl 安装、接管、诊断和升级 LangBot，管理多个实例及工作空间中的机器人、插件和知识库。"
 ---
 
-[lbctl](https://github.com/langbot-app/langbot-cli) 是 LangBot 的官方命令行工具。[一行命令安装](/zh/deploy/langbot/one-line)会自动装好它。自部署 LangBot 的日常运维都可以交给 lbctl，不需要再手动执行 `docker compose`、`uvx` 或下载压缩包。
+[lbctl](https://github.com/langbot-app/langbot-cli) 是 LangBot 的官方命令行工具，随[一行命令安装](/zh/deploy/langbot/one-line)提供。你可以在本机维护自部署实例，也可以连接远程实例或 LangBot Cloud 管理工作空间。
 
 <Info>
-lbctl 默认按系统语言输出中文或英文，可用 `--lang zh-Hans` / `--lang en` 指定。所有命令都可以加 `-o json` 输出机器可读结果，方便脚本和 AI Agent 调用。
+默认按系统语言输出中文或英文，可用 `--lang zh-Hans` 或 `--lang en` 切换。脚本和 AI Agent 可用 `lbctl schema --command "bot list"` 查看参数和执行条件，用 `lbctl bot list -o json` 获取结构化结果。
 </Info>
 
 ## lbctl 可以替代的旧做法
@@ -88,7 +88,7 @@ lbctl upgrade --dir "$record" --dry-run
 - 自动升级要求直接使用官方镜像，数据保存在 Compose 文件旁的 `./data` 绑定目录中（SQLite、Chroma、本地存储）。预检未通过时，按[更新文档](/zh/deploy/update)手动升级。
 
 <Warning>
-接管后，当前连接可能仍指向原实例。确认目标后，用 `lbctl upgrade --dir "$record" --yes` 升级刚接管的实例。
+接管后，当前连接可能仍指向原实例。确认目标后，保留预演命令中的 `--dir` 和目录路径，将 `--dry-run` 换成 `--yes` 执行升级。
 </Warning>
 
 ## 开机自启
@@ -143,28 +143,33 @@ lbctl uninstall --yes               # 停止并移除服务，保留数据和备
 
 ## 用命令行管理机器人、插件和模型（可选）
 
-日常配置建议在 WebUI 中完成。lbctl 也可以通过 HTTP API 管理 Workspace 内的资源，适合脚本和 AI Agent。
+自动连接需要 lbctl v0.5.11 和 Core v4.10.11 或更高版本。安装或接管时，lbctl 会尝试复用 `data/config.yaml` 中的 `api.global_api_key`，缺少时生成并写入。若提示重启，对同一实例执行 `lbctl restart --dir <管理目录>`。
 
-用 lbctl 安装或接管的本地实例会自动连接（需要 lbctl v0.5.11 及以上）：lbctl 为每个实例生成一个 API Key，写入 `data/config.yaml` 的 `api.global_api_key`，并自动配到该实例的连接上。不需要任何配置，就可以直接使用：
+先用 `lbctl context list` 查看连接，`lbctl context use <名称>` 切换默认连接，或用 `--context <名称>` 临时指定。可用操作取决于 Core 版本和当前身份的权限。
 
 ```bash
-lbctl whoami
+lbctl context check       # 检查连接
+lbctl whoami              # 确认实例、工作空间和权限
+lbctl capabilities        # 查看 Core 声明的能力
 lbctl bot list
-lbctl plugin list
+lbctl pipeline list
 lbctl model list
+lbctl plugin list
+lbctl skill list
 lbctl knowledge-base list
 ```
 
-- 已有的实例在下一次执行 `lbctl start`、`restart` 或 `upgrade` 时会自动补上 Key；接管（adopt）的部署按提示执行一次 `lbctl restart` 即可生效。
-- Key 只保存在实例目录中（权限 0600），不会出现在 lbctl 的配置文件、`-o json` 输出或日志里。需要把它配给 MCP 客户端等工具时，用 `lbctl auth show-key --yes` 查看。
-- 本机有多个实例时，用 `lbctl context list` 查看各实例的连接，用 `--context <名称>` 指定要操作的实例。
+- **批量入库前**，用 `lbctl knowledge-base ingest <知识库ID> --dir ./documents --dry-run` 预览文件。确认后将 `--dry-run` 换成 `--wait`，导入并等待索引完成。
+- **管理扩展**时，用 `plugin install` 安装插件，`skill push` 从本地目录更新已有 Skill。`mcp-server`、`workflow` 和 `schedule` 分别管理 MCP 服务、工作流和定时任务。
+- **排查问题**时，用 `agent debug` 发送可带附件的测试消息，`monitoring errors` 查看错误，`sandbox status` 检查沙箱，`sysconfig` 管理本机 Core 配置。
 
-连接远程实例或 LangBot Cloud 时，先在 WebUI 中创建 API Key，再添加连接：
+连接远程实例或 LangBot Cloud 时，先在 WebUI 创建 API Key。以下 Bash 示例只在连接配置中保存环境变量名。
 
 ```bash
-export LANGBOT_API_KEY=<你的 API Key>
-lbctl context add remote --endpoint https://your-langbot.example.com --api-key-env LANGBOT_API_KEY
+read -rs -p "API Key > " LANGBOT_REMOTE_KEY && echo
+export LANGBOT_REMOTE_KEY
+lbctl context add remote --endpoint https://your-langbot.example.com --api-key-env LANGBOT_REMOTE_KEY
 lbctl --context remote whoami
 ```
 
-完整命令见 `lbctl help` 或 [lbctl 仓库](https://github.com/langbot-app/langbot-cli)。
+用 `lbctl <命令> --help` 查看用法和参数，更多示例见 [lbctl 仓库](https://github.com/langbot-app/langbot-cli)。
