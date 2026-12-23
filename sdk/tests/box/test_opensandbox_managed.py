@@ -402,7 +402,8 @@ async def test_live_managed_reuse_pause_and_resume(tmp_path):
     not os.getenv("LANGBOT_MANAGED_WORKSPACE_POOL"),
     reason="requires a dedicated QA file pool",
 )
-async def test_live_assistant_files_across_compute_expiry(tmp_path):
+@pytest.mark.parametrize("initial_network", ["off", "on"])
+async def test_live_assistant_files_across_compute_expiry(tmp_path, initial_network):
     import time
     import uuid
     from langbot_plugin.box.models import BoxNetworkMode
@@ -412,7 +413,10 @@ async def test_live_assistant_files_across_compute_expiry(tmp_path):
     runtime.init(
         {
             **POLICY,
-            "admission": {**POLICY["admission"], "assistant_public_network": True},
+            "admission": {
+                **POLICY["admission"],
+                "assistant_public_network": initial_network == "on",
+            },
             "limits": {
                 "managed_workspace_ttl_sec": 240,
                 "opensandbox_pause_ttl_sec": 120,
@@ -424,7 +428,7 @@ async def test_live_assistant_files_across_compute_expiry(tmp_path):
         update={
             "session_id": "assistant",
             "managed_assistant": True,
-            "network": BoxNetworkMode.ON,
+            "network": BoxNetworkMode(initial_network),
         }
     )
     await runtime.initialize()
