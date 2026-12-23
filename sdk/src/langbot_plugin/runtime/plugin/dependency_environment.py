@@ -165,31 +165,46 @@ class PluginDependencyEnvironmentStore:
                 raise ValueError("Invalid package cache scope")
             if any(Requirement(value).url for value in requirements):
                 package_cache_scope = None
-        expected = self._metadata(
-            artifact_digest=artifact.digest,
-            requirements_digest=requirements_digest,
-            runtime_fingerprint=runtime_fingerprint,
-            package_cache_scope=package_cache_scope,
-        )
+
+        def metadata(scope: str | None) -> dict[str, object]:
+            return self._metadata(
+                artifact_digest=artifact.digest,
+                requirements_digest=requirements_digest,
+                runtime_fingerprint=runtime_fingerprint,
+                package_cache_scope=scope,
+            )
+
+        original = metadata(None)
+        stable_key = str(original["digest"])
+        expected = metadata(package_cache_scope) if package_cache_scope else original
         digest = str(expected["digest"])
+        binding = (
+            self._bindings_path(artifact) / stable_key if package_cache_scope else None
+        )
 
         def ready_environment() -> PluginDependencyEnvironment | None:
-            if package_cache_scope is not None:
-                # Prefer the original resolution on rollback. A schema-3 marker
-                # cannot establish the source and platform for another artifact.
-                legacy = self._metadata(
-                    artifact_digest=artifact.digest,
-                    requirements_digest=requirements_digest,
-                    runtime_fingerprint=runtime_fingerprint,
-                )
-                original = self.get_ready(str(legacy["digest"]), expected=legacy)
-                if original is not None:
-                    return original
+            # An existing resolution belongs to this exact artifact and ABI.
+            # Only a first-time release needs today's resolver inputs.
+            ready = self.get_ready(stable_key, expected=original)
+            if ready is not None or binding is None:
+                return ready
+            try:
+                scope = binding.read_text(encoding="ascii")
+            except (OSError, UnicodeError):
+                scope = ""
+            if _SHA256_PATTERN.fullmatch(scope):
+                bound = metadata(scope)
+                ready = self.get_ready(str(bound["digest"]), expected=bound)
+                if ready is not None:
+                    return ready
             ready = self.get_ready(digest, expected=expected)
-            if ready is not None and package_cache_scope is not None and requirements:
-                self._validate_installed_requirements(
-                    ready.site_packages_path, requirements
-                )
+            if ready is not None:
+                if requirements:
+                    self._validate_installed_requirements(
+                        ready.site_packages_path, requirements
+                    )
+                self._track_release(binding, expected)
+                self._bind(binding, expected)
             return ready
 
         ready = ready_environment()
@@ -206,7 +221,10 @@ class PluginDependencyEnvironmentStore:
             self._record_cache_miss()
             started_at = time.monotonic()
             try:
-                return await self._prepare_locked(
+                if binding is not None:
+                    # pip may leave downloads even when installation fails.
+                    self._track_release(binding, expected)
+                ready = await self._prepare_locked(
                     artifact,
                     digest=digest,
                     expected=expected,
@@ -214,6 +232,9 @@ class PluginDependencyEnvironmentStore:
                     installer=installer,
                     package_cache_scope=package_cache_scope,
                 )
+                if binding is not None:
+                    self._bind(binding, expected)
+                return ready
             except BaseException:
                 if self.metrics is not None:
                     self.metrics.dependency_prepare_failures_total += 1
@@ -223,6 +244,46 @@ class PluginDependencyEnvironmentStore:
                 if self.metrics is not None:
                     self.metrics.dependency_prepare_seconds_total += elapsed
                     self.metrics.dependency_prepare_seconds_last = elapsed
+
+    def _bindings_path(self, artifact: PluginArtifact) -> pathlib.Path:
+        # Group only this plugin's release history for last-install cleanup.
+        identity = json.dumps([artifact.plugin_author, artifact.plugin_name]).encode()
+        return (
+            self.base_path
+            / "environments"
+            / "bindings"
+            / hashlib.sha256(identity).hexdigest()
+        )
+
+    @staticmethod
+    def _track_release(binding: pathlib.Path, metadata: dict[str, object]) -> None:
+        # Keep ownership independent of artifact pointers. A later release
+        # can replace a pointer, and several trees can use the same pip cache.
+        binding.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        (binding.parent / f"pip.{metadata['package_cache_scope']}").touch()
+        (binding.parent / f"tree.{metadata['digest']}").touch()
+
+    @staticmethod
+    def _bind(path: pathlib.Path, metadata: dict[str, object]) -> None:
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+            f.write(str(metadata["package_cache_scope"]).encode("ascii"))
+        os.replace(f.name, path)
+
+    def release_paths(self, artifact: PluginArtifact) -> set[pathlib.Path]:
+        """Return the plugin's release history for last-install tombstoning."""
+        bindings = self._bindings_path(artifact)
+        if not bindings.is_dir():
+            return set()
+        paths = {bindings}
+        for entry in bindings.iterdir():
+            kind, _, digest = entry.name.partition(".")
+            if not _SHA256_PATTERN.fullmatch(digest):
+                continue
+            if kind == "tree":
+                paths.add(self.environments_path / digest)
+            elif kind == "pip":
+                paths.add(self.base_path / "pip-cache" / digest)
+        return paths
 
     def _record_cache_hit(self) -> None:
         if self.metrics is not None:

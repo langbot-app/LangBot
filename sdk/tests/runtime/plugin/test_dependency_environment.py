@@ -174,8 +174,11 @@ async def test_code_only_releases_share_one_tree_but_keep_their_artifact_binding
     rebuilt = await store.prepare(changed, **options)
     assert rebuilt.root_path != old.root_path
     assert caches[0] == caches[1]
+    new_source = {**options, "package_cache_scope": "b" * 64}
+    assert await reopened.prepare(first, **new_source) == old
+    assert await reopened.prepare(second, **new_source) == new
     changed_source = await store.prepare(
-        second, **{**options, "package_cache_scope": "b" * 64}
+        _artifact(tmp_path, version="1.0.2"), **new_source
     )
     assert changed_source.root_path != old.root_path and caches[0] != caches[2]
     changed_runtime = await store.prepare(

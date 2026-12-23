@@ -275,7 +275,10 @@ immutable dependency tree. The shared profile binds it to the verified artifact,
 requirements bytes, Python ABI and installer schema. The OSS
 profile can reuse the same plugin's tree across code-only releases when the
 resolver and platform match. Each worker retains its exact artifact binding.
+A stable per-artifact binding preserves the selected tree on offline replay.
 Tombstoning retires the tree only after its last installation releases it.
+The last OSS installation also releases the plugin's tracked trees and pip
+caches from previous revisions.
 The Runtime atomically publishes the tree under
 `environments/sha256/<environment-digest>`. Concurrent installations reuse the
 same ready tree. Failed or partial preparations are removed and reported as the
