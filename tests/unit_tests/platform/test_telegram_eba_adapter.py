@@ -1087,3 +1087,31 @@ async def test_other_bad_requests_are_not_split():
     with pytest.raises(telegram.error.BadRequest, match='Chat not found'):
         await adapter._send_text({'chat_id': 1}, 'hello')
     bot.send_message.assert_awaited_once()
+
+
+@pytest.mark.parametrize('delay,final,calls', [(2, True, 2), (1, False, 1), (61, True, 1), (25, True, 3), (1, True, 4)])
+async def test_stream_edit_flood_control(monkeypatch, delay, final, calls):
+    sleep = AsyncMock()
+    monkeypatch.setattr('langbot.pkg.platform.adapters.telegram.adapter.asyncio.sleep', sleep)
+    adapter = make_adapter()
+    retry = telegram.error.RetryAfter(delay)
+    edit = AsyncMock(side_effect=[retry, None] if delay == 2 else retry)
+    bot = SimpleNamespace(edit_message_text=edit, send_message=AsyncMock())
+    object.__setattr__(adapter, 'bot', bot)
+    adapter.msg_stream_id['reply'] = ('message', 5, True)
+    source = platform_events.MessageReceivedEvent(
+        message_id=88, source_platform_object=make_update({'message': base_message_payload(message_id=88)})
+    )
+    chunk = SimpleNamespace(resp_message_id='reply', msg_sequence=1, tool_calls=None)
+    chain = platform_message.MessageChain([platform_message.Plain(text='answer')])
+    delivery = adapter.reply_message_chunk(source, chunk, chain, is_final=final)
+    if final and delay != 2:
+        with pytest.raises(telegram.error.RetryAfter):
+            await delivery
+    else:
+        await delivery
+        assert ('reply' in adapter.msg_stream_id) is not final
+    assert edit.await_count == calls
+    assert all(c.kwargs['message_id'] == 5 for c in edit.await_args_list)
+    assert [c.args[0] for c in sleep.await_args_list] == [delay] * (calls - 1)
+    bot.send_message.assert_not_awaited()
