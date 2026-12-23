@@ -116,6 +116,8 @@ LangBot 支持一键创建钉钉应用并自动填写凭证，无需手动复制
 
 点击`凭证与基础信息`，记录`Client ID` 和 `Client Secret`。将这两项凭据填写到 LangBot 的适配器配置中。
 `markdown_card`（使用卡片回复）统一控制 Markdown 和流式卡片回复。开启且配置模板时自动流式输出，未配置模板时使用普通 Markdown 回复；关闭后使用纯文本，保留模板设置。人工输入卡片用于工作流交互，单独配置。
+
+流式回复结束时，钉钉会单独发送附件。即使回复只有附件、没有正文，也会发送。
 将以上配置项 记录下来，填到 LangBot 机器人配置表单中。
 
 点击[卡片平台](https://open-dev.dingtalk.com/fe/card?spm=ding_open_doc.document.0.0.33cf2281L0fXsV)模板列表复制绑定的对应的模板id填入卡片模板id

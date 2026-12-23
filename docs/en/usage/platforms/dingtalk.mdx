@@ -117,6 +117,8 @@ For card templates, follow the steps above to import and publish the templates s
 
 Click `Credentials and Basic Information`, record `Client ID` and `Client Secret`, and enter these credentials in the LangBot adapter configuration.
 `markdown_card` (Use Card Replies) controls both Markdown and streaming card replies. When enabled, a configured template enables streaming; otherwise ordinary Markdown is used. Disable it for plain text without clearing template settings. Human input cards are configured separately for workflow interactions.
+
+When a streaming reply ends, LangBot sends attachments separately, even if the reply contains no text.
 Record the above configuration items and fill them in the LangBot bot configuration form
 
 Click [Card Platform](https://open-dev.dingtalk.com/fe/card?spm=ding_open_doc.document.0.0.33cf2281L0fXsV), copy the corresponding bound template ID from the template list, and fill it into the card template ID field.
