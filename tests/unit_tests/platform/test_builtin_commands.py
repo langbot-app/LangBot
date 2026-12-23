@@ -59,7 +59,9 @@ async def test_builtin_command(name, expected, monkeypatch):
         message_policy_mgr=NS(bind_query=AsyncMock()),
         sess_mgr=NS(get_session=AsyncMock(return_value=session)),
         agent_run_orchestrator=NS(cancel_active_from_query=AsyncMock(return_value='run')),
-        model_mgr=NS(runtime_llm_models_for_workspace=lambda ws: {'model-1': NS(model_entity=NS(name='Test Model'))}),
+        model_mgr=NS(
+            runtime_llm_models_for_workspace=AsyncMock(return_value={'model-1': NS(model_entity=NS(name='Test Model'))})
+        ),
         persistence_mgr=NS(tenant_uow=tenant_uow, get_db_engine=lambda: MagicMock()),
         runner_registry=NS(get=AsyncMock(return_value=descriptor)),
         plugin_connector=connector,

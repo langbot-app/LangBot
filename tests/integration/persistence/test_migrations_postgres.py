@@ -1294,9 +1294,9 @@ class TestPostgreSQLTenantRuntime:
                 async def aclose(self):
                     return None
 
-            # Registered on the manager so the staged reload manager inherits it.
+            runtime_application.discover = SimpleNamespace(get_components_by_kind=lambda kind: [])
+            await model_manager.initialize()
             model_manager.requester_dict = {'capacity-probe': CapacityRequester}
-            await model_manager.load_models_from_db()
 
             platform_manager = PlatformManager(runtime_application)
             platform_manager.load_bot = AsyncMock()
@@ -1363,10 +1363,9 @@ class TestPostgreSQLTenantRuntime:
                 statement_counts,
             )
 
-            assert len(model_manager.provider_dict) == workspace_count
-            assert len(model_manager.llm_model_dict) == workspace_count
-            assert len(model_manager.embedding_model_dict) == workspace_count
-            assert len(model_manager.rerank_model_dict) == workspace_count
+            assert model_manager.loaded_workspaces == 0
+            model_tables = ('model_providers', 'llm_models', 'embedding_models', 'rerank_models')
+            assert all(statement_counts[name] == 0 for name in model_tables), statement_counts
             assert platform_manager.load_bot.await_count == workspace_count
             assert len(pipeline_manager.pipelines) == workspace_count
             assert len(rag_manager.knowledge_bases) == workspace_count
@@ -1382,9 +1381,20 @@ class TestPostgreSQLTenantRuntime:
             assert len(plugin_handler.reconciled) == workspace_count
             assert len(plugin_handler.bindings) == workspace_count
             assert plugin_handler.reconcile_timeout == 300.0
-            assert all(count == workspace_count for count in statement_counts.values()), statement_counts
+            assert all(count == workspace_count for name, count in statement_counts.items() if name not in model_tables)
             if max_elapsed is not None:
                 assert elapsed <= max_elapsed
+
+            # Exercise a cold read through the restricted Cloud role and its placement fence.
+            models = await model_manager.runtime_llm_models_for_workspace(contexts[0])
+            assert set(models) == {'capacity-llm-000000'}
+            assert (
+                await model_manager.get_model_by_uuid(contexts[0], 'capacity-llm-000000')
+                is models['capacity-llm-000000']
+            )
+            assert model_manager.lazy_loads_total == model_manager.loaded_workspaces == 1
+            assert len(model_manager.embedding_model_dict) == len(model_manager.rerank_model_dict) == 1
+            assert all(statement_counts[name] == 1 for name in model_tables), statement_counts
         finally:
             cleanup_errors: list[BaseException] = []
             if measured_engine is not None:

@@ -159,7 +159,7 @@ class CloudModelCatalogSyncService:
         # A tenant UoW commits one Workspace at a time. Keep a durable in-memory
         # convergence marker so a failed runtime reload is retried even when the
         # following database reconciliation is a no-op.
-        self._runtime_reload_pending = False
+        self._runtime_reload_pending: set[str] = set()
         self._workspace_credits: dict[str, int | None] = {}
         self._sync_requested = asyncio.Event()
         # Digest of the desired state last committed per Workspace. Directory
@@ -226,12 +226,15 @@ class CloudModelCatalogSyncService:
         snapshot: CloudModelCatalogSnapshot | None = None
         sync_error: Exception | None = None
         reload_error: Exception | None = None
+        active_bindings = {}
         try:
             snapshot = await self.provider.fetch_model_catalog(self.instance_uuid)
             if snapshot.instance_uuid != self.instance_uuid:
                 raise ValueError('Cloud model catalog targets another LangBot instance')
 
             bindings = await self.ap.workspace_service.list_active_execution_bindings()
+            active_bindings = {binding.workspace_uuid: binding for binding in bindings}
+            self._runtime_reload_pending.intersection_update(active_bindings)
             billing_by_workspace = {item.workspace_uuid: item for item in snapshot.workspaces}
             missing = sorted(
                 binding.workspace_uuid for binding in bindings if binding.workspace_uuid not in billing_by_workspace
@@ -260,9 +263,9 @@ class CloudModelCatalogSyncService:
                 )
                 summary['workspaces'] += 1
                 workspace_changed = any(counts[key] > 0 for key in ('created', 'updated', 'deleted'))
-                if workspace_changed:
+                if workspace_changed and reload_runtime:
                     # _sync_workspace returns only after its tenant UoW commits.
-                    self._runtime_reload_pending = True
+                    self._runtime_reload_pending.add(binding.workspace_uuid)
                 for key in ('created', 'updated', 'deleted'):
                     summary[key] += counts[key]
                 self._applied_digests[binding.workspace_uuid] = desired_digest
@@ -276,13 +279,23 @@ class CloudModelCatalogSyncService:
             sync_error = exc
         finally:
             model_mgr = getattr(self.ap, 'model_mgr', None)
-            if reload_runtime and self._runtime_reload_pending and model_mgr is not None:
-                try:
-                    await model_mgr.load_models_from_db()
-                except Exception as exc:
-                    reload_error = exc
-                else:
-                    self._runtime_reload_pending = False
+            if reload_runtime and model_mgr is not None:
+                started = time.monotonic()
+                refreshed = 0
+                for workspace_uuid in sorted(self._runtime_reload_pending):
+                    if workspace_uuid not in active_bindings:
+                        continue
+                    try:
+                        if await model_mgr.refresh_workspace_models(active_bindings[workspace_uuid]):
+                            refreshed += 1
+                    except Exception as exc:
+                        # SQL errors can include bound provider credentials.
+                        reload_error = RuntimeError(f'Workspace model reload failed ({type(exc).__name__})')
+                    else:
+                        self._runtime_reload_pending.remove(workspace_uuid)
+                self.ap.logger.info(
+                    f'Refreshed runtime models for {refreshed} Workspaces in {time.monotonic() - started:.3f} s'
+                )
 
         if sync_error is not None:
             if reload_error is not None:
