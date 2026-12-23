@@ -111,6 +111,7 @@ async def test_runner_box_sessions_delegates_validated_workspace_context():
     box = SimpleNamespace(
         require_workspace_sandbox=AsyncMock(return_value=_CONTEXT),
         client=client,
+        managed_admission_required=False,
         action_context=lambda context: context,
     )
     result = await RunnerBoxService(box).sessions(_CONTEXT)

@@ -33,6 +33,11 @@ class RunOutputs:
     read_content_bytes: int = 0
     closed: bool = False
 
+    def require_current(self, query) -> None:
+        """Keep a queued action or delayed callback bound to the registry it locked."""
+        if outputs_for(query, run_id=self.run_id) is not self:
+            raise BoxValidationError(t('Run file access has ended.'))
+
 
 def can_register_outputs(delivery, tools, publication):
     if publication:
@@ -51,8 +56,10 @@ def can_register_outputs(delivery, tools, publication):
 def outputs_for(query, *, run_id=None, create=False, allow_closed=False):
     state = run_context(query)
     binding = state.binding
-    if not allow_closed and (state.closing or getattr(binding, 'closing', False)):
-        raise BoxValidationError(t('Run file access has ended.'))
+    if not allow_closed:
+        state.require_open()
+        if getattr(binding, 'closing', False):
+            raise BoxValidationError(t('Run file access has ended.'))
     bound_outputs = getattr(binding, 'outputs', None)
     outputs = state.outputs or bound_outputs
     if outputs is None and (not create or not run_id):
@@ -81,11 +88,11 @@ def run_artifact_context(query, *, allow_closed=False):
     return replace(context, trigger_principal=PrincipalContext(PrincipalType.PROCESSOR, run_id=outputs.run_id))
 
 
-async def authorize_output_delivery(ap, query):
+async def authorize_output_delivery(ap, query, outputs: RunOutputs):
     """The last bytes may have arrived after the run was cancelled or lost its lease."""
-    context = run_artifact_context(query)
-    await ap.artifact_service.authorize_output_delivery(context)
-    outputs_for(query, run_id=context.trigger_principal.run_id)
+    outputs.require_current(query)
+    await ap.artifact_service.authorize_output_delivery(run_artifact_context(query))
+    outputs.require_current(query)
 
 
 def _decode_upload(encoded):
@@ -105,14 +112,15 @@ async def register_run_output(ap, query, run_id, filename, encoded, mime_type, u
         raise BoxValidationError('Invalid upload_id')
     outputs = outputs_for(query, run_id=run_id, create=True)
     async with outputs.lock:
+        outputs.require_current(query)
         context = run_artifact_context(query)
         content, digest = await asyncio.to_thread(_decode_upload, encoded)
-        outputs_for(query, run_id=run_id)
+        outputs.require_current(query)
         previous = outputs.uploads.get(upload_id)
         if previous is not None:
             item = outputs.exported[previous]
             await ap.artifact_service.get_run_output_metadata(context, item['artifact_id'])
-            outputs_for(query, run_id=run_id)
+            outputs.require_current(query)
             if (item['name'], item['mime_type'], item['digest']) != (filename, mime_type, digest):
                 raise BoxValidationError('upload_id was already used for different output')
             return {'file': dict(item)}
@@ -154,7 +162,7 @@ async def register_run_output(ap, query, run_id, filename, encoded, mime_type, u
             if not task.cancelled():
                 task.exception()
             raise
-        outputs_for(query, run_id=run_id)
+        outputs.require_current(query)
         return {'file': dict(item)}
 
 
@@ -190,27 +198,30 @@ def _content_bytes(contents: list[dict]) -> int:
 async def read_run_file(ap, query, file_id, *, max_total_bytes=MAX_RUN_OUTPUT_BYTES, **options):
     from ...storage.artifact_reader import read_artifact_content
 
-    binding = outputs_for(query)
-    async with binding.lock:
-        outputs_for(query)
-        if binding.read_content_bytes >= max_total_bytes:
+    outputs = outputs_for(query)
+    async with outputs.lock:
+        outputs.require_current(query)
+        if outputs.read_content_bytes >= max_total_bytes:
             raise BoxValidationError(t('Run file content budget is exhausted.'))
         item = validate_exported_files(query, [file_id], allow_submitted=True)[0]
         result = await ap.artifact_service.read_run_output(
             run_artifact_context(query),
             item['artifact_id'],
         )
+        outputs.require_current(query)
         contents = await read_artifact_content(result['content'], result['metadata'], **options)
         returned_bytes = await asyncio.to_thread(_content_bytes, contents)
-        if binding.read_content_bytes + returned_bytes > max_total_bytes:
+        outputs.require_current(query)
+        if outputs.read_content_bytes + returned_bytes > max_total_bytes:
             raise BoxValidationError(t('Run file content budget is exhausted.'))
-        binding.read_content_bytes += returned_bytes
+        outputs.read_content_bytes += returned_bytes
         return {'contents': contents}
 
 
 async def commit_run_files(ap, query, file_ids):
-    binding = outputs_for(query)
-    async with binding.lock:
+    outputs = outputs_for(query)
+    async with outputs.lock:
+        outputs.require_current(query)
         items = validate_exported_files(query, file_ids, allow_submitted=True)
         if not items:
             raise BoxValidationError('file_ids must contain at least one exported file ID')
