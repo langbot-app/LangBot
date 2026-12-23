@@ -1,0 +1,35 @@
+tools/base/env.py
+  s_e34f9e031ec474::t_b98a31fc77b6f7 241-246
+  s_e34f9e031ec474::t_95273d6c7a5c0c 6,18,114,118,122-123,131,142
+  s_e34f9e031ec474::t_f731d25ffb8005 106,109-113,119-121,124-125,132-137,139-141,236
+tests/e2e/utils/process_manager.py
+  s_e34f9e031ec474::t_f731d25ffb8005 16-17,147,195
+  s_e34f9e031ec474::t_95273d6c7a5c0c 187-188,190,194,208
+tools/tests/test_regression_ci.py
+  s_e34f9e031ec474::t_f0ff5556c4f351 54,66,75,108-117
+  s_e34f9e031ec474::t_b08bd861490cb7 36-48
+  s_e34f9e031ec474::t_252de1046d862b 30,63,69-74,76-77,79-107,124,239
+tests/integration/api/test_plugin_permission_lifecycle.py
+  s_e34f9e031ec474::t_f731d25ffb8005 29
+  s_e34f9e031ec474::t_95273d6c7a5c0c 385,398
+tests/e2e/test_network_file_plugin_runtime.py
+  s_e34f9e031ec474::t_577c319574b167 426-427,431-432,440,442-444
+tests/e2e/test_workflow_e2e.py
+  s_e34f9e031ec474::t_f731d25ffb8005 1234
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "bd39ac9870ee29e678e8cb7ca0edd0dcc922a8a4",
+  "prompts": {},
+  "sessions": {
+    "s_e34f9e031ec474": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28d04-eff2-7f73-a005-c8500ede84c2",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
