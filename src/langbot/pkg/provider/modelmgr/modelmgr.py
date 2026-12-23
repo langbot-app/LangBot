@@ -710,15 +710,12 @@ class ModelManager:
         for provider_entity in provider_entities:
             try:
                 runtime_provider = await self._build_or_reuse_provider(context, provider_entity)
-                self._cache_set(
-                    self.provider_dict,
-                    self._cache_key(context, provider_entity.uuid),
-                    runtime_provider,
-                )
-            except provider_errors.RequesterNotFoundError as exc:
-                self.ap.logger.warning(
-                    f'Requester {exc.requester_name} not found, skipping provider {provider_entity.uuid}'
-                )
+            except sqlalchemy.exc.SQLAlchemyError:
+                raise
+            except Exception as exc:
+                self.ap.logger.warning(f'Skipping provider {provider_entity.uuid} ({type(exc).__name__})')
+                continue
+            self._cache_set(self.provider_dict, self._cache_key(context, provider_entity.uuid), runtime_provider)
 
         await self._load_workspace_model_kind(
             context,
@@ -758,9 +755,15 @@ class ModelManager:
         for model_entity in result.all():
             provider = self.provider_dict.get(self._cache_key(context, model_entity.provider_uuid))
             if provider is None:
-                self.ap.logger.warning(f'Provider {model_entity.provider_uuid} not found for model {model_entity.uuid}')
+                self.ap.logger.warning(f'Skipping model {model_entity.uuid} (ProviderNotFoundError)')
                 continue
-            runtime_model = builder(context, model_entity, provider)
+            try:
+                runtime_model = builder(context, model_entity, provider)
+            except sqlalchemy.exc.SQLAlchemyError:
+                raise
+            except Exception as exc:
+                self.ap.logger.warning(f'Skipping model {model_entity.uuid} ({type(exc).__name__})')
+                continue
             self._cache_set(
                 cache,
                 self._cache_key(context, model_entity.uuid),

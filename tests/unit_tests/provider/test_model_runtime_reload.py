@@ -10,11 +10,13 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
+import sqlalchemy
 
 from langbot.pkg.api.http.context import ExecutionContext
+from langbot.pkg.cloud.model_catalog import CloudModelCatalogSyncService
 from langbot.pkg.entity.persistence import model as persistence_model
 from langbot.pkg.workspace.entities import WorkspaceExecutionBinding
 from tests.unit_tests.provider.conftest import _make_mock_result
@@ -296,6 +298,76 @@ async def test_cloud_first_reads_share_one_complete_workspace_load(cloud_mgr):
     assert mgr.lazy_loads_total == mgr.loaded_workspaces == 1
     assert set(await mgr.runtime_llm_models_for_workspace(_context('ws-b'))) == {'model-ws-b'}
     assert mgr.lazy_loads_total == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('broken', ['provider', 'model'])
+async def test_cloud_skips_only_failed_builds(cloud_mgr, monkeypatch, broken):
+    mgr, db = cloud_mgr
+    ctx = _context('ws-a')
+    bad, second = _llm('ws-a'), _llm('ws-a')
+    bad.uuid, second.uuid = 'bad-model', 'second'
+    db.llm_models['ws-a'] = [bad, *db.llm_models['ws-a'], second]
+    if broken == 'provider':
+        provider = _provider('ws-a')
+        provider.uuid = bad.provider_uuid = 'bad-provider'
+        provider.requester = 'another-fake-requester'
+        db.providers['ws-a'].insert(0, provider)
+        mgr.requester_dict[provider.requester] = Mock(side_effect=ValueError('synthetic-secret'))
+    else:
+        build = type(mgr)._build_llm_model
+
+        def build_model(self, context, entity, provider):
+            if entity.uuid == bad.uuid:
+                raise ValueError('synthetic-secret')
+            return build(self, context, entity, provider)
+
+        monkeypatch.setattr(type(mgr), '_build_llm_model', build_model)
+
+    model = await mgr.get_model_by_uuid(ctx, 'model-ws-a')
+    models = await mgr.runtime_llm_models_for_workspace(ctx)
+    assert set(models) == {'model-ws-a', 'second'}
+    assert models['model-ws-a'] is model
+    assert models['second'].provider is model.provider
+    mgr.ap.logger.warning.assert_any_call(f'Skipping {broken} bad-{broken} (ValueError)')
+    assert 'synthetic-secret' not in str(mgr.ap.logger.mock_calls)
+
+
+@pytest.mark.asyncio
+async def test_catalog_retries_failed_workspace_query_without_losing_snapshot(cloud_mgr):
+    mgr, db = cloud_mgr
+    ctx = _context('ws-a')
+    original = await mgr.get_model_by_uuid(ctx, 'model-ws-a')
+    replacement = _llm('ws-a')
+    replacement.name = 'replacement'
+    db.llm_models['ws-a'] = [replacement]
+    mgr.ap.model_mgr = mgr
+    mgr.ap.workspace_service.list_active_execution_bindings.return_value = [_binding('ws-a')]
+    snapshot = SimpleNamespace(
+        instance_uuid=INSTANCE,
+        base_url='https://example.com',
+        models=(),
+        workspaces=[SimpleNamespace(workspace_uuid='ws-a', api_key=None, credits=None)],
+    )
+    catalog = SimpleNamespace(fetch_model_catalog=AsyncMock(return_value=snapshot))
+    service = CloudModelCatalogSyncService(mgr.ap, catalog, INSTANCE)
+    service._sync_workspace = AsyncMock(return_value={'created': 0, 'updated': 1, 'deleted': 0})
+
+    async def fail_after_llms(query):
+        if 'embedding_models' in str(query):
+            raise sqlalchemy.exc.OperationalError('SELECT', {}, RuntimeError('synthetic-secret'))
+        return await db.execute_async(query)
+
+    mgr.ap.persistence_mgr.execute_async = fail_after_llms
+    with pytest.raises(RuntimeError, match='reload failed .*OperationalError') as error:
+        await service.sync_once()
+    assert 'synthetic-secret' not in str(error.value)
+    assert await mgr.get_model_by_uuid(ctx, 'model-ws-a') is original
+
+    mgr.ap.persistence_mgr.execute_async = db.execute_async
+    await service.sync_once(incremental=True)
+    service._sync_workspace.assert_awaited_once()
+    assert (await mgr.get_model_by_uuid(ctx, 'model-ws-a')).model_entity.name == 'replacement'
 
 
 @pytest.mark.asyncio
