@@ -9,7 +9,7 @@
 ## Информация о пакете
 
 - **Runner ID**: `plugin:langbot-team/LocalAgent/default`
-- **Версия**: `0.2.22`
+- **Версия**: `0.2.23`
 - **Репозиторий**: [https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/LocalAgent](https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/LocalAgent)
 
 ## Основные возможности
