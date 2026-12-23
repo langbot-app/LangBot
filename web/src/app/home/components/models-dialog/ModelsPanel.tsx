@@ -1,3 +1,4 @@
+import { spaceLink } from '@/lib/space-link';
 import { useState, useEffect } from 'react';
 import { Plus, Boxes } from 'lucide-react';
 import { httpClient, systemInfo } from '@/app/infra/http/HttpClient';
@@ -284,7 +285,7 @@ export default function ModelsPanel({
       const currentOrigin = window.location.origin;
       const redirectUri = `${currentOrigin}/auth/space/callback?mode=bind`;
       const response = await httpClient.getSpaceBindAuthorizeUrl(redirectUri);
-      window.location.href = response.authorize_url;
+      window.location.href = spaceLink(response.authorize_url, 'models');
     } catch {
       toast.error(t('common.spaceLoginFailed'));
     }

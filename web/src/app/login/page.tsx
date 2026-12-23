@@ -1,3 +1,4 @@
+import { spaceLink } from '@/lib/space-link';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -311,7 +312,7 @@ export default function Login() {
       const currentOrigin = window.location.origin;
       const redirectUri = `${currentOrigin}/auth/space/callback`;
       const response = await httpClient.getSpaceAuthorizeUrl(redirectUri);
-      window.location.href = response.authorize_url;
+      window.location.href = spaceLink(response.authorize_url, 'login');
     } catch {
       toast.error(t('common.spaceLoginFailed'));
       setSpaceLoading(false);
