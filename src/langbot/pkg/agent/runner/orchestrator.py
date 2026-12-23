@@ -102,6 +102,13 @@ async def _await_run_cleanup(operation, logger, description, *, timeout=20):
     return cancellation
 
 
+def _group_steering_actor(event):
+    target = getattr(getattr(event, 'delivery', None), 'reply_target', None) or {}
+    if target.get('target_type') == 'group':
+        return getattr(event.actor, 'actor_id', None)
+    return None
+
+
 class AgentRunOrchestrator:
     """Coordinate one Runner execution.
 
@@ -1345,6 +1352,9 @@ class AgentRunOrchestrator:
             thread_id=event.thread_id,
             binding_id=binding.binding_id,
         )
+        actor_id = _group_steering_actor(event)
+        if actor_id is not None:
+            scope['actor_id'] = actor_id
         waiting = self.interaction_manager.waiting_run_ids()
         target_run_id = None
         if waiting:
@@ -1508,6 +1518,7 @@ class AgentRunOrchestrator:
 
         store = EventLogStore(self.ap.persistence_mgr.get_db_engine())
         records = await store.list_pending_steering(
+            actor_id=_group_steering_actor(event),
             conversation_id=event.conversation_id,
             runner_id=descriptor.id,
             bot_id=event.bot_id,
