@@ -114,7 +114,6 @@ class BaseSandboxBackend(abc.ABC):
     requires_connection_config_match_on_reuse: bool = False
     supports_platform_allocation: bool = False
     uses_remote_workspace: bool = False
-    supports_hard_resource_limits: bool = False
     connection_config: E2BConnectionConfig | None = None
 
     # A backend must declare the checks it can attest before accepting grants.
@@ -123,6 +122,9 @@ class BaseSandboxBackend(abc.ABC):
 
     def __init__(self, logger: logging.Logger):
         self.logger = logger
+
+    def validate_config(self, config: dict) -> None:
+        """Reject invalid settings before any provider applies an INIT update."""
 
     def configure(self, config: dict) -> None:
         """Apply backend-specific settings, if any."""
@@ -166,6 +168,10 @@ class BaseSandboxBackend(abc.ABC):
     def for_workspace(self, workspace_uuid: str | None) -> BaseSandboxBackend:
         """Select operator-owned settings for a trusted workspace."""
         return self
+
+    @property
+    def supports_hard_resource_limits(self) -> bool:
+        return False
 
     @property
     def resource_limits(self) -> dict[str, bool]:
@@ -1315,8 +1321,9 @@ class CLISandboxBackend(BaseSandboxBackend):
         stdout_task = asyncio.create_task(self._read_stream(process.stdout))
         stderr_task = asyncio.create_task(self._read_stream(process.stderr))
 
-        async def feed_and_wait():
+        async def feed_and_wait() -> int:
             if input_data is not None:
+                assert process.stdin is not None  # Created with PIPE for input_data.
                 try:
                     process.stdin.write(input_data)
                     await process.stdin.drain()
@@ -1324,7 +1331,7 @@ class CLISandboxBackend(BaseSandboxBackend):
                     pass
                 finally:
                     process.stdin.close()
-            await process.wait()
+            return await process.wait()
 
         cleanup_errors: list[str] = []
 
@@ -1368,7 +1375,9 @@ class CLISandboxBackend(BaseSandboxBackend):
         timed_out = False
         try:
             try:
-                await asyncio.wait_for(feed_and_wait(), timeout=timeout_sec)
+                return_code = await asyncio.wait_for(
+                    feed_and_wait(), timeout=timeout_sec
+                )
             except asyncio.TimeoutError:
                 timed_out = True
                 await abort(cancelled=False)
@@ -1418,13 +1427,13 @@ class CLISandboxBackend(BaseSandboxBackend):
         stdout = self._clip_captured_bytes(stdout_bytes, stdout_total)
         stderr = self._clip_captured_bytes(stderr_bytes, stderr_total)
 
-        if check and process.returncode != 0:
+        if check and return_code != 0:
             raise BoxError(
                 self._format_cli_error(stderr or stdout or "unknown backend error")
             )
 
         return _CommandResult(
-            return_code=process.returncode,
+            return_code=return_code,
             stdout=stdout,
             stderr=stderr,
             timed_out=False,

@@ -127,7 +127,7 @@ class NsjailBackend(BaseSandboxBackend):
     def supports_hard_resource_limits(self) -> bool:
         return self._cgroup_v2_available or self._cgroup_v1_available
 
-    def configure(self, config: dict) -> None:
+    def validate_config(self, config: dict) -> None:
         parent = config.get("cgroup_v1_parent", "")
         if not isinstance(parent, str) or (
             parent
@@ -138,7 +138,10 @@ class NsjailBackend(BaseSandboxBackend):
             )
         ):
             raise ValueError("nsjail.cgroup_v1_parent must be a single directory name")
-        self._cgroup_v1_parent = parent
+
+    def configure(self, config: dict) -> None:
+        self.validate_config(config)
+        self._cgroup_v1_parent = config.get("cgroup_v1_parent", "")
         self._cgroup_v1_available = False
 
     def _probe_cgroup_v1(self) -> None:
@@ -959,9 +962,10 @@ class NsjailBackend(BaseSandboxBackend):
 
         timed_out = False
         try:
-            await asyncio.wait_for(process.wait(), timeout=timeout_sec)
+            return_code = await asyncio.wait_for(process.wait(), timeout=timeout_sec)
         except asyncio.TimeoutError:
             timed_out = True
+            return_code = -1
             # Let nsjail reap its children and remove their cgroups before exit.
             await self._terminate_process(process)
         except asyncio.CancelledError:
@@ -977,7 +981,7 @@ class NsjailBackend(BaseSandboxBackend):
         stderr_bytes, stderr_total = await stderr_task
 
         return _CommandResult(
-            return_code=process.returncode if not timed_out else -1,
+            return_code=return_code,
             stdout=self._clip_captured_bytes(stdout_bytes, stdout_total),
             stderr=self._clip_captured_bytes(stderr_bytes, stderr_total),
             timed_out=timed_out,

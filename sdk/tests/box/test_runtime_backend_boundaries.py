@@ -20,7 +20,9 @@ from langbot_plugin.box.host_backend import HostProcessBackend
 from langbot_plugin.box.models import BoxSpec
 from langbot_plugin.box.nsjail_backend import NsjailBackend
 from langbot_plugin.box.opensandbox_backend import OpenSandboxBackend
+from langbot_plugin.box.provider_registry import ProviderRegistry
 from langbot_plugin.box.runtime import BoxRuntime
+from langbot_plugin.box.session_registry import SessionRegistry
 
 BOX = Path(__file__).parents[2] / "src/langbot_plugin/box"
 RUNTIME_MODULES = (
@@ -239,14 +241,14 @@ async def test_minimal_backend_defaults():
 @pytest.mark.parametrize("touch, pause", [(True, True), (False, True), (False, False)])
 async def test_session_lease_releases_on_cancellation(touch, pause):
     session = SimpleNamespace(lease_count=1, info=SimpleNamespace(last_used_at=None))
-    runtime = SimpleNamespace(
-        _lock=asyncio.Lock(), _sessions={"id": session}, _schedule_managed_pause=Mock()
-    )
+    registry = SessionRegistry()
+    registry.live["id"] = session
+    runtime = SimpleNamespace(_registry=registry, _schedule_managed_pause=Mock())
     with pytest.raises(asyncio.CancelledError):
         async with BoxRuntime._session_lease(
             runtime, session, "id", touch=touch, schedule_pause=pause
         ):
-            assert not runtime._lock.locked()
+            assert not registry.lock.locked()
             raise asyncio.CancelledError
     assert session.lease_count == 0
     assert (session.info.last_used_at is not None) is touch
@@ -256,17 +258,22 @@ async def test_session_lease_releases_on_cancellation(touch, pause):
 async def test_session_lease_ignores_replaced_session():
     old = SimpleNamespace(lease_count=1)
     new = SimpleNamespace(lease_count=1)
-    runtime = SimpleNamespace(_lock=asyncio.Lock(), _sessions={"id": old})
+    registry = SessionRegistry()
+    registry.live["id"] = old
+    runtime = SimpleNamespace(_registry=registry)
     async with BoxRuntime._session_lease(runtime, old, "id", touch=True):
-        runtime._sessions["id"] = new
+        registry.live["id"] = new
     assert old.lease_count == new.lease_count == 1
 
 
 @pytest.mark.parametrize("factory", [SimpleNamespace, Mock])
 async def test_unbound_runtime_delegates(factory):
     runtime = factory(
-        admission_required=False, _backend=MinimalBackend(logging.getLogger(__name__))
+        admission_required=False,
+        _box_config={},
+        _backend=MinimalBackend(logging.getLogger(__name__)),
     )
+    runtime._providers = ProviderRegistry(runtime, [runtime._backend], 60)
     assert await BoxRuntime.get_backend_info(runtime) == {
         "name": "minimal",
         "available": False,

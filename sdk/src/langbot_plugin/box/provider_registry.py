@@ -130,7 +130,16 @@ class ProviderRegistry:
             )
         self.backends = supplied
 
-    def configure(self, config: dict) -> None:
+    def validate_config(self, config: dict) -> None:
+        for backend in self.backends:
+            if backend is None or backend.name not in config:
+                continue
+            settings = config[backend.name]
+            if not isinstance(settings, dict):
+                raise ValueError(f"box.{backend.name} must be an object")
+            backend.validate_config(settings)
+
+    def configure(self, config: dict, *, previous: dict | None = None) -> None:
         """Update loaded providers without running orphan cleanup again on reload."""
         rt = self._runtime
         for backend in self.backends:
@@ -138,16 +147,18 @@ class ProviderRegistry:
                 continue
             if backend.supports_artifact_cache_mount:
                 backend.artifact_cache_parent = rt._docker_artifact_cache_parent()
-            settings = config.get(backend.name, {})
-            if settings:
+            # An omitted section leaves this provider alone. An explicit
+            # empty section restores the provider's own defaults.
+            settings = config.get(backend.name)
+            if settings is not None and (
+                previous is None or previous.get(backend.name) != settings
+            ):
                 backend.configure(settings)
                 rt._initialized_backends.discard(backend.name)
 
     def require_current(self, config: dict) -> None:
-        # INIT replaces the configuration rather than mutating the old object.
-        # A delayed probe cannot repopulate the caches cleared by that INIT.
-        current = self._runtime._box_config
-        if current is not config and current != config:
+        # A delayed probe cannot repopulate caches cleared by an intervening INIT.
+        if self._runtime._box_config is not config:
             raise BoxBackendUnavailableError(
                 "Box provider configuration changed during selection"
             )
@@ -286,6 +297,25 @@ class ProviderRegistry:
         self.require_current(config)
         rt._initialized_backends.add(backend.name)
 
+    def default_target(self) -> str:
+        rt = self._runtime
+        forced = (rt._box_config.get("backend") or "").strip()
+        if not forced and rt.admission_required:
+            return rt.admission_policy.required_backend
+        return forced
+
+    def invalidate_default(self, previous: str) -> None:
+        # Live sessions own their backend, independent of the selection
+        # cached for future allocations.
+        rt = self._runtime
+        current = rt._backend
+        if current is not None and (
+            not rt._sessions
+            or current.name not in rt._initialized_backends
+            or self.default_target() not in (previous, current.name)
+        ):
+            rt._backend = None
+
     async def default(self) -> BaseSandboxBackend | None:
         rt = self._runtime
         if rt._backend is None:
@@ -308,11 +338,12 @@ class ProviderRegistry:
 
     async def _select_candidate(self) -> BaseSandboxBackend | None:
         rt = self._runtime
-        forced = (rt._box_config.get("backend") or "").strip()
-        source = "box.backend"
-        if not forced and rt.admission_required:
-            forced = rt.admission_policy.required_backend
-            source = "box.admission.required_backend"
+        forced = self.default_target()
+        source = (
+            "box.backend"
+            if (rt._box_config.get("backend") or "").strip()
+            else "box.admission.required_backend"
+        )
 
         for backend in self.backends:
             if backend is None:

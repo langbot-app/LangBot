@@ -8,12 +8,14 @@ All transition methods are synchronous. Provider I/O belongs outside this lock.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import datetime as dt
 from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING
 import weakref
 
+from .async_utils import wait_shielded_completion
 from .errors import BoxSessionNotFoundError
 from .timeout_retirement import TimeoutRetirement, TimeoutRetirementRegistry
 
@@ -57,6 +59,29 @@ class SessionRegistry:
         self.paused: set[str] = set()
         self.with_processes: set[str] = set()
         self.retirements = TimeoutRetirementRegistry()
+
+    @contextlib.asynccontextmanager
+    async def finalizing(self):
+        """Defer cancellation until the owner has returned its reservation.
+
+        Only a cancelled lock wait needs a helper. The transition itself must
+        run on the owner task for finish_start and finish_close to recognize it.
+        Never await provider I/O inside this context.
+        """
+        interrupted = None
+        try:
+            await self.lock.acquire()
+        except asyncio.CancelledError as exc:
+            interrupted = exc
+            waiter = asyncio.create_task(self.lock.acquire())
+            await wait_shielded_completion(waiter)
+            waiter.result()
+        try:
+            yield
+        finally:
+            self.lock.release()
+        if interrupted is not None:
+            raise interrupted
 
     def operation_lock(self, sid: str) -> asyncio.Lock:
         lock = self._operation_locks.get(sid)
@@ -268,10 +293,19 @@ class SessionRegistry:
         session.operations.lease_count += 1
         return session
 
-    def release_probe(self, session: _RuntimeSession) -> None:
-        sid = session.info.session_id
-        if self.live.get(sid) is session or self.closing.get(sid) is session:
-            session.operations.lease_count -= 1
+    def release_lease(
+        self, sid: str, session: _RuntimeSession, *, touch: bool = False
+    ) -> bool:
+        """Return true when the final lease on this live incarnation ends."""
+        if self.live.get(sid) is session:
+            if touch:
+                session.info.last_used_at = dt.datetime.now(dt.timezone.utc)
+            session.lease_count -= 1
+            return not session.lease_count
+        if self.closing.get(sid) is session:
+            # A failed stop may put this same incarnation back in the registry.
+            session.lease_count -= 1
+        return False
 
     def finish_execution(self, session: _RuntimeSession) -> bool:
         sid = session.info.session_id

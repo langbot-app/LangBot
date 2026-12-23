@@ -164,7 +164,9 @@ async def test_cancel_after_confirmed_pause_publishes_once_under_registry_conten
         await asyncio.gather(task, return_exceptions=True)
 
 
-@pytest.mark.parametrize("entry", ["resolve", "discovery", "readiness"])
+@pytest.mark.parametrize(
+    "entry", ["resolve", "discovery", "readiness", "info", "status"]
+)
 async def test_reconfiguration_cannot_publish_an_old_probe(tmp_path, entry):
     from langbot_plugin.box.errors import BoxBackendUnavailableError
 
@@ -180,13 +182,15 @@ async def test_reconfiguration_cannot_publish_an_old_probe(tmp_path, entry):
         await release.wait()
         return True
 
-    if entry == "readiness":
+    if entry in {"readiness", "info", "status"}:
         await rt._get_backend()
     docker.is_available = wait_for_reload
     probe = {
         "resolve": rt._get_backend,
         "discovery": rt.get_backends,
         "readiness": rt.get_readiness,
+        "info": rt.get_backend_info,
+        "status": rt.get_status,
     }[entry]
     pending = asyncio.create_task(probe())
     try:
@@ -200,4 +204,144 @@ async def test_reconfiguration_cannot_publish_an_old_probe(tmp_path, entry):
     finally:
         release.set()
         await asyncio.gather(pending, return_exceptions=True)
+        await rt.shutdown()
+
+
+def test_omitted_and_explicitly_empty_provider_settings_are_distinct(tmp_path):
+    from langbot_plugin.box.backend import DockerBackend
+
+    docker = DockerBackend(LOG)
+    rt = BoxRuntime(LOG, backends=[docker], data_dir=tmp_path)
+    rt.init({"docker": {"cpu_limit_enabled": False}})
+    rt.init({"limits": {"max_sessions": 2}})
+    assert docker.cpu_limit_enabled is False
+    rt.init({"docker": {}})
+    assert docker.cpu_limit_enabled is True
+
+
+async def test_switch_default_while_live_only_affects_new_allocations(tmp_path):
+    docker = FakeBackend(LOG, "docker")
+    jail = FakeBackend(LOG, "nsjail")
+    rt = BoxRuntime(LOG, backends=[docker, jail], data_dir=tmp_path)
+    ctx = _context()
+    try:
+        rt.init({"backend": "docker"})
+        old = await rt.create_session(_make_spec("old"), ctx)
+        rt.init({"backend": "nsjail"})
+        bound = _make_spec("old", expected_session_generation=old["session_generation"])
+        assert (await rt.execute(bound, ctx)).backend_name == "docker"
+        assert (await rt.create_session(_make_spec("new"), ctx))[
+            "backend_name"
+        ] == "nsjail"
+        await rt.delete_session("old")
+        assert docker.stopped_sessions == 1 and jail.stopped_sessions == 0
+        await rt.delete_session("new")
+        assert await rt._get_backend() is jail
+    finally:
+        await rt.shutdown()
+
+
+@pytest.mark.parametrize("round_trip", [False, True])
+async def test_inflight_default_probe_distinguishes_refresh_from_switch(
+    tmp_path, round_trip
+):
+    from langbot_plugin.box.errors import BoxBackendUnavailableError
+
+    docker = FakeBackend(LOG, "docker")
+    rt = BoxRuntime(LOG, backends=[docker], data_dir=tmp_path)
+    rt.init({"backend": "docker"})
+    started = asyncio.Event()
+    resume = asyncio.Event()
+
+    async def probe():
+        started.set()
+        await resume.wait()
+        return True
+
+    docker.is_available = probe
+    task = asyncio.create_task(rt._get_backend())
+    try:
+        await asyncio.wait_for(started.wait(), timeout=2)
+        if round_trip:
+            rt.init({"backend": "nsjail"})
+        rt.init({"backend": "docker"})
+        resume.set()
+        if round_trip:
+            with pytest.raises(
+                BoxBackendUnavailableError, match="configuration changed"
+            ):
+                await task
+            assert rt._backend is None
+        else:
+            assert await task is docker
+    finally:
+        resume.set()
+        await asyncio.gather(task, return_exceptions=True)
+        await rt.shutdown()
+
+
+async def test_same_provider_reinitializes_only_for_changed_settings(tmp_path):
+    docker = FakeBackend(LOG, "docker")
+    rt = BoxRuntime(LOG, backends=[docker], data_dir=tmp_path)
+    config = {"backend": "docker", "docker": {"cpu_limit_enabled": False}}
+    rt.init(config)
+    try:
+        await rt.create_session(_make_spec("existing"), _context())
+        rt.init(config)
+        assert await rt._get_backend("docker") is docker
+        assert docker.initialize_calls == 1
+        rt.init({"docker": {"cpu_limit_enabled": True}})
+        assert await rt._get_backend() is docker
+        assert docker.initialize_calls == 2
+    finally:
+        await rt.shutdown()
+
+
+async def test_rejected_init_keeps_last_valid_settings_for_all_providers(tmp_path):
+    from langbot_plugin.box.backend import DockerBackend
+    from langbot_plugin.box.nsjail_backend import NsjailBackend
+
+    docker = DockerBackend(LOG)
+    jail = NsjailBackend(LOG)
+    rt = BoxRuntime(LOG, backends=[docker, jail], data_dir=tmp_path)
+    rt.init({"backend": "docker", "docker": {"cpu_limit_enabled": True}})
+    before = rt._box_config
+    units = rt.max_units
+    try:
+        for invalid, field in [
+            ({"nsjail": {"cgroup_v1_parent": "bad/name"}}, "cgroup_v1_parent"),
+            (
+                {"limits": {"max_units": 7, "workspace_queue_length": -1}},
+                "workspace_queue_length",
+            ),
+        ]:
+            for _ in range(2):
+                with pytest.raises(ValueError, match=field):
+                    rt.init(
+                        {
+                            "backend": "nsjail",
+                            "docker": {"cpu_limit_enabled": False},
+                            **invalid,
+                        }
+                    )
+                assert rt._box_config is before
+                assert docker.cpu_limit_enabled is True
+                assert rt.max_units == units
+    finally:
+        await rt.shutdown()
+
+
+async def test_init_snapshots_provider_settings_before_caller_reuses_payload(tmp_path):
+    from langbot_plugin.box.backend import DockerBackend
+
+    docker = DockerBackend(LOG)
+    rt = BoxRuntime(LOG, backends=[docker], data_dir=tmp_path)
+    settings = {"cpu_limit_enabled": False}
+    try:
+        rt.init({"docker": settings})
+        assert docker.cpu_limit_enabled is False
+        settings["cpu_limit_enabled"] = True
+        rt.init({"docker": settings})
+        assert docker.cpu_limit_enabled is True
+    finally:
         await rt.shutdown()

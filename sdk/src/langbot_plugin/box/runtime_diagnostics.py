@@ -380,6 +380,7 @@ class RuntimeDiagnostics:
                 "available": bool(readiness.get("ready", False)),
                 "readiness": readiness,
             }
+        config = self._runtime._box_config
         backend = self._runtime._backend
         if backend is None:
             backend = await self._runtime._providers.default()
@@ -397,6 +398,7 @@ class RuntimeDiagnostics:
             result["workspace_scoped"] = backend.scoped
         if backend.reports_host_shell:
             result["shell"] = (await backend.get_readiness())["shell"]
+        self._runtime._providers.require_current(config)
         return result
 
     async def get_capacity(self, action_context: ActionContext) -> dict:

@@ -708,7 +708,7 @@ async def test_reuse_recreates_when_backend_session_dead(logger):
     assert backend.stopped_sessions == 1
 
 
-# ── _assert_session_compatible across _COMPAT_FIELDS ────────────────────
+# ── Backend environment compatibility on reuse ───────────────────────
 
 
 @pytest.mark.anyio
@@ -723,7 +723,7 @@ async def test_reuse_recreates_when_backend_session_dead(logger):
     ],
 )
 async def test_incompatible_reuse_raises_conflict(logger, field, changed):
-    """Reusing a session_id with a differing _COMPAT_FIELD raises conflict."""
+    """Reusing an ID with a different immutable environment raises a conflict."""
     backend = FakeBackend(logger)
     with mock.patch("os.getenv", return_value=""):
         runtime = BoxRuntime(logger, backends=[backend])

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import collections
 import contextlib
+import copy
 import dataclasses
 import datetime as dt
 import hashlib
@@ -446,7 +447,8 @@ class BoxRuntime:
         self._provider_failures = 0
         self._provider_open_until = 0.0
         self._provider_retries = 0
-        self._configure_queue(limits, self.max_sessions)
+        self.max_units: int
+        self._capacity.configure(limits, self.max_sessions)
         # Keep the operator's explicit ceilings separate from Core's INIT
         # payload. Each connecting Core sends a full set of its own defaults.
         self._opensandbox_ceilings = {
@@ -675,7 +677,8 @@ class BoxRuntime:
 
     async def initialize(self):
         # Apply configuration from env var to all backends
-        self._apply_config_to_backends(self._box_config)
+        self._providers.validate_config(self._box_config)
+        self._providers.configure(self._box_config)
         self._warn_legacy_shared_workspace_once()
 
         self._backend = await self._select_backend()
@@ -726,6 +729,8 @@ class BoxRuntime:
                 "Box instance_id is fixed at startup; configure it before launching the runtime"
             )
         previous_admission_policy = self._admission_policy
+        previous_config = self._box_config
+        previous_default = self._providers.default_target()
         sanitized_incoming = self._sanitize_box_config(config)
         candidate_config = dict(self._box_config)
         candidate_config.update(sanitized_incoming)
@@ -832,11 +837,16 @@ class BoxRuntime:
             raise ValueError(
                 "Changing workspace storage requires restarting Box Runtime"
             )
+        self._providers.validate_config(sanitized_incoming)
+        self._capacity.configure(limits, max_sessions)
+        self._providers.configure(sanitized_incoming, previous=previous_config)
         self._storage = provider
         self._storage_initialized = True
-        self._box_config = candidate_config
+        # Identical INIT refreshes share the same configuration identity.
+        # A switch away and back must still invalidate pending probes.
+        if candidate_config != previous_config:
+            self._box_config = candidate_config
         self.max_sessions = max_sessions
-        self._configure_queue(limits, max_sessions)
         self.max_managed_processes = max_managed_processes
         self.max_completed_processes = max_completed_processes
         self.max_admission_records = max_admission_records
@@ -845,7 +855,6 @@ class BoxRuntime:
         self.completed_process_retention_sec = completed_process_retention_sec
         self.max_artifact_cache_bytes = max_artifact_cache_bytes
         self.artifact_cache_ttl_sec = artifact_cache_ttl_sec
-        self._apply_config_to_backends(sanitized_incoming)
         self._refresh_admission_policy()
         if previous_admission_policy.required and not self._admission_policy.required:
             self._admission_policy = previous_admission_policy
@@ -858,14 +867,13 @@ class BoxRuntime:
         if self._managed_policy.retains_units and self._paused_session_ids:
             self._reaper_wakeup.set()
         self._warn_legacy_shared_workspace_once()
-        if not self._sessions:
-            self._backend = None
+        self._providers.invalidate_default(previous_default)
 
     def _sanitize_box_config(self, raw_config: dict) -> dict:
         """Warn and strip deprecated shared-filesystem and local-mount config keys."""
         if not isinstance(raw_config, dict):
             return {}
-        sanitized = dict(raw_config)
+        sanitized = copy.deepcopy(raw_config)
         idle = sanitized.get("managed_turn_idle_sec", 2)
         if type(idle) is not int or not -1 <= idle <= 300:
             raise ValueError(
@@ -1099,9 +1107,6 @@ class BoxRuntime:
         self, revocation: SandboxAdmissionRevocation
     ) -> dict:
         return await _admission(self).revoke_sandbox_admission_grant(revocation)
-
-    def _apply_config_to_backends(self, config: dict) -> None:
-        self._providers.configure(config)
 
     @property
     def artifact_cache(self) -> ArtifactCache | None:
@@ -1366,7 +1371,7 @@ class BoxRuntime:
                 perf.record("box.lock_wait", lock_start, outcome="cancelled")
             raise
         finally:
-            async with self._lock:
+            async with self._registry.finalizing():
                 if self._registry.finish_execution(session):
                     if not session.active_exec_count:
                         self._schedule_managed_pause(session)
@@ -1461,20 +1466,12 @@ class BoxRuntime:
         try:
             yield
         finally:
-            async with self._lock:
-                current = self._sessions.get(session_id)
-                if current is session:
-                    if touch:
-                        session.info.last_used_at = dt.datetime.now(_UTC)
-                    session.lease_count -= 1
-                    if schedule_pause and not session.lease_count:
-                        self._schedule_managed_pause(session)
-                elif (
-                    current is None
-                    and self._closing_sessions.get(session_id) is session
+            async with self._registry.finalizing():
+                if (
+                    self._registry.release_lease(session_id, session, touch=touch)
+                    and schedule_pause
                 ):
-                    # Release the old lease without touching or pausing a closing session.
-                    session.lease_count -= 1
+                    self._schedule_managed_pause(session)
 
     async def cleanup_run_files(
         self,
@@ -2101,9 +2098,6 @@ class BoxRuntime:
     def _occupied_session_slots(self) -> int:
         return self._capacity.occupied_slots()
 
-    def _configure_queue(self, limits, max_sessions):
-        return self._capacity.configure(limits, max_sessions)
-
     def _units_used(self, key=None):
         return self._capacity.units_used(key)
 
@@ -2340,7 +2334,7 @@ class BoxRuntime:
             )
             raise
         finally:
-            async with self._lock:
+            async with self._registry.finalizing():
                 if self._registry.finish_close(
                     runtime_session,
                     stopped=cleaned_up,
@@ -2370,9 +2364,6 @@ class BoxRuntime:
                 exc_info=not isinstance(exc, BoxError),
             )
             raise BoxError(f"Failed to clean up box session{label}: {exc}") from exc
-
-    def _assert_session_compatible(self, session: BoxSessionInfo, spec: BoxSpec):
-        return _acquisition(self)._assert_session_compatible(session, spec)
 
     async def _drain_managed_process_stderr(
         self, session_id: str, process_id: str, managed_process: _ManagedProcess

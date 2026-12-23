@@ -115,7 +115,7 @@ class CapacityManager:
 
     def units_used(self, key: WorkspaceKey | None = None) -> int:
         retained = self._runtime._managed_policy.retains_units
-        pending = 0
+        pending: int | None = 0
         if retained:
             recovery = self._runtime._managed_recovery
             pending = (
@@ -123,9 +123,9 @@ class CapacityManager:
                 if key is None
                 else recovery.pending_units_for(key)
             )
-            if pending is None:
-                # Unversioned receipts have no verifiable reservation size.
-                return self._runtime.max_units
+        if pending is None:
+            # Unversioned receipts have no verifiable reservation size.
+            return self._runtime.max_units
         return pending + sum(
             units
             for sid, (owner, units) in self._units.items()
@@ -193,25 +193,36 @@ class CapacityManager:
                 limits, name, default, minimum=minimum, maximum=65536
             )
 
-        self._runtime.max_units = setting("max_units", max_sessions, 0)
-        self._runtime.opensandbox_pause_ttl_sec = _bounded_runtime_limit(
+        max_units = setting("max_units", max_sessions, 0)
+        opensandbox_pause_ttl_sec = _bounded_runtime_limit(
             limits, "opensandbox_pause_ttl_sec", 120, minimum=0, maximum=3600
         )
-        self._runtime.file_ttl = _bounded_runtime_limit(
+        file_ttl = _bounded_runtime_limit(
             limits, "managed_workspace_ttl_sec", 3600, minimum=1, maximum=86400
         )
-        self._runtime.workspace_disk_mb = setting(
-            "workspace_disk_quota_mb", 40960, QUOTA_MB
-        )
-        self._runtime.node_disk_mb = _bounded_runtime_limit(
+        workspace_disk_mb = setting("workspace_disk_quota_mb", 40960, QUOTA_MB)
+        node_disk_mb = _bounded_runtime_limit(
             limits, "node_disk_quota_mb", 65536, minimum=QUOTA_MB, maximum=1048576
         )
-        self._runtime.create_limit = setting("create_concurrency", 8)
-        self._runtime.queue_timeout = setting("queue_wait_sec", 60)
-        self._runtime.reclaim_idle_sec = setting("reclaim_idle_sec", 30)
-        self._runtime.queue_length = setting("workspace_queue_length", 20)
-        self._runtime.provider_threshold = setting("provider_failure_threshold", 3)
-        self._runtime.provider_cooldown = setting("provider_cooldown_sec", 10)
+        create_limit = setting("create_concurrency", 8)
+        queue_timeout = setting("queue_wait_sec", 60)
+        reclaim_idle_sec = setting("reclaim_idle_sec", 30)
+        queue_length = setting("workspace_queue_length", 20)
+        provider_threshold = setting("provider_failure_threshold", 3)
+        provider_cooldown = setting("provider_cooldown_sec", 10)
+
+        # Do not expose a partial queue policy if a later limit is invalid.
+        self._runtime.max_units = max_units
+        self._runtime.opensandbox_pause_ttl_sec = opensandbox_pause_ttl_sec
+        self._runtime.file_ttl = file_ttl
+        self._runtime.workspace_disk_mb = workspace_disk_mb
+        self._runtime.node_disk_mb = node_disk_mb
+        self._runtime.create_limit = create_limit
+        self._runtime.queue_timeout = queue_timeout
+        self._runtime.reclaim_idle_sec = reclaim_idle_sec
+        self._runtime.queue_length = queue_length
+        self._runtime.provider_threshold = provider_threshold
+        self._runtime.provider_cooldown = provider_cooldown
 
     def _reclaim_paused_locked(self, shortage: int) -> asyncio.Task | None:
         # Wait for an in-flight cleanup before evicting another Workspace.

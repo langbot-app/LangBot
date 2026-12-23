@@ -625,3 +625,38 @@ async def test_pending_retry_does_not_double_count_workspace_or_global_slots(
         assert runtime._occupied_session_slots() == 1
     else:
         assert recovery.pending_count == 0
+
+
+@pytest.mark.parametrize("outcome", ["cancel", "probe_error"])
+async def test_last_hold_released_during_aborted_probe_pauses_compute(
+    cloud, monkeypatch, outcome
+):
+    generation = await _open(cloud)
+    rt = cloud.runtime
+    session = rt._sessions[cloud.sid]
+    session.liveness_checked_at = None
+    entered, finish = asyncio.Event(), asyncio.Event()
+
+    async def probe(info):
+        entered.set()
+        await finish.wait()
+        raise BoxError("probe interrupted")
+
+    monkeypatch.setattr(session.backend, "is_session_alive", probe)
+    next_acquire = cloud.spec.model_copy(update={"managed_turn_id": NEXT})
+    task = asyncio.create_task(rt.create_session(next_acquire, cloud.ctx))
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=3)
+        assert await _finish(cloud, generation)
+        cloud.pause.assert_not_awaited()
+        if outcome == "cancel":
+            task.cancel()
+        finish.set()
+        with pytest.raises(asyncio.CancelledError if outcome == "cancel" else BoxError):
+            await task
+        assert not session.lease_count
+        await _wait_paused(cloud)
+        assert rt.get_session(cloud.sid)["session_generation"] == generation
+    finally:
+        finish.set()
+        await asyncio.gather(task, return_exceptions=True)
