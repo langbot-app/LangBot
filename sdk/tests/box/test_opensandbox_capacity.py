@@ -86,8 +86,14 @@ async def cloud(account, tmp_path, monkeypatch, request):
 
     async def pause(i=0, **update):
         row = await acquire(i, **update)
+        sid = row["session_id"]
+        session = runtime._sessions[sid]
         await finish(row, i)
-        await wait_until(lambda: row["session_id"] in runtime._paused_session_ids)
+        # Pause is published before the outer session lock is released.
+        # A one-shot expiry sweep skips the session while that lock is held.
+        await wait_until(
+            lambda: sid in runtime._paused_session_ids and not session.lock.locked()
+        )
         return row
 
     try:

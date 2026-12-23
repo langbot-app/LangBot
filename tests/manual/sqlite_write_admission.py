@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 import sqlalchemy as sa
 from langbot.pkg.agent.runner.run_ledger_store import RunLedgerStore
-from langbot.pkg.box.binding import BoxRunContext
+from langbot.pkg.box.binding import BoxRunContext, run_context
 from tests.utils.box import make_binding
 from langbot.pkg.box.runner import RunnerBoxService
 from langbot.pkg.persistence.databases.sqlite import SQLiteDatabaseManager
