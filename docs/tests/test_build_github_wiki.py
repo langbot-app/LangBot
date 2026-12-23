@@ -83,6 +83,35 @@ description: "ignored"
                     self.assertIn(f"[{title}]({slug})", sidebar)
             self.assertEqual({path.name for path in output.iterdir()}, pages)
 
+    def test_build_resolves_directory_index_links(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for locale in wiki.LANGUAGES:
+                documents = {
+                    "insight/guide.mdx": (
+                        f"[Recipes](/{locale}/recipes)\n"
+                        "[Relative](../recipes/?mode=quick#setup)\n"
+                        "[Direct](../direct)\n"
+                    ),
+                    "recipes/index.mdx": "Recipe index\n",
+                    "direct.mdx": "Direct page\n",
+                    "direct/index.mdx": "Directory index\n",
+                }
+                for relative, content in documents.items():
+                    path = root / locale / relative
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(content, encoding="utf-8")
+
+            output = root / "out"
+            wiki.build(root, output)
+            for locale in wiki.LANGUAGES:
+                with self.subTest(locale=locale):
+                    guide = (output / f"{locale}-insight-guide.md").read_text(encoding="utf-8")
+                    self.assertIn(f"[Recipes]({locale}-recipes-index)", guide)
+                    self.assertIn(f"[Relative]({locale}-recipes-index?mode=quick#setup)", guide)
+                    self.assertIn(f"[Direct]({locale}-direct)", guide)
+                    self.assertTrue((output / f"{locale}-recipes-index.md").is_file())
+
     def test_sidebar_follows_docs_navigation_hierarchy(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
