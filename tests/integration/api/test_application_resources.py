@@ -33,7 +33,7 @@ async def resources(foundation):  # noqa: F811 - pytest resolves the imported fi
         get_available_requester_manifest_by_name=lambda name: SimpleNamespace(
             spec={'support_type': ['llm', 'text-embedding', 'rerank']}
         ),
-        llm_model_dict={},
+        runtime_llm_models_for_workspace=AsyncMock(return_value={}),
     )
     for family in ('llm', 'embedding', 'rerank'):
         setattr(ap.model_mgr, f'load_{family}_model_with_provider', AsyncMock())

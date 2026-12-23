@@ -190,7 +190,7 @@ async def tenant_services(tmp_path):
         ),
         model_mgr=SimpleNamespace(
             provider_dict={'provider-a': runtime_provider_a, 'provider-b': runtime_provider_b},
-            llm_models=[],
+            runtime_llm_models_for_workspace=AsyncMock(return_value={}),
             embedding_models=[],
             rerank_models=[],
             load_provider=AsyncMock(),

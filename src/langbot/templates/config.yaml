@@ -125,6 +125,9 @@ system:
     recovery_key: ''
     allow_modify_login_info: true
     disabled_adapters: []
+    model_cache:
+        # Cloud Runtime only. Self-hosted instances preload all models.
+        max_workspaces: 1000
     blocking_executor:
         # All asyncio.to_thread work shares this process-wide bounded pool.
         # Both running threads and queued calls are capped to prevent tenant
