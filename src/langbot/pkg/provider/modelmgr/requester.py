@@ -3,6 +3,7 @@ from __future__ import annotations
 from contextlib import aclosing
 
 import abc
+import importlib.util
 import asyncio
 import typing
 import time
@@ -681,6 +682,14 @@ class ProviderAPIRequester(metaclass=abc.ABCMeta):
     default_config: dict[str, typing.Any] = {}
 
     requester_cfg: dict[str, typing.Any] = {}
+
+    # Top-level modules from optional extras this requester imports lazily.
+    # Deployments without them (Cloud, slim images) cannot run the requester.
+    required_modules: tuple[str, ...] = ()
+
+    @classmethod
+    def is_available(cls) -> bool:
+        return all(importlib.util.find_spec(module) is not None for module in cls.required_modules)
 
     def __init__(self, ap: app.Application, config: dict[str, typing.Any]):
         self.ap = ap

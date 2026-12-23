@@ -25,6 +25,7 @@ async def resources(foundation):  # noqa: F811 - pytest resolves the imported fi
     api, ap, engine = foundation
     runtime_provider = SimpleNamespace(provider_entity=SimpleNamespace(requester='test-requester'))
     ap.model_mgr = SimpleNamespace(
+        is_requester_available=lambda name: True,
         load_provider=AsyncMock(return_value=runtime_provider),
         cache_provider=AsyncMock(),
         reload_provider=AsyncMock(),

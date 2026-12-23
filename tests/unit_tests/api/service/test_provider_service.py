@@ -279,7 +279,7 @@ class TestModelProviderServiceCreateProvider:
         # Setup
         ap = SimpleNamespace()
         ap.persistence_mgr = SimpleNamespace()
-        ap.model_mgr = SimpleNamespace()
+        ap.model_mgr = SimpleNamespace(is_requester_available=lambda name: True)
         ap.model_mgr.provider_dict = {}
 
         # Mock load_provider to return runtime provider
@@ -349,7 +349,7 @@ class TestModelProviderServiceCreateProvider:
         # Setup
         ap = SimpleNamespace()
         ap.persistence_mgr = SimpleNamespace()
-        ap.model_mgr = SimpleNamespace()
+        ap.model_mgr = SimpleNamespace(is_requester_available=lambda name: True)
         ap.model_mgr.provider_dict = {}
 
         runtime_provider = Mock()
@@ -386,7 +386,7 @@ class TestModelProviderServiceUpdateProvider:
         # Setup
         ap = SimpleNamespace()
         ap.persistence_mgr = SimpleNamespace()
-        ap.model_mgr = SimpleNamespace()
+        ap.model_mgr = SimpleNamespace(is_requester_available=lambda name: True)
         ap.model_mgr.reload_provider = AsyncMock()
 
         ap.persistence_mgr.execute_async = AsyncMock()
@@ -440,7 +440,7 @@ class TestModelProviderServiceUpdateProvider:
         # Setup
         ap = SimpleNamespace()
         ap.persistence_mgr = SimpleNamespace()
-        ap.model_mgr = SimpleNamespace()
+        ap.model_mgr = SimpleNamespace(is_requester_available=lambda name: True)
         ap.model_mgr.reload_provider = AsyncMock()
 
         ap.persistence_mgr.execute_async = AsyncMock()
@@ -605,7 +605,7 @@ class TestModelProviderServiceFindOrCreateProvider:
         # Setup
         ap = SimpleNamespace()
         ap.persistence_mgr = SimpleNamespace()
-        ap.model_mgr = SimpleNamespace()
+        ap.model_mgr = SimpleNamespace(is_requester_available=lambda name: True)
         ap.model_mgr.provider_dict = {}
 
         runtime_provider = Mock()
@@ -639,7 +639,7 @@ class TestModelProviderServiceFindOrCreateProvider:
         # Setup
         ap = SimpleNamespace()
         ap.persistence_mgr = SimpleNamespace()
-        ap.model_mgr = SimpleNamespace()
+        ap.model_mgr = SimpleNamespace(is_requester_available=lambda name: True)
         ap.model_mgr.provider_dict = {}
 
         runtime_provider = Mock()
@@ -679,7 +679,7 @@ class TestModelProviderServiceUpdateSpaceModelProviderApiKeys:
         # Setup
         ap = SimpleNamespace()
         ap.persistence_mgr = SimpleNamespace()
-        ap.model_mgr = SimpleNamespace()
+        ap.model_mgr = SimpleNamespace(is_requester_available=lambda name: True)
         ap.model_mgr.reload_provider = AsyncMock()
 
         ap.persistence_mgr.execute_async = AsyncMock()
@@ -729,7 +729,7 @@ class TestModelProviderServiceScanProviderModels:
         # Setup
         ap = SimpleNamespace()
         ap.persistence_mgr = SimpleNamespace()
-        ap.model_mgr = SimpleNamespace()
+        ap.model_mgr = SimpleNamespace(is_requester_available=lambda name: True)
         ap.llm_model_service = SimpleNamespace()
         ap.embedding_models_service = SimpleNamespace()
 
@@ -785,7 +785,7 @@ class TestModelProviderServiceScanProviderModels:
         # Setup
         ap = SimpleNamespace()
         ap.persistence_mgr = SimpleNamespace()
-        ap.model_mgr = SimpleNamespace()
+        ap.model_mgr = SimpleNamespace(is_requester_available=lambda name: True)
         ap.llm_model_service = SimpleNamespace()
         ap.embedding_models_service = SimpleNamespace()
 
@@ -837,7 +837,7 @@ class TestModelProviderServiceScanProviderModels:
         """Rerank scan results use the rerank service when computing already_added."""
         ap = SimpleNamespace()
         ap.persistence_mgr = SimpleNamespace()
-        ap.model_mgr = SimpleNamespace()
+        ap.model_mgr = SimpleNamespace(is_requester_available=lambda name: True)
         ap.llm_model_service = SimpleNamespace()
         ap.embedding_models_service = SimpleNamespace()
         ap.rerank_models_service = SimpleNamespace()
@@ -876,7 +876,7 @@ class TestModelProviderServiceScanProviderModels:
         # Setup
         ap = SimpleNamespace()
         ap.persistence_mgr = SimpleNamespace()
-        ap.model_mgr = SimpleNamespace()
+        ap.model_mgr = SimpleNamespace(is_requester_available=lambda name: True)
 
         provider = _create_mock_provider(provider_uuid='no-scan-uuid')
 
@@ -911,7 +911,7 @@ class TestModelProviderServiceScanProviderModels:
         # Setup
         ap = SimpleNamespace()
         ap.persistence_mgr = SimpleNamespace()
-        ap.model_mgr = SimpleNamespace()
+        ap.model_mgr = SimpleNamespace(is_requester_available=lambda name: True)
         ap.llm_model_service = SimpleNamespace()
         ap.embedding_models_service = SimpleNamespace()
 

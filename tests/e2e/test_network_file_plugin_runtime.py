@@ -423,11 +423,13 @@ def runner_langbot_process(runner_e2e_config_path, runner_e2e_port, runner_e2e_t
                         raise
 
         def stop_core(self):
-            if self.process is None:
+            leader = self.process
+            if leader is None:
                 return
             sessions = []
             try:
-                if self.token and self.is_running():
+                assert leader.poll() is None, f'Core exited before shutdown checks: {leader.returncode}'
+                if self.token:
                     with httpx.Client(base_url=f'http://127.0.0.1:{self.port}', trust_env=False, timeout=15) as client:
                         sessions = _data(
                             client.get('/api/v1/box/sessions', headers={'Authorization': f'Bearer {self.token}'})
@@ -435,22 +437,11 @@ def runner_langbot_process(runner_e2e_config_path, runner_e2e_port, runner_e2e_t
                     assert len(sessions) <= box_config['limits']['max_sessions'], sessions
                     for info in sessions:
                         _provider_presence(info, True, self.e2b_config)
+                assert leader.poll() is None, f'Core exited during shutdown checks: {leader.returncode}'
             finally:
-                if self.process.poll() is None:
-                    # Signal Core alone so it can SHUTDOWN its live stdio Box child.
-                    self.process.terminate()
-                    try:
-                        self.process.wait(timeout=30)
-                    except subprocess.TimeoutExpired:
-                        super().stop()
-                        raise AssertionError('Core did not complete graceful shutdown in 30 seconds')
-                for stream in (self._stdout_file, self._stderr_file):
-                    if stream:
-                        stream.close()
-                self._stdout_file = self._stderr_file = None
-                self._stdout_data = self._stdout_path.read_bytes()
-                self._stderr_data = self._stderr_path.read_bytes()
-                self.process = None
+                graceful = super().stop(timeout=30)
+            assert graceful, 'Core did not complete graceful shutdown in 30 seconds'
+            assert leader.returncode == 0, f'Core failed during shutdown: {leader.returncode}'
             for info in sessions:
                 _provider_presence(info, False, self.e2b_config)
             print(json.dumps({'event': 'core_stopped', 'sessions_removed': len(sessions)}), flush=True)

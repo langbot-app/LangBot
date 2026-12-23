@@ -80,25 +80,26 @@ async def test_text_rejects_control_characters_beyond_returned_slice(offset):
 async def test_large_text_read_keeps_event_loop_responsive():
     content = b'line\t1\r\n' * (9 * 1024 * 1024 // 8)
     loop = asyncio.get_running_loop()
-    ticks = []
-    done = False
+    # A fast host can finish this read in under 20 ms. Sample often enough
+    # that the timer itself does not consume most of the allowed gap.
+    interval = 0.001
 
-    async def heartbeat():
+    def heartbeat():
+        nonlocal timer
         ticks.append(loop.time())
-        while not done:
-            await asyncio.sleep(0.005)
-            ticks.append(loop.time())
+        timer = loop.call_later(interval, heartbeat)
 
-    task = asyncio.create_task(heartbeat())
-    await asyncio.sleep(0)
-    start = loop.time()
+    ticks = [loop.time()]
+    timer = loop.call_later(interval, heartbeat)
     try:
         elements = await read_artifact_content(content, _META, max_chars=8192)
-        duration = loop.time() - start
+        # Include both edges of the read. Even a fully blocked loop produces
+        # one gap spanning the entire read, without adding time after return.
+        ticks.append(loop.time())
     finally:
-        done = True
-        await task  # Include the first tick after the read returns.
+        timer.cancel()
 
+    duration = ticks[-1] - ticks[0]
     longest_gap = max(b - a for a, b in pairwise(ticks))
     assert longest_gap < duration * 0.6, f'{longest_gap=:.4f}s, {duration=:.4f}s'
     result = _text(elements)
