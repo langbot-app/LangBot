@@ -49,6 +49,9 @@ def _open_fence(text: str) -> str | None:
         if not stripped.startswith(_FENCE):
             continue
         if info is None:
+            if stripped.endswith(_FENCE) and stripped.strip('`'):
+                # A one-line block such as ```pip install langbot``` opens and closes on this line.
+                continue
             info = stripped[len(_FENCE) :].strip()
         elif stripped == _FENCE or stripped.rstrip('`') == '':
             info = None
