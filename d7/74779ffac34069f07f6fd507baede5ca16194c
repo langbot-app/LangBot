@@ -1,0 +1,22 @@
+tests/unit_tests/storage/test_artifact_reader.py
+  s_e34f9e031ec474::t_515ba6f6c33bf2 83-85,87-88,90,92-93,96-98,100,102
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "d774779ffac34069f07f6fd507baede5ca16194c",
+  "prompts": {},
+  "sessions": {
+    "s_e34f9e031ec474": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28d04-eff2-7f73-a005-c8500ede84c2",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_515ba6f6c33bf2": 34
+  }
+}
