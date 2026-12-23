@@ -649,19 +649,13 @@ done
         if self._runtime.admission_required:
             await self._runtime.require_sandbox_admission(action_context)
         async with self._runtime._lock:
-            session = self._runtime._sessions.get(session_id)
-            if (
-                session is None
-                or session.closing
-                or (
-                    expected_session_generation is not None
-                    and session.info.session_generation != expected_session_generation
-                )
-            ):
+            session = self._runtime._registry.lease(
+                session_id, expected_session_generation
+            )
+            if session is None:
                 if expected_session_generation is not None:
                     return  # The old incarnation is gone; never clean its replacement.
                 raise BoxSessionNotFoundError(f"session {session_id} not found")
-            session.lease_count += 1
         async with self._runtime._session_lease(session, session_id):
             async with session.lock:
                 if (
@@ -758,7 +752,7 @@ done
         if (
             self._runtime._managed_files
             and session.recovery_owner
-            and session.info.backend_name == "opensandbox"
+            and session.backend.managed_lifecycle.uses_file_pool
         ):
             await run_blocking_with_backpressure(
                 self._runtime._managed_files.touch, session.recovery_owner
@@ -784,17 +778,11 @@ done
         if self._runtime.admission_required:
             await self._runtime.require_sandbox_admission(action_context)
         async with self._runtime._lock:
-            session = self._runtime._sessions.get(session_id)
-            if (
-                session is None
-                or session.closing
-                or (
-                    expected_session_generation is not None
-                    and session.info.session_generation != expected_session_generation
-                )
-            ):
+            session = self._runtime._registry.lease(
+                session_id, expected_session_generation
+            )
+            if session is None:
                 raise BoxSessionNotFoundError(f"session {session_id} not found")
-            session.lease_count += 1
         async with self._runtime._session_lease(session, session_id, touch=True):
             try:
                 async with session.lock:
@@ -858,7 +846,7 @@ done
         await self._runtime.require_sandbox_admission(context)
         if (
             not self._runtime._managed_files
-            or not self._runtime._managed_opensandbox
+            or not self._runtime._managed_policy.uses_file_pool
             or not self._runtime._can_cleanup_orphans
         ):
             raise BoxValidationError("managed_workspace_unavailable")

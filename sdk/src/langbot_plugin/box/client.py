@@ -28,6 +28,10 @@ from .protocol import (
     CAP_FILE_CHUNK_256K,
     CAP_FILE_CHUNK_BINARY,
     CAP_MANAGED_TURN_RELEASE,
+    CAP_MANAGED_TURN_LEASE,
+    CAP_MANAGED_PROCESS_GENERATION,
+    CAP_CONDITIONAL_DELETE,
+    CAP_FILE_OPERATION,
     MIN_BOX_PROTOCOL_VERSION,
     NETWORK_WORKSPACE_REQUIREMENTS,
     parse_init_negotiation,
@@ -45,6 +49,7 @@ from .errors import (
 from .models import (
     BoxArtifactDescriptor,
     BoxExecutionResult,
+    BoxFileOperationResult,
     BoxExecutionStatus,
     BoxManagedProcessInfo,
     BoxManagedProcessSpec,
@@ -118,6 +123,13 @@ class BoxRuntimeClient(abc.ABC):
         self, session_id: str, action_context: ActionContext | None = None
     ) -> None: ...
 
+    async def delete_session_generation(
+        self, session_id: str, generation: str, *, action_context: ActionContext
+    ) -> None:
+        raise BoxRuntimeCompatibilityError(
+            "Conditional session deletion is unavailable"
+        )
+
     @abc.abstractmethod
     async def create_session(
         self, spec: BoxSpec, action_context: ActionContext | None = None
@@ -129,6 +141,8 @@ class BoxRuntimeClient(abc.ABC):
         session_id: str,
         spec: BoxManagedProcessSpec,
         action_context: ActionContext | None = None,
+        *,
+        expected_session_generation: str | None = None,
     ) -> BoxManagedProcessInfo: ...
 
     @abc.abstractmethod
@@ -137,6 +151,8 @@ class BoxRuntimeClient(abc.ABC):
         session_id: str,
         process_id: str = "default",
         action_context: ActionContext | None = None,
+        *,
+        expected_session_generation: str | None = None,
     ) -> BoxManagedProcessInfo: ...
 
     @abc.abstractmethod
@@ -145,6 +161,8 @@ class BoxRuntimeClient(abc.ABC):
         session_id: str,
         process_id: str = "default",
         action_context: ActionContext | None = None,
+        *,
+        expected_session_generation: str | None = None,
     ) -> None: ...
 
     @abc.abstractmethod
@@ -238,6 +256,7 @@ def _exec_rpc_timeout(spec: BoxSpec, override: float | None) -> float:
 class ActionRPCBoxClient(BoxRuntimeClient):
     """Client that talks to BoxRuntime via the action RPC protocol."""
 
+    supports_managed_process_generation = True
     supports_juicefs_workspace = True
     supports_workspace_probes = True
 
@@ -269,6 +288,7 @@ class ActionRPCBoxClient(BoxRuntimeClient):
     ) -> dict[str, Any]:
         if action in {
             LangBotToBoxAction.EXEC,
+            LangBotToBoxAction.FILE_OPERATION,
             LangBotToBoxAction.CREATE_SESSION,
         }:
             data = {
@@ -286,6 +306,7 @@ class ActionRPCBoxClient(BoxRuntimeClient):
                 cancel_peer_on_cancel=action
                 in {
                     LangBotToBoxAction.EXEC,
+                    LangBotToBoxAction.FILE_OPERATION,
                     LangBotToBoxAction.UPLOAD_FILE,
                     LangBotToBoxAction.DOWNLOAD_FILE,
                     LangBotToBoxAction.PREPARE_ARTIFACT,
@@ -308,6 +329,7 @@ class ActionRPCBoxClient(BoxRuntimeClient):
         ) as exc:
             if action in {
                 LangBotToBoxAction.EXEC,
+                LangBotToBoxAction.FILE_OPERATION,
                 LangBotToBoxAction.CREATE_SESSION,
                 LangBotToBoxAction.START_MANAGED_PROCESS,
             }:
@@ -345,6 +367,21 @@ class ActionRPCBoxClient(BoxRuntimeClient):
             stderr=data.get("stderr", ""),
             duration_ms=data["duration_ms"],
         )
+
+    async def execute_file_operation(
+        self, spec: BoxSpec, action_context: ActionContext
+    ) -> BoxFileOperationResult:
+        if CAP_FILE_OPERATION not in self.capabilities:
+            raise BoxRuntimeCompatibilityError(
+                "Structured file results are unavailable"
+            )
+        data = await self._call(
+            LangBotToBoxAction.FILE_OPERATION,
+            spec.model_dump(mode="json"),
+            timeout=_exec_rpc_timeout(spec, None),
+            action_context=action_context,
+        )
+        return BoxFileOperationResult.model_validate(data)
 
     async def _cleanup_file_transfer(self, file_key, action_context, *, local):
         async def cleanup():
@@ -581,16 +618,64 @@ class ActionRPCBoxClient(BoxRuntimeClient):
             action_context=action_context,
         )
 
+    async def delete_session_generation(
+        self, session_id: str, generation: str, *, action_context: ActionContext
+    ) -> None:
+        # A legacy DELETE_SESSION ignores extra fields. Never send it as fallback.
+        if CAP_CONDITIONAL_DELETE not in self.capabilities:
+            raise BoxRuntimeCompatibilityError(
+                "Conditional session deletion is unavailable"
+            )
+        await self._call(
+            LangBotToBoxAction.DELETE_SESSION_GENERATION,
+            {"session_id": session_id, "expected_session_generation": generation},
+            timeout=30.0,
+            action_context=action_context,
+        )
+
+    async def renew_managed_turn(
+        self,
+        session_id: str,
+        generation: str,
+        turn_id: str,
+        action_context: ActionContext,
+        *,
+        managed_turn_lease_sec: int,
+    ) -> bool:
+        if CAP_MANAGED_TURN_LEASE not in self.capabilities:
+            raise BoxRuntimeCompatibilityError("Turn renewal is unavailable")
+        result = await self._call(
+            LangBotToBoxAction.RENEW_MANAGED_TURN,
+            {
+                "session_id": session_id,
+                "session_generation": generation,
+                "turn_id": turn_id,
+                "managed_turn_lease_sec": managed_turn_lease_sec,
+            },
+            timeout=10.0,
+            action_context=action_context,
+        )
+        return result["renewed"] is True
+
     async def retain_managed_turn(
         self,
         session_id: str,
         generation: str,
         turn_id: str,
         action_context: ActionContext,
+        *,
+        managed_turn_lease_sec: int | None = None,
     ) -> bool:
+        ttl = {}
+        if (
+            managed_turn_lease_sec is not None
+            and CAP_MANAGED_TURN_LEASE in self.capabilities
+        ):
+            ttl["managed_turn_lease_sec"] = managed_turn_lease_sec
         result = await self._call(
             LangBotToBoxAction.RETAIN_MANAGED_TURN,
             {
+                **ttl,
                 "session_id": session_id,
                 "session_generation": generation,
                 "turn_id": turn_id,
@@ -742,7 +827,11 @@ class ActionRPCBoxClient(BoxRuntimeClient):
         )
 
     async def create_session(
-        self, spec: BoxSpec, action_context: ActionContext | None = None
+        self,
+        spec: BoxSpec,
+        action_context: ActionContext | None = None,
+        *,
+        managed_turn_lease_sec: int | None = None,
     ) -> dict:
         data = spec.model_dump(mode="json")
         if spec.recover_from_generation is not None:
@@ -750,6 +839,11 @@ class ActionRPCBoxClient(BoxRuntimeClient):
         # Older peers reject unknown spec fields; only an opted-in create carries this ID.
         if spec.managed_turn_id and CAP_MANAGED_TURN_RELEASE in self.capabilities:
             data["managed_turn_id"] = spec.managed_turn_id
+            if (
+                managed_turn_lease_sec is not None
+                and CAP_MANAGED_TURN_LEASE in self.capabilities
+            ):
+                data["managed_turn_lease_sec"] = managed_turn_lease_sec
         if spec.durable_turn_id:
             data["durable_turn_id"] = spec.durable_turn_id
         return await self._call(
@@ -760,15 +854,30 @@ class ActionRPCBoxClient(BoxRuntimeClient):
             action_context=action_context,
         )
 
+    def _process_guard(self, generation: str | None) -> dict[str, str]:
+        if generation is None:
+            return {}
+        if CAP_MANAGED_PROCESS_GENERATION not in self.capabilities:
+            raise BoxRuntimeCompatibilityError(
+                "Managed process session generation unavailable"
+            )
+        return {"expected_session_generation": generation}
+
     async def start_managed_process(
         self,
         session_id: str,
         spec: BoxManagedProcessSpec,
         action_context: ActionContext | None = None,
+        *,
+        expected_session_generation: str | None = None,
     ) -> BoxManagedProcessInfo:
         data = await self._call(
             LangBotToBoxAction.START_MANAGED_PROCESS,
-            {"session_id": session_id, "spec": spec.model_dump(mode="json")},
+            {
+                "session_id": session_id,
+                "spec": spec.model_dump(mode="json"),
+                **self._process_guard(expected_session_generation),
+            },
             # Starting a managed process can involve a cold dependency bootstrap
             # (e.g. `uvx <pkg>` downloading the package + interpreter on first
             # run), which easily exceeds the default 15s action timeout and
@@ -784,12 +893,15 @@ class ActionRPCBoxClient(BoxRuntimeClient):
         session_id: str,
         process_id: str = "default",
         action_context: ActionContext | None = None,
+        *,
+        expected_session_generation: str | None = None,
     ) -> BoxManagedProcessInfo:
         data = await self._call(
             LangBotToBoxAction.GET_MANAGED_PROCESS,
             {
                 "session_id": session_id,
                 "process_id": process_id,
+                **self._process_guard(expected_session_generation),
             },
             action_context=action_context,
         )
@@ -800,12 +912,15 @@ class ActionRPCBoxClient(BoxRuntimeClient):
         session_id: str,
         process_id: str = "default",
         action_context: ActionContext | None = None,
+        *,
+        expected_session_generation: str | None = None,
     ) -> None:
         await self._call(
             LangBotToBoxAction.STOP_MANAGED_PROCESS,
             {
                 "session_id": session_id,
                 "process_id": process_id,
+                **self._process_guard(expected_session_generation),
             },
             timeout=30.0,
             action_context=action_context,

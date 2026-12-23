@@ -154,6 +154,9 @@ def mock_runtime():
     runtime.get_sessions_for_workspace = mock.MagicMock(
         return_value=[{"session_id": "s1"}]
     )
+    runtime.session_ids_for_workspace.side_effect = lambda ctx: [
+        item["session_id"] for item in runtime.get_sessions_for_workspace(ctx)
+    ]
     runtime.delete_session = mock.AsyncMock()
     runtime.start_managed_process = mock.AsyncMock(
         return_value={"process_id": "default", "status": "running"}
@@ -1007,12 +1010,18 @@ async def test_init(handler, mock_runtime):
         "protocol_version": 1,
         "capabilities": [
             "artifact_cache_preflight",
+            "conditional_session_delete",
             "directory_archive",
             "durable_workspace_checkpoints",
             "managed_e2b_pause_reconcile",
+            "managed_process_generation",
             "structured_box_error",
+            "structured_file_operation",
             "timeout_retirement_recovery",
         ],
+        "conditional_session_delete": True,
+        "managed_process_generation": True,
+        "structured_file_operation": True,
         "network_workspace": False,
         "directory_archive": True,
         "artifact_cache_preflight": True,
@@ -1965,3 +1974,69 @@ async def test_exec_wraps_raised_and_returned_errors(handler, mock_runtime):
     response = await _invoke(handler, LangBotToBoxAction.EXEC, _spec_data())
     assert response.message == "BoxSessionRetiredByTimeoutError: gone"
     assert response.data["box_error"]["details"] == {"retired_generation": "g1"}
+
+
+def test_all_box_actions_declare_admission_boundary():
+    # These reads have their own status policies. Transfer disposal must
+    # remain possible after an expired grant.
+    assert {action.value for action in LangBotToBoxAction} - (
+        BoxServerHandler._SANDBOX_ACTIONS | BoxServerHandler._HOST_CONTROL_ACTIONS
+    ) == {
+        LangBotToBoxAction.DELETE_FILE_TRANSFER.value,
+        LangBotToBoxAction.STATUS.value,
+        LangBotToBoxAction.GET_STORAGE_ANALYSIS.value,
+    }
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        LangBotToBoxAction.DELETE_SESSION_GENERATION,
+        LangBotToBoxAction.FILE_OPERATION,
+        LangBotToBoxAction.RENEW_MANAGED_TURN,
+    ],
+)
+async def test_admission_before_new_tenant_actions(handler, mock_runtime, action):
+    mock_runtime.admission_required = True
+    mock_runtime.require_sandbox_admission = mock.AsyncMock(
+        side_effect=BoxSessionNotFoundError("no grant")
+    )
+    handler._generation_fence.activate = mock.AsyncMock()
+    response = await _invoke(handler, action, {})
+    assert response.code != 0 and "no grant" in response.message
+    handler._generation_fence.activate.assert_not_awaited()
+
+
+async def test_structured_file_operation_requires_generation_and_preserves_utf8(
+    handler, mock_runtime
+):
+    import json
+
+    record = {
+        "ok": True,
+        "content": "中" * 680,
+        "session_id": _physical_session_id("s1"),
+    }
+    mock_runtime.execute.return_value = BoxExecutionResult(
+        session_id=_physical_session_id("s1"),
+        backend_name="host",
+        status=BoxExecutionStatus.COMPLETED,
+        exit_code=0,
+        stdout=json.dumps(record),
+        duration_ms=2,
+    )
+    action = LangBotToBoxAction.FILE_OPERATION
+    invalid = await _invoke(handler, action, _spec_data())
+    assert invalid.code != 0
+    mock_runtime.execute.assert_not_awaited()
+    response = await _invoke(
+        handler, action, {**_spec_data(), "expected_session_generation": "g1"}
+    )
+    assert response.code == 0
+    assert response.data["session_id"] == "s1"
+    assert response.data["file_result"] == record and "stdout" not in response.data
+    mock_runtime.execute.return_value.stdout = '{"ok": true, "content":'
+    incomplete = await _invoke(
+        handler, action, {**_spec_data(), "expected_session_generation": "g1"}
+    )
+    assert not incomplete.data["file_result"]["ok"]

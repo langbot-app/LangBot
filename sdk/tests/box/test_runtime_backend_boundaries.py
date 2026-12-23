@@ -5,6 +5,7 @@ import asyncio
 import logging
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Literal, get_args, get_origin
 from unittest.mock import Mock
 
 import pytest
@@ -16,16 +17,23 @@ from langbot_plugin.box.backend import (
 )
 from langbot_plugin.box.e2b_backend import E2BSandboxBackend
 from langbot_plugin.box.host_backend import HostProcessBackend
+from langbot_plugin.box.models import BoxSpec
 from langbot_plugin.box.nsjail_backend import NsjailBackend
 from langbot_plugin.box.opensandbox_backend import OpenSandboxBackend
 from langbot_plugin.box.runtime import BoxRuntime
 
 BOX = Path(__file__).parents[2] / "src/langbot_plugin/box"
 RUNTIME_MODULES = (
+    "capacity.py",
     "runtime_admission.py",
     "durable_workspaces.py",
     "managed_e2b_lifecycle.py",
+    "managed_recovery.py",
+    "usage.py",
     "usage_checkpoint.py",
+    "workspace_binding.py",
+    "session_registry.py",
+    "turn_holds.py",
     "session_acquisition.py",
     "runtime_files.py",
     "runtime_processes.py",
@@ -40,7 +48,12 @@ CONCRETE = {
     "E2BSandboxBackend",
     "OpenSandboxBackend",
 }
-BACKEND_NAMES = {"docker", "nsjail", "host", "e2b"}
+BACKEND_NAMES = {
+    name
+    for variant in get_args(BoxSpec.model_fields["backend"].annotation)
+    if get_origin(variant) is Literal
+    for name in get_args(variant)
+}
 
 
 def _symbol(node):
@@ -52,10 +65,9 @@ def _symbol(node):
 
 
 def _backend_name(node):
-    return (
-        isinstance(node, ast.Attribute)
-        and node.attr == "name"
-        and _symbol(node.value).endswith("backend")
+    return isinstance(node, ast.Attribute) and (
+        node.attr == "backend_name"
+        or (node.attr == "name" and _symbol(node.value).endswith("backend"))
     )
 
 
@@ -108,6 +120,15 @@ def _violations(source):
 @pytest.mark.parametrize("module", RUNTIME_MODULES)
 def test_runtime_uses_backend_capabilities(module):
     assert list(_violations((BOX / module).read_text(encoding="utf-8"))) == []
+
+
+def test_all_wire_backend_names_guard_dispatch():
+    assert {"e2b", "opensandbox", "docker", "nsjail", "host"} <= BACKEND_NAMES
+    for name in BACKEND_NAMES:
+        for target in ("resume.info.backend_name", "existing.backend.name"):
+            assert list(_violations(f"{target} == {name!r}")) == [
+                (1, "backend name dispatch")
+            ]
 
 
 @pytest.mark.parametrize("backend", sorted(CONCRETE))

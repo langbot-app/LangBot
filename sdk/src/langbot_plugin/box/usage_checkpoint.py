@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 
+from ..runtime.bounded_executor import run_blocking_cleanup
 from . import runtime
 from .errors import BoxValidationError
 
@@ -9,6 +10,19 @@ from .errors import BoxValidationError
 class UsageCheckpointCoordinator:
     def __init__(self, owner: runtime.BoxRuntime) -> None:
         self._runtime = owner
+
+    async def recover_confirmed_windows(self) -> None:
+        """Run once under the Box identity lock, before any new allocations."""
+        recovered, invalid = await run_blocking_cleanup(
+            self._runtime._usage_outbox.recover_confirmed
+        )
+        if recovered:
+            self._runtime.event_counts.add("checkpoint.recovered", recovered)
+        if invalid:
+            self._runtime.event_counts.add("checkpoint.corrupt", invalid)
+            self._runtime.logger.warning(
+                "Retained %d invalid compute windows for investigation", invalid
+            )
 
     async def finalize_usage(self) -> None:
         """Stop sessions and commit final windows while the control channel is still available."""

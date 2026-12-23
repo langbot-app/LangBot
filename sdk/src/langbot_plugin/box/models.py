@@ -811,6 +811,12 @@ class BoxExecutionResult(pydantic.BaseModel):
         return self.status == BoxExecutionStatus.COMPLETED and self.exit_code == 0
 
 
+class BoxFileOperationResult(BoxExecutionResult):
+    """The guest's response is separate from display-only stdout and stderr."""
+
+    file_result: dict | None = None
+
+
 class BoxCheckpointRequest(pydantic.BaseModel):
     model_config = pydantic.ConfigDict(extra="forbid", strict=True)
 

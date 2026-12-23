@@ -25,6 +25,7 @@ import asyncio
 import contextlib
 import datetime as dt
 import hmac
+import json
 import hashlib
 import logging
 import os
@@ -71,6 +72,10 @@ from .protocol import (
     CAP_FILE_CHUNK_256K,
     CAP_FILE_CHUNK_BINARY,
     CAP_MANAGED_TURN_RELEASE,
+    CAP_MANAGED_TURN_LEASE,
+    CAP_MANAGED_PROCESS_GENERATION,
+    CAP_CONDITIONAL_DELETE,
+    CAP_FILE_OPERATION,
     CAP_NETWORK_WORKSPACE,
     MIN_BOX_PROTOCOL_VERSION,
     build_init_capabilities,
@@ -94,6 +99,7 @@ from .security import (
     BOX_CONTROL_TOKEN_HEADER,
     BOX_INSTANCE_HEADER,
     BOX_PLACEMENT_GENERATION_HEADER,
+    BOX_SESSION_GENERATION_HEADER,
     BOX_TRUSTED_INSTANCE_ENV,
     BOX_WORKSPACE_HEADER,
     normalize_instance_uuid,
@@ -118,6 +124,17 @@ _APP_GENERATION_FENCE_KEY = "_box_generation_fence"
 
 def _result_to_dict(result: BoxExecutionResult) -> dict:
     return result.model_dump(mode="json")
+
+
+def _file_record(stdout: str) -> dict:
+    if len(stdout) <= 1_048_576:
+        try:
+            record = json.loads(stdout.rstrip().rsplit("\n", 1)[-1])
+            if isinstance(record, dict) and type(record.get("ok")) is bool:
+                return record
+        except (ValueError, RecursionError):
+            pass
+    return {"ok": False, "error": "Invalid or incomplete Box file result"}
 
 
 def _authenticate_host_request(
@@ -336,10 +353,9 @@ class BoxGenerationFence:
         current_prefix = session_namespace_prefix(current_context)
         workspace_prefix = workspace_session_namespace_prefix(current_context)
         stale_session_ids = [
-            str(session.get("session_id") or "")
-            for session in runtime.get_sessions_for_workspace(context)
-            if str(session.get("session_id") or "").startswith(workspace_prefix)
-            and not str(session.get("session_id") or "").startswith(current_prefix)
+            sid
+            for sid in runtime.session_ids_for_workspace(context)
+            if sid.startswith(workspace_prefix) and not sid.startswith(current_prefix)
         ]
         for session_id in stale_session_ids:
             try:
@@ -468,6 +484,9 @@ class BoxServerHandler(Handler):
             LangBotToBoxAction.CLEANUP_RUN_FILES.value,
             LangBotToBoxAction.PREPARE_ARTIFACT.value,
             LangBotToBoxAction.EXEC.value,
+            LangBotToBoxAction.FILE_OPERATION.value,
+            LangBotToBoxAction.DELETE_SESSION_GENERATION.value,
+            LangBotToBoxAction.RENEW_MANAGED_TURN.value,
             LangBotToBoxAction.CREATE_SESSION.value,
             LangBotToBoxAction.GET_SESSION.value,
             LangBotToBoxAction.GET_SESSIONS.value,
@@ -707,6 +726,15 @@ class BoxServerHandler(Handler):
 
         @self.action(LangBotToBoxAction.EXEC)
         async def exec_cmd(data: dict[str, Any]) -> ActionResponse:
+            return await execute(data, file_operation=False)
+
+        @self.action(LangBotToBoxAction.FILE_OPERATION)
+        async def file_operation(data: dict[str, Any]) -> ActionResponse:
+            return await execute(data, file_operation=True)
+
+        async def execute(
+            data: dict[str, Any], *, file_operation: bool
+        ) -> ActionResponse:
             started = time.perf_counter()
             validate_ms = 0.0
             runtime_ms = 0.0
@@ -715,6 +743,10 @@ class BoxServerHandler(Handler):
                 try:
                     context = self._action_context()
                     spec = BoxSpec.model_validate(data)
+                    if file_operation and not spec.expected_session_generation:
+                        raise ValueError(
+                            "File operations require a bound session generation"
+                        )
                     if not self._runtime.admission_required:
                         spec = spec.model_copy(
                             update={"session_id": self._session_id(spec.session_id)}
@@ -736,9 +768,11 @@ class BoxServerHandler(Handler):
                         )
                     return ActionResponse.error(f"BoxValidationError: {exc}")
                 response_started = time.perf_counter()
-                return ActionResponse.success(
-                    self._logical_session_data(_result_to_dict(result))
-                )
+                response = self._logical_session_data(_result_to_dict(result))
+                if file_operation and result.ok:
+                    # Decode only the control record. Never rewrite user data as session metadata.
+                    response["file_result"] = _file_record(response.pop("stdout", ""))
+                return ActionResponse.success(response)
             finally:
                 response_ms = (
                     (time.perf_counter() - response_started) * 1000
@@ -843,19 +877,20 @@ class BoxServerHandler(Handler):
         async def create_session(data: dict[str, Any]) -> ActionResponse:
             try:
                 context = self._action_context()
-                spec = BoxSpec.model_validate(data)
-                if self._runtime.admission_required:
-                    info = await self._runtime.create_session(
-                        spec, action_context=context
-                    )
-                else:
+                payload = dict(data)
+                lease = payload.pop("managed_turn_lease_sec", None)
+                spec = BoxSpec.model_validate(payload)
+                if lease is not None and not spec.managed_turn_id:
+                    raise ValueError("Managed turn lease requires a turn ID")
+                if not self._runtime.admission_required:
                     spec = spec.model_copy(
                         update={"session_id": self._session_id(spec.session_id)}
                     )
-                    info = await self._runtime.create_session(
-                        spec,
-                        action_context=context,
-                    )
+                info = await self._runtime.create_session(
+                    spec,
+                    action_context=context,
+                    **({"managed_turn_lease_sec": lease} if lease is not None else {}),
+                )
             except (pydantic.ValidationError, ValueError) as exc:
                 if data.get("e2b_config") is not None:
                     return ActionResponse.error(
@@ -882,6 +917,30 @@ class BoxServerHandler(Handler):
             await self._runtime.delete_session(physical_session_id)
             return ActionResponse.success({"deleted": data["session_id"]})
 
+        @self.action(LangBotToBoxAction.DELETE_SESSION_GENERATION)
+        async def delete_generation(data: dict[str, Any]) -> ActionResponse:
+            generation = data.get("expected_session_generation")
+            if not isinstance(generation, str) or not generation.strip():
+                return ActionResponse.error(
+                    "BoxValidationError: Missing session generation"
+                )
+            await self._runtime.delete_session(
+                self._session_id(data["session_id"]),
+                expected_session_generation=generation,
+            )
+            return ActionResponse.success({"deleted": data["session_id"]})
+
+        @self.action(LangBotToBoxAction.RENEW_MANAGED_TURN)
+        async def renew_managed_turn(data: dict[str, Any]) -> ActionResponse:
+            renewed = await self._runtime.renew_managed_turn(
+                self._session_id(data["session_id"]),
+                data["session_generation"],
+                data["turn_id"],
+                self._action_context(),
+                managed_turn_lease_sec=data["managed_turn_lease_sec"],
+            )
+            return ActionResponse.success({"renewed": renewed})
+
         @self.action(LangBotToBoxAction.RETAIN_MANAGED_TURN)
         async def retain_managed_turn(data: dict[str, Any]) -> ActionResponse:
             retained = await self._runtime.retain_managed_turn(
@@ -889,6 +948,11 @@ class BoxServerHandler(Handler):
                 data["session_generation"],
                 data["turn_id"],
                 self._action_context(),
+                **(
+                    {"managed_turn_lease_sec": data["managed_turn_lease_sec"]}
+                    if "managed_turn_lease_sec" in data
+                    else {}
+                ),
             )
             return ActionResponse.success({"retained": retained})
 
@@ -1001,6 +1065,14 @@ class BoxServerHandler(Handler):
                 )
             )
 
+        def process_guard(data: dict) -> dict[str, str]:
+            if "expected_session_generation" not in data:
+                return {}
+            generation = data["expected_session_generation"]
+            if not isinstance(generation, str) or not generation.strip():
+                raise BoxSessionNotFoundError("Invalid session generation")
+            return {"expected_session_generation": generation}
+
         @self.action(LangBotToBoxAction.START_MANAGED_PROCESS)
         async def start_managed_process(data: dict[str, Any]) -> ActionResponse:
             session_id = self._session_id(data["session_id"])
@@ -1013,9 +1085,12 @@ class BoxServerHandler(Handler):
                     session_id,
                     spec,
                     action_context=self._action_context(),
+                    **process_guard(data),
                 )
             else:
-                info = await self._runtime.start_managed_process(session_id, spec)
+                info = await self._runtime.start_managed_process(
+                    session_id, spec, **process_guard(data)
+                )
             return ActionResponse.success(self._logical_session_data(info))
 
         @self.action(LangBotToBoxAction.GET_MANAGED_PROCESS)
@@ -1025,6 +1100,7 @@ class BoxServerHandler(Handler):
                     self._runtime.get_managed_process(
                         self._session_id(data["session_id"]),
                         data.get("process_id", "default"),
+                        **process_guard(data),
                     )
                 )
             )
@@ -1034,6 +1110,7 @@ class BoxServerHandler(Handler):
             await self._runtime.stop_managed_process(
                 self._session_id(data["session_id"]),
                 data.get("process_id", "default"),
+                **process_guard(data),
             )
             return ActionResponse.success(
                 {"stopped": data.get("process_id", "default")}
@@ -1191,6 +1268,9 @@ class BoxServerHandler(Handler):
                 binary=negotiated_binary,
             )
             features = {
+                CAP_CONDITIONAL_DELETE: True,
+                CAP_MANAGED_PROCESS_GENERATION: True,
+                CAP_FILE_OPERATION: True,
                 CAP_NETWORK_WORKSPACE: self._runtime.network_workspace,
                 CAP_DIRECTORY_ARCHIVE: True,
                 CAP_ARTIFACT_CACHE_PREFLIGHT: True,
@@ -1199,6 +1279,7 @@ class BoxServerHandler(Handler):
                 features[storage_feature] = True
             if getattr(self._runtime, "managed_turn_release", False) is True:
                 features[CAP_MANAGED_TURN_RELEASE] = True
+                features[CAP_MANAGED_TURN_LEASE] = True
             if large_chunks:
                 features[CAP_FILE_CHUNK_256K] = True
             if negotiated_binary:
@@ -1277,7 +1358,14 @@ async def handle_managed_process_ws(request: web.Request) -> web.StreamResponse:
         return _unauthorized_response()
 
     runtime_session = runtime._sessions.get(session_id)
-    if runtime_session is None:
+    expected = request.headers.get(BOX_SESSION_GENERATION_HEADER)
+    if runtime_session is None or (
+        expected is not None
+        and (
+            runtime_session.closing
+            or runtime_session.info.session_generation != expected
+        )
+    ):
         return _error_response(
             BoxSessionNotFoundError(f"session {session_id} not found")
         )

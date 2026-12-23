@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import collections
 import datetime as dt
-import math
 
 from langbot_plugin.entities.io.context import ActionContext
 
@@ -32,7 +31,7 @@ class RuntimeDiagnostics:
         max_idle = 0.0
         cpus_total = 0.0
         memory_total = 0
-        platform_units = 0
+        platform_units = self._runtime._capacity.reported_units(sessions)
         needs_resume = persistent = closing = recovering = 0
         for session in sessions:
             info = session.info
@@ -43,13 +42,6 @@ class RuntimeDiagnostics:
             max_idle = max(max_idle, (now - info.last_used_at).total_seconds())
             cpus_total += float(info.cpus or 0)
             memory_total += int(info.memory_mb or 0)
-            if (
-                info.credential_source == "platform"
-                and info.session_id not in self._runtime._paused_session_ids
-            ):
-                platform_units += max(
-                    math.ceil(info.cpus), (info.memory_mb + 511) // 512
-                )
             needs_resume += int(session.needs_resume)
             persistent += int(info.persistent)
             closing += int(session.closing)
@@ -119,9 +111,7 @@ class RuntimeDiagnostics:
                 "max_idle_sec": round(max_idle, 1),
                 "cpus_allocated": round(cpus_total, 3),
                 "memory_mb_allocated": memory_total,
-                "platform_units_used": self._runtime._units_used()
-                if self._runtime._managed_opensandbox
-                else platform_units,
+                "platform_units_used": platform_units,
                 "platform_units_limit": self._runtime.max_units,
             },
             "queues": {
@@ -454,29 +444,12 @@ class RuntimeDiagnostics:
             await self._runtime.require_sandbox_admission(action_context)
         async with self._runtime._lock:
             workspace = (action_context.instance_uuid, action_context.workspace_uuid)
-            reserved = self._runtime._workspace_reserved_sessions.get(workspace, ())
-            used = (
-                len(reserved)
-                - len(self._runtime._paused_session_ids.intersection(reserved))
-                + self._runtime._managed_recovery.workspace_slots(workspace)
-            )
-            limit = self._runtime.max_sessions
+            limit = None
             if self._runtime.admission_required:
-                limit = min(
-                    limit,
-                    self._runtime._require_admission_locked(
-                        action_context
-                    ).max_sessions,
-                )
-            remaining = max(
-                0,
-                min(
-                    limit - used,
-                    self._runtime.max_sessions
-                    - self._runtime._occupied_session_slots(),
-                ),
-            )
-            return {"limit": limit, "used": used, "remaining": remaining}
+                limit = self._runtime._require_admission_locked(
+                    action_context
+                ).max_sessions
+            return self._runtime._capacity.snapshot(workspace, limit)
 
     async def get_status(self, action_context: ActionContext | None = None) -> dict:
         backend_info = await self._runtime.get_backend_info()
@@ -514,7 +487,8 @@ class RuntimeDiagnostics:
                     "workspace_disk_quota_mb": self._runtime.workspace_disk_mb,
                     "node_disk_quota_mb": self._runtime.node_disk_mb,
                 }
-                if self._runtime._managed_files and self._runtime._managed_opensandbox
+                if self._runtime._managed_files
+                and self._runtime._managed_policy.uses_file_pool
                 else {}
             ),
             "features": [

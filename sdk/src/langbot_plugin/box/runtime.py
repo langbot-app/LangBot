@@ -30,6 +30,8 @@ from .runtime_files import RuntimeFiles
 from .backend import (
     BaseSandboxBackend,
     DockerBackend,
+    ManagedLifecycle,
+    managed_lifecycle_for,
 )
 from .artifact_cache import ArtifactCache
 from .host_backend import HostProcessBackend
@@ -44,10 +46,13 @@ from .managed_recovery import ManagedSandboxRecovery
 from .managed_files import ManagedFiles
 from .nsjail_backend import NsjailBackend
 from .opensandbox_backend import OpenSandboxBackend
-from .timeout_retirement import TimeoutRetirementRegistry
+from .session_registry import SessionOperations, SessionRegistry
+from .turn_holds import TurnHolds, validate_turn_lease
+from .workspace_binding import SessionWorkspace
 from .async_utils import (
     await_shielded_background_detach,
 )
+from .execution import ExecutionRequest
 from .errors import (
     BoxAdmissionError,
     BoxBackendUnavailableError,
@@ -71,12 +76,12 @@ from .models import (
     SandboxAdmissionRevocation,
 )
 from .usage import SandboxUsageOutbox, SessionMeter
-from .admission_queue import AdmissionQueue
+from .capacity import CapacityManager
 from .facts import BoundedCounter
 
 if TYPE_CHECKING:
     from .e2b_backend import E2BSandboxBackend
-    from .managed_e2b_lifecycle import ManagedE2BLifecycleCoordinator
+    from .managed_e2b_lifecycle import ManagedLifecycleCoordinator
     from .runtime_diagnostics import RuntimeDiagnostics
     from .runtime_processes import RuntimeProcesses
     from .session_acquisition import SessionAcquisitionCoordinator
@@ -176,8 +181,7 @@ class _RuntimeSession:
     backend: BaseSandboxBackend | None = None
     workspace_key: tuple[str, str] | None = None
     placement_generation: int | None = None
-    lease_count: int = 0
-    active_exec_count: int = 0
+    operations: SessionOperations = dataclasses.field(default_factory=SessionOperations)
     timed_out: bool = False
     managed_processes: dict[str, _ManagedProcess] = dataclasses.field(
         default_factory=dict
@@ -193,10 +197,9 @@ class _RuntimeSession:
     # Status reads must not wait for a guest command, but must finish before detach.
     volume_lock: asyncio.Lock = dataclasses.field(default_factory=asyncio.Lock)
     meter: SessionMeter | None = None
-    durable_turns: set[str] | None = None
+    turns: TurnHolds = dataclasses.field(default_factory=TurnHolds)
     durable_owner_fingerprint: str | None = None
     recovery_owner: str | None = None
-    managed_turns: set[str] | None = None
     pause_timer: asyncio.TimerHandle | None = None
     # OpenSandbox retains the allocation while paused. Wall-clock changes
     # must not extend its retention deadline.
@@ -213,27 +216,33 @@ class _RuntimeSession:
             self.pause_timer.cancel()
             self.pause_timer = None
 
-    def register_managed_turn(self, turn_id: str | None) -> None:
-        if self.managed_turns is None:
-            return
-        self.cancel_pause()
-        if not turn_id or (
-            turn_id not in self.managed_turns and len(self.managed_turns) >= 256
-        ):
-            # A legacy caller has no matching release. Keep TTL semantics until deletion.
-            self.managed_turns = None
-        else:
-            self.managed_turns.add(turn_id)
+    @property
+    def lease_count(self) -> int:
+        return self.operations.lease_count
 
-    def register_turn(self, turn_id: str | None) -> None:
-        if self.durable_turns is None or turn_id in self.durable_turns:
-            return
-        # Legacy users do not announce when they finish. Unreleased turn IDs
-        # (e.g. a lost Core) are bounded; the regular idle timeout still applies.
-        if not turn_id or len(self.durable_turns) >= 256:
-            self.durable_turns = None
-        else:
-            self.durable_turns.add(turn_id)
+    @lease_count.setter
+    def lease_count(self, value: int) -> None:
+        self.operations.lease_count = value
+
+    @property
+    def active_exec_count(self) -> int:
+        return self.operations.active_exec_count
+
+    @active_exec_count.setter
+    def active_exec_count(self, value: int) -> None:
+        self.operations.active_exec_count = value
+
+    @property
+    def managed_turns(self) -> set[str] | None:
+        return self.turns.managed
+
+    @managed_turns.setter
+    def managed_turns(self, value: set[str] | None) -> None:
+        self.turns.managed = value
+
+    @property
+    def durable_turns(self) -> set[str] | None:
+        return self.turns.durable
 
 
 def _compute_extra_mounts_key(
@@ -293,10 +302,10 @@ def _admission(owner: BoxRuntime) -> RuntimeAdmissionManager:
     return _collaborator(owner, "_admission", RuntimeAdmissionManager)
 
 
-def _managed_lifecycle(owner: BoxRuntime) -> ManagedE2BLifecycleCoordinator:
-    from .managed_e2b_lifecycle import ManagedE2BLifecycleCoordinator
+def _managed_lifecycle(owner: BoxRuntime) -> ManagedLifecycleCoordinator:
+    from .managed_e2b_lifecycle import ManagedLifecycleCoordinator
 
-    return _collaborator(owner, "_managed_lifecycle", ManagedE2BLifecycleCoordinator)
+    return _collaborator(owner, "_managed_lifecycle", ManagedLifecycleCoordinator)
 
 
 def _usage(owner: BoxRuntime) -> UsageCheckpointCoordinator:
@@ -440,17 +449,10 @@ class BoxRuntime:
         self._backends_probe_lock = asyncio.Lock()
         self._initialized_backends: set[str] = set()
         self._can_cleanup_orphans = False
-        self._sessions: dict[str, _RuntimeSession] = {}
-        self._timeout_retirements = TimeoutRetirementRegistry()
-        self._expirable_session_ids: set[str] = set()
-        self._managed_process_session_ids: set[str] = set()
-        self._session_ids_by_workspace: dict[tuple[str, str], set[str]] = {}
-        self._workspace_reserved_sessions: dict[tuple[str, str], set[str]] = {}
-        self._lock = asyncio.Lock()
-        self._session_operation_locks: weakref.WeakValueDictionary[
-            str, asyncio.Lock
-        ] = weakref.WeakValueDictionary()
-        from .managed_e2b_lifecycle import ManagedE2BLifecycleCoordinator
+        self._registry = SessionRegistry()
+        self._lock = self._registry.lock
+        self._capacity = CapacityManager(self, self._registry)
+        from .managed_e2b_lifecycle import ManagedLifecycleCoordinator
         from .runtime_diagnostics import RuntimeDiagnostics
         from .runtime_processes import RuntimeProcesses
         from .session_acquisition import SessionAcquisitionCoordinator
@@ -458,18 +460,12 @@ class BoxRuntime:
 
         self._durable = DurableWorkspaceManager(self)
         self._admission = RuntimeAdmissionManager(self)
-        self._managed_lifecycle = ManagedE2BLifecycleCoordinator(self)
+        self._managed_lifecycle = ManagedLifecycleCoordinator(self)
         self._usage = UsageCheckpointCoordinator(self)
         self._acquisition = SessionAcquisitionCoordinator(self)
         self._files = RuntimeFiles(self)
         self._processes = RuntimeProcesses(self)
         self._diagnostics = RuntimeDiagnostics(self)
-        self._closing_sessions: dict[str, _RuntimeSession] = {}
-        self._paused_session_ids: set[str] = set()
-        self._creating_session_tasks: dict[str, asyncio.Task] = {}
-        self._unit_reservations = {}
-        self._workspace_queue = AdmissionQueue()
-        self._global_queue = AdmissionQueue()
         self._provider_failures = 0
         self._provider_open_until = 0.0
         self._provider_retries = 0
@@ -488,12 +484,9 @@ class BoxRuntime:
             )
             if name in limits
         }
-        self._failed_start_workspaces: dict[str, FailedStartAttempt] = {}
-        self._managed_starting_count = 0
         self._shutdown_in_progress = False
         self._reaper_task: asyncio.Task | None = None
         self._reaper_wakeup = asyncio.Event()
-        self._closing_session_tasks: dict[str, asyncio.Task[None]] = {}
         self._background_tasks: set[asyncio.Task] = set()
         self._checkpoint_task: asyncio.Task | None = None
         self._identity = BoxIdentity(
@@ -556,6 +549,64 @@ class BoxRuntime:
             if hasattr(candidate, "event_counts"):
                 candidate.event_counts = self.backend_event_counts
         self._refresh_admission_policy()
+
+    # Read paths used by diagnostics, the RPC server and lifecycle fixtures.
+    # SessionRegistry and CapacityManager own all transitions.
+    @property
+    def _sessions(self) -> dict[str, _RuntimeSession]:
+        return self._registry.live
+
+    @_sessions.setter
+    def _sessions(self, value: dict[str, _RuntimeSession]) -> None:
+        self._registry.live = value
+
+    @property
+    def _closing_sessions(self):
+        return self._registry.closing
+
+    @property
+    def _creating_session_tasks(self):
+        return self._registry.creating
+
+    @property
+    def _closing_session_tasks(self):
+        return self._registry.cleanups
+
+    @property
+    def _failed_start_workspaces(self):
+        return self._registry.failed
+
+    @property
+    def _paused_session_ids(self):
+        return self._registry.paused
+
+    @property
+    def _expirable_session_ids(self):
+        return self._registry.expirable
+
+    @property
+    def _managed_process_session_ids(self):
+        return self._registry.with_processes
+
+    @property
+    def _session_ids_by_workspace(self):
+        return self._registry.by_workspace
+
+    @property
+    def _timeout_retirements(self):
+        return self._registry.retirements
+
+    @property
+    def _workspace_reserved_sessions(self):
+        return self._capacity.reserved
+
+    @property
+    def _workspace_queue(self):
+        return self._capacity.workspace_queue
+
+    @property
+    def _global_queue(self):
+        return self._capacity.global_queue
 
     @property
     def _admission_policy(self) -> SandboxAdmissionPolicy:
@@ -696,6 +747,7 @@ class BoxRuntime:
 
         if self._can_cleanup_orphans:
             try:
+                await self._usage.recover_confirmed_windows()
                 await self._managed_recovery.restore()
             except BaseException:
                 self._identity.release()
@@ -728,7 +780,7 @@ class BoxRuntime:
         if (
             isinstance(admission, dict)
             and admission.get("required")
-            and admission.get("required_backend") == "opensandbox"
+            and managed_lifecycle_for(admission.get("required_backend")).retains_units
         ):
             limits = dict(limits)
             for name, ceiling in self._opensandbox_ceilings.items():
@@ -842,7 +894,7 @@ class BoxRuntime:
             )
         self._readiness_cache = None
         self._backends_cache = None
-        if self._managed_opensandbox and self._paused_session_ids:
+        if self._managed_policy.retains_units and self._paused_session_ids:
             self._reaper_wakeup.set()
         self._warn_legacy_shared_workspace_once()
         if not self._sessions:
@@ -942,10 +994,9 @@ class BoxRuntime:
         return bool(self._admission_policy.required)
 
     @property
-    def _managed_opensandbox(self) -> bool:
-        return (
-            self.admission_required
-            and self.admission_policy.required_backend == "opensandbox"
+    def _managed_policy(self) -> ManagedLifecycle:
+        return managed_lifecycle_for(
+            self.admission_policy.required_backend if self.admission_required else None
         )
 
     @property
@@ -1173,6 +1224,7 @@ class BoxRuntime:
         artifact_owner: str | None,
     ) -> BoxExecutionResult:
         execute_started = time.perf_counter()
+        spec, request = ExecutionRequest.split(spec)
         with perf.span("box.session", operation="execute"):
             session = await self._get_or_create_session(
                 spec,
@@ -1180,7 +1232,7 @@ class BoxRuntime:
                 action_context=action_context,
             )
         session_acquire_ms = (time.perf_counter() - execute_started) * 1000
-        spec = spec.model_copy(update={"host_path": session.info.host_path})
+        spec = request.for_backend(spec, session.info)
 
         result: BoxExecutionResult | None = None
         cleanup_task: asyncio.Task[None] | None = None
@@ -1326,9 +1378,7 @@ class BoxRuntime:
             raise
         finally:
             async with self._lock:
-                if self._sessions.get(spec.session_id) is session:
-                    session.info.last_used_at = dt.datetime.now(_UTC)
-                    session.active_exec_count -= 1
+                if self._registry.finish_execution(session):
                     if not session.active_exec_count:
                         self._schedule_managed_pause(session)
 
@@ -1341,9 +1391,6 @@ class BoxRuntime:
                         )
                     ):
                         cleanup_task = self._drop_session_locked(spec.session_id)
-                elif self._closing_sessions.get(spec.session_id) is session:
-                    # A failed stop restores this incarnation to the registry.
-                    session.active_exec_count -= 1
             await self._touch_managed_files(session)
             if cleanup_task is not None:
                 try:
@@ -1532,10 +1579,8 @@ class BoxRuntime:
                 return
             self.event_counts.add(f"box.failed_start.probe_{result.value}")
             if reclaimed:
-                del self._failed_start_workspaces[attempt.session_id]
-                self._release_workspace_slot_locked(
-                    attempt.workspace_key, attempt.session_id
-                )
+                self._registry.reclaim_failed(attempt)
+                self._capacity.release(attempt.workspace_key, attempt.session_id)
                 self.event_counts.add("box.failed_start.reclaimed")
                 return
             if error:
@@ -1641,7 +1686,7 @@ class BoxRuntime:
                 if (
                     self._managed_files
                     and self._can_cleanup_orphans
-                    and self._managed_opensandbox
+                    and self._managed_policy.uses_file_pool
                 ):
                     await run_blocking_with_backpressure(
                         self._managed_files.reap, self.file_ttl
@@ -1696,7 +1741,12 @@ class BoxRuntime:
         self,
         spec: BoxSpec,
         action_context: ActionContext | None = None,
+        *,
+        managed_turn_lease_sec: int | None = None,
     ) -> dict:
+        validate_turn_lease(managed_turn_lease_sec)
+        if managed_turn_lease_sec is not None and not spec.managed_turn_id:
+            raise BoxValidationError("Managed turn lease requires a managed turn ID")
         if self.admission_required:
             if action_context is None:
                 raise BoxAdmissionError(
@@ -1712,7 +1762,10 @@ class BoxRuntime:
         ):
             with perf.span("box.session", operation="create"):
                 session = await self._get_or_create_session(
-                    resolved, action_context=action_context, register_turn=True
+                    resolved,
+                    action_context=action_context,
+                    register_turn=True,
+                    managed_turn_lease_sec=managed_turn_lease_sec,
                 )
             async with session.lock:
                 if session.closing:
@@ -1746,9 +1799,32 @@ class BoxRuntime:
         generation: str,
         turn_id: str,
         action_context: ActionContext,
+        *,
+        managed_turn_lease_sec: int | None = None,
     ) -> bool:
         return await _managed_lifecycle(self).retain_managed_turn(
-            session_id, generation, turn_id, action_context
+            session_id,
+            generation,
+            turn_id,
+            action_context,
+            managed_turn_lease_sec=managed_turn_lease_sec,
+        )
+
+    async def renew_managed_turn(
+        self,
+        session_id: str,
+        generation: str,
+        turn_id: str,
+        action_context: ActionContext,
+        *,
+        managed_turn_lease_sec: int,
+    ) -> bool:
+        return await _managed_lifecycle(self).renew_managed_turn(
+            session_id,
+            generation,
+            turn_id,
+            action_context,
+            managed_turn_lease_sec=managed_turn_lease_sec,
         )
 
     async def finish_managed_turn(
@@ -1770,13 +1846,6 @@ class BoxRuntime:
 
     async def _pause_managed_session(self, session: _RuntimeSession) -> None:
         return await _managed_lifecycle(self)._pause_managed_session(session)
-
-    async def _record_managed_pause(
-        self, session: _RuntimeSession, *, opensandbox: bool
-    ) -> None:
-        return await _managed_lifecycle(self)._record_managed_pause(
-            session, opensandbox=opensandbox
-        )
 
     async def _retire_unconfirmed_session(self, session: _RuntimeSession) -> None:
         # A lost pause or resume response may leave compute running outside a
@@ -1802,27 +1871,28 @@ class BoxRuntime:
     ) -> bool:
         return await _durable(self).finish_durable_turn(session_id, generation, turn_id)
 
-    async def delete_session(self, session_id: str, *, before_delete=None) -> None:
+    async def delete_session(
+        self,
+        session_id: str,
+        *,
+        expected_session_generation: str | None = None,
+        before_delete=None,
+    ) -> None:
         # Serialize against a session that is still being created. Otherwise a
         # delete can return "not found" while start_session is in flight and
         # leave the just-created backend resource alive.
+        if before_delete is not None and expected_session_generation is not None:
+            raise BoxValidationError(
+                "Conditional deletion cannot also reset the workspace"
+            )
         operation_lock = await self._get_session_operation_lock(session_id)
         async with operation_lock:
             if before_delete is not None:
                 await before_delete()
             cleanup_task: asyncio.Task[None] | None
             async with self._lock:
-                self._timeout_retirements.discard(session_id)
-                retiring = self._closing_sessions.get(session_id) or self._sessions.get(
-                    session_id
-                )
-                if retiring is not None:
-                    retiring.timed_out = False
-                cleanup_task = self._closing_session_tasks.get(session_id)
-                if cleanup_task is None and session_id not in self._sessions:
-                    raise BoxSessionNotFoundError(f"session {session_id} not found")
-                if cleanup_task is None:
-                    cleanup_task = self._drop_session_locked(session_id)
+                self._registry.request_delete(session_id, expected_session_generation)
+                cleanup_task = self._drop_session_locked(session_id)
             if cleanup_task is not None:
                 await self._wait_for_session_cleanup(session_id, cleanup_task)
 
@@ -1893,18 +1963,41 @@ class BoxRuntime:
         session_id: str,
         spec: BoxManagedProcessSpec,
         action_context: ActionContext | None = None,
+        *,
+        expected_session_generation: str | None = None,
     ) -> dict:
         return await _processes(self).start_managed_process(
-            session_id, spec, action_context
+            session_id,
+            spec,
+            action_context,
+            expected_session_generation=expected_session_generation,
         )
 
-    def get_managed_process(self, session_id: str, process_id: str = "default") -> dict:
-        return _processes(self).get_managed_process(session_id, process_id)
+    def get_managed_process(
+        self,
+        session_id: str,
+        process_id: str = "default",
+        *,
+        expected_session_generation: str | None = None,
+    ) -> dict:
+        return _processes(self).get_managed_process(
+            session_id,
+            process_id,
+            expected_session_generation=expected_session_generation,
+        )
 
     async def stop_managed_process(
-        self, session_id: str, process_id: str = "default"
+        self,
+        session_id: str,
+        process_id: str = "default",
+        *,
+        expected_session_generation: str | None = None,
     ) -> None:
-        return await _processes(self).stop_managed_process(session_id, process_id)
+        return await _processes(self).stop_managed_process(
+            session_id,
+            process_id,
+            expected_session_generation=expected_session_generation,
+        )
 
     # ── Observability ─────────────────────────────────────────────────
 
@@ -1960,6 +2053,10 @@ class BoxRuntime:
     def get_sessions(self) -> list[dict]:
         return [self._session_to_dict(s.info) for s in self._sessions.values()]
 
+    def session_ids_for_workspace(self, context: ActionContext) -> list[str]:
+        """Snapshot just the physical IDs. Fencing runs twice per RPC."""
+        return self._workspace_session_ids_locked(context)
+
     def get_sessions_for_workspace(
         self,
         action_context: ActionContext,
@@ -2010,36 +2107,16 @@ class BoxRuntime:
         )
 
     def _occupied_session_slots(self) -> int:
-        # A start task outlives publication of its session or cleanup fence.
-        starting = sum(
-            sid not in self._sessions
-            and sid not in self._closing_session_tasks
-            and sid not in self._failed_start_workspaces
-            for sid in self._creating_session_tasks
-        )
-        return (
-            len(self._sessions)
-            - len(self._paused_session_ids)
-            + len(self._closing_session_tasks)
-            + len(self._failed_start_workspaces)
-            + self._managed_recovery.pending_count
-            + starting
-        )
+        return self._capacity.occupied_slots()
 
     def _configure_queue(self, limits, max_sessions):
-        return _acquisition(self)._configure_queue(limits, max_sessions)
+        return self._capacity.configure(limits, max_sessions)
 
     def _units_used(self, key=None):
-        return _acquisition(self)._units_used(key)
-
-    def _reclaim_paused_locked(self, shortage: int) -> asyncio.Task | None:
-        # Wait for an in-flight cleanup before evicting another Workspace.
-        return _managed_lifecycle(self)._reclaim_paused_locked(shortage)
+        return self._capacity.units_used(key)
 
     async def _reserve_managed_start(self, spec, context, *, resume=None):
-        return await _acquisition(self)._reserve_managed_start(
-            spec, context, resume=resume
-        )
+        return await self._capacity.reserve_managed(spec, context, resume=resume)
 
     async def _start_managed_provider(
         self, backend, spec, context, deadline, cancelled
@@ -2070,12 +2147,14 @@ class BoxRuntime:
         *,
         track_active_exec: bool = False,
         register_turn: bool = False,
+        managed_turn_lease_sec: int | None = None,
         action_context: ActionContext | None = None,
     ) -> _RuntimeSession:
         return await _acquisition(self)._get_or_create_session(
             spec,
             track_active_exec=track_active_exec,
             register_turn=register_turn,
+            managed_turn_lease_sec=managed_turn_lease_sec,
             action_context=action_context,
         )
 
@@ -2086,6 +2165,7 @@ class BoxRuntime:
         *,
         track_active_exec: bool = False,
         register_turn: bool = False,
+        managed_turn_lease_sec: int | None = None,
         action_context: ActionContext | None = None,
     ) -> _RuntimeSession:
         return await _acquisition(self)._acquire_session(
@@ -2093,26 +2173,18 @@ class BoxRuntime:
             backend,
             track_active_exec=track_active_exec,
             register_turn=register_turn,
+            managed_turn_lease_sec=managed_turn_lease_sec,
             action_context=action_context,
         )
 
     def _release_workspace_slot_locked(
         self, workspace_key: tuple[str, str] | None, session_id: str
     ) -> None:
-        self._unit_reservations.pop(session_id, None)
-        slots = self._workspace_reserved_sessions.get(workspace_key)
-        if slots is not None:
-            slots.discard(session_id)
-            if not slots:
-                self._workspace_reserved_sessions.pop(workspace_key, None)
+        self._capacity.release(workspace_key, session_id)
 
     async def _get_session_operation_lock(self, session_id: str) -> asyncio.Lock:
         async with self._lock:
-            lock = self._session_operation_locks.get(session_id)
-            if lock is None:
-                lock = asyncio.Lock()
-                self._session_operation_locks[session_id] = lock
-            return lock
+            return self._registry.operation_lock(session_id)
 
     async def _get_backend(
         self,
@@ -2259,7 +2331,6 @@ class BoxRuntime:
         for session_id in tuple(self._expirable_session_ids):
             session = self._sessions.get(session_id)
             if session is None:
-                self._expirable_session_ids.discard(session_id)
                 continue
             if session.closing and session.recovery_owner is not None:
                 expired_session_ids.append(session_id)
@@ -2330,46 +2401,12 @@ class BoxRuntime:
         )
 
     def _drop_session_locked(self, session_id: str) -> asyncio.Task[None] | None:
-        closing_task = self._closing_session_tasks.get(session_id)
-        if closing_task is not None:
-            return closing_task
-
-        self._timeout_retirements.discard(session_id)
-        runtime_session = self._sessions.pop(session_id, None)
-        if runtime_session is not None:
+        session = self._registry.live.get(session_id)
+        if session is not None:
             self.event_counts.add(
-                f"session.close_started.{runtime_session.info.credential_source}"
+                f"session.close_started.{session.info.credential_source}"
             )
-        self._expirable_session_ids.discard(session_id)
-        self._managed_process_session_ids.discard(session_id)
-        if runtime_session is not None:
-            runtime_session.closing = True
-            runtime_session.cancel_pause()
-            if runtime_session.workspace_key is not None:
-                workspace_session_ids = self._session_ids_by_workspace.get(
-                    runtime_session.workspace_key
-                )
-                if workspace_session_ids is not None:
-                    workspace_session_ids.discard(session_id)
-                    if not workspace_session_ids:
-                        self._session_ids_by_workspace.pop(
-                            runtime_session.workspace_key,
-                            None,
-                        )
-        backend = runtime_session.backend if runtime_session is not None else None
-        if runtime_session is None or backend is None:
-            return None
-
-        cleanup_task = asyncio.create_task(
-            self._cleanup_session_resources(session_id, runtime_session, backend)
-        )
-        # Reaper-triggered tasks can have no waiter; cleanup logs their failures.
-        cleanup_task.add_done_callback(
-            lambda task: task.exception() if not task.cancelled() else None
-        )
-        self._closing_session_tasks[session_id] = cleanup_task
-        self._closing_sessions[session_id] = runtime_session
-        return cleanup_task
+        return self._registry.begin_close(session_id, self._cleanup_session_resources)
 
     async def _cleanup_session_resources(
         self,
@@ -2419,21 +2456,9 @@ class BoxRuntime:
                         f"Failed to terminate managed processes in session {session_id}"
                     ) from process_error
                 runtime_session.managed_processes.clear()
-                self._managed_process_session_ids.discard(session_id)
                 if self._artifact_cache is not None:
                     await self._artifact_work(self._artifact_cache.release, session_id)
-                if runtime_session.owned_workspace is not None and (
-                    runtime_session.info.durable_workspace is None
-                    or runtime_session.info._durable_purge
-                ):
-                    await self._mount_usage(runtime_session)
-                    await backend.remove_owned_workspace(
-                        runtime_session.info, runtime_session.owned_workspace
-                    )
-                    # Purge succeeded. An unmount retry must not re-read a deleted tree.
-                    runtime_session.owned_workspace = None
-                if runtime_session.volume is not None:
-                    await self._artifact_work(runtime_session.volume.close)
+                await SessionWorkspace.release(self, runtime_session, backend)
                 if runtime_session.recovery_owner is not None:
                     await self._managed_recovery.confirm_stopped(
                         runtime_session.recovery_owner, runtime_session.workspace_key
@@ -2446,54 +2471,17 @@ class BoxRuntime:
             )
             raise
         finally:
-            current_task = asyncio.current_task()
             async with self._lock:
-                if self._closing_session_tasks.get(session_id) is current_task:
-                    if (
-                        cleaned_up
-                        and runtime_session.timed_out
-                        and runtime_session.workspace_key is not None
-                        and runtime_session.placement_generation is not None
-                    ):
-                        self._timeout_retirements.record(
-                            runtime_session.workspace_key,
-                            runtime_session.placement_generation,
-                            session_id,
-                            runtime_session.info.session_generation,
-                            backend_name=runtime_session.info.backend_name,
-                            sandbox_config_revision=runtime_session.sandbox_config_revision,
-                            e2b_config_fingerprint=_e2b_config_fingerprint(
-                                getattr(
-                                    runtime_session.backend, "connection_config", None
-                                )
-                            ),
-                            durable_owner_fingerprint=runtime_session.durable_owner_fingerprint,
-                        )
-                    if not cleaned_up:
-                        # Revoke retirement eligibility but still require proof of stop on retries.
-                        runtime_session.timed_out = False
-                        # Retain the fence and resources for the next acquire/delete.
-                        self._sessions[session_id] = runtime_session
-                        if (
-                            runtime_session.recovery_owner is not None
-                            or runtime_session.idle_ttl_sec is not None
-                            or not runtime_session.info.persistent
-                        ):
-                            self._expirable_session_ids.add(session_id)
-                        if runtime_session.workspace_key is not None:
-                            self._session_ids_by_workspace.setdefault(
-                                runtime_session.workspace_key, set()
-                            ).add(session_id)
-                        self._sync_managed_process_session_index(
-                            session_id, runtime_session
-                        )
-                    self._closing_session_tasks.pop(session_id, None)
-                    self._closing_sessions.pop(session_id, None)
-                    if cleaned_up:
-                        self._paused_session_ids.discard(session_id)
-                        self._release_workspace_slot_locked(
-                            runtime_session.workspace_key, session_id
-                        )
+                if self._registry.finish_close(
+                    runtime_session,
+                    stopped=cleaned_up,
+                    connection_fingerprint=_e2b_config_fingerprint(
+                        getattr(backend, "connection_config", None)
+                    )
+                    if cleaned_up and runtime_session.timed_out
+                    else None,
+                ):
+                    self._capacity.release(runtime_session.workspace_key, session_id)
 
     async def _wait_for_session_cleanups(
         self, cleanup_tasks: list[asyncio.Task[None]]
@@ -2554,6 +2542,18 @@ class BoxRuntime:
         result["host_path"] = None
         session = self._sessions.get(info.session_id)
         result["timeout_recovery_supported"] = True
+        # Retained storage may contain edits made since the original import.
+        # Core must never blindly re-materialize an input over those edits.
+        result["retains_workspace_on_timeout"] = bool(
+            info.durable_workspace
+            or (
+                session
+                and session.recovery_owner
+                and self._managed_files
+                and session.backend
+                and session.backend.managed_lifecycle.uses_file_pool
+            )
+        )
         if session and session.sandbox_config_revision is not None:
             result["sandbox_config_revision"] = session.sandbox_config_revision
         if session and session.managed_turns is not None and self.managed_turn_release:

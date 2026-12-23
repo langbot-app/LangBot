@@ -56,6 +56,50 @@ class _CommandResult:
     timed_out: bool = False
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class ManagedLifecycle:
+    """Provider semantics only. The Runtime owns transitions and reservations."""
+
+    retains_units: bool = False
+    uses_file_pool: bool = False
+    retire_on_uncertain: bool = False
+    replace_on_network_change: bool = False
+    require_running_before_pause: bool = False
+    supports_public_assistant: bool = False
+
+    def reserved_units(self, spec: BoxSpec) -> int:
+        from .admission_queue import platform_units
+
+        return platform_units(spec) if self.retains_units else 0
+
+    async def pause(self, backend, session: BoxSessionInfo, *, retain_sec: int) -> None:
+        # BYO providers own their lease and do not accept a retention override.
+        if self.retains_units:
+            await backend.pause_managed_session(session, retain_sec=retain_sec)
+        else:
+            await backend.pause_managed_session(session)
+
+
+_DEFAULT_LIFECYCLE = ManagedLifecycle()
+_MANAGED_LIFECYCLES = {
+    "opensandbox": ManagedLifecycle(
+        retains_units=True,
+        uses_file_pool=True,
+        retire_on_uncertain=True,
+        replace_on_network_change=True,
+        require_running_before_pause=True,
+        supports_public_assistant=True,
+    ),
+}
+
+
+def managed_lifecycle_for(name: str | None) -> ManagedLifecycle:
+    """Admission must also work before an optional backend has been loaded."""
+    if not isinstance(name, str):
+        return _DEFAULT_LIFECYCLE
+    return _MANAGED_LIFECYCLES.get(name, _DEFAULT_LIFECYCLE)
+
+
 class BaseSandboxBackend(abc.ABC):
     name: str
     instance_id: str = ""
@@ -90,6 +134,14 @@ class BaseSandboxBackend(abc.ABC):
 
     def durable_owner_namespace(self) -> str:
         return self.name
+
+    @property
+    def managed_lifecycle(self) -> ManagedLifecycle:
+        return managed_lifecycle_for(self.name)
+
+    def durable_owner_account(self) -> tuple[str | None, str | None]:
+        """Service and account disambiguate remote volumes sharing a namespace."""
+        return None, None
 
     @property
     def supports_managed_processes(self) -> bool:

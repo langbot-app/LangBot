@@ -10,6 +10,7 @@ import pydantic
 
 from langbot_plugin.entities.io.context import ActionContext
 
+from .backend import managed_lifecycle_for
 from .errors import BoxAdmissionError, BoxReadinessError
 from .managed_files import QUOTA_MB
 from .models import (
@@ -73,11 +74,11 @@ class RuntimeAdmissionManager:
             session = self._runtime._sessions.get(session_id)
             return bool(
                 session
-                and session.info.backend_name == "opensandbox"
+                and session.backend.managed_lifecycle.supports_public_assistant
                 and session.info.credential_source == "platform"
             )
         return (
-            spec.backend == "opensandbox"
+            managed_lifecycle_for(spec.backend).supports_public_assistant
             and spec.credential_source == "platform"
             and spec.managed_assistant
         )
@@ -116,7 +117,8 @@ class RuntimeAdmissionManager:
             )
         assistant = (
             spec.managed_assistant
-            and policy.required_backend == spec.backend == "opensandbox"
+            and policy.required_backend == spec.backend
+            and managed_lifecycle_for(spec.backend).supports_public_assistant
             and spec.credential_source == "platform"
             and spec.session_id == "assistant"
         )
@@ -127,7 +129,7 @@ class RuntimeAdmissionManager:
         )
         if (
             not byo_e2b
-            and policy.required_backend == "opensandbox"
+            and managed_lifecycle_for(policy.required_backend).supports_public_assistant
             and not assistant
             and namespace_session_id(context, spec.session_id)
             == namespace_session_id(context, "assistant")
@@ -178,7 +180,7 @@ class RuntimeAdmissionManager:
             "timeout_sec": min(spec.timeout_sec, policy.max_timeout_sec),
             "workspace_quota_mb": QUOTA_MB
             if self._runtime._managed_files
-            and self._runtime._managed_opensandbox
+            and self._runtime._managed_policy.uses_file_pool
             and not byo_e2b
             else policy.workspace_quota_mb,
         }
