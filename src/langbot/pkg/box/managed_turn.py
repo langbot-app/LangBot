@@ -12,7 +12,8 @@ from langbot_plugin.box.errors import BoxValidationError
 
 from ..i18n import t
 from .backend_policy import PLATFORM_BACKENDS
-from .compat import box_api, negotiated
+from .binding import run_context
+from .compat import negotiated
 
 logger = logging.getLogger(__name__)
 
@@ -93,14 +94,14 @@ class ManagedBoxTurn:
     def for_run(cls, box, query, run_id, context):
         if not getattr(box, 'managed_admission_required', False):
             return None
-        backend = getattr(query, '_sandbox_backend', None)
+        backend = run_context(query).backend
         if backend not in PLATFORM_BACKENDS and not (backend == 'e2b' and box.allows_workspace_e2b):
             return None
         if not all(
             callable(getattr(box.client, method, None)) for method in ('retain_managed_turn', 'finish_managed_turn')
         ):
             return None
-        return cls(run_id, box_api(box).action_context(context))
+        return cls(run_id, box.action_context(context))
 
     async def acquire(self, client, create):
         # Serialize creates without making finish wait for a potentially slow RPC.

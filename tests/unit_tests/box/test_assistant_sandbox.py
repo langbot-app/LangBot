@@ -9,6 +9,7 @@ import pytest
 from langbot_plugin.box.errors import BoxValidationError
 
 from langbot.pkg.api.context import PrincipalContext, PrincipalType, RequestContext, WorkspaceContext
+from langbot.pkg.box.binding import BoxRunContext, run_context
 from langbot.pkg.box import assistant as module
 from langbot.pkg.box.assistant import AssistantSandbox, SandboxUnavailable, Settings
 from langbot.pkg.box.runner import RunnerBoxService
@@ -82,9 +83,21 @@ def box(monkeypatch):
             delete_session=AsyncMock(),
             get_durable_workspace=AsyncMock(return_value={'awake': False, 'running': False, 'exists': False}),
         ),
-        _action_context=lambda c: c,
-        _apply_workspace_limits=lambda spec, limits: spec,
+        action_context=lambda c: c,
+        apply_workspace_limits=lambda spec, limits: spec,
     )
+
+    async def get_session(sid, *, action_context):
+        return next(
+            (
+                item
+                for item in await service.client.get_sessions(action_context=action_context)
+                if item['session_id'] == sid
+            ),
+            None,
+        )
+
+    service.client.get_session = get_session
     return service
 
 
@@ -151,7 +164,8 @@ async def test_cloud_assistant_binds_workspace_byo_session_without_durable_stora
     assert box.create_session.await_args.args[1] == {'session_id': 'global', 'preserve_existing': True}
     assert box.create_session.await_args.kwargs['selected_e2b_config'] == {'revision': 'workspace'}
     assert (
-        'durable_workspace' not in box.ap.tool_mgr.native_tool_loader.invoke_tool.await_args.args[2]._box_binding.spec
+        'durable_workspace'
+        not in run_context(box.ap.tool_mgr.native_tool_loader.invoke_tool.await_args.args[2]).binding.spec
     )
     with pytest.raises(BoxValidationError, match='Temporary'):
         await sandbox.reset(context())
@@ -171,10 +185,10 @@ async def test_commands_run_in_the_one_kept_sandbox_with_a_plain_environment(box
     assert 'network' not in payload
     name, parameters, query = box.ap.tool_mgr.native_tool_loader.invoke_tool.await_args.args
     assert name == 'exec' and parameters['command'].endswith('; ls') and parameters['timeout_sec'] == 120
-    assert query._box_binding.session_id == SESSION['session_id']
-    assert query._box_binding.spec['env']['HOME'] == '/workspace/.home'
-    assert query._box_binding.spec['durable_workspace'] == 'assistant'
-    assert query._execution_context.workspace_uuid == 'workspace-a'
+    assert run_context(query).binding.session_id == SESSION['session_id']
+    assert run_context(query).binding.spec['env']['HOME'] == '/workspace/.home'
+    assert run_context(query).binding.spec['durable_workspace'] == 'assistant'
+    assert run_context(query).execution_context.workspace_uuid == 'workspace-a'
 
 
 async def test_managed_public_network_uses_only_the_assistant_session(box):
@@ -219,7 +233,7 @@ async def test_runners_neither_see_nor_bind_it(box):
     service = RunnerBoxService(box)
     box.client.get_sessions.return_value.append({**SESSION, 'session_id': 'runner-1', 'durable_workspace': None})
     assert [item['session_id'] for item in await service.sessions(context())] == ['runner-1']
-    query = SimpleNamespace(_sandbox_backend='docker', _sandbox_e2b_config={}, _sandbox_limits={})
+    query = SimpleNamespace(_box_run=BoxRunContext(backend='docker', e2b_config={}, limits={}))
     with pytest.raises(BoxValidationError, match='not found'):
         await service.bind(context(), query, 'run', SESSION['session_id'])
     with pytest.raises(BoxValidationError, match='not found'):

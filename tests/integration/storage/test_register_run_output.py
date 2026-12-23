@@ -14,6 +14,7 @@ from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction as Ac
 
 from langbot.pkg.agent.runner import output_files
 from langbot.pkg.agent.runner.session_registry import AgentRunSessionRegistry
+from langbot.pkg.box.binding import run_context
 from langbot.pkg.box.runner import exported_message
 from langbot.pkg.entity.persistence.agent_run import AgentRun
 from langbot.pkg.plugin import agent_run_support, box_actions
@@ -146,10 +147,10 @@ async def test_upload_limits_and_run_finalization(invoke_output, monkeypatch):
     monkeypatch.setattr(case.a.app.artifact_service, 'create_run_output', delayed)
     incoming = asyncio.create_task(late.invoke())
     await asyncio.wait_for(written.wait(), 5)
-    late.query._run_files_closing = True
+    run_context(late.query).close()
     resume.set()
     assert (await incoming).code != 0
-    assert not late.query._run_outputs.exported
+    assert not run_context(late.query).outputs.exported
     assert (await late.invoke()).code != 0
 
 
@@ -288,7 +289,7 @@ async def test_persisted_cancellation_fences_buffered_output_before_delivery(inv
             await asyncio.wait_for(outgoing, 5)
         adapter.send_message.assert_not_awaited()
         adapter.reply_message.assert_not_awaited()
-        assert file_id not in run.query._run_outputs.submitted
+        assert file_id not in run_context(run.query).outputs.submitted
     finally:
         resume.set()
         await asyncio.gather(outgoing, return_exceptions=True)

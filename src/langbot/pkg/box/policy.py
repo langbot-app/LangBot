@@ -662,7 +662,7 @@ class BoxPolicyManager:
         session_ttl_sec: int | None = None
         if box._available:
             try:
-                runtime_status = await box.client.get_status(action_context=box._action_context(context))
+                runtime_status = await box.client.get_status(action_context=box.action_context(context))
                 raw_ttl = runtime_status.get('session_ttl_sec') if isinstance(runtime_status, dict) else None
                 if isinstance(raw_ttl, int) and not isinstance(raw_ttl, bool) and raw_ttl > 0:
                     session_ttl_sec = raw_ttl
@@ -789,7 +789,7 @@ class BoxPolicyManager:
 
     def workspace_backend_payload(self, payload: dict, selection: WorkspaceSandboxSelection) -> dict:
         box = self._box
-        payload = box._apply_workspace_limits(payload, selection.limits)
+        payload = box.apply_workspace_limits(payload, selection.limits)
         payload.pop('e2b_config', None)
         backend = selection.backend
         if backend is not None:

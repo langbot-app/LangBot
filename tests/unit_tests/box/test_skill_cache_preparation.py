@@ -9,6 +9,7 @@ import pytest
 from langbot_plugin.box import models
 from langbot_plugin.box import errors as sdk_errors
 from langbot_plugin.box.errors import BoxAdmissionError, BoxError, BoxValidationError
+from langbot.pkg.box.binding import run_context
 from langbot.pkg.box.service import BoxService
 from tests.utils.box import BOX_CONTEXT as _CONTEXT, make_app, make_query
 
@@ -420,14 +421,14 @@ async def test_run_closes_or_query_is_rebound_during_execution(tmp_path, stage):
 
     box, client = service(tmp_path)
     query = make_query()
-    binding = query._box_binding
+    binding = run_context(query).binding
     binding.needs_file_cleanup = False
     package, _ = package_and_receipt()
     register_activated_skill(query, {'name': 'pinned', 'revision': package['revision']})
 
     async def sync_limits(*args):
         if stage == 'prepare':
-            object.__setattr__(query, '_run_files_closing', True)
+            run_context(query).close()
         if stage == 'outputs':
             binding.outputs.closed = True
 
@@ -438,7 +439,7 @@ async def test_run_closes_or_query_is_rebound_during_execution(tmp_path, stage):
         if stage == 'artifact' and client.execute.await_count == 1:
             raise sdk_errors.BoxArtifactNotPreparedError('miss')
         if stage == 'completed':
-            object.__setattr__(query, '_box_binding', make_query(43)._box_binding)
+            run_context(query).binding = run_context(make_query(43)).binding
         return models.BoxExecutionResult(
             session_id=spec.session_id,
             backend_name='fake',

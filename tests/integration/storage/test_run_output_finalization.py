@@ -14,7 +14,9 @@ from langbot.pkg.agent.runner import orchestrator as orchestrator_module
 from langbot.pkg.agent.runner.output_files import register_run_output
 from langbot.pkg.agent.runner.orchestrator import AgentRunOrchestrator
 from langbot.pkg.agent.runner.session_registry import get_session_registry
-from langbot.pkg.box.runner import RunBoxBinding, RunnerBoxService
+from langbot.pkg.box.binding import run_context
+from tests.utils.box import make_binding
+from langbot.pkg.box.runner import RunnerBoxService
 from langbot.pkg.entity.persistence.artifact import Artifact
 from tests.integration.storage.test_artifacts import (
     artifact_replicas,  # noqa: F401 -- pytest fixture
@@ -61,8 +63,8 @@ async def test_finalization_drains_export_and_rejects_queued_file_actions(
     jobs = []
     box = SimpleNamespace(
         ap=case.a.app,
-        _ATTACHMENT_MAX_FILES=20,
-        _ATTACHMENT_MAX_TOTAL_BYTES=50 * 1024 * 1024,
+        ATTACHMENT_MAX_FILES=20,
+        ATTACHMENT_MAX_TOTAL_BYTES=50 * 1024 * 1024,
         collect_selected_files=AsyncMock(
             return_value=[
                 {
@@ -91,7 +93,7 @@ async def test_finalization_drains_export_and_rejects_queued_file_actions(
             run_id = kwargs['context']['run_id']
             await seed_run(case.a.app, context, run_id)
             if source == 'box':
-                object.__setattr__(query, '_box_binding', RunBoxBinding(run_id, 'finalizing-box', {}, run_id))
+                run_context(query).binding = make_binding(run_id, 'finalizing-box', {}, run_id)
 
             async def submit(name):
                 if source == 'box':
@@ -115,7 +117,7 @@ async def test_finalization_drains_export_and_rejects_queued_file_actions(
         return [result async for result in orchestrator.run_from_query(query)]
 
     async def wait_for_fence():
-        while not getattr(query, '_run_files_closing', False):
+        while not run_context(query).closing:
             await asyncio.sleep(0)
 
     task = asyncio.create_task(consume())
@@ -125,7 +127,7 @@ async def test_finalization_drains_export_and_rejects_queued_file_actions(
         assert not task.done() and not jobs[0].done()
         if cleanup_times_out:
             await asyncio.wait_for(task, timeout=3)
-            assert not hasattr(query, '_box_binding') and not jobs[0].done()
+            assert run_context(query).binding is None and not jobs[0].done()
         publish.set()
         with pytest.raises(BoxValidationError, match='access has ended'):
             await asyncio.wait_for(jobs[0], timeout=3)
@@ -154,7 +156,7 @@ async def test_finalization_drains_export_and_rejects_queued_file_actions(
             application.box_service.cleanup_run_files.assert_not_awaited()
         else:
             application.box_service.cleanup_run_files.assert_awaited_once_with(query)
-        assert not hasattr(query, '_box_binding')
+        assert run_context(query).binding is None
         assert await get_session_registry().get(run_id) is None
     finally:
         publish.set()

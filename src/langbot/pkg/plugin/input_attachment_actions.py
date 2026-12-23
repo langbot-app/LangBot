@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import base64
 from dataclasses import replace
 import mimetypes
@@ -13,6 +12,7 @@ from langbot_plugin.runtime.io.handler import ActionResponse
 
 from ..agent.runner import input_media, input_spool
 from ..api.context import PrincipalContext, PrincipalType
+from ..box.binding import BoxRunPhase, run_context
 from ..box.runner import input_files
 from ..i18n import t
 from ..storage.artifact_reader import read_artifact_content
@@ -41,17 +41,23 @@ def register(h):
         query = _resolve_action_query(data, session, h.ap, action_context)
         if query is None:
             return ActionResponse.error('The current execution context has expired')
-        lock = getattr(query, '_input_attachment_lock', None)
-        if lock is None:
-            lock = asyncio.Lock()
-            object.__setattr__(query, '_input_attachment_lock', lock)
         chunked = not render and data.get('offset') is not None
         if chunked:
             offset, length = data['offset'], data.get('length') or input_spool.MAX_CHUNK_BYTES
             if type(offset) is not int or offset < 0 or type(length) is not int or length < 1:
                 return ActionResponse.error('offset and length must be non-negative and positive integers')
-        async with lock:
-            if getattr(query, '_run_files_closing', False):
+        state = run_context(query)
+        inputs = state.inputs
+
+        def expired():
+            return (
+                state.phase is not BoxRunPhase.ACTIVE
+                or state.run_id not in (None, run_id)
+                or run_context(query) is not state
+            )
+
+        async with inputs.lock:
+            if expired():
                 return ActionResponse.error('The current execution context has expired')
             # Inputs uploaded through the API are stored Artifacts, already bounded below.
             if chunked and ref not in getattr(query, '_input_artifact_ids', frozenset()):
@@ -68,6 +74,8 @@ def register(h):
                     )
                 except input_spool.SpoolError as exc:
                     return ActionResponse.error(f'Input attachment {ref} cannot be read: {exc}')
+                if expired():
+                    return ActionResponse.error('The current execution context has expired')
                 return ActionResponse.success(
                     {
                         'ref': ref,
@@ -78,30 +86,30 @@ def register(h):
                         'offset': offset,
                     }
                 )
-            already_read = getattr(query, '_input_attachment_read_bytes', 0)
+            already_read = inputs.read_bytes
             remaining = input_media.MAX_RUN_READ_BYTES - already_read
-            materialized = getattr(query, '_input_materialized_refs', set())
+            materialized = inputs.materialized_refs
             charge_source = not render or ref not in materialized
             if charge_source and remaining <= 0:
                 return ActionResponse.error('Input attachment read budget for this run is exhausted')
-            returned_bytes = getattr(query, '_input_content_read_bytes', 0)
+            returned_bytes = inputs.content_read_bytes
             if render and returned_bytes >= input_media.MAX_RUN_READ_BYTES:
                 return ActionResponse.error(t('Input attachment content budget for this run is exhausted'))
             limit = (
                 min(input_media.MAX_ATTACHMENT_BYTES, remaining) if charge_source else input_media.MAX_ATTACHMENT_BYTES
             )
             uploaded_ids = getattr(query, '_input_artifact_ids', frozenset())
-            cached = getattr(query, '_input_artifact_refs', {})
-            run_context = getattr(query, '_execution_context', None)
-            if run_context is not None:
-                run_context = replace(
-                    run_context, trigger_principal=PrincipalContext(PrincipalType.PROCESSOR, run_id=run_id)
+            cached = inputs.artifact_refs
+            artifact_context = state.execution_context
+            if artifact_context is not None:
+                artifact_context = replace(
+                    artifact_context, trigger_principal=PrincipalContext(PrincipalType.PROCESSOR, run_id=run_id)
                 )
             if ref in uploaded_ids:
-                result = await h.ap.artifact_service.read_bound_run_input(run_context, ref, max_bytes=limit)
+                result = await h.ap.artifact_service.read_bound_run_input(artifact_context, ref, max_bytes=limit)
                 payload, metadata = result['content'], result['metadata']
             elif ref in cached:
-                result = await h.ap.artifact_service.read_run_input(run_context, cached[ref], max_bytes=limit)
+                result = await h.ap.artifact_service.read_run_input(artifact_context, cached[ref], max_bytes=limit)
                 payload, metadata = result['content'], result['metadata']
             else:
                 component = input_files(query).get(ref)
@@ -112,6 +120,8 @@ def register(h):
                     max_bytes=limit,
                     adapter=getattr(query, 'adapter', None),
                 )
+                if expired():
+                    return ActionResponse.error('The current execution context has expired')
                 if resolved is None:
                     return ActionResponse.error(
                         f'Input attachment {ref} cannot be read: no payload is available or it exceeds the size limit'
@@ -124,14 +134,16 @@ def register(h):
                     mime_type = mime_type.split(';', 1)[0].strip()
                     if mime_type == 'application/octet-stream':
                         mime_type = mimetypes.guess_type(name)[0] or mime_type
-                    metadata = await h.ap.artifact_service.create_run_input(run_context, name, payload, mime_type)
+                    metadata = await h.ap.artifact_service.create_run_input(artifact_context, name, payload, mime_type)
+                    if expired():
+                        return ActionResponse.error('The current execution context has expired')
                     cached[ref] = metadata['id']
-                    object.__setattr__(query, '_input_artifact_refs', cached)
+            if expired():
+                return ActionResponse.error('The current execution context has expired')
             if charge_source:
-                object.__setattr__(query, '_input_attachment_read_bytes', already_read + len(payload))
+                inputs.read_bytes += len(payload)
             if render:
                 materialized.add(ref)
-                object.__setattr__(query, '_input_materialized_refs', materialized)
                 contents = await read_artifact_content(
                     payload,
                     {**metadata, 'ref': ref},
@@ -147,7 +159,9 @@ def register(h):
                     output_size += len(payload)
                 if output_size > input_media.MAX_RUN_READ_BYTES - returned_bytes:
                     return ActionResponse.error(t('Input attachment content budget for this run is exhausted'))
-                object.__setattr__(query, '_input_content_read_bytes', returned_bytes + output_size)
+                if expired():
+                    return ActionResponse.error('The current execution context has expired')
+                inputs.content_read_bytes += output_size
                 return ActionResponse.success({'contents': contents})
             result = {
                 'ref': ref,

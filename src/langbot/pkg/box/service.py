@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Literal
 import pydantic
 
 from langbot_plugin.box.async_utils import await_shielded_deferred_cancel
-from langbot_plugin.box.client import BoxRuntimeClient
+from langbot_plugin.box.client import BoxRuntimeClient, FileRequest
 from langbot_plugin.entities.io.context import ActionContext
 from .admission import SandboxAdmissionController
 from .backend_policy import BackendPolicy
@@ -24,6 +24,7 @@ from .compat import negotiated
 from .config import get_box_config
 from . import transfers
 from .artifacts import BoxArtifactCoordinator
+from .binding import BoxRunGuard, execution_context_for, run_context
 from .binding_recovery import BoxBindingRecoveryCoordinator
 from .connection import BoxConnectionCoordinator
 from .connector import BoxRuntimeConnector
@@ -49,6 +50,7 @@ from langbot_plugin.box.errors import (
 from langbot_plugin.box.models import (
     BoxExecutionResult,
     BoxExecutionStatus,
+    BoxFileOperationResult,
     BoxManagedProcessInfo,
     BoxManagedProcessSpec,
     BoxProfile,
@@ -240,23 +242,10 @@ class BoxService:
 
     @classmethod
     def _query_execution_context(cls, query: pipeline_query.Query) -> ExecutionContext:
-        attached_context = getattr(query, '_execution_context', None)
-        if isinstance(attached_context, ExecutionContext):
-            return cls._execution_context(attached_context)
-        return cls._execution_context(
-            ExecutionContext(
-                instance_uuid=str(getattr(query, 'instance_uuid', '') or ''),
-                workspace_uuid=str(getattr(query, 'workspace_uuid', '') or ''),
-                placement_generation=getattr(query, 'placement_generation', 0) or 0,
-                bot_uuid=getattr(query, 'bot_uuid', None),
-                pipeline_uuid=getattr(query, 'pipeline_uuid', None),
-                query_uuid=getattr(query, 'query_uuid', None),
-                entitlement_revision=getattr(query, 'entitlement_revision', 0),
-            )
-        )
+        return cls._execution_context(execution_context_for(query))
 
     @classmethod
-    def _action_context(cls, context: TenantContext) -> ActionContext:
+    def action_context(cls, context: TenantContext) -> ActionContext:
         execution_context = cls._execution_context(context)
         return ActionContext(
             instance_uuid=execution_context.instance_uuid,
@@ -421,15 +410,13 @@ class BoxService:
         prepare_artifacts: bool = True,
         allow_timeout_recovery: bool = True,
         expected_session_generation: str | None = None,
-        file_operation: bool = False,
-    ) -> BoxExecutionResult:
+        file_request: FileRequest | None = None,
+    ) -> BoxExecutionResult | BoxFileOperationResult:
         """Execute within the bound Workspace and preserve the raw result for file transfers."""
         timing_started = time.perf_counter()
-        from .binding import BoxRunGuard
-
-        run = BoxRunGuard(self, query)
-        binding = run.binding
-        if spec_payload.get('session_id') not in (None, '', run.session_id):
+        guard = BoxRunGuard(query)
+        binding = guard.binding
+        if spec_payload.get('session_id') not in (None, '', guard.session_id):
             raise BoxValidationError('session_id must match the bound Box')
         if (
             allow_timeout_recovery
@@ -437,7 +424,7 @@ class BoxService:
             and binding.session_generation is not None
         ):
             await self._recover_timed_out_binding(query, binding)
-            run.check()
+            guard.check()
         if not self._available:
             raise BoxError(
                 'Box runtime is not available. Configure an available Box backend before using Box features.'
@@ -456,7 +443,7 @@ class BoxService:
         spec_payload.pop('backend', None)
         spec_payload.pop('e2b_config', None)
         with perf.span('box.placement', run_id=binding.run_id):
-            execution_context = await self._validated_execution_context(run.context)
+            execution_context = await self._validated_execution_context(guard.context)
         placement_ms = (time.perf_counter() - timing_started) * 1000
         artifact_mounts = []
         if prepare_artifacts:
@@ -474,14 +461,14 @@ class BoxService:
             spec_payload,
             trusted_artifact_mounts=artifact_mounts,
             workspace_credentials=selected is not None and selected.credential_source == 'workspace',
-            managed_assistant=getattr(query, '_managed_assistant', False) is True,
+            managed_assistant=guard.run.managed_assistant,
         )
-        limits_selection = getattr(query, '_sandbox_limits', {}) or {}
+        limits_selection = guard.run.limits or {}
         if selected is not None:
             await self._require_validated_workspace_sandbox(
                 execution_context, selected, may_create=binding.session_generation is None
             )
-            spec_payload = self._workspace_backend_payload(spec_payload, selected)
+            spec_payload = self.workspace_backend_payload(spec_payload, selected)
             limits_selection = selected.limits
         else:
             if backend is not None:
@@ -489,7 +476,7 @@ class BoxService:
             if e2b_config is not None:
                 spec_payload['e2b_config'] = e2b_config
                 spec_payload['credential_source'] = 'workspace'
-            spec_payload = self._apply_workspace_limits(spec_payload, limits_selection)
+            spec_payload = self.apply_workspace_limits(spec_payload, limits_selection)
         workspace_timeout = (limits_selection.get('config') or {}).get('timeout_sec')
         try:
             spec = self.build_spec(spec_payload, max_timeout_sec=workspace_timeout)
@@ -497,7 +484,7 @@ class BoxService:
             self._record_error(exc, query)
             raise
         await self._sync_runtime_max_sessions(spec.workspace_max_sessions)
-        run.check()
+        guard.check()
         session_ref = hashlib.sha256(generation.encode()).hexdigest()[:16] if generation else None
         self.ap.logger.info(
             'LangBot Box request: '
@@ -512,22 +499,21 @@ class BoxService:
         rpc_started = time.perf_counter()
         artifact_prepare_ms = 0.0
         artifact_cache_miss = False
-        action_context = self._action_context(execution_context)
+        action_context = self.action_context(execution_context)
+
+        async def dispatch():
+            guard.check()
+            # A lost RPC reply can leave files behind.
+            binding.needs_file_cleanup = True
+            if file_request is not None:
+                return await self.client.execute_file_operation(spec, file_request, action_context=action_context)
+            return await self.client.execute(spec, action_context=action_context)
 
         async def execute_once():
             nonlocal artifact_cache_miss, artifact_prepare_ms
-            run.check()
-            # Mark before sending: even a lost RPC reply can leave files behind.
-            binding.needs_file_cleanup = True
-            execute = self.client.execute
-            if file_operation and negotiated(self.client, 'structured_file_operation', 'execute_file_operation'):
-                execute = self.client.execute_file_operation
             try:
                 with perf.span('box.client', run_id=binding.run_id):
-                    return await execute(
-                        spec,
-                        action_context=action_context,
-                    )
+                    return await dispatch()
             except BoxError as exc:
                 if not artifact_mounts:
                     raise
@@ -535,15 +521,14 @@ class BoxService:
 
                 if not isinstance(exc, BoxArtifactNotPreparedError):
                     raise
-                run.check()
+                guard.check()
                 artifact_cache_miss = True
                 artifact_prepare_started = time.perf_counter()
                 with perf.span('box.artifacts', run_id=binding.run_id):
                     await self.prepare_execution_artifacts(query, execution_context, on_cache_miss=True)
                 artifact_prepare_ms = (time.perf_counter() - artifact_prepare_started) * 1000
-                run.check()
                 with perf.span('box.client', run_id=binding.run_id, operation='retry'):
-                    return await execute(spec, action_context=action_context)
+                    return await dispatch()
 
         try:
             try:
@@ -562,7 +547,7 @@ class BoxService:
                     )
                 ):
                     raise
-                run.check()
+                guard.check()
                 await self._recover_timed_out_binding(query, binding, retired_generation=generation)
                 generation = binding.session_generation
                 spec = spec.model_copy(update={'expected_session_generation': generation})
@@ -576,7 +561,7 @@ class BoxService:
             with perf.span('box.revalidate', run_id=binding.run_id):
                 await self._validated_execution_context(execution_context)
                 try:
-                    run.check()
+                    guard.check()
                 except BoxValidationError as exc:
                     raise BoxExecutionOutcomeUnknownError(
                         'Box execution finished after the run changed. Do not replay the command.'
@@ -637,11 +622,9 @@ class BoxService:
 
         return await self.execute_spec_payload(spec_payload, query)
 
-    async def execute_file_operation(self, command: str, query: pipeline_query.Query) -> dict:
-        """File tools exchange a bounded JSON record, never an exec preview."""
-        result = await self._execute_spec_payload_result(
-            {'cmd': command, 'timeout_sec': 30}, query, file_operation=True
-        )
+    async def execute_file_operation(self, request: FileRequest, query: pipeline_query.Query) -> dict:
+        """Run a typed operation under the same placement, quota and retirement rules as EXEC."""
+        result = await self._execute_spec_payload_result({'timeout_sec': 30}, query, file_request=request)
         if not result.ok:
             failure = self._serialize_result(result)
             return {
@@ -650,17 +633,9 @@ class BoxService:
                 'status': failure['status'],
                 'exit_code': failure['exit_code'],
             }
-        record = getattr(result, 'file_result', None)
-        if record is None:
-            # Legacy Runtime. Parse the complete record before display limits.
-            try:
-                if len(result.stdout) <= 1_048_576:
-                    record = json.loads(result.stdout.rstrip().rsplit('\n', 1)[-1])
-            except (ValueError, RecursionError):
-                pass
-        if not isinstance(record, dict) or type(record.get('ok')) is not bool:
-            return {'ok': False, 'error': 'Invalid or incomplete Box file result'}
-        return record
+        if not isinstance(result, BoxFileOperationResult) or result.file_result is None:
+            raise BoxExecutionOutcomeUnknownError('Missing Box file operation response')
+        return result.file_result
 
     async def _cleanup_ephemeral_session(
         self,
@@ -723,7 +698,7 @@ class BoxService:
             self.ap.logger.warning(f'Failed to validate workflow Box cleanup: {type(exc).__name__}')
             return
         deferred_cancel = await self._cleanup_ephemeral_session(
-            session_id, self._action_context(execution_context), expected_generation=generation
+            session_id, self.action_context(execution_context), expected_generation=generation
         )
         if deferred_cancel is not None:
             raise deferred_cancel
@@ -774,11 +749,11 @@ class BoxService:
         grant = await self._require_validated_workspace_sandbox(execution_context, selected, may_create=True)
         if shared_sandbox is not None and self._cloud_managed and not (grant and grant.custom_scope):
             raise BoxValidationError('Isolated sandbox scopes are unavailable on this plan')
-        payload = self._workspace_backend_payload(payload, selected)
+        payload = self.workspace_backend_payload(payload, selected)
         workspace_timeout = (selected.limits.get('config') or {}).get('timeout_sec')
         spec = self.build_spec(payload, max_timeout_sec=workspace_timeout)
         await self._sync_runtime_max_sessions(spec.workspace_max_sessions)
-        action_context = self._action_context(execution_context)
+        action_context = self.action_context(execution_context)
         if shared_sandbox is not None:
             # Acquire before the first command so even that command is generation-fenced.
             receipt = shared_sandbox.receipt
@@ -847,12 +822,9 @@ class BoxService:
     OUTBOX_SUBDIR = 'outbox'
     # Hard cap on a single attachment. The HTTP upload endpoints already cap
     # uploads at 10MiB; keep parity.
-    _ATTACHMENT_MAX_BYTES = transfers.ATTACHMENT_MAX_BYTES
-    _ATTACHMENT_MAX_FILES = transfers.ATTACHMENT_MAX_FILES
-    _ATTACHMENT_MAX_TOTAL_BYTES = transfers.ATTACHMENT_MAX_TOTAL_BYTES
-    ATTACHMENT_MAX_BYTES = transfers.AttachmentLimit()
-    ATTACHMENT_MAX_FILES = transfers.AttachmentLimit()
-    ATTACHMENT_MAX_TOTAL_BYTES = transfers.AttachmentLimit()
+    ATTACHMENT_MAX_BYTES = transfers.ATTACHMENT_MAX_BYTES
+    ATTACHMENT_MAX_FILES = transfers.ATTACHMENT_MAX_FILES
+    ATTACHMENT_MAX_TOTAL_BYTES = transfers.ATTACHMENT_MAX_TOTAL_BYTES
 
     def _attachment_query_key(self, query: pipeline_query.Query) -> str:
         return _transfers_for(self).attachment_query_key(query)
@@ -863,7 +835,7 @@ class BoxService:
 
     @classmethod
     async def _component_to_bytes(cls, component, adapter=None) -> tuple[bytes, str] | None:
-        return await BoxTransferCoordinator.component_to_bytes(component, adapter, max_bytes=cls._ATTACHMENT_MAX_BYTES)
+        return await BoxTransferCoordinator.component_to_bytes(component, adapter, max_bytes=cls.ATTACHMENT_MAX_BYTES)
 
     async def _write_files_into_sandbox(
         self,
@@ -951,7 +923,7 @@ class BoxService:
         execution_context = await self.require_workspace_sandbox(context)
         if not self._available:
             raise BoxRuntimeUnavailableError('Sandbox is unavailable; inspect sandbox status')
-        return await self.client.get_sessions(action_context=self._action_context(execution_context))
+        return await self.client.get_sessions(action_context=self.action_context(execution_context))
 
     async def get_storage_analysis(self, context: TenantContext) -> dict:
         """Return Workspace-scoped storage measured by the Box Runtime."""
@@ -961,7 +933,7 @@ class BoxService:
         if not self._available:
             raise BoxError(self._connector_error or 'Box runtime is not available')
         execution_context = await self._validated_execution_context(context)
-        return await self.client.get_storage_analysis(action_context=self._action_context(execution_context))
+        return await self.client.get_storage_analysis(action_context=self.action_context(execution_context))
 
     def build_spec(self, spec_payload: dict, *, max_timeout_sec: int | None = None) -> BoxSpec:
         return _policy_for(self).build_spec(spec_payload, max_timeout_sec=max_timeout_sec)
@@ -1026,7 +998,7 @@ class BoxService:
         return await _connection_for(self).sync_runtime_max_sessions(desired_max_sessions)
 
     @staticmethod
-    def _apply_workspace_limits(payload: dict, entry: dict) -> dict:
+    def apply_workspace_limits(payload: dict, entry: dict) -> dict:
         return BoxPolicyManager.apply_workspace_limits(payload, entry)
 
     def _record_managed_process_capabilities(self, items: list[dict]) -> None:
@@ -1094,9 +1066,6 @@ class BoxService:
     def workspace_backend_payload(self, payload: dict, selection: WorkspaceSandboxSelection) -> dict:
         return _policy_for(self).workspace_backend_payload(payload, selection)
 
-    def _workspace_backend_payload(self, payload: dict, selection: WorkspaceSandboxSelection) -> dict:
-        return _policy_for(self).workspace_backend_payload(payload, selection)
-
     async def create_session(
         self,
         context: TenantContext,
@@ -1117,23 +1086,19 @@ class BoxService:
             spec_payload,
             trusted_artifact_mounts=artifact_mounts,
             workspace_credentials=selected.credential_source == 'workspace',
-            managed_assistant=getattr(query, '_managed_assistant', False) is True,
+            managed_assistant=run_context(query).managed_assistant,
         )
         grant = await self._require_validated_workspace_sandbox(execution_context, selected, may_create=True)
-        if (
-            getattr(query, '_sandbox_scope', None) is not None
-            and self._cloud_managed
-            and not (grant and grant.custom_scope)
-        ):
+        if run_context(query).shared is not None and self._cloud_managed and not (grant and grant.custom_scope):
             raise BoxValidationError('Isolated sandbox scopes are unavailable on this plan')
-        spec_payload = self._workspace_backend_payload(spec_payload, selected)
+        spec_payload = self.workspace_backend_payload(spec_payload, selected)
         workspace_timeout = (selected.limits.get('config') or {}).get('timeout_sec')
         spec = self.build_spec(spec_payload, max_timeout_sec=workspace_timeout)
         await self._sync_runtime_max_sessions(spec.workspace_max_sessions)
         try:
             return await self.client.create_session(
                 spec,
-                action_context=self._action_context(execution_context),
+                action_context=self.action_context(execution_context),
                 **(turn_lease_options(self.client) if getattr(spec, 'managed_turn_id', None) else {}),
             )
         except (BoxQueueFullError, BoxQueueTimeoutError) as exc:
@@ -1190,7 +1155,7 @@ class BoxService:
         return await self.client.start_managed_process(
             session_id,
             process_spec,
-            action_context=self._action_context(execution_context),
+            action_context=self.action_context(execution_context),
             **self._process_guard(expected_session_generation, require_process_absent=require_process_absent),
         )
 
@@ -1208,7 +1173,7 @@ class BoxService:
         return await self.client.get_managed_process(
             session_id,
             process_id,
-            action_context=self._action_context(execution_context),
+            action_context=self.action_context(execution_context),
             **self._process_guard(expected_session_generation, expected_process_generation),
         )
 
@@ -1226,7 +1191,7 @@ class BoxService:
         return await self.client.stop_managed_process(
             session_id,
             process_id,
-            action_context=self._action_context(execution_context),
+            action_context=self.action_context(execution_context),
             **self._process_guard(expected_session_generation, expected_process_generation),
         )
 
@@ -1248,7 +1213,7 @@ class BoxService:
             session_id,
             ws_relay_base_url,
             process_id,
-            action_context=self._action_context(context),
+            action_context=self.action_context(context),
         )
 
     async def get_managed_process_websocket_connection(
@@ -1273,7 +1238,7 @@ class BoxService:
             raise BoxValidationError(
                 'box runtime connector does not support authenticated managed process websocket attach'
             )
-        action_context = self._action_context(execution_context)
+        action_context = self.action_context(execution_context)
         headers = self._runtime_connector.get_relay_headers(action_context)
         self._process_guard(expected_session_generation, expected_process_generation)
         if expected_session_generation is not None:
@@ -1433,7 +1398,7 @@ class BoxService:
         timing_started = time.perf_counter()
         execution_context = await self._validated_execution_context(context)
         placement_ms = (time.perf_counter() - timing_started) * 1000
-        action_context = self._action_context(execution_context)
+        action_context = self.action_context(execution_context)
         recent_error_count = len(self.get_recent_errors(execution_context))
         if not self._available:
             return {

@@ -16,6 +16,7 @@ from langbot_plugin.api.entities.builtin.runner.resources import AgentResources
 from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction as Action
 
 from langbot.pkg.agent.runner import input_media
+from langbot.pkg.box.binding import run_context
 from langbot.pkg.agent.runner.session_registry import AgentRunSessionRegistry
 from langbot.pkg.api.context import PrincipalContext, PrincipalType
 from langbot.pkg.entity.persistence.artifact import Artifact
@@ -98,17 +99,17 @@ async def test_first_content_read_creates_one_run_asset_and_reuses_it(input_acti
     result = json.loads(response.data['contents'][0]['text'])
     assert result['text'] == '猫🙂' and result['next_offset'] == 3
     assert result['artifact']['source'] == 'input_attachment'
-    asset_id = x.query._input_artifact_refs['att-1']
+    asset_id = run_context(x.query).inputs.artifact_refs['att-1']
     assert await _count(x.case) == 1
     raw = await x.raw(x.arguments)
     assert raw.code == 0 and base64.b64decode(raw.data['content']) == _BODY
     assert await _count(x.case) == 1
-    assert x.query._input_attachment_read_bytes == 2 * len(_BODY)
+    assert run_context(x.query).inputs.read_bytes == 2 * len(_BODY)
     other_run = str(uuid.uuid4())
     await x.register(other_run)
     with pytest.raises(FileNotFoundError):
         await x.render({**x.arguments, 'run_id': other_run})
-    assert x.query._input_artifact_refs['att-1'] == asset_id
+    assert run_context(x.query).inputs.artifact_refs['att-1'] == asset_id
     assert (await x.case.a.client.get('/api/v1/artifacts/' + asset_id, headers=x.case.headers)).status_code == 404
 
 
@@ -116,7 +117,7 @@ async def test_uploaded_debug_ids_require_an_authorized_live_run_binding(input_a
     x = input_actions
     metadata = await x.case.a.app.artifact_service.create(x.case.context, 'uploaded.txt', _BODY, 'text/plain')
     service = x.case.a.app.artifact_service
-    run_context = replace(
+    artifact_context = replace(
         x.query._execution_context,
         trigger_principal=PrincipalContext(PrincipalType.PROCESSOR, run_id=x.run_id),
     )
@@ -142,8 +143,8 @@ async def test_uploaded_debug_ids_require_an_authorized_live_run_binding(input_a
         principal=PrincipalContext(PrincipalType.ACCOUNT, account_uuid=str(uuid.uuid4())),
     )
     with pytest.raises(FileNotFoundError):
-        await service.bind_run_inputs(foreign_owner, run_context, [metadata['id']])
-    await service.bind_run_inputs(x.case.context, run_context, [metadata['id']])
+        await service.bind_run_inputs(foreign_owner, artifact_context, [metadata['id']])
+    await service.bind_run_inputs(x.case.context, artifact_context, [metadata['id']])
     response = await x.render(request)
     result = json.loads(response.data['contents'][0]['text'])
     assert result['text'] == _BODY.decode() and result['artifact']['id'] == metadata['id']
@@ -152,7 +153,7 @@ async def test_uploaded_debug_ids_require_an_authorized_live_run_binding(input_a
     x.query._input_artifact_context = foreign_owner
     response = await x.render(request)
     assert response.code == 0
-    await service.release_run_inputs(run_context)
+    await service.release_run_inputs(artifact_context)
     with pytest.raises(FileNotFoundError):
         await x.render(request)
     assert await _count(x.case) == 1
@@ -162,10 +163,10 @@ async def test_session_identity_expiry_and_budget_precede_content_access(input_a
     x = input_actions
     refused = await x.render({**x.arguments, 'caller_plugin_identity': 'other/plugin'})
     assert refused.code != 0 and await _count(x.case) == 0
-    x.query._input_attachment_read_bytes = input_media.MAX_RUN_READ_BYTES - len(_BODY)
+    run_context(x.query).inputs.read_bytes = input_media.MAX_RUN_READ_BYTES - len(_BODY)
     first, second = await asyncio.gather(x.raw(x.arguments), x.raw(x.arguments))
     assert sorted([first.code == 0, second.code == 0]) == [False, True]
-    assert x.query._input_attachment_read_bytes == input_media.MAX_RUN_READ_BYTES
+    assert run_context(x.query).inputs.read_bytes == input_media.MAX_RUN_READ_BYTES
     assert await _count(x.case) == 0
     await x.registry.unregister(x.run_id)
     expired = await x.render(x.arguments)
@@ -188,7 +189,7 @@ async def test_cancellation_before_payload_resolution_leaves_no_asset_and_releas
     with pytest.raises(asyncio.CancelledError):
         await task
     assert await _count(x.case) == 0
-    assert getattr(x.query, '_input_attachment_read_bytes', 0) == 0
+    assert run_context(x.query).inputs.read_bytes == 0
     monkeypatch.setattr(input_media, 'read_component_bytes', original)
     response = await asyncio.wait_for(x.render(x.arguments), 5)
     assert response.code == 0 and await _count(x.case) == 1

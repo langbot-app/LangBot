@@ -10,9 +10,6 @@ from __future__ import annotations
 from typing import Any
 
 
-from .compat import box_api
-
-
 class BoxWorkspaceSession:
     """High-level handle for one reusable Box session.
 
@@ -268,7 +265,7 @@ class BoxWorkspaceSession:
         )
 
     async def cleanup(self) -> None:
-        action = box_api(self.box_service).action_context(self.execution_context)
+        action = self.box_service.action_context(self.execution_context)
         if self._conditional_delete:
             await self.box_service.client.delete_session_generation(
                 self.session_id, self.session_generation, action_context=action

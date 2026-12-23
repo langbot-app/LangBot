@@ -13,8 +13,7 @@ from langbot_plugin.box.errors import BoxValidationError
 
 from ..i18n import t
 from .backend_policy import AGENT_BACKENDS, agent_storage_matches
-from .binding import BoxScope, SessionHandle
-from .compat import box_api
+from .binding import BoxScope, SessionHandle, run_context
 from .config import get_box_config
 
 
@@ -37,7 +36,7 @@ class AgentWorkspaceTurn:
     @classmethod
     def for_run(cls, ap, query, run_id, context, event, native, binding, installation, state_context):
         """Only a bot-routed private message has a trusted, stable conversation owner."""
-        if not isinstance(native, MessageReceivedEvent) or query._sandbox_backend not in AGENT_BACKENDS:
+        if not isinstance(native, MessageReceivedEvent) or run_context(query).backend not in AGENT_BACKENDS:
             return None
         config = get_box_config(ap)
         if config.get('agent_workspaces', {}).get('enabled') is not True:
@@ -81,10 +80,10 @@ class AgentWorkspaceTurn:
         digest = hashlib.sha256(json.dumps(identity, separators=(',', ':')).encode()).hexdigest()
         return cls(
             run_id,
-            box_api(ap.box_service).action_context(context),
+            ap.box_service.action_context(context),
             installation.installation_uuid,
             'agent-' + digest[:26],
-            query._sandbox_backend,
+            run_context(query).backend,
             config.get('workspace_storage', {}).get('provider', 'local'),
         )
 
@@ -114,12 +113,14 @@ class AgentWorkspaceTurn:
 
     async def acquire(self, box, context, query, spec):
         """Serialize acquire, timeout recovery and release, including late RPC replies."""
+        state = run_context(query)
+        scope = BoxScope.for_run(context, query, None)
         async with self.lock:
-            if self.closed or getattr(query, '_run_files_closing', False):
+            if self.closed or state.closing or run_context(query) is not state:
                 raise BoxValidationError(t('The Box turn has ended'))
             if self.receipt is None:
                 await self._prepare(box, context)
-            if self.closed or getattr(query, '_run_files_closing', False):
+            if self.closed or state.closing or run_context(query) is not state:
                 raise BoxValidationError(t('The Box turn has ended'))
             spec = {
                 **spec,
@@ -137,8 +138,8 @@ class AgentWorkspaceTurn:
                     context,
                     spec,
                     selected_backend=self.backend,
-                    selected_e2b_config=query._sandbox_e2b_config,
-                    selected_limits=query._sandbox_limits,
+                    selected_e2b_config=state.e2b_config,
+                    selected_limits=state.limits,
                     query=query,
                 )
             )
@@ -164,13 +165,13 @@ class AgentWorkspaceTurn:
                 or result.get('backend_name') != self.backend
             ):
                 raise BoxValidationError(t('Box Runtime did not confirm the Agent workspace turn'))
-            self.receipt = SessionHandle.from_session(BoxScope.for_run(context, query, None), result)
+            self.receipt = SessionHandle.from_session(scope, result)
             if self.closed:
                 # A run can end while its initial acquisition is still in flight.
                 await self._release(box.client)
             if cancellation:
                 raise cancellation
-            if self.closed or getattr(query, '_run_files_closing', False):
+            if self.closed or state.closing or run_context(query) is not state:
                 raise BoxValidationError(t('The Box turn has ended'))
             return result
 

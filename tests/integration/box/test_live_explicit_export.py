@@ -11,6 +11,7 @@ import os
 import httpx
 import pytest
 
+from langbot.pkg.box.binding import run_context
 from langbot.pkg.box.runner import RunnerBoxService, binding_for, exported_message
 from langbot.pkg.box.service import BoxService
 from langbot_plugin.box.runtime import BoxRuntime
@@ -70,7 +71,7 @@ async def test_live_model_explicit_export(tmp_path, artifact_store):
         acquired = await api.acquire(_CONTEXT, {'reuse_key': 'live-export'})
         query = make_query(0)
         object.__setattr__(query, '_execution_context', _CONTEXT)
-        object.__setattr__(query, '_box_binding', None)
+        run_context(query).binding = None
         await api.bind(_CONTEXT, query, 'live-explicit-export', acquired['id'])
         await seed_run(app, _CONTEXT, 'live-explicit-export')
         outbox = f'/workspace/outbox/{binding_for(query).io_scope}'

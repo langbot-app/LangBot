@@ -13,6 +13,8 @@ import pytest
 from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncEngine
 
+from langbot.pkg.box.binding import run_context
+from tests.utils.box import make_binding
 from langbot.pkg.agent.runner.descriptor import RunnerDescriptor
 from langbot.pkg.agent.runner.errors import RunnerExecutionError
 from langbot.pkg.agent.runner.orchestrator import AgentRunOrchestrator
@@ -1439,7 +1441,7 @@ class TestQueryEntrySessionQueryId:
         assert session['execution_query'] is query
         assert box_service.materialize_session_id is None
         assert '_host_box_scope' not in query.variables
-        assert getattr(query, '_box_binding', None) is None
+        assert run_context(query).binding is None
 
     @pytest.mark.asyncio
     async def test_query_id_registered_in_session_for_query_entry_flow(self, clean_agent_state):
@@ -2468,8 +2470,6 @@ async def test_event_without_query_identity_gets_a_task_scoped_identity(clean_ag
 @pytest.mark.asyncio
 @pytest.mark.parametrize('runner_failure', [False, True])
 async def test_repeated_cancel_during_box_cleanup_expires_outputs_and_unregisters(clean_agent_state, runner_failure):
-    from langbot.pkg.box.runner import RunBoxBinding
-
     query = make_query()
     cleanup_entered = asyncio.Event()
     cleanup_release = asyncio.Event()
@@ -2479,7 +2479,7 @@ async def test_repeated_cancel_during_box_cleanup_expires_outputs_and_unregister
         async def run_runner(self, **kwargs):
             self.contexts.append(kwargs['context'])
             run_id = kwargs['context']['run_id']
-            object.__setattr__(query, '_box_binding', RunBoxBinding(run_id, 'cleanup-box', {}, run_id))
+            run_context(query).binding = make_binding(run_id, 'cleanup-box', {}, run_id)
             if runner_failure:
                 raise RuntimeError('original runner failure')
             yield {
@@ -2528,7 +2528,7 @@ async def test_repeated_cancel_during_box_cleanup_expires_outputs_and_unregister
             await asyncio.gather(task, return_exceptions=True)
     run_id = connector.contexts[0]['run_id']
     assert expired == [run_id]
-    assert not hasattr(query, '_box_binding')
+    assert run_context(query).binding is None
     assert await get_session_registry().get(run_id) is None
 
 
@@ -3066,3 +3066,47 @@ async def test_invalid_session_reply_cannot_replace_selection(clean_agent_state,
         execution_context=TEST_CONTEXT, event=plan.event, binding=plan.binding, descriptor=descriptor, resources={}
     )
     assert 'selected' not in snapshot['state']['conversation']
+
+
+@pytest.mark.asyncio
+async def test_preparation_owns_query_before_first_await_and_releases_on_error():
+    from langbot_plugin.box.errors import BoxValidationError
+    from langbot.pkg.api.context import ExecutionContext
+    from langbot.pkg.box.binding import BoxRunPhase
+
+    entered, release = asyncio.Event(), asyncio.Event()
+    original = ExecutionContext('instance', 'a', 1)
+    other = ExecutionContext('instance', 'b', 1)
+    query = types.SimpleNamespace()
+    binding = types.SimpleNamespace(processor_type='pipeline', processor_id='p')
+
+    async def snapshot(context, *args):
+        if context == original:
+            entered.set()
+            await release.wait()
+        raise RuntimeError('preparation failed')
+
+    runner = object.__new__(AgentRunOrchestrator)
+    publication = types.SimpleNamespace(snapshot_for_run=AsyncMock(side_effect=snapshot))
+    runner.ap = types.SimpleNamespace(artifact_publication_service=publication)
+
+    async def start(context):
+        async for _ in runner._run_admitted(None, binding, {}, context, query, None):
+            pytest.fail('Failed preparation must not produce messages')
+
+    pending = asyncio.create_task(start(original))
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        with pytest.raises(BoxValidationError, match='already has an active'):
+            await start(other)
+        assert query._execution_context == original
+        publication.snapshot_for_run.assert_awaited_once()
+    finally:
+        release.set()
+        with pytest.raises(RuntimeError, match='preparation failed'):
+            await pending
+    assert run_context(query).phase is BoxRunPhase.CLOSED
+    with pytest.raises(RuntimeError, match='preparation failed'):
+        await start(other)
+    assert run_context(query).execution_context == other
+    assert run_context(query).phase is BoxRunPhase.CLOSED

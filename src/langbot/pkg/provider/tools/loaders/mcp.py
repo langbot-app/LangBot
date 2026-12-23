@@ -2724,7 +2724,9 @@ class MCPLoader(loader.ToolLoader):
         query: pipeline_query.Query,
         source_id: str | None = None,
     ) -> typing.Any:
-        sessions = getattr(query, '_sandbox_mcp_sessions', None)
+        from ....box.binding import run_context
+
+        sessions = run_context(query).mcp_sessions
         token = None
         if sessions is not None:
             context = _execution_context_from_query(query)

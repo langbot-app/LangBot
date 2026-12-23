@@ -24,7 +24,6 @@ from langbot_plugin.entities.io.context import ActionContext
 from ..persistence.workspace_metadata import get_workspace_metadata, upsert_workspace_metadata
 from .backend_policy import BIND_MOUNT_BACKENDS, workspace_storage
 from .binding import BoxRunContext, BoxScope, SessionHandle
-from .compat import box_api
 from .config import get_assistant_retention_days, get_box_config
 from .runner import ASSISTANT_WORKSPACE, RunnerBoxService
 from .managed_turn import TurnRenewals
@@ -157,7 +156,7 @@ class AssistantSandbox:
                     result['retention_sec'] = retention
                 if 'managed_workspace_ttl_sec' in status:
                     execution = await box.require_workspace_sandbox(context)
-                    result.update(await box.client.managed_assistant_files(box_api(box).action_context(execution)))
+                    result.update(await box.client.managed_assistant_files(box.action_context(execution)))
                     result['persistent_files'] = True
             elif backend.get('name') == 'e2b':
                 result['effective_network'] = box.profile.network.value == 'on'
@@ -194,7 +193,7 @@ class AssistantSandbox:
             return state
         execution = await self.box.require_workspace_sandbox(context)
         kept = await self.box.client.get_durable_workspace(
-            ASSISTANT_WORKSPACE, action_context=box_api(self.box).action_context(execution)
+            ASSISTANT_WORKSPACE, action_context=self.box.action_context(execution)
         )
         quota = await self._quota(context) * 1024 * 1024
         if self._storage().mounted and kept.get('quota_bytes') is not None:
@@ -277,7 +276,7 @@ class AssistantSandbox:
             raise BoxValidationError('Upgrade the Box SDK and Runtime to use checkpoints')
 
         async def transfer(spec, **params):
-            return await call(spec, box_api(self.box).action_context(execution), **params)
+            return await call(spec, self.box.action_context(execution), **params)
 
         store = WorkspaceCheckpoints(self.ap)
         if restore:
@@ -296,7 +295,7 @@ class AssistantSandbox:
         return await store.save(execution, spec, transfer, activity=info['activity'])
 
     async def _delete_workspace(self, execution, spec, *, idle_since=None):
-        action = box_api(self.box).action_context(execution)
+        action = self.box.action_context(execution)
         storage = self._storage()
         storage.require_backend(spec.backend)
         if storage.volume_backend:
@@ -390,7 +389,7 @@ class AssistantSandbox:
         async with self._lock(context):
             if state.get('persistent_files'):
                 execution = await self.box.require_workspace_sandbox(context)
-                await self.box.client.managed_assistant_files(box_api(self.box).action_context(execution), reset=True)
+                await self.box.client.managed_assistant_files(self.box.action_context(execution), reset=True)
             else:
                 execution, spec = await self._spec(context)
                 await self._delete_workspace(execution, spec)
@@ -461,7 +460,7 @@ class AssistantSandbox:
     async def _spec(self, context):
         payload, selection = await self._payload(context)
         execution = await self.box.require_workspace_sandbox(context)
-        payload = box_api(self.box).workspace_backend_payload(payload, selection)
+        payload = self.box.workspace_backend_payload(payload, selection)
         return execution, self.box.build_spec(payload)
 
     async def _stop(self, context) -> None:
@@ -469,7 +468,7 @@ class AssistantSandbox:
         if not box.enabled:
             return
         execution = await box.require_workspace_sandbox(context)
-        action = box_api(box).action_context(execution)
+        action = box.action_context(execution)
         try:
             for item in await box.client.get_sessions(action_context=action):
                 if box.managed_admission_required:
@@ -495,11 +494,12 @@ class AssistantSandbox:
         run_id = uuid.uuid4().hex
         query = BoxRunContext(
             run_id=run_id,
-            _execution_context=execution,
-            _sandbox_backend=selection['backend'],
-            _managed_assistant=state.get('ephemeral') is True and selection['backend'] == 'opensandbox',
-            _sandbox_e2b_config=selection['e2b'],
-            _sandbox_limits=selection.get('limits', {}),
+            execution_context=execution,
+            assistant=True,
+            backend=selection['backend'],
+            managed_assistant=state.get('ephemeral') is True and selection['backend'] == 'opensandbox',
+            e2b_config=selection['e2b'],
+            limits=selection.get('limits', {}),
         )
         if not state.get('ephemeral') and self._checkpoints_enabled() and selection['backend'] in ('docker', 'nsjail'):
             from .checkpoints import WorkspaceCheckpoints
@@ -508,7 +508,7 @@ class AssistantSandbox:
             if head.get('revision') and 'entries' in head:
                 _, checked_spec = await self._spec(context)
                 writer, kept = await self.box.client.workspace_checkpoint(
-                    checked_spec, box_api(self.box).action_context(execution), identity=True
+                    checked_spec, self.box.action_context(execution), identity=True
                 )
                 if writer != head['writer'] and (
                     kept.get('exists') or execution.placement_generation <= head['generation']
@@ -531,16 +531,17 @@ class AssistantSandbox:
             query=query,
         )
         if turn is not None and item.get('managed_turn_tracked' if managed else 'durable_turn_tracked'):
-            action = box_api(self.box).action_context(execution)
+            action = self.box.action_context(execution)
             turn.receipts[item['session_id'], item['session_generation'], managed] = action
             if managed:
                 turn.renewals.track(self.box.client, (item['session_id'], item['session_generation'], turn.id), action)
         durable = payload.get('durable_workspace')
         receipt = SessionHandle.from_session(BoxScope.for_run(execution, query, None), item)
-        await service.bind(execution, query, run_id, item['session_id'], durable=durable, acquired=receipt)
+        query.receipts[receipt.session_id] = receipt
+        await service.bind(execution, query, run_id, item['session_id'], durable=durable)
         if durable:
-            query._box_binding.spec.update(durable_workspace=durable, workspace_quota_mb=item['workspace_quota_mb'])
-        query._box_binding.spec['env'] = dict(ENVIRONMENT)
+            query.binding.spec.update(durable_workspace=durable, workspace_quota_mb=item['workspace_quota_mb'])
+        query.binding.spec['env'] = dict(ENVIRONMENT)
         return query
 
 
@@ -555,7 +556,7 @@ class _Opened:
         except TimeoutError:
             raise SandboxUnavailable('busy') from None
         try:
-            query = await self.sandbox._open(self.context)
+            query = self.run = await self.sandbox._open(self.context)
             await self.sandbox.touch(self.context.workspace_uuid)
         except BaseException:
             self.lock.release()
@@ -563,4 +564,5 @@ class _Opened:
         return query
 
     async def __aexit__(self, *_):
+        self.run.close()
         self.lock.release()

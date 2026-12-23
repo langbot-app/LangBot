@@ -15,6 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from langbot.pkg.box.binding import run_context
 from tests.e2e.utils.local_agent import (
     E2E_KB_UUID,
     E2E_TOOL_NAME,
@@ -997,17 +998,17 @@ def test_local_runner_owns_box_reuse_and_explicit_files(
         import shlex
 
         if repair_export:
-            box._ATTACHMENT_MAX_BYTES = 8
+            box.ATTACHMENT_MAX_BYTES = 8
         collect = box.collect_selected_files
         export_calls = []
 
         async def observed_collect(query, paths):
-            export_calls.append(query._box_binding.run_id)
-            if scenario == 'cancelled' and export_calls.count(query._box_binding.run_id) == 2:
+            export_calls.append(run_context(query).binding.run_id)
+            if scenario == 'cancelled' and export_calls.count(run_context(query).binding.run_id) == 2:
                 from langbot.pkg.agent.runner.run_ledger_store import RunLedgerStore
 
                 row = await RunLedgerStore(ap.persistence_mgr.get_db_engine()).request_cancel(
-                    run_id=query._box_binding.run_id,
+                    run_id=run_context(query).binding.run_id,
                     status_reason='cancel during export recovery',
                 )
                 assert row is not None
@@ -1140,8 +1141,8 @@ def test_local_runner_owns_box_reuse_and_explicit_files(
                     events.append(result)
                     if scenario == 'cleanup' and result['type'] == 'run.completed':
                         query = manager.queries[-1]
-                        assert len(query._box_binding.exported) == 1
-                        assert len(query._box_binding.submitted) == 1
+                        assert len(run_context(query).binding.exported) == 1
+                        assert len(run_context(query).binding.submitted) == 1
 
                 from langbot.pkg.agent.runner.errors import RunnerExecutionError
 

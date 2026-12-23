@@ -16,8 +16,7 @@ from langbot_plugin.box.errors import BoxError, BoxSessionNotFoundError, BoxVali
 from langbot_plugin.box.models import BoxHostMountMode
 
 from ..i18n import t
-from .binding import BoxRunGuard
-from .compat import box_api
+from .binding import BoxRunGuard, run_context
 from .export_errors import export_error, script_export_error, transport_export_error
 
 if TYPE_CHECKING:
@@ -29,16 +28,6 @@ _MIB = 1024 * 1024
 ATTACHMENT_MAX_BYTES = 10 * _MIB
 ATTACHMENT_MAX_FILES = 20
 ATTACHMENT_MAX_TOTAL_BYTES = 50 * _MIB
-
-
-class AttachmentLimit:
-    """Expose the current class or instance limit, including legacy overrides."""
-
-    def __set_name__(self, owner, name):
-        self._legacy_name = '_' + name
-
-    def __get__(self, instance, owner) -> int:
-        return getattr(owner if instance is None else instance, self._legacy_name)
 
 
 def _validate_filename_component(value: str) -> str:
@@ -61,7 +50,7 @@ class BoxTransferCoordinator:
 
     def attachment_query_key(self, query: pipeline_query.Query) -> str:
         box = self._box
-        binding = getattr(query, '_box_binding', None)
+        binding = run_context(query).binding
         if binding is not None:
             return binding.io_scope
         query_uuid = str(getattr(query, 'query_uuid', '') or '').strip()
@@ -115,18 +104,18 @@ class BoxTransferCoordinator:
 
     async def write_files_network(self, query, target_dir, files):
         box = self._box
-        run = BoxRunGuard(box, query)
+        run = BoxRunGuard(query)
         binding = run.binding
         generation = binding.session_generation
         if (
-            len(files) > box._ATTACHMENT_MAX_FILES
-            or sum(len(data) for _, data in files) > box._ATTACHMENT_MAX_TOTAL_BYTES
+            len(files) > box.ATTACHMENT_MAX_FILES
+            or sum(len(data) for _, data in files) > box.ATTACHMENT_MAX_TOTAL_BYTES
         ):
             raise BoxValidationError('Input attachments exceed the file count or total size limit')
         names = [_validate_filename_component(name) for name, _ in files]
         if len(set(names)) != len(names):
             raise BoxValidationError('Input attachment filenames must be unique within a batch')
-        if any(len(data) > box._ATTACHMENT_MAX_BYTES for _, data in files):
+        if any(len(data) > box.ATTACHMENT_MAX_BYTES for _, data in files):
             raise BoxValidationError('Input attachment exceeds the per-file size limit')
         context = await box.require_workspace_sandbox(run.context)
         written = []
@@ -140,7 +129,7 @@ class BoxTransferCoordinator:
                     binding.session_id,
                     path,
                     data,
-                    action_context=box_api(box).action_context(context),
+                    action_context=box.action_context(context),
                     expected_session_generation=generation,
                 )
             await box._validated_execution_context(context)
@@ -153,8 +142,8 @@ class BoxTransferCoordinator:
                 digests = {f'{target_dir}/{name}': hashlib.sha256(data).hexdigest() for name, data in files}
                 script = selected_files_script(
                     written,
-                    max_file_bytes=box._ATTACHMENT_MAX_BYTES,
-                    max_total_bytes=box._ATTACHMENT_MAX_TOTAL_BYTES,
+                    max_file_bytes=box.ATTACHMENT_MAX_BYTES,
+                    max_total_bytes=box.ATTACHMENT_MAX_TOTAL_BYTES,
                     cleanup=digests,
                 )
                 await box._cleanup_network_script(
@@ -231,9 +220,9 @@ class BoxTransferCoordinator:
                 result.stderr or '',
                 result.exit_code,
                 {
-                    'file_bytes': box._ATTACHMENT_MAX_BYTES,
-                    'collection_bytes': box._ATTACHMENT_MAX_TOTAL_BYTES,
-                    'file_count': box._ATTACHMENT_MAX_FILES,
+                    'file_bytes': box.ATTACHMENT_MAX_BYTES,
+                    'collection_bytes': box.ATTACHMENT_MAX_TOTAL_BYTES,
+                    'file_count': box.ATTACHMENT_MAX_FILES,
                     'depth': 8,
                     'entries': 512,
                     'directories': 64,
@@ -249,7 +238,7 @@ class BoxTransferCoordinator:
             raise failure
         try:
             result = json.loads(result.stdout)
-            if not isinstance(result, list) or len(result) > box._ATTACHMENT_MAX_FILES:
+            if not isinstance(result, list) or len(result) > box.ATTACHMENT_MAX_FILES:
                 raise ValueError('Invalid file list')
             return result
         except (TypeError, ValueError) as exc:
@@ -261,7 +250,7 @@ class BoxTransferCoordinator:
 
         if not paths:
             return []
-        run = BoxRunGuard(box, query)
+        run = BoxRunGuard(query)
         binding = run.binding
         generation = binding.session_generation
         context = await box.require_workspace_sandbox(run.context)
@@ -278,8 +267,8 @@ class BoxTransferCoordinator:
         )
         script = selected_files_script(
             paths,
-            max_file_bytes=box._ATTACHMENT_MAX_BYTES,
-            max_total_bytes=box._ATTACHMENT_MAX_TOTAL_BYTES,
+            max_file_bytes=box.ATTACHMENT_MAX_BYTES,
+            max_total_bytes=box.ATTACHMENT_MAX_TOTAL_BYTES,
             snapshot_root=root,
         )
         try:
@@ -321,16 +310,16 @@ class BoxTransferCoordinator:
                 if not re.fullmatch(r'[0-9a-f]{32}[.]bin', filename):
                     raise export_error('invalid_response')
                 size = item.get('size')
-                if type(size) is not int or size < 0 or size > box._ATTACHMENT_MAX_BYTES:
+                if type(size) is not int or size < 0 or size > box.ATTACHMENT_MAX_BYTES:
                     raise export_error('invalid_response')
                 total += size
-                if total > box._ATTACHMENT_MAX_TOTAL_BYTES:
+                if total > box.ATTACHMENT_MAX_TOTAL_BYTES:
                     raise export_error('invalid_response')
                 run.check()
                 content = await box.client.download_file(
                     run.session_id,
                     root + '/' + filename,
-                    action_context=box_api(box).action_context(context),
+                    action_context=box.action_context(context),
                     expected_session_generation=generation,
                 )
                 digest = hashlib.sha256(content).hexdigest()
@@ -353,7 +342,7 @@ class BoxTransferCoordinator:
 
     async def export_skill_draft(self, query, sandbox_path: str) -> bytes:
         box = self._box
-        run = BoxRunGuard(box, query)
+        run = BoxRunGuard(query)
         binding = run.binding
         if (
             not isinstance(sandbox_path, str)
@@ -373,7 +362,7 @@ class BoxTransferCoordinator:
         content = await box.client.download_file(
             run.session_id,
             sandbox_path,
-            action_context=box._action_context(context),
+            action_context=box.action_context(context),
             directory_archive=True,
             expected_session_generation=binding.session_generation,
         )
@@ -395,7 +384,7 @@ class BoxTransferCoordinator:
         box = self._box
         if not box._available:
             return []
-        run = BoxRunGuard(box, query) if getattr(query, '_box_binding', None) is not None else None
+        run = BoxRunGuard(query) if run_context(query).binding is not None else None
         if box._cloud_managed:
             await box.require_workspace_sandbox(box._query_execution_context(query))
 
@@ -431,7 +420,7 @@ class BoxTransferCoordinator:
                 if payload is None:
                     continue
                 data, _mime = payload
-            if not data or len(data) > box._ATTACHMENT_MAX_BYTES:
+            if not data or len(data) > box.ATTACHMENT_MAX_BYTES:
                 continue
 
             index += 1
@@ -498,7 +487,7 @@ class BoxTransferCoordinator:
         if len(generations) > 1:
             return warning
         pinned = next(iter(generations), None)
-        binding = getattr(query, '_box_binding', None)
+        binding = run_context(query).binding
         if pinned and binding is not None and (binding.session_generation != pinned or binding.timed_out_reset):
             return warning
         digests = {
@@ -511,8 +500,8 @@ class BoxTransferCoordinator:
         }
         script = selected_files_script(
             list(digests),
-            max_file_bytes=box._ATTACHMENT_MAX_BYTES,
-            max_total_bytes=box._ATTACHMENT_MAX_TOTAL_BYTES,
+            max_file_bytes=box.ATTACHMENT_MAX_BYTES,
+            max_total_bytes=box.ATTACHMENT_MAX_TOTAL_BYTES,
             cleanup=digests,
         )
         try:

@@ -12,6 +12,7 @@ from langbot_plugin.api.entities.builtin.runner.input import AgentInput, InputAt
 from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
 
 from langbot.pkg.agent.runner import input_media
+from langbot.pkg.box.binding import run_context
 from langbot.pkg.box.runner import input_files, prepare_input_files
 
 IMAGE_URL = 'https://wework.qpic.cn/image.jpg'
@@ -262,7 +263,7 @@ async def test_read_action_returns_bytes_of_the_runs_own_media(read_action):
         'content': REPORT_BASE64,
     }
     assert authorized.await_args.kwargs['api_capability'] == 'input_attachments'
-    assert query._input_attachment_read_bytes == len(b'%PDF report')
+    assert run_context(query).inputs.read_bytes == len(b'%PDF report')
 
     unknown = await action({'run_id': 'run-1', 'ref': 'att-9'})
     assert unknown.code != 0 and 'Unknown input attachment' in unknown.message
@@ -271,7 +272,7 @@ async def test_read_action_returns_bytes_of_the_runs_own_media(read_action):
 @pytest.mark.asyncio
 async def test_read_action_enforces_the_run_budget(read_action):
     action, query, _ = read_action
-    object.__setattr__(query, '_input_attachment_read_bytes', input_media.MAX_RUN_READ_BYTES)
+    run_context(query).inputs.read_bytes = input_media.MAX_RUN_READ_BYTES
 
     response = await action({'run_id': 'run-1', 'ref': 'att-1'})
 

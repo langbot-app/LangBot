@@ -9,7 +9,6 @@ from contextlib import asynccontextmanager
 
 from langbot_plugin.box.errors import BoxValidationError
 
-from .compat import box_api
 from ..entity.persistence.workspace import WorkspaceExecutionState
 from ..i18n import t
 from ..persistence.dialect import lock_rows_for_write
@@ -82,7 +81,7 @@ async def cleanup_idle_agent_directories(box, context, *, now=None):
     selection = await box.resolve_workspace_selection(context)
     if not agent_storage_matches(selection['backend'], provider, features):
         return 0
-    action = box_api(box).action_context(execution)
+    action = box.action_context(execution)
     count = 0
     candidates = [
         (used, name)
@@ -108,7 +107,7 @@ async def cleanup_idle_agent_directories(box, context, *, now=None):
             if state.get('exists') is False:
                 deleted = True
             else:
-                payload = box_api(box).workspace_backend_payload(
+                payload = box.workspace_backend_payload(
                     {
                         'session_id': name,
                         'durable_workspace': name,

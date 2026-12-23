@@ -14,6 +14,7 @@ from dataclasses import dataclass, field, replace
 from langbot_plugin.box.errors import BoxValidationError
 
 from ...api.context import ExecutionContext, PrincipalContext, PrincipalType
+from ...box.binding import run_context
 from ...i18n import t
 from ...storage.artifacts import MAX_ARTIFACT_BYTES
 
@@ -48,23 +49,25 @@ def can_register_outputs(delivery, tools, publication):
 
 
 def outputs_for(query, *, run_id=None, create=False, allow_closed=False):
-    binding = getattr(query, '_box_binding', None)
-    if not allow_closed and (getattr(query, '_run_files_closing', False) or getattr(binding, 'closing', False)):
+    state = run_context(query)
+    binding = state.binding
+    if not allow_closed and (state.closing or getattr(binding, 'closing', False)):
         raise BoxValidationError(t('Run file access has ended.'))
     bound_outputs = getattr(binding, 'outputs', None)
-    outputs = getattr(query, '_run_outputs', None) or bound_outputs
+    outputs = state.outputs or bound_outputs
     if outputs is None and (not create or not run_id):
         raise BoxValidationError('No output files are registered for this run')
     owner = outputs.run_id if outputs is not None else run_id
     # A copied Query may still reference the previous run's handles after a rebind.
-    owners = (run_id, getattr(query, '_output_run_id', None), getattr(binding, 'run_id', None))
+    owners = (run_id, state.run_id, getattr(binding, 'run_id', None))
     if (bound_outputs is not None and outputs is not bound_outputs) or any(
         value is not None and value != owner for value in owners
     ):
         raise BoxValidationError('Output file does not belong to this run')
     if outputs is None:
         outputs = RunOutputs(run_id)
-        object.__setattr__(query, '_run_outputs', outputs)
+        state.outputs = outputs
+        state.run_id = run_id
     if not allow_closed and outputs.closed:
         raise BoxValidationError(t('Run file access has ended.'))
     return outputs
@@ -72,7 +75,7 @@ def outputs_for(query, *, run_id=None, create=False, allow_closed=False):
 
 def run_artifact_context(query, *, allow_closed=False):
     outputs = outputs_for(query, allow_closed=allow_closed)
-    context = getattr(query, '_execution_context', None)
+    context = run_context(query).execution_context
     if not isinstance(context, ExecutionContext):
         raise BoxValidationError('Output files require a trusted execution context')
     return replace(context, trigger_principal=PrincipalContext(PrincipalType.PROCESSOR, run_id=outputs.run_id))
@@ -122,9 +125,9 @@ async def register_run_output(ap, query, run_id, filename, encoded, mime_type, u
         async def store():
             async with ap.persistence_mgr.tenant_uow(context.workspace_uuid):
                 metadata = await ap.artifact_service.create_run_output(context, filename, content, mime_type)
-                if outputs.closed or getattr(query, '_run_files_closing', False):
+                if outputs.closed or run_context(query).closing:
                     raise BoxValidationError(t('Run file access has ended.'))
-            if outputs.closed or getattr(query, '_run_files_closing', False):
+            if outputs.closed or run_context(query).closing:
                 # Finalization may have timed out waiting for the storage write.
                 await ap.artifact_service.expire_run_outputs(context)
                 raise BoxValidationError(t('Run file access has ended.'))

@@ -2,17 +2,24 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 from dataclasses import dataclass, field
+from enum import Enum
 from typing import TYPE_CHECKING, Literal
 
 from langbot_plugin.box.errors import BoxValidationError
 
 from ..api.context import ExecutionContext
+from ..entity.shared_sandbox import SharedSandbox
+from ..i18n import t
 from ..api.http.service.tenant import require_workspace_uuid
 
 if TYPE_CHECKING:
+    from ..agent.runner.input_spool import RunSpool
     from ..agent.runner.output_files import RunOutputs
+    from .agent_workspace import AgentWorkspaceTurn
+    from .managed_turn import ManagedBoxTurn
     from .runner import RunBoxBinding
 
 
@@ -48,13 +55,14 @@ class BoxScope:
 
     @classmethod
     def for_run(cls, context, query, shared) -> BoxScope:
-        agent = getattr(query, '_agent_box_turn', None)
+        state = run_context(query)
+        agent = state.agent_turn
         if shared is not None:
             kind = 'workflow' if shared.scope.startswith('workflow-') else 'scheduled'
             owner = shared.scope
         elif agent is not None:
             kind, owner = 'agent', agent.name
-        elif isinstance(query, BoxRunContext):
+        elif state.assistant:
             kind, owner = 'assistant', 'assistant'
         else:
             kind, owner = 'runner', None
@@ -94,77 +102,209 @@ class SessionHandle:
         return cls(scope, item['session_id'], generation, item.get('backend_name'), item.get('sandbox_config_revision'))
 
 
-class BoxRunGuard:
-    """Capture the run once and recheck it at asynchronous Box boundaries.
+@dataclass(slots=True, repr=False)
+class RunInputs:
+    """Per-invocation attachment grants, caches and budgets, even without a Box."""
 
-    A confirmed timeout successor may update the generation on the same
-    binding. Operation-specific receipts still fence each individual RPC.
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    components: dict | None = None
+    spool: RunSpool | None = None
+    artifact_refs: dict[str, str] = field(default_factory=dict)
+    materialized_refs: set[str] = field(default_factory=set)
+    read_bytes: int = 0
+    content_read_bytes: int = 0
+
+    def close(self):
+        if self.spool is not None:
+            self.spool.close()
+        self.artifact_refs.clear()
+        self.materialized_refs.clear()
+        self.components = None
+
+
+class BoxRunPhase(Enum):
+    PREPARING = 'preparing'
+    ACTIVE = 'active'
+    CLOSING = 'closing'
+    CLOSED = 'closed'
+
+
+@dataclass(slots=True, eq=False)
+class BoxRunContext:
+    """Host-owned state of one invocation, shared by its Box and output APIs.
+
+    A pipeline Query is reusable. Only the current invocation is attached to it.
+    Assistant tools use this context directly without granting Runner permissions.
     """
 
-    def __init__(self, box, query):
+    run_id: str | None = None
+    execution_context: ExecutionContext | None = field(default=None, repr=False)
+    backend: str | None = None
+    e2b_config: dict | None = field(default=None, repr=False)
+    limits: dict | None = field(default=None, repr=False)
+    shared: SharedSandbox | str | None = None
+    mcp_sessions: dict | None = field(default=None, repr=False)
+    assistant: bool = False
+    managed_assistant: bool = False
+    agent_turn: AgentWorkspaceTurn | None = field(default=None, repr=False)
+    managed_turn: ManagedBoxTurn | None = field(default=None, repr=False)
+    receipts: dict[str, SessionHandle] = field(default_factory=dict, repr=False)
+    binding: RunBoxBinding | None = field(default=None, repr=False)
+    inputs: RunInputs = field(default_factory=RunInputs, repr=False)
+    outputs: RunOutputs | None = field(default=None, repr=False)
+    binding_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
+    phase: BoxRunPhase = field(default=BoxRunPhase.ACTIVE, init=False)
+    variables: dict = field(default_factory=dict, repr=False)
+
+    @classmethod
+    def start(cls, query, run_id: str | None, context: ExecutionContext, adapter: dict) -> BoxRunContext:
+        previous = getattr(query, '_box_run', None)
+        if isinstance(previous, cls) and (
+            previous.phase is BoxRunPhase.PREPARING
+            or (previous.run_id is not None and previous.phase is not BoxRunPhase.CLOSED)
+        ):
+            raise BoxValidationError('Query already has an active Box run')
+        if isinstance(previous, cls) and previous.phase is not BoxRunPhase.CLOSED:
+            previous.release()
+        run = cls(
+            run_id=run_id,
+            execution_context=context,
+            backend=adapter.get('_sandbox_backend'),
+            e2b_config=adapter.get('_sandbox_e2b_config', {}),
+            limits=adapter.get('_sandbox_limits', {}),
+            shared=adapter.get('_sandbox_scope'),
+            mcp_sessions=adapter.get('_sandbox_mcp_sessions'),
+        )
+        if run_id is None:
+            run.phase = BoxRunPhase.PREPARING
+        object.__setattr__(query, '_box_run', run)
+        return run
+
+    def activate(self, run_id: str) -> None:
+        if not run_id or self.phase is not BoxRunPhase.PREPARING:
+            raise BoxValidationError('Cannot activate this Box run')
+        self.run_id = run_id
+        self.phase = BoxRunPhase.ACTIVE
+
+    @property
+    def query_id(self) -> str | None:
+        return self.run_id
+
+    @property
+    def query_uuid(self) -> str | None:
+        return self.run_id
+
+    @property
+    def turn(self):
+        return self.agent_turn or self.managed_turn
+
+    @property
+    def closing(self) -> bool:
+        return self.phase in (BoxRunPhase.CLOSING, BoxRunPhase.CLOSED)
+
+    def require_open(self, run_id: str | None = None) -> None:
+        if self.phase is not BoxRunPhase.ACTIVE or (
+            run_id is not None and self.run_id is not None and self.run_id != run_id
+        ):
+            raise BoxValidationError(t('Run file access has ended.'))
+
+    def close(self) -> None:
+        """Fence all callers before waiting for command, output or recovery locks."""
+        if self.closing:
+            return
+        self.phase = BoxRunPhase.CLOSING
+        self.receipts.clear()
+        self.inputs.close()
+        if self.binding is not None:
+            self.binding.closing = True
+            self.binding.outputs.closed = True
+        if self.outputs is not None:
+            self.outputs.closed = True
+
+    def release(self) -> None:
+        """Keep a closed marker on the Query, without handles or provider credentials."""
+        self.close()
+        self.binding = None
+        self.outputs = None
+        self.agent_turn = None
+        self.managed_turn = None
+        self.mcp_sessions = None
+        self.e2b_config = None
+        self.phase = BoxRunPhase.CLOSED
+
+
+def run_context(query) -> BoxRunContext:
+    """Resolve the only Box state on a Query. Resource-only calls have no owner."""
+    if isinstance(query, BoxRunContext):
+        return query
+    if query is None:
+        return BoxRunContext()
+    run = getattr(query, '_box_run', None)
+    execution = getattr(query, '_execution_context', None)
+    if not isinstance(run, BoxRunContext):
+        run = BoxRunContext(execution_context=execution)
+        object.__setattr__(query, '_box_run', run)
+    elif run.execution_context is None:
+        run.execution_context = execution
+    elif execution is not None and execution != run.execution_context:
+        raise BoxValidationError('Box operation no longer belongs to the active execution context')
+    return run
+
+
+def execution_context_for(query) -> ExecutionContext:
+    attached_context = run_context(query).execution_context
+    if isinstance(attached_context, ExecutionContext):
+        return attached_context
+    return ExecutionContext(
+        instance_uuid=str(getattr(query, 'instance_uuid', '') or ''),
+        workspace_uuid=str(getattr(query, 'workspace_uuid', '') or ''),
+        placement_generation=getattr(query, 'placement_generation', 0) or 0,
+        bot_uuid=getattr(query, 'bot_uuid', None),
+        pipeline_uuid=getattr(query, 'pipeline_uuid', None),
+        query_uuid=getattr(query, 'query_uuid', None),
+        entitlement_revision=getattr(query, 'entitlement_revision', 0),
+    )
+
+
+class BoxRunGuard:
+    """Revalidate the captured run across asynchronous boundaries.
+
+    A confirmed timeout successor may replace the handle on the same binding.
+    Operation-specific receipts still fence each individual RPC.
+    """
+
+    def __init__(self, query):
         from ..agent.runner.output_files import outputs_for
         from .runner import binding_for
 
-        self._box = box
         self._query = query
+        self.run = run_context(query)
         self.binding = binding_for(query)
         self._run_id = self.binding.run_id
         self.session_id = self.binding.session_id
-        self.context = box._query_execution_context(query)
+        self.context = execution_context_for(query)
         self._outputs = outputs_for(query, run_id=self._run_id)
-        self._turn = self._current_turn()
-        self._receipts = getattr(query, '_box_acquisitions', None)
-
-    def _current_turn(self):
-        return getattr(self._query, '_agent_box_turn', None) or getattr(self._query, '_managed_box_turn', None)
+        self._turn = self.run.turn
 
     def check(self):
         from ..agent.runner.output_files import outputs_for
         from .runner import binding_for
 
         if (
-            binding_for(self._query) is not self.binding
+            run_context(self._query) is not self.run
+            or binding_for(self._query) is not self.binding
             or self.binding.run_id != self._run_id
             or self.binding.session_id != self.session_id
             or outputs_for(self._query, run_id=self._run_id) is not self._outputs
-            or getattr(self._query, '_box_acquisitions', None) is not self._receipts
-            or self._current_turn() is not self._turn
+            or self.run.turn is not self._turn
             or (self._turn is not None and (self._turn.closed or self._turn.run_id != self._run_id))
-            or self._box._query_execution_context(self._query) != self.context
+            or execution_context_for(self._query) != self.context
         ):
             raise BoxValidationError('Box operation no longer belongs to the active run')
 
     def can_cleanup(self) -> bool:
-        # A late callback must not run cleanup scripts on a reused Query.
         try:
             self.check()
         except BoxValidationError:
             return False
         return True
-
-
-@dataclass(slots=True)
-class BoxRunContext:
-    """Context for Core assistant tools, without a pipeline Query or any Runner authority.
-
-    The shared native-tool and file adapters read the same binding, execution
-    context and pinned Workspace settings as on a Runner invocation.
-    """
-
-    run_id: str
-    _execution_context: ExecutionContext
-    _sandbox_backend: str | None
-    _sandbox_e2b_config: dict = field(repr=False)
-    _sandbox_limits: dict
-    _managed_assistant: bool
-    _box_binding: RunBoxBinding | None = field(default=None, init=False, repr=False)
-    _run_outputs: RunOutputs | None = field(default=None, init=False, repr=False)
-    variables: dict = field(default_factory=dict, init=False, repr=False)
-
-    @property
-    def query_id(self) -> str:
-        return self.run_id
-
-    @property
-    def query_uuid(self) -> str:
-        return self.run_id

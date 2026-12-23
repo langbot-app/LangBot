@@ -9,6 +9,7 @@ from langbot_plugin.box.client import ActionRPCBoxClient
 from langbot_plugin.box.errors import BoxAdmissionError, BoxValidationError
 
 from langbot.pkg.api.context import ExecutionContext
+from langbot.pkg.box.binding import run_context
 from langbot.pkg.box.assistant import SandboxUnavailable
 from langbot.pkg.box.checkpoints import WorkspaceCheckpoints
 from langbot.pkg.box.connector import BoxRuntimeConnector
@@ -140,7 +141,7 @@ async def test_old_checkpoint_survives_activation_reset_and_retention(assistant,
 async def test_juicefs_uses_normal_durable_binding_and_idle_delete(assistant):
     sandbox, ctx = assistant
     async with sandbox._opened(ctx) as query:
-        assert query._box_binding.spec['durable_workspace'] == 'assistant'
+        assert run_context(query).binding.spec['durable_workspace'] == 'assistant'
         sandbox.box.client.get_session.assert_awaited_once()
         sandbox.box.client.get_sessions.assert_not_awaited()
     client = sandbox.box.client
