@@ -404,3 +404,86 @@ async def test_opensandbox_accumulates_active_intervals_only_after_commit(
         assert row["session_generation"] == generation
         assert row["event_id"] == f"sbx:{generation}:{index}"
         assert row["window_index"] == index
+
+
+async def test_usage_checkpoint_does_not_drop_pausing_opensandbox(cloud, monkeypatch):
+    runtime = cloud.runtime
+    created = await cloud.acquire()
+    sid = created["session_id"]
+    session = runtime._sessions[sid]
+    session.managed_turns.clear()
+    started = session.meter.started_at
+    sandbox = next(iter(cloud.live.values()))
+    row = sandbox.get_info.return_value
+    entering, allow_finish = asyncio.Event(), asyncio.Event()
+
+    async def slow_pause():
+        # Provider transitions to Pausing/Paused before returning pause ACK.
+        row.status.state = "Paused"
+        entering.set()
+        await asyncio.wait_for(allow_finish.wait(), timeout=2)
+
+    sandbox.pause.side_effect = slow_pause
+    monkeypatch.setattr("langbot_plugin.box.runtime.time.time", lambda: started + 65)
+    pause_task = asyncio.create_task(runtime._pause_managed_session(session))
+    await asyncio.wait_for(entering.wait(), timeout=2)
+    assert session.pause_state == "pausing"
+
+    # Concurrent usage checkpoint during active pause must neither confirm-false nor drop.
+    await runtime.emit_active_usage_checkpoints(now=started + 65)
+    assert runtime._sessions.get(sid) is session
+    assert not session.closing
+    assert session.pause_state == "pausing"
+
+    allow_finish.set()
+    await asyncio.wait_for(pause_task, timeout=2)
+    assert session.pause_state == "paused"
+    assert sid in runtime._paused_session_ids
+    assert [r["duration_seconds"] for r in runtime.peek_usage_records()] == [65]
+
+
+async def test_pause_finalizes_usage_before_publishing_paused_state(cloud):
+    runtime = cloud.runtime
+    created = await cloud.acquire()
+    sid = created["session_id"]
+    session = runtime._sessions[sid]
+    session.managed_turns.clear()
+    original_emit = session.meter.emit
+    emit_started, allow_emit = asyncio.Event(), asyncio.Event()
+
+    async def slow_emit(*, final: bool = False):
+        if final:
+            emit_started.set()
+            await asyncio.wait_for(allow_emit.wait(), timeout=2)
+        return await original_emit(final=final)
+
+    session.meter.emit = slow_emit
+    pause_task = asyncio.create_task(runtime._pause_managed_session(session))
+    await asyncio.wait_for(emit_started.wait(), timeout=2)
+    # Waiters on _paused_session_ids must not observe the session before final
+    # usage emission finishes and session.lock is ready to be released.
+    assert sid not in runtime._paused_session_ids
+    assert session.pause_state == "pausing"
+
+    allow_emit.set()
+    await asyncio.wait_for(pause_task, timeout=2)
+    assert sid in runtime._paused_session_ids
+    assert session.pause_state == "paused"
+    assert not session.lock.locked()
+
+    # An outbox write failure during final pause metering must still mark the
+    # confirmed-paused session as paused so capacity and reaping remain consistent.
+    failing = await cloud.acquire(1)
+    fail_sid = failing["session_id"]
+    fail_session = runtime._sessions[fail_sid]
+    fail_session.managed_turns.clear()
+    orig_fail_emit = fail_session.meter.emit
+    fail_session.meter.emit = AsyncMock(side_effect=OSError("disk full"))
+    try:
+        await runtime._pause_managed_session(fail_session)
+    finally:
+        fail_session.meter.emit = orig_fail_emit
+    assert fail_sid in runtime._paused_session_ids
+    assert fail_session.pause_state == "paused"
+    assert not fail_session.lock.locked()
+    assert runtime.event_counts.snapshot().get("pause.usage_failed", 0) >= 1

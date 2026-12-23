@@ -96,7 +96,7 @@ class AgentRunSession(typing.TypedDict):
     workspace_id: typing.NotRequired[str | None]
     workspace_operations: typing.NotRequired[list[dict[str, typing.Any]]]
     runtime_context: dict[str, typing.Any] | None
-    prompt_extensions: typing.NotRequired[list[dict[str, str]]]
+    prompt_extensions: typing.NotRequired[list[dict[str, typing.Any]]]
     task: asyncio.Task[typing.Any] | None
 
 
@@ -143,7 +143,7 @@ class AgentRunSessionRegistry:
         interactions_enabled: bool = False,
         interactions_authorized: bool = False,
         runtime_context: dict[str, typing.Any] | None = None,
-        prompt_extensions: list[dict[str, str]] | None = None,
+        prompt_extensions: list[dict[str, typing.Any]] | None = None,
         trigger_actor: str | None = None,
         editable_knowledge_base_uuids: typing.Iterable[str] = (),
     ) -> None:
@@ -224,7 +224,7 @@ class AgentRunSessionRegistry:
             'workspace_id': workspace_id,
             'workspace_operations': copy.deepcopy(resources_snapshot.get('workspace_operations', [])),
             'runtime_context': runtime_context,
-            'prompt_extensions': prompt_extensions or [],
+            **({'prompt_extensions': prompt_extensions} if prompt_extensions is not None else {}),
             'task': asyncio.current_task(),
         }
 

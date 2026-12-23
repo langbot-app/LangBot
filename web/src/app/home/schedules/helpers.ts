@@ -680,6 +680,7 @@ export const KNOWN_REASONS = [
   'circuit_open',
   'misfire_grace_exceeded',
   'user_cancelled',
+  'runner_cancelled',
   'host_lease_expired',
   'host_shutdown',
   'timeout',

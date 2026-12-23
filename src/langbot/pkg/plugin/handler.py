@@ -52,6 +52,7 @@ from ..rag.knowledge import vision as knowledge_vision
 from ..telemetry import features as telemetry_features
 from ..entity.persistence import plugin as persistence_plugin
 from ..entity.persistence import bstorage as persistence_bstorage
+from ..provider.modelmgr import errors as model_errors
 from ..provider.modelmgr import requester as model_requester
 from ..entity.persistence import bot as persistence_bot
 
@@ -174,6 +175,20 @@ def _make_rag_error_response(error: Exception, error_type: str, **extra_context)
     context_str = f' [{", ".join(context_parts)}]' if context_parts else ''
     message = f'[{error_type}/{type(error).__name__}]{context_str} {str(error)}'
     return handler.ActionResponse.error(message=message)
+
+
+def _content_policy_error_response(exc: Exception) -> handler.ActionResponse | None:
+    """Return a structured error for provider content-review refusals.
+
+    Runners receive the stable ``content_policy`` code instead of only the
+    localized text, so they can recover without parsing translated messages.
+    """
+    if not isinstance(exc, model_errors.RequesterError) or exc.code != 'content_policy':
+        return None
+    return handler.ActionResponse.error(
+        message=str(exc),
+        data={'error': {'code': 'content_policy', 'message': str(exc), 'retryable': False}},
+    )
 
 
 def _pop_query_llm_usage(query: Any) -> dict[str, Any] | None:
@@ -1917,16 +1932,22 @@ class RuntimeConnectionHandler(handler.Handler):
                     session,
                     get_session_registry(),
                 )
-            result = await capabilities.invoke_llm(
-                self.ap,
-                execution_context,
-                llm_model,
-                messages,
-                query=query,
-                funcs=effective_funcs,
-                extra_args=extra_args,
-                remove_think=remove_think,
-            )
+            try:
+                result = await capabilities.invoke_llm(
+                    self.ap,
+                    execution_context,
+                    llm_model,
+                    messages,
+                    query=query,
+                    funcs=effective_funcs,
+                    extra_args=extra_args,
+                    remove_think=remove_think,
+                )
+            except model_errors.RequesterError as exc:
+                error_response = _content_policy_error_response(exc)
+                if error_response is None:
+                    raise
+                return error_response
 
             usage = None
             if isinstance(result, tuple):
@@ -2016,25 +2037,32 @@ class RuntimeConnectionHandler(handler.Handler):
                 session,
                 get_session_registry(),
             )
-            async with aclosing(
-                llm_model.provider.invoke_llm_stream(
-                    query=query,
-                    model=llm_model,
-                    messages=messages_obj,
-                    funcs=effective_funcs,
-                    extra_args=effective_extra_args,
-                    remove_think=remove_think,
-                    execution_context=execution_context,
-                )
-            ) as owned_stream:
-                async for chunk in owned_stream:
-                    if chunk is None:
-                        continue
-                    yield handler.ActionResponse.success(
-                        data={
-                            'chunk': chunk.model_dump(),
-                        },
+            try:
+                async with aclosing(
+                    llm_model.provider.invoke_llm_stream(
+                        query=query,
+                        model=llm_model,
+                        messages=messages_obj,
+                        funcs=effective_funcs,
+                        extra_args=effective_extra_args,
+                        remove_think=remove_think,
+                        execution_context=execution_context,
                     )
+                ) as owned_stream:
+                    async for chunk in owned_stream:
+                        if chunk is None:
+                            continue
+                        yield handler.ActionResponse.success(
+                            data={
+                                'chunk': chunk.model_dump(),
+                            },
+                        )
+            except model_errors.RequesterError as exc:
+                error_response = _content_policy_error_response(exc)
+                if error_response is None:
+                    raise
+                yield error_response
+                return
             usage = _pop_query_llm_usage(query)
             if usage is not None:
                 yield handler.ActionResponse.success(
@@ -2864,17 +2892,19 @@ class RuntimeConnectionHandler(handler.Handler):
 
             prompt = getattr(query, 'prompt', None)
             messages = getattr(prompt, 'messages', []) or []
-            from ..pipeline.preproc.prompt_context import PREPROCESSED_SYSTEM_CONTEXT
+            system_context = session.get('prompt_extensions')
+            if system_context is None:
+                # Compatibility for callers that registered before turn preparation.
+                from ..agent.runner.context_extensions import snapshot_turn_context
 
-            system_context = (getattr(query, 'variables', None) or {}).get(PREPROCESSED_SYSTEM_CONTEXT, [])
+                system_context = snapshot_turn_context(getattr(query, 'variables', None) or {}, [])
             return handler.ActionResponse.success(
                 data={
                     'prompt': [
                         message.model_dump(mode='json') if hasattr(message, 'model_dump') else message
                         for message in messages
                     ]
-                    + system_context
-                    + (session.get('prompt_extensions') or []),
+                    + system_context,
                 }
             )
 

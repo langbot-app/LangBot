@@ -28,6 +28,7 @@ Current acceptance report: [EBA Adapter Acceptance Report](./acceptance-report.m
 | WeCom Customer Service | Migrated; customer-side UI text plugin E2E verified, inbound media and platform-API live coverage pending | [WeCom Customer Service](./wecomcs.md) |
 | Kook | Migrated; unit/mocked converter and API coverage only, live acceptance pending | [Kook](./kook.md) |
 | WhatsApp | Community maintained; unit coverage | [WhatsApp](./whatsapp.md) |
+| Zalo Bot | Community maintained; simulated-API protocol E2E plus unit coverage, live Zalo delivery pending | [Zalo Bot](./zalo.md) |
 
 ## Native streaming: first frame in group replies
 

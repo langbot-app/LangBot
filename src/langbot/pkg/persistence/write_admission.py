@@ -150,6 +150,12 @@ async def _timed_slot(slot, operation, queued):
 def write_slot(engine: AsyncEngine, operation: str = 'ledger', *, reuse_owned: bool = False):
     options = engine.sync_engine.get_execution_options()
     queue = options.get('langbot_sqlite_write_queue')
+    if queue is None and operation == 'artifact.upload' and engine.dialect.name == 'sqlite':
+        # Wait for a large upload writer before checking a connection out of the pool.
+        queue = options.get('langbot_sqlite_artifact_upload_queue')
+        if queue is None:
+            queue = _WriterQueue()
+            engine.update_execution_options(langbot_sqlite_artifact_upload_queue=queue)
     if operation.startswith('monitoring.') and not options.get('langbot_queue_monitoring'):
         queue = None
     status_queue = options.get('langbot_status_queue')
@@ -335,8 +341,11 @@ async def run_write_transaction(
     )
     pooled = sqlite and not isinstance(engine.pool, NullPool)
     aiosqlite = sqlite and engine.dialect.driver == 'aiosqlite'
-    if aiosqlite and not event.contains(engine.sync_engine, 'handle_error', _keep_aiosqlite_connection_on_cancel):
-        event.listen(engine.sync_engine, 'handle_error', _keep_aiosqlite_connection_on_cancel)
+    # SQLAlchemy dispatches handle_error on the dialect. Key the registration
+    # by that same object: a disposed Engine's id can be reused while its
+    # dialect and the corresponding listener are still alive.
+    if aiosqlite and not event.contains(engine.dialect, 'handle_error', _keep_aiosqlite_connection_on_cancel):
+        event.listen(engine.dialect, 'handle_error', _keep_aiosqlite_connection_on_cancel)
 
     def deadline():
         end = _current_deadline()

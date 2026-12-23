@@ -1,0 +1,24 @@
+---
+title: "怎么升级 LangBot？升级会丢数据吗？"
+description: "使用 lbctl 部署可执行 lbctl upgrade --yes 自动备份并升级；Docker 部署拉取最新镜像重建即可，保留数据目录不会丢失数据。"
+---
+
+正常升级不会丢失数据。你的机器人配置、模型、聊天历史与知识库都保存在持久化的数据目录或数据库中。
+
+## 常见部署方式的升级命令
+
+- **一行命令安装（lbctl）**：执行 `lbctl upgrade --yes`，它会在升级前自动备份数据并检查健康状态，失败时支持回滚或保留备份。
+- **Docker Compose**：在 `docker/` 目录拉取新镜像并重建容器（`docker compose up --force-recreate --pull always -d`），也可先将已有 Compose 实例接入 `lbctl` 后统一升级。
+- **uvx / 手动部署**：重新运行 `uvx langbot@latest`，或从 GitHub Releases 下载新版压缩包覆盖程序文件。
+
+若跨版本升级涉及配置迁移，页面顶部会显示「升级检查」横幅提示核对。
+
+## 相关文档
+
+- [更新 LangBot](/zh/deploy/update)
+- [使用 lbctl 管理 LangBot](/zh/deploy/lbctl)
+
+## 相关问题
+
+- [怎么备份 LangBot 数据并迁移到新服务器？](/zh/faq/backup-migrate)
+- [忘记 LangBot 管理后台密码怎么办？](/zh/faq/reset-password)

@@ -10,7 +10,7 @@
 <h3>Agentes de IA que trabajan en tus chats</h3>
 <h4>Lleva asistentes de IA a Slack, Discord, Telegram, WeChat, QQ, Lark y otras apps de chat para cuidar tu comunidad, quitarle trabajo rutinario a tu equipo y responder preguntas de clientes. Código abierto: instálalo en tu servidor o úsalo en línea.</h4>
 
-[English](README.md) / [简体中文](README_CN.md) / [繁體中文](README_TW.md) / [日本語](README_JP.md) / Español / [Français](README_FR.md) / [한국어](README_KO.md) / [Русский](README_RU.md) / [Tiếng Việt](README_VI.md) / [Türkçe](README_TR.md) / [Português](README_PT.md) / [हिन्दी](README_HI.md)
+[English](README.md) / [简体中文](README_CN.md) / [繁體中文](README_TW.md) / [日本語](README_JP.md) / Español / [Français](README_FR.md) / [한국어](README_KO.md) / [Русский](README_RU.md) / [Tiếng Việt](README_VI.md) / [Türkçe](README_TR.md) / [Português](README_PT.md) / [हिन्दी](README_HI.md) / [العربية](README_AR.md)
 
 [![Discord](https://img.shields.io/discord/1335141740050649118?logo=discord&labelColor=%20%235462eb&logoColor=%20%23f5f5f5&color=%20%235462eb)](https://discord.gg/wdNEHETs87)
 [![X](https://img.shields.io/badge/X-%40langbotapp-000000?logo=x&logoColor=white)](https://x.com/langbotapp)
@@ -20,8 +20,8 @@
 
 <a href="https://langbot.app">Sitio web</a> ｜
 <a href="https://langbot.app/docs/en/insight/guide">Documentación</a> ｜
-<a href="https://cloud.langbot.app">Usar en línea</a> ｜
-<a href="https://space.langbot.app/market">Marketplace de extensiones</a> ｜
+<a href="https://cloud.langbot.app?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=signup&amp;utm_content=readme_es_cloud">Usar en línea</a> ｜
+<a href="https://space.langbot.app/market?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=signup&amp;utm_content=readme_es_market">Marketplace de extensiones</a> ｜
 <a href="https://langbot.app/en/roadmap">Hoja de ruta</a>
 
 </div>
@@ -49,9 +49,9 @@ Empezar lleva tres pasos: elige una app de chat, elige una IA y envía un mensaj
 
 ### LangBot Cloud (recomendado)
 
-[![Deploy on LangBot Cloud](res/langbot-cloud.svg)](https://cloud.langbot.app)
+[![Deploy on LangBot Cloud](res/langbot-cloud.svg)](https://cloud.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_es_cloud)
 
-[cloud.langbot.app](https://cloud.langbot.app)
+[cloud.langbot.app](https://cloud.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_es_cloud)
 
 No hay que escribir código ni alquilar un servidor. El plan gratuito incluye LangBot Models, así que no necesitas tu propia clave de API, y plataformas como QQ se conectan escaneando un código QR.
 
@@ -133,6 +133,7 @@ Estos adaptadores los mantiene la comunidad y quedan fuera de las pruebas oficia
 - **Mattermost**
 - **Satori**
 - **WhatsApp** (Business Cloud API)
+- **Zalo** (Zalo Bot API)
 
 Para ver los detalles de cada plataforma, consulta [Funciones por plataforma](https://langbot.app/docs/en/insight/platform-features).
 
@@ -152,7 +153,7 @@ La lista completa de proveedores está en la [documentación](https://langbot.ap
 - **Funciona con la IA que ya tienes**: Elige un modelo, conecta una app de Dify, Coze o n8n que ya tengas, o carga tus documentos en una base de conocimiento.
 - **Flujos para tareas repetitivas**: Cuéntale al asistente del espacio de trabajo qué quieres automatizar: monta el flujo en el lienzo, lo prueba y lo activa cuando lo confirmas.
 
-Las conversaciones admiten contexto de varios turnos, llamadas a herramientas, imágenes y archivos, respuestas en streaming y un sandbox de código aislado. Bots, procesadores (Chat / Agente / Flujo) y bases de conocimiento se gestionan desde el panel web sin editar archivos de configuración a mano, y puedes invitar a tu equipo. Para añadir más funciones, instala plugins, servidores MCP y Skills desde el [marketplace de extensiones](https://space.langbot.app/market), o escribe tu propio plugin. Más detalles en [Funciones](https://langbot.app/docs/en/insight/features).
+Las conversaciones admiten contexto de varios turnos, llamadas a herramientas, imágenes y archivos, respuestas en streaming y un sandbox de código aislado. Bots, procesadores (Chat / Agente / Flujo) y bases de conocimiento se gestionan desde el panel web sin editar archivos de configuración a mano, y puedes invitar a tu equipo. Para añadir más funciones, instala plugins, servidores MCP y Skills desde el [marketplace de extensiones](https://space.langbot.app/market?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_es_market), o escribe tu propio plugin. Más detalles en [Funciones](https://langbot.app/docs/en/insight/features).
 
 ### Para el trabajo diario de negocio y equipos
 
@@ -179,7 +180,7 @@ El repositorio y las herramientas también ofrecen interfaces para agentes:
 - **`skills/` en el repositorio**: El directorio [`skills/`](skills/) cubre el desarrollo de plugins y del núcleo, las pruebas de extremo a extremo, el despliegue y el uso de MCP.
 - **`AGENTS.md`**: Incluido en el repositorio ([`AGENTS.md`](AGENTS.md)), con notas de arquitectura y convenciones de desarrollo.
 - **`llms.txt`**: Instrucciones para agentes de IA en `https://langbot.app/llms.txt`.
-- **Servidor MCP de LangBot Space**: [LangBot Space](https://space.langbot.app) ofrece un servidor MCP (autenticado con un Personal Access Token) para buscar y consultar plugins, servidores MCP y Skills del marketplace.
+- **Servidor MCP de LangBot Space**: [LangBot Space](https://space.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_es_space) ofrece un servidor MCP (autenticado con un Personal Access Token) para buscar y consultar plugins, servidores MCP y Skills del marketplace.
 
 ---
 

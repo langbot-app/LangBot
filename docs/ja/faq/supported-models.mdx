@@ -1,0 +1,24 @@
+---
+title: "どの大規模言語モデル（LLM）に対応していますか？DeepSeek や Qwen、Ollama は使えますか？"
+description: "LangBot は LiteLLM を採用しており、OpenAI、Claude、Gemini、DeepSeek、Qwen、Ollama、LMStudio、OpenRouter および任意の OpenAI / Anthropic 互換 API に対応しています。"
+---
+
+はい、利用できます。LangBot は **LiteLLM** を統一モデルバックエンドとして採用しており、主要なクラウド LLM に加え、任意の OpenAI / Anthropic 互換 API にも接続できます。
+
+## 内蔵・互換モデルエコシステム
+
+- **クラウド商用モデル**：OpenAI、Anthropic Claude、Google Gemini、DeepSeek、Alibaba Cloud Bailian（Qwen）、Zhipu AI、Moonshot、xAI、Groq、Mistral など。
+- **アグリゲーター / 中継サービス**：OpenRouter、SiliconFlow、Volcano Ark、ModelScope、302.AI など。
+- **ローカルモデル**：**Ollama**、**LMStudio**、Apple Silicon 向けの Rapid-MLX に対応し、完全オフラインでの推論も可能です。
+
+チャット用 LLM に加え、ナレッジベース検索向けに埋め込みモデル（内蔵 Chroma / SeekDB または外部 API）やリランクモデル（Rerank）も設定できます。
+
+## 関連ドキュメント
+
+- [モデル設定](/ja/usage/models/readme)
+- [機能仕様：対応モデル一覧](/ja/insight/features)
+
+## 関連する質問
+
+- [モデルの API キーがなくても LangBot を使えますか？](/ja/faq/no-api-key)
+- [社内ドキュメントをもとに回答させるには？（ナレッジベース / RAG）](/ja/faq/knowledge-base)

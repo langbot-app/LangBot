@@ -1157,11 +1157,49 @@ def test_shared_pool_worker_mounts_a_writable_tmp(tmp_path):
 
     args = launcher.build_shared_pool_nsjail_args(_launch_spec(tmp_path))
 
-    tmpfs_index = args.index("--tmpfsmount")
-    assert args[tmpfs_index + 1] == "/tmp"
+    assert "--tmpfsmount" not in args
+    mount_index = args.index("none:/tmp:tmpfs:size=101711872") - 1
+    assert args[mount_index] == "--mount"
     # nsjail options must precede the command separator, otherwise they land in
     # the worker argv instead of the sandbox configuration.
-    assert tmpfs_index < args.index("--")
+    assert mount_index < args.index("--")
+
+
+def test_shared_pool_worker_tmp_fits_knowledge_file_transfers(tmp_path):
+    """nsjail's --tmpfsmount default (4 MiB) made >4 MiB transfers ENOSPC.
+
+    Knowledge base uploads go up to 10 MB and are staged in the worker's
+    /tmp/lbp-rpc, so the tmpfs must be sized from the worker policy.
+    """
+
+    launcher = PluginWorkerLauncher(
+        nsjail_path="/usr/bin/nsjail",
+        cgroup_v2_available=True,
+        platform="linux",
+    )
+    launcher.configure(
+        PluginWorkerPolicy(
+            max_cpus=1,
+            max_memory_mb=512,
+            max_pids=64,
+            max_open_files=256,
+            max_file_size_mb=512,
+            require_hard_limits=True,
+        ),
+        "shared",
+    )
+
+    args = launcher.build_shared_pool_nsjail_args(_launch_spec(tmp_path))
+
+    tmp_mounts = [
+        args[index + 1]
+        for index, arg in enumerate(args)
+        if arg == "--mount" and args[index + 1].startswith("none:/tmp:tmpfs:")
+    ]
+    assert len(tmp_mounts) == 1
+    size = int(tmp_mounts[0].rsplit("size=", 1)[1])
+    # Half of the 512 MiB worker memory limit, well above a 10 MB upload.
+    assert size == 256 * 1024 * 1024
 
 
 def test_shared_pool_worker_carries_the_plugin_process_tag(tmp_path):

@@ -22,6 +22,39 @@ def test_success_resets_continuous_failure_window():
 
 
 @pytest.mark.asyncio
+async def test_cancelled_probe_counts_as_failure_without_stopping_watchdog():
+    monitor = WorkerWatchdog()
+    recovered = asyncio.Event()
+
+    async def probe():
+        if not monitor.failures:
+            raise asyncio.CancelledError()
+        recovered.set()
+
+    task = asyncio.create_task(monitor.watch(probe, interval=0.001))
+    try:
+        await asyncio.wait_for(recovered.wait(), timeout=1)
+        assert not task.done()
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    assert task.cancelled()
+
+
+@pytest.mark.asyncio
+async def test_independent_watchdog_cancellation_is_a_worker_failure():
+    from langbot_plugin.runtime.plugin.worker_watchdog import supervise_liveness
+
+    async def cancelled():
+        raise asyncio.CancelledError()
+
+    worker = asyncio.create_task(asyncio.Event().wait())
+    with pytest.raises(RuntimeError, match="watchdog"):
+        await supervise_liveness(worker, cancelled())
+    assert worker.cancelled()
+
+
+@pytest.mark.asyncio
 async def test_supervision_cancels_worker_on_liveness_failure():
     from langbot_plugin.runtime.plugin.worker_watchdog import supervise_liveness
 
@@ -74,6 +107,39 @@ async def test_watchdog_reaps_real_child_before_failure_is_returned():
         )
     assert process.returncode is not None
     assert task.done()
+
+
+@pytest.mark.asyncio
+async def test_repeated_cancellation_waits_for_worker_cleanup():
+    from langbot_plugin.runtime.plugin.worker_watchdog import supervise_liveness
+
+    stopping = asyncio.Event()
+    release = asyncio.Event()
+    reaped = asyncio.Event()
+
+    async def worker():
+        try:
+            await asyncio.Event().wait()
+        finally:
+            stopping.set()
+            await release.wait()
+            reaped.set()
+
+    task = asyncio.create_task(worker())
+    supervisor = asyncio.create_task(supervise_liveness(task, asyncio.Event().wait()))
+    try:
+        await asyncio.sleep(0)
+        supervisor.cancel()
+        await asyncio.wait_for(stopping.wait(), timeout=2)
+        supervisor.cancel()
+        await asyncio.sleep(0)
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(supervisor, timeout=2)
+        assert task.done() and reaped.is_set()
+    finally:
+        release.set()
+        await asyncio.gather(task, supervisor, return_exceptions=True)
 
 
 def test_rejects_invalid_timeout():

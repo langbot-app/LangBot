@@ -43,7 +43,7 @@
   },
   {
     "id": "langbot-team/LocalAgent",
-    "version": "0.2.22",
+    "version": "0.2.23",
     "category": "Runner",
     "path": "Runner/LocalAgent",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/LocalAgent"
@@ -145,6 +145,13 @@
     "category": "misc",
     "path": "misc/AIImagePlugin",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/misc/AIImagePlugin"
+  },
+  {
+    "id": "huanghuoguoguo/AgentTeam",
+    "version": "1.0.0",
+    "category": "misc",
+    "path": "misc/AgentTeam",
+    "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/misc/AgentTeam"
   },
   {
     "id": "langbot-team/AgenticRAG",
@@ -313,5 +320,12 @@
     "category": "misc",
     "path": "misc/WordFSRS",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/misc/WordFSRS"
+  },
+  {
+    "id": "langbot-team/XmasHat",
+    "version": "0.1.1",
+    "category": "misc",
+    "path": "misc/XmasHat",
+    "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/misc/XmasHat"
   }
 ]

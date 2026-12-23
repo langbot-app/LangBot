@@ -152,6 +152,12 @@ text = ctx.input.to_text()
 event_type = ctx.event.event_type
 ```
 
+`ctx.input.to_text()` 只读原始消息，定时任务中可能为空。每轮选择以下一种方式。这两个方法需要 `langbot-plugin>=0.7.37,<0.8`。联调时使用同一工作树的 Core、插件运行时和开发版 SDK。运行时在加载 Runner 前检查 SDK 版本。
+
+**文本 Runner** 用 `ctx.get_turn_input(text=None)` 获取包含任务和本轮不可信参考资料的单条文本。传入处理后的文本可保留附件标记。会话控制命令原样返回。
+
+**结构化 Runner** 用 `ctx.get_scheduled_task()` 获取 `ScheduledTurn` 或 `None`。通过 `task.system_instruction()` 和 `task.task_data()` 组织消息，保持 Agent 和终端用户提供的任务为用户级数据。用 `await ctx.get_prompt()` 获取有效提示词和本轮参考资料（`GET_PROMPT`，需要 `prompt_get`），避免再次追加文本版。
+
 ### 上下文数据
 
 | 属性 | 类型 | 说明 |
@@ -296,7 +302,7 @@ Runner 可以从自己的执行目录回传文件，无需申请 Box。先检查
 
 通过聊天运行时，`ctx.delivery.automatic_reply` 为 `True`，可以在 `RunnerResult.message_completed(ctx.run_id, message, file_ids=[...])` 返回附件；Agent 和插件处理器使用 `ctx.reply_files()` 显式发送。
 
-自动回复时，每个 `RunnerResult.message_completed` 都作为一条独立消息发送，因此 Runner 可以在答案之前先发进度消息。`RunnerResult.message_delta` 在支持流式的平台上更新同一条流式消息；其他平台只发送完成的消息，只产出 delta 的运行在结束时发送最后一个结果。
+自动回复时，每个 `RunnerResult.message_completed` 都作为一条独立消息发送，因此 Runner 可以在答案之前先发进度消息。`RunnerResult.message_delta` 在支持流式的平台上更新同一条流式消息；其他平台只发送完成的消息，只产出 delta 的运行在结束时发送最后一个结果。如果完成消息的内容是内容块列表，会按顺序拼接其中的文本块，作为一条消息发送。
 
 外部运行器通过 `AgentRunExternalTools` 工具网关使用相同流程：`langbot_get_box_status`、`langbot_list_boxes`、`langbot_acquire_box`、`langbot_bind_box`、`langbot_import_box_attachments`、`langbot_export_box_files` 和 `langbot_read_run_file`；可读取输入附件时还提供 `langbot_read_input_attachment`。具有当前事件回复权限时还可使用 `langbot_reply_files`；省略 `reuse_key` 时按状态要求的 key、会话 ID、运行 ID 的顺序选择默认值；这些调用均携带当前运行的授权。commit 是 Runner API 的显式调用，不是默认模型工具。
 

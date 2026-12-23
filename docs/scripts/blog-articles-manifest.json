@@ -3,6 +3,13 @@
   "articles": [
     {
       "locale": "en",
+      "slug": "community-bot-workflow-signups",
+      "page": "en/articles/community-bot-workflow-signups",
+      "sourceLocale": "en",
+      "fallback": false
+    },
+    {
+      "locale": "en",
       "slug": "connect-deepseek-to-wechat",
       "page": "en/articles/connect-deepseek-to-wechat",
       "sourceLocale": "en",
@@ -52,6 +59,20 @@
     },
     {
       "locale": "en",
+      "slug": "dify-new-agent",
+      "page": "en/articles/dify-new-agent",
+      "sourceLocale": "en",
+      "fallback": false
+    },
+    {
+      "locale": "en",
+      "slug": "github-trending-2026-12",
+      "page": "en/articles/github-trending-2026-12",
+      "sourceLocale": "en",
+      "fallback": false
+    },
+    {
+      "locale": "en",
       "slug": "langbot-cloud-multi-user-workspaces",
       "page": "en/articles/langbot-cloud-multi-user-workspaces",
       "sourceLocale": "en",
@@ -75,6 +96,13 @@
       "locale": "en",
       "slug": "langbot-v411-event-driven-agents",
       "page": "en/articles/langbot-v411-event-driven-agents",
+      "sourceLocale": "en",
+      "fallback": false
+    },
+    {
+      "locale": "en",
+      "slug": "langbot-v412-workflows",
+      "page": "en/articles/langbot-v412-workflows",
       "sourceLocale": "en",
       "fallback": false
     },
@@ -115,8 +143,29 @@
     },
     {
       "locale": "zh",
+      "slug": "community-bot-workflow-signups",
+      "page": "zh/articles/community-bot-workflow-signups",
+      "sourceLocale": "zh",
+      "fallback": false
+    },
+    {
+      "locale": "zh",
       "slug": "connect-deepseek-to-wechat",
       "page": "zh/articles/connect-deepseek-to-wechat",
+      "sourceLocale": "zh",
+      "fallback": false
+    },
+    {
+      "locale": "zh",
+      "slug": "dafeiyu-cloud",
+      "page": "zh/articles/dafeiyu-cloud",
+      "sourceLocale": "zh",
+      "fallback": false
+    },
+    {
+      "locale": "zh",
+      "slug": "dafeiyu-qq",
+      "page": "zh/articles/dafeiyu-qq",
       "sourceLocale": "zh",
       "fallback": false
     },
@@ -164,6 +213,20 @@
     },
     {
       "locale": "zh",
+      "slug": "dify-new-agent",
+      "page": "zh/articles/dify-new-agent",
+      "sourceLocale": "zh",
+      "fallback": false
+    },
+    {
+      "locale": "zh",
+      "slug": "github-trending-2026-12",
+      "page": "zh/articles/github-trending-2026-12",
+      "sourceLocale": "zh",
+      "fallback": false
+    },
+    {
+      "locale": "zh",
       "slug": "langbot-cloud-multi-user-workspaces",
       "page": "zh/articles/langbot-cloud-multi-user-workspaces",
       "sourceLocale": "zh",
@@ -187,6 +250,13 @@
       "locale": "zh",
       "slug": "langbot-v411-event-driven-agents",
       "page": "zh/articles/langbot-v411-event-driven-agents",
+      "sourceLocale": "zh",
+      "fallback": false
+    },
+    {
+      "locale": "zh",
+      "slug": "langbot-v412-workflows",
+      "page": "zh/articles/langbot-v412-workflows",
       "sourceLocale": "zh",
       "fallback": false
     },
@@ -220,9 +290,23 @@
     },
     {
       "locale": "zh",
+      "slug": "powercontext-handoff",
+      "page": "zh/articles/powercontext-handoff",
+      "sourceLocale": "zh",
+      "fallback": false
+    },
+    {
+      "locale": "zh",
       "slug": "welcome",
       "page": "zh/articles/welcome",
       "sourceLocale": "zh",
+      "fallback": false
+    },
+    {
+      "locale": "ja",
+      "slug": "community-bot-workflow-signups",
+      "page": "ja/articles/community-bot-workflow-signups",
+      "sourceLocale": "ja",
       "fallback": false
     },
     {
@@ -276,6 +360,20 @@
     },
     {
       "locale": "ja",
+      "slug": "dify-new-agent",
+      "page": "ja/articles/dify-new-agent",
+      "sourceLocale": "en",
+      "fallback": true
+    },
+    {
+      "locale": "ja",
+      "slug": "github-trending-2026-12",
+      "page": "ja/articles/github-trending-2026-12",
+      "sourceLocale": "ja",
+      "fallback": false
+    },
+    {
+      "locale": "ja",
       "slug": "langbot-cloud-multi-user-workspaces",
       "page": "ja/articles/langbot-cloud-multi-user-workspaces",
       "sourceLocale": "ja",
@@ -299,6 +397,13 @@
       "locale": "ja",
       "slug": "langbot-v411-event-driven-agents",
       "page": "ja/articles/langbot-v411-event-driven-agents",
+      "sourceLocale": "ja",
+      "fallback": false
+    },
+    {
+      "locale": "ja",
+      "slug": "langbot-v412-workflows",
+      "page": "ja/articles/langbot-v412-workflows",
       "sourceLocale": "ja",
       "fallback": false
     },
@@ -345,9 +450,19 @@
       "bytes": 92552
     },
     {
+      "path": "/images/articles/external/06283acef8f5-02-persona-prompt.png",
+      "sha256": "482f9646f271748a08ff60026a647b769dc23bfc5c3601f5967b7a847d47ab75",
+      "bytes": 204608
+    },
+    {
       "path": "/images/articles/external/0c8aa2c940ab-01-langbot-initial-page.png",
       "sha256": "5dadd6447bca26f2aea014cdb63d075f655c30194c0e46b15b3f79c7dab768ee",
       "bytes": 38365
+    },
+    {
+      "path": "/images/articles/external/0fa80cbf3be9-01-model-deepseek.png",
+      "sha256": "8281a1d8be3959337f876ed18e37e30397936e12f7098a696b29618488fdb798",
+      "bytes": 169703
     },
     {
       "path": "/images/articles/external/12d0e04600c5-05-n8n-setup.png",
@@ -355,14 +470,29 @@
       "bytes": 30953
     },
     {
+      "path": "/images/articles/external/19782d1eee26-04-rate-limit.png",
+      "sha256": "d2e74824b597ff10357e7ff0809bd2a100b7fdca9adfc960e08e554edb8432fa",
+      "bytes": 176730
+    },
+    {
       "path": "/images/articles/external/21fc47358066-05-langflow-api-keys-page.png",
       "sha256": "758bf810158bf3fe5ec1b1571086371db457de809de91743ade776c2c7497693",
       "bytes": 54223
     },
     {
+      "path": "/images/articles/external/27d3dd572a29-07-bot-qq.png",
+      "sha256": "3abbd37ca76cfb47a550756952c9d6825cf5dc9676b408f9392ac4c52722ada4",
+      "bytes": 309859
+    },
+    {
       "path": "/images/articles/external/2a3a0d5f4ae9-install-flow.png",
       "sha256": "7fe8844aeb196a3cb3c6338b4b6b7cf8c5255780a37a7aedd2cd5e2adaf3f99c",
       "bytes": 138088
+    },
+    {
+      "path": "/images/articles/external/2ac931f90dbb-06-matrix-follow-up.png",
+      "sha256": "9a19988653df696e9cd178eddd8ae1ad175040becf63f2845edc3ace443bfd71",
+      "bytes": 464197
     },
     {
       "path": "/images/articles/external/2fb54ce0f7a2-11-langbot-langflow-config-filled.png",
@@ -390,6 +520,11 @@
       "bytes": 734399
     },
     {
+      "path": "/images/articles/external/45eec3ed8846-01-marketplace-dify-agent.png",
+      "sha256": "56613b9012b7da00673572daf2589cd901e607ca02521bf6589b6834c3c9f222",
+      "bytes": 165611
+    },
+    {
       "path": "/images/articles/external/471b316018e5-13-dify-api-key-created.png",
       "sha256": "776930876f0c50ef7bd70ff81faa4fdae2a66de4dbec4a3b595d2db3213c7ff3",
       "bytes": 128227
@@ -398,6 +533,26 @@
       "path": "/images/articles/external/4f1f5c28fbfc-03-langbot-dashboard.png",
       "sha256": "3d6769445112e80fddf079028f81e4df67d28374b20c4f3a94086a535ed38fa3",
       "bytes": 38244
+    },
+    {
+      "path": "/images/articles/external/539549c7d376-03-group-trigger.png",
+      "sha256": "d1fe1f36ec8aa668ff9e455bd2fbcffb5eda3de115f26369fe957c1e9bb02156",
+      "bytes": 243463
+    },
+    {
+      "path": "/images/articles/external/558df81fd8e7-01-cloud-login.png",
+      "sha256": "36d7f192eb5d76ed24aebe5010f4829a99c1671e3555bf95fb2dc7c18cdc2da5",
+      "bytes": 75593
+    },
+    {
+      "path": "/images/articles/external/561ba094d865-06-trigger.png",
+      "sha256": "d1fe1f36ec8aa668ff9e455bd2fbcffb5eda3de115f26369fe957c1e9bb02156",
+      "bytes": 243463
+    },
+    {
+      "path": "/images/articles/external/61455bde76a1-07-matrix-order-desk.png",
+      "sha256": "b3fe39d25ec84020346a8cfecb1e971edc58461cc58ec7a7d0fc93734ad293d5",
+      "bytes": 365255
     },
     {
       "path": "/images/articles/external/621f3d526678-09-n8n-webhook-configured.png",
@@ -415,6 +570,11 @@
       "bytes": 212230
     },
     {
+      "path": "/images/articles/external/70390d7cbd5f-05-matrix-first-answer.png",
+      "sha256": "c898e32e9e1c9973b0a2b4c7fb64c328510b154a6710538022d2030998f372d3",
+      "bytes": 411757
+    },
+    {
       "path": "/images/articles/external/70b26e660a60-tars.gif",
       "sha256": "ec59948d2c335c17f373186b1913703017c8664554b53f7fb49c3eae0ee19ed5",
       "bytes": 1544475
@@ -430,6 +590,11 @@
       "bytes": 101173
     },
     {
+      "path": "/images/articles/external/7aa8a6cb7b35-03-dify-agent-app.png",
+      "sha256": "9928fcbafc271e95282f721ff170e18a239aa2181fd292082c5b48012af939c0",
+      "bytes": 310939
+    },
+    {
       "path": "/images/articles/external/7e7ebfc3ba58-01-langflow-welcome.png",
       "sha256": "62876dd239a917eb88ba7de369f9444e1c2fa169f3a347715c86c9bbaa4fba36",
       "bytes": 50425
@@ -438,6 +603,11 @@
       "path": "/images/articles/external/82d5e2ffb9a0-10-langbot-langflow-config-form.png",
       "sha256": "56d2046d64179008e6d0384bce1dd4797f9818d866df86bf20ce16f9db322bbd",
       "bytes": 92112
+    },
+    {
+      "path": "/images/articles/external/86882b47ce1a-02-installed-dify-agent.png",
+      "sha256": "692cad8555c6f63e2e83ee9d8733543d4070fcb70323c4946e684272d3ff579f",
+      "bytes": 149303
     },
     {
       "path": "/images/articles/external/8f04c7b00759-06-langflow-create-api-key-dialog.png",
@@ -460,9 +630,19 @@
       "bytes": 61568
     },
     {
+      "path": "/images/articles/external/a2574d534222-08-qq-qr.png",
+      "sha256": "855be2193f3033ef307fd3da34d3e4209b8f95838a1aec9f1b4db108e59aacbb",
+      "bytes": 303731
+    },
+    {
       "path": "/images/articles/external/a618d3d41416-security.png",
       "sha256": "18bf5b073596354b64c0abd4692c79f73da24b2e69b400c9164e3b62da76e361",
       "bytes": 91790
+    },
+    {
+      "path": "/images/articles/external/a83894c0902e-05-bot-qq.png",
+      "sha256": "3abbd37ca76cfb47a550756952c9d6825cf5dc9676b408f9392ac4c52722ada4",
+      "bytes": 309859
     },
     {
       "path": "/images/articles/external/b304cebf8ce9-02-langflow-template-selection.png",
@@ -473,6 +653,16 @@
       "path": "/images/articles/external/b36d6dea3702-12-langbot-debug-chat-interface.png",
       "sha256": "30a260b07cc96584a39de1419d53b17991b9d86c10a956ac5896a91ab5617f49",
       "bytes": 55005
+    },
+    {
+      "path": "/images/articles/external/b4ecfcd81b82-04-langbot-pipeline-dify-runner.png",
+      "sha256": "83cf02239aaec02619d05a1f0f78bc64536f31a3ca25e0cb81fabe364c5ca7ce",
+      "bytes": 196026
+    },
+    {
+      "path": "/images/articles/external/b6a1bb7f4784-11-qq-qr-bind.png",
+      "sha256": "855be2193f3033ef307fd3da34d3e4209b8f95838a1aec9f1b4db108e59aacbb",
+      "bytes": 303731
     },
     {
       "path": "/images/articles/external/b93d97b5b830-04-langbot-dashboard.png",
@@ -523,6 +713,16 @@
       "path": "/images/articles/external/efa6fcae9c58-15-langbot-runner-dropdown.png",
       "sha256": "826a60ffe5198b5cef2620f9f4ba553b006c6b3ad2ee2e0b041f044b6536bc56",
       "bytes": 92060
+    },
+    {
+      "path": "/images/articles/external/f18f6ac6fa6e-05-persona.png",
+      "sha256": "482f9646f271748a08ff60026a647b769dc23bfc5c3601f5967b7a847d47ab75",
+      "bytes": 204608
+    },
+    {
+      "path": "/images/articles/external/f9da0209eebf-04-model.png",
+      "sha256": "8281a1d8be3959337f876ed18e37e30397936e12f7098a696b29618488fdb798",
+      "bytes": 169703
     },
     {
       "path": "/images/articles/external/ff42857251ab-planner-mode.png",
@@ -835,6 +1035,26 @@
       "bytes": 39159
     },
     {
+      "path": "/images/articles/source/images/github-trending-2026-12/01.png",
+      "sha256": "2810e250e163112117fa5984f2f2c10c77d73480ef8574bf00d1374e8b1a9821",
+      "bytes": 224530
+    },
+    {
+      "path": "/images/articles/source/images/github-trending-2026-12/02.png",
+      "sha256": "2f5b0a46a7444d3366e63588bb9675319c2e80d90e00c12106b7a20cccae9708",
+      "bytes": 259838
+    },
+    {
+      "path": "/images/articles/source/images/github-trending-2026-12/03.png",
+      "sha256": "d01a6dcd57cee53bc7c002e753bcd2defd513660108e1253bc7553c0488d0f50",
+      "bytes": 311387
+    },
+    {
+      "path": "/images/articles/source/images/github-trending-2026-12/04.png",
+      "sha256": "cacfee2209cd6eb6ad48720cc789e391b65d5978df94f136507a4def22820136",
+      "bytes": 311666
+    },
+    {
       "path": "/images/articles/source/images/langbot-411/account-security.png",
       "sha256": "df3fdf37a6482236cd231fd99c8e874241fa367fb25adc77af01ddcc6f10100f",
       "bytes": 136563
@@ -870,6 +1090,61 @@
       "bytes": 138965
     },
     {
+      "path": "/images/articles/source/images/langbot-412/wf-02-canvas.png",
+      "sha256": "23d491a58629bbab571209908ae7b6cca394ad60039162dccadd5050f1799bf8",
+      "bytes": 261245
+    },
+    {
+      "path": "/images/articles/source/images/langbot-412/wf-07-assistant-drafting.png",
+      "sha256": "673a2921be5ffe5a01c027a384edd20964db1941c19dd5c50a247609844c6177",
+      "bytes": 325976
+    },
+    {
+      "path": "/images/articles/source/images/langbot-412/wf-08-test-run.png",
+      "sha256": "1a9b50edcdee8502d8577b205514e0738e875b7ef6a56297cd6fb11d8f2fff64",
+      "bytes": 327154
+    },
+    {
+      "path": "/images/articles/source/images/langbot-412/wf-11-templates.png",
+      "sha256": "01b6b2a87b30fe684c854353692513ca28eb9753cc67562ee5acb70fbe447651",
+      "bytes": 258804
+    },
+    {
+      "path": "/images/articles/source/images/langbot-412/wf-12-group-chat.png",
+      "sha256": "aeeeaf7ad03700a62bf05f994b7ab3c7f7bee15c09a2c065f0b7e15db471d677",
+      "bytes": 227705
+    },
+    {
+      "path": "/images/articles/source/images/langbot-412/wf-13-digest-chat.png",
+      "sha256": "00fe717f7a66288fa966c197be70c4b4df9ac9c08343d4a7c39d3f2076b092b6",
+      "bytes": 218198
+    },
+    {
+      "path": "/images/articles/source/images/langbot-412/wf-14-build-alerts.png",
+      "sha256": "4478be108f25a723239752862db165c44fae753cd67fa263bb947913dfa69057",
+      "bytes": 426615
+    },
+    {
+      "path": "/images/articles/source/images/langbot-412/wf-15-ops-chat.png",
+      "sha256": "ee9c899ac52c5af5b0671010b39deafaa2568b9408d367ff5583c00fb9b32e67",
+      "bytes": 200840
+    },
+    {
+      "path": "/images/articles/source/images/langbot-412/wf-16-trip-chat.png",
+      "sha256": "a98985fe15f3e8a34ffd57e3a789f0b282bb393c69d4a558846d47d64b1432db",
+      "bytes": 175131
+    },
+    {
+      "path": "/images/articles/source/images/langbot-412/wf-17-build-maker.png",
+      "sha256": "ad357d8f5974dc8ec4c15b99dea1bc5ba65bd6e907153d85534487272b5a0d41",
+      "bytes": 693213
+    },
+    {
+      "path": "/images/articles/source/images/langbot-412/wf-hero-building.png",
+      "sha256": "218fab15e26f0c7555324a057dfb09331202d896692a707c39f727d909a2049d",
+      "bytes": 611843
+    },
+    {
       "path": "/images/articles/source/images/plugin-system/architecture.png",
       "sha256": "85028534d0a6246bd25f110189a6734f6176e1765fc64bf5eeb3248137e7292d",
       "bytes": 30445
@@ -878,6 +1153,36 @@
       "path": "/images/articles/source/images/plugin-system/event-dispatch.png",
       "sha256": "ba6780bfda4c250da30575e87570e6b3d1a2bd682265340c365b4d3ba575ea13",
       "bytes": 31013
+    },
+    {
+      "path": "/images/articles/source/images/powercontext-handoff/01.png",
+      "sha256": "eeecc0344e0ac8b3f56a5268d7a9d75482fbedcbccc51697eb5c7e38bb38718f",
+      "bytes": 87738
+    },
+    {
+      "path": "/images/articles/source/images/powercontext-handoff/02.png",
+      "sha256": "0f25ffdf2a0769ea366c8cfe6514e8ec9dea8d7ae88b0bebefc71d7c3d62124d",
+      "bytes": 64243
+    },
+    {
+      "path": "/images/articles/source/images/powercontext-handoff/03.png",
+      "sha256": "81a5977f3ad47fa2dcea5660dc3fdfffacb1739b7a848532a4fc788e307226ee",
+      "bytes": 110809
+    },
+    {
+      "path": "/images/articles/source/images/powercontext-handoff/04.png",
+      "sha256": "5a6980888c1e4b4dc0a5743cacf646eaa16c17dbe7ca1f8ab85c2b84dff2d9b9",
+      "bytes": 149703
+    },
+    {
+      "path": "/images/articles/source/images/powercontext-handoff/05.png",
+      "sha256": "0358b84045d47656744e4a1ba17f0c150980b531973a31fdb3d2dd1f154cc38d",
+      "bytes": 57670
+    },
+    {
+      "path": "/images/articles/source/images/powercontext-handoff/06.png",
+      "sha256": "dcb1b1e84b3d451cec361ecc24ca21290322404e47fc8542332844a776e0c4ef",
+      "bytes": 39448
     },
     {
       "path": "/images/articles/source/images/rag-plugin/data-flow.png",

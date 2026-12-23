@@ -1,6 +1,7 @@
 """Installation permissions declared by a Plugin manifest."""
 
-from typing import Literal
+import re
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -8,6 +9,7 @@ Capability = Literal[
     "langbot.info",
     "bot.read",
     "agent.context",
+    "agent.context.query",
     "bot.message.send",
     "bot.platform_api",
     "models.read",
@@ -22,8 +24,46 @@ Capability = Literal[
     "mcp",
     "sandbox",
     "schedule.sandbox",
+    "schedule.plugin_tools",
     "plugin.read",
 ]
+
+
+ToolName = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]+$", max_length=128)]
+PluginOwner = Annotated[
+    str, Field(pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", max_length=256)
+]
+
+
+def delegated_tool_sources(values: object) -> dict[str, str]:
+    """Parse exact installation choices. Invalid or ambiguous lists grant nothing."""
+    if not isinstance(values, list) or len(values) > 25:
+        return {}
+    result: dict[str, str] = {}
+    for value in values:
+        if not isinstance(value, str):
+            return {}
+        match = re.fullmatch(
+            r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+):([A-Za-z0-9_-]+)", value
+        )
+        if not match:
+            return {}
+        owner, name = match.groups()
+        if (
+            len(owner) > 256
+            or len(name) > 128
+            or result.setdefault(name, owner) != owner
+        ):
+            return {}
+    return result
+
+
+class AgentContextDeclaration(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    required_tool: ToolName
+    scope: Literal["chat", "schedule", "chat_and_schedule"] = "chat"
+    managed_knowledge: bool = False
 
 
 class PluginPermissions(BaseModel):
@@ -31,3 +71,5 @@ class PluginPermissions(BaseModel):
 
     workspace_operations: list[str] = Field(default_factory=list)
     capabilities: list[Capability] = Field(default_factory=list)
+    agent_context: AgentContextDeclaration | None = None
+    scheduled_tools: list[ToolName] | None = Field(default=None, max_length=25)

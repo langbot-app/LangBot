@@ -233,7 +233,8 @@ async def test_steering_during_tool_and_final_pull_reaches_next_turn_once(monkey
         await release_tool.wait()
         return "ok"
 
-    async def pull(*, mode):
+    async def pull(*, mode, claim):
+        assert not claim
         assert mode == "all"
         if len(user_turns) == 2:
             in_final_pull.set()

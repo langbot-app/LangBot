@@ -13,7 +13,7 @@ from tests.test_runner import make_context
 
 @pytest.mark.asyncio
 async def test_poll_timeout_is_visible_without_cancelling_run(monkeypatch):
-    from pkg import perf
+    from langbot_plugin.utils import perf
 
     class SlowLedger:
         async def run_get(self, run_id):

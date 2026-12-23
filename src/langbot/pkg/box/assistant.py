@@ -24,7 +24,8 @@ from langbot_plugin.entities.io.context import ActionContext
 
 from ..persistence.workspace_metadata import get_workspace_metadata, upsert_workspace_metadata
 from .backend_policy import BIND_MOUNT_BACKENDS, workspace_storage
-from .connector import _get_box_config
+from .compat import box_api
+from .config import get_assistant_retention_days, get_box_config
 from .runner import ASSISTANT_WORKSPACE, RunnerBoxService
 
 SETTINGS_KEY = 'assistant_sandbox'
@@ -32,7 +33,6 @@ SETTINGS_KEY = 'assistant_sandbox'
 LAST_USED_KEY = 'assistant_sandbox_last_used'
 #: Recording a use more often than this would only add writes.
 LAST_USED_EVERY = datetime.timedelta(hours=1)
-DEFAULT_RETENTION_DAYS = 30
 IDLE_SEC = 600
 QUOTA_MB = 2048
 #: How long a call waits for another conversation to finish its command.
@@ -109,7 +109,7 @@ class AssistantSandbox:
             return Settings()
 
     def _storage(self):
-        return workspace_storage(_get_box_config(self.ap))
+        return workspace_storage(get_box_config(self.ap))
 
     async def _require_empty_checkpoint(self, context, storage) -> None:
         from .checkpoints import WorkspaceCheckpoints
@@ -154,7 +154,7 @@ class AssistantSandbox:
                     result['retention_sec'] = retention
                 if 'managed_workspace_ttl_sec' in status:
                     execution = await box.require_workspace_sandbox(context)
-                    result.update(await box.client.managed_assistant_files(box._action_context(execution)))
+                    result.update(await box.client.managed_assistant_files(box_api(box).action_context(execution)))
                     result['persistent_files'] = True
             elif backend.get('name') == 'e2b':
                 result['effective_network'] = box.profile.network.value == 'on'
@@ -191,7 +191,7 @@ class AssistantSandbox:
             return state
         execution = await self.box.require_workspace_sandbox(context)
         kept = await self.box.client.get_durable_workspace(
-            ASSISTANT_WORKSPACE, action_context=self.box._action_context(execution)
+            ASSISTANT_WORKSPACE, action_context=box_api(self.box).action_context(execution)
         )
         quota = await self._quota(context) * 1024 * 1024
         if self._storage().mounted and kept.get('quota_bytes') is not None:
@@ -222,12 +222,7 @@ class AssistantSandbox:
         return await self.describe(context)
 
     def retention_days(self) -> int:
-        config = (getattr(self.ap, 'instance_config', None) and self.ap.instance_config.data or {}).get('box') or {}
-        try:
-            days = int(config.get('assistant_sandbox_retention_days', DEFAULT_RETENTION_DAYS))
-        except (TypeError, ValueError):
-            return DEFAULT_RETENTION_DAYS
-        return max(days, 0)
+        return get_assistant_retention_days(self.ap)
 
     async def last_used(self, workspace_uuid: str) -> datetime.datetime | None:
         async with self.ap.persistence_mgr.tenant_uow(workspace_uuid) as uow:
@@ -258,7 +253,7 @@ class AssistantSandbox:
             self.ap.logger.warning(f'Could not record use of the assistant sandbox: {type(exc).__name__}')
 
     def _checkpoints_enabled(self):
-        return _get_box_config(self.ap).get('assistant_workspace_checkpoints') is True
+        return get_box_config(self.ap).get('assistant_workspace_checkpoints') is True
 
     async def checkpoint(self, context, *, restore=False):
         if self.box.managed_admission_required:
@@ -279,7 +274,7 @@ class AssistantSandbox:
             raise BoxValidationError('Upgrade the Box SDK and Runtime to use checkpoints')
 
         async def transfer(spec, **params):
-            return await call(spec, self.box._action_context(execution), **params)
+            return await call(spec, box_api(self.box).action_context(execution), **params)
 
         store = WorkspaceCheckpoints(self.ap)
         if restore:
@@ -298,7 +293,7 @@ class AssistantSandbox:
         return await store.save(execution, spec, transfer, activity=info['activity'])
 
     async def _delete_workspace(self, execution, spec, *, idle_since=None):
-        action = self.box._action_context(execution)
+        action = box_api(self.box).action_context(execution)
         storage = self._storage()
         storage.require_backend(spec.backend)
         if storage.volume_backend:
@@ -392,7 +387,7 @@ class AssistantSandbox:
         async with self._lock(context):
             if state.get('persistent_files'):
                 execution = await self.box.require_workspace_sandbox(context)
-                await self.box.client.managed_assistant_files(self.box._action_context(execution), reset=True)
+                await self.box.client.managed_assistant_files(box_api(self.box).action_context(execution), reset=True)
             else:
                 execution, spec = await self._spec(context)
                 await self._delete_workspace(execution, spec)
@@ -463,7 +458,7 @@ class AssistantSandbox:
     async def _spec(self, context):
         payload, selection = await self._payload(context)
         execution = await self.box.require_workspace_sandbox(context)
-        payload = self.box._workspace_backend_payload(payload, selection)
+        payload = box_api(self.box).workspace_backend_payload(payload, selection)
         return execution, self.box.build_spec(payload)
 
     async def _stop(self, context) -> None:
@@ -471,7 +466,7 @@ class AssistantSandbox:
         if not box.enabled:
             return
         execution = await box.require_workspace_sandbox(context)
-        action = box._action_context(execution)
+        action = box_api(box).action_context(execution)
         try:
             for item in await box.client.get_sessions(action_context=action):
                 if box.managed_admission_required:
@@ -512,7 +507,7 @@ class AssistantSandbox:
             if head.get('revision') and 'entries' in head:
                 _, checked_spec = await self._spec(context)
                 writer, kept = await self.box.client.workspace_checkpoint(
-                    checked_spec, self.box._action_context(execution), identity=True
+                    checked_spec, box_api(self.box).action_context(execution), identity=True
                 )
                 if writer != head['writer'] and (
                     kept.get('exists') or execution.placement_generation <= head['generation']
@@ -535,7 +530,9 @@ class AssistantSandbox:
             query=query,
         )
         if turn is not None and item.get('managed_turn_tracked' if managed else 'durable_turn_tracked'):
-            turn.receipts[item['session_id'], item['session_generation'], managed] = self.box._action_context(execution)
+            turn.receipts[item['session_id'], item['session_generation'], managed] = box_api(self.box).action_context(
+                execution
+            )
         durable = payload.get('durable_workspace')
         await service.bind(execution, query, run_id, item['session_id'], durable=durable)
         if durable:

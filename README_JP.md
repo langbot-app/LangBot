@@ -10,7 +10,7 @@
 <h3>AI が、チャットの中で働く</h3>
 <h4>LINE、Slack、Discord、Telegram、WeChat などのチャットアプリに AI アシスタントを導入して、コミュニティの対応、チームの細かな仕事、お客様からの質問への回答を任せられます。オープンソースで、自分でホストすることも、オンラインですぐに使うこともできます。</h4>
 
-[English](README.md) / [简体中文](README_CN.md) / [繁體中文](README_TW.md) / 日本語 / [Español](README_ES.md) / [Français](README_FR.md) / [한국어](README_KO.md) / [Русский](README_RU.md) / [Tiếng Việt](README_VI.md) / [Türkçe](README_TR.md) / [Português](README_PT.md) / [हिन्दी](README_HI.md)
+[English](README.md) / [简体中文](README_CN.md) / [繁體中文](README_TW.md) / 日本語 / [Español](README_ES.md) / [Français](README_FR.md) / [한국어](README_KO.md) / [Русский](README_RU.md) / [Tiếng Việt](README_VI.md) / [Türkçe](README_TR.md) / [Português](README_PT.md) / [हिन्दी](README_HI.md) / [العربية](README_AR.md)
 
 [![Discord](https://img.shields.io/discord/1335141740050649118?logo=discord&labelColor=%20%235462eb&logoColor=%20%23f5f5f5&color=%20%235462eb)](https://discord.gg/wdNEHETs87)
 [![X](https://img.shields.io/badge/X-%40langbotapp-000000?logo=x&logoColor=white)](https://x.com/langbotapp)
@@ -20,8 +20,8 @@
 
 <a href="https://langbot.app">ホーム</a> ｜
 <a href="https://langbot.app/docs/ja/insight/guide">ドキュメント</a> ｜
-<a href="https://cloud.langbot.app">オンラインで使う</a> ｜
-<a href="https://space.langbot.app/market">拡張マーケット</a> ｜
+<a href="https://cloud.langbot.app?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=signup&amp;utm_content=readme_jp_cloud">オンラインで使う</a> ｜
+<a href="https://space.langbot.app/market?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=signup&amp;utm_content=readme_jp_market">拡張マーケット</a> ｜
 <a href="https://langbot.app/ja/roadmap">ロードマップ</a>
 
 </div>
@@ -49,9 +49,9 @@
 
 ### オンラインで使う（おすすめ）
 
-[![Deploy on LangBot Cloud](res/langbot-cloud.svg)](https://cloud.langbot.app)
+[![Deploy on LangBot Cloud](res/langbot-cloud.svg)](https://cloud.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_jp_cloud)
 
-[cloud.langbot.app](https://cloud.langbot.app)
+[cloud.langbot.app](https://cloud.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_jp_cloud)
 
 コードを書く必要も、サーバーを用意する必要もありません。無料プランでは LangBot Models をそのまま使えるので、自分のモデル API キーは不要です。QQ などは QR コードを読み取るだけで接続できます。
 
@@ -133,6 +133,7 @@ HTML レンダリングサービスも起動するには、`--profile all` を�
 - **Mattermost**
 - **Satori**
 - **WhatsApp**（Business Cloud API）
+- **Zalo**（Zalo Bot API）
 
 プラットフォームごとの対応状況は[プラットフォーム機能一覧](https://langbot.app/docs/ja/insight/platform-features)を参照してください。
 
@@ -152,7 +153,7 @@ OpenAI、Anthropic Claude、Google Gemini、DeepSeek、Qwen / Alibaba Cloud Bail
 - **今使っている AI をそのままつなぐ**：モデルを選ぶだけで使え、Dify、Coze、n8n で作ったアプリもつなげます。資料をナレッジベースに入れれば、その内容をもとに答えます。
 - **決まった作業はワークフローに**：ワークスペースでやりたいことを伝えると、ワークスペースアシスタントがキャンバスにフローを組んで試し、確認後に有効にします。
 
-会話は複数ターンの文脈、ツール呼び出し、画像やファイルの送受信、ストリーミング出力、隔離されたコードサンドボックスに対応しています。ボット、プロセッサー（チャット / エージェント / ワークフロー）、ナレッジベースはすべて Web 管理画面から操作でき、設定ファイルを手で書く必要はありません。チームで共同管理もできます。必要に応じて[拡張マーケット](https://space.langbot.app/market)からプラグイン、MCP、Skills を追加したり、自分でプラグインを作ったりできます。詳しくは[機能ドキュメント](https://langbot.app/docs/ja/insight/features)を参照してください。
+会話は複数ターンの文脈、ツール呼び出し、画像やファイルの送受信、ストリーミング出力、隔離されたコードサンドボックスに対応しています。ボット、プロセッサー（チャット / エージェント / ワークフロー）、ナレッジベースはすべて Web 管理画面から操作でき、設定ファイルを手で書く必要はありません。チームで共同管理もできます。必要に応じて[拡張マーケット](https://space.langbot.app/market?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_jp_market)からプラグイン、MCP、Skills を追加したり、自分でプラグインを作ったりできます。詳しくは[機能ドキュメント](https://langbot.app/docs/ja/insight/features)を参照してください。
 
 ### 業務で使うための機能
 
@@ -179,7 +180,7 @@ Claude Code、Codex、Cursor などのコーディングエージェントを使
 - **リポジトリ内の `skills/`**：[`skills/`](skills/) ディレクトリに、プラグイン開発、コア開発、E2E テスト、デプロイ、MCP Server の操作ガイドがあります。
 - **`AGENTS.md`**：リポジトリに [`AGENTS.md`](AGENTS.md) があり、構成と開発ルールを説明しています。
 - **`llms.txt`**：AI エージェント向けのガイドを `https://langbot.app/llms.txt` で公開しています。
-- **LangBot Space MCP Server**：[LangBot Space](https://space.langbot.app) の MCP Server（Personal Access Token で認証）で、拡張マーケットのプラグイン、MCP、Skills を検索・確認できます。
+- **LangBot Space MCP Server**：[LangBot Space](https://space.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_jp_space) の MCP Server（Personal Access Token で認証）で、拡張マーケットのプラグイン、MCP、Skills を検索・確認できます。
 
 ---
 

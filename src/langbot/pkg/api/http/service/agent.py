@@ -607,6 +607,11 @@ class AgentService:
             new_config = update_data['config']
             if existing_agent.kind == AGENT_KIND_AGENT:
                 await self._validate_knowledge_editors(context, new_config, old_config)
+            # An unrelated edit from a client without a catalog must not reset the tool policy.
+            if existing_agent.kind == AGENT_KIND_AGENT and not {'allowed_tools', 'excluded_tools'} & new_config.keys():
+                for key in ('allowed_tools', 'excluded_tools'):
+                    if key in old_config:
+                        new_config[key] = old_config[key]
             if 'allowed_skills' not in new_config and 'allowed_skills' in old_config:
                 new_config['allowed_skills'] = old_config['allowed_skills']
             if 'allowed_workspace_operations' in new_config:

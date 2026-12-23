@@ -11,7 +11,7 @@
 English / [简体中文](README_CN.md)
 
 [Documentation](https://langbot.app/docs/zh/plugin/dev/tutor) ·
-[Plugin Market](https://space.langbot.app) ·
+[Plugin Market](https://space.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=sdk_readme_space) ·
 [LangBot](https://github.com/langbot-app/LangBot)
 
 </div>

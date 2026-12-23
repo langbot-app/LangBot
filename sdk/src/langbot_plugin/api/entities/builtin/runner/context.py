@@ -44,6 +44,12 @@ from langbot_plugin.api.entities.builtin.runner.event import (
 from langbot_plugin.api.entities.builtin.runner.context_access import (
     ContextAccess,
 )
+from langbot_plugin.api.entities.builtin.runner.turn_input import (
+    ProviderInput,
+    ScheduledTurn,
+    provider_input,
+    render_turn_input,
+)
 from langbot_plugin.api.entities.builtin.runner.delivery import DeliveryContext
 from langbot_plugin.api.entities.builtin.runner.interaction import (
     InteractionRequest,
@@ -266,6 +272,42 @@ class RunnerContext(pydantic.BaseModel):
         if not bot_uuid:
             raise ValueError("This event is not associated with a platform bot")
         return str(bot_uuid)
+
+    @property
+    def is_scheduled(self) -> bool:
+        """A mismatched schedule must not fall through to an ordinary chat."""
+        return "schedule.triggered" in (self.event.event_type, self.trigger.type)
+
+    def get_scheduled_task(self) -> ScheduledTurn | None:
+        """Return the Host projection, or validate an older Host's envelope."""
+        if self.session_control is not None:
+            return None
+        if (
+            self.trigger.source != "scheduler"
+            or self.trigger.type != "schedule.triggered"
+            or self.event.source != "scheduler"
+            or self.event.event_type != "schedule.triggered"
+        ):
+            return None
+        if "scheduled_task" in self.context.model_fields_set:
+            return self.context.scheduled_task
+        return ScheduledTurn.from_event(self.event, actor=self.actor)
+
+    def get_provider_input(self) -> ProviderInput:
+        """Return literal workflow input and the unscoped legacy chat identity.
+
+        Use get_turn_input() instead when the destination accepts a rendered
+        model prompt. Scope legacy identifiers to the installation before use.
+        """
+        return provider_input(self)
+
+    def get_turn_input(self, text: str | None = None) -> str:
+        """Render one user turn for a text Runner after processing native controls.
+
+        Pass the Runner's prepared text to keep attachment labels or MCP additions.
+        Structured Runners using get_prompt() must not append this rendition as well.
+        """
+        return render_turn_input(self, text)
 
     async def get_prompt(self) -> list[dict[str, Any]]:
         """Get the Host effective prompt for the current run."""

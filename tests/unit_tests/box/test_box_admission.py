@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime as dt
 import time
+from dataclasses import asdict, replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -53,7 +54,7 @@ def _snapshot(
     )
 
 
-def _controller(snapshot: EntitlementSnapshot, *, now: float = 1_000.25):
+def _controller(snapshot: EntitlementSnapshot, *, wall_time=lambda: 1_000.25):
     provider = SimpleNamespace(get_workspace_entitlement=AsyncMock(return_value=snapshot))
     resolver = EntitlementResolver('instance-a', provider)
     client = SimpleNamespace(
@@ -80,7 +81,7 @@ def _controller(snapshot: EntitlementSnapshot, *, now: float = 1_000.25):
         app,
         client,
         policy=SandboxAdmissionPolicy(required=True, max_grant_ttl_sec=300),
-        wall_time=lambda: now,
+        wall_time=wall_time,
     )
     return controller, client, provider
 
@@ -139,6 +140,101 @@ async def test_active_generic_entitlement_installs_short_lived_numeric_grant():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('revision, expected', [(None, 0), (True, 0), ('bad', 0), (-3, 0), (7, 7)])
+async def test_resolver_receives_only_nonnegative_integer_revision_floors(revision, expected):
+    controller, _, _ = _controller(_snapshot())
+    resolver = controller.ap.entitlement_resolver
+    resolver.resolve = AsyncMock(wraps=resolver.resolve)
+    context = SimpleNamespace(**asdict(_CONTEXT))
+    if revision is None:
+        del context.entitlement_revision
+    else:
+        context.entitlement_revision = revision
+    await controller.require(context)
+    assert resolver.resolve.await_args.kwargs['minimum_revision'] == expected
+
+
+@pytest.mark.asyncio
+async def test_snapshot_expiring_during_resolution_cannot_install_a_grant():
+    controller, client, _ = _controller(_snapshot(expires_at=1001), wall_time=Mock(side_effect=[1000, 1001]))
+    with pytest.raises(EntitlementUnavailableError, match='expired'):
+        await controller.require(_CONTEXT)
+    client.upsert_sandbox_admission_grant.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_explicit_revocation_uses_positive_monotonic_workspace_revisions():
+    controller, client, _ = _controller(_snapshot(revision=9))
+    initial = replace(_CONTEXT, entitlement_revision=0)
+    await controller.revoke(initial)
+    await controller.revoke(_CONTEXT)
+    await controller.require(_CONTEXT)
+    await controller.revoke(initial)
+    await controller.revoke(_CONTEXT, entitlement_revision=11)
+    await controller.revoke(_CONTEXT, entitlement_revision=8)
+    requests = [call.args[0] for call in client.revoke_sandbox_admission_grant.await_args_list]
+    assert [request.entitlement_revision for request in requests] == [1, 7, 9, 11, 11]
+    assert all(not request.only_if_installed for request in requests)
+    controller.ap.logger.warning.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'receipt',
+    [
+        None,
+        {'workspace_uuid': 'workspace-b', 'entitlement_revision': 7, 'revoked': True},
+        {'workspace_uuid': 'workspace-a', 'entitlement_revision': 8, 'revoked': True},
+        {'workspace_uuid': 'workspace-a', 'entitlement_revision': 7, 'revoked': False},
+        {'workspace_uuid': 'workspace-a', 'entitlement_revision': 7, 'revoked': 'yes'},
+    ],
+)
+async def test_invalid_explicit_revocation_receipt_warns_and_preserves_revision(receipt):
+    controller, client, _ = _controller(_snapshot())
+    client.revoke_sandbox_admission_grant.side_effect = [
+        receipt,
+        {'workspace_uuid': 'workspace-a', 'entitlement_revision': 7, 'revoked': True},
+    ]
+    await controller.revoke(_CONTEXT)
+    await controller.revoke(replace(_CONTEXT, entitlement_revision=1))
+    assert client.revoke_sandbox_admission_grant.await_args.args[0].entitlement_revision == 7
+    controller.ap.logger.warning.assert_called_once()
+    assert 'invalid sandbox revocation receipt' in controller.ap.logger.warning.call_args.args[0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('revoked', [False, 'yes'])
+async def test_missing_e2b_feature_allows_absent_grant_only_on_explicit_false(monkeypatch, revoked):
+    import langbot.pkg.box.admission as box_admission
+
+    monkeypatch.setitem(
+        box_admission.PLATFORM_BACKENDS,
+        'opensandbox',
+        SimpleNamespace(
+            platform_only=False,
+            independently_funded=frozenset(),
+            credential_sources=frozenset({'none'}),
+        ),
+    )
+    controller, client, _ = _controller(_snapshot(managed=False))
+    controller.policy = SandboxAdmissionPolicy(required=True, required_backend='opensandbox', workspace_quota_mb=32)
+    client.revoke_sandbox_admission_grant.side_effect = None
+    client.revoke_sandbox_admission_grant.return_value = {
+        'workspace_uuid': 'workspace-a',
+        'entitlement_revision': 7,
+        'revoked': revoked,
+    }
+    with pytest.raises(EntitlementUnavailableError):
+        await controller.require(_CONTEXT)
+    assert client.revoke_sandbox_admission_grant.await_args.args[0].only_if_installed
+    if revoked is False:
+        controller.ap.logger.warning.assert_not_called()
+    else:
+        controller.ap.logger.warning.assert_called_once()
+    client.upsert_sandbox_admission_grant.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     'snapshot',
     [
@@ -156,6 +252,7 @@ async def test_non_eligible_entitlement_revokes_and_fails_closed(snapshot):
     client.upsert_sandbox_admission_grant.assert_not_awaited()
     revocation = client.revoke_sandbox_admission_grant.await_args.args[0]
     assert revocation.entitlement_revision == snapshot.entitlement_revision
+    assert not revocation.only_if_installed
 
 
 @pytest.mark.asyncio

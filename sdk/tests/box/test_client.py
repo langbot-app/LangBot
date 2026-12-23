@@ -128,12 +128,12 @@ def test_translate_action_error_falls_back_to_base():
     assert "totally unknown failure" in str(err)
 
 
-def test_translate_action_error_matches_prefix_anywhere_in_message():
-    # The implementation uses substring containment, not str.startswith.
+@pytest.mark.parametrize("prefix", ["ActionCallError: ", "guest stderr: ", "\n"])
+def test_embedded_guest_error_does_not_change_type(prefix):
     err = _translate_action_error(
-        Exception("ActionCallError: BoxSessionNotFoundError: no such session")
+        ActionCallError(f"{prefix}BoxSessionNotFoundError: no such session")
     )
-    assert type(err) is BoxSessionNotFoundError
+    assert type(err) is BoxError
 
 
 @pytest.mark.parametrize(
@@ -460,7 +460,7 @@ async def test_create_session_allows_queue_and_backend_startup_timeout(client, h
 
     await client.create_session(spec)
 
-    assert handler.call_action.call_args.kwargs["timeout"] == 180.0
+    assert handler.call_action.call_args.kwargs["timeout"] == 300.0
 
 
 @pytest.mark.anyio
@@ -633,6 +633,7 @@ async def test_init_sends_config(client, handler):
     assert args[1] == {
         "backend": "nsjail",
         "foo": 1,
+        "protocol_version": 2,
         "file_chunk_256k": True,
         "file_chunk_max_bytes": BOX_FILE_CHUNK_MAX_LENGTH,
     }
@@ -645,3 +646,38 @@ async def test_get_backends_preserves_probe_status_and_refresh(client, handler):
     assert await client.get_backends(refresh=True) == items
     assert handler.call_action.call_args.args[0] is LangBotToBoxAction.GET_BACKENDS
     assert handler.call_action.call_args.args[1] == {"refresh": True}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("override,expected", [(None, 720.0), (20.0, 20.0)])
+async def test_exec_timeout_budget_and_unknown_outcome(
+    client, handler, override, expected
+):
+    from langbot_plugin.box.errors import BoxExecutionOutcomeUnknownError
+
+    timeout = ActionCallTimeoutError("no reply")
+    handler.call_action.side_effect = timeout
+    with pytest.raises(BoxExecutionOutcomeUnknownError) as caught:
+        await client.execute(
+            BoxSpec(session_id="s", cmd="run", timeout_sec=600), timeout=override
+        )
+    assert caught.value.__cause__ is timeout
+    handler.call_action.assert_awaited_once()
+    assert handler.call_action.call_args.kwargs["timeout"] == expected
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "action",
+    [
+        LangBotToBoxAction.CREATE_SESSION,
+        LangBotToBoxAction.START_MANAGED_PROCESS,
+    ],
+)
+async def test_start_timeout_does_not_permit_replay(client, handler, action):
+    from langbot_plugin.box.errors import BoxExecutionOutcomeUnknownError
+
+    handler.call_action.side_effect = ActionCallTimeoutError("late")
+    with pytest.raises(BoxExecutionOutcomeUnknownError):
+        await client._call(action, {})
+    handler.call_action.assert_awaited_once()

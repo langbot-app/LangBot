@@ -1366,6 +1366,7 @@ const esES = {
       misfire_grace_exceeded:
         'LangBot no estaba en ejecución a la hora programada.',
       user_cancelled: 'Detenida por un miembro.',
+      runner_cancelled: 'El ejecutor del Agent canceló esta ejecución.',
       host_lease_expired: 'LangBot se reinició mientras esto se ejecutaba.',
       host_shutdown: 'LangBot se apagó mientras esto se ejecutaba.',
       timeout: 'Tardó más que el tiempo de espera.',
@@ -2394,6 +2395,7 @@ const esES = {
     botName: 'Nombre del Bot',
     botDescription: 'Descripción del Bot',
     botNameRequired: 'El nombre del Bot no puede estar vacío',
+    botTextTooLong: 'Debe tener como máximo 255 caracteres',
     botDescriptionRequired: 'La descripción del Bot no puede estar vacía',
     adapterRequired: 'El adaptador no puede estar vacío',
     connectionMode: 'Método de conexión',
@@ -3241,6 +3243,11 @@ const esES = {
     mcpTools: 'MCP',
     pluginTools: 'Plugins',
     skillTools: 'Habilidades',
+    followHostTools: 'Activar nuevas herramientas automáticamente',
+    followHostToolsHint:
+      'Desmarca las herramientas integradas, de MCP, plugins o habilidades que quieras excluir. Al desactivar esta opción, la selección manual empieza vacía. Las tareas programadas y Agent Team requieren una selección explícita.',
+    manualHostToolsHint:
+      'Solo se usan las herramientas elegidas manualmente. Desmárcalas todas para desactivarlas. Para las tareas programadas y Agent Team, selecciona y guarda las herramientas en este agente.',
     langbotBuiltIn: 'LangBot',
     apiToolDetails: 'Detalles',
     apiToolHideDetails: 'Ocultar',
@@ -3693,7 +3700,7 @@ const esES = {
         noCreatorProfile:
           'Debes configurar un perfil de creador en Space antes de subir plugins',
         authorMismatch:
-          'El autor del plugin "{{author}}" no coincide con tu identificador de creador en Space "@{slug}"',
+          'El autor del plugin "{{author}}" no coincide con tu identificador de creador en Space "@{{slug}}"',
         pendingReview:
           'Ya tienes un envío de plugin pendiente de revisión. Espera a que finalice',
         sessionExpired:

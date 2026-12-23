@@ -1,0 +1,19 @@
+# Is LangBot free? Open-source license and pricing
+
+> Self-hosted LangBot is completely free and open-source under the Apache-2.0 license. LangBot Cloud also offers a ¥0 free tier with 1 bot and starter model credits.
+
+Yes. The self-hosted open-source edition of LangBot is free to use, and the hosted LangBot Cloud (https://cloud.langbot.app) service also offers a ¥0 free tier.
+
+## Open-Source Edition
+LangBot is open-source on GitHub under the **Apache-2.0** license. There is no software license fee for self-hosting; you only pay for your own infrastructure (if not running locally) and any third-party LLM API usage you connect.
+
+## LangBot Cloud
+LangBot Cloud (https://cloud.langbot.app) provides a ¥0 free tier that includes 1 bot and starter model credits so you can try LangBot without managing servers. Paid plans are available in the Cloud console if you need additional bots or workspace resources.
+
+## Related Docs
+- Quickstart Guide
+- One-Line Installation
+
+## Related FAQs
+- Can I use LangBot for commercial purposes?
+- What is the difference between LangBot Cloud and self-hosting?

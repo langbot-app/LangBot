@@ -1,7 +1,6 @@
 """Select changed Core suites and verify their CI evidence."""
 
 import argparse
-from datetime import datetime
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -9,7 +8,6 @@ import runpy
 import shlex
 import subprocess
 import sys
-from zoneinfo import ZoneInfo
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -98,6 +96,72 @@ INTEGRATION_AREAS = {
 }
 TEST_ROOTS = ('tests/unit_tests', 'tests/integration', 'tests/smoke', 'tests/e2e')
 FULL = (['tests/unit_tests', 'tests/smoke'], ['tests/integration'])
+PYTHON_INPUTS = {'pyproject.toml', 'uv.lock', 'sdk/pyproject.toml', 'sdk/uv.lock', '.python-version', 'pytest.ini'}
+# A receiver observes the real heartbeat window and command/permission delivery.
+# Include these paths on broad PRs even if the change also touches unrelated files.
+RECEIVER_INPUTS = (
+    'src/langbot/pkg/telemetry/',
+    'src/langbot/pkg/command/',
+    'src/langbot/pkg/message_policy/',
+    'src/langbot/pkg/agent/',
+    'src/langbot/pkg/core/',
+    'src/langbot/pkg/pipeline/',
+    'src/langbot/pkg/plugin/',
+    'src/langbot/pkg/platform/adapters/http_bot/',
+    'src/langbot/pkg/api/application/plugin_permissions.py',
+    'src/langbot/pkg/api/http/controller/groups/agents.py',
+    'src/langbot/pkg/api/http/controller/groups/monitoring.py',
+    'src/langbot/pkg/api/http/controller/groups/platform/bots.py',
+    'src/langbot/pkg/api/http/service/monitoring',
+    'src/langbot/pkg/api/http/service/bot',
+    'sdk/src/langbot_plugin/runtime/',
+    'tests/e2e/test_message_policy_telemetry.py',
+    'tests/e2e/conftest.py',
+    'tests/e2e/utils/',
+    'tests/conftest.py',
+    'tools/base/http_bot.py',
+    'tools/ci_startup.py',
+    '.github/workflows/run-tests.yml',
+)
+SCHEDULED_TASK_PATHS = (
+    'src/langbot/pkg/schedule/',
+    'src/langbot/pkg/persistence/repositories/schedule.py',
+    'src/langbot/pkg/entity/persistence/schedule.py',
+    'src/langbot/pkg/persistence/alembic/versions/0063_scheduled_tasks.py',
+    'src/langbot/pkg/api/http/service/schedule.py',
+    'src/langbot/pkg/api/http/service/workflow.py',
+    'src/langbot/pkg/api/http/controller/groups/schedules.py',
+    'src/langbot/pkg/agent/schedule_',
+    'src/langbot/pkg/platform/schedule_',
+    'src/langbot/pkg/plugin/schedule_executor.py',
+    'src/langbot/pkg/box/schedule_executor.py',
+    'src/langbot/pkg/workflow/schedule_executor.py',
+    'tests/unit_tests/schedule/',
+    'tests/unit_tests/persistence/test_schedule_repository.py',
+    'sdk/src/langbot_plugin/api/proxies/scheduled_tasks.py',
+    'sdk/tests/api/test_scheduled_tasks.py',
+)
+SCHEDULED_RUNNER_PATHS = SCHEDULED_TASK_PATHS + (
+    'src/langbot/pkg/agent/runner/',
+    'src/langbot/pkg/plugin/connector.py',
+    'src/langbot/pkg/platform/botmgr.py',
+    'src/langbot/pkg/platform/adapters/http_bot/',
+    'src/langbot/pkg/platform/sources/http_bot',
+    'sdk/src/langbot_plugin/api/entities/builtin/runner/',
+    'plugins/Runner/dify-agent/',
+    'plugins/Runner/coze-agent/',
+    'plugins/Runner/n8n-agent/',
+    'plugins/Runner/tests/test_external_schedule.py',
+    'tests/e2e/test_external_runners_protocol_e2e.py',
+    'tests/e2e/test_scheduled_tasks_e2e.py',
+    'tests/e2e/utils/external_runner_simulators.py',
+    'tests/e2e/utils/runner_runtime.py',
+    'tests/e2e/utils/config_factory.py',
+    'tests/e2e/utils/process_manager.py',
+    'tests/utils/required_suites.py',
+    'tools/base/env.py',
+    'tools/base/http_bot.py',
+)
 
 
 def select_core_tests(paths, full, root):
@@ -156,7 +220,7 @@ def _enabled(key):
     return value == 'true'
 
 
-def build_plan(*, now=None):
+def build_plan():
     paths = json.loads(os.environ['CHANGED_PATHS'])
     if not isinstance(paths, list) or not all(isinstance(path, str) for path in paths):
         raise ValueError('Expected an array of changed paths')
@@ -182,59 +246,47 @@ def build_plan(*, now=None):
         }
         for path in paths
     )
+    receiver_changed = heartbeat or any(path.startswith(RECEIVER_INPUTS) for path in paths)
+    # Keep a focused browser or receiver check independent of the unit/coverage job.
+    startup_lanes = ['browser', 'startup'] if full_e2e else (['browser'] if flags['frontend'] else [])
+    sweep = os.environ.get('GITHUB_EVENT_NAME') != 'pull_request' or not paths or not PYTHON_INPUTS.isdisjoint(paths)
+    if (full_e2e and sweep) or (unit and receiver_changed):
+        startup_lanes.extend(['telemetry', 'permissions'])
     box = flags['box'] or flags['sdk'] or flags['compatibility']
     box = box or any(path.startswith('tests/integration/box/') for path in paths)
-    scheduled_tasks_prefixes = (
-        'src/langbot/pkg/schedule/',
-        'src/langbot/pkg/persistence/repositories/schedule.py',
-        'src/langbot/pkg/entity/persistence/schedule.py',
-        'src/langbot/pkg/persistence/alembic/versions/0063_scheduled_tasks.py',
-        'src/langbot/pkg/api/http/service/schedule.py',
-        'src/langbot/pkg/api/http/service/workflow.py',
-        'src/langbot/pkg/api/http/controller/groups/schedules.py',
-        'src/langbot/pkg/agent/schedule_executor.py',
-        'src/langbot/pkg/platform/schedule_',
-        'src/langbot/pkg/plugin/schedule_executor.py',
-        'src/langbot/pkg/box/schedule_executor.py',
-        'src/langbot/pkg/workflow/schedule_executor.py',
-        'tests/unit_tests/schedule/',
-        'tests/unit_tests/persistence/test_schedule_repository.py',
-        'sdk/src/langbot_plugin/api/proxies/scheduled_tasks.py',
-        'sdk/tests/api/test_scheduled_tasks.py',
-    )
     scheduled_tasks = (
         flags['core_full']
         or flags['persistence']
         or flags['sdk']
         or flags['compatibility']
-        or any(path.startswith(scheduled_tasks_prefixes) for path in paths)
+        or any(path.startswith(SCHEDULED_TASK_PATHS) for path in paths)
     )
     plan = {
         'test': unit,
+        'unit-shards': full_unit and os.environ.get('GITHUB_EVENT_NAME') == 'pull_request',
         'sqlalchemy-compat': flags['compatibility'] or flags['persistence'],
         'integration': unit and integration == FULL[1],
         'api-contracts': unit and os.environ.get('GITHUB_EVENT_NAME') == 'pull_request',
         'postgres-contracts': heartbeat or flags['persistence'] or flags['permissions'] or flags['compatibility'],
         'scheduled-tasks-contracts': scheduled_tasks,
-        'e2e': full_e2e or flags['frontend'],
+        'e2e': bool(startup_lanes),
         'local-agent-contracts': full_e2e,
         'box-integration': box,
     }
     # The first interpreter owns coverage and the single-version Core/SDK checks.
     versions = ['3.12', '3.11', '3.13', '3.14'] if flags['compatibility'] else ['3.12']
     if os.environ.get('GITHUB_EVENT_NAME') == 'schedule' and os.environ.get('NIGHTLY_MATRIX') == 'true':
-        shanghai = ZoneInfo('Asia/Shanghai')
-        local_time = now.astimezone(shanghai) if now is not None else datetime.now(shanghai)
-        versions = ['3.14', '3.11']
-        if local_time.isoweekday() == 7:
-            versions.extend(['3.12', '3.13'])
+        # Every Daily owns the full cross-version regression moved out of PRs.
+        versions = ['3.14', '3.11', '3.12', '3.13']
     return {
         'selection': plan,
         'python_versions': versions,
+        # Preserve full matrix fallback on missing diffs or a changed Python environment.
+        'secondary_smoke': plan['unit-shards'] and bool(paths) and PYTHON_INPUTS.isdisjoint(paths),
         'full_unit': full_unit,
         'runtime_contracts': full_unit or any(flags[name] for name in ('sdk', 'permissions', 'box', 'persistence')),
         'full_e2e': full_e2e,
-        'heartbeat_e2e': heartbeat and not full_e2e,
+        'startup_lanes': startup_lanes,
         'unit_targets': targets,
         'integration_targets': [] if plan['integration'] else integration,
     }
@@ -419,6 +471,14 @@ def suggest(paths):
             'tests/e2e/test_local_runner_fake_provider.py',
             '--required-suite',
             'shared_provider_concurrency',
+        )
+    if touches(*SCHEDULED_RUNNER_PATHS):
+        pytest(
+            'Check installed scheduled Runners. Set LANGBOT_EXTERNAL_RUNNER_PROTOCOL_E2E=1 and '
+            'LANGBOT_PLUGIN_WHEELHOUSE as in external-runner-protocol.yml.',
+            'tests/e2e/test_external_runners_protocol_e2e.py::test_scheduled_conversation',
+            '--required-suite',
+            'external_runner_protocol',
         )
     for path in sorted(services):
         pytest('Changed service test. Check its prerequisites and opt-in settings first.', path)

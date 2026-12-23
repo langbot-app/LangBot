@@ -1261,6 +1261,7 @@ const zhHant = {
       circuit_open: '連續失敗後處於冷卻期，已跳過。',
       misfire_grace_exceeded: '到點時 LangBot 沒有在運行。',
       user_cancelled: '已被成員停止。',
+      runner_cancelled: '執行器已取消本次執行。',
       host_lease_expired: '運行期間 LangBot 重啟了。',
       host_shutdown: '運行期間 LangBot 關閉了。',
       timeout: '運行超過了超時時間。',
@@ -2216,6 +2217,7 @@ const zhHant = {
     botName: '機器人名稱',
     botDescription: '機器人描述',
     botNameRequired: '機器人名稱不能為空',
+    botTextTooLong: '不能超過 255 個字元',
     botDescriptionRequired: '機器人描述不能為空',
     adapterRequired: '適配器不能為空',
     connectionMode: '接入方式',
@@ -2992,6 +2994,11 @@ const zhHant = {
     mcpTools: 'MCP',
     pluginTools: '插件',
     skillTools: '技能',
+    followHostTools: '自動啟用新增工具',
+    followHostToolsHint:
+      '取消勾選可排除內建、MCP、外掛或技能工具。關閉後從空白清單開始手動選擇。排程任務和團隊派單需要明確手選。',
+    manualHostToolsHint:
+      '僅使用手選工具。全部取消勾選即可停用。排程任務和團隊派單需要在此 Agent 上明確勾選並儲存工具。',
     langbotBuiltIn: 'LangBot',
     apiToolDetails: '詳情',
     apiToolHideDetails: '收起',

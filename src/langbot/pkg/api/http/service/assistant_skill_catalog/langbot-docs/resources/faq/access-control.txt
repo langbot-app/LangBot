@@ -1,0 +1,18 @@
+# How do I control who can use the bot (allowlist and denylist)?
+
+> Configure user/group allowlists, denylists, rate limits, and content filters under Bot Details → Event Routes → Message Policy, and restrict commands to admins.
+
+LangBot lets you control both who can talk to your bot and who can run administrative commands.
+
+## Access Control & Permissions
+1. **Allowlist & Denylist**: Go to **Bot Details → Event Routes → Message Policy** and configure **Access Control** with user or group IDs (optional notes are supported for easier tracking).
+2. **Rate Limiting & Content Filtering**: In the same Message Policy panel, enable rate limits and content filters to prevent abuse, with optional per-route overrides.
+3. **Command Permissions (`everyone` vs `admins`)**: Designate bot admins in **Session Monitor** (use `/whoami` in chat to find a user's ID), then restrict specific system or plugin commands to `admins` under **Plugins & Commands**.
+
+## Related Docs
+- Bots: Event Routes & Message Policy
+- System Commands & Permissions
+
+## Related FAQs
+- Do I have to @mention the bot in groups? How do triggers work?
+- Can one LangBot instance connect multiple bots and platforms?

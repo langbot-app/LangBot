@@ -32,6 +32,11 @@ class ResourcePolicyProjector:
         if isinstance(editable, list):
             selected = set(policy.allowed_kb_uuids or [])
             policy.editable_knowledge_base_uuids = [kb for kb in cls.normalize_names(editable) if kb in selected]
+        # An explicit dynamic policy supersedes legacy Runner selectors, even with no exclusions.
+        if 'excluded_tools' in config and 'allowed_tools' not in config:
+            policy.allow_all_tools = True
+            policy.allowed_tool_names = None
+            policy.excluded_tool_names = cls.normalize_names(config['excluded_tools'])
         return policy
 
     @classmethod
@@ -173,13 +178,12 @@ class ResourcePolicyProjector:
         policy: ResourcePolicy,
     ) -> list[typing.Any]:
         """Apply a projected policy to an already scoped tool collection."""
-        tool_list = list(tools)
-        if policy.allow_all_tools:
-            return tool_list
 
-        allowed_names = set(policy.allowed_tool_names or [])
-        return [
-            tool
-            for tool in tool_list
-            if (tool.get('name') if isinstance(tool, dict) else getattr(tool, 'name', None)) in allowed_names
-        ]
+        def tool_name(tool):
+            return tool.get('name') if isinstance(tool, dict) else getattr(tool, 'name', None)
+
+        if policy.allow_all_tools:
+            excluded = set(policy.excluded_tool_names)
+            return [tool for tool in tools if tool_name(tool) not in excluded] if excluded else list(tools)
+        allowed = set(policy.allowed_tool_names or [])
+        return [tool for tool in tools if tool_name(tool) in allowed]

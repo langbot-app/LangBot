@@ -344,11 +344,8 @@ class DefaultRunner(Runner):
         if source not in ("sender", "legacy-session"):
             raise CozeConfigError("user-id-source is invalid", code="coze.config_invalid")
         if source == "legacy-session":
-            conversation = ctx.conversation
-            if conversation and conversation.launcher_type in ("group", "person"):
-                launcher_id = conversation.launcher_id
-                if isinstance(launcher_id, str) and launcher_id:
-                    return scoped_identity(self, ctx, f"{conversation.launcher_type}_{launcher_id}")
+            if session := ctx.get_provider_input().legacy_session_id:
+                return scoped_identity(self, ctx, session)
             raise CozeConfigError("user-id-source requires trusted Host identity", code="coze.identity_unavailable")
         actor = ctx.actor
         if actor and actor.actor_id:
@@ -471,7 +468,7 @@ class DefaultRunner(Runner):
                 ) from None
 
         # Add text content
-        text = ctx.input.to_text()
+        text = ctx.get_provider_input().text
         if text:
             content_parts.insert(0, {"type": "text", "text": text})
 

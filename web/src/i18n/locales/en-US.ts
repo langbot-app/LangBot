@@ -1342,6 +1342,7 @@ const enUS = {
       circuit_open: 'Skipped while cooling down after repeated failures.',
       misfire_grace_exceeded: 'LangBot was not running at the scheduled time.',
       user_cancelled: 'Stopped by a member.',
+      runner_cancelled: 'The Agent runner cancelled this run.',
       host_lease_expired: 'LangBot restarted while this was running.',
       host_shutdown: 'LangBot shut down while this was running.',
       timeout: 'Took longer than the timeout.',
@@ -2351,6 +2352,7 @@ const enUS = {
     botName: 'Bot Name',
     botDescription: 'Bot Description',
     botNameRequired: 'Bot name cannot be empty',
+    botTextTooLong: 'Must be at most 255 characters',
     botDescriptionRequired: 'Bot description cannot be empty',
     adapterRequired: 'Adapter cannot be empty',
     connectionMode: 'Connection method',
@@ -3189,6 +3191,11 @@ const enUS = {
     mcpTools: 'MCP',
     pluginTools: 'Plugins',
     skillTools: 'Skills',
+    followHostTools: 'Automatically enable new tools',
+    followHostToolsHint:
+      'Uncheck built-in, MCP, plugin or skill tools to exclude them. Switch off to start with an empty manual selection. Scheduled tasks and Agent Team require explicit selection.',
+    manualHostToolsHint:
+      'Only manually selected tools are available. Leave all unchecked to disable them. Scheduled tasks and Agent Team require tools explicitly saved on this Agent.',
     langbotBuiltIn: 'LangBot',
     apiToolDetails: 'Details',
     apiToolHideDetails: 'Hide',

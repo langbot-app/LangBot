@@ -60,6 +60,11 @@ export default {
       label: 'ボットの読み取り',
       description: 'ボット一覧と詳細を取得',
     },
+    agent_context_query: {
+      label: '今回の検索文を読み取る',
+      description:
+        '質問やタスクの概要、確認済みのチャット識別情報、このプラグインが検索できるナレッジベースの ID を読み取ります。',
+    },
     agent_context: {
       label: 'エージェントのコンテキスト',
       description:
@@ -116,6 +121,11 @@ export default {
     sandbox: {
       label: 'サンドボックス',
       description: 'Box サンドボックスを確保してコードを実行',
+    },
+    schedule_plugin_tools: {
+      label: 'スケジュールタスクのプラグインツール',
+      description:
+        'スケジュールされたエージェントが、指定のプラグインで明示的に選択されたツールを使用できます。各ツールは提供元のプラグインに付与された権限で実行されます。',
     },
     schedule_sandbox: {
       label: 'スケジュールタスクのサンドボックスツール',

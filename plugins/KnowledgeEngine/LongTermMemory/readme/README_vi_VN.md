@@ -5,6 +5,12 @@ Plugin bộ nhớ dài hạn cho LangBot với thiết kế hai lớp:
 - L1 cấu hình cốt lõi (Core profile) được chèn vào prompt hệ thống
 - L2 bộ nhớ tình tiết (Episodic memory) được truy xuất qua tìm kiếm vector và chèn vào ngữ cảnh
 
+## Agent Team
+
+Trong trò chuyện đã xác minh, plugin có thể đọc hồ sơ và ký ức sự kiện. Nhiệm vụ của Agent Team chỉ dùng ký ức sự kiện trong phạm vi do Host xác minh. Cấp `schedule.plugin_tools` cho Agent Team và ủy quyền `remember`, `recall_memory` khi cần. Gắn cùng một cơ sở tri thức bộ nhớ cho các thành viên và chọn rõ từng công cụ. Để chia sẻ bộ nhớ giữa các thẻ, hãy bật chia sẻ trên từng thẻ tin cậy của cùng dự án. Có thể giữ các sandbox riêng biệt.
+
+`auto_recall_enabled` được bật mặc định. Truy xuất tự động của Agent cần `agent.context`, `agent.context.query` và quyền gọi `recall_memory`. Plugin truy xuất tối đa một lần khi bắt đầu mỗi lượt chạy. Giới hạn 1.200 byte UTF-8 bao gồm lời nhắc bảo vệ và dấu phân cách. Bản ghi không đủ chỗ sẽ được bỏ qua toàn bộ. Khi tắt tính năng này, các công cụ được cấp quyền vẫn dùng được.
+
 ## Chức năng của nó
 
 - Cung cấp công cụ `remember` để ghi nhớ các bộ nhớ tình tiết

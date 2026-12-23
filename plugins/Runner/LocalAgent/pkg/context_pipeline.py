@@ -16,17 +16,16 @@ from langbot_plugin.api.entities.builtin.provider.message import ContentElement,
 from langbot_plugin.api.entities.builtin.runner import RunnerContext
 from langbot_plugin.api.entities.builtin.runner.errors import AgentAPIException
 from langbot_plugin.api.proxies.runner.common import PermissionDeniedError
+from langbot_plugin.utils import perf
 
-from pkg import perf
 from pkg.config import get_knowledge_base_ids, get_rerank_config, get_retrieval_top_k
 from pkg.messages import (
     REMINDER_RULE,
     build_date_guidance,
-    build_event_context_message,
+    build_event_messages,
     build_platform_tools_system_message,
     build_prompt_messages,
     build_rag_context_message,
-    build_schedule_instruction,
     build_skills_system_message,
     build_user_message,
     copy_message,
@@ -479,14 +478,13 @@ class HostContextTokenCounter:
         )
 
     async def find_history_suffix(self, history: list[Message], budget: int) -> int | None:
-        """Ask the Host to search once. Older SDKs and Hosts keep the local search."""
-        search = getattr(self.api, "find_history_suffix", None)
-        if self.using_estimate or not callable(search):
+        """The SDK returns None for local search when the Host lacks history budgeting."""
+        if self.using_estimate:
             return None
         timeout = HOST_TOKEN_COUNT_TIMEOUT * len(history).bit_length()
         try:
             result = await asyncio.wait_for(
-                search(
+                self.api.find_history_suffix(
                     llm_model_uuid=self.model_id,
                     messages=history,
                     max_tokens=budget,
@@ -510,8 +508,7 @@ class HostContextTokenCounter:
     async def count_suffix(self, messages: list[Message], start: int, remaining: int) -> int:
         """Prefetch the full check only when the usage suffix fits the remaining budget."""
         suffix = messages[start:]
-        paired = getattr(self.api, "count_tokens_with_suffix", None)
-        if self.using_estimate or not callable(paired) or remaining < 0 or (start == 0 and not self.tools):
+        if self.using_estimate or remaining < 0 or (start == 0 and not self.tools):
             return await self.count_slice(suffix)
         key = self._key(suffix, [])
         if key in self._counts:
@@ -521,7 +518,7 @@ class HostContextTokenCounter:
             return await self.count_slice(suffix)
         try:
             tokens, full = await asyncio.wait_for(
-                paired(
+                self.api.count_tokens_with_suffix(
                     llm_model_uuid=self.model_id,
                     messages=messages,
                     funcs=self.tools,
@@ -544,17 +541,12 @@ class HostContextTokenCounter:
     async def _count(self, messages: list[Message], funcs: list) -> int:
         if self.using_estimate:
             return self._estimate(messages, funcs)
-        count_tokens = getattr(self.api, "count_tokens", None)
-        if not callable(count_tokens):
-            raise ContextTokenCounterRequiredError(
-                "Host count_tokens API is required for local-agent context budgeting"
-            )
         key = self._key(messages, funcs)
         if key in self._counts:
             return self._counts[key]
         try:
             tokens = await asyncio.wait_for(
-                count_tokens(
+                self.api.count_tokens(
                     llm_model_uuid=self.model_id,
                     messages=messages,
                     funcs=funcs,
@@ -568,6 +560,10 @@ class HostContextTokenCounter:
         except Exception as exc:
             self._use_estimates(exc)
             return self._estimate(messages, funcs)
+
+
+class InvalidScheduledTaskError(ValueError):
+    """A scheduled event must have an authorized task before any context reads."""
 
 
 class ContextAssembler:
@@ -604,13 +600,22 @@ class ContextAssembler:
 
     async def load_frame(self) -> ContextFrame:
         """Fetch once per run. Every model candidate budgets this same input."""
+        schedule_instruction, event_message = build_event_messages(self.ctx)
+        scheduled = self.ctx.is_scheduled
+        if scheduled and schedule_instruction is None:
+            raise InvalidScheduledTaskError("Missing or invalid Host scheduled task.")
         user_text = self.ctx.input.to_text()
+        # Only the Host can identify an eligible schedule and isolate its query
+        # from the assignment protocol. Never turn it into a second user message.
+        query_text = self.ctx.context.query_text
+        if query_text is None:
+            query_text = "" if scheduled else user_text
         # Only history pagination depends on the checkpoint. Keep the three
         # independent reads within this run, including on failure or cancellation.
         reads = (
             asyncio.create_task(self._load_history()),
             asyncio.create_task(self._get_prompt_config()),
-            asyncio.create_task(self._retrieve_rag_chunks(user_text)),
+            asyncio.create_task(self._retrieve_rag_chunks(query_text.strip())),
         )
         try:
             history, prompt, rag_chunks = await asyncio.gather(*reads)
@@ -629,7 +634,6 @@ class ContextAssembler:
             # Runtime clock, not the event timestamp: replayed events may be old.
             # The Workspace time zone comes from the Host; UTC without it.
             system_instructions.append(build_date_guidance(self.ctx) + "\n" + REMINDER_RULE)
-        schedule_instruction = build_schedule_instruction(self.ctx)
         if schedule_instruction is not None:
             system_instructions.append(schedule_instruction)
         skills_message = build_skills_system_message(self.ctx)
@@ -657,7 +661,6 @@ class ContextAssembler:
         checkpoint_cursors = [checkpoint.covers_until for _ in checkpoint_messages] if checkpoint else []
         rag_messages = [rag_message] if rag_message is not None else []
         current_messages = []
-        event_message = build_event_context_message(self.ctx)
         if event_message is not None:
             current_messages.append(event_message)
         user_message = build_user_message(
@@ -713,9 +716,7 @@ class ContextAssembler:
 
     async def _get_prompt_config(self) -> list[dict[str, typing.Any]]:
         with perf.span("agent.prompt"):
-            available_apis = getattr(getattr(self.ctx, "context", None), "available_apis", None)
-            prompt_get = getattr(available_apis, "prompt_get", None)
-            if bool(prompt_get) or (prompt_get is None and hasattr(self.api, "get_prompt")):
+            if self.ctx.context.available_apis.prompt_get:
                 try:
                     prompt = await self.api.get_prompt()
                     if isinstance(prompt, list):
@@ -725,21 +726,20 @@ class ContextAssembler:
                     logger.debug("Host prompt_get failed; falling back to static prompt", exc_info=True)
             return get_effective_prompt_config(self.ctx)
 
-    async def _retrieve_rag_chunks(self, user_text: str) -> list[RagChunk]:
+    async def _retrieve_rag_chunks(self, query_text: str) -> list[RagChunk]:
         with perf.span("agent.retrieval"):
+            if not query_text:
+                return []
             allowed_kb_ids = set(kb.kb_id for kb in self.api.get_allowed_knowledge_bases())
-            # TODO(agentic-rag): when AgenticRAG disables naive retrieval, Host should
-            # pass no configured KBs here, or expose an explicit retrieval mode that
-            # tells this runner to skip automatic RAG and rely on the query tool.
             kb_ids = get_knowledge_base_ids(self.ctx.config, allowed_kb_ids)
-            if not kb_ids or not user_text:
+            if not kb_ids:
                 return []
 
             rerank_model_id, rerank_top_k = get_rerank_config(self.ctx.config)
             return await retrieve_rag_chunks(
                 api=self.api,
                 kb_ids=kb_ids,
-                query_text=user_text,
+                query_text=query_text,
                 top_k=get_retrieval_top_k(self.ctx.config),
                 rerank_model_id=rerank_model_id,
                 rerank_top_k=rerank_top_k,
@@ -803,16 +803,8 @@ class ContextAssembler:
 
         return messages, cursors
 
-    def _state_api_available(self) -> bool:
-        available_apis = getattr(getattr(self.ctx, "context", None), "available_apis", None)
-        return (
-            bool(getattr(available_apis, "state", False))
-            and hasattr(self.api, "state_get")
-            and hasattr(self.api, "state_set")
-        )
-
     async def _load_compaction_checkpoint(self) -> CompactionCheckpoint | None:
-        if not self._state_api_available():
+        if not self.ctx.context.available_apis.state:
             return None
 
         try:
@@ -850,7 +842,7 @@ class ContextAssembler:
         return [Message(role="system", content=checkpoint.summary)]
 
     async def store_checkpoint(self, assembly: ContextAssembly) -> None:
-        if not self._state_api_available() or not assembly.compacted or assembly.summary_message is None:
+        if not self.ctx.context.available_apis.state or not assembly.compacted or assembly.summary_message is None:
             return
 
         compacted_count = assembly.diagnostics.compacted_message_count if assembly.diagnostics else 0

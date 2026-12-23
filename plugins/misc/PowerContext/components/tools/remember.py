@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from langbot_plugin.api.definition.components.tool.tool import Tool
@@ -32,6 +33,7 @@ class Remember(Tool):
             resolved = await self.plugin.resolve_query(
                 session=session,
                 query_id=query_id,
+                create_project=True,
             )
             response = await settings.new_client().remember(
                 scope_id=resolved.scope_id,
@@ -46,6 +48,47 @@ class Remember(Tool):
         except Exception as exc:
             return f"Error: {str(exc)[:300]}"
 
-        entry = response.data.get("entry") or {}
-        citation = entry.get("citation") if isinstance(entry, dict) else None
-        return f"Remembered in PowerContext scope {resolved.scope_id}. Citation: {citation}"
+        receipt_text = _memory_receipt(response.data, resolved.scope_id)
+        if not receipt_text:
+            return "Error: PowerContext returned no memory reference. Verify with recall before retrying."
+        if (
+            getattr(session, "host_trigger", None) == "schedule"
+            and settings.capture_project_writes
+            and response.data.get("changed") is True
+        ):
+            # Capture only the explicitly approved fact. Never capture the assignment or handoff.
+            try:
+                source_id = self.plugin.source_id(
+                    query_uuid=session.schedule_run_uuid, query_id=query_id,
+                    session_name=resolved.scope_id, content=text.strip(),
+                )
+                receipt = await settings.new_client().capture_content(
+                    scope_id=resolved.scope_id, source_id=source_id, content=text.strip(),
+                    metadata={"integration": "langbot", "schedule_run": session.schedule_run_uuid,
+                              "agent_id": session.scheduled_agent_id},
+                )
+                source = f" Source {receipt.data.get('status', 'unknown')}: {source_id}."
+            except Exception:
+                source = " Source capture unconfirmed. Do not repeat the memory write."
+
+            return receipt_text + source
+        return receipt_text
+
+
+def _memory_receipt(data: dict[str, Any], scope_id: str) -> str | None:
+    entry = data.get("entry")
+    if isinstance(entry, dict) and entry.get("citation"):
+        return f"Remembered in PowerContext scope {scope_id}. Citation: {entry['citation']}"
+
+    # Atomic Memory returns artifact references, not legacy entry citations.
+    records = data.get("records")
+    if isinstance(records, list) and records:
+        refs = [
+            record["artifact"]
+            for record in records
+            if isinstance(record, dict) and isinstance(record.get("artifact"), dict)
+        ]
+        if len(refs) == len(records) and all(refs):
+            status = "Remembered" if data.get("changed") else "Unchanged"
+            return f"{status} in PowerContext scope {scope_id}. Artifacts: {json.dumps(refs)}"
+    return None

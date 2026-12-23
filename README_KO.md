@@ -10,7 +10,7 @@
 <h3>채팅 안에서 일하는 AI 에이전트</h3>
 <h4>Slack, Discord, Telegram, LINE, WeChat, QQ, Lark 등 채팅 앱에 AI 어시스턴트를 붙여 커뮤니티를 돌보고, 팀의 반복 업무를 덜고, 고객 질문에 답하게 하세요. 오픈소스이며 직접 설치하거나 온라인으로 바로 쓸 수 있습니다.</h4>
 
-[English](README.md) / [简体中文](README_CN.md) / [繁體中文](README_TW.md) / [日本語](README_JP.md) / [Español](README_ES.md) / [Français](README_FR.md) / 한국어 / [Русский](README_RU.md) / [Tiếng Việt](README_VI.md) / [Türkçe](README_TR.md) / [Português](README_PT.md) / [हिन्दी](README_HI.md)
+[English](README.md) / [简体中文](README_CN.md) / [繁體中文](README_TW.md) / [日本語](README_JP.md) / [Español](README_ES.md) / [Français](README_FR.md) / 한국어 / [Русский](README_RU.md) / [Tiếng Việt](README_VI.md) / [Türkçe](README_TR.md) / [Português](README_PT.md) / [हिन्दी](README_HI.md) / [العربية](README_AR.md)
 
 [![Discord](https://img.shields.io/discord/1335141740050649118?logo=discord&labelColor=%20%235462eb&logoColor=%20%23f5f5f5&color=%20%235462eb)](https://discord.gg/wdNEHETs87)
 [![X](https://img.shields.io/badge/X-%40langbotapp-000000?logo=x&logoColor=white)](https://x.com/langbotapp)
@@ -20,8 +20,8 @@
 
 <a href="https://langbot.app">웹사이트</a> ｜
 <a href="https://langbot.app/docs/en/insight/guide">문서</a> ｜
-<a href="https://cloud.langbot.app">온라인으로 사용</a> ｜
-<a href="https://space.langbot.app/market">확장 마켓</a> ｜
+<a href="https://cloud.langbot.app?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=signup&amp;utm_content=readme_ko_cloud">온라인으로 사용</a> ｜
+<a href="https://space.langbot.app/market?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=signup&amp;utm_content=readme_ko_market">확장 마켓</a> ｜
 <a href="https://langbot.app/en/roadmap">로드맵</a>
 
 </div>
@@ -49,9 +49,9 @@
 
 ### LangBot Cloud (추천)
 
-[![Deploy on LangBot Cloud](res/langbot-cloud.svg)](https://cloud.langbot.app)
+[![Deploy on LangBot Cloud](res/langbot-cloud.svg)](https://cloud.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_ko_cloud)
 
-[cloud.langbot.app](https://cloud.langbot.app)
+[cloud.langbot.app](https://cloud.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_ko_cloud)
 
 코드를 쓸 필요도, 서버를 빌릴 필요도 없습니다. 무료 플랜에 LangBot Models가 포함되어 있어 모델 API 키가 따로 필요 없고, QQ 같은 플랫폼은 QR 코드만 스캔하면 연결됩니다.
 
@@ -133,6 +133,7 @@ HTML 렌더링 서비스도 시작하려면 `--profile all`을 사용하세요.
 - **Mattermost**
 - **Satori**
 - **WhatsApp** (Business Cloud API)
+- **Zalo** (Zalo Bot API)
 
 플랫폼별 세부 지원 내용은 [플랫폼별 기능](https://langbot.app/docs/en/insight/platform-features)을 참고하세요.
 
@@ -152,7 +153,7 @@ OpenAI, Anthropic Claude, Google Gemini, DeepSeek, Qwen / Alibaba Cloud Bailian,
 - **이미 쓰고 있는 AI 그대로**: 모델을 고르거나, 기존 Dify, Coze, n8n 앱을 연결하거나, 내 문서를 지식 베이스에 넣으면 됩니다.
 - **반복 작업은 워크플로로**: 워크스페이스 어시스턴트에게 자동화하고 싶은 일을 말하면 캔버스에 플로를 만들고 테스트한 뒤, 확인을 받아 활성화합니다.
 
-대화는 여러 턴의 맥락, 도구 호출, 이미지와 파일, 스트리밍 응답, 격리된 코드 샌드박스를 지원합니다. 봇, 프로세서(채팅 / 에이전트 / 워크플로), 지식 베이스는 모두 웹 대시보드에서 관리하므로 설정 파일을 직접 쓸 필요가 없고, 팀원을 초대해 함께 관리할 수 있습니다. 더 필요한 기능은 [확장 마켓](https://space.langbot.app/market)에서 플러그인, MCP 서버, Skills를 설치하거나 직접 플러그인을 만들 수 있습니다. 자세한 내용은 [기능 문서](https://langbot.app/docs/en/insight/features)를 참고하세요.
+대화는 여러 턴의 맥락, 도구 호출, 이미지와 파일, 스트리밍 응답, 격리된 코드 샌드박스를 지원합니다. 봇, 프로세서(채팅 / 에이전트 / 워크플로), 지식 베이스는 모두 웹 대시보드에서 관리하므로 설정 파일을 직접 쓸 필요가 없고, 팀원을 초대해 함께 관리할 수 있습니다. 더 필요한 기능은 [확장 마켓](https://space.langbot.app/market?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_ko_market)에서 플러그인, MCP 서버, Skills를 설치하거나 직접 플러그인을 만들 수 있습니다. 자세한 내용은 [기능 문서](https://langbot.app/docs/en/insight/features)를 참고하세요.
 
 ### 실제 업무와 팀 운영을 위한 기능
 
@@ -179,7 +180,7 @@ Claude Code, Codex, Cursor 같은 코딩 에이전트를 쓴다면 아래 프롬
 - **저장소의 `skills/`**: [`skills/`](skills/) 디렉터리에 플러그인 개발, 코어 개발, E2E 테스트, 배포, MCP 사용 가이드가 있습니다.
 - **`AGENTS.md`**: 저장소에 포함된 [`AGENTS.md`](AGENTS.md)에 구조와 개발 규칙이 정리되어 있습니다.
 - **`llms.txt`**: AI 에이전트용 안내를 `https://langbot.app/llms.txt`에 공개합니다.
-- **LangBot Space MCP Server**: [LangBot Space](https://space.langbot.app)의 MCP 서버(Personal Access Token 인증)로 확장 마켓의 플러그인, MCP 서버, Skills를 검색하고 살펴볼 수 있습니다.
+- **LangBot Space MCP Server**: [LangBot Space](https://space.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_ko_space)의 MCP 서버(Personal Access Token 인증)로 확장 마켓의 플러그인, MCP 서버, Skills를 검색하고 살펴볼 수 있습니다.
 
 ---
 

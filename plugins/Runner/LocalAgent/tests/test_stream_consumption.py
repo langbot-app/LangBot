@@ -1,10 +1,76 @@
 import asyncio
+import time
 from types import SimpleNamespace
 
 import pytest
 from langbot_plugin.api.entities.builtin.provider.message import FunctionCall, MessageChunk, ToolCall
+from langbot_plugin.api.entities.builtin.runner.resources import AgentResources, ModelResource
+from langbot_plugin.api.proxies.runner import RunnerAPIProxy
+from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
+from langbot_plugin.entities.io.errors import ActionCallError, ActionCallTimeoutError
 
+from pkg.agent_core import AgentLoop, AgentLoopEventType, LangBotModelAdapter, LangBotToolExecutor
 from pkg.model_calling import StreamingModelCaller
+from tests.test_runner import make_context
+
+
+@pytest.mark.parametrize(
+    ("case", "streaming"),
+    [(case, mode) for case in ("idle", "expired", "host", "no_fallback") for mode in (True, False)]
+    + [("partial", True)],
+)
+async def test_only_an_idle_model_rpc_before_output_can_fall_back(case, streaming):
+    models = ["primary"] if case == "no_fallback" else ["primary", "fallback"]
+    ctx = make_context(resources=AgentResources(models=[ModelResource(model_id=m) for m in models]))
+    ctx.runtime.deadline_at = time.time() + 300
+    calls = []
+
+    class Transport:
+        async def call_action(self, action, data, *args, **kwargs):
+            if action == PluginToRuntimeAction.GET_LANGBOT_VERSION:
+                return {"api_features": ["llm.reasoning_level"]}
+            assert action == PluginToRuntimeAction.INVOKE_LLM
+            calls.append(data["llm_model_uuid"])
+            if calls[-1] == "fallback":
+                return {"message": {"role": "assistant", "content": "ok"}}
+            self.fail_primary()
+
+        def fail_primary(self):
+            if case == "host":
+                raise ActionCallError("expired", {"code": "deadline_exceeded", "message": "expired"})
+            if case == "expired":
+                ctx.runtime.deadline_at = time.time() - 1
+            raise ActionCallTimeoutError("idle model request")
+
+        async def call_action_generator(self, action, data, timeout):
+            assert action == PluginToRuntimeAction.INVOKE_LLM_STREAM
+            calls.append(data["llm_model_uuid"])
+            if calls[-1] == "fallback":
+                yield {"chunk": {"role": "assistant", "content": "ok", "is_final": True}}
+                return
+            if case == "partial":
+                yield {"chunk": {"role": "assistant", "content": "partial", "is_final": False}}
+            self.fail_primary()
+
+    api = RunnerAPIProxy(ctx=ctx, plugin_runtime_handler=Transport())
+    loop = AgentLoop(
+        model_adapter=LangBotModelAdapter(api),
+        tool_executor=LangBotToolExecutor(api, set()),
+        model_ids=models,
+        messages=[],
+        tools=[],
+        streaming=streaming,
+        max_tool_iterations=1,
+    )
+    events = [event async for event in loop.run()]
+    if case == "idle":
+        assert calls == ["primary", "fallback"]
+        assert events[-1].type == AgentLoopEventType.AGENT_END
+        assert events[-1].messages[-1].content == "ok"
+    else:
+        assert calls == ["primary"]
+        assert events[-1].type == AgentLoopEventType.RUN_FAILED
+        assert events[-1].code == "runner.timeout"
 
 
 @pytest.mark.asyncio
@@ -21,7 +87,7 @@ async def test_fast_stream_coalesces_without_losing_text_reasoning_or_arguments(
                 is_final=i == 999,
             )
 
-    caller = StreamingModelCaller(SimpleNamespace(invoke_llm_stream=provider), ["model"], [])
+    caller = StreamingModelCaller(SimpleNamespace(invoke_llm_stream_events=provider), ["model"], [])
     values = [chunk async for chunk, _ in caller.stream()]
     assert len(values) == 2
     assert [chunk.msg_sequence for chunk in values] == [1, 2]
@@ -41,7 +107,7 @@ async def test_stream_flushes_at_interval_and_final_then_reads_usage(monkeypatch
             yield MessageChunk(role="assistant", content=text, is_final=text == "d")
         yield {"usage": {"total_tokens": 42}}
 
-    caller = StreamingModelCaller(SimpleNamespace(invoke_llm_stream=provider), ["model"], [])
+    caller = StreamingModelCaller(SimpleNamespace(invoke_llm_stream_events=provider), ["model"], [])
     snapshots = [(chunk.content, chunk.msg_sequence, delta) async for chunk, delta in caller.stream()]
     assert snapshots == [("a", 1, True), ("abc", 2, True), ("abcd", 3, False)]
     assert caller.get_usage() == {"total_tokens": 42}
@@ -58,7 +124,7 @@ async def test_close_after_first_snapshot_closes_underlying_provider():
         finally:
             closed.set()
 
-    caller = StreamingModelCaller(SimpleNamespace(invoke_llm_stream=provider), ["model"], [])
+    caller = StreamingModelCaller(SimpleNamespace(invoke_llm_stream_events=provider), ["model"], [])
     stream = caller.stream()
     await anext(stream)
     await stream.aclose()

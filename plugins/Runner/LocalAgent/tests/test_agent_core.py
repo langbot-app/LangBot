@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -69,10 +70,10 @@ async def test_multimodal_tool_content_reaches_model_without_entering_history(st
             assert messages[-2].role == "tool" and payload not in messages[-2].content
             return Message(role="assistant", content="The image has been inspected")
 
-        async def invoke_llm(self, *args, **kwargs):
+        async def invoke_llm_with_usage(self, *args, **kwargs):
             return self.response(kwargs["messages"])
 
-        def invoke_llm_stream(self, *args, **kwargs):
+        def invoke_llm_stream_events(self, *args, **kwargs):
             response = self.response(kwargs["messages"])
 
             async def stream():
@@ -230,12 +231,20 @@ async def test_budget_cannot_keep_one_copy_of_a_twice_read_image_and_restore_the
     assert "Attachment content was removed by context budgeting" in events[-1].error
 
 
+def _steering_context(*, enabled=True):
+    caps = SimpleNamespace(steering_pull=enabled, steering_ack=False)
+    return SimpleNamespace(context=SimpleNamespace(available_apis=caps))
+
+
 @pytest.mark.asyncio
 async def test_steering_puller_accepts_sdk_result_models():
     """Host steering_pull returns SDK DTOs, not plain dicts."""
 
     class SteeringAPI:
-        async def steering_pull(self, mode="all"):
+        ctx = _steering_context()
+
+        async def steering_pull(self, mode="all", claim=False):
+            assert not claim
             assert mode == "all"
             return SteeringPullResult.model_validate(
                 {
@@ -270,9 +279,10 @@ async def test_steering_puller_treats_permission_denied_as_authoritative():
     """The public proxy authorization gate is authoritative for steering."""
 
     class SteeringAPI:
-        run_id = "run-1"
+        ctx = _steering_context()
 
-        async def steering_pull(self, mode="all"):
+        async def steering_pull(self, mode="all", claim=False):
+            assert not claim
             raise PermissionDeniedError("steering_pull is not available locally")
 
     messages = await LangBotSteeringPuller(SteeringAPI()).pull_messages(mode="all")
@@ -281,15 +291,10 @@ async def test_steering_puller_treats_permission_denied_as_authoritative():
 
 
 @pytest.mark.asyncio
-async def test_steering_puller_noops_when_sdk_method_missing():
-    """Older SDK proxies without steering_pull degrade to no-op."""
-
-    class SteeringAPI:
-        run_id = "run-1"
-
-    messages = await LangBotSteeringPuller(SteeringAPI()).pull_messages(mode="all")
-
-    assert messages == []
+async def test_steering_puller_skips_without_host_grant():
+    api = SimpleNamespace(ctx=_steering_context(enabled=False), steering_pull=AsyncMock())
+    assert await LangBotSteeringPuller(api).pull_messages(mode="all") == []
+    api.steering_pull.assert_not_awaited()
 
 
 def test_tool_call_request_generates_uuid_ids_for_raw_calls_without_id():
@@ -308,7 +313,7 @@ async def test_streaming_loop_emits_turn_message_and_tool_events():
             self.call_tool = AsyncMock(return_value={"value": "tool-result"})
             self.stream_calls = 0
 
-        def invoke_llm_stream(self, *args, **kwargs):
+        def invoke_llm_stream_events(self, *args, **kwargs):
             self.stream_calls += 1
 
             async def stream():
@@ -439,7 +444,7 @@ async def test_streaming_model_empty_final_chunk_falls_back():
         def __init__(self):
             self.model_ids: list[str] = []
 
-        def invoke_llm_stream(self, *, llm_model_uuid, messages, funcs, remove_think, reasoning_level):
+        def invoke_llm_stream_events(self, *, llm_model_uuid, messages, funcs, remove_think, reasoning_level):
             self.model_ids.append(llm_model_uuid)
 
             async def stream():
@@ -497,7 +502,7 @@ async def test_streaming_model_empty_normal_stop_commits_and_preserves_usage():
 @pytest.mark.asyncio
 async def test_streaming_model_all_empty_final_chunks_fail():
     class StreamingAPI:
-        def invoke_llm_stream(self, *, llm_model_uuid, messages, funcs, remove_think, reasoning_level):
+        def invoke_llm_stream_events(self, *, llm_model_uuid, messages, funcs, remove_think, reasoning_level):
             async def stream():
                 yield MessageChunk(role="assistant", content="", is_final=True)
 
@@ -571,6 +576,7 @@ async def test_streaming_loop_pulls_steering_after_tool_batch():
             return {"value": "done"}
 
     api = ToolAPI()
+    api.ctx = _steering_context()
     api.steering_pull = AsyncMock(side_effect=[{"items": [{"input": {"text": "steering follow-up"}}]}, {"items": []}])
 
     class NoopTokenCounter:
@@ -616,7 +622,7 @@ async def test_streaming_tool_follow_up_strips_thinking_from_model_context():
             self.call_tool = AsyncMock(return_value={"value": "tool-result"})
             self.stream_calls: list[list[Message]] = []
 
-        def invoke_llm_stream(self, *args, **kwargs):
+        def invoke_llm_stream_events(self, *args, **kwargs):
             self.stream_calls.append([message.model_copy(deep=True) for message in kwargs["messages"]])
 
             async def stream():
@@ -1538,3 +1544,148 @@ async def test_non_streaming_empty_first_answer_falls_back_then_fails():
     assert events[-1].type == AgentLoopEventType.RUN_FAILED
     assert events[-1].code == "runner.empty_response"
     assert events[-1].usage["model_calls"] == 2
+
+
+class _ZeroTokenCounter:
+    async def count(self, messages: list[Message]) -> int:
+        return 0
+
+
+def _content_policy_loop(model_adapter, history: list[Message], current: list[Message]) -> AgentLoop:
+    from pkg.context_pipeline import ContextFrame
+
+    frame = ContextFrame(
+        prompt=[Message(role="system", content="You are a helpful assistant.")],
+        history=history,
+        current=current,
+    )
+    return AgentLoop(
+        model_adapter=model_adapter,
+        tool_executor=LangBotToolExecutor(AsyncMock(), set()),
+        model_ids=["model-1"],
+        messages=frame.to_messages(),
+        tools=[],
+        streaming=False,
+        max_tool_iterations=10,
+        hooks=LangBotContextHooks(
+            ContextCompactor(ContextBudget(window_tokens=0, reserve_tokens=0), token_counter=_ZeroTokenCounter()),
+            initial_frame=frame,
+        ),
+    )
+
+
+class _AuditingModelAdapter:
+    """Refuses every request whose messages contain the flagged text."""
+
+    def __init__(self, flagged: str):
+        self.flagged = flagged
+        self.calls: list[list[Message]] = []
+
+    async def invoke_turn(self, *, model_ids, messages, tools):
+        self.calls.append([message.model_copy(deep=True) for message in messages])
+        if any(message.content == self.flagged for message in messages):
+            raise ModelCallError("Model request failed: blocked", retryable=False, code="content_policy")
+        return ModelTurnResult(
+            message=Message(role="assistant", content="Answer"),
+            tool_calls=[],
+            committed_model_id="model-1",
+            visible_content="Answer",
+        )
+
+    async def invoke_committed_turn(self, *, committed_model_id, messages, tools):
+        raise AssertionError("committed turn should not be used")
+
+
+@pytest.mark.asyncio
+async def test_content_policy_refusal_retries_without_unanswered_history_messages():
+    adapter = _AuditingModelAdapter("flagged earlier input")
+    loop = _content_policy_loop(
+        adapter,
+        history=[
+            Message(role="user", content="hello"),
+            Message(role="assistant", content="hi"),
+            Message(role="user", content="flagged earlier input"),
+            Message(role="user", content="another unanswered input"),
+        ],
+        current=[Message(role="user", content="why is it unavailable")],
+    )
+
+    events = await _collect_events(loop)
+
+    assert AgentLoopEventType.RUN_FAILED not in [event.type for event in events]
+    assert len(adapter.calls) == 2
+    assert [message.content for message in adapter.calls[1]] == [
+        "You are a helpful assistant.",
+        "hello",
+        "hi",
+        "why is it unavailable",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_content_policy_refusal_of_current_input_fails_after_bounded_retries():
+    adapter = _AuditingModelAdapter("flagged current input")
+    loop = _content_policy_loop(
+        adapter,
+        history=[Message(role="assistant", content="hi"), Message(role="user", content="unanswered")],
+        current=[Message(role="user", content="flagged current input")],
+    )
+
+    events = await _collect_events(loop)
+
+    # Full history, then without the unanswered message, then prompt plus current input only.
+    assert [len(call) for call in adapter.calls] == [4, 3, 2]
+    assert events[-1].type == AgentLoopEventType.RUN_FAILED
+    assert events[-1].code == "runner.content_policy"
+
+
+@pytest.mark.asyncio
+async def test_content_policy_refusal_anywhere_in_history_retries_with_current_input_only():
+    adapter = _AuditingModelAdapter("flagged answered input")
+    loop = _content_policy_loop(
+        adapter,
+        history=[
+            Message(role="user", content="flagged answered input"),
+            Message(role="assistant", content="hi"),
+        ],
+        current=[Message(role="user", content="next question")],
+    )
+
+    events = await _collect_events(loop)
+
+    assert AgentLoopEventType.RUN_FAILED not in [event.type for event in events]
+    assert [message.content for message in adapter.calls[-1]] == ["You are a helpful assistant.", "next question"]
+    assert len(adapter.calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_content_policy_refusal_without_history_does_not_retry():
+    adapter = _AuditingModelAdapter("flagged current input")
+    loop = _content_policy_loop(adapter, history=[], current=[Message(role="user", content="flagged current input")])
+
+    events = await _collect_events(loop)
+
+    assert len(adapter.calls) == 1
+    assert events[-1].type == AgentLoopEventType.RUN_FAILED
+    assert events[-1].code == "runner.content_policy"
+
+
+@pytest.mark.asyncio
+async def test_other_model_errors_keep_unanswered_history():
+    class FailingAdapter(_AuditingModelAdapter):
+        async def invoke_turn(self, *, model_ids, messages, tools):
+            self.calls.append(list(messages))
+            raise ModelCallError("Model request failed: bad request", retryable=False)
+
+    adapter = FailingAdapter("unused")
+    loop = _content_policy_loop(
+        adapter,
+        history=[Message(role="assistant", content="hi"), Message(role="user", content="unanswered")],
+        current=[Message(role="user", content="now")],
+    )
+
+    events = await _collect_events(loop)
+
+    assert len(adapter.calls) == 1
+    assert events[-1].type == AgentLoopEventType.RUN_FAILED
+    assert events[-1].code == "runner.llm_error"

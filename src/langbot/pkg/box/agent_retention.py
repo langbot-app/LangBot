@@ -9,12 +9,13 @@ from contextlib import asynccontextmanager
 
 from langbot_plugin.box.errors import BoxValidationError
 
+from .compat import box_api
 from ..entity.persistence.workspace import WorkspaceExecutionState
 from ..i18n import t
 from ..persistence.dialect import lock_rows_for_write
 from ..persistence.workspace_metadata import get_workspace_metadata, upsert_workspace_metadata
 from .backend_policy import agent_storage_matches
-from .connector import _get_box_config
+from .config import get_box_config
 
 _KEY = 'agent_box_directories_v1'
 _NAME = re.compile(r'agent-[0-9a-f]{26}')
@@ -38,7 +39,7 @@ async def _directories(box, context):
 
 async def reserve_agent_directory(box, context, name, backend):
     """A failed or uncertain first acquisition still consumes a slot until idle reconciliation."""
-    config = _get_box_config(box.ap)
+    config = get_box_config(box.ap)
     policy = config.get('agent_workspaces', {})
     provider = config.get('workspace_storage', {}).get('provider', 'local')
     if not policy.get('enabled') or not _NAME.fullmatch(name) or not agent_storage_matches(backend, provider):
@@ -55,7 +56,7 @@ async def reserve_agent_directory(box, context, name, backend):
 
 async def cleanup_idle_agent_directories(box, context, *, now=None):
     """Recheck and claim an expired entry before deleting only a sleeping directory."""
-    config = _get_box_config(box.ap)
+    config = get_box_config(box.ap)
     policy = config.get('agent_workspaces', {})
     days = policy.get('retention_days', 30)
     if not policy.get('enabled') or not days:
@@ -81,7 +82,7 @@ async def cleanup_idle_agent_directories(box, context, *, now=None):
     selection = await box.resolve_workspace_selection(context)
     if not agent_storage_matches(selection['backend'], provider, features):
         return 0
-    action = box._action_context(execution)
+    action = box_api(box).action_context(execution)
     count = 0
     candidates = [
         (used, name)
@@ -107,7 +108,7 @@ async def cleanup_idle_agent_directories(box, context, *, now=None):
             if state.get('exists') is False:
                 deleted = True
             else:
-                payload = box._workspace_backend_payload(
+                payload = box_api(box).workspace_backend_payload(
                     {
                         'session_id': name,
                         'durable_workspace': name,

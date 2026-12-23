@@ -1,6 +1,8 @@
 # Recall policy
 
-Both explicit `recall_memory` and KnowledgeEngine retrieval use the same bounded record selector. Pipeline automatic memory injection reaches that KnowledgeEngine; stable profile blocks are bounded separately.
+Explicit `recall_memory` and KnowledgeEngine retrieval use the same bounded record selector. Pipeline and Agent automatic recall share `recall_for_context`. Delegated assignments use the Host’s card or project scope and omit personal profiles.
+
+The `AgentContextRequested` result has an additional 1,200 UTF-8 byte limit per plugin. The plugin reserves space for the wrapper and separators and skips any complete block that does not fit. This limit applies only to Agent context. Explicit tool responses keep their own budgets below.
 
 - Backend result order is the primary relevance signal. Backend scores and distances are preserved for transport but are not compared on an assumed universal scale. Importance and explicit event recency are small secondary signals; an old recorded timestamp alone does not decay a stable or legacy fact.
 - Exact IDs, speaker identity, tags, and literal content matches can boost a result. This is not a semantic relevance classifier, and no universal similarity threshold or semantic abstention guarantee is claimed.

@@ -15,7 +15,7 @@ from langbot_plugin.runtime.io.handler import Handler
 from langbot_plugin.runtime.io.connection import Connection
 
 from langbot_plugin.box.client import ActionRPCBoxClient
-from langbot_plugin.box.errors import BoxRuntimeUnavailableError, BoxValidationError
+from langbot_plugin.box.errors import BoxRuntimeUnavailableError
 from langbot_plugin.box.security import (
     BOX_CONTROL_TOKEN_ENV,
     BOX_CONTROL_TOKEN_HEADER,
@@ -30,7 +30,7 @@ from langbot_plugin.entities.io.context import ActionContext
 
 from ..utils import platform
 from ..utils.managed_runtime import ManagedRuntimeConnector
-from .backend_policy import AGENT_BACKENDS, validate_workspace_config
+from .config import get_box_config as _get_box_config
 
 if TYPE_CHECKING:
     from ..core import app as core_app
@@ -49,40 +49,6 @@ _INTERNAL_BOX_CONFIG_KEYS = frozenset(
     {'runtime', 'local_mounts', 'workspace_mode', 'file_transfer_mode', 'agent_workspaces'}
 )
 _DEPRECATED_LOCAL_CONFIG_KEYS = frozenset({'host_root', 'default_workspace', 'allowed_mount_roots', 'skills_root'})
-
-
-def _get_box_config(ap) -> dict:
-    """Return the 'box' section from instance config.
-
-    Environment-variable overrides are handled uniformly by
-    ``LoadConfigStage._apply_env_overrides_to_config`` using the
-    ``SECTION__SUBSECTION__KEY`` convention before this is read, so no
-    box-specific env parsing is needed here.
-    """
-    instance_config = getattr(ap, 'instance_config', None)
-    config_data = getattr(instance_config, 'data', {}) if instance_config is not None else {}
-    config = dict(config_data.get('box', {}) or {})
-    agent = config.get('agent_workspaces', {})
-    if (
-        not isinstance(agent, dict)
-        or agent.keys() - {'enabled', 'max_directories', 'retention_days'}
-        or type(agent.get('enabled', False)) is not bool
-        or type(agent.get('max_directories', 32)) is not int
-        or not 1 <= agent.get('max_directories', 32) <= 1024
-        or type(agent.get('retention_days', 30)) is not int
-        or not 0 <= agent.get('retention_days', 30) <= 36500
-    ):
-        raise BoxValidationError('Invalid box.agent_workspaces settings')
-    if agent.get('enabled') and (
-        getattr(getattr(ap, 'deployment', None), 'multi_workspace_enabled', False)
-        or (config.get('admission') or {}).get('required')
-        or config.get('backend', 'local') not in ('local', *AGENT_BACKENDS)
-    ):
-        raise BoxValidationError('Agent workspaces require a self-hosted Docker, nsjail or OpenSandbox Box')
-    validate_workspace_config(
-        config, multi_workspace=getattr(getattr(ap, 'deployment', None), 'multi_workspace_enabled', False)
-    )
-    return config
 
 
 def _get_runtime_endpoint(box_cfg: dict) -> str:
@@ -164,6 +130,11 @@ class BoxRuntimeConnector(ManagedRuntimeConnector):
         self._filtered_box_config = _filter_config_for_runtime(_get_box_config(ap))
         self._trusted_instance_uuid = normalize_instance_uuid(self.ap.workspace_service.instance_uuid)
         self._control_token = str(os.environ.get(BOX_CONTROL_TOKEN_ENV) or '').strip()
+
+    def update_max_sessions(self, max_sessions: int) -> None:
+        """Keep the acknowledged session limit for subsequent Runtime connections."""
+        limits = dict(self._filtered_box_config.get('limits') or {})
+        self._filtered_box_config['limits'] = {**limits, 'max_sessions': max_sessions}
 
     def uses_websocket(self) -> bool:
         """Whether the connector should use WebSocket to reach the Box runtime.

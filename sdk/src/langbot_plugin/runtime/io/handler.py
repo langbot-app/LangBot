@@ -1615,18 +1615,15 @@ class Handler(abc.ABC):
             if started:
                 validated = perf.start()
                 run_id = _perf_run(request.data, action_name)
-                for name, begin, finish in (
-                    ("rpc.dispatch_wait", dispatched_at, started),
-                    ("rpc.request_validate", started, validated),
-                ):
-                    perf.record(
-                        name,
-                        begin,
-                        finished_ns=finish,
-                        trace_id=request.log_trace_id,
-                        run_id=run_id,
-                        rpc_id=seq_id,
-                    )
+                perf.record_stages(
+                    (
+                        ("rpc.dispatch_wait", dispatched_at, started),
+                        ("rpc.request_validate", started, validated),
+                    ),
+                    trace_id=request.log_trace_id,
+                    run_id=run_id,
+                    rpc_id=seq_id,
+                )
             context_token = self._current_action_context.set(action_context)
             current_task = asyncio.current_task()
             if current_task is not None:

@@ -50,15 +50,59 @@ class AgentResourceBuilder:
     def __init__(self, ap: app.Application):
         self.ap = ap
 
-    async def installation_for_run(self, execution_context: ExecutionContext, descriptor: RunnerDescriptor):
+    async def installations_for_run(self, execution_context: ExecutionContext, descriptor: RunnerDescriptor):
         """Resolve the current installation once, outside the cached Runner descriptor."""
         connector = self.ap.plugin_connector
-        lookup = getattr(connector, '_setting_for_plugin', None)
+        lookup = getattr(connector, 'runner_installations', None)
         if not callable(lookup):
-            return None
-        await connector.require_workspace_context(execution_context)
-        _, setting = await lookup(descriptor.plugin_author, descriptor.plugin_name, require_enabled=True)
-        return setting
+            return None, ()
+        return await lookup(execution_context, descriptor.plugin_author, descriptor.plugin_name)
+
+    @staticmethod
+    def automatic_knowledge_config(execution, descriptor, binding, resources, settings, kb_owners, variables):
+        """Suppress engine-managed KBs even when no context callback can or should run."""
+        managed = (
+            {
+                f'{row.plugin_author}/{row.plugin_name}'
+                for row in settings
+                if row.workspace_uuid == execution.workspace_uuid
+                and ((row.permission_declaration or {}).get('agent_context') or {}).get('managed_knowledge') is True
+            }
+            if kb_owners
+            else set()
+        )
+        authorized = [kb['kb_id'] for kb in resources.get('knowledge_bases', ())]
+        selected = authorized
+        if binding.processor_type == 'pipeline' and '_knowledge_base_uuids' in variables:
+            selected = variables['_knowledge_base_uuids']
+            if not isinstance(selected, list):
+                selected = []
+            # The preprocessor pins the legacy query tool. Recheck its actual
+            # source and call grant after the Runner installation filter.
+            source = (variables.get('_host_tool_source_refs') or {}).get('query_knowledge')
+            if (
+                variables.get('_host_query_knowledge_available') is True
+                and variables.get('_skip_automatic_knowledge_retrieval') is True
+                and isinstance(source, dict)
+                and source.get('source') == 'plugin'
+                and source.get('source_id')
+                and any(
+                    tool['tool_name'] == 'query_knowledge'
+                    and tool.get('source') == 'plugin'
+                    and tool.get('source_id') == source['source_id']
+                    and 'call' in tool['operations']
+                    for tool in resources.get('tools', [])
+                )
+            ):
+                selected = []
+        elif not managed:
+            return binding.runner_config
+        return config_schema.project_automatic_knowledge_bases(
+            descriptor,
+            binding.runner_config,
+            [key for key in selected if isinstance(key, str) and kb_owners.get(key) not in managed],
+            authorized,
+        )
 
     @perf.timed('runner.resources')
     async def build_resources_from_binding(
@@ -223,7 +267,7 @@ class AgentResourceBuilder:
         if not selected:
             return []
         if setting is None:
-            setting = await self.installation_for_run(execution_context, descriptor)
+            setting, _ = await self.installations_for_run(execution_context, descriptor)
         installation = self.ap.plugin_connector._binding_from_setting(execution_context, setting)
         context = await installation_context(self.ap, installation, run_id=event.event_id)
         operations = list_granted(self.ap, context, consumer='processor', granted=selected)
@@ -309,14 +353,12 @@ class AgentResourceBuilder:
                     include_skill_authoring=True,
                     include_mcp_resource_tools=True,
                 )
-                catalog.extend(platform_tool_catalog or ())
             except Exception as e:
                 self.ap.logger.warning(f'Failed to resolve visible Host tools: {e}')
                 return tools
 
-            if not resource_policy.allow_all_tools:
-                selected_names = set(allowed_names or []) | set(platform_names)
-                catalog = [item for item in catalog if item.get('name') in selected_names]
+            catalog = ResourcePolicyProjector.filter_tools(catalog, resource_policy)
+            catalog.extend(platform_tool_catalog or ())
             allowed_names = ResourcePolicyProjector.extract_tool_names(catalog)
             catalog_by_name = {item['name']: item for item in catalog}
             allowed_sources = {
@@ -434,9 +476,11 @@ class AgentResourceBuilder:
                     kb_uuid,
                 )
                 if kb:
+                    engine = getattr(kb.knowledge_base_entity, 'knowledge_engine_plugin_id', None)
                     kb_resources.append(
                         {
                             'kb_id': kb_uuid,
+                            **({'_engine': engine} if isinstance(engine, str) and engine else {}),
                             'kb_name': kb.get_name(),
                             'kb_type': kb.knowledge_base_entity.kb_type
                             if hasattr(kb.knowledge_base_entity, 'kb_type')

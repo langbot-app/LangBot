@@ -16,7 +16,7 @@ class SurveyRouterGroup(group.RouterGroup):
             return self.success(data={'survey': survey})
 
         @self.route('/respond', methods=['POST'], auth_type=group.AuthType.USER_TOKEN)
-        async def _respond() -> str:
+        async def _respond(user_email: str) -> str:
             """Submit survey response."""
             json_data = await group.require_json_object()
             survey_id = json_data.get('survey_id')
@@ -27,7 +27,7 @@ class SurveyRouterGroup(group.RouterGroup):
                 return self.fail(1, 'survey_id required')
 
             if self.ap.survey:
-                ok = await self.ap.survey.submit_response(survey_id, answers, completed)
+                ok = await self.ap.survey.submit_response(survey_id, answers, completed, user_email=user_email)
                 if ok:
                     return self.success()
                 return self.fail(2, 'Failed to submit response')

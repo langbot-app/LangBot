@@ -1342,6 +1342,7 @@ const viVN = {
         'Đã bỏ qua trong lúc nghỉ sau nhiều lần thất bại liên tiếp.',
       misfire_grace_exceeded: 'LangBot không chạy vào thời điểm đã lên lịch.',
       user_cancelled: 'Đã dừng bởi một thành viên.',
+      runner_cancelled: 'Trình chạy Agent đã hủy lần chạy này.',
       host_lease_expired: 'LangBot đã khởi động lại khi tác vụ này đang chạy.',
       host_shutdown: 'LangBot đã tắt khi tác vụ này đang chạy.',
       timeout: 'Mất nhiều thời gian hơn thời gian chờ.',
@@ -2350,6 +2351,7 @@ const viVN = {
     botName: 'Tên Bot',
     botDescription: 'Mô tả Bot',
     botNameRequired: 'Tên Bot không được để trống',
+    botTextTooLong: 'Tối đa 255 ký tự',
     botDescriptionRequired: 'Mô tả Bot không được để trống',
     adapterRequired: 'Adapter không được để trống',
     connectionMode: 'Phương thức kết nối',
@@ -3176,6 +3178,11 @@ const viVN = {
     mcpTools: 'MCP',
     pluginTools: 'Plugin',
     skillTools: 'Kỹ năng',
+    followHostTools: 'Tự động bật công cụ mới',
+    followHostToolsHint:
+      'Bỏ chọn công cụ tích hợp, MCP, plugin hoặc kỹ năng để loại trừ. Tắt tùy chọn này để chọn thủ công từ danh sách trống. Tác vụ theo lịch và Agent Team yêu cầu chọn rõ từng công cụ.',
+    manualHostToolsHint:
+      'Chỉ dùng công cụ được chọn thủ công. Bỏ chọn tất cả để tắt. Với tác vụ theo lịch và Agent Team, hãy chọn và lưu công cụ trên tác tử này.',
     langbotBuiltIn: 'LangBot',
     apiToolDetails: 'Chi tiết',
     apiToolHideDetails: 'Ẩn',
@@ -3617,7 +3624,7 @@ const viVN = {
         noCreatorProfile:
           'Vui lòng thiết lập hồ sơ người sáng tạo trên Space trước khi tải lên plugin',
         authorMismatch:
-          'Tác giả plugin "{{author}}" không khớp với mã định danh người sáng tạo trên Space "@{slug}"',
+          'Tác giả plugin "{{author}}" không khớp với mã định danh người sáng tạo trên Space "@{{slug}}"',
         pendingReview:
           'Bạn đã có bản đệ trình plugin đang chờ xem xét. Vui lòng đợi hoàn tất',
         sessionExpired:

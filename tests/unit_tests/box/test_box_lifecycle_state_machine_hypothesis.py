@@ -12,6 +12,7 @@ from hypothesis.stateful import RuleBasedStateMachine, invariant, precondition, 
 from langbot_plugin.box.errors import BoxCapacityExceededError, BoxError, BoxValidationError
 from langbot_plugin.box.models import BoxExecutionStatus
 from langbot_plugin.box.runtime import BoxRuntime
+from langbot_plugin.box.start_recovery import StartProbeResult
 from langbot_plugin.box.tenancy import namespace_session_id
 
 from langbot.pkg.api.http.context import ExecutionContext
@@ -261,24 +262,43 @@ async def test_raw_execution_handle_can_delete_implicitly_created_session(tmp_pa
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason='Runtime fences the workspace when backend startup has an unknown outcome',
-)
-async def test_unconfirmed_start_can_release_workspace_immediately(tmp_path):
+@pytest.mark.parametrize('result', list(StartProbeResult))
+async def test_failed_start_reaper_releases_only_confirmed_workspaces(tmp_path, result):
     box = LocalBox(tmp_path, capacity=1)
     await box.service.initialize()
+    runtime = box.runtime
+    await runtime.stop_background_reaper()
+    runtime.session_ttl_sec = 0
+    normal_start = box.backend.start_session
+
+    async def fail_start(spec):
+        raise BoxError('backend start reply lost')
+
     try:
-
-        async def fail_start(spec):
-            raise BoxError('backend start reply lost')
-
         box.backend.start_session = fail_start
+        box.backend.probe_result = result
         with pytest.raises(BoxError, match='backend start reply lost'):
             await box.handle('a', 'uncertain').create_session()
-        assert (box.runtime._workspace_reserved_sessions, box.dirs()) == ({}, set())
+        box.backend.start_session = normal_start
+        async with asyncio.timeout(5):
+            while not runtime.event_counts.snapshot().get(f'box.failed_start.probe_{result.value}'):
+                await asyncio.sleep(0.01)
+        next_handle = box.handle('b', 'next')
+        status = await runtime.get_status()
+        if result in (StartProbeResult.UNKNOWN, StartProbeResult.LIVE):
+            assert status['failed_start_pending'] == 1
+            assert status['failed_start_oldest_age_sec'] > 0
+            assert runtime._workspace_reserved_sessions and len(box.dirs()) == 1
+            (attempt,) = runtime._failed_start_workspaces.values()
+            assert attempt.next_probe_at > attempt.failed_at
+            with pytest.raises(BoxCapacityExceededError):
+                await next_handle.create_session()
+        else:
+            assert status['failed_start_pending'] == 0
+            assert not runtime._workspace_reserved_sessions and not box.dirs()
+            await next_handle.create_session()
     finally:
+        await runtime.stop_background_reaper()
         await box.service.shutdown()
 
 

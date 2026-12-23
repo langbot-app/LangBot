@@ -94,6 +94,7 @@ spec:
 | `langbot.info` | `get_langbot_version` | `resource.view` | 読み取りのみ | プラグイン専用 |
 | `bot.read` | `get_bots`、`get_bot_info` | `resource.view` | 読み取りのみ | `bot.list`, `bot.get` と同等 |
 | `agent.context` | `AgentContextRequested` | `resource.manage`, `runtime.operate` | このターンのエージェント情報を追加します。明示的な許可が必要です。 | プラグイン専用 |
+| `agent.context.query` | `AgentContextRequested` | `resource.manage`, `runtime.operate` | 宣言したツールと対象範囲が一致した場合に、このターンの検索テキストを受け取ります。個別の許可が必要です。 | プラグイン専用 |
 | `bot.message.send` | `send_message` | `runtime.operate` | ユーザーやグループにメッセージを送信 | `bot.message.send` と同等 |
 | `bot.platform_api` | `call_platform_api` | `runtime.operate`、`resource.manage` | **危険**：IM プラットフォームのネイティブ API を直接呼び出し | プラグイン専用 |
 | `models.read` | `get_llm_models` | `resource.view` | 読み取りのみ | `model.llm.list` と同等 |
@@ -108,11 +109,14 @@ spec:
 | `mcp` | MCP ツールに対する `call_tool` | `runtime.operate` | **危険**：MCP ツールを実行 | プラグイン専用 |
 | `sandbox` | `get_box_status`、`list_boxes`、`acquire_box`、およびサンドボックスツールに対する `call_tool` | `runtime.operate` | **危険**：サンドボックスでコードを実行 | プラグイン専用 |
 | `schedule.sandbox` | `schedule.create` によるエージェントのスケジュール実行 | `runtime.operate` | **危険**。プラグインはエージェントに対し、隔離されたサンドボックスで許可済みの組み込みツールの使用を要求できます。プラグインに直接アクセス権は付与されません。 | プラグイン専用 |
+| `schedule.plugin_tools` | 独立 Agent タスク | `runtime.operate` | **危険**。他のプラグインの指定ツールを Agent に委任します。個別の許可が必要です。 | プラグイン専用 |
 | `plugin.read` | `list_plugins_manifest`、`list_commands` | `resource.view` | インストール済みプラグインの一覧 | `plugin.list`, `plugin.commands.list` と同等 |
 
 スケジュール実行するエージェント間でファイルを共有するには、`schedule.create` と `schedule.sandbox` をそれぞれ申請し、メンバーの許可を受けます。ファイルとプロセスを安全に共有できるタスクに限り、同じサンドボックス範囲を指定してください。各エージェントには個別のツール設定が適用され、Runner にも `sandbox` 権限が必要です。互換モードで `schedule.sandbox` が自動的に付与されることはありません。
 
 プラグインから `schedule.create` で独立した Agent タスクや `input_text` 付きのメッセージワークフローを作成するときは、`action_spec.sandbox_scope` に `task:42` などの固定ラベルを指定できます。半角英数字、ピリオド、アンダースコア、ハイフン、コロンを 1～128 文字で使用します。Agent の直接実行では `requested_tools` に `exec`、`read`、`write`、`edit`、`glob`、`grep` のうち必要なものを指定します。実行時に作成元と現在の権限を再確認します。ワークフローの Agent ノードは各自のツール設定を維持します。チャットや別のインストールのサンドボックスは指定できません。
+
+自動承認では `agent.context.query` と `schedule.plugin_tools` は新たに許可されません。提供側は `spec.permissions.agent_context` に[検索の条件](/ja/plugin/dev/components/event-listener#エージェントのコンテキストを追加する)を、`spec.permissions.scheduled_tools` に委任できるツール名を指定します。詳しくは[スケジュールで使うツールを選ぶ](/ja/plugin/dev/apis/workspace#スケジュールで使うツールを選ぶ)をご覧ください。
 
 ツールについて 2 点注意があります。プラグインが他のプラグインのツールを呼び出すと、そのツールはあなたの許可ではなく、**呼び出された側**のインストールの許可で実行されます。また、機能はツールの提供元ごとに確認されるため、`plugin_tools` だけでは MCP ツールやサンドボックスツールは呼び出せません。
 
@@ -122,7 +126,7 @@ spec:
 
 セットアップウィザードで自動承認を選んだ場合や、Agent、チャット、ナレッジベースのフォームからプラグインを直接インストールした場合は、宣言された権限が自動で確認されます。チャットとナレッジベースの移行も同様です。`['*']` の一覧では有効な許可だけが維持され、新しい権限は付与されません。必要な権限が不足している場合はインストールタスクに理由が表示されます。
 
-手動で確認する場合は、プラグイン詳細ページの **プラグイン権限** で項目を選択して **許可** を押します。`opt_in: true` の操作は、すでに許可されているものを除いて未選択です。確認ダイアログでは危険な機能とメッセージ送信機能が強調表示されます。
+手動で確認する場合は、プラグイン詳細ページの **プラグイン権限** で項目を選択して **許可** を押します。`opt_in: true` の権限は、すでに許可されているものを除いて未選択です。確認ダイアログでは危険な機能とメッセージ送信機能が強調表示されます。
 
 確認できる人：
 

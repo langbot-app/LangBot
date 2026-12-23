@@ -749,6 +749,131 @@ For the optional JSON-configurable transaction mix used for local smoke,
 pressure and soak tests, see [Configurable mixload](mixload.md). It does
 not change the stock Daily job described below.
 
+## Daily user journeys and real-clock stability
+
+Scheduled Daily runs these checks alongside the existing pressure lanes. They add
+no PR workers. A manual full Daily includes the journey and Agent Team jobs.
+Select `include_long_soak` to add the separate 70-minute soak to a manual full run.
+The workload-only and OpenSandbox-only modes keep their narrower scope.
+
+| Evidence | What must happen |
+| --- | --- |
+| [Public journeys](../../tests/daily/test_public_journeys.py) | Chromium revokes one of two integrations against Core. Reload the active list and verify both status records through the API. Copy a pipeline with a non-default prefix, edit the copy, restore it and verify the original throughout. Compare private, shared group and per-member sessions over both synchronous and callback delivery. Match signed callbacks to accepted IDs and verify the public history of both bots. Shared history can use a group context while monitoring retains each sender. |
+| [PostgreSQL](../../.github/workflows/test-migrations.yml) | Exercise media writes against ORM and released schemas, both configuration migrations and URL updates. Hold a real row lock, interrupt the refresh, verify the old URL is visible, then retry. SQLite-only writer tests remain on SQLite. |
+| [Valkey](../../tests/integration/vector/test_valkey_search.py) | Exercise vector, text and hybrid queries, filters, pagination and deletion with the Search module in a disposable service. Missing client, module or server fails the JUnit gate. |
+| [External Runners](../../.github/workflows/external-runner-protocol.yml) | For Dify, Coze and n8n compare fresh and prior turns in private and shared groups, plus per-member isolation. Verify the simulated provider request and the final recipient and content. Track Core greenlet switches while collecting branch evidence. |
+| [Daily journeys](../../.github/workflows/daily-journeys.yml) | Two schedulers act on a shared SQLite task. Match provider receipts to recovery, cancellation, lost acknowledgement and a safe retry. Exercise retry boundaries, cancellation, pause, exhausted attempts and an edited target. Migrate populated revision 0066 data and check the first turn and scoped state. Exercise Telegram through both adapters with a local Bot API peer. Replace a document in an installed LangRAG pipeline and check both a reversed ranking and malformed-reranker fallback against the updated answer and recorded input. |
+| Historical regressions | On scheduled runs the [JUnit check](../../scripts/gates/check_regression_history.py) requires the mapped cases for 16 reports in the existing Core, browser, Runner, LocalAgent and external protocol jobs. Each case must occur once and pass. This checks execution. Separate negative controls below measure detection. |
+| [Agent Team](../../.github/workflows/daily-agent-team.yml) | Check dispatch, repeat delivery, notification counts, all four combinations of task/project memory and sandbox scopes, queued revocation and subsequent restoration. The required backend is LongTermMemory. The optional PowerContext exercise needs its own service. |
+| Artifact lifecycle | Use 900 real seconds of lifecycle faults with accelerated expiry on SQLite and the host fixture. Require all fault scenarios, the expected terminal state, reason and completion timestamp, a stable resource window and no retained content at final cleanup. The opt-in four-hour accelerated job remains separate. |
+| [Real-clock soak](../../.github/workflows/long-soak.yml) | Run chat, Box, retrieval and media for 70 minutes on SQLite with Docker. Compare elapsed time with the requested duration and require the dispatch floor overall and for each request family. Check accepted requests, ledger closeout, service health and resource drift separately. P95 limits apply only when configured to gate. Use the direct manual workflow to select PostgreSQL or a different supported duration. |
+
+Read each result at its boundary. Browser tests that intercept requests establish UI
+behavior. The public suite uses built assets, real HTTP and a packaged echo Runner.
+It checks receipt identity within a turn and observes the callback queue through history
+publication and a short quiet window. A delayed duplicate outside that window remains
+possible. Recovery tests use a simulated transport, two schedulers and SQLite.
+Database assertions and process probes are separate evidence. The registry under
+`tools/contracts` covers the regression harness only. Do not divide its passing
+checks by a route or product feature count.
+
+The scheduled send checks count attempted and accepted deliveries independently.
+A connection refusal, connect timeout or explicit service-unavailable rejection
+can retry under the existing policy. A read timeout, connection reset, broken
+pipe or ambiguous server or gateway response must leave delivery unknown.
+An adapter can supply a more specific `ScheduleDeliveryError`. No recovery
+loop may turn an uncertain send into a second automatic delivery.
+The receiver is a test double. This does not characterize retries inside an
+adapter, proxy or third-party messaging service.
+
+The Telegram peer and scripted embedding, reranking and answer providers check the
+integration path. Live IM acceptance and real model quality require separate evidence.
+Keep the existing [public evaluation](../evaluation/README.md) and opt-in
+`tools.runners.regression_live` modes separate from uncredentialed replay.
+
+For focused Linux runs, use the environment and dependency preparation from the
+linked workflows. The Daily directory is excluded from recursive discovery. Pass
+the explicit files below from the repository root.
+
+```sh
+# Build web and install Chromium as in run-tests.yml before the public suite.
+uv run --no-sync pytest --required-suite daily_public tests/daily/test_public_journeys.py
+# Point TEST_POSTGRES_URL at a disposable PostgreSQL instance.
+uv run --no-sync pytest --required-suite daily_postgres \
+  tests/unit_tests/persistence/test_resource_urls.py \
+  tests/unit_tests/persistence/test_bot_message_policy_migration.py \
+  tests/unit_tests/persistence/test_remove_think_runner_only_migration.py \
+  tests/integration/persistence/test_media_reference_postgres.py tests/daily/test_postgres_refresh.py
+uv run --no-sync pytest --required-suite daily_journey \
+  tests/daily/test_async_recovery.py tests/daily/test_upgrade_journey.py \
+  tests/daily/test_platform_delivery.py tests/daily/test_rag_quality.py
+uv run --no-sync pytest --required-suite historical_escapes tests/daily/test_historical_escapes.py
+```
+
+The seven controls reproduce five issue families (#3517, #3728, #2850 on
+three Runners, #2720 and #2890) in a private source copy. The same case must
+pass before and after, and must fail for the expected reason under the historical
+change. An outdated source anchor or collection error fails the control. Update
+the anchor only after checking the original symptom. The per-control receipts
+are stored under `replay/` in the Daily journey artifact.
+
+Read `daily-verdict.json` for the candidate SHA, UTC completion time, selected
+groups and outcomes. A checkout failure may leave no business verdict.
+`BASELINE_ONLY` and `INCOMPLETE` do not establish a relative performance pass.
+Use the per-backend comparison artifacts to investigate mixed outcomes.
+
+### Installed browser acceptance
+
+The [Daily browser job](../../.github/workflows/daily-journeys.yml) builds Web once.
+Each feature gets a fresh SQLite workspace, Core process, installed SDK Runtime
+and packaged QA Runner. Chromium uses the application's HTTP and WebSocket
+interfaces. The tests do not intercept requests or replace Core. Most journeys
+start from an authenticated fixture. The sign-in and invitation cases exercise
+the account forms themselves.
+
+| Feature | What the result proves |
+| --- | --- |
+| Workspace | A revoked invitation stays closed after a clean restart. A viewer registers and signs in through a second browser. Role changes affect the editor and an authorized edit is visible to the owner. |
+| Chat media | Concurrent uploads with the same filename retain distinct bytes. Removed attachments stay absent and a pending image survives a Core restart in the open editor. For a document and a voice note, compare the selected bytes to the digest computed by the installed Runner, then verify browser history after reload. |
+| Bots | Verify delivery after changing a binding and restarting, the effect of blocking and unblocking a conversation, event deduplication, admin commands and monitoring records for concurrent chats. |
+| Console | Check login, independent copies, draft isolation and retry after offline or interrupted writes. Two open sessions send again after Core restarts. |
+| Schedules and workflows | Exercise pause, edit, resume and manual trigger. Compare recipient, text and number of accepted callbacks at a signed loopback peer. Check the saved graph through both the editor and a second HTTP Bot. |
+| Extensions | Check agent debug and settings, skill metadata and persisted instructions, tool discovery on a real local MCP service and the selected plugin grants. |
+| Knowledge | Install LocalAgent and LangRAG. Require revision-specific evidence in a scripted model request, verify retrieval after restoring or deleting a document and reconcile competing writes from separate tabs. |
+
+Run only on a disposable Linux checkout with development dependencies,
+Chromium and a built Web application. Use a fresh output directory for each
+run. The browser job shows the exact setup and log checks.
+
+```sh
+out=$(mktemp -d)
+export LANGBOT_BROWSER_RESULTS="$out/results"
+export LANGBOT_LEGACY_PLUGIN_ROOT="$PWD/plugins"
+uv run --no-sync pytest tests/daily/test_browser_journeys.py --required-suite daily_browser \
+  --basetemp="$out/work" --junitxml="$out/journeys.xml" --tb=short -q
+python tools/verify_junit.py "$out/journeys.xml"
+python scripts/gates/check_browser_journeys.py "$out/results"
+uv run --no-sync python -m tools.runners.log_scan \
+  --input "$out/work/test_browser_*/core/*.log" "$out/work/test_browser_*/core/previous-*/*.log" \
+  --allowlist tools/log_scan_allowlist.yaml --output "$out/log-scan"
+```
+
+For targeted diagnosis, select a feature directly, for example
+`pytest 'tests/daily/test_browser_journeys.py::test_browser_roundtrip[bot]'`.
+Keep the [case manifest](../../tests/daily/browser_cases.json) aligned with
+intentional test additions. A missing, duplicate, skipped or failing browser
+case fails its group. A successful browser report alone cannot satisfy a
+failed receiver or model assertion. Only the per-feature JSON receipts are
+uploaded. Keep raw browser reports, test data and account state private.
+
+A restart replaces Core, retaining its data directory and the separate
+Runtime. Each replacement must produce a new PID and a fresh Runner reply.
+The workspace case requires a normal exit. Other restarts record any forced
+termination after a bounded grace period. The console also kills Core explicitly
+and holds it down until a save has failed. These cases leave the host and
+Runtime running. They do not establish whole-host recovery, paid model quality,
+or live messaging-platform compatibility.
+
 ## Daily mixed workload, contracts, and faults
 
 The `Daily Endurance` workflow runs at 19:23 UTC (03:23 Asia/Shanghai). The
@@ -1034,8 +1159,12 @@ This profile checks more than reply text:
   counts are checked separately because sandbox processes are not children of
   the Box service. If a discovered container disappears before stats collection,
   the sampler refreshes the set and retries once, retaining the first error and
-  membership change. Unchanged-set errors, failed recovery, missing samples and
-  budget excesses fail.
+  membership change. When several streams end together, every error line
+  must be EOF, stdout must be empty and at least that many containers must
+  have disappeared. Retry failures, missing samples and budget overruns still
+  fail the run. Docker CI discovers mounts under
+  the Box data directory's `workspaces/` subtree. A phase with verified Box
+  commands must observe running containers.
 
 The supplied limits are initial QA budgets, not product SLOs or proof of a leak.
 Fixed groups prevent deliberate session growth from being mistaken for leakage;
@@ -1068,6 +1197,17 @@ load; the contract does not establish those external conditions automatically.
 The default comparison allows at most 20% P95 growth and 10% successful-throughput
 loss, requires 30 requests per case in both runs, and rejects invalid metrics or
 incomplete ledger closeout. Set tolerances from repeated controls on your host.
+
+For unpinned scheduled Daily runs, a change limited to versions of the
+same plugins or SHA-256 digests of the same oracle files starts a new
+series after both runs pass all per-phase evidence checks, including
+positive dispatch throughput in the second half of sustained load. The report
+records `BASELINE_ONLY` with `passed: false` and no relative metrics. The job
+can complete and supply the next scheduled reference. Manual comparisons,
+pinned baselines, changes to other workload fields and missing evidence
+remain strict. Comparable pairs still enforce the regression thresholds.
+When the reference predates OpenSandbox, the current OpenSandbox jobs must
+still pass before this Daily can become a reference.
 
 Keep this longer test outside the one-minute merge gate while its budgets and
 repeatability are being evaluated. The same profile can be selected by the

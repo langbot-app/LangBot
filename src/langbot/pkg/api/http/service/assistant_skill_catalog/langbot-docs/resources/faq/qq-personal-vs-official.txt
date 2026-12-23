@@ -1,0 +1,19 @@
+# What is the difference between personal QQ (OneBot) and QQ Official Bot?
+
+> QQ Official Bot uses the official QQ Open Platform API subject to platform rules and quotas. Personal QQ uses third-party OneBot v11 clients (NapCat/Lagrange) with fewer feature limits, though frequent or proactive messaging may trigger account risk control.
+
+LangBot supports both **QQ Official Bot** and **personal QQ (OneBot v11)**, which differ significantly in protocol, platform rules, and messaging limits.
+
+## Key Differences
+- **QQ Official Bot**: Connects through the official QQ Open Platform Webhook or WebSocket API, supporting channels, group chats, and DMs, and works directly on LangBot Cloud. It is governed by official platform rules—proactive messages (such as scheduled pushes) are subject to time windows and quotas, and links or images must follow platform review rules.
+- **Personal QQ (OneBot v11)**: Requires a third-party OneBot client such as NapCat, Lagrange, or LiteLoaderQQNT to connect a regular QQ account. It imposes fewer feature limits on group interactions and proactive sends, but as an unofficial client, frequent messaging or proactive sends may trigger QQ account risk control.
+**Recommendation**: Choose **QQ Official Bot** for commercial, public-facing, or long-term deployments; evaluate OneBot only for personal testing or small private groups.
+
+## Related Docs
+- QQ Official Bot
+- NapCat (OneBot v11)
+- Proactive Messages & Platform Limits
+
+## Related FAQs
+- Can LangBot connect to personal WeChat? How does it differ from Official Account and WeCom?
+- Can LangBot send proactive or scheduled messages?

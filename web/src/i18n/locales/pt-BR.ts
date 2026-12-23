@@ -1377,6 +1377,7 @@ const ptBR = {
       misfire_grace_exceeded:
         'O LangBot não estava em execução no horário agendado.',
       user_cancelled: 'Parada por um membro.',
+      runner_cancelled: 'O Runner do Agente cancelou esta execução.',
       host_lease_expired: 'O LangBot foi reiniciado durante esta execução.',
       host_shutdown: 'O LangBot foi desligado durante esta execução.',
       timeout: 'Excedeu o tempo limite.',
@@ -2401,6 +2402,7 @@ const ptBR = {
     botName: 'Nome do bot',
     botDescription: 'Descrição do bot',
     botNameRequired: 'O nome do bot não pode ficar vazio',
+    botTextTooLong: 'Use no máximo 255 caracteres',
     botDescriptionRequired: 'A descrição do bot não pode ficar vazia',
     adapterRequired: 'O adaptador não pode ficar vazio',
     connectionMode: 'Método de conexão',
@@ -3256,6 +3258,11 @@ const ptBR = {
     mcpTools: 'MCP',
     pluginTools: 'Plugins',
     skillTools: 'Skills',
+    followHostTools: 'Ativar novas ferramentas automaticamente',
+    followHostToolsHint:
+      'Desmarque as ferramentas nativas, de MCP, plugins ou habilidades que quiser excluir. Ao desativar, a seleção manual começa vazia. Tarefas agendadas e o Agent Team exigem seleção explícita.',
+    manualHostToolsHint:
+      'Só as ferramentas selecionadas manualmente ficam disponíveis. Desmarque todas para desativá-las. Para tarefas agendadas e o Agent Team, selecione e salve as ferramentas neste agente.',
     langbotBuiltIn: 'LangBot',
     apiToolDetails: 'Detalhes',
     apiToolHideDetails: 'Ocultar',

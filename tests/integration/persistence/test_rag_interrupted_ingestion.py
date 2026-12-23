@@ -10,7 +10,9 @@ from tests.integration.persistence import test_rag_document_identity as identity
 from tests.integration.persistence.test_rag_document_identity import CONTEXT, read_file_row, seed
 from langbot.pkg.core.entities import LifecycleControlScope
 from langbot.pkg.core.taskmgr import AsyncTaskManager, TaskContext
+from langbot.pkg.plugin.errors import PluginRuntimeNotConnectedError
 from langbot.pkg.rag.knowledge.kbmgr import RuntimeKnowledgeBase
+from langbot.pkg.rag.knowledge.settings import LANGRAG_PLUGIN_ID
 
 # Reuse the real isolated-database fixtures without duplicating their lifecycle.
 database = identity.database
@@ -344,6 +346,45 @@ async def test_late_observed_identity_survives_recovery_without_false_completion
     finally:
         release.set()
         await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_langrag_parser_disconnect_before_dispatch_fails_claimed_file(runtime):
+    runtime.knowledge_base_entity.knowledge_engine_plugin_id = LANGRAG_PLUGIN_ID
+    file = await seed(runtime)
+    file.artifact_id = 'artifact'
+    runtime._read_artifact_file = AsyncMock(return_value={'metadata': {'size': 4}, 'content': b'file'})
+    runtime.ap.plugin_connector.require_workspace_context.side_effect = PluginRuntimeNotConnectedError()
+    with pytest.raises(PluginRuntimeNotConnectedError):
+        await runtime._store_file_task(CONTEXT, file, Mock(), parser_plugin_id='author/parser')
+    assert (await read_file_row(runtime))['status'] == 'failed'
+    runtime._read_artifact_file.assert_awaited_once()
+    runtime.ap.plugin_connector.call_rag_ingest.assert_not_awaited()
+    # Cancelled or failed owners must never strand the next input.
+    lock = await asyncio.wait_for(runtime._reserve_langrag_input(), 5)
+    lock.release()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ('engine', 'artifact', 'size'),
+    [(LANGRAG_PLUGIN_ID, False, 524288), (LANGRAG_PLUGIN_ID, True, 524287), ('other/engine', True, 524288)],
+)
+async def test_shared_uploads_small_artifacts_and_other_engines_bypass_input_queue(runtime, engine, artifact, size):
+    runtime.knowledge_base_entity.knowledge_engine_plugin_id = engine
+    file = await seed(runtime)
+    if artifact:
+        file.artifact_id = 'artifact'
+    runtime._read_artifact_file = AsyncMock(return_value={'content': b'file'})
+    runtime.ap.storage_mgr.load_scoped_object_key = AsyncMock(return_value=b'file')
+    runtime.ap.plugin_connector.call_parser = AsyncMock(return_value={'text': 'parsed'})
+    lock = await runtime._reserve_langrag_input()
+    try:
+        await asyncio.wait_for(runtime._store_file_task(CONTEXT, file, Mock(), 'author/parser', size), 5)
+    finally:
+        lock.release()
+    assert (await read_file_row(runtime))['status'] == 'completed'
+    runtime.ap.plugin_connector.call_parser.assert_awaited_once()
 
 
 @pytest.mark.asyncio

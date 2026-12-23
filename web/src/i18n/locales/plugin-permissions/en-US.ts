@@ -60,6 +60,11 @@ export default {
       label: 'Read bots',
       description: 'List bots and read bot details',
     },
+    agent_context_query: {
+      label: 'Read the current retrieval query',
+      description:
+        'Read the question or task summary, verified chat identity and IDs of the plugin’s authorized knowledge bases for this turn.',
+    },
     agent_context: {
       label: 'Agent context',
       description:
@@ -113,6 +118,11 @@ export default {
     sandbox: {
       label: 'Sandbox',
       description: 'Acquire and run code in a Box sandbox',
+    },
+    schedule_plugin_tools: {
+      label: 'Plugin tools for scheduled tasks',
+      description:
+        'Let scheduled Agents use explicitly selected tools from the specified plugins. Each tool runs with the permissions granted to its plugin.',
     },
     schedule_sandbox: {
       label: 'Sandbox tools for scheduled tasks',

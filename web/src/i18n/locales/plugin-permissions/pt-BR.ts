@@ -61,6 +61,11 @@ export default {
       label: 'Ler bots',
       description: 'Listar bots e ler os detalhes deles',
     },
+    agent_context_query: {
+      label: 'Ler a consulta atual',
+      description:
+        'Lê a pergunta ou o resumo da tarefa, a identidade verificada da conversa e os IDs das bases autorizadas do plugin.',
+    },
     agent_context: {
       label: 'Contexto do Agente',
       description:
@@ -119,6 +124,11 @@ export default {
     sandbox: {
       label: 'Sandbox',
       description: 'Obter um sandbox do Box e executar código nele',
+    },
+    schedule_plugin_tools: {
+      label: 'Ferramentas de plugins para tarefas agendadas',
+      description:
+        'Permite que agentes agendados usem as ferramentas selecionadas explicitamente dos plugins indicados. Cada ferramenta é executada com as permissões do plugin que a fornece.',
     },
     schedule_sandbox: {
       label: 'Ferramentas de sandbox para tarefas agendadas',

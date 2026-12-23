@@ -6,7 +6,7 @@ import uuid
 from typing import Any
 
 import sqlalchemy
-from langbot_plugin.api.entities.permissions import PluginPermissions
+from langbot_plugin.api.entities.permissions import PluginPermissions, delegated_tool_sources
 
 from ...entity.persistence.plugin import PluginSetting
 from ...persistence.pending_reads import UNGROUPED, read_pending, workspace_lookup
@@ -20,6 +20,7 @@ from .plugin_capabilities import (
     DANGEROUS_CAPABILITIES,
     COMPATIBILITY_DEFAULT_GRANTS,
     WORKSPACE_ALIAS_CAPABILITIES,
+    OPT_IN_CAPABILITIES,
     TOOL_SOURCE_CAPABILITIES,
 )
 from .tool_grants import validate_grant_change
@@ -56,7 +57,7 @@ def read_declaration(manifest: dict) -> dict | None:
     spec = manifest.get('spec', {})
     if 'permissions' not in spec:
         return None
-    return PluginPermissions.model_validate(spec['permissions']).model_dump()
+    return PluginPermissions.model_validate(spec['permissions']).model_dump(exclude_none=True)
 
 
 def _catalog_only(declaration: dict | None) -> bool:
@@ -145,6 +146,36 @@ _INSTALLATION_FLAGS = workspace_lookup(
     PluginSetting.workspace_uuid,
     PluginSetting.installation_uuid,
 )
+
+
+async def load_schedule_installation(ap, workspace_uuid: str, installation_uuid: str) -> tuple[PluginSetting, dict]:
+    """Resolve current creator grants and only mutually opted-in tool sources."""
+    try:
+        setting = await load_installation(ap, workspace_uuid, installation_uuid)
+    except ApplicationAPIException as exc:
+        raise PermissionError('Schedule installation unavailable') from exc
+    grants = effective_grants(ap, setting)
+    if 'schedule.plugin_tools' in grants['capabilities'] and isinstance(setting.config, dict):
+        choices = delegated_tool_sources(setting.config.get('delegated_plugin_tools'))
+        if choices:
+            targets = await ap.persistence_mgr.execute_async(
+                sqlalchemy.select(
+                    PluginSetting.plugin_author, PluginSetting.plugin_name, PluginSetting.permission_declaration
+                ).where(
+                    PluginSetting.workspace_uuid == workspace_uuid,
+                    PluginSetting.enabled.is_(True),
+                    PluginSetting.tombstoned_at.is_(None),
+                    PluginSetting.installation_uuid != installation_uuid,
+                    PluginSetting.plugin_name.in_({owner.split('/')[1] for owner in choices.values()}),
+                )
+            )
+            grants['delegated_tools'] = {
+                tool: f'{author}/{name}'
+                for author, name, declaration in targets
+                for tool in (declaration or {}).get('scheduled_tools') or ()
+                if choices.get(tool) == f'{author}/{name}'
+            }
+    return setting, grants
 
 
 async def load_installation(ap, workspace_uuid: str, installation_uuid: str, *, enabled_only: bool = False):
@@ -264,9 +295,7 @@ async def authorize_action(ap, binding, action: str, data: dict) -> None:
                     return
                 capability = 'bot.message.send' if definition.api == 'send_message' else 'bot.platform_api'
                 if capability not in effective_grants(ap, setting)['capabilities']:
-                    fail(
-                        'permission_denied', 'Plugin capability has not been granted', denied_capabilities=[capability]
-                    )
+                    deny_capability(capability)
                 data['_permission_tool_source'] = {'source': 'platform', 'source_id': definition.name}
                 return
         if tool is None:
@@ -276,7 +305,17 @@ async def authorize_action(ap, binding, action: str, data: dict) -> None:
     if capability is None:
         fail('permission_denied', 'Plugin action has no capability mapping')
     if capability not in effective_grants(ap, setting)['capabilities']:
-        fail('permission_denied', 'Plugin capability has not been granted', denied_capabilities=[capability])
+        deny_capability(capability)
+
+
+def deny_capability(capability: str):
+    # Name the capability: Runner failures only surface this message, and the
+    # user has to find it under Plugin permissions to grant it.
+    fail(
+        'permission_denied',
+        f'Plugin capability has not been granted: {capability}. Grant it under Plugin permissions on the Plugins page.',
+        denied_capabilities=[capability],
+    )
 
 
 def describe_permissions(ap, context, setting) -> dict:
@@ -305,6 +344,8 @@ def describe_permissions(ap, context, setting) -> dict:
                 domains.add(doc.domain)
             else:
                 label = None
+                if name in OPT_IN_CAPABILITIES:
+                    extra['opt_in'] = True
                 required = CAPABILITY_PERMISSIONS[name]
                 risk = (
                     'dangerous' if name in DANGEROUS_CAPABILITIES else 'write' if name == 'bot.message.send' else 'read'
@@ -403,9 +444,15 @@ async def change_permissions(ap, context, setting, *, workspace_operations, capa
 
 async def auto_confirm_declared(ap, context, setting) -> dict:
     declaration = expand_declaration(ap, setting.permission_declaration)
+    previous = effective_grants(ap, setting)
+    declaration['capabilities'] = [
+        name
+        for name in declaration['capabilities']
+        if name not in OPT_IN_CAPABILITIES or name in previous['capabilities']
+    ]
     if _catalog_only(setting.permission_declaration):
         # Quick installs and upgrades retain the user's choices, including an empty selection.
-        declaration['workspace_operations'] = effective_grants(ap, setting)['workspace_operations']
+        declaration['workspace_operations'] = previous['workspace_operations']
     validate_grant_change(
         ap,
         context,

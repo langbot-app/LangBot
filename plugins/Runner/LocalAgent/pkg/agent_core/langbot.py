@@ -465,6 +465,7 @@ class LangBotContextHooks(AgentLoopHooks):
         self.steering_puller = steering_puller
         self.fallback_context = fallback_context
         self._usage_anchor: ContextUsageAnchor | None = None
+        self._content_policy_retries = 0
 
     def on_fallback(self, model_id: str) -> None:
         self._usage_anchor = None
@@ -534,6 +535,36 @@ class LangBotContextHooks(AgentLoopHooks):
             return None
         return assembly.messages
 
+    async def recover_content_policy(self, error: Exception) -> bool:
+        """Narrow the first turn's history after a provider content-review refusal.
+
+        A refused run leaves its user message in the transcript without an
+        assistant reply, so every later request repeats it and is refused too.
+        The first retry drops those unanswered trailing user messages. Some
+        providers review the whole conversation, so the second retry keeps only
+        the prompt and the current input. The current input is never dropped.
+        """
+        frame = self.initial_frame
+        if frame is None or not frame.history:
+            return False
+        history = list(frame.history)
+        cut = len(history)
+        while cut > 0 and history[cut - 1].role == "user":
+            cut -= 1
+        if self._content_policy_retries == 0 and cut < len(history):
+            kept = history[:cut]
+        else:
+            kept = []
+        self._content_policy_retries += 1
+        logger.warning(
+            "Content review refused the request; retrying without %d history message(s)",
+            len(history) - len(kept),
+        )
+        self.initial_frame = replace(frame, history=kept)
+        self._initial = None
+        self._usage_anchor = None
+        return True
+
     def _overflow_retry_budget(self) -> ContextBudget:
         budget = self.compactor.budget
         retry_input_tokens = max(1, (budget.input_tokens * 3) // 4)
@@ -573,14 +604,12 @@ class LangBotSteeringPuller:
         self._pending.clear()
 
     async def pull_messages(self, *, mode: str = "all") -> list[Message]:
-        steering_pull = getattr(self.api, "steering_pull", None)
-        if not callable(steering_pull):
+        capabilities = self.api.ctx.context.available_apis
+        if not capabilities.steering_pull:
             return []
-
+        claim = capabilities.steering_ack
         try:
-            capabilities = getattr(getattr(getattr(self.api, "ctx", None), "context", None), "available_apis", None)
-            claim = getattr(capabilities, "steering_ack", False) is True
-            response = await steering_pull(mode=mode, claim=True) if claim else await steering_pull(mode=mode)
+            response = await self.api.steering_pull(mode=mode, claim=claim)
         except PermissionDeniedError:
             return []
         except Exception:

@@ -4,10 +4,12 @@
 
 モデルのフォールバック、ツール呼び出し、ナレッジ検索に対応する組み込みエージェントです。
 
+この版には `langbot-plugin>=0.7.37,<0.8` が必要です。Core、Plugin Runtime、SDK は同じチェックアウトのものを使ってください。SDK のバージョンが合わない場合、Runtime は Runner の読み込み前にパッケージを拒否します。
+
 ## パッケージ情報
 
 - **Runner ID**: `plugin:langbot-team/LocalAgent/default`
-- **バージョン**: `0.1.0`
+- **バージョン**: `0.2.23`
 - **リポジトリ**: [https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/LocalAgent](https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/LocalAgent)
 
 ## 主な機能

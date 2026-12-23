@@ -47,7 +47,7 @@ green selector or coverage summary is not a substitute.
 
 | Previous check | PR lane after #3055 | Full daily / manual lane |
 | --- | --- | --- |
-| Core unit and smoke | Affected 3.12 suites, full coverage on broad changes and 3.11–3.14 for compatibility inputs | Scheduled 3.11 and 3.14, adding 3.12 and 3.13 on Shanghai Sundays. Coverage on 3.14. Manual full runs keep all four with coverage on 3.12 |
+| Core unit and smoke | Affected 3.12 suites or three parallel shards for full coverage. Compatibility PRs also check locked installs, SDK provenance, smoke and security on 3.11, 3.13 and 3.14. Python dependency changes or missing diffs keep full runs on those versions | Every Daily runs 3.11–3.14 with coverage on 3.14. Manual full runs keep all four with coverage on 3.12 |
 | Core with in-tree SDK | Retire the duplicate unit and smoke pass; assert the local SDK import in the main Core job; run SDK protocol and Runtime Artifact contracts on affected changes | Same explicit SDK provenance and both contracts |
 | Fast integration, SQLAlchemy, Core Browser and Box | Scoped integration in the main Python job; keep independent broad integration, DB, browser, security, Runner and Box lanes when selected | Full integration, SQLAlchemy variants, PostgreSQL, browser startup and LocalAgent/Box |
 | Dependency Contracts | Route compiled CLI/HTTP, released plugin identity and SeekDB independently by affected boundary | All three; separate environments and mandatory results |
@@ -57,6 +57,23 @@ green selector or coverage summary is not a substitute.
 | Official plugins | Route by consumer; Runner and KnowledgeEngine preserve separate released/candidate environments, including LocalAgent/LangRAG; keep standalone repro entries | Released/candidate checks for both groups plus misc and catalog |
 | Core packaging | Tar/wheel/source/Docker exclusions on packaging changes; production-image builds on image dependency, SDK, deployment and build-configuration changes. Plugin/tool changes keep lightweight exclusions | Full production-image build, SHA, image, checksum and installed SDK metadata |
 | Daily workload and recovery | Preserve targeted PR smoke and file exchange checks | Scheduled [pressure and recovery](../tools/docs/regression.md#daily-mixed-workload-contracts-and-faults) on SQLite and PostgreSQL, API, faults, n8n and persistence. Full runs include Workflow E2E, remote Runner files and uploaded Artifact recovery. Dify is required on schedule and opt-in on manual runs |
+
+Full Core PRs partition whole files by historical runtime. API runs separately
+from Agent, Box and Schedule. The third job includes every remaining file,
+smoke and the tombstone restore cases. Each job collects the original suite
+with the same marker filter. The primary job checks matching collections,
+exactly one result per test and complete JUnit reports before combining raw
+branch data for the existing line coverage gate. Daily runs each version
+without shards and audits skips in the original per-version reports.
+
+The startup matrix keeps the Runner module and its shared processes on the
+browser worker. Other startup modules run on a separate worker without a web
+build. Five independent receiver tests wait for real telemetry or permission
+events. Full Daily, manual runs, unavailable diffs and relevant PR changes
+run these in two more jobs. See `RECEIVER_INPUTS` in `tools/ci_core_tests.py`.
+New tests default to PR coverage. The gate compares the original collection
+and strict JUnit results across selected jobs and lists any deferred IDs.
+Only the browser job runs the Daily public journeys and scans their logs.
 
 The primary interpreter runs the Core/SDK protocol and Runtime artifact contracts.
 After SDK provenance succeeds, independent selected steps still run after an earlier

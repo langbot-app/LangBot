@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import errno
 import os
+from pathlib import Path
 
 import yaml
 
@@ -78,6 +79,16 @@ def generate_component_process(component_type: str) -> None:
             f.write(content)
 
     # update plugin manifest
+    if component_type == "Runner":
+        # The generated Runner calls RunnerContext.get_turn_input. Preserve
+        # custom constraints and require the turn API at worker admission.
+        path = Path("requirements.txt")
+        lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+        minimum = "langbot-plugin>=0.7.37,<0.8"
+        if minimum not in lines:
+            lines = [line for line in lines if line.strip() != "langbot-plugin"]
+            path.write_text("\n".join([*lines, minimum]) + "\n", encoding="utf-8")
+
     with open("manifest.yaml", "r", encoding="utf-8") as f:
         manifest = yaml.safe_load(f)
 

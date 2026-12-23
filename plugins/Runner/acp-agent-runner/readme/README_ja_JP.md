@@ -8,10 +8,14 @@ Agent Client Protocol 対応のコーディングエージェントを LangBot R
 
 Core のスケジューラーから `schedule.triggered` を受けると、Runner は依頼内容と依頼元をユーザーレベルのデータとしてこのターンに渡します。ツールや権限は追加されません。内部タスクでは成果だけを返すよう求めます。スケジューラーが無応答を許可した場合のみ、モデルに `[NO_REPLY]` を案内します。無人実行の前に実行アカウントと作業ディレクトリを確認してください。
 
+この版には `langbot-plugin>=0.7.37,<0.8` が必要です。Core、Plugin Runtime、SDK は同じチェックアウトのものを使ってください。SDK のバージョンが合わない場合、Runtime は Runner の読み込み前にパッケージを拒否します。参考情報は信頼できないデータとして今回のユーザー入力に含まれます。外部クライアントが会話履歴に保存する場合があるため、履歴を共有できない参加者には別々のセッションを使用してください。
+
+参考情報を含む場合、ACP は `!switch` の選択を使わず、現在のホスト会話に紐づくセッションを再開するか、新規作成します。通常実行で毎回新規作成するには `reuse-session=false` を設定します。チェックポイントからの復旧は元の実行の復旧ルールに従います。
+
 ## パッケージ情報
 
 - **Runner ID**: `plugin:langbot-team/ACPAgentRunner/default`
-- **バージョン**: `0.1.4`
+- **バージョン**: `0.1.24`
 - **リポジトリ**: [https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/acp-agent-runner](https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/acp-agent-runner)
 
 ## 主な機能

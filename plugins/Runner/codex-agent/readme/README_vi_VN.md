@@ -4,10 +4,12 @@
 
 Chạy Codex CLI dưới dạng LangBot Runner.
 
+Phiên bản này yêu cầu `langbot-plugin>=0.7.37,<0.8`. Hãy dùng Core, Plugin Runtime và SDK từ cùng một bản mã nguồn. Runtime từ chối gói không tương thích trước khi tải Runner.
+
 ## Thông tin gói
 
 - **Runner ID**: `plugin:langbot-team/CodexAgent/default`
-- **Phiên bản**: `0.1.9`
+- **Phiên bản**: `0.1.25`
 - **Kho mã nguồn**: [https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/codex-agent](https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/codex-agent)
 
 ## Khả năng chính

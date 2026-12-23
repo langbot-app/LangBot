@@ -240,7 +240,12 @@ async def test_marketplace_auto_confirmation_respects_member_ceiling(app):
 
 def test_capability_and_action_catalogs_are_complete():
     assert set(get_args(Capability)) == set(CAPABILITY_PERMISSIONS) == set(CAPABILITY_ACTIONS)
-    assert set(CAPABILITY_PERMISSIONS) - LEGACY_CAPABILITIES == {'agent.context', 'schedule.sandbox'}
+    assert set(CAPABILITY_PERMISSIONS) - LEGACY_CAPABILITIES == {
+        'agent.context',
+        'agent.context.query',
+        'schedule.sandbox',
+        'schedule.plugin_tools',
+    }
     assert not CAPABILITY_ACTIONS['agent.context']
     actions = [action.value for group in CAPABILITY_ACTIONS.values() for action in group]
     assert len(actions) == len(set(actions))
@@ -252,17 +257,20 @@ def test_capability_and_action_catalogs_are_complete():
 
 
 @pytest.mark.asyncio
-async def test_schedule_sandbox_only_delegates_to_the_agent(app, monkeypatch):
+@pytest.mark.parametrize('capability', ['schedule.sandbox', 'schedule.plugin_tools'])
+async def test_schedule_capability_only_delegates_to_the_agent(app, monkeypatch, capability):
     from langbot.pkg.api.application import plugin_permissions
 
-    declared = {'capabilities': ['schedule.sandbox']}
+    declared = {'capabilities': [capability]}
     setting = installation(declared)
     (item,) = describe_permissions(app, context(), setting)['permissions']
     assert item['risk'] == 'dangerous' and not item['granted']
     assert item['required_permissions'] == [Permission.RUNTIME_OPERATE]
-    assert not CAPABILITY_ACTIONS['schedule.sandbox']
+    assert not CAPABILITY_ACTIONS[capability]
+    if capability == 'schedule.plugin_tools':
+        assert item['opt_in'] is True
     setting.permission_grants = declared
-    assert effective_grants(app, setting)['capabilities'] == ['schedule.sandbox']
+    assert effective_grants(app, setting)['capabilities'] == [capability]
 
     binding = SimpleNamespace(workspace_uuid='workspace', installation_uuid='install')
     monkeypatch.setattr(plugin_permissions, 'load_installation', AsyncMock(return_value=setting))
@@ -314,6 +322,18 @@ def test_public_catalog_excludes_private_operations_and_requires_concrete_grants
     for invalid in (['bot.*'], ['*', 'bot.list'], ['unknown.*']):
         with pytest.raises(ApplicationAPIException):
             expand_declaration(app, {'workspace_operations': invalid})
+
+
+@pytest.mark.asyncio
+async def test_quick_install_never_opts_in_to_team_memory(app):
+    selected = ['agent.context.query', 'schedule.plugin_tools', 'schedule.sandbox']
+    setting = installation({'capabilities': selected}, {}, enabled=False)
+    member = context()
+    result = await auto_confirm_declared(app, member, setting)
+    assert result['grants']['capabilities'] == ['schedule.sandbox']
+    await change_permissions(app, member, setting, workspace_operations=[], capabilities=selected, confirm=True)
+    result = await auto_confirm_declared(app, member, setting)
+    assert result['grants']['capabilities'] == selected
 
 
 @pytest.mark.asyncio
@@ -726,3 +746,18 @@ def test_every_capability_is_plugin_native_or_a_workspace_alias():
     assert not PLUGIN_NATIVE_CAPABILITIES & aliases
     assert PLUGIN_NATIVE_CAPABILITIES | aliases == set(CAPABILITY_PERMISSIONS)
     assert LEGACY_CAPABILITIES is COMPATIBILITY_DEFAULT_GRANTS
+
+
+@pytest.mark.asyncio
+async def test_denied_capability_is_named_in_message(app, monkeypatch):
+    # Runner failures only surface the message, so it must say what to grant.
+    from langbot.pkg.api.application import plugin_permissions
+
+    binding = SimpleNamespace(workspace_uuid='workspace', installation_uuid='install')
+    setting = installation({'workspace_operations': [], 'capabilities': ['bot.read']}, {'capabilities': ['bot.read']})
+    monkeypatch.setattr(plugin_permissions, 'load_installation', AsyncMock(return_value=setting))
+    with pytest.raises(ApplicationAPIException) as error:
+        await plugin_permissions.authorize_action(app, binding, PluginToRuntimeAction.INVOKE_LLM.value, {})
+    assert error.value.error.code == 'permission_denied'
+    assert error.value.error.message.startswith('Plugin capability has not been granted: models.invoke.')
+    assert 'Plugin permissions' in error.value.error.message

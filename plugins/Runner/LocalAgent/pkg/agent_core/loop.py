@@ -9,8 +9,8 @@ from contextlib import aclosing
 
 from langbot_plugin.api.entities.builtin.provider.message import Message, MessageChunk
 from langbot_plugin.api.entities.builtin.resource.tool import LLMTool
+from langbot_plugin.utils import perf
 
-from pkg import perf
 from pkg.messages import copy_message
 from pkg.model_calling import ModelCallError, ModelSetupError, is_deadline_exceeded_error
 
@@ -299,7 +299,11 @@ class AgentLoop:
                     if not stream_started and not context_retry_used and await self._recover_context_overflow(e):
                         context_retry_used = True
                         continue
-                    yield self._failure_event(e, "runner.llm_error", retryable=e.retryable)
+                    # The hook narrows the context on each call and returns False once nothing is left to drop.
+                    if not stream_started and e.code == "content_policy" and await self.hooks.recover_content_policy(e):
+                        continue
+                    code = "runner.content_policy" if e.code == "content_policy" else "runner.llm_error"
+                    yield self._failure_event(e, code, retryable=e.retryable)
                     return
                 except Exception as e:
                     yield self._failure_event(e)

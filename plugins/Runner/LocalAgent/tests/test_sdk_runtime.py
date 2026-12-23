@@ -1,7 +1,7 @@
 """Real SDK discovery, initialization, Runner RPC, proxy and WebSocket tests.
 
-Only the Host/backend responses are deterministic protocol fixtures. No SDK
-classes, Runner API methods, transport or plugin implementation are mocked.
+The Host/backend responses are deterministic protocol fixtures. The idle
+timeout case shortens the RPC budget and uses the actual SDK transport.
 No external model/provider is contacted; sockets bind to loopback on a free port.
 """
 
@@ -17,6 +17,7 @@ import websockets
 from langbot_plugin.api.definition.components.runner.runner import Runner
 from langbot_plugin.api.entities.builtin.provider.message import Message, MessageChunk
 from langbot_plugin.api.entities.builtin.runner.context import RunnerContext
+from langbot_plugin.api.entities.builtin.runner.event import ActorContext
 from langbot_plugin.api.entities.builtin.runner.result import RunnerResult
 from langbot_plugin.api.proxies.runner import RunnerAPIProxy
 from langbot_plugin.cli.run.controller import PluginRuntimeController
@@ -47,6 +48,7 @@ class BackendProtocolFixture:
         self.opaque_provider_fields = False
         self.cancelled = False
         self.stall = False
+        self.stall_primary = False
         self.stall_started = asyncio.Event()
         self.host = host
 
@@ -96,6 +98,9 @@ class BackendProtocolFixture:
         @host.action(PluginToRuntimeAction.INVOKE_LLM)
         async def invoke(data):
             self.record("invoke", data)
+            if self.stall_primary and data["llm_model_uuid"] == "primary":
+                self.stall_started.set()
+                await asyncio.Event().wait()
             if self.fail_primary and data["llm_model_uuid"] == "primary":
                 return ActionResponse.error("fixture primary unavailable")
             return ActionResponse.success({"message": self.reply(data).model_dump(mode="json"), "usage": USAGE})
@@ -103,7 +108,7 @@ class BackendProtocolFixture:
         @host.action(PluginToRuntimeAction.INVOKE_LLM_STREAM)
         async def stream(data):
             self.record("stream", data)
-            if self.stall:
+            if self.stall or (self.stall_primary and data["llm_model_uuid"] == "primary"):
                 self.stall_started.set()
                 await asyncio.Event().wait()
             if self.fail_primary and data["llm_model_uuid"] == "primary":
@@ -295,14 +300,14 @@ async def test_host_count_denial_is_not_a_tokenizer_failure(sdk_runtime):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("advertise", [False, True])
-async def test_tool_turn_count_round_trips_depend_on_both_sdk_and_host(sdk_runtime, advertise):
+async def test_tool_turn_count_round_trips_depend_on_host_features(sdk_runtime, advertise):
     sdk_runtime.use_tool = True
     if advertise:
         sdk_runtime.features.append("llm.count_tokens_with_suffix")
     results = await sdk_runtime.run(run_context(tools=True))
     assert results[-1].type == "run.completed"
     counts = [data for action, data in sdk_runtime.calls if action == "count_tokens"]
-    if advertise and hasattr(RunnerAPIProxy, "count_tokens_with_suffix"):
+    if advertise:
         assert len(counts) == 2
         assert counts[-1]["suffix"]["start"] == len(counts[-1]["messages"]) - 1
     else:
@@ -384,6 +389,31 @@ async def test_real_sdk_missing_runner(sdk_runtime):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("streaming", [True, False])
+async def test_real_sdk_idle_primary_preserves_run_budget_for_fallback(sdk_runtime, monkeypatch, streaming):
+    # Shorten the model RPC timer only. The SDK still has to time out a real
+    # WebSocket request and translate the transport exception to a Runner error.
+    bounded = RunnerAPIProxy._bounded_timeout
+
+    def short_model_timeout(self, default, requested=None):
+        return bounded(self, 0.4 if default == 120.0 else default, requested)
+
+    monkeypatch.setattr(RunnerAPIProxy, "_bounded_timeout", short_model_timeout)
+    sdk_runtime.stall_primary = True
+    context = run_context(streaming=streaming)
+    context.config["timeout"] = 30
+    context.runtime.deadline_at = time.time() + 30
+    results = await sdk_runtime.run(context)
+    assert sdk_runtime.stall_started.is_set()
+    assert context.runtime.deadline_at > time.time()
+    calls = [(kind, data["llm_model_uuid"]) for kind, data in sdk_runtime.calls if kind in {"stream", "invoke"}]
+    action = "stream" if streaming else "invoke"
+    assert calls == [(action, "primary"), (action, "fallback")]
+    assert [item.type for item in results[-2:]] == ["message.completed", "run.completed"]
+    assert results[-2].data["message"]["content"] == "真实 SDK fixture ✓"
+
+
+@pytest.mark.asyncio
 async def test_real_sdk_host_deadline_bounds_stalled_stream(sdk_runtime):
     sdk_runtime.stall = True
     context = run_context()
@@ -436,10 +466,38 @@ async def test_real_sdk_master_parity_request_contract(sdk_runtime, streaming):
 
 
 @pytest.mark.asyncio
-async def test_real_sdk_authorized_multikb_rerank_reaches_model(sdk_runtime):
+async def test_rejected_schedule_never_runs_on_mcp_input_or_event_data(sdk_runtime):
+    context = run_context(streaming=False)
+    context.trigger.type = context.event.event_type = "schedule.triggered"
+    context.trigger.source = context.event.source = "scheduler"
+    context.actor = ActorContext(actor_type="system", actor_id="scheduler")
+    context.event.event_id = "schedule:denied"
+    context.event.data = {
+        "schedule": {"run_uuid": "denied"},
+        "instruction_author": "member",
+        "instruction": "Do not replay this assignment",
+    }
+    context.input.text = "MCP attachment"
+    context.context.scheduled_task = None
+    context.context.turn_references = ["PRIVATE"]
+    context.context.available_apis.prompt_get = True
+    code = "runner.invalid_schedule"
+    results = await sdk_runtime.run(context)
+    assert results[-1].type == "run.failed" and results[-1].data["code"] == code
+    assert not sdk_runtime.calls
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scheduled", [False, True])
+async def test_real_sdk_authorized_multikb_rerank_reaches_model(sdk_runtime, scheduled):
     import json
 
     from langbot_plugin.api.entities.builtin.runner.resources import KnowledgeBaseResource, ModelResource
+
+    @sdk_runtime.host.action(PluginToRuntimeAction.GET_PROMPT)
+    async def prompt(data):
+        sdk_runtime.record("prompt", data)
+        return ActionResponse.success({"prompt": [{"role": "system", "content": "Current project reference"}]})
 
     @sdk_runtime.host.action(PluginToRuntimeAction.RETRIEVE_KNOWLEDGE_BASE)
     async def retrieve(data):
@@ -452,6 +510,24 @@ async def test_real_sdk_authorized_multikb_rerank_reaches_model(sdk_runtime):
         return ActionResponse.success({"results": [{"index": 1, "relevance_score": 0.99}]})
 
     context = run_context(streaming=False)
+    if scheduled:
+        sdk_runtime.fail_primary = True
+        context.trigger.type = context.event.event_type = "schedule.triggered"
+        context.trigger.source = context.event.source = "scheduler"
+        context.actor = ActorContext(actor_type="system", actor_id="scheduler")
+        context.event.event_id = "schedule:attempt"
+        context.event.data = {
+            "schedule": {"run_uuid": "attempt"},
+            "instruction": "Team/PLAN/v1",
+            "instruction_author": "agent",
+            "task_mode": "internal",
+        }
+        context.input.text = ""
+        context.context.available_apis.prompt_get = True
+        context.context.query_text = "Deployment policy"
+        context.context.turn_references = ["Current project reference"]
+        context.context.scheduled_task = context.get_scheduled_task()
+        context.event.data["instruction"] = "PRIVATE"
     context.config.update(
         {"knowledge-bases": ["kb-a", "foreign-kb", "kb-b"], "rerank-model": "reranker", "rerank-top-k": 1}
     )
@@ -462,9 +538,21 @@ async def test_real_sdk_authorized_multikb_rerank_reaches_model(sdk_runtime):
     results = await sdk_runtime.run(context)
     assert results[-1].type == "run.completed"
     retrieval_calls = [data for action, data in sdk_runtime.calls if action == "retrieve"]
+    if scheduled:
+        assert sum(action == "prompt" for action, _ in sdk_runtime.calls) == 1
+        attempts = [data for action, data in sdk_runtime.calls if action == "invoke"]
+        assert [data["llm_model_uuid"] for data in attempts] == ["primary", "fallback"]
+        for attempt in attempts:
+            payload = json.dumps(attempt["messages"])
+            assert payload.count("Current project reference") == 1
+            assert payload.count("Team/PLAN/v1") == 1
+            assert "Deployment policy" not in payload and "PRIVATE" not in payload
+    query = "Deployment policy" if scheduled else "Fixture question"
     assert [data["kb_id"] for data in retrieval_calls] == ["kb-a", "kb-b"]
+    assert all(data["query_text"] == query for data in retrieval_calls)
     assert all(data["top_k"] == 5 for data in retrieval_calls)
-    rerank_call = next(data for action, data in sdk_runtime.calls if action == "rerank")
+    (rerank_call,) = [data for action, data in sdk_runtime.calls if action == "rerank"]
+    assert rerank_call["query"] == query
     assert rerank_call["documents"] == ["kb-a fact", "kb-b fact"]
     model_call = next(data for action, data in sdk_runtime.calls if action == "invoke")
     # RAG is user-role data merged in front of the current user message.
@@ -474,7 +562,10 @@ async def test_real_sdk_authorized_multikb_rerank_reaches_model(sdk_runtime):
     rag = json.loads(rag_text)
     assert rag["type"] == "langbot_retrieved_context"
     assert [chunk["content"] for chunk in rag["data"]["chunks"]] == ["kb-b fact"]
-    assert user_text == "Fixture question"
+    if scheduled:
+        assert "Team/PLAN/v1" in user_text
+    else:
+        assert user_text == "Fixture question"
 
 
 @pytest.mark.asyncio
@@ -527,12 +618,11 @@ async def test_real_sdk_cancels_while_waiting_for_tool(sdk_runtime):
 
 @pytest.mark.asyncio
 async def test_knowledge_tool_uses_run_scoped_sdk_for_search_then_passage(sdk_runtime):
-    """An old SDK still searches. The coordinated SDK can follow a hit in the next turn."""
+    """A run can read a passage by using an ID returned by the preceding search."""
     import json
 
     from langbot_plugin.api.entities.builtin.runner.resources import KnowledgeBaseResource
 
-    can_read = hasattr(RunnerAPIProxy, "read_knowledge_base")
     context = run_context(streaming=False)
     context.config.update({"knowledge-bases": ["kb-a", "foreign"], "knowledge-tool-enabled": True})
     context.resources.knowledge_bases = [
@@ -544,14 +634,12 @@ async def test_knowledge_tool_uses_run_scoped_sdk_for_search_then_passage(sdk_ru
         sdk_runtime.record("retrieve", data)
         return ActionResponse.success({"results": [{"id": "hit", "content": [{"type": "text", "text": "fact"}]}]})
 
-    if can_read:
-
-        @sdk_runtime.host.action(PluginToRuntimeAction.READ_KNOWLEDGE_BASE)
-        async def read(data):
-            sdk_runtime.record("read", data)
-            return ActionResponse.success(
-                {"document_id": "doc", "items": [{"chunk_id": "prev", "position": 0, "text": "earlier"}]}
-            )
+    @sdk_runtime.host.action(PluginToRuntimeAction.READ_KNOWLEDGE_BASE)
+    async def read(data):
+        sdk_runtime.record("read", data)
+        return ActionResponse.success(
+            {"document_id": "doc", "items": [{"chunk_id": "prev", "position": 0, "text": "earlier"}]}
+        )
 
     def reply(data):
         previous = [json.loads(m["content"]) for m in data["messages"] if m["role"] == "tool"]
@@ -559,11 +647,11 @@ async def test_knowledge_tool_uses_run_scoped_sdk_for_search_then_passage(sdk_ru
             args = {"action": "list"}
         elif len(previous) == 1:
             args = {"action": "search", "kb_id": previous[0]["bases"][0]["kb_id"], "query_text": "new question"}
-        elif len(previous) == 2 and can_read:
+        elif len(previous) == 2:
             hit = previous[1]["results"][0]
             args = {"action": "read", "kb_id": hit["kb_id"], "chunk_id": hit["chunk_id"]}
         else:
-            answer = previous[-1]["items"][0]["text"] if can_read else previous[-1]["results"][0]["text"]
+            answer = previous[-1]["items"][0]["text"]
             return Message(role="assistant", content=answer)
         return Message.model_validate(
             {
@@ -582,10 +670,10 @@ async def test_knowledge_tool_uses_run_scoped_sdk_for_search_then_passage(sdk_ru
     sdk_runtime.reply = reply
     results = await sdk_runtime.run(context)
     assert results[-1].type == "run.completed"
-    assert results[-2].data["message"]["content"] == ("earlier" if can_read else "fact")
+    assert results[-2].data["message"]["content"] == "earlier"
     assert [(d["kb_id"], d["query_text"]) for act, d in sdk_runtime.calls if act == "retrieve"] == [
         ("kb-a", "Fixture question"),
         ("kb-a", "new question"),
     ]
     reads = [data for action, data in sdk_runtime.calls if action == "read"]
-    assert reads == ([{"run_id": context.run_id, "kb_id": "kb-a", "chunk_id": "hit"}] if can_read else [])
+    assert reads == [{"run_id": context.run_id, "kb_id": "kb-a", "chunk_id": "hit"}]

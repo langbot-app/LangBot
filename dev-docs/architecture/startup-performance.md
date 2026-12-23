@@ -22,6 +22,8 @@ When a restart is slow, read these lines first instead of guessing.
 - **Runtime reconcile.** It applies installations through a sliding window. One slow dependency build no longer holds the whole batch; real installs and launches stay bounded by `plugin.worker.max_concurrent_restarts`.
 - **Core reconcile.** Each Workspace is validated and read in one tenant transaction, with a small fixed concurrency. Result order is preserved.
 - **Model catalog marker.** The boot model-catalog pass trusts the per-Workspace marker `cloud_model_catalog.applied` in `workspace_metadata`, which is written in the same transaction as the catalog rows. Boot only rewrites Workspaces whose catalog or billing changed; the hourly full pass still reconciles every Workspace and repairs drift. If you change what `_sync_workspace` or `_model_values` writes, bump `_APPLIED_CATALOG_MARKER_VERSION`.
+- **Runtime models.** Cloud starts with an empty model cache. The first provider lookup, model lookup or runtime LLM list loads all five model types in one tenant transaction. Concurrent readers share the load. Catalog changes refresh only resident Workspaces after commit and retry failed refreshes on the next pass. The previous snapshot remains readable until publication.
+- **Cache capacity.** `system.model_cache.max_workspaces` defaults to 1000 in Cloud Runtime. Reads update least-recently-used order. Background refreshes preserve that order. Eviction removes the Workspace indexes and retires its requesters. Inspect `resources.models` on `/healthz` for `loaded_workspaces`, `lazy_loads_total` and `evictions_total`. Self-hosted instances still preload models without eviction.
 
 ## Measured per-Workspace cost
 

@@ -1,0 +1,29 @@
+---
+title: "怎么接入 Dify、n8n、Coze 等智能体平台？"
+description: "在聊天（Chat）或处理器中选择 Dify、n8n、Coze、Langflow、Deerflow、WeKnora 等运行器并填入对应的 API Key 与端点，即可直接连入微信、QQ、飞书、Discord 等平台。"
+---
+
+你可以把在外部平台搭好的智能体或自动化流程直接接入 LangBot，借用 LangBot 的全平台消息适配器对外提供服务，无需自己重写聊天机器人接口。
+
+## 支持接入的智能体平台
+
+LangBot 原生支持对接以下外部编排与智能体平台：
+
+- **Dify**、**n8n**、**Coze（扣子）**、**Langflow**、**Deerflow**、**WeKnora**，以及阿里云百炼、蚂蚁百宝箱（TBox）等。
+
+## 接入步骤
+
+1. 在聊天（Chat）配置页的「AI 能力」中，将运行器切换为目标平台（例如 `Dify` 或 `n8n`；部分运行器可在插件市场安装）。
+2. 填入该平台提供的 API 地址、密钥或 Webhook 参数并保存。
+3. 在机器人的事件路由中绑定该聊天，即可在微信、飞书、钉钉、Telegram、Discord 等平台直接调用。
+
+## 相关文档
+
+- [聊天（Chat）运行器配置](/zh/usage/pipelines/readme)
+- [接入 Dify 教程](/zh/usage/pipelines/dify)
+- [接入 n8n 教程](/zh/usage/pipelines/n8n)
+
+## 相关问题
+
+- [LangBot 支持哪些聊天平台？](/zh/faq/supported-platforms)
+- [怎么给 LangBot 机器人设置人设和提示词？](/zh/faq/persona-prompt)

@@ -6,6 +6,7 @@ import traceback
 
 from ..core import app
 from ..core import entities as core_entities
+from ..provider.session.sessionmgr import SessionCacheFullError
 from ..utils import perf
 from ..workspace.errors import WorkspaceError
 
@@ -209,7 +210,11 @@ class Controller:
                     queries: list[pipeline_query.Query] = self.ap.query_pool.queries
 
                     for query in queries:
-                        session = self.ap.sess_mgr.get_scheduling_session(query)
+                        try:
+                            session = self.ap.sess_mgr.get_scheduling_session(query)
+                        except SessionCacheFullError:
+                            # Leave this query queued. Cached sessions may still have free slots.
+                            continue
 
                         if session._semaphore.locked():
                             if await self._try_claim_steering_before_session_slot(query):

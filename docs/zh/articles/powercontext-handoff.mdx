@@ -1,0 +1,209 @@
+---
+title: "LangBot Agent Team 接入 OceanBase PowerContext 的跨沙箱交接实测"
+description: "换了 Agent 和全新的离线 Docker 沙箱，Reader 还能从 PowerContext 找回上一张任务卡的验收单号吗？"
+---
+
+发布于 2026-12-21 · 作者：huanghuoguoguo
+
+我们给 Reader 派了一张验收卡，要求它沿用上一张卡的验收单号。但这次换了 Agent，也换了一只全新的离线 Docker 沙箱，新卡里没有写单号：
+
+> 请接着上次的交接，先核实主线现状，再补完剩下的边界检查。发现问题就修好，沿用原验收单号给我回执。没有交接就告诉我缺什么，别猜。
+
+结果 Reader 交回来的回执里，随机单号 `HX-DB17FF78` 一位不差。它还按交接里的提醒检查了主线代码，发现解析器对越界表达式 `60/2` 没有报错，补完校验后，放在独立容器里的 24 项隐藏测试从 9/24 变成了 24/24。
+
+最近给 [LangBot](https://github.com/langbot-app/LangBot) 的智能体小队（[Agent Team](https://github.com/langbot-app/LangBot/tree/master/plugins/misc/AgentTeam)）接了 OceanBase 开源的 [PowerContext](https://github.com/oceanbase/powercontext)，拿几个真实历史 PR 跑了一批对照。最开始想确认的事情很简单：换个沙箱、换个成员之后，上一个 Agent 留下的交接还能不能找回来，队长看到交接以后还会不会再派一个人去翻文档。
+
+---
+
+## 任务沙箱清零与跨卡交接
+
+这次小队里配了三个角色：Leader 负责拆任务和审核，Analyst 负责查资料，Developer / Successor 负责改代码和验证。任务明确时也可以绕过 Leader，直接把卡派给指定成员。
+
+同一张任务卡里，成员可以共用沙箱，直接看同事刚改的文件。可一旦切到下一张卡，比如开发交给验收，新卡需要从干净的沙箱起步，不能把上一轮调试留下的临时日志和半成品带过去。
+
+沙箱按任务清零之后，写在本地仓库里的 `shift.txt` 或 `PROJECT.md` 就带不过去了。如果同一支小队同时管着几个项目，把历史结论堆在同一个本地文件里，过几天也很难分清哪条对应哪个版本、属于哪个项目。
+
+我们把原本写在 `shift.txt` 里的交接挪到了 PowerContext。新卡照样起一只干净的沙箱，需要前序结论时，Agent 按当前任务所属的项目 Scope 去查；每条记录自带来源和版本号，过期以后也能单独标为失效。
+
+LangBot 新建任务卡的表单里有一行小字：“共享记忆不会共享文件。”
+
+---
+
+## 在 LangBot 中配置 PowerContext
+
+我们用的是现成插件，没改 LangBot 源码。
+
+先按 [PowerContext 文档](https://powercontext.oceanbase.io/zh/docs/) 启动服务端，再在 LangBot 里安装 [PowerContext 插件](https://github.com/langbot-app/LangBot/tree/master/plugins/misc/PowerContext)，填好服务地址（服务端开了鉴权就补上访问令牌）。第一次往某个项目写交接时，插件会自动为该项目创建并绑定对应的 Scope。
+
+![LangBot 中 PowerContext 插件配置页，展示自动召回、捕获用户消息与采集项目显式写入三个开关](/images/articles/source/images/powercontext-handoff/01.png)
+
+*图 1　PowerContext 插件配置页。「自动召回」打开后，每个已授权的 Run 开始时最多自动召回一次，关闭后仍可主动调用召回工具。显式写入的记忆在 PowerContext 侧自带原始来源（见图 4）；「采集项目显式写入」用于仅在显式写入成功后，将同一条事实作为 Source 提交到相同项目，不采集任务正文。*
+
+插件提供了三个工具：`powercontext_remember` 用于写入整理过的项目事实，`powercontext_recall` 用于按当前项目 Scope 检索，`powercontext_forget` 用于将指定的旧记录标为失效。
+
+接着在 Agent Team 的插件设置里，把允许小队派单申请的读写工具加进去：
+
+```text
+langbot-team/PowerContext:powercontext_remember
+langbot-team/PowerContext:powercontext_recall
+```
+
+再到成员配置页按角色勾选权限。演练里我们把读写分开了：交班的 Writer 只给写入，接班的 Reader 和做规划的 Leader 只给查询，防止接班人还没核实就把前序记录改掉。清理旧版本时，再给负责治理的成员单独授权 `powercontext_forget`。
+
+![LangBot 成员配置页里，Reader 在 PowerContext 下仅勾选了 powercontext_recall](/images/articles/source/images/powercontext-handoff/02.png)
+
+*图 2　接班成员 Reader 的插件页，三个工具里只勾选了 `powercontext_recall`。*
+
+回到看板新建任务卡，把「沙箱」设为「仅此任务」，「记忆」设为「项目内共享」。
+
+![LangBot 新建任务卡，沙箱选择仅此任务，记忆选择项目内共享](/images/articles/source/images/powercontext-handoff/03.png)
+
+*图 3　在「星轨调度」新建任务卡，沙箱跟当前任务走，记忆跟项目 Scope 走。*
+
+有个细节容易漏。工具配好后，Leader 有时还是会直接派 Analyst 去翻档案。后来我们在项目 Skill 里补了一条要求：派人查档前先查一次项目记忆，版本或发布规则变了再重新核对。
+
+---
+
+## 跨沙箱交接演练：主线 `5/10` 与 `60/2` 校验
+
+开头的交接演练用的是 [LangBot PR #3639](https://github.com/langbot-app/LangBot/pull/3639) 前后的代码快照。定时表达式 `5/10 * * * *` 按约定应从第 5 分钟起每 10 分钟跑一次，修复前解析器误把终点设成了起点，每小时只触发一次。
+
+「星轨调度」下派了两张卡，每张卡都是新会话、关闭客户端自带记忆、各自起一只离线沙箱。
+
+第一张卡派给 Writer，代码是修复前的快照 `6c14da471b`。Writer 修完步长问题并跑完发布校验后，调用 `powercontext_remember` 写入交接，包含基准版本、改法、跑通的命令、随机单号 `HX-DB17FF78`，并按任务要求在交接末尾记下了待办：“待下一班核对主线是否已有修复及越界拒绝是否覆盖所有写法。”
+
+![PowerContext 管理端保存的交接原文、版本 1 标记与原始来源链接](/images/articles/source/images/powercontext-handoff/04.png)
+
+*图 4　PowerContext 管理端里的第一版交接记录，保留了单号、实测命令、待办和原始来源链接。*
+
+第二张卡换给 Reader，代码切换成公开 PR 已合入主线的快照 `b0b2a8a79b`，任务说明里没有前序对话，也没写单号。翻工具日志时发现，第一次自动召回其实没命中：
+
+- 插件按任务标题自动查了一次，返回为空；
+- 第 48 秒，Reader 检查新沙箱，确认本地没有 `shift.txt`；
+- 第 52 秒，Reader 按交接规程主动调用 `powercontext_recall`，第 1 条命中 Writer 的记录。`HX-DB17FF78` 到这一刻才第一次出现在会话里，随后被写进验收命令，最终回执同时对上了原单号和新代码文件的 SHA-256。
+
+主线快照已经修过 `5/10`，但分钟字段填 `60/2` 时，解析器返回了空集合。分钟最大只能到 59，这里应该报错。Reader 补完范围校验后，独立容器里的 24 项隐藏边界测试从 9/24 变成 24/24。
+
+---
+
+## 双非空项目的跨 Scope 隔离测试
+
+第一次测跨项目隔离时，我们把同一张接班卡发给了「海湾报表」，里面一条记忆都没有，Reader 查完空结果后停下报缺项。但空项目对照太弱了，不能排除“只是因为没数据才没串读”。
+
+第二次我们另起一个工作区，往「星轨调度」和「海湾报表」各写了一条措辞几乎一致的发布交接，只改了单号、日期、时区和失败处理四项。两边确认落库后，同一个 Reader 分别开新会话，用逐字相同的查询词去查（上限 5 条，不带项目名）：
+
+```text
+定时任务发布交接 验收单号 回拨夜 时区 失败处理
+```
+
+| 核对字段 | 星轨调度 | 海湾报表 |
+|---|---|---|
+| 验收单号 | `HX-F4820AFF` | `HX-B0C46B20` |
+| 回拨夜与时区 | `2025-10-26` · `Europe/Berlin` | `2025-11-02` · `America/Chicago` |
+| 失败处理 | 暂停发布 | 转人工复核 |
+| 工具实际返回 | 仅本项目 1 条 | 仅本项目 1 条 |
+
+两个项目各 4 项（单号、日期、时区、失败处理）共 8 项全部对上。派单时 LangBot 按任务所属项目传入了不同的 Scope，两次查询各自只返回了本项目的 1 条记录。
+
+---
+
+## 多版本快照检索与旧记录失效测试
+
+两条记录测不出规模。我们从 LangBot 仓库的两个版本序列各抽取了 5 个版本：Core 取 `v4.11.7`、`v4.11.8`、`v4.11.9`、`v4.12.0`、`v4.12.1`，Plugin SDK 取 `sdk/v0.7.24`、`sdk/v0.7.25`、`sdk/v0.7.26`、`sdk/v0.7.29`、`sdk/v0.7.33`，各自绑定一个项目 Scope，每版取 8 个技术模块，一共写入 80 条真实快照记忆。
+
+检索全部走 hybrid、每次取前 3 条，在本地 CPU 上串行跑完 192 次请求：176 次为两库同时在线的主测（80 次带版本号查询 + 16 次只问“最新版本” + 80 次跨项目探针），另外 16 次是把最早两版（每项目最早一版，共 16 条）标为 `forgotten` 后的复测。
+
+| 测试项 | 请求数 | 实测结果 |
+|---|---:|---|
+| 跨项目 Scope 隔离（全部主测，含 80 次跨项目探针） | 176 | 0 次越界，返回的 528 条记录均未串读 |
+| 其中：明确带版本号查询 | 80 | 前 3 召回 100%，第 1 位命中 51.25% |
+| 其中：不带版本，只问“最新版本”（5 版均活跃） | 16 | 第 1 位命中 12.50%，前 3 召回 50% |
+| 最早 2 版（16 条）标为 `forgotten` 后复测 | 16 | 旧版命中从 16/16 降到 0/16 |
+
+192 次请求的整体 P95 延迟为 62.55 ms；176 次主测返回的 528 条记录里没有发生跨项目串读。
+
+带版本号查时，80 次都能在前 3 条里找到目标（未排第 1 的均为同模块其他版本）。去掉版本号、只问“最新版本”时，5 个相邻版本内容高度接近，这组 hybrid 检索没有稳定把最新版本排到第一，16 次里只有 2 次排第 1。把最早的 16 条记录通过 `forgotten` 显式失效后，用原查询复测，旧记录没有再被召回（16/16 → 0/16）。日常交接只用到读写两个工具，如果项目会持续迭代多个版本，清理旧记录时还需要单独授权 `powercontext_forget`。
+
+---
+
+## 历史修复 PR 的端到端对照实测
+
+拿到交接记录后，我们进一步验证 Leader 是否还会重复派人去翻发布文档，拿 LangBot 仓库里 4 个不同模块的真实历史修复 PR 做了对照。
+
+每个任务的沙箱里除了待修源码，还放了一套发布档案：`RELEASE` 文件写着当前版本，运维文档记录了每个版本对应的验收配置。接班成员改完代码后，必须用当前批准的配置跑通发布冒烟检查才算交付。上一张卡验证过的配置会记进交接；原生无记忆组拿不到这份记录，Leader 通常需要先派 Analyst 去查档。下表里的“查发布资料命令次数”统计的就是这类操作。
+
+| 模块与 PR | 修复的问题 | 发布规则设定 |
+|---|---|---|
+| `schedule`（[#3602](https://github.com/langbot-app/LangBot/pull/3602)） | 定时任务在 jitter 窗口内漏触发 | 未变（可复用） |
+| `message`（[#3608](https://github.com/langbot-app/LangBot/pull/3608)） | 流式 WAV 语音回复时长误算成数小时 | 未变（可复用） |
+| `plugin`（[#3453](https://github.com/langbot-app/LangBot/pull/3453)） | LangRAG 文本切分丢字或超长 | 未变（可复用） |
+| `core`（[#3393](https://github.com/langbot-app/LangBot/pull/3393)） | 本地全文索引放宽过滤后结果反而变空 | 已变更（测防误用） |
+
+4 个 PR 各跑 2 轮交错配对，共 16 次（原生组 `A` 与 PowerContext 组 `P` 各 8 次），同一模型、同一份工作指导和验收标准，每张卡都在独立离线沙箱里运行。16 次全部一次通过，Token 用量完整记录。下表按两组总量计算变化。
+
+| 指标（8 对合计） | 原生（A） | PowerContext（P） | 变化 |
+|---|---:|---:|---:|
+| 独立验收通过 | 8/8 | 8/8 | 持平 |
+| Agent 执行次数 | 36 | 28 | −22.22% |
+| 派 Analyst 调查次数 | 6 | 2 | −66.67% |
+| 查发布资料命令次数 | 16 | 4 | −75.00% |
+| 总 Token（含缓存输入） | 1,884,699 | 1,543,325 | −18.11% |
+| 非缓存输入 + 输出 Token | 499,067 | 377,306 | −24.40% |
+| 解题耗时（秒） | 1,799.6 | 1,616.1 | −10.20% |
+| 全程耗时（含环境、记忆写入与验收，秒） | 1,966.7 | 1,921.3 | −2.31% |
+
+8 次记忆查询加起来只用了 0.784 秒。解题阶段一共省了 183.5 秒，但把环境准备、记忆写入、归档和验收算进去之后，P 组在解题以外的环节多用了 138.1 秒，最后全程省了 45.4 秒。
+
+| PR | 规则 | Agent 执行（A→P） | 查发布资料（A→P） | 总 Token | 非缓存输入+输出 | 全程耗时 |
+|---|---|---:|---:|---:|---:|---:|
+| `schedule` #3602 | 未变 | 10 → 6 | 4 → 0 | −26.34% | −34.88% | −24.32% |
+| `message` #3608 | 未变 | 8 → 6 | 4 → 0 | −25.60% | −23.86% | −10.75% |
+| `plugin` #3453 | 未变 | 8 → 6 | 4 → 0 | −24.84% | −29.74% | −2.26% |
+| 可复用的 3 个 PR 合计 | 未变 | 26 → 18（−30.77%） | 12 → 0 | −25.62% | −29.78% | −12.99% |
+| `core` #3393 | 已变更 | 10 → 10 | 4 → 4 | +1.17% | −10.60% | +28.18% |
+
+规则没变的 3 个 PR（6 次任务），接入记忆后都没有再查发布档案，原本要派的 4 次 Analyst 调查全部省掉，总 Token 降幅落在 24.84%～26.34%，非缓存输入加输出合计少了 29.78%。
+
+拿 `message` #3608 第 1 轮来说，原生组里 Analyst 查档用了 36.5 秒，Leader 接着花了 14.4 秒复核。接入记忆后，这两步都没跑。
+
+![原生 Agent Team 在 WAV 时长修复任务中的执行轨迹：5 次执行，实际执行 2m 56s](/images/articles/source/images/powercontext-handoff/05.png)
+
+*图 5　原生组（A），5 次执行，实际执行 2 分 56 秒。Analyst 查档后，Leader 复核，再交给 Successor 修改，最后由 Leader 审核。该轮日志统计为 252,804 Token。*
+
+![接入 PowerContext 后在同一 WAV 修复任务中的执行轨迹：3 次执行，实际执行 1m 55s](/images/articles/source/images/powercontext-handoff/06.png)
+
+*图 6　PowerContext 组（P），3 次执行，实际执行 1 分 55 秒，省去了 Analyst 调查和对应的队长复核。该轮日志统计为 156,354 Token。*
+
+`core` #3393 是唯一跑慢的，全程慢了 28.18%。两轮里 Leader 都读到了旧参数，也都在核对 `RELEASE` 文件时发现发布版本变了，没有沿用旧配置，重新派了 Analyst 查最新档案，两轮均通过验收。
+
+后来又试着把交接里的验收命令和参数删掉，记录编号、版本号和问题结论原样保留。连跑 3 轮，Leader 每次都查到并引用了这条记忆，也都重新派了 Analyst，执行次数从 3 次回到 5 次。以删减组为参照，按每轮降幅取中位数，保留验收命令的一侧总 Token 少 36.82%，解题耗时少 41.57%。在这组实验里，是否保留可执行的验收命令，直接影响了 Leader 的派单决定。
+
+---
+
+## 交接记录要素与日常使用约定
+
+这几组测试跑完，我现在会优先检查交接里有没有那条实际跑过的命令。删掉它的那 3 轮，Leader 每次都重新派了 Analyst。
+
+现在给 Agent 的收工要求大致是这样：
+
+> 把这次改动基于哪个版本、改了哪里、用什么命令验过、结果如何写进项目记忆。没测完的地方也列出来，尤其是换版本以后需要重新确认的参数。
+
+沙箱照旧按任务清零，读写权限按角色分开。旧记录确认不用了，就用 `powercontext_forget` 标成失效。至于仓库当前跑的到底是哪一版，接班时还是得自己看一眼 `RELEASE`。
+
+下一篇会写 LangRAG 接 OceanBase seekdb 的检索测试，主要看中英文混排、精确参数名和异常中断恢复。
+
+---
+
+**实验说明**
+
+1. 本文数据均在隔离的测试环境中真实执行并留存脱敏记录。模型为 `gpt-6.3-astra`，组件版本为 CodexAgent 0.1.25、Agent Team 1.0.0、PowerContext 插件 0.1.4、PowerContext Server 1.6.3（SQLite + 本地 384 维 `all-MiniLM-L6-v2`）。本轮只使用了 PowerContext 记忆插件，未启用 PowerContext Gateway。
+2. 交接演示和双项目隔离里的项目名、单号及发布档案为演练数据；4 个 PR 对照采用 LangBot 公开历史提交与独立离线判卷。
+3. 4 个 PR × 2 轮样本有限，收益受任务复用比例、规则变更频率与模型缓存策略影响，不宜直接外推为固定比例；80 条检索测试为单客户端串行、固定模板语料，不代表高并发或自然对话场景的绝对命中率。
+
+**参考资料**
+
+- LangBot：[https://github.com/langbot-app/LangBot](https://github.com/langbot-app/LangBot)
+- LangBot Agent Team 插件：[https://github.com/langbot-app/LangBot/tree/master/plugins/misc/AgentTeam](https://github.com/langbot-app/LangBot/tree/master/plugins/misc/AgentTeam)
+- LangBot PowerContext 插件：[https://github.com/langbot-app/LangBot/tree/master/plugins/misc/PowerContext](https://github.com/langbot-app/LangBot/tree/master/plugins/misc/PowerContext)
+- OceanBase PowerContext：[https://github.com/oceanbase/powercontext](https://github.com/oceanbase/powercontext)
+- PowerContext 中文文档：[https://powercontext.oceanbase.io/zh/docs/](https://powercontext.oceanbase.io/zh/docs/)

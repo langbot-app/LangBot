@@ -22,7 +22,7 @@ from langbot_plugin.box.e2b_backend import (
     _check_e2b_available,
     _rewrite_command_paths_for_e2b,
 )
-from langbot_plugin.box.errors import BoxError
+from langbot_plugin.box.errors import BoxError, BoxExecutionOutcomeUnknownError
 from langbot_plugin.box.models import (
     BoxExecutionStatus,
     BoxHostMountMode,
@@ -370,7 +370,20 @@ async def test_start_session_with_api_url(backend, mock_e2b_module):
     assert "domain" not in call_kwargs
 
     # Verify stop_session and is_session_alive forward the same connection kwargs
+    from e2b import SandboxState
+
+    mock_e2b_module.list.return_value = SimpleNamespace(
+        has_next=False, next_items=mock.AsyncMock(return_value=[])
+    )
+    mock_e2b_module.get_info.return_value = SimpleNamespace(
+        sandbox_id=info.backend_session_id,
+        metadata=call_kwargs["metadata"],
+        state=SandboxState.RUNNING,
+    )
     assert await backend.is_session_alive(info) is True
+    listing = mock_e2b_module.list.call_args.kwargs
+    for key in ("api_key", "api_url", "sandbox_url"):
+        assert listing[key] == call_kwargs[key]
     mock_e2b_module.get_info.assert_awaited_once_with(
         sandbox_id="sandbox-test-123",
         api_key="dummy",
@@ -763,7 +776,9 @@ async def test_transport_timeout_does_not_trigger_command_reset(
     spec = BoxSpec(session_id="s", cmd="true")
     session = backend._session_info(spec, "sandbox")
     mock_e2b_module.commands.run.side_effect = httpx.ConnectTimeout("connect timeout")
-    with pytest.raises(BoxError, match="E2B command execution failed"):
+    with pytest.raises(
+        BoxExecutionOutcomeUnknownError, match="E2B command execution failed"
+    ):
         await backend.exec(session, spec)
 
 

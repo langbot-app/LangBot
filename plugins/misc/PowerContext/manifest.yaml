@@ -26,7 +26,16 @@ metadata:
   icon: assets/icon.svg
 spec:
   permissions:
-    capabilities: []
+    capabilities:
+      - agent.context
+      - agent.context.query
+    agent_context:
+      required_tool: powercontext_recall
+      scope: chat_and_schedule
+    scheduled_tools:
+      - powercontext_recall
+      - powercontext_remember
+      - powercontext_forget
     workspace_operations: []
   config:
     - name: server_url
@@ -74,11 +83,11 @@ spec:
       required: false
       default: ''
       label:
-        en_US: Explicit Scope ID
-        zh_Hans: 固定 Scope ID
+        en_US: Chat Scope ID
+        zh_Hans: 聊天固定 Scope ID
       description:
-        en_US: Optional fixed Scope. When empty, the current LangBot identity binding is resolved.
-        zh_Hans: 可选固定 Scope。留空时解析当前 LangBot 身份的绑定。
+        en_US: For chat only. Leave blank to resolve the chat identity. Delegated tasks use the scope verified by the Host.
+        zh_Hans: 仅用于聊天，留空时解析聊天身份绑定。小队派单使用宿主验证的记忆范围。
     - name: scope_mode
       type: select
       required: true
@@ -120,8 +129,8 @@ spec:
         en_US: Automatic Recall
         zh_Hans: 自动召回
       description:
-        en_US: Prepare and inject bounded historical context before each model call.
-        zh_Hans: 每次模型调用前准备并注入有界历史上下文。
+        en_US: Retrieve historical context at most once at the start of each authorized run. Agents may still call recall explicitly.
+        zh_Hans: 每个已授权的 Run 开始时最多自动召回一次。关闭后仍可主动调用召回工具。
     - name: capture_user_messages
       type: boolean
       required: false
@@ -132,6 +141,16 @@ spec:
       description:
         en_US: Store normal user turns as PowerContext Sources after recall.
         zh_Hans: 召回完成后，将普通用户消息保存为 PowerContext Source。
+    - name: capture_project_writes
+      type: boolean
+      required: false
+      default: false
+      label:
+        en_US: Capture explicit project writes
+        zh_Hans: 采集项目显式写入
+      description:
+        en_US: Also submit a Source in the same project after an explicit memory write. Task instructions are excluded.
+        zh_Hans: 仅在显式写入记忆成功后，将同一条事实作为 Source 提交到相同项目，不采集任务正文。
     - name: max_context_bytes
       type: integer
       required: false

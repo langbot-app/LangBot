@@ -1319,6 +1319,7 @@ const thTH = {
       circuit_open: 'ข้ามระหว่างพักการทำงานหลังล้มเหลวซ้ำ ๆ',
       misfire_grace_exceeded: 'LangBot ไม่ได้ทำงานในเวลาที่กำหนด',
       user_cancelled: 'หยุดโดยสมาชิก',
+      runner_cancelled: 'รันเนอร์ของ Agent ยกเลิกการทำงานครั้งนี้',
       host_lease_expired: 'LangBot รีสตาร์ทขณะกำลังรัน',
       host_shutdown: 'LangBot ปิดตัวลงขณะกำลังรัน',
       timeout: 'ใช้เวลานานกว่าที่กำหนด',
@@ -2306,6 +2307,7 @@ const thTH = {
     botName: 'ชื่อ Bot',
     botDescription: 'คำอธิบาย Bot',
     botNameRequired: 'ชื่อ Bot ต้องไม่ว่างเปล่า',
+    botTextTooLong: 'ต้องไม่เกิน 255 อักขระ',
     botDescriptionRequired: 'คำอธิบาย Bot ต้องไม่ว่างเปล่า',
     adapterRequired: 'อะแดปเตอร์ต้องไม่ว่างเปล่า',
     connectionMode: 'วิธีเชื่อมต่อ',
@@ -3117,6 +3119,11 @@ const thTH = {
     mcpTools: 'MCP',
     pluginTools: 'ปลั๊กอิน',
     skillTools: 'ทักษะ',
+    followHostTools: 'เปิดใช้เครื่องมือใหม่โดยอัตโนมัติ',
+    followHostToolsHint:
+      'ยกเลิกการเลือกเพื่อยกเว้นเครื่องมือในตัว MCP ปลั๊กอิน หรือทักษะ เมื่อปิดจะเริ่มจากรายการว่างให้เลือกเอง งานตามกำหนดเวลาและ Agent Team ต้องเลือกเครื่องมือเอง',
+    manualHostToolsHint:
+      'ใช้เฉพาะเครื่องมือที่เลือกเอง ยกเลิกการเลือกทั้งหมดเพื่อปิดใช้งาน สำหรับงานตามกำหนดเวลาและ Agent Team ให้เลือกและบันทึกเครื่องมือในเอเจนต์นี้',
     langbotBuiltIn: 'LangBot',
     apiToolDetails: 'รายละเอียด',
     apiToolHideDetails: 'ซ่อน',

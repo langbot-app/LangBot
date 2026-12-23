@@ -6,11 +6,14 @@ from unittest.mock import AsyncMock
 from uuid import UUID
 
 import pytest
+from langbot_plugin.box.errors import BoxValidationError
 
 from langbot.pkg.agent.runner.errors import RunnerExecutionError
 from langbot.pkg.agent.runner.orchestrator import AgentRunOrchestrator
 from langbot.pkg.agent.runner.session_registry import get_session_registry
+from langbot.pkg.box.managed_turn import ManagedBoxTurn
 from langbot.pkg.box.runner import RunnerBoxService
+from langbot.pkg.i18n import language_scope
 from tests.unit_tests.agent.test_interaction_manager import Adapter, _callback, _request, _session
 from tests.unit_tests.agent.test_orchestrator_integration import (
     FakeApplication,
@@ -20,6 +23,16 @@ from tests.unit_tests.agent.test_orchestrator_integration import (
     make_descriptor,
     make_query,
 )
+
+
+async def test_ended_and_wrong_run_errors_use_workspace_language():
+    turn = ManagedBoxTurn('run', None)
+    with language_scope('zh_Hans'):
+        with pytest.raises(BoxValidationError, match='本轮沙箱操作已结束。'):
+            await turn.bind(None, 'other', 'global', 'g1')
+        await turn.finish(None)
+        with pytest.raises(BoxValidationError, match='本轮沙箱操作已结束。'):
+            await turn.acquire(None, AsyncMock())
 
 
 class ManagedRuntime:
@@ -189,8 +202,6 @@ async def test_unmanaged_caller_never_registers_a_holder(mode):
     )
     query = None if mode == 'without_query' else SimpleNamespace(_sandbox_backend='e2b')
     if mode == 'old_client':
-        from langbot.pkg.box.managed_turn import ManagedBoxTurn
-
         box.client = SimpleNamespace()
         assert ManagedBoxTurn.for_run(box, query, 'run-id', 'ctx') is None
     await RunnerBoxService(box).acquire('ctx', {'reuse_key': 'global'}, query)
@@ -198,9 +209,92 @@ async def test_unmanaged_caller_never_registers_a_holder(mode):
     assert not runtime.holders
 
 
-async def test_wait_return_does_not_replace_a_session_or_renew_an_expired_grant():
-    from langbot.pkg.box.managed_turn import ManagedBoxTurn
+@pytest.mark.parametrize('backend, required', [('e2b', False), ('e2b', None), ('docker', True)])
+def test_turn_requires_both_e2b_and_explicit_managed_admission(backend, required):
+    box = SimpleNamespace(client=ManagedRuntime(), _action_context=lambda ctx: ctx)
+    if required is not None:
+        box.managed_admission_required = required
+    assert ManagedBoxTurn.for_run(box, SimpleNamespace(_sandbox_backend=backend), 'run', 'ctx') is None
 
+
+async def test_wrong_run_and_finished_turn_cannot_take_holds():
+    runtime = ManagedRuntime()
+    turn = ManagedBoxTurn('run', 'ctx')
+    with pytest.raises(BoxValidationError):
+        await turn.bind(runtime, 'other', 'global', 'g1')
+    assert not turn.receipts
+    await turn.finish(runtime)
+    assert turn.closed
+    async with turn.waiting(runtime):
+        assert turn._waiting_depth == 0
+    with pytest.raises(BoxValidationError):
+        await turn.bind(runtime, 'run', 'global', 'g1')
+    create = AsyncMock()
+    with pytest.raises(BoxValidationError):
+        await turn.acquire(runtime, create)
+    create.assert_not_awaited()
+    assert not turn.receipts and not runtime.calls
+
+
+async def test_generation_replacement_only_retires_the_replaced_session():
+    runtime = SimpleNamespace(retain_managed_turn=AsyncMock(return_value=True), finish_managed_turn=AsyncMock())
+    turn = ManagedBoxTurn('run', 'ctx')
+    await turn.bind(runtime, 'run', 'first', 'g1')
+    await turn.bind(runtime, 'run', 'second', 'g1')
+    await turn.bind(runtime, 'run', 'first', 'g2')
+    await turn.finish(runtime)
+    assert {call.args for call in runtime.finish_managed_turn.await_args_list} == {
+        ('first', 'g2', turn.id, 'ctx'),
+        ('second', 'g1', turn.id, 'ctx'),
+    }
+
+
+async def test_cancelled_wait_entry_restores_depth_and_releases_both_holds():
+    runtime = ManagedRuntime()
+    turn = ManagedBoxTurn('run', 'ctx')
+    await turn.bind(runtime, 'run', 'global', 'g1')
+    original = turn.id
+    started = asyncio.Event()
+    release = runtime.finish_managed_turn
+
+    async def blocked_release(*args):
+        started.set()
+        await asyncio.Future()
+
+    async def wait():
+        async with turn.waiting(runtime):
+            pytest.fail('Wait entry should have been cancelled')
+
+    runtime.finish_managed_turn = blocked_release
+    task = asyncio.create_task(wait())
+    await asyncio.wait_for(started.wait(), 2)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert turn._waiting_depth == 0
+    runtime.finish_managed_turn = release
+    await turn.acquire(runtime, lambda token: runtime.acquire('ctx', {'managed_turn_id': token}))
+    assert turn.id != original and runtime.holders == {original, turn.id}
+    assert ('global', 'g1', turn.id) in turn.receipts
+    await turn.finish(runtime)
+    assert runtime.holders == set()
+
+
+async def test_failed_wait_release_is_retried_alongside_resumed_hold_for_same_generation():
+    runtime = ManagedRuntime()
+    turn = ManagedBoxTurn('run', 'ctx')
+    await turn.bind(runtime, 'run', 'global', 'g1')
+    original = turn.id
+    release = runtime.finish_managed_turn
+    runtime.finish_managed_turn = AsyncMock(side_effect=TimeoutError)
+    async with turn.waiting(runtime):
+        runtime.finish_managed_turn = release
+    assert runtime.holders == {original, turn.id}
+    await turn.finish(runtime)
+    assert not runtime.holders
+
+
+async def test_wait_return_does_not_replace_a_session_or_renew_an_expired_grant():
     runtime = ManagedRuntime()
     turn = ManagedBoxTurn('run', 'context')
     await turn.bind(runtime, 'run', 'global', 'g1')
@@ -213,8 +307,6 @@ async def test_wait_return_does_not_replace_a_session_or_renew_an_expired_grant(
 
 
 async def test_finalization_serializes_with_a_bind_in_flight():
-    from langbot.pkg.box.managed_turn import ManagedBoxTurn
-
     runtime = ManagedRuntime()
     started = asyncio.Event()
     proceed = asyncio.Event()
@@ -238,13 +330,20 @@ async def test_finalization_serializes_with_a_bind_in_flight():
 
 
 async def test_command_timeout_reacquires_for_the_same_run_and_only_releases_the_replacement():
-    from langbot.pkg.box.managed_turn import ManagedBoxTurn
     from langbot.pkg.box.runner import RunBoxBinding
     from langbot.pkg.box.service import BoxService
 
     turn = ManagedBoxTurn('run', 'ctx')
     turn.track('global', 'g1')
-    binding = RunBoxBinding('run', 'global', {'backend': 'e2b'}, 'run', session_generation='g1', timed_out_reset=True)
+    binding = RunBoxBinding(
+        'run',
+        'global',
+        {'backend': 'e2b'},
+        'run',
+        session_generation='g1',
+        timed_out_reset=True,
+        timeout_recovery_supported=True,
+    )
     query = SimpleNamespace(_box_binding=binding, _managed_box_turn=turn)
     acquired = {'session_id': 'global', 'session_generation': 'g2', 'managed_turn_tracked': True}
     box = SimpleNamespace(
@@ -255,14 +354,13 @@ async def test_command_timeout_reacquires_for_the_same_run_and_only_releases_the
     await BoxService._recover_timed_out_binding(box, query, binding)
     assert binding.session_generation == 'g2' and not binding.timed_out_reset
     assert box.create_session.await_args.args[1]['managed_turn_id'] == turn.id
+    assert box.create_session.await_args.args[1]['recover_from_generation'] == 'g1'
     client = SimpleNamespace(finish_managed_turn=AsyncMock(return_value=True))
     await turn.finish(client)
     client.finish_managed_turn.assert_awaited_once_with('global', 'g2', turn.id, 'ctx')
 
 
 async def test_concurrent_runs_keep_independent_holds_when_one_finishes():
-    from langbot.pkg.box.managed_turn import ManagedBoxTurn
-
     runtime = ManagedRuntime()
     box = SimpleNamespace(
         managed_admission_required=True,
@@ -289,9 +387,66 @@ async def test_concurrent_runs_keep_independent_holds_when_one_finishes():
     assert not runtime.holders
 
 
-async def test_first_of_overlapping_interactions_to_return_reclaims_the_hold():
-    from langbot.pkg.box.managed_turn import ManagedBoxTurn
+@pytest.mark.parametrize('during_wait', [True, False], ids=['during-wait', 'after-wait'])
+async def test_first_acquire_completes_across_interaction_wait(during_wait):
+    runtime = ManagedRuntime()
+    turn = ManagedBoxTurn('run', 'ctx')
+    original = turn.id
+    started = asyncio.Event()
+    proceed = asyncio.Event()
 
+    async def create(token):
+        started.set()
+        await proceed.wait()
+        return await runtime.acquire('ctx', {'managed_turn_id': token})
+
+    task = asyncio.create_task(turn.acquire(runtime, create))
+    await started.wait()
+    async with turn.waiting(runtime):
+        if during_wait:
+            proceed.set()
+            await task
+            assert not runtime.holders
+    if not during_wait:
+        proceed.set()
+        await task
+        assert runtime.calls[-2:] == [('retain', turn.id), ('finish', original)]
+
+    assert turn.id != original
+    assert runtime.holders == {turn.id}
+    await turn.finish(runtime)
+    assert not runtime.holders
+
+
+async def test_first_acquire_completes_between_overlapping_wait_exits():
+    runtime = ManagedRuntime()
+    turn = ManagedBoxTurn('run', 'ctx')
+    original = turn.id
+    registered = asyncio.Event()
+    reply = asyncio.Event()
+
+    async def create(token):
+        result = await runtime.acquire('ctx', {'managed_turn_id': token})
+        registered.set()
+        await reply.wait()
+        return result
+
+    task = asyncio.create_task(turn.acquire(runtime, create))
+    await registered.wait()
+    async with turn.waiting(runtime):
+        async with turn.waiting(runtime):
+            assert runtime.holders == {original}
+        reply.set()
+        await task
+        assert runtime.holders == set()
+
+    assert turn.id != original
+    assert runtime.holders == {turn.id}
+    await turn.finish(runtime)
+    assert runtime.holders == set()
+
+
+async def test_first_of_overlapping_interactions_to_return_reclaims_the_hold():
     runtime = ManagedRuntime()
     turn = ManagedBoxTurn('run', 'ctx')
     await turn.bind(runtime, 'run', 'global', 'g1')
@@ -307,8 +462,6 @@ async def test_first_of_overlapping_interactions_to_return_reclaims_the_hold():
 
 @pytest.mark.parametrize('error', [asyncio.TimeoutError, asyncio.CancelledError])
 async def test_lost_retain_reply_is_released_without_claiming_a_successful_bind(error):
-    from langbot.pkg.box.managed_turn import ManagedBoxTurn
-
     runtime = ManagedRuntime()
     retain = runtime.retain_managed_turn
 
@@ -327,7 +480,6 @@ async def test_lost_retain_reply_is_released_without_claiming_a_successful_bind(
 
 @pytest.mark.parametrize('activity', ['bind_only', 'upload_timeout', 'import', 'legacy'])
 async def test_only_a_passive_managed_binding_can_skip_run_file_cleanup(activity):
-    from langbot.pkg.box.managed_turn import ManagedBoxTurn
     from langbot.pkg.box.service import BoxService
 
     runtime = ManagedRuntime(tracked=activity != 'legacy')
@@ -363,3 +515,39 @@ async def test_only_a_passive_managed_binding_can_skip_run_file_cleanup(activity
     }[activity]
     await turn.finish(runtime)
     assert not runtime.holders
+
+
+@pytest.mark.parametrize('cancel,finish_first', [(True, False), (True, True), (False, True)])
+async def test_managed_late_receipt(cancel, finish_first):
+    from langbot.pkg.box.runner import acquire_run_session
+
+    client = ManagedRuntime()
+    turn = ManagedBoxTurn('run', object())
+    registered, reply = asyncio.Event(), asyncio.Event()
+
+    async def create(*args, **kwargs):
+        result = await client.acquire(*args, **kwargs)
+        registered.set()
+        await reply.wait()
+        return result
+
+    box = SimpleNamespace(client=client, create_session=create)
+    query = SimpleNamespace(_managed_box_turn=turn)
+    task = asyncio.create_task(acquire_run_session(box, None, query, {}, 'e2b'))
+    await registered.wait()
+    if cancel:
+        task.cancel()
+        await asyncio.sleep(0)
+        task.cancel()
+    try:
+        if finish_first:
+            await asyncio.wait_for(turn.finish(client), 1)
+    finally:
+        reply.set()
+    with pytest.raises(asyncio.CancelledError if cancel else BoxValidationError):
+        await task
+    if not finish_first:
+        assert turn.receipts == {('global', 'g1', turn.id)}
+        await turn.finish(client)
+    assert not client.holders and not turn.receipts
+    assert client.calls == [('acquire', turn.id), ('finish', turn.id)]

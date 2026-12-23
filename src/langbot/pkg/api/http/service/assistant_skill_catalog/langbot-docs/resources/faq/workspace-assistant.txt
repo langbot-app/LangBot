@@ -1,0 +1,18 @@
+# What is the LangBot Workspace Assistant?
+
+> The Workspace Assistant is a built-in AI helper in the bottom-right corner of the WebUI: describe your goal in one sentence and it inspects existing resources, installs needed plugins, and builds bots or workflows step by step.
+
+The **Workspace Assistant** is an AI assistant built into the bottom-right corner of the LangBot WebUI, designed to help you quickly configure resources, troubleshoot issues, and build workflows.
+
+## What the Workspace Assistant Can Do
+- **Build a bot from one sentence**: Describe what you want (for example, *"Help me build a Lark group knowledge-base Q&A bot that only replies when @mentioned"*), and it inspects your workspace's existing models, adapters, plugins, and processors.
+- **Install plugins and create resources on demand**: When a knowledge base engine or runner plugin is missing, it searches the Marketplace and proposes installation (asking for your confirmation before installing plugins, changing permissions, or creating resources), then guides you through platform authorization and route binding.
+- **Read files and assist development**: Drag and drop images, PDF, Word, Excel, or JSON/YAML attachments for analysis, and use its dedicated sandbox to process files or draft workflows and plugins.
+
+## Related Docs
+- Workspace Assistant Guide
+- Workflows: Build and Edit with AI
+
+## Related FAQs
+- What are LangBot Workflows and what can they do?
+- What is LangBot and what can it do?

@@ -21,6 +21,7 @@ CAPABILITY_PERMISSIONS: dict[str, frozenset[Permission]] = {
     'langbot.info': frozenset({Permission.RESOURCE_VIEW}),
     'bot.read': frozenset({Permission.RESOURCE_VIEW}),
     'agent.context': frozenset({Permission.RESOURCE_MANAGE, Permission.RUNTIME_OPERATE}),
+    'agent.context.query': frozenset({Permission.RESOURCE_MANAGE, Permission.RUNTIME_OPERATE}),
     'bot.message.send': frozenset({Permission.RUNTIME_OPERATE}),
     'bot.platform_api': frozenset({Permission.RUNTIME_OPERATE, Permission.RESOURCE_MANAGE}),
     'models.read': frozenset({Permission.RESOURCE_VIEW}),
@@ -35,6 +36,7 @@ CAPABILITY_PERMISSIONS: dict[str, frozenset[Permission]] = {
     'mcp': frozenset({Permission.RUNTIME_OPERATE}),
     'sandbox': frozenset({Permission.RUNTIME_OPERATE}),
     'schedule.sandbox': frozenset({Permission.RUNTIME_OPERATE}),
+    'schedule.plugin_tools': frozenset({Permission.RUNTIME_OPERATE}),
     'plugin.read': frozenset({Permission.RESOURCE_VIEW}),
 }
 
@@ -45,6 +47,8 @@ CAPABILITY_PERMISSIONS: dict[str, frozenset[Permission]] = {
 PLUGIN_NATIVE_CAPABILITIES = frozenset(
     {
         'agent.context',
+        'agent.context.query',
+        'schedule.plugin_tools',
         'langbot.info',
         'bot.platform_api',
         'models.invoke',
@@ -95,13 +99,27 @@ COMPATIBILITY_DEFAULT_GRANTS = frozenset(
 # Earlier name of COMPATIBILITY_DEFAULT_GRANTS; kept for existing imports.
 LEGACY_CAPABILITIES = COMPATIBILITY_DEFAULT_GRANTS
 
-DANGEROUS_CAPABILITIES = frozenset({'bot.platform_api', 'mcp', 'sandbox', 'agent.context', 'schedule.sandbox'})
+DANGEROUS_CAPABILITIES = frozenset(
+    {
+        'bot.platform_api',
+        'mcp',
+        'sandbox',
+        'agent.context',
+        'agent.context.query',
+        'schedule.sandbox',
+        'schedule.plugin_tools',
+    }
+)
+OPT_IN_CAPABILITIES = frozenset({'schedule.plugin_tools', 'agent.context.query'})
 
 CAPABILITY_ACTIONS = {
     # Inbound only. An explicit installation grant is required even on legacy hosts.
     'agent.context': (),
+    'agent.context.query': (),
     # Delegation to a scheduled Agent only. Never grants the caller Box actions.
     'schedule.sandbox': (),
+    # Delegation only. The creating plugin cannot invoke the target tools itself.
+    'schedule.plugin_tools': (),
     'langbot.info': (PluginAction.GET_LANGBOT_VERSION,),
     'bot.read': (PluginAction.GET_BOTS, PluginAction.GET_BOT_INFO),
     'bot.message.send': (PluginAction.SEND_MESSAGE,),

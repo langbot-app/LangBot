@@ -1263,6 +1263,7 @@ const zhHans = {
       circuit_open: '连续失败后处于冷却期，已跳过。',
       misfire_grace_exceeded: '到点时 LangBot 没有在运行。',
       user_cancelled: '已被成员停止。',
+      runner_cancelled: '运行器已取消本次执行。',
       host_lease_expired: '运行期间 LangBot 重启了。',
       host_shutdown: '运行期间 LangBot 关闭了。',
       timeout: '运行超过了超时时间。',
@@ -2218,6 +2219,7 @@ const zhHans = {
     botName: '机器人名称',
     botDescription: '机器人描述',
     botNameRequired: '机器人名称不能为空',
+    botTextTooLong: '不能超过 255 个字符',
     botDescriptionRequired: '机器人描述不能为空',
     adapterRequired: '适配器不能为空',
     connectionMode: '接入方式',
@@ -2993,6 +2995,11 @@ const zhHans = {
     mcpTools: 'MCP',
     pluginTools: '插件',
     skillTools: '技能',
+    followHostTools: '自动启用新增工具',
+    followHostToolsHint:
+      '取消勾选可排除内置、MCP、插件或技能工具。关闭后从空列表开始手选。定时任务和智能体小队派单需要明确手选。',
+    manualHostToolsHint:
+      '仅使用手选工具。全部取消勾选即可禁用。定时任务和智能体小队派单需要在此 Agent 上明确勾选并保存工具。',
     langbotBuiltIn: 'LangBot',
     apiToolDetails: '详情',
     apiToolHideDetails: '收起',

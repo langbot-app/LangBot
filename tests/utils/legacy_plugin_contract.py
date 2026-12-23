@@ -54,12 +54,15 @@ def load_identity_helper(root: Path, folder: str, method: str, error_name: str):
     errors = [node for node in client_tree.body if isinstance(node, ast.ClassDef) and node.name == error_name]
     assert len(errors) == 1, f'{client_path}: expected one {error_name}'
 
-    scoped_path = plugin / 'pkg/scoped_identity.py'
-    spec = importlib.util.spec_from_file_location(f'identity_contract_{folder.replace("-", "_")}', scoped_path)
-    assert spec is not None and spec.loader is not None
-    scoped_module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(scoped_module)
-    namespace = {'RunnerContext': RunnerContext, 'scoped_identity': scoped_module.scoped_identity}
+    def load_module(name):
+        path = plugin / 'pkg' / f'{name}.py'
+        spec = importlib.util.spec_from_file_location(f'identity_contract_{folder.replace("-", "_")}_{name}', path)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    namespace = {'RunnerContext': RunnerContext, 'scoped_identity': load_module('scoped_identity').scoped_identity}
     exec(compile(ast.Module(body=errors, type_ignores=[]), str(client_path), 'exec'), namespace)
     exec(compile(ast.Module(body=methods, type_ignores=[]), str(path), 'exec'), namespace)
     return namespace[method], namespace[error_name]

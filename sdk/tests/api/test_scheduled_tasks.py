@@ -31,9 +31,24 @@ def test_schedule_handler_is_collected_and_serialized():
     assert container.model_dump()["handler_keys"] == ["daily"]
 
 
-def test_scheduled_sandbox_manifest_preserves_the_delegated_permission():
+def test_scheduled_agent_manifest_preserves_independent_delegated_permissions():
+    for capability in ("schedule.sandbox", "schedule.plugin_tools"):
+        declaration = {
+            "workspace_operations": ["schedule.create"],
+            "capabilities": [capability],
+        }
+        assert (
+            PluginPermissions.model_validate(declaration).model_dump(exclude_none=True)
+            == declaration
+        )
+
+
+def test_scheduled_agent_manifest_supports_both_delegations():
     declaration = {
         "workspace_operations": ["schedule.create"],
-        "capabilities": ["schedule.sandbox"],
+        "capabilities": ["schedule.sandbox", "schedule.plugin_tools"],
     }
-    assert PluginPermissions.model_validate(declaration).model_dump() == declaration
+    assert (
+        PluginPermissions.model_validate(declaration).model_dump(exclude_none=True)
+        == declaration
+    )

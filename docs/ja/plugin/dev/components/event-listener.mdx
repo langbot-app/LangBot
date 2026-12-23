@@ -122,7 +122,17 @@ class EventContext(pydantic.BaseModel):
 
 `AgentContextRequested` で役割や設定などの短い情報を渡せます。`spec.permissions.capabilities` に `agent.context` を宣言し、リソース管理と実行権限を持つメンバーが明示的に許可します。旧互換権限には含まれません。
 
-Bot から直接届いたメッセージ、Agent デバッグ、ログインしたメンバーが作成した独立 Agent スケジュールで、実際の `agent_id`、トリガー、このプラグインで許可されたツール名が届きます。元のプロンプト、履歴、メッセージ本文、宛先は渡されません。`context_text` のみを最大 1,200 文字まで設定します。インストールごとのストレージを使い、編集可能な値を指示と区別してください。応答しないプラグインはスキップします。LocalAgent など `ctx.api.get_prompt()` を使う Runner が今回だけ受け取ります。追加の権限や設定変更はありません。
+**ツール優先、コンテキストは任意（Tool First, Context Optional）。** Agent は許可されたツールを直接呼び出せます。自動想起はプラグインの設定で制御し、有効にしても `required_tool` の確認は必要です。Core は 1 回の Run につき、有効な提供元ごとに最大 1 回コンテキストを要求します。明示的なツール呼び出しにはこの回数制限は適用されません。
+
+Core は `agent_id`、`trigger` と今回このプラグインが呼び出せる `tools` を渡します。役割だけを提供するプラグインに検索文やチャットの識別情報は渡りません。`context_text` だけを最大 1,200 文字で設定します。Core は応答しない提供元をスキップします。結果は今回限りの参考情報であり、権限を付与しません。
+
+検索には `agent.context.query` の個別許可と `spec.permissions.agent_context` の宣言が必要です。`required_tool` に自分のツール名を、`scope` に `chat`、`schedule`、`chat_and_schedule` のいずれかを指定します。対象範囲が一致し、そのツールを今回呼び出せる場合だけ、Core が `query_text` を最大 4,096 文字で渡します。空の場合は検索を省略します。
+
+検証済みのプラットフォームメッセージには `bot_uuid`、`session_name`、`sender_id` が含まれる場合があります。スケジュールには個人のチャット識別情報は含まれません。`managed_knowledge: true` の場合、検索文を受け取るには `knowledge.read` と、自身が提供し今回検索を許可されたナレッジベースの ID が `knowledge_base_ids` に必要です。
+
+ホストが検証した委任では、対象ツールの `Session` に `project_scope_id` とそのプラグインが検索を許可された `knowledge_base_ids` が渡されます。自動検索も許可されていれば、`AgentContextRequested` に同じ範囲が渡されます。Agent Team は同じプロジェクトで明示的にメモリ共有を選んだカード間でのみ記憶を共有します。サンドボックスは別に設定します。範囲が不明な場合は個人や全体の記憶に切り替えず、アクセスを拒否してください。
+
+Core は提供元の呼び出しとは独立に、管理対象を通常の自動 RAG から除きます。提供元が呼び出されない場合やコンテキストが空の場合も通常の文書検索には切り替えません。明示的な検索は個別の権限に従います。チャットパイプラインでは引き続き `PromptPreProcessing` を使用します。
 
 ```python
 @self.handler(events.AgentContextRequested)

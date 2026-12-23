@@ -128,7 +128,10 @@ class ResourcePolicy(pydantic.BaseModel):
     """Platform and event action tools explicitly granted by the Agent owner."""
 
     allow_all_tools: bool = False
-    """Whether all tools visible to the current Host scope are granted."""
+    """Whether the Agent follows the live Host tool catalog."""
+
+    excluded_tool_names: list[str] = pydantic.Field(default_factory=list)
+    """Names omitted from the live Host tool catalog, independent of platform selections."""
 
     allowed_kb_uuids: list[str] | None = None
     """Additional knowledge base UUID grants. None means no additional KB grants."""

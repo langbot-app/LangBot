@@ -26,8 +26,12 @@ from langbot_plugin.api.agent_tools.coding_relay import (
     get_agent_runtime_daemon_hub,
 )
 from langbot_plugin.api.agent_tools.external_tools import AgentRunExternalTools
+from langbot_plugin.api.agent_tools.local_inputs import deliver_attachments
+from langbot_plugin.api.agent_tools.local_outputs import LocalOutputs, LocalOutputTools
 from langbot_plugin.api.agent_tools.mcp_access import AgentRunMCPAccess
 from langbot_plugin.api.agent_tools.mcp_config import AgentMCPServerConfig
+from langbot_plugin.api.agent_tools.runtime_support import local_workspace, session_guard, terminate_process_group
+from langbot_plugin.api.agent_tools.steering import resume_checkpoint, run_with_steering
 from langbot_plugin.api.definition.components.runner.runner import Runner
 from langbot_plugin.api.entities.builtin.runner import (
     InteractionAction,
@@ -39,18 +43,7 @@ from langbot_plugin.api.entities.builtin.runner import (
     RunnerResult,
 )
 
-# Older supported SDKs still use the original Codex attachment reader.
-try:
-    from langbot_plugin.api.agent_tools.local_inputs import deliver_attachments
-except ModuleNotFoundError as exc:
-    if exc.name != "langbot_plugin.api.agent_tools.local_inputs":
-        raise
-    from pkg.input_files import deliver_attachments
-from langbot_plugin.api.agent_tools.runtime_support import local_workspace, session_guard, terminate_process_group
-from langbot_plugin.api.agent_tools.steering import resume_checkpoint, run_with_steering
-
 from pkg import desktop
-from pkg.scheduled_input import turn_input
 
 SESSION_STATE_KEY = "external.codex_session_id"
 SUPPORTED_LOCATIONS = {"local", "remote-ssh", "daemon"}
@@ -533,10 +526,6 @@ def _remote_shell_command(
     return f"bash -lc {shlex.quote(chr(10).join(lines))}"
 
 
-def _input_text(ctx: RunnerContext) -> str:
-    return turn_input(ctx, ctx.input.to_text().strip())
-
-
 def _interaction_from_questions(
     *,
     interaction_id: str,
@@ -865,8 +854,6 @@ class NativeCodexRunner(Runner):
         api = self.get_run_api(ctx)
         tools = {}
         if outputs := config.get("_local_outputs"):
-            from langbot_plugin.api.agent_tools.local_outputs import LocalOutputTools
-
             tools["tools"] = LocalOutputTools(api, ctx, outputs)
         access = AgentRunMCPAccess(
             api,
@@ -906,11 +893,11 @@ class NativeCodexRunner(Runner):
 
     async def _reject_pending(self, ctx, terminal):
         """Older hosts can still enqueue steering during a desktop turn. Never replay it."""
-        caps = getattr(getattr(ctx, "context", None), "available_apis", None)
-        if not getattr(caps, "steering_pull", False):
+        caps = ctx.context.available_apis
+        if not caps.steering_pull:
             return
         api = self.get_run_api(ctx)
-        claim = getattr(caps, "steering_ack", False) is True
+        claim = caps.steering_ack
         for _ in range(100):
             batch = (
                 await api.steering_pull(mode="all", limit=1, claim=True)
@@ -969,9 +956,10 @@ class NativeCodexRunner(Runner):
         outputs = None
         try:
             config = self._validate_config(ctx)
-            if getattr(ctx, "session_control", None) is not None:
-                raise desktop.DesktopError("Session controls require a compatible plugin SDK.")
-            prompt = _input_text(ctx)
+            if ctx.session_control is not None:
+                raise desktop.DesktopError("Session controls must use manage_session.")
+            prompt = ctx.input.to_text().strip()
+            command = None
             if config["desktop_owners"]:
                 desktop.authorize(
                     ctx, config["desktop_owners"], config, os.getenv("LANGBOT_PLUGIN_RUNTIME_PROFILE") == "shared"
@@ -981,11 +969,13 @@ class NativeCodexRunner(Runner):
                     raise desktop.DesktopError("Use the enabled session commands shown in /help.")
                 if command and (ctx.input.attachments or ctx.runtime.metadata.get("recovery")):
                     raise desktop.DesktopError("Send commands as a separate text message.")
-                if not command:
-                    attachments = await deliver_attachments(ctx, lambda: self.get_run_api(ctx), config)
-                    prompt = "\n\n".join(part for part in (prompt, attachments) if part)
-                    if not prompt:
-                        raise NativeCliError("input text is required", code="codex.empty_input")
+            if not command:
+                attachments = await deliver_attachments(ctx, lambda: self.get_run_api(ctx), config)
+                prompt = "\n\n".join(part for part in (prompt, attachments) if part)
+                prompt = ctx.get_turn_input(prompt)
+                if not prompt:
+                    raise NativeCliError("input text is required", code="codex.empty_input")
+            if config["desktop_owners"]:
                 async with contextlib.aclosing(self._desktop_events(ctx, config, command, prompt)) as events:
                     async for result in events:
                         if result.type in ("run.completed", "run.failed"):
@@ -993,12 +983,7 @@ class NativeCodexRunner(Runner):
                                 yield notice
                         yield result
                 return
-            attachments = await deliver_attachments(ctx, lambda: self.get_run_api(ctx), config)
-            prompt = "\n\n".join(part for part in (prompt, attachments) if part)
-            if not prompt:
-                raise NativeCliError("input text is required", code="codex.empty_input")
-
-            caps = getattr(getattr(ctx, "context", None), "available_apis", None)
+            caps = ctx.context.available_apis
             if (
                 config["location"] == "local"
                 and config["local_output_files"]
@@ -1006,17 +991,11 @@ class NativeCodexRunner(Runner):
                 and not any(
                     isinstance(item, dict) and item.get("name") == "langbot_agent" for item in config["mcp_servers"]
                 )
-                and getattr(caps, "run_outputs", False)
+                and caps.run_outputs
             ):
-                try:
-                    from langbot_plugin.api.agent_tools.local_outputs import LocalOutputs
-                except ModuleNotFoundError as exc:
-                    if exc.name != "langbot_plugin.api.agent_tools.local_outputs":
-                        raise
-                else:
-                    outputs = await cleanup.enter_async_context(LocalOutputs.for_run(ctx, config["workspace"]))
-                    if outputs is not None:
-                        config["_local_outputs"] = outputs
+                outputs = await cleanup.enter_async_context(LocalOutputs.for_run(ctx, config["workspace"]))
+                if outputs is not None:
+                    config["_local_outputs"] = outputs
 
             def run_turn(turn_prompt: str, resume_session_id: str) -> typing.AsyncGenerator[RunnerResult, None]:
                 if config["location"] == "daemon":

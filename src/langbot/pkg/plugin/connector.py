@@ -22,6 +22,7 @@ import httpx
 import sqlalchemy
 from urllib.parse import urljoin, urlparse
 from langbot_plugin.api.entities.builtin.pipeline.query import provider_session
+from langbot_plugin.runtime.io.connections.stdio import StdioConnection
 
 from ..core import app
 from ..telemetry import usage
@@ -33,6 +34,7 @@ from .errors import (
     PluginRuntimeNotConnectedError,
     PluginInstallationFailedError,
     PluginNotInstalledError,
+    PluginTombstonedError,
     MarketplacePluginVersionNotFoundError,
 )
 from .archive import inspect_plugin_archive_metadata
@@ -115,6 +117,7 @@ _GITHUB_ASSET_HOSTS = frozenset(
 )
 _HTTP_REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 _DEFAULT_CONNECT_TIMEOUT_SECONDS = 180.0
+_MANAGED_RUNTIME_SHUTDOWN_SECONDS = 2.0
 _HEARTBEAT_INTERVAL_SEC = 20.0
 _HEARTBEAT_FAILURE_THRESHOLD = 3
 _RECONNECT_MAX_DELAY_SEC = 60.0
@@ -1589,6 +1592,29 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         finally:
             self._reconnect_task = None
 
+    async def _stop_managed_runtime(self) -> None:
+        # The local Runtime handles SIGTERM by shutting down its plugins and
+        # closing its control connection. Closing stdin first races that hook.
+        conn = getattr(getattr(self, 'handler', None), 'conn', None)
+        ctrl = getattr(self, 'ctrl', None)
+        if os.name != 'posix' or not isinstance(conn, StdioConnection) or getattr(ctrl, 'connection', None) is not conn:
+            return
+        process = conn.process
+        if process is None or getattr(ctrl, 'process', None) is not process or process.returncode is not None:
+            return
+        if conn.expecting_eof or conn.stdout.at_eof():
+            return
+        try:
+            process.terminate()
+            conn.expecting_eof = True
+            async with asyncio.timeout(_MANAGED_RUNTIME_SHUTDOWN_SECONDS):
+                code = await process.wait()
+        except OSError as exc:
+            self.ap.logger.error(f'Plugin Runtime shutdown failed ({type(exc).__name__})')
+        else:
+            if code != 0:
+                self.ap.logger.error(f'Plugin Runtime exited with code {code} during shutdown')
+
     async def _stop_transport(self) -> None:
         self._connected.clear()
         self._invalidate_workspace_caches()
@@ -1635,8 +1661,12 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
             self.heartbeat_task.cancel()
             await asyncio.gather(self.heartbeat_task, return_exceptions=True)
             self.heartbeat_task = None
-        await self._stop_transport()
-        await self.runtime_ops_reporter.stop()
+        self._connected.clear()
+        try:
+            await self._stop_managed_runtime()
+        finally:
+            await self._stop_transport()
+            await self.runtime_ops_reporter.stop()
 
     @staticmethod
     def _runtime_port_from_url(url: str, *, default: int) -> int:
@@ -1889,17 +1919,27 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
                 settings = None
         if settings is None:
             settings = await self._load_workspace_settings(execution_context)
+        return execution_context, self._select_setting(settings, plugin_author, plugin_name, require_enabled)
+
+    async def runner_installations(self, context: ExecutionContext, author: str, name: str):
+        """Share the Runner's fresh grant read with automatic retrieval and context providers."""
+        execution = await self.require_workspace_context(context)
+        settings = await self._load_workspace_settings(execution)
+        return self._select_setting(settings, author, name, True), settings
+
+    @staticmethod
+    def _select_setting(settings, plugin_author: str, plugin_name: str, require_enabled: bool):
         for setting in settings:
             if setting.plugin_author == plugin_author and setting.plugin_name == plugin_name:
                 if require_enabled and getattr(setting, 'tombstoned_at', None):
-                    raise ValueError(
+                    raise PluginTombstonedError(
                         f'Plugin {plugin_author}/{plugin_name} was unloaded due to inactivity. Reinstall it in the workspace.'
                     )
                 if require_enabled and not setting.enabled:
                     from ..api.application.plugin_permissions import fail
 
                     fail('permission_denied', f'Plugin {plugin_author}/{plugin_name} is disabled')
-                return execution_context, setting
+                return setting
         raise PluginNotInstalledError(f'Plugin {plugin_author}/{plugin_name} is not installed in this Workspace')
 
     async def _target_binding(
@@ -4018,8 +4058,6 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
                 'if installation failed, check the installation task and runtime logs, then retry.'
             ) from None
         if getattr(setting, 'tombstoned_at', None):
-            from .errors import PluginTombstonedError
-
             raise PluginTombstonedError(
                 'The Runner plugin was unloaded due to inactivity. Open Plugins in the workspace to reinstall it.'
             )

@@ -39,6 +39,13 @@ each validated result as an SSE data frame, terminate with `done` on success or
 `error` with `{code,msg}` on failure, and close the application iterator on disconnect.
 Wrong execution modes fail with HTTP 400 before streaming starts.
 
+Local Chroma and SeekDB embeddings use the validated model's Workspace for
+admission. Both requesters propagate `BlockingWorkCapacityError` so the application
+error mapper can return HTTP 429 (`blocking_work_capacity_exceeded`). Cancelling
+the caller records one embedding error and propagates cancellation immediately.
+The worker skips cancelled queued calls and finishes any inference already
+running. Capacity is released when the worker drains each item.
+
 The `operation.binary_base64` capability advertises recursive binary output
 encoding: HTTP results and SSE events encode `bytes` and `bytearray` as standard
 RFC 4648 base64 with padding, not URL-safe base64. Transport descriptions mark

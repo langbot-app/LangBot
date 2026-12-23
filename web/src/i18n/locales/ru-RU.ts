@@ -1353,6 +1353,7 @@ const ruRU = {
       circuit_open: 'Пропущено во время паузы после повторяющихся сбоев.',
       misfire_grace_exceeded: 'LangBot не работал в назначенное время.',
       user_cancelled: 'Остановлено участником.',
+      runner_cancelled: 'Runner отменил этот запуск.',
       host_lease_expired: 'LangBot перезапустился во время выполнения.',
       host_shutdown: 'LangBot завершил работу во время выполнения.',
       timeout: 'Превышен тайм-аут.',
@@ -2371,6 +2372,7 @@ const ruRU = {
     botName: 'Имя бота',
     botDescription: 'Описание бота',
     botNameRequired: 'Имя бота не может быть пустым',
+    botTextTooLong: 'Не более 255 символов',
     botDescriptionRequired: 'Описание бота не может быть пустым',
     adapterRequired: 'Адаптер не может быть пустым',
     connectionMode: 'Способ подключения',
@@ -3221,6 +3223,11 @@ const ruRU = {
     mcpTools: 'MCP',
     pluginTools: 'Плагины',
     skillTools: 'Навыки',
+    followHostTools: 'Автоматически подключать новые инструменты',
+    followHostToolsHint:
+      'Снимите флажки, чтобы исключить встроенные инструменты, MCP, инструменты плагинов или навыков. При отключении ручной выбор начнётся с пустого списка. Для задач по расписанию и Agent Team нужен явный выбор.',
+    manualHostToolsHint:
+      'Доступны только инструменты, выбранные вручную. Снимите все флажки, чтобы отключить их. Для задач по расписанию и Agent Team выберите и сохраните инструменты в настройках этого агента.',
     langbotBuiltIn: 'LangBot',
     apiToolDetails: 'Подробности',
     apiToolHideDetails: 'Скрыть',

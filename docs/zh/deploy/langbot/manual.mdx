@@ -22,6 +22,13 @@ pip install uv
 uv sync
 ```
 
+国内网络可以使用清华源安装 uv：
+
+```bash
+pip install uv -i https://pypi.tuna.tsinghua.edu.cn/simple
+uv sync
+```
+
 默认安装不包含可选的向量数据库支持。如需使用以下后端，在 `uv sync` 时加上对应的 extra（可组合）：
 
 | 后端 | extra |
@@ -49,13 +56,6 @@ SeekDB 嵌入式模式的平台支持取决于 `pylibseekdb` wheel；Apple Silic
   ```
 
 若未安装转码依赖，系统在需要转码为微信原生语音条时会自动进行**优雅降级**，将语音以音频文件的形式发送，确保用户仍能正常点击播放。
-
-或者使用清华源
-
-```bash
-pip install uv -i https://pypi.tuna.tsinghua.edu.cn/simple
-uv sync
-```
 
 3. 运行一次主程序，生成配置文件
 

@@ -10,7 +10,7 @@
 <h3>ИИ-агенты, которые работают в ваших чатах</h3>
 <h4>Подключите ИИ-ассистентов к Slack, Discord, Telegram, WeChat, QQ, Lark и другим мессенджерам, чтобы они помогали с сообществом, снимали с команды рутину и отвечали на вопросы клиентов. Открытый исходный код: разверните у себя или пользуйтесь онлайн.</h4>
 
-[English](README.md) / [简体中文](README_CN.md) / [繁體中文](README_TW.md) / [日本語](README_JP.md) / [Español](README_ES.md) / [Français](README_FR.md) / [한국어](README_KO.md) / Русский / [Tiếng Việt](README_VI.md) / [Türkçe](README_TR.md) / [Português](README_PT.md) / [हिन्दी](README_HI.md)
+[English](README.md) / [简体中文](README_CN.md) / [繁體中文](README_TW.md) / [日本語](README_JP.md) / [Español](README_ES.md) / [Français](README_FR.md) / [한국어](README_KO.md) / Русский / [Tiếng Việt](README_VI.md) / [Türkçe](README_TR.md) / [Português](README_PT.md) / [हिन्दी](README_HI.md) / [العربية](README_AR.md)
 
 [![Discord](https://img.shields.io/discord/1335141740050649118?logo=discord&labelColor=%20%235462eb&logoColor=%20%23f5f5f5&color=%20%235462eb)](https://discord.gg/wdNEHETs87)
 [![X](https://img.shields.io/badge/X-%40langbotapp-000000?logo=x&logoColor=white)](https://x.com/langbotapp)
@@ -20,8 +20,8 @@
 
 <a href="https://langbot.app">Сайт</a> ｜
 <a href="https://langbot.app/docs/en/insight/guide">Документация</a> ｜
-<a href="https://cloud.langbot.app">Онлайн-версия</a> ｜
-<a href="https://space.langbot.app/market">Маркетплейс расширений</a> ｜
+<a href="https://cloud.langbot.app?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=signup&amp;utm_content=readme_ru_cloud">Онлайн-версия</a> ｜
+<a href="https://space.langbot.app/market?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=signup&amp;utm_content=readme_ru_market">Маркетплейс расширений</a> ｜
 <a href="https://langbot.app/en/roadmap">Дорожная карта</a>
 
 </div>
@@ -49,9 +49,9 @@
 
 ### LangBot Cloud (рекомендуем)
 
-[![Deploy on LangBot Cloud](res/langbot-cloud.svg)](https://cloud.langbot.app)
+[![Deploy on LangBot Cloud](res/langbot-cloud.svg)](https://cloud.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_ru_cloud)
 
-[cloud.langbot.app](https://cloud.langbot.app)
+[cloud.langbot.app](https://cloud.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_ru_cloud)
 
 Не нужно писать код и арендовать сервер. В бесплатный тариф входит LangBot Models, поэтому собственный ключ API не нужен, а такие платформы, как QQ, подключаются по QR-коду.
 
@@ -133,6 +133,7 @@ docker compose --profile default up -d
 - **Mattermost**
 - **Satori**
 - **WhatsApp** (Business Cloud API)
+- **Zalo** (Zalo Bot API)
 
 Подробности по каждой платформе — в разделе [Возможности платформ](https://langbot.app/docs/en/insight/platform-features).
 
@@ -152,7 +153,7 @@ docker compose --profile default up -d
 - **С ИИ, который у вас уже есть**: Выберите модель, подключите готовое приложение Dify, Coze или n8n или загрузите свои документы в базу знаний.
 - **Сценарии для повторяющихся задач**: Расскажите ассистенту рабочего пространства, что нужно автоматизировать: он соберет сценарий на холсте, проверит его и включит после вашего подтверждения.
 
-Диалоги поддерживают контекст на несколько ходов, вызов инструментов, изображения и файлы, потоковые ответы и изолированную песочницу для кода. Ботами, обработчиками (чат / агент / сценарий) и базами знаний вы управляете в веб-панели без ручного редактирования конфигов и можете приглашать коллег. Для новых возможностей устанавливайте плагины, MCP-серверы и Skills из [маркетплейса расширений](https://space.langbot.app/market) или пишите свои плагины. Подробнее — в разделе [Возможности](https://langbot.app/docs/en/insight/features).
+Диалоги поддерживают контекст на несколько ходов, вызов инструментов, изображения и файлы, потоковые ответы и изолированную песочницу для кода. Ботами, обработчиками (чат / агент / сценарий) и базами знаний вы управляете в веб-панели без ручного редактирования конфигов и можете приглашать коллег. Для новых возможностей устанавливайте плагины, MCP-серверы и Skills из [маркетплейса расширений](https://space.langbot.app/market?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_ru_market) или пишите свои плагины. Подробнее — в разделе [Возможности](https://langbot.app/docs/en/insight/features).
 
 ### Для рабочих задач бизнеса и команд
 
@@ -179,7 +180,7 @@ docker compose --profile default up -d
 - **`skills/` в репозитории**: Каталог [`skills/`](skills/) описывает разработку плагинов и ядра, сквозное тестирование, развертывание и работу с MCP.
 - **`AGENTS.md`**: В репозитории есть [`AGENTS.md`](AGENTS.md) с описанием архитектуры и правил разработки.
 - **`llms.txt`**: Инструкции для ИИ-агентов опубликованы по адресу `https://langbot.app/llms.txt`.
-- **MCP-сервер LangBot Space**: [LangBot Space](https://space.langbot.app) предоставляет MCP-сервер (аутентификация по Personal Access Token) для поиска и просмотра плагинов, MCP-серверов и Skills в маркетплейсе.
+- **MCP-сервер LangBot Space**: [LangBot Space](https://space.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_ru_space) предоставляет MCP-сервер (аутентификация по Personal Access Token) для поиска и просмотра плагинов, MCP-серверов и Skills в маркетплейсе.
 
 ---
 

@@ -12,7 +12,9 @@ import sqlalchemy as sa
 
 from ..entity.persistence.content import ContentAlias, ContentObject
 from ..persistence.dialect import lock_rows_for_write, reserve_write_lock, upsert_insert
+from ..persistence.sqlite_artifact_blob import supports_incremental_blob
 from ..persistence.tenant_uow import PersistenceScopeKind, TenantScopeRequiredError
+from .artifacts_upload import PreparedArtifactUpload
 from .provider import HARD_MAX_STORAGE_OBJECT_BYTES, normalize_read_limit
 
 
@@ -50,6 +52,11 @@ class ContentStore:
 
     def _config(self):
         return self.ap.instance_config.data.get('storage', {}).get('content', {}) or {}
+
+    def supports_streamed_artifacts(self) -> bool:
+        return self._config().get('backend', 'database') == 'database' and supports_incremental_blob(
+            self.ap.persistence_mgr.get_db_engine()
+        )
 
     @staticmethod
     async def _save_complete(provider, key, value):
@@ -113,15 +120,27 @@ class ContentStore:
             return await self._put(uow, context.workspace_uuid, owner_type, owner, key, value)
 
     async def _put(self, uow, workspace, owner_type, owner, key, value, *, public_key=None):
-        if not isinstance(value, bytes) or len(value) > HARD_MAX_STORAGE_OBJECT_BYTES:
+        if not isinstance(value, (bytes, PreparedArtifactUpload)) or len(value) > HARD_MAX_STORAGE_OBJECT_BYTES:
             raise ValueError('Content must be bytes within the storage size limit')
         if not isinstance(owner_type, str) or not re.fullmatch(r'[a-z][a-z0-9_-]{0,63}', owner_type):
             raise ValueError('Invalid content owner type')
         if not isinstance(owner, str) or not owner or len(owner) > 255 or not isinstance(key, str) or not key:
             raise ValueError('Content owner and key are required')
-        digest = hashlib.sha256(value).hexdigest()
+        digest = value.digest if isinstance(value, PreparedArtifactUpload) else hashlib.sha256(value).hexdigest()
         identity = json.dumps([workspace, owner_type, owner, key, digest, public_key], separators=(',', ':'))
         ref = 'ct1_' + hashlib.sha256(identity.encode()).hexdigest()
+        if isinstance(value, PreparedArtifactUpload):
+            if (
+                owner_type != 'artifact'
+                or key != owner
+                or public_key is not None
+                or not self.supports_streamed_artifacts()
+            ):
+                raise ValueError('A prepared upload requires private SQLite Artifact storage')
+            await uow.insert_sqlite_artifact_content(
+                ref=ref, artifact_id=owner, stream=value.stream, size=value.size, digest=digest
+            )
+            return ref
         existing = (
             await uow.execute(
                 sa.select(ContentObject.ref).where(ContentObject.workspace_uuid == workspace, ContentObject.ref == ref)
