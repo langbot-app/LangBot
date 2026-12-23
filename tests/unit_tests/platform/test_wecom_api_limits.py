@@ -11,8 +11,7 @@ from langbot.libs.wecom_api.api import (
 
 @pytest.mark.asyncio
 async def test_wecom_extended_client_timeout_is_still_bounded() -> None:
-    client = object.__new__(WecomClient)
-    client._http_clients = {}
+    client = WecomClient('corp', 's', 't', 'a' * 43, 'c', None, unified_mode=True)
 
     try:
         async with client._http_client_context(unbounded_timeout=True) as http_client:
