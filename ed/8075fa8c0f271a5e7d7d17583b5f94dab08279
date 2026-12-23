@@ -1,0 +1,41 @@
+tests/integration/persistence/test_sqlite_concurrency.py
+  s_e34f9e031ec474::t_b651371888acd6 2,35-41,46-47,50-51,56-73
+  s_e34f9e031ec474::t_7f612777e327b6 42-45,48-49,52-55
+  s_e34f9e031ec474::t_756bc16a846320 74-77
+src/langbot/pkg/persistence/databases/sqlite.py
+  s_e34f9e031ec474::t_5fad8c266eb00e 25-26,67-74
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "ed8075fa8c0f271a5e7d7d17583b5f94dab08279",
+  "prompts": {},
+  "sessions": {
+    "s_e34f9e031ec474": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28d04-eff2-7f73-a005-c8500ede84c2",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_15ffb46ca374df": 5,
+    "t_252de1046d862b": 5,
+    "t_577c319574b167": 5,
+    "t_5fad8c266eb00e": 33,
+    "t_5ff100b1c9138f": 5,
+    "t_7f612777e327b6": 33,
+    "t_95273d6c7a5c0c": 5,
+    "t_9a52ede03bfc44": 5,
+    "t_b08bd861490cb7": 33,
+    "t_b651371888acd6": 33,
+    "t_b68334d0d7518a": 5,
+    "t_b98a31fc77b6f7": 33,
+    "t_c00ff194f2422d": 5,
+    "t_d7a3262c0667c5": 5,
+    "t_f0ff5556c4f351": 5,
+    "t_f731d25ffb8005": 5
+  }
+}
