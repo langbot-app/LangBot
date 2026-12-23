@@ -25,6 +25,7 @@ from langbot_plugin.runtime.plugin.artifact import PluginArtifact
 
 
 _ENVIRONMENT_SCHEMA_VERSION = 3
+_RELEASE_CACHE_SCHEMA_VERSION = 4
 _READY_MARKER = ".ready.json"
 _MAX_REQUIREMENTS_BYTES = 1024 * 1024
 _MAX_REQUIREMENT_COUNT = 1024
@@ -113,6 +114,7 @@ class DependencyEnvironmentStaging:
     scratch_path: pathlib.Path
     jail_root_path: pathlib.Path
     tmp_path: pathlib.Path
+    pip_cache_path: pathlib.Path | None = None
 
 
 DependencyInstaller = Callable[
@@ -121,7 +123,7 @@ DependencyInstaller = Callable[
 
 
 class PluginDependencyEnvironmentStore:
-    """Atomically prepare and publish immutable per-artifact dependency trees."""
+    """Atomically prepare and publish immutable plugin dependency trees."""
 
     def __init__(
         self,
@@ -144,6 +146,7 @@ class PluginDependencyEnvironmentStore:
         installer: DependencyInstaller,
         execution_mode: str | None = None,
         install_gate: typing.AsyncContextManager[typing.Any] | None = None,
+        package_cache_scope: str | None = None,
     ) -> PluginDependencyEnvironment:
         """Return the sealed environment, installing it only when missing.
 
@@ -156,39 +159,82 @@ class PluginDependencyEnvironmentStore:
         requirements, requirements_digest = self._read_requirements(
             artifact, execution_mode=execution_mode
         )
-        digest = self._environment_digest(
-            artifact.digest,
-            requirements_digest,
-            runtime_fingerprint,
-        )
-        expected = self._metadata(
-            digest=digest,
-            artifact_digest=artifact.digest,
-            requirements_digest=requirements_digest,
-            runtime_fingerprint=runtime_fingerprint,
+        # A direct reference can name mutable source or an artifact-specific file.
+        if package_cache_scope is not None:
+            if not _SHA256_PATTERN.fullmatch(package_cache_scope):
+                raise ValueError("Invalid package cache scope")
+            if any(Requirement(value).url for value in requirements):
+                package_cache_scope = None
+
+        def metadata(scope: str | None) -> dict[str, object]:
+            return self._metadata(
+                artifact_digest=artifact.digest,
+                requirements_digest=requirements_digest,
+                runtime_fingerprint=runtime_fingerprint,
+                package_cache_scope=scope,
+            )
+
+        original = metadata(None)
+        stable_key = str(original["digest"])
+        expected = metadata(package_cache_scope) if package_cache_scope else original
+        digest = str(expected["digest"])
+        binding = (
+            self._bindings_path(artifact) / stable_key if package_cache_scope else None
         )
 
-        ready = self.get_ready(digest, expected=expected)
+        def ready_environment() -> PluginDependencyEnvironment | None:
+            # An existing resolution belongs to this exact artifact and ABI.
+            # Only a first-time release needs today's resolver inputs.
+            ready = self.get_ready(stable_key, expected=original)
+            if ready is not None or binding is None:
+                return ready
+            try:
+                scope = binding.read_text(encoding="ascii")
+            except (OSError, UnicodeError):
+                scope = ""
+            if _SHA256_PATTERN.fullmatch(scope):
+                bound = metadata(scope)
+                ready = self.get_ready(str(bound["digest"]), expected=bound)
+                if ready is not None:
+                    return ready
+            ready = self.get_ready(digest, expected=expected)
+            if ready is not None:
+                if requirements:
+                    self._validate_installed_requirements(
+                        ready.site_packages_path, requirements
+                    )
+                self._track_release(binding, expected)
+                self._bind(binding, expected)
+            return ready
+
+        ready = ready_environment()
         if ready is not None:
             self._record_cache_hit()
             return ready
 
         lock = self._prepare_locks.setdefault(digest, asyncio.Lock())
         async with lock, install_gate or contextlib.nullcontext():
-            ready = self.get_ready(digest, expected=expected)
+            ready = ready_environment()
             if ready is not None:
                 self._record_cache_hit()
                 return ready
             self._record_cache_miss()
             started_at = time.monotonic()
             try:
-                return await self._prepare_locked(
+                if binding is not None:
+                    # pip may leave downloads even when installation fails.
+                    self._track_release(binding, expected)
+                ready = await self._prepare_locked(
                     artifact,
                     digest=digest,
                     expected=expected,
                     requirements=requirements,
                     installer=installer,
+                    package_cache_scope=package_cache_scope,
                 )
+                if binding is not None:
+                    self._bind(binding, expected)
+                return ready
             except BaseException:
                 if self.metrics is not None:
                     self.metrics.dependency_prepare_failures_total += 1
@@ -198,6 +244,46 @@ class PluginDependencyEnvironmentStore:
                 if self.metrics is not None:
                     self.metrics.dependency_prepare_seconds_total += elapsed
                     self.metrics.dependency_prepare_seconds_last = elapsed
+
+    def _bindings_path(self, artifact: PluginArtifact) -> pathlib.Path:
+        # Group only this plugin's release history for last-install cleanup.
+        identity = json.dumps([artifact.plugin_author, artifact.plugin_name]).encode()
+        return (
+            self.base_path
+            / "environments"
+            / "bindings"
+            / hashlib.sha256(identity).hexdigest()
+        )
+
+    @staticmethod
+    def _track_release(binding: pathlib.Path, metadata: dict[str, object]) -> None:
+        # Keep ownership independent of artifact pointers. A later release
+        # can replace a pointer, and several trees can use the same pip cache.
+        binding.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        (binding.parent / f"pip.{metadata['package_cache_scope']}").touch()
+        (binding.parent / f"tree.{metadata['digest']}").touch()
+
+    @staticmethod
+    def _bind(path: pathlib.Path, metadata: dict[str, object]) -> None:
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+            f.write(str(metadata["package_cache_scope"]).encode("ascii"))
+        os.replace(f.name, path)
+
+    def release_paths(self, artifact: PluginArtifact) -> set[pathlib.Path]:
+        """Return the plugin's release history for last-install tombstoning."""
+        bindings = self._bindings_path(artifact)
+        if not bindings.is_dir():
+            return set()
+        paths = {bindings}
+        for entry in bindings.iterdir():
+            kind, _, digest = entry.name.partition(".")
+            if not _SHA256_PATTERN.fullmatch(digest):
+                continue
+            if kind == "tree":
+                paths.add(self.environments_path / digest)
+            elif kind == "pip":
+                paths.add(self.base_path / "pip-cache" / digest)
+        return paths
 
     def _record_cache_hit(self) -> None:
         if self.metrics is not None:
@@ -226,8 +312,23 @@ class PluginDependencyEnvironmentStore:
             return None
         if not isinstance(metadata, dict) or metadata.get("digest") != digest:
             return None
-        if expected is not None and metadata != expected:
-            return None
+        if expected is not None:
+            if "package_cache_scope" in expected:
+                # On disk the artifact digest identifies the first publisher.
+                # Bind the returned handle to the requesting verified artifact
+                # only after matching the complete dependency identity.
+                if not _SHA256_PATTERN.fullmatch(
+                    str(metadata.get("artifact_digest", ""))
+                ):
+                    return None
+                if metadata != {
+                    **expected,
+                    "artifact_digest": metadata["artifact_digest"],
+                }:
+                    return None
+                metadata = expected
+            elif metadata != expected:
+                return None
         if not site_packages_path.is_dir():
             return None
         if root_mode & 0o222 or site_mode & 0o222:
@@ -252,6 +353,7 @@ class PluginDependencyEnvironmentStore:
         expected: dict[str, object],
         requirements: Sequence[str],
         installer: DependencyInstaller,
+        package_cache_scope: str | None,
     ) -> PluginDependencyEnvironment:
         def create_staging() -> DependencyEnvironmentStaging:
             self.environments_path.mkdir(
@@ -271,6 +373,11 @@ class PluginDependencyEnvironmentStore:
                 scratch_path=temporary_root / ".scratch",
                 jail_root_path=temporary_root / ".scratch" / "root",
                 tmp_path=temporary_root / ".scratch" / "tmp",
+                pip_cache_path=(
+                    self.base_path / "pip-cache" / package_cache_scope
+                    if package_cache_scope is not None
+                    else None
+                ),
             )
             try:
                 staging.site_packages_path.mkdir(mode=0o700)
@@ -558,36 +665,32 @@ class PluginDependencyEnvironmentStore:
             os.close(descriptor)
 
     @staticmethod
-    def _environment_digest(
-        artifact_digest: str,
-        requirements_digest: str,
-        runtime_fingerprint: str,
-    ) -> str:
-        payload = {
-            "artifact_digest": artifact_digest,
-            "requirements_digest": requirements_digest,
-            "runtime_fingerprint": runtime_fingerprint,
-            "schema_version": _ENVIRONMENT_SCHEMA_VERSION,
-        }
-        encoded = json.dumps(
-            payload,
-            sort_keys=True,
-            separators=(",", ":"),
-        ).encode("utf-8")
-        return hashlib.sha256(encoded).hexdigest()
-
-    @staticmethod
     def _metadata(
         *,
-        digest: str,
         artifact_digest: str,
         requirements_digest: str,
         runtime_fingerprint: str,
+        package_cache_scope: str | None = None,
     ) -> dict[str, object]:
-        return {
-            "artifact_digest": artifact_digest,
-            "digest": digest,
+        identity: dict[str, object] = {
             "requirements_digest": requirements_digest,
             "runtime_fingerprint": runtime_fingerprint,
-            "schema_version": _ENVIRONMENT_SCHEMA_VERSION,
+        }
+        if package_cache_scope is None:
+            identity.update(
+                schema_version=_ENVIRONMENT_SCHEMA_VERSION,
+                artifact_digest=artifact_digest,
+            )
+        else:
+            identity.update(
+                schema_version=_RELEASE_CACHE_SCHEMA_VERSION,
+                package_cache_scope=package_cache_scope,
+            )
+        encoded = json.dumps(identity, sort_keys=True, separators=(",", ":")).encode(
+            "utf-8"
+        )
+        return {
+            **identity,
+            "digest": hashlib.sha256(encoded).hexdigest(),
+            "artifact_digest": artifact_digest,
         }

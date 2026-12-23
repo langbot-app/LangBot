@@ -20,9 +20,11 @@ from langbot_plugin.entities.io.context import (
 )
 from langbot_plugin.runtime.context import RuntimeContext
 from langbot_plugin.runtime.io.handlers.plugin import PluginConnectionHandler
+from langbot_plugin.runtime.plugin import worker_launcher
 from langbot_plugin.runtime.plugin.artifact import PluginArtifactStore
 from langbot_plugin.runtime.plugin.dependency_environment import (
     PluginDependencyEnvironment,
+    PluginDependencyEnvironmentStore,
 )
 from langbot_plugin.runtime.plugin.mgr import PluginManager
 from langbot_plugin.runtime.plugin.worker_launcher import (
@@ -125,6 +127,70 @@ def _launcher():
         "oss_dev",
     )
     return launcher
+
+
+@pytest.mark.asyncio
+async def test_offline_replay_preserves_running_worker_across_host_updates(
+    tmp_path, monkeypatch
+):
+    binding, _ = _binding_and_spec(tmp_path)
+    launcher = _launcher()
+    context = RuntimeContext()
+    context.bind_runtime(
+        RuntimeIdentity(instance_uuid=binding.instance_uuid, runtime_id="test"),
+        launcher.policy,
+    )
+    context.control_handler = AsyncMock()
+    context.control_handler.call_action.return_value = dict(
+        enabled=True, priority=1, plugin_config={}
+    )
+    manager = context.plugin_mgr = PluginManager(context)
+    manager.worker_launcher = launcher
+    manager.artifact_store = PluginArtifactStore(tmp_path / "plugin-runtime")
+    monkeypatch.setenv("LANGBOT_PLUGIN_PYPI_INDEX_URL", "https://mirror.invalid/simple")
+    try:
+        await manager.apply_plugin_installation(binding)
+        runtime = manager.installation_runtimes[binding]
+        await asyncio.wait_for(runtime.ready_event.wait(), 15)
+        process = runtime.plugin_handler.stdio_process
+        original = runtime.dependency_environment
+        offline = AsyncMock(side_effect=AssertionError("unexpected reinstall"))
+        monkeypatch.setattr(launcher, "_install_dependency_environment_direct", offline)
+        markers = worker_launcher.default_environment()
+        for change in (
+            "platform_release",
+            "platform_version",
+            "python_full_version",
+            "index",
+            "pip",
+        ):
+            with monkeypatch.context() as patch:
+                if change == "index":
+                    patch.setenv(
+                        "LANGBOT_PLUGIN_PYPI_INDEX_URL",
+                        "https://mirror.invalid/simple/",
+                    )
+                elif change == "pip":
+                    patch.setattr(
+                        launcher, "_direct_installer_identity", lambda: ("pip", "99.0")
+                    )
+                else:
+                    patch.setattr(
+                        worker_launcher,
+                        "default_environment",
+                        lambda: {**markers, change: "updated"},
+                    )
+                manager.dependency_environment_store = PluginDependencyEnvironmentStore(
+                    manager.artifact_store.base_path
+                )
+                result = await manager.apply_plugin_installation(binding)
+                offline.assert_not_awaited()
+                assert result["state"] == "running", change
+                assert runtime.dependency_environment == original
+                assert runtime.plugin_handler.stdio_process is process
+                assert process.returncode is None
+    finally:
+        await manager.shutdown_all_plugins()
 
 
 @pytest.mark.asyncio
