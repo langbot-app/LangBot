@@ -3,6 +3,7 @@
 from contextlib import ExitStack, suppress
 from hashlib import file_digest
 from html import escape
+import logging
 import os
 from pathlib import Path
 import signal
@@ -14,6 +15,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from tools.base.observations import read_endpoint_snapshot
 
 ROOT = Path(__file__).resolve().parents[2]
+logger = logging.getLogger(__name__)
 # The Runtime CLI does not expose a bind address. Restrict both of its
 # listeners in the explicitly local Host lane without changing Runtime defaults.
 HOST_RUNTIME = """
@@ -101,29 +103,43 @@ def ready(url, processes, timeout=120, *, predicate=None):
     raise RuntimeError(f'Service did not become ready: {url}')
 
 
-def _cleanup_process_group(pid):
+def _cleanup_process_group(pid, grace):
     """Remove children left behind after the process-group leader exits."""
-    try:
-        os.killpg(pid, signal.SIGTERM)
-    except ProcessLookupError:
-        return
     with suppress(ProcessLookupError):
+        os.killpg(pid, signal.SIGTERM)
+        deadline = time.monotonic() + grace
+        while time.monotonic() < deadline:
+            os.killpg(pid, 0)
+            time.sleep(0.05)
+        logger.warning('Killing remaining members of owned process group %s', pid)
         os.killpg(pid, signal.SIGKILL)
 
 
-def _stop_owned_process(process, timeout):
-    """Stop a service gracefully, then clean up its owned process group."""
-    if process.poll() is None:
+def stop_owned_process(process, timeout, *, abrupt=False, group_grace=0) -> bool:
+    """Let the leader close its stdio peers before signalling any surviving children.
+
+    POSIX callers must start a private session. Its group ID remains the original
+    PID even after the leader exits. Return False if the leader was force-stopped
+    after a timeout or as part of an explicit crash.
+    """
+    if not abrupt and process.poll() is None:
         with suppress(ProcessLookupError):
             process.terminate()
         try:
             process.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
-            with suppress(ProcessLookupError):
+            logger.warning('Process %s did not exit in %ss, forcing shutdown', process.pid, timeout)
+            abrupt = True
+    if abrupt:
+        with suppress(ProcessLookupError):
+            if os.name == 'nt':
+                process.kill()
+            else:
                 os.killpg(process.pid, signal.SIGKILL)
-            process.wait()
-            return
-    _cleanup_process_group(process.pid)
+        process.wait(timeout=5)
+    elif os.name != 'nt':
+        _cleanup_process_group(process.pid, group_grace)
+    return not abrupt
 
 
 def allocate_ports(names=('core', 'runtime', 'debug', 'box', 'mock', 'mock_box', 'mock_rag')):
@@ -217,12 +233,14 @@ class OwnedProcesses:
 
     def restart(self, name, timeout):
         process, command = self.services[name]
-        _stop_owned_process(process, min(self.stop_timeout, timeout))
+        stop_owned_process(process, min(self.stop_timeout, timeout))
         self.processes.remove(process)
         return self.start(name, command)
 
     def close(self):
-        for process in reversed(self.processes):
-            _stop_owned_process(process, self.stop_timeout)
-        for log in self.logs:
-            log.close()
+        # A failed wait must not strand sibling services or their logs.
+        with ExitStack() as cleanup:
+            for log in self.logs:
+                cleanup.callback(log.close)
+            for process in self.processes:
+                cleanup.callback(stop_owned_process, process, self.stop_timeout)

@@ -22,6 +22,8 @@ _WORKSPACE_ALEMBIC_REVISION = '0009_workspace_tenancy'
 
 WAL_RETAIN_BYTES = 64 * 1024 * 1024
 BUSY_TIMEOUT_MS = 30_000
+# Preserve the default queue's concurrency ceiling (5 pooled + 10 overflow).
+SQLITE_CONNECTION_LIMIT = 15
 
 
 def _configure_connection(dbapi_connection, _connection_record):
@@ -62,8 +64,14 @@ class SQLiteDatabaseManager(database.BaseDatabaseManager):
     async def initialize(self) -> None:
         config = self.ap.instance_config.data.get('database', {}).get('sqlite', {})
         db_file_path = config.get('path', 'data/langbot.db')
-        engine_url = f'sqlite+aiosqlite:///{db_file_path}'
-        self.engine = sqlalchemy_asyncio.create_async_engine(engine_url, pool_reset_on_return=None)
+        engine_url = sqlalchemy.engine.make_url(f'sqlite+aiosqlite:///{db_file_path}')
+        # Each aiosqlite connection owns a thread. Repeatedly discarding overflow
+        # workers leaves their freed pages resident in allocator arenas. Reuse
+        # workers on demand and leave the dialect's in-memory StaticPool alone.
+        options = {}
+        if issubclass(engine_url.get_dialect().get_pool_class(engine_url), sqlalchemy.pool.QueuePool):
+            options = {'pool_size': SQLITE_CONNECTION_LIMIT, 'max_overflow': 0}
+        self.engine = sqlalchemy_asyncio.create_async_engine(engine_url, pool_reset_on_return=None, **options)
         sqlalchemy.event.listen(self.engine.sync_engine, 'reset', _reset_sqlite_connection)
         perf_events.install(self.engine)
         mode = config.get('experimental_write_queue', 'split')

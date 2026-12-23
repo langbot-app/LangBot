@@ -315,6 +315,8 @@ class ChangeSelectionTests(unittest.TestCase):
             ),
             ('tools/runners/mock_llm.py', {'core', 'box', 'packaging'}, {'compatibility', 'frontend', 'docs'}),
             ('tools/ci_core_tests.py', ci_tool_lanes, {'production_image'}),
+            ('tools/ci_startup.py', ci_tool_lanes, {'production_image'}),
+            ('tools/ci_core_shards.py', ci_tool_lanes, {'production_image'}),
             ('tools/verify_junit.py', ci_tool_lanes, {'production_image'}),
             ('tools/check_ci_telemetry.py', ci_tool_lanes, {'production_image'}),
             ('tools/tests/test_ci_selection.py', ci_tool_lanes, {'production_image'}),

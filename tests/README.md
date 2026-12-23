@@ -463,12 +463,18 @@ Tests are automatically run on:
 - Push to PR branch
 - Push to master/develop branches
 
-Core requires Python 3.11.5 or later within Python 3. Daily runs test 3.11
-and 3.14. The standalone SDK tests 3.10 and 3.14. Shanghai Sundays, manual
-full runs and compatibility PRs include the intermediate versions as well.
+Core requires Python 3.11.5 or later within Python 3. Most Core PRs run affected
+tests on 3.12. Broad PRs split the full 3.12 run into three parallel jobs.
+Compatibility PRs also run smoke and security on 3.11, 3.13 and 3.14. Python
+dependency changes and unavailable diffs keep full cross-version testing.
+Daily and manual full runs test all four versions. The standalone SDK tests
+3.10 and 3.14 daily, adding intermediate versions on Shanghai Sundays,
+manual full runs and compatibility PRs.
 See the [acceptance matrix](../dev-docs/CROSS_COMPONENT_TESTING.md).
-Startup E2E and Box integration tests run as separate Python 3.12 jobs because
-they exercise process/container behavior instead of pure Python compatibility.
+Startup E2E and Box integration run on Python 3.12. Broad PRs run browser and
+backend startup tests in parallel. The five real-clock telemetry and permission
+scenarios run on related changes, on missing diffs and on every full Daily or
+manual run. Frontend-only PRs keep the single real browser journey.
 Frontend Playwright smoke tests run in `.github/workflows/frontend-tests.yml`.
 
 ## Adding New Tests
