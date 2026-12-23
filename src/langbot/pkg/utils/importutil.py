@@ -9,12 +9,16 @@ from . import bounded_executor
 T = typing.TypeVar('T')
 
 
-async def import_off_loop(load: typing.Callable[..., T], *args: typing.Any) -> T:
+async def import_off_loop(load: typing.Callable[..., T], *args: typing.Any, wait_for_worker: bool = True) -> T:
     """Run a slow import in a worker thread so the running event loop stays responsive.
 
     SDKs such as lark_oapi keep whichever loop is current while they are imported
     and schedule their receive and reconnect tasks on it later. The worker thread
     therefore uses the caller's loop as its current loop during the import.
+
+    The import serves every Workspace, so it waits for a free worker instead of failing.
+    With ``wait_for_worker=False`` it raises BlockingWorkCapacityError instead, for a caller
+    that has to check whether it still needs the import before it tries again.
     """
     loop = asyncio.get_running_loop()
 
@@ -25,12 +29,13 @@ async def import_off_loop(load: typing.Callable[..., T], *args: typing.Any) -> T
         finally:
             asyncio.set_event_loop(None)
 
-    # The import serves every Workspace, so it waits for a free worker instead of failing.
     while True:
         try:
             with bounded_executor.blocking_work_scope('system:platform-import'):
                 return await asyncio.to_thread(run)
         except bounded_executor.BlockingWorkCapacityError:
+            if not wait_for_worker:
+                raise
             await asyncio.sleep(0.05)
 
 

@@ -55,7 +55,7 @@ from ..workspace.errors import WorkspaceInvariantError
 from .logger import EventLogger
 from ..plugin.message_received import message_received_event
 from ..message_policy import schema as policy_schema
-from ..utils import constants, importutil
+from ..utils import bounded_executor, constants, importutil
 from .adapter_names import canonical_adapter_name
 from .command_registration import PlatformCommandEvent, PlatformCommandRegistrar
 
@@ -3635,11 +3635,11 @@ class PlatformManager:
         self._scope_generations[scope] = context.placement_generation
 
     async def prepare_adapter(self, adapter: str) -> bool:
-        """Return whether ``adapter`` is imported, after waiting for at most one import.
+        """Return whether ``adapter`` is imported, after waiting for at most one attempt.
 
         The first import of a platform SDK takes seconds, so it runs in a worker thread,
-        one SDK at a time. After a wait the result is False: the caller should check that
-        it still needs the adapter before it asks again.
+        one SDK at a time. An attempt also ends if no worker is free. After a wait the result
+        is False: the caller should check that it still needs the adapter before it asks again.
         """
         adapter = canonical_adapter_name(adapter)
         if adapter in self.adapter_dict or self._stopping:
@@ -3656,7 +3656,10 @@ class PlatformManager:
         return False
 
     async def _import_cold_adapter(self, adapter: str) -> None:
-        await importutil.import_off_loop(self._get_adapter_class, adapter)
+        try:
+            await importutil.import_off_loop(self._get_adapter_class, adapter, wait_for_worker=False)
+        except bounded_executor.BlockingWorkCapacityError:
+            await asyncio.sleep(0.05)
 
     def _adapter_import_done(self, task: asyncio.Task[None]) -> None:
         self._adapter_import = None
