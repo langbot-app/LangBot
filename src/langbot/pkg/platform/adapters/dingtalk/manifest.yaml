@@ -62,7 +62,7 @@ spec:
       type: boolean
       required: false
       default: true
-    - name: card_template_id
+    - name: reply_card_template_id
       show_if:
         field: markdown_card
         operator: eq

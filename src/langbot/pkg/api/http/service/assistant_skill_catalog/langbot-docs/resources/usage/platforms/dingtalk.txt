@@ -37,7 +37,7 @@ The import entry is inside the card editor, not on the template list page. Impor
 The sample template shows reasoning and the answer in separate regions: the reasoning region is expanded while streaming and collapsed once the reply is complete. Whether reasoning is kept is still controlled by the pipeline setting.
 
 ### Template variables
-LangBot writes these variables on every card update; bind the ones you need when building your own template. Templates published for 4.11.4 and earlier use the same variables, so entering the old template ID again is enough.
+LangBot writes these variables on every card update; bind the ones you need when building your own template. Templates published for 4.11.4 and earlier use the same variables, but an upgrade does not carry the old template setting over: enter the old template ID in this field to keep using it.
 | Variable | Content |
 | --- | --- |
 | `content` | The whole reply (Markdown). When reasoning is kept, it is separated by `think` markers |
@@ -66,7 +66,7 @@ A custom card template is optional; see "Use your own card template" above.
 
 ### Fill in Configuration Information
 Click `Credentials and Basic Information`, record `Client ID` and `Client Secret`, and enter these credentials in the LangBot adapter configuration.
-`markdown_card` (Use Card Replies) controls whether cards are used: on, the built-in card provides Markdown, streaming replies, and interactions; off, replies are plain text. `card_template_id` (Custom Reply Card Template ID) is optional; when set, ordinary replies use your template.
+`markdown_card` (Use Card Replies) controls whether cards are used: on, the built-in card provides Markdown, streaming replies, and interactions; off, replies are plain text. `reply_card_template_id` (Custom Reply Card Template ID) is optional; when set, ordinary replies use your template.
 Record the above configuration items and fill them in the LangBot bot configuration form
 **Start LangBot**.
 

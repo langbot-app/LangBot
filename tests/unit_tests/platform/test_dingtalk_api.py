@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from langbot.libs.dingtalk_api.a2ui import create_text_card_messages, update_text_card_messages
-from langbot.libs.dingtalk_api.api import DingTalkClient, resolve_card_template_id
+from langbot.libs.dingtalk_api.api import DingTalkClient
 
 
 def _client(http_client):
@@ -293,14 +293,6 @@ def test_open_retry_delay_resets_from_initial_value():
 def _template_response(status=200, payload=None):
     body = payload if payload is not None else {'success': True, 'result': {}}
     return type('Response', (), {'status_code': status, 'json': lambda self: body})()
-
-
-def test_resolve_card_template_id_ignores_blank_and_legacy_placeholder():
-    assert resolve_card_template_id({}) == ''
-    assert resolve_card_template_id({'card_template_id': None}) == ''
-    assert resolve_card_template_id({'card_template_id': '  '}) == ''
-    assert resolve_card_template_id({'card_template_id': '填写你的卡片template_id'}) == ''
-    assert resolve_card_template_id({'card_template_id': ' tpl.schema '}) == 'tpl.schema'
 
 
 @pytest.mark.asyncio

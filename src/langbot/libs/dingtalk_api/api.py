@@ -82,16 +82,6 @@ def is_stream_card_configured(config: dict) -> bool:
     return bool(config.get('markdown_card', True))
 
 
-def resolve_card_template_id(config: dict) -> str:
-    """Return the self-built reply card template ID, or '' for the built-in A2UI card."""
-    template_id = config.get('card_template_id')
-    if not isinstance(template_id, str):
-        return ''
-    template_id = template_id.strip()
-    # Manifests before 4.11.5 stored instructional placeholder text as the default.
-    return '' if template_id == '填写你的卡片template_id' else template_id
-
-
 def _stringify_card_param_map(card_param_map: Optional[dict]) -> dict:
     """DingTalk cardParamMap only accepts string values."""
     result = {}

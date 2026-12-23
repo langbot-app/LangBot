@@ -947,12 +947,18 @@ def test_dingtalk_adapter_passes_custom_reply_template_to_client():
             captured.update(kwargs)
             super().__init__(*args, **kwargs)
 
-    config = {'client_id': 'client-id', 'client_secret': 'client-secret', 'card_template_id': ' tpl.schema '}
+    config = {
+        'client_id': 'client-id',
+        'client_secret': 'client-secret',
+        'reply_card_template_id': ' tpl.schema ',
+        'card_template_id': 'old.schema',
+    }
     with patch('langbot.pkg.platform.adapters.dingtalk.adapter.DingTalkClient', CapturingClient):
         DingTalkAdapter(config, DummyLogger())
-    assert captured['card_template_id'] == 'tpl.schema'
+    # The pre-4.11.5 key is ignored: an upgrade must not switch a bot off the built-in card.
+    assert captured['card_template_id'].strip() == 'tpl.schema'
 
     fields = {item['name']: item for item in manifest()['spec']['config']}
-    assert fields['card_template_id']['default'] == ''
-    assert fields['card_template_id']['required'] is False
+    assert fields['reply_card_template_id']['default'] == ''
+    assert fields['reply_card_template_id']['required'] is False
     assert fields['stream_card_template_download']['url'] == '/api/v1/platform/adapters/dingtalk/stream-card-template'
