@@ -23,6 +23,8 @@ The message policy covers:
 
 Access-control entries can have optional notes. Notes are only labels and do not change matching; removing an entry in the WebUI also removes its note.
 
+`group_<chat id>` and `person_<chat id>` match that chat and every forum topic, private-chat topic, and linked channel comment thread in it. A reply in an ordinary group is the same session as the group. Telegram forum topics, topics in a private chat with a bot that has topic mode on, and identifiable channel comment threads keep `<chat id>#<thread id>` as the session id so replies and context stay in the thread. `group_<chat id>#<thread id>` or `person_<chat id>#<thread id>` matches only that thread. The list is either all whitelist or all blacklist, so a topic entry does not override the chat entry: to allow or block a single topic, list only that topic.
+
 Notes:
 
 - The policy applies only to incoming messages (`message.received`); other platform events are not affected.

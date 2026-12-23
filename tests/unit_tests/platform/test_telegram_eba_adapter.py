@@ -385,7 +385,8 @@ async def test_telegram_group_reply_session_and_access(group_adapter, group_repl
     runtime = MessagePolicyRuntime(SimpleNamespace(), policy)
     verdict = runtime.check_access('group', launcher, event.sender.id)
 
-    assert verdict.allowed == (thread is None), verdict.console_notice
+    # A group_<id> whitelist covers the group session and every #<thread> topic.
+    assert verdict.allowed, verdict.console_notice
     assert launcher == (-100123 if thread is None else '-100123#7')
 
 
