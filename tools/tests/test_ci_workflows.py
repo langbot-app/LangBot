@@ -1,6 +1,5 @@
 """Execute the CI shell commands that select and enforce source coverage."""
 
-from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -66,16 +65,14 @@ class CoverageWorkflowTests(unittest.TestCase):
                 values = dict(line.split('=', 1) for line in output.read_text().splitlines())
                 self.assertEqual(json.loads(values['versions']), expected)
 
-    def test_nightly_matrix_changes_at_shanghai_midnight_without_changing_pr_or_manual_runs(self):
+    def test_daily_and_manual_keep_four_versions_and_only_full_prs_shard(self):
         flags = ('CORE', 'CORE_FULL', 'SDK', 'COMPATIBILITY', 'PERSISTENCE', 'PERMISSIONS', 'BOX', 'FRONTEND')
         full = ['3.12', '3.11', '3.13', '3.14']
-        for event, nightly, compatibility, utc, expected in (
-            ('schedule', True, True, '2026-12-12T15:59:59Z', ['3.14', '3.11']),
-            ('schedule', True, True, '2026-12-12T16:00:00Z', ['3.14', '3.11', '3.12', '3.13']),
-            ('schedule', True, True, '2026-12-13T16:00:00Z', ['3.14', '3.11']),
-            ('workflow_dispatch', False, True, '2026-12-12T15:00:00Z', full),
-            ('pull_request', False, True, '2026-12-12T15:00:00Z', full),
-            ('pull_request', False, False, '2026-12-12T15:00:00Z', ['3.12']),
+        for event, nightly, compatibility, expected in (
+            ('schedule', True, True, ['3.14', '3.11', '3.12', '3.13']),
+            ('workflow_dispatch', False, True, full),
+            ('pull_request', False, True, full),
+            ('pull_request', False, False, ['3.12']),
         ):
             env = {
                 **dict.fromkeys(flags, 'true'),
@@ -84,25 +81,58 @@ class CoverageWorkflowTests(unittest.TestCase):
                 'COMPATIBILITY': json.dumps(compatibility),
                 'CHANGED_PATHS': '[]',
             }
-            with self.subTest(event=event, utc=utc, expected=expected), patch.dict(os.environ, env):
-                plan = build_plan(now=datetime.fromisoformat(utc))
+            with self.subTest(event=event, expected=expected), patch.dict(os.environ, env):
+                plan = build_plan()
                 self.assertEqual(plan['python_versions'], expected)
                 self.assertTrue(plan['full_unit'])
                 self.assertTrue(plan['runtime_contracts'])
+                self.assertEqual(plan['selection']['unit-shards'], event == 'pull_request')
+                self.assertFalse(plan['secondary_smoke'])
+                self.assertEqual(set(plan['selection']), set(JOBS['coverage']['needs']) - {'plan'})
+        for path, smoke in [('sdk/src/plugin.py', True), ('uv.lock', False), ('sdk/pyproject.toml', False)]:
+            with (
+                self.subTest(path=path),
+                patch.dict(
+                    os.environ,
+                    {
+                        **dict.fromkeys(flags, 'true'),
+                        'GITHUB_EVENT_NAME': 'pull_request',
+                        'CHANGED_PATHS': json.dumps([path]),
+                    },
+                ),
+            ):
+                self.assertEqual(build_plan()['secondary_smoke'], smoke)
+        with patch.dict(
+            os.environ,
+            {
+                **dict.fromkeys(flags, 'false'),
+                'CORE': 'true',
+                'GITHUB_EVENT_NAME': 'pull_request',
+                'CHANGED_PATHS': '["src/langbot/pkg/platform/adapter.py"]',
+            },
+        ):
+            focused = build_plan()
+            self.assertFalse(focused['selection']['unit-shards'])
+            self.assertEqual(focused['python_versions'], ['3.12'])
+            self.assertIn('tests/unit_tests/platform', focused['unit_targets'])
         self.assertEqual(
             JOBS['plan']['outputs']['primary_python'], '${{ fromJSON(steps.plan.outputs.python_versions)[0] }}'
         )
 
-    def test_each_python_version_runs_tests_once_with_coverage_only_on_full_primary(self):
+    def test_full_daily_and_compatibility_pr_smoke_only_on_secondary_versions(self):
         command = next(step['run'] for step in JOBS['test']['steps'] if step.get('name') == 'Run unit + smoke tests')
         cases = [
-            (version, primary, True, FULL[0])
-            for primary in ('3.12', '3.14')
+            (event, version, primary, True, FULL[0])
+            for event, primary in (('workflow_dispatch', '3.12'), ('schedule', '3.14'), ('pull_request', '3.12'))
             for version in ('3.11', '3.12', '3.13', '3.14')
+            if event != 'pull_request' or version != primary
         ]
-        cases.append(('3.12', '3.12', False, ['tests/smoke', 'tests/unit_tests/platform']))
-        for version, primary, full, targets in cases:
-            with self.subTest(version=version, primary=primary, full=full), tempfile.TemporaryDirectory() as directory:
+        cases.append(('pull_request', '3.12', '3.12', False, ['tests/smoke', 'tests/unit_tests/platform']))
+        for event, version, primary, full, targets in cases:
+            with (
+                self.subTest(event=event, version=version, primary=primary),
+                tempfile.TemporaryDirectory() as directory,
+            ):
                 capture = 'uv() { printf "%s\\n" "$*" >> commands.txt; }\n'
                 subprocess.run(
                     ['bash', '-eo', 'pipefail', '-c', capture + command],
@@ -111,6 +141,8 @@ class CoverageWorkflowTests(unittest.TestCase):
                         **os.environ,
                         'PATH': str(Path(sys.executable).parent) + os.pathsep + os.environ['PATH'],
                         'UNIT_TARGETS': json.dumps(targets),
+                        'GITHUB_EVENT_NAME': event,
+                        'SECONDARY_SMOKE': json.dumps(event == 'pull_request' and full),
                         'FULL_UNIT': json.dumps(full),
                         'PYTHON_VERSION': version,
                         'PRIMARY_PYTHON': primary,
@@ -120,7 +152,12 @@ class CoverageWorkflowTests(unittest.TestCase):
                 commands = (Path(directory) / 'commands.txt').read_text().splitlines()
                 self.assertEqual(len(commands), 1)
                 args = shlex.split(commands[0])
-                self.assertEqual(args[: 3 + len(targets)], ['run', '--no-sync', 'pytest', *targets])
+                expected = ['tests/smoke'] if event == 'pull_request' and version != primary else targets
+                if full and version == primary:
+                    expected = [*targets, 'tests/integration/plugin/test_tombstone.py']
+                self.assertEqual(args[3 : args.index('-m')], expected)
+                if event == 'pull_request' and version != primary:
+                    self.assertNotIn('tests/unit_tests', args)
                 self.assertEqual('--cov=langbot' in args, full and version == primary)
                 if full and version == primary:
                     self.assertTrue({'--cov-branch', '--cov-report=json', '--cov-report=xml'} <= set(args))
@@ -480,11 +517,11 @@ class CoverageWorkflowTests(unittest.TestCase):
             step['run'] for step in JOBS['coverage']['steps'] if step.get('name') == 'Verify required test jobs'
         )
         jobs = set(JOBS['coverage']['needs']) - {'plan'}
-        selection = {job: job in ('test', 'integration', 'api-contracts') for job in jobs}
+        selection = {job: job in ('unit-shards', 'test', 'integration', 'api-contracts') for job in jobs}
         cases = [(None, 'success', True)]
         cases.extend(
             (job, status, False)
-            for job in ('plan', 'test', 'api-contracts')
+            for job in ('plan', 'unit-shards', 'test', 'api-contracts')
             for status in ('failure', 'skipped', 'cancelled')
         )
         cases.extend(('postgres-contracts', status, False) for status in ('success', 'failure', 'cancelled'))

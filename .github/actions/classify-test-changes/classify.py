@@ -45,6 +45,7 @@ def under(path, *prefixes):
 
 
 CI_TOOL_PATHS = {
+    'tools/ci_core_shards.py',
     'tools/ci_core_tests.py',
     'tools/verify_junit.py',
     'tools/check_ci_telemetry.py',

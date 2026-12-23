@@ -1,7 +1,6 @@
 """Select changed Core suites and verify their CI evidence."""
 
 import argparse
-from datetime import datetime
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -9,7 +8,6 @@ import runpy
 import shlex
 import subprocess
 import sys
-from zoneinfo import ZoneInfo
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -98,6 +96,7 @@ INTEGRATION_AREAS = {
 }
 TEST_ROOTS = ('tests/unit_tests', 'tests/integration', 'tests/smoke', 'tests/e2e')
 FULL = (['tests/unit_tests', 'tests/smoke'], ['tests/integration'])
+PYTHON_INPUTS = {'pyproject.toml', 'uv.lock', 'sdk/pyproject.toml', 'sdk/uv.lock', '.python-version', 'pytest.ini'}
 SCHEDULED_TASK_PATHS = (
     'src/langbot/pkg/schedule/',
     'src/langbot/pkg/persistence/repositories/schedule.py',
@@ -195,7 +194,7 @@ def _enabled(key):
     return value == 'true'
 
 
-def build_plan(*, now=None):
+def build_plan():
     paths = json.loads(os.environ['CHANGED_PATHS'])
     if not isinstance(paths, list) or not all(isinstance(path, str) for path in paths):
         raise ValueError('Expected an array of changed paths')
@@ -232,6 +231,7 @@ def build_plan(*, now=None):
     )
     plan = {
         'test': unit,
+        'unit-shards': full_unit and os.environ.get('GITHUB_EVENT_NAME') == 'pull_request',
         'sqlalchemy-compat': flags['compatibility'] or flags['persistence'],
         'integration': unit and integration == FULL[1],
         'api-contracts': unit and os.environ.get('GITHUB_EVENT_NAME') == 'pull_request',
@@ -244,14 +244,13 @@ def build_plan(*, now=None):
     # The first interpreter owns coverage and the single-version Core/SDK checks.
     versions = ['3.12', '3.11', '3.13', '3.14'] if flags['compatibility'] else ['3.12']
     if os.environ.get('GITHUB_EVENT_NAME') == 'schedule' and os.environ.get('NIGHTLY_MATRIX') == 'true':
-        shanghai = ZoneInfo('Asia/Shanghai')
-        local_time = now.astimezone(shanghai) if now is not None else datetime.now(shanghai)
-        versions = ['3.14', '3.11']
-        if local_time.isoweekday() == 7:
-            versions.extend(['3.12', '3.13'])
+        # Every Daily owns the full cross-version regression moved out of PRs.
+        versions = ['3.14', '3.11', '3.12', '3.13']
     return {
         'selection': plan,
         'python_versions': versions,
+        # Preserve full matrix fallback on missing diffs or a changed Python environment.
+        'secondary_smoke': plan['unit-shards'] and bool(paths) and PYTHON_INPUTS.isdisjoint(paths),
         'full_unit': full_unit,
         'runtime_contracts': full_unit or any(flags[name] for name in ('sdk', 'permissions', 'box', 'persistence')),
         'full_e2e': full_e2e,

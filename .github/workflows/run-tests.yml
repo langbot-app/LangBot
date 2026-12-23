@@ -15,7 +15,7 @@ on:
         type: boolean
         default: false
       nightly_matrix:
-        description: Use the Daily Python matrix with full compatibility on Sundays in Shanghai
+        description: Run the full Daily Python matrix with coverage on 3.14
         type: boolean
         default: false
     secrets:
@@ -48,6 +48,7 @@ jobs:
       python_versions: ${{ steps.plan.outputs.python_versions }}
       primary_python: ${{ fromJSON(steps.plan.outputs.python_versions)[0] }}
       unit_targets: ${{ steps.plan.outputs.unit_targets }}
+      secondary_smoke: ${{ steps.plan.outputs.secondary_smoke }}
       integration_targets: ${{ steps.plan.outputs.integration_targets }}
       full_unit: ${{ steps.plan.outputs.full_unit }}
       runtime_contracts: ${{ steps.plan.outputs.runtime_contracts }}
@@ -75,36 +76,40 @@ jobs:
           NIGHTLY_MATRIX: ${{ inputs.nightly_matrix || false }}
         run: python3 tools/ci_core_tests.py plan
 
-  test:
-    name: Unit Tests
+  unit-shards:
+    name: Full Core (${{ needs.plan.outputs.primary_python }}, ${{ matrix.shard }})
     needs: plan
-    if: fromJSON(needs.plan.outputs.selection).test
+    if: fromJSON(needs.plan.outputs.selection)['unit-shards']
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ inputs.nightly_matrix && 40 || 25 }}
+    timeout-minutes: 25
     strategy:
       matrix:
-        python-version: ${{ fromJSON(needs.plan.outputs.python_versions) }}
+        shard: [api, runner, rest]
       fail-fast: false
     steps:
-      - name: Checkout code
+      - &unit-checkout
+        name: Checkout code
         uses: actions/checkout@v4
         with:
           persist-credentials: false
 
-      - name: Set up Python ${{ matrix.python-version }}
+      - name: Set up Python ${{ needs.plan.outputs.primary_python }}
         uses: actions/setup-python@v5
         with:
-          python-version: ${{ matrix.python-version }}
+          python-version: ${{ needs.plan.outputs.primary_python }}
 
-      - name: Install uv
+      - &unit-uv
+        name: Install uv
         uses: astral-sh/setup-uv@v4
         with:
           enable-cache: true
 
-      - name: Install locked dependencies
+      - &unit-install
+        name: Install locked dependencies
         run: uv sync --dev --frozen --extra opensandbox
 
-      - name: Verify SDK provenance
+      - &unit-sdk
+        name: Verify SDK provenance
         id: sdk
         run: |
           uv run --no-sync python - <<'PY' | tee sdk-source.txt
@@ -125,9 +130,60 @@ jobs:
           PY
           cat sdk-source.txt >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Run full Core shard
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: uv run --no-sync python -m tools.ci_core_shards "$SHARD" .qa/core
+
+      - name: Upload test manifest, JUnit and branch data
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: core-shard-${{ matrix.shard }}
+          path: .qa/core/core-shard-${{ matrix.shard }}/
+          include-hidden-files: true
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  test:
+    name: Unit Tests
+    needs: [plan, unit-shards]
+    # A skipped shard job is normal for focused PRs and Daily. Keep independent
+    # contract checks running when a selected shard fails.
+    if: ${{ !cancelled() && needs.plan.result == 'success' && fromJSON(needs.plan.outputs.selection).test }}
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.nightly_matrix && 40 || 25 }}
+    strategy:
+      matrix:
+        python-version: ${{ fromJSON(needs.plan.outputs.python_versions) }}
+      fail-fast: false
+    steps:
+      - *unit-checkout
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - *unit-uv
+      - *unit-install
+      - *unit-sdk
+
+      - name: Download Core shards
+        if: &combine-core fromJSON(needs.plan.outputs.selection)['unit-shards'] && matrix.python-version == needs.plan.outputs.primary_python
+        uses: actions/download-artifact@v4
+        with:
+          pattern: core-shard-*
+          path: .qa/core
+
+      - name: Verify Core shards and combine coverage
+        if: *combine-core
+        run: uv run --no-sync python -m tools.ci_core_shards combine .qa/core
+
       - name: Run unit + smoke tests
+        if: ${{ !fromJSON(needs.plan.outputs.selection)['unit-shards'] || matrix.python-version != needs.plan.outputs.primary_python }}
         env:
           UNIT_TARGETS: ${{ needs.plan.outputs.unit_targets }}
+          SECONDARY_SMOKE: ${{ needs.plan.outputs.secondary_smoke }}
           FULL_UNIT: ${{ needs.plan.outputs.full_unit }}
           PYTHON_VERSION: ${{ matrix.python-version }}
           PRIMARY_PYTHON: ${{ needs.plan.outputs.primary_python }}
@@ -135,7 +191,11 @@ jobs:
           mapfile -d '' -t targets < <(python -c 'import json,os,sys; sys.stdout.write("".join(p + chr(0) for p in json.loads(os.environ["UNIT_TARGETS"])))')
           test "${#targets[@]}" -gt 0
           args=()
-          if [[ "$FULL_UNIT" == 'true' && "$PYTHON_VERSION" == "$PRIMARY_PYTHON" ]]; then
+          if [[ "$SECONDARY_SMOKE" == true && "$PYTHON_VERSION" != "$PRIMARY_PYTHON" ]]; then
+            # Compatibility PRs still install the locked environment, verify
+            # the in-tree SDK and run smoke and required security on every version.
+            targets=(tests/smoke)
+          elif [[ "$FULL_UNIT" == 'true' && "$PYTHON_VERSION" == "$PRIMARY_PYTHON" ]]; then
             # Include the local restore interleavings in the uploaded coverage.
             # The PostgreSQL lane separately requires the entire file without skips.
             targets+=(tests/integration/plugin/test_tombstone.py)
@@ -784,7 +844,7 @@ jobs:
     name: Coverage Gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [plan, test, integration, api-contracts, postgres-contracts, scheduled-tasks-contracts, sqlalchemy-compat, e2e, local-agent-contracts, box-integration]
+    needs: [plan, unit-shards, test, integration, api-contracts, postgres-contracts, scheduled-tasks-contracts, sqlalchemy-compat, e2e, local-agent-contracts, box-integration]
     if: always()
 
     steps:
