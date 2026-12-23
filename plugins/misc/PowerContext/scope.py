@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import hashlib
+import re
 from typing import Any
 
 
@@ -14,6 +15,17 @@ class LangBotIdentity:
     session_name: str
     sender_id: str = ""
     sender_name: str = ""
+
+
+class UnboundProject(LookupError):
+    """No project memory has been written in this scope."""
+
+
+def project_key(context: Any) -> dict[str, str]:
+    scope = getattr(context, "project_scope_id", "")
+    if not isinstance(scope, str) or not re.fullmatch(r"project-[0-9a-f]{64}", scope):
+        raise ValueError("Missing or invalid Host project_scope_id.")
+    return {"integration": "langbot", "kind": "project", "external_id": scope}
 
 
 def session_name_from_session(session: Any) -> str:

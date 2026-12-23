@@ -3,9 +3,9 @@ import {
   AlertCircle,
   CheckCircle2,
   ChevronDown,
-  ChevronRight,
   Cloud,
   Container,
+  ExternalLink,
   HelpCircle,
   Loader2,
   Play,
@@ -15,10 +15,17 @@ import {
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import {
   Tooltip,
   TooltipContent,
@@ -31,12 +38,21 @@ import type {
   WorkspaceLimits,
   WorkspaceSandboxSettings,
 } from '@/app/infra/entities/workspace';
-import { backendClient } from '@/app/infra/http';
-import { PanelBody } from '@/app/home/components/settings-dialog/panel-layout';
+import { backendClient, systemInfo } from '@/app/infra/http';
+import {
+  PanelBody,
+  SettingRow,
+  SettingsGroup,
+} from '@/app/home/components/settings-dialog/panel-layout';
 
 interface ExecutionEnvironmentPanelProps {
   active: boolean;
 }
+
+type SandboxBackend = WorkspaceSandboxSettings['backends'][number];
+type PlatformSandbox = NonNullable<
+  WorkspaceSandboxSettings['platform_sandbox']
+>;
 
 const PER_SANDBOX_LIMIT_FIELDS = [
   'cpus',
@@ -65,22 +81,122 @@ const SANDBOX_LABELS: Record<string, string> = {
   docker: 'Docker',
   e2b: 'E2B',
   nsjail: 'nsjail',
+  opensandbox: 'OpenSandbox',
 };
+
+const E2B_FIELDS = [
+  {
+    key: 'api_url',
+    id: 'e2b-api-url',
+    type: 'url',
+    label: 'apiUrl',
+    hint: 'apiUrl',
+  },
+  {
+    key: 'sandbox_url',
+    id: 'e2b-sandbox-url',
+    type: 'url',
+    label: 'sandboxUrl',
+    hint: 'sandboxUrl',
+  },
+  {
+    key: 'api_key',
+    id: 'e2b-api-key',
+    type: 'password',
+    label: null,
+    hint: 'apiKey',
+  },
+  {
+    key: 'template',
+    id: 'e2b-template',
+    type: 'text',
+    label: 'template',
+    hint: 'template',
+  },
+] as const;
 
 const DEFAULT_E2B_API_URL = 'https://api.e2b.app';
 const DEFAULT_E2B_SANDBOX_URL = 'https://sandbox.e2b.app';
+const CREDITS_PER_DISPLAY_CREDIT = 5000;
 
-function renderBackendIcon(name: string) {
+/** Backends the deployment policy forbids are not choices, so they are not shown. */
+function visibleBackends(
+  settings: Pick<WorkspaceSandboxSettings, 'backends'> &
+    Partial<Pick<WorkspaceSandboxSettings, 'platform_sandbox'>>,
+) {
+  const platformBackend = settings.platform_sandbox?.backend;
+  return settings.backends
+    .filter((item) => item.reason !== 'policy_restricted')
+    .sort(
+      (a, b) =>
+        Number(b.name === platformBackend) - Number(a.name === platformBackend),
+    );
+}
+
+function BackendIcon({ name }: { name: string }) {
   switch (name) {
-    case 'docker':
-      return <Container className="size-4 shrink-0" />;
     case 'nsjail':
-      return <Shield className="size-4 shrink-0" />;
+      return <Shield className="size-4" />;
     case 'e2b':
-      return <Cloud className="size-4 shrink-0" />;
+    case 'opensandbox':
+      return <Cloud className="size-4" />;
     default:
-      return <Container className="size-4 shrink-0" />;
+      return <Container className="size-4" />;
   }
+}
+
+function PlatformBilling({ ps }: { ps: PlatformSandbox }) {
+  const { t } = useTranslation();
+  const memoryMb = Math.max(
+    256,
+    Math.round(ps.default_cpus * ps.memory_mb_per_vcpu),
+  );
+  const gib = memoryMb / 1024;
+  const rate =
+    (ps.default_cpus * ps.credits_per_vcpu_second +
+      gib * ps.credits_per_gib_second) /
+    CREDITS_PER_DISPLAY_CREDIT;
+  const minBalance = ps.min_balance_credits / CREDITS_PER_DISPLAY_CREDIT;
+  const notice = ps.display_notice?.trim() || '';
+  const rulesUrl = ps.billing_rules_url?.trim() || '';
+  const safeRulesUrl =
+    rulesUrl.startsWith('https://') || rulesUrl.startsWith('http://')
+      ? rulesUrl
+      : '';
+  return (
+    <SettingsGroup title={t('workspaceSandbox.billingTitle')}>
+      <SettingRow
+        label={t('workspaceSandbox.e2bModes.platformSummary', {
+          cpus: ps.default_cpus,
+          gib: Number(gib.toFixed(3)),
+          perSec: Number(rate.toPrecision(6)),
+          perHour: (rate * 3600).toFixed(2),
+        })}
+        description={
+          <>
+            <p>
+              {t(
+                ps.backend === 'opensandbox'
+                  ? 'workspaceSandbox.e2bModes.openSandboxPolicy'
+                  : 'workspaceSandbox.e2bModes.platformPolicy',
+                { minSeconds: ps.min_charge_seconds, minBalance },
+              )}
+            </p>
+            {notice && <p>{notice}</p>}
+          </>
+        }
+      >
+        {safeRulesUrl && (
+          <Button variant="link" size="sm" className="h-auto p-0" asChild>
+            <a href={safeRulesUrl} target="_blank" rel="noopener noreferrer">
+              {t('workspaceSandbox.e2bModes.billingRulesLink')}
+              <ExternalLink className="size-3" />
+            </a>
+          </Button>
+        )}
+      </SettingRow>
+    </SettingsGroup>
+  );
 }
 
 export default function ExecutionEnvironmentPanel({
@@ -91,15 +207,22 @@ export default function ExecutionEnvironmentPanel({
     null,
   );
   const [sandbox, setSandbox] = useState<WorkspaceSandboxSettings | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [checkFailed, setCheckFailed] = useState(false);
   const [savingSandbox, setSavingSandbox] = useState(false);
   const [checkingSandbox, setCheckingSandbox] = useState(false);
   const [testingE2b, setTestingE2b] = useState(false);
   const [limitsExpanded, setLimitsExpanded] = useState(false);
   const [draftBackend, setDraftBackend] = useState('');
-  const [detectedBackends, setDetectedBackends] = useState<
-    WorkspaceSandboxSettings['backends']
-  >([]);
+  const [detection, setDetection] = useState<
+    Pick<WorkspaceSandboxSettings, 'enabled' | 'backends'>
+  >({ enabled: false, backends: [] });
+  const detectedBackends = sandbox
+    ? visibleBackends({
+        ...detection,
+        platform_sandbox: sandbox.platform_sandbox,
+      })
+    : [];
   const [e2bDraft, setE2bDraft] = useState<E2BConfigInput>({
     api_url: DEFAULT_E2B_API_URL,
     sandbox_url: DEFAULT_E2B_SANDBOX_URL,
@@ -129,15 +252,19 @@ export default function ExecutionEnvironmentPanel({
 
   const resetSandboxDraft = useCallback(
     (settings: WorkspaceSandboxSettings) => {
+      const choices = visibleBackends(settings);
       setLimitDraft(
         Object.fromEntries(
           LIMIT_FIELDS.map((key) => [key, getBaselineLimitText(settings, key)]),
         ),
       );
       setDraftBackend(
-        settings.effective_backend || settings.backends[0]?.name || '',
+        choices.some((item) => item.name === settings.effective_backend)
+          ? settings.effective_backend || ''
+          : choices[0]?.name || '',
       );
-      setDetectedBackends(settings.backends);
+      setDetection(settings);
+      setCheckFailed(false);
       setE2bDraft({
         api_url: settings.e2b?.api_url || DEFAULT_E2B_API_URL,
         sandbox_url: settings.e2b?.sandbox_url || DEFAULT_E2B_SANDBOX_URL,
@@ -154,22 +281,26 @@ export default function ExecutionEnvironmentPanel({
     [getBaselineLimitText],
   );
 
-  const loadEnvironment = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [current, sandboxSettings] = await Promise.all([
-        backendClient.getCurrentWorkspace(),
-        backendClient.getWorkspaceSandbox(),
-      ]);
-      setWorkspaceInfo(current);
-      setSandbox(sandboxSettings);
-      resetSandboxDraft(sandboxSettings);
-    } catch {
-      toast.error(t('workspaceSandbox.loadFailed'));
-    } finally {
-      setLoading(false);
-    }
-  }, [t, resetSandboxDraft]);
+  const loadEnvironment = useCallback(
+    async (refresh = false) => {
+      setLoading(true);
+      try {
+        const [current, sandboxSettings] = await Promise.all([
+          backendClient.getCurrentWorkspace(),
+          backendClient.getWorkspaceSandbox(refresh),
+        ]);
+        setWorkspaceInfo(current);
+        setSandbox(sandboxSettings);
+        resetSandboxDraft(sandboxSettings);
+      } catch {
+        setSandbox(null);
+        setCheckFailed(true);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [resetSandboxDraft],
+  );
 
   useEffect(() => {
     if (active) void loadEnvironment();
@@ -184,8 +315,11 @@ export default function ExecutionEnvironmentPanel({
   const selectedEnvironment = detectedBackends.find(
     (item) => item.name === draftBackend,
   );
+  // Fields the backend or deployment policy does not let a Workspace change
+  // are hidden rather than shown disabled.
   const limitSupported = (key: keyof WorkspaceLimits) =>
     Boolean(selectedEnvironment?.limit_capabilities?.[key]);
+  const editableLimitFields = LIMIT_FIELDS.filter(limitSupported);
 
   const getEffectiveMax = (key: keyof WorkspaceLimits): number | undefined => {
     const cap = sandbox?.limit_caps?.[key];
@@ -196,9 +330,9 @@ export default function ExecutionEnvironmentPanel({
     return cap ?? protocolMax;
   };
 
-  const invalidLimits = LIMIT_FIELDS.some((key) => {
+  const invalidLimits = editableLimitFields.some((key) => {
     const text = limitDraft[key] || '';
-    if (!limitSupported(key) || !text) return false;
+    if (!text) return false;
     const value = Number(text);
     const maxAllowed = getEffectiveMax(key);
     return (
@@ -209,8 +343,7 @@ export default function ExecutionEnvironmentPanel({
     );
   });
 
-  const limitsDirty = LIMIT_FIELDS.some((key) => {
-    if (!limitSupported(key)) return false;
+  const limitsDirty = editableLimitFields.some((key) => {
     const current = (limitDraft[key] || '').trim();
     const baseline = getBaselineLimitText(sandbox, key).trim();
     if (current === baseline) return false;
@@ -220,11 +353,20 @@ export default function ExecutionEnvironmentPanel({
     return true;
   });
 
+  const platform = sandbox?.platform_sandbox;
+  const cloud = systemInfo.deployment_mode === 'cloud';
   const switchingBackend =
     Boolean(draftBackend) &&
-    draftBackend !== (sandbox?.effective_backend || '');
+    (draftBackend !== (sandbox?.effective_backend || '') ||
+      (platform?.backend === draftBackend &&
+        platform.requires_confirmation === true));
 
-  const e2bDirty =
+  // On Cloud an E2B choice is always the Workspace's own account; the
+  // platform-metered sandbox is a separate backend.
+  const targetSource =
+    draftBackend === 'e2b' && platform ? ('workspace' as const) : undefined;
+
+  const e2bFieldsDirty =
     draftBackend === 'e2b' &&
     (e2bDraft.api_url !== (sandbox?.e2b?.api_url || DEFAULT_E2B_API_URL) ||
       e2bDraft.sandbox_url !==
@@ -232,7 +374,13 @@ export default function ExecutionEnvironmentPanel({
       e2bDraft.template !== (sandbox?.e2b?.template || 'base') ||
       Boolean(e2bDraft.api_key));
 
-  const sandboxDirty = limitsDirty || switchingBackend || e2bDirty;
+  const e2bPayload =
+    draftBackend === 'e2b' &&
+    (e2bFieldsDirty || !sandbox?.e2b?.api_key_configured)
+      ? e2bDraft
+      : undefined;
+
+  const sandboxDirty = limitsDirty || switchingBackend || e2bFieldsDirty;
 
   const e2bMissingKey =
     draftBackend === 'e2b' &&
@@ -250,74 +398,50 @@ export default function ExecutionEnvironmentPanel({
       : selectedEnvironment?.available === false;
 
   const busy = loading || savingSandbox || checkingSandbox || testingE2b;
+  const e2bInputsDisabled =
+    savingSandbox || checkingSandbox || testingE2b || !canUpdate;
 
-  const limitSummaryParts = useMemo(() => {
-    const parts: string[] = [];
+  const limitSummary = useMemo(() => {
     const readVal = (key: keyof WorkspaceLimits) =>
       (limitDraft[key] || '').trim();
-    if (limitSupported('cpus') && readVal('cpus')) {
-      parts.push(
-        t('workspaceSandbox.limitSummary.cpus', { value: readVal('cpus') }),
-      );
-    }
-    if (limitSupported('memory_mb') && readVal('memory_mb')) {
-      parts.push(
-        t('workspaceSandbox.limitSummary.memory', {
-          value: readVal('memory_mb'),
-        }),
-      );
-    }
-    if (limitSupported('workspace_quota_mb') && readVal('workspace_quota_mb')) {
-      parts.push(
-        t('workspaceSandbox.limitSummary.quota', {
-          value: readVal('workspace_quota_mb'),
-        }),
-      );
-    }
-    if (limitSupported('timeout_sec') && readVal('timeout_sec')) {
-      parts.push(
-        t('workspaceSandbox.limitSummary.timeout', {
-          value: readVal('timeout_sec'),
-        }),
-      );
-    }
-    if (
-      !limitSupported('cpus') &&
-      limitSupported('idle_ttl_sec') &&
-      readVal('idle_ttl_sec')
-    ) {
-      parts.push(
-        t('workspaceSandbox.limitSummary.idle', {
-          value: readVal('idle_ttl_sec'),
-        }),
-      );
-    }
-    if (limitSupported('max_sessions') && readVal('max_sessions')) {
-      parts.push(
-        t('workspaceSandbox.limitSummary.sessions', {
-          value: readVal('max_sessions'),
-        }),
-      );
-    }
-    return parts;
+    const summaryKeys: [keyof WorkspaceLimits, string][] = [
+      ['cpus', 'cpus'],
+      ['memory_mb', 'memory'],
+      ['workspace_quota_mb', 'quota'],
+      ['timeout_sec', 'timeout'],
+      ['idle_ttl_sec', 'idle'],
+      ['max_sessions', 'sessions'],
+    ];
+    return summaryKeys
+      .filter(([key]) => limitSupported(key) && readVal(key))
+      .map(([key, label]) =>
+        t(`workspaceSandbox.limitSummary.${label}`, { value: readVal(key) }),
+      )
+      .join(' · ');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [limitDraft, selectedEnvironment, t]);
 
   function editE2b(field: keyof E2BConfigInput, value: string) {
     setE2bDraft((current) => ({ ...current, [field]: value }));
+    resetE2bCheck();
+  }
+
+  function resetE2bCheck() {
     setE2bReady(false);
-    setDetectedBackends((current) =>
-      current.map((item) =>
+    setDetection((current) => ({
+      ...current,
+      backends: current.backends.map((item) =>
         item.name === 'e2b'
           ? {
               ...item,
               available: false,
               template_validated: false,
+              template_validation: undefined,
               reason: 'not_checked',
             }
           : item,
       ),
-    );
+    }));
   }
 
   async function refreshSandbox(testRun = false) {
@@ -328,10 +452,27 @@ export default function ExecutionEnvironmentPanel({
     }
     try {
       const result =
-        testRun && draftBackend === 'e2b'
-          ? await backendClient.testWorkspaceSandbox(e2bDraft)
-          : await backendClient.getWorkspaceSandbox(true);
-      setDetectedBackends(result.backends);
+        testRun && draftBackend === 'opensandbox'
+          ? await backendClient.testWorkspaceSandbox(
+              undefined,
+              undefined,
+              draftBackend,
+            )
+          : testRun
+            ? await backendClient.testWorkspaceSandbox(e2bDraft, targetSource)
+            : draftBackend === 'e2b' && sandboxDirty
+              ? await backendClient.checkWorkspaceSandbox(
+                  e2bPayload,
+                  targetSource,
+                )
+              : await backendClient.getWorkspaceSandbox(true);
+      if (!testRun && !sandboxDirty) {
+        setSandbox(result);
+        resetSandboxDraft(result);
+        return;
+      }
+      setDetection(result);
+      setCheckFailed(false);
       setE2bReady(
         result.backends.some(
           (item) =>
@@ -340,7 +481,7 @@ export default function ExecutionEnvironmentPanel({
       );
     } catch {
       setE2bReady(false);
-      toast.error(t('workspaceSandbox.loadFailed'));
+      setCheckFailed(true);
     } finally {
       setCheckingSandbox(false);
       setTestingE2b(false);
@@ -353,9 +494,10 @@ export default function ExecutionEnvironmentPanel({
       // Preflight performs read-only checks only; saving never creates a sandbox.
       const checked =
         draftBackend === 'e2b'
-          ? await backendClient.checkWorkspaceSandbox(e2bDraft)
+          ? await backendClient.checkWorkspaceSandbox(e2bPayload, targetSource)
           : await backendClient.getWorkspaceSandbox(true);
-      setDetectedBackends(checked.backends);
+      setDetection(checked);
+      setCheckFailed(false);
       if (
         !checked.backends.some(
           (item) => item.name === draftBackend && item.available,
@@ -386,8 +528,9 @@ export default function ExecutionEnvironmentPanel({
       }
       const result = await backendClient.setWorkspaceSandbox(
         draftBackend,
-        draftBackend === 'e2b' ? e2bDraft : undefined,
+        e2bPayload,
         values,
+        targetSource,
       );
       setSandbox(result);
       resetSandboxDraft(result);
@@ -407,85 +550,151 @@ export default function ExecutionEnvironmentPanel({
     );
   }
 
-  const draftBackendLabel = SANDBOX_LABELS[draftBackend] || draftBackend;
+  const selfHosted = !cloud && workspaceInfo?.workspace.source === 'local';
+  const noBackends = detectedBackends.length === 0;
+  const allUnavailable = detectedBackends.every((item) => !item.available);
+  const savedUnavailable =
+    !checkFailed &&
+    Boolean(sandbox?.backend) &&
+    !sandbox?.backends.some(
+      (item) => item.name === sandbox.backend && item.available,
+    );
 
+  const backendLabel = (name: string) =>
+    platform?.backend === name && platform.display_name?.trim()
+      ? platform.display_name.trim()
+      : SANDBOX_LABELS[name] || name;
+  const backendDescription = (name: string) => {
+    if (platform?.backend === name && platform.display_description?.trim()) {
+      return platform.display_description.trim();
+    }
+    const key =
+      name === 'e2b' && cloud
+        ? 'workspaceSandbox.backendDescriptions.e2bWorkspace'
+        : name === 'opensandbox' && cloud
+          ? 'workspaceSandbox.backendDescriptions.platform'
+          : `workspaceSandbox.backendDescriptions.${name}`;
+    return t(key, { defaultValue: '' });
+  };
+
+  const reasonText = (item: SandboxBackend) =>
+    t(`workspaceSandbox.reasons.${item.reason || 'environment_unavailable'}`);
   const selectedReasonText =
     selectedEnvironment && !selectedEnvironment.available
-      ? t(
-          `workspaceSandbox.reasons.${selectedEnvironment.reason || 'environment_unavailable'}`,
-        )
+      ? reasonText(selectedEnvironment)
       : null;
+  const showE2bError =
+    !e2bReady &&
+    selectedReasonText &&
+    selectedEnvironment?.reason !== 'missing_credentials' &&
+    selectedEnvironment?.reason !== 'not_checked';
 
-  const showE2bFeedback =
-    e2bReady ||
-    selectedEnvironment?.template_validation === 'unsupported' ||
-    (!e2bReady &&
-      selectedReasonText &&
-      selectedEnvironment?.reason !== 'missing_credentials' &&
-      selectedEnvironment?.reason !== 'not_checked');
+  const testButton = (disabled: boolean) => (
+    <Button
+      variant="outline"
+      size="sm"
+      onClick={() => refreshSandbox(true)}
+      disabled={disabled}
+    >
+      {testingE2b ? (
+        <Loader2 className="size-3.5 animate-spin" />
+      ) : (
+        <Play className="size-3.5" />
+      )}
+      {t('workspaceSandbox.testConnection')}
+    </Button>
+  );
 
-  function renderLimitField(key: keyof WorkspaceLimits) {
-    const supported = limitSupported(key);
-    const cap = sandbox?.limit_caps?.[key];
-    const isNsjailCgroupField =
-      draftBackend === 'nsjail' &&
-      (key === 'cpus' || key === 'memory_mb' || key === 'pids_limit');
-    const fieldHint = t(`workspaceSandbox.limitHints.${key}`);
-    const unsupportedHint = !supported
-      ? t(
-          draftBackend === 'e2b'
-            ? 'workspaceSandbox.e2bLimitUnsupported'
-            : isNsjailCgroupField
-              ? 'workspaceSandbox.nsjailCgroupUnsupported'
-              : 'workspaceSandbox.limitUnsupported',
-        )
-      : null;
-
+  function renderBackendOption(item: SandboxBackend) {
+    const id = `sandbox-backend-${item.name}`;
+    const description = backendDescription(item.name);
+    const pending =
+      !item.available &&
+      (item.reason === 'missing_credentials' || item.reason === 'not_checked');
     return (
-      <div key={key} className={cn('space-y-1.5', !supported && 'opacity-55')}>
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1">
-            <Label htmlFor={`sandbox-limit-${key}`} className="text-xs">
-              {t(`workspaceSandbox.limitLabels.${key}`)}
-            </Label>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button
-                  type="button"
-                  className="inline-flex text-muted-foreground transition-colors hover:text-foreground"
-                  aria-label={
-                    unsupportedHint
-                      ? `${fieldHint} ${unsupportedHint}`
-                      : fieldHint
-                  }
-                >
-                  <HelpCircle className="size-3.5" />
-                </button>
-              </TooltipTrigger>
-              <TooltipContent className="max-w-xs space-y-1">
-                <p>{fieldHint}</p>
-                {unsupportedHint && (
-                  <p className="opacity-85">{unsupportedHint}</p>
-                )}
-              </TooltipContent>
-            </Tooltip>
-          </div>
-          {supported && cap != null && (
-            <span className="text-[11px] text-muted-foreground">
-              {t('workspaceSandbox.limitMax', { value: cap })}
+      <Label
+        key={item.name}
+        htmlFor={id}
+        className={cn(
+          'flex cursor-pointer items-start gap-3 px-4 py-3.5 font-normal transition-colors hover:bg-muted/40',
+          'has-[[data-state=checked]]:bg-primary/[0.04] has-[:disabled]:cursor-not-allowed',
+        )}
+      >
+        <RadioGroupItem id={id} value={item.name} className="mt-0.5" />
+        <span className="mt-0.5 text-muted-foreground">
+          <BackendIcon name={item.name} />
+        </span>
+        <span className="min-w-0 flex-1 space-y-1">
+          <span className="flex flex-wrap items-center gap-2">
+            <span className="text-sm font-medium">
+              {backendLabel(item.name)}
+            </span>
+            {sandbox?.effective_backend === item.name && (
+              <Badge
+                variant="secondary"
+                className="bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+              >
+                {t('workspaceSandbox.activeBadge')}
+              </Badge>
+            )}
+          </span>
+          {description && (
+            <span className="block text-xs text-muted-foreground">
+              {description}
             </span>
           )}
-        </div>
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+            <span className="inline-flex items-center gap-1.5">
+              <span
+                className={cn(
+                  'size-1.5 shrink-0 rounded-full',
+                  item.available
+                    ? 'bg-emerald-500'
+                    : pending
+                      ? 'bg-amber-500'
+                      : 'bg-destructive/70',
+                )}
+              />
+              {item.available
+                ? t('workspaceSandbox.available')
+                : reasonText(item)}
+            </span>
+            {item.managed_processes === false && (
+              <span>· {t('workspaceSandbox.noStdioMcpShort')}</span>
+            )}
+          </span>
+        </span>
+      </Label>
+    );
+  }
+
+  function renderLimitField(key: keyof WorkspaceLimits) {
+    const id = `sandbox-limit-${key}`;
+    const cap = sandbox?.limit_caps?.[key];
+    const defaultVal = sandbox?.limit_defaults?.[key];
+    return (
+      <SettingRow
+        key={key}
+        labelId={`${id}-label`}
+        label={
+          <label htmlFor={id}>{t(`workspaceSandbox.limitLabels.${key}`)}</label>
+        }
+        description={
+          <>
+            <p>{t(`workspaceSandbox.limitHints.${key}`)}</p>
+            {cap != null && (
+              <p>{t('workspaceSandbox.limitMax', { value: cap })}</p>
+            )}
+          </>
+        }
+      >
         <Input
-          id={`sandbox-limit-${key}`}
+          id={id}
           type="number"
-          value={supported ? limitDraft[key] || '' : ''}
+          className="w-32"
+          value={limitDraft[key] || ''}
           placeholder={
-            !supported
-              ? '—'
-              : sandbox?.limit_defaults?.[key] != null
-                ? String(sandbox.limit_defaults[key])
-                : t('cloudPlans.unlimited')
+            defaultVal != null ? String(defaultVal) : t('cloudPlans.unlimited')
           }
           min={key === 'cpus' ? 0.1 : key === 'memory_mb' ? 32 : 1}
           max={getEffectiveMax(key)}
@@ -496,39 +705,46 @@ export default function ExecutionEnvironmentPanel({
               [key]: event.target.value,
             }))
           }
-          disabled={!supported || busy || !canUpdate}
+          disabled={busy || !canUpdate}
         />
-      </div>
+      </SettingRow>
     );
   }
 
+  const perSandboxFields = PER_SANDBOX_LIMIT_FIELDS.filter(limitSupported);
+  const runtimeFields = RUNTIME_POLICY_LIMIT_FIELDS.filter(limitSupported);
+
   return (
     <>
-      <PanelBody className="space-y-4">
-        {sandbox?.backend &&
-          !detectedBackends.some(
-            (item) => item.name === sandbox.backend && item.available,
-          ) && (
-            <div
-              role="status"
-              className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2.5 text-xs text-destructive"
-            >
-              <AlertCircle className="mt-0.5 size-4 shrink-0" />
-              <span>{t('workspaceSandbox.unavailable')}</span>
-            </div>
-          )}
+      <PanelBody className="space-y-6">
+        {savedUnavailable && !noBackends && (
+          <Alert variant="destructive" role="status">
+            <AlertCircle />
+            <AlertDescription>
+              {t('workspaceSandbox.unavailable')}
+            </AlertDescription>
+          </Alert>
+        )}
 
-        {/* Environment selector */}
-        <section className="space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-xs font-medium text-muted-foreground">
-              {t('workspaceSandbox.selectTitle')}
-            </h3>
+        {checkFailed && (
+          <Alert variant="destructive">
+            <AlertCircle />
+            <AlertDescription>
+              {t('workspaceSandbox.loadFailed')}
+            </AlertDescription>
+          </Alert>
+        )}
+
+        <SettingsGroup
+          title={t('workspaceSandbox.selectTitle')}
+          description={t('workspaceSandbox.description')}
+          actions={
             <Button
               variant="ghost"
               size="sm"
-              className="h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
-              onClick={() => refreshSandbox(false)}
+              onClick={() =>
+                sandbox ? refreshSandbox(false) : loadEnvironment(true)
+              }
               disabled={busy}
             >
               {checkingSandbox ? (
@@ -538,401 +754,237 @@ export default function ExecutionEnvironmentPanel({
               )}
               {t('workspaceSandbox.refresh')}
             </Button>
-          </div>
+          }
+        >
+          {noBackends && checkFailed ? (
+            <p className="px-4 py-6 text-center text-xs text-muted-foreground">
+              {t('workspaceSandbox.cloudHint')}
+            </p>
+          ) : noBackends ? (
+            <div role="status" className="space-y-1 px-4 py-6 text-center">
+              <p className="text-sm font-medium">
+                {detection.enabled
+                  ? t('workspaceSandbox.noneDetected')
+                  : t('workspaceSandbox.boxDisabled')}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                {!selfHosted
+                  ? t('workspaceSandbox.cloudHint')
+                  : detection.enabled
+                    ? t('workspaceSandbox.runtimeHint')
+                    : t('workspaceSandbox.enableHint')}
+              </p>
+            </div>
+          ) : (
+            <RadioGroup
+              value={draftBackend}
+              onValueChange={setDraftBackend}
+              disabled={savingSandbox || !canUpdate}
+              aria-label={t('workspaceSandbox.label')}
+              className="gap-0 divide-y"
+            >
+              {detectedBackends.map(renderBackendOption)}
+            </RadioGroup>
+          )}
+          {!checkFailed &&
+            !noBackends &&
+            allUnavailable &&
+            !sandbox?.backend && (
+              <p
+                role="status"
+                className="px-4 py-3 text-xs text-muted-foreground"
+              >
+                {t('workspaceSandbox.noEnvironment')}
+              </p>
+            )}
+        </SettingsGroup>
 
-          <div
-            role="radiogroup"
-            aria-label={t('workspaceSandbox.label')}
-            className="grid grid-cols-1 gap-2.5 sm:grid-cols-3"
-          >
-            {detectedBackends.map((item) => {
-              const selected = draftBackend === item.name;
-              const isEffective = sandbox?.effective_backend === item.name;
-              const isConfigurableWarning =
-                !item.available &&
-                (item.reason === 'missing_credentials' ||
-                  item.reason === 'not_checked');
-              const statusText = item.available
-                ? t('workspaceSandbox.available')
-                : t(
-                    `workspaceSandbox.reasons.${item.reason || 'environment_unavailable'}`,
-                  );
-              const descKey = `workspaceSandbox.backendDescriptions.${item.name}`;
-              const description = t(descKey, { defaultValue: '' });
+        {platform?.ready && platform.backend === selectedEnvironment?.name && (
+          <PlatformBilling ps={platform} />
+        )}
 
-              return (
-                <button
-                  key={item.name}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  disabled={savingSandbox || !canUpdate}
-                  onClick={() => setDraftBackend(item.name)}
-                  className={cn(
-                    'flex flex-col gap-2 rounded-lg border p-3.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                    selected
-                      ? 'border-primary bg-primary/[0.04] ring-1 ring-primary/20'
-                      : 'border-border bg-card hover:border-foreground/25 hover:bg-muted/40',
-                  )}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="flex items-center gap-2 text-sm font-semibold">
-                      {renderBackendIcon(item.name)}
-                      {SANDBOX_LABELS[item.name] || item.name}
-                    </span>
-                    {isEffective && (
-                      <Badge
-                        variant="secondary"
-                        className="shrink-0 bg-emerald-500/10 px-1.5 py-0 text-[10px] font-medium text-emerald-700 dark:text-emerald-300"
-                      >
-                        {t('workspaceSandbox.activeBadge')}
-                      </Badge>
-                    )}
-                  </div>
-                  {description && (
-                    <p className="text-xs text-muted-foreground">
-                      {description}
-                    </p>
-                  )}
-                  <div className="mt-auto flex flex-wrap items-center gap-x-2 gap-y-1 pt-0.5 text-[11px] text-muted-foreground">
-                    <span className="inline-flex min-w-0 items-center gap-1.5">
-                      <span
-                        className={cn(
-                          'size-1.5 shrink-0 rounded-full',
-                          item.available
-                            ? 'bg-emerald-500'
-                            : isConfigurableWarning
-                              ? 'bg-amber-500'
-                              : 'bg-destructive/70',
-                        )}
-                      />
-                      <span className="truncate" title={statusText}>
-                        {statusText}
-                      </span>
-                    </span>
-                    {item.managed_processes === false && (
-                      <span className="text-muted-foreground/75">
-                        · {t('workspaceSandbox.noStdioMcpShort')}
-                      </span>
-                    )}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </section>
+        {selectedEnvironment?.name !== 'e2b' &&
+          selectedEnvironment?.capabilities?.execution_probe && (
+            <SettingsGroup>
+              <SettingRow
+                label={t('workspaceSandbox.testConnection')}
+                description={
+                  <span role="status">
+                    {selectedEnvironment.probe
+                      ? `${t(selectedEnvironment.probe.ok ? 'workspaceSandbox.connectionOk' : 'workspaceSandbox.reasons.probe_failed')} · ${selectedEnvironment.probe.duration_ms} ms`
+                      : t('workspaceSandbox.testRunCost')}
+                  </span>
+                }
+              >
+                {testButton(
+                  busy ||
+                    !canUpdate ||
+                    (!selectedEnvironment.available &&
+                      !selectedEnvironment.probe),
+                )}
+              </SettingRow>
+            </SettingsGroup>
+          )}
 
-        {/* E2B connection configuration */}
-        {draftBackend === 'e2b' && (
-          <section className="space-y-4 rounded-lg border p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                <h3 className="text-sm font-semibold">
-                  {t('workspaceSandbox.configureE2b')}
-                </h3>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <button
-                      type="button"
-                      className="inline-flex text-muted-foreground transition-colors hover:text-foreground"
-                      aria-label={t('workspaceSandbox.checkHint')}
-                    >
-                      <HelpCircle className="size-3.5" />
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent className="max-w-xs">
-                    {t('workspaceSandbox.checkHint')}
-                  </TooltipContent>
-                </Tooltip>
+        {selectedEnvironment?.name === 'e2b' && e2bConfigurable && (
+          <SettingsGroup
+            title={
+              <span className="flex items-center gap-2">
+                {t(
+                  cloud
+                    ? 'workspaceSandbox.configureE2bWorkspace'
+                    : 'workspaceSandbox.configureE2b',
+                )}
                 {e2bReady && (
                   <Badge
                     variant="secondary"
-                    className="gap-1 bg-emerald-500/10 text-[11px] font-normal text-emerald-700 dark:text-emerald-300"
+                    className="bg-emerald-500/10 font-normal text-emerald-700 dark:text-emerald-300"
                   >
-                    <CheckCircle2 className="size-3" />
+                    <CheckCircle2 />
                     {t('workspaceSandbox.connectionOk')}
                   </Badge>
                 )}
-              </div>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <span className="inline-flex">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => refreshSandbox(true)}
-                      disabled={
-                        busy || !canUpdate || !e2bConfigurable || e2bMissingKey
-                      }
-                    >
-                      {testingE2b ? (
-                        <Loader2 className="size-3.5 animate-spin" />
-                      ) : (
-                        <Play className="size-3.5" />
-                      )}
-                      {t('workspaceSandbox.testConnection')}
-                    </Button>
-                  </span>
-                </TooltipTrigger>
-                <TooltipContent className="max-w-xs">
-                  {t('workspaceSandbox.testRunCost')}
-                </TooltipContent>
-              </Tooltip>
+              </span>
+            }
+            description={`${t('workspaceSandbox.checkHint')} ${t('workspaceSandbox.testRunCost')}`}
+            actions={testButton(busy || !canUpdate || e2bMissingKey)}
+          >
+            <div className="grid gap-4 p-4 sm:grid-cols-2">
+              {E2B_FIELDS.map((field) => (
+                <div key={field.key} className="space-y-1.5">
+                  <div className="flex items-center gap-1">
+                    <Label htmlFor={field.id}>
+                      {field.label
+                        ? t(`workspaceSandbox.${field.label}`)
+                        : 'API Key'}
+                    </Label>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="size-5 text-muted-foreground"
+                          aria-label={t(
+                            `workspaceSandbox.e2bHints.${field.hint}`,
+                          )}
+                        >
+                          <HelpCircle className="size-3.5" />
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent className="max-w-xs">
+                        {t(`workspaceSandbox.e2bHints.${field.hint}`)}
+                      </TooltipContent>
+                    </Tooltip>
+                  </div>
+                  <Input
+                    id={field.id}
+                    type={field.type}
+                    autoComplete={
+                      field.key === 'api_key' ? 'new-password' : undefined
+                    }
+                    value={e2bDraft[field.key] || ''}
+                    placeholder={
+                      field.key === 'api_key'
+                        ? t(
+                            sandbox?.e2b?.api_key_configured
+                              ? 'workspaceSandbox.keyConfigured'
+                              : 'workspaceSandbox.keyRequired',
+                          )
+                        : field.key === 'api_url'
+                          ? DEFAULT_E2B_API_URL
+                          : field.key === 'sandbox_url'
+                            ? DEFAULT_E2B_SANDBOX_URL
+                            : 'base'
+                    }
+                    onChange={(event) => editE2b(field.key, event.target.value)}
+                    disabled={e2bInputsDisabled}
+                  />
+                </div>
+              ))}
             </div>
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <div className="flex items-center gap-1">
-                  <Label htmlFor="e2b-api-url" className="text-xs">
-                    {t('workspaceSandbox.apiUrl')}
-                  </Label>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <button
-                        type="button"
-                        className="inline-flex text-muted-foreground transition-colors hover:text-foreground"
-                        aria-label={t('workspaceSandbox.e2bHints.apiUrl')}
-                      >
-                        <HelpCircle className="size-3.5" />
-                      </button>
-                    </TooltipTrigger>
-                    <TooltipContent className="max-w-xs">
-                      {t('workspaceSandbox.e2bHints.apiUrl')}
-                    </TooltipContent>
-                  </Tooltip>
-                </div>
-                <Input
-                  id="e2b-api-url"
-                  type="url"
-                  value={e2bDraft.api_url}
-                  placeholder={DEFAULT_E2B_API_URL}
-                  onChange={(event) => editE2b('api_url', event.target.value)}
-                  disabled={
-                    savingSandbox ||
-                    checkingSandbox ||
-                    testingE2b ||
-                    !canUpdate ||
-                    !e2bConfigurable
-                  }
-                />
-              </div>
-              <div className="space-y-1.5">
-                <div className="flex items-center gap-1">
-                  <Label htmlFor="e2b-sandbox-url" className="text-xs">
-                    {t('workspaceSandbox.sandboxUrl')}
-                  </Label>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <button
-                        type="button"
-                        className="inline-flex text-muted-foreground transition-colors hover:text-foreground"
-                        aria-label={t('workspaceSandbox.e2bHints.sandboxUrl')}
-                      >
-                        <HelpCircle className="size-3.5" />
-                      </button>
-                    </TooltipTrigger>
-                    <TooltipContent className="max-w-xs">
-                      {t('workspaceSandbox.e2bHints.sandboxUrl')}
-                    </TooltipContent>
-                  </Tooltip>
-                </div>
-                <Input
-                  id="e2b-sandbox-url"
-                  type="url"
-                  value={e2bDraft.sandbox_url}
-                  placeholder={DEFAULT_E2B_SANDBOX_URL}
-                  onChange={(event) =>
-                    editE2b('sandbox_url', event.target.value)
-                  }
-                  disabled={
-                    savingSandbox ||
-                    checkingSandbox ||
-                    testingE2b ||
-                    !canUpdate ||
-                    !e2bConfigurable
-                  }
-                />
-              </div>
-              <div className="space-y-1.5">
-                <div className="flex items-center gap-1">
-                  <Label htmlFor="e2b-api-key" className="text-xs">
-                    API Key
-                  </Label>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <button
-                        type="button"
-                        className="inline-flex text-muted-foreground transition-colors hover:text-foreground"
-                        aria-label={t('workspaceSandbox.e2bHints.apiKey')}
-                      >
-                        <HelpCircle className="size-3.5" />
-                      </button>
-                    </TooltipTrigger>
-                    <TooltipContent className="max-w-xs">
-                      {t('workspaceSandbox.e2bHints.apiKey')}
-                    </TooltipContent>
-                  </Tooltip>
-                </div>
-                <Input
-                  id="e2b-api-key"
-                  type="password"
-                  autoComplete="new-password"
-                  value={e2bDraft.api_key || ''}
-                  placeholder={t(
-                    sandbox?.e2b?.api_key_configured
-                      ? 'workspaceSandbox.keyConfigured'
-                      : 'workspaceSandbox.keyRequired',
-                  )}
-                  onChange={(event) => editE2b('api_key', event.target.value)}
-                  disabled={
-                    savingSandbox ||
-                    checkingSandbox ||
-                    testingE2b ||
-                    !canUpdate ||
-                    !e2bConfigurable
-                  }
-                />
-              </div>
-              <div className="space-y-1.5">
-                <div className="flex items-center gap-1">
-                  <Label htmlFor="e2b-template" className="text-xs">
-                    {t('workspaceSandbox.template')}
-                  </Label>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <button
-                        type="button"
-                        className="inline-flex text-muted-foreground transition-colors hover:text-foreground"
-                        aria-label={t('workspaceSandbox.e2bHints.template')}
-                      >
-                        <HelpCircle className="size-3.5" />
-                      </button>
-                    </TooltipTrigger>
-                    <TooltipContent className="max-w-xs">
-                      {t('workspaceSandbox.e2bHints.template')}
-                    </TooltipContent>
-                  </Tooltip>
-                </div>
-                <Input
-                  id="e2b-template"
-                  value={e2bDraft.template}
-                  placeholder="base"
-                  onChange={(event) => editE2b('template', event.target.value)}
-                  disabled={
-                    savingSandbox ||
-                    checkingSandbox ||
-                    testingE2b ||
-                    !canUpdate ||
-                    !e2bConfigurable
-                  }
-                />
-              </div>
-            </div>
-
-            {showE2bFeedback && (
-              <div className="space-y-1 text-xs text-muted-foreground">
+            {(e2bReady ||
+              selectedEnvironment.template_validation === 'unsupported' ||
+              showE2bError) && (
+              <div className="space-y-1 px-4 py-3 text-xs" role="status">
                 {e2bReady && (
                   <p className="text-emerald-600 dark:text-emerald-400">
                     {t('workspaceSandbox.templateVerified')}
                   </p>
                 )}
-                {selectedEnvironment?.template_validation === 'unsupported' && (
-                  <p role="status">{t('workspaceSandbox.queryUnsupported')}</p>
+                {selectedEnvironment.template_validation === 'unsupported' && (
+                  <p className="text-muted-foreground">
+                    {t('workspaceSandbox.queryUnsupported')}
+                  </p>
                 )}
-                {!e2bReady &&
-                  selectedReasonText &&
-                  selectedEnvironment?.reason !== 'missing_credentials' &&
-                  selectedEnvironment?.reason !== 'not_checked' && (
-                    <p role="status" className="text-destructive">
-                      {selectedReasonText}
-                    </p>
-                  )}
+                {showE2bError && (
+                  <p className="text-destructive">{selectedReasonText}</p>
+                )}
               </div>
             )}
-          </section>
+          </SettingsGroup>
         )}
 
-        {/* Collapsible grouped resource & runtime limits */}
-        <section className="rounded-lg border">
-          <div className="flex items-center justify-between gap-3 px-4 py-3">
-            <div className="min-w-0 space-y-0.5">
-              <div className="flex items-center gap-1.5">
-                <h3 className="text-sm font-semibold">
-                  {t('workspaceSandbox.limitsTitle')}
-                </h3>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <button
-                      type="button"
-                      className="inline-flex text-muted-foreground transition-colors hover:text-foreground"
-                      aria-label={t('workspaceSandbox.limitsHelp')}
-                    >
-                      <HelpCircle className="size-3.5" />
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent className="max-w-xs">
-                    {t('workspaceSandbox.limitsHelp')}
-                  </TooltipContent>
-                </Tooltip>
-              </div>
-              {!limitsExpanded && limitSummaryParts.length > 0 && (
-                <p className="truncate text-xs text-muted-foreground">
-                  {limitSummaryParts.join(' · ')}
-                </p>
-              )}
-            </div>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="h-7 shrink-0 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
-              aria-expanded={limitsExpanded}
-              onClick={() => setLimitsExpanded((prev) => !prev)}
-            >
-              {limitsExpanded
-                ? t('workspaceSandbox.collapseLimits')
-                : t('workspaceSandbox.customizeLimits')}
-              {limitsExpanded ? (
-                <ChevronDown className="size-3.5" />
-              ) : (
-                <ChevronRight className="size-3.5" />
-              )}
-            </Button>
-          </div>
-
-          {(limitsExpanded || invalidLimits) && (
-            <div className="space-y-4 border-t px-4 py-4">
-              <div className="space-y-2.5">
-                <h4 className="text-xs font-medium text-muted-foreground">
-                  {t('workspaceSandbox.limitGroups.perSandbox')}
-                </h4>
-                <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
-                  {PER_SANDBOX_LIMIT_FIELDS.map((key) => renderLimitField(key))}
-                </div>
-              </div>
-
-              <div className="space-y-2.5 border-t pt-3.5">
-                <h4 className="text-xs font-medium text-muted-foreground">
-                  {t('workspaceSandbox.limitGroups.runtimePolicy')}
-                </h4>
-                <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
-                  {RUNTIME_POLICY_LIMIT_FIELDS.map((key) =>
-                    renderLimitField(key),
-                  )}
-                </div>
-              </div>
-
-              {invalidLimits && (
-                <p role="alert" className="text-xs text-destructive">
-                  {t('workspaceSandbox.invalidLimits')}
-                </p>
-              )}
-            </div>
-          )}
-        </section>
+        {sandbox && editableLimitFields.length > 0 && (
+          <Collapsible
+            open={limitsExpanded || invalidLimits}
+            onOpenChange={setLimitsExpanded}
+            asChild
+          >
+            <SettingsGroup>
+              <SettingRow
+                label={t('workspaceSandbox.limitsTitle')}
+                description={
+                  limitsExpanded || invalidLimits
+                    ? t('workspaceSandbox.limitsHelp')
+                    : limitSummary || t('workspaceSandbox.limitsHelp')
+                }
+              >
+                <CollapsibleTrigger asChild>
+                  <Button variant="ghost" size="sm">
+                    {limitsExpanded
+                      ? t('workspaceSandbox.collapseLimits')
+                      : t('workspaceSandbox.customizeLimits')}
+                    <ChevronDown
+                      className={cn(
+                        'size-3.5 transition-transform',
+                        limitsExpanded && 'rotate-180',
+                      )}
+                    />
+                  </Button>
+                </CollapsibleTrigger>
+              </SettingRow>
+              <CollapsibleContent className="divide-y">
+                {perSandboxFields.length > 0 && runtimeFields.length > 0 && (
+                  <p className="bg-muted/30 px-4 py-2 text-xs font-medium text-muted-foreground">
+                    {t('workspaceSandbox.limitGroups.perSandbox')}
+                  </p>
+                )}
+                {perSandboxFields.map(renderLimitField)}
+                {perSandboxFields.length > 0 && runtimeFields.length > 0 && (
+                  <p className="bg-muted/30 px-4 py-2 text-xs font-medium text-muted-foreground">
+                    {t('workspaceSandbox.limitGroups.runtimePolicy')}
+                  </p>
+                )}
+                {runtimeFields.map(renderLimitField)}
+                {invalidLimits && (
+                  <p
+                    role="alert"
+                    className="px-4 py-3 text-xs text-destructive"
+                  >
+                    {t('workspaceSandbox.invalidLimits')}
+                  </p>
+                )}
+              </CollapsibleContent>
+            </SettingsGroup>
+          </Collapsible>
+        )}
       </PanelBody>
 
-      <div className="flex shrink-0 items-center justify-between gap-3 border-t px-3 py-3 sm:px-6">
+      <div
+        hidden={!sandbox}
+        className="flex shrink-0 items-center justify-between gap-3 border-t px-3 py-3 sm:px-6"
+      >
         <div className="min-w-0 truncate text-xs text-muted-foreground">
           {invalidLimits ? (
             <span className="text-destructive">
@@ -964,7 +1016,7 @@ export default function ExecutionEnvironmentPanel({
               busy ||
               !sandboxDirty ||
               !canUpdate ||
-              !draftBackend ||
+              !selectedEnvironment ||
               invalidLimits ||
               backendSaveBlocked
             }
@@ -972,7 +1024,7 @@ export default function ExecutionEnvironmentPanel({
             {savingSandbox && <Loader2 className="size-3.5 animate-spin" />}
             {switchingBackend
               ? t('workspaceSandbox.saveAndSwitch', {
-                  backend: draftBackendLabel,
+                  backend: backendLabel(draftBackend),
                 })
               : t('workspaceSandbox.saveConfig')}
           </Button>

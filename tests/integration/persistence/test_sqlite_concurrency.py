@@ -1,12 +1,274 @@
+import asyncio
+from contextlib import AsyncExitStack
+import sqlite3
+import threading
+from importlib import resources
 from types import SimpleNamespace
 
 import pytest
 import sqlalchemy as sa
+import yaml
 
+from langbot.pkg.config.manager import load_yaml_config
 from langbot.pkg.core import app  # noqa: F401 - initialize manager registration before database imports
+from langbot.pkg.core.stages.load_config import _apply_env_overrides_to_config
 from langbot.pkg.persistence.databases.sqlite import SQLiteDatabaseManager
+from langbot.pkg.persistence.tenant_uow import TenantUnitOfWork
+from langbot.pkg.persistence.write_admission import write_slot
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
+
+
+@pytest.fixture
+async def reset_engine(tmp_path):
+    config = {'path': str(tmp_path / 'checkin.db')}
+    application = SimpleNamespace(instance_config=SimpleNamespace(data={'database': {'sqlite': config}}))
+    manager = SQLiteDatabaseManager(application)
+    await manager.initialize()
+    engine = manager.get_engine()
+    try:
+        yield engine
+    finally:
+        await engine.dispose()
+
+
+async def test_file_sqlite_reuses_workers_across_bursts_without_raising_capacity(reset_engine):
+    engine = reset_engine
+
+    async def burst():
+        async with AsyncExitStack() as stack:
+            connections = [await stack.enter_async_context(engine.connect()) for _ in range(15)]
+            assert engine.pool.checkedout() == 15
+            with pytest.raises(TimeoutError):
+                async with asyncio.timeout(0.1), engine.connect():
+                    pytest.fail('SQLite admitted a sixteenth concurrent checkout')
+            workers = set()
+            for connection in connections:
+                assert (await connection.exec_driver_sql('SELECT 1')).scalar_one() == 1
+                workers.add((await connection.get_raw_connection()).driver_connection)
+            return workers
+
+    async with asyncio.timeout(10):
+        first = await burst()
+        second = await burst()
+    assert len(first) == 15
+    assert len(second - first) == 0
+    assert engine.pool.checkedout() == 0
+    await engine.dispose()
+    assert engine.pool.checkedin() == 0
+
+
+@pytest.mark.parametrize('path', [':memory:', 'file:shared?mode=memory&uri=true'])
+async def test_memory_sqlite_preserves_single_database(path):
+    config = {'database': {'sqlite': {'path': path}}}
+    manager = SQLiteDatabaseManager(SimpleNamespace(instance_config=SimpleNamespace(data=config)))
+    await manager.initialize()
+    engine = manager.get_engine()
+    try:
+        assert isinstance(engine.pool, sa.pool.StaticPool)
+        async with engine.begin() as connection:
+            await connection.exec_driver_sql('CREATE TABLE in_memory (value INTEGER)')
+            await connection.exec_driver_sql('INSERT INTO in_memory VALUES (42)')
+        async with engine.connect() as connection:
+            assert (await connection.exec_driver_sql('SELECT value FROM in_memory')).scalar_one() == 42
+    finally:
+        await engine.dispose()
+
+
+async def test_cancel_at_clean_sqlite_checkin_preserves_the_checkout(reset_engine, caplog):
+    engine = reset_engine
+    returned = []
+    invalidated = []
+
+    @sa.event.listens_for(engine.sync_engine, 'reset')
+    def interrupt_on_return(connection, record, state):
+        if not returned:
+            returned.append((connection, connection.driver_connection.in_transaction))
+            # Cancel as a page disconnects after the read transaction has committed.
+            asyncio.get_running_loop().call_soon(asyncio.current_task().cancel)
+
+    @sa.event.listens_for(engine.sync_engine, 'invalidate')
+    def record_invalidation(connection, record, error):
+        invalidated.append(type(error).__name__)
+
+    async def request():
+        async with TenantUnitOfWork(engine, workspace_uuid='workspace') as uow:
+            assert (await uow.execute(sa.select(sa.literal(1)))).scalar_one() == 1
+        await asyncio.sleep(0)
+
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.create_task(request())
+    assert returned and not returned[0][1]
+    assert not invalidated
+    assert 'Exception during reset' not in caplog.text
+    assert engine.pool.checkedout() == 0
+    async with engine.connect() as connection:
+        assert (await connection.get_raw_connection()).dbapi_connection is returned[0][0]
+        assert (await connection.exec_driver_sql('SELECT 2')).scalar_one() == 2
+
+
+async def test_sqlite_reset_drains_cancelled_driver_writes_before_reuse(reset_engine):
+    # Cancelling the waiter does not remove an operation from aiosqlite's
+    # worker queue. An idle-looking raw checkout still needs a rollback.
+    loop = asyncio.get_running_loop()
+    active = asyncio.Event()
+    release = threading.Event()
+
+    def block_worker():
+        loop.call_soon_threadsafe(active.set)
+        return int(release.wait(5))
+
+    async with reset_engine.begin() as setup:
+        await setup.exec_driver_sql('CREATE TABLE pending(value INTEGER)')
+    async with reset_engine.connect() as connection:
+        driver = (await connection.get_raw_connection()).driver_connection
+        await driver.create_function('block_worker', 0, block_worker)
+        blocker = asyncio.create_task(driver.execute('SELECT block_worker()'))
+        await asyncio.wait_for(active.wait(), 5)
+        writer = asyncio.create_task(driver.execute('INSERT INTO pending VALUES (1)'))
+        await asyncio.sleep(0)
+        writer.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await writer
+        assert not driver.in_transaction
+
+        @sa.event.listens_for(reset_engine.sync_engine.pool, 'reset', insert=True, once=True)
+        def release_after_reset_starts(*_):
+            loop.call_soon(release.set)
+
+    await (await blocker).close()
+    assert release.is_set()
+    async with reset_engine.connect() as following:
+        assert not (await following.exec_driver_sql('SELECT * FROM pending')).all()
+
+
+@pytest.mark.parametrize('fail_reset', [False, True])
+async def test_sqlite_pool_rolls_back_transactions_started_directly_on_driver(
+    reset_engine, monkeypatch, caplog, fail_reset
+):
+    engine = reset_engine
+    async with engine.begin() as connection:
+        await connection.exec_driver_sql('CREATE TABLE records(value INTEGER UNIQUE)')
+    async with engine.connect() as connection:
+        driver = (await connection.get_raw_connection()).driver_connection
+        async with driver.execute('INSERT INTO records VALUES (1)'):
+            pass
+        with pytest.raises(sqlite3.IntegrityError):
+            await driver.execute('INSERT INTO records VALUES (1)')
+        assert driver.in_transaction and not connection.in_transaction()
+        if fail_reset:
+
+            async def broken_rollback():
+                raise sqlite3.OperationalError('rollback failed during checkin')
+
+            monkeypatch.setattr(driver, 'rollback', broken_rollback)
+
+    async with engine.connect() as connection:
+        next_driver = (await connection.get_raw_connection()).driver_connection
+        if fail_reset:
+            assert 'rollback failed during checkin' in caplog.text
+            assert next_driver is not driver
+        else:
+            assert next_driver is driver
+        assert not next_driver.in_transaction
+        assert not (await connection.exec_driver_sql('SELECT * FROM records')).all()
+
+
+@pytest.mark.parametrize(
+    'options,queued,monitoring',
+    [
+        ({}, True, True),
+        ({'experimental_write_queue': True}, True, True),
+        ({'experimental_write_queue': False}, False, False),
+        ({'experimental_write_queue': 'artifact_ledger'}, True, False),
+    ],
+)
+async def test_sqlite_write_admission_defaults_and_overrides(tmp_path, options, queued, monitoring):
+    config = {'path': str(tmp_path / 'admission.db'), **options}
+    manager = SQLiteDatabaseManager(
+        SimpleNamespace(instance_config=SimpleNamespace(data={'database': {'sqlite': config}}))
+    )
+    await manager.initialize()
+    engine = manager.get_engine()
+    try:
+        settings = engine.sync_engine.get_execution_options()
+        assert ('langbot_sqlite_write_queue' in settings) is queued
+        assert settings.get('langbot_queue_monitoring', False) is monitoring
+        assert (settings.get('langbot_status_queue') is not None) is (not options)
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.parametrize('existing', [False, 'split', None])
+@pytest.mark.parametrize(
+    'override,expected,monitoring,separate_status',
+    [
+        ('true', True, True, False),
+        ('on', True, True, False),
+        ('false', False, False, False),
+        ('split', 'split', True, True),
+        ('artifact_ledger', 'artifact_ledger', False, False),
+    ],
+)
+async def test_sqlite_queue_override_survives_config_reload(
+    tmp_path, monkeypatch, existing, override, expected, monitoring, separate_status
+):
+    template = resources.files('langbot.templates').joinpath('config.yaml').read_text(encoding='utf-8')
+    data = yaml.safe_load(template)
+    sqlite = data['database']['sqlite']
+    sqlite['path'] = str(tmp_path / 'queue-config.db')
+    if existing is None:
+        sqlite.pop('experimental_write_queue')
+    else:
+        sqlite['experimental_write_queue'] = existing
+    path = tmp_path / 'config.yaml'
+    path.write_text(yaml.safe_dump(data), encoding='utf-8')
+
+    key = 'DATABASE__SQLITE__EXPERIMENTAL_WRITE_QUEUE'
+    monkeypatch.setenv(key, override)
+    for _ in range(2):
+        config = await load_yaml_config(str(path), 'config.yaml', completion=False)
+        config.data = _apply_env_overrides_to_config(config.data)
+        await config.dump_config()
+        saved = yaml.safe_load(path.read_text(encoding='utf-8'))['database']['sqlite']['experimental_write_queue']
+        assert type(saved) is type(expected)
+        assert saved == expected
+        manager = SQLiteDatabaseManager(SimpleNamespace(instance_config=config))
+        await manager.initialize()
+        engine = manager.get_engine()
+        try:
+            settings = engine.sync_engine.get_execution_options()
+            assert ('langbot_sqlite_write_queue' in settings) is (expected is not False)
+            assert settings.get('langbot_queue_monitoring', False) is monitoring
+            assert (settings.get('langbot_status_queue') is not None) is separate_status
+        finally:
+            await engine.dispose()
+        monkeypatch.delenv(key, raising=False)
+
+
+async def test_status_updates_can_progress_while_ledger_slot_is_taken(tmp_path):
+    config = {'path': str(tmp_path / 'status.db'), 'experimental_write_queue': 'split'}
+    manager = SQLiteDatabaseManager(
+        SimpleNamespace(instance_config=SimpleNamespace(data={'database': {'sqlite': config}}))
+    )
+    await manager.initialize()
+    engine = manager.get_engine()
+    status = 'monitoring.update_message_status'
+
+    async def finish():
+        async with write_slot(engine, status):
+            with pytest.raises(RuntimeError, match='same task'):
+                async with write_slot(engine):
+                    pytest.fail('independent write bypassed status ownership')
+
+    try:
+        async with write_slot(engine):
+            await asyncio.wait_for(asyncio.create_task(finish()), 2)
+            with pytest.raises(RuntimeError, match='same task'):
+                async with write_slot(engine, status):
+                    pytest.fail('status write bypassed ledger ownership')
+    finally:
+        await engine.dispose()
 
 
 async def test_writer_commits_while_independent_reader_is_open(tmp_path):
@@ -35,8 +297,6 @@ async def test_writer_commits_while_independent_reader_is_open(tmp_path):
 
 
 async def test_queued_ledger_waits_before_checkout_and_cancelled_writer_does_not_block(tmp_path):
-    import asyncio
-
     from langbot.pkg.agent.runner.run_ledger_store import RunLedgerStore
     from langbot.pkg.entity.persistence.base import Base
     from langbot.pkg.persistence.mgr import PersistenceManager

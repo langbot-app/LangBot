@@ -11,21 +11,22 @@ import logging
 import mimetypes
 import os
 import typing
+from contextlib import aclosing
 from urllib.parse import urlsplit
 
+from langbot_plugin.api.agent_tools.async_asset_gateway import output_delivery, register_assets
+from langbot_plugin.api.agent_tools.reasoning import ResponseBudget, ThinkingFilter, positive_timeout, strict_bool
 from langbot_plugin.api.definition.components.runner.runner import Runner
 from langbot_plugin.api.entities.builtin.provider.message import MessageChunk
 from langbot_plugin.api.entities.builtin.runner import (
     RunnerContext,
     RunnerResult,
 )
-from pkg.asset_gateway import register_assets
 from pkg.coze_client import (
     AsyncCozeClient,
     CozeAPIError,
     CozeConfigError,
 )
-from pkg.reasoning import ResponseBudget, ThinkingFilter, positive_timeout, strict_bool
 from pkg.scoped_identity import scoped_identity
 
 logger = logging.getLogger(__name__)
@@ -335,7 +336,7 @@ class DefaultRunner(Runner):
         ``run_token`` argument on LangBot Asset Gateway MCP tool calls. The
         registration must be stopped when the run ends.
         """
-        return await register_assets(self, self.get_run_api(ctx), ctx, config)
+        return await register_assets(self, self.get_run_api(ctx), ctx, config, workflow_outputs=True)
 
     def _get_user_id(self, ctx: RunnerContext) -> str:
         """Get user identifier for Coze API."""
@@ -343,11 +344,8 @@ class DefaultRunner(Runner):
         if source not in ("sender", "legacy-session"):
             raise CozeConfigError("user-id-source is invalid", code="coze.config_invalid")
         if source == "legacy-session":
-            conversation = ctx.conversation
-            if conversation and conversation.launcher_type in ("group", "person"):
-                launcher_id = conversation.launcher_id
-                if isinstance(launcher_id, str) and launcher_id:
-                    return scoped_identity(self, ctx, f"{conversation.launcher_type}_{launcher_id}")
+            if session := ctx.get_provider_input().legacy_session_id:
+                return scoped_identity(self, ctx, session)
             raise CozeConfigError("user-id-source requires trusted Host identity", code="coze.identity_unavailable")
         actor = ctx.actor
         if actor and actor.actor_id:
@@ -364,10 +362,20 @@ class DefaultRunner(Runner):
         1. ctx.state.conversation["external.conversation_id"]
         2. None (start new conversation)
         """
-        # Priority 1: State (persistent external conversation ID)
+        # Core seeds external.conversation_id with event.conversation_id before
+        # a reset; ignore LangBot-local IDs so Coze issues its own conversation ID.
         external_conv_id = ctx.state.conversation.get("external.conversation_id")
-        if external_conv_id:
-            return external_conv_id
+        conversation = getattr(ctx, "conversation", None)
+        local_ids = {
+            str(value)
+            for value in (
+                getattr(conversation, "conversation_id", None),
+                getattr(conversation, "session_id", None),
+            )
+            if value
+        }
+        if external_conv_id and str(external_conv_id) not in local_ids:
+            return str(external_conv_id)
 
         # Start a new Coze provider conversation. Do not send LangBot-local
         # conversation ids as provider conversation ids.
@@ -460,7 +468,7 @@ class DefaultRunner(Runner):
                 ) from None
 
         # Add text content
-        text = ctx.input.to_text()
+        text = ctx.get_provider_input().text
         if text:
             content_parts.insert(0, {"type": "text", "text": text})
 
@@ -503,6 +511,16 @@ class DefaultRunner(Runner):
             )
             return
 
+        outputs = output_delivery(ctx, config)
+        if outputs is not None:
+            config["_outputs"] = outputs
+        async with aclosing(self._run(ctx, config, outputs)) as results:
+            outgoing = outputs.finish(ctx, results, error_prefix="coze") if outputs is not None else results
+            async with aclosing(outgoing):
+                async for result in outgoing:
+                    yield result
+
+    async def _run(self, ctx, config, outputs):
         client = AsyncCozeClient(
             api_key=config["api_key"],
             api_base=config["api_base"],
@@ -532,6 +550,7 @@ class DefaultRunner(Runner):
         text_filter = ThinkingFilter(config["remove_think"], (("🤔", "💬"),))
         full_reasoning = ""
         has_response = False
+        provider_completed = False
         usage: dict[str, typing.Any] | None = None
 
         # Optionally register a run-scoped LangBot asset token and pass it to the
@@ -557,6 +576,13 @@ class DefaultRunner(Runner):
                 data = chunk.get("data", {})
                 logger.debug(f"Coze event: {event_type}")
 
+                if (
+                    outputs is not None
+                    and event_type.startswith("conversation.message.")
+                    and data.get("type") not in (None, "answer")
+                ):
+                    # Tool traces may include file bytes or the run token.
+                    continue
                 usage = _usage_from_payload(data) or usage
 
                 if event_type == "conversation.message.delta":
@@ -593,6 +619,7 @@ class DefaultRunner(Runner):
                         final_conversation_id = data["conversation_id"]
 
                 elif event_type.endswith(".done") or event_type == "conversation.chat.completed":
+                    provider_completed |= event_type == "conversation.chat.completed"
                     # Track conversation_id for stateful session
                     if data.get("conversation_id"):
                         final_conversation_id = data["conversation_id"]
@@ -625,6 +652,14 @@ class DefaultRunner(Runner):
             if full_reasoning:
                 final_content = f"🤔\n{full_reasoning}\n💬\n{final_content}".strip()
 
+            if outputs is not None:
+                await outputs.seal()
+            if outputs is not None and outputs.file_ids:
+                if not provider_completed:
+                    raise CozeAPIError(
+                        "Coze did not confirm completion of the file-producing run", code="coze.incomplete"
+                    )
+                has_response = True
             if not has_response:
                 yield RunnerResult.run_failed(
                     ctx.run_id,
@@ -637,7 +672,8 @@ class DefaultRunner(Runner):
 
             # Yield final message
             yield RunnerResult.message_delta(
-                ctx.run_id, MessageChunk(role="assistant", content=final_content, is_final=True)
+                ctx.run_id,
+                MessageChunk(role="assistant", content=final_content, all_content=final_content, is_final=True),
             )
 
         except CozeAPIError as e:

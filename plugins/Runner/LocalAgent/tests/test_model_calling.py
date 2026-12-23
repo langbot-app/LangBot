@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+from unittest.mock import Mock
+
 import pytest
+from langbot_plugin.api.proxies.runner import RunnerAPIProxy
+from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
 
 from pkg.model_calling import ModelCallError, is_context_overflow_error
 
@@ -51,3 +55,36 @@ def test_model_call_error_uses_context_overflow_detection() -> None:
     error = ModelCallError("All models failed. Last error: context length exceeded", retryable=True)
 
     assert error.is_context_overflow
+
+
+@pytest.mark.asyncio
+async def test_first_response_marks_host_content_policy_refusals() -> None:
+    from langbot_plugin.api.entities.builtin.runner.errors import AgentAPIError, AgentAPIException
+
+    from pkg.model_calling import ModelSetupError, _first_response, is_content_policy_error
+
+    async def refuse(model_id: str):
+        raise AgentAPIException(AgentAPIError(code="content_policy", message="blocked"))
+
+    with pytest.raises(ModelSetupError) as raised:
+        await _first_response(Mock(spec=RunnerAPIProxy), PluginToRuntimeAction.INVOKE_LLM, ["model-1"], refuse)
+
+    assert raised.value.code == "content_policy"
+    assert raised.value.retryable is False
+    assert is_content_policy_error(raised.value)
+
+
+@pytest.mark.asyncio
+async def test_first_response_leaves_other_host_errors_unmarked() -> None:
+    from langbot_plugin.api.entities.builtin.runner.errors import AgentAPIError, AgentAPIException
+
+    from pkg.model_calling import ModelSetupError, _first_response
+
+    async def fail(model_id: str):
+        raise AgentAPIException(AgentAPIError(code="host.action_error", message="bad request"))
+
+    with pytest.raises(ModelSetupError) as raised:
+        await _first_response(Mock(spec=RunnerAPIProxy), PluginToRuntimeAction.INVOKE_LLM, ["model-1"], fail)
+
+    assert raised.value.code is None
+    assert raised.value.retryable is True

@@ -63,6 +63,16 @@ class FuzzTests(unittest.TestCase):
             for skipped in ROUTE_MATRIX_SKIP_SUBSTRINGS:
                 self.assertNotIn(skipped, template)
 
+    def test_offline_matrix_keeps_settings_but_excludes_outbound_connection_tests(self):
+        inventory = {entry['route'] for entry in route_inventory({'contracts': []})['routes']}
+        routes = discover_matrix_routes()
+        for service in ('search', 'render'):
+            settings = f'/api/v1/workspaces/current/services/{service}'
+            self.assertIn(f'POST {settings}/test', inventory)
+            self.assertNotIn(('POST', settings + '/test'), routes)
+            self.assertIn(('GET', settings), routes)
+            self.assertIn(('PUT', settings), routes)
+
     def test_migration_rejections_require_the_original_preview_and_preserved_edit(self):
         suite = SimpleNamespace(
             variables={'workspace_uuid': 'workspace', 'chat_model': 'model'},
@@ -463,12 +473,27 @@ class FuzzTests(unittest.TestCase):
                 return 404, {}, b'{"code":-1}'
             elif path.endswith('/invitations'):
                 if method == 'POST':
-                    invitations.append({'uuid': 'invite', 'normalized_email': body['email']})
+                    invitations.append(
+                        {
+                            'uuid': 'invite',
+                            'normalized_email': body['email'],
+                            'role': body['role'],
+                            'status': 'pending',
+                            'expires_at': '2099-01-01T00:00:00',
+                        }
+                    )
                     result = {'invitation': invitations[0], 'token': 'test-only', 'delivery': {'status': 'link_only'}}
                 else:
                     result = {'invitations': invitations}
             elif path == '/api/v1/invitations/inspect':
-                result = {'invitation': invitations[0]}
+                email = invitations[0]['normalized_email']
+                result = {
+                    'invitation': {
+                        'masked_email': f'{email[0]}***@{email.partition("@")[2]}',
+                        **{key: invitations[0][key] for key in ('role', 'status', 'expires_at')},
+                    },
+                    'workspace': {'name': 'Test Workspace', 'slug': 'test-workspace'},
+                }
             elif path.endswith('/invitations/invite'):
                 invitations.clear()
                 result = {'invitation': {'status': 'revoked'}}

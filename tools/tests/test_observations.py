@@ -20,9 +20,7 @@ class ObservationTests(unittest.TestCase):
             (process / 'task' / '123').mkdir(parents=True)
             (process / 'task' / '123' / 'children').write_text('')
             (process / 'status').write_text('VmRSS: 12 kB\nThreads: 3\n')
-            # The parser only needs the command name separator and utime/stime
-            # positions from /proc/<pid>/stat.
-            (process / 'stat').write_text('123 (python) S 0 0 0 0 0 0 0 0 0 0 7 5\n')
+            (process / 'stat').write_text('123 (python) S 0 0 0 0 0 0 0 0 0 0 7 5 0 0 0 0 1 0 789\n')
             (process / 'io').write_text('read_bytes: 1024\nwrite_bytes: 2048\nsyscr: 4\nsyscw: 5\n')
             (process / 'fd').mkdir()
             snapshot = read_process_snapshot(123, proc_root=root, clock_ticks=100)
@@ -33,6 +31,14 @@ class ObservationTests(unittest.TestCase):
             self.assertEqual(snapshot['io_syscr'], 4)
             self.assertEqual(snapshot['io_syscw'], 5)
             self.assertEqual(snapshot['cpu_seconds'], 0.12)
+            self.assertEqual((snapshot['pid'], snapshot['start_ticks']), (123, 789))
+
+            # A disappearing child makes the tree CPU total incomplete, even if the root is readable.
+            (process / 'task' / '123' / 'children').write_text('456')
+            (root / '456').mkdir()
+            incomplete = read_process_snapshot(123, proc_root=root, clock_ticks=100)
+            self.assertNotIn('cpu_seconds', incomplete)
+            self.assertEqual(incomplete['rss_bytes'], 12 * 1024)
 
     def test_system_snapshot_keeps_unavailable_metrics_unknown(self):
         with tempfile.TemporaryDirectory() as directory:

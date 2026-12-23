@@ -3,6 +3,7 @@
 OMNI_ADAPTER_NAMES = frozenset(
     {
         'telegram',
+        'zalo',
         'discord',
         'qqofficial',
         'lark',
@@ -14,6 +15,7 @@ OMNI_ADAPTER_NAMES = frozenset(
         'wecomcs',
         'officialaccount',
         'line',
+        'whatsapp',
     }
 )
 

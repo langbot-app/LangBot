@@ -33,7 +33,7 @@ from tools.base.ledger import (
 )
 
 
-def check_mock_requests(path, offset, expected, *, timeout=3):
+def check_mock_requests(path, offset, expected, *, timeout=3, row=None):
     deadline = time.monotonic() + timeout
     while True:
         with path.open('rb') as stream:
@@ -47,6 +47,8 @@ def check_mock_requests(path, offset, expected, *, timeout=3):
         ]
         if len(actual) >= len(expected) or time.monotonic() >= deadline:
             if actual != expected:
+                if row is not None:
+                    row['model_sequence'] = {'expected': expected, 'actual': actual}
                 raise ValueError(f'Model request sequence differs: expected {expected}, got {actual}')
             return actual
         time.sleep(0.05)
@@ -279,7 +281,7 @@ def run_cycle(suite, rows, health, cycle):
                                 row,
                                 'model_sequence',
                                 lambda: check_mock_requests(
-                                    mock_path, offset, case['mock_requests'], timeout=suite.timeout(3)
+                                    mock_path, offset, case['mock_requests'], timeout=suite.timeout(3), row=row
                                 ),
                             )
                         if runner:

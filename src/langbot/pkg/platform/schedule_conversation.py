@@ -21,14 +21,14 @@ from langbot_plugin.api.entities.builtin.platform import events as platform_even
 from langbot_plugin.api.entities.builtin.platform import message as platform_message
 from langbot_plugin.api.entities.builtin.provider import message as provider_message
 
-from ..agent.schedule_event import build_schedule_event, is_skip
+from ..agent.schedule_event import ScheduledRunObserver, build_schedule_event, is_skip
 from ..schedule.reminders import in_quiet_hours, parse_quiet_hours
 from ..schedule.schemas import ConversationActionSpec, ReminderSpec
 from ..schedule.spi import ErrorBucket, ScheduledExecutionContext, ScheduledExecutionResult
 from .schedule_delivery import ScheduleDeliveryError, ScheduleDeliveryService
 
 # Platform tools that send a message on the Agent's own initiative.
-_SEND_TOOLS = frozenset({'send_message', 'event_reply', 'reply_message'})
+_SEND_TOOLS = frozenset({'platform_send_message', 'send_message', 'event_reply', 'reply_message'})
 
 
 @dataclasses.dataclass
@@ -47,19 +47,32 @@ class _Skip(Exception):
         self.bucket = bucket
 
 
+def _content_text(content: typing.Any) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return ''.join(getattr(part, 'text', '') or '' for part in content if getattr(part, 'type', '') == 'text')
+    return ''
+
+
 def _final_text(items: list[typing.Any]) -> str:
-    """The last complete assistant answer of a run."""
+    """The last complete assistant answer of a run.
+
+    Streaming Runners such as Dify, Coze, n8n and Tbox never emit
+    ``message.completed``; their answer is the final ``message.delta`` snapshot.
+    """
+    final_chunk = None
     for item in reversed(items):
         if isinstance(item, provider_message.MessageChunk):
+            if final_chunk is None and item.is_final and item.role == 'assistant' and not item.tool_calls:
+                final_chunk = item
             continue
         if isinstance(item, provider_message.Message) and item.role == 'assistant' and not item.tool_calls:
-            content = item.content
-            if isinstance(content, str):
-                return content
-            if isinstance(content, list):
-                return ''.join(
-                    getattr(part, 'text', '') or '' for part in content if getattr(part, 'type', '') == 'text'
-                )
+            return _content_text(item.content)
+    if final_chunk is not None:
+        if final_chunk.all_content is not None:
+            return final_chunk.all_content
+        return _content_text(final_chunk.content)
     return ''
 
 
@@ -162,7 +175,7 @@ class ConversationScheduledExecutor:
                     'event_type': event.event_type,
                     'supported_apis': RuntimeBot._get_adapter_supported_apis(adapter),
                 }
-            text, run_id, sent, processor = await self._invoke(execution_context, event, target, adapter)
+            text, run, sent, processor = await self._invoke(execution_context, event, target, adapter)
         except _Skip as skip:
             return ScheduledExecutionResult.failure(skip.bucket, reason=skip.reason, error_message=str(skip))
         except ScheduleDeliveryError as exc:
@@ -172,6 +185,9 @@ class ConversationScheduledExecutor:
                 ErrorBucket.TEMPORARY_UNAVAILABLE, reason='agent_execution_failed', error_message=str(exc)
             )
 
+        run_id = run.run_id
+        if run.cancelled:
+            return ScheduledExecutionResult(status='cancelled', status_reason='runner_cancelled', agent_run_id=run_id)
         text = _visible(text)
         if is_skip(text) or (sent and text in sent):
             # Nothing (more) to say: the Agent chose silence or already sent it itself.
@@ -276,18 +292,23 @@ class ConversationScheduledExecutor:
     # ------------------------------------------------------------- execution
 
     async def _invoke(self, execution_context, event, target: _Target, adapter):
-        """Run the processor; return (final text, run id, texts it sent itself, monitoring processor)."""
+        """Run the processor; return (final text, run observer, texts it sent itself, monitoring processor)."""
         orchestrator = self.ap.agent_run_orchestrator
         sent: list[str] = []
-        run_ids: list[str] = []
+        run = ScheduledRunObserver()
         pending: dict[str, str] = {}
 
         async def observe(result: dict) -> None:
             data = result.get('data') if isinstance(result.get('data'), dict) else {}
-            if result.get('run_id') and not run_ids:
-                run_ids.append(str(result['run_id']))
+            await run.observe(result)
             if result.get('type') == 'tool.call.started' and data.get('tool_name') in _SEND_TOOLS:
                 params = data.get('parameters') if isinstance(data.get('parameters'), dict) else {}
+                destination = event.delivery.reply_target or {}
+                if any(
+                    params.get(key, destination.get(key)) != destination.get(key)
+                    for key in ('target_type', 'target_id')
+                ):
+                    return
                 pending[str(data.get('tool_call_id') or '')] = str(params.get('text') or '')
             elif result.get('type') == 'tool.call.completed' and not data.get('error'):
                 text = pending.pop(str(data.get('tool_call_id') or ''), None)
@@ -330,14 +351,11 @@ class ConversationScheduledExecutor:
             adapter_context['_execution_context'] = execution_context
             processor = {'id': target.uuid, 'name': agent.get('name') or target.uuid}
 
-        items: list[typing.Any] = []
         stream = orchestrator.run(event, binding, bound_plugins=bound_plugins, adapter_context=adapter_context)
         if inspect.isawaitable(stream):
             stream = await stream
-        async for item in stream:
-            items.append(item)
-        run_id = run_ids[0] if run_ids else None
-        return _final_text(items), run_id, sent, processor
+        items = await run.collect(stream)
+        return _final_text(items), run, sent, processor
 
 
 __all__ = ['ConversationScheduledExecutor']

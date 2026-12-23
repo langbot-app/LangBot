@@ -21,6 +21,14 @@ The account-facing operations accept only authenticated accounts and API keys. E
 
 HTTP and MCP execute the same ApplicationAPI operations and Artifact service. HTTP downloads use attachment disposition, `nosniff`, `private, no-store` and a digest ETag. Raw downloads return the complete bounded object: an object larger than `max_bytes` is rejected. Structured content reads support the text and PDF ranges described below. Uploads and source reads are limited to 10 MiB. Field validation diagnostics retain their technical wording; owned business errors use the Workspace message language.
 
+For database-backed SQLite uploads, Quart handles the multipart body as usual.
+Core reads the completed file spool in 256 KiB chunks to measure its size and
+compute SHA-256 before acquiring the writer. Uploads larger than 2 MiB wait
+for a local write slot. The Workspace transaction reserves a new BLOB, fills it
+from the rewound spool on the SQLite worker and inserts the Artifact metadata.
+Cancellation waits for the worker before rollback. Other backends and SQLite
+builds without incremental BLOB support keep the existing byte-based path.
+
 MCP tools are `create_artifact`, `get_artifact`, `read_artifact`, `read_artifact_content`, `retain_artifact`, `release_artifact` and `delete_artifact`. Creation accepts strict base64 with a pre-decode encoded-length limit; raw reads return base64 plus metadata. Fixed-version Skill resources use the source boundary described below.
 
 The existing file upload and Runner `file_id` APIs retain their contracts. No existing storage key or run handle is accepted as an Artifact ID. The separate `lbctl` client can continue using its existing routes; it has no Artifact commands in this phase.
@@ -55,7 +63,7 @@ Creation produces a temporary asset with a default 24-hour lifetime; callers may
 
 Business references and GC serialize on the asset: an in-use object must not be removed while a concurrent retain succeeds. Each download commits a 120-second `read_lease` before bounded object-store I/O (60-second deadline), then releases it without holding a DB transaction during download. The exact originating run and explicitly bound input runs are protected by the existing execution/claim ledger lease, without another heartbeat. Internal authorized run reads can continue past temporary expiry while that lease is valid; account reads still obey expiry. Release ignores transient read/run references when restoring the 24-hour grace period, so a crashed consumer cannot leave an immortal asset. GC prunes invalid leases and references before reclamation.
 
-Delete commits a tombstone that rejects subsequent operations; physical cleanup is deferred to maintenance. For expiry, maintenance first commits the tombstone in its own transaction. In the next transaction it deletes the database rows to check foreign-key protection before removing external bytes, then commits only after external deletion succeeds. A failure rolls back that transaction and retains the committed tombstone and locator for an idempotent retry. Database-backed bytes are removed transactionally. Failures are logged and do not restore access.
+Delete commits a tombstone that rejects subsequent operations. Maintenance removes eligible Artifact rows and database-backed bytes transactionally. For external storage it commits the Artifact removal first, keeping the ContentObject and its locator for retries. Both the initial cleanup and later sweeps check for remaining Artifacts, content aliases and Skill versions in the same workspace before deleting external bytes. Storage I/O runs outside the database transaction. After a successful deletion, maintenance removes the still-unreferenced ContentObject. A storage failure leaves the locator available for another sweep.
 
 Creation inherits ContentStore's upload transaction behavior: cancellation rolls back the record and schedules external cleanup. A process crash before an S3 locator commits can leave an untracked upload; this phase does not add a bucket-wide orphan scanner.
 
@@ -149,7 +157,7 @@ pin, not a grant; deleting while any live business reference remains is refused.
 `knowledge.file.store_artifact(kb_uuid, artifact_id, parser_plugin_id=None)` is
 an account/API-key operation and HTTP `POST /api/v1/knowledge/bases/{kb_uuid}/files/artifact`;
 MCP exposes `add_knowledge_file_artifact`. It preserves the indexing task-ID
-response and binds a durable knowledge-file holder to already-authorized bytes.
+response and binds a knowledge-file holder to already-authorized bytes during import.
 It rejects Skill/run sources rather than weakening their original restrictions.
 KnowledgeEngine's legacy `get_knowledge_file_stream(storage_path)` resolves the
 opaque `artifact:<knowledge_file_uuid>` token only for the currently installed
@@ -157,6 +165,42 @@ engine assigned to that knowledge base, then uses the common holder read. A toke
 is not a filesystem path or independent permission. Deleting a file/base releases
 only its holder. Existing uploads and file IDs remain compatible; denied Artifact
 reads must not fall back to unscoped legacy storage access.
+
+When an external parser is selected for a LangRAG Artifact of at least
+512 KiB or unknown size, Core claims the file before waiting for a local
+slot keyed by Workspace and knowledge base. The wait happens before reading
+the original and outside the database transaction. This limits how many
+large parser inputs and results are held while LangRAG serializes ingestion.
+The slot is shared across knowledge base reloads in one Core process.
+Legacy upload keys, smaller files and other engines bypass this queue.
+
+LangRAG checks the knowledge base's `retain_originals` setting for each new upload,
+including legacy vector bases, Artifact imports and individual ZIP members.
+This setting defaults to false and is independent of vector indexing. On successful
+ingestion with retention off, Core releases the document's original-file holder
+and clears its `artifact_id`. Other holders and shared content remain intact.
+Temporary content follows normal cleanup. Core-managed LangRAG bases keep the
+parsed Markdown and its image references separately. Changing the setting leaves
+existing files untouched. Other engines keep their existing storage contracts.
+
+A Workspace reader can download a retained original through
+`GET /api/v1/knowledge/bases/{kb_uuid}/files/{file_id}/original` with
+`resource.view`. Core finds the file in the requested KB and Workspace and
+uses its business holder for the read. File and KB deletion revoke this path.
+The download preserves bytes, disables caching, and uses an attachment
+disposition. PDFs and Markdown are rendered by the authenticated reader.
+
+A Workspace member with `resource.manage` can set a document's display name with
+`PATCH /api/v1/knowledge/bases/{kb_uuid}/files/{file_id}` and `{"file_name":"New name.md"}`.
+File lists expose the optional `display_name` alongside the original `file_name`.
+The reader continues to retrieve the original and its index by their existing identifiers.
+
+The sibling `chunks` endpoint takes `offset` and `limit` (1–100) and
+returns individual indexed passages. Historical LangRAG collections keep
+their original backend and filter by the file’s engine document ID.
+`total: -1` indicates that a count is unavailable. Retained originals and
+indexed passages are separate resources. These two read operations are
+available to accounts and API keys via HTTP, with no model tool exposure.
 
 SDK convenience proxies `self.plugin.artifacts` and `ctx.api.artifacts` use the
 existing Workspace action, with no new protocol action or capability flag. They

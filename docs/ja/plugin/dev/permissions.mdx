@@ -17,6 +17,16 @@ description: プラグインに必要な権限を宣言し、ワークスペー�
 
 ## 権限を宣言する
 
+`spec.permissions.workspace_operations` に `render.html` または `render.text` を宣言します。付与には `runtime.operate` が必要です。ワークスペースの画像キーを返信に使えます。
+
+```python
+result = await self.plugin.workspace.render_html('<b>ランキング</b>')
+if result['ok']:
+    await ctx.reply(MessageChain([Image(url=result['result']['image'])]))
+```
+
+ページ内の JavaScript は実行されません。固定高のテンプレートは自動でページ分割も切り抜きもされません。スケールを 1 に下げても 8,000,000 ピクセルを超えると、`render.html` は `too_large` を返します。CSS 高さの上限は `floor(8000000 / (幅 × DSF²))` で、幅 800、DSF 1 なら 10,000 px です。
+
 権限はプラグイン全体に属するため、コンポーネントの中ではなく `manifest.yaml` のプラグインレベルの `spec` に記載します。同じ許可がコマンド、イベントリスナー、ツール、ナレッジエンジン、パーサー、Runner など、プラグインのすべてのコンポーネントに適用されます。
 
 ```yaml
@@ -41,7 +51,7 @@ spec:
 
 2 つのリストはそれぞれ異なる種類のアクセスを表します。
 
-- **`capabilities`（機能）**：`self.plugin` にある従来の SDK メソッド（`invoke_llm`、`send_message`、`set_plugin_storage` など）を利用可能にします。全 16 項目は[下の表](#機能)を参照してください。
+- **`capabilities`（機能）** は `invoke_llm` などの SDK メソッド、イベントフック、処理の委任を制御します。申請できる機能は[下の表](#機能)を参照してください。
 - **`workspace_operations`（ワークスペース操作）**：[ワークスペース API](/ja/plugin/dev/apis/workspace) の操作を利用可能にします。LangBot の HTTP API、MCP サーバー、ワークスペースアシスタントが使うものと同じ操作で、各項目は `pipeline.list` のような操作 ID です。
 
 実際に使う権限だけを宣言してください。短く妥当なリストほどメンバーに承認されやすく、許可範囲が小さいほど万一プラグインが悪用されたときの影響も小さくなります。
@@ -60,6 +70,8 @@ spec:
 
 ### ワイルドカード
 
+汎用 Runner ではプラグインの `spec.permissions` に `workspace_operations: ['*']` を指定できます。Core はプラグインに公開された非ストリーミング操作をすべて表示します。**プラグイン権限** で個別に、ドメイン単位で、または一括で選択できます。自動確認でこの一覧から権限が追加されることはありません。更新時には有効な許可が維持され、新しい操作は未選択です。`'*'` は単独で指定してください。プラグイン専用の `schedule.self.*` は明示的な宣言が必要です。
+
 ワークスペース操作は `.*` で終えることで、あるプレフィックス配下の操作をまとめて申請できます（例：`knowledge.*`、`model.llm.*`）。メンバーが確認すると、LangBot はワイルドカードを具体的な操作 ID に展開して保存します。後の LangBot バージョンでそのプレフィックスに操作が追加されても自動では許可されず、インストールは再び確認待ちになります。
 
 プラグインには決して許可できない操作もあります。ストリーミング操作、他の呼び出し元専用の操作（ログインしたメンバーだけが呼び出せる操作など）、そもそも API として公開されていない操作です。これらや未知の ID を宣言すると、権限の宣言は無効になります。ワイルドカードも同様で、プレフィックス配下にこうした操作が含まれていると全体が拒否されます。そのため `bot.*`、`agent.*`、`pipeline.*`、`plugin.*`、`monitoring.*` は使えません。個別に列挙するか、より狭いプレフィックスを使ってください。
@@ -73,26 +85,38 @@ spec:
 
 ## 機能
 
-各機能は一連の SDK メソッドを利用可能にします。その機能を確認するメンバーには 3 列目のワークスペース権限が必要です。最後の列は、メンバーが何を承認することになるかを示しています。
+3 列目は付与するメンバーに必要なワークスペース権限を、4 列目は許可後にプラグインができることを示します。
 
-| 機能 | 利用可能になる SDK メソッド | 付与するメンバーに必要な権限 | 意味 |
-| --- | --- | --- | --- |
-| `langbot.info` | `get_langbot_version` | `resource.view` | 読み取りのみ |
-| `bot.read` | `get_bots`、`get_bot_info` | `resource.view` | 読み取りのみ |
-| `bot.message.send` | `send_message` | `runtime.operate` | ユーザーやグループにメッセージを送信 |
-| `bot.platform_api` | `call_platform_api` | `runtime.operate`、`resource.manage` | **危険**：IM プラットフォームのネイティブ API を直接呼び出し |
-| `models.read` | `get_llm_models` | `resource.view` | 読み取りのみ |
-| `models.invoke` | `invoke_llm`、`invoke_llm_with_usage`、`invoke_llm_stream`、`invoke_llm_stream_events`、`invoke_embedding`、`invoke_rerank` | `runtime.operate` | モデルプロバイダーの利用枠を消費 |
-| `storage.plugin` | `get/set/delete_plugin_storage`、`get_plugin_storage_keys` | `resource.manage` | プラグイン専用ストレージの読み書き |
-| `storage.workspace` | `get/set/delete_workspace_storage`、`get_workspace_storage_keys` | `resource.manage` | 全プラグイン共有ストレージの読み書き |
-| `knowledge.read` | `list_knowledge_bases`、`retrieve_knowledge`、`get_knowledge_file_stream` | `resource.view` | ナレッジベースの読み取り |
-| `knowledge.vector` | `vector_upsert`、`vector_search`、`vector_delete`、`vector_list` | `resource.manage` | ベクトルストアへの書き込み |
-| `knowledge.parser` | `list_parsers`、`invoke_parser` | `runtime.operate` | ドキュメントパーサーの実行 |
-| `config.read` | `get_config_file` | `resource.view` | アップロードされた設定ファイルの読み取り |
-| `plugin_tools` | プラグインのツールに対する `list_tools`、`get_tool_detail`、`call_tool` | `runtime.operate` | 他のプラグインのツールを実行 |
-| `mcp` | MCP ツールに対する `call_tool` | `runtime.operate` | **危険**：MCP ツールを実行 |
-| `sandbox` | `get_box_status`、`list_boxes`、`acquire_box`、およびサンドボックスツールに対する `call_tool` | `runtime.operate` | **危険**：サンドボックスでコードを実行 |
-| `plugin.read` | `list_plugins_manifest`、`list_commands` | `resource.view` | インストール済みプラグインの一覧 |
+機能は 2 種類あります。**プラグイン専用**の機能はプラグインにとってだけ意味があります。プラグイン自身のストレージと設定ファイル、Runner からのモデル呼び出し、ナレッジエンジンとパーサーの連携、ツールとサンドボックスの実行、プラットフォーム固有 API の呼び出し、バージョン確認です。ワークスペース API に同等の操作はなく、今後も維持される正式な API です。いくつかの機能は[ワークスペース API](/ja/plugin/dev/apis/workspace) の操作と重複しており、表では「同等」と示しています。これらも引き続き使え、新しいプラグインはどちらを使っても構いません。
+
+| 機能 | 利用可能になる SDK メソッド | 付与するメンバーに必要な権限 | 意味 | 種類 |
+| --- | --- | --- | --- | --- |
+| `langbot.info` | `get_langbot_version` | `resource.view` | 読み取りのみ | プラグイン専用 |
+| `bot.read` | `get_bots`、`get_bot_info` | `resource.view` | 読み取りのみ | `bot.list`, `bot.get` と同等 |
+| `agent.context` | `AgentContextRequested` | `resource.manage`, `runtime.operate` | このターンのエージェント情報を追加します。明示的な許可が必要です。 | プラグイン専用 |
+| `agent.context.query` | `AgentContextRequested` | `resource.manage`, `runtime.operate` | 宣言したツールと対象範囲が一致した場合に、このターンの検索テキストを受け取ります。個別の許可が必要です。 | プラグイン専用 |
+| `bot.message.send` | `send_message` | `runtime.operate` | ユーザーやグループにメッセージを送信 | `bot.message.send` と同等 |
+| `bot.platform_api` | `call_platform_api` | `runtime.operate`、`resource.manage` | **危険**：IM プラットフォームのネイティブ API を直接呼び出し | プラグイン専用 |
+| `models.read` | `get_llm_models` | `resource.view` | 読み取りのみ | `model.llm.list` と同等 |
+| `models.invoke` | `invoke_llm`、`invoke_llm_with_usage`、`invoke_llm_stream`、`invoke_llm_stream_events`、`invoke_embedding`、`invoke_rerank` | `runtime.operate` | モデルプロバイダーの利用枠を消費 | プラグイン専用 |
+| `storage.plugin` | `get/set/delete_plugin_storage`、`get_plugin_storage_keys` | `resource.manage` | プラグイン専用ストレージの読み書き | プラグイン専用 |
+| `storage.workspace` | `get/set/delete_workspace_storage`、`get_workspace_storage_keys` | `resource.manage` | 全プラグイン共有ストレージの読み書き | プラグイン専用 |
+| `knowledge.read` | `list_knowledge_bases`、`retrieve_knowledge`、`read_knowledge_base`、`get_knowledge_file_stream` | `resource.view` | ナレッジベースの読み取り | `knowledge.base.list`, `knowledge.base.retrieve` と同等 |
+| `knowledge.vector` | `vector_upsert`、`vector_search`、`vector_delete`、`vector_list` | `resource.manage` | ベクトルストアへの書き込み | プラグイン専用 |
+| `knowledge.parser` | `list_parsers`、`invoke_parser` | `runtime.operate` | ドキュメントパーサーの実行 | プラグイン専用 |
+| `config.read` | `get_config_file` | `resource.view` | アップロードされた設定ファイルの読み取り | プラグイン専用 |
+| `plugin_tools` | プラグインのツールに対する `list_tools`、`get_tool_detail`、`call_tool` | `runtime.operate` | 他のプラグインのツールを実行 | プラグイン専用 |
+| `mcp` | MCP ツールに対する `call_tool` | `runtime.operate` | **危険**：MCP ツールを実行 | プラグイン専用 |
+| `sandbox` | `get_box_status`、`list_boxes`、`acquire_box`、およびサンドボックスツールに対する `call_tool` | `runtime.operate` | **危険**：サンドボックスでコードを実行 | プラグイン専用 |
+| `schedule.sandbox` | `schedule.create` によるエージェントのスケジュール実行 | `runtime.operate` | **危険**。プラグインはエージェントに対し、隔離されたサンドボックスで許可済みの組み込みツールの使用を要求できます。プラグインに直接アクセス権は付与されません。 | プラグイン専用 |
+| `schedule.plugin_tools` | 独立 Agent タスク | `runtime.operate` | **危険**。他のプラグインの指定ツールを Agent に委任します。個別の許可が必要です。 | プラグイン専用 |
+| `plugin.read` | `list_plugins_manifest`、`list_commands` | `resource.view` | インストール済みプラグインの一覧 | `plugin.list`, `plugin.commands.list` と同等 |
+
+スケジュール実行するエージェント間でファイルを共有するには、`schedule.create` と `schedule.sandbox` をそれぞれ申請し、メンバーの許可を受けます。ファイルとプロセスを安全に共有できるタスクに限り、同じサンドボックス範囲を指定してください。各エージェントには個別のツール設定が適用され、Runner にも `sandbox` 権限が必要です。互換モードで `schedule.sandbox` が自動的に付与されることはありません。
+
+プラグインから `schedule.create` で独立した Agent タスクや `input_text` 付きのメッセージワークフローを作成するときは、`action_spec.sandbox_scope` に `task:42` などの固定ラベルを指定できます。半角英数字、ピリオド、アンダースコア、ハイフン、コロンを 1～128 文字で使用します。Agent の直接実行では `requested_tools` に `exec`、`read`、`write`、`edit`、`glob`、`grep` のうち必要なものを指定します。実行時に作成元と現在の権限を再確認します。ワークフローの Agent ノードは各自のツール設定を維持します。チャットや別のインストールのサンドボックスは指定できません。
+
+自動承認では `agent.context.query` と `schedule.plugin_tools` は新たに許可されません。提供側は `spec.permissions.agent_context` に[検索の条件](/ja/plugin/dev/components/event-listener#エージェントのコンテキストを追加する)を、`spec.permissions.scheduled_tools` に委任できるツール名を指定します。詳しくは[スケジュールで使うツールを選ぶ](/ja/plugin/dev/apis/workspace#スケジュールで使うツールを選ぶ)をご覧ください。
 
 ツールについて 2 点注意があります。プラグインが他のプラグインのツールを呼び出すと、そのツールはあなたの許可ではなく、**呼び出された側**のインストールの許可で実行されます。また、機能はツールの提供元ごとに確認されるため、`plugin_tools` だけでは MCP ツールやサンドボックスツールは呼び出せません。
 
@@ -100,9 +124,9 @@ spec:
 
 ## インストールを確認する
 
-次の経路はログイン中のメンバーが直接インストールするもので、インストール直後に宣言されたすべての権限を自動で確認するため、**承認待ち** で止まりません：セットアップウィザード（自動承認にチェックを入れた場合）、Agent やチャットのフォームから直接 Runner やイベントプロセッサをインストールする場合、ナレッジベースのフォームから直接ナレッジエンジンをインストールする場合、そしてチャットとナレッジベースの移行です。自動確認にも下記の「確認できる人」のルールが適用され、メンバーの権限が足りない場合はインストールタスクが理由とともに失敗します。
+セットアップウィザードで自動承認を選んだ場合や、Agent、チャット、ナレッジベースのフォームからプラグインを直接インストールした場合は、宣言された権限が自動で確認されます。チャットとナレッジベースの移行も同様です。`['*']` の一覧では有効な許可だけが維持され、新しい権限は付与されません。必要な権限が不足している場合はインストールタスクに理由が表示されます。
 
-それ以外の経路で新しくインストールされたプラグインや、アップグレード後に確認が必要なプラグインは、プラグイン一覧と詳細ページに **承認待ち** と表示され、無効のままになります。メンバーは詳細ページの **プラグイン権限** を開き、申請内容を確認して、許可したくない項目のチェックを外してから **許可** を選択します。確認ダイアログでは、危険な機能とメッセージ送信機能が強調表示されます。
+手動で確認する場合は、プラグイン詳細ページの **プラグイン権限** で項目を選択して **許可** を押します。`opt_in: true` の権限は、すでに許可されているものを除いて未選択です。確認ダイアログでは危険な機能とメッセージ送信機能が強調表示されます。
 
 確認できる人：
 
@@ -169,3 +193,5 @@ WebUI は次のエンドポイントを使っており、メンバーのトー�
 - プラグインの一覧・詳細のレスポンスには、`compatibility_mode` と `pending_confirmation` を含む `permission_status` があります。
 
 対応する Application API の操作は `plugin.permissions.get` と `plugin.permissions.update` です。LangBot の MCP サーバーは `get_plugin_permissions` と `revoke_plugin_permissions` を提供しています。API キーで認証された MCP クライアントは新しい許可を確認できません。
+
+会話のプッシュリンク：`bot.push_webhook.list` はワークスペースアシスタント専用で、認証情報を含まないメタデータのみを返します。作成・更新・ローテーション・テスト・削除は管理操作であり、プラグインには許可されません。

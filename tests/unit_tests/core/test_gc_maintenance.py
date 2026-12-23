@@ -9,6 +9,7 @@ from unittest.mock import Mock
 import pytest
 
 from langbot.pkg.utils.gc_maintenance import GarbageCollectionMaintainer
+from langbot.pkg.utils import gc_maintenance, perf
 
 
 class _ConnectionLike:
@@ -138,6 +139,97 @@ async def test_disabled_maintainer_does_not_start_a_task():
     assert not maintainer.enabled
     assert not maintainer.running
     await maintainer.stop()
+
+
+@pytest.mark.asyncio
+async def test_process_gc_is_observed_separately_without_maintenance_or_tracing(monkeypatch):
+    monkeypatch.setattr(perf, 'enabled', lambda: False)
+    maintainer = GarbageCollectionMaintainer(collect_interval_seconds=0)
+    callback = maintainer._monitor._observe
+    maintainer.start()
+    maintainer.start()
+    try:
+        assert gc.callbacks.count(callback) == 1
+        assert maintainer._monitor._timer is None
+        before = maintainer.snapshot()
+        gc.collect(2)
+        after = maintainer.snapshot()
+        assert after['collections_total'] == 0
+        full = after['process']['gen2']
+        assert full['collections_total'] > before['process']['gen2']['collections_total']
+        assert full['duration_ms_total'] >= full['max_duration_ms'] > 0
+        assert set(after['process']) == {'gen0', 'gen1', 'gen2'}
+    finally:
+        await maintainer.stop()
+    await maintainer.stop()
+    assert callback not in gc.callbacks
+    maintainer.start()
+    try:
+        assert gc.callbacks.count(callback) == 1
+    finally:
+        await maintainer.stop()
+
+
+@pytest.mark.asyncio
+async def test_gc_process_spans_are_flushed_outside_collection_and_distinguish_maintenance(monkeypatch):
+    rows = []
+    monkeypatch.setattr(perf, 'enabled', lambda: True)
+
+    def capture(name, start, **kw):
+        rows.append((name, start, kw))
+        return True
+
+    monkeypatch.setattr(perf, 'record_process', capture)
+    maintainer = GarbageCollectionMaintainer(collect_interval_seconds=0)
+    maintainer.start()
+    timer = maintainer._monitor._timer
+    try:
+        gc.collect(2)
+        maintainer.collect_once()
+        assert not rows
+    finally:
+        await maintainer.stop()
+    assert timer.cancelled()
+    assert maintainer.snapshot()['collections_total'] == 1
+    assert [name for name, _, _ in rows] == ['gc.pause', 'gc.pause', 'gc.coverage']
+    assert [kw['operation'] for _, _, kw in rows[:-1]] == ['gen2', 'maintenance']
+    _, begin, coverage = rows[-1]
+    assert coverage['outcome'] == 'ok'
+    for _, start, kw in rows[:-1]:
+        assert begin <= start < start + kw['duration_ns'] <= begin + coverage['duration_ns']
+
+
+@pytest.mark.parametrize('overflow', [True, False])
+def test_dropped_pauses_do_not_claim_full_coverage(monkeypatch, overflow):
+    rows = []
+
+    def capture(name, start, **kw):
+        rows.append((name, kw))
+        return overflow or name != 'gc.pause'
+
+    monkeypatch.setattr(perf, 'record_process', capture)
+    monitor = gc_maintenance._CollectionMonitor()
+    monitor._since = 1
+    for generation in [0, 1] + [2] * (monitor._pauses.maxlen + int(overflow)):
+        info = dict(generation=generation, collected=3, uncollectable=0)
+        monitor._observe('start', info)
+        monitor._observe('stop', info)
+    assert monitor.snapshot()['gen1']['collected_total'] == 3
+    monitor._flush()
+    assert len(rows) == monitor._pauses.maxlen + 1
+    assert rows[-1][0] == 'gc.coverage' and rows[-1][1]['outcome'] == 'incomplete'
+    monitor._flush()
+    assert rows[-1][1]['outcome'] == 'ok'
+
+
+def test_gc_coverage_intervals_share_the_exact_same_endpoint(monkeypatch):
+    intervals = []
+    monkeypatch.setattr(perf, 'record_process', lambda name, start, **kw: intervals.append((start, kw['duration_ns'])))
+    monitor = gc_maintenance._CollectionMonitor()
+    monitor._since = 1
+    monitor._flush()
+    monitor._flush()
+    assert sum(intervals[0]) == intervals[1][0]
 
 
 def test_slow_collection_is_logged_as_warning(monkeypatch):

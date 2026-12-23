@@ -109,10 +109,17 @@ Per-pipeline Runner parameter, not plugin-global configuration. `sender` remains
 A `sender` run whose Host actor is missing or empty is refused before any upstream request, instead of minting a per-run provider user; select `legacy-session` explicitly when a conversation-scoped provider user is intended.
 Explicit `legacy-session` preserves native provider identity using trusted Host run context only;
 missing identity fails before any upstream request, never falls back to the sender or business params.
-`legacy-session` uses `conversation.launcher_type` (`group`/`person`) plus `_` plus the exact `conversation.launcher_id`. Host must project the Query launcher for Coze into those fields, including interaction/resume runs. Older Hosts that leave these fields empty must be upgraded.
+`legacy-session` uses `conversation.launcher_type` (`group`/`person`) plus `_` plus the exact `conversation.launcher_id`. Host must project the Query launcher for Coze into those fields, including interaction/resume runs. Upgrade older Hosts that omit these fields for chat messages.
+
+For a scheduled conversation without a launcher, `legacy-session` uses the group or person in the Host’s `delivery.reply_target`. Ordinary messages and resumed interactions still require a launcher.
+
 Provider conversation/session persistence remains Runner-owned. Configuration migration does not import old conversation IDs, threads, transcripts, pending forms or files; finish/cancel pending work or perform a separately authorized state migration. Changing identity on an existing stored provider conversation requires an explicit reset/migration decision.
 
 
 ## Dedicated runtime placement
 
 This release is unsigned and dedicated. Historical shared-runtime notes in [SHARED_RUNTIME.md](SHARED_RUNTIME.md) do not grant shared-worker eligibility.
+
+Current-run attachments are uploaded to Coze as bytes and referenced by their file IDs in user messages. The v3 chat message contract defines assistant answers as text. The file detail endpoint returns upload metadata. Text links in answers remain text. [Coze message types](https://docs.coze.cn/developer_guides_message_type) · [File details](https://docs.coze.cn/developer_guides_retrieve_files)
+
+To return a generated file, configure an upstream workflow node on the existing langbot-assets-enabled gateway to call deliver_output_bytes(filename, content_base64, mime_type, upload_id) with the current run_token. Supply the selected bytes encoded as base64 (up to 512 KiB per file), reusing the same upload_id on retries. LangBot delivers the file to its authorized reply target after the provider confirms completion. Set output-files-enabled: false to keep the other gateway tools while disabling file returns.

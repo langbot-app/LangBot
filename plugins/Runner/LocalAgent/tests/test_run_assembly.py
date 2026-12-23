@@ -1,15 +1,13 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from langbot_plugin.api.entities.builtin.runner.input import InputAttachment, InputAttachmentData
+from langbot_plugin.api.entities.builtin.runner.input import InputAttachment
 from langbot_plugin.api.entities.builtin.runner.resources import AgentResources, ModelResource, ToolResource
-from langbot_plugin.api.proxies.runner import RunnerAPIProxy
 
 from pkg.agent_core import LangBotContextHooks, LangBotToolExecutor, ToolCallRequest
 from pkg.messages import build_platform_tools_system_message
@@ -20,7 +18,7 @@ from tests.test_runner import FakeRunnerAPIProxy, make_context
 @pytest.mark.asyncio
 @pytest.mark.parametrize("granted,has_attachment", [(False, True), (True, False), (True, True)])
 async def test_input_reader_is_discovered_from_the_run_grant_and_uses_installed_sdk_contract(granted, has_attachment):
-    """Released SDKs exercise their raw API; the coordinated SDK must preserve structured media."""
+    """The SDK must preserve structured media and keep payloads out of the ledger."""
     api = FakeRunnerAPIProxy(models=[ModelResource(model_id="model-primary")])
     ctx = make_context(
         config={"model": {"primary": "model-primary"}, "box-enabled": False},
@@ -35,14 +33,7 @@ async def test_input_reader_is_discovered_from_the_run_grant_and_uses_installed_
             {"type": "image_base64", "image_base64": payload},
         ]
     )
-    api.read_input_attachment = AsyncMock(
-        return_value=InputAttachmentData(
-            ref="att-1",
-            name="legacy.txt",
-            mime_type="text/plain",
-            data=b"legacy-input",
-        )
-    )
+    api.read_input_attachment = AsyncMock()
     api._results = asyncio.Queue()
     api._run_id = "input-run"
     assembly = await AgentRunAssembler(api, ctx).assemble()
@@ -61,18 +52,7 @@ async def test_input_reader_is_discovered_from_the_run_grant_and_uses_installed_
         )
     )
     outcome = await assembly.tool_executor.execute(prepared)
-    if not hasattr(RunnerAPIProxy, "read_input_attachment_content"):
-        assert outcome.error is None and outcome.model_only_messages == []
-        assert outcome.result == {
-            "ref": "att-1",
-            "name": "legacy.txt",
-            "mime_type": "text/plain",
-            "size": len(b"legacy-input"),
-            "content_base64": base64.b64encode(b"legacy-input").decode(),
-        }
-        api.read_input_attachment.assert_awaited_once_with("att-1")
-        api.read_input_attachment_content.assert_not_awaited()
-        return
+    api.read_input_attachment.assert_not_awaited()
     assert outcome.error is None and outcome.model_only_messages[0].content[0].image_base64 == payload
     api.read_input_attachment_content.assert_awaited_once_with(
         ref="att-1",
@@ -104,7 +84,7 @@ async def test_run_file_reader_uses_structured_media_only_with_box_grant(granted
     api._results = asyncio.Queue()
     api._run_id = ctx.run_id
     assembly = await AgentRunAssembler(api, ctx).assemble()
-    available = granted and enabled and hasattr(RunnerAPIProxy, "read_run_file")
+    available = granted and enabled
     assert ("langbot_read_run_file" in {tool.name for tool in assembly.tools}) is available
     if not available:
         api.read_run_file.assert_not_awaited()
@@ -157,9 +137,10 @@ async def test_assembler_builds_authorized_loop_inputs() -> None:
     assert assembly.streaming is False
     assert assembly.max_tool_iterations == 7
     assert assembly.tool_execution_mode == "serial"
-    assert assembly.remove_think is True
-    assert [message.role for message in assembly.messages] == ["system", "user"]
-    assert assembly.messages[-1].content == "hello"
+    assert assembly.model_adapter.remove_think is True
+    messages = await assembly.hooks.prepare_model_turn([])
+    assert [message.role for message in messages] == ["system", "user"]
+    assert messages[-1].content == "hello"
     api.get_tool_detail.assert_awaited_once_with("qa_plugin_echo")
 
 
@@ -263,15 +244,16 @@ async def test_assembler_includes_delivery_guidance_in_model_system_prompt(autom
 
     assembly = await AgentRunAssembler(api, ctx).assemble()
 
-    assert assembly.messages[0].role == "system"
-    assert "Be helpful." in assembly.messages[0].content
-    assert ("you must call `event_reply`" in assembly.messages[0].content) is not automatic_reply
-    assert assembly.messages[-1].content == "hello"
+    messages = await assembly.hooks.prepare_model_turn([])
+    assert messages[0].role == "system"
+    assert "Be helpful." in messages[0].content
+    assert ("you must call `event_reply`" in messages[0].content) is not automatic_reply
+    assert messages[-1].content == "hello"
     tool_names = {tool.name for tool in assembly.tools}
     assert "event_reply" in tool_names
     assert ("ws_bot__list" in tool_names) is (workspace_mode == "direct")
     assert ("workspace_call" in tool_names) is (workspace_mode == "progressive")
-    assert ("follow progressive disclosure" in assembly.messages[0].content) is (workspace_mode == "progressive")
+    assert ("follow progressive disclosure" in messages[0].content) is (workspace_mode == "progressive")
 
 
 @pytest.mark.asyncio
@@ -316,6 +298,24 @@ async def test_build_llm_tools_uses_prefilled_schema_without_fetch() -> None:
     api.get_tool_detail.assert_not_awaited()
 
 
+@pytest.mark.asyncio
+async def test_mixed_tool_schemas_keep_grants_order_and_empty_parameters():
+    from pkg.model_calling import build_llm_tools
+
+    api = FakeRunnerAPIProxy()
+    tools = await build_llm_tools(
+        api,
+        {"alpha", "zulu"},
+        [
+            ToolResource(tool_name="zulu", description="Inline", parameters={}),
+            ToolResource(tool_name="hidden", parameters={"type": "object"}),
+        ],
+    )
+    api.get_tool_detail.assert_awaited_once_with("alpha")
+    assert [tool.name for tool in tools] == ["alpha", "zulu"]
+    assert tools[1].description == "Inline" and tools[1].parameters == {}
+
+
 @pytest.mark.parametrize("mock", [True, False])
 def test_platform_mock_guidance_is_scoped_to_debug_runs(mock):
     ctx = make_context(resources=AgentResources(tools=[ToolResource(tool_name="event_reply", tool_type="platform")]))
@@ -350,9 +350,10 @@ async def test_event_data_reaches_model_context(event_type):
     ctx.event.event_type = event_type
     ctx.event.data = {"probe": "E2E-42", "nested": {"member_id": "member-1"}}
     assembly = await AgentRunAssembler(api, ctx).assemble()
-    facts = assembly.messages[-2]
+    messages = await assembly.hooks.prepare_model_turn([])
+    facts = messages[-2]
     assert facts.role == "user"
     assert event_type in facts.content
     assert '"probe": "E2E-42"' in facts.content
     assert '"member_id": "member-1"' in facts.content
-    assert assembly.messages[-1].content == "Read probe"
+    assert messages[-1].content == "Read probe"

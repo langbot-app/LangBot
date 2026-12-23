@@ -20,6 +20,7 @@ export default {
   revoke: 'Thu hồi',
   dangerous: 'Nguy hiểm',
   sendsMessages: 'Gửi tin nhắn bot',
+  sameAs: 'Tương đương thao tác không gian làm việc {{operations}}',
   requires: 'Yêu cầu {{permissions}}',
   review: 'Xem xét',
   reviewLabel: 'Xem xét quyền',
@@ -56,6 +57,16 @@ export default {
       description: 'Đọc phiên bản LangBot',
     },
     bot_read: { label: 'Đọc bot', description: 'Liệt kê bot và đọc chi tiết' },
+    agent_context_query: {
+      label: 'Đọc truy vấn hiện tại',
+      description:
+        'Đọc câu hỏi hoặc tóm tắt nhiệm vụ, danh tính trò chuyện đã xác minh và mã cơ sở kiến thức mà plugin được phép dùng.',
+    },
+    agent_context: {
+      label: 'Ngữ cảnh tác nhân',
+      description:
+        'Bổ sung ngữ cảnh hệ thống cho lượt này mà không cấp quyền dùng công cụ.',
+    },
     bot_message_send: {
       label: 'Gửi tin nhắn bot',
       description: 'Gửi tin nhắn qua bot của không gian',
@@ -102,6 +113,16 @@ export default {
     },
     mcp: { label: 'MCP', description: 'Gọi công cụ và đọc tài nguyên MCP' },
     sandbox: { label: 'Sandbox', description: 'Xin sandbox Box và chạy mã' },
+    schedule_plugin_tools: {
+      label: 'Công cụ plugin cho tác vụ theo lịch',
+      description:
+        'Cho phép tác tử theo lịch dùng các công cụ được chọn rõ ràng từ những plugin chỉ định. Mỗi công cụ chạy với quyền của plugin cung cấp công cụ đó.',
+    },
+    schedule_sandbox: {
+      label: 'Công cụ sandbox cho tác vụ theo lịch',
+      description:
+        'Cho phép plugin lên lịch để tác tử chạy lệnh hoặc xử lý tệp bằng các công cụ đã được cấp phép trong sandbox cô lập. Plugin không được truy cập trực tiếp vào sandbox.',
+    },
     plugin_read: {
       label: 'Đọc plugin',
       description: 'Liệt kê plugin và lệnh đã cài',

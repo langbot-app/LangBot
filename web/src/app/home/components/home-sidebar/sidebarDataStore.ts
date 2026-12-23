@@ -8,6 +8,8 @@ export interface SidebarEntityItem {
   emoji?: string;
   iconURL?: string;
   updatedAt?: string; // ISO timestamp for sorting by most recently edited
+  // Knowledge bases
+  supportsDocumentEditing?: boolean;
   // Bot-specific fields
   enabled?: boolean;
   legacyAdapter?: boolean;

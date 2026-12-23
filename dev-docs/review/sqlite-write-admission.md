@@ -1,8 +1,10 @@
 # SQLite write admission experiment
 
-Set `database.sqlite.experimental_write_queue: true` and restart Core to run the experiment. The default is false. Both configurations retain WAL, the 30-second SQLite busy timeout and the short Artifact publication transaction from #3075.
+The default for new configurations and omitted keys is `database.sqlite.experimental_write_queue: split`. Existing explicit values are honored. Restart Core after a change. All modes retain WAL, the 30-second SQLite busy timeout and the short Artifact publication transaction from #3075.
 
-The queue belongs to one SQLite engine. Artifact publication, monitoring records, session summary updates and RunLedgerStore's write sessions acquire it before opening a session, and release it after the session exits. Pure Ledger reads go straight to the pool. Nested Workspace calls join the owning transaction. A transaction that has already started outside admission cannot safely acquire a slot partway through. An independent Ledger write attempted by the same task while holding the slot fails explicitly. Other engines, other processes and direct SQL are outside the queue.
+Each SQLite engine owns its queues. In `split` mode, message status updates use one slot and Artifact publication, all other monitoring writes and RunLedgerStore writes share another. A short status update can start while a Ledger transaction is preparing or cleaning up. SQLite still serializes database writes. Each task acquires its slot before opening a session and releases it after the session exits.
+
+Pure Ledger reads go straight to the pool. Nested Workspace calls join the owning transaction. An existing transaction outside admission cannot safely acquire a slot partway through. An independent write attempted by the same task while holding either slot fails explicitly. Other engines, other processes and direct SQL are outside the queues.
 
 ## Reproduce
 
@@ -40,7 +42,9 @@ Both queue-on trials had higher throughput and lower read and Ledger P99 than ei
 
 ## Transaction stage diagnostics
 
-In YAML, `experimental_write_queue: false` disables admission, `artifact_ledger` queues Artifact publication and Ledger writes, and `true` includes monitoring. Set `database.sqlite.experimental_write_timing: true` separately to emit one `sqlite_write_timing` log line for each measured committed write scope. Both experiments default to off.
+In YAML, `experimental_write_queue: false` disables admission, `artifact_ledger` queues only Artifact publication and Ledger writes, and `true` serializes those writes and monitoring together. `DATABASE__SQLITE__EXPERIMENTAL_WRITE_QUEUE` is parsed independently of the existing YAML type. Startup writes recognized modes in canonical form and repairs previously saved quoted Boolean aliases. Removing the environment variable does not undo the saved mode.
+
+Timing defaults to off. Set `database.sqlite.experimental_write_timing: true` to emit one `sqlite_write_timing` log line for each measured committed write scope.
 
 - `queue_ms` measures entry to acquisition of the application slot (zero when bypassed).
 - `before_write_ms` measures admission to the first successful compiled INSERT, UPDATE or DELETE on the committing connection. It includes connection checkout, preparation, reads and execution of that first DML. `first_dml_ms` is the driver-call portion; it includes scheduling, SQLite waits and SQL execution.

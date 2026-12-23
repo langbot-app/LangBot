@@ -57,6 +57,14 @@ export interface IDynamicFormItemSchema {
   download_filename?: string; // Optional filename for download-link type
   help_links?: Record<string, string>; // Optional docs links for display-only fields
   help_label?: I18nObject; // Optional label for help_links
+  /** For session selectors: name of a ``bot-selector`` field in the same
+   *  form; candidates are limited to that bot's chats. */
+  bot_field?: string;
+  /** For session selectors: allowed chat types, ``person`` and/or ``group``
+   *  (default both). */
+  session_types?: string[];
+  /** For session selectors: accept ``group_*``, ``person_*`` and ``*_<id>``. */
+  allow_wildcard?: boolean;
 }
 
 export enum DynamicFormItemType {
@@ -82,6 +90,8 @@ export enum DynamicFormItemType {
   KNOWLEDGE_BASE_MULTI_SELECTOR = 'knowledge-base-multi-selector',
   PLUGIN_SELECTOR = 'plugin-selector',
   BOT_SELECTOR = 'bot-selector',
+  SESSION_SELECTOR = 'session-selector',
+  SESSION_MULTI_SELECTOR = 'session-multi-selector',
   TOOLS_SELECTOR = 'tools-selector',
   RICH_TOOLS_SELECTOR = 'rich-tools-selector',
   RESOURCES_SELECTOR = 'resources-selector',

@@ -313,6 +313,39 @@ async def test_stream_isolates_context_from_consumer_and_closes_on_early_exit(ho
 
 
 @pytest.mark.asyncio
+async def test_stream_reuses_output_validator_without_sharing_results(host, monkeypatch):
+    from langbot.pkg.api.application import execution
+
+    adapters = Mock(wraps=execution.TypeAdapter)
+    monkeypatch.setattr(execution, 'TypeAdapter', adapters)
+    chunk = ActionResponse.success({'chunk': {'parts': ['first']}})
+
+    async def provider(data):
+        yield chunk
+        yield ActionResponse.success({'usage': {'total_tokens': 3}})
+        yield chunk
+        # A lax dict validator could silently coerce the bytes key to text.
+        yield ActionResponse.success({'chunk': {b'text': 'bad'}})
+
+    install_action(host, 'invoke_llm_stream', provider)
+    for _ in range(2):
+        stream = host.api.stream(
+            'execution.invoke_llm_stream',
+            ExecutionAPIContext(host.binding),
+            {'llm_model_uuid': 'model', 'messages': []},
+        )
+        async with contextlib.aclosing(stream):
+            first = await anext(stream)
+            first['chunk']['parts'].append('consumer change')
+            assert await anext(stream) == {'usage': {'total_tokens': 3}}
+            assert await anext(stream) == {'chunk': {'parts': ['first']}}
+            with pytest.raises(ApplicationAPIException) as exc:
+                await anext(stream)
+            assert exc.value.error.code == 'invalid_output'
+    assert adapters.call_count <= 1
+
+
+@pytest.mark.asyncio
 async def test_stream_reports_late_failure_and_cancels_provider(host):
     closed = asyncio.Event()
 
@@ -431,6 +464,23 @@ async def test_box_export_preserves_structured_failure(host, monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'action,code,status,message',
+    [
+        ('export_box_files', 'invalid_output', 500, 'Invalid execution error details'),
+        ('steering_pull', 'application_error', 400, 'failed'),
+    ],
+)
+async def test_only_box_export_validates_structured_errors(host, monkeypatch, action, code, status, message):
+    stub_run(monkeypatch, run_session(host))
+    install_action(host, action, AsyncMock(return_value=ActionResponse.error('failed', data={'error': 'invalid'})))
+    with pytest.raises(ApplicationAPIException) as exc:
+        await host.api.invoke(f'execution.{action}', ExecutionAPIContext(host.binding, 'run-a'), {})
+    error = exc.value.error
+    assert (error.code, error.status_code, error.message, error.details) == (code, status, message, None)
+
+
+@pytest.mark.asyncio
 async def test_selected_tool_missing_from_workspace_catalog_cannot_execute(host, monkeypatch):
     session = run_session(host)
     session['authorization']['authorized_ids'] = {'tool': {'tool-a'}}
@@ -459,6 +509,29 @@ async def test_runner_admin_operations_do_not_grant_admin_implicitly(host, actio
     with pytest.raises(ApplicationAPIException) as exc:
         await host.api.invoke('execution.' + action, ExecutionAPIContext(host.binding), payload)
     assert error in exc.value.error.message
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'action,payload,persistent',
+    [('steering_ack', {'delivery_ids': ['delivery']}, True), ('run_get', {}, True), ('steering_pull', {}, False)],
+)
+async def test_expired_run_recovery_is_scoped_and_checks_workspace(host, monkeypatch, action, payload, persistent):
+    stub_run(monkeypatch, None)
+    session = run_session(host)
+    session['authorization']['workspace_id'] = 'foreign-workspace'
+    load = AsyncMock(return_value=session)
+    monkeypatch.setattr('langbot.pkg.plugin.agent_run_support._load_persistent_agent_run_session', load)
+    business = AsyncMock()
+    install_action(host, action, business)
+    with pytest.raises(ApplicationAPIException) as exc:
+        await host.api.invoke(f'execution.{action}', ExecutionAPIContext(host.binding, 'run-a'), payload)
+    assert exc.value.error.code == 'permission_denied'
+    if persistent:
+        load.assert_awaited_once_with('run-a', host.ap, action)
+    else:
+        load.assert_not_awaited()
+    business.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -597,12 +670,24 @@ async def test_tool_parameters_reach_legacy_plugin_and_run_handlers(host, monkey
 
 
 @pytest.mark.asyncio
-async def test_platform_call_requires_bot_identity_outside_run(host):
+@pytest.mark.parametrize(
+    'action,payload,message',
+    [
+        ('call_platform_api', {'action': 'send_message'}, 'bot_uuid is required outside a run'),
+        (
+            'call_tool',
+            {'tool_name': 'tool', 'parameters': {}, 'tool_parameters': None},
+            'Supply either parameters or tool_parameters',
+        ),
+        ('set_query_var', {'query_id': 1, 'key': '', 'value': 1}, 'Query variable key must be a non-empty string'),
+        ('set_query_var', {'key': 'k', 'value': 1}, 'Input does not match ExecutionSetQueryVariableInput'),
+    ],
+)
+async def test_host_input_errors_precede_workspace_lookup(host, action, payload, message):
     with pytest.raises(ApplicationAPIException) as exc:
-        await host.api.invoke(
-            'execution.call_platform_api', ExecutionAPIContext(host.binding), {'action': 'send_message'}
-        )
-    assert exc.value.error.code == 'invalid_input'
+        await host.api.invoke(f'execution.{action}', ExecutionAPIContext(host.binding), payload)
+    assert (exc.value.error.code, exc.value.error.message) == ('invalid_input', message)
+    host.ap.workspace_service.get_execution_binding.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -728,3 +813,25 @@ async def test_call_tool_serializes_mcp_content_elements(host, monkeypatch, run_
     assert value[0]['text'] == 'hello'
     assert value[1]['type'] == 'image_base64'
     host.ap.tool_mgr.execute_func_call.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_register_run_output_execution_requires_frozen_capability(host, monkeypatch):
+    from langbot.pkg.plugin import box_actions
+
+    query = SimpleNamespace()
+    authorization = {'workspace_id': host.binding.workspace_uuid, 'available_apis': {'run_outputs': False}}
+    session = {'authorization': authorization, 'execution_query': query, 'plugin_identity': 'author-a/plugin-a'}
+    stub_run(monkeypatch, session)
+    payload = {'filename': 'result.txt', 'mime_type': 'text/plain', 'content_base64': 'YWJj', 'upload_id': 'report'}
+    write = AsyncMock(return_value={'file': {'id': 'local-handle'}})
+    monkeypatch.setattr(box_actions, 'register_run_output', write)
+    run = ExecutionAPIContext(host.binding, run_id='owned-run')
+    for context in (ExecutionAPIContext(host.binding), run):
+        with pytest.raises(ApplicationAPIException):
+            await host.api.invoke('execution.register_run_output', context, payload)
+    write.assert_not_awaited()
+    authorization['available_apis']['run_outputs'] = True
+    result = await host.api.invoke('execution.register_run_output', run, payload)
+    assert result['file']['id'] == 'local-handle'
+    write.assert_awaited_once_with(host.ap, query, 'owned-run', 'result.txt', 'YWJj', 'text/plain', 'report')

@@ -118,6 +118,23 @@
       poweredBy:
         'Работает на <a href="https://langbot.app" target="_blank" rel="noopener noreferrer">LangBot</a>',
     },
+    pt_BR: {
+      welcomeMessage: "Envie uma mensagem para iniciar a conversa",
+      inputPlaceholder: "Digite uma mensagem...",
+      openChat: "Abrir chat",
+      resetConversation: "Reiniciar conversa",
+      minimize: "Minimizar",
+      uploadFile: "Enviar arquivo",
+      send: "Enviar",
+      failedToConnect: "Falha na conexão",
+      imageTooLarge: "A imagem deve ter menos de 5MB",
+      onlyImages: "Somente arquivos de imagem são suportados",
+      botVerificationFailed: "Falha na verificação do bot",
+      botVerificationNetworkError: "Erro de rede na verificação do bot",
+      botVerificationError: "Erro na verificação do bot",
+      poweredBy:
+        'Desenvolvido com <a href="https://langbot.app" target="_blank" rel="noopener noreferrer">LangBot</a>',
+    },
     th_TH: {
       welcomeMessage: "ส่งข้อความเพื่อเริ่มการสนทนา",
       inputPlaceholder: "พิมพ์ข้อความ...",

@@ -5,7 +5,7 @@ from . import event_waiting
 from ..cloud.plan_policy import require_workspace_platform
 
 from ..i18n import language_scope, t
-from ..command.permissions import builtin_settings, can_run, commands_bypass_group_rules
+from ..command.permissions import builtin_settings, command_allowed, commands_bypass_group_rules
 from ..command.catalog import DESCRIPTIONS
 from ..telemetry.message_policy import observe
 from ..i18n.workspace import get_workspace_language
@@ -17,6 +17,7 @@ import dataclasses
 import functools
 import hashlib
 import json
+import logging
 import re
 import time
 import traceback
@@ -31,6 +32,7 @@ from ..discover import engine
 from ..entity.persistence import bot as persistence_bot
 from ..entity.errors import platform as platform_errors
 from ..agent.runner.config_resolver import RunnerConfigResolver
+from ..command import runner_sessions
 from ..agent.runner.host_models import (
     AgentBinding,
     AgentEventEnvelope,
@@ -41,7 +43,7 @@ from ..agent.runner.host_models import (
 from ..agent.runner.resource_policy import ResourcePolicyProjector
 from ..agent.runner.platform_tools import resolve_agent_platform_tool_names
 from ..agent.runner import input_media
-from ..agent.runner.interaction_store import InteractionAlreadySubmittedError, InteractionExpiredError
+from ..agent.runner.interaction_store import ORPHANED_REASON, InteractionAlreadySubmittedError, InteractionExpiredError
 from langbot_plugin.api.entities.builtin.runner.interaction import InteractionHandle
 from ..entity.persistence import workspace as persistence_workspace
 
@@ -82,6 +84,27 @@ ROUTE_VIRTUAL_FIELDS = {
     'is_at_bot': 'message_chain',
     'chat_type': 'group',
 }
+
+
+def _interrupted_request(request: dict, locale: str) -> dict:
+    """Keep a question readable after the original waiter is gone, without replaying its answer."""
+    title = request['title']
+    fields = request.get('fields') or []
+    if (
+        request.get('kind') == 'form'
+        and not request.get('actions')
+        and len(fields) == 1
+        and fields[0]['type'] in ('text', 'textarea')
+    ):
+        question = fields[0]['label']
+        if question != title:
+            title += f'\n{question}'
+        hint = t(
+            'Check what already ran. Send your task, this question and your answer in a new message.', locale=locale
+        )
+    else:
+        hint = t('No answer was applied. Check what already ran and ask for a new prompt.', locale=locale)
+    return {**request, 'title': f'{title}\n\n{hint}'}
 
 
 def _eba_event_models() -> dict[str, type]:
@@ -765,20 +788,20 @@ class RuntimeBot:
                 data={'group_name': cls._get_entity_name(group)},
             )
 
-        message_id = getattr(event, 'message_id', None)
-        if message_id:
-            return SubjectContext(
-                subject_type='message',
-                subject_id=str(message_id),
-                data={},
-            )
-
         feedback_id = getattr(event, 'feedback_id', None)
         if feedback_id:
             return SubjectContext(
                 subject_type='feedback',
                 subject_id=str(feedback_id),
                 data={'message_id': getattr(event, 'message_id', None)},
+            )
+
+        message_id = getattr(event, 'message_id', None)
+        if message_id:
+            return SubjectContext(
+                subject_type='message',
+                subject_id=str(message_id),
+                data={},
             )
 
         action = getattr(event, 'action', None)
@@ -1045,12 +1068,11 @@ class RuntimeBot:
             event_types=[event_type],
             runner_id=runner_id,
             runner_config=runner_config,
-            resource_policy=ResourcePolicyProjector.from_runner_config(
+            max_concurrent_runs=config.get('max_concurrent_runs', 0),
+            resource_policy=ResourcePolicyProjector.from_agent_config(
+                config,
                 runner_config,
                 allowed_platform_tool_names=resolve_agent_platform_tool_names(config, event_type),
-                allowed_host_tool_names=config.get('allowed_tools'),
-                override_runner_tools='allowed_tools' in config,
-                allowed_workspace_operations=config.get('allowed_workspace_operations'),
             ),
             state_policy=StatePolicy(state_scopes=['conversation', 'actor', 'subject', 'runner']),
             delivery_policy=DeliveryPolicy(
@@ -1272,21 +1294,66 @@ class RuntimeBot:
         if not command_text:
             return None
 
+        object.__setattr__(event, '_runner_session_route', None)
+        object.__setattr__(event, '_command_runner_id', None)
         command_name = command_text.split()[0]
         canonical = 'new' if command_name == 'reset' else command_name
+        builtin = None
         if canonical in DESCRIPTIONS and builtin_settings(command_settings, canonical)['enabled']:
-            return '', canonical, command_text, full_command_text, {}, ''
+            builtin = ('', canonical, command_text, full_command_text, {}, '')
+            if canonical not in ('new', 'model') or not runner_sessions.private_entry(event):
+                return builtin
+            command_name = canonical
 
         for plugin_id, agent, manifest in await self._effective_plugin_commands(event, processors):
-            if command_name == command_processor.command_name(manifest):
-                return (
-                    plugin_id,
-                    command_name,
-                    command_text,
-                    full_command_text,
-                    command_processor.instance_command_config(agent, command_name),
-                    str(agent.get('uuid') or ''),
-                )
+            if command_name != command_processor.command_name(manifest):
+                continue
+            if isinstance(manifest, runner_sessions.SessionCommand):
+                object.__setattr__(event, '_runner_session_route', manifest.route)
+            elif builtin:
+                return builtin
+            else:
+                object.__setattr__(event, '_command_runner_id', command_processor.command_runner_id(manifest))
+            return (
+                plugin_id,
+                command_name,
+                command_text,
+                full_command_text,
+                command_processor.instance_command_config(agent, command_name),
+                str(agent.get('uuid') or ''),
+            )
+        return builtin
+
+    async def _command_route_runner(self, event) -> runner_sessions.CommandRunner | None:
+        """Resolve the selected binding once for both scoped Commands and session operations."""
+        route = getattr(event, '_selected_route', None) or {}
+        target = route.get('target_uuid')
+        if not target or not getattr(self.ap, 'runner_registry', None):
+            return None
+        context = self.execution_context
+        try:
+            pipeline = agent = None
+            if route.get('target_type') == 'pipeline':
+                pipeline = await self.ap.pipeline_mgr.get_pipeline_by_uuid(context, target)
+                if not pipeline:
+                    return None
+                config = RunnerConfigResolver.validate_pipeline_config(pipeline.pipeline_entity.config)
+                runner_id = RunnerConfigResolver.resolve_runner_id(config)
+                runner_config = RunnerConfigResolver.resolve_runner_config(config, runner_id) if runner_id else {}
+            elif route.get('target_type') == 'agent':
+                agent = await self.ap.agent_service.get_agent(context, target)
+                if not agent or agent.get('kind') != 'agent':
+                    return None
+                _, runner_id, runner_config = RunnerConfigResolver.resolve_agent_config(agent.get('config'))
+            else:
+                return None
+            if runner_id:
+                for descriptor in await self.ap.runner_registry.list_runners(context):
+                    if descriptor.id == runner_id:
+                        return runner_sessions.CommandRunner(descriptor, runner_config, pipeline, agent)
+        except Exception as exc:
+            # A missing or invalid binding must not hide unrelated commands or expose scoped ones.
+            await self.logger.warning(f'Unable to resolve command runner: {type(exc).__name__}')
         return None
 
     async def _effective_plugin_commands(self, event, processors):
@@ -1312,12 +1379,24 @@ class RuntimeBot:
             await self.logger.warning(f'Failed to list plugin commands: {exc}')
             return []
 
+        selected = None
+        if runner_sessions.private_entry(event) or any(
+            command_processor.command_runner_id(cmd) for cmd in available_commands
+        ):
+            selected = await self._command_route_runner(event)
+        runner_id = selected.descriptor.id if selected else None
         commands_by_plugin = {}
         for cmd in available_commands:
+            scope = command_processor.command_runner_id(cmd)
+            if scope is not None and scope != runner_id:
+                continue
             owner = str(getattr(cmd, 'owner', '') or '').strip()
             name = command_processor.command_name(cmd)
-            if owner and name:
-                commands_by_plugin.setdefault(owner, {})[name] = cmd
+            if not owner or not name or (allowed is not None and owner not in allowed):
+                continue
+            commands_by_plugin.setdefault(owner, {})[name] = cmd
+        if selected:
+            await runner_sessions.merge_commands(self, event, selected, commands_by_plugin, allowed)
 
         # Registered names only, in binding priority order.
         if query is not None:
@@ -1336,7 +1415,19 @@ class RuntimeBot:
                 # the same order lifecycle hooks are dispatched in.
                 position = {name: index for index, name in enumerate(allowed)}
                 resolved.sort(key=lambda item: position.get(item[0], len(position)))
-        return [(owner, agent, cmd) for owner, agent in resolved for cmd in commands_by_plugin.get(owner, {}).values()]
+        # Resolve names before checking permission so denial cannot fall through to another plugin.
+        winners = {}
+        for owner, agent in resolved:
+            for name, command in commands_by_plugin.get(owner, {}).items():
+                winners.setdefault(name, (owner, agent, command))
+        return list(winners.values())
+
+    async def _command_access(self, event, owner, name):
+        settings = getattr(self.bot_entity, 'command_settings', None) or {}
+        is_admin = await self.ap.cmd_mgr.is_admin(
+            self.execution_context.workspace_uuid, self.bot_entity.uuid, 'person', event.sender.id, event.sender.id
+        )
+        return is_admin, command_allowed(settings, owner, name, is_admin)
 
     def _commands_skip_group_rules(self) -> bool:
         """Whether a matched command on this bot is admitted without the group respond rules."""
@@ -1380,15 +1471,7 @@ class RuntimeBot:
         query = getattr(event, '_entry_query', None)
         runtime = getattr(query, '_message_policy', None)
         settings = getattr(self.bot_entity, 'command_settings', None) or {}
-        permission = (
-            settings.get('plugin_permissions', {}).get(f'{plugin_id}/{cmd_name}', 'everyone')
-            if plugin_id
-            else builtin_settings(settings, cmd_name)['permission']
-        )
-        is_admin = await self.ap.cmd_mgr.is_admin(
-            self.execution_context.workspace_uuid, self.bot_entity.uuid, 'person', event.sender.id, event.sender.id
-        )
-        allowed = can_run(permission, is_admin)
+        is_admin, allowed = await self._command_access(event, plugin_id, cmd_name)
         denied_reply = settings.get('denied_reply', 'silent')
         kind = 'processor' if processor_uuid else 'plugin' if plugin_id else 'builtin'
         dims = {'kind': kind, 'name': 'plugin' if plugin_id else cmd_name}
@@ -1551,11 +1634,18 @@ class RuntimeBot:
                     text=f'{hook.__name__} handled by {owner}',
                     details={'hook': 'CommandSent'},
                 )
-        if not plugin_id:
+        session_route = getattr(event, '_runner_session_route', None)
+        if session_route is not None or not plugin_id:
             from ..command.builtin import execute_builtin
 
             try:
-                text = await execute_builtin(self, event, adapter, command_name, command_text, query, session, is_admin)
+                if session_route is not None:
+                    cmd_ctx.command = command_name
+                    text = await session_route.execute(self, event, adapter, cmd_ctx)
+                else:
+                    text = await execute_builtin(
+                        self, event, adapter, command_name, command_text, query, session, is_admin
+                    )
                 chain = platform_message.MessageChain([platform_message.Plain(text=text)])
                 if query is not None:
                     await query._message_policy.send_command_reply(query, chain, handled_by=f'command:{command_name}')
@@ -1569,10 +1659,10 @@ class RuntimeBot:
                 event_type=event.type,
                 binding=getattr(event, '_selected_route', None),
                 status=status,
-                target_type='builtin_command',
-                target_uuid=command_name,
-                text=f'Builtin command {command_name}: {status}',
-                details={'route_ref': f'builtin:{command_name}'},
+                target_type='plugin_command' if plugin_id else 'builtin_command',
+                target_uuid=f'{plugin_id}/{command_name}' if plugin_id else command_name,
+                text=f'Command {command_name}: {status}',
+                details={'route_ref': 'plugin_command' if plugin_id else f'builtin:{command_name}'},
                 failure_code='command_execution_failed' if status == 'failed' else None,
             )
 
@@ -1614,7 +1704,9 @@ class RuntimeBot:
 
         try:
             with trace_mod.scope(route_ref='plugin_command'):
-                async for ret in self.ap.cmd_mgr.execute_command(cmd_ctx, bound_plugins=[plugin_id]):
+                async for ret in self.ap.cmd_mgr.execute_command(
+                    cmd_ctx, bound_plugins=[plugin_id], runner_id=getattr(event, '_command_runner_id', None)
+                ):
                     await run_recorder.output(ret)
                     if ret.error is not None:
                         command_error = str(ret.error)
@@ -1924,6 +2016,7 @@ class RuntimeBot:
         execution_id: str | None = None,
         *,
         admitted_query=None,
+        workflow_parent=None,
     ) -> dict[str, typing.Any]:
         event_type = getattr(event, 'type', None) or event.__class__.__name__
 
@@ -2067,7 +2160,9 @@ class RuntimeBot:
                     if outcome is not None:
                         return outcome
                 with trace_mod.stage_scope() as node:
-                    return await self._dispatch_eba_workflow(event, adapter, event_binding, query, altered, node)
+                    return await self._dispatch_eba_workflow(
+                        event, adapter, event_binding, query, altered, node, workflow_parent=workflow_parent
+                    )
         if target_type not in {'agent', 'event_processor'}:
             return await self._record_event_route_trace(
                 event_type=event_type,
@@ -2145,7 +2240,10 @@ class RuntimeBot:
                 event, altered, outcome = await self._admit_normal_message(stack, event, event_binding, query)
                 if outcome is not None:
                     return outcome
-            return await self._deliver_runner_event(event, adapter, execution_id, event_binding, binding, altered)
+            shared = workflow_parent.sandbox_scope if workflow_parent is not None and target_type == 'agent' else None
+            return await self._deliver_runner_event(
+                event, adapter, execution_id, event_binding, binding, altered, shared_sandbox=shared
+            )
 
     async def _admit_normal_message(self, stack, event, event_binding, query):
         runtime = query._message_policy
@@ -2217,7 +2315,9 @@ class RuntimeBot:
             text=reason,
         )
 
-    async def _deliver_runner_event(self, event, adapter, execution_id, event_binding, binding, altered):
+    async def _deliver_runner_event(
+        self, event, adapter, execution_id, event_binding, binding, altered, *, shared_sandbox=None
+    ):
         target_type = event_binding['target_type']
         target_uuid = event_binding.get('target_uuid')
         event_type = event.type
@@ -2242,8 +2342,13 @@ class RuntimeBot:
         with trace_mod.stage_scope() as route_node:
             try:
                 with trace_mod.scope(route_ref=self._route_ref(event_binding, target_type, target_uuid)):
-                    if target_type == 'agent' and await self.ap.agent_run_orchestrator.try_claim_steering_from_event(
-                        envelope, binding, self.execution_context
+                    # Steering an already running Agent would lose this handoff's sandbox.
+                    if (
+                        target_type == 'agent'
+                        and shared_sandbox is None
+                        and await self.ap.agent_run_orchestrator.try_claim_steering_from_event(
+                            envelope, binding, self.execution_context
+                        )
                     ):
                         return await self._record_event_route_trace(
                             event_type=event_type,
@@ -2267,6 +2372,7 @@ class RuntimeBot:
                                 '_delivery_adapter': adapter,
                                 '_platform_event': event,
                                 '_execution_context': self.execution_context,
+                                **({'_sandbox_scope': shared_sandbox} if shared_sandbox is not None else {}),
                                 **(
                                     {'_entry_query': event._entry_query}
                                     if target_type == 'agent' and hasattr(event, '_entry_query')
@@ -2621,17 +2727,19 @@ class RuntimeBot:
                 self.execution_context, runtime.reply_sender if deliver else collect, runtime.target_sender
             )
             child.depth = runtime.depth + 1
-            for name in ('platform_session', 'envelope', 'call', 'dispatch'):
+            child.sandbox_scope = runtime.sandbox_scope
+            for name in ('platform_session', 'envelope'):
                 setattr(child, name, getattr(runtime, name))
             child.pause, child.idle = runtime.pause, runtime.idle
             child.delivery = runtime.delivery if deliver else None
             child.call = lambda *args: self._call_from_workflow(child, event, adapter, binding, *args, dispatch)
-            message = runtime.message.model_copy(update={'message_content': text})
+            child.dispatch = lambda handoff: dispatch(child, handoff)
+            child.message = runtime.message.model_copy(update={'message_content': text})
             await self.ap.workflow_service.execute_workflow(
                 self.execution_context,
                 target,
                 trigger_type='workflow',
-                message_context=message,
+                message_context=child.message,
                 session_id=runtime.session_id,
                 user_id=runtime.user_id,
                 runtime=child,
@@ -2708,7 +2816,7 @@ class RuntimeBot:
         from ..workflow.triggers import accepts_event
 
         workflow = await self.ap.workflow_service.get_workflow(self.execution_context, workflow_uuid)
-        if not workflow or not workflow.get('is_enabled', True) or not accepts_event(workflow, event.type):
+        if not workflow or not accepts_event(workflow, event.type):
             return None
         return await self._dispatch_eba_workflow(
             event,
@@ -2723,7 +2831,17 @@ class RuntimeBot:
         )
 
     async def _dispatch_eba_workflow(
-        self, event, adapter, binding, query=None, altered=None, node=None, command=None, listening=False
+        self,
+        event,
+        adapter,
+        binding,
+        query=None,
+        altered=None,
+        node=None,
+        command=None,
+        listening=False,
+        *,
+        workflow_parent=None,
     ):
         from ..api.http.service.workflow import WorkflowExecutionFailedError
         from ..telemetry import trace as trace_mod
@@ -2738,8 +2856,8 @@ class RuntimeBot:
         reason = None
         is_message = isinstance(event, platform_events.MessageReceivedEvent)
         workflow = await self.ap.workflow_service.get_workflow(self.execution_context, target_uuid)
-        if not workflow or not workflow.get('is_enabled', True):
-            failure_code, reason = 'processor_not_found', 'Workflow not found or disabled'
+        if not workflow:
+            failure_code, reason = 'processor_not_found', 'Workflow not found'
         elif command is None and not accepts_event(workflow, event.type):
             failure_code, reason = 'processor_incompatible', 'Workflow has no trigger for this event'
         if failure_code is None:
@@ -2774,7 +2892,9 @@ class RuntimeBot:
                 )
 
             runtime = WorkflowRuntime(self.execution_context, reply_sender, adapter.send_message)
-            runtime.depth = getattr(event, '_workflow_depth', 0)
+            if workflow_parent is not None:
+                runtime.depth = workflow_parent.depth + 1
+                runtime.sandbox_scope = workflow_parent.sandbox_scope
             runtime.platform_session = platform_session(
                 bot_uuid=self.bot_entity.uuid,
                 context=self._workflow_platform_context(event, adapter),
@@ -2783,7 +2903,7 @@ class RuntimeBot:
             if not target.get('target_id'):
                 target.update(target_type=reply_type, target_id=reply_id)
 
-            async def dispatch(handoff):
+            async def dispatch(parent, handoff):
                 if not is_message:
                     raise ValueError('Handoff requires a message')
                 forwarded = event.model_copy()
@@ -2795,7 +2915,6 @@ class RuntimeBot:
                         raise ValueError(verdict.user_notice or 'The bot content filter blocked the handoff message')
                     text = verdict.text if verdict.rewritten else handoff['text']
                     forwarded.message_chain = platform_message.MessageChain([platform_message.Plain(text=text)])
-                object.__setattr__(forwarded, '_workflow_depth', runtime.depth + 1)
                 target = 'pipeline' if handoff['target_type'] == 'chat' else handoff['target_type']
                 if query is not None and target == 'pipeline':
                     object.__setattr__(query, '_workflow_admitted', True)
@@ -2804,11 +2923,12 @@ class RuntimeBot:
                     adapter,
                     event_binding={**binding, 'target_type': target, 'target_uuid': handoff['target_uuid']},
                     admitted_query=query,
+                    workflow_parent=parent,
                 )
                 if outcome.get('status') == 'failed':
                     raise ValueError(outcome.get('reason') or 'Workflow handoff failed')
 
-            runtime.dispatch = dispatch
+            runtime.dispatch = lambda handoff: dispatch(runtime, handoff)
             runtime.envelope = lambda: self._eba_event_to_agent_envelope(event, adapter)
             if is_message:
                 runtime.delivery = {
@@ -3036,6 +3156,16 @@ class RuntimeBot:
                 try:
                     handle = InteractionHandle.model_validate(delivery_result)
                     handle.context.setdefault('request', stale.get('request') or {})
+                    if stale.get('status_reason') == ORPHANED_REASON:
+                        if (
+                            stale.get('workspace_id') != self.workspace_uuid
+                            or stale.get('bot_id') != self.bot_entity.uuid
+                            or stale.get('conversation_id') != conversation_id
+                            or stale.get('actor_id') not in (None, event.actor_id)
+                        ):
+                            return
+                        locale = await get_workspace_language(self.ap, self.workspace_uuid)
+                        handle.context['request'] = _interrupted_request(stale['request'], locale)
                     handle.context['callback_context'] = event.callback_context
                     await adapter.update_interaction(handle, 'expired')
                 except Exception as exc:
@@ -3099,9 +3229,16 @@ class RuntimeBot:
 
         observe_adapter(self.ap, self.execution_context, self.adapter)
 
-        def tenant_scoped_listener(listener):
+        def tenant_scoped_listener(listener, *, inbound=False):
             @functools.wraps(listener)
             async def wrapped(*args, **kwargs):
+                if inbound and self.adapter.__class__.__name__ != 'WebSocketAdapter':
+                    try:
+                        await self.ap.workspace_service.record_inbound(self.workspace_uuid)
+                    except Exception as exc:
+                        logging.getLogger(__name__).warning(
+                            'Workspace inbound timestamp write failed: %s', type(exc).__name__
+                        )
                 with language_scope(await get_workspace_language(self.ap, self.workspace_uuid)):
                     tenant_scope = getattr(self.ap.persistence_mgr, 'tenant_scope', None)
                     cloud_runtime = (
@@ -3122,7 +3259,7 @@ class RuntimeBot:
             return wrapped
 
         def event_listener(listener):
-            scoped = tenant_scoped_listener(listener)
+            scoped = tenant_scoped_listener(listener, inbound=True)
 
             async def handle(*args, **kwargs):
                 return await event_waiting.handle(lambda: scoped(*args, **kwargs), self._waiting_events)
@@ -3214,7 +3351,7 @@ class RuntimeBot:
             except Exception:
                 await self.logger.error(f'Failed to record feedback: {traceback.format_exc()}')
 
-        self.adapter.register_listener(platform_events.FeedbackEvent, tenant_scoped_listener(on_feedback))
+        self.adapter.register_listener(platform_events.FeedbackEvent, tenant_scoped_listener(on_feedback, inbound=True))
 
         async def on_eba_event(
             event: platform_events.EBAEvent,

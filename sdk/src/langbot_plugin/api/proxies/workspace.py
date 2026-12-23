@@ -67,6 +67,60 @@ class WorkspaceOperationsProxy(WorkspaceDomains):
                 "error": {"code": "execution_error", "message": str(exc)},
             }
 
+    async def _render(self, operation: str, **arguments: Any) -> dict[str, Any]:
+        response = await self.call(operation, **arguments)
+        if (response.get("error") or {}).get("code") == "not_found":
+            return {
+                "ok": False,
+                "error": {
+                    "code": "render_unavailable",
+                    "message": "Rendering is not supported by this Core or not granted to this plugin",
+                },
+            }
+        if (response.get("error") or {}).get("code") in {
+            "unknown_operation",
+            "unknown_action",
+            "unsupported_action",
+        }:
+            return {
+                "ok": False,
+                "error": {
+                    "code": "render_not_supported",
+                    "message": "Rendering requires a newer LangBot Core",
+                },
+            }
+        return response
+
+    async def render_text(
+        self,
+        text: str,
+        *,
+        template: str = "",
+        width: int = 800,
+        data: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        return await self._render(
+            "render.text", text=text, template=template, width=width, data=data or {}
+        )
+
+    async def render_html(
+        self,
+        html: str = "",
+        *,
+        template: str = "",
+        width: int = 800,
+        format: str = "png",
+        data: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        return await self._render(
+            "render.html",
+            html=html,
+            template=template,
+            width=width,
+            format=format,
+            data=data or {},
+        )
+
     async def call(
         self,
         operation_id: str,
@@ -77,14 +131,35 @@ class WorkspaceOperationsProxy(WorkspaceDomains):
 
         Returns structured result from Core without raising business exceptions.
         """
+        return await self._call(operation_id, arguments, timeout=_timeout)
+
+    async def call_selected(
+        self, operation_id: str, arguments: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Call a model-selected operation with mandatory Host run-scope checks."""
+        if not self._run_id or not self._run_id.strip():
+            return {
+                "ok": False,
+                "error": {"code": "permission_denied", "message": "A run is required"},
+            }
+        return await self._call(operation_id, arguments, model_selected=True)
+
+    async def _call(
+        self,
+        operation_id: str,
+        arguments: dict[str, Any],
+        *,
+        timeout: float | None = None,
+        model_selected: bool = False,
+    ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "operation_id": operation_id,
             "arguments": dict(arguments),
         }
         if self._run_id is not None:
             payload["run_id"] = self._run_id
-
-        timeout = _timeout if _timeout is not None else 180.0
+        if model_selected:
+            payload["model_selected"] = True
 
         try:
             options = (
@@ -95,7 +170,7 @@ class WorkspaceOperationsProxy(WorkspaceDomains):
             result = await self._handler.call_action(
                 PluginToRuntimeAction.CALL_APPLICATION_OPERATION,
                 payload,
-                timeout=timeout,
+                timeout=timeout if timeout is not None else 180.0,
                 **options,
             )
             if isinstance(result, dict):

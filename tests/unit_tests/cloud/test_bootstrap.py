@@ -251,8 +251,8 @@ async def test_cloud_runtime_allows_explicitly_disabled_box():
         (lambda config: config['box'].update(backend='docker'), 'box.backend=nsjail'),
         (lambda config: config['box']['runtime'].update(endpoint=''), 'box.runtime.endpoint'),
         (
-            lambda config: config['box']['admission'].update(max_sessions=2),
-            'grant-enforced Box admission',
+            lambda config: config['box']['admission'].update(max_sessions=0),
+            'Cloud runtime requires grant-enforced Box admission and zero managed processes',
         ),
         (
             lambda config: config['box']['admission'].update(max_managed_processes=1),
@@ -283,6 +283,21 @@ async def test_cloud_box_contract_is_fail_closed(mutate, message):
             entry_points=lambda: _EntryPoints([_EntryPoint(_Provider())]),
             now=1_000,
         )
+
+
+@pytest.mark.parametrize('max_sessions', [2, 16])
+async def test_cloud_box_accepts_multiple_sessions(max_sessions):
+    config = _cloud_config()
+    config['box']['admission']['max_sessions'] = max_sessions
+
+    deployment = await resolve_deployment(
+        instance_uuid='instance-a',
+        instance_config=config,
+        entry_points=lambda: _EntryPoints([_EntryPoint(_Provider())]),
+        now=1_000,
+    )
+
+    assert isinstance(deployment, VerifiedCloudDeployment)
 
 
 async def test_cloud_box_ignores_deprecated_local_workspace_keys_with_warning(caplog):

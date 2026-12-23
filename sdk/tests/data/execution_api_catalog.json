@@ -1005,6 +1005,27 @@
     "streaming": false,
     "input_schema": {
       "$defs": {
+        "ExecutionTokenSuffix": {
+          "additionalProperties": false,
+          "properties": {
+            "start": {
+              "minimum": 0,
+              "title": "Start",
+              "type": "integer"
+            },
+            "max_tokens": {
+              "minimum": 0,
+              "title": "Max Tokens",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "start",
+            "max_tokens"
+          ],
+          "title": "ExecutionTokenSuffix",
+          "type": "object"
+        },
         "JsonValue": {}
       },
       "additionalProperties": false,
@@ -1145,33 +1166,116 @@
           ],
           "default": null,
           "title": "Origin Query Uuid"
+        },
+        "suffix": {
+          "$ref": "#/$defs/ExecutionTokenSuffix",
+          "default": null
+        },
+        "history_budget": {
+          "default": null,
+          "minimum": 0,
+          "title": "History Budget",
+          "type": "integer"
         }
       },
       "required": [
         "llm_model_uuid",
         "messages"
       ],
-      "title": "ExecutionModelInput",
+      "title": "ExecutionCountTokensInput",
       "type": "object"
     },
     "output_schema": {
       "$defs": {
+        "ExecutionHistoryTokensOutput": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "properties": {
+            "history_start": {
+              "minimum": 0,
+              "title": "History Start",
+              "type": "integer"
+            },
+            "tokens": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tokens"
+            }
+          },
+          "required": [
+            "history_start",
+            "tokens"
+          ],
+          "title": "ExecutionHistoryTokensOutput",
+          "type": "object"
+        },
+        "ExecutionTokensOutput": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "properties": {
+            "tokens": {
+              "title": "Tokens",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "tokens"
+          ],
+          "title": "ExecutionTokensOutput",
+          "type": "object"
+        },
+        "ExecutionTokensWithSuffixOutput": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "properties": {
+            "suffix_tokens": {
+              "minimum": 0,
+              "title": "Suffix Tokens",
+              "type": "integer"
+            },
+            "tokens": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tokens"
+            }
+          },
+          "required": [
+            "suffix_tokens",
+            "tokens"
+          ],
+          "title": "ExecutionTokensWithSuffixOutput",
+          "type": "object"
+        },
         "JsonValue": {}
       },
-      "additionalProperties": {
-        "$ref": "#/$defs/JsonValue"
-      },
-      "properties": {
-        "tokens": {
-          "title": "Tokens",
-          "type": "integer"
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ExecutionHistoryTokensOutput"
+        },
+        {
+          "$ref": "#/$defs/ExecutionTokensWithSuffixOutput"
+        },
+        {
+          "$ref": "#/$defs/ExecutionTokensOutput"
         }
-      },
-      "required": [
-        "tokens"
-      ],
-      "title": "ExecutionTokensOutput",
-      "type": "object"
+      ]
     }
   },
   {
@@ -2189,14 +2293,21 @@
           "type": "array"
         },
         "vectors": {
-          "items": {
-            "items": {
-              "type": "number"
+          "anyOf": [
+            {
+              "items": {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              "type": "array"
             },
-            "type": "array"
-          },
-          "title": "Vectors",
-          "type": "array"
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Vectors"
         },
         "documents": {
           "anyOf": [
@@ -2936,6 +3047,153 @@
         "results"
       ],
       "title": "ExecutionResultsOutput",
+      "type": "object"
+    }
+  },
+  {
+    "id": "execution.read_knowledge_base",
+    "version": "1",
+    "scope": "plugin_or_run",
+    "authorization": "installation_binding_and_existing_host_capabilities",
+    "side_effect": false,
+    "streaming": false,
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "query_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Query Id"
+        },
+        "query_uuid": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Query Uuid"
+        },
+        "kb_id": {
+          "minLength": 1,
+          "title": "Kb Id",
+          "type": "string"
+        },
+        "chunk_id": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chunk Id"
+        },
+        "document_id": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Document Id"
+        },
+        "window": {
+          "default": 1,
+          "maximum": 3,
+          "minimum": 0,
+          "title": "Window",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "limit": {
+          "default": 5,
+          "maximum": 10,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "text_offset": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Text Offset",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "kb_id"
+      ],
+      "title": "ReadKnowledgePassages",
+      "type": "object"
+    },
+    "output_schema": {
+      "$defs": {
+        "JsonValue": {}
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/JsonValue"
+      },
+      "properties": {
+        "document_id": {
+          "title": "Document Id",
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": {
+              "$ref": "#/$defs/JsonValue"
+            },
+            "type": "object"
+          },
+          "title": "Items",
+          "type": "array"
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Next Offset"
+        }
+      },
+      "required": [
+        "document_id",
+        "items",
+        "next_offset"
+      ],
+      "title": "ExecutionKnowledgePassages",
       "type": "object"
     }
   },
@@ -4112,6 +4370,71 @@
         "items"
       ],
       "title": "ExecutionItemsOutput",
+      "type": "object"
+    }
+  },
+  {
+    "id": "execution.register_run_output",
+    "version": "1",
+    "scope": "run",
+    "authorization": "installation_binding_and_existing_host_capabilities",
+    "side_effect": true,
+    "streaming": false,
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "filename": {
+          "maxLength": 255,
+          "minLength": 1,
+          "title": "Filename",
+          "type": "string"
+        },
+        "content_base64": {
+          "maxLength": 13981016,
+          "title": "Content Base64",
+          "type": "string"
+        },
+        "mime_type": {
+          "default": "application/octet-stream",
+          "maxLength": 255,
+          "minLength": 1,
+          "title": "Mime Type",
+          "type": "string"
+        },
+        "upload_id": {
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+          "title": "Upload Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "filename",
+        "content_base64",
+        "upload_id"
+      ],
+      "title": "ExecutionRegisterRunOutputInput",
+      "type": "object"
+    },
+    "output_schema": {
+      "$defs": {
+        "JsonValue": {}
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/JsonValue"
+      },
+      "properties": {
+        "file": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "title": "File",
+          "type": "object"
+        }
+      },
+      "required": [
+        "file"
+      ],
+      "title": "ExecutionRegisterRunOutputOutput",
       "type": "object"
     }
   },
@@ -6145,6 +6468,11 @@
           "minLength": 1,
           "title": "Operation Id",
           "type": "string"
+        },
+        "model_selected": {
+          "default": false,
+          "title": "Model Selected",
+          "type": "boolean"
         },
         "arguments": {
           "additionalProperties": {

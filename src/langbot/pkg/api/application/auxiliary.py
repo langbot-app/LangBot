@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 from typing import Literal
 
 import sqlalchemy
+from langbot_plugin.box.errors import BoxValidationError
 from pydantic import Field
 from typing_extensions import TypedDict
 
@@ -37,7 +38,7 @@ class Empty(Input):
 
 
 class Language(Input):
-    language: Literal['en_US', 'zh_Hans', 'zh_Hant', 'ja_JP', 'es_ES', 'ru_RU', 'th_TH', 'vi_VN']
+    language: Literal['en_US', 'zh_Hans', 'zh_Hant', 'ja_JP', 'es_ES', 'ru_RU', 'th_TH', 'vi_VN', 'pt_BR']
 
 
 class Timezone(Input):
@@ -50,10 +51,15 @@ class SandboxRead(Input):
 
 class SandboxDraft(Input):
     e2b: dict[str, str] | None = None
+    e2b_source: Literal['platform', 'workspace'] | None = None
+
+
+class SandboxTest(SandboxDraft):
+    backend: Literal['e2b', 'opensandbox'] = 'e2b'
 
 
 class SandboxUpdate(SandboxDraft):
-    backend: Literal['docker', 'e2b', 'nsjail']
+    backend: Literal['docker', 'e2b', 'nsjail', 'opensandbox']
     limits: dict[str, float | int | None] | None = None
 
 
@@ -474,6 +480,17 @@ async def _upload(ap, context, payload, *, image):
         else f'principal:{context.principal.principal_type.value}'
     )
     key = str(uuid.uuid4()) + (f'.{extension}' if extension else '')
+    if not image and context.principal.principal_type in {PrincipalType.ACCOUNT, PrincipalType.API_KEY}:
+        upload = await ap.artifact_service.create_legacy_upload(
+            context,
+            owner_type='upload_document',
+            owner=owner,
+            key=key,
+            value=payload.content,
+            filename=payload.filename,
+            mime_type=mimetypes.guess_type(payload.filename)[0] or 'application/octet-stream',
+        )
+        return upload['file_key']
     return await ap.storage_mgr.save_scoped(
         context, owner_type='upload_image' if image else 'upload_document', owner=owner, key=key, value=payload.content
     )
@@ -671,7 +688,7 @@ async def sandbox_get(ap, context, payload):
 
 async def sandbox_update(ap, context, payload):
     return await ap.box_service.set_workspace_backend(
-        context, payload.backend, e2b_draft=payload.e2b, limits=payload.limits
+        context, payload.backend, e2b_draft=payload.e2b, e2b_source=payload.e2b_source, limits=payload.limits
     )
 
 
@@ -680,12 +697,18 @@ async def sandbox_reset(ap, context, payload):
 
 
 async def sandbox_check(ap, context, payload):
-    return await ap.box_service.get_workspace_backend_settings(context, refresh=True, e2b_draft=payload.e2b)
+    return await ap.box_service.get_workspace_backend_settings(
+        context, refresh=True, e2b_draft=payload.e2b, e2b_source=payload.e2b_source
+    )
 
 
 async def sandbox_test(ap, context, payload):
+    if payload.backend == 'opensandbox':
+        if payload.e2b is not None or payload.e2b_source is not None:
+            raise BoxValidationError('OpenSandbox probes do not accept credentials')
+        return await ap.box_service.test_workspace_backend(context, payload.backend)
     return await ap.box_service.get_workspace_backend_settings(
-        context, refresh=True, e2b_draft=payload.e2b, validate_e2b_template=True
+        context, refresh=True, e2b_draft=payload.e2b, e2b_source=payload.e2b_source, validate_e2b_template=True
     )
 
 
@@ -732,7 +755,7 @@ def operations() -> list[Operation]:
             'workspace.sandbox.test',
             Permission.WORKSPACE_UPDATE,
             sandbox_test,
-            SandboxDraft,
+            SandboxTest,
             dict,
             True,
             principals=administrators,
@@ -753,9 +776,17 @@ def operations() -> list[Operation]:
             dict,
             True,
             principals=account,
+            success_audit='handler',
         ),
         Operation(
-            'workspace.member.remove', Permission.MEMBER_REMOVE, member_remove, Member, dict, True, principals=account
+            'workspace.member.remove',
+            Permission.MEMBER_REMOVE,
+            member_remove,
+            Member,
+            dict,
+            True,
+            principals=account,
+            success_audit='handler',
         ),
         Operation(
             'workspace.invitation.list',
@@ -773,6 +804,7 @@ def operations() -> list[Operation]:
             dict,
             True,
             principals=account,
+            success_audit='handler',
         ),
         Operation(
             'workspace.invitation.revoke',
@@ -784,7 +816,15 @@ def operations() -> list[Operation]:
             principals=account,
         ),
         Operation('settings.governance.get', Permission.AUDIT_VIEW, governance_get, Empty, dict),
-        Operation('settings.governance.update', Permission.AUDIT_VIEW, governance_update, Governance, dict, True),
+        Operation(
+            'settings.governance.update',
+            Permission.AUDIT_VIEW,
+            governance_update,
+            Governance,
+            dict,
+            True,
+            success_audit='handler',
+        ),
         Operation('settings.operation_logs.list', Permission.AUDIT_VIEW, logs_list, LogPage, dict),
         Operation('settings.operation_logs.filters', Permission.AUDIT_VIEW, logs_filters, Empty, dict),
         Operation('settings.operation_logs.export', Permission.AUDIT_VIEW, logs_export, LogFilters, dict),

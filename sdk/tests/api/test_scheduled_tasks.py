@@ -1,5 +1,6 @@
 from langbot_plugin.api.definition.plugin import BasePlugin
 from langbot_plugin.api.entities.context import ScheduledTaskContext
+from langbot_plugin.api.entities.permissions import PluginPermissions
 from langbot_plugin.runtime.plugin.container import (
     PluginContainer,
     RuntimeContainerStatus,
@@ -28,3 +29,26 @@ def test_schedule_handler_is_collected_and_serialized():
         components=[],
     )
     assert container.model_dump()["handler_keys"] == ["daily"]
+
+
+def test_scheduled_agent_manifest_preserves_independent_delegated_permissions():
+    for capability in ("schedule.sandbox", "schedule.plugin_tools"):
+        declaration = {
+            "workspace_operations": ["schedule.create"],
+            "capabilities": [capability],
+        }
+        assert (
+            PluginPermissions.model_validate(declaration).model_dump(exclude_none=True)
+            == declaration
+        )
+
+
+def test_scheduled_agent_manifest_supports_both_delegations():
+    declaration = {
+        "workspace_operations": ["schedule.create"],
+        "capabilities": ["schedule.sandbox", "schedule.plugin_tools"],
+    }
+    assert (
+        PluginPermissions.model_validate(declaration).model_dump(exclude_none=True)
+        == declaration
+    )

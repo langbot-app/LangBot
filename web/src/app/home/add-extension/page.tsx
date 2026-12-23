@@ -65,6 +65,7 @@ import PluginLocalPreviewPanel from '@/app/home/plugins/components/PluginLocalPr
 import { useWorkspaceQuotaStatus } from '@/app/home/components/workspace-quota/useWorkspaceQuotaStatus';
 import { WorkspaceQuotaTooltip } from '@/app/home/components/workspace-quota/WorkspaceQuotaTooltip';
 
+import { uiLocale } from '@/i18n/locale';
 type PopoverView = 'menu' | 'mcp' | 'github';
 
 enum GithubInstallStatus {
@@ -1342,7 +1343,7 @@ function AddExtensionContent() {
                                       {release.tag_name} &bull;{' '}
                                       {new Date(
                                         release.published_at,
-                                      ).toLocaleDateString()}
+                                      ).toLocaleDateString(uiLocale())}
                                     </div>
                                   </div>
                                   {release.prerelease && (

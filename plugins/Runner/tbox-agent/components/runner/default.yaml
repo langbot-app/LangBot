@@ -50,6 +50,19 @@ spec:
       type: string
       required: true
       default: ''
+    - name: output-files-enabled
+      label: {en_US: Return generated images, zh_Hans: 回传生成的图片}
+      type: boolean
+      default: true
+      required: false
+    - name: output-image-hosts
+      label: {en_US: Additional trusted image CDN hosts, zh_Hans: 额外受信任的图片 CDN 域名}
+      description:
+        en_US: Comma-separated exact HTTPS hostnames used by your Tbox application. api.tbox.cn is allowed by default.
+        zh_Hans: 填写百宝箱应用使用的 HTTPS CDN 完整域名，以逗号分隔。默认允许 api.tbox.cn。
+      type: string
+      default: ''
+      required: false
     - name: timeout
       label:
         en_US: Timeout

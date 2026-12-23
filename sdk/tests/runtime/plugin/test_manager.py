@@ -573,7 +573,8 @@ async def test_launch_all_plugins_waits_for_trusted_workspace_binding(monkeypatc
     await launch_task
 
 
-def test_find_plugin_and_component_lists_respect_include_filters():
+@pytest.mark.asyncio
+async def test_find_plugin_and_component_lists_respect_include_filters():
     manager = _manager()
     tool = _component("Tool", "lookup")
     command = _component("Command", "admin")
@@ -586,9 +587,9 @@ def test_find_plugin_and_component_lists_respect_include_filters():
     assert manager.find_plugin("tester", "demo") is manager.plugins[0]
     assert manager.find_plugin("tester", "missing") is None
 
-    tools = asyncio.run(manager.list_tools(include_plugins=["tester/demo"]))
-    commands = asyncio.run(manager.list_commands(include_plugins=["tester/demo"]))
-    parsers = asyncio.run(manager.list_parsers())
+    tools = await manager.list_tools(include_plugins=["tester/demo"])
+    commands = await manager.list_commands(include_plugins=["tester/demo"])
+    parsers = await manager.list_parsers()
 
     assert [tool.metadata.name for tool in tools] == ["lookup"]
     assert [command.metadata.name for command in commands] == ["admin"]
@@ -985,6 +986,80 @@ async def test_register_plugin_initializes_settings_and_refreshes_container():
         component.manifest.metadata.name for component in registered.components
     ] == ["lookup"]
     assert handler.initialized_with["plugin_config"] == {"api_key": "secret"}
+
+
+def _session_runner(name="default"):
+    return _component(
+        "Runner",
+        name,
+        {
+            "usages": ["agent"],
+            "session_controls": {
+                "owners_config": "owners",
+                "commands": {"sessions": {"en_US": "List sessions"}},
+            },
+        },
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("spec", [{}, {"runner": "default"}], ids=["global", "scoped"])
+@pytest.mark.parametrize("phase", ["initial", "refresh"])
+async def test_duplicate_runner_session_command_rejects_registration(spec, phase):
+    manager = _manager()
+    control = FakeControlHandler()
+    manager.context = _bound_runtime_context(control)
+    command = _component("Command", "sessions", spec)
+    runner = _session_runner()
+    initial = _plugin(
+        components=[command, runner] if phase == "initial" else [runner],
+        status=RuntimeContainerStatus.MOUNTED,
+    )
+    handler = FakeHandler(_plugin(components=[runner, command]))
+    capability = _registration_capability(manager, initial)
+    with pytest.raises(
+        ValueError, match=r"tester/demo.*default.*/sessions.*Command.*session_controls"
+    ):
+        await manager.register_plugin(
+            handler, initial.model_dump(), registration_capability=capability
+        )
+
+    # Reject before publication, even if initialize() introduced the conflict.
+    assert manager.plugins == []
+    assert not manager.is_registration_capability_pending(capability)
+    assert (handler.initialized_with is None) == (phase == "initial")
+    if phase == "initial":
+        assert control.calls == []
+
+
+@pytest.mark.asyncio
+async def test_session_command_name_is_local_to_its_runner():
+    manager = _manager()
+    manager.context = _bound_runtime_context(FakeControlHandler())
+    plugin = _plugin(
+        components=[
+            _session_runner(),
+            _session_runner("second"),
+            _component("Runner", "third", {"usages": ["agent"]}),
+            _component("Command", "sessions", {"runner": "third"}),
+            _component("Command", "usage"),
+        ],
+        status=RuntimeContainerStatus.MOUNTED,
+    )
+    await manager.register_plugin(
+        FakeHandler(plugin),
+        plugin.model_dump(),
+        registration_capability=_registration_capability(manager, plugin),
+    )
+    assert [cmd.metadata.name for cmd in await manager.list_commands()] == [
+        "sessions",
+        "usage",
+    ]
+    assert [r["runner_name"] for r in await manager.list_runners()] == [
+        "default",
+        "second",
+        "third",
+    ]
 
 
 @pytest.mark.asyncio

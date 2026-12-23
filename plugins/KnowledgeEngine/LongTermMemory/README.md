@@ -26,6 +26,27 @@ Long-term memory plugin for LangBot with a dual-layer design:
 - Provides optional `!memory candidates` and `!memory candidate accept|reject` review workflow for extracted memory candidates
 - Supersedes explicitly identified older episodes when a correction names their IDs; similarity or tags alone never hide a fact
 
+## Agent context
+
+**Automatic memory recall** (`auto_recall_enabled`) is on by default in the
+LongTermMemory plugin settings. Turn it off to skip automatic L1 profile reads
+and L2 episode searches for both Agents and Chat pipelines. Existing knowledge
+bases need no changes. The memory KB stays out of generic automatic RAG.
+Authorized calls to `recall_memory`, `remember` and `update_profile` still work.
+Candidate extraction and consolidation keep their own settings.
+
+For Agent recall, use matching Core, Plugin Runtime and SDK builds. Grant `agent.context` and `agent.context.query` to this installation and allow `recall_memory` for the Agent and Runner. The run must have retrieval access to the memory KB. For verified chat messages the plugin reads session and speaker profiles plus relevant episodes. Chat pipelines continue to use `PromptPreProcessing`. Both paths share speaker ranking, time decay, relative dates and correction hints.
+
+When enabled, automatic recall runs at most once at the start of an Agent run. The plugin’s `AgentContextRequested` response is limited to 1,200 UTF-8 bytes including its wrapper and separators. The plugin skips blocks that do not fit and preserves complete records. This budget applies only to automatic Agent context. Authorized tool calls remain available throughout the run.
+
+### Agent Team assignments
+
+1. Configure a memory KB with an embedding model. Bind that KB to the participating Agents and grant the required knowledge permissions. The manifest declares `managed_knowledge: true`, so Core excludes this KB from generic automatic document retrieval even when automatic memory recall is off.
+2. Grant Agent Team `schedule.create`, `schedule.sandbox` and `schedule.plugin_tools`. Add `langbot-team/LongTermMemory:remember` and `langbot-team/LongTermMemory:recall_memory` to `delegated_plugin_tools` as needed. Explicitly select the required tool on each member and grant its Runner `plugin_tools`.
+3. Members share episodes within a task card. For cross-card sharing, choose the same project and set **Memory** to **Shared in project** on each trusted card before dispatch. **Sandbox** can remain **This task only** to isolate files and processes. Sharing a sandbox alone keeps memory private to each card.
+
+Both tool calls and automatic recall use the Host-verified `project_scope_id`. They access only episodes in this scope and never read personal profiles. Scheduled tasks without a verified scope or an authorized memory KB cannot use project memory.
+
 ## Overall Design
 
 This plugin is not trying to dump the entire chat history into context. Instead, it splits long-term memory into two layers with different storage and retrieval behavior:
@@ -542,19 +563,19 @@ Still worth adding later:
 
 ## Memory Console
 
-In addition to the `!memory` command surface, the plugin ships a web **Memory Console** page (registered under the plugin's Page component) for visual inspection and maintenance. It talks to the plugin through scoped page endpoints and never escapes the selected memory space.
+Choose the memory knowledge base (KB), memory space and speaker at the top. The speaker selection affects profiles and semantic searches. The episode list includes all speakers within the current `user_key`.
 
-The console is organized into a scope sidebar plus tabbed panels:
+If the space is missing, expand **Scope details**. Enter `bot_uuid`, `session_name` and `isolation`, then select **Derive** to calculate `scope_key` and `user_key`. You can also edit the raw fields here.
 
-- **Memory Space sidebar** — pick a known scope, or fill in `bot_uuid` / `session_name` / `isolation` and click **Derive** to compute the matching `scope_key` and `user_key`. An **Advanced / Raw** area exposes the underlying keys for power users.
-- **Profiles** — view the session profile and the current speaker profile for the selected scope.
-- **Episodes** — list (paginated) or semantic-search L2 episodes for the current `user_key`, filtered by lifecycle status; archive, restore, or delete individual episodes inline. Every mutating action writes a scoped audit entry, exactly like the equivalent `!memory` command.
-- **Injection** — load the **last memory-injection snapshot** for the scope: whether anything was injected on the latest turn, how many blocks and characters, which speaker, the session/speaker profiles that were used, and the L2 episodes that were auto-recalled. This answers "what did the bot actually remember on the last turn?" without scraping logs.
-- **Audit** — browse (paginated) and export the scoped audit log.
-- **Export** — export L1 profiles and L2 episodes for the current scope as JSON.
-- **Diagnostics** — **Run Health Check** executes the same metadata-isolation probe as `!memory health` directly from the UI (KB config, embedding model, and `user_key` filter isolation on search / list / delete), rendered as red/amber/green status cards. Use this before trusting scoped recall, especially on backends listed as unsupported above. Note: the console cannot verify that the KB is attached to a specific pipeline — run `!memory health` inside a pipeline to confirm that part. **Clear Fence** acknowledges reconciliation for the selected memory space / knowledge base after a Host write whose outcome was unknown; see [Write serialization and fences](#write-serialization-and-fences).
+- **Episodes** opens by default and loads the first page of L2 memories automatically. Filter by status, browse pages or enter a query to run a semantic search. You can archive or restore individual records. Deletion requires confirmation in a dialog. Changes appear in the audit log.
+- **Profiles** shows the session profile and the selected speaker’s profile.
+- **Injection** shows the latest injection snapshot, including the profiles used and L2 memories recalled.
+- **Audit** lists changes by page. **Export Audit** opens the **Export** tab with the log in JSON.
+- **Export** produces JSON for L1 profiles or L2 episodes in the current scope.
+- **Diagnostics** checks the KB, embedding model and `user_key` isolation. Run `!memory health` in the pipeline to check that the KB is attached. You can also review a proposed summary against its sources before applying it, or [clear a write fence](#write-serialization-and-fences) after verifying the affected records.
 
-The console is i18n-aware (`en_US`, `zh_Hans`) and follows the host LangBot light/dark theme.
+The console supports English and Simplified Chinese and follows the LangBot light or dark theme.
+After editing `components/pages/memory_console/i18n/`, run `python3 plugins/scripts/sync_page_i18n.py` from the repository root to update the translations embedded in the sandboxed Page.
 
 ## Write serialization and fences
 

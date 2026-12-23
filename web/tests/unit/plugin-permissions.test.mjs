@@ -136,7 +136,7 @@ test('selection diff compares against saved grants', () => {
   );
 });
 
-test('pending installations keep grants and preselect every grantable permission', () => {
+test('pending installations keep grants and skip opt-in capabilities', () => {
   const pending = {
     ...state,
     pending_confirmation: true,
@@ -154,6 +154,20 @@ test('pending installations keep grants and preselect every grantable permission
         grantable: false,
       },
       { id: 'mcp', category: 'capabilities', granted: false, grantable: false },
+      {
+        id: 'schedule.plugin_tools',
+        category: 'capabilities',
+        granted: false,
+        grantable: true,
+        opt_in: true,
+      },
+      {
+        id: 'agent.context.query',
+        category: 'capabilities',
+        granted: false,
+        grantable: true,
+        opt_in: true,
+      },
     ],
   };
   const selection = initialPermissionSelection(pending);
@@ -172,7 +186,37 @@ test('pending installations keep grants and preselect every grantable permission
   );
 });
 
-test('all eight permission dictionaries expose matching translation keys', () => {
+test('catalog operations keep previous grants and require an explicit choice for additions', () => {
+  const operation = {
+    category: 'workspace_operations',
+    grantable: true,
+    opt_in: true,
+  };
+  const pending = {
+    ...state,
+    pending_confirmation: true,
+    permissions: [
+      { ...operation, id: 'bot.list', granted: true },
+      { ...operation, id: 'agent.create', granted: false },
+      { ...operation, id: 'bot.delete', granted: false },
+      {
+        id: 'sandbox',
+        category: 'capabilities',
+        grantable: true,
+        granted: false,
+      },
+    ],
+  };
+  const selection = initialPermissionSelection(pending);
+  assert.deepEqual([...selection], ['bot.list', 'sandbox']);
+  selection.add('agent.create');
+  assert.deepEqual(
+    permissionGrantRequest(pending, selection, true).workspace_operations,
+    ['bot.list', 'agent.create'],
+  );
+});
+
+test('all nine permission dictionaries expose matching translation keys', () => {
   const localeDirectory = new URL(
     '../../src/i18n/locales/plugin-permissions/',
     import.meta.url,
@@ -180,7 +224,7 @@ test('all eight permission dictionaries expose matching translation keys', () =>
   const locales = fs
     .readdirSync(localeDirectory)
     .filter((name) => name.endsWith('.ts'));
-  assert.equal(locales.length, 8);
+  assert.equal(locales.length, 9);
   let expected;
   for (const locale of locales) {
     const text = fs.readFileSync(new URL(locale, localeDirectory), 'utf8');
@@ -197,6 +241,11 @@ test('all eight permission dictionaries expose matching translation keys', () =>
       );
     const entries = flatten(module.exports.default);
     const keys = entries.map(([key]) => key).sort();
+    assert.ok(keys.includes('capability.schedule_plugin_tools.label'), locale);
+    assert.ok(
+      keys.includes('capability.schedule_plugin_tools.description'),
+      locale,
+    );
     expected ??= keys;
     assert.deepEqual(keys, expected, locale);
     assert.ok(

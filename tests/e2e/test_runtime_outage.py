@@ -10,8 +10,8 @@ import httpx
 import pytest
 import yaml
 
-from tests.e2e import test_runner_plugin_runtime as runtime
-from tools.base.http_bot import signed_headers
+from tests.e2e.utils import runner_runtime as runtime
+from tests.e2e.utils.http_bot import send_bot_text
 
 
 @pytest.mark.e2e
@@ -21,9 +21,9 @@ def test_builtin_commands_across_runtime_outage():
     scratch.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=scratch) as directory:
         work = Path(directory)
-        port = runtime._free_port()
-        ports = runtime.runner_runtime_ports.__wrapped__()
-        path = runtime.runner_e2e_config_path.__wrapped__(work, port, ports)
+        port = runtime.free_port()
+        ports = runtime.runtime_ports()
+        path = runtime.write_runner_config(work, port, ports)
         config = yaml.safe_load(path.read_text())
         config['plugin']['connect_timeout_seconds'] = 3
         path.write_text(yaml.safe_dump(config))
@@ -33,7 +33,7 @@ def test_builtin_commands_across_runtime_outage():
         try:
             assert core.start()
             with httpx.Client(base_url=f'http://127.0.0.1:{port}', timeout=30, trust_env=False) as client:
-                token = runtime._init_and_auth(client)
+                token = runtime.init_and_auth(client)
                 headers = {'Authorization': 'Bearer ' + token}
                 created = client.post(
                     '/api/v1/platform/bots',
@@ -54,14 +54,8 @@ def test_builtin_commands_across_runtime_outage():
                 bot = created['data']['uuid']
 
                 def send(text, kind):
-                    body = json.dumps(
-                        {'session_type': kind, 'session_id': 'offline', 'message': [{'type': 'Plain', 'text': text}]}
-                    ).encode()
-                    result = client.post(
-                        '/bots/' + bot + '/sync', content=body, headers=signed_headers(body, 'qa-sign')
-                    ).json()
-                    assert result['code'] == 0, result
-                    return [part['text'] for part in result['data']['message'] if part['type'] == 'Plain']
+                    reply = send_bot_text(client, bot, text, session_id='offline', session_type=kind)
+                    return [part['text'] for part in reply['message'] if part['type'] == 'Plain']
 
                 def check_offline():
                     with socket.socket() as probe:
@@ -103,17 +97,16 @@ def test_builtin_commands_across_runtime_outage():
                         time.sleep(0.5)
 
                 check_offline()
-                start_runtime = contextlib.contextmanager(runtime.runner_runtime_process.__wrapped__)
-                with start_runtime(work, ports):
+                with runtime.start_plugin_runtime(work, ports):
                     wait_connected()
                     select_plugins(True)
-                    runtime._ensure_qa_plugin(client, token, work / 'agent-runner-qa.zip')
+                    runtime.ensure_qa_plugin(client, token, work / 'agent-runner-qa.zip')
                     assert send('/qa_boundary_command query-probe', 'person') == ['command:' + bot]
                 check_offline()
-                with start_runtime(work, ports):
+                with runtime.start_plugin_runtime(work, ports):
                     wait_connected()
                     select_plugins(True)
-                    assert runtime.QA_RUNNER_ID in runtime._wait_for_qa_runner(client, token)
+                    assert runtime.QA_RUNNER_ID in runtime.wait_for_runner(client, token)
                     assert send('/qa_boundary_command query-probe', 'group') == ['command:' + bot]
         finally:
             core.stop()

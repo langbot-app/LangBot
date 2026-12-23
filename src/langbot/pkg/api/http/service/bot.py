@@ -41,6 +41,10 @@ from ....platform.command_registration import (
 )
 
 
+# Matches the VARCHAR(255) bots.name / bots.description columns.
+BOT_TEXT_FIELD_MAX_LENGTH = 255
+
+
 class BotService:
     """Bot service"""
 
@@ -434,19 +438,25 @@ class BotService:
                     },
                 ]
             if blocked:
-                reason = message_policy_schema.drop_reason(bot_uuid, selected_binding, blocked)
+                denied = blocked == 'command_permission_denied'
+                failure = blocked if denied else 'message_policy'
+                reason = (
+                    t('Permission denied')
+                    if denied
+                    else message_policy_schema.drop_reason(bot_uuid, selected_binding, blocked)
+                )
                 return self._diagnostic_result(
                     matched=False,
                     binding=selected_binding,
                     target_name=command_name,
-                    failure_code='message_policy',
+                    failure_code=failure,
                     reason=reason,
                     diagnostic_steps=[
                         *diagnostic_steps,
                         {
-                            'step': 'message_policy',
+                            'step': 'command_permission' if denied else 'message_policy',
                             'matched': False,
-                            'failure_code': 'message_policy',
+                            'failure_code': failure,
                             'reason': reason,
                         },
                     ],
@@ -542,7 +552,7 @@ class BotService:
             from ....workflow.triggers import accepts_event
 
             compatible = workflow is not None and accepts_event(workflow, event_type)
-            found = bool(workflow and workflow.get('is_enabled', True))
+            found = bool(workflow)
             return self._diagnostic_result(
                 matched=found and compatible,
                 binding=selected_binding,
@@ -988,6 +998,7 @@ class BotService:
                 )
                 query._listener_plugins = message_policy_schema.enabled_plugins(policy)
                 object.__setattr__(sample, '_entry_query', query)
+                object.__setattr__(sample, '_selected_route', binding)
                 await self.ap.plugin_connector.require_workspace_context(context)
                 # Same order as runtime: system and plugin commands, then workflow commands.
                 match = await live_bot._match_plugin_command(sample)
@@ -997,6 +1008,9 @@ class BotService:
                         'target_uuid': f'{match[0]}/{match[1]}',
                         'target_name': f'/{match[1]}',
                     }
+                    _, allowed = await live_bot._command_access(sample, match[0], match[1])
+                    if not allowed:
+                        return 'command_permission_denied', command, False
                     text = match[2]
                 else:
                     workflow_match = await live_bot._match_workflow_command(sample)
@@ -1074,6 +1088,14 @@ class BotService:
             update_data.pop('uuid', None)
 
         update_data = {key: value for key, value in update_data.items() if key in self.BOT_FIELDS}
+        for field in ('name', 'description'):
+            # Both columns are VARCHAR(255); PostgreSQL rejects longer values
+            # with a 500, so report the limit to the caller instead.
+            value = update_data.get(field)
+            if isinstance(value, str) and len(value) > BOT_TEXT_FIELD_MAX_LENGTH:
+                raise ValueError(
+                    f'bot_data.{field} must be at most {BOT_TEXT_FIELD_MAX_LENGTH} characters (got {len(value)})'
+                )
         if 'adapter' in update_data:
             update_data['adapter'] = canonical_adapter_name(update_data['adapter'])
         if 'event_bindings' in update_data:
@@ -1905,6 +1927,9 @@ class BotService:
             raise Exception(f'Invalid message_chain format: {str(e)}')
 
         # Send message via adapter
+        from ....render.references import resolve_images
+
+        await resolve_images(self.ap, context, message_chain)
         await runtime_bot.adapter.send_message(target_type, str(target_id), message_chain)
 
     async def call_platform_api(

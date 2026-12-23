@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Any, Literal
+from langbot_plugin.runtime.ops_metrics import worker_memory
 
 from langbot_plugin.runtime.io.controllers.stdio import (
     server as stdio_controller_server,
@@ -16,6 +18,10 @@ from langbot_plugin.entities.io.context import (
     RuntimeIdentity,
 )
 from langbot_plugin.runtime.security import WorkspaceDebugTokenStore
+
+
+class StaleInstallationError(ValueError):
+    pass
 
 
 class RuntimeContext:
@@ -169,8 +175,25 @@ class RuntimeContext:
 
         from langbot_plugin.runtime.plugin.worker_observability import worker_snapshot
 
+        workers = worker_snapshot(plugin_manager)
         return {
-            "workers": worker_snapshot(plugin_manager),
+            "workers": workers,
+            "resident_workers": {
+                mode: sum(
+                    row["mode"] == mode and row["pid"] is not None for row in workers
+                )
+                for mode in ("dedicated", "shared")
+            },
+            "worker_memory": worker_memory(
+                getattr(
+                    getattr(plugin_manager, "worker_launcher", None),
+                    "cgroup_v2_mount",
+                    None,
+                )
+            ),
+            "worker_exits_10m": ops_metrics.recent_worker_exits()
+            if ops_metrics
+            else {},
             "event_loop": (
                 event_loop_monitor.snapshot() if event_loop_monitor is not None else {}
             ),
@@ -378,7 +401,13 @@ class RuntimeContext:
             and binding.runtime_revision > baseline.runtime_revision
         )
         if not is_new_generation and not is_new_revision:
-            raise ValueError("Plugin installation desired state is stale")
+            error = StaleInstallationError(
+                f"Plugin installation desired state is stale: {binding.installation_uuid} "
+                f"desired=({binding.placement_generation}, {binding.runtime_revision}) "
+                f"runtime=({baseline.placement_generation}, {baseline.runtime_revision})"
+            )
+            logging.getLogger(__name__).warning("%s", error)
+            raise error
         return binding
 
     def activate_installation_binding(

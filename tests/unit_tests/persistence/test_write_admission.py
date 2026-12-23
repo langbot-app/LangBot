@@ -1,5 +1,6 @@
 import asyncio
 import sqlite3
+import weakref
 from time import monotonic
 from uuid import uuid4
 from types import SimpleNamespace
@@ -11,6 +12,8 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession, create_async_e
 
 from langbot.pkg.persistence.write_admission import (
     PersistenceWriteTimeoutError,
+    _keep_aiosqlite_connection_on_cancel,
+    _write_timer,
     enable_sqlite_write_queue,
     persistence_write_deadline,
     run_write_transaction,
@@ -111,6 +114,39 @@ async def test_attempt_limit_preserves_busy_cause(engine):
         await run_write_transaction(engine, operation, max_attempts=2, base_delay_seconds=0)
     assert raised.value.__cause__ is failure
     assert operation.await_count == 2
+
+
+@pytest.mark.parametrize('source', [None, 10.0, lambda: None], ids=['none', 'fixed', 'dynamic'])
+async def test_completed_write_timer_does_not_retain_its_deadline(source):
+    def deadline():
+        return monotonic() + 10 if source is not None else None
+
+    with persistence_write_deadline(source):
+        ref = weakref.ref(deadline)
+        async with _write_timer(deadline, 'test'):
+            pass
+        del deadline
+        assert ref() is None
+
+
+@pytest.mark.parametrize('failure', [None, RuntimeError('deadline getter')])
+async def test_initially_unbounded_dynamic_write_still_checks_the_deadline(failure):
+    armed = False
+
+    def deadline():
+        if not armed:
+            return None
+        if failure:
+            raise failure
+        return monotonic() - 1
+
+    expected = type(failure) if failure else PersistenceWriteTimeoutError
+    with persistence_write_deadline(deadline), pytest.raises(expected) as raised:
+        async with asyncio.timeout(2), _write_timer(deadline, 'test'):
+            armed = True
+            await asyncio.Event().wait()
+    if failure:
+        assert raised.value is failure
 
 
 async def test_deadline_scope_and_non_sqlite_execution():
@@ -273,10 +309,27 @@ async def test_cold_scope_registration_reuses_monitoring_admission(engine):
                 pytest.fail('outer slot was released')
 
 
-async def test_cancelling_active_driver_call_retains_memory_checkout():
+@pytest.mark.parametrize('stale_engine_key', [False, True])
+async def test_cancelling_active_driver_call_retains_memory_checkout(monkeypatch, stale_engine_key):
     import threading
 
     memory = create_async_engine('sqlite+aiosqlite:///:memory:')
+    if stale_engine_key:
+        # Simulate reuse of a disposed Engine's id while its dialect still
+        # owns the old listener. Leave the new dialect and real dispatch intact.
+        contains = event.contains
+
+        def stale_contains(target, identifier, fn):
+            if (
+                target is memory.sync_engine
+                and identifier == 'handle_error'
+                and fn is _keep_aiosqlite_connection_on_cancel
+            ):
+                return True
+            return contains(target, identifier, fn)
+
+        monkeypatch.setattr(event, 'contains', stale_contains)
+
     loop = asyncio.get_running_loop()
     entered = asyncio.Event()
     release = threading.Event()

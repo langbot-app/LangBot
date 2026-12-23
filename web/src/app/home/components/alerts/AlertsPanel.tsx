@@ -1,3 +1,4 @@
+import { spaceLink } from '@/lib/space-link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
@@ -44,6 +45,7 @@ import {
   SettingsGroup,
 } from '@/app/home/components/settings-dialog/panel-layout';
 
+import { uiLocale } from '@/i18n/locale';
 interface AlertsPanelProps {
   active: boolean;
 }
@@ -104,7 +106,7 @@ function SignInCta() {
       const response = await httpClient.getSpaceBindAuthorizeUrl(
         `${window.location.origin}/auth/space/callback?mode=bind`,
       );
-      window.location.href = response.authorize_url;
+      window.location.href = spaceLink(response.authorize_url, 'alerts');
     } catch {
       toast.error(t('common.spaceLoginFailed'));
       setBusy(false);
@@ -167,7 +169,7 @@ function SignInCta() {
 function formatTime(value: string | null): string {
   if (!value) return '—';
   const date = new Date(value.endsWith('Z') ? value : `${value}Z`);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString(uiLocale());
 }
 
 export default function AlertsPanel({ active }: AlertsPanelProps) {

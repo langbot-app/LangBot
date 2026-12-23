@@ -290,6 +290,58 @@ async def test_helper_first_message_count_and_two_bot_isolation(service):
     assert {r['session_id'] for r in rows} == {'person_42'}
 
 
+async def check_selector_candidates(service, ctx, other, read):
+    for workspace, bot, session, sender in [
+        (ctx, 'picker-a', 'groupmember_3_a_b_1', 'Alice'),
+        (ctx, 'picker-a', 'group_a_b#topic', 'Bob'),
+        (ctx, 'picker-a', 'person_A_B', 'Cam'),
+        (ctx, 'picker-b', 'group_a_b', 'Dana'),
+        (other, 'picker-a', 'group_a_b', 'Elsewhere'),
+    ]:
+        await service.record_message(
+            workspace,
+            **resource(bot),
+            session_id=session,
+            user_name=sender,
+            user_id=f'id-{sender}',
+            message_content='message',
+        )
+    for query in ['ALICE', 'ID-ALICE', 'a_B']:
+        page = await read(bot_ids=['picker-a'], types=['group'], q=query)
+        assert page['total'] == 1
+        (row,) = page['candidates']
+        assert (row['session'], row['message_count'], row['last_sender_name'], row['display_name']) == (
+            'group_a_b',
+            2,
+            'Bob',
+            None,
+        )
+    page = await read(bot_ids=['picker-a', 'picker-b'], offset=1, limit=1)
+    assert page['total'] == 3
+    assert [(row['session'], row['display_name']) for row in page['candidates']] == [('person_A_B', 'Cam')]
+
+
+async def test_session_candidates(service):
+    ctx = context()
+    other = ExecutionContext(instance_uuid='test', workspace_uuid='other', placement_generation=1)
+    await check_selector_candidates(service, ctx, other, lambda **kw: service.get_session_candidates(ctx, **kw))
+
+
+@pytest.mark.asyncio(loop_scope='module')
+@pytest.mark.postgres
+async def test_postgres_session_candidates(cloud_database):  # noqa: F811
+    from tests.integration.persistence.test_monitoring_postgres import WORKSPACE_A, WORKSPACE_B, _context, _read
+
+    app, _ = cloud_database
+    ctx = _context(WORKSPACE_A)
+    await check_selector_candidates(
+        app.monitoring_service,
+        ctx,
+        _context(WORKSPACE_B),
+        lambda **kw: _read(app.monitoring_service, 'get_session_candidates', ctx, **kw),
+    )
+
+
 @pytest.mark.parametrize('user_id', ['alice-id', 'bob-id', None, ''])
 @pytest.mark.parametrize('user_name', [None, ''])
 @pytest.mark.parametrize('backfill', [False, True])

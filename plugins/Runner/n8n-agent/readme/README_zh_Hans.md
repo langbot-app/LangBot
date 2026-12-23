@@ -4,6 +4,12 @@
 
 n8n 工作流 Agent 将 n8n Webhook 工作流接入 LangBot 运行器。插件把当前输入和会话标识发送到 Webhook，支持 Basic、JWT 和自定义 Header 鉴权，并可向工作流注入短期 LangBot 资产 token。
 
+## 文件收发
+
+有权读取的附件会在请求 JSON 中保留原有 `attachments` 元信息，并增加 `binary[ref]`，含 `data`（base64）、`fileName`、`mimeType`。n8n 的 Code 节点可返回 `[{ json: {}, binary: $json.body.binary }]`，交给后续使用二进制数据的节点。最多 20 个附件、单件 10 MiB、合计 50 MiB。只使用引用或通过现有 LangBot 网关按需读取时，可设 `input-files-enabled=false`。
+
+回传 Excel 时，在 **Respond to Webhook** 节点选择 **Binary File**，可用响应头 `Content-Disposition: attachment; filename="summary.xlsx"` 命名。Runner 在运行获准时读取响应体（最大 10 MiB）并发回原会话。较小文件也可以随 JSON 返回，例如 `{"binary":{"out":{"fileName":"summary.xlsx","mimeType":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","data":"<base64>"}}}`；此方式沿用现有 1 Mi 字符的 JSON 上限。n8n 存储 ID 不能代替内联文件内容。设置 `output-files-enabled=false` 可关闭回传；`response-handling=ignore` 仍直接关闭响应，不读取正文。
+
 ## 运行器 ID
 
 `plugin:langbot-team/N8nAgent/default`
@@ -96,5 +102,8 @@ Per-pipeline Runner parameter, not plugin-global configuration. `sender` remains
 A `sender` run whose Host actor is missing or empty is refused before any upstream request, instead of minting a per-run provider user; select `legacy-session` explicitly when a conversation-scoped provider user is intended.
 Explicit `legacy-session` preserves native provider identity using trusted Host run context only;
 missing identity fails before any upstream request, never falls back to the sender or business params.
-`legacy-session` uses `conversation.launcher_type` (`group`/`person`) plus `_` plus the exact `conversation.launcher_id`. Host must project the native Query.session launcher into those fields, including interaction/resume runs. Older Hosts that leave these fields empty must be upgraded.
+`legacy-session` uses `conversation.launcher_type` (`group`/`person`) plus `_` plus the exact `conversation.launcher_id`. Host must project the native Query.session launcher into those fields, including interaction/resume runs. Upgrade older Hosts that omit these fields for chat messages.
+
+定时会话没有 launcher 时，`legacy-session` 使用 Host 提供的 `delivery.reply_target` 标识群聊或私聊。普通消息和交互恢复仍需 Host 提供 launcher。
+
 Provider conversation/session persistence remains Runner-owned. Configuration migration does not import old conversation IDs, threads, transcripts, pending forms or files; finish/cancel pending work or perform a separately authorized state migration. Changing identity on an existing stored provider conversation requires an explicit reset/migration decision.

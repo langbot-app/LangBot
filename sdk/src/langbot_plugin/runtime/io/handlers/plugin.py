@@ -177,6 +177,7 @@ class PluginConnectionHandler(handler.Handler):
                     PluginToRuntimeAction.REQUEST_INTERACTION,
                     PluginToRuntimeAction.READ_INPUT_ATTACHMENT_CONTENT,
                     PluginToRuntimeAction.EXPORT_BOX_FILES,
+                    PluginToRuntimeAction.REGISTER_RUN_OUTPUT,
                     PluginToRuntimeAction.READ_RUN_FILE,
                     PluginToRuntimeAction.COMMIT_RUN_FILES,
                 }
@@ -185,6 +186,10 @@ class PluginConnectionHandler(handler.Handler):
                 action == PluginToRuntimeAction.CALL_APPLICATION_OPERATION
                 and str(payload.get("operation_id", "")).startswith("artifact.")
             )
+            if action == PluginToRuntimeAction.COUNT_TOKENS and (
+                "history_budget" in payload or "suffix" in payload
+            ):
+                cancel_peer_on_cancel = payload.get("run_id") is not None
             if binding is None:
                 # Compatibility for non-Workspace APIs used with an older
                 # single-tenant host. Workspace storage never takes this path.
@@ -615,6 +620,13 @@ class PluginConnectionHandler(handler.Handler):
             )
             return handler.ActionResponse.success(result)
 
+        @self.action(PluginToRuntimeAction.READ_KNOWLEDGE_BASE)
+        async def read_knowledge_base(data: dict[str, Any]) -> handler.ActionResponse:
+            result = await call_host_action(
+                PluginToRuntimeAction.READ_KNOWLEDGE_BASE, data
+            )
+            return handler.ActionResponse.success(result)
+
         @self.action(PluginToRuntimeAction.RETRIEVE_KNOWLEDGE_BASE)
         async def retrieve_knowledge_base(
             data: dict[str, Any],
@@ -954,6 +966,14 @@ class PluginConnectionHandler(handler.Handler):
         async def export_box_files(data: dict[str, Any]) -> handler.ActionResponse:
             return await forward_agent_action(
                 PluginToRuntimeAction.EXPORT_BOX_FILES,
+                data,
+                LONG_RUNNING_OPERATION_TIMEOUT,
+            )
+
+        @self.action(PluginToRuntimeAction.REGISTER_RUN_OUTPUT)
+        async def register_run_output(data: dict[str, Any]) -> handler.ActionResponse:
+            return await forward_agent_action(
+                PluginToRuntimeAction.REGISTER_RUN_OUTPUT,
                 data,
                 LONG_RUNNING_OPERATION_TIMEOUT,
             )

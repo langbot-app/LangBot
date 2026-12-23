@@ -5,6 +5,8 @@ import asyncio
 import pytest
 import quart
 
+from langbot.pkg.core.app import Application
+from langbot.pkg.persistence import heartbeat as stored
 from langbot.pkg.telemetry import usage
 from langbot.pkg.telemetry import heartbeat
 from langbot.pkg.api.http.controller.group import AuthType, RouterGroup
@@ -222,18 +224,96 @@ async def test_real_ingest_outcome(ap, failed):
 
 
 @pytest.mark.asyncio
+async def test_knowledge_writes_count_each_attempt_without_content(ap):
+    from langbot.pkg.api.http.service.knowledge import KnowledgeService
+    from langbot.pkg.api.http.service.knowledge_documents import DocumentConflict, DocumentIndexError
+
+    service = KnowledgeService(ap)
+    context = SimpleNamespace(workspace_uuid='ws', principal=PrincipalContext(PrincipalType.ACCOUNT))
+    service._document_runtime = AsyncMock(return_value=(Mock(), Mock()))
+    service._editable_file = AsyncMock(return_value=SimpleNamespace(document_version=2))
+    service._snapshot = AsyncMock(return_value={'markdown': 'private version'})
+    service._publish_revision = AsyncMock(
+        return_value={'file_id': 'private-file', 'version': 3, 'markdown': 'private content', 'created_at': 'private'}
+    )
+
+    await service.create_document(context, 'private-kb', 'private-name', 'private text')
+    context.principal = PrincipalContext(PrincipalType.API_KEY)
+    with pytest.raises(DocumentConflict):
+        await service.save_document(context, 'private-kb', 'private-file', 1, 'private text')
+    token = usage.actor.set('assistant')
+    try:
+        await service.restore_document_version(context, 'private-kb', 'private-file', 1, 2)
+    finally:
+        usage.actor.reset(token)
+    service._publish_revision.side_effect = DocumentIndexError('private error')
+    with pytest.raises(DocumentIndexError):
+        await service.save_document(context, 'private-kb', 'private-file', 2, 'private text')
+
+    context.principal = PrincipalContext(PrincipalType.PROCESSOR)
+    service._publish_revision.side_effect = None
+    await service.edit_document(context, 'private-kb', 'private-file', 2, 'private', 'replacement')
+
+    batch = usage.take_batch('ws')
+    assert batch['c'] == [
+        ['kb.document.write', {'action': 'create', 'by': 'webui', 'outcome': 'ok'}, 1],
+        ['kb.document.write', {'action': 'save', 'by': 'api', 'outcome': 'conflict'}, 1],
+        ['kb.document.write', {'action': 'restore', 'by': 'assistant', 'outcome': 'ok'}, 1],
+        ['kb.document.write', {'action': 'save', 'by': 'api', 'outcome': 'failed'}, 1],
+        ['kb.document.write', {'action': 'edit', 'by': 'agent', 'outcome': 'ok'}, 1],
+    ]
+    assert 'private' not in str(batch)
+    usage.ack('ws', batch)
+    ap.instance_config.data['space']['disable_telemetry'] = True
+    await service.save_document(context, 'private-kb', 'private-file', 2, 'private text')
+    assert usage.take_batch('ws') is None
+
+
+def test_knowledge_write_dimensions_are_enumerated():
+    assert usage.normalize('kb.document.write', {'action': 'edit', 'by': 'agent', 'outcome': 'ok'}) == (
+        'edit',
+        'agent',
+        'ok',
+    )
+    assert usage.normalize('kb.document.write', {'action': 'private', 'by': 'private', 'outcome': 'private'}) == (
+        'other',
+        'other',
+        'other',
+    )
+
+
+@pytest.mark.asyncio
 async def test_payload_and_cloud_no_new_sql(ap, monkeypatch):
-    ap.persistence_mgr = SimpleNamespace(mode=SimpleNamespace(value='cloud_runtime'), execute_async=AsyncMock())
-    ap.rag_mgr = SimpleNamespace(
+    app = Application()
+    app.instance_config = ap.instance_config
+    app.persistence_mgr = SimpleNamespace(mode=SimpleNamespace(value='cloud_runtime'), execute_async=AsyncMock())
+    app.workspace_service = SimpleNamespace(
+        list_active_execution_bindings=AsyncMock(
+            return_value=[SimpleNamespace(workspace_uuid='ws', placement_generation=1)]
+        )
+    )
+    app.platform_mgr = SimpleNamespace(bots=[])
+    app.pipeline_mgr = SimpleNamespace(pipelines=[])
+    app.plugin_connector = SimpleNamespace(installation_count=lambda ws: 0)
+    app.tool_mgr = SimpleNamespace(mcp_tool_loader=SimpleNamespace(sessions={}))
+    app.skill_mgr = SimpleNamespace(iter_cached_skill_counts=lambda: iter(()))
+    monkeypatch.setattr(stored, 'workspace_counts', AsyncMock(return_value={}))
+    app.rag_mgr = SimpleNamespace(
         knowledge_bases={
-            ('ws', 'kb'): SimpleNamespace(get_knowledge_engine_plugin_id=lambda: 'author/engine'),
-            ('other', 'kb'): SimpleNamespace(get_knowledge_engine_plugin_id=lambda: 'private/other'),
+            ('ws', 'kb'): SimpleNamespace(
+                execution_context=SimpleNamespace(workspace_uuid='ws'),
+                get_knowledge_engine_plugin_id=lambda: 'author/engine',
+            ),
+            ('other', 'kb'): SimpleNamespace(
+                execution_context=SimpleNamespace(workspace_uuid='other'),
+                get_knowledge_engine_plugin_id=lambda: 'private/other',
+            ),
         }
     )
     monkeypatch.setenv('LANGBOT_DEPLOY_SOURCE', 'lbctl')
     monkeypatch.setenv('LANGBOT_DEPLOY_TOOL_VERSION', '1.2.3')
     usage.inc(ap, 'ws', 'lbctl.client', version='1.2.3', os='linux')
-    payload = await heartbeat.build_heartbeat_payload(ap, workspace_uuid='ws', workspace_resource={})
+    (payload,) = await heartbeat.build_heartbeat_payloads(app.heartbeat_source())
     features = payload['features']
     assert features['kb_engines'] == ['author/engine']
     assert features['kb_file_count'] == -1
@@ -241,9 +321,9 @@ async def test_payload_and_cloud_no_new_sql(ap, monkeypatch):
     assert features['deploy_tool_version'] == '1.2.3'
     assert features['lbctl_versions'] == ['1.2.3']
     assert features['usage']['v'] == 1
-    ap.persistence_mgr.execute_async.assert_not_awaited()
+    app.persistence_mgr.execute_async.assert_not_awaited()
     ap.instance_config.data['space']['disable_telemetry'] = True
-    payload = await heartbeat.build_heartbeat_payload(ap, workspace_uuid='ws', workspace_resource={})
+    (payload,) = await heartbeat.build_heartbeat_payloads(app.heartbeat_source())
     assert 'usage' not in payload['features']
 
 
@@ -272,55 +352,41 @@ def test_retrieval_origin(principal, pipeline, expected):
 @pytest.mark.parametrize('accepted', [True, False])
 async def test_heartbeat_acknowledges_only_success(ap, monkeypatch, accepted):
     usage.inc(ap, 'ws', 'kb.create')
-    batch = usage.take_batch('ws')
-    ap.persistence_mgr = SimpleNamespace(mode=SimpleNamespace(value='oss_compat'))
-    ap.logger = Mock()
+    source = SimpleNamespace(
+        cloud_runtime=False,
+        enabled=lambda: True,
+        snapshots=AsyncMock(return_value=[heartbeat.WorkspaceSnapshot('ws', None, {})]),
+    )
 
     async def send(payload):
         usage.inc(ap, 'ws', 'kb.create')
         return accepted
 
-    ap.telemetry = SimpleNamespace(send=AsyncMock(side_effect=send))
-    monkeypatch.setattr(
-        heartbeat,
-        'build_heartbeat_payloads',
-        AsyncMock(
-            return_value=[
-                {
-                    'workspace_uuid': 'ws',
-                    'features': {'usage': batch},
-                }
-            ]
-        ),
-    )
     monkeypatch.setattr(heartbeat.asyncio, 'sleep', AsyncMock(side_effect=[None, asyncio.CancelledError()]))
     with pytest.raises(asyncio.CancelledError):
-        await heartbeat.heartbeat_loop(ap)
+        await heartbeat.heartbeat_loop(source, send=send, logger=Mock())
     assert usage.take_batch('ws')['c'][0][2] == (1 if accepted else 2)
 
 
 @pytest.mark.asyncio
 async def test_heartbeat_sends_what_happened_after_the_payloads_were_built(ap, monkeypatch):
     """A Cloud pass sends for most of an hour; counts made meanwhile go out with it (LANG-871)."""
-    ap.persistence_mgr = SimpleNamespace(mode=SimpleNamespace(value='oss_compat'))
-    ap.logger = Mock()
+    source = SimpleNamespace(
+        cloud_runtime=True,
+        enabled=lambda: True,
+        snapshots=AsyncMock(return_value=[heartbeat.WorkspaceSnapshot(ws, None, {}) for ws in ('a', 'b')]),
+    )
     sent = []
 
     async def send(payload):
         sent.append(payload['features'].get('usage'))
+        if payload['workspace_uuid'] == 'a':
+            usage.inc(ap, 'b', 'assistant.conversation', action='create')
         return True
 
-    async def build(ap):
-        payloads = [{'workspace_uuid': 'a', 'features': {}}, {'workspace_uuid': 'b', 'features': {}}]
-        # While Workspace a is sent, Workspace b gets used.
-        usage.inc(ap, 'b', 'assistant.conversation', action='create')
-        return payloads
-
-    ap.telemetry = SimpleNamespace(send=AsyncMock(side_effect=send))
-    monkeypatch.setattr(heartbeat, 'build_heartbeat_payloads', build)
     monkeypatch.setattr(heartbeat.asyncio, 'sleep', AsyncMock(side_effect=[None, asyncio.CancelledError()]))
     with pytest.raises(asyncio.CancelledError):
-        await heartbeat.heartbeat_loop(ap)
+        await heartbeat.heartbeat_loop(source, send=send, logger=Mock())
     assert sent[0] is None
     assert sent[1]['c'] == [['assistant.conversation', {'action': 'create'}, 1]]
     assert usage.take_batch('b') is None
@@ -375,18 +441,72 @@ async def test_community_mcp_install_outcome(ap, failed):
             await installer.install(context, data)
     else:
         await installer.install(context, data)
-    assert usage.take_batch('ws')['c'] == [
-        [
-            'ugc.install',
-            {
-                'type': 'mcp',
-                'source': 'community',
-                'outcome': 'failed' if failed else 'ok',
-                'unfilled': 'yes',
-            },
-            1,
-        ]
+    counters = usage.take_batch('ws')['c']
+    assert counters[0] == [
+        'ugc.install',
+        {
+            'type': 'mcp',
+            'source': 'community',
+            'outcome': 'failed' if failed else 'ok',
+            'unfilled': 'yes',
+        },
+        1,
     ]
+    # A failure also says why, without the message that may quote configuration.
+    assert counters[1:] == (
+        [['ugc.install.failure', {'type': 'mcp', 'source': 'community', 'transport': 'stdio', 'err': 'ValueError'}, 1]]
+        if failed
+        else []
+    )
+    assert 'private' not in str(counters)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ('mode', 'error', 'transport', 'reason'),
+    [
+        ('stdio', 'stdio_disabled', 'stdio', 'mcp_stdio_disabled'),
+        ('http', 'limit', 'remote', 'extension_limit'),
+        ('sse', 'numeric_code', 'remote', 'CodedError'),
+        ('remote', 'unsafe_code', 'remote', 'CodedError'),
+    ],
+)
+async def test_install_failure_reason_prefers_a_safe_error_code(ap, mode, error, transport, reason):
+    from langbot.pkg.provider.tools.loaders.mcp_policy import MCPStdioDisabledError
+    from langbot.pkg.workspace.errors import ExtensionLimitReachedError
+
+    class CodedError(Exception):
+        def __init__(self, code):
+            self.code = code
+
+    errors = {
+        'stdio_disabled': MCPStdioDisabledError(),
+        'limit': ExtensionLimitReachedError('Maximum number of extensions (3) reached'),
+        'numeric_code': CodedError(1006),
+        'unsafe_code': CodedError('https://private.example/mcp?token=secret'),
+    }
+
+    class Installer:
+        @usage.observe_install('mcp', 'market')
+        async def install(self, context, mcp_data):
+            raise errors[error]
+
+    installer = Installer()
+    installer.ap = ap
+    with pytest.raises(Exception):
+        await installer.install(SimpleNamespace(workspace_uuid='ws'), {'mode': mode})
+    counters = usage.take_batch('ws')['c']
+    assert counters[1] == [
+        'ugc.install.failure',
+        {'type': 'mcp', 'source': 'market', 'transport': transport, 'err': reason},
+        1,
+    ]
+    assert 'private' not in str(counters)
+
+
+def test_install_failed_outside_an_exception_counts_nothing(ap):
+    usage.install_failed(ap, 'ws', 'plugin', 'market')
+    assert usage.take_batch('ws') is None
 
 
 @pytest.mark.asyncio

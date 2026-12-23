@@ -1,0 +1,23 @@
+# Does the bot remember conversation context? How do I reset it?
+
+> Yes. LangBot supports multi-turn context memory with per-member or shared-group isolation. Users can reset with /new or /reset, or undo the last turn with /undo.
+
+Yes. LangBot maintains multi-turn conversation history so your bot understands follow-up questions naturally.
+
+## Group Context Modes
+Under **Run Mode** in your Chat settings, you can choose how group chat memory is scoped:
+- **Per-member (default)**: Each group member gets an isolated conversation history so contexts do not mix.
+- **Shared across the group**: Everyone in the group shares one conversation thread, useful when multiple teammates collaborate with the bot together.
+
+## Resetting or Undoing Context
+- **Start fresh**: Send `/new` (or `/reset`) in chat to clear the current session context.
+- **Undo last turn**: Send `/undo` to remove the latest question-and-answer pair from LocalAgent history.
+- **Admin reset**: Admins can also reset any user or group session from the bot's **Session Monitor**.
+
+## Related Docs
+- Chat: Group Chat Context
+- System Commands (/new, /undo)
+
+## Related FAQs
+- How do I set a persona and system prompt for my bot?
+- Do I have to @mention the bot in groups? How do triggers work?

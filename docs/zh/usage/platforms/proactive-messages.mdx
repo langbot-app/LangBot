@@ -18,9 +18,11 @@ description: "各消息平台是否允许机器人主动发消息（定时任务
 | 飞书 / Lark | 可以 | 发给应用可用范围内的用户；群聊中机器人需在群里并允许发言；每个用户、每个群每秒 5 条。 | [发送消息](https://open.feishu.cn/document/server-docs/im-v1/message/create) |
 | 钉钉 | 可以 | 机器人需安装到组织并开启单聊；群自定义机器人（Webhook）每分钟 20 条，超出后限流 10 分钟。 | [自定义机器人](https://open.dingtalk.com/document/orgapp/custom-robots-send-group-messages) |
 | Telegram | 受限 | 用户需先启动机器人或把它拉进群；每个会话约每秒 1 条、每个群每分钟 20 条，总计约每秒 30 条。 | [Bot FAQ](https://core.telegram.org/bots/faq) |
+| Zalo Bot | 受限 | 使用会话 ID 发送。扫码连接的私人机器人只能发给扫码本人。 | [Zalo Bot Platform](https://bot.zaloplatforms.com/) |
 | Discord | 可以 | 发到机器人有权限的频道；用户不接受私信时私信会失败；每个机器人每秒 50 次请求。 | [Rate limits](https://docs.discord.com/developers/topics/rate-limits) |
 | Slack | 可以 | 机器人需在频道中；每个频道约每秒 1 条。 | [chat.postMessage](https://docs.slack.dev/reference/methods/chat.postMessage) |
 | LINE | 受限 | 只能发给加了好友且没有屏蔽账号的用户；主动推送占用 LINE 套餐的每月额度（日本免费方案每月 200 条），回复不计数。 | [Pricing](https://developers.line.biz/en/docs/messaging-api/pricing/) |
+| WhatsApp | 受限 | 只能在 24 小时客服窗口内发送自由格式消息，窗口由用户的每条消息开启；窗口之外只能发送已审核通过的模板消息，适配器可以发送已配置的回退模板。 | [非模板消息定价](https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing/non-template-messages.md) |
 | KOOK | 可以 | 每个开发者账号每天最多 10000 条，所有机器人共用。 | [速率限制](https://developer.kookapp.cn/doc/rate-limit) |
 | OneBot（NapCat 等） | 可以 | 非官方客户端，没有公开限额，但频繁主动发消息可能导致 QQ 账号被风控。 | — |
 | 个人微信（非官方协议） | 可以 | 非官方协议，主动发消息可能导致微信账号受限。 | — |
@@ -31,3 +33,5 @@ description: "各消息平台是否允许机器人主动发消息（定时任务
 | 网页聊天 / WebSocket | 受限 | 只能送达当时开着聊天页面的访客。 | — |
 
 发送失败时，定时任务的运行记录会写明原因；会话提醒在受限平台上可能无法送达，Agent 设置提醒时会告诉用户。
+
+定时任务中，如果 Agent 已用 `platform_send_message` 把最终回答发给目标会话，调度器就不会重复发送。发到其他会话或发送失败时，调度器仍会投递。

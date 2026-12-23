@@ -5,6 +5,7 @@ from __future__ import annotations
 import typing
 
 from ...core import app
+from ...utils import perf
 from ...api.http.context import ExecutionContext
 from .descriptor import RunnerDescriptor
 from .context_builder import (
@@ -14,6 +15,7 @@ from .context_builder import (
     KnowledgeBaseResource,
     SkillResource,
     StorageResource,
+    model_context,
 )
 from . import config_schema
 from .host_models import AgentEventEnvelope, AgentBinding
@@ -48,6 +50,61 @@ class AgentResourceBuilder:
     def __init__(self, ap: app.Application):
         self.ap = ap
 
+    async def installations_for_run(self, execution_context: ExecutionContext, descriptor: RunnerDescriptor):
+        """Resolve the current installation once, outside the cached Runner descriptor."""
+        connector = self.ap.plugin_connector
+        lookup = getattr(connector, 'runner_installations', None)
+        if not callable(lookup):
+            return None, ()
+        return await lookup(execution_context, descriptor.plugin_author, descriptor.plugin_name)
+
+    @staticmethod
+    def automatic_knowledge_config(execution, descriptor, binding, resources, settings, kb_owners, variables):
+        """Suppress engine-managed KBs even when no context callback can or should run."""
+        managed = (
+            {
+                f'{row.plugin_author}/{row.plugin_name}'
+                for row in settings
+                if row.workspace_uuid == execution.workspace_uuid
+                and ((row.permission_declaration or {}).get('agent_context') or {}).get('managed_knowledge') is True
+            }
+            if kb_owners
+            else set()
+        )
+        authorized = [kb['kb_id'] for kb in resources.get('knowledge_bases', ())]
+        selected = authorized
+        if binding.processor_type == 'pipeline' and '_knowledge_base_uuids' in variables:
+            selected = variables['_knowledge_base_uuids']
+            if not isinstance(selected, list):
+                selected = []
+            # The preprocessor pins the legacy query tool. Recheck its actual
+            # source and call grant after the Runner installation filter.
+            source = (variables.get('_host_tool_source_refs') or {}).get('query_knowledge')
+            if (
+                variables.get('_host_query_knowledge_available') is True
+                and variables.get('_skip_automatic_knowledge_retrieval') is True
+                and isinstance(source, dict)
+                and source.get('source') == 'plugin'
+                and source.get('source_id')
+                and any(
+                    tool['tool_name'] == 'query_knowledge'
+                    and tool.get('source') == 'plugin'
+                    and tool.get('source_id') == source['source_id']
+                    and 'call' in tool['operations']
+                    for tool in resources.get('tools', [])
+                )
+            ):
+                selected = []
+        elif not managed:
+            return binding.runner_config
+        return config_schema.project_automatic_knowledge_bases(
+            descriptor,
+            binding.runner_config,
+            [key for key in selected if isinstance(key, str) and kb_owners.get(key) not in managed],
+            authorized,
+        )
+
+    @perf.timed('runner.resources')
     async def build_resources_from_binding(
         self,
         execution_context: ExecutionContext,
@@ -55,6 +112,7 @@ class AgentResourceBuilder:
         binding: AgentBinding,
         descriptor: RunnerDescriptor,
         tool_catalog: typing.Iterable[dict[str, typing.Any]] | None = None,
+        installation=None,
     ) -> AgentResources:
         """Build AgentResources from event and binding.
 
@@ -77,10 +135,9 @@ class AgentResourceBuilder:
         platform_interaction_enabled = (
             binding.processor_type in {'agent', 'pipeline'}
             and binding.delivery_policy.enable_interactions
-            and getattr(descriptor.capabilities, 'interactions', False)
-            and 'request' in (getattr(manifest_perms, 'interactions', []) or [])
+            and descriptor.supports_interactions()
         )
-        platform_operations = (
+        host_tool_operations = (
             [operation for operation in ('detail', 'call') if operation in set(manifest_perms.tools)]
             if runner_uses_host_tools
             else []
@@ -91,7 +148,7 @@ class AgentResourceBuilder:
                 execution_context,
                 event,
                 selected_platform_tools,
-                platform_operations,
+                host_tool_operations,
                 platform_interaction_enabled,
             )
         else:
@@ -121,6 +178,12 @@ class AgentResourceBuilder:
             descriptor,
             runner_config,
         )
+        if resource_policy.editable_knowledge_base_uuids and runner_uses_host_tools:
+            from .knowledge_tools import TOOL_NAME, document_tool
+
+            document = document_tool(binding, event, knowledge_bases, host_tool_operations)
+            if document and not any(tool['tool_name'] == TOOL_NAME for tool in tools):
+                tools.append(document)
         if getattr(self.ap, 'skill_mgr', None) is not None:
             await self.ap.skill_mgr.reload_skills(execution_context)
         skills = self._build_skills_from_binding(
@@ -130,10 +193,7 @@ class AgentResourceBuilder:
         )
         storage = self._build_storage_from_binding(manifest_perms, binding)
         workspace_operations = await self._build_workspace_operations_from_binding(
-            execution_context,
-            event,
-            binding,
-            descriptor,
+            execution_context, event, binding, descriptor, installation
         )
 
         resources: AgentResources = {
@@ -149,12 +209,55 @@ class AgentResourceBuilder:
 
         return resources
 
+    def apply_installation_grants(self, resources: AgentResources, setting) -> bool:
+        """Intersect resolved resources with current grants and return Box availability."""
+        from ...api.application.plugin_capabilities import TOOL_SOURCE_CAPABILITIES
+        from ...api.application.plugin_permissions import effective_grants
+        from .platform_tools import PLATFORM_TOOLS_BY_NAME
+
+        grants = set(effective_grants(self.ap, setting)['capabilities'])
+
+        def allowed(tool: ToolResource) -> bool:
+            if tool['tool_type'] == 'knowledge':
+                return 'knowledge.read' in grants
+            if tool['tool_type'] == 'platform':
+                definition = PLATFORM_TOOLS_BY_NAME.get(tool['tool_name'])
+                if not definition:
+                    return False
+                if definition.scope == 'event':
+                    return True
+                return ('bot.message.send' if definition.api == 'send_message' else 'bot.platform_api') in grants
+            return TOOL_SOURCE_CAPABILITIES.get(tool['tool_type'] or '') in grants
+
+        resources['tools'] = [tool for tool in resources['tools'] if allowed(tool)]
+        platform = resources['platform_capabilities']
+        if 'authorized_tools' in platform:
+            visible = [tool['tool_name'] for tool in resources['tools'] if tool['tool_type'] == 'platform']
+            platform.setdefault('unavailable_tools', []).extend(
+                {'name': name, 'reason': 'installation_permission_missing'}
+                for name in platform['authorized_tools']
+                if name not in visible
+            )
+            platform['authorized_tools'] = visible
+        if 'models.invoke' not in grants:
+            resources['models'] = []
+        if 'knowledge.read' not in grants:
+            resources['knowledge_bases'] = []
+        if 'sandbox' not in grants:
+            resources['skills'] = []
+        if 'storage.plugin' not in grants:
+            resources['storage']['plugin_storage'] = False
+        if 'storage.workspace' not in grants:
+            resources['storage']['workspace_storage'] = False
+        return 'sandbox' in grants
+
     async def _build_workspace_operations_from_binding(
         self,
         execution_context: ExecutionContext,
         event: AgentEventEnvelope,
         binding: AgentBinding,
         descriptor: RunnerDescriptor,
+        setting=None,
     ) -> list[dict[str, typing.Any]] | None:
         """Deliver the selected subset of installation grants as model preferences."""
         from ...api.application.plugin_permissions import installation_context
@@ -163,10 +266,8 @@ class AgentResourceBuilder:
         selected = binding.resource_policy.allowed_workspace_operations or []
         if not selected:
             return []
-        await self.ap.plugin_connector.require_workspace_context(execution_context)
-        _, setting = await self.ap.plugin_connector._setting_for_plugin(
-            descriptor.plugin_author, descriptor.plugin_name
-        )
+        if setting is None:
+            setting, _ = await self.installations_for_run(execution_context, descriptor)
         installation = self.ap.plugin_connector._binding_from_setting(execution_context, setting)
         context = await installation_context(self.ap, installation, run_id=event.event_id)
         operations = list_granted(self.ap, context, consumer='processor', granted=selected)
@@ -252,14 +353,12 @@ class AgentResourceBuilder:
                     include_skill_authoring=True,
                     include_mcp_resource_tools=True,
                 )
-                catalog.extend(platform_tool_catalog or ())
             except Exception as e:
                 self.ap.logger.warning(f'Failed to resolve visible Host tools: {e}')
                 return tools
 
-            if not resource_policy.allow_all_tools:
-                selected_names = set(allowed_names or []) | set(platform_names)
-                catalog = [item for item in catalog if item.get('name') in selected_names]
+            catalog = ResourcePolicyProjector.filter_tools(catalog, resource_policy)
+            catalog.extend(platform_tool_catalog or ())
             allowed_names = ResourcePolicyProjector.extract_tool_names(catalog)
             catalog_by_name = {item['name']: item for item in catalog}
             allowed_sources = {
@@ -377,9 +476,11 @@ class AgentResourceBuilder:
                     kb_uuid,
                 )
                 if kb:
+                    engine = getattr(kb.knowledge_base_entity, 'knowledge_engine_plugin_id', None)
                     kb_resources.append(
                         {
                             'kb_id': kb_uuid,
+                            **({'_engine': engine} if isinstance(engine, str) and engine else {}),
                             'kb_name': kb.get_name(),
                             'kb_type': kb.knowledge_base_entity.kb_type
                             if hasattr(kb.knowledge_base_entity, 'kb_type')
@@ -489,16 +590,15 @@ class AgentResourceBuilder:
                 model_uuid,
             )
             if model and model.model_entity:
-                models.append(
-                    {
-                        'model_id': model_uuid,
-                        'model_type': getattr(model.model_entity, 'model_type', None),
-                        'provider': getattr(model.provider_entity, 'name', None)
-                        if hasattr(model, 'provider_entity')
-                        else None,
-                        'operations': operations,
-                    }
-                )
+                resource: ModelResource = {
+                    'model_id': model_uuid,
+                    'model_type': getattr(model.model_entity, 'model_type', None),
+                    'provider': getattr(getattr(model, 'provider_entity', None), 'name', None),
+                    'operations': operations,
+                }
+                if hints := model_context(model.model_entity):
+                    resource['_context'] = hints
+                models.append(resource)
                 seen_model_ids.add(model_uuid)
         except Exception as e:
             self.ap.logger.warning(f'Failed to build LLM model resource {model_uuid}: {e}')

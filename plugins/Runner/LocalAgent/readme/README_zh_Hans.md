@@ -6,6 +6,12 @@ Local Agent 是 LangBot 官方的进程内运行器。它在 LangBot 插件进�
 
 `plugin:langbot-team/LocalAgent/default`
 
+## SDK 兼容性
+
+此版本要求 `langbot-plugin>=0.7.37,<0.8`。请使用同一工作树的 Core、插件运行时和 SDK。版本不匹配时，运行时会在加载 Runner 前拒绝该插件包。CI 使用 `uv.lock` 和仓内 SDK 验证接口与行为。
+
+LocalAgent 通过 `ctx.get_scheduled_task()` 读取宿主核实过的任务，通过 `await ctx.get_prompt()` 获取本轮参考资料。后续工具循环复用这份上下文。
+
 ## 主要能力
 
 - 支持主模型与 fallback 模型切换。
@@ -41,6 +47,7 @@ LangBot 负责运行信封、资源授权与结果投递；Local Agent 负责 Ag
 | `knowledge-bases` | `knowledge-base-multi-selector` | 否 | `[]` | 用于 RAG 的知识库 |
 | `advanced-settings` | `boolean` | 否 | `false` | 展开检索、工具、超时和上下文管理的高级参数；仅影响表单显示 |
 | `date-grounding` | `boolean` | 否 | `true` | 注入当前 UTC 日期，并提醒核实时效信息 |
+| `knowledge-tool-enabled` | `boolean` | 否 | `false` | 允许模型用 `knowledge` 工具主动补查已选且获授权的知识库。保留自动检索。支持段落阅读的 Core 和 SDK 可在全文库中按命中块阅读上下文，或按文档分页阅读。 |
 | `retrieval-top-k` | `integer` | 否 | `5` | 每个知识库请求的检索条数 |
 | `rerank-model` | `rerank-model-selector` | 否 | 空 | 可选重排模型 |
 | `rerank-top-k` | `integer` | 否 | `5` | 重排后保留的结果数 |
@@ -81,12 +88,12 @@ Local Agent 不按固定对话轮数截断历史，而是按最终 provider 消�
 ## 开发与测试
 
 ```bash
-uv sync --dev
+uv sync --locked --extra dev
 uv run --no-sync pytest -q
 uv run --no-sync ruff check .
 ```
 
-本地联调需要使用包含 Runner Protocol v1 的 LangBot Plugin SDK。若 LangBot 固定的 PyPI 版本缺少新实体，请先安装工作区中的本地 SDK，并使用 `uv run --no-sync` 启动，避免同步过程覆盖 editable 安装。
+在本插件目录执行以上命令。`uv` 通过 `../../../sdk` 加载同一工作树的开发版 SDK。
 
 ## 当前边界
 

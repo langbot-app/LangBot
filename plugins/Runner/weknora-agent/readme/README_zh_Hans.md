@@ -8,6 +8,12 @@
 
 WeKnora Agent 将 WeKnora 智能体或知识库问答应用接入 LangBot 运行器。插件支持 Agent 智能推理模式和 Knowledge Base Chat 模式，并在 LangBot 会话状态中维护外部 WeKnora session。
 
+## 聊天中的文件收发
+
+Agent 和知识问答均可在本轮请求中接收有权读取的附件原件。图片走 WeKnora 的图片字段，文档走内联附件字段，每次最多五份文档。Agent 完成后，LangBot 按会话、助手消息 ID 和产物序号下载生成的文件。知识引用和正文链接沿用原来的回复形式。
+
+Host 授予本轮文件交付权限时，回传默认开启。设置 `output-files-enabled: false` 可单独关闭回传，输入附件仍可处理。文件收发需要相应版本的 SDK 和上游服务支持。
+
 ## 运行器 ID
 
 `plugin:langbot-team/WeKnoraAgent/default`

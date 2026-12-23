@@ -113,6 +113,7 @@ system:
         max_active_user_tasks: 256
         max_active_user_tasks_per_workspace: 8
     # 进程内会话缓存限制；这不是持久聊天记录。
+    # 缓存已满且所有会话都在使用时，新会话会排队等待。已缓存的会话仍可用空余并发位处理后续消息。
     session_retention:
         max_entries: 2000
         max_entries_per_workspace: 200
@@ -141,6 +142,8 @@ database:
     use: sqlite
     sqlite:
         path: 'data/langbot.db'
+        # 消息状态更新单独排队。设为 false 可禁用写队列。
+        experimental_write_queue: split
     # PostgreSQL 连接池及超时设置。
     postgresql:
         # 非空时优先于拆分字段，并保留 TLS 与查询参数。
@@ -150,8 +153,10 @@ database:
         user: 'postgres'
         password: 'postgres'
         database: 'postgres'
-        pool_size: 10
-        max_overflow: 10
+        # 连接按需建立。两项都省略时，开源版默认保留最多 20 条连接，无额外连接。Cloud 默认各 10 条。
+        # 只设置一项时，另一项默认为 10。要减少开源版空闲连接数，可取消以下两行注释。
+        # pool_size: 10     # 最多保留 10 条连接
+        # max_overflow: 10  # 高峰时最多额外打开 10 条连接
         pool_timeout_seconds: 30
         pool_recycle_seconds: 1800
         statement_timeout_ms: 60000
@@ -390,6 +395,7 @@ space:
 - `database.postgresql.url` 非空时优先于拆分的 `host`、`port`、`user`、`password`、`database` 字段，并可保留 TLS 与查询参数。
 - PostgreSQL 的 `pool_size`、`max_overflow`、连接池超时与回收参数共同限制连接资源；三个数据库超时字段只应用于 Cloud 运行时连接。
 - `database.cloud_migration.operator_dsn_env` 指定 Cloud 发布迁移读取的运维级 DSN 环境变量。运维角色必须与运行时角色分离，密码不要写入配置文件或命令行参数。
+- 仅使用 LangRAG 全文检索时，可以设置 `vdb.use: none` 禁用实例的向量存储。SQLite 使用 FTS5，PostgreSQL 使用 GIN 全文索引。已有向量知识库或其他插件需要向量存储时，请保留原后端。
 - `vdb.use` 选择向量后端。页面列出了 Qdrant、SeekDB、Milvus、pgvector 与 Valkey Search 的连接参数；只需要配置实际选中的后端。
 - SeekDB、Milvus 与 Valkey Search 是可选依赖，默认安装和默认镜像都不包含。选用 `vdb.use: seekdb` / `milvus` / `valkey_search` 时：一行命令安装（lbctl 原生部署）使用 `lbctl install --extra seekdb`（或 `milvus`、`valkey`），源码部署执行 `uv sync --extra seekdb`（或 `milvus`、`valkey`），包管理器部署使用 `uvx --from 'langbot[seekdb]@latest' langbot`（或 `[milvus]`、`[valkey]`）；Docker/Kubernetes 部署将 `langbot` 服务的镜像换成对应后缀的标签，如 `rockchin/langbot:latest-seekdb`、`latest-milvus`、`latest-valkey`。Chroma、Qdrant 与 pgvector 无需额外依赖。
 - `vdb.runtime_cache_limit` 限制进程内集合/索引句柄数量。
@@ -441,6 +447,8 @@ space:
 - `BOX__DEFAULT_MEMORY_MB` → `box.default_memory_mb`
 
 启动时，LangBot 会读取环境变量、应用对应配置，并写入 `data/config.yaml`。
+
+SQLite 的 `DATABASE__SQLITE__EXPERIMENTAL_WRITE_QUEUE` 支持 `split`（独立状态队列）、`artifact_ledger`（仅 Artifact 和 Ledger）、`true`（共享队列）和 `false`（关闭），不受原 YAML 值类型影响。要修改已保存的模式，请设置新的覆盖值，或移除环境变量后编辑 YAML；只移除环境变量会保留上次保存的模式。
 
 <Note>
 Docker 部署中，统一把 `BOX__*` 环境变量设置在 `langbot` 服务上。LangBot 会通过 INIT RPC 将 Box 配置传给 `langbot_box`；直接在 `langbot_box` 服务上设置 `LANGBOT_BOX_*` 或 `BOX__*` 不会被读取。

@@ -2,8 +2,9 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from collections.abc import Callable
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -152,6 +153,34 @@ class _PreparedSuite:
     restart_owned: Callable
 
 
+def opensandbox_environment():
+    """Only use the disposable local Docker service, never a workspace or Cloud account."""
+    from urllib.parse import urlsplit
+
+    url = os.environ.get('LANGBOT_OPENSANDBOX_URL', '')
+    key = Path(os.environ.get('LANGBOT_OPENSANDBOX_API_KEY_FILE', ''))
+    image = os.environ.get('LANGBOT_OPENSANDBOX_IMAGE', '')
+    endpoint = urlsplit(url)
+    require(
+        url == f'http://127.0.0.1:{endpoint.port}' and endpoint.port and key.is_absolute() and key.is_file() and image,
+        'OpenSandbox endurance requires a local QA URL, key file and image',
+    )
+    require(os.environ.get('LANGBOT_OPENSANDBOX_EGRESS_MODE') == 'dns+nft', 'OpenSandbox needs dns+nft')
+    return {
+        'LANGBOT_OPENSANDBOX_URL': url,
+        'LANGBOT_OPENSANDBOX_API_KEY_FILE': str(key),
+        'LANGBOT_OPENSANDBOX_IMAGE': image,
+        'LANGBOT_OPENSANDBOX_EGRESS_MODE': 'dns+nft',
+        'LANGBOT_BOX_CONFIG': json.dumps({'backend': 'opensandbox'}),
+    }
+
+
+def _box_data_dir(private):
+    # BoxRuntime creates private mounts under its own identity directory.
+    # Legacy box.local.host_root does not control those mounts.
+    return private / 'data' / 'box'
+
+
 def _prepare_suite(args, ports, database_url, key, services, owned, coverage_config):
     root, private, env = owned.root, owned.private, owned.env
     host = args.box_backend == 'host'
@@ -176,14 +205,19 @@ def _prepare_suite(args, ports, database_url, key, services, owned, coverage_con
     config['plugin'].update(enable=True, runtime_ws_url=f'ws://127.0.0.1:{ports["runtime"]}/control/ws')
     config['box'].update(
         enabled=True,
-        backend='host' if host else 'local',
+        backend='local' if args.box_backend == 'docker' else args.box_backend,
         runtime={'endpoint': f'ws://127.0.0.1:{ports["box"]}/control/ws'},
     )
     config['box']['local'].update(
         host_root=str(private / 'box'),
         allowed_mount_roots=[str(private / 'box')],
-        image='' if host else 'python:3.12-alpine',
+        image='python:3.12-alpine' if args.box_backend == 'docker' else '',
     )
+    opensandbox = args.box_backend == 'opensandbox'
+    if opensandbox:
+        config['box']['local']['profile'] = 'offline'
+        config['box']['opensandbox'] = {'allow_writable_rootfs': True}
+        instance = 'qa-' + secrets.token_hex(12)
     state_pgvector_config(config, database_url, args.suite)
     sqlite_queue = os.environ.get('LANGBOT_REGRESSION_SQLITE_WRITE_QUEUE')
     sqlite_timing = os.environ.get('LANGBOT_REGRESSION_SQLITE_WRITE_TIMING')
@@ -197,7 +231,7 @@ def _prepare_suite(args, ports, database_url, key, services, owned, coverage_con
         # Image uploads return their shared Artifact handle with persistent storage.
         config['storage']['use'] = 'persistent'
     config_path.write_text(yaml.safe_dump(config))
-    profile, profile_path = suite_profile(
+    profile, profile_path = getattr(args, 'case_profile', None) or suite_profile(
         args.suite,
         secrets.token_hex(8),
         groups,
@@ -208,13 +242,12 @@ def _prepare_suite(args, ports, database_url, key, services, owned, coverage_con
     )
     if host:
         profile.get('resource_limits', {}).pop('containers', None)
-        if args.mixload_profile is None:
-            for case in profile['cases']:
-                oracle = case.get('box_exec')
-                if oracle and oracle.get('backend') == 'docker':
-                    # Preserve the full count/output/exit oracle, but insist
-                    # on actual Host execution rather than mislabel Docker.
-                    oracle['backend'] = 'host'
+    if (host or opensandbox) and args.mixload_profile is None:
+        # Configurable mixload binds its own oracle in prepare_profile.
+        for case in profile['cases']:
+            oracle = case.get('box_exec')
+            if oracle and oracle.get('backend') == 'docker':
+                oracle['backend'] = args.box_backend
     cli_config = private / 'lbctl.yaml'
     cli_config.write_text(
         yaml.safe_dump(
@@ -287,6 +320,8 @@ def _prepare_suite(args, ports, database_url, key, services, owned, coverage_con
         profile['vars']['mock_scenarios_file'] = str(scenario_path)
         mock_args = ['--scenarios', str(scenario_path)]
     for name, port in mocks.items():
+        # A single fault case can read the log before the first HTTP response is recorded.
+        (root / (name + '-requests.jsonl')).touch()
         pids[name] = owned.start(
             name,
             [
@@ -322,7 +357,11 @@ def _prepare_suite(args, ports, database_url, key, services, owned, coverage_con
             '127.0.0.1',
             '--ws-control-port',
             str(ports['box']),
+            '--data-dir',
+            str(_box_data_dir(private)),
+            *(['--instance-id', instance] if opensandbox else []),
         ],
+        extra_env=opensandbox_environment() if opensandbox else None,
     )
     python_command = [sys.executable]
     if coverage_config:
@@ -338,8 +377,10 @@ def _prepare_suite(args, ports, database_url, key, services, owned, coverage_con
         },
         'pids': pids,
     }
-    if not host and args.suite in ('daily', 'endurance'):
-        profile['observe']['box_data_root'] = str(private / 'box')
+    if opensandbox:
+        profile['observe']['opensandbox_instance'] = instance
+    elif not host and args.suite in ('daily', 'endurance'):
+        profile['observe']['box_data_root'] = str(_box_data_dir(private) / 'workspaces')
     if host:
         profile['observe']['health']['runtime'] = f'http://127.0.0.1:{ports["runtime"]}/healthz'
     budget = SUITE_BUDGETS[args.suite]
@@ -533,7 +574,13 @@ def _report_suite(args, root, database_url, prepared, result, restart_result, re
         else:
             from tools.cases.mixed import verify_mixed
 
-            mixed = verify_mixed(root / 'gate/suite', ledger_reference(database_url, core_db_path), provider_records)
+            mixed = verify_mixed(
+                root / 'gate/suite',
+                ledger_reference(database_url, core_db_path),
+                provider_records,
+                expected_phases=profile['phases'],
+                box_backend=args.box_backend,
+            )
         (root / 'gate/mixed.json').write_text(json.dumps(mixed, indent=2) + '\n')
         result['mixed'] = mixed
         result['passed'] = result['passed'] and mixed['passed']
@@ -555,11 +602,57 @@ def _report_suite(args, root, database_url, prepared, result, restart_result, re
         result['api_seed'] = None if args.api_fixed_only else args.api_seed
         result['case_order'] = [case['name'] for case in profile['cases']]
     result['passed'] = result['passed'] and not result['coverage_errors']
-    (root / 'gate/gate.json').write_text(json.dumps(result, indent=2) + '\n')
     return result
 
 
+def _selection_metadata(args):
+    metadata = {'suite': args.suite}
+    if args.suite in ('smoke', 'scenarios'):
+        # Only record non-secret inputs. A PostgreSQL replay still needs the operator's own DSN.
+        metadata['replay'] = {
+            'lbctl': str(args.lbctl),
+            'plugins': str(args.plugins) if args.plugins else None,
+            'plugin_manifest': str(args.plugin_manifest) if args.plugin_manifest else None,
+            'extra_plugins': args.extra_plugins,
+            'scenario_groups': args.scenario_groups,
+            'restart_services': args.restart_services,
+            'plugin_wheelhouse': str(args.plugin_wheelhouse) if args.plugin_wheelhouse else None,
+            'postgres': bool(args.database_url),
+            'collect_coverage': args.collect_coverage,
+        }
+    if getattr(args, 'case', None) is not None:
+        metadata.update(scope='single_case', selected_case=args.case)
+    return metadata
+
+
+@contextmanager
+def _docker_slot():
+    """Reserve this Linux account's shared Docker runner before checking for live Box sessions."""
+    import fcntl
+
+    directory = Path.home() / '.cache' / 'langbot'
+    directory.mkdir(parents=True, exist_ok=True)
+    with (directory / 'regression-docker.lock').open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise RuntimeError(
+                'Docker regression busy. Wait for this account’s current run or use an isolated runner.'
+            ) from exc
+        yield
+
+
 def run(args):
+    args.output.mkdir(parents=True, exist_ok=False, mode=0o700)
+    with ExitStack() as stack:
+        if args.box_backend == 'docker':
+            stack.enter_context(_docker_slot())
+        result = _run_stack(args)
+    _save_verdict(args, result)
+    return result
+
+
+def _run_stack(args):
     host = args.box_backend == 'host'
     collect_coverage = getattr(args, 'collect_coverage', False)
     database_url = getattr(args, 'database_url', None)
@@ -567,14 +660,13 @@ def run(args):
         database_url = os.environ.get('LANGBOT_REGRESSION_DATABASE_URL')
     ports = allocate_ports()
     if (
-        not host
+        args.box_backend == 'docker'
         and subprocess.check_output(
             ['docker', 'ps', '-a', '--filter', 'label=langbot.box=true', '--format', '{{.ID}}'], text=True, timeout=10
         ).strip()
     ):
         raise RuntimeError('CI needs a dedicated Docker daemon with no existing Box sandboxes')
     root = args.output.resolve()
-    root.mkdir(parents=True, exist_ok=False, mode=0o700)
     private = root / '.private'
     private.mkdir(mode=0o700)
     coverage_config = _write_e2e_coverage_config(root) if collect_coverage else None
@@ -594,6 +686,23 @@ def run(args):
     if database_url is not None:
         env['LANGBOT_REGRESSION_DATABASE_URL'] = database_url
 
+    if args.box_backend == 'opensandbox':
+        # Only the Box process should receive the service connection.
+        for name in list(env):
+            if name.startswith('LANGBOT_OPENSANDBOX_') or name == 'LANGBOT_BOX_CONFIG':
+                del env[name]
+    # Do not inherit a developer's output path into the isolated service stack.
+    env.pop('LANGBOT_PERF_DIR', None)
+    env.pop('LANGBOT_PERF_WORKER_DIR', None)
+    if getattr(args, 'perf_trace', False):
+        env['LANGBOT_PERF_DIR'] = str(root / 'perf' / 'spans')
+        # Only bundled source fixtures may opt into development worker output.
+        if (
+            args.plugins is not None
+            and args.plugins.resolve() == (ROOT / 'plugins').resolve()
+            and not args.extra_plugins
+        ):
+            env['LANGBOT_PERF_WORKER_DIR'] = str(root / 'perf' / 'workers')
     owned = OwnedProcesses(root, private, env, stop_timeout=15 if collect_coverage else 5)
 
     run_error = None
@@ -616,14 +725,16 @@ def run(args):
             services.close()
             owned.close()
             # This is a disposable CI daemon; still delete only this run's mounted sandboxes.
-            if not host:
+            if args.box_backend == 'docker':
                 cleanup_errors = []
-                containers = owned_box_containers(private / 'box')
+                containers = owned_box_containers(_box_data_dir(private) / 'workspaces')
                 with ThreadPoolExecutor(max_workers=min(16, max(1, len(containers)))) as pool:
                     for container, error in zip(containers, pool.map(_remove_box_container, containers)):
                         if error:
                             cleanup_errors.append(f'{container}: {error}')
                 if cleanup_errors:
+                    if result is not None:
+                        result.update(passed=False, cleanup_errors=cleanup_errors)
                     (root / 'cleanup-errors.json').write_text(json.dumps(cleanup_errors, indent=2) + '\n')
             if collect_coverage:
                 errors = _finish_e2e_coverage(root, coverage_config)
@@ -634,19 +745,46 @@ def run(args):
                 from tools.capabilities.fuzz_oracle import finish_evidence
 
                 finish_evidence(root, args.fuzz_seed, result)
+            if getattr(args, 'perf_trace', False):
+                from tools.capabilities.performance import report
+
+                try:
+                    report(root)
+                except Exception as exc:
+                    # Supplemental diagnostics must not replace the original gate result.
+                    print(f'Performance report incomplete ({type(exc).__name__})', file=sys.stderr)
+
+
+def _save_verdict(args, result):
+    """Publish the final outcome after coverage and teardown, including the final artifact digest."""
+    gate = args.output / 'gate'
+    gate.mkdir(parents=True, exist_ok=True)
+    result.update(_selection_metadata(args))
+    path = gate / 'gate.json'
+    payload = (json.dumps(result, indent=2) + '\n').encode()
+    path.write_bytes(payload)
+    manifest_path = gate / 'run-manifest.json'
+    if manifest_path.exists():
+        manifest = json.loads(manifest_path.read_text())
+        for artifact in manifest['artifacts']:
+            if Path(artifact['path']).resolve() == path.resolve():
+                artifact.update(bytes=len(payload), sha256=hashlib.sha256(payload).hexdigest())
+                manifest_path.write_text(json.dumps(manifest, indent=2) + '\n')
+                break
 
 
 def run_with_failure_report(args):
     try:
-        result = run(args)
+        return run(args)
     except Exception as exc:
+        # The directory can be claimed by another invocation after CLI validation.
+        if isinstance(exc, FileExistsError) and exc.filename == str(args.output):
+            raise
         verdict = args.output / 'gate' / 'gate.json'
         result = json.loads(verdict.read_text()) if verdict.exists() else {}
         result.update(passed=False, infrastructure_error=f'{type(exc).__name__}: {exc}', box_backend=args.box_backend)
         restart_summary = args.output / 'restart-checks/summary.json'
         if restart_summary.exists():
             result['restart_checks'] = json.loads(restart_summary.read_text())
-        verdict.parent.mkdir(parents=True, exist_ok=True)
-        verdict.write_text(json.dumps(result, indent=2) + '\n')
+        _save_verdict(args, result)
         raise
-    return result

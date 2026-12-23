@@ -7,6 +7,8 @@ import resource
 import sys
 import tempfile
 
+from output_records import current_image_urls
+
 
 def cap(kind, value):
     soft, hard = resource.getrlimit(kind)
@@ -46,12 +48,17 @@ try:
                 tmp.write(data)
                 tmp.flush()
                 emit(client.upload_file(tmp.name))
+        elif payload["operation"] == "image_answers":
+            page = client.get_messages(payload["conversation_id"], page_num=1, page_size=50, sort_order="DESC")
+            emit(current_image_urls(page, payload))
         else:
             from tboxsdk.model.file import File, FileType
 
             kwargs = payload["kwargs"]
             if kwargs.get("files"):
-                kwargs["files"] = [File(file_id=f["file_id"], type=FileType.IMAGE) for f in kwargs["files"]]
+                kwargs["files"] = [
+                    File(file_id=f["file_id"], type=FileType[f["type"].upper()]) for f in kwargs["files"]
+                ]
             response = client.chat(**kwargs)
             if kwargs["stream"]:
                 for chunk in response:

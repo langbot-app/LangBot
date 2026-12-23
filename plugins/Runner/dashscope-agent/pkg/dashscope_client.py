@@ -9,8 +9,11 @@ import logging
 import re
 import typing
 from contextlib import aclosing
+from pathlib import Path
 
-from pkg.vendor_process import vendor_stream
+from langbot_plugin.api.agent_tools.vendor_process import vendor_stream
+
+VENDOR_WORKER = Path(__file__).resolve().with_name("vendor_worker.py")
 
 logger = logging.getLogger(__name__)
 
@@ -105,7 +108,7 @@ class DashScopeClient:
 
     async def _call(self, kwargs):
         try:
-            async with aclosing(vendor_stream({"kwargs": kwargs}, timeout=self.timeout)) as stream:
+            async with aclosing(vendor_stream({"kwargs": kwargs}, timeout=self.timeout, worker=VENDOR_WORKER)) as stream:
                 async for chunk in stream:
                     yield chunk
         except TimeoutError:
@@ -113,7 +116,7 @@ class DashScopeClient:
         except (RuntimeError, ValueError):
             raise DashScopeAPIError("DashScope vendor worker failed") from None
 
-    async def iter_agent(self, prompt, session_id="", enable_thinking=True, biz_params=None):
+    async def iter_agent(self, prompt, session_id="", enable_thinking=True, biz_params=None, *, image_list=None):
         kwargs = dict(
             api_key=self.api_key,
             app_id=self.app_id,
@@ -124,6 +127,8 @@ class DashScopeClient:
             enable_thinking=enable_thinking,
             has_thoughts=enable_thinking,
         )
+        if image_list:
+            kwargs["image_list"] = image_list
         if biz_params:
             kwargs["biz_params"] = biz_params
         async with aclosing(self._call(kwargs)) as stream:

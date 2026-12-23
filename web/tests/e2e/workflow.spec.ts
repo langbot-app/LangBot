@@ -1,5 +1,8 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { installLangBotApiMocks } from './fixtures/langbot-api';
+import {
+  installLangBotApiMocks,
+  makeWorkspaceEntry,
+} from './fixtures/langbot-api';
 
 test('workflow quota does not consume pipeline quota or block unrelated resources', async ({
   page,
@@ -55,6 +58,7 @@ test('workflow quota does not consume pipeline quota or block unrelated resource
 });
 
 interface Graph {
+  share_sandbox?: boolean;
   nodes: { id: string; config: Record<string, unknown> }[];
   edges: { from: string; to: string }[];
 }
@@ -74,7 +78,6 @@ async function mockWorkflow(page: Page, graph: object) {
     uuid: 'workflow-1',
     name: 'Community helper',
     description: '',
-    is_enabled: true,
     timezone: 'UTC',
     graph,
   };
@@ -277,6 +280,110 @@ test('a test run starts from the chosen start', async ({ page }) => {
     start: 'join',
     event: { type: 'group.member_joined' },
   });
+});
+
+test('a test run waits at an ask step for buttons and forms', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  await mockWorkflow(page, twoFlows());
+  const sent: Record<string, unknown>[] = [];
+  const ask = 'Which one?\n[Leave / Other]';
+  await page.route('**/api/v1/workflows/workflow-1/test', async (route) => {
+    const body = route.request().postDataJSON();
+    sent.push(body);
+    const answer = body.answer as Record<string, unknown> | undefined;
+    const base = { execution_uuid: 'run-1', steps: [], session_id: 's' };
+    const data = !answer
+      ? {
+          ...base,
+          status: 'waiting',
+          replies: [ask],
+          question: {
+            interaction_id: 'q1',
+            kind: 'choice',
+            title: 'Which one?',
+            actions: [
+              { id: 'a', label: 'Leave', style: 'primary' },
+              { id: 'b', label: 'Other' },
+            ],
+            fields: [],
+            expires_at: 0,
+          },
+        }
+      : answer.interaction_id === 'q1'
+        ? {
+            ...base,
+            status: 'waiting',
+            replies: [ask, 'Fill in'],
+            question: {
+              interaction_id: 'q2',
+              kind: 'form',
+              title: 'Fill in',
+              actions: [],
+              fields: [
+                { id: 'days', label: 'Days', type: 'number', required: true },
+                {
+                  id: 'urgent',
+                  label: 'Urgent',
+                  type: 'boolean',
+                  required: false,
+                },
+              ],
+              expires_at: 0,
+            },
+          }
+        : {
+            ...base,
+            status: 'completed',
+            replies: [ask, 'Fill in', '2 days'],
+            steps: [
+              {
+                seq: 1,
+                node_id: 'msg',
+                node_type: 'start',
+                node_name: 'msg',
+                status: 'completed',
+              },
+            ],
+          };
+    await route.fulfill({ json: { code: 0, data } });
+  });
+  await openEditor(page);
+  await page.getByRole('button', { name: 'Test run', exact: true }).click();
+  await page.getByLabel('Type a message…').fill('hi');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  const question = page.getByTestId('test-question');
+  await expect(question).toContainText('Waiting for your answer');
+  // A new message waits until the question is answered.
+  await page.getByLabel('Type a message…').fill('next');
+  await expect(
+    page.getByRole('button', { name: 'Send', exact: true }),
+  ).toBeDisabled();
+  await question.getByRole('button', { name: 'Leave' }).click();
+  await expect(page.getByTestId('test-answer')).toHaveText('Leave');
+  expect(sent[0]).toMatchObject({ text: 'hi', interactive: true });
+  expect(sent[1]).toMatchObject({
+    answer: { interaction_id: 'q1', action_id: 'a' },
+  });
+  const submit = question.getByRole('button', { name: 'Submit' });
+  await expect(submit).toBeDisabled();
+  await question.getByLabel('Days').fill('2');
+  await question.getByLabel('Urgent').click();
+  await submit.click();
+  await expect(page.getByTestId('test-reply').last()).toHaveText('2 days');
+  await expect(question).toHaveCount(0);
+  await expect(page.getByTestId('test-answer')).toHaveText([
+    'Leave',
+    'Days: 2\nUrgent: ✓',
+  ]);
+  expect(sent[2]).toMatchObject({
+    answer: { interaction_id: 'q2', values: { days: '2', urgent: true } },
+  });
+  // Answered: the conversation goes on.
+  await expect(
+    page.getByRole('button', { name: 'Send', exact: true }),
+  ).toBeEnabled();
 });
 
 test('each pane has one toggle and the canvas scales with the space left', async ({
@@ -494,6 +601,87 @@ test('long text stays readable and the details pane can be widened', async ({
     .toBeGreaterThan(before.width + 80);
 });
 
+test('workflow sandbox sharing is opt-in and survives saving and reopening', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  const calls = await mockWorkflow(page, twoFlows());
+  await openEditor(page);
+  const header = page.locator('header').first();
+  const open = header.getByRole('button', { name: 'Workflow settings' });
+  const save = header.getByRole('button', { name: 'Save', exact: true });
+  const settings = page.getByTestId('workflow-settings');
+  const toggle = settings.getByRole('switch', {
+    name: 'Share this run’s sandbox',
+  });
+  await open.click();
+  await expect(toggle).not.toBeChecked();
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+  await page.keyboard.press('Escape');
+  await expect(settings).toBeHidden();
+  await save.click();
+  await expect.poll(() => calls.saved?.graph.share_sandbox).toBe(true);
+  await page.reload();
+  await expect(page.getByTestId('step-welcome')).toBeVisible();
+  await open.click();
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
+  await page.keyboard.press('Escape');
+  await expect(settings).toBeHidden();
+  await save.click();
+  await expect.poll(() => calls.saved?.graph.share_sandbox).toBeUndefined();
+});
+
+test('a workflow file cannot enable sandbox sharing on import', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  const calls = await mockWorkflow(page, twoFlows());
+  await openEditor(page);
+  const graph = {
+    nodes: [
+      step('msg', 'start', { type: 'message' }),
+      step('imported', 'reply', { text: 'Imported' }, 0, 300),
+    ],
+    edges: [{ from: 'msg', to: 'imported' }],
+    share_sandbox: true,
+  };
+  await page.locator('input[type=file][accept*="json"]').setInputFiles({
+    name: 'workflow.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({ graph })),
+  });
+  await expect(page.getByTestId('step-imported')).toBeVisible();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect.poll(() => calls.saved?.graph.nodes.length).toBe(2);
+  expect(calls.saved?.graph).not.toHaveProperty('share_sandbox');
+});
+
+test('workflow editors without runtime permission cannot change sandbox sharing', async ({
+  page,
+}) => {
+  const workspace = makeWorkspaceEntry(
+    'workspace-playwright',
+    'Playwright Workspace',
+    'local',
+  );
+  workspace.permissions = workspace.permissions.filter(
+    (permission) => permission !== 'runtime.operate',
+  );
+  await installLangBotApiMocks(page, {
+    authenticated: true,
+    workspaces: [workspace],
+  });
+  await mockWorkflow(page, { ...twoFlows(), share_sandbox: true });
+  await openEditor(page);
+  await page.getByRole('button', { name: 'Workflow settings' }).click();
+  const toggle = page.getByRole('switch', { name: 'Share this run’s sandbox' });
+  await expect(toggle).toBeChecked();
+  await expect(toggle).toBeDisabled();
+});
+
 test('the canvas gets all the room below one bar', async ({ page }) => {
   await installLangBotApiMocks(page, { authenticated: true });
   await mockWorkflow(page, twoFlows());
@@ -628,4 +816,102 @@ test('Agent nodes no longer expose activity settings, including saved legacy con
   await page.reload();
   await page.getByTestId('step-agent').click({ position: { x: 100, y: 20 } });
   await expect(page.getByTestId('agent-activity-settings')).toHaveCount(0);
+});
+
+test('schedule targets and the send step pick chats, or keep a variable', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, {
+    authenticated: true,
+    sessionCandidates: [
+      {
+        bot_uuid: 'bot-a',
+        bot_name: 'Support bot',
+        platform: null,
+        session: 'group_123',
+        type: 'group',
+        id: '123',
+        display_name: null,
+        last_sender_name: 'Cam',
+        last_active: new Date().toISOString(),
+        message_count: 5,
+      },
+      {
+        bot_uuid: 'bot-b',
+        bot_name: 'Ops bot',
+        platform: null,
+        session: 'person_77',
+        type: 'person',
+        id: '77',
+        display_name: 'Bob',
+        last_sender_name: null,
+        last_active: new Date().toISOString(),
+        message_count: 1,
+      },
+    ],
+  });
+  await page.route('**/api/v1/platform/bots', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          bots: [
+            { uuid: 'bot-a', name: 'Support bot', adapter: 'x' },
+            { uuid: 'bot-b', name: 'Ops bot', adapter: 'x' },
+          ],
+        },
+      },
+    }),
+  );
+  const calls = await mockWorkflow(page, {
+    nodes: [
+      step('tick', 'start', {
+        type: 'schedule',
+        cron: '0 9 * * *',
+        bot_uuid: 'bot-a',
+        targets: [{ type: 'group', id: 'legacy' }],
+      }),
+      step('welcome', 'send', { target_type: 'group', target_id: '' }, 0, 300),
+    ],
+    edges: [{ from: 'tick', to: 'welcome' }],
+  });
+  await openEditor(page);
+  const panel = page.getByTestId('step-panel');
+  const picker = page.getByTestId('session-picker');
+
+  await page.getByTestId('step-tick').click({ position: { x: 100, y: 20 } });
+  await expect(panel.getByTestId('session-list')).toContainText('group_legacy');
+  await panel.getByRole('button', { name: 'Add chat' }).click();
+  // Only the schedule's bot is offered.
+  await expect(picker.getByRole('option')).toHaveCount(1);
+  await picker.getByRole('option', { name: /Group 123/ }).click();
+  await expect(panel.getByTestId('session-list')).toContainText('last: Cam');
+
+  await page.getByTestId('step-welcome').click({ position: { x: 100, y: 20 } });
+  await panel.getByRole('combobox', { name: 'To' }).click();
+  // "Current bot" lists every bot's chats, grouped by bot.
+  await expect(picker.getByText('Ops bot', { exact: true })).toBeVisible();
+  await picker.getByRole('option', { name: /Bob/ }).click();
+  await expect(panel.getByRole('combobox', { name: 'To' })).toContainText(
+    'Bob',
+  );
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  const config = (id: string) =>
+    calls.saved?.graph.nodes.find((node) => node.id === id)?.config;
+  await expect
+    .poll(() => config('welcome'))
+    .toMatchObject({
+      target_type: 'person',
+      target_id: '77',
+    });
+  expect(config('tick')?.targets).toEqual([
+    { type: 'group', id: 'legacy' },
+    { type: 'group', id: '123' },
+  ]);
+
+  // A template target switches back to the variable editor.
+  await panel.getByRole('button', { name: 'Use a variable' }).click();
+  await expect(panel.getByTestId('template-field')).toHaveCount(2);
+  await panel.getByRole('button', { name: 'Pick a chat' }).click();
+  await expect(panel.getByTestId('template-field')).toHaveCount(1);
 });

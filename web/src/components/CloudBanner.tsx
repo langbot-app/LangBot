@@ -1,3 +1,4 @@
+import { spaceLink } from '@/lib/space-link';
 import { useTranslation } from 'react-i18next';
 import { AlertCircle, Info, Wrench, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -39,6 +40,7 @@ const LOCALE_KEYS = [
   'vi-VN',
   'es-ES',
   'ru-RU',
+  'pt-BR',
 ] as const;
 
 function currentLanguage(): string {
@@ -182,7 +184,7 @@ export function CloudBanner() {
                 {customCopy}{' '}
                 {banner.show_links && (
                   <a
-                    href={banner.dedicated_url}
+                    href={spaceLink(banner.dedicated_url, 'cloud_banner')}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="font-medium underline hover:opacity-80"
@@ -197,7 +199,7 @@ export function CloudBanner() {
                 {banner.show_links && (
                   <>
                     <a
-                      href={banner.dedicated_url}
+                      href={spaceLink(banner.dedicated_url, 'cloud_banner')}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="font-medium underline hover:opacity-80"

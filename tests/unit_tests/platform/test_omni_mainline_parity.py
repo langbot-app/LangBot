@@ -36,8 +36,19 @@ def chain(text):
 
 @pytest.mark.parametrize('name', OMNI_NAMES)
 def test_omni_config_contains_mainline_options_and_help(name):
-    legacy = yaml.safe_load((PLATFORM / 'sources' / f'{name}.yaml').read_text())['spec']
+    legacy_path = PLATFORM / 'sources' / f'{name}.yaml'
     omni = yaml.safe_load((PLATFORM / 'adapters' / name / 'manifest.yaml').read_text())['spec']
+    # Platforms introduced after the legacy tree was frozen have their own public contract.
+    native = {
+        'whatsapp': {'webhook_url', 'access_token', 'phone_number_id', 'verify_token', 'app_secret'},
+        'zalo': {'one-click-bind', 'token', 'connection_mode', 'webhook_url'},
+    }
+    if name in native:
+        assert native[name] <= {c['name'] for c in omni['config']}
+        for locale in ('en', 'zh', 'ja'):
+            assert omni['help_links'][locale] == f'https://langbot.app/docs/{locale}/usage/platforms/{name}'
+        return
+    legacy = yaml.safe_load(legacy_path.read_text())['spec']
     retired = {'lark': {'bot_name'}, 'aiocqhttp': {'host', 'port'}}.get(name, set())
     if name == 'aiocqhttp':
         # The new adapter uses the Core HTTP port or an outbound WS URL.

@@ -287,12 +287,116 @@ class AsyncMulticaClient:
             raise MulticaAPIError("Multica did not return a chat session id", code="multica.invalid_response")
         return str(session_id)
 
-    async def send_message(self, session_id: str, content: str) -> str:
+    async def upload_chat_input(self, session_id, item):
+        async with (
+            asyncio.timeout(self.timeout),
+            httpx.AsyncClient(
+                trust_env=False, follow_redirects=False, timeout=self.timeout, transport=self._transport
+            ) as client,
+        ):
+            async with client.stream(
+                "POST",
+                self.server_url + "/api/upload-file",
+                headers=self._headers(),
+                data={"chat_session_id": session_id},
+                files={"file": (item.name, item.content, item.mime_type)},
+            ) as response:
+                if not response.is_success:
+                    raise MulticaAPIError(f"Multica attachment upload failed (HTTP {response.status_code})")
+                body = bytearray()
+                async for chunk in response.aiter_bytes(8192):
+                    if len(body) + len(chunk) > MAX_RESPONSE_BYTES:
+                        raise MulticaAPIError("Multica attachment response exceeds the runtime limit")
+                    body.extend(chunk)
+        record = json.loads(body)
+        attachment_id = record.get("id")
+        if (
+            not isinstance(attachment_id, str)
+            or not is_uuid(attachment_id)
+            or record.get("chat_session_id") != session_id
+        ):
+            raise MulticaAPIError("Multica did not return an attachment for this chat")
+        return attachment_id
+
+    async def collect_chat_reply(self, outputs, reply, session_id, task_id, agent_id, download_origin):
+        from langbot_plugin.api.agent_tools.remote_outputs import read_output_bytes
+
+        if (
+            reply.get("role") != "assistant"
+            or reply.get("task_id") != task_id
+            or reply.get("chat_session_id") != session_id
+        ):
+            return
+        message_id = reply.get("id")
+        if not isinstance(message_id, str) or not is_uuid(message_id):
+            return
+        async with httpx.AsyncClient(
+            trust_env=False, follow_redirects=False, timeout=self.timeout, transport=self._transport
+        ) as client:
+            for record in reply["attachments"]:
+                if not isinstance(record, dict) or (
+                    record.get("workspace_id"),
+                    record.get("chat_session_id"),
+                    record.get("chat_message_id"),
+                    record.get("uploader_type"),
+                    record.get("uploader_id"),
+                ) != (self.workspace_id, session_id, message_id, "agent", agent_id):
+                    continue
+                attachment_id = record.get("id")
+                if not isinstance(attachment_id, str) or not is_uuid(attachment_id):
+                    continue
+                url = f"{self.server_url}/api/attachments/{attachment_id}/download"
+                async with (
+                    asyncio.timeout(self.timeout),
+                    client.stream("GET", url, headers={**self._headers(), "Accept-Encoding": "identity"}) as response,
+                ):
+                    if response.is_redirect:
+                        # Some installations serve a signed CDN URL. It receives no Multica credentials.
+                        destination = response.headers.get("location", "")
+                        target = httpx.URL(destination)
+                        if (
+                            not download_origin
+                            or not target.is_absolute_url
+                            or target.scheme != "https"
+                            or target.userinfo
+                            or str(target.copy_with(path="/", query=None, fragment=None)).rstrip("/")
+                            != str(download_origin).rstrip("/")
+                        ):
+                            raise MulticaAPIError(
+                                "Use the configured attachment download origin for redirected Multica files"
+                            )
+                        async with (
+                            httpx.AsyncClient(
+                                trust_env=False, follow_redirects=False, timeout=self.timeout, transport=self._transport
+                            ) as cdn,
+                            cdn.stream("GET", target, headers={"Accept-Encoding": "identity"}) as signed,
+                        ):
+                            if not signed.is_success:
+                                raise MulticaAPIError(f"Multica file download failed (HTTP {signed.status_code})")
+                            content = await read_output_bytes(signed)
+                    elif response.is_success:
+                        content = await read_output_bytes(response)
+                    else:
+                        raise MulticaAPIError(f"Multica file download failed (HTTP {response.status_code})")
+                await outputs.add(
+                    record["filename"],
+                    content,
+                    mime_type=record.get("content_type") or "application/octet-stream",
+                    source_id=f"{task_id}/{attachment_id}",
+                )
+
+    async def send_message(self, session_id: str, content: str, attachment_ids: list[str] | None = None) -> str:
         data = await self._request(
             "POST",
             f"/api/chat/sessions/{session_id}/messages",
-            payload={"content": content},
+            payload={"content": content, **({"attachment_ids": attachment_ids} if attachment_ids else {})},
         )
+        if attachment_ids and (
+            not isinstance(data, dict) or set(data.get("attachment_ids") or []) != set(attachment_ids)
+        ):
+            raise MulticaAPIError(
+                "Multica did not bind every input attachment to this message", code="multica.attachment_unbound"
+            )
         task_id = data.get("task_id") if isinstance(data, dict) else None
         if not task_id:
             raise MulticaAPIError("Multica did not return a task id for the message", code="multica.invalid_response")

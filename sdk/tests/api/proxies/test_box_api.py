@@ -173,3 +173,46 @@ def test_legacy_box_file_shape_defaults_new_metadata():
     assert file.digest is None
     assert file.lifecycle is None
     assert file.expires_at is None
+
+
+@pytest.mark.asyncio
+async def test_register_output_uses_run_authorization_independently_of_box():
+    ctx = create_mock_context()
+    handler = MagicMock()
+    handler.call_action = AsyncMock(
+        return_value={
+            "file": {"id": "file-1", "name": "orders.csv", "type": "File", "size": 2}
+        }
+    )
+    ctx._api = RunnerAPIProxy(ctx=ctx, plugin_runtime_handler=handler)
+    ctx.context.available_apis.box = False
+    with pytest.raises(PermissionDeniedError):
+        await ctx.register_run_output(
+            "orders.csv", b"ok", mime_type="text/csv", upload_id="summary"
+        )
+    handler.call_action.assert_not_awaited()
+    ctx.context.available_apis.run_outputs = True
+    file = await ctx.register_run_output(
+        "orders.csv", b"ok", mime_type="text/csv", upload_id="summary"
+    )
+    assert file.id == "file-1"
+    call = handler.call_action.await_args
+    assert call.args[:2] == (
+        Action.REGISTER_RUN_OUTPUT,
+        {
+            "run_id": ctx.run_id,
+            "filename": "orders.csv",
+            "content_base64": "b2s=",
+            "mime_type": "text/csv",
+            "upload_id": "summary",
+        },
+    )
+    assert call.kwargs["cancel_peer_on_cancel"] is True
+    with pytest.raises(ValueError, match="10 MiB"):
+        await ctx.register_run_output(
+            "large.bin",
+            bytes(10 * 1024 * 1024 + 1),
+            mime_type="application/octet-stream",
+            upload_id="large",
+        )
+    handler.call_action.assert_awaited_once()

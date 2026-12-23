@@ -39,6 +39,7 @@ from langbot_plugin.runtime.security import (
     PLUGIN_RUNTIME_PROFILE_ENV,
 )
 from langbot_plugin.utils.platform import get_platform
+from langbot_plugin.utils import perf
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +66,8 @@ RUNTIME_MEMORY_RESERVE_MB_ENV = "LANGBOT_PLUGIN_RUNTIME_MEMORY_RESERVE_MB"
 _DEFAULT_RUNTIME_MEMORY_RESERVE_MB = 2048
 _DEPENDENCY_INSTALL_TIMEOUT_SECONDS = 600
 _DEPENDENCY_INSTALLER_SCHEMA_VERSION = 2
+# Floor for the shared pool worker /tmp tmpfs (nsjail would default to 4 MiB).
+SHARED_WORKER_TMPFS_MIN_MB = 16
 _DEPENDENCY_INSTALL_LOG_NAME = "installer.log"
 _DEPENDENCY_INSTALL_LOG_TAIL_BYTES = 64 * 1024
 _DEPENDENCY_INSTALL_SUMMARY_LINES = 3
@@ -157,6 +160,72 @@ class PluginWorkerProcessController(Controller):
                     raise RuntimeError("Plugin worker did not exit after SIGKILL")
 
 
+class NsjailWorkerController(stdio_client_controller.StdioClientController):
+    """Track memory events for exactly one jail, even after nsjail removes it."""
+
+    worker_label: str
+    oom_killed: bool = False
+
+    async def run(self, new_connection_callback):
+        attempt = None
+        if "--cgroupv2_mount" in self.args:
+            index = self.args.index("--cgroupv2_mount") + 1
+            attempt = pathlib.Path(
+                tempfile.mkdtemp(prefix="worker-", dir=self.args[index])
+            )
+        try:
+            if attempt is not None:
+                _enable_cgroup_controllers(attempt)
+                self.args[index] = str(attempt)
+            await super().run(new_connection_callback)
+        finally:
+            try:
+                await self.close()
+            finally:
+                if attempt is not None:
+                    self.args[index] = str(attempt.parent)
+                    try:
+                        events = dict(
+                            line.split()
+                            for line in (attempt / "memory.events")
+                            .read_text()
+                            .splitlines()
+                        )
+                        if int(events.get("oom_kill", 0)):
+                            self.oom_killed = True
+                            logger.warning(
+                                "%s: OOM-killed (cgroup memory) in worker subtree",
+                                self.worker_label,
+                            )
+                    except OSError as exc:
+                        logger.warning(
+                            "Cannot read %s memory events: %s", self.worker_label, exc
+                        )
+                    # nsjail removes its NSJAIL.<pid> leaf on a clean exit,
+                    # but not when it is itself SIGKILLed; an empty leaf
+                    # without processes can be removed here.
+                    for leaf in attempt.glob("NSJAIL.*"):
+                        with contextlib.suppress(OSError):
+                            leaf.rmdir()
+                    try:
+                        attempt.rmdir()
+                    except OSError as exc:
+                        logger.warning(
+                            "Cannot remove worker cgroup %s: %s", attempt, exc
+                        )
+
+    async def close(self):
+        process = self.process
+        await super().close()
+        if process is not None:
+            logger.info(
+                "%s: nsjail pid=%s exit code=%s",
+                self.worker_label,
+                process.pid,
+                process.returncode,
+            )
+
+
 class PluginWorkerLauncher:
     """Build isolated worker processes exclusively from trusted Runtime policy."""
 
@@ -245,21 +314,32 @@ class PluginWorkerLauncher:
         policy, profile = self._require_configuration()
         dependency_environment = self._require_dependency_environment(launch_spec)
         if profile == "shared":
-            return stdio_client_controller.StdioClientController(
-                command=str(self.nsjail_path),
-                args=self.build_nsjail_args(launch_spec),
+            controller = NsjailWorkerController(
+                command="/bin/sh",
+                args=[
+                    "-c",
+                    'echo 1000 > /proc/self/oom_score_adj && exec "$@"',
+                    "worker",
+                    str(self.nsjail_path),
+                    *self.build_nsjail_args(launch_spec),
+                ],
                 env={},
                 working_dir="/",
                 # A dedicated worker serves one installation and nsjail runs
                 # with --really_quiet, so stderr is that plugin's own logging.
                 capture_stderr=True,
             )
+            controller.worker_label = (
+                f"Installation {launch_spec.binding.installation_uuid}"
+            )
+            return controller
 
         # OSS development keeps the historical direct-process behavior and
         # artifact .env loading. Only the one-use registration capability and
         # explicit profile cross this process boundary.
         del policy
         worker_environment = self._windows_worker_environment()
+        worker_environment.update(perf.worker_environment())
         worker_environment.update(
             {
                 PLUGIN_FILE_STORAGE_DIR_ENV: str(
@@ -769,9 +849,24 @@ class PluginWorkerLauncher:
             cleaned[cleaned.index("HOME=/home")] = "HOME=/tmp"
         # Pool workers mount no installation-owned /tmp, but the worker handler
         # still needs a writable transfer root (SHARED_WORKER_FILE_STORAGE_DIR).
+        # Size it explicitly: nsjail's --tmpfsmount default is 4 MiB, which
+        # made every host->plugin file transfer above ~4 MiB (knowledge base
+        # files, attachments) fail with ENOSPC. tmpfs pages are charged to the
+        # worker cgroup, so the cap stays below the worker memory limit.
+        policy, _ = self._require_configuration()
         separator = len(cleaned) - 1 - cleaned[::-1].index("--")
-        cleaned[separator:separator] = ["--tmpfsmount", "/tmp"]
+        cleaned[separator:separator] = [
+            "--mount",
+            f"none:/tmp:tmpfs:size={self._shared_pool_tmpfs_bytes(policy)}",
+        ]
         return cleaned
+
+    @staticmethod
+    def _shared_pool_tmpfs_bytes(policy: PluginWorkerPolicy) -> int:
+        """Return the /tmp tmpfs size for a shared pool worker."""
+
+        size_mb = min(policy.max_file_size_mb, max(1, policy.max_memory_mb // 2))
+        return max(SHARED_WORKER_TMPFS_MIN_MB, size_mb) * 1024 * 1024
 
     def create_shared_pool_controller(
         self,
@@ -783,13 +878,15 @@ class PluginWorkerLauncher:
             raise RuntimeError(
                 "Certified shared pools require the shared Runtime profile"
             )
-        return stdio_client_controller.StdioClientController(
+        controller = NsjailWorkerController(
             command=str(self.nsjail_path),
             args=self.build_shared_pool_nsjail_args(launch_spec),
             env={},
             working_dir="/",
             close_process_on_callback_return=False,
         )
+        controller.worker_label = f"Shared pool {launch_spec.artifact.digest}"
+        return controller
 
     def _append_readonly_runtime_mounts(
         self,

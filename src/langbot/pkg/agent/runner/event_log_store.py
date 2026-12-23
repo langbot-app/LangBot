@@ -9,8 +9,7 @@ import uuid
 import time
 
 import sqlalchemy
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 from ...persistence.datetime_utils import as_naive_utc
 from ...persistence.dialect import json_text, run_write_transaction, upsert_insert
@@ -36,6 +35,22 @@ def _datetime_to_epoch(value: datetime.datetime | None) -> int | None:
     return int(value.timestamp())
 
 
+def _ledger_conversation_ids(conversation_id: str) -> list[str]:
+    """Return the event-log conversation IDs a run's conversation may own.
+
+    Per-member group sessions (``groupmember_<n>_<group>_<sender>``) write
+    their message rows under the shared ``group_<group>`` ledger ID (see
+    ``AgentEventEnvelope.ledger_conversation_id``), while the run keeps the
+    member-scoped ID in its authorization.
+    """
+    from ...persistence.session_summary_contract import parse_group_member_id
+
+    member = parse_group_member_id(conversation_id)
+    if member:
+        return [conversation_id, f'group_{member[0]}']
+    return [conversation_id]
+
+
 class EventLogStore:
     """Store for EventLog records.
 
@@ -50,7 +65,7 @@ class EventLogStore:
 
     def __init__(self, engine: AsyncEngine):
         self.engine = engine
-        self._session_factory = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+        self._session_factory = async_sessionmaker(engine, expire_on_commit=False)
 
     def _steering_field(self, name: str, column=None):
         column = EventLog.metadata_json if column is None else column
@@ -224,6 +239,7 @@ class EventLogStore:
                     EventLog.runner_id == runner_id,
                 )
                 .where(self._steering_field('status').in_(['queued', 'claimed']))
+                .where(self._steering_field('scope').is_distinct_from('run'))
             )
             if bot_id is not None:
                 query = query.where(EventLog.bot_id == bot_id)
@@ -274,7 +290,7 @@ class EventLogStore:
             original = row.metadata_json
             metadata = json.loads(original) if original else {}
             steering = metadata.get('steering', {})
-            if steering.get('status') not in {'queued', 'claimed'}:
+            if steering.get('scope') == 'run' or steering.get('status') not in {'queued', 'claimed'}:
                 return False
             now = int(time.time())
             owner_id = steering.get('recovery_run_id') or steering.get('delivery_run_id') or row.run_id
@@ -379,7 +395,12 @@ class EventLogStore:
                         or steering.get('delivery_run_id') != owner_run_id
                     ):
                         return False
-                elif steering.get('recovery_run_id') not in (None, owner_run_id):
+                elif (
+                    steering.get('status') != 'queued'
+                    or (steering.get('recovery_run_id') or row.run_id) != owner_run_id
+                ):
+                    # A late publisher or shutdown audit must not reopen an
+                    # acknowledged input or override a replacement run's claim.
                     return False
             original = row.metadata_json
             steering['status'] = status
@@ -421,7 +442,7 @@ class EventLogStore:
             if run_id is not None:
                 query = query.where(self._steering_field('delivery_run_id') == run_id)
             if conversation_id is not None:
-                query = query.where(EventLog.conversation_id == conversation_id)
+                query = query.where(EventLog.conversation_id.in_(_ledger_conversation_ids(conversation_id)))
             if workspace_id is not None:
                 query = query.where(EventLog.workspace_id == workspace_id)
             result = await session.execute(query)

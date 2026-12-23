@@ -35,12 +35,7 @@ irm https://langbot.app/install.ps1 | iex
 lbctl status              # 状態とバージョン
 lbctl logs                # ログ
 lbctl doctor              # 問題の診断
-lbctl stop / start / restart
 lbctl upgrade --yes       # 最新の LangBot へアップグレード
-lbctl update              # lbctl 自体を更新
-lbctl autostart disable   # 自動起動を無効化
-lbctl uninstall --yes     # アンインストール（データは既定で保持）
-lbctl list                # ローカルの全インスタンス
 ```
 
 詳しい使い方（アップグレードの詳細、既存の Docker デプロイの移行、複数インスタンス、コマンドラインでのリソース管理など）は [lbctl で LangBot を管理する](/ja/deploy/lbctl)を参照してください。
@@ -48,6 +43,8 @@ lbctl list                # ローカルの全インスタンス
 ## その他のデプロイ方法
 
 - [Docker Compose](/ja/deploy/langbot/docker)
+- [宝塔](/ja/deploy/langbot/one-click/bt)・[1Panel](/ja/deploy/langbot/one-click/1panel)・[fnOS](/ja/deploy/langbot/one-click/fnos)：パネル / NAS から GUI でインストール
 - [Kubernetes](/ja/deploy/langbot/kubernetes)
-- [宝塔](/ja/deploy/langbot/one-click/bt)・[1Panel](/ja/deploy/langbot/one-click/1panel)
 - [パッケージマネージャー（uvx）](/ja/deploy/langbot/package)：開発・お試し向け。日常の運用には推奨しません
+- [手動デプロイ](/ja/deploy/langbot/manual)：リリースアーカイブから実行
+- [コミュニティのデプロイスクリプト](/ja/deploy/community-scripts)：コミュニティが管理する非公式スクリプト

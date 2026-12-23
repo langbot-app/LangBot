@@ -16,7 +16,6 @@ from langbot_plugin.api.agent_tools.decorators import (
     collect_agent_tools,
 )
 from langbot_plugin.api.entities.builtin.runner.context import RunnerContext
-from langbot_plugin.api.entities.builtin.runner.box import BoxAcquireRequest
 from langbot_plugin.api.proxies.runner import RunnerAPIProxy
 
 
@@ -58,6 +57,20 @@ class ReplyFilesArgs(EmptyArgs):
     file_ids: list[str] = pydantic.Field(min_length=1, max_length=100)
 
 
+class ActivateSkillArgs(EmptyArgs):
+    skill_name: str = pydantic.Field(min_length=1)
+
+
+class WorkspaceOperationArgs(EmptyArgs):
+    operation_id: str = pydantic.Field(min_length=1)
+    arguments: dict[str, typing.Any] = pydantic.Field(default_factory=dict)
+
+
+_WORKSPACE_RESERVED = frozenset(
+    {"include_secret", "model_selected", "operation_id", "_timeout"}
+)
+
+
 class ListAssetsArgs(pydantic.BaseModel):
     model_config = pydantic.ConfigDict(extra="forbid")
 
@@ -70,6 +83,7 @@ class ListAssetsArgs(pydantic.BaseModel):
             "platform_tools",
             "mcp_tools",
             "skills",
+            "workspace_operations",
         ]
     ] = pydantic.Field(default_factory=list)
     include_schemas: bool = False
@@ -100,13 +114,33 @@ class CallToolArgs(pydantic.BaseModel):
     model_config = pydantic.ConfigDict(extra="forbid")
 
     tool_name: str
-    parameters: dict[str, typing.Any] = pydantic.Field(default_factory=dict)
+    parameters: dict[str, typing.Any] = pydantic.Field(
+        default_factory=dict,
+        description="Arguments for the underlying tool, following its parameter schema.",
+    )
+    arguments: dict[str, typing.Any] = pydantic.Field(
+        default_factory=dict,
+        description="Compatibility alias for parameters. Do not supply both.",
+    )
+
+    @pydantic.model_validator(mode="after")
+    def reject_ambiguous_parameters(self) -> typing.Self:
+        if {"parameters", "arguments"} <= self.model_fields_set:
+            raise ValueError("Use either parameters or arguments, not both")
+        return self
 
 
 class GetToolDetailArgs(pydantic.BaseModel):
     model_config = pydantic.ConfigDict(extra="forbid")
 
     tool_name: str
+
+
+class AcquireBoxToolArgs(pydantic.BaseModel):
+    model_config = pydantic.ConfigDict(extra="forbid")
+
+    reuse_key: str | None = pydantic.Field(default=None, min_length=1, max_length=1024)
+    options: dict[str, typing.Any] = pydantic.Field(default_factory=dict)
 
 
 def _dump_jsonable(value: typing.Any) -> typing.Any:
@@ -126,6 +160,13 @@ def _dump_jsonable(value: typing.Any) -> typing.Any:
 
 def _operation_allowed(operations: list[str], operation: str) -> bool:
     return not operations or operation in operations
+
+
+def _default_box_reuse_key(ctx: RunnerContext) -> str:
+    conversation = ctx.conversation
+    conversation_id = conversation.conversation_id if conversation is not None else None
+    stable_id = conversation_id or getattr(ctx.event, "conversation_id", None)
+    return f"conversation-{stable_id}" if stable_id else f"run-{ctx.run_id}"
 
 
 def _with_optional_run_token(tool: dict[str, typing.Any]) -> dict[str, typing.Any]:
@@ -178,6 +219,40 @@ class AgentRunExternalTools:
             return [_with_optional_run_token(tool) for tool in tools]
         return tools
 
+    def _workspace_operations(self):
+        # Never enumerate the installation's grants through workspace.list().
+        selected = getattr(self.ctx.resources, "workspace_operations", [])
+        if (
+            not selected
+            or not self.ctx.run_id
+            or getattr(self.api, "run_id", None) != self.ctx.run_id
+            or not callable(
+                getattr(getattr(self.api, "workspace", None), "call_selected", None)
+            )
+        ):
+            return []
+        return selected
+
+    def _workspace_summary(self, include_schemas: bool) -> list[dict[str, typing.Any]]:
+        result = []
+        for operation in self._workspace_operations():
+            item = operation.model_dump(
+                include={"id", "summary", "risk", "side_effect"}
+            )
+            if include_schemas:
+                schema = copy.deepcopy(operation.input_schema)
+                for key in _WORKSPACE_RESERVED:
+                    schema.get("properties", {}).pop(key, None)
+                if "required" in schema:
+                    schema["required"] = [
+                        key
+                        for key in schema["required"]
+                        if key not in _WORKSPACE_RESERVED
+                    ]
+                item["input_schema"] = schema
+            result.append(item)
+        return result
+
     def _available_tool_names(self) -> set[str]:
         names = {"langbot_get_current_event", "langbot_list_assets"}
 
@@ -219,6 +294,22 @@ class AgentRunExternalTools:
             for item in self.ctx.resources.tools
         ):
             names.add("langbot_call_tool")
+
+        if (
+            getattr(self.ctx.resources, "skills", None)
+            and self.ctx.run_id
+            and getattr(self.api, "run_id", None) == self.ctx.run_id
+            and callable(getattr(self.api, "call_tool", None))
+            and any(
+                tool.tool_type == "skill"
+                and tool.tool_name == "activate"
+                and _operation_allowed(tool.operations, "call")
+                for tool in self.ctx.resources.tools
+            )
+        ):
+            names.add("langbot_activate_skill")
+        if self._workspace_operations():
+            names.add("langbot_call_workspace_operation")
 
         return names
 
@@ -358,6 +449,12 @@ class AgentRunExternalTools:
                 }
             ],
             "structuredContent": structured,
+            **(
+                {"isError": True}
+                if name == "langbot_call_workspace_operation"
+                and not structured.get("ok")
+                else {}
+            ),
         }
 
     def _asset_summary(
@@ -381,6 +478,7 @@ class AgentRunExternalTools:
                     "platform_tools",
                     "mcp_tools",
                     "skills",
+                    "workspace_operations",
                 }
             ),
         }
@@ -411,6 +509,13 @@ class AgentRunExternalTools:
                     "type": item.tool_type,
                     "description": item.description,
                     "operations": list(item.operations),
+                    **(
+                        {"schema": _dump_jsonable(item.parameters)}
+                        if include_schemas
+                        and item.parameters is not None
+                        and _operation_allowed(item.operations, "detail")
+                        else {}
+                    ),
                 }
                 for item in self.ctx.resources.tools
                 if item.tool_type != "platform"
@@ -424,6 +529,7 @@ class AgentRunExternalTools:
                     **(
                         {"schema": _dump_jsonable(item.parameters or {})}
                         if include_schemas
+                        and _operation_allowed(item.operations, "detail")
                         else {}
                     ),
                 }
@@ -452,11 +558,13 @@ class AgentRunExternalTools:
                 }
                 for item in self.ctx.resources.skills
             ]
+        if include_all or "workspace_operations" in requested:
+            data["workspace_operations"] = self._workspace_summary(include_schemas)
         return data
 
     @agent_tool(
         name="langbot_list_assets",
-        description="List the LangBot event, history, knowledge bases, ordinary tools, platform action tools, skills, and MCP bridge tools authorized for the current run.",
+        description="List this run's event, history, knowledge bases, ordinary tools, platform tools, skills, workspace operations and MCP tools. Set include_schemas for authorized input schemas.",
         args_model=ListAssetsArgs,
         read_only=True,
     )
@@ -482,6 +590,18 @@ class AgentRunExternalTools:
             else:
                 input_text = getattr(input_value, "text", "") or ""
 
+        runtime = _dump_jsonable(self.ctx.runtime)
+        recovery = runtime.get("metadata", {}).get("recovery")
+        if isinstance(recovery, dict):
+            recovery.pop("interrupted_question", None)
+        resources = _dump_jsonable(self.ctx.resources)
+        for tool in resources.get("tools", []):
+            if not _operation_allowed(tool["operations"], "detail"):
+                tool.pop("parameters", None)
+        if resources.get("workspace_operations"):
+            resources["workspace_operations"] = self._workspace_summary(
+                include_schemas=True
+            )
         return {
             "run_id": self.ctx.run_id,
             "trigger": _dump_jsonable(self.ctx.trigger),
@@ -494,10 +614,10 @@ class AgentRunExternalTools:
                 "attachments": _dump_jsonable(getattr(input_value, "attachments", [])),
                 "contents": _dump_jsonable(getattr(input_value, "contents", [])),
             },
-            "resources": _dump_jsonable(self.ctx.resources),
+            "resources": resources,
             "context": _dump_jsonable(self.ctx.context),
             "state": _dump_jsonable(self.ctx.state),
-            "runtime": _dump_jsonable(self.ctx.runtime),
+            "runtime": runtime,
         }
 
     @agent_tool(
@@ -552,8 +672,37 @@ class AgentRunExternalTools:
     async def call_langbot_tool(self, args: CallToolArgs) -> dict[str, typing.Any]:
         return await self.api.call_tool(
             tool_name=args.tool_name,
-            parameters=args.parameters,
+            parameters=args.arguments
+            if "arguments" in args.model_fields_set
+            else args.parameters,
         )
+
+    @agent_tool(
+        name="langbot_activate_skill",
+        description="Load SKILL.md for a skill listed by langbot_list_assets. Use the returned revision with authorized list_skill_resources and read_skill_resource via langbot_call_tool.",
+        args_model=ActivateSkillArgs,
+        read_only=True,
+    )
+    async def activate_skill(self, args: ActivateSkillArgs):
+        if not any(
+            skill.skill_name == args.skill_name for skill in self.ctx.resources.skills
+        ):
+            raise PermissionError("Skill is not available for this run")
+        return await self.api.call_tool(
+            tool_name="activate", parameters={"skill_name": args.skill_name}
+        )
+
+    @agent_tool(
+        name="langbot_call_workspace_operation",
+        description="Run a workspace operation selected for this run. Check its id, risk, side effects and input_schema with langbot_list_assets(include_schemas=true) first.",
+        args_model=WorkspaceOperationArgs,
+    )
+    async def call_workspace_operation(self, args: WorkspaceOperationArgs):
+        if not any(op.id == args.operation_id for op in self._workspace_operations()):
+            raise PermissionError("Workspace operation is not available for this run")
+        if _WORKSPACE_RESERVED.intersection(args.arguments):
+            raise ValueError("Reserved workspace argument")
+        return await self.api.workspace.call_selected(args.operation_id, args.arguments)
 
     @agent_tool(
         name="langbot_get_box_status",
@@ -575,11 +724,19 @@ class AgentRunExternalTools:
 
     @agent_tool(
         name="langbot_acquire_box",
-        description="Create or reuse a sandbox by reuse_key. Honor required_reuse_key from status. Reusing an existing Box is allowed when capacity is full. Bind the returned Box before using sandbox tools.",
-        args_model=BoxAcquireRequest,
+        description=(
+            "Create or reuse a sandbox. reuse_key is optional; when omitted, use "
+            "the status-provided required key, the current conversation id, or "
+            "the current run id. Bind the returned Box before using sandbox tools."
+        ),
+        args_model=AcquireBoxToolArgs,
     )
-    async def acquire_box(self, args: BoxAcquireRequest):
-        return await self.api.acquire_box(args.reuse_key, options=args.options)
+    async def acquire_box(self, args: AcquireBoxToolArgs):
+        reuse_key = args.reuse_key
+        if not reuse_key:
+            status = await self.api.get_box_status()
+            reuse_key = status.required_reuse_key or _default_box_reuse_key(self.ctx)
+        return await self.api.acquire_box(reuse_key, options=args.options)
 
     @agent_tool(
         name="langbot_bind_box",

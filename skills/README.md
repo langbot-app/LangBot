@@ -8,6 +8,12 @@ and LangBot's own Local Agent) working with the LangBot ecosystem.
 > repository (now archived). Documentation and the landing page link here; do not
 > re-copy skill content elsewhere — link to this directory instead.
 
+> **Helping someone set up a chat bot?** You don't need anything in this
+> directory. Start from <https://langbot.app/llms.txt>, then manage the instance
+> with the [`lbctl`](https://github.com/langbot-app/langbot-cli) CLI or the
+> instance's MCP server ([`langbot-mcp-ops`](skills/langbot-mcp-ops)). The other
+> skills here are for developing, testing and deploying LangBot itself.
+
 ## Skill catalog
 
 | Skill | What it covers |

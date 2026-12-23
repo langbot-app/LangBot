@@ -1,38 +1,26 @@
 [
-    {
-        "stepTitle": "运行环境",
-        "items": [
-            {
-                "type": "tips",
-                "helpText": "LangBot 依赖 Node.js v22 运行 Box 沙箱和 npx MCP。如需更换版本，请先在应用中心安装对应版本。"
-            },
-            {
-                "type": "select",
-                "field": "wizard_node_version",
-                "label": "Node.js 版本",
-                "initValue": "22",
-                "options": [
-                    { "label": "Node.js v22 (推荐, LTS)", "value": "22" },
-                    { "label": "Node.js v24", "value": "24" },
-                    { "label": "Node.js v20", "value": "20" }
-                ]
-            }
+  {
+    "stepTitle": "访问配置",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "请填写当前使用的端口以保留原设置。仅在需要更改端口时填写新值。升级前请备份数据。"
+      },
+      {
+        "type": "text",
+        "field": "wizard_port",
+        "label": "Web 访问端口",
+        "rules": [
+          {
+            "required": true,
+            "message": "请输入访问端口"
+          },
+          {
+            "pattern": "^([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$",
+            "message": "请输入 1 到 65535 之间的端口号"
+          }
         ]
-    },
-    {
-        "stepTitle": "访问配置",
-        "items": [
-            {
-                "type": "text",
-                "field": "wizard_port",
-                "label": "Web 访问端口",
-                "initValue": "5300",
-                "rules": [
-                    { "required": true, "message": "请输入访问端口" },
-                    { "pattern": "^[0-9]+$", "message": "端口只能是数字" },
-                    { "min": 1, "max": 5, "message": "端口号长度不正确" }
-                ]
-            }
-        ]
-    }
+      }
+    ]
+  }
 ]

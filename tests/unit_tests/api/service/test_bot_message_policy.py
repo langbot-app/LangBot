@@ -135,6 +135,19 @@ def stored_values(service):
 
 
 @pytest.mark.asyncio
+async def test_update_bot_persists_access_notes_without_changing_rules():
+    service = make_service()
+    access = {
+        'mode': 'whitelist',
+        'whitelist': ['person_7'],
+        'whitelist-notes': [{'entry': 'person_7', 'note': 'Work account'}],
+    }
+    await service.update_bot(WORKSPACE, 'bot', {'message_policy': {'trigger': {'access-control': access}}})
+    stored = stored_values(service)['message_policy']['trigger']['access-control']
+    assert {key: stored[key] for key in access} == access
+
+
+@pytest.mark.asyncio
 async def test_old_runtime_reports_unknown_plugin_registrations():
     from langbot.pkg.plugin.handler import RuntimeConnectionHandler
     from langbot_plugin.entities.io.errors import ActionCallError

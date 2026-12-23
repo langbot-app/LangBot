@@ -10,6 +10,7 @@ For specific available models, please check LangBot Space (https://space.langbot
 You can also add models from other sources.
 
 ### LLM Model
+For the native **Anthropic** provider, you can discover available Claude model IDs with **Scan models**. Set the base URL to `https://api.anthropic.com` and use an API key scoped to a workspace.
 Models will be used by Chats to process messages. The first model you configure will be set as the model for the default Chat.
 You can add multiple models, and then select which model to use in the Chat.
 Enter these four parameters: `Model Name`, `Model Provider`, `Request URL`, and `API Key`, then submit.
@@ -22,6 +23,7 @@ The underlying model has to actually support function calling for this checkbox 
 ### Embedding Model
 Embedding models are used to compute vector representations of messages. If you need to use knowledge bases, please configure this model.
 Enter these four parameters: `Model Name`, `Model Provider`, `Request URL`, and `API Key`, then submit. After that, please configure the knowledge base to use this model.
+The built-in Chroma and SeekDB models share one worker per Core process. It runs one request at a time and queues up to 128 more. Each Workspace can occupy up to four slots, including the running request. If you receive HTTP 429 (`blocking_work_capacity_exceeded`), reduce concurrent embedding requests and try again later.
 
 ### Using the seekdb Built-in Embedding Model (Optional Dependency Required)
 The model needs no request parameters. Use `lbctl install --extra seekdb` for the one-line (lbctl native) install, `uv sync --extra seekdb` for source deployments or `uvx --from 'langbot[seekdb]@latest' langbot` for package deployments. Docker/Kubernetes deployments need the official image with the `-seekdb` suffix (for example `rockchin/langbot:latest-seekdb`); the default image does not include SeekDB. Native deployment support depends on the available `pylibseekdb` wheel.

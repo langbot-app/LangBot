@@ -20,6 +20,7 @@ export default {
   revoke: '取り消す',
   dangerous: '危険な操作',
   sendsMessages: 'ボットメッセージ送信',
+  sameAs: 'ワークスペース操作 {{operations}} と同等',
   requires: '必要な権限: {{permissions}}',
   review: '確認',
   reviewLabel: '権限を確認',
@@ -58,6 +59,16 @@ export default {
     bot_read: {
       label: 'ボットの読み取り',
       description: 'ボット一覧と詳細を取得',
+    },
+    agent_context_query: {
+      label: '今回の検索文を読み取る',
+      description:
+        '質問やタスクの概要、確認済みのチャット識別情報、このプラグインが検索できるナレッジベースの ID を読み取ります。',
+    },
+    agent_context: {
+      label: 'エージェントのコンテキスト',
+      description:
+        'このターンのシステム情報を追加します。ツール権限は付与されません。',
     },
     bot_message_send: {
       label: 'ボットメッセージ送信',
@@ -110,6 +121,16 @@ export default {
     sandbox: {
       label: 'サンドボックス',
       description: 'Box サンドボックスを確保してコードを実行',
+    },
+    schedule_plugin_tools: {
+      label: 'スケジュールタスクのプラグインツール',
+      description:
+        'スケジュールされたエージェントが、指定のプラグインで明示的に選択されたツールを使用できます。各ツールは提供元のプラグインに付与された権限で実行されます。',
+    },
+    schedule_sandbox: {
+      label: 'スケジュールタスクのサンドボックスツール',
+      description:
+        'プラグインが指定したタスクで、エージェントが許可済みのツールを使って隔離されたサンドボックス内でコマンドを実行したり、ファイルを読み書きしたりできます。プラグインには直接アクセス権を付与しません。',
     },
     plugin_read: {
       label: 'プラグインの読み取り',

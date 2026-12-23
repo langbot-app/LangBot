@@ -49,6 +49,8 @@ The legacy `lark` adapter remains available while the EBA adapter is registered 
 | `platform.specific` | implemented | Unknown callback events are preserved as `platform.specific`. |
 | `FeedbackEvent` | compatibility event | Card button feedback is still dispatched through the existing SDK `FeedbackEvent` type. |
 
+For private and group messages, `MessageReceivedEvent.thread_id` carries Feishu's `message.thread_id` as a string when present. Parent and root message IDs alone leave it at `None`.
+
 ## Receive Components
 
 | Component | Support | Evidence |

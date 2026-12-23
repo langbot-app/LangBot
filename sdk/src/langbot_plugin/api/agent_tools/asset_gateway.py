@@ -303,6 +303,7 @@ class AgentAssetGateway:
         ctx: RunnerContext,
         *,
         token: str | None = None,
+        tools: AgentRunExternalTools | None = None,
         ttl_seconds: float = DEFAULT_RUN_TOKEN_TTL_SECONDS,
     ) -> AgentAssetGatewayRegistration:
         self.start()
@@ -310,7 +311,7 @@ class AgentAssetGateway:
         registration = AgentAssetGatewayRegistration(
             gateway=self,
             token=run_token,
-            tools=AgentRunExternalTools(api, ctx),
+            tools=tools if tools is not None else AgentRunExternalTools(api, ctx),
             loop=asyncio.get_running_loop(),
             expires_at=time.monotonic() + max(1.0, ttl_seconds),
             context=contextvars.copy_context(),

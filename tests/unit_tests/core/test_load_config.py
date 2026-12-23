@@ -14,10 +14,29 @@ import os
 from unittest.mock import patch
 from importlib import import_module
 
+import pytest
+
 
 def get_load_config_module():
     """Lazy import to avoid circular import issues."""
     return import_module('langbot.pkg.core.stages.load_config')
+
+
+def test_stdio_default_follows_box_backend_after_env_overrides():
+    from types import SimpleNamespace
+    from langbot.pkg.provider.tools.loaders.mcp_policy import stdio_mcp_enabled
+
+    module = get_load_config_module()
+    cfg = module._complete_runtime_policy_defaults({'box': {'backend': 'docker'}})
+    ap = SimpleNamespace(instance_config=SimpleNamespace(data=cfg))
+    with patch.dict(os.environ, {'BOX__BACKEND': 'opensandbox'}, clear=True):
+        module._apply_env_overrides_to_config(cfg)
+    assert 'enabled' not in cfg['mcp']['stdio']
+    assert not stdio_mcp_enabled(ap)
+    with patch.dict(os.environ, {'MCP__STDIO__ENABLED': 'true'}, clear=True):
+        module._apply_env_overrides_to_config(cfg)
+    assert cfg['mcp']['stdio']['enabled'] is True
+    assert stdio_mcp_enabled(ap)
 
 
 def test_content_defaults_preserve_old_config_and_explicit_choices():
@@ -71,6 +90,28 @@ def test_required_migration_source_env_remains_boolean():
     assert config['skills']['migration']['require_source'] is True
 
 
+@pytest.mark.parametrize(
+    'persisted,expected',
+    [
+        ('true', True),
+        ('YES', True),
+        (' On ', True),
+        ('1', True),
+        ('false', False),
+        ('No', False),
+        (' off ', False),
+        ('0', False),
+        ('unknown', 'unknown'),
+    ],
+)
+def test_sqlite_queue_normalizes_previously_persisted_aliases(persisted, expected):
+    sqlite = {'experimental_write_queue': persisted}
+    with patch.dict(os.environ, {}, clear=True):
+        get_load_config_module()._apply_env_overrides_to_config({'database': {'sqlite': sqlite}})
+    assert type(sqlite['experimental_write_queue']) is type(expected)
+    assert sqlite['experimental_write_queue'] == expected
+
+
 class TestApplyEnvOverridesToConfig:
     """Tests for _apply_env_overrides_to_config function."""
 
@@ -114,6 +155,16 @@ class TestApplyEnvOverridesToConfig:
 
         assert result['concurrency']['pipeline'] == 10
         assert isinstance(result['concurrency']['pipeline'], int)
+
+    def test_pool_defaults_remain_unset_until_deployment_is_known(self):
+        load_config = get_load_config_module()
+        cfg = load_config._complete_runtime_policy_defaults({})
+        pg = cfg['database']['postgresql']
+        assert 'pool_size' not in pg and 'max_overflow' not in pg
+        env = {'DATABASE__POSTGRESQL__POOL_SIZE': '16', 'DATABASE__POSTGRESQL__MAX_OVERFLOW': '0'}
+        with patch.dict(os.environ, env, clear=True):
+            load_config._apply_env_overrides_to_config(cfg)
+        assert pg['pool_size'] == 16 and pg['max_overflow'] == 0
 
     def test_cloud_directory_limit_override_keeps_integer_type_on_upgraded_config(self):
         load_config = get_load_config_module()

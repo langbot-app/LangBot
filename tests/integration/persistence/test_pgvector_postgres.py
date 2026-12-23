@@ -85,6 +85,33 @@ async def clean_database(postgres_engine: AsyncEngine):
     await clean()
 
 
+async def test_oss_can_enable_shared_pgvector_after_full_text_bootstrap(
+    postgres_url, clean_database, monkeypatch
+) -> None:
+    _restore_postgres_registry(monkeypatch)
+    monkeypatch.setattr(constants, 'instance_id', 'pgvector-optional-test')
+    app = _application(postgres_url, 'pgvector-optional-test')
+    app.instance_config.data['vdb'] = {'use': 'none'}
+    manager = PersistenceManager(app)
+    try:
+        await manager.initialize()
+        head = await get_alembic_current(manager.get_db_engine())
+        async with manager.get_db_engine().connect() as conn:
+            assert await conn.scalar(text("SELECT to_regclass('langbot_vectors')")) is None
+    finally:
+        await manager.shutdown()
+
+    app.instance_config.data['vdb'] = {'use': 'pgvector', 'pgvector': {'use_business_database': True}}
+    for _ in range(2):
+        manager = PersistenceManager(app)
+        try:
+            await manager.initialize()
+            assert await get_alembic_current(manager.get_db_engine()) == head
+            await manager._validate_postgres_pgvector_schema()
+        finally:
+            await manager.shutdown()
+
+
 @pytest.mark.parametrize('dimension', [2048, 3072])
 async def test_upgrade_adds_halfvec_dimension_index_and_constraint(
     postgres_engine: AsyncEngine,

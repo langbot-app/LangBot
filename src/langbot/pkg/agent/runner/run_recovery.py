@@ -12,6 +12,7 @@ from langbot_plugin.api.entities.builtin.platform import events as platform_even
 
 from ...api.http.context import ExecutionContext
 from .host_models import AgentEventEnvelope
+from .interaction_store import InteractionStore
 from .pipeline_entry import build_pipeline_query
 from .run_ledger_store import RunLedgerStore, TERMINAL_STATUSES, TerminalWriteDeferred
 
@@ -70,26 +71,38 @@ def _has_redacted_content(value):
     return isinstance(value, list) and any(_has_redacted_content(v) for v in value)
 
 
-async def _resume_events(store, source_run_id, from_sequence):
+async def _resume_events(store, source_run_id, from_sequence, *, committed_only=False):
+    """Retain the actual Runner cursor even when the Runner opts out of transient frames."""
     authorization = await store.get_run_authorization(source_run_id)
-    inherited = authorization.get('recovery_checkpoint', [])
     events = []
+    size = 0
+
+    def retain(item):
+        nonlocal size
+        if committed_only and item['type'] in {'message.delta', 'run.progress', 'processor.log'}:
+            return
+        # JSON list brackets or the comma and space before the next entry.
+        size += len(json.dumps(item).encode()) + 2
+        if len(events) >= 1000 or size > 1024 * 1024:
+            raise ValueError('Resume checkpoint exceeds the bounded context; inspect prior effects before retrying')
+        events.append(item)
+
+    for item in authorization.get('recovery_checkpoint', []):
+        retain(item)
+    last_sequence = 0
     cursor = None
     while True:
         page, cursor, _, more = await store.page_run_events(run_id=source_run_id, after_sequence=cursor, limit=100)
-        events.extend(item for item in page if item['source'] == 'runner')
-        if len(events) > 1000 or len(json.dumps(events).encode()) > 1024 * 1024:
-            raise ValueError('Resume checkpoint exceeds the bounded context; retry explicitly instead')
+        for item in page:
+            if item['source'] == 'runner':
+                last_sequence = item['sequence']
+                retain(item)
         if not more:
             break
-    last_sequence = events[-1]['sequence'] if events else 0
     if from_sequence is not None and from_sequence != last_sequence:
         raise ValueError(
             f'Resume requires the latest committed Runner sequence ({last_sequence}); rewinding is not supported'
         )
-    events = inherited + events
-    if len(events) > 1000 or len(json.dumps(events).encode()) > 1024 * 1024:
-        raise ValueError('Resume checkpoint exceeds the bounded context; retry explicitly instead')
     outstanding = set()
     for event in events:
         data = event['data']
@@ -102,13 +115,38 @@ async def _resume_events(store, source_run_id, from_sequence):
     return events, last_sequence
 
 
+async def _interrupted_question(engine, source, event, binding, processor_id):
+    """Match the original human and delivery scope before asking a fresh question."""
+    actor = event.actor
+    target = event.delivery.reply_target or {}
+    if event.event_type != 'message.received' or not actor or actor.actor_type != 'user' or not actor.actor_id:
+        return None
+    if not event.bot_id or not event.workspace_id or not target.get('target_type') or not target.get('target_id'):
+        return None
+    if (
+        event.thread_id != source.get('thread_id')
+        or event.ledger_conversation_id != source.get('conversation_id')
+        or binding.processor_id != processor_id
+    ):
+        return None
+    return await InteractionStore(engine).get_interrupted_question(
+        source_run=source,
+        processor_type=binding.processor_type,
+        processor_id=processor_id,
+        actor_id=actor.actor_id,
+        target_type=target['target_type'],
+        target_id=target['target_id'],
+    )
+
+
 async def dispatch_recovery(ap, source, *, resume=False, from_sequence=None, reason=None):
     """Return the new execution; leave the source attempt and its results intact."""
     if source['status'] not in TERMINAL_STATUSES:
         raise ValueError('Only terminal runs can be retried or resumed')
     if resume and source['status'] == 'completed':
         raise ValueError('A completed run has no interrupted work to resume')
-    store = RunLedgerStore(ap.persistence_mgr.get_db_engine())
+    engine = ap.persistence_mgr.get_db_engine()
+    store = RunLedgerStore(engine)
     authorization = await store.get_run_authorization(source['run_id'])
     snapshot = authorization.get('recovery_event')
     if not isinstance(snapshot, dict) or _has_redacted_content(snapshot):
@@ -146,9 +184,18 @@ async def dispatch_recovery(ap, source, *, resume=False, from_sequence=None, rea
         raise ValueError('Processor Runner has changed; submit a new request')
     binding.binding_id = source['binding_id']
     descriptor = await orchestrator.registry.get(context, binding.runner_id, bound_plugins)
-    if resume and descriptor.raw_manifest.get('metadata', {}).get('supports_resume') is not True:
-        raise ValueError('This Runner does not support checkpoint resume')
-    events, sequence = await _resume_events(store, source['run_id'], from_sequence) if resume else ([], None)
+    events, sequence = [], None
+    metadata = descriptor.raw_manifest.get('metadata', {})
+    committed_only = metadata.get('resume_checkpoint') == 'committed_events'
+    if resume:
+        if not descriptor.supports_resume():
+            raise ValueError('This Runner does not support checkpoint resume')
+        events, sequence = await _resume_events(
+            store,
+            source['run_id'],
+            from_sequence,
+            committed_only=committed_only,
+        )
     request = {
         'mode': 'resume' if resume else 'retry',
         'source_run_id': source['run_id'],
@@ -162,6 +209,16 @@ async def dispatch_recovery(ap, source, *, resume=False, from_sequence=None, rea
         if bot is None:
             raise ValueError('The original delivery bot is no longer available')
         adapter = bot.adapter
+        if (
+            resume
+            and committed_only
+            and metadata.get('resume_questions') is True
+            and binding.delivery_policy.enable_interactions
+            and descriptor.supports_interactions()
+        ):
+            question = await _interrupted_question(engine, source, event, binding, processor_id)
+            if question is not None:
+                request['interrupted_question'] = question
     output_pipeline = None
     if query is not None and adapter is not None:
         output_pipeline = await ap.pipeline_mgr.prepare_pipeline(context, pipeline)
@@ -189,7 +246,7 @@ async def dispatch_recovery(ap, source, *, resume=False, from_sequence=None, rea
         metadata={
             'processor_type': binding.processor_type,
             'processor_id': processor_id,
-            'recovery': {key: value for key, value in request.items() if key != 'events'},
+            'recovery': {key: request[key] for key in ('mode', 'source_run_id', 'from_sequence', 'reason')},
         },
     )
     if not created:

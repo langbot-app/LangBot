@@ -5,6 +5,7 @@ from __future__ import annotations
 import functools
 import contextvars
 import re
+import sys
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -19,6 +20,7 @@ COMMAND = re.compile(r'[a-z0-9-]+(?:\.[a-z0-9-]+){0,5}')
 ERROR = re.compile(r'[A-Za-z0-9_.]{0,64}')
 GROUPS: set[str] = set()
 SCHEMA = {
+    'web.search': ('provider',),
     **{name: tuple(dims) for name, dims in DIMENSIONS.items()},
     'alert.state': ('enabled', 'channel'),
     'alert.settings.update': ('enabled', 'channel'),
@@ -33,6 +35,7 @@ SCHEMA = {
     'kb.file.upload': ('engine', 'ext', 'size'),
     'kb.file.ingest': ('engine', 'parser', 'outcome', 'err', 'dur'),
     'kb.file.delete': ('engine',),
+    'kb.document.write': ('action', 'by', 'outcome'),
     'kb.retrieve': ('engine', 'origin', 'outcome', 'hit', 'dur'),
     'kb.migration.run': ('outcome',),
     'ugc.share.preview': ('type',),
@@ -40,6 +43,8 @@ SCHEMA = {
     'ugc.library.browse': ('kind',),
     'ugc.prompt.apply': ('kind',),
     'ugc.install': ('type', 'source', 'outcome', 'unfilled'),
+    # Why an install failed: the error's code, or its class when it has none.
+    'ugc.install.failure': ('type', 'source', 'transport', 'err'),
     'workflow.run': ('trigger', 'outcome'),
     'workflow.step': ('step', 'outcome'),
     'workflow.step.detail': ('step', 'detail', 'outcome'),
@@ -61,6 +66,11 @@ SCHEMA = {
     'assistant.output': ('type', 'action'),
     'assistant.approval': ('decision',),
     'assistant.feedback': ('rating',),
+    'schedule.run': ('action', 'owner', 'trigger', 'outcome', 'reason'),
+    'schedule.size': ('action', 'dur', 'lag'),
+    'schedule.circuit': ('action',),
+    'schedule.manage': ('op', 'action', 'cadence', 'by'),
+    'schedule.reminder': ('op', 'cadence', 'by'),
 }
 # How a workflow run started: a message, command, platform event, schedule, webhook, or another processor.
 WORKFLOW_TRIGGERS = ('message', 'command', 'event', 'schedule', 'webhook', 'workflow')
@@ -68,8 +78,26 @@ WORKFLOW_TRIGGERS_OR_TEST = {name: name for name in (*WORKFLOW_TRIGGERS, 'test')
 # Step types of the workflow catalog (workflow/graph.py CATALOG).
 WORKFLOW_STEPS = (
     'start agent tool operation call llm classify extract knowledge random code history tts asr platform '
-    'condition remember set transform reply ask send http handoff loop delay table'
+    'condition remember set transform convert reply ask send http handoff loop delay table'
 ).split()
+# What a scheduled task does when it is due (schedule/schemas.py ActionSpec types).
+SCHEDULE_ACTIONS = ('agent', 'bot_message', 'conversation', 'workflow', 'plugin_handler', 'box_script')
+# Why a scheduled run did not complete: the codes the scheduler and its executors set.
+SCHEDULE_REASONS = (
+    'agent_execution_failed agent_not_found agent_skipped blocking bot_disabled bot_not_found '
+    'bot_not_running bot_unavailable box_disabled box_error box_unavailable circuit_open '
+    'consumer_cancelled delivery_failed delivery_unknown execution_binding_unavailable executor_error '
+    'executor_unavailable host_lease_expired host_shutdown invalid_action_spec invalid_box_request '
+    'misfire_grace_exceeded needs_rebind no_route outbound_blocked output_delivery_failed '
+    'partial_target_failure plugin_disabled plugin_uninstalled policy_restricted processor_not_found '
+    'quiet_hours reminder_cancelled reminder_expired reminder_missed route_processor_unsupported runner_cancelled '
+    'runtime_disconnected runtime_error sandbox_scope_denied script_failed session_banned stale_placement stop stop_command '
+    'task_concurrency_limit task_not_active timeout user_archived user_cancelled '
+    'workflow_changed workflow_delivery_failed workflow_failed workflow_invalid '
+    'workflow_message_start_required workflow_not_found workflow_receipt_unknown '
+    'workflow_service_unavailable workflow_start_deleted workspace_concurrency_limit'
+).split()
+SCHEDULE_CADENCES = ('once', 'interval', 'cron')
 ALERT_ENUMS = {
     'enabled': ('yes', 'no'),
     'channel': ('auto', 'instance', 'space', 'off'),
@@ -97,10 +125,17 @@ ENUMS = {
     'kind': ('messaging', 'agent', 'workflow', 'other'),
     'source': ('market', 'community', 'local', 'github', 'other'),
     'unfilled': ('yes', 'no'),
+    'transport': ('stdio', 'remote', 'none'),
 }
 SPAN = ('<1s', '<10s', '<60s', '<5m', '>=5m')
 # Values of the workflow and assistant metrics; anything else becomes 'other'.
 METRIC_ENUMS = {
+    'web.search': {'provider': ('space', 'deepseek')},
+    'kb.document.write': {
+        'action': ('create', 'save', 'restore', 'edit'),
+        'by': ('webui', 'assistant', 'api', 'agent'),
+        'outcome': ('ok', 'conflict', 'failed'),
+    },
     'workflow.size': {'steps': ('<=3', '<=10', '<=30', '<=100', '>100'), 'dur': SPAN},
     'workflow.save': {
         'action': ('create', 'copy', 'update', 'restore', 'enable', 'disable', 'delete'),
@@ -125,6 +160,26 @@ METRIC_ENUMS = {
     'assistant.output': {'action': ('create', 'update', 'delete')},
     'assistant.approval': {'decision': ('approved', 'declined', 'superseded')},
     'assistant.feedback': {'rating': ('up', 'down')},
+    'schedule.run': {
+        'action': SCHEDULE_ACTIONS,
+        'owner': ('user', 'plugin', 'workflow', 'conversation'),
+        'trigger': ('schedule', 'manual', 'retry'),
+        'outcome': ('ok', 'failed', 'skipped', 'misfired', 'cancelled', 'interrupted'),
+        'reason': ('', *SCHEDULE_REASONS),
+    },
+    'schedule.size': {'action': SCHEDULE_ACTIONS, 'dur': SPAN, 'lag': ('', *SPAN)},
+    'schedule.circuit': {'action': SCHEDULE_ACTIONS},
+    'schedule.manage': {
+        'op': ('create', 'update', 'pause', 'resume', 'archive', 'delete', 'trigger', 'cancel_run', 'self_upsert'),
+        'action': SCHEDULE_ACTIONS,
+        'cadence': SCHEDULE_CADENCES,
+        'by': ('webui', 'assistant', 'api', 'plugin', 'agent'),
+    },
+    'schedule.reminder': {
+        'op': ('create', 'cancel', 'pause', 'resume'),
+        'cadence': ('', *SCHEDULE_CADENCES),
+        'by': ('agent', 'command', 'webui', 'api', 'assistant'),
+    },
 }
 # Ids LangBot defines itself; callers check them against their catalog.
 CODES = {'detail', 'tool', 'operation', 'skill'}
@@ -209,7 +264,7 @@ def normalize(metric: str, dims: dict) -> tuple:
             allowed = ENUMS[name]
             if name == 'outcome' and metric != 'kb.file.ingest':
                 allowed = ('ok', 'failed')
-            if name == 'type' and metric == 'ugc.install':
+            if name == 'type' and metric.startswith('ugc.install'):
                 allowed = ('plugin', 'mcp', 'skill', 'workflow')
             value = value if value in allowed else 'other'
         values.append(value)
@@ -365,6 +420,20 @@ def observe_runtime(metric):
     return decorate
 
 
+def install_failed(ap, workspace_uuid, content_type, source, transport='none') -> None:
+    """Count why the install being unwound failed. Call it while its exception is propagating."""
+    try:
+        error = sys.exc_info()[1]
+        if error is None:
+            return
+        code = getattr(error, 'code', None)
+        if not isinstance(code, str) or not code or not ERROR.fullmatch(code):
+            code = type(error).__name__
+        inc(ap, workspace_uuid, 'ugc.install.failure', type=content_type, source=source, transport=transport, err=code)
+    except Exception:
+        pass
+
+
 def observe_install(content_type, source):
     def decorate(fn):
         @functools.wraps(fn)
@@ -372,10 +441,12 @@ def observe_install(content_type, source):
             outcome = 'failed'
             resolved_source = install_source.get() or source
             unfilled = 'no'
+            transport = 'none'
             if content_type == 'mcp':
                 data = args[0] if args else kwargs.get('mcp_data', {})
                 resolved_source = 'community' if data.get('source') == 'community' else source
                 unfilled = 'yes' if data.get('required_inputs') else 'no'
+                transport = 'stdio' if (data.get('mode') or 'stdio') == 'stdio' else 'remote'
             try:
                 result = await fn(self, context, *args, **kwargs)
                 outcome = 'ok'
@@ -390,6 +461,10 @@ def observe_install(content_type, source):
                     outcome=outcome,
                     unfilled=unfilled,
                 )
+                if outcome == 'failed':
+                    install_failed(
+                        self.ap, getattr(context, 'workspace_uuid', None), content_type, resolved_source, transport
+                    )
 
         return observed
 

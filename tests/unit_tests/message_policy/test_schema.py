@@ -53,7 +53,7 @@ def test_split_moves_trigger_safety_and_general_output_only():
     assert policy['trigger']['access-control'] == LEGACY['trigger']['access-control']
     assert policy['safety']['content-filter'] == LEGACY['safety']['content-filter']
     assert policy['output'] == {
-        'long-text-processing': LEGACY['output']['long-text-processing'],
+        'message-conversion': LEGACY['output']['long-text-processing'],
         'force-delay': LEGACY['output']['force-delay'],
         'misc': {
             'exception-handling': 'show-error',
@@ -142,11 +142,17 @@ def test_neutral_policy_admits_everything_and_changes_nothing():
     neutral = schema.neutral_policy()
 
     assert neutral['trigger']['group-respond-rules']['enabled'] is False
-    assert neutral['trigger']['access-control'] == {'mode': 'blacklist', 'blacklist': [], 'whitelist': []}
+    assert neutral['trigger']['access-control'] == {
+        'mode': 'blacklist',
+        'blacklist': [],
+        'whitelist': [],
+        'blacklist-notes': [],
+        'whitelist-notes': [],
+    }
     assert neutral['trigger']['message-aggregation']['enabled'] is False
     assert neutral['safety']['content-filter']['check-sensitive-words'] is False
     assert neutral['safety']['rate-limit']['enabled'] is False
-    assert neutral['output']['long-text-processing']['strategy'] == 'none'
+    assert neutral['output']['message-conversion']['strategy'] == 'none'
     assert neutral['output']['force-delay'] == {'min': 0, 'max': 0}
     assert neutral['output']['misc']['at-sender'] is False
     assert neutral['output']['misc']['quote-origin'] is False
@@ -172,7 +178,12 @@ def test_default_policy_keeps_the_defaults_new_messaging_processors_used_to_get(
         'limitation': 60,
         'strategy': 'drop',
     }
-    assert default['output']['long-text-processing'] == {'threshold': 1000, 'strategy': 'none', 'font-path': ''}
+    assert default['output']['message-conversion'] == {
+        'threshold': 0,
+        'strategy': 'none',
+        'font-path': '',
+        'template': '',
+    }
     assert default['output']['misc']['at-sender'] is True
     assert default['output']['misc']['quote-origin'] is True
     assert default['output']['misc']['exception-handling'] == 'show-hint'
@@ -222,6 +233,39 @@ def test_validate_accepts_partial_policies_and_coerces_form_values():
     }
     assert schema.validate_policy(None) == {}
     assert schema.validate_policy(schema.default_policy()) == schema.default_policy()
+
+
+def test_access_notes_round_trip_and_route_overrides_do_not_change_rules():
+    bot = {
+        'trigger': {
+            'access-control': {
+                'mode': 'whitelist',
+                'whitelist': ['person_1'],
+                'whitelist-notes': [{'entry': 'person_1', 'note': 'Work account'}],
+            }
+        }
+    }
+    cleaned = schema.validate_policy(bot)
+    assert cleaned == bot
+    cleaned['trigger']['access-control']['whitelist-notes'][0]['note'] = 'changed'
+    assert bot['trigger']['access-control']['whitelist-notes'][0]['note'] == 'Work account'
+    resolved = schema.resolve_policy(bot, {'trigger': {'access-control': {'whitelist-notes': []}}})
+    assert resolved['trigger']['access-control']['whitelist'] == ['person_1']
+    assert resolved['trigger']['access-control']['whitelist-notes'] == []
+
+
+@pytest.mark.parametrize(
+    'notes',
+    [
+        {},
+        [{'entry': 'person_1'}],
+        [{'entry': 'person_1', 'note': 3}],
+        [{'entry': 'person_1', 'note': 'one'}, {'entry': 'person_1', 'note': 'two'}],
+    ],
+)
+def test_validate_rejects_invalid_access_notes(notes):
+    with pytest.raises(ValueError, match='whitelist-notes'):
+        schema.validate_policy({'trigger': {'access-control': {'whitelist-notes': notes}}})
 
 
 @pytest.mark.parametrize(

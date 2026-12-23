@@ -1,0 +1,20 @@
+# Where is LangBot data stored? Are chat logs private?
+
+> Self-hosted LangBot stores configs, chat history, and knowledge bases locally on your server or configured database. Telemetry is optional and never collects message bodies by default.
+
+When self-hosted, LangBot stores your configuration, conversation records, knowledge base files, and plugin data on your own machine or server—never uploading chat bodies to LangBot servers by default.
+
+## Where Data Lives
+- **Local storage & databases**: Self-hosted deployments keep state in the instance `data/` directory (SQLite and local vector stores by default) or in your own PostgreSQL, Qdrant, or Milvus instances.
+- **Model & platform traffic**: Messages are sent to the LLM provider and messaging platform you configure. For strict privacy, you can pair self-hosted LangBot with local models such as Ollama.
+
+## Telemetry Controls
+LangBot enables basic operational telemetry by default to monitor reliability (without collecting message bodies, prompts, or model replies). You can disable telemetry completely by setting `space.disable_telemetry: true` in your config.
+
+## Related Docs
+- Data Collection Policy
+- Configuration Settings
+
+## Related FAQs
+- What is the difference between LangBot Cloud and self-hosting?
+- How do I back up and migrate LangBot to a new server?

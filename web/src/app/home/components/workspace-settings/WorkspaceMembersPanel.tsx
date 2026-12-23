@@ -1,3 +1,4 @@
+import { spaceLink } from '@/lib/space-link';
 import { useCallback, useEffect, useState } from 'react';
 import { ArrowRight, Copy, Loader2, Trash2, UserPlus } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -43,6 +44,7 @@ import {
 } from '@/app/home/components/settings-dialog/panel-layout';
 import { useWorkspaceInfo } from './WorkspaceSettingsPanel';
 
+import { uiLocale } from '@/i18n/locale';
 const ASSIGNABLE_ROLES: Exclude<WorkspaceRole, 'owner'>[] = [
   'admin',
   'developer',
@@ -229,7 +231,10 @@ export default function WorkspaceMembersPanel({ active }: { active: boolean }) {
                     </p>
                     <Button size="sm" variant="outline" asChild>
                       <a
-                        href={`${systemInfo.cloud_service_url.replace(/\/+$/, '')}/cloud`}
+                        href={spaceLink(
+                          `${systemInfo.cloud_service_url.replace(/\/+$/, '')}/cloud`,
+                          'workspace_members',
+                        )}
                         target="_blank"
                         rel="noopener noreferrer"
                       >
@@ -419,7 +424,9 @@ export default function WorkspaceMembersPanel({ active }: { active: boolean }) {
                   <ItemDescription>
                     {t(`workspace.roles.${invitation.role}`)} ·{' '}
                     {t('workspace.expiresAt', {
-                      date: new Date(invitation.expires_at).toLocaleString(),
+                      date: new Date(invitation.expires_at).toLocaleString(
+                        uiLocale(),
+                      ),
                     })}
                   </ItemDescription>
                 </ItemContent>

@@ -16,9 +16,11 @@ from langbot.pkg.api.application.plugin_capabilities import (
     CAPABILITY_ACTIONS,
     CAPABILITY_PERMISSIONS,
     CONTEXT_ACTIONS,
+    COMPATIBILITY_DEFAULT_GRANTS,
     LEGACY_CAPABILITIES,
 )
 from langbot.pkg.api.application.plugin_permissions import (
+    auto_confirm_declared,
     change_permissions,
     describe_permissions,
     effective_grants,
@@ -237,7 +239,14 @@ async def test_marketplace_auto_confirmation_respects_member_ceiling(app):
 
 
 def test_capability_and_action_catalogs_are_complete():
-    assert set(get_args(Capability)) == set(CAPABILITY_PERMISSIONS) == set(CAPABILITY_ACTIONS) == LEGACY_CAPABILITIES
+    assert set(get_args(Capability)) == set(CAPABILITY_PERMISSIONS) == set(CAPABILITY_ACTIONS)
+    assert set(CAPABILITY_PERMISSIONS) - LEGACY_CAPABILITIES == {
+        'agent.context',
+        'agent.context.query',
+        'schedule.sandbox',
+        'schedule.plugin_tools',
+    }
+    assert not CAPABILITY_ACTIONS['agent.context']
     actions = [action.value for group in CAPABILITY_ACTIONS.values() for action in group]
     assert len(actions) == len(set(actions))
     assert not (set(actions) & CONTEXT_ACTIONS)
@@ -245,6 +254,36 @@ def test_capability_and_action_catalogs_are_complete():
         action.value for action in PluginToRuntimeAction if action is not PluginToRuntimeAction.REGISTER_PLUGIN
     } | ({operation.action for operation in EXECUTION_OPERATIONS} - BINARY_STORAGE_ACTIONS)
     assert ACTION_CAPABILITIES[PluginToRuntimeAction.CALL_TOOL.value] == 'plugin_tools'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('capability', ['schedule.sandbox', 'schedule.plugin_tools'])
+async def test_schedule_capability_only_delegates_to_the_agent(app, monkeypatch, capability):
+    from langbot.pkg.api.application import plugin_permissions
+
+    declared = {'capabilities': [capability]}
+    setting = installation(declared)
+    (item,) = describe_permissions(app, context(), setting)['permissions']
+    assert item['risk'] == 'dangerous' and not item['granted']
+    assert item['required_permissions'] == [Permission.RUNTIME_OPERATE]
+    assert not CAPABILITY_ACTIONS[capability]
+    if capability == 'schedule.plugin_tools':
+        assert item['opt_in'] is True
+    setting.permission_grants = declared
+    assert effective_grants(app, setting)['capabilities'] == [capability]
+
+    binding = SimpleNamespace(workspace_uuid='workspace', installation_uuid='install')
+    monkeypatch.setattr(plugin_permissions, 'load_installation', AsyncMock(return_value=setting))
+    app.tool_mgr = SimpleNamespace(
+        get_resolved_tool_catalog=AsyncMock(return_value=[dict(name='exec', source='builtin')])
+    )
+    app.plugin_connector._runtime_handler = lambda: SimpleNamespace(_execution_context=lambda value: value)
+    for action in (*CAPABILITY_ACTIONS['sandbox'], PluginToRuntimeAction.CALL_TOOL):
+        with pytest.raises(ApplicationAPIException) as error:
+            await plugin_permissions.authorize_action(
+                app, binding, action.value, {'tool_name': 'exec', 'run_id': 'run'}
+            )
+        assert error.value.error.details['denied_capabilities'] == ['sandbox']
 
 
 def test_missing_and_empty_declarations_are_distinct(app):
@@ -259,6 +298,63 @@ def test_missing_and_empty_declarations_are_distinct(app):
         'workspace_operations': [],
         'capabilities': [],
     }
+
+
+def test_public_catalog_excludes_private_operations_and_requires_concrete_grants(app):
+    operations = app.application_api._operations
+    operations['bot.delete'] = Operation(
+        'bot.delete', Permission.RESOURCE_MANAGE, AsyncMock(), Input, dict, side_effect=True
+    )
+    operations['bot.get'] = replace(operations['bot.get'], streaming=True)
+    operations['stats.basic'] = replace(operations['stats.basic'], principals=frozenset({PrincipalType.ACCOUNT}))
+    operations['schedule.self.get'] = Operation(
+        'schedule.self.get',
+        Permission.RESOURCE_VIEW,
+        AsyncMock(),
+        Input,
+        dict,
+        principals=frozenset({PrincipalType.PLUGIN}),
+    )
+    assert expand_declaration(app, {'workspace_operations': ['*']})['workspace_operations'] == [
+        'bot.delete',
+        'bot.list',
+    ]
+    for invalid in (['bot.*'], ['*', 'bot.list'], ['unknown.*']):
+        with pytest.raises(ApplicationAPIException):
+            expand_declaration(app, {'workspace_operations': invalid})
+
+
+@pytest.mark.asyncio
+async def test_quick_install_never_opts_in_to_team_memory(app):
+    selected = ['agent.context.query', 'schedule.plugin_tools', 'schedule.sandbox']
+    setting = installation({'capabilities': selected}, {}, enabled=False)
+    member = context()
+    result = await auto_confirm_declared(app, member, setting)
+    assert result['grants']['capabilities'] == ['schedule.sandbox']
+    await change_permissions(app, member, setting, workspace_operations=[], capabilities=selected, confirm=True)
+    result = await auto_confirm_declared(app, member, setting)
+    assert result['grants']['capabilities'] == selected
+
+
+@pytest.mark.asyncio
+async def test_catalog_auto_confirmation_preserves_only_selected_operations(app):
+    setting = installation({'workspace_operations': ['*'], 'capabilities': ['sandbox']}, {}, enabled=False)
+    member = context()
+    state = await auto_confirm_declared(app, member, setting)
+    assert state['grants'] == {'workspace_operations': [], 'capabilities': ['sandbox']}
+    assert all(row.get('opt_in', False) == (row['category'] == 'workspace_operations') for row in state['permissions'])
+    with pytest.raises(ApplicationAPIException):
+        await change_permissions(app, member, setting, workspace_operations=['*'], capabilities=[], confirm=True)
+    await change_permissions(
+        app, member, setting, workspace_operations=['bot.list'], capabilities=['sandbox'], confirm=True
+    )
+    app.application_api._operations['bot.delete'] = Operation(
+        'bot.delete', Permission.RESOURCE_MANAGE, AsyncMock(), Input, dict, side_effect=True
+    )
+    state = await auto_confirm_declared(app, member, setting)
+    assert state['grants']['workspace_operations'] == ['bot.list']
+    assert any(row['id'] == 'bot.delete' and not row['granted'] for row in state['permissions'])
+    assert not state['pending_confirmation']
 
 
 def test_wildcard_is_a_confirmation_time_snapshot(app):
@@ -346,6 +442,136 @@ async def test_api_key_can_confirm_an_empty_declaration(app):
         confirm=True,
     )
     assert result['enabled'] and not result['pending_confirmation']
+
+
+@pytest.mark.asyncio
+async def test_run_get_reads_only_live_enabled_flag_for_this_workspace(app):
+    import sqlalchemy as sa
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from langbot.pkg.api.application.plugin_permissions import authorize_action
+    from langbot.pkg.entity.persistence.plugin import PluginSetting
+
+    binding = SimpleNamespace(workspace_uuid='workspace', installation_uuid='install')
+    engine = create_async_engine('sqlite+aiosqlite:///:memory:')
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(PluginSetting.__table__.create)
+            await conn.execute(
+                sa.insert(PluginSetting).values(
+                    workspace_uuid='workspace', installation_uuid='install', plugin_author='author', plugin_name='name'
+                )
+            )
+            app.persistence_mgr.execute_async = AsyncMock(wraps=conn.execute)
+            await authorize_action(app, binding, PluginToRuntimeAction.RUN_GET.value, {})
+            statement = app.persistence_mgr.execute_async.await_args.args[0]
+            assert list(statement.selected_columns.keys()) == ['enabled']
+            await conn.execute(sa.update(PluginSetting).values(enabled=False))
+            with pytest.raises(ApplicationAPIException) as disabled:
+                await authorize_action(app, binding, PluginToRuntimeAction.RUN_GET.value, {})
+            assert disabled.value.error.status_code == 403
+            binding.workspace_uuid = 'other'
+            with pytest.raises(ApplicationAPIException) as missing:
+                await authorize_action(app, binding, PluginToRuntimeAction.RUN_GET.value, {})
+            assert missing.value.error.status_code == 404
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_run_get_coalesces_live_checks_without_reusing_revoked_access(app, monkeypatch):
+    import asyncio
+    from contextlib import asynccontextmanager
+
+    import sqlalchemy as sa
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from langbot.pkg.api.application.plugin_permissions import authorize_action
+    from langbot.pkg.entity.persistence.metadata import WorkspaceMetadata
+    from langbot.pkg.entity.persistence.plugin import PluginSetting
+    from langbot.pkg.operation_trace import service as trace
+    from langbot.pkg.persistence.mgr import PersistenceManager
+
+    engine = create_async_engine('sqlite+aiosqlite:///:memory:')
+    manager = app.persistence_mgr = PersistenceManager(app)
+    manager.db = SimpleNamespace(name='postgresql', get_engine=lambda: engine)
+    monkeypatch.setattr(trace, '_global_enabled', False)
+    service = trace.WorkspaceSettingsService(app)
+    tenant_uow = manager.tenant_uow
+
+    @asynccontextmanager
+    async def checkout(workspace):
+        # Yield during checkout as PostgreSQL does, then execute the real queries on SQLite.
+        await asyncio.sleep(0)
+        async with tenant_uow(workspace) as uow:
+            yield uow
+
+    async def check(installation_uuid):
+        binding = SimpleNamespace(workspace_uuid='ws', installation_uuid=installation_uuid)
+        async with manager.tenant_scope('ws'):
+            try:
+                await authorize_action(app, binding, PluginToRuntimeAction.RUN_GET.value, {})
+            except ApplicationAPIException as exc:
+                return exc.error.status_code
+            return 200
+
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(PluginSetting.__table__.create)
+            await conn.run_sync(WorkspaceMetadata.__table__.create)
+            await conn.execute(
+                sa.insert(PluginSetting),
+                [dict(workspace_uuid='ws', installation_uuid=k, plugin_author='a', plugin_name=k) for k in ('a', 'b')],
+            )
+        monkeypatch.setattr(engine.sync_engine.dialect, 'default_isolation_level', 'READ COMMITTED')
+        monkeypatch.setattr(manager, 'tenant_uow', checkout)
+        reads = []
+
+        @sa.event.listens_for(engine.sync_engine, 'before_cursor_execute')
+        def capture(conn, cursor, sql, params, ctx, many):
+            if sql.startswith('SELECT'):
+                reads.append(sql)
+
+        async def verify(expected, level):
+            reads.clear()
+            assert await asyncio.gather(check('a'), check('b'), check('missing')) == [expected, 200, 404]
+            assert len(reads) == 1
+            levels = await asyncio.gather(service.get_configured_level('ws'), service.get_configured_level('ws'))
+            assert levels == [level, level]
+            assert len(reads) == 2
+
+        await verify(200, trace.OPERATION_LEVEL_NONE)
+        async with engine.begin() as conn:
+            revoke = sa.update(PluginSetting).where(PluginSetting.installation_uuid == 'a').values(enabled=False)
+            await conn.execute(revoke)
+            await conn.execute(
+                sa.insert(WorkspaceMetadata).values(
+                    workspace_uuid='ws', key=trace.OPERATION_LEVEL_KEY, value=str(trace.OPERATION_LEVEL_READ)
+                )
+            )
+        await verify(403, trace.OPERATION_LEVEL_READ)
+
+        # Reuse the same query across differently sized batches and scopes.
+        key = trace.OPERATION_LEVEL_KEY
+        read = manager.read_workspace_metadata
+        level = str(trace.OPERATION_LEVEL_READ)
+        async with engine.begin() as conn:
+            await conn.execute(sa.insert(WorkspaceMetadata).values(workspace_uuid='other', key=key, value='other'))
+        reads.clear()
+        assert await asyncio.gather(read('ws', key), read('ws', 'missing')) == [level, None]
+        assert len(reads) == 1
+        assert await read('other', key) == 'other'
+        assert await read('ws', key) == level
+        async with manager.tenant_uow('ws') as uow:
+            # An active transaction must see its own uncommitted edit.
+            await uow.execute(
+                sa.update(WorkspaceMetadata)
+                .where(WorkspaceMetadata.workspace_uuid == 'ws', WorkspaceMetadata.key == key)
+                .values(value='new')
+            )
+            assert await read('ws', key) == 'new'
+    finally:
+        await engine.dispose()
 
 
 @pytest.mark.asyncio
@@ -508,3 +734,30 @@ async def test_websocket_proxy_bot_still_requires_the_send_capability(app, monke
             app, binding, PluginToRuntimeAction.SEND_MESSAGE.value, {'bot_uuid': 'websocket-proxy-bot'}
         )
     assert error.value.error.details['denied_capabilities'] == ['bot.message.send']
+
+
+def test_every_capability_is_plugin_native_or_a_workspace_alias():
+    from langbot.pkg.api.application.plugin_capabilities import (
+        PLUGIN_NATIVE_CAPABILITIES,
+        WORKSPACE_ALIAS_CAPABILITIES,
+    )
+
+    aliases = set(WORKSPACE_ALIAS_CAPABILITIES)
+    assert not PLUGIN_NATIVE_CAPABILITIES & aliases
+    assert PLUGIN_NATIVE_CAPABILITIES | aliases == set(CAPABILITY_PERMISSIONS)
+    assert LEGACY_CAPABILITIES is COMPATIBILITY_DEFAULT_GRANTS
+
+
+@pytest.mark.asyncio
+async def test_denied_capability_is_named_in_message(app, monkeypatch):
+    # Runner failures only surface the message, so it must say what to grant.
+    from langbot.pkg.api.application import plugin_permissions
+
+    binding = SimpleNamespace(workspace_uuid='workspace', installation_uuid='install')
+    setting = installation({'workspace_operations': [], 'capabilities': ['bot.read']}, {'capabilities': ['bot.read']})
+    monkeypatch.setattr(plugin_permissions, 'load_installation', AsyncMock(return_value=setting))
+    with pytest.raises(ApplicationAPIException) as error:
+        await plugin_permissions.authorize_action(app, binding, PluginToRuntimeAction.INVOKE_LLM.value, {})
+    assert error.value.error.code == 'permission_denied'
+    assert error.value.error.message.startswith('Plugin capability has not been granted: models.invoke.')
+    assert 'Plugin permissions' in error.value.error.message

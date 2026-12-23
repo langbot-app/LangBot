@@ -43,6 +43,7 @@ RuntimeBot._begin_message
 
 - `*MessageReceived` fires once, at the bot entry, before group response rules, including for messages a route rule discards and for every raw message when aggregation is on. Queries that enter a pipeline directly (`pipeline.run`, adapter-enqueued queries) fire it in the pipeline fallback; `_message_received_dispatched` prevents a second dispatch.
 - Commands match "prefix + registered command name" before route rules, use the policy of the route the message would otherwise match (bot default when none), and do not aggregate. In groups the policy's group respond rules are skipped when `command_settings.group_bypass_respond_rules` is on; unregistered `/xxx` still meets them. Hooks and commands share the entry Query, so `reply()`, `get_bot_uuid()` and query variables work.
+- A Command with `spec.runner` enters the effective list only for a Chat or Agent route selecting the available Runner with the same plugin owner and local name. Resolve once per command lookup in the current Workspace. Filter before name precedence so inactive components cannot shadow another plugin. Preview uses the same selected route. A route-free legacy pipeline call cannot invoke scoped handlers. Platform menu sync has no message route and omits them.
 - Enabled system names and aliases take precedence over plugin names. Permission is checked against the sender (`person_<id>`), including in groups. A silent denial ends the primary route without a reply; processor subscriptions still receive the event. Notice mode replies without executing the command. `/help` uses the same winner and permission checks.
 - `*NormalMessageReceived` and `NormalMessageResponded` run in the Chat stage chain as before and around Agent dispatch. `PromptPreProcessing` is Chat-only. On streaming replies `NormalMessageResponded` is a notification only.
 - Platform notifications (`MessageDeleted`, `GroupMemberJoined`, ... via `_eba_event_to_plugin_event`) go to enabled plugins, observe only. Producing adapters: `dev-docs/event-based-agents/adapters/00-index.md`.
@@ -53,6 +54,18 @@ RuntimeBot._begin_message
 - The Chat extension list only authorizes AI-callable tools. Exception: queries without a bot policy (debug chat, `pipeline.run`) bind the neutral policy and use the Chat's plugin list for hooks, as before.
 - Command processors (`command_settings.processors`) only carry per-bot command configuration; the WebUI edits them as **Command settings** on a plugin's row in the bot's Plugins tab. An enabled plugin without a processor uses default config; a legacy processor bound with `enabled: false` still disables that plugin's commands. When plugins share a command name, the order of the effective plugin list (the same order hooks are dispatched in) decides the winner; with `enable_all` the Runtime's command list order applies. The WebUI keeps `plugins` sorted in list order when it writes a selection.
 - `GET /api/v1/platform/bots/<uuid>/plugin-registrations[?route_id=&include_disabled=1]` / MCP `list_bot_plugin_registrations` return each plugin's commands, events and `event_processors` (hook → `messaging` / `agent` / `command`).
+
+## Optional Runner session commands
+
+For a private message, the selected Chat or Agent binding contributes the commands declared in its Runner manifest only for an explicitly configured sender. Bot plugin selection, command priority, permissions and admission still apply. Discovery and preview inspect declarations only. Help also queries the selected model's settings. Session controls are local to the matched route and never published as global platform commands.
+
+One lookup resolves the selected Runner for both scoped Commands and session controls. Preview, help and execution apply the same priority and permission rules. Denial never promotes a lower-priority handler. The SDK rejects a plugin that declares the same session operation as a Command for the same Runner or with no Runner scope. If an older runtime supplies both, the session handler takes precedence for an eligible caller.
+
+Ordinary Commands receive `ExecuteContext`. Session controls use `Runner.manage_session()` on the trusted binding. The SDK defines the setting keys. Help and validation intersect declared commands with the selected model's `describe` response. Provider-specific translations and readback stay in the Runner.
+
+The host derives actor, bot, workspace and conversation from the same entry query or platform event as the next turn. It sends `RunnerContext.session_control` over the existing invocation transport with no tools and a conversation-only snapshot. The Runner validates access and returns a typed reply. The host persists a selection and its references in one transaction before replying. The ordinary turn reads that same conversation state. The host never interprets vendor thread IDs.
+
+Opted-in bindings use exclusive admission per stable chat, workspace, bot, binding, Runner and thread in one host process. Overlapping inputs receive a busy reply. Steering remains available to other bindings. This is intended for a dedicated host and provides no distributed coordination across workers. Concurrent external clients must still be handled by each Runner.
 
 ## SDK and compatibility
 

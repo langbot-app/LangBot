@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime
 import pathlib
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -13,6 +14,7 @@ from langbot.pkg.platform.adapters.slack.errors import NotSupportedError
 from langbot.pkg.platform.adapters.slack.event_converter import SlackEventConverter
 from langbot.pkg.platform.adapters.slack.message_converter import SlackMessageConverter
 from langbot.pkg.platform.adapters.slack.platform_api import PLATFORM_API_MAP
+from langbot.pkg.platform.botmgr import RuntimeBot
 from langbot_plugin.api.definition.abstract.platform.event_logger import AbstractEventLogger
 from langbot_plugin.api.entities.builtin.platform import entities as platform_entities
 from langbot_plugin.api.entities.builtin.platform import events as platform_events
@@ -209,6 +211,7 @@ async def test_inbound_thread_quote(thread_ts):
     if thread_ts:
         native['event']['thread_ts'] = thread_ts
     event = await SlackEventConverter().target2yiri(native)
+    assert event.thread_id == thread_ts
     quotes = [part for part in event.message_chain if isinstance(part, platform_message.Quote)]
     if thread_ts and thread_ts != native.message_id:
         assert len(quotes) == 1
@@ -218,6 +221,24 @@ async def test_inbound_thread_quote(thread_ts):
         assert event.message_chain[-1] is quotes[0]
     else:
         assert quotes == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('thread_ts', [None, '', '1710003600.000001'])
+async def test_private_thread_metadata_preserves_runner_conversation(thread_ts):
+    bot = object.__new__(RuntimeBot)
+    bot.bot_entity = SimpleNamespace(uuid='slack-test')
+    adapter = make_adapter()
+    native = slack_event('im', channel_id='D-1')
+    if thread_ts is not None:
+        native['event']['thread_ts'] = thread_ts
+
+    event = await adapter.event_converter.target2yiri(native)
+    assert event.thread_id == (thread_ts or None)
+    envelope = bot._eba_event_to_agent_envelope(event, adapter)
+    assert envelope.data.get('thread_id') == event.thread_id
+    assert envelope.conversation_id == 'person_U-1'
+    assert envelope.thread_id is None
 
 
 @pytest.mark.asyncio

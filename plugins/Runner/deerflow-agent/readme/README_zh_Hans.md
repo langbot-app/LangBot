@@ -8,6 +8,12 @@
 
 DeerFlow Agent 将 DeerFlow LangGraph HTTP API 接入 LangBot 运行器。插件负责创建或恢复 LangGraph thread、发送运行请求、解析 SSE 事件，并把结果转换为 LangBot 流式消息和状态更新。
 
+## 聊天中的文件收发
+
+LangBot 把本条消息获准读取的附件原件上传到 DeerFlow 当前线程，并把上传接口返回的虚拟路径交给 Agent。回传文件时，Agent 需要对 `/mnt/user-data/outputs/` 下的文件调用 `present_files`。Runner 只处理本轮工具成功执行时明确展示的文件。
+
+Host 授予本轮文件交付权限时，回传默认开启。设置 `output-files-enabled: false` 可单独关闭回传，输入附件仍可处理。文件收发需要相应版本的 SDK 和上游服务支持。
+
 ## 运行器 ID
 
 `plugin:langbot-team/DeerFlowAgent/default`

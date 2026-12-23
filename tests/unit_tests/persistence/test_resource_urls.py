@@ -113,7 +113,12 @@ async def test_sqlite_agent_writes_continue_during_image_refresh(tmp_path, waiti
         await engine.dispose()
 
 
-@pytest.fixture(params=['sqlite', 'postgresql'])
+@pytest.fixture(
+    params=[
+        'sqlite',
+        pytest.param('postgresql', marks=[pytest.mark.daily_postgres, pytest.mark.contract('url_catalog')]),
+    ]
+)
 async def database(tmp_path, request):
     admin = None
     schema = None
@@ -348,9 +353,8 @@ async def test_distinct_urls_can_converge_concurrently(database):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('converge', [False, True])
+@pytest.mark.parametrize('database', ['sqlite'], indirect=True)
 async def test_sqlite_refresh_preserves_another_engines_newer_result(database, converge):
-    if database.dialect.name != 'sqlite':
-        pytest.skip('SQLite releases the transaction during upstream calls')
     async with database.begin() as db:
         await append(db, 'a')
         if converge:
@@ -396,9 +400,8 @@ async def test_sqlite_refresh_preserves_another_engines_newer_result(database, c
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('database', ['sqlite'], indirect=True)
 async def test_sqlite_cancelled_refresh_releases_writer_and_refresh_lock(database):
-    if database.dialect.name != 'sqlite':
-        pytest.skip('SQLite refresh serialization is per engine')
     entered = asyncio.Event()
 
     async def action(name, **params):

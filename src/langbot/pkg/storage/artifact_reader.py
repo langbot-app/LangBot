@@ -13,6 +13,8 @@ from .artifacts import ArtifactError, MAX_ARTIFACT_BYTES
 
 
 MAX_TEXT_CHARS = 16384
+_CONTROL_CHAR = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]')
+_SCAN_WINDOW = 65536
 MAX_PDF_PAGES = 10
 MAX_PDF_EXTRACTED_CHARS = 1024 * 1024
 MAX_PDF_STREAM_BYTES = 2 * 1024 * 1024
@@ -43,23 +45,23 @@ def _slice(text: str, offset: int, max_chars: int) -> dict:
     }
 
 
-def _parse_pdf(content: bytes, page_start: int, page_end: int | None, *, extract_text: bool) -> tuple[str, dict]:
-    from pypdf import PdfReader, apply_configuration
-    from pypdf.errors import PdfReadError
+def pdf_read_limits(*, stream_bytes: int = MAX_PDF_STREAM_BYTES):
+    """Keep text and embedded-image readers on the same bounded PDF decoder."""
+    from pypdf import apply_configuration
 
     # pypdf's ContextVar scopes decoding and parsing budgets to this read, including nested forms.
-    with apply_configuration(
-        maximum_declared_stream_length=MAX_PDF_STREAM_BYTES,
-        array_based_stream_maximum_output_length=MAX_PDF_STREAM_BYTES,
+    return apply_configuration(
+        maximum_declared_stream_length=stream_bytes,
+        array_based_stream_maximum_output_length=stream_bytes,
         array_maximum_element_count=10000,
         dictionary_maximum_element_count=10000,
-        zlib_maximum_output_length=MAX_PDF_STREAM_BYTES,
-        lzw_maximum_output_length=MAX_PDF_STREAM_BYTES,
-        run_length_maximum_output_length=MAX_PDF_STREAM_BYTES,
-        brotli_maximum_output_length=MAX_PDF_STREAM_BYTES,
-        jbig2_maximum_output_length=MAX_PDF_STREAM_BYTES,
-        image_maximum_buffer_size=MAX_PDF_STREAM_BYTES,
-        stream_decoding_work_maximum_length=4 * MAX_PDF_STREAM_BYTES,
+        zlib_maximum_output_length=stream_bytes,
+        lzw_maximum_output_length=stream_bytes,
+        run_length_maximum_output_length=stream_bytes,
+        brotli_maximum_output_length=stream_bytes,
+        jbig2_maximum_output_length=stream_bytes,
+        image_maximum_buffer_size=stream_bytes,
+        stream_decoding_work_maximum_length=4 * stream_bytes,
         stream_parsing_work_maximum_count=100000,
         stream_filters_maximum_length=8,
         flate_maximum_columns=10000,
@@ -69,7 +71,14 @@ def _parse_pdf(content: bytes, page_start: int, page_end: int | None, *, extract
         xform_maximum_invocations_per_extraction=100,
         jbig2dec_binary=None,
         disable_legacy_handling=True,
-    ):
+    )
+
+
+def _parse_pdf(content: bytes, page_start: int, page_end: int | None, *, extract_text: bool) -> tuple[str, dict]:
+    from pypdf import PdfReader
+    from pypdf.errors import PdfReadError
+
+    with pdf_read_limits():
         reader = PdfReader(io.BytesIO(content), strict=True)
         if reader.is_encrypted:
             raise PdfReadError('Encrypted PDF')
@@ -158,6 +167,10 @@ async def read_artifact_content(
         type(page_end) is not int or page_end < page_start or page_end - page_start >= MAX_PDF_PAGES
     ):
         raise ValueError('PDF page range must contain between 1 and 10 pages')
+    return await asyncio.to_thread(_read_content, content, metadata, mode, offset, max_chars, page_start, page_end)
+
+
+def _read_content(content, metadata, mode, offset, max_chars, page_start, page_end):
     mime_type = metadata.get('mime_type') or 'application/octet-stream'
     is_pdf = content.lstrip(b'\r\n\t ').startswith(b'%PDF-')
     if mode == 'pages':
@@ -182,7 +195,7 @@ async def read_artifact_content(
         if mode == 'native':
             if offset or page_start != 1 or page_end is not None:
                 raise ValueError('Native PDF mode reads the complete document, without text offsets or page ranges')
-            await asyncio.to_thread(_read_pdf, content, page_start, page_end, extract_text=False)
+            _read_pdf(content, page_start, page_end, extract_text=False)
             return _text_result(metadata, 'native') + [
                 {
                     'type': 'file_base64',
@@ -190,7 +203,7 @@ async def read_artifact_content(
                     'file_base64': 'data:application/pdf;base64,' + base64.b64encode(content).decode('ascii'),
                 }
             ]
-        text, pages = await asyncio.to_thread(_read_pdf, content, page_start, page_end)
+        text, pages = _read_pdf(content, page_start, page_end)
         return _text_result(metadata, 'text', **pages, **_slice(text, offset, max_chars))
     if mode == 'native' or image_mime:
         raise _unsupported('This file type cannot be read by the model. Download the original file instead.')
@@ -200,6 +213,8 @@ async def read_artifact_content(
         text = content.decode('utf-8')
     except UnicodeDecodeError as exc:
         raise _unsupported('This file type cannot be read by the model. Download the original file instead.') from exc
-    if re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]', text):
-        raise _unsupported('This file type cannot be read by the model. Download the original file instead.')
+    # Bound each regex search so the worker can release the GIL between windows.
+    for start in range(0, len(text), _SCAN_WINDOW):
+        if _CONTROL_CHAR.search(text, start, start + _SCAN_WINDOW):
+            raise _unsupported('This file type cannot be read by the model. Download the original file instead.')
     return _text_result(metadata, 'text', **_slice(text, offset, max_chars))

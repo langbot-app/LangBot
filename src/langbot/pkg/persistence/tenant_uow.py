@@ -13,13 +13,16 @@ import typing
 import sqlalchemy
 import sqlalchemy.ext.asyncio as sqlalchemy_asyncio
 import sqlalchemy.orm as sqlalchemy_orm
+from sqlalchemy.dialects.postgresql import TSVECTOR, websearch_to_tsquery
 from sqlalchemy.dialects.postgresql.dml import OnConflictDoNothing as PostgreSQLOnConflictDoNothing
 from sqlalchemy.dialects.postgresql.dml import OnConflictDoUpdate as PostgreSQLOnConflictDoUpdate
 from sqlalchemy.dialects.sqlite.dml import OnConflictDoNothing as SQLiteOnConflictDoNothing
 from sqlalchemy.dialects.sqlite.dml import OnConflictDoUpdate as SQLiteOnConflictDoUpdate
 
+from ..utils import perf
 from .write_admission import commit_write, is_independent_write_connection
 from .media import MediaReferenceText, MediaReferenceJSON
+from .sqlite_artifact_blob import insert_sqlite_artifact_content, supports_incremental_blob
 
 
 TENANT_SETTING = 'langbot.workspace_uuid'
@@ -30,6 +33,7 @@ INSTANCE_SETTING = 'langbot.instance_uuid'
 IDENTITY_DIGEST_SETTING = 'langbot.identity_digest'
 DIRECTORY_INSTANCE_SETTING = 'langbot.directory_instance_uuid'
 PUBLIC_MEDIA_KEY_SETTING = 'langbot.public_media_key'
+PUSH_TOKEN_SETTING = 'langbot.push_token'
 
 TENANT_POLICY_NAME = 'langbot_workspace_isolation'
 LOCAL_DIRECTORY_WRITE_POLICY_NAME = 'langbot_workspace_local_directory_write'
@@ -85,7 +89,11 @@ TENANT_TABLE_COLUMNS: dict[str, str] = {
     'knowledge_bases': 'workspace_uuid',
     'knowledge_base_files': 'workspace_uuid',
     'knowledge_base_chunks': 'workspace_uuid',
+    'knowledge_file_versions': 'workspace_uuid',
+    'knowledge_documents': 'workspace_uuid',
+    'knowledge_text_chunks': 'workspace_uuid',
     'webhooks': 'workspace_uuid',
+    'session_push_webhooks': 'workspace_uuid',
     'monitoring_messages': 'workspace_uuid',
     'monitoring_llm_calls': 'workspace_uuid',
     'monitoring_tool_calls': 'workspace_uuid',
@@ -134,6 +142,7 @@ class PersistenceScopeKind(enum.StrEnum):
     IDENTITY_DISCOVERY = 'identity_discovery'
     DIRECTORY_PROJECTION = 'directory_projection'
     PUBLIC_MEDIA = 'public_media'
+    PUSH_TOKEN = 'push_token'
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -184,6 +193,13 @@ class PersistenceScope:
         )
 
     @classmethod
+    def push_token(cls, token: str) -> PersistenceScope:
+        return cls(
+            PersistenceScopeKind.PUSH_TOKEN,
+            ((TENANT_SETTING, ''), (PUSH_TOKEN_SETTING, cls._normalize(token, 'push token'))),
+        )
+
+    @classmethod
     def _one(cls, kind: PersistenceScopeKind, setting: str, value: str) -> PersistenceScope:
         return cls(kind, ((setting, cls._normalize(value, kind.value)),))
 
@@ -225,6 +241,7 @@ class ActiveScopedTransaction:
     rollback_only: bool = False
     rollback_only_cause: BaseException | None = None
     after_commit_waiters: list[asyncio.Future[None]] = dataclasses.field(default_factory=list)
+    sqlite_commit_checkout: int | None = None
 
     def mark_rollback_only(self, cause: BaseException | None = None) -> None:
         """Remember that this transaction must never release commit-gated work."""
@@ -257,9 +274,10 @@ _ALLOWED_SCOPED_BUILTIN_FUNCTION_TYPES = {
     'max': sqlalchemy.sql.functions.max,
     'now': sqlalchemy.sql.functions.now,
     'sum': sqlalchemy.sql.functions.sum,
+    'websearch_to_tsquery': websearch_to_tsquery,
 }
 _ALLOWED_SCOPED_GENERIC_FUNCTIONS = frozenset(
-    {'date_trunc', 'length', 'nullif', 'row_number', 'strftime', 'substr', 'trim'}
+    {'date_trunc', 'length', 'nullif', 'row_number', 'strftime', 'substr', 'trim', 'ts_rank'}
 )
 _ALLOWED_SCOPED_CUSTOM_OPERATORS = frozenset({'<=>'})
 _ALLOWED_SCOPED_STATEMENT_TYPES = (
@@ -606,7 +624,14 @@ def _validate_scoped_statement_call(args: tuple[typing.Any, ...], kwargs: dict[s
             if not (
                 isinstance(element, sqlalchemy.sql.elements.BinaryExpression)
                 and operator_attribute == 'operator'
-                and operator_name in _ALLOWED_SCOPED_CUSTOM_OPERATORS
+                and (
+                    operator_name in _ALLOWED_SCOPED_CUSTOM_OPERATORS
+                    or (
+                        operator_name == '@@'
+                        and type(element.left.type) is TSVECTOR
+                        and type(element.right) is websearch_to_tsquery
+                    )
+                )
             ):
                 raise ScopedSessionTransactionError(
                     f'TenantUnitOfWork does not allow custom SQL operator {operator_name!r}'
@@ -975,6 +1000,11 @@ class TenantScopedAsyncSession(sqlalchemy_asyncio.AsyncSession):
             # can still hold PENDING/RESERVED locks. Session.close()/rollback()
             # alone can then return that poisoned connection to the pool.
             connection = await super().connection()
+            # A scoped Session cannot expose the driver or queue concurrent
+            # work. Only its own checkout is known to be idle after COMMIT.
+            state = _DATABASE_OPERATION_TRANSACTION.get()
+            if connection.dialect.name == 'sqlite' and state is not None:
+                state.sqlite_commit_checkout = id(connection.sync_connection.connection.dbapi_connection)
             try:
                 await commit_write(transaction)
             except BaseException as exc:
@@ -994,6 +1024,9 @@ class TenantScopedAsyncSession(sqlalchemy_asyncio.AsyncSession):
                 except BaseException as cleanup_error:
                     exc.add_note(f'Failed to invalidate transaction connection: {cleanup_error!r}')
                 raise
+            finally:
+                if state is not None:
+                    state.sqlite_commit_checkout = None
         finally:
             self._exit_internal_access()
 
@@ -1026,17 +1059,42 @@ class TenantScopedAsyncSession(sqlalchemy_asyncio.AsyncSession):
             IDENTITY_DIGEST_SETTING,
             DIRECTORY_INSTANCE_SETTING,
             PUBLIC_MEDIA_KEY_SETTING,
+            PUSH_TOKEN_SETTING,
         }:
             self._reject_transaction_escape('unknown tenant scope configuration')
         self._require_owner_task()
         self._enter_internal_access()
         try:
-            await super().execute(
+            # Give the OSS begin listener the scope of this checkout, never the pooled connection.
+            options = {'langbot_explicit_workspace': setting_value} if setting_name == TENANT_SETTING else None
+            # Includes checkout and any ping on first use. A second setting can reuse the connection.
+            with perf.span('db.scope_connection'):
+                connection = await super().connection(execution_options=options)
+            await connection.execute(
                 sqlalchemy.text('SELECT set_config(:setting_name, :setting_value, true)'),
                 {'setting_name': setting_name, 'setting_value': setting_value},
             )
         finally:
             self._exit_internal_access()
+
+    async def _insert_sqlite_artifact_content(
+        self, capability: object, ref: str, artifact_id: str, size: int, digest: str, stream: typing.BinaryIO
+    ) -> None:
+        self._require_control_capability(capability, 'SQLite Artifact upload')
+        self._require_owner_task()
+        state = object.__getattribute__(self, '_langbot_guard_state').transaction_state
+        if state is None or state.scope.kind != PersistenceScopeKind.WORKSPACE:
+            raise TenantScopeRequiredError('SQLite Artifact uploads require an active Workspace transaction')
+        if not supports_incremental_blob(state.engine):
+            raise ValueError('SQLite Artifact uploads require incremental BLOB support')
+        self._enter_internal_access()
+        try:
+            await super().flush()
+            connection = await super().connection()
+        finally:
+            self._exit_internal_access()
+        workspace = dict(state.scope.settings)[TENANT_SETTING]
+        await insert_sqlite_artifact_content(connection, workspace, ref, artifact_id, size, digest, stream)
 
     async def execute_on_transaction_connection(
         self,
@@ -1224,6 +1282,15 @@ _DATABASE_OPERATION_TRANSACTION: contextvars.ContextVar[ActiveScopedTransaction 
 )
 
 
+def is_sqlite_uow_commit(dbapi_connection: object) -> bool:
+    state = _DATABASE_OPERATION_TRANSACTION.get()
+    return (
+        state is not None
+        and state.owner_task is asyncio.current_task()
+        and state.sqlite_commit_checkout == id(dbapi_connection)
+    )
+
+
 def _mark_current_transaction_rollback_only(exception_context: typing.Any) -> None:
     state = _DATABASE_OPERATION_TRANSACTION.get()
     if state is None:
@@ -1238,6 +1305,21 @@ def _mark_current_transaction_rollback_only(exception_context: typing.Any) -> No
         return
     cause = exception_context.sqlalchemy_exception or exception_context.original_exception
     state.mark_rollback_only(cause)
+    if (
+        isinstance(exception_context.original_exception, asyncio.CancelledError)
+        and exception_context.execution_context is not None
+        and exception_context.is_disconnect
+        and exception_context.connection is not None
+        and state.engine.dialect.name == 'sqlite'
+        and state.engine.dialect.driver == 'aiosqlite'
+    ):
+        # SQLite may defer close until a live cursor is finalized. Roll back
+        # behind any queued work before SQLAlchemy discards the connection.
+        # Reusing it can retain a cancelled SELECT's read snapshot.
+        try:
+            exception_context.connection.connection.dbapi_connection.rollback()
+        except BaseException as cleanup_error:
+            cause.add_note(f'Failed to roll back cancelled statement: {cleanup_error!r}')
 
 
 def _install_rollback_only_error_listener(engine: sqlalchemy_asyncio.AsyncEngine) -> None:
@@ -1568,6 +1650,19 @@ class TenantUnitOfWork:
         session = self.session
         try:
             return await session.execute(*args, **kwargs)
+        except BaseException as exc:
+            self._mark_rollback_only(exc)
+            raise
+
+    async def insert_sqlite_artifact_content(
+        self, *, ref: str, artifact_id: str, size: int, digest: str, stream: typing.BinaryIO
+    ) -> None:
+        """Reserve and fill one immutable upload in the current Workspace transaction."""
+        session = typing.cast(TenantScopedAsyncSession, self.session)
+        try:
+            await session._insert_sqlite_artifact_content(
+                _UOW_SESSION_CONTROL_CAPABILITY, ref, artifact_id, size, digest, stream
+            )
         except BaseException as exc:
             self._mark_rollback_only(exc)
             raise

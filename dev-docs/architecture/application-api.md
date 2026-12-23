@@ -23,10 +23,11 @@ bases and plugin binding. Both use assistant exposure.
 ## HTTP operation transport
 
 `OperationsRouterGroup` exposes `/api/v1/operations` with `USER_TOKEN_OR_API_KEY`
-authentication. Catalog and individual-description GETs use `operation_catalog()`,
-filter principal constraints and effective permissions with `authz.has_permission`,
-and omit `exposure: none`. Discovery is not the authorization boundary: explicit
-POSTs may invoke known IDs, including streaming operations omitted from discovery.
+authentication. Only the catalog GET uses `operation_catalog()`. An individual
+GET uses `lookup_operation()` and builds schemas for the selected operation.
+Both apply principal and permission filters and omit `exposure: none`.
+POSTs look up the requested ID without generating catalog schemas. They can
+invoke known IDs, including streaming operations omitted from discovery.
 `execute()` and `stream()` enforce their existing principal, permission, input,
 placement and audit rules. No operation handlers are duplicated in the transport.
 
@@ -37,6 +38,13 @@ Application errors preserve status, code, message and details. Streams serialize
 each validated result as an SSE data frame, terminate with `done` on success or
 `error` with `{code,msg}` on failure, and close the application iterator on disconnect.
 Wrong execution modes fail with HTTP 400 before streaming starts.
+
+Local Chroma and SeekDB embeddings use the validated model's Workspace for
+admission. Both requesters propagate `BlockingWorkCapacityError` so the application
+error mapper can return HTTP 429 (`blocking_work_capacity_exceeded`). Cancelling
+the caller records one embedding error and propagates cancellation immediately.
+The worker skips cancelled queued calls and finishes any inference already
+running. Capacity is released when the worker drains each item.
 
 The `operation.binary_base64` capability advertises recursive binary output
 encoding: HTTP results and SSE events encode `bytes` and `bytearray` as standard
@@ -53,9 +61,40 @@ Application audit records retain the confirming `api_key_uuid`.
 See the public Service API overview in `docs/en/tags/readme.mdx` for requests,
 response formats, SSE handling and capability negotiation.
 
+## Where to put operation policy
+
+When adding an operation, start with its registration. The dispatcher owns the
+order of execution, tenant scope, authorization and audit completion. Use the
+operation ID for lookup and trace identity. Keep decisions that depend on a
+particular operation out of the dispatch loop.
+
+* Use registration metadata for a policy shared by several operations.
+  Workspace operations default to framework audit. Set `success_audit='handler'`
+  only when the handler owns the decision to record a successful change. For
+  example, saving unchanged governance settings produces no change event.
+  Denials, failures and cancellations still go through the framework.
+* Use a dedicated input contract or result adapter for a different payload
+  shape. For example, the Pipeline write adapter reports ignored configuration
+  keys. A service exposing `include_secret` must declare its required permission.
+* Keep the authority for a call in trusted Host code. `authorization_order`
+  determines which denial is reported when multiple checks would fail.
+  Persistent run recovery requires explicit opt-in and the same Workspace
+  and installation checks. These choices stay out of the wire schemas.
+* Wire dependencies between layers at startup. The Box executor takes a
+  delivery interface, and Core supplies the platform implementation. A
+  dynamic import or a lookup through `ap` still creates a dependency.
+
+The lint job checks literal dynamic imports and direct operation-name branches
+in the shared dispatchers. It cannot infer every runtime dependency. Review
+changes to registration and test both the intended behavior and a control
+operation that keeps the default. For audit changes, also check persisted
+records over HTTP with the `p0_permissions` suite.
+
 ## Workspace operations
 
-Workspace sandbox reset is `workspace.sandbox.reset`, available to members, API keys and support administrators with `workspace.update` through `DELETE /api/v1/workspaces/current/sandbox`. It atomically removes this Workspace's backend, private E2B configuration and limit overrides. Repeated reset is supported. In-flight tasks retain their snapshots. The operation has `exposure='none'`, so MCP, Workspace assistant and plugin tools do not acquire it. The SDK proxy catalog is unchanged. `lbctl` requires `workspace.view` for its independent readback.
+The `workspace.sandbox.update`, `.check` and `.test` operations accept an optional `e2b_source` through HTTP and MCP. Use `platform` without a draft for the managed sandbox, or `workspace` with a draft or saved BYO credentials. Selecting the platform keeps saved workspace credentials. Both platform checks are read-only. Only a workspace connection test can create a temporary sandbox. The settings response exposes pricing and availability in `platform_sandbox` without returning platform endpoints or keys.
+
+Workspace sandbox reset is `workspace.sandbox.reset`, available to members, API keys and support administrators with `workspace.update` through `DELETE /api/v1/workspaces/current/sandbox`. It atomically removes this Workspace's backend, credential source, private E2B configuration and limit overrides. Repeated reset is supported. In-flight tasks retain their snapshots. The operation has `exposure='none'`, so MCP, Workspace assistant and plugin tools do not acquire it. The SDK proxy catalog is unchanged. `lbctl` requires `workspace.view` for its independent readback.
 
 The CLI capability response also advertises the existing `plugin.permissions.get` operation. Permission approval continues to use the existing account-only confirmation path. `lbctl` reads requested/effective permissions and directs the user to the WebUI extensions page in the selected Workspace.
 
@@ -120,6 +159,13 @@ converted into success, and writes are never automatically retried. Pipeline
 run timeouts retain the existing `unknown` outcome: a timeout does not establish
 that execution failed or was rolled back.
 
+Revision `0071_operation_log_unknown` accepts this outcome in the audit table.
+Run the Cloud release migration before starting the updated runtime. SQLite
+upgrades rebuild the log table, so allow space for the copy. Downgrade to
+`0070` requires that no `unknown` rows remain. Changing a stored outcome
+would invalidate its audit hash. A migration cannot recover earlier dropped
+events.
+
 Streaming scopes live in isolated producer tasks with bounded queues. Closing
 an Agent debug stream cancels its execution. Management-assistant streaming
 retains its existing detached-run behavior; use the explicit stop operation to
@@ -151,6 +197,32 @@ Workspace and plugin. Arguments cannot override the run ID or fall back to the
 legacy plugin path by omitting it. Plugin-only operations remain explicit and
 cannot be called with a run-bound context. Stream isolation also prevents one
 consumer's context from escaping into another consumer's task.
+
+An `ExecutionOperation` can opt into `shared_admission=True` when its placement
+and grant checks can share a short tenant transaction. The transaction closes
+before the handler runs. Run-bound calls and calls with an audit correlation
+keep separate checks. If the caller already owns a tenant transaction, admission
+uses the existing session without nesting a unit of work. A permission denial
+that the caller handles must not force a rollback of unrelated writes. This
+internal setting stays out of the public catalog.
+
+### LangRAG storage
+
+Core decides the storage path when a knowledge base is initialized, including
+the second save of a draft. Only LangRAG without an embedding model uses
+`full_text`. The existing `vector_upsert` action accepts explicit null vectors
+for that path and requires text and the processing file ID for each chunk.
+Search and list expose only completed files in the current Workspace and base.
+The SDK sends an empty query vector for a text query. The existing
+`knowledge.vector` grant still applies. New LangRAG bases with an embedding
+model use `vector` storage and retain their configured retrieval settings.
+Pre-upgrade bases and other engines keep the `legacy` storage path.
+
+### Editing LangRAG documents
+
+The Workspace assistant and MCP use the catalog operations for listing files, reading the current or a past revision, creating documents and replacing one unique passage. The assistant asks for approval on writes. Account and API key clients can use the operation endpoint directly, including full saves and version restores. `knowledge.document.edit` requires the exact old text and the expected version. Both the read and the final publication check the version.
+
+A chat Agent gets the Host tool `knowledge_document` only on an incoming platform message. Its owner selects `config.editable_knowledge_base_uuids` from the active Runner's `knowledge-bases`. The Host intersects that list with resolved resources and checks the Runner's tool permissions and installation's `knowledge.read` grant. The tool uses the existing Runner tool protocol. The run snapshot and current Agent config must both authorize the target. A tool call builds a processor context scoped to one of `knowledge.file.list`, `knowledge.document.get`, `knowledge.document.create` and `knowledge.document.edit`. The tool cannot publish a full replacement, restore a version, delete a file or change index settings. Existing independently granted Workspace operations retain their own scopes.
 
 ### Workflow runs
 

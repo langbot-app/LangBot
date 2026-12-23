@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import contextlib
 import asyncio
 import json
 import time
@@ -247,8 +248,14 @@ class InteractionManager:
                 if isinstance(handle, dict):
                     handle = InteractionHandle.model_validate(handle)
                 await self.store.record_delivery_success(run_id, request.interaction_id, handle.model_dump(mode='json'))
+            turn = getattr(session.get('execution_query'), '_managed_box_turn', None)
+            waiting = contextlib.nullcontext()
+            if turn and turn.run_id == run_id and not future.done():
+                waiting = turn.waiting(self.ap.box_service.client)
+            expires_at = time.monotonic() + timeout
             try:
-                submission = await asyncio.wait_for(future, timeout=timeout)
+                async with waiting:
+                    submission = await asyncio.wait_for(future, timeout=max(0, expires_at - time.monotonic()))
                 terminal = 'submitted'
             except asyncio.TimeoutError:
                 terminal = 'expired'
@@ -454,7 +461,10 @@ class InteractionManager:
             return {}
 
         query = session.get('execution_query')
-        expected = copy.deepcopy(getattr(query, 'pipeline_config', None))
+        raw_config = getattr(query, '_raw_pipeline_config', None)
+        runtime_config = getattr(query, 'pipeline_config', None)
+        expected = copy.deepcopy(raw_config if isinstance(raw_config, dict) else runtime_config)
+        expected_runtime_config = copy.deepcopy(runtime_config)
         query_session = getattr(query, 'session', None)
         conversation = getattr(query_session, 'using_conversation', None)
         processor_id = str(authorization.get('processor_id') or '').strip()
@@ -470,7 +480,8 @@ class InteractionManager:
                 and isinstance(expected, dict)
                 and query_session.using_conversation is conversation
                 and getattr(query, 'pipeline_uuid', None) == processor_id
-                and current_config == expected
+                and current_config == expected_runtime_config
+                and (not isinstance(raw_config, dict) or getattr(query, '_raw_pipeline_config', None) == expected)
                 and RunnerConfigResolver.resolve_runner_id(expected) == runner_id
             )
 

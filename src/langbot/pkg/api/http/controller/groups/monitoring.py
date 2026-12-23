@@ -342,6 +342,27 @@ class MonitoringRouterGroup(group.RouterGroup):
             )
 
         @self.route(
+            '/session-candidates',
+            methods=['GET'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_VIEW,
+        )
+        async def get_session_candidates(request_context: RequestContext) -> str:
+            args = quart.request.args
+            try:
+                data = await self.ap.monitoring_service.get_session_candidates(
+                    request_context,
+                    bot_ids=args.getlist('botId'),
+                    q=args.get('q', ''),
+                    types=args.getlist('types'),
+                    limit=int(args.get('limit', 50)),
+                    offset=int(args.get('offset', 0)),
+                )
+            except ValueError as exc:
+                return self.http_status(400, 'invalid_request', str(exc))
+            return self.success(data=data)
+
+        @self.route(
             '/sessions',
             methods=['GET'],
             auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,

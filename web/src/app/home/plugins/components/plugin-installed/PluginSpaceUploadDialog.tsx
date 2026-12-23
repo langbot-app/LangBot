@@ -1,3 +1,4 @@
+import { spaceLink } from '@/lib/space-link';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
@@ -57,6 +58,7 @@ const LOCALES: { code: string; label: string }[] = [
   { code: 'th_TH', label: 'ไทย' },
   { code: 'vi_VN', label: 'Tiếng Việt' },
   { code: 'es_ES', label: 'Español' },
+  { code: 'pt_BR', label: 'Português (Brasil)' },
 ];
 
 /** Extract a readable message from the backend's ``{code, msg}`` error shape. */
@@ -313,7 +315,7 @@ export default function PluginSpaceUploadDialog({
       const currentOrigin = window.location.origin;
       const redirectUri = `${currentOrigin}/auth/space/callback?mode=bind`;
       const response = await httpClient.getSpaceBindAuthorizeUrl(redirectUri);
-      window.location.href = response.authorize_url;
+      window.location.href = spaceLink(response.authorize_url, 'plugin_upload');
     } catch {
       toast.error(t('common.spaceLoginFailed'));
       setBindingSpace(false);
@@ -665,7 +667,10 @@ export default function PluginSpaceUploadDialog({
                             className="gap-1.5"
                           >
                             <a
-                              href={`${config?.cloud_service_url || 'https://space.langbot.app'}/creator`}
+                              href={spaceLink(
+                                `${config?.cloud_service_url || 'https://space.langbot.app'}/creator`,
+                                'plugin_upload',
+                              )}
                               target="_blank"
                               rel="noopener noreferrer"
                             >
@@ -683,7 +688,10 @@ export default function PluginSpaceUploadDialog({
                             className="gap-1.5"
                           >
                             <a
-                              href={`${config?.cloud_service_url || 'https://space.langbot.app'}/profile?tab=creator`}
+                              href={spaceLink(
+                                `${config?.cloud_service_url || 'https://space.langbot.app'}/profile?tab=creator`,
+                                'plugin_upload',
+                              )}
                               target="_blank"
                               rel="noopener noreferrer"
                             >
@@ -954,7 +962,10 @@ export default function PluginSpaceUploadDialog({
                             asChild
                           >
                             <a
-                              href={`${config?.cloud_service_url || 'https://space.langbot.app'}/profile?tab=creator`}
+                              href={spaceLink(
+                                `${config?.cloud_service_url || 'https://space.langbot.app'}/profile?tab=creator`,
+                                'plugin_upload',
+                              )}
                               target="_blank"
                               rel="noopener noreferrer"
                             >
@@ -1162,7 +1173,7 @@ export default function PluginSpaceUploadDialog({
                               config?.cloud_service_url ||
                               'https://space.langbot.app';
                             window.open(
-                              `${spaceBase}/market`,
+                              spaceLink(`${spaceBase}/market`, 'plugin_upload'),
                               '_blank',
                               'noopener',
                             );
@@ -1242,7 +1253,10 @@ export default function PluginSpaceUploadDialog({
                               asChild
                             >
                               <a
-                                href={`${config?.cloud_service_url || 'https://space.langbot.app'}/market`}
+                                href={spaceLink(
+                                  `${config?.cloud_service_url || 'https://space.langbot.app'}/market`,
+                                  'plugin_upload',
+                                )}
                                 target="_blank"
                                 rel="noopener noreferrer"
                               >

@@ -2,6 +2,11 @@
 
 [English](../README.md) · [简体中文](README_zh_Hans.md)
 
+## ファイルの送受信
+
+入力権限のある添付は、既存の `attachments` メタデータに加え、リクエスト JSON の `binary[ref]` に `data`（base64）、`fileName`、`mimeType` を含めます。最大 20 件、各 10 MiB、合計 50 MiB です。`input-files-enabled=false` にすると従来の参照のみを渡します。
+出力を返信するには **Respond to Webhook** の **Binary File** を選び、必要に応じて `Content-Disposition: attachment; filename="summary.xlsx"` を設定します。小さなファイルは JSON の `binary.<key>.data`（base64）、`fileName`、`mimeType` でも返せます。`output-files-enabled=false` で停止できます。`response-handling=ignore` ではレスポンス本文を読みません。
+
 ## 概要
 
 n8n ワークフローの Webhook を LangBot Runner として実行します。
@@ -88,5 +93,8 @@ Per-pipeline Runner parameter, not plugin-global configuration. `sender` remains
 A `sender` run whose Host actor is missing or empty is refused before any upstream request, instead of minting a per-run provider user; select `legacy-session` explicitly when a conversation-scoped provider user is intended.
 Explicit `legacy-session` preserves native provider identity using trusted Host run context only;
 missing identity fails before any upstream request, never falls back to the sender or business params.
-`legacy-session` uses `conversation.launcher_type` (`group`/`person`) plus `_` plus the exact `conversation.launcher_id`. Host must project the native Query.session launcher into those fields, including interaction/resume runs. Older Hosts that leave these fields empty must be upgraded.
+`legacy-session` uses `conversation.launcher_type` (`group`/`person`) plus `_` plus the exact `conversation.launcher_id`. Host must project the native Query.session launcher into those fields, including interaction/resume runs. Upgrade older Hosts that omit these fields for chat messages.
+
+定期実行の会話で launcher がない場合、`legacy-session` は Host の `delivery.reply_target` からグループまたは個人を識別します。通常のメッセージと対話の再開には引き続き launcher が必要です。
+
 Provider conversation/session persistence remains Runner-owned. Configuration migration does not import old conversation IDs, threads, transcripts, pending forms or files; finish/cancel pending work or perform a separately authorized state migration. Changing identity on an existing stored provider conversation requires an explicit reset/migration decision.

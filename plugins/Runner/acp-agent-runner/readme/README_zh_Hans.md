@@ -2,6 +2,14 @@
 
 ACP Runner 用于把兼容 Agent Client Protocol（ACP）的编码 Agent 接入 LangBot。它支持在 LangBot 服务器本机、SSH 远端机器或用户侧 daemon 上启动 ACP 进程，并把 LangBot 本次运行授权的工具、知识库和历史能力通过 SDK MCP bridge 暴露给编码 Agent。
 
+## 定时任务
+
+收到 Core 调度器发出的 `schedule.triggered` 事件时，运行器把任务及其来源作为本轮用户级数据传入，不增加工具或权限。内部任务只要求返回交付结果。仅在调度器允许静默时，才会提示模型可返回 `[NO_REPLY]`。无人值守运行前，请确认执行账号和工作目录。
+
+此版本要求 `langbot-plugin>=0.7.37,<0.8`。请使用同一工作树的 Core、插件运行时和 SDK。版本不匹配时，运行时会在加载 Runner 前拒绝该插件包。参考资料作为不可信数据随本轮用户输入发送，外部客户端可能将其保留在历史记录中。不同参与者需要隔离历史时，请使用独立会话。
+
+有参考资料时，ACP 会跳过 `!switch` 的旧选择，使用宿主为当前会话保存的会话 ID，无法确认时新建会话。将 `reuse-session` 设为 `false` 可让普通运行新建会话。断点恢复沿用原任务的恢复规则。
+
 ## 运行器 ID
 
 `plugin:langbot-team/ACPAgentRunner/default`
@@ -116,6 +124,10 @@ runner 会根据 ACP 初始化响应中声明的 prompt capability 决定如何�
 - 支持 embedded context 时，文本文件可作为 resource block 发送。
 - URL 资源可作为 resource link 发送。
 - provider 不支持相应能力时，runner 会向 Agent 注入明确说明，而不是静默丢弃。
+
+使用 `location=local` 时，Runner 按本轮获准的附件引用把普通文档写入 ACP 工作目录，在首条提示中给出实际路径。本地脚本也可以打开超出内嵌提示大小限制的文件。图片和音频沿用原有 ACP 消息格式。
+
+本机文件收发默认开启。要把结果发回原会话，请在提示给出的本轮输出目录生成文件，然后调用 `deliver_output_file` 并传入文件名。Runner 在正常完成后按原会话权限发送选中的文件。回传需要启用 LangBot 资产桥，Core 和 SDK 支持本轮输出，且会话允许回复。请使用可信或独立隔离的 ACP 执行环境。设置 `local-output-files-enabled=false` 可同时关闭本地文档落盘和结果回传；SSH 与 daemon 模式沿用原有的提示输入。
 
 ## 权限与安全
 

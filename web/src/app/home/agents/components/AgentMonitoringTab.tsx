@@ -27,6 +27,7 @@ import {
   processorRunDuration,
 } from './processor-run-timing';
 
+import { uiLocale } from '@/i18n/locale';
 const activeStatuses = new Set([
   'created',
   'pending',
@@ -238,12 +239,14 @@ export default function AgentMonitoringTab({
     ),
   ];
   const stateLabel = (run: ProcessorRun) =>
-    t(
-      `agents.eventProcessor.status_${({ created: 'pending', claimed: 'queued' } as Record<string, string>)[run.status] ?? run.status}`,
-      {
-        defaultValue: run.status,
-      },
-    );
+    run.status === 'queued' && run.status_reason === 'agent_concurrency_limit'
+      ? t('agents.concurrencyQueued')
+      : t(
+          `agents.eventProcessor.status_${({ created: 'pending', claimed: 'queued' } as Record<string, string>)[run.status] ?? run.status}`,
+          {
+            defaultValue: run.status,
+          },
+        );
   const debugRun = (run: ProcessorRun) =>
     run.binding_id?.startsWith('debug:') || run.metadata.source === 'webui';
 
@@ -315,7 +318,7 @@ export default function AgentMonitoringTab({
                 )}
                 <span className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
                   <time>
-                    {new Date(run.created_at * 1000).toLocaleString()}
+                    {new Date(run.created_at * 1000).toLocaleString(uiLocale())}
                   </time>
                   {debugRun(run) && (
                     <Badge status="debug">{t('agents.debugTab')}</Badge>
@@ -373,7 +376,9 @@ export default function AgentMonitoringTab({
                   </div>
                   <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
                     <time>
-                      {new Date(selected.created_at * 1000).toLocaleString()}
+                      {new Date(selected.created_at * 1000).toLocaleString(
+                        uiLocale(),
+                      )}
                     </time>
                     {duration !== null && (
                       <span>
@@ -385,7 +390,7 @@ export default function AgentMonitoringTab({
                     {selected.usage?.total_tokens != null && (
                       <span>
                         {t('monitoring.llmCalls.totalTokens')}:{' '}
-                        {selected.usage.total_tokens.toLocaleString()}
+                        {selected.usage.total_tokens.toLocaleString(uiLocale())}
                       </span>
                     )}
                   </div>
@@ -421,6 +426,17 @@ export default function AgentMonitoringTab({
                     </p>
                   </div>
                 </div>
+                {selected.metadata.runner_diagnostics && (
+                  <ProcessorPayload
+                    title={t('agents.monitoring.runnerDiagnostics', {
+                      runner: selected.runner_id,
+                      missing: Object.values(
+                        selected.metadata.runner_diagnostics.unavailable,
+                      ).reduce((sum, count) => sum + count, 0),
+                    })}
+                    value={selected.metadata.runner_diagnostics}
+                  />
+                )}
                 {failedStatuses.has(selected.status) && failureReason && (
                   <Alert variant="destructive">
                     <AlertDescription className={textClass}>

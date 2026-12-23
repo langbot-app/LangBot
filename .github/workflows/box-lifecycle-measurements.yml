@@ -1,0 +1,102 @@
+name: Box lifecycle measurements
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/box-lifecycle-measurements.yml'
+      - 'tests/e2e/benchmark_assistant_box_lifecycle.py'
+      - 'tests/e2e/bench_workspace_checkpoint.py'
+      - 'sdk/src/langbot_plugin/box/workspace_checkpoint.py'
+      - 'src/langbot/pkg/box/checkpoints.py'
+  workflow_dispatch:
+  schedule:
+    - cron: '43 2 * * 2'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: box-lifecycle-measurements-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ttl:
+    name: Assistant turn latency and container-seconds (real TTL)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: early
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 69552f2328b330ebfc338352f81f2d61c5ba4cb3
+          path: ttl
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+      - run: |
+          docker pull python:3.12-alpine
+          for arm in ttl early; do (cd "$arm" && uv sync --dev --frozen --python 3.12); done
+      - name: Compare the same HTTP workload through a genuine 600-second idle expiry
+        env:
+          SPACE__DISABLE_TELEMETRY: 'true'
+        run: |
+          harness="$GITHUB_WORKSPACE/early/tests/e2e/benchmark_assistant_box_lifecycle.py"
+          pids=()
+          for arm in ttl early; do
+            (cd "$arm" && PYTHONPATH="$PWD" .venv/bin/python "$harness" \
+              --policy "$arm" --replicas 1 --short-turns 8 --output "$RUNNER_TEMP/results/$arm") &
+            pids+=("$!")
+          done
+          rc=0
+          for pid in "${pids[@]}"; do wait "$pid" || rc=1; done
+          exit "$rc"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: box-lifecycle-http-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/results/*/summary.json
+            ${{ runner.temp }}/results/*/*/measurements.json
+          if-no-files-found: warn
+
+  checkpoint:
+    name: Checkpoint full, incremental, cold and identical restore
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 96871c4257dae40a375e08d90040e6c7ae44464e
+          path: initial
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+      - name: Run the same capture and restore instrument on both revisions
+        run: |
+          docker pull python:3.12-alpine
+          cp candidate/tests/e2e/bench_workspace_checkpoint.py initial/tests/e2e/
+          for arm in initial candidate; do
+            (cd "$arm"
+             uv sync --dev --frozen --python 3.12
+             RESULTS="$RUNNER_TEMP/$arm.jsonl" SPACE__DISABLE_TELEMETRY=true \
+                .venv/bin/python -m pytest -q tests/e2e/bench_workspace_checkpoint.py \
+                  --junitxml="$RUNNER_TEMP/$arm.xml"
+             .venv/bin/python tools/verify_junit.py "$RUNNER_TEMP/$arm.xml")
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: box-checkpoint-cost-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/initial.jsonl
+            ${{ runner.temp }}/candidate.jsonl
+            ${{ runner.temp }}/initial.xml
+            ${{ runner.temp }}/candidate.xml
+          if-no-files-found: warn

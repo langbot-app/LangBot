@@ -4,6 +4,12 @@ Run an n8n workflow webhook as a LangBot Runner.
 
 [简体中文](readme/README_zh_Hans.md) · [日本語](readme/README_ja_JP.md)
 
+## Files
+
+For an authorized attachment, the JSON request keeps `attachments` metadata and adds `binary[ref]` containing `data` (base64), `fileName`, and `mimeType`. For example, an n8n Code node can return `[{ json: {}, binary: $json.body.binary }]` to pass these files to nodes that use n8n binary data. Requests are limited to 20 files, 10 MiB per file and 50 MiB total. Set `input-files-enabled=false` for workflows that only need refs, including workflows that read through the existing LangBot gateway.
+
+To return a workbook, choose **Binary File** in n8n's **Respond to Webhook** node and set `Content-Disposition: attachment; filename="summary.xlsx"` to name it. The runner reads the response bytes (up to 10 MiB) and sends them to the original conversation if authorized. For smaller payloads, a JSON response may instead contain `{"binary":{"out":{"fileName":"summary.xlsx","mimeType":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","data":"<base64>"}}}`; the existing 1 Mi-character JSON response limit still applies. n8n storage IDs cannot be read as inline bytes. Set `output-files-enabled=false` to disable file replies. `response-handling=ignore` still closes the response without reading its body.
+
 ## Runner ID
 
 `plugin:langbot-team/N8nAgent/default`
@@ -180,7 +186,10 @@ Per-pipeline Runner parameter, not plugin-global configuration. `sender` remains
 A `sender` run whose Host actor is missing or empty is refused before any upstream request, instead of minting a per-run provider user; select `legacy-session` explicitly when a conversation-scoped provider user is intended.
 Explicit `legacy-session` preserves native provider identity using trusted Host run context only;
 missing identity fails before any upstream request, never falls back to the sender or business params.
-`legacy-session` uses `conversation.launcher_type` (`group`/`person`) plus `_` plus the exact `conversation.launcher_id`. Host must project the native Query.session launcher into those fields, including interaction/resume runs. Older Hosts that leave these fields empty must be upgraded.
+`legacy-session` uses `conversation.launcher_type` (`group`/`person`) plus `_` plus the exact `conversation.launcher_id`. Host must project the native Query.session launcher into those fields, including interaction/resume runs. Upgrade older Hosts that omit these fields for chat messages.
+
+For a scheduled conversation without a launcher, `legacy-session` uses the group or person in the Host’s `delivery.reply_target`. Ordinary messages and resumed interactions still require a launcher.
+
 Provider conversation/session persistence remains Runner-owned. Configuration migration does not import old conversation IDs, threads, transcripts, pending forms or files; finish/cancel pending work or perform a separately authorized state migration. Changing identity on an existing stored provider conversation requires an explicit reset/migration decision.
 
 

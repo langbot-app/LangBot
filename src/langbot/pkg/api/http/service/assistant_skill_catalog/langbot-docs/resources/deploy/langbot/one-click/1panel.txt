@@ -2,12 +2,12 @@
 
 > One-click LangBot deployment with 1Panel. Install the open-source AI chatbot platform without touching the command line.
 
-Deploy LangBot with one click using 1Panel (https://www.bt.cn/new/download.html?r=dk_LangBot).
+Deploy LangBot with one click using 1Panel (https://1panel.pro).
 
 ## Install 1Panel
 > Recommended server systems (from 1Panel): Debian 12, Ubuntu 22, etc.
 This article assumes that the server has a public IPv4 address by default. If you are using a home machine without a public IP, you can access the relevant pages through the internal network described below.
-Visit 1Panel (https://www.bt.cn/new/download.html?r=dk_LangBot) and use the Linux panel installation script provided officially by 1Panel. Select the corresponding script according to your operating system.
+Visit 1Panel (https://1panel.pro) and use the Linux panel installation script provided officially by 1Panel. Select the corresponding script according to your operating system.
 Copy the corresponding script, paste it into the server, and execute it.
 After waiting for a period of time, the installation of 1Panel will be completed.
 Then copy the `External Address` and open it in a browser.

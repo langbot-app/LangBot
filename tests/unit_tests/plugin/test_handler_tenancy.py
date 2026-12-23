@@ -5,15 +5,21 @@ import contextlib
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
+from uuid import uuid4
 
 import pytest
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from langbot_plugin.api.entities.builtin.runner.context import RunnerContext
+from langbot_plugin.api.proxies.runner import RunnerAPIProxy
 from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
 from langbot_plugin.entities.io.context import ActionContext, InstallationBinding, PluginWorkerPolicy, RuntimeIdentity
 from langbot_plugin.entities.io.resp import ActionResponse
 from langbot_plugin.runtime.io.connection import Connection
+from langbot_plugin.runtime.io.connections.stdio import StdioConnection
+from langbot_plugin.runtime.io.connections.ws import WebSocketConnection
 
+from langbot.pkg.agent.runner.session_registry import get_session_registry
 from langbot.pkg.plugin.handler import RuntimeConnectionHandler
 from langbot.pkg.api.http.context import ExecutionContext
 from langbot.pkg.persistence.mgr import PersistenceManager, PersistenceMode
@@ -53,7 +59,7 @@ def workspace_context(workspace_uuid: str = 'workspace-a') -> ActionContext:
     )
 
 
-def make_handler(workspace_uuid: str = 'workspace-a'):
+def make_handler(workspace_uuid: str = 'workspace-a', *, connection: Connection | None = None):
     context = workspace_context(workspace_uuid)
     app = SimpleNamespace(
         deployment=SimpleNamespace(mode='cloud'),
@@ -70,7 +76,7 @@ def make_handler(workspace_uuid: str = 'workspace-a'):
         ),
     )
     runtime_handler = RuntimeConnectionHandler(
-        Mock(),
+        connection if connection is not None else Mock(),
         AsyncMock(return_value=True),
         app,
     )
@@ -318,6 +324,48 @@ def test_runtime_connection_is_instance_scoped_and_unbound():
     assert runtime_handler.bound_action_context is None
 
 
+@pytest.mark.parametrize('connection', [RecordingConnection(), StdioConnection(Mock(), Mock())])
+def test_non_websocket_runtime_connections_keep_worker_decoding(connection):
+    runtime_handler, _, _ = make_handler(connection=connection)
+    assert runtime_handler.inline_small_messages is False
+
+
+@pytest.mark.asyncio
+async def test_websocket_inline_messages_still_require_current_installation():
+    incoming = asyncio.Queue()
+    replies = asyncio.Queue()
+
+    async def receive(*, decode):
+        yield await incoming.get()
+
+    async def send(message, **kwargs):
+        replies.put_nowait(json.loads(message))
+
+    connection = WebSocketConnection(SimpleNamespace(recv_streaming=receive, send=send))
+    runtime_handler, _, binding = make_handler(connection=connection)
+    assert runtime_handler.inline_small_messages is True
+
+    async def request(seq_id, context):
+        action = PluginToRuntimeAction.GET_LANGBOT_VERSION.value
+        frame = {'seq_id': seq_id, 'action': action, 'data': {}, 'context': context}
+        incoming.put_nowait(json.dumps(frame))
+        reply = await asyncio.wait_for(replies.get(), timeout=2)
+        assert reply['seq_id'] == seq_id
+        return reply
+
+    task = asyncio.create_task(runtime_handler.run())
+    try:
+        missing = await request(1, None)
+        assert missing['code'] != 0 and 'complete InstallationBinding' in missing['message']
+        stale = await request(2, {**binding.model_dump(), 'runtime_revision': 2})
+        assert stale['code'] != 0 and 'revision or artifact is stale' in stale['message']
+        assert (await request(3, binding.model_dump()))['code'] == 0
+    finally:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+
+
 def test_explicit_installation_scope_overrides_nested_inbound_context():
     runtime_handler, _app, target_binding = make_handler()
     caller_context = workspace_context().for_installation('legacy-caller')
@@ -447,7 +495,7 @@ async def test_newer_revision_fences_old_binding():
 @pytest.mark.asyncio
 async def test_plugin_vector_action_forwards_trusted_context_and_logical_collection():
     runtime_handler, app, installation_context = make_handler()
-    app.rag_runtime_service = SimpleNamespace(vector_upsert=AsyncMock())
+    app.rag_runtime_service = SimpleNamespace(vector_upsert=AsyncMock(), vector_delete=AsyncMock(return_value=1))
 
     response = await invoke_with_context(
         runtime_handler,
@@ -469,6 +517,16 @@ async def test_plugin_vector_action_forwards_trusted_context_and_logical_collect
         placement_generation=7,
     )
     assert app.rag_runtime_service.vector_upsert.await_args.args[1] == 'plugin-supplied-name'
+    assert app.rag_runtime_service.vector_upsert.await_args.kwargs['plugin_id'] == 'author-a/plugin-a'
+
+    deleted = await invoke_with_context(
+        runtime_handler,
+        installation_context,
+        PluginToRuntimeAction.VECTOR_DELETE,
+        {'collection_id': 'plugin-supplied-name', 'file_ids': ['file-a']},
+    )
+    assert deleted.code == 0
+    assert app.rag_runtime_service.vector_delete.await_args.kwargs['plugin_id'] == 'author-a/plugin-a'
 
 
 @pytest.mark.asyncio
@@ -570,3 +628,158 @@ async def test_event_batch_cancels_remote_dispatch_and_cleans_waiters(failure):
         await task
     assert runtime_handler.resp_waiters == {}
     assert runtime_handler.resp_queues == {}
+
+
+@pytest.mark.asyncio
+async def test_passage_reads_recheck_query_workspace_and_pipeline_knowledge_scope():
+    host, app, binding = make_handler()
+    query = SimpleNamespace(
+        instance_uuid=binding.instance_uuid,
+        workspace_uuid=binding.workspace_uuid,
+        placement_generation=binding.placement_generation,
+        variables={'_knowledge_base_uuids': ['kb', 'other'], '_host_configured_knowledge_base_uuids': ['kb']},
+    )
+    app.query_pool = SimpleNamespace(get_query=AsyncMock(return_value=query))
+    kb = SimpleNamespace(read_passages=AsyncMock(return_value={'document_id': 'doc', 'items': [], 'next_offset': None}))
+    app.rag_mgr = SimpleNamespace(get_knowledge_base_by_uuid=AsyncMock(return_value=kb))
+    args = dict(query_id=7, query_uuid='opaque', kb_id='kb', chunk_id='chunk')
+
+    async def read(**change):
+        return await invoke_with_context(host, binding, PluginToRuntimeAction.READ_KNOWLEDGE_BASE, {**args, **change})
+
+    ok = await read()
+    assert ok.code == 0 and ok.data['document_id'] == 'doc'
+    app.query_pool.get_query.assert_awaited_with(binding.workspace_uuid, 'opaque')
+    denied = await read(kb_id='other')
+    assert denied.code != 0 and 'items' not in denied.data
+    assert (await read(query_id=None)).code != 0
+    query.placement_generation += 1
+    assert (await read()).code != 0
+    query.placement_generation -= 1
+    assert kb.read_passages.await_count == 1
+
+    for extra in [
+        {'document_id': 'doc'},
+        {'window': 4},
+        {'window': -1},
+        {'window': True},
+        {'limit': 2000},
+        {'chunk_id': None},
+        {'text_offset': 100},
+    ]:
+        assert (await read(**extra)).code != 0
+    assert kb.read_passages.await_count == 1
+
+    async def revoke_during_read(*args, **kwargs):
+        query.variables['_knowledge_base_uuids'] = []
+        return {'document_id': 'doc', 'items': [{'text': 'revoked'}], 'next_offset': None}
+
+    kb.read_passages.side_effect = revoke_during_read
+    revoked = await read()
+    assert revoked.code != 0 and 'items' not in revoked.data
+    assert kb.read_passages.await_count == 2
+
+    query.variables['_knowledge_base_uuids'] = ['kb']
+
+    async def remove_capability(*args, **kwargs):
+        app.test_plugin_installation.permission_grants = {'capabilities': [], 'workspace_operations': []}
+        return {'document_id': 'doc', 'items': [{'text': 'revoked'}], 'next_offset': None}
+
+    kb.read_passages.side_effect = remove_capability
+    assert (await read()).code != 0
+    assert (await read()).code != 0
+    assert kb.read_passages.await_count == 3
+
+
+@contextlib.asynccontextmanager
+async def passage_run():
+    host, app, binding = make_handler()
+    ctx = RunnerContext(
+        run_id=str(uuid4()),
+        trigger={'type': 'user_message'},
+        event={'event_id': 'event', 'event_type': 'message.received', 'source': 'platform'},
+        input={'text': 'Read the next passage'},
+        delivery={'surface': 'test'},
+        runtime={},
+        resources={
+            'knowledge_bases': [
+                {'kb_id': 'kb', 'operations': ['retrieve']},
+                {'kb_id': 'list-only', 'operations': ['list']},
+            ]
+        },
+    )
+    kb = SimpleNamespace(read_passages=AsyncMock())
+    app.rag_mgr = SimpleNamespace(get_knowledge_base_by_uuid=AsyncMock(return_value=kb))
+    registry = get_session_registry()
+
+    async def register():
+        await registry.register(
+            run_id=ctx.run_id,
+            runner_id='plugin:author-a/plugin-a/default',
+            query_id=None,
+            plugin_identity='author-a/plugin-a',
+            workspace_id=binding.workspace_uuid,
+            resources=ctx.resources.model_dump(),
+        )
+
+    await register()
+    try:
+        yield host, app, binding, ctx, kb, register
+    finally:
+        await registry.unregister(ctx.run_id)
+
+
+@pytest.mark.asyncio
+async def test_runner_passage_reads_route_through_sdk_and_enforce_frozen_grants():
+    async with passage_run() as (host, app, binding, ctx, kb, _):
+        action = PluginToRuntimeAction.READ_KNOWLEDGE_BASE
+        page = {'document_id': 'doc', 'items': [{'chunk_id': 'hit', 'text': 'paragraph'}], 'next_offset': None}
+        kb.read_passages.return_value = page
+
+        async def dispatch(request_action, data, *args, **kwargs):
+            assert request_action == action and data['run_id'] == ctx.run_id
+            response = await invoke_with_context(host, binding, request_action, data)
+            assert response.code == 0, response.message
+            return response.data
+
+        proxy = RunnerAPIProxy(ctx, SimpleNamespace(call_action=dispatch))
+        assert await proxy.read_knowledge_base('kb', chunk_id='hit', window=0) == page
+        assert kb.read_passages.await_args.kwargs == {'chunk_id': 'hit', 'window': 0}
+        # The Host must independently reject invalid requests even if the SDK did not check them.
+        args = {'run_id': ctx.run_id, 'kb_id': 'kb', 'document_id': 'doc'}
+        for change in (
+            {'kb_id': 'list-only'},
+            {'kb_id': 'other'},
+            {'query_id': 7},
+            {'caller_plugin_identity': 'other/plugin'},
+        ):
+            denied = await invoke_with_context(host, binding, action, {**args, **change})
+            assert denied.code != 0 and 'items' not in denied.data
+        app.rag_mgr.get_knowledge_base_by_uuid.assert_awaited_once()
+        kb.read_passages.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('change', ['revoked', 'expired', 'replaced'])
+async def test_runner_passage_reads_discard_results_if_authority_changes(change):
+    async with passage_run() as (host, app, binding, ctx, kb, register):
+
+        async def change_during_read(*args, **kwargs):
+            if change == 'revoked':
+                app.test_plugin_installation.permission_grants = {'capabilities': [], 'workspace_operations': []}
+            else:
+                await get_session_registry().unregister(ctx.run_id)
+                if change == 'replaced':
+                    # Even a new run with identical grants cannot inherit the in-flight result.
+                    await register()
+            return {'document_id': 'doc', 'items': [{'text': 'withheld'}], 'next_offset': None}
+
+        kb.read_passages.side_effect = change_during_read
+        denied = await invoke_with_context(
+            host,
+            binding,
+            PluginToRuntimeAction.READ_KNOWLEDGE_BASE,
+            {'run_id': ctx.run_id, 'kb_id': 'kb', 'document_id': 'doc'},
+        )
+        kb.read_passages.assert_awaited_once()
+        assert denied.code != 0 and 'items' not in denied.data

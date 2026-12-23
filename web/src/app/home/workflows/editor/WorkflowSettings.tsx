@@ -1,6 +1,4 @@
-import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Button } from '@/components/ui/button';
 import {
   ClearableInput,
   ClearableTextarea,
@@ -103,9 +101,11 @@ function Value({
 export default function WorkflowSettings({
   open,
   onOpenChange,
+  canRun,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  canRun: boolean;
 }) {
   const { t } = useTranslation();
   const { graph, setGraph, readOnly } = useEditor();
@@ -138,6 +138,28 @@ export default function WorkflowSettings({
             className="min-w-0 px-4 pb-6"
             data-testid="workflow-settings"
           >
+            <label className="mb-5 flex items-start justify-between gap-4 rounded-lg border p-3">
+              <span className="grid gap-1">
+                <span className="text-sm font-medium">
+                  {t('workflows.settings.shareSandbox')}
+                </span>
+                <span className="text-xs text-muted-foreground">
+                  {t('workflows.settings.shareSandboxHint')}
+                </span>
+              </span>
+              <Switch
+                aria-label={t('workflows.settings.shareSandbox')}
+                checked={graph.share_sandbox === true}
+                disabled={readOnly || !canRun}
+                onCheckedChange={(checked) =>
+                  setGraph((current) => {
+                    if (checked) return { ...current, share_sandbox: true };
+                    const { share_sandbox: _removed, ...rest } = current;
+                    return rest;
+                  })
+                }
+              />
+            </label>
             <RowList
               rows={settings as unknown as Record<string, unknown>[]}
               minRows={0}

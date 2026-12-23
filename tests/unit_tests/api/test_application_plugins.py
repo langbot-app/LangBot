@@ -65,6 +65,51 @@ async def test_plugin_reads_mask_secrets_and_config_write_restores_persisted_val
 
 
 @pytest.mark.asyncio
+async def test_update_config_coerces_manifest_int_and_bool_before_persist():
+    ap = app()
+    plugin = {
+        'manifest': {
+            'manifest': {
+                'spec': {
+                    'config': [
+                        {'name': 'max_messages', 'type': 'int'},
+                        {'name': 'auto_summary_enabled', 'type': 'bool'},
+                        {'name': 'language', 'type': 'select'},
+                    ]
+                }
+            }
+        }
+    }
+    ap.plugin_connector.get_plugin_info = AsyncMock(return_value=plugin)
+    ap.plugin_connector.set_plugin_config = AsyncMock()
+    ap.persistence_mgr = SimpleNamespace(
+        execute_async=AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: {'language': 'zh_Hans'}))
+    )
+
+    await ops.update_config(
+        ap,
+        CONTEXT,
+        ops.ConfigInput(
+            author='langbot-team',
+            plugin_name='GroupChatSummary',
+            config={
+                'max_messages': '500',
+                'auto_summary_enabled': 'false',
+                'language': 'zh_Hans',
+            },
+        ),
+    )
+
+    saved = ap.plugin_connector.set_plugin_config.await_args.args[2]
+    assert saved['max_messages'] == 500
+    assert saved['auto_summary_enabled'] is False
+    assert saved['language'] == 'zh_Hans'
+    assert not saved['auto_summary_enabled']
+    messages = list(range(4))
+    assert messages[-saved['max_messages'] :] == messages
+
+
+@pytest.mark.asyncio
 async def test_queued_plugin_task_revalidates_generation_before_runtime_io():
     ap = app()
     ap.plugin_connector.delete_plugin = AsyncMock()

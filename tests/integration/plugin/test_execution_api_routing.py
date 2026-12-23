@@ -253,6 +253,7 @@ async def _capture_sdk_payloads() -> dict[str, dict[str, typing.Any]]:
                 'state': True,
                 'reply_stream': True,
                 'input_attachments': True,
+                'run_outputs': True,
                 'box': True,
             }
         },
@@ -308,6 +309,8 @@ async def _capture_sdk_payloads() -> dict[str, dict[str, typing.Any]]:
     await try_call(query_proxy.create_new_conversation())
     await try_call(query_proxy.list_pipeline_knowledge_bases())
     await try_call(query_proxy.retrieve_knowledge('kb-1', 'query'))
+    if hasattr(query_proxy, 'read_knowledge'):
+        await try_call(query_proxy.read_knowledge('kb-1', chunk_id='chunk-1'))
     await try_call(query_proxy.reply(msg_chain))
 
     # RunnerAdminAPIProxy
@@ -345,6 +348,8 @@ async def _capture_sdk_payloads() -> dict[str, dict[str, typing.Any]]:
     await try_call(runner.history_search('query'))
     await try_call(runner.read_input_attachment('att-1'))
     await try_call(runner.read_input_attachment_content('att-1'))
+    if hasattr(runner, 'register_run_output'):
+        await try_call(runner.register_run_output('result.txt', b'bytes', mime_type='text/plain', upload_id='selected'))
     await try_call(runner.read_run_file('file-1'))
     await try_call(runner.commit_run_files(['file-1']))
     await try_call(runner.event_get('evt-1'))
@@ -398,8 +403,13 @@ async def _capture_sdk_payloads() -> dict[str, dict[str, typing.Any]]:
 def test_action_audit_and_catalog_completeness(test_host):
     """Audit that all business actions map to ExecutionAPI and transport controls stay internal."""
     operations = test_host.api.operations()
-    assert len(operations) == 83
-    assert len(test_host.api.catalog()) == 83
+    expected_count = (
+        85
+        if hasattr(PluginToRuntimeAction, 'READ_KNOWLEDGE_BASE')
+        else (84 if hasattr(PluginToRuntimeAction, 'REGISTER_RUN_OUTPUT') else 83)
+    )
+    assert len(operations) == expected_count
+    assert len(test_host.api.catalog()) == expected_count
 
     execution_action_names = {op.action for op in operations}
     handler_actions = set(test_host.handler.actions.keys())

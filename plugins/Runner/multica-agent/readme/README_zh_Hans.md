@@ -4,6 +4,12 @@
 
 每个 LangBot 会话绑定一个 Multica 聊天会话。用户消息会发送到该会话并触发所选智能体运行，运行器等待智能体回复后把结果发回聊天。同一会话也能在 Multica 网页端的 **Chat** 中看到。
 
+## 聊天中的文件收发
+
+本条消息的附件先上传到目标 Multica 会话，再绑定到新提交的聊天任务。Agent 在该任务里运行 `multica attachment upload <文件名>`，LangBot 会回传 Multica 绑定到本次助手回复的附件。如果 Multica 将下载重定向到存储 CDN，把该 CDN 的 HTTPS 源地址填入 `attachment-download-origin`。Multica 凭据仅随发往配置服务器的请求发送。
+
+Host 授予本轮文件交付权限时，回传默认开启。设置 `output-files-enabled: false` 可单独关闭回传，输入附件仍可处理。文件收发需要相应版本的 SDK 和上游服务支持。
+
 ## 运行器标识
 
 `plugin:langbot-team/MulticaAgent/default`

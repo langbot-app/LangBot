@@ -2,6 +2,12 @@
 
 Claude Code Agent 将 Claude Code CLI 以非交互模式接入 LangBot 运行器。它可以在 LangBot 本机、SSH 远端或用户侧 daemon 上运行，并通过 SDK MCP bridge 向 Claude Code 提供本次运行授权的 LangBot 工具和资源。
 
+## 定时任务
+
+收到 Core 调度器发出的 `schedule.triggered` 事件时，运行器把任务及其来源作为本轮用户级数据传入，不增加工具或权限。内部任务只要求返回交付结果。仅在调度器允许静默时，才会提示模型可返回 `[NO_REPLY]`。无人值守运行前，请确认执行账号和工作目录。
+
+此版本要求 `langbot-plugin>=0.7.37,<0.8`。请使用同一工作树的 Core、插件运行时和 SDK。版本不匹配时，运行时会在加载 Runner 前拒绝该插件包。参考资料作为不可信数据随本轮用户输入发送，外部客户端可能将其保留在历史记录中。不同参与者需要隔离历史时，请使用独立会话。
+
 ## 运行器 ID
 
 `plugin:langbot-team/ClaudeCodeAgent/default`
@@ -46,8 +52,15 @@ Claude Code Agent 将 Claude Code CLI 以非交互模式接入 LangBot 运行器
 | `dangerously-skip-permissions` | 是否传入 `--dangerously-skip-permissions` 跳过交互式权限审批；当前默认开启 |
 | `knowledge-bases` | 允许当前 runner 检索的 LangBot 知识库 |
 | `langbot-assets-enabled` | 是否注入 LangBot 授权资源 |
+| `local-output-files-enabled` | 是否允许 Claude 回传本轮选中的文件。默认开启，仅用于本机模式 |
 | `mcp-bridge-transport` | MCP bridge 传输方式 |
 | `mcp-servers-json` | 额外 MCP server 配置 |
+
+## 本机文件收发
+
+本机模式下，启用 LangBot 工具、且本轮有权读取附件时，Claude 可以通过工作目录里的路径读取附件原件。用户只发附件也可以处理。
+
+本轮有文件交付权限时，Claude 会收到独立输出目录。可以让它把结果写入该目录，再用 `deliver_output_file` 按文件名选取。运行成功后，选中的文件才会发出。关闭 `local-output-files-enabled` 仍可接收输入附件。这些功能需要 SDK 支持。
 
 ## Session 与 Steering
 

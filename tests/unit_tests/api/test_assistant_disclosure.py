@@ -40,6 +40,7 @@ from langbot.pkg.api.http.service.assistant_tools import (
 from langbot.pkg.operation_trace.service import WorkspaceSettingsService
 from langbot.pkg.api.http.service.pipeline import PipelineService
 from langbot.pkg.entity.persistence.assistant import AssistantConversation
+from langbot.pkg.entity.persistence.metadata import WorkspaceMetadata
 
 
 def make_context(manage: bool = True, audit: bool = False) -> RequestContext:
@@ -171,6 +172,50 @@ def test_plugin_permission_operations_require_management_access(mock_app):
 
 
 @pytest.mark.asyncio
+async def test_knowledge_document_disclosure_respects_grants_and_excludes_full_replacement(mock_app):
+    viewer = make_context(manage=False)
+    manager = make_context()
+    reads = {'knowledge.document.get', 'knowledge.document.versions', 'knowledge.document.version'}
+    writes = {'knowledge.document.create', 'knowledge.document.edit'}
+    for ctx, expected in ((viewer, reads), (manager, reads | writes)):
+        hits = workspace_search(mock_app, ctx, query='knowledge.document')
+        assert {op['id'] for op in hits} == expected
+        for op in hits:
+            assert is_write('workspace_call', {'operation_id': op['id']}) == (op['id'] in writes)
+    for ctx, op in (
+        (viewer, 'knowledge.document.edit'),
+        (manager, 'knowledge.document.save'),
+        (manager, 'knowledge.document.restore'),
+    ):
+        denied = await workspace_call(mock_app, ctx, operation_id=op)
+        assert not denied['ok'] and denied['error']['code'] == 'not_found'
+
+
+@pytest.mark.asyncio
+async def test_knowledge_document_truncation_preserves_version_and_creation_receipt(mock_app):
+    ctx = make_context()
+    source = {'file_id': 'doc-a', 'version': 3, 'markdown': '正文' * 10000}
+    mock_app.knowledge_service = SimpleNamespace(
+        read_document=AsyncMock(return_value=source), create_document=AsyncMock(return_value=source)
+    )
+    doc = await workspace_call(
+        mock_app, ctx, operation_id='knowledge.document.get', arguments={'kb_uuid': 'kb-a', 'file_id': 'doc-a'}
+    )
+    assert doc['ok'] and doc['truncated']
+    assert doc['result'] == {'file_id': 'doc-a', 'version': 3}
+    assert 'offset 2000' in doc['hint']
+    assert source['markdown'].startswith(doc['preview']) and len(doc['preview']) < len(source['markdown'])
+    receipt = await workspace_call(
+        mock_app,
+        ctx,
+        operation_id='knowledge.document.create',
+        arguments={'kb_uuid': 'kb-a', 'name': 'guide.md', 'markdown': source['markdown']},
+    )
+    assert receipt['ok'] and receipt['result'] == {'file_id': 'doc-a', 'version': 3}
+    assert receipt['url'] == '/home/knowledge?id=kb-a'
+
+
+@pytest.mark.asyncio
 async def test_created_bot_result_has_local_editor_link(mock_app):
     result = await workspace_call(
         mock_app,
@@ -289,7 +334,7 @@ async def test_large_discovery_catalogs_keep_structured_results(mock_app, monkey
 
 @pytest.mark.asyncio
 async def test_marketplace_search_keeps_candidates_without_nested_truncation(mock_app, monkeypatch):
-    languages = ('en_US', 'zh_Hans', 'zh_Hant', 'ja_JP', 'es_ES', 'ru_RU', 'th_TH', 'vi_VN')
+    languages = ('en_US', 'zh_Hans', 'zh_Hant', 'ja_JP', 'es_ES', 'ru_RU', 'th_TH', 'vi_VN', 'pt_BR')
     plugins = [
         {
             'plugin_id': f'author/plugin-{index}',
@@ -401,6 +446,7 @@ async def assistant_env(tmp_path, mock_app):
     sa.Table('users', metadata, sa.Column('uuid', sa.String, primary_key=True))
     sa.Table('workspaces', metadata, sa.Column('uuid', sa.String, primary_key=True))
     AssistantConversation.__table__.to_metadata(metadata)
+    WorkspaceMetadata.__table__.to_metadata(metadata)
     async with engine.begin() as connection:
         await connection.run_sync(metadata.create_all)
 
@@ -422,6 +468,18 @@ async def assistant_env(tmp_path, mock_app):
     service = AssistantService(mock_app)
     yield service, mock_app, provider
     await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_missing_search_metadata_does_not_interrupt_turn(assistant_env, caplog):
+    service, app, provider = assistant_env
+    await app.persistence_mgr.execute_async(sa.schema.DropTable(WorkspaceMetadata.__table__))
+    provider.invoke_llm.return_value = Message(role='assistant', content='Hello')
+    ctx = make_context(manage=True)
+    conv = await service.create(ctx)
+    result = await service.turn(ctx, conv['uuid'], 0, text='Hi')
+    assert result['status'] == 'ready'
+    assert 'Search settings unavailable for assistant prompt' in caplog.text
 
 
 @pytest.mark.asyncio
@@ -497,6 +555,48 @@ async def test_workspace_call_write_approval_and_read_direct(assistant_env):
     res_read = await service.turn(ctx, conv_read['uuid'], 0, text='List pipelines')
     assert res_read['status'] == 'ready'
     app.pipeline_service.get_pipelines.assert_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('approved', [False, True])
+async def test_knowledge_edit_only_runs_after_approval_of_exact_passage(assistant_env, approved):
+    service, app, provider = assistant_env
+    ctx = make_context()
+    app.knowledge_service = SimpleNamespace(edit_document=AsyncMock(return_value={'file_id': 'doc-a', 'version': 4}))
+    change = {
+        'kb_uuid': 'kb-a',
+        'file_id': 'doc-a',
+        'expected_version': 3,
+        'old_text': 'Returns within 7 days.',
+        'new_text': 'Returns within 14 days.',
+    }
+    proposal = {'operation_id': 'knowledge.document.edit', 'arguments': change}
+    provider.invoke_llm.side_effect = [
+        Message(
+            role='assistant',
+            content='Update the returns policy.',
+            tool_calls=[
+                {
+                    'id': 'edit-policy',
+                    'type': 'function',
+                    'function': {'name': 'workspace_call', 'arguments': json.dumps(proposal)},
+                }
+            ],
+        ),
+        Message(role='assistant', content='Done.' if approved else 'Cancelled.'),
+    ]
+    conversation = await service.create(ctx)
+    turn = await service.turn(ctx, conversation['uuid'], 0, text='Update the returns policy to 14 days.')
+    assert turn['status'] == 'approval'
+    pending = service.public_view(turn)['pending']
+    assert len(pending) == 1 and pending[0]['arguments'] == proposal
+    app.knowledge_service.edit_document.assert_not_awaited()
+    turn = await service.turn(ctx, conversation['uuid'], 1, approved=approved)
+    assert turn['status'] == 'ready'
+    if approved:
+        app.knowledge_service.edit_document.assert_awaited_once_with(ctx, **change)
+    else:
+        app.knowledge_service.edit_document.assert_not_awaited()
 
 
 @pytest.mark.asyncio

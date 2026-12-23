@@ -6,6 +6,7 @@ runner can be distributed without importing LangBot core modules.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import typing
 
@@ -99,6 +100,7 @@ class AsyncWeKnoraClient:
         knowledge_base_ids: list[str] | None = None,
         web_search_enabled: bool = False,
         timeout: float = 120.0,
+        user_files: dict | None = None,
     ) -> typing.AsyncGenerator[dict[str, typing.Any], None]:
         """Run WeKnora agent chat and yield parsed SSE data."""
         if knowledge_base_ids is None:
@@ -109,6 +111,8 @@ class AsyncWeKnoraClient:
             "agent_enabled": True,
             "channel": "im",
         }
+        if user_files:
+            payload.update(user_files)
         if agent_id:
             payload["agent_id"] = agent_id
         if knowledge_base_ids:
@@ -132,6 +136,7 @@ class AsyncWeKnoraClient:
         agent_id: str = "builtin-quick-answer",
         knowledge_base_ids: list[str] | None = None,
         timeout: float = 120.0,
+        user_files: dict | None = None,
     ) -> typing.AsyncGenerator[dict[str, typing.Any], None]:
         """Run WeKnora knowledge-base chat and yield parsed SSE data."""
         if knowledge_base_ids is None:
@@ -141,6 +146,8 @@ class AsyncWeKnoraClient:
             "query": query,
             "channel": "im",
         }
+        if user_files:
+            payload.update(user_files)
         if agent_id:
             payload["agent_id"] = agent_id
         if knowledge_base_ids:
@@ -152,6 +159,47 @@ class AsyncWeKnoraClient:
             timeout=timeout,
         ):
             yield data
+
+    async def collect_artifacts(self, outputs, session_id, message_id, artifacts, timeout):
+        from urllib.parse import quote
+
+        from langbot_plugin.api.agent_tools.remote_outputs import read_output_bytes
+
+        if (
+            not isinstance(message_id, str)
+            or not message_id
+            or message_id in {".", ".."}
+            or "/" in message_id
+            or "\\" in message_id
+        ):
+            raise WeKnoraAPIError("Invalid WeKnora assistant message ID")
+        if (
+            not isinstance(session_id, str)
+            or not session_id
+            or session_id in {".", ".."}
+            or "/" in session_id
+            or "\\" in session_id
+        ):
+            raise WeKnoraAPIError("Invalid WeKnora session ID")
+        async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=timeout) as client:
+            for item in artifacts:
+                index = item.get("index")
+                if type(index) is not int or index < 0 or not item.get("file_name"):
+                    raise WeKnoraAPIError("Invalid WeKnora artifact metadata")
+                url = self._url(
+                    f"sessions/{quote(session_id, safe='')}/messages/{quote(message_id, safe='')}/artifacts/{index}/download"
+                )
+                async with (
+                    asyncio.timeout(timeout),
+                    client.stream("GET", url, headers={**self._headers(), "Accept-Encoding": "identity"}) as response,
+                ):
+                    if not response.is_success:
+                        raise WeKnoraAPIError(f"WeKnora artifact download failed (HTTP {response.status_code})")
+                    content = await read_output_bytes(response)
+                    mime = response.headers.get("content-type", "application/octet-stream").split(";", 1)[0]
+                await outputs.add(
+                    item["file_name"], content, mime_type=mime, source_id=f"{session_id}/{message_id}/{index}"
+                )
 
     async def _stream_json_lines(
         self,

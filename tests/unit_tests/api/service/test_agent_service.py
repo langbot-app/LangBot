@@ -270,6 +270,7 @@ class TestAgentServiceDebug:
             'group.member.joined': ['event_get_actor'],
         }
         agent_config['allowed_tools'] = ['exec', 'weather']
+        agent_config['allowed_skills'] = ['triage']
 
         visible_event = {
             'type': result_type,
@@ -279,6 +280,7 @@ class TestAgentServiceDebug:
 
         async def run_runner(event, binding, adapter_context):
             assert binding.delivery_policy.enable_streaming is streaming
+            assert binding.resource_policy.allowed_skill_names == ['triage']
             await adapter_context['_result_observer']({**visible_event, 'private_context': 'must not leak'})
             await adapter_context['_result_observer']({'type': 'state.updated', 'data': {'private': True}})
             if streaming:
@@ -557,6 +559,45 @@ class TestAgentServiceListAndLookup:
 
 
 class TestAgentServiceCreateUpdateDelete:
+    async def test_agent_round_trips_dynamic_exclusions_and_explicit_selection(self):
+        app = _make_app()
+        service = AgentService(app)
+        row = _agent_row()
+        await service.create_agent(WORKSPACE_UUID, {'config': row.config})
+        row.config = _compiled_params(app.persistence_mgr.execute_async.await_args.args[0])['config']
+        assert 'allowed_tools' not in row.config and 'excluded_tools' not in row.config
+        service._get_agent_row = AsyncMock(return_value=row)
+        base = {'runner': row.config['runner'], 'runner_config': row.config['runner_config']}
+        for selection in (
+            {'excluded_tools': ['skip']},
+            {'allowed_tools': ['selected']},
+            {'allowed_tools': []},
+            {'excluded_tools': []},
+        ):
+            # Editing an unrelated setting without a tool catalog retains the selected mode.
+            for patch in (selection, {}):
+                await service.update_agent(WORKSPACE_UUID, row.uuid, {'config': {**base, **patch}})
+                row.config = _compiled_update_values(app.persistence_mgr.execute_async.await_args.args[0])['config']
+                saved = (await service.get_agent(WORKSPACE_UUID, row.uuid))['config']
+                assert {k: saved[k] for k in ('allowed_tools', 'excluded_tools') if k in saved} == selection
+
+    @pytest.mark.parametrize(
+        'selection',
+        [
+            {'allowed_tools': [], 'excluded_tools': []},
+            {'excluded_tools': None},
+            {'excluded_tools': 'skip'},
+            {'excluded_tools': [False]},
+            {'excluded_tools': [' skip']},
+        ],
+    )
+    async def test_invalid_exclusions_never_enable_all_tools(self, selection):
+        app = _make_app()
+        config = {**_agent_row().config, **selection}
+        with pytest.raises(ValueError, match='excluded_tools'):
+            await AgentService(app).create_agent(WORKSPACE_UUID, {'config': config})
+        app.persistence_mgr.execute_async.assert_not_awaited()
+
     async def test_create_agent_uses_default_runner_config_from_registry(self):
         app = _make_app()
         runner = SimpleNamespace(
@@ -1083,3 +1124,18 @@ async def test_agent_trace_authorizes_history_across_runner_changes(monkeypatch,
         with pytest.raises(ValueError, match='Processor run not found'):
             await service.get_processor_run_events(WORKSPACE_UUID, 'one', 'run')
         store.page_run_events.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    'patch, expected', [({}, ['triage']), ({'allowed_skills': []}, []), ({'allowed_skills': None}, None)]
+)
+async def test_agent_skill_selection_survives_partial_updates(patch, expected):
+    app = _make_app()
+    row = _agent_row()
+    config = {**row.config, **patch}
+    row.config['allowed_skills'] = ['triage']
+    service = AgentService(app)
+    service._get_agent_row = AsyncMock(return_value=row)
+    await service.update_agent(WORKSPACE_UUID, row.uuid, {'config': config})
+    values = _compiled_update_values(app.persistence_mgr.execute_async.call_args.args[0])
+    assert values['config']['allowed_skills'] == expected

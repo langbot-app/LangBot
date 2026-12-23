@@ -31,7 +31,12 @@ import {
   PluginInstallTaskQueue,
   usePluginInstallTasks,
 } from '@/app/home/plugins/components/plugin-install-task';
+import {
+  PluginIdlePolicyNotice,
+  PluginTombstoneSummary,
+} from '@/app/home/plugins/components/plugin-tombstone';
 
+import { uiLocale } from '@/i18n/locale';
 export default function PluginConfigPage() {
   const [searchParams] = useSearchParams();
   const detailId = searchParams.get('id');
@@ -93,18 +98,25 @@ function PluginListView() {
       _taskId: number,
       success: boolean,
       error?: string,
-      operation?: 'install' | 'upgrade',
+      operation?: 'install' | 'upgrade' | 'restore',
     ) => {
       if (success) {
         toast.success(
           operation === 'upgrade'
             ? t('plugins.updateSuccess')
-            : t('plugins.installSuccess'),
+            : operation === 'restore'
+              ? t('pluginTombstone.restoreSuccess')
+              : t('plugins.installSuccess'),
         );
         pluginInstalledRef.current?.refreshPluginList();
         refreshPlugins();
       } else {
-        toast.error(error || t('plugins.installFailed'));
+        toast.error(
+          error ||
+            (operation === 'restore'
+              ? t('pluginTombstone.restoreFailed')
+              : t('plugins.installFailed')),
+        );
       }
     };
     registerOnTaskComplete(onComplete);
@@ -326,7 +338,9 @@ function PluginListView() {
                   {debugInfo?.expires_at && (
                     <p className="text-xs text-muted-foreground pl-[58px]">
                       {t('plugins.debugKeyExpires', {
-                        time: new Date(debugInfo.expires_at).toLocaleString(),
+                        time: new Date(debugInfo.expires_at).toLocaleString(
+                          uiLocale(),
+                        ),
                       })}
                     </p>
                   )}
@@ -343,6 +357,10 @@ function PluginListView() {
       </div>
 
       <div className="flex-1 overflow-y-auto">
+        <div className="flex flex-col gap-3 px-3 empty:hidden">
+          <PluginTombstoneSummary />
+          <PluginIdlePolicyNotice />
+        </div>
         <PluginInstalledComponent
           ref={pluginInstalledRef}
           filterType={filterType}

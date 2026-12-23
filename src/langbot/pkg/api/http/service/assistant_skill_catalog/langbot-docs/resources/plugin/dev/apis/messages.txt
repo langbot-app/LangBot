@@ -38,6 +38,7 @@ Currently supported message chain components:
 - `AtAll` - @everyone message
 - `At` - @specific member message
 - `Voice` - Voice message
+  - For WAV replies from text to speech, LangBot estimates the voice length in seconds from the audio samples, even when the provider streams the file without a final size.
   - Need to check messaging platform support
 - `Forward` - Forward message
   - Not supported on many platforms, not recommended

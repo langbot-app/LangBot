@@ -281,7 +281,10 @@ function withNavigation(docs) {
     if (!language) throw new Error(`docs.json has no ${NAV_LANGUAGE[lang]} navigation`);
     const guides = language.tabs[0];
     guides.groups = guides.groups.filter((group) => !isRecipeGroup(group));
-    const after = guides.groups.findIndex((group) => group.pages?.some((page) => typeof page === "string" && page.endsWith("/usage/pipelines/readme")));
+    const faqIndex = guides.groups.findIndex((group) => group.pages?.some((page) => typeof page === "string" && page.endsWith("/faq/index")));
+    const after = faqIndex >= 0
+      ? faqIndex
+      : guides.groups.findIndex((group) => group.pages?.some((page) => typeof page === "string" && page.endsWith("/usage/pipelines/readme")));
     guides.groups.splice(after >= 0 ? after + 1 : guides.groups.length, 0, navGroup(lang));
   }
   return next;

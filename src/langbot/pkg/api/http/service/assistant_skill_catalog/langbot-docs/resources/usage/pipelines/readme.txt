@@ -4,7 +4,7 @@
 
 A Chat (formerly Pipeline) defines how AI handles and answers messages: which runner, model and prompt to use, and which plugin tools, MCP servers and skills the AI may call. In a bot's event routing, hand "message received" to a Chat; one Chat can be used by several bots.
 LangBot automatically creates a default Chat when first started. A new bot routes its messages to the default Chat. When you create the first model, it becomes the default Chat's model.
-Trigger settings (group response rules, access control, ignore rules, message aggregation), safety (content filter, rate limit) and general output (long text, forced delay, @sender, quote, exception notices) have moved to the bot's "Message policy", and plugin commands and event listeners are now enabled on the bot. See Bots. The plugin list in a Chat only controls which plugin tools the AI may call.
+Trigger settings (group response rules, access control, ignore rules, message aggregation), safety (content filter, rate limit) and general output (message conversion, forced delay, @sender, quote, exception notices) have moved to the bot's "Message policy", and plugin commands and event listeners are now enabled on the bot. See Bots. The plugin list in a Chat only controls which plugin tools the AI may call.
 You can create multiple Chats for different bots to adapt to different scenarios.
 A Chat can be configured with the following features:
 
@@ -16,6 +16,7 @@ The runner defines how to schedule the large model to process messages. The defa
 You can also choose to use external Agent platforms such as `Dify`, `n8n` (https://n8n.io/). In this case, the models, prompts, tools, and other resources used will be provided by the Agent platform.
 - For detailed steps on connecting to Dify, you can refer to the tutorial.
 - For detailed steps on connecting to n8n, you can refer to the tutorial.
+On a dedicated machine, the Codex Agent runner (https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/codex-agent#private-desktop-threads) can let a trusted owner search and resume local threads from a private chat. The optional desktop mode grants access to projects outside the configured workspace. Keep the private-chat allowlist enabled. Use `/sessions`, `/resume 1` and `/codex model` to select a thread and inspect its settings.
 
 ### Group chat context
 **Group chat context** under Runner decides how conversation memory is split in group chats:
@@ -38,6 +39,17 @@ When using external Agent platforms, LangBot explicitly passes the following par
 - `sender_name`: Sender name
 You can customize any variable through plugins.
 
+### Choose tools for an independent Agent
+Edit the Agent in Processors. With the default tool settings, each run picks up available tools that the Runner has permission to use, including tools from newly enabled plugins. In automatic mode, deselect a tool to exclude it while continuing to pick up new tools.
+To use a fixed list, switch to manual selection and select the tools you need. Leave the manual list empty to disable these tools. Existing manual selections are preserved. Platform actions have separate grants. Schedules and Agent Team assignments require explicit selections even when automatic mode is available for interactive runs.
+
+### Set instructions for an Agent
+Open an Agent under **Processors** and choose a Runner that supports prompts. In **Preset instructions**, describe its role, working style and expected output. Use **Preview** to check Markdown, then save the Agent. A task brief can add requirements for one run.
+- **LocalAgent** uses the system message in the existing prompt. Example messages stay in the prompt. Choose a primary model, optional fallback models and a reasoning level where the model supports it.
+  If a streaming or non-streaming model call times out before the first usable output and the run still has time, LocalAgent tries the next configured model. After accepting text or a tool call, it keeps the current model to avoid repeating work.
+- **Codex Agent** applies the session prompt when a new session starts. A resumed session keeps its original instructions. Enter a model name or leave it blank for the Codex default. Thinking budget options depend on the model.
+Available fields depend on the Runner. For a managed external Agent, edit instructions in its own platform if the Runner provides no instruction field.
+
 ### Prompt library
 With the built-in Agent, the **Prompt** field has two buttons:
 - **Prompt library** opens a dialog to search reviewed prompts shared on LangBot Space. Chats show Chat prompts by default and Agents show Agent prompts; you can switch to the other kind. Choose **Replace current prompt** or **Append to current prompt**, then save.
@@ -46,8 +58,14 @@ With a LangBot Account bound to the instance you can favorite prompts. Favorites
 On the LangBot Space templates page, a prompt's **Use** button opens your LangBot instance (your dedicated Cloud instance if you have one, otherwise LangBot Cloud; the settings button next to it sets a self-hosted address). Pick an existing Chat or Agent, or create a new one, and the prompt is written into its prompt setting and takes effect immediately. Only runners with a prompt setting, such as the built-in Agent, can receive it.
 
 ## Other Configurations
+With speech recognition enabled, each recording in a message is transcribed in order. The duration limit applies to each recording. **Keep Original Voice** places each recording before its transcript. If a recording is too long or transcription fails, **Notify User** stops processing the message without replacing any recordings. **Ignore** keeps the affected recording and continues with the others.
 If a Chat's Runner plugin is still starting, LangBot waits up to 30 seconds for that installed, enabled plugin before reporting it unavailable. This does not install plugins or confirm permissions automatically. If the Runner is missing, open **Plugins** in the same Workspace to check installation, enablement and permission confirmation. For failed downloads, dependencies or initialization, inspect the installation task and Plugin Runtime logs, resolve the cause and retry. If the plugin is running but the selected Runner is absent, check the plugin version and select an available Runner in the Chat's AI settings. The monitoring error includes the failure details.
 Please refer to the descriptions in the configuration form.
 
 ## Deleting a Chat
 A Chat that a bot's event binding still points to cannot be deleted; the error lists the bots that use it. Point those bindings at another Chat or Agent first, then delete it. The same applies to Agents.
+
+## Activity visualization
+Open a Chat, expand **More settings → Reply content**, and enable **Activity visualization**. LangBot sends a short progress notice before each Host tool call or knowledge retrieval. Either notification category can be disabled without affecting execution. Disabling both turns off the master switch; turning it on enables both. **Show invocation source** optionally includes the plugin or service name and retains its selection while the master switch is off.
+Leave custom tool and knowledge hints blank to use the Workspace message language. Tool hints accept `{tools}`; knowledge hints accept `{name}`. Notices follow the bot's @sender and quote settings and do not enter model conversation history. WeCom progress updates keep the response stream open until the final answer. External agent operations are visible only when they call LangBot Host APIs.
+Activity visualization is available only on **Chats**. Standalone Agents and workflow Agent steps do not send these notices; old Agent activity settings are ignored. Execution traces remain available.

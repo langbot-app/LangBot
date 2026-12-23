@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, call
 
 import pytest
 
@@ -34,16 +35,17 @@ async def _wait_forever() -> None:
 
 @pytest.mark.session_summary
 @pytest.mark.contract('summary_backfill')
-async def test_failed_summary_initialization_prevents_producer_startup(monkeypatch):
-    async def failed(_ap):
-        raise RuntimeError('summary initialization failed')
-
-    monkeypatch.setattr('langbot.pkg.persistence.session_summary_backfill.initialize_application_summaries', failed)
+async def test_failed_summary_initialization_prevents_producer_startup():
     application = Application()
+    bindings = [SimpleNamespace(workspace_uuid=name) for name in ('ready', 'pending', 'next')]
+    application.workspace_service = SimpleNamespace(list_active_execution_bindings=AsyncMock(return_value=bindings))
+    initialize = AsyncMock(side_effect=[None, RuntimeError('summary initialization failed')])
+    application.monitoring_service = SimpleNamespace(initialize_session_summaries=initialize)
     started = []
     application.event_loop_monitor = SimpleNamespace(start=lambda: started.append(True))
     with pytest.raises(RuntimeError, match='summary initialization failed'):
         await application.run()
+    assert initialize.await_args_list == [call('ready'), call('pending')]
     assert started == []
 
 
@@ -53,12 +55,6 @@ async def test_resource_maintenance_waits_and_shares_workspace_discovery(monkeyp
 
     monkeypatch.setattr('langbot.pkg.utils.execution_lease.maintain_execution_leases', idle_leases)
 
-    async def initialized(_ap):
-        return None
-
-    monkeypatch.setattr(
-        'langbot.pkg.persistence.session_summary_backfill.initialize_application_summaries', initialized
-    )
     stop = asyncio.Event()
     completed = asyncio.Event()
     discovery_calls = 0
@@ -96,7 +92,9 @@ async def test_resource_maintenance_waits_and_shares_workspace_discovery(monkeyp
     application.telemetry = None
     application.workspace_collaboration_service = None
     application.workspace_service = SimpleNamespace(list_active_execution_bindings=list_bindings)
-    application.monitoring_service = SimpleNamespace(cleanup_expired_records=cleanup_monitoring)
+    application.monitoring_service = SimpleNamespace(
+        initialize_session_summaries=AsyncMock(), cleanup_expired_records=cleanup_monitoring
+    )
     application.maintenance_service = SimpleNamespace(cleanup_expired_files=cleanup_storage)
     application.instance_config = SimpleNamespace(
         data={
@@ -130,9 +128,10 @@ async def test_resource_maintenance_waits_and_shares_workspace_discovery(monkeyp
     run_task = asyncio.create_task(application.run())
     try:
         await asyncio.sleep(0.01)
-        assert discovery_calls == 0
+        application.monitoring_service.initialize_session_summaries.assert_awaited_once_with('workspace')
+        assert discovery_calls == 1  # Startup only.
         await asyncio.wait_for(completed.wait(), timeout=1)
-        assert discovery_calls == 1
+        assert discovery_calls == 2  # One shared lookup for both maintenance jobs.
         assert job_calls == ['monitoring', 'storage']
     finally:
         stop.set()

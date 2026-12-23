@@ -17,21 +17,44 @@ class TestP0Scope(unittest.TestCase):
             (Path(__file__).resolve().parents[2] / '.github/workflows/core-smoke.yml').read_text()
         )
         jobs = workflow['jobs']
-        self.assertNotIn('needs', jobs['smoke'])
+        for name in ('tools', 'smoke'):
+            self.assertEqual(jobs[name]['needs'], 'changes')
+            self.assertEqual(jobs[name]['if'], "needs.changes.outputs.smoke == 'true'")
+        self.assertEqual(jobs['tools']['name'], 'Regression tools')
         verdict = jobs['verdict']
         self.assertEqual(verdict['name'], 'Core smoke (60s)')
-        self.assertEqual(set(verdict['needs']), {'p0', 'smoke'})
+        self.assertEqual(set(verdict['needs']), {'changes', 'p0', 'tools', 'smoke'})
         self.assertEqual(verdict['if'], 'always()')
         gate = verdict['steps'][0]
-        self.assertEqual(gate['env']['P0_RESULT'], '${{ needs.p0.result }}')
-        self.assertEqual(gate['env']['SMOKE_RESULT'], '${{ needs.smoke.result }}')
-        for key in gate['env']:
-            for state in ('success', 'failure', 'cancelled', 'skipped', ''):
-                with self.subTest(job=key, state=state):
-                    env = dict.fromkeys(gate['env'], 'success')
-                    env[key] = state
-                    result = subprocess.run(['bash', '-c', gate['run']], env=env)
-                    self.assertEqual(result.returncode == 0, state == 'success')
+        self.assertEqual(
+            gate['env'],
+            {
+                'CHANGES_RESULT': '${{ needs.changes.result }}',
+                'SMOKE_SELECTED': '${{ needs.changes.outputs.smoke }}',
+                'P0_RESULT': '${{ needs.p0.result }}',
+                'TOOLS_RESULT': '${{ needs.tools.result }}',
+                'SMOKE_RESULT': '${{ needs.smoke.result }}',
+            },
+        )
+
+        def passes(**env):
+            return subprocess.run(['bash', '-ec', gate['run']], env=env).returncode == 0
+
+        selected = dict.fromkeys(('CHANGES_RESULT', 'P0_RESULT', 'TOOLS_RESULT', 'SMOKE_RESULT'), 'success')
+        selected['SMOKE_SELECTED'] = 'true'
+        unselected = {**selected, 'TOOLS_RESULT': 'skipped', 'SMOKE_RESULT': 'skipped', 'SMOKE_SELECTED': 'false'}
+        self.assertTrue(passes(**selected))
+        self.assertTrue(passes(**unselected))
+        for base in (selected, unselected):
+            for key in ('CHANGES_RESULT', 'P0_RESULT', 'TOOLS_RESULT', 'SMOKE_RESULT'):
+                for state in ('success', 'failure', 'cancelled', 'skipped', ''):
+                    if state == base[key]:
+                        continue
+                    with self.subTest(selected=base['SMOKE_SELECTED'], job=key, state=state):
+                        self.assertFalse(passes(**{**base, key: state}))
+            for selection in ('', 'maybe'):
+                with self.subTest(selected=base['SMOKE_SELECTED'], selection=selection):
+                    self.assertFalse(passes(**{**base, 'SMOKE_SELECTED': selection}))
 
     def test_backend_changes_never_escape_acceptance(self):
         for path in (

@@ -79,6 +79,16 @@ export interface WorkspaceInvitation {
   created_at: string;
 }
 
+export type WorkspaceInvitationPreview = Pick<
+  WorkspaceInvitation,
+  'role' | 'status' | 'expires_at'
+> & {
+  /** Invited address with the local part masked, e.g. `a***@example.com`. */
+  masked_email: string;
+};
+
+export type WorkspacePreview = Pick<Workspace, 'name' | 'slug'>;
+
 export type WorkspaceInvitationDeliveryStatus = 'sent' | 'link_only' | 'failed';
 
 export interface WorkspaceInvitationDelivery {
@@ -106,6 +116,29 @@ export type WorkspaceLimits = Partial<
   >
 >;
 
+export type E2BSourceMode = 'platform' | 'workspace';
+
+export interface PlatformSandboxSummary {
+  requires_confirmation?: boolean;
+  backend?: 'e2b' | 'opensandbox';
+  enabled: boolean;
+  ready: boolean;
+  revision: number;
+  default_template: string;
+  default_cpus: number;
+  min_cpus: number;
+  max_cpus: number;
+  memory_mb_per_vcpu: number;
+  credits_per_vcpu_second: number;
+  credits_per_gib_second: number;
+  min_charge_seconds: number;
+  min_balance_credits: number;
+  display_name?: string;
+  display_description?: string;
+  display_notice?: string;
+  billing_rules_url?: string;
+}
+
 export interface WorkspaceSandboxSettings {
   limits?: WorkspaceLimits;
   limit_defaults?: Partial<Record<keyof WorkspaceLimits, number | null>>;
@@ -115,6 +148,7 @@ export interface WorkspaceSandboxSettings {
     source: string;
   };
   e2b_configurable?: boolean;
+  platform_sandbox?: PlatformSandboxSummary;
   backend: string | null;
   effective_backend: string | null;
   enabled: boolean;
@@ -123,6 +157,13 @@ export interface WorkspaceSandboxSettings {
     available: boolean;
     reason: string | null;
     managed_processes?: boolean;
+    capabilities?: {
+      network_off?: boolean;
+      read_only_rootfs?: boolean;
+      execution_probe?: boolean;
+      workspace_persistence?: 'docker' | 'snapshot' | null;
+    };
+    probe?: { ok: boolean; duration_ms: number };
     template_validated?: boolean;
     template_validation?: string;
     limit_capabilities?: Partial<Record<keyof WorkspaceLimits, boolean>>;

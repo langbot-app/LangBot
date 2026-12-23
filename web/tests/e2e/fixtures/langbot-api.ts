@@ -96,6 +96,19 @@ export interface WorkspaceEntryMock {
   placement_generation: number;
 }
 
+export interface SessionCandidateMock {
+  bot_uuid: string;
+  bot_name: string;
+  platform: string | null;
+  session: string;
+  type: 'person' | 'group';
+  id: string;
+  display_name: string | null;
+  last_sender_name: string | null;
+  last_active: string;
+  message_count: number;
+}
+
 interface LangBotApiMockState {
   authenticated: boolean;
   withAssistant: boolean;
@@ -106,6 +119,7 @@ interface LangBotApiMockState {
   monitoringData: unknown;
   monitoringSessions: unknown[];
   pipelines: PipelineMock[];
+  sessionCandidates: SessionCandidateMock[];
   sessionAnalyses: Record<string, unknown>;
   sessionMessages: Record<string, unknown[]>;
   skills: SkillMock[];
@@ -778,6 +792,7 @@ async function handleBackendApi(route: Route, state: LangBotApiMockState) {
         'ru_RU',
         'th_TH',
         'vi_VN',
+        'pt_BR',
       ],
     });
   }
@@ -1284,6 +1299,31 @@ async function handleBackendApi(route: Route, state: LangBotApiMockState) {
     return fulfillJson(route, state.monitoringData);
   }
 
+  if (path === '/api/v1/monitoring/session-candidates') {
+    // Mirrors the reader: bot/type filters, case-insensitive q over the
+    // launcher ID, user ID and name, then limit/offset.
+    const botIds = url.searchParams.getAll('botId');
+    const types = url.searchParams.getAll('types');
+    const q = (url.searchParams.get('q') || '').toLowerCase();
+    const limit = Number(url.searchParams.get('limit') || 50);
+    const offset = Number(url.searchParams.get('offset') || 0);
+    const matched = state.sessionCandidates.filter(
+      (item) =>
+        (!botIds.length || botIds.includes(item.bot_uuid)) &&
+        (!types.length || types.includes(item.type)) &&
+        (!q ||
+          [item.session, item.display_name, item.last_sender_name].some(
+            (value) => value?.toLowerCase().includes(q),
+          )),
+    );
+    return fulfillJson(route, {
+      candidates: matched.slice(offset, offset + limit),
+      total: matched.length,
+      limit,
+      offset,
+    });
+  }
+
   if (path === '/api/v1/monitoring/sessions') {
     return fulfillJson(route, {
       sessions: state.monitoringSessions,
@@ -1496,8 +1536,11 @@ export async function installLangBotApiMocks(
     authenticated?: boolean;
     withAssistant?: boolean;
     language?: string;
+    mcpServers?: { name: string }[];
+    skills?: { name: string; display_name?: string }[];
     monitoringData?: unknown;
     monitoringSessions?: unknown[];
+    sessionCandidates?: SessionCandidateMock[];
     sessionAnalyses?: Record<string, unknown>;
     sessionMessages?: Record<string, unknown[]>;
     storage?: JsonRecord;
@@ -1512,6 +1555,7 @@ export async function installLangBotApiMocks(
     language = 'en-US',
     monitoringData,
     monitoringSessions,
+    sessionCandidates,
     sessionAnalyses,
     sessionMessages,
     storage = {},
@@ -1525,13 +1569,14 @@ export async function installLangBotApiMocks(
     bots: [],
     counters: {},
     knowledgeBases: [],
-    mcpServers: [],
+    mcpServers: options.mcpServers?.map(makeMCPServer) ?? [],
     monitoringData: monitoringData || emptyMonitoringData(),
     monitoringSessions: monitoringSessions || [],
     pipelines: [],
+    sessionCandidates: sessionCandidates || [],
     sessionAnalyses: sessionAnalyses || {},
     sessionMessages: sessionMessages || {},
-    skills: [],
+    skills: options.skills?.map(makeSkill) ?? [],
     withAdapterEvents,
     withRunnerToolSelector,
     workspaces,
@@ -1577,4 +1622,27 @@ export async function installLangBotApiMocks(
 
   await page.route('**/api/v1/**', (route) => handleBackendApi(route, state));
   await page.route('https://space.langbot.app/**', handleCloudApi);
+  // The sidebar loads release notes from langbot.app on every mount. Serve a
+  // fixed feed so CI never hits the live site: each Frontend Tests run used
+  // to send ~2k requests there, which ate most of the landing page's daily
+  // Cloudflare Functions quota.
+  await page.route('https://langbot.app/changelog.json', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      headers: { 'access-control-allow-origin': '*' },
+      body: JSON.stringify(LANGBOT_CHANGELOG_FEED),
+    }),
+  );
 }
+
+const LANGBOT_CHANGELOG_FEED = {
+  releases: [
+    {
+      version: '4.12.0',
+      date: '2026-12-01',
+      summary: { en: 'Playwright fixture release.' },
+      items: [{ type: 'new', text: { en: 'Fixture item.' } }],
+    },
+  ],
+};

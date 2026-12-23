@@ -9,12 +9,9 @@ tool loop, RAG orchestration, and optional context compaction.
 
 ## Compatibility
 
-This plugin tracks the LangBot 4.11.x Runner integration work. Test it with:
+This build requires `langbot-plugin>=0.7.37,<0.8`. Use Core, the Plugin Runtime and the SDK from this checkout. The Runtime rejects incompatible packages before loading the Runner. CI installs the in-tree SDK with `uv sync --locked --extra dev` and checks its API contract.
 
-- `langbot-app/LangBot` branch `dev/4.11.x`
-- `langbot-app/langbot-plugin-sdk` branch `dev/4.11.x`
-- `plugins/Runner` in the same LangBot checkout
-- `langbot-app/langbot-agent-control-plane` branch `main`
+LocalAgent reads validated assignments from `ctx.get_scheduled_task()` and retrieves turn references through `await ctx.get_prompt()`. Tool calls reuse that context.
 
 ## Scope
 
@@ -67,6 +64,7 @@ The SDK proxy import path is
 | knowledge-bases | knowledge-base-multi-selector | no | [] | Knowledge bases for RAG |
 | advanced-settings | boolean | no | false | Show advanced retrieval, tool, timeout, and context controls; affects form visibility only |
 | date-grounding | boolean | no | `true` | Add current UTC date and verification guidance |
+| knowledge-tool-enabled | boolean | no | false | Allow the model to use `knowledge` for additional searches of selected and authorized bases. Automatic retrieval stays enabled. With a compatible Core and SDK, the model can read passages around a full-text hit or page through a document. |
 | retrieval-top-k | integer | no | 5 | Retrieval results requested per knowledge base |
 | rerank-model | rerank-model-selector | no | '' | Rerank model for improved retrieval |
 | rerank-top-k | integer | no | 5 | Top-K results after reranking |

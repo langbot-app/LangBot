@@ -4,11 +4,9 @@ import asyncio
 import json
 import logging
 import re
-from inspect import signature
 from string import Formatter
 
 from langbot_plugin.api.entities.builtin.provider.message import ContentElement
-from langbot_plugin.api.entities.builtin.runner.context import RunnerContext
 from langbot_plugin.api.entities.builtin.runner.errors import AgentAPIException
 
 from .agent_core.types import NonRetryableToolError
@@ -62,11 +60,11 @@ class LocalAgentBox:
         self._prepare_lock = asyncio.Lock()
         self._prepared = False
 
-    def install_tool(self, assembly):
+    def install_tool(self, tools, executor):
         from langbot_plugin.api.entities.builtin.resource.tool import LLMTool
 
         description = "Export selected absolute sandbox file paths. Validates all files, accepts attachments, then cleans up selected files. Required for file delivery."
-        assembly.tools.append(
+        tools.append(
             LLMTool(
                 name="export_box_files",
                 human_desc=description,
@@ -82,8 +80,8 @@ class LocalAgentBox:
                 func=self.export_files,
             )
         )
-        assembly.tool_executor.allowed_tools.add("export_box_files")
-        assembly.tool_executor.local_tools["export_box_files"] = self.export_files
+        executor.allowed_tools.add("export_box_files")
+        executor.local_tools["export_box_files"] = self.export_files
 
     async def export_files(self, paths):
         # Parallel tool calls share this run's delivery state.
@@ -97,7 +95,7 @@ class LocalAgentBox:
                 raise NonRetryableToolError(str(exc)) from exc
             except Exception as exc:
                 error = exc.error.model_dump() if isinstance(exc, AgentAPIException) else {}
-                # SDK 0.7.13's relay retains the versioned frame in message text.
+                # A remote Box can relay the versioned frame in message text.
                 frame = re.fullmatch(
                     r"(?:(?:ActionCallError|BoxExportError|BoxValidationError): )*LANGBOT_EXPORT_V1:(\{.*\})",
                     str(exc)[:16384],
@@ -111,7 +109,7 @@ class LocalAgentBox:
                 if isinstance(error, dict) and error.get("code") == "box.export.invalid_response":
                     raise NonRetryableToolError(str(error.get("message", exc))) from exc
                 if isinstance(error, dict) and str(error.get("code", "")).startswith("box.export.") and not frame:
-                    # Newer SDKs deliver the export diagnostics as a structured
+                    # The Host can also deliver the export diagnostics as a structured
                     # error; restore the versioned frame so the model still sees
                     # the limits and retained files it needs to repair the export.
                     raise RuntimeError("LANGBOT_EXPORT_V1:" + json.dumps(error, ensure_ascii=False)) from exc
@@ -134,11 +132,10 @@ class LocalAgentBox:
                 self._delivered.update(ids)
             return {"status": "accepted", "items": [item.model_dump() for item in files]}
 
-    def needed(self):
-        tools = {t.tool_name for t in self.api.get_allowed_tools()}
+    def needed(self, allowed_tools: set[str]) -> bool:
         return (
             self.ctx.config.get("box-enabled", True)
-            and bool(tools.intersection(SANDBOX_TOOLS))
+            and not SANDBOX_TOOLS.isdisjoint(allowed_tools)
             and self.ctx.context.available_apis.box
         )
 
@@ -166,10 +163,6 @@ class LocalAgentBox:
         )
 
     async def _prepare(self):
-        if "paths" not in signature(RunnerContext.export_box_files).parameters:
-            raise RuntimeError(
-                "Explicit file export requires a matching Core and Plugin Runtime SDK; upgrade them together."
-            )
         status = await self.api.get_box_status()
         if not status.available:
             raise RuntimeError(status.reason or "Box is unavailable")

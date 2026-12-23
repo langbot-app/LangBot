@@ -27,8 +27,6 @@ _RUNTIME_POLICY_DEFAULTS = {
     },
     'database': {
         'postgresql': {
-            'pool_size': 10,
-            'max_overflow': 10,
             'pool_timeout_seconds': 30,
             'pool_recycle_seconds': 1800,
             'statement_timeout_ms': 60000,
@@ -76,7 +74,8 @@ _RUNTIME_POLICY_DEFAULTS = {
             'workspaces': [],
         },
     },
-    'mcp': {'stdio': {'enabled': True}},
+    # Keep an omitted switch unset across config dumps. Its default follows box.backend.
+    'mcp': {'stdio': {}},
     'alerts': {'enabled': True, 'tick_seconds': 30},
     'monitoring': {
         'query_limits': {
@@ -110,7 +109,8 @@ def _complete_runtime_policy_defaults(cfg: dict) -> dict:
     The historic config loader intentionally does not deep-complete the whole
     template.  These fields are different: their native env overrides must
     retain boolean/numeric types on upgraded instances, so their defaults must
-    exist before ``CLOUD__...``, ``PLUGIN__...`` and ``MCP__...`` are parsed.
+    exist before ``CLOUD__...`` and ``PLUGIN__...`` are parsed. Backend-dependent
+    settings use explicit conversion in the override parser.
     """
 
     def merge(target: dict, defaults: dict, path: tuple[str, ...] = ()) -> None:
@@ -261,7 +261,10 @@ def _apply_env_overrides_to_config(cfg: dict) -> dict:
 
             if i == len(keys) - 1:
                 # At the final key
-                if key in current:
+                if env_key == 'DATABASE__SQLITE__EXPERIMENTAL_WRITE_QUEUE':
+                    # The setting accepts both booleans and named modes, regardless of the YAML type.
+                    current[key] = env_value
+                elif key in current:
                     if isinstance(current[key], list):
                         # Convert comma-separated values while preserving the
                         # element type declared by a non-empty config default.
@@ -278,6 +281,11 @@ def _apply_env_overrides_to_config(cfg: dict) -> dict:
                         # Valid scalar value - convert and set it
                         converted_value = convert_value(env_value, current[key])
                         current[key] = converted_value
+                elif env_key == 'MCP__STDIO__ENABLED':
+                    current[key] = convert_value(env_value, False)
+                elif env_key in ('DATABASE__POSTGRESQL__POOL_SIZE', 'DATABASE__POSTGRESQL__MAX_OVERFLOW'):
+                    # Pool defaults depend on the deployment mode, resolved after config loading.
+                    current[key] = convert_value(env_value, 0)
                 else:
                     # Key doesn't exist yet - create it as string
                     current[key] = env_value
@@ -286,6 +294,19 @@ def _apply_env_overrides_to_config(cfg: dict) -> dict:
                 if key not in current:
                     current[key] = {}
                 current = current[key]
+
+    # Normalize after applying overrides so previously persisted strings are repaired too.
+    database = cfg.get('database')
+    sqlite = database.get('sqlite') if isinstance(database, dict) else None
+    mode = sqlite.get('experimental_write_queue') if isinstance(sqlite, dict) else None
+    if isinstance(mode, str):
+        value = mode.strip().lower()
+        if value in ('true', '1', 'yes', 'on'):
+            sqlite['experimental_write_queue'] = True
+        elif value in ('false', '0', 'no', 'off'):
+            sqlite['experimental_write_queue'] = False
+        elif value in ('split', 'artifact_ledger'):
+            sqlite['experimental_write_queue'] = value
 
     return cfg
 

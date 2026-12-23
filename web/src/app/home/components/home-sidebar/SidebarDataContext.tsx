@@ -163,6 +163,10 @@ export function SidebarDataProvider({
           description: kb.description,
           emoji: kb.emoji,
           updatedAt: kb.updated_at,
+          supportsDocumentEditing:
+            kb.initialized === true &&
+            kb.knowledge_engine_plugin_id === 'langbot-team/LangRAG' &&
+            ['full_text', 'hybrid'].includes(kb.retrieval_mode ?? ''),
         })),
       );
     } catch (error) {

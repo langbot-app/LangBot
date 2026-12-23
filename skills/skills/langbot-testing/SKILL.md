@@ -9,8 +9,9 @@ Use `bin/lbs` for Agent and Browser (WebUI) QA. Start with
 `bin/lbs suite plan browser-smoke` for login and basic Debug Chat checks.
 `lbs` delegates fake model responses and backend log classification to
 `mock_llm` and `log_scan`.
-For backend-only smoke, regression, load, control-plane probes, and standalone
-log scans, use the [backend regression tools](../../../tools/README.md).
+For code changes, start with the [focused pytest map](../../../tests/README.md#find-a-focused-test-for-a-change)
+or [diagnose one backend case](../../../tools/README.md#run-one-regression-case).
+Use these results to narrow a browser failure. A WebUI pass still requires the saved case's UI evidence.
 
 ## Routing
 

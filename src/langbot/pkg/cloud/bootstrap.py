@@ -18,6 +18,7 @@ from .box_policy import cloud_box_policy
 from .directory import DirectoryProjectionProvider, directory_projection_limits_from_config
 from .entitlements import EntitlementProvider, OpenSourceEntitlementProvider
 from .model_catalog import CloudModelCatalogProvider
+from .sandbox_config import CloudSandboxConfigProvider, CloudUsageReporter
 
 
 CLOUD_BOOTSTRAP_ENTRY_POINT = 'langbot.cloud_bootstrap'
@@ -55,6 +56,8 @@ class OpenSourceDeployment:
     directory_provider: None = None
     manifest_provider: None = None
     model_catalog_provider: None = None
+    sandbox_config_provider: None = None
+    usage_reporter: None = None
     persistence_mode: str = 'oss_compat'
     required_vector_backend: str | None = None
 
@@ -87,6 +90,8 @@ class VerifiedCloudDeployment:
     manifest_provider: CloudManifestProvider
     model_catalog_provider: CloudModelCatalogProvider
     verification_key_id: str
+    sandbox_config_provider: CloudSandboxConfigProvider | None = None
+    usage_reporter: CloudUsageReporter | None = None
     mode: str = dataclasses.field(default='cloud', init=False)
     workspace_policy: CloudWorkspacePolicy = dataclasses.field(default_factory=CloudWorkspacePolicy, init=False)
     persistence_mode: str = dataclasses.field(default='cloud_runtime', init=False)

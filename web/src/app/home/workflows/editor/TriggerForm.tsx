@@ -23,13 +23,9 @@ import type { Cadence } from '@/app/home/schedules/helpers';
 import { useEditor } from './EditorContext';
 import { useEventChoices } from './events';
 import { BotOption } from '@/app/home/components/entity-select/EntityOptions';
-import {
-  BotSelect,
-  Field,
-  GroupedSelect,
-  ListInput,
-  OptionSelect,
-} from './fields';
+import { SessionMultiSelector } from '@/app/home/components/session-select/SessionSelect';
+import { splitSession } from '@/app/home/components/session-select/session-value';
+import { BotSelect, Field, GroupedSelect, ListInput } from './fields';
 
 type Row = Record<string, unknown>;
 
@@ -305,63 +301,23 @@ function ScheduleFields({
         label={t('workflows.triggers.schedule.targets')}
         hint={t('workflows.triggers.schedule.targetsHint')}
       >
-        <div className="space-y-1.5">
-          {targets.map((target, index) => (
-            <div key={index} className="flex gap-1.5">
-              <OptionSelect
-                className="w-24 shrink-0"
-                value={str(target.type) || 'group'}
-                onChange={(value) =>
-                  update({
-                    targets: targets.map((item, i) =>
-                      i === index ? { ...item, type: value } : item,
-                    ),
-                  })
-                }
-                options={[
-                  { value: 'group', label: t('workflows.send.group') },
-                  { value: 'person', label: t('workflows.send.person') },
-                ]}
-              />
-              <ClearableInput
-                value={str(target.id)}
-                placeholder={t('workflows.send.targetId')}
-                onChange={(event) =>
-                  update({
-                    targets: targets.map((item, i) =>
-                      i === index
-                        ? { ...item, id: event.target.value.trim() }
-                        : item,
-                    ),
-                  })
-                }
-              />
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="size-9 shrink-0 text-muted-foreground"
-                onClick={() =>
-                  update({ targets: targets.filter((_, i) => i !== index) })
-                }
-              >
-                <Trash2 className="size-3.5" />
-              </Button>
-            </div>
-          ))}
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="h-7 px-2 text-xs"
-            onClick={() =>
-              update({ targets: [...targets, { type: 'group', id: '' }] })
-            }
-          >
-            <Plus className="size-3.5" />
-            {t('workflows.triggers.schedule.addTarget')}
-          </Button>
-        </div>
+        <SessionMultiSelector
+          botUuids={str(trigger.bot_uuid) ? [str(trigger.bot_uuid)] : []}
+          addLabel={t('workflows.triggers.schedule.addTarget')}
+          value={targets
+            .filter((target) => str(target.id))
+            .map(
+              (target) => `${str(target.type) || 'group'}_${str(target.id)}`,
+            )}
+          onChange={(values) =>
+            update({
+              targets: values.flatMap((value) => {
+                const target = splitSession(value);
+                return target ? [{ type: target.type, id: target.id }] : [];
+              }),
+            })
+          }
+        />
       </Field>
       {workflowId && startId && (
         <ScheduleStartStatus workflowId={workflowId} startId={startId} />

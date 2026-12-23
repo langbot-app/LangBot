@@ -1,0 +1,19 @@
+apiVersion: v1
+kind: Page
+metadata:
+  name: board
+  label:
+    en_US: Agent Team
+    zh_Hans: 智能体小队
+    zh_Hant: 智慧體小隊
+    ja_JP: エージェントチーム
+    es_ES: Equipo de agentes
+    ru_RU: Команда агентов
+    th_TH: ทีมเอเจนต์
+    vi_VN: Nhóm tác nhân
+spec:
+  path: index.html
+execution:
+  python:
+    path: board.py
+    attr: TeamBoard

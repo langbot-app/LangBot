@@ -1,0 +1,20 @@
+# Do I have to @mention the bot in groups? How do triggers work?
+
+> No. In Bot Details → Event Routes → Message Policy, you can configure group triggers using @mentions, message prefixes, regular expressions, random probability, or direct commands.
+
+No, `@mention` is optional. You can customize exactly when your bot responds in group chats from the bot's **Message Policy** settings.
+
+## Available Group Trigger Rules
+Open **Bot Details → Event Routes → Message Policy** to configure group response rules:
+- **@mention**: Reply only when the bot is `@mentioned`, which keeps noisy group chats clean.
+- **Prefix or Regex**: Trigger when a message starts with a custom prefix or matches a regular expression. *(Matched prefixes are stripped from the text before processing, so avoid putting command names there.)*
+- **Random probability**: Reply at a configured chance for casual group engagement.
+- **Direct group commands**: Under **Plugins & Commands**, enable **Reply directly to commands in groups** so members can run `/help` or plugin commands without `@mentioning` the bot.
+
+## Related Docs
+- Bots: Event Routes & Message Policy
+- System Commands
+
+## Related FAQs
+- How do I control who can use the bot (allowlist and denylist)?
+- Does the bot remember conversation context? How do I reset it?

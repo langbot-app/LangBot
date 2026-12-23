@@ -1,4 +1,5 @@
 import type {
+  AgentActionSpec,
   RecentRun,
   ScheduleActionType,
   ScheduledTask,
@@ -7,6 +8,7 @@ import type {
   ScheduleType,
 } from '@/app/infra/entities/schedule';
 
+import { uiLocale } from '@/i18n/locale';
 type Translate = (key: string, options?: Record<string, unknown>) => string;
 
 /** How the editor asks "when": what people say, mapped to cron/interval/once. */
@@ -47,6 +49,7 @@ export interface ScheduleDraft {
   /** conversation: the bot's route decides, or one chosen Agent. */
   processor_mode: 'route' | 'agent';
   agent_uuid: string;
+  sandbox_group: string;
   /** The task (conversation instruction or background Agent prompt). */
   prompt_template: string;
   /** The Agent may decide not to speak this time. */
@@ -85,6 +88,7 @@ export function emptyDraft(): ScheduleDraft {
     action_type: 'conversation',
     processor_mode: 'route',
     agent_uuid: '',
+    sandbox_group: '',
     prompt_template: '',
     allow_skip: true,
     bot_uuid: '',
@@ -316,6 +320,13 @@ export function draftFromTask(task?: ScheduledTask | null): ScheduleDraft {
     cron_expression: task.cron_expression || draft.cron_expression,
     timezone: task.timezone || 'UTC',
     ...actionDraft(task.action_type, action, delivery),
+    sandbox_group:
+      task.action_type === 'agent' &&
+      task.can_edit_sandbox_group === true &&
+      delivery.mode !== 'bot_target' &&
+      typeof action.sandbox_group === 'string'
+        ? action.sandbox_group
+        : '',
     bot_uuid: action.bot_uuid || delivery.bot_uuid || '',
     target_type: target.target_type || 'group',
     target_id: target.target_id || '',
@@ -328,16 +339,6 @@ export function draftFromTask(task?: ScheduledTask | null): ScheduleDraft {
   };
 }
 
-type ExistingScheduleForEdit = Pick<
-  ScheduledTask,
-  | 'owner_type'
-  | 'owner_ref'
-  | 'owner_key'
-  | 'owner_plugin_id'
-  | 'action_type'
-  | 'action_spec'
->;
-
 /** Actions the editor shows read-only; editing keeps them exactly. */
 export const PRESERVED_ACTION_TYPES: ScheduleActionType[] = [
   'plugin_handler',
@@ -345,12 +346,24 @@ export const PRESERVED_ACTION_TYPES: ScheduleActionType[] = [
   'box_script',
 ];
 
+/** Only the creator with runtime access can edit or start grouped tasks. */
+export function isSandboxGroupLocked(task: ScheduledTask): boolean {
+  const action = task.action_spec as Record<string, unknown>;
+  return !!action?.sandbox_group && task.can_edit_sandbox_group !== true;
+}
+
+/** An explicit plugin scope can only be edited by its creating plugin. */
+export function isSandboxEditLocked(task: ScheduledTask): boolean {
+  const action = task.action_spec as Record<string, unknown>;
+  return !!action?.sandbox_scope || isSandboxGroupLocked(task);
+}
+
 /** Whether only the time can be edited: the action belongs to its creator. */
-export function keepsAction(
-  task: Pick<ScheduledTask, 'owner_type' | 'action_type'>,
-): boolean {
+export function keepsAction(task: ScheduledTask): boolean {
   return (
     task.owner_type === 'conversation' ||
+    (task.action_type === 'agent' &&
+      (task.owner_type === 'plugin' || isSandboxEditLocked(task))) ||
     PRESERVED_ACTION_TYPES.includes(task.action_type)
   );
 }
@@ -375,77 +388,116 @@ export function cadencePayload(draft: Cadence): Record<string, unknown> {
   return { schedule_type: 'cron', cron_expression: draftCron(draft), timezone };
 }
 
-export function buildSchedulePayload(
+function actionPayload(
   draft: ScheduleDraft,
-  existing?: ExistingScheduleForEdit,
+  existing?: ScheduledTask,
 ): Record<string, unknown> {
-  const schedule: Record<string, unknown> = {
-    name: draft.name.trim(),
-    description: draft.description,
-  };
-
-  // A workflow's start step owns its cadence and action.
-  if (existing?.owner_type === 'workflow') return schedule;
-
-  Object.assign(schedule, cadencePayload(draft));
-  schedule.timeout_seconds =
-    Math.max(1, Number(draft.timeout_minutes) || 5) * 60;
-  schedule.retry_policy = {
-    max_attempts: Math.min(3, Math.max(0, Number(draft.max_attempts) || 0)),
-  };
-  schedule.misfire_policy = draft.catch_up ? 'fire_once' : 'skip';
-
-  if (existing && keepsAction(existing)) {
-    schedule.action_type = existing.action_type;
-    schedule.action_spec = existing.action_spec;
-    return schedule;
-  }
+  const action_type = draft.action_type;
 
   const target = {
     target_type: draft.target_type,
     target_id: draft.target_id.trim(),
   };
   if (draft.action_type === 'conversation') {
-    schedule.action_type = 'conversation';
-    schedule.action_spec = {
-      type: 'conversation',
-      bot_uuid: draft.bot_uuid,
-      target,
-      processor:
-        draft.processor_mode === 'agent'
-          ? { mode: 'agent', agent_uuid: draft.agent_uuid }
-          : { mode: 'route' },
-      instruction: draft.prompt_template,
-      allow_skip: draft.allow_skip,
+    return {
+      action_type,
+      action_spec: {
+        type: 'conversation',
+        bot_uuid: draft.bot_uuid,
+        target,
+        processor:
+          draft.processor_mode === 'agent'
+            ? { mode: 'agent', agent_uuid: draft.agent_uuid }
+            : { mode: 'route' },
+        instruction: draft.prompt_template,
+        allow_skip: draft.allow_skip,
+      },
     };
-  } else if (draft.action_type === 'agent') {
-    schedule.action_type = 'agent';
-    schedule.action_spec = {
-      type: 'agent',
-      agent_uuid: draft.agent_uuid,
-      prompt_template: draft.prompt_template,
-      conversation_mode: 'isolated',
-      response_delivery: { mode: 'none', condition: 'always' },
+  }
+  if (draft.action_type === 'agent') {
+    const group = draft.sandbox_group.trim();
+    // Changing the group must not reset an Agent's tool subset or attachments.
+    const previous =
+      existing?.action_type === 'agent'
+        ? (existing.action_spec as AgentActionSpec)
+        : undefined;
+    const same =
+      previous?.agent_uuid === draft.agent_uuid ? previous : undefined;
+    return {
+      action_type,
+      action_spec: {
+        type: 'agent',
+        agent_uuid: draft.agent_uuid,
+        prompt_template: draft.prompt_template,
+        ...(same?.requested_tools && { requested_tools: same.requested_tools }),
+        ...(same?.artifact_ids && { artifact_ids: same.artifact_ids }),
+        ...(group ? { sandbox_group: group } : {}),
+        conversation_mode: 'isolated',
+        response_delivery: { mode: 'none', condition: 'always' },
+      },
     };
-  } else {
-    schedule.action_type = 'bot_message';
-    schedule.action_spec = {
+  }
+  return {
+    action_type,
+    action_spec: {
       type: 'bot_message',
       bot_uuid: draft.bot_uuid,
       target,
       message_chain: [{ type: 'Plain', text: draft.message }],
-    };
-  }
-  return schedule;
+    },
+  };
+}
+
+function definitionPayload(draft: ScheduleDraft, existing?: ScheduledTask) {
+  return {
+    ...cadencePayload(draft),
+    timeout_seconds: Math.max(1, Number(draft.timeout_minutes) || 5) * 60,
+    retry_policy: {
+      max_attempts: Math.min(3, Math.max(0, Number(draft.max_attempts) || 0)),
+    },
+    misfire_policy: draft.catch_up ? 'fire_once' : 'skip',
+    ...(existing && keepsAction(existing)
+      ? {}
+      : actionPayload(draft, existing)),
+  };
+}
+
+export function buildSchedulePayload(
+  draft: ScheduleDraft,
+  existing?: ScheduledTask,
+): Record<string, unknown> {
+  const metadata = { name: draft.name.trim(), description: draft.description };
+  // A workflow's start step owns its cadence and action.
+  if (existing?.owner_type === 'workflow') return metadata;
+
+  const definition = definitionPayload(draft, existing);
+  if (!existing) return { ...metadata, ...definition };
+
+  // The editor can display a rounded interval or a simplified action. Compare
+  // with the initial form so untouched fields keep their stored values.
+  const initial: Record<string, unknown> = definitionPayload(
+    draftFromTask(existing),
+    existing,
+  );
+  const changes = Object.entries(definition).filter(
+    ([key, value]) => JSON.stringify(value) !== JSON.stringify(initial[key]),
+  );
+  return { ...metadata, ...Object.fromEntries(changes) };
 }
 
 /** First problem that keeps the draft from being saved, as an i18n key. */
 export function draftProblem(
   draft: ScheduleDraft,
-  existing?: ExistingScheduleForEdit | null,
+  existing?: ScheduledTask | null,
 ): string | null {
   if (!draft.name.trim()) return 'schedules.errors.name';
   if (existing?.owner_type === 'workflow') return null;
+  const changes = existing ? buildSchedulePayload(draft, existing) : null;
+  if (
+    changes &&
+    Object.keys(changes).every((key) => key === 'name' || key === 'description')
+  )
+    return null;
   if (draft.frequency === 'weekly' && !draft.weekdays.length)
     return 'schedules.errors.weekdays';
   if (draft.frequency === 'once') {
@@ -465,6 +517,12 @@ export function draftProblem(
   if (needsTarget && !draft.bot_uuid) return 'schedules.errors.bot';
   if (needsTarget && !draft.target_id.trim()) return 'schedules.errors.target';
   if (needsAgent && !draft.agent_uuid) return 'schedules.errors.agent';
+  if (
+    draft.action_type === 'agent' &&
+    draft.sandbox_group.trim() &&
+    !/^[a-zA-Z0-9_.:-]{1,128}$/.test(draft.sandbox_group.trim())
+  )
+    return 'schedules.errors.sandboxGroup';
   if (draft.action_type === 'bot_message') {
     if (!draft.message.trim()) return 'schedules.errors.message';
   } else if (!draft.prompt_template.trim()) return 'schedules.errors.prompt';
@@ -497,7 +555,7 @@ export function formatDateTime(
   const date = serverDate(value);
   return !date
     ? value
-    : date.toLocaleString(undefined, {
+    : date.toLocaleString(uiLocale(), {
         ...(timeZone ? { timeZone } : {}),
         year: 'numeric',
         month: 'numeric',
@@ -528,7 +586,7 @@ export function scheduleDescription(
       return `Every ${seconds}s`;
     }
     return task.run_at
-      ? `Once · ${serverDate(task.run_at)?.toLocaleString()}`
+      ? `Once · ${serverDate(task.run_at)?.toLocaleString(uiLocale())}`
       : 'Once';
   }
   if (task.schedule_type === 'interval') {
@@ -622,6 +680,7 @@ export const KNOWN_REASONS = [
   'circuit_open',
   'misfire_grace_exceeded',
   'user_cancelled',
+  'runner_cancelled',
   'host_lease_expired',
   'host_shutdown',
   'timeout',
@@ -631,6 +690,7 @@ export const KNOWN_REASONS = [
   'task_not_active',
   'invalid_action_spec',
   'workflow_delivery_failed',
+  'sandbox_scope_denied',
 ];
 
 export function runReason(

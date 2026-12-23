@@ -148,6 +148,24 @@ class DefaultRunner(Runner):
     # --------------------------------------------------------------------- run
 
     async def run(self, ctx: RunnerContext) -> typing.AsyncGenerator[RunnerResult, None]:
+        from contextlib import aclosing
+
+        try:
+            from langbot_plugin.api.agent_tools.remote_outputs import RemoteOutputs, iter_remote_inputs
+        except ModuleNotFoundError as exc:
+            if exc.name != "langbot_plugin.api.agent_tools.remote_outputs":
+                raise
+            outputs = None
+            iter_remote_inputs = None
+        else:
+            outputs = RemoteOutputs.for_run(ctx, enabled=(ctx.config or {}).get("output-files-enabled", True) is True)
+        events = self._run(ctx, outputs, iter_remote_inputs)
+        outgoing = outputs.finish(ctx, events, error_prefix="multica") if outputs is not None else events
+        async with aclosing(events), aclosing(outgoing):
+            async for result in outgoing:
+                yield result
+
+    async def _run(self, ctx: RunnerContext, outputs, iter_remote_inputs) -> typing.AsyncGenerator[RunnerResult, None]:
         lang = self._language()
         try:
             config = self._validate_config(ctx, lang)
@@ -156,19 +174,28 @@ class DefaultRunner(Runner):
             return
 
         client = self._make_client(config)
-        text = (ctx.input.to_text() or "").strip()
+        turn = ctx.get_provider_input()
+        text = turn.text.strip() if turn.allow_commands else turn.text
         state = dict(ctx.state.conversation or {})
         submitted = False
 
         try:
-            command = _parse_command(text, config["command_prefix"])
+            command = _parse_command(text, config["command_prefix"]) if turn.allow_commands else None
             if command is not None:
                 async for result in self._handle_command(ctx, client, config, state, *command):
                     yield result
                 yield RunnerResult.run_completed(ctx.run_id)
                 return
 
-            if not text:
+            has_inputs = bool(
+                iter_remote_inputs
+                and ctx.input.attachments
+                and (
+                    getattr(ctx.context.available_apis, "input_attachment_chunks", False)
+                    or getattr(ctx.context.available_apis, "input_attachments", False)
+                )
+            )
+            if not text and not has_inputs:
                 yield RunnerResult.run_failed(
                     ctx.run_id, error=get_text(lang, "error.empty_input"), code="multica.empty_input"
                 )
@@ -177,8 +204,8 @@ class DefaultRunner(Runner):
             progress = _Progress(
                 ctx.run_id, config["progress_mode"], config["progress_interval"], config["progress_max_messages"]
             )
-            issue_cards = await self._issue_cards(client, config, text)
-            if issue_cards and only_identifiers(text):
+            issue_cards = await self._issue_cards(client, config, text) if turn.allow_commands else ""
+            if issue_cards and only_identifiers(text) and not has_inputs:
                 # Nothing was asked besides the issues themselves: no agent task is needed.
                 for result in progress.answer(issue_cards):
                     yield result
@@ -227,15 +254,25 @@ class DefaultRunner(Runner):
                 session_id = await client.create_session(agent_id, _session_title(ctx))
                 created = True
 
+            async def submit(target_session):
+                if not has_inputs:
+                    return await client.send_message(target_session, text)
+                attachment_ids = [
+                    await client.upload_chat_input(target_session, item) async for item in iter_remote_inputs(ctx)
+                ]
+                if not text and not attachment_ids:
+                    raise MulticaAPIError(get_text(lang, "error.empty_input"), code="multica.empty_input")
+                return await client.send_message(target_session, text or "See the attached files.", attachment_ids)
+
             try:
-                task_id = await client.send_message(session_id, text)
+                task_id = await submit(session_id)
             except MulticaAPIError as e:
                 # The stored session may have been deleted or archived in Multica.
                 if created or e.status not in (400, 403, 404, 409, 410):
                     raise
                 session_id = await client.create_session(agent_id, _session_title(ctx))
                 created = True
-                task_id = await client.send_message(session_id, text)
+                task_id = await submit(session_id)
 
             label = agent_name or short_id(agent_id)
             if created:
@@ -293,6 +330,10 @@ class DefaultRunner(Runner):
                 )
                 return
 
+            if outputs is not None and reply.get("attachments"):
+                await client.collect_chat_reply(
+                    outputs, reply, session_id, task_id, agent_id, (ctx.config or {}).get("attachment-download-origin")
+                )
             for result in progress.answer(str(reply.get("content") or "")):
                 yield result
             yield RunnerResult.run_completed(ctx.run_id)

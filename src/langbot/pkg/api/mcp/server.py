@@ -29,9 +29,15 @@ if typing.TYPE_CHECKING:
 
 
 INSTRUCTIONS = """\
-This MCP server manages a LangBot Workspace. Use the operation tools to inspect
-and manage bots, Chats, Agents, models, knowledge bases, MCP connections,
-skills, monitoring records and sandbox settings.
+This MCP server manages one LangBot Workspace: AI agents that answer in chat
+apps such as QQ, WeChat, WeCom, Lark, DingTalk, Slack, Discord and Telegram.
+Use the operation tools to inspect and manage bots, processors (Chats, Agents,
+workflows and plugin processors), schedules, models, knowledge bases, plugins,
+MCP connections, skills, monitoring records and sandbox settings.
+
+To set up a working bot, check models first, then create or reuse a processor,
+connect it to a bot, and confirm with a real message on the target chat app.
+Read before changing, and confirm with the user before deleting anything.
 
 Authentication uses a LangBot API key passed as X-API-Key or Authorization:
 Bearer. Workspace identity, permissions, tenant scope, language context,

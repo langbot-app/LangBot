@@ -20,10 +20,16 @@ import type {
   WorkflowSharePreview,
 } from '@/app/infra/entities/space-share';
 import type {
+  E2BSourceMode,
   WorkspaceSandboxSettings,
   E2BConfigInput,
 } from '@/app/infra/entities/workspace';
+import type {
+  SessionCandidate,
+  SessionPushWebhook,
+} from '@/app/infra/entities/session';
 import { BaseHttpClient, type RequestConfig } from './BaseHttpClient';
+import { resolveBackendBaseUrl } from './backendUrl';
 import { notifyAfterModelConfigurationChange } from './modelConfigEvents';
 import type { ComponentManifest } from '@/app/infra/entities/common';
 import type {
@@ -46,6 +52,7 @@ import type {
   CodexDevicePoll,
 } from '@/app/infra/entities/codex';
 import {
+  type VectorIndexStatus,
   ApiRespProviderRequesters,
   ApiRespProviderRequester,
   ApiRespProviderLLMModels,
@@ -84,6 +91,9 @@ import {
   ApiRespKnowledgeBase,
   KnowledgeBase,
   ApiRespKnowledgeBaseFiles,
+  KnowledgeFileChunk,
+  KnowledgeDocument,
+  KnowledgeDocumentVersion,
   ApiRespKnowledgeBaseRetrieve,
   ApiRespProviderEmbeddingModels,
   ApiRespProviderEmbeddingModel,
@@ -126,6 +136,10 @@ import {
   ApiRespWorkflowExecution,
   ApiRespWorkflowTest,
   AssistantRecordSettings,
+  SearchServiceProvider,
+  SearchServiceSettings,
+  RenderServiceProvider,
+  RenderServiceSettings,
   AssistantSandboxState,
   CreateWorkflowRequest,
   UpdateWorkflowRequest,
@@ -152,6 +166,7 @@ import type {
   PluginSpaceUploadResult,
   PluginGithubSyncPayload,
   PluginGithubSyncResult,
+  PluginTombstoneInfo,
 } from '@/app/infra/entities/plugin';
 import type { I18nObject } from '@/app/infra/entities/common';
 import { GetBotLogsRequest } from '@/app/infra/http/requestParam/bots/GetBotLogsRequest';
@@ -161,6 +176,8 @@ import type {
   MessageQuota,
   Workspace,
   WorkspaceInvitation,
+  WorkspaceInvitationPreview,
+  WorkspacePreview,
   WorkspaceInvitationDelivery,
   WorkspaceMembership,
   WorkspaceBootstrapResponse,
@@ -278,27 +295,36 @@ export class BackendClient extends BaseHttpClient {
     backend: string,
     e2b?: E2BConfigInput,
     limits?: import('@/app/infra/entities/workspace').WorkspaceLimits,
+    e2bSource?: E2BSourceMode,
   ): Promise<WorkspaceSandboxSettings> {
     return this.put('/api/v1/workspaces/current/sandbox', {
       backend,
       ...(e2b ? { e2b } : {}),
+      ...(e2bSource ? { e2b_source: e2bSource } : {}),
       ...(limits ? { limits } : {}),
     });
   }
 
   public checkWorkspaceSandbox(
     e2b?: E2BConfigInput,
+    e2bSource?: E2BSourceMode,
   ): Promise<WorkspaceSandboxSettings> {
-    return this.post(
-      '/api/v1/workspaces/current/sandbox/check',
-      e2b ? { e2b } : {},
-    );
+    return this.post('/api/v1/workspaces/current/sandbox/check', {
+      ...(e2b ? { e2b } : {}),
+      ...(e2bSource ? { e2b_source: e2bSource } : {}),
+    });
   }
 
   public testWorkspaceSandbox(
-    e2b: E2BConfigInput,
+    e2b?: E2BConfigInput,
+    e2bSource?: E2BSourceMode,
+    backend?: 'opensandbox',
   ): Promise<WorkspaceSandboxSettings> {
-    return this.post('/api/v1/workspaces/current/sandbox/test', { e2b });
+    return this.post('/api/v1/workspaces/current/sandbox/test', {
+      ...(backend ? { backend } : {}),
+      ...(e2b ? { e2b } : {}),
+      ...(e2bSource ? { e2b_source: e2bSource } : {}),
+    });
   }
 
   public getWorkspaceLanguage(): Promise<{
@@ -756,6 +782,8 @@ export class BackendClient extends BaseHttpClient {
       revision: number;
       text?: string;
       approved?: boolean;
+      /** Required with approved when a pending call is dangerous. */
+      confirm_dangerous?: boolean;
       choices?: Record<string, string>;
       continue_run?: boolean;
       model_uuid?: string;
@@ -1199,6 +1227,31 @@ export class BackendClient extends BaseHttpClient {
     return this.get(`/api/v1/monitoring/sessions?${queryParams.toString()}`);
   }
 
+  /** Sessions the workspace's bots have talked in, for session selectors. */
+  public getSessionCandidates(options: {
+    botIds?: string[];
+    q?: string;
+    types?: string[];
+    limit?: number;
+    offset?: number;
+  }): Promise<{
+    candidates: SessionCandidate[];
+    total: number;
+    limit: number;
+    offset: number;
+  }> {
+    const queryParams = new URLSearchParams();
+    for (const botId of options.botIds ?? [])
+      queryParams.append('botId', botId);
+    for (const type of options.types ?? []) queryParams.append('types', type);
+    if (options.q) queryParams.append('q', options.q);
+    queryParams.append('limit', String(options.limit ?? 50));
+    queryParams.append('offset', String(options.offset ?? 0));
+    return this.get(
+      `/api/v1/monitoring/session-candidates?${queryParams.toString()}`,
+    );
+  }
+
   public resetSessionContext(
     botId: string,
     sessionId: string,
@@ -1257,18 +1310,14 @@ export class BackendClient extends BaseHttpClient {
   }
 
   // ============ File management API ============
-  public uploadDocumentFile(file: File): Promise<{ file_id: string }> {
+  public uploadDocumentFile(
+    file: File,
+    config?: RequestConfig,
+  ): Promise<{ file_id: string }> {
     const formData = new FormData();
     formData.append('file', file);
 
-    return this.request<{ file_id: string }>({
-      method: 'post',
-      url: '/api/v1/files/documents',
-      data: formData,
-      headers: {
-        'Content-Type': 'multipart/form-data',
-      },
-    });
+    return this.postFile('/api/v1/files/documents', formData, config);
   }
 
   // ============ Knowledge Base API ============
@@ -1280,39 +1329,229 @@ export class BackendClient extends BaseHttpClient {
     return this.get(`/api/v1/knowledge/bases/${uuid}`);
   }
 
+  public getKnowledgeVectorIndex(
+    uuid: string,
+    config?: RequestConfig,
+  ): Promise<VectorIndexStatus> {
+    return this.get(
+      `/api/v1/knowledge/bases/${encodeURIComponent(uuid)}/vector-index`,
+      undefined,
+      config,
+    );
+  }
+
+  public setKnowledgeVectorIndex(
+    uuid: string,
+    enabled: boolean,
+    model?: string,
+    config?: RequestConfig,
+  ): Promise<VectorIndexStatus> {
+    return this.put(
+      `/api/v1/knowledge/bases/${encodeURIComponent(uuid)}/vector-index`,
+      {
+        enabled,
+        ...(enabled && model ? { embedding_model_uuid: model } : {}),
+      },
+      config,
+    );
+  }
+
   public createKnowledgeBase(base: KnowledgeBase): Promise<{ uuid: string }> {
     return this.post('/api/v1/knowledge/bases', base);
   }
 
   public updateKnowledgeBase(
     uuid: string,
-    base: KnowledgeBase,
+    base: Partial<KnowledgeBase>,
   ): Promise<{ uuid: string }> {
     return this.put(`/api/v1/knowledge/bases/${uuid}`, base);
   }
 
-  public uploadKnowledgeBaseFile(
+  public uploadKnowledgeImage(
+    kbId: string,
+    file: File,
+    workspaceUuid: string,
+  ): Promise<{ id: string }> {
+    return this.post(
+      `/api/v1/knowledge/bases/${encodeURIComponent(kbId)}/images`,
+      file,
+      {
+        workspaceUuid,
+        headers: { 'Content-Type': 'application/octet-stream' },
+        params: { filename: file.name },
+      },
+    );
+  }
+
+  public async getKnowledgeImage(
+    kbId: string,
+    artifactId: string,
+    fileId: string | undefined,
+    config: RequestConfig,
+  ): Promise<Blob> {
+    const response = await this.downloadFile(
+      `/api/v1/knowledge/bases/${encodeURIComponent(kbId)}/images/${encodeURIComponent(artifactId)}`,
+      { ...config, params: { file_id: fileId } },
+    );
+    return response.data;
+  }
+
+  public async uploadKnowledgeDocument(
     uuid: string,
-    file_id: string,
-    parserPluginId?: string,
-  ): Promise<object> {
-    return this.post(`/api/v1/knowledge/bases/${uuid}/files`, {
-      file_id,
-      parser_plugin_id: parserPluginId,
-    });
+    file: File,
+    parserPluginId: string | undefined,
+    workspaceUuid: string,
+  ): Promise<{ task_id: number; file_uuid?: string }> {
+    const config = { workspaceUuid };
+    const filesPath = `/api/v1/knowledge/bases/${encodeURIComponent(uuid)}/files`;
+    const { file_id } = await this.uploadDocumentFile(file, config);
+    return this.post(
+      filesPath,
+      { file_id, parser_plugin_id: parserPluginId },
+      config,
+    );
   }
 
   public getKnowledgeBaseFiles(
     uuid: string,
+    config?: RequestConfig,
   ): Promise<ApiRespKnowledgeBaseFiles> {
-    return this.get(`/api/v1/knowledge/bases/${uuid}/files`);
+    return this.get(
+      `/api/v1/knowledge/bases/${encodeURIComponent(uuid)}/files`,
+      undefined,
+      config,
+    );
+  }
+
+  public createKnowledgeDocument(
+    kbId: string,
+    name: string,
+    markdown: string,
+    config: RequestConfig,
+  ): Promise<KnowledgeDocument> {
+    return this.post(
+      `/api/v1/knowledge/bases/${encodeURIComponent(kbId)}/documents`,
+      { name, markdown },
+      config,
+    );
+  }
+
+  private knowledgeFilePath(kbId: string, fileId: string) {
+    return `/api/v1/knowledge/bases/${encodeURIComponent(kbId)}/files/${encodeURIComponent(fileId)}`;
+  }
+
+  public getKnowledgeDocument(
+    kbId: string,
+    fileId: string,
+    config: RequestConfig,
+  ): Promise<KnowledgeDocument> {
+    return this.get(
+      `${this.knowledgeFilePath(kbId, fileId)}/document`,
+      undefined,
+      config,
+    );
+  }
+
+  public saveKnowledgeDocument(
+    kbId: string,
+    fileId: string,
+    expectedVersion: number,
+    markdown: string,
+    config: RequestConfig,
+  ): Promise<KnowledgeDocument> {
+    return this.put(
+      `${this.knowledgeFilePath(kbId, fileId)}/document`,
+      { expected_version: expectedVersion, markdown },
+      config,
+    );
+  }
+
+  public listKnowledgeDocumentVersions(
+    kbId: string,
+    fileId: string,
+    config: RequestConfig,
+  ): Promise<{ versions: KnowledgeDocumentVersion[] }> {
+    return this.get(
+      `${this.knowledgeFilePath(kbId, fileId)}/versions`,
+      undefined,
+      config,
+    );
+  }
+
+  public getKnowledgeDocumentVersion(
+    kbId: string,
+    fileId: string,
+    version: number,
+    config: RequestConfig,
+  ): Promise<KnowledgeDocumentVersion & { markdown: string }> {
+    return this.get(
+      `${this.knowledgeFilePath(kbId, fileId)}/versions/${version}`,
+      undefined,
+      config,
+    );
+  }
+
+  public restoreKnowledgeDocument(
+    kbId: string,
+    fileId: string,
+    version: number,
+    expectedVersion: number,
+    config: RequestConfig,
+  ): Promise<KnowledgeDocument> {
+    return this.post(
+      `${this.knowledgeFilePath(kbId, fileId)}/versions/${version}/restore`,
+      { expected_version: expectedVersion },
+      config,
+    );
+  }
+
+  public async getKnowledgeFileOriginal(
+    kbId: string,
+    fileId: string,
+    config: RequestConfig,
+  ): Promise<Blob> {
+    const response = await this.downloadFile(
+      `/api/v1/knowledge/bases/${encodeURIComponent(kbId)}/files/${encodeURIComponent(fileId)}/original`,
+      config,
+    );
+    return response.data;
+  }
+
+  public getKnowledgeFileChunks(
+    kbId: string,
+    fileId: string,
+    offset: number,
+    config: RequestConfig,
+  ): Promise<{ items: KnowledgeFileChunk[]; total: number }> {
+    return this.get(
+      `/api/v1/knowledge/bases/${encodeURIComponent(kbId)}/files/${encodeURIComponent(fileId)}/chunks`,
+      { offset, limit: 20 },
+      config,
+    );
+  }
+
+  public renameKnowledgeBaseFile(
+    kbId: string,
+    fileId: string,
+    fileName: string,
+    config: RequestConfig,
+  ): Promise<{ display_name: string }> {
+    return this.patch(
+      `/api/v1/knowledge/bases/${encodeURIComponent(kbId)}/files/${encodeURIComponent(fileId)}`,
+      { file_name: fileName },
+      config,
+    );
   }
 
   public deleteKnowledgeBaseFile(
     uuid: string,
     file_id: string,
+    config?: RequestConfig,
   ): Promise<object> {
-    return this.delete(`/api/v1/knowledge/bases/${uuid}/files/${file_id}`);
+    return this.delete(
+      `/api/v1/knowledge/bases/${encodeURIComponent(uuid)}/files/${encodeURIComponent(file_id)}`,
+      config,
+    );
   }
 
   public deleteKnowledgeBase(uuid: string): Promise<object> {
@@ -1357,6 +1596,75 @@ export class BackendClient extends BaseHttpClient {
 
   public getPlugin(author: string, name: string): Promise<ApiRespPlugin> {
     return this.get(`/api/v1/plugins/${author}/${name}`);
+  }
+
+  public getSessionPushWebhooks(
+    botId: string,
+    sessionId?: string,
+  ): Promise<{ items: SessionPushWebhook[] }> {
+    return this.get(
+      `/api/v1/platform/bots/${encodeURIComponent(botId)}/push-webhooks`,
+      sessionId ? { session_id: sessionId } : undefined,
+    );
+  }
+
+  public createSessionPushWebhook(
+    botId: string,
+    body: {
+      name: string;
+      session_id?: string;
+      target_type: 'person' | 'group';
+      target_id: string;
+      secret_enabled?: boolean;
+      keywords?: string[];
+    },
+  ): Promise<SessionPushWebhook> {
+    return this.post(
+      `/api/v1/platform/bots/${encodeURIComponent(botId)}/push-webhooks`,
+      body,
+    );
+  }
+
+  public updateSessionPushWebhook(
+    botId: string,
+    hookId: string,
+    body: {
+      name?: string;
+      enabled?: boolean;
+      secret_enabled?: boolean;
+      keywords?: string[];
+    },
+  ): Promise<SessionPushWebhook> {
+    return this.put(
+      `/api/v1/platform/bots/${encodeURIComponent(botId)}/push-webhooks/${encodeURIComponent(hookId)}`,
+      body,
+    );
+  }
+
+  public rotateSessionPushWebhook(
+    botId: string,
+    hookId: string,
+    resetSecret = false,
+  ): Promise<SessionPushWebhook> {
+    return this.post(
+      `/api/v1/platform/bots/${encodeURIComponent(botId)}/push-webhooks/${encodeURIComponent(hookId)}/rotate`,
+      { reset_secret: resetSecret },
+    );
+  }
+
+  public deleteSessionPushWebhook(botId: string, hookId: string) {
+    return this.delete(
+      `/api/v1/platform/bots/${encodeURIComponent(botId)}/push-webhooks/${encodeURIComponent(hookId)}`,
+    );
+  }
+
+  public testSessionPushWebhook(
+    botId: string,
+    hookId: string,
+  ): Promise<{ ok: boolean; error?: string }> {
+    return this.post(
+      `/api/v1/platform/bots/${encodeURIComponent(botId)}/push-webhooks/${encodeURIComponent(hookId)}/test`,
+    );
   }
 
   public getPluginWebhooks(
@@ -1483,21 +1791,23 @@ export class BackendClient extends BaseHttpClient {
     } as RequestConfig);
     let blob = response.data;
     if (rewritePluginPageSdk && blob.type.startsWith('text/html')) {
-      const apiBase =
-        this.instance.defaults.baseURL === '/'
-          ? window.location.origin
-          : this.instance.defaults.baseURL?.replace(/\/$/, '');
-      const pageSdkUrl = `${apiBase}/api/v1/plugins/_sdk/page-sdk.js`;
-      const html = await blob.text();
-      blob = new Blob(
-        [
-          html.replace(
-            /(<script\b[^>]*\bsrc\s*=\s*)(["'])\/api\/v1\/plugins\/_sdk\/page-sdk\.js\2/gi,
-            `$1$2${pageSdkUrl}$2`,
-          ),
-        ],
-        { type: blob.type },
+      // A sandboxed blob: document has no HTTP base for root-relative URLs.
+      // Only resolve the two built-in resources explicitly requested by the Page.
+      const apiBase = resolveBackendBaseUrl(
+        this.instance.defaults.baseURL,
+        window.location.origin,
       );
+      const html = await blob.text();
+      const resolved = html
+        .replace(
+          /(<script\b[^>]*\ssrc\s*=\s*)(["'])\/api\/v1\/plugins\/_sdk\/page-sdk\.js\2/gi,
+          `$1$2${apiBase}/api/v1/plugins/_sdk/page-sdk.js$2`,
+        )
+        .replace(
+          /(<link\b[^>]*\shref\s*=\s*)(["'])\/api\/v1\/plugins\/_sdk\/page-ui\.css\2/gi,
+          `$1$2${apiBase}/api/v1/plugins/_sdk/page-ui.css$2`,
+        );
+      blob = new Blob([resolved], { type: blob.type });
     }
     return URL.createObjectURL(blob);
   }
@@ -1759,6 +2069,26 @@ export class BackendClient extends BaseHttpClient {
     name: string,
   ): Promise<AsyncTaskCreatedResp> {
     return this.post(`/api/v1/plugins/${author}/${name}/upgrade`);
+  }
+
+  // ============ Plugin idle cleanup (tombstone) ============
+  public getPluginTombstoneInfo(): Promise<PluginTombstoneInfo> {
+    return this.get('/api/v1/plugins/tombstone');
+  }
+
+  public dismissPluginTombstoneNotice(): Promise<PluginTombstoneInfo> {
+    return this.post('/api/v1/plugins/tombstone/dismiss');
+  }
+
+  public restorePlugin(
+    author: string,
+    name: string,
+  ): Promise<AsyncTaskCreatedResp> {
+    return this.post(`/api/v1/plugins/${author}/${name}/restore`);
+  }
+
+  public restoreAllPlugins(): Promise<AsyncTaskCreatedResp> {
+    return this.post('/api/v1/plugins/tombstone/restore-all');
   }
 
   // ============ MCP API ============
@@ -2541,9 +2871,10 @@ export class BackendClient extends BaseHttpClient {
     );
   }
 
-  public inspectWorkspaceInvitation(
-    token: string,
-  ): Promise<{ invitation: WorkspaceInvitation; workspace: Workspace }> {
+  public inspectWorkspaceInvitation(token: string): Promise<{
+    invitation: WorkspaceInvitationPreview;
+    workspace: WorkspacePreview;
+  }> {
     return this.post(
       '/api/v1/invitations/inspect',
       { token },
@@ -2674,6 +3005,24 @@ export class BackendClient extends BaseHttpClient {
       },
       { skipWorkspace: true },
     );
+  }
+
+  /** Redeems a one-time LangBot Desktop window code for its Account session. */
+  public async redeemLauncherCode(
+    code: string,
+  ): Promise<{ token: string; user: string; workspace_uuid?: string }> {
+    const response = await this.instance.post(
+      '/api/v1/user/launcher-session/redeem',
+      { code },
+      { skipWorkspace: true } as RequestConfig,
+    );
+    if (response.data.code !== 0) {
+      throw {
+        code: response.data.code,
+        msg: response.data.msg || 'Unknown error',
+      };
+    }
+    return response.data.data;
   }
 
   public async bindSpaceAccount(
@@ -3183,6 +3532,49 @@ export class BackendClient extends BaseHttpClient {
     input: WorkflowTestRequest,
   ): Promise<ApiRespWorkflowTest> {
     return this.post(`/api/v1/workflows/${uuid}/test`, input);
+  }
+  public getSearchServiceSettings(): Promise<SearchServiceSettings> {
+    return this.get('/api/v1/workspaces/current/services/search');
+  }
+  /** Leave `apiKey` undefined (or `***`) to keep the saved key. */
+  public setSearchServiceSettings(
+    provider: SearchServiceProvider,
+    apiKey?: string,
+  ): Promise<SearchServiceSettings> {
+    return this.put('/api/v1/workspaces/current/services/search', {
+      services: {
+        search:
+          apiKey === undefined ? { provider } : { provider, api_key: apiKey },
+      },
+    });
+  }
+  /** Runs one real, uncached search with the saved provider. */
+  public testSearchService(): Promise<{ ok: boolean }> {
+    return this.post('/api/v1/workspaces/current/services/search/test', {});
+  }
+  public getRenderServiceSettings(): Promise<RenderServiceSettings> {
+    return this.get('/api/v1/workspaces/current/services/render');
+  }
+  /** Leave `token` undefined (or `***`) to keep the saved token; changing the URL clears it. */
+  public setRenderServiceSettings(
+    provider: RenderServiceProvider,
+    url: string,
+    token?: string,
+  ): Promise<RenderServiceSettings> {
+    return this.put('/api/v1/workspaces/current/services/render', {
+      services: {
+        render:
+          token === undefined ? { provider, url } : { provider, url, token },
+      },
+    });
+  }
+  /** The built-in templates: `card` for Markdown text, `html` for raw HTML input. */
+  public getRenderTemplates(): Promise<{ card: string; html: string }> {
+    return this.get('/api/v1/workspaces/current/services/render/templates');
+  }
+  /** Space renders one small image (0.01 credits); a custom renderer is probed at /healthz. */
+  public testRenderService(): Promise<{ ok: boolean }> {
+    return this.post('/api/v1/workspaces/current/services/render/test', {});
   }
   public getAssistantRecordSettings(): Promise<AssistantRecordSettings> {
     return this.get('/api/v1/assistant/records/settings');

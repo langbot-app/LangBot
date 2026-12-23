@@ -7,12 +7,13 @@ from __future__ import annotations
 
 import subprocess
 import time
-import signal
 import os
 import sys
 from pathlib import Path
 from typing import Optional
 import logging
+
+from tools.base.env import stop_owned_process
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +32,7 @@ class LangBotProcess:
         cli_args: list[str] | None = None,
         env_overrides: dict[str, str] | None = None,
         telemetry_port: int | None = None,
+        coverage_config: Path | None = None,
     ):
         self.project_root = project_root
         self.work_dir = work_dir  # Directory containing data/config.yaml
@@ -40,6 +42,7 @@ class LangBotProcess:
         self.debug = debug
         self.cli_args = cli_args or []
         self.env_overrides = env_overrides or {}
+        self.coverage_config = coverage_config
         self.telemetry_port = telemetry_port
         self.process: Optional[subprocess.Popen] = None
         self._stdout_file = None
@@ -93,7 +96,9 @@ class LangBotProcess:
         if self.collect_coverage:
             # Use coverage.py to collect coverage data
             # Set COVERAGE_PROCESS_START to enable coverage in subprocess
-            self._coverage_file = self.work_dir / '.coverage.e2e'
+            self._coverage_file = (
+                self.coverage_config.parent / '.coverage' if self.coverage_config else self.work_dir / '.coverage.e2e'
+            )
             env['COVERAGE_FILE'] = str(self._coverage_file)
 
             # Create .coveragerc for subprocess
@@ -109,9 +114,9 @@ omit =
 [report]
 precision = 2
 """.format(str(self._coverage_file))
-            coveragerc_path = self.work_dir / '.coveragerc'
-            with open(coveragerc_path, 'w') as f:
-                f.write(coveragerc_content)
+            coveragerc_path = self.coverage_config or self.work_dir / '.coveragerc'
+            if self.coverage_config is None:
+                coveragerc_path.write_text(coveragerc_content)
             env['COVERAGE_PROCESS_START'] = str(coveragerc_path)
 
             cmd = [
@@ -139,7 +144,7 @@ precision = 2
             env=env,
             stdout=self._stdout_file,
             stderr=self._stderr_file,
-            preexec_fn=os.setsid if os.name != 'nt' else None,
+            start_new_session=os.name != 'nt',
         )
 
         # Wait for startup
@@ -179,32 +184,15 @@ precision = 2
         self.stop()
         return False
 
-    def stop(self) -> None:
-        """Stop LangBot process gracefully."""
+    def stop(self, *, timeout: float = 5, abrupt: bool = False) -> bool:
+        """Stop Core and collect logs. Return False on timeout or an explicit crash."""
         if self.process is None:
-            return
+            return True
 
         logger.info('Stopping LangBot process...')
 
-        # Try graceful shutdown first
-        if os.name != 'nt':
-            # Send SIGTERM to process group
-            os.killpg(os.getpgid(self.process.pid), signal.SIGTERM)
-        else:
-            self.process.terminate()
-
-        # Wait for graceful shutdown
-        try:
-            self.process.wait(timeout=5)
-            logger.info('LangBot stopped gracefully')
-        except subprocess.TimeoutExpired:
-            # Force kill
-            logger.warning('Force killing LangBot process')
-            if os.name != 'nt':
-                os.killpg(os.getpgid(self.process.pid), signal.SIGKILL)
-            else:
-                self.process.kill()
-            self.process.wait()
+        graceful = stop_owned_process(self.process, timeout, abrupt=abrupt, group_grace=timeout)
+        logger.info('Core exited with code %s', self.process.returncode)
 
         # Collect output for debugging
         if self._stdout_file:
@@ -217,6 +205,7 @@ precision = 2
         self._stderr_data = self._stderr_path.read_bytes() if self._stderr_path.exists() else b''
 
         self.process = None
+        return graceful
 
     def is_running(self) -> bool:
         """Check if process is still running."""

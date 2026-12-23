@@ -66,3 +66,7 @@ Explicit `legacy-bot` preserves native provider identity using trusted Host run 
 missing identity fails before any upstream request, never falls back to the sender or business params.
 `legacy-bot` uses `conversation.bot_id` (or Host runtime `bot_id` when there is no conversation), exactly, without a prefix.
 Provider conversation/session persistence remains Runner-owned. Configuration migration does not import old conversation IDs, threads, transcripts, pending forms or files; finish/cancel pending work or perform a separately authorized state migration. Changing identity on an existing stored provider conversation requires an explicit reset/migration decision.
+
+本轮输入附件通过百宝箱文件上传接口传输原件，并在对话中依 MIME 类型传入 IMAGE、AUDIO、VIDEO 或 FILE 的文件 ID。每件上限 10 MiB，供应商是否解析具体格式取决于已发布的应用。
+
+在流式运行中，百宝箱返回 image 类型的回答后，Runner 根据本轮应用、会话、消息和 lane 从成功消息取回图片，并按 Host 授权发送。支持 PNG、JPEG、GIF 和 WebP，最多 10 MiB/张。下载默认限于 api.tbox.cn；若使用供应商 CDN，在 output-image-hosts 中填写实际使用的 HTTPS 完整域名。设置 output-files-enabled: false 可关闭。普通文本链接、非流式结果和通用工作簿没有这项图片回传协议。

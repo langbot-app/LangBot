@@ -4,9 +4,13 @@ import argparse
 import json
 import os
 from pathlib import Path, PurePosixPath
+import runpy
+import shlex
+import subprocess
 import sys
 
 
+ROOT = Path(__file__).resolve().parents[1]
 UNIT_AREAS = {
     'agent': ('agent', 'pipeline', 'provider'),
     'alerts': ('api', 'cloud', 'core', 'telemetry', 'workspace'),
@@ -16,7 +20,10 @@ UNIT_AREAS = {
     'command': (
         'command',
         'pipeline',
-        # Command settings decide group admission at runtime and in route previews.
+        'agent/test_orchestrator_integration.py',
+        # Scoped commands share admission, help, route previews and platform menu generation.
+        'platform/test_bot_command_routing.py',
+        'platform/test_platform_command_registration.py',
         'platform/test_group_command_bypass.py',
         'api/service/test_bot_group_commands_and_route_filters.py',
     ),
@@ -74,7 +81,7 @@ INTEGRATION_AREAS = {
     'notification': ('api',),
     'operation_trace': ('api',),
     'pipeline': ('pipeline', 'api', 'plugin'),
-    'platform': ('pipeline',),
+    'platform': ('pipeline', 'platform'),
     'plugin': ('api', 'persistence', 'pipeline', 'plugin', 'storage'),
     'provider': ('pipeline', 'plugin'),
     'rag': ('plugin', 'vector', 'persistence'),
@@ -89,6 +96,72 @@ INTEGRATION_AREAS = {
 }
 TEST_ROOTS = ('tests/unit_tests', 'tests/integration', 'tests/smoke', 'tests/e2e')
 FULL = (['tests/unit_tests', 'tests/smoke'], ['tests/integration'])
+PYTHON_INPUTS = {'pyproject.toml', 'uv.lock', 'sdk/pyproject.toml', 'sdk/uv.lock', '.python-version', 'pytest.ini'}
+# A receiver observes the real heartbeat window and command/permission delivery.
+# Include these paths on broad PRs even if the change also touches unrelated files.
+RECEIVER_INPUTS = (
+    'src/langbot/pkg/telemetry/',
+    'src/langbot/pkg/command/',
+    'src/langbot/pkg/message_policy/',
+    'src/langbot/pkg/agent/',
+    'src/langbot/pkg/core/',
+    'src/langbot/pkg/pipeline/',
+    'src/langbot/pkg/plugin/',
+    'src/langbot/pkg/platform/adapters/http_bot/',
+    'src/langbot/pkg/api/application/plugin_permissions.py',
+    'src/langbot/pkg/api/http/controller/groups/agents.py',
+    'src/langbot/pkg/api/http/controller/groups/monitoring.py',
+    'src/langbot/pkg/api/http/controller/groups/platform/bots.py',
+    'src/langbot/pkg/api/http/service/monitoring',
+    'src/langbot/pkg/api/http/service/bot',
+    'sdk/src/langbot_plugin/runtime/',
+    'tests/e2e/test_message_policy_telemetry.py',
+    'tests/e2e/conftest.py',
+    'tests/e2e/utils/',
+    'tests/conftest.py',
+    'tools/base/http_bot.py',
+    'tools/ci_startup.py',
+    '.github/workflows/run-tests.yml',
+)
+SCHEDULED_TASK_PATHS = (
+    'src/langbot/pkg/schedule/',
+    'src/langbot/pkg/persistence/repositories/schedule.py',
+    'src/langbot/pkg/entity/persistence/schedule.py',
+    'src/langbot/pkg/persistence/alembic/versions/0063_scheduled_tasks.py',
+    'src/langbot/pkg/api/http/service/schedule.py',
+    'src/langbot/pkg/api/http/service/workflow.py',
+    'src/langbot/pkg/api/http/controller/groups/schedules.py',
+    'src/langbot/pkg/agent/schedule_',
+    'src/langbot/pkg/platform/schedule_',
+    'src/langbot/pkg/plugin/schedule_executor.py',
+    'src/langbot/pkg/box/schedule_executor.py',
+    'src/langbot/pkg/workflow/schedule_executor.py',
+    'tests/unit_tests/schedule/',
+    'tests/unit_tests/persistence/test_schedule_repository.py',
+    'sdk/src/langbot_plugin/api/proxies/scheduled_tasks.py',
+    'sdk/tests/api/test_scheduled_tasks.py',
+)
+SCHEDULED_RUNNER_PATHS = SCHEDULED_TASK_PATHS + (
+    'src/langbot/pkg/agent/runner/',
+    'src/langbot/pkg/plugin/connector.py',
+    'src/langbot/pkg/platform/botmgr.py',
+    'src/langbot/pkg/platform/adapters/http_bot/',
+    'src/langbot/pkg/platform/sources/http_bot',
+    'sdk/src/langbot_plugin/api/entities/builtin/runner/',
+    'plugins/Runner/dify-agent/',
+    'plugins/Runner/coze-agent/',
+    'plugins/Runner/n8n-agent/',
+    'plugins/Runner/tests/test_external_schedule.py',
+    'tests/e2e/test_external_runners_protocol_e2e.py',
+    'tests/e2e/test_scheduled_tasks_e2e.py',
+    'tests/e2e/utils/external_runner_simulators.py',
+    'tests/e2e/utils/runner_runtime.py',
+    'tests/e2e/utils/config_factory.py',
+    'tests/e2e/utils/process_manager.py',
+    'tests/utils/required_suites.py',
+    'tools/base/env.py',
+    'tools/base/http_bot.py',
+)
 
 
 def select_core_tests(paths, full, root):
@@ -101,7 +174,9 @@ def select_core_tests(paths, full, root):
         if path.is_absolute() or '..' in path.parts:
             return FULL
         name = path.as_posix()
-        if name.startswith('src/langbot/'):
+        if name in {'tools/base/observations.py', 'scripts/probes/cloud_runtime_soak.py'}:
+            unit.add('tests/unit_tests/utils/test_cloud_runtime_soak.py')
+        elif name.startswith('src/langbot/'):
             if path.suffix not in ('.pyc', '.md'):
                 if len(path.parts) < 5 or path.parts[2] != 'pkg' or path.parts[3] not in UNIT_AREAS:
                     return FULL
@@ -160,51 +235,58 @@ def build_plan():
     full_unit = unit and targets == FULL[0]
     full_e2e = any(flags[flag] for flag in ('core_full', 'sdk', 'compatibility', 'permissions', 'box'))
     full_e2e = full_e2e or any(path.startswith('tests/e2e/') for path in paths)
+    heartbeat = any(
+        path
+        in {
+            'src/langbot/pkg/telemetry/heartbeat.py',
+            'src/langbot/pkg/telemetry/telemetry.py',
+            'src/langbot/pkg/core/heartbeat.py',
+            'src/langbot/pkg/persistence/heartbeat.py',
+            'tests/integration/api/test_telemetry_heartbeat.py',
+        }
+        for path in paths
+    )
+    receiver_changed = heartbeat or any(path.startswith(RECEIVER_INPUTS) for path in paths)
+    # Keep a focused browser or receiver check independent of the unit/coverage job.
+    startup_lanes = ['browser', 'startup'] if full_e2e else (['browser'] if flags['frontend'] else [])
+    sweep = os.environ.get('GITHUB_EVENT_NAME') != 'pull_request' or not paths or not PYTHON_INPUTS.isdisjoint(paths)
+    if (full_e2e and sweep) or (unit and receiver_changed):
+        startup_lanes.extend(['telemetry', 'permissions'])
     box = flags['box'] or flags['sdk'] or flags['compatibility']
     box = box or any(path.startswith('tests/integration/box/') for path in paths)
-    scheduled_tasks_prefixes = (
-        'src/langbot/pkg/schedule/',
-        'src/langbot/pkg/persistence/repositories/schedule.py',
-        'src/langbot/pkg/entity/persistence/schedule.py',
-        'src/langbot/pkg/persistence/alembic/versions/0063_scheduled_tasks.py',
-        'src/langbot/pkg/api/http/service/schedule.py',
-        'src/langbot/pkg/api/http/service/workflow.py',
-        'src/langbot/pkg/api/http/controller/groups/schedules.py',
-        'src/langbot/pkg/agent/schedule_executor.py',
-        'src/langbot/pkg/platform/schedule_',
-        'src/langbot/pkg/plugin/schedule_executor.py',
-        'src/langbot/pkg/box/schedule_executor.py',
-        'src/langbot/pkg/workflow/schedule_executor.py',
-        'tests/unit_tests/schedule/',
-        'tests/unit_tests/persistence/test_schedule_repository.py',
-        'sdk/src/langbot_plugin/api/proxies/scheduled_tasks.py',
-        'sdk/tests/api/test_scheduled_tasks.py',
-    )
     scheduled_tasks = (
         flags['core_full']
         or flags['persistence']
         or flags['sdk']
         or flags['compatibility']
-        or any(path.startswith(scheduled_tasks_prefixes) for path in paths)
+        or any(path.startswith(SCHEDULED_TASK_PATHS) for path in paths)
     )
     plan = {
         'test': unit,
+        'unit-shards': full_unit and os.environ.get('GITHUB_EVENT_NAME') == 'pull_request',
         'sqlalchemy-compat': flags['compatibility'] or flags['persistence'],
         'integration': unit and integration == FULL[1],
         'api-contracts': unit and os.environ.get('GITHUB_EVENT_NAME') == 'pull_request',
-        'postgres-contracts': flags['persistence'] or flags['permissions'] or flags['compatibility'],
+        'postgres-contracts': heartbeat or flags['persistence'] or flags['permissions'] or flags['compatibility'],
         'scheduled-tasks-contracts': scheduled_tasks,
-        'e2e': full_e2e or flags['frontend'],
+        'e2e': bool(startup_lanes),
         'local-agent-contracts': full_e2e,
         'box-integration': box,
     }
+    # The first interpreter owns coverage and the single-version Core/SDK checks.
     versions = ['3.12', '3.11', '3.13', '3.14'] if flags['compatibility'] else ['3.12']
+    if os.environ.get('GITHUB_EVENT_NAME') == 'schedule' and os.environ.get('NIGHTLY_MATRIX') == 'true':
+        # Every Daily owns the full cross-version regression moved out of PRs.
+        versions = ['3.14', '3.11', '3.12', '3.13']
     return {
         'selection': plan,
         'python_versions': versions,
+        # Preserve full matrix fallback on missing diffs or a changed Python environment.
+        'secondary_smoke': plan['unit-shards'] and bool(paths) and PYTHON_INPUTS.isdisjoint(paths),
         'full_unit': full_unit,
         'runtime_contracts': full_unit or any(flags[name] for name in ('sdk', 'permissions', 'box', 'persistence')),
         'full_e2e': full_e2e,
+        'startup_lanes': startup_lanes,
         'unit_targets': targets,
         'integration_targets': [] if plan['integration'] else integration,
     }
@@ -226,11 +308,233 @@ def verify_gate(needs):
         print(f'{job}: {actual}')
 
 
+def changed_paths(base, root=ROOT):
+    """Include branch changes and local edits, even when unstaged edits undo a staged change."""
+    if not base or base.startswith('-'):
+        raise ValueError('Expected a Git base revision')
+    diff = ('diff', '--name-only', '--no-renames', '-z')
+    paths = set()
+    for args in (
+        (*diff, f'{base}...HEAD', '--'),
+        (*diff, '--cached', '--'),
+        (*diff, '--'),
+        ('ls-files', '--others', '--exclude-standard', '-z'),
+    ):
+        data = subprocess.check_output(['git', *args], cwd=root)
+        paths.update(os.fsdecode(name) for name in data.split(b'\0') if name)
+    return sorted(paths)
+
+
+def suggest(paths):
+    """Suggest local checks without running them or changing the CI plan."""
+    files = {PurePosixPath(path) for path in paths}
+    if any(not path.parts or path.is_absolute() or '..' in path.parts for path in files):
+        raise ValueError('Expected repository-relative paths without ..')
+    paths = sorted(path.as_posix() for path in files)
+    classify = runpy.run_path(str(ROOT / '.github/actions/classify-test-changes/classify.py'))['classify']
+    lanes = classify(paths)
+    commands = []
+    notes = []
+
+    def pytest(reason, *args):
+        for target in args:
+            if target.startswith(('tests/', 'tools/')) and not (ROOT / target.split('::')[0]).exists():
+                notes.append(f'Missing test target {target}. Review its replacement before accepting the change.')
+                return
+        command = shlex.join(['uv', 'run', '--no-sync', 'pytest', '-q', '-rs', *args])
+        if not any(item['command'] == command for item in commands):
+            commands.append({'command': command, 'reason': reason})
+
+    def touches(*prefixes):
+        return any(path.startswith(prefixes) for path in paths)
+
+    test_dirs = tuple(prefix + '/' for prefix in (*TEST_ROOTS, 'tools/tests'))
+    focused = set()
+    for path in files:
+        if path.as_posix().startswith(test_dirs) and path.match('test_*.py'):
+            target = path.as_posix()
+        elif path.parts[:3] == ('src', 'langbot', 'pkg') and len(path.parts) >= 5 and path.suffix == '.py':
+            target = f'tests/unit_tests/{path.parts[3]}/test_{path.stem}.py'
+        else:
+            continue
+        if (ROOT / target).is_file():
+            focused.add(target)
+    services = {path for path in focused if path.startswith(('tests/e2e/', 'tests/integration/'))}
+    if focused - services:
+        pytest('Changed tests and same-name unit tests.', *sorted(focused - services))
+    if touches(
+        'sdk/src/langbot_plugin/assets/langbot-page-',
+        'examples/plugin-page-ui/',
+        'src/langbot/pkg/api/http/controller/groups/plugins.py',
+        'web/src/app/home/plugin-pages/',
+        'web/src/app/infra/http/BackendClient.ts',
+        'web/tests/e2e/plugin-page-auth.spec.ts',
+    ):
+        commands.append(
+            {
+                'command': 'cd web && pnpm exec playwright test tests/e2e/plugin-page-auth.spec.ts',
+                'reason': 'Check authenticated Page loading, the sandbox, theme changes and legacy SDK usage.',
+            }
+        )
+    retry_tests = 'tests/unit_tests/provider/test_mock_llm_fault_amplification.py'
+    if (
+        touches(
+            'src/langbot/pkg/provider/modelmgr/request_policy.py',
+            'src/langbot/pkg/provider/modelmgr/requester.py',
+            'src/langbot/pkg/provider/modelmgr/requesters/litellmchat.',
+            'tests/utils/mock_llm.py',
+            'tools/base/fake_llm',
+            'tools/runners/mock_llm.py',
+            'tools/fixtures/mock_llm',
+        )
+        and retry_tests not in focused
+    ):
+        pytest('Check real HTTP attempts and retry budgets.', retry_tests)
+    if touches(
+        'tests/e2e/utils/runner_runtime.py',
+        'tests/e2e/utils/http_bot.py',
+        'tools/base/http_bot.py',
+        'tests/e2e/utils/qa_runner_plugin.py',
+        'src/langbot/pkg/platform/adapters/http_bot/',
+    ):
+        pytest(
+            'Check signed ingress, installed Runner and observable replies.',
+            'tests/e2e/test_runner_plugin_runtime.py::test_http_bot_plugin_lifecycle',
+        )
+    if touches('plugins/KnowledgeEngine/LangRAG/'):
+        commands.append(
+            {
+                'command': 'cd plugins/KnowledgeEngine/LangRAG && python -m unittest discover -s tests -v',
+                'reason': 'Run LangRAG itself in the isolated plugin environment described in .github/workflows/plugins-knowledgeengine-shared-tests.yml.',
+            }
+        )
+    if touches('src/langbot/pkg/rag/', 'plugins/KnowledgeEngine/LangRAG/'):
+        pytest(
+            'Verify text-only ingestion, publication, retrieval and cleanup on SQLite and PostgreSQL.',
+            'tests/integration/persistence/test_rag_document_identity.py',
+        )
+    if touches('src/langbot/pkg/rag/', 'tests/e2e/utils/local_agent.py'):
+        pytest(
+            'Verify the Host query and context delivery with a scripted knowledge base.',
+            'tests/e2e/test_local_runner_fake_provider.py::test_local_runner_retrieves_authorized_rag_context_through_host_action',
+        )
+    if touches('src/langbot/pkg/workflow/', 'src/langbot/pkg/entity/shared_sandbox.py', 'src/langbot/pkg/box/'):
+        pytest(
+            'Check workflow sandbox inheritance, step handoff, isolation and expiration on Docker.',
+            'tests/unit_tests/workflow/test_shared_sandbox.py',
+            'tests/integration/box/test_box_integration.py::test_workflow_agent_and_code_share_one_sandbox_generation',
+        )
+    if touches('src/langbot/pkg/rag/', 'plugins/KnowledgeEngine/LangRAG/', 'plugins/misc/AgenticRAG/'):
+        pytest(
+            'Check revised support documents, automatic retrieval and explicit AgenticRAG tool calls.',
+            'tests/e2e/test_knowledge_customer_journey.py',
+        )
+    if touches('src/langbot/pkg/box/', 'sdk/src/langbot_plugin/box/', 'tests/utils/box.py'):
+        pytest(
+            'Check Docker file ownership, explicit delivery and cleanup on a reused Box.',
+            'tests/integration/box/test_outbox_export.py',
+        )
+    if touches(
+        'tools/runners/opensandbox_ci.py',
+        '.github/workflows/opensandbox-mixload.yml',
+        'sdk/src/langbot_plugin/box/opensandbox',
+        'sdk/tests/box/test_opensandbox',
+    ):
+        notes.append('Run Daily Endurance with validation_scope=opensandbox_only for SQLite and PostgreSQL mixload.')
+        notes.append(
+            'Run sdk/tests/box/test_opensandbox*.py with SDK dev dependencies. '
+            'On a configured Linux Box, repeat network_plugin with LANGBOT_CORE_NETWORK_BACKEND=opensandbox. '
+            'For Docker volumes on the same daemon, also test with LANGBOT_OPENSANDBOX_DOCKER_VOLUMES=1 '
+            'and LANGBOT_NETWORK_AGENT_WORKSPACES=1. For API-only snapshots unset the Docker volume flag and '
+            'set LANGBOT_OPENSANDBOX_STORAGE=snapshot and LANGBOT_TEST_EXTERNAL_BOX=1.'
+        )
+    if touches('src/langbot/pkg/box/agent_', 'sdk/src/langbot_plugin/box/juicefs_'):
+        notes.append(
+            'For private Agent restart and isolation, run network_plugin on Docker with '
+            'LANGBOT_NETWORK_AGENT_WORKSPACES=1. Check real mounts in Box cold workspace recovery.'
+        )
+    if touches('src/langbot/pkg/render/', 'src/langbot/pkg/api/application/render_operations.py', 'renderer/'):
+        pytest('Check rendering, fallback and migration.', 'tests/unit_tests/render')
+        pytest(
+            'Run against a local renderer with LANGBOT_TEST_RENDER_URL set.',
+            'tests/e2e/test_workflow_e2e.py::test_renderer_onebot_image',
+            'tests/e2e/test_render_plugin.py',
+        )
+    if touches('src/langbot/pkg/platform/botmgr.py', 'src/langbot/pkg/workflow/'):
+        pytest(
+            'BotMgr routes OneBot commands into workflows. The general E2E job excludes this file.',
+            'tests/e2e/test_workflow_e2e.py::test_workflow_command_and_webhook_triggers',
+        )
+    if touches('src/langbot/pkg/provider/', 'tests/e2e/utils/local_agent.py', 'plugins/Runner/LocalAgent/'):
+        pytest(
+            'Verify concurrent LocalAgent turns through the installed plugin and shared provider.',
+            'tests/e2e/test_local_runner_fake_provider.py',
+            '--required-suite',
+            'shared_provider_concurrency',
+        )
+    if touches(*SCHEDULED_RUNNER_PATHS):
+        pytest(
+            'Check installed scheduled Runners. Set LANGBOT_EXTERNAL_RUNNER_PROTOCOL_E2E=1 and '
+            'LANGBOT_PLUGIN_WHEELHOUSE as in external-runner-protocol.yml.',
+            'tests/e2e/test_external_runners_protocol_e2e.py::test_scheduled_conversation',
+            '--required-suite',
+            'external_runner_protocol',
+        )
+    for path in sorted(services):
+        pytest('Changed service test. Check its prerequisites and opt-in settings first.', path)
+    if touches('tools/', '.github/actions/', '.github/workflows/') and 'core' in lanes:
+        pytest('Check regression tools and CI wiring.', 'tools/tests')
+    if 'core' in lanes:
+        unit, integration = select_core_tests(paths, bool({'core_full', 'compatibility'} & lanes), ROOT)
+        if unit == FULL[0]:
+            notes.append('Shared inputs, removed tests or unmapped code select full Core unit and fast integration.')
+        pytest('Broader Core unit and smoke targets from CI.', *unit)
+        if integration:
+            pytest(
+                'Run fast integration checks, excluding dedicated Runtime and Box jobs.',
+                *integration,
+                '-m',
+                'not slow and not sdk_core',
+                '--ignore=tests/integration/box',
+                '--ignore=tests/integration/skill/test_runtime_artifact_cache.py',
+            )
+    if 'sdk' in lanes:
+        pytest('Core and in-tree SDK protocol contracts.', 'tests/integration/plugin', '--required-suite', 'sdk_core')
+    if touches('src/langbot/pkg/agent/', 'tests/e2e/utils/local_agent.py', 'plugins/Runner/LocalAgent/'):
+        pytest('LocalAgent tool, ledger, RAG and Box contracts require Docker.', '--required-suite', 'local_agent')
+    if 'persistence' in lanes:
+        notes.append('Check migrations on SQLite and a disposable PostgreSQL database. See test-migrations.yml.')
+    if 'frontend' in lanes:
+        notes.append('Check affected browser flows separately with web/tests/e2e or skills/bin/lbs.')
+    if commands:
+        notes.append('Suggestions only. Skips are unverified. See dev-docs/CROSS_COMPONENT_TESTING.md for setup.')
+    elif paths:
+        notes.append('No Core pytest command mapped. Check the affected component separately.')
+    else:
+        notes.append('No changes found.')
+    return {'paths': paths, 'lanes': sorted(lanes), 'commands': commands, 'notes': notes}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=('plan', 'gate'))
+    commands = parser.add_subparsers(dest='command', required=True)
+    commands.add_parser('plan', help='Select Core jobs in CI')
+    commands.add_parser('gate', help='Verify selected Core jobs in CI')
+    local = commands.add_parser(
+        'suggest',
+        help='Suggest local tests for a change as JSON',
+        description='Print suggested checks for the repository root. Does not run tests or fetch Git refs.',
+    )
+    source = local.add_mutually_exclusive_group(required=True)
+    source.add_argument('--base', help='Compare from the merge base with HEAD, including local and untracked files')
+    source.add_argument('--paths', nargs='+', help='Explicit repository-relative files, including both sides of moves')
     args = parser.parse_args()
-    if args.command == 'plan':
+    if args.command == 'suggest':
+        try:
+            print(json.dumps(suggest(args.paths or changed_paths(args.base)), indent=2))
+        except (ValueError, subprocess.CalledProcessError) as exc:
+            local.error(str(exc))
+    elif args.command == 'plan':
         data = build_plan()
         with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
             for key, value in data.items():
@@ -243,6 +547,6 @@ def main():
 if __name__ == '__main__':
     try:
         main()
-    except (KeyError, OSError, ValueError) as exc:
+    except (KeyError, OSError, ValueError, subprocess.CalledProcessError) as exc:
         print(exc, file=sys.stderr)
         sys.exit(1)

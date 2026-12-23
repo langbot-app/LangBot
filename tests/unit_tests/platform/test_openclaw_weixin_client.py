@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -162,6 +163,26 @@ def _ok(param='download-param'):
 
 
 @pytest.mark.asyncio
+async def test_upload_media_preserves_server_url_across_retry(monkeypatch):
+    """Exercise get_upload_url's wire response mapping as well as CDN selection and retry."""
+    client = OpenClawWeixinClient('https://example.invalid', 'token')
+    full_url = 'https://upload.example.invalid/edge?sig=a%2Bb%3D'
+    response = AsyncMock(return_value={'upload_param': 'legacy', 'upload_full_url': full_url})
+    session = _FakeSession([_FakeResponse(500), _ok('accepted')])
+    monkeypatch.setattr(client, '_post', response)
+    monkeypatch.setattr(client, '_get_session', AsyncMock(return_value=session))
+    monkeypatch.setattr(client_module, 'CDN_UPLOAD_RETRY_BASE_DELAY', 0)
+
+    result = await client.upload_media(b'image-bytes', 'recipient', 1)
+
+    response.assert_awaited_once()
+    assert response.await_args.args[0] == 'ilink/bot/getuploadurl'
+    assert [str(call['url']) for call in session.calls] == [full_url, full_url]
+    assert session.calls[0]['data'] == session.calls[1]['data']
+    assert result.encrypt_query_param == 'accepted'
+
+
+@pytest.mark.asyncio
 async def test_upload_media_prefers_upload_full_url_and_keeps_signature(monkeypatch):
     full_url = 'https://cdn.example.com/c2c/upload?sig=a%2Bb%3D&filekey=abc'
     client, session, _ = _make_client(
@@ -273,3 +294,133 @@ async def test_upload_media_does_not_log_signed_url_or_keys(monkeypatch, caplog)
 
     assert 'SECRET-SIGNATURE' not in caplog.text
     assert media.aes_key not in caplog.text
+
+
+def _scripted_login_client(monkeypatch, statuses):
+    from langbot.libs.openclaw_weixin_api.types import QRCodeResponse, QRStatusResponse
+
+    client = OpenClawWeixinClient(base_url='https://ilink.test', token='')
+    polls = []
+    script = list(statuses)
+
+    async def fetch_qrcode():
+        return QRCodeResponse(qrcode='qr-1', qrcode_img_content='https://qr.test/1')
+
+    async def fake_image(_url):
+        return 'data:qr'
+
+    async def poll(qrcode, verify_code=None, base_url=None):
+        polls.append((verify_code, base_url))
+        item = script.pop(0)
+        return item if isinstance(item, QRStatusResponse) else QRStatusResponse(status=item)
+
+    async def no_sleep(_seconds):
+        return None
+
+    monkeypatch.setattr(client, 'fetch_qrcode', fetch_qrcode)
+    monkeypatch.setattr(client, '_fetch_qr_image_base64', fake_image)
+    monkeypatch.setattr(client, 'poll_qrcode_status', poll)
+    monkeypatch.setattr(client_module.asyncio, 'sleep', no_sleep)
+    return client, polls
+
+
+@pytest.mark.asyncio
+async def test_login_sends_phone_verify_code_on_next_poll_and_retries_wrong_one(monkeypatch):
+    from langbot.libs.openclaw_weixin_api.types import QRStatusResponse
+
+    client, polls = _scripted_login_client(
+        monkeypatch,
+        [
+            'wait',
+            QRStatusResponse(status='scaned_but_redirect', redirect_host='sz.ilink.test'),
+            'need_verifycode',
+            'need_verifycode',  # the first number was wrong
+            'scaned',
+            QRStatusResponse(status='confirmed', bot_token='tok', ilink_bot_id='bot', baseurl='https://api.test'),
+        ],
+    )
+    asked = []
+
+    async def on_verify_code(retry):
+        asked.append(retry)
+        return ['1111', '2222'][len(asked) - 1]
+
+    result = await client.login(max_retries=1, poll_timeout_ms=10_000, on_verify_code=on_verify_code)
+
+    assert asked == [False, True]
+    assert polls == [
+        (None, 'https://ilink.test'),
+        (None, 'https://ilink.test'),
+        (None, 'https://sz.ilink.test'),
+        ('1111', 'https://sz.ilink.test'),
+        ('2222', 'https://sz.ilink.test'),
+        (None, 'https://sz.ilink.test'),  # accepted on `scaned`, no longer resent
+    ]
+    assert (result.token, result.base_url, result.account_id) == ('tok', 'https://api.test', 'bot')
+
+
+@pytest.mark.asyncio
+async def test_login_needing_verify_code_without_callback_fails_clearly(monkeypatch):
+    from langbot.libs.openclaw_weixin_api.types import VerifyCodeError
+
+    client, _ = _scripted_login_client(monkeypatch, ['scaned', 'confirmed_but_need_verifycode'])
+    with pytest.raises(VerifyCodeError) as exc:
+        await client.login(max_retries=1, poll_timeout_ms=10_000)
+    assert exc.value.reason == 'required'
+
+
+@pytest.mark.asyncio
+async def test_login_blocked_verify_code_refreshes_qr_then_gives_up(monkeypatch):
+    from langbot.libs.openclaw_weixin_api.types import VerifyCodeError
+
+    client, polls = _scripted_login_client(
+        monkeypatch, ['need_verifycode', 'verify_code_blocked', 'need_verifycode', 'verify_code_blocked']
+    )
+
+    async def on_verify_code(_retry):
+        return '0000'
+
+    with pytest.raises(VerifyCodeError) as exc:
+        await client.login(max_retries=2, poll_timeout_ms=10_000, on_verify_code=on_verify_code)
+    assert exc.value.reason == 'blocked'
+    # The second QR code starts without the dead QR code's number.
+    assert [code for code, _ in polls] == [None, '0000', None, '0000']
+
+
+@pytest.mark.asyncio
+async def test_poll_qrcode_status_encodes_verify_code_and_redirect_host(monkeypatch):
+    requested = []
+
+    class FakeResponse:
+        status = 200
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_exc):
+            return False
+
+    class FakeSession:
+        def get(self, url, **_kwargs):
+            requested.append(url)
+            return FakeResponse()
+
+    client = OpenClawWeixinClient(base_url='https://ilink.test/', token='')
+
+    async def get_session():
+        return FakeSession()
+
+    async def response_json(_resp):
+        return {'status': 'scaned_but_redirect', 'redirect_host': 'sz.ilink.test'}
+
+    monkeypatch.setattr(client, '_get_session', get_session)
+    monkeypatch.setattr(client_module, '_response_json', response_json)
+
+    result = await client.poll_qrcode_status('a b', verify_code='12 34', base_url='https://sz.ilink.test')
+    await client.poll_qrcode_status('qr')
+
+    assert requested == [
+        'https://sz.ilink.test/ilink/bot/get_qrcode_status?qrcode=a%20b&verify_code=12%2034',
+        'https://ilink.test/ilink/bot/get_qrcode_status?qrcode=qr',
+    ]
+    assert result.redirect_host == 'sz.ilink.test'

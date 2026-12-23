@@ -64,4 +64,13 @@ export default {
     incompatible:
       'สร้างตัวประมวลผลแล้ว แต่ไม่รองรับเหตุการณ์นี้ โปรดเลือกตัวประมวลผลที่รองรับ',
   },
+  'pt-BR': {
+    warning:
+      'Nenhum roteamento ativo. Adicione uma regra e escolha um processador para tratar os eventos.',
+    create: 'Criar novo processador',
+    createDescription:
+      'Crie um processador e selecione-o para esta regra. Salve o bot para aplicar a alteração.',
+    incompatible:
+      'O processador foi criado, mas não é compatível com este evento. Escolha um processador compatível.',
+  },
 };

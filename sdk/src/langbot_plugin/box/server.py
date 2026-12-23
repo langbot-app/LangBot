@@ -40,23 +40,41 @@ from langbot_plugin.entities.io.errors import ConnectionClosedError
 from langbot_plugin.entities.io.resp import ActionResponse
 from langbot_plugin.entities.io.context import ActionContext
 from langbot_plugin.runtime.io.connection import Connection, MAX_MESSAGE_BYTES
+from langbot_plugin.runtime.io.connections.stdio import StdioConnection
 from langbot_plugin.runtime.io.handler import (
     BOX_FILE_CHUNK_LENGTH,
     Handler,
 )
 from langbot_plugin.runtime.bounded_executor import (
     configure_bounded_default_executor_from_env,
+    run_blocking_with_backpressure,
 )
+from langbot_plugin.utils import perf
 from langbot_plugin.utils.log import configure_process_logging, install_loop_logging
 
 from .actions import LangBotToBoxAction
+from .error_codec import encode_box_error
 from .errors import (
     BoxAdmissionError,
     BoxArtifactNotPreparedError,
+    BoxFenceCapacityError,
     BoxManagedProcessConflictError,
     BoxManagedProcessNotFoundError,
     BoxReadinessError,
+    BoxRuntimeCompatibilityError,
     BoxSessionNotFoundError,
+    BoxStalePlacementError,
+)
+from .protocol import (
+    CAP_ARTIFACT_CACHE_PREFLIGHT,
+    CAP_DIRECTORY_ARCHIVE,
+    CAP_FILE_CHUNK_256K,
+    CAP_FILE_CHUNK_BINARY,
+    CAP_MANAGED_TURN_RELEASE,
+    CAP_NETWORK_WORKSPACE,
+    MIN_BOX_PROTOCOL_VERSION,
+    build_init_capabilities,
+    negotiate_protocol_version,
 )
 from .models import (
     MAX_ARTIFACT_ARCHIVE_BYTES,
@@ -151,11 +169,31 @@ class BoxGenerationFence:
     def __init__(self, *, max_records: int = 100_000) -> None:
         self._max_records = max(int(max_records), 1)
         self._current: dict[tuple[str, str], int] = {}
+        self.rejected_capacity_count = 0
         self._stale_events: dict[tuple[str, str, int], asyncio.Event] = {}
         self._active_tasks: dict[tuple[str, str, int], set[asyncio.Task[Any]]] = {}
         self._active_task_keys_by_workspace: dict[
             tuple[str, str], set[tuple[str, str, int]]
         ] = {}
+
+    @property
+    def active_workspace_records(self) -> int:
+        return len(self._current)
+
+    def _log_capacity(self, event: str) -> None:
+        logger.warning(
+            "%s records=%d max_records=%d rejected=%d",
+            event,
+            self.active_workspace_records,
+            self._max_records,
+            self.rejected_capacity_count,
+            extra={
+                "event": event,
+                "active_workspace_records": self.active_workspace_records,
+                "max_records": self._max_records,
+                "rejected_capacity_count": self.rejected_capacity_count,
+            },
+        )
 
     @staticmethod
     def _workspace_key(context: ActionContext) -> tuple[str, str]:
@@ -173,16 +211,22 @@ class BoxGenerationFence:
         key = self._workspace_key(context)
         current = self._current.get(key)
         if current is None and len(self._current) >= self._max_records:
-            raise PermissionError(
+            self.rejected_capacity_count += 1
+            # Log the first rejection and powers of two during sustained overload.
+            if self.rejected_capacity_count & (self.rejected_capacity_count - 1) == 0:
+                self._log_capacity("box.fence.capacity_rejected")
+            raise BoxFenceCapacityError(
                 "Box generation fence capacity reached; "
                 "refusing an unbounded Workspace allocation"
             )
         if current is not None and context.placement_generation < current:
-            raise PermissionError("Stale Box placement generation")
+            raise BoxStalePlacementError("Stale Box placement generation")
         if current == context.placement_generation:
             return False
 
         self._current[key] = context.placement_generation
+        if current is None and len(self._current) == (9 * self._max_records + 9) // 10:
+            self._log_capacity("box.fence.approaching_capacity")
         if current is not None:
             previous_event = self._stale_events.pop((*key, current), None)
             if previous_event is not None:
@@ -207,7 +251,7 @@ class BoxGenerationFence:
         context = ActionContext.model_validate(action_context).without_installation()
         current = self._current.get(self._workspace_key(context))
         if current != context.placement_generation:
-            raise PermissionError("Stale Box placement generation")
+            raise BoxStalePlacementError("Stale Box placement generation")
 
     async def wait_until_stale(self, action_context: ActionContext) -> None:
         context = ActionContext.model_validate(action_context).without_installation()
@@ -409,6 +453,9 @@ class BoxServerHandler(Handler):
             LangBotToBoxAction.INIT.value,
             LangBotToBoxAction.UPSERT_SANDBOX_ADMISSION_GRANT.value,
             LangBotToBoxAction.REVOKE_SANDBOX_ADMISSION_GRANT.value,
+            LangBotToBoxAction.PEEK_USAGE_RECORDS.value,
+            LangBotToBoxAction.ACK_USAGE_RECORDS.value,
+            LangBotToBoxAction.FINALIZE_USAGE.value,
             LangBotToBoxAction.SHUTDOWN.value,
         }
     )
@@ -425,8 +472,13 @@ class BoxServerHandler(Handler):
             LangBotToBoxAction.GET_SESSION.value,
             LangBotToBoxAction.GET_SESSIONS.value,
             LangBotToBoxAction.DELETE_SESSION.value,
+            LangBotToBoxAction.RETAIN_MANAGED_TURN.value,
+            LangBotToBoxAction.FINISH_MANAGED_TURN.value,
+            LangBotToBoxAction.FINISH_DURABLE_TURN.value,
             LangBotToBoxAction.DELETE_DURABLE_WORKSPACE.value,
             LangBotToBoxAction.GET_DURABLE_WORKSPACE.value,
+            LangBotToBoxAction.MANAGED_ASSISTANT_FILES.value,
+            LangBotToBoxAction.WORKSPACE_CHECKPOINT.value,
             LangBotToBoxAction.START_MANAGED_PROCESS.value,
             LangBotToBoxAction.GET_MANAGED_PROCESS.value,
             LangBotToBoxAction.STOP_MANAGED_PROCESS.value,
@@ -448,6 +500,7 @@ class BoxServerHandler(Handler):
             max_file_bytes=max(runtime.max_rpc_file_bytes, MAX_ARTIFACT_ARCHIVE_BYTES),
         )
         self._runtime = runtime
+        self._lifecycle_revision = 0
         self._host_control_authenticated = bool(host_control_authenticated)
         self._allow_host_backend = bool(allow_host_backend)
         self._trusted_instance_uuid = normalize_instance_uuid(trusted_instance_uuid)
@@ -463,6 +516,37 @@ class BoxServerHandler(Handler):
         self.actions[CommonAction.FILE_CHUNK.value] = authenticated_file_chunk
         self._register_actions()
         self._wrap_tenant_actions_with_generation_fence()
+        self._wrap_box_errors()
+
+    def _wrap_box_errors(self) -> None:
+        # Install last so admission and generation failures use the same envelope.
+        for action in LangBotToBoxAction:
+            name = action.value
+            if name not in self.actions:
+                continue
+
+            async def wrapped(data, *, _handler=self.actions[name], _name=name):
+                try:
+                    response = await _handler(data)
+                except Exception as exc:
+                    self._record_action_failure(_name, exc)
+                    return ActionResponse.error(
+                        await self._format_protocol_error(exc),
+                        data={"box_error": encode_box_error(exc)},
+                    )
+                if isinstance(response, ActionResponse) and response.code:
+                    if not isinstance(response.data, dict):
+                        response.data = {}
+                    if "box_error" not in response.data:
+                        response.data["box_error"] = encode_box_error(response.message)
+                return response
+
+            self.actions[name] = wrapped
+
+    def _record_action_failure(self, action_name: str, exc: BaseException) -> None:
+        counts = getattr(self._runtime, "event_counts", None)
+        if counts is not None:
+            counts.add(f"action_failed.{action_name}.{type(exc).__name__}")
 
     def _wrap_tenant_actions_with_generation_fence(self) -> None:
         for action, action_handler in tuple(self.actions.items()):
@@ -510,6 +594,13 @@ class BoxServerHandler(Handler):
         if not self._host_control_authenticated:
             raise PermissionError("Box host control authentication is required")
 
+    def _begin_lifecycle_change(self) -> int:
+        # INIT can reuse the control pipe while a previous SHUTDOWN is still draining.
+        self._lifecycle_revision += 1
+        if isinstance(self.conn, StdioConnection):
+            self.conn.expecting_eof = False
+        return self._lifecycle_revision
+
     def validate_inbound_action_context(
         self,
         action: str,
@@ -553,11 +644,6 @@ class BoxServerHandler(Handler):
 
     def _session_id(self, logical_session_id: str) -> str:
         context = self._action_context()
-        if self._runtime.admission_required:
-            canonical_id = self._runtime.admission_policy.logical_session_id
-            if str(logical_session_id or "").strip() != canonical_id:
-                raise BoxAdmissionError("Managed sandbox session_id is runtime-owned")
-            logical_session_id = canonical_id
         return namespace_session_id(context, logical_session_id)
 
     def _workspace_sessions(self) -> list[dict]:
@@ -606,13 +692,14 @@ class BoxServerHandler(Handler):
 
         @self.action(LangBotToBoxAction.STATUS)
         async def status(data: dict[str, Any]) -> ActionResponse:
-            result = await self._runtime.get_status()
+            action_context = self._action_context()
+            result = await self._runtime.get_status(action_context=action_context)
             sessions = self._workspace_sessions()
             result = dict(result)
-            result["capacity"] = await self._runtime.get_capacity(
-                self._action_context()
+            result["capacity"] = await self._runtime.get_capacity(action_context)
+            result["active_sessions"] = sum(
+                s.get("status") != "paused" for s in sessions
             )
-            result["active_sessions"] = len(sessions)
             result["managed_processes"] = sum(
                 int(session.get("managed_process_count") or 0) for session in sessions
             )
@@ -634,10 +721,11 @@ class BoxServerHandler(Handler):
                         )
                     validate_ms = (time.perf_counter() - started) * 1000
                     runtime_started = time.perf_counter()
-                    result = await self._runtime.execute(
-                        spec,
-                        action_context=context,
-                    )
+                    with perf.span("box.execute"):
+                        result = await self._runtime.execute(
+                            spec,
+                            action_context=context,
+                        )
                     runtime_ms = (time.perf_counter() - runtime_started) * 1000
                 except BoxArtifactNotPreparedError as exc:
                     return ActionResponse.error(f"BoxArtifactNotPreparedError: {exc}")
@@ -794,10 +882,43 @@ class BoxServerHandler(Handler):
             await self._runtime.delete_session(physical_session_id)
             return ActionResponse.success({"deleted": data["session_id"]})
 
+        @self.action(LangBotToBoxAction.RETAIN_MANAGED_TURN)
+        async def retain_managed_turn(data: dict[str, Any]) -> ActionResponse:
+            retained = await self._runtime.retain_managed_turn(
+                self._session_id(data["session_id"]),
+                data["session_generation"],
+                data["turn_id"],
+                self._action_context(),
+            )
+            return ActionResponse.success({"retained": retained})
+
+        @self.action(LangBotToBoxAction.FINISH_MANAGED_TURN)
+        async def finish_managed_turn(data: dict[str, Any]) -> ActionResponse:
+            released = await self._runtime.finish_managed_turn(
+                self._session_id(data["session_id"]),
+                data["session_generation"],
+                data["turn_id"],
+                self._action_context(),
+            )
+            return ActionResponse.success({"released": released})
+
+        @self.action(LangBotToBoxAction.FINISH_DURABLE_TURN)
+        async def finish_durable_turn(data: dict[str, Any]) -> ActionResponse:
+            suspended = await self._runtime.finish_durable_turn(
+                self._session_id(data["session_id"]),
+                data["session_generation"],
+                data["turn_id"],
+            )
+            return ActionResponse.success({"suspended": suspended})
+
         @self.action(LangBotToBoxAction.DELETE_DURABLE_WORKSPACE)
         async def delete_durable_workspace(data: dict[str, Any]) -> ActionResponse:
             try:
-                spec = BoxSpec.model_validate(data)
+                payload = dict(data)
+                only_if_asleep = payload.pop("only_if_asleep", False)
+                if type(only_if_asleep) is not bool:
+                    raise ValueError("Invalid retention condition")
+                spec = BoxSpec.model_validate(payload)
             except (pydantic.ValidationError, ValueError):
                 return ActionResponse.error(
                     "BoxValidationError: Invalid durable workspace"
@@ -805,8 +926,72 @@ class BoxServerHandler(Handler):
             spec = spec.model_copy(
                 update={"session_id": self._session_id(spec.session_id)}
             )
-            await self._runtime.delete_durable_workspace(spec, self._action_context())
-            return ActionResponse.success({})
+            deleted = await self._runtime.delete_durable_workspace(
+                spec, self._action_context(), only_if_asleep=only_if_asleep
+            )
+            return ActionResponse.success({"deleted": deleted})
+
+        @self.action(LangBotToBoxAction.WORKSPACE_CHECKPOINT)
+        async def workspace_checkpoint(data: dict[str, Any]) -> ActionResponse:
+            from .models import BoxCheckpointRequest
+
+            request = BoxCheckpointRequest.model_validate(data)
+            context = self._action_context()
+            if request.identity or request.abort:
+                writer, limit = await self._runtime.workspace_checkpoint(
+                    request.spec,
+                    context,
+                    (),
+                    identity=request.identity,
+                    attempt=request.attempt,
+                    abort=request.abort,
+                )
+                return ActionResponse.success({"writer": writer, "limit": limit})
+            if request.restore:
+                try:
+                    archive = await self.read_local_file(
+                        request.file_key, action_context=context
+                    )
+                    writer, _ = await self._runtime.workspace_checkpoint(
+                        request.spec,
+                        context,
+                        (),
+                        archive,
+                        attempt=request.attempt,
+                        first=request.first,
+                        last=request.last,
+                        verify=request.verify,
+                    )
+                finally:
+                    await self.delete_local_file(
+                        request.file_key, action_context=context
+                    )
+            else:
+                writer, archive = await self._runtime.workspace_checkpoint(
+                    request.spec,
+                    context,
+                    set(request.known),
+                    attempt=request.attempt,
+                    first=request.first,
+                )
+                await self.send_file(
+                    archive, "", action_context=context, file_key=request.file_key
+                )
+            return ActionResponse.success(
+                {"writer": writer, "sha256": hashlib.sha256(archive).hexdigest()}
+            )
+
+        @self.action(LangBotToBoxAction.MANAGED_ASSISTANT_FILES)
+        async def managed_assistant_files(data: dict[str, Any]) -> ActionResponse:
+            if set(data) != {"reset"} or type(data["reset"]) is not bool:
+                return ActionResponse.error(
+                    "BoxValidationError: Invalid managed assistant files request"
+                )
+            return ActionResponse.success(
+                await self._runtime.managed_assistant_files(
+                    self._action_context(), reset=data["reset"]
+                )
+            )
 
         @self.action(LangBotToBoxAction.GET_DURABLE_WORKSPACE)
         async def get_durable_workspace(data: dict[str, Any]) -> ActionResponse:
@@ -860,6 +1045,8 @@ class BoxServerHandler(Handler):
             from .models import E2BConnectionConfig
 
             options = {}
+            if isinstance(data.get("workspace_uuid"), str) and data["workspace_uuid"]:
+                options["workspace_uuid"] = data["workspace_uuid"]
             if data.get("validate_e2b_template") is True:
                 options["validate_e2b_template"] = True
             if data.get("e2b_config") is not None:
@@ -929,18 +1116,55 @@ class BoxServerHandler(Handler):
             result = await self._runtime.revoke_sandbox_admission_grant(revocation)
             return ActionResponse.success(result)
 
+        @self.action(LangBotToBoxAction.FINALIZE_USAGE)
+        async def finalize_usage(data: dict[str, Any]) -> ActionResponse:
+            self._require_host_control()
+            await self._runtime.finalize_usage()
+            return ActionResponse.success({})
+
+        @self.action(LangBotToBoxAction.PEEK_USAGE_RECORDS)
+        async def peek_usage_records(data: dict[str, Any]) -> ActionResponse:
+            self._require_host_control()
+            limit = int(data.get("limit", 200))
+            records = await run_blocking_with_backpressure(
+                self._runtime.peek_usage_records,
+                limit=limit,
+                offset=int(data.get("offset", 0)),
+            )
+            return ActionResponse.success({"records": records})
+
+        @self.action(LangBotToBoxAction.ACK_USAGE_RECORDS)
+        async def ack_usage_records(data: dict[str, Any]) -> ActionResponse:
+            self._require_host_control()
+            raw_ids = data.get("event_ids") or []
+            if not isinstance(raw_ids, list):
+                return ActionResponse.error(
+                    "BoxValidationError: event_ids must be a list"
+                )
+            acked = await run_blocking_with_backpressure(
+                self._runtime.ack_usage_records, [str(item) for item in raw_ids]
+            )
+            return ActionResponse.success({"acked": acked})
+
         @self.action(LangBotToBoxAction.INIT)
         async def init(data: dict[str, Any]) -> ActionResponse:
             self._require_host_control()
+            self._begin_lifecycle_change()
             if data.get("backend") == "host" and not self._allow_host_backend:
                 return ActionResponse.error(
                     "BoxValidationError: host backend requires local stdio control "
                     "or WebSocket control protected by LANGBOT_BOX_CONTROL_TOKEN"
                 )
             config = dict(data)
-            large_chunks = config.pop("file_chunk_256k", False) is True
+            try:
+                version = negotiate_protocol_version(
+                    config.pop("protocol_version", MIN_BOX_PROTOCOL_VERSION)
+                )
+            except BoxRuntimeCompatibilityError as exc:
+                return ActionResponse.error(f"BoxValidationError: {exc}")
+            large_chunks = config.pop(CAP_FILE_CHUNK_256K, False) is True
             raw_max_bytes = config.pop("file_chunk_max_bytes", None)
-            raw_binary = config.pop("file_chunk_binary", False)
+            raw_binary = config.pop(CAP_FILE_CHUNK_BINARY, False)
             valid_max_offer = (
                 large_chunks
                 and type(raw_max_bytes) is int
@@ -960,31 +1184,49 @@ class BoxServerHandler(Handler):
                 else BOX_FILE_CHUNK_LENGTH
             )
             self._runtime.init(config)
+            storage_feature = getattr(self._runtime, "workspace_storage_feature", None)
             self._configure_box_file_chunks(
                 large_chunks,
                 max_chunk_bytes=negotiated_max,
                 binary=negotiated_binary,
             )
+            features = {
+                CAP_NETWORK_WORKSPACE: self._runtime.network_workspace,
+                CAP_DIRECTORY_ARCHIVE: True,
+                CAP_ARTIFACT_CACHE_PREFLIGHT: True,
+            }
+            if isinstance(storage_feature, str):
+                features[storage_feature] = True
+            if getattr(self._runtime, "managed_turn_release", False) is True:
+                features[CAP_MANAGED_TURN_RELEASE] = True
+            if large_chunks:
+                features[CAP_FILE_CHUNK_256K] = True
+            if negotiated_binary:
+                features[CAP_FILE_CHUNK_BINARY] = True
             return ActionResponse.success(
                 {
                     "initialized": True,
-                    "network_workspace": self._runtime.network_workspace,
-                    "directory_archive": True,
-                    "artifact_cache_preflight": True,
-                    **({"file_chunk_256k": True} if large_chunks else {}),
+                    "protocol_version": version,
+                    "capabilities": list(build_init_capabilities(**features)),
+                    **features,
                     **(
                         {"file_chunk_max_bytes": negotiated_max}
                         if valid_max_offer
                         else {}
                     ),
-                    **({"file_chunk_binary": True} if negotiated_binary else {}),
                 }
             )
 
         @self.action(LangBotToBoxAction.SHUTDOWN)
         async def shutdown(data: dict[str, Any]) -> ActionResponse:
             self._require_host_control()
+            revision = self._begin_lifecycle_change()
             await self._runtime.shutdown(release_identity=False)
+            if (
+                isinstance(self.conn, StdioConnection)
+                and revision == self._lifecycle_revision
+            ):
+                self.conn.expecting_eof = True
             return ActionResponse.success({})
 
 
@@ -1219,6 +1461,10 @@ async def handle_readyz(request: web.Request) -> web.Response:
     runtime: BoxRuntime = request.app[_APP_RUNTIME_KEY]
     readiness = dict(await runtime.get_readiness())
     readiness["resources"] = _runtime_resource_stats(runtime)
+    try:
+        readiness["facts"] = await runtime.get_runtime_facts()
+    except Exception as exc:  # facts are diagnostic and never decide readiness
+        readiness["facts"] = {"error": type(exc).__name__}
     return web.json_response(
         readiness,
         status=200 if readiness.get("ready") else 503,

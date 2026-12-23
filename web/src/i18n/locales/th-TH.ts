@@ -3,11 +3,15 @@ import slackSetup from './slack-setup/th-TH';
 import pipelineMigration from './pipeline-migration/th-TH';
 import pluginPermissions from './plugin-permissions/th-TH';
 import pluginCompat from './plugin-compat/th-TH';
+import pluginTombstone from './plugin-tombstone/th-TH';
 import pluginWebhooks from './plugin-webhooks/th-TH';
+import sessionPush from './session-push/th-TH';
 const thTH = {
   pluginPermissions,
   pluginCompat,
+  pluginTombstone,
   pluginWebhooks,
+  sessionPush,
   planRevision: {
     subscribedOn: 'วันที่สมัคร: {{date}}',
     latestQuota: 'โควตาล่าสุดของแผนนี้',
@@ -52,6 +56,26 @@ const thTH = {
     },
   },
   cloudPlans: {
+    dedicated: {
+      title: 'สภาพแวดล้อมเฉพาะ',
+      description:
+        'ต้องการสภาพแวดล้อมของตัวเอง? สมัครสภาพแวดล้อมเฉพาะได้ที่ LangBot Space',
+      isolated:
+        'อินสแตนซ์ LangBot ของคุณเอง ฐานข้อมูลและพื้นที่เก็บข้อมูลแยกจากพื้นที่ทำงานอื่น',
+      publicUrl: 'มี URL สาธารณะของตัวเอง ประมวลผลข้อความตลอด 24 ชั่วโมง',
+      business: 'เหมาะกับงานจริงและการใช้งานระยะยาว',
+      cta: 'ดูแผนสภาพแวดล้อมเฉพาะ',
+    },
+    sandboxHelp:
+      'Agent และผู้ช่วยของพื้นที่ทำงานรันโค้ดและจัดการไฟล์ในแซนด์บ็อกซ์ได้ แต่ละตัวมี 1 vCPU / 512 MiB และหักเครดิตตามวินาทีที่ทำงานจริง ช่วงหยุดชั่วคราวไม่คิดค่าใช้จ่าย หากใช้ E2B ของคุณเองจะไม่ใช้เครดิตของแพลตฟอร์ม',
+    sandboxScopeCustom:
+      'ตั้งขอบเขตการใช้แซนด์บ็อกซ์ได้ในแต่ละแอปแชท เช่น หนึ่งตัวต่อหนึ่งบทสนทนา',
+    sandboxScopeGlobal:
+      'Agent และผู้ช่วยทั้งหมดในพื้นที่ทำงานใช้แซนด์บ็อกซ์ร่วมกันหนึ่งตัว',
+    sandboxLabel: 'แซนด์บ็อกซ์บนคลาวด์',
+    sandboxNone: 'ไม่มีแซนด์บ็อกซ์บนคลาวด์ของแพลตฟอร์ม',
+    sandbox: 'แซนด์บ็อกซ์บนคลาวด์ · ทำงานพร้อมกันได้สูงสุด {{count}} ตัว',
+    annualSave: '-17%',
     subscriptionUnavailable: 'ยังไม่เปิดรับการสมัคร',
     subscriptionUnavailableHint:
       'แผนนี้ยังไม่รับการสมัครใหม่ โปรดเลือกแผนอื่น การสมัครเดิมและการต่ออายุอัตโนมัติจะไม่ได้รับผลกระทบ',
@@ -105,9 +129,10 @@ const thTH = {
     retention: 'ประวัติข้อความ · {{count}} วัน',
     retentionLabel: 'ระยะเวลาเก็บประวัติข้อความ',
     retentionHelp: 'ประวัติข้อความจะถูกลบโดยอัตโนมัติเมื่อเกินระยะเวลานี้',
-    credits: '{{count}} เครดิตโมเดลต่อเดือน',
-    creditsLabel: 'เครดิตรายเดือน',
-    creditsHelp: 'ได้รับเครดิตทุกเดือนของการสมัคร รวมถึงแผนรายปี',
+    credits: '{{count}} เครดิตต่อเดือน',
+    creditsLabel: 'เครดิต',
+    creditsHelp:
+      'มอบให้ทุกเดือนของการสมัคร รวมถึงแผนรายปี เครดิตใช้กับ LangBot Models การค้นหาเว็บ และแซนด์บ็อกซ์บนคลาวด์ของแพลตฟอร์ม เมื่อหมดแล้วเติมได้ที่ LangBot Space หรือเปลี่ยนไปใช้ผู้ให้บริการโมเดลของคุณเอง',
     platforms: 'รองรับแพลตฟอร์มหลัก',
     excludedPlatforms: 'ไม่รองรับ: {{platforms}}',
     allPlatforms: 'ทุกแพลตฟอร์มที่พร้อมใช้งาน',
@@ -121,6 +146,13 @@ const thTH = {
     },
   },
   workspaceSandbox: {
+    boxDisabled: 'ปิดใช้งาน Box อยู่',
+    enableHint:
+      'หากต้องการใช้ Box โปรดขอให้ผู้ดูแลอินสแตนซ์ตั้งค่า box.enabled เป็น true ใน data/config.yaml แล้วเริ่ม LangBot ใหม่',
+    noneDetected: 'ไม่พบสภาพแวดล้อมการทำงาน',
+    runtimeHint:
+      'เปิดใช้งาน Box แล้ว โปรดตรวจสอบว่า Box Runtime กำลังทำงานและเชื่อมต่อกับ LangBot แล้วลองอีกครั้ง',
+    cloudHint: 'โปรดลองอีกครั้งในภายหลังหรือติดต่อผู้ดูแลแพลตฟอร์ม',
     available: 'พร้อมใช้งาน',
     activeBadge: 'กำลังใช้งาน',
     selectTitle: 'เลือกสภาพแวดล้อมการทำงาน',
@@ -136,6 +168,9 @@ const thTH = {
       docker: 'แยกคอนเทนเนอร์ในเครื่อง',
       e2b: 'แซนด์บ็อกซ์ระยะไกลบนคลาวด์',
       nsjail: 'แยกเคอร์เนลน้ำหนักเบา',
+      opensandbox: 'แซนด์บ็อกซ์คอนเทนเนอร์ระยะไกล',
+      platform: 'โฮสต์โดย LangBot คิดค่าบริการรายวินาทีจากเครดิตของเวิร์กสเปซ',
+      e2bWorkspace: 'ใช้บัญชี E2B ของคุณเอง ไม่ใช้เครดิตของแพลตฟอร์ม',
     },
     limitGroups: {
       perSandbox: 'ทรัพยากรต่อแซนด์บ็อกซ์',
@@ -170,11 +205,6 @@ const thTH = {
     limitsHelp: 'เว้นว่างเพื่อใช้ค่าเริ่มต้น การเปลี่ยนแปลงมีผลกับงานใหม่',
     inherit: 'ใช้ค่าเริ่มต้น',
     limitMax: 'สูงสุด: {{value}}',
-    limitUnsupported: 'สภาพแวดล้อมหรือนโยบายไม่รองรับ',
-    e2bLimitUnsupported:
-      'ควบคุมโดยเทมเพลตหรือบริการ E2B ไม่รองรับการตั้งค่านี้',
-    nsjailCgroupUnsupported:
-      'โฮสต์นี้ยังไม่ได้เปิดใช้ขีดจำกัด cgroup ของ nsjail จะรองรับอัตโนมัติเมื่อเปิดใช้ cgroup v2 (หรือตั้งค่า box.nsjail.cgroup_v1_parent)',
     invalidLimits: 'กรอกค่าภายในขอบเขตที่แสดง',
 
     confirm: 'ยืนยันและบันทึก',
@@ -182,6 +212,17 @@ const thTH = {
     current: 'ใช้งานอยู่: {{backend}}',
     unsaved: 'ยังไม่บันทึก',
     configureE2b: 'ตั้งค่า E2B',
+    configureE2bWorkspace: 'บัญชี E2B ของคุณ',
+    billingTitle: 'การเรียกเก็บเงิน',
+    e2bModes: {
+      platformSummary:
+        'สเปกเริ่มต้น: {{cpus}} vCPU / {{gib}} GiB · อัตรา: {{perSec}} เครดิต/วินาที ({{perHour}} เครดิต/ชม.)',
+      openSandboxPolicy:
+        'คิดค่าบริการจากเวลารวมของแต่ละแซนด์บ็อกซ์ขั้นต่ำ {{minSeconds}} วินาที หยุดชั่วคราวฟรี เมื่อทำงานต่อจะคิดเฉพาะส่วนต่าง ยอดคงเหลือขั้นต่ำ {{minBalance}} เครดิต',
+      platformPolicy:
+        'ขั้นต่ำรอบแรก: {{minSeconds}} วินาที · ยอดขั้นต่ำ: {{minBalance}} เครดิต',
+      billingRulesLink: 'ดูเงื่อนไขการคิดค่าบริการแซนด์บ็อกซ์',
+    },
     apiUrl: 'URL ของ API',
     sandboxUrl: 'URL ของแซนด์บ็อกซ์',
     template: 'เทมเพลต',
@@ -249,6 +290,13 @@ const thTH = {
       nsjail_missing: 'ไม่ได้ติดตั้ง nsjail',
       cgroup_unavailable: 'ข้อจำกัด cgroup ของ nsjail ไม่พร้อม',
       isolation_unavailable: 'การแยกสภาพแวดล้อม nsjail ไม่ผ่าน',
+      opensandbox_sdk_missing: 'ติดตั้ง OpenSandbox SDK ใน Box Runtime',
+      opensandbox_authentication_failed:
+        'การยืนยันตัวตน OpenSandbox ล้มเหลว โปรดตรวจสอบคีย์บริการ',
+      opensandbox_profile:
+        'OpenSandbox ต้องการระบบไฟล์รากที่เขียนได้ โปรดตรวจสอบ box.opensandbox.allow_writable_rootfs',
+      opensandbox_offline:
+        'Box ยังไม่ยืนยันการปิดกั้นการเชื่อมต่อขาออกของ OpenSandbox',
       sdk_missing: 'ไม่ได้ติดตั้ง E2B SDK',
       missing_credentials: 'ยังไม่ได้ตั้งค่า E2B API Key',
       connection_failed: 'เชื่อมต่อ E2B ไม่ได้ ตรวจสอบ URL และเครือข่าย',
@@ -266,6 +314,11 @@ const thTH = {
     saveFailed: 'บันทึกภาษาไม่สำเร็จ',
   },
   workspaceSettings: {
+    services: {
+      title: 'บริการ',
+      description:
+        'บริการภายนอกที่เวิร์กสเปซนี้เรียกใช้ เช่น การค้นหาเว็บและการเรนเดอร์ข้อความ',
+    },
     preferences: 'การตั้งค่า',
     seats: '{{used}} / {{max}} ที่นั่ง',
     memberCount: '{{count}} สมาชิก',
@@ -285,6 +338,39 @@ const thTH = {
     assistant: {
       title: 'ผู้ช่วย',
       description: 'สิ่งที่ผู้ช่วยของพื้นที่ทำงานเก็บจากบทสนทนา',
+    },
+  },
+  sessionSelector: {
+    placeholder: 'เลือกแชท',
+    search: 'ค้นหาด้วย ID หรือชื่อ…',
+    searchPerson: 'ค้นหาผู้ใช้ด้วย ID หรือชื่อ…',
+    add: 'เพิ่มแชท',
+    clear: 'ล้าง',
+    remove: 'ลบ {{value}}',
+    groupTitle: 'กลุ่ม {{id}}',
+    personTitle: 'ผู้ใช้ {{id}}',
+    lastSender: 'ล่าสุด: {{name}}',
+    wildcards: 'ไวลด์การ์ด',
+    allPersons: 'แชทส่วนตัวทั้งหมด',
+    allGroups: 'กลุ่มทั้งหมด',
+    userEverywhere: 'ผู้ใช้ {{id}} ในทุกแชท',
+    manual: 'ป้อนเอง',
+    useManual: 'ใช้ “{{value}}”',
+    manualHint: 'พิมพ์ person_<ID ผู้ใช้> หรือ group_<ID กลุ่ม> แล้วกด Enter',
+    manualHintBare: 'พิมพ์ ID แล้วกด Enter',
+    manualHintWildcard:
+      'พิมพ์ person_<ID>, group_<ID>, group_*, person_* หรือ *_<ID ผู้ใช้> แล้วกด Enter',
+    noMatches: 'ไม่พบแชทที่ตรงกัน',
+    noSessions: 'ยังไม่มีแชท จะแสดงที่นี่เมื่อมีคนส่งข้อความถึงบอท',
+    loadError: 'โหลดแชทล่าสุดไม่สำเร็จ',
+    useVariable: 'ใช้ตัวแปร',
+    pickChat: 'เลือกแชท',
+    errors: {
+      format: 'ใช้รูปแบบ person_<ID> หรือ group_<ID>',
+      bareId: 'ป้อน ID ที่ไม่มีช่องว่าง',
+      wildcard: 'ที่นี่ไม่รองรับไวลด์การ์ด',
+      personOnly: 'ที่นี่เลือกได้เฉพาะแชทส่วนตัว',
+      groupOnly: 'ที่นี่เลือกได้เฉพาะกลุ่ม',
     },
   },
   proactive: {
@@ -320,6 +406,79 @@ const thTH = {
     exportFailed: 'ส่งออกไม่สำเร็จ',
     keepHelp: 'บทสนทนาและบันทึกที่เก่ากว่าจะถูกลบทุกชั่วโมง',
     exportLabel: 'ส่งออกบันทึก',
+  },
+  renderTemplate: {
+    label: 'เทมเพลต',
+    builtIn: 'ในตัว',
+    custom: 'กำหนดเอง',
+    reset: 'คืนค่าเทมเพลตในตัว',
+    help: 'ตัวแปร: {{variables}} หน้าเพจไม่รัน JavaScript และโหลดทรัพยากรภายนอกไม่ได้ เทมเพลตความสูงคงที่จะไม่ถูกแบ่งหน้า',
+  },
+  workspaceServices: {
+    loadFailed: 'โหลดการตั้งค่าบริการไม่ได้',
+    saved: 'บันทึกแล้ว',
+    saveFailed: 'บันทึกไม่สำเร็จ',
+    saveBeforeTest: 'บันทึกก่อนทดสอบ',
+    testButton: 'ทดสอบ',
+    search: {
+      title: 'ค้นหาเว็บ',
+      description: 'บริการที่ผู้ช่วย Agent และเวิร์กโฟลว์ใช้ค้นหาเว็บ',
+      provider: 'บริการค้นหา',
+      space: 'LangBot Space',
+      deepseek: 'DeepSeek',
+      spaceHelp: 'ต้องใช้บัญชี LangBot และหักเครดิตทุกครั้งที่ค้นหา',
+      deepseekHelp:
+        'ใช้ API key ของ DeepSeek ของเวิร์กสเปซเอง ไม่หักเครดิต LangBot',
+      apiKey: 'API key',
+      apiKeyHelp: 'API key จากแพลตฟอร์ม DeepSeek',
+      apiKeySaved: 'มี key ที่บันทึกไว้แล้ว การกรอก key ใหม่จะแทนที่ key เดิม',
+      apiKeyKeep: 'เว้นว่างไว้เพื่อใช้ key เดิม',
+      test: 'ทดสอบการเชื่อมต่อ',
+      testHelp: 'ค้นหาจริงหนึ่งครั้งด้วยการตั้งค่าที่บันทึกไว้',
+      testSpaceHelp:
+        'ค้นหาจริงหนึ่งครั้งด้วยการตั้งค่าที่บันทึกไว้ และหักเครดิตหนึ่งครั้ง',
+      testPassed: 'บริการค้นหาใช้งานได้',
+      testFailed: 'ทดสอบไม่สำเร็จ',
+    },
+    render: {
+      title: 'การเรนเดอร์ข้อความ',
+      description:
+        'บริการที่การแปลงข้อความของบอต เวิร์กโฟลว์ และปลั๊กอินใช้แปลงข้อความหรือ HTML เป็นรูปภาพ',
+      provider: 'บริการเรนเดอร์',
+      auto: 'อัตโนมัติ',
+      space: 'LangBot Space',
+      custom: 'โฮสต์เอง',
+      off: 'ปิด',
+      autoHelp:
+        'ใช้เรนเดอร์เรอร์ของอินสแตนซ์ถ้ามีการตั้งค่าไว้ ไม่เช่นนั้นใช้ Space เมื่อเข้าสู่ระบบบัญชี LangBot',
+      spaceHelp:
+        'เรนเดอร์ผ่านเกตเวย์ LangBot Models หัก 0.01 เครดิตต่อรูป และต้องใช้บัญชี LangBot',
+      customHelp:
+        'ใช้ langbot-renderer ที่คุณติดตั้งเอง เช่น ที่เริ่มด้วย docker compose --profile all',
+      offHelp:
+        'ไม่ใช้บริการเรนเดอร์ ข้อความเป็นรูปภาพจะใช้การวาดในตัว และใช้การเรนเดอร์ HTML ไม่ได้',
+      url: 'URL บริการ',
+      urlHelp: 'URL หลักของเรนเดอร์เรอร์ ไม่รวม /v1/render',
+      token: 'โทเค็นการเข้าถึง',
+      tokenHelp: 'กรอกเมื่อเรนเดอร์เรอร์ตั้งค่า RENDERER_TOKEN',
+      tokenSaved:
+        'มีโทเค็นที่บันทึกไว้แล้ว การเปลี่ยน URL หรือกรอกโทเค็นใหม่จะแทนที่โทเค็นเดิม',
+      tokenOptional: 'ไม่บังคับ',
+      test: 'ทดสอบการเชื่อมต่อ',
+      testSpaceHelp: 'เรนเดอร์รูปเล็กหนึ่งรูปผ่าน Space และหัก 0.01 เครดิต',
+      testCustomHelp: 'เรียก /healthz ของบริการที่บันทึกไว้',
+      testOffHelp: 'ขณะปิดไม่มีบริการให้ทดสอบ',
+      testPassed: 'บริการเรนเดอร์ใช้งานได้',
+      testFailed: 'ทดสอบไม่สำเร็จ',
+      errors: {
+        needsAccount:
+          'เข้าสู่ระบบบัญชี LangBot ในหน้าบัญชีก่อน จึงจะเรนเดอร์ด้วย Space ได้',
+        noCredits: 'เครดิตในบัญชี LangBot ไม่พอ',
+        unavailable:
+          'บริการเรนเดอร์ใช้งานไม่ได้ในขณะนี้ ตรวจสอบ URL หรือลองใหม่ภายหลัง',
+        unauthorized: 'บริการเรนเดอร์ปฏิเสธโทเค็นการเข้าถึง',
+      },
+    },
   },
   workspaceTimezone: {
     label: 'เขตเวลาของพื้นที่ทำงาน',
@@ -362,6 +521,34 @@ const thTH = {
     close: 'ปิด',
   },
   assistant: {
+    approvalMode: {
+      label: 'โหมดการอนุมัติ',
+      current: 'โหมดการอนุมัติ: {{mode}}',
+      default: 'ค่าเริ่มต้น',
+      scopeHint:
+        'ใช้กับการสนทนานี้ การสนทนาใหม่จะเริ่มด้วยตัวเลือกล่าสุดของคุณ',
+      auto: 'อัตโนมัติ',
+      autoDescription:
+        'ทำทุกขั้นตอนรวมถึงการเปลี่ยนแปลง และหยุดเฉพาะเมื่อคุณต้องเลือกแผน',
+      pre_approval: 'อนุมัติล่วงหน้า',
+      pre_approvalDescription:
+        'ถามก่อนทุกการเปลี่ยนแปลง การดำเนินการที่อันตรายต้องยืนยันเพิ่มเติม',
+      checkpoint: 'จุดตรวจสอบ',
+      checkpointDescription:
+        'คุณอนุมัติแผนก่อน การเปลี่ยนแปลงในแผนจะทำเอง ขั้นตอนที่อันตรายหรืออยู่นอกแผนจะหยุดรอคุณ',
+      unsupported: 'เซิร์ฟเวอร์นี้ยังไม่รองรับโหมดการอนุมัติ',
+      saveFailed: 'เปลี่ยนโหมดการอนุมัติไม่สำเร็จ',
+      autoApproved: 'ทำงานอัตโนมัติ',
+      autoApprovedHint: 'ทำงานโดยไม่ถามตามโหมดการอนุมัติ',
+      confirmDangerous:
+        'ฉันเข้าใจว่าการดำเนินการนี้อันตรายและอาจย้อนกลับไม่ได้',
+      planTitle: 'อนุมัติแผนนี้',
+      planHint:
+        'หลังอนุมัติ การเปลี่ยนแปลงในแผนจะทำงานเอง ขั้นตอนที่อันตรายหรืออยู่นอกแผนจะยังหยุดรอให้คุณยืนยัน',
+      outsidePlanTitle: 'ยืนยันขั้นตอนที่อยู่นอกแผน',
+      outsidePlanHint:
+        'การเปลี่ยนแปลงในแผนที่อนุมัติแล้วได้ดำเนินการแล้ว ขั้นตอนด้านล่างอยู่นอกแผนหรือมีความเสี่ยง จึงต้องให้คุณยืนยัน',
+    },
     feedback: {
       up: 'มีประโยชน์',
       down: 'ไม่มีประโยชน์',
@@ -375,8 +562,19 @@ const thTH = {
       title: 'แซนด์บ็อกซ์ของผู้ช่วย',
       about:
         'ที่ที่ผู้ช่วยรันโค้ด จัดการไฟล์ และสร้างปลั๊กอิน มีหนึ่งชุดต่อพื้นที่ทำงาน ไฟล์และแพ็กเกจจะถูกเก็บไว้ และสมาชิกเห็นไฟล์ของกันและกัน',
+      aboutEphemeral:
+        'บนคลาวด์ แซนด์บ็อกซ์ของผู้ช่วยเป็นแบบชั่วคราว: จะถูกล้างหลังว่างประมาณ {{minutes}} นาที ไฟล์และแพ็กเกจที่ติดตั้งจะไม่ถูกเก็บไว้ หากต้องการเก็บผลลัพธ์ ให้ผู้ช่วยส่งออกเป็นไฟล์',
+      aboutPersistent:
+        'บนคลาวด์ ไฟล์ใน /workspace จะถูกเก็บไว้ {{duration}} หลังใช้งานครั้งล่าสุด แล้วล้างอัตโนมัติ แซนด์บ็อกซ์แต่ละอันเก็บได้สูงสุด 4 GB แพ็กเกจที่ติดตั้งนอก /workspace จะถูกรีเซ็ตทุกครั้ง',
+      workspaceDisk: 'พื้นที่ไฟล์ของเวิร์กสเปซ: จองแล้ว {{used}} / {{limit}}',
+      durationMinutes: '{{count}} นาที',
+      durationHours: '{{count}} ชั่วโมง',
       enabled: 'เปิดใช้งาน',
       network: 'เข้าถึงเครือข่าย',
+      networkUnavailable:
+        'แซนด์บ็อกซ์นี้ยังใช้งานเครือข่ายไม่ได้ และยังคงออฟไลน์อยู่',
+      networkIsolated:
+        'เมื่อเปิดการเข้าถึงเครือข่าย ผู้ช่วยจะใช้แซนด์บ็อกซ์แยกของตัวเอง เข้าถึงอินเทอร์เน็ตสาธารณะได้ แต่เข้าถึงเครือข่ายส่วนตัวไม่ได้ และไม่แชร์ไฟล์กับ Agent',
       usage: 'พื้นที่ที่ใช้',
       check: 'ตรวจสอบอีกครั้ง',
       reset: 'ล้างแซนด์บ็อกซ์',
@@ -386,6 +584,7 @@ const thTH = {
       fileGone: 'ไฟล์หมดอายุหรือดาวน์โหลดไม่ได้ ขอให้ผู้ช่วยส่งออกอีกครั้ง',
       states: {
         running: 'กำลังทำงาน',
+        ephemeral: 'พร้อม (ชั่วคราว)',
         awake: 'พร้อม',
         asleep: 'พักอยู่',
         empty: 'ยังไม่ได้ใช้',
@@ -570,6 +769,15 @@ const thTH = {
       'การเข้าถึงโมเดลที่เลือกถูกปฏิเสธ โปรดตรวจสอบสิทธิ์หรือเปลี่ยนโมเดลแล้วลองอีกครั้ง',
     modelQuotaExceeded:
       'โควตาของโมเดลที่เลือกไม่เพียงพอ เติมเครดิตหรือเปลี่ยนโมเดลแล้วลองอีกครั้ง',
+    quotaTitle: 'เครดิตไม่เพียงพอ',
+    quotaLangBotModels:
+      'เครดิต LangBot Models หมดก่อนคำขอนี้จะเสร็จ เติมเครดิตเพื่อทำต่อ หรือเปลี่ยนไปใช้โมเดลของคุณเอง',
+    quotaLangBotModelsMember:
+      'เครดิต LangBot Models หมดก่อนคำขอนี้จะเสร็จ เครดิตเรียกเก็บจากบัญชี LangBot ของเจ้าของเวิร์กสเปซ โปรดขอให้เจ้าของเติมเครดิต หรือเปลี่ยนไปใช้โมเดลอื่น',
+    quotaOwnModel:
+      'ผู้ให้บริการของโมเดลที่เลือกแจ้งว่าโควตาไม่เพียงพอ โปรดตรวจสอบยอดคงเหลือกับผู้ให้บริการ หรือเปลี่ยนไปใช้โมเดลอื่น',
+    quotaTopUp: 'เติมเครดิต',
+    quotaModelSettings: 'ตั้งค่าโมเดล',
     modelRequestFailed:
       'คำขอไปยังโมเดลที่เลือกล้มเหลว ตรวจสอบบริการโมเดลหรือเปลี่ยนโมเดลแล้วลองอีกครั้ง',
     error:
@@ -933,16 +1141,12 @@ const thTH = {
     noBots: 'สร้างบอทก่อนเพื่อส่งข้อความ',
     sendTo: 'ส่งถึง',
     targetHint:
-      'ID กลุ่มหรือ ID ผู้ใช้บนแพลตฟอร์มของบอท ตามที่แสดงในการตรวจสอบ',
-    targetType: 'ประเภทเป้าหมาย',
+      'เลือกแชทที่บอทนี้เคยคุย หรือพิมพ์ person_<ID ผู้ใช้> / group_<ID กลุ่ม>',
     targetGroup: 'กลุ่ม',
     targetPerson: 'บุคคล',
     targetId: 'ID เป้าหมาย',
-    targetIdPlaceholder: 'ID กลุ่มหรือผู้ใช้',
     message: 'ข้อความ',
     messagePlaceholder: 'เช่น ประชุมประจำสัปดาห์จะเริ่มในอีก 10 นาที',
-    recentChats: 'แชตล่าสุด',
-    noRecentChats: 'ไม่มีแชตล่าสุดสำหรับบอทนี้',
     inChat: 'ในแชต',
     handledBy: 'จัดการโดย',
     handledByRoute: 'สิ่งที่ตอบแชตนี้ตามปกติ',
@@ -952,6 +1156,9 @@ const thTH = {
     instructionHint:
       'สิ่งที่ต้องทำเมื่อถึงเวลานั้น ระบบจะส่งให้เป็นคำสั่ง ไม่ใช่ข้อความจากผู้ใช้',
     instructionPlaceholder: 'เช่น ทักทายทุกคนและแสดงรายการประชุมของวันนี้',
+    sandboxGroup: 'กลุ่มแซนด์บ็อกซ์ที่แชร์ (ไม่บังคับ)',
+    sandboxGroupHint:
+      'ใช้ชื่อกลุ่มเดียวกันกับงานที่คุณตั้งเวลาไว้ในพื้นที่ทำงานนี้เพื่อแชร์ไฟล์ชั่วคราวและโปรเซส เว้นว่างเพื่อใช้ค่าเริ่มต้น',
     backgroundHint: 'ไม่มีการโพสต์ลงในแชต ผลลัพธ์จะถูกเก็บไว้ใน การรัน',
     allowSkip: 'ให้เงียบได้',
     allowSkipHint: 'หากไม่มีอะไรที่ควรพูด ก็อาจข้ามในครั้งนี้ได้',
@@ -1037,6 +1244,8 @@ const thTH = {
     errors: {
       name: 'ตั้งชื่อให้ตารางเวลา',
       weekdays: 'เลือกอย่างน้อยหนึ่งวัน',
+      sandboxGroup:
+        'ชื่อกลุ่มต้องมี 1–128 ตัวอักษร ใช้ได้เฉพาะ A–Z, a–z, ตัวเลข และ . _ : -',
       runAt: 'เลือกเวลาในอนาคต',
       cron: 'ใส่นิพจน์ Cron',
       interval: 'ทำซ้ำได้ไม่เกินหนึ่งครั้งต่อนาที',
@@ -1110,6 +1319,7 @@ const thTH = {
       circuit_open: 'ข้ามระหว่างพักการทำงานหลังล้มเหลวซ้ำ ๆ',
       misfire_grace_exceeded: 'LangBot ไม่ได้ทำงานในเวลาที่กำหนด',
       user_cancelled: 'หยุดโดยสมาชิก',
+      runner_cancelled: 'รันเนอร์ของ Agent ยกเลิกการทำงานครั้งนี้',
       host_lease_expired: 'LangBot รีสตาร์ทขณะกำลังรัน',
       host_shutdown: 'LangBot ปิดตัวลงขณะกำลังรัน',
       timeout: 'ใช้เวลานานกว่าที่กำหนด',
@@ -1118,6 +1328,7 @@ const thTH = {
       delivery_failed: 'ส่งข้อความไม่ได้',
       task_not_active: 'ตารางเวลาถูกหยุดชั่วคราวหรือเก็บถาวรก่อนลองใหม่',
       invalid_action_spec: 'การตั้งค่าตารางเวลาไม่สมบูรณ์',
+      sandbox_scope_denied: 'งานนี้ไม่มีสิทธิ์ใช้แซนด์บ็อกซ์ที่แชร์',
       workflow_delivery_failed: 'เวิร์กโฟลว์ตอบกลับไม่ได้',
     },
     confirm: {
@@ -1178,6 +1389,7 @@ const thTH = {
     },
   },
   common: {
+    advancedSettings: 'การตั้งค่าขั้นสูง',
     refresh: 'รีเฟรช',
     clickToCopy: 'คลิกเพื่อคัดลอก',
     finish: 'เสร็จสิ้น',
@@ -1302,6 +1514,9 @@ const thTH = {
     spaceLoginProcessing: 'กำลังเข้าสู่ระบบด้วยบัญชี LangBot',
     spaceLoginProcessingDescription: 'กรุณารอสักครู่ขณะดำเนินการเข้าสู่ระบบ...',
     spaceLoginSuccessDescription: 'กำลังเปลี่ยนเส้นทางไปยัง LangBot...',
+    desktopHandoffTitle: 'ลงชื่อเข้าใช้ LangBot Desktop แล้ว',
+    desktopHandoffDescription: 'ปิดหน้านี้แล้วกลับไปที่ LangBot Desktop ได้เลย',
+    desktopLauncherOpening: 'กำลังเปิด LangBot...',
     spaceLoginError: 'เข้าสู่ระบบล้มเหลว',
     spaceLoginNoCode: 'ไม่พบรหัสยืนยันสิทธิ์',
     backToLogin: 'กลับไปหน้าเข้าสู่ระบบ',
@@ -1560,7 +1775,7 @@ const thTH = {
     },
     langbotModels: 'โมเดล LangBot',
     spaceTrialTooltip:
-      'มีเครดิตทดลองใช้งานฟรี! เข้าสู่ระบบด้วยบัญชี LangBot เพื่อเข้าถึงโมเดลคลาวด์โดยไม่ต้องตั้งค่า',
+      'เครดิตทดลองใช้ฟรีพร้อมแล้ว! เข้าสู่ระบบด้วยบัญชี LangBot เพื่อใช้โมเดลบนคลาวด์โดยไม่ต้องตั้งค่า เครดิตยังใช้กับการค้นหาเว็บได้ด้วย',
     unlockModels: 'เข้าสู่ระบบเพื่อใช้งาน',
     editProvider: 'แก้ไขผู้ให้บริการ',
     addProvider: 'เพิ่มผู้ให้บริการ',
@@ -1750,6 +1965,7 @@ const thTH = {
           blacklistSummary: 'บล็อก {{count}} แชท',
           whitelistSummary: 'เฉพาะ {{count}} แชท',
           whitelistEmpty: 'รายการว่าง จะไม่ตอบแชทใดเลย',
+          note: 'หมายเหตุ (ไม่บังคับ)',
           format:
             'รูปแบบ: แชทส่วนตัว person_<id ผู้ใช้> กลุ่ม group_<id กลุ่ม>; person_* / group_* = แชทส่วนตัวทั้งหมด / กลุ่มทั้งหมด',
         },
@@ -1825,18 +2041,28 @@ const thTH = {
           wait: 'รอ',
         },
         long: {
-          title: 'ข้อความยาว',
-          none: 'ไม่เปลี่ยน',
+          title: 'การแปลงข้อความ',
+          none: 'ไม่แปลง',
           summary: 'เกิน {{threshold}} ตัวอักษร: {{strategy}}',
+          summaryAll: 'ข้อความตอบกลับทั้งหมด: {{strategy}}',
           when: 'เกิน',
-          chars: 'ตัวอักษร:',
+          chars: 'ตัวอักษร',
+          zeroMeansAll: 'ใส่ 0 เพื่อแปลงข้อความตอบกลับทั้งหมด',
           strategy: {
-            none: 'ไม่เปลี่ยน',
-            forward: 'ส่งต่อแบบรวม',
-            image: 'แปลงเป็นรูป',
+            none: 'ไม่แปลง',
+            image: 'รูปภาพ',
+            html: 'เทมเพลต HTML',
+            forward: 'รวมเป็นข้อความส่งต่อ',
           },
-          font: 'พาธฟอนต์ของรูป',
-          fontPlaceholder: 'เว้นว่างเพื่อใช้ฟอนต์เริ่มต้น',
+          hint: {
+            image:
+              'แปลง Markdown ของคำตอบเป็นการ์ดรูปภาพด้วยบริการเรนเดอร์ในการตั้งค่าเวิร์กสเปซ',
+            html: 'แปลงคำตอบเป็นรูปภาพด้วยเทมเพลต HTML ที่เปลี่ยนเองได้',
+            forward: 'ส่งเป็นข้อความส่งต่อแบบรวม บางแพลตฟอร์มไม่รองรับ',
+          },
+          font: 'พาธฟอนต์สำรอง',
+          fontPlaceholder:
+            'ใช้กับการวาดในตัวเมื่อบริการเรนเดอร์ใช้งานไม่ได้ เว้นว่างเพื่อใช้ฟอนต์เริ่มต้น',
         },
         errors: {
           title: 'เมื่อเกิดข้อผิดพลาด',
@@ -2081,6 +2307,7 @@ const thTH = {
     botName: 'ชื่อ Bot',
     botDescription: 'คำอธิบาย Bot',
     botNameRequired: 'ชื่อ Bot ต้องไม่ว่างเปล่า',
+    botTextTooLong: 'ต้องไม่เกิน 255 อักขระ',
     botDescriptionRequired: 'คำอธิบาย Bot ต้องไม่ว่างเปล่า',
     adapterRequired: 'อะแดปเตอร์ต้องไม่ว่างเปล่า',
     connectionMode: 'วิธีเชื่อมต่อ',
@@ -2577,6 +2804,8 @@ const thTH = {
     layout: {
       platformTools: 'เครื่องมือแพลตฟอร์ม',
       hostTools: 'เครื่องมือปลั๊กอินและ MCP',
+      skillActivationHint:
+        'เปิดใช้เครื่องมือ activate เพื่อให้เอเจนต์อ่านคำแนะนำของทักษะที่เลือกได้',
       toolsSheetDescription: 'มีผลหลังบันทึก Agent',
     },
     apiToolsSelectAll: 'เลือกทั้งหมด',
@@ -2589,6 +2818,8 @@ const thTH = {
       autoRefreshLabel: 'รีเฟรชอัตโนมัติ',
       autoRefreshOff: 'รีเฟรชอัตโนมัติ: ปิด',
       autoRefreshEvery: 'รีเฟรชทุก {{seconds}} วินาที',
+      runnerDiagnostics:
+        'ความสามารถและสิทธิ์ของ {{runner}} · ทรัพยากรที่เลือกไม่พร้อมใช้งาน {{missing}} รายการ',
       runStatus: 'สถานะการทำงาน',
       toolCalls: 'การเรียกเครื่องมือ',
       delivery: 'การส่งข้อความ',
@@ -2835,9 +3066,23 @@ const thTH = {
     basicInfoDescription: 'ตั้งชื่อ ไอคอน และคำอธิบาย',
     runnerSettings: 'Runner',
     advanced: 'ขั้นสูง',
+    instructionsTitle: 'คำสั่งเริ่มต้น',
+    instructionsPreview: 'ดูตัวอย่าง',
+    instructionsPlaceholder:
+      'ระบุบทบาท เป้าหมาย และรูปแบบคำตอบของเอเจนต์ รองรับ Markdown',
+    instructionsEmpty: 'ยังไม่มีเนื้อหาให้ดูตัวอย่าง',
     eventsAndTools: 'เหตุการณ์และเครื่องมือ',
     eventsAndToolsDescription: 'ตั้งเหตุการณ์กระตุ้นและเครื่องมือที่ใช้ได้',
     bindableEvents: 'ช่วงเหตุการณ์ที่ผูกได้',
+    concurrencyTitle: 'จำนวนงานพร้อมกัน',
+    concurrencyHint:
+      'กำหนดจำนวนงานสูงสุดที่เอเจนต์นี้ทำได้พร้อมกัน (1–64) เมื่อถึงขีดจำกัด งานใหม่จะเข้าคิวรอ ตั้งเป็น 0 เพื่อไม่จำกัดจำนวนงาน',
+    concurrencyQueued: 'กำลังรอคิว',
+    knowledgeEdits: 'สิทธิ์เข้าถึงเอกสาร',
+    knowledgeReadOnly: 'อ่านอย่างเดียว',
+    knowledgeEditable: 'แก้ไขได้',
+    knowledgeEditsHint:
+      'ฐานความรู้ที่เพิ่งเชื่อมโยงจะตั้งเป็น “แก้ไขได้” โดยค่าเริ่มต้น ทุกคนที่ส่งข้อความถึง Agent นี้อาจทำให้เกิดการแก้ไขที่เผยแพร่ทันทีโดยไม่ต้องขออนุมัติ หากไม่ใช่แชทที่เชื่อถือได้ ให้เลือก “อ่านอย่างเดียว” ก่อนบันทึก',
     bindableEventsDescription:
       'จำกัดว่าเส้นทางเหตุการณ์ของบอทใดสามารถเลือก Agent นี้ได้ ค่าเริ่มต้นเหมาะกับกรณีส่วนใหญ่',
     configuredEvents: 'เหตุการณ์ที่เพิ่มแล้ว',
@@ -2874,6 +3119,11 @@ const thTH = {
     mcpTools: 'MCP',
     pluginTools: 'ปลั๊กอิน',
     skillTools: 'ทักษะ',
+    followHostTools: 'เปิดใช้เครื่องมือใหม่โดยอัตโนมัติ',
+    followHostToolsHint:
+      'ยกเลิกการเลือกเพื่อยกเว้นเครื่องมือในตัว MCP ปลั๊กอิน หรือทักษะ เมื่อปิดจะเริ่มจากรายการว่างให้เลือกเอง งานตามกำหนดเวลาและ Agent Team ต้องเลือกเครื่องมือเอง',
+    manualHostToolsHint:
+      'ใช้เฉพาะเครื่องมือที่เลือกเอง ยกเลิกการเลือกทั้งหมดเพื่อปิดใช้งาน สำหรับงานตามกำหนดเวลาและ Agent Team ให้เลือกและบันทึกเครื่องมือในเอเจนต์นี้',
     langbotBuiltIn: 'LangBot',
     apiToolDetails: 'รายละเอียด',
     apiToolHideDetails: 'ซ่อน',
@@ -3957,6 +4207,7 @@ const thTH = {
     description: 'กำหนดค่าฐานความรู้เพื่อปรับปรุงการตอบสนองของ LLM',
     metadata: 'ข้อมูลเมตา',
     documents: 'เอกสาร',
+    resizeDirectory: 'ปรับความกว้างของรายการเอกสาร',
     kbNameRequired: 'ชื่อฐานความรู้ต้องไม่ว่างเปล่า',
     kbDescriptionRequired: 'คำอธิบายฐานความรู้ต้องไม่ว่างเปล่า',
     embeddingModelUUIDRequired: 'โมเดล Embedding ต้องไม่ว่างเปล่า',
@@ -3979,16 +4230,94 @@ const thTH = {
       'ฐานความรู้ที่สร้างแล้วไม่สามารถเปลี่ยนโมเดล Embedding ได้',
     updateKnowledgeBaseSuccess: 'อัปเดตฐานความรู้สำเร็จ',
     updateKnowledgeBaseFailed: 'อัปเดตฐานความรู้ล้มเหลว: ',
+    editor: {
+      insertImage: 'แทรกรูปภาพ',
+      imageTotalLimit:
+        'แต่ละเวอร์ชันรองรับรูปภาพสูงสุด 32 รูป รวมไม่เกิน 40 MiB',
+      justEdited: 'เพิ่งแก้ไข',
+      discard: 'ละทิ้งการเปลี่ยนแปลง',
+      leaveWarning:
+        'หากออกจากคลังความรู้นี้ เอกสารใหม่และการแก้ไขที่ยังไม่ได้บันทึกจะสูญหาย',
+      untitled: 'ไม่มีชื่อ',
+      draft: 'ฉบับร่าง',
+      emptyHint: 'กด + เพื่อสร้างหรืออัปโหลดเอกสาร',
+      actions: 'ตัวเลือกเอกสาร',
+      title: 'ชื่อเอกสาร',
+      updated: 'แก้ไขเมื่อ {{time}}',
+      currentVersion: 'เวอร์ชันปัจจุบัน',
+      source: 'ต้นฉบับ Markdown',
+      placeholder: 'เริ่มเขียน หรือพิมพ์ / เพื่อดูคำสั่ง…',
+      format: 'จัดรูปแบบข้อความ',
+      commands: 'แทรกบล็อก',
+      paragraph: 'ย่อหน้า',
+      heading1: 'หัวข้อ 1',
+      heading2: 'หัวข้อ 2',
+      orderedList: 'รายการลำดับเลข',
+      quote: 'ข้อความอ้างอิง',
+      codeBlock: 'บล็อกโค้ด',
+      inlineCode: 'โค้ดในบรรทัด',
+      strike: 'ขีดฆ่า',
+      link: 'ลิงก์',
+      linkUrl: 'URL ของลิงก์',
+      removeLink: 'นำลิงก์ออก',
+      add: 'เพิ่มเอกสาร',
+      create: 'สร้างเอกสาร',
+      body: 'เนื้อหาเอกสาร',
+      richText: 'ข้อความที่จัดรูปแบบ',
+      sourceRequired: 'แก้ไขใน Markdown เพื่อคงรูปแบบเดิม',
+      heading: 'หัวข้อ',
+      bold: 'ตัวหนา',
+      italic: 'ตัวเอียง',
+      list: 'รายการหัวข้อย่อย',
+      history: 'ประวัติเวอร์ชัน',
+      version: 'เวอร์ชัน {{version}}',
+      restore: 'กู้คืนเวอร์ชันนี้',
+      historyChanged: 'เอกสารมีการเปลี่ยนแปลง โปรดเลือกเวอร์ชันอีกครั้ง',
+      conflict:
+        'มีการบันทึกเวอร์ชันใหม่แล้ว โปรดคัดลอกการแก้ไขของคุณก่อนยกเลิกและเปิดเวอร์ชันล่าสุด',
+      unavailable: 'ไม่มีข้อความฉบับเต็มให้แก้ไข',
+      pdfHint:
+        'เอเจนต์ใช้ข้อความและภาพที่แยกออกมา โดยไม่ส่งไฟล์ PDF ต้นฉบับให้โมเดล',
+      parsedText: 'ข้อความที่แยกได้',
+      original: 'ไฟล์ต้นฉบับ',
+    },
     documentsTab: {
+      image: 'รูปภาพ',
+      imageLimit:
+        'ภาพต้องมีขนาดไม่เกิน 10 MiB และ 25 ล้านพิกเซลต่อภาพ ด้านยาวไม่เกิน 32,768 พิกเซล',
+      invalidImage:
+        'โปรดเลือกภาพนิ่ง PNG, JPEG, WebP หรือ GIF ที่ถูกต้อง ไม่รองรับภาพเคลื่อนไหว',
+      imageUnavailable: 'ไม่สามารถแสดงรูปภาพ',
+      loadImage: 'โหลดรูปภาพภายนอก',
+      openExternalImage: 'เปิดรูปภาพภายนอก',
+      enlargeImage: 'ขยาย {{name}}',
+      fullImage: 'แสดงขนาดจริง',
+      fitImage: 'พอดีหน้าจอ',
+      interrupted: 'หยุดชะงัก',
+      cleanupHint:
+        'การประมวลผลหยุดชะงัก โปรดลบรายการนี้ก่อนอัปโหลดไฟล์ต้นฉบับอีกครั้ง',
+      cleanup: 'ลบรายการที่หยุดชะงัก',
+      contactAdmin: 'การประมวลผลหยุดชะงัก โปรดให้ผู้ดูแลระบบตรวจสอบสถานะเอกสาร',
+      confirmCleanup:
+        'ระบบจะลบเอกสารและรายการดัชนีที่เกี่ยวข้อง คุณจะต้องอัปโหลดไฟล์ต้นฉบับอีกครั้ง',
+      parseFailed:
+        'ประมวลผลเอกสารไม่ได้ โปรดตรวจสอบว่าเปิดไฟล์ต้นฉบับได้แล้วอัปโหลดอีกครั้ง',
+      invalidPdf: 'ไม่พบส่วนหัว PDF โปรดเลือกไฟล์ PDF ที่ถูกต้อง',
+      fileActions: 'การดำเนินการสำหรับ {{name}}',
+      rename: 'เปลี่ยนชื่อ',
       name: 'ชื่อ',
       status: 'สถานะ',
       noResults: 'ไม่มีเอกสาร',
-      dragAndDrop: 'ลากและวางไฟล์ที่นี่หรือคลิกเพื่ออัปโหลด',
+      dragAndDrop: 'ลากไฟล์มาวางที่นี่หรือคลิกเพื่อเลือก',
       uploading: 'กำลังอัปโหลด...',
-      supportedFormats:
-        'รองรับไฟล์ PDF, Word, TXT, Markdown, HTML, ZIP และรูปแบบเอกสารอื่นๆ',
-      uploadSuccess: 'อัปโหลดไฟล์สำเร็จ!',
-      uploadError: 'อัปโหลดไฟล์ล้มเหลว: ',
+      supportedFormats: 'PDF, DOCX, TXT, Markdown, HTML, ZIP · สูงสุด 10 MB',
+      uploadSuccess: 'อัปโหลด {{name}} แล้ว',
+      uploadError: 'อัปโหลดไม่สำเร็จ โปรดลองอีกครั้ง',
+      checkingFile: 'กำลังตรวจสอบรูปแบบไฟล์…',
+      singleFileOnly: 'อัปโหลดทีละไฟล์ หรือใช้ ZIP สำหรับหลายไฟล์',
+      emptyFile: 'ไฟล์นี้ว่างเปล่า โปรดเลือกไฟล์ที่มีเนื้อหา',
+      convertDoc:
+        'บันทึกไฟล์ DOC เป็น DOCX ก่อนอัปโหลด หรือติดตั้งตัวแยกวิเคราะห์ที่รองรับ DOC',
       uploadingFile: 'กำลังอัปโหลดไฟล์...',
       fileSizeExceeded: 'ขนาดไฟล์เกินขีดจำกัด 10MB กรุณาแบ่งเป็นไฟล์ขนาดเล็กลง',
       actions: 'การดำเนินการ',
@@ -4041,9 +4370,61 @@ const thTH = {
       'ไม่สามารถเปลี่ยนเครื่องมือความรู้หลังจากสร้างแล้ว',
     basicInfo: 'ข้อมูลพื้นฐาน',
     basicInfoDescription: 'ตั้งชื่อ ไอคอน และคำอธิบายฐานความรู้',
+    page: {
+      settings: 'การกำหนดค่า',
+      chooseEngine: 'เลือกเอนจินความรู้',
+      retrieveDescription:
+        'ลองค้นหาเพื่อดูว่าฐานความรู้นี้ส่งคืนเนื้อหาใดบ้างตามการตั้งค่าปัจจุบัน',
+      retrieveAfterSetup:
+        'การทดสอบการค้นคืนจะใช้ได้หลังจากบันทึกการตั้งค่าเอนจินแล้ว',
+      setupRequired: 'ต้องตั้งค่า',
+      setupRequiredHint:
+        'ตั้งค่าเอนจินความรู้ด้านล่างให้เสร็จแล้วบันทึก เพื่อเริ่มเพิ่มเนื้อหาลงในฐานความรู้นี้',
+      engineHint:
+        'เอนจินเป็นตัวกำหนดวิธีจัดเก็บและค้นหาเนื้อหา และไม่สามารถเปลี่ยนได้หลังสร้าง',
+      setupAfterCreate:
+        'การตั้งค่าเฉพาะของเอนจินนี้จะกรอกหลังจากสร้างฐานความรู้แล้ว',
+      indexing: 'การจัดทำดัชนี',
+      indexingDescription:
+        'เลือกวิธีจัดทำดัชนีเอกสาร และจะเก็บไฟล์ต้นฉบับที่อัปโหลดไว้หรือไม่',
+      capabilities: {
+        doc_ingestion: 'อัปโหลดเอกสาร',
+        doc_parsing: 'การแยกวิเคราะห์ในตัว',
+        parsed_markdown: 'Markdown ที่แก้ไขได้',
+        retrieve_only: 'ค้นคืนเท่านั้น',
+      },
+    },
+    librarySettings: 'การตั้งค่าฐานความรู้',
+    documentExcerpts: 'ข้อความบางส่วนจากเอกสาร',
+    originalUnavailable: 'ไฟล์ต้นฉบับไม่พร้อมใช้งาน',
+    passagesUnavailable:
+      'ไม่มีส่วนข้อความให้เรียกดู คุณสามารถค้นหาในฐานความรู้นี้ได้',
+    passageNumber: 'ส่วนที่ {{number}}',
+    previewUnavailable: 'ไม่สามารถแสดงตัวอย่างไฟล์นี้ได้',
+    vectorIndex: {
+      loadFailed: 'โหลดสถานะดัชนีเวกเตอร์ไม่สำเร็จ',
+      enableHint: 'เมื่อบันทึก ระบบจะสร้างดัชนีเวกเตอร์ให้เอกสารที่มีอยู่',
+      disableHint:
+        'เมื่อบันทึก ระบบจะลบดัชนีเวกเตอร์ เอกสารและการค้นหาข้อความยังคงพร้อมใช้งาน',
+      building: 'กำลังสร้างดัชนีเวกเตอร์ · {{done}} / {{total}} ส่วน',
+      removing: 'กำลังลบดัชนีเวกเตอร์…',
+      failed: 'อัปเดตดัชนีเวกเตอร์ไม่สำเร็จ',
+      legacy:
+        'ฐานความรู้รุ่นเก่านี้ใช้ดัชนีเวกเตอร์เดิม ค้นหาได้ แต่ไม่สามารถแก้ไขเนื้อหา อ่านข้อความข้างเคียง หรือเปิดปิดดัชนีเวกเตอร์ได้',
+      partialSave:
+        'บันทึกการตั้งค่าอื่นแล้ว แต่ยังไม่ได้เริ่มอัปเดตดัชนีเวกเตอร์',
+    },
+    retainOriginals: 'เก็บไฟล์ต้นฉบับที่อัปโหลด',
+    retainOriginalsHint:
+      'ใช้กับไฟล์ที่จะอัปโหลดต่อไปและช่วยให้ดูตัวอย่างไฟล์ได้ เมื่อปิดจะยังเก็บต้นฉบับที่บันทึกไว้ก่อนหน้า',
+    enableVectors: 'เปิดใช้การค้นหาแบบเวกเตอร์',
+    vectorRequirements:
+      'ต้องใช้โมเดล Embedding และฐานข้อมูลเวกเตอร์ โดยจะใช้ทรัพยากรประมวลผลและพื้นที่จัดเก็บเพิ่มขึ้น เมื่อเปิด จะใช้การค้นหาแบบผสมเป็นค่าเริ่มต้น',
     engineSettings: 'การตั้งค่าเครื่องมือ',
     engineSettingsDescription: 'การกำหนดค่าสำหรับเครื่องมือความรู้ที่เลือก',
-    engineSettingsReadonly: 'อ่านอย่างเดียวในโหมดแก้ไข',
+    retrievalTuning: 'ปรับแต่งการค้นหา',
+    indexSettings: 'การจัดทำดัชนีเอกสาร',
+    engineSettingsReadonly: 'อ่านได้อย่างเดียวหลังตั้งค่าเริ่มต้น',
     engineSettingsInvalid:
       'การตั้งค่าเครื่องมือไม่ถูกต้อง โปรดตรวจสอบฟิลด์ที่จำเป็น',
     retrievalSettingsInvalid:
@@ -4057,6 +4438,9 @@ const thTH = {
       'เมื่อลบแล้ว เอกสารและข้อมูลทั้งหมดในฐานความรู้นี้จะถูกลบอย่างถาวร',
     noEnginesAvailable: 'ไม่มีเครื่องมือฐานความรู้ที่พร้อมใช้งาน',
     installEngineHint: 'กรุณาติดตั้งปลั๊กอิน "เครื่องมือความรู้" ก่อน',
+    createKnowledgeBaseSuccess: 'สร้างฐานความรู้แล้ว',
+    knowledgeBaseDraftSaved:
+      'บันทึกฉบับร่างแล้ว ตรวจสอบการตั้งค่าแล้วบันทึกอีกครั้งเพื่อเริ่มใช้ฐานความรู้',
     createKnowledgeBaseFailed: 'สร้างฐานความรู้ล้มเหลว: ',
     loadKnowledgeBaseFailed: 'โหลดฐานความรู้ล้มเหลว: ',
     deleteKnowledgeBaseFailed: 'ลบฐานความรู้ล้มเหลว: ',
@@ -4097,11 +4481,11 @@ const thTH = {
     register: 'ลงทะเบียน',
     initWithSpace: 'เริ่มต้นด้วยบัญชี LangBot',
     spaceRecommended:
-      'แนะนำ: ใช้ API โมเดลที่เสถียรอย่างเป็นทางการและบริการคลาวด์',
+      'แนะนำ: ใช้ API โมเดลทางการ การค้นหาเว็บ และบริการคลาวด์อื่น ๆ',
     spaceInfoTip1:
       'Space ให้บริการยืนยันตัวตนแบบรวมโดยไม่อัปโหลดข้อมูลสำคัญใดๆ ของคุณ',
     spaceInfoTip2:
-      'การเข้าสู่ระบบด้วยบัญชี LangBot ช่วยให้คุณเข้าถึงโมเดล LangBot และบริการคลาวด์อื่นๆ รวมถึงเครดิตเรียกใช้โมเดลฟรีเพื่อช่วยให้คุณเริ่มต้นได้อย่างรวดเร็ว',
+      'เข้าสู่ระบบด้วยบัญชี LangBot เพื่อใช้เครดิตกับ LangBot Models และการค้นหาเว็บ พร้อมเครดิตฟรีสำหรับเริ่มต้น',
     spaceInfoTip3:
       'วิธีการเข้าสู่ระบบของคุณไม่มีผลต่อฟีเจอร์อื่นๆ คุณสามารถกำหนดค่าและใช้โมเดลจากแหล่งอื่นได้ตลอดเวลา',
     registerLocal: 'ลงทะเบียนบัญชีท้องถิ่น',
@@ -4189,7 +4573,7 @@ const thTH = {
     spaceBound: 'ผูกแล้ว',
     spaceNotBound: 'ยังไม่ผูก',
     spaceBoundDescription:
-      'ผูกบัญชี LangBot แล้ว สามารถใช้ API โมเดลอย่างเป็นทางการและบริการคลาวด์ได้',
+      'ผูกบัญชี LangBot แล้ว ใช้ API โมเดลทางการ การค้นหาเว็บ และบริการคลาวด์อื่น ๆ ได้',
     bindSpace: 'ผูกบัญชี LangBot',
     bindSpaceDescription: 'ผูกเพื่อใช้ API โมเดลอย่างเป็นทางการและบริการคลาวด์',
     bindSpaceButton: 'ผูก',
@@ -4365,6 +4749,7 @@ const thTH = {
     invitationRevoked: 'เพิกถอนคำเชิญแล้ว',
     invitationRevokeFailed: 'เพิกถอนคำเชิญไม่สำเร็จ',
     acceptInvitation: 'ยอมรับคำเชิญ',
+    invitationSentTo: 'คำเชิญนี้ส่งถึง {{email}} โปรดกรอกอีเมลนั้น',
     invitedToWorkspace: 'คุณได้รับเชิญเข้าร่วม {{workspace}}',
     checkingInvitation: 'กำลังตรวจสอบคำเชิญนี้...',
     invitationMissing: 'ลิงก์คำเชิญนี้ขาดข้อมูลที่จำเป็น',
@@ -4923,6 +5308,7 @@ const thTH = {
   settingsDialog: {
     title: 'การตั้งค่า',
     nav: {
+      services: 'บริการ',
       workspace: 'พื้นที่ทำงาน',
       operationTrace: 'บันทึกการดำเนินการ',
       alerts: 'การแจ้งเตือน',
@@ -5034,6 +5420,7 @@ const thTH = {
       ok: 'สำเร็จ',
       denied: 'ถูกปฏิเสธ',
       error: 'ล้มเหลว',
+      unknown: 'ไม่ทราบผลลัพธ์',
     },
     actions: {
       content_publish: 'แชร์เนื้อหาไปยัง Space',
@@ -5484,6 +5871,16 @@ const thTH = {
     connecting: 'กำลังเชื่อมต่อบริการ WeChat...',
     waitingForScan: 'กำลังรอการสแกน',
     retry: 'ลองอีกครั้ง',
+    enterVerifyCode: 'กรอกตัวเลขที่แสดงบนโทรศัพท์',
+    verifyCodeHint:
+      'หลังสแกน WeChat จะแสดงตัวเลขบนโทรศัพท์ กรอกที่นี่เพื่อเชื่อมต่อต่อ',
+    verifyCodePlaceholder: 'ตัวเลข',
+    verifySubmit: 'ดำเนินการต่อ',
+    verifying: 'กำลังตรวจสอบ...',
+    verifyCodeWrong: 'ตัวเลขไม่ตรงกัน กรุณากรอกตัวเลขที่แสดงบนโทรศัพท์อีกครั้ง',
+    verifyCodeInvalid: 'กรุณากรอกตัวเลขที่แสดงบนโทรศัพท์',
+    verifyCodeBlocked: 'กรอกผิดหลายครั้งเกินไป กรุณาสแกนใหม่ภายหลัง',
+    verifyCodeRequired: 'WeChat ขอตัวเลขที่แสดงบนโทรศัพท์ กรุณาสแกนใหม่',
   },
   dingtalk: {
     createApp: 'สร้างแอป DingTalk ด้วยคลิกเดียว',
@@ -5507,6 +5904,16 @@ const thTH = {
     connecting: 'กำลังเชื่อมต่อบริการ WeCom...',
     retry: 'ลองใหม่',
     robotNameNote: 'ไม่สามารถดึงชื่อบอตได้โดยอัตโนมัติ กรุณากรอกด้วยตนเอง',
+  },
+  zalo: {
+    connect: 'เชื่อมต่อบอท Zalo ส่วนตัว',
+    connecting: 'กำลังเชื่อมต่อ Zalo…',
+    scanQRCode:
+      'สแกนด้วย Zalo แล้วยืนยันบนโทรศัพท์ มีเพียงคุณที่แชทกับบอทนี้ได้',
+    waitingForScan: 'กำลังรอการสแกน',
+    success: 'กรอกโทเคนบอทแล้ว',
+    failed: 'เชื่อมต่อ Zalo ไม่สำเร็จ',
+    retry: 'ลองอีกครั้ง',
   },
   qqofficial: {
     createBinding: 'ผูกบอต QQ Official ด้วย QR คลิกเดียว',
@@ -5555,7 +5962,7 @@ const thTH = {
       share: 'แชร์ไปยังตลาดเทมเพลต',
       useTitle: 'ใช้เทมเพลตเวิร์กโฟลว์',
       useHint:
-        'จะสร้างเวิร์กโฟลว์ที่ปิดใช้งานไว้ในเวิร์กสเปซนี้ พร้อมเลือกโมเดลให้ ตรวจสอบแล้วเปิดใช้งาน',
+        'จะสร้างเวิร์กโฟลว์ในเวิร์กสเปซนี้ พร้อมเลือกโมเดลให้ ตรวจสอบแล้วผูกกับบอท',
       createFromTemplate: 'สร้างเวิร์กโฟลว์',
       created: 'สร้างเวิร์กโฟลว์ “{{name}}” แล้ว',
       notFound: 'ไม่พบเทมเพลตหรือถูกนำออกแล้ว',
@@ -5626,6 +6033,7 @@ const thTH = {
       loop: 'วนซ้ำ',
       delay: 'รอ',
       table: 'ตารางข้อมูล',
+      convert: 'การแปลงข้อความ',
     },
     stepDesc: {
       start: 'ลำดับนี้ทำงานเมื่อใด',
@@ -5655,6 +6063,7 @@ const thTH = {
       loop: 'เรียกใช้ขั้นตอนถัดไปหนึ่งครั้งสำหรับแต่ละรายการในลิสต์',
       delay: 'หยุดรอสักครู่แล้วไปต่อ',
       table: 'เพิ่ม ค้นหา แก้ไข หรือลบแถวในตารางข้อมูล',
+      convert: 'แปลงข้อความหรือ HTML เป็นรูปภาพ',
     },
     picker: {
       search: 'ค้นหาขั้นตอน',
@@ -5703,6 +6112,7 @@ const thTH = {
       is_group: 'เป็นแชทกลุ่ม',
       group_id: 'ID กลุ่ม',
       platform: 'แพลตฟอร์ม',
+      image: 'รูปแรก',
       images: 'รูปภาพ',
       voice: 'เสียง',
       args: 'อาร์กิวเมนต์คำสั่ง',
@@ -5979,6 +6389,10 @@ const thTH = {
       startFrom: 'เริ่มจาก',
       live: 'ส่งคำขอและใช้เครื่องมือจริง',
       liveHint: 'ทำงานจริง อาจส่งหรือเปลี่ยนแปลงข้อมูล',
+      questionWaiting: 'กำลังรอคำตอบของคุณ…',
+      questionAnswer: 'ส่ง',
+      questionCancelled: 'หยุดแล้ว',
+      questionChoose: 'เลือก',
     },
     run: {
       status: {
@@ -6085,6 +6499,18 @@ const thTH = {
       codeHint: 'รันในแซนด์บ็อกซ์ไม่เกิน 10 วินาที แล้ว return dict',
       outputs: 'ผลลัพธ์',
       outputsHint: 'คีย์ของ dict ที่คืนค่า เพื่อให้ขั้นตอนถัดไปใช้ได้',
+    },
+    convert: {
+      mode: 'วิธีแปลง',
+      modes: {
+        text_image: 'ข้อความเป็นรูปภาพ',
+        html: 'เรนเดอร์ HTML',
+      },
+      inputText: 'ข้อความที่จะแปลง',
+      inputHtml: 'HTML ที่จะเรนเดอร์',
+      hint: 'ใช้ image จากผลลัพธ์เป็นรูปในขั้นตอนตอบกลับ ถ้าเรนเดอร์ไม่สำเร็จ text จะเป็นข้อความเดิมเพื่อให้ตอบกลับได้ตามปกติ ผ่าน LangBot Space หัก 0.01 เครดิตต่อรูป',
+      width: 'ความกว้าง',
+      widthHint: 'ความกว้างหน้า (พิกเซล CSS) ค่าเริ่มต้น 800',
     },
     tts: {
       text: 'ข้อความที่จะอ่าน',
@@ -6473,6 +6899,9 @@ const thTH = {
       defaultKey: 'ค่า',
       valuePlaceholder: 'ค่า',
       listPlaceholder: 'บรรทัดละหนึ่งรายการ',
+      shareSandbox: 'แชร์แซนด์บ็อกซ์ในการรันครั้งนี้',
+      shareSandboxHint:
+        'ขั้นตอน Local Agent และโค้ดที่ได้รับสิทธิ์จะแชร์ไฟล์ชั่วคราวและโปรเซส หากงานที่เรียกใช้มีแซนด์บ็อกซ์ให้ จะใช้แซนด์บ็อกซ์นั้น',
       secretPlaceholder: 'ซ่อนหลังบันทึก',
     },
     listeners: {
@@ -6569,7 +6998,7 @@ const thTH = {
       timeoutHint: 'ถ้าไม่ตอบจะไปสาขา "อื่น ๆ"',
       minutes: '{{count}} นาที',
       hours: '{{count}} ชั่วโมง',
-      note: 'ถ้าไม่มีปุ่มจะถามเป็นข้อความ การรีสตาร์ต LangBot จะยกเลิกการรอ การทดสอบจะเลือกปุ่มแรก',
+      note: 'ถ้าไม่มีปุ่มจะถามเป็นข้อความ การรีสตาร์ต LangBot จะยกเลิกการรอ การทดสอบจะแสดงปุ่มหรือฟอร์มที่นี่และรอคำตอบของคุณ',
     },
     ai: {
       title: 'ให้ AI สร้าง',

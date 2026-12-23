@@ -58,6 +58,9 @@ jobs:
           .venv/bin/python -c 'from importlib.metadata import version; assert version("langbot-plugin") == "0.7.4"'
       - name: Behavioral regressions (fake Host and HTTP provider)
         run: .venv/bin/python -m pytest KnowledgeEngine/certification-tests -q
+      - name: WeKnora connector regressions
+        working-directory: plugins/KnowledgeEngine/WeKnoraConnector
+        run: ../../.venv/bin/python -m pytest tests -q
       - name: Install LangRAG released SDK in isolation
         run: |
           uv venv "$RUNNER_TEMP/langrag-released"
@@ -81,6 +84,9 @@ jobs:
           uv pip check
           .venv/bin/python -c 'import json; from importlib.metadata import distribution; from pathlib import Path; sdk = distribution("langbot-plugin"); origin = json.loads(sdk.read_text("direct_url.json"))["url"]; assert origin == Path("../sdk").resolve().as_uri(), origin; print(sdk.version, origin)'
           .venv/bin/python -m pytest KnowledgeEngine/certification-tests -q
+      - name: Test LongTermMemory with the in-tree SDK
+        working-directory: plugins/KnowledgeEngine/LongTermMemory
+        run: PYTHONPATH=. ../../.venv/bin/python -m pytest tests -q -rs
       - name: Retain unsigned candidate evidence
         if: always()
         uses: actions/upload-artifact@v4

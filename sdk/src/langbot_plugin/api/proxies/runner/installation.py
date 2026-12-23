@@ -44,18 +44,18 @@ class RunnerInstallationAPIMixin:
     async def vector_upsert(
         self,
         collection_id: str,
-        vectors: list[list[float]],
+        vectors: list[list[float]] | None,
         ids: list[str],
         metadata: list[dict[str, Any]] | None = None,
         documents: list[str] | None = None,
     ) -> None:
-        """Upsert vectors into a collection (``knowledge.vector``)."""
+        """Upsert chunks with optional embeddings into a collection (``knowledge.vector``)."""
         await self._api.vector_upsert(collection_id, vectors, ids, metadata, documents)
 
     async def vector_search(
         self,
         collection_id: str,
-        query_vector: list[float],
+        query_vector: list[float] | None = None,
         top_k: int = 5,
         filters: dict[str, Any] | None = None,
         search_type: str = "vector",

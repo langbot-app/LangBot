@@ -1,4 +1,12 @@
+from pathlib import PurePath
+from zipfile import BadZipFile
+from urllib.parse import quote
+
 import quart
+
+from .....application import ApplicationAPIException
+from ......rag.knowledge.document_images import InvalidImage
+from ......rag.knowledge.vector_index import VectorIndexConflict
 
 from ....authz import Permission, has_permission
 from ....context import RequestContext
@@ -81,11 +89,16 @@ class KnowledgeBaseRouterGroup(group.RouterGroup):
                     )
                 except Exception:
                     previous = None
-                await self.ap.knowledge_service.update_knowledge_base(
-                    request_context,
-                    knowledge_base_uuid,
-                    json_data,
-                )
+                try:
+                    await self.ap.knowledge_service.update_knowledge_base(
+                        request_context,
+                        knowledge_base_uuid,
+                        json_data,
+                    )
+                except VectorIndexConflict as exc:
+                    return self.http_status(exc.status_code, exc.code, str(exc))
+                except ValueError as e:
+                    return self.http_status(400, -1, str(e))
                 changes = settings_service.changed_fields(
                     previous if isinstance(previous, dict) else {},
                     json_data if isinstance(json_data, dict) else {},
@@ -96,8 +109,42 @@ class KnowledgeBaseRouterGroup(group.RouterGroup):
                 if rule is not None and changes:
                     quart.g.operation_log_summary = settings_service.build_summary(rule, changes)
                 return self.success(data={'uuid': knowledge_base_uuid})
-            await self.ap.knowledge_service.delete_knowledge_base(request_context, knowledge_base_uuid)
+            try:
+                await self.ap.knowledge_service.delete_knowledge_base(request_context, knowledge_base_uuid)
+            except VectorIndexConflict as exc:
+                return self.http_status(exc.status_code, exc.code, str(exc))
             return self.success({})
+
+        async def vector_index_operation(knowledge_base_uuid, request_context, *, write):
+            payload = await group.require_json_object() if write else {}
+            payload['kb_uuid'] = knowledge_base_uuid
+            try:
+                result = await self.ap.application_api.execute(
+                    'knowledge.vector_index.set' if write else 'knowledge.vector_index.get', request_context, payload
+                )
+            except ApplicationAPIException as exc:
+                return self.http_status(exc.error.status_code, exc.error.code, exc.error.message)
+            response = self.success(data=result)
+            response.headers['Cache-Control'] = 'private, no-store'
+            return response
+
+        @self.route(
+            '/<knowledge_base_uuid>/vector-index',
+            methods=['GET'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_VIEW,
+        )
+        async def read_vector_index(knowledge_base_uuid: str, request_context: RequestContext):
+            return await vector_index_operation(knowledge_base_uuid, request_context, write=False)
+
+        @self.route(
+            '/<knowledge_base_uuid>/vector-index',
+            methods=['PUT'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_MANAGE,
+        )
+        async def update_vector_index(knowledge_base_uuid: str, request_context: RequestContext):
+            return await vector_index_operation(knowledge_base_uuid, request_context, write=True)
 
         @self.route(
             '/<knowledge_base_uuid>/files',
@@ -130,13 +177,144 @@ class KnowledgeBaseRouterGroup(group.RouterGroup):
             if not file_id:
                 return self.http_status(400, -1, 'File ID is required')
             parser_plugin_id = json_data.get('parser_plugin_id')
-            task_id = await self.ap.knowledge_service.store_file(
-                request_context,
-                knowledge_base_uuid,
-                file_id,
-                parser_plugin_id=parser_plugin_id,
+            try:
+                task_id, file_uuid = await self.ap.knowledge_service.store_file_with_identity(
+                    request_context,
+                    knowledge_base_uuid,
+                    file_id,
+                    parser_plugin_id=parser_plugin_id,
+                )
+            except InvalidImage as exc:
+                return self.http_status(exc.status_code, exc.code, str(exc))
+            except (ValueError, BadZipFile):
+                return self.http_status(400, 'invalid_input', 'Invalid or unsupported document upload.')
+            return self.success({'task_id': task_id, **({'file_uuid': file_uuid} if file_uuid else {})})
+
+        async def document_operation(action, context, kb_id, *, file_id=None, version=None, has_body=False):
+            payload = await group.require_json_object() if has_body else {}
+            payload['kb_uuid'] = kb_id
+            if file_id is not None:
+                payload['file_id'] = file_id
+                quart.g.operation_log_resource_id = file_id
+            if version is not None:
+                payload['version'] = version
+            try:
+                result = await self.ap.application_api.execute(f'knowledge.document.{action}', context, payload)
+            except ApplicationAPIException as exc:
+                return self.http_status(exc.error.status_code, exc.error.code, exc.error.message)
+            response = self.success(data=result)
+            response.headers['Cache-Control'] = 'private, no-store'
+            return response
+
+        @self.route(
+            '/<knowledge_base_uuid>/images',
+            methods=['POST'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_MANAGE,
+        )
+        async def upload_image(knowledge_base_uuid: str, request_context: RequestContext):
+            try:
+                result = await self.ap.application_api.execute(
+                    'knowledge.image.create',
+                    request_context,
+                    {'kb_uuid': knowledge_base_uuid, 'content': await quart.request.get_data(cache=False)},
+                )
+            except ApplicationAPIException as exc:
+                return self.http_status(exc.error.status_code, exc.error.code, exc.error.message)
+            return self.success(data=result)
+
+        @self.route(
+            '/<knowledge_base_uuid>/images/<artifact_id>',
+            methods=['GET'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_VIEW,
+        )
+        async def read_image(knowledge_base_uuid: str, artifact_id: str, request_context: RequestContext):
+            try:
+                result = await self.ap.application_api.execute(
+                    'knowledge.image.get',
+                    request_context,
+                    {
+                        'kb_uuid': knowledge_base_uuid,
+                        'artifact_id': artifact_id,
+                        'file_id': quart.request.args.get('file_id'),
+                    },
+                )
+            except ApplicationAPIException as exc:
+                return self.http_status(exc.error.status_code, exc.error.code, exc.error.message)
+            return quart.Response(
+                result['content'],
+                mimetype=result['mime_type'],
+                headers={
+                    'Cache-Control': 'private, no-store',
+                    'X-Content-Type-Options': 'nosniff',
+                    'Content-Security-Policy': 'sandbox',
+                },
             )
-            return self.success({'task_id': task_id})
+
+        @self.route(
+            '/<knowledge_base_uuid>/documents',
+            methods=['POST'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_MANAGE,
+        )
+        async def create_document(knowledge_base_uuid: str, request_context: RequestContext):
+            return await document_operation('create', request_context, knowledge_base_uuid, has_body=True)
+
+        @self.route(
+            '/<knowledge_base_uuid>/files/<file_id>/document',
+            methods=['GET'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_VIEW,
+        )
+        async def read_document(knowledge_base_uuid: str, file_id: str, request_context: RequestContext):
+            return await document_operation('get', request_context, knowledge_base_uuid, file_id=file_id)
+
+        @self.route(
+            '/<knowledge_base_uuid>/files/<file_id>/document',
+            methods=['PUT'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_MANAGE,
+        )
+        async def save_document(knowledge_base_uuid: str, file_id: str, request_context: RequestContext):
+            return await document_operation(
+                'save', request_context, knowledge_base_uuid, file_id=file_id, has_body=True
+            )
+
+        @self.route(
+            '/<knowledge_base_uuid>/files/<file_id>/versions',
+            methods=['GET'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_VIEW,
+        )
+        async def list_document_versions(knowledge_base_uuid: str, file_id: str, request_context: RequestContext):
+            return await document_operation('versions', request_context, knowledge_base_uuid, file_id=file_id)
+
+        @self.route(
+            '/<knowledge_base_uuid>/files/<file_id>/versions/<int:version>',
+            methods=['GET'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_VIEW,
+        )
+        async def read_document_version(
+            knowledge_base_uuid: str, file_id: str, version: int, request_context: RequestContext
+        ):
+            return await document_operation(
+                'version', request_context, knowledge_base_uuid, file_id=file_id, version=version
+            )
+
+        @self.route(
+            '/<knowledge_base_uuid>/files/<file_id>/versions/<int:version>/restore',
+            methods=['POST'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_MANAGE,
+        )
+        async def restore_document_version(
+            knowledge_base_uuid: str, file_id: str, version: int, request_context: RequestContext
+        ):
+            return await document_operation(
+                'restore', request_context, knowledge_base_uuid, file_id=file_id, version=version, has_body=True
+            )
 
         @self.route(
             '/<knowledge_base_uuid>/files/artifact',
@@ -148,8 +326,6 @@ class KnowledgeBaseRouterGroup(group.RouterGroup):
             payload = await quart.request.json
             if not isinstance(payload, dict):
                 return self.http_status(400, 'invalid_input', 'Expected an object')
-            from .....application import ApplicationAPIException
-
             try:
                 result = await self.ap.application_api.execute(
                     'knowledge.file.store_artifact',
@@ -159,6 +335,82 @@ class KnowledgeBaseRouterGroup(group.RouterGroup):
             except ApplicationAPIException as exc:
                 return self.http_status(exc.error.status_code, exc.error.code, exc.error.message)
             return self.success({'task_id': result})
+
+        @self.route(
+            '/<knowledge_base_uuid>/files/<file_id>/original',
+            methods=['GET'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_VIEW,
+        )
+        async def read_original(knowledge_base_uuid: str, file_id: str, request_context: RequestContext):
+            try:
+                result = await self.ap.application_api.execute(
+                    'knowledge.file.original', request_context, {'kb_uuid': knowledge_base_uuid, 'file_id': file_id}
+                )
+            except ApplicationAPIException as exc:
+                return self.http_status(exc.error.status_code, exc.error.code, exc.error.message)
+            name, content = result['metadata']['name'], result['content']
+            suffix = PurePath(name).suffix.lower()
+            media_type = 'application/octet-stream'
+            if suffix in ('.md', '.markdown'):
+                media_type = 'text/markdown'
+            elif suffix == '.txt':
+                media_type = 'text/plain'
+            elif suffix == '.pdf' and content.startswith(b'%PDF-'):
+                media_type = 'application/pdf'
+            return quart.Response(
+                content,
+                mimetype=media_type,
+                headers={
+                    'Content-Disposition': "attachment; filename*=UTF-8''" + quote(name, safe=''),
+                    'Cache-Control': 'private, no-store',
+                    'X-Content-Type-Options': 'nosniff',
+                    'Content-Security-Policy': 'sandbox',
+                },
+            )
+
+        @self.route(
+            '/<knowledge_base_uuid>/files/<file_id>/chunks',
+            methods=['GET'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_VIEW,
+        )
+        async def list_chunks(knowledge_base_uuid: str, file_id: str, request_context: RequestContext):
+            try:
+                limit = int(quart.request.args.get('limit', '20'))
+                offset = int(quart.request.args.get('offset', '0'))
+            except ValueError:
+                return self.http_status(400, 'invalid_input', 'Expected integer pagination parameters')
+            try:
+                result = await self.ap.application_api.execute(
+                    'knowledge.file.chunks',
+                    request_context,
+                    {'kb_uuid': knowledge_base_uuid, 'file_id': file_id, 'limit': limit, 'offset': offset},
+                )
+            except ApplicationAPIException as exc:
+                return self.http_status(exc.error.status_code, exc.error.code, exc.error.message)
+            response = self.success(data=result)
+            response.headers['Cache-Control'] = 'private, no-store'
+            return response
+
+        @self.route(
+            '/<knowledge_base_uuid>/files/<file_id>',
+            methods=['PATCH'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_MANAGE,
+        )
+        async def rename_knowledge_file(knowledge_base_uuid: str, file_id: str, request_context: RequestContext):
+            quart.g.operation_log_resource_id = file_id
+            payload = await group.require_json_object()
+            try:
+                result = await self.ap.application_api.execute(
+                    'knowledge.file.rename',
+                    request_context,
+                    {**payload, 'kb_uuid': knowledge_base_uuid, 'file_id': file_id},
+                )
+            except ApplicationAPIException as exc:
+                return self.http_status(exc.error.status_code, exc.error.code, exc.error.message)
+            return self.success(data=result)
 
         @self.route(
             '/<knowledge_base_uuid>/files/<file_id>',

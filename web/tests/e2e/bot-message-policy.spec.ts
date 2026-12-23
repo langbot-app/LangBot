@@ -70,8 +70,36 @@ function plugin(name: string, kind: string) {
   };
 }
 
+const candidate = (
+  bot: string,
+  session: string,
+  name: string | null,
+  sender: string | null = null,
+) => {
+  const [type, id] = session.split('_') as ['person' | 'group', string];
+  return {
+    bot_uuid: bot,
+    bot_name: bot === 'policy-bot' ? 'Policy bot' : 'Other bot',
+    platform: null,
+    session,
+    type,
+    id,
+    display_name: name,
+    last_sender_name: sender,
+    last_active: new Date(Date.now() - 3_600_000).toISOString(),
+    message_count: 3,
+  };
+};
+
 async function setup(page: Page) {
-  await installLangBotApiMocks(page, { authenticated: true });
+  await installLangBotApiMocks(page, {
+    authenticated: true,
+    sessionCandidates: [
+      candidate('policy-bot', 'person_7', 'Alice'),
+      candidate('policy-bot', 'group_99', null, 'Bob'),
+      candidate('other-bot', 'person_55', 'Zed'),
+    ],
+  });
   const bot = {
     uuid: 'policy-bot',
     name: 'Policy bot',
@@ -635,6 +663,90 @@ test('message policy settings read as summaries and edit in place', async ({
   });
 });
 
+test('access list notes are saved separately and removed with their entry', async ({
+  page,
+}) => {
+  const saved = await setup(page);
+  await page.goto('/home/bots?id=policy-bot');
+  await page.getByRole('tab', { name: 'Message policy' }).click();
+  const row = page.locator('[data-policy-setting="access-control"]');
+  await row.getByRole('button').first().click();
+  await row.getByRole('radio', { name: 'Only some chats' }).click();
+  const add = row.getByRole('button', { name: 'Add chat' });
+  const picker = page.getByTestId('session-picker');
+  const search = picker.getByPlaceholder('Search by ID or name…');
+  await add.click();
+  // Only this bot's chats are offered, plus the access-list wildcards.
+  await expect(picker.getByRole('option', { name: /Alice/ })).toBeVisible();
+  await expect(picker.getByRole('option', { name: /Group 99/ })).toContainText(
+    'last: Bob',
+  );
+  await expect(
+    picker.getByRole('option', { name: /All groups/ }),
+  ).toBeVisible();
+  await expect(picker.getByText('Zed')).toHaveCount(0);
+  await search.fill('ali');
+  await expect(picker.getByRole('option')).toHaveCount(1);
+  await picker.getByRole('option', { name: /Alice/ }).click();
+  await expect(picker).toBeHidden();
+  await expect(row.getByTestId('session-list')).toContainText('Alice');
+  await row.getByLabel('Note (optional): person_7').fill('Work account');
+  // A chat nobody has messaged yet is typed by hand; bad formats are refused.
+  await add.click();
+  await search.fill('8');
+  await expect(picker.getByRole('alert')).toHaveText(
+    'Use person_<ID> or group_<ID>.',
+  );
+  await search.press('Enter');
+  await expect(row.getByTestId('session-list')).not.toContainText('8');
+  await search.fill('group_8');
+  await search.press('Enter');
+  await row.getByLabel('Note (optional): group_8').fill('Team');
+  await page.screenshot({
+    path: 'test-results/bot-policy-session-picker.png',
+    fullPage: true,
+  });
+  await row.getByRole('button', { name: 'Remove group_8' }).click();
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect.poll(() => saved.length).toBe(1);
+  const body = saved[0] as {
+    message_policy: { trigger: Record<string, unknown> };
+  };
+  expect(body.message_policy.trigger['access-control']).toMatchObject({
+    mode: 'whitelist',
+    whitelist: ['person_7'],
+    'whitelist-notes': [{ entry: 'person_7', note: 'Work account' }],
+  });
+});
+
+test('an empty block list can be selected and given a note', async ({
+  page,
+}) => {
+  const saved = await setup(page);
+  await page.goto('/home/bots?id=policy-bot');
+  await page.getByRole('tab', { name: 'Message policy' }).click();
+  const row = page.locator('[data-policy-setting="access-control"]');
+  await row.getByRole('button').first().click();
+  await row.getByRole('radio', { name: 'Block some chats' }).click();
+  await row.getByRole('button', { name: 'Add chat' }).click();
+  const search = page
+    .getByTestId('session-picker')
+    .getByPlaceholder('Search by ID or name…');
+  await search.fill('group_123');
+  await search.press('Enter');
+  await row.getByLabel('Note (optional): group_123').fill('Test group');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect.poll(() => saved.length).toBe(1);
+  const body = saved[0] as {
+    message_policy: { trigger: Record<string, unknown> };
+  };
+  expect(body.message_policy.trigger['access-control']).toMatchObject({
+    mode: 'blacklist',
+    blacklist: ['group_123'],
+    'blacklist-notes': [{ entry: 'group_123', note: 'Test group' }],
+  });
+});
+
 test('system commands are configured from a small entry in the command bar', async ({
   page,
 }) => {
@@ -721,4 +833,44 @@ test('system commands are configured from a small entry in the command bar', asy
     },
     plugin_permissions: { 'qa/draw/draw': 'admins' },
   });
+});
+
+test('bot admins are picked from the bot’s private chats or typed as an ID', async ({
+  page,
+}) => {
+  await setup(page);
+  const admins: { id: number; launcher_type: string; launcher_id: string }[] =
+    [];
+  await page.route('**/api/v1/platform/bots/policy-bot/admins', (route) => {
+    if (route.request().method() === 'POST') {
+      const body = route.request().postDataJSON();
+      admins.push({ id: admins.length + 1, ...body });
+      return route.fulfill({ json: { code: 0, data: { id: admins.length } } });
+    }
+    return route.fulfill({ json: { code: 0, data: { admins } } });
+  });
+  await page.goto('/home/bots?id=policy-bot&tab=sessions');
+  await page.getByRole('button', { name: /Manage Admins/ }).click();
+  const dialog = page.getByRole('dialog', { name: 'Admins' });
+  await dialog.getByRole('button', { name: 'Add Admin' }).click();
+  const picker = page.getByTestId('session-picker');
+  // Admins are people: groups and the other bot's chats are not offered.
+  await expect(picker.getByRole('option')).toHaveCount(1);
+  await picker.getByRole('option', { name: /Alice/ }).click();
+  await expect(dialog.getByRole('table')).toContainText('Alice');
+  await dialog.getByRole('button', { name: 'Add Admin' }).click();
+  const search = picker.getByPlaceholder('Search users by ID or name…');
+  await search.fill('group_1');
+  await expect(picker.getByRole('alert')).toHaveText(
+    'Only private chats can be chosen here.',
+  );
+  await search.fill('31337');
+  await search.press('Enter');
+  await expect(dialog.getByRole('table')).toContainText('person_31337');
+  expect(
+    admins.map((admin) => [admin.launcher_type, admin.launcher_id]),
+  ).toEqual([
+    ['person', '7'],
+    ['person', '31337'],
+  ]);
 });

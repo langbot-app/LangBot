@@ -10,6 +10,7 @@ import time
 import json
 import os
 import re
+import secrets
 from collections import OrderedDict
 from contextlib import asynccontextmanager
 from openai import AsyncOpenAI
@@ -20,6 +21,7 @@ import httpx
 from urllib.parse import urlsplit
 from ..request_policy import current_call, RequestPolicy, error_metadata
 
+import langbot
 import litellm
 import litellm.exceptions as litellm_exceptions
 from litellm import acompletion, aembedding, arerank, atranscription, aspeech
@@ -355,6 +357,11 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
     def _build_litellm_model_name(self, model_name: str, custom_llm_provider: str | None = None) -> str:
         """Build LiteLLM model name with provider prefix if needed."""
         provider = custom_llm_provider or self.requester_cfg.get('custom_llm_provider', '')
+        if provider == 'gemini' and model_name.startswith('models/'):
+            # Google's model list (and its OpenAI-compatible mirror) returns ids
+            # such as "models/gemini-2.5-flash". LiteLLM's native Gemini route
+            # already adds the "models/" segment, so keep only the bare id.
+            model_name = model_name[len('models/') :]
         if provider:
             # LiteLLM format: provider/model_name
             if model_name.startswith(f'{provider}/'):
@@ -858,6 +865,33 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
             return 'tts'
         return 'llm'
 
+    @staticmethod
+    def _opencode_scan_payload(item: dict[str, typing.Any]) -> dict[str, typing.Any] | None:
+        """Map OpenCode Console model metadata to the generic scan fields."""
+        kind = item.get('type')
+        if kind not in ('chat', 'embedding'):
+            # Decision (System One) models do not speak Chat Completions.
+            return None
+        if kind == 'embedding':
+            return {**item, 'type': 'embedding'}
+        capabilities = item.get('capabilities') if isinstance(item.get('capabilities'), dict) else {}
+        modalities = item.get('modalities') if isinstance(item.get('modalities'), dict) else {}
+        limit = item.get('limit') if isinstance(item.get('limit'), dict) else {}
+
+        def supported(name):
+            value = capabilities.get(name)
+            return isinstance(value, dict) and value.get('supported') is True
+
+        inputs = modalities.get('input') if isinstance(modalities.get('input'), list) else []
+        return {
+            **item,
+            'type': 'llm',
+            'supports_function_calling': supported('tools'),
+            'supports_reasoning': supported('reasoning'),
+            'supports_vision': any(isinstance(v, str) and v.startswith('image/') for v in inputs),
+            'context_length': limit.get('context'),
+        }
+
     def _enrich_scanned_model(
         self,
         model_id: str,
@@ -872,7 +906,9 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
 
         if model_type == 'llm':
             abilities = []
-            if self._supports_function_calling(model_id):
+            if (model_payload and model_payload.get('supports_function_calling') is True) or (
+                self._supports_function_calling(model_id)
+            ):
                 abilities.append('func_call')
             supports_provider_reported_vision = bool(
                 model_payload
@@ -1295,6 +1331,8 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
         """Apply common requester config to args dict."""
         if self.requester_cfg.get('base_url'):
             args['api_base'] = self.requester_cfg['base_url']
+            if self._get_custom_llm_provider() == 'gemini':
+                args['api_base'] = self._gemini_native_api_base(args['api_base'])
         if self.requester_cfg.get('timeout'):
             args['timeout'] = self.requester_cfg['timeout']
         if include_retry_params:
@@ -1305,6 +1343,30 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
             if self.requester_cfg.get('api_version'):
                 args['api_version'] = self.requester_cfg['api_version']
         return args
+
+    @staticmethod
+    def _gemini_native_api_base(base_url: str) -> str:
+        """Map a Google AI Studio base URL to the native API root LiteLLM expects.
+
+        The Gemini preset defaults to the OpenAI-compatible root
+        (``.../v1beta/openai``), which model scanning uses. LiteLLM's native
+        Gemini route appends ``/models/{model}:generateContent`` to the base,
+        so the ``/openai`` suffix must be dropped and a bare host needs the
+        API version, otherwise every call returns 404.
+        """
+        base = base_url.rstrip('/')
+        if base.endswith('/openai'):
+            base = base[: -len('/openai')]
+        parts = urlsplit(base)
+        if parts.scheme and parts.netloc and parts.path in ('', '/'):
+            base = f'{base}/v1beta'
+        return base
+
+    @staticmethod
+    def _gemini_openai_models_base(base_url: str) -> str:
+        """Return the OpenAI-compatible root used to list Gemini models."""
+        base = LiteLLMRequester._gemini_native_api_base(base_url)
+        return f'{base}/openai'
 
     _QUOTA_ERROR_CODES = frozenset(
         {
@@ -1326,6 +1388,20 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
         r'insufficient[ _-]?(?:user[ _-]?)?(?:balance|quota|credits?|funds)|'
         r'quota (?:is )?(?:not enough|exceeded|exhausted)|'
         r'credit balance is too low|exceeded your current quota|out of credits',
+        re.IGNORECASE,
+    )
+    _CONTENT_POLICY_ERROR_CODES = frozenset(
+        {
+            'content_policy_violation',
+            'content_filter',
+            'content_policy',
+            'sensitive_words_detected',
+            'data_inspection_failed',
+        }
+    )
+    _CONTENT_POLICY_MESSAGE_PATTERN = re.compile(
+        r'flagged by the content audit|content[ _-]?(?:policy|filter|audit|moderation)|'
+        r'内容审核|敏感词|违规内容|data[ _-]?inspection[ _-]?failed',
         re.IGNORECASE,
     )
     _SAFE_ERROR_CODE = re.compile(r'^[A-Za-z0-9_.-]{1,64}$')
@@ -1353,7 +1429,10 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                 if isinstance(upstream, dict):
                     if code is None and isinstance(upstream.get('code'), str) and upstream['code']:
                         code = upstream['code']
-                    if code is None and upstream.get('type') in LiteLLMRequester._QUOTA_ERROR_CODES:
+                    if code is None and (
+                        upstream.get('type') in LiteLLMRequester._QUOTA_ERROR_CODES
+                        or upstream.get('type') in LiteLLMRequester._CONTENT_POLICY_ERROR_CODES
+                    ):
                         code = upstream['type']
                     if isinstance(upstream.get('message'), str):
                         texts.append(upstream['message'])
@@ -1382,6 +1461,15 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
         if status == 402:
             return True
         return bool(cls._QUOTA_MESSAGE_PATTERN.search(text or ''))
+
+    @classmethod
+    def _is_content_policy_error(cls, e: Exception, status: int | None, code: str | None, text: str) -> bool:
+        if isinstance(e, getattr(litellm, 'ContentPolicyViolationError', ())):
+            return True
+        if code and code.lower() in cls._CONTENT_POLICY_ERROR_CODES:
+            return True
+        # Free-text matches only count for client errors, never for outages.
+        return status in (400, 403, 422) and bool(cls._CONTENT_POLICY_MESSAGE_PATTERN.search(text or ''))
 
     @staticmethod
     def _is_stream_eof_without_finish(e: Exception) -> bool:
@@ -1413,6 +1501,16 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
             raise errors.RequesterError(
                 t('Insufficient balance or quota for this model. Please top up and try again.'),
                 code='quota_exceeded',
+                retryable=False,
+                **metadata,
+            ) from e
+        if self._is_content_policy_error(e, status, upstream_code, upstream_text):
+            raise errors.RequesterError(
+                t(
+                    "The model provider's content review blocked this input. "
+                    'Rephrase it and try again, or start a new conversation with /new.'
+                ),
+                code='content_policy',
                 retryable=False,
                 **metadata,
             ) from e
@@ -1505,6 +1603,18 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
         conversation_header = policy.conversation_header or ('x-session-id' if is_openrouter else None)
         if state and state.conversation_id and conversation_header and conversation_header not in existing:
             headers[conversation_header] = state.conversation_id
+        if urlsplit(base).hostname == 'opencode.ai':
+            # OpenCode Go rejects chat requests without a stable session id and
+            # asks clients to identify themselves instead of a generic SDK UA.
+            if 'x-opencode-session' not in existing:
+                session = state.conversation_id if state else None
+                if not session:
+                    # No conversation (e.g. the workspace assistant): keep one id across retries.
+                    fallback = 'lb-' + secrets.token_hex(16)
+                    session = state.prepared.setdefault('opencode_session', fallback) if state else fallback
+                headers['x-opencode-session'] = session
+            if 'user-agent' not in existing:
+                headers['User-Agent'] = 'LangBot/' + langbot.__version__
         if headers:
             args['extra_headers'] = headers
 
@@ -1808,8 +1918,14 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                 thinking_blocks = message_data.get('thinking_blocks')
                 if self._reasoning_family(model.model_entity.name, model) == 'minimax':
                     message_data['provider_specific_fields'] = minimax.capture_content(message_data)
-                if reasoning_content or thinking_blocks:
+                # Match the stream path so runners can reject a truncated tool batch.
+                truncated_tools = (
+                    message_data.get('tool_calls') and getattr(response.choices[0], 'finish_reason', None) == 'length'
+                )
+                if reasoning_content or thinking_blocks or truncated_tools:
                     provider_fields = dict(message_data.get('provider_specific_fields') or {})
+                    if truncated_tools:
+                        provider_fields['finish_reason'] = 'length'
                     if reasoning_content:
                         provider_fields['reasoning_content'] = reasoning_content
                     if thinking_blocks:
@@ -2381,11 +2497,23 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
         if not base_url:
             raise errors.RequesterError('Base URL required for model scanning')
 
+        native_anthropic = self._requester_name() == 'anthropic-messages'
+        native_gemini = self._get_custom_llm_provider() == 'gemini'
+        if native_gemini:
+            # Bearer auth only works on Google's OpenAI-compatible model list.
+            base_url = self._gemini_openai_models_base(base_url)
         headers = {}
-        if api_key:
-            headers['Authorization'] = f'Bearer {api_key}'
-
         models_url = f'{base_url}/models'
+        if native_anthropic:
+            if not base_url.endswith('/v1'):
+                models_url = f'{base_url}/v1/models'
+            # Anthropic pages the list and returns 20 models by default.
+            models_url = f'{models_url}?limit=1000'
+            headers['anthropic-version'] = '2023-06-01'
+            if api_key:
+                headers['x-api-key'] = api_key
+        elif api_key:
+            headers['Authorization'] = f'Bearer {api_key}'
 
         try:
             async with httpx.AsyncClient(
@@ -2394,7 +2522,7 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                 event_hooks=httpclient.httpx_response_limit_hooks(),
             ) as client:
                 response = await client.get(models_url, headers=headers)
-                if response.status_code == 404 and not base_url.rstrip('/').endswith('/v1'):
+                if not native_anthropic and response.status_code == 404 and not base_url.endswith('/v1'):
                     # Some OpenAI-compatible servers (notably a bare Ollama host,
                     # e.g. http://host:11434) expose the model list under /v1/models
                     # rather than /models. Providers whose configured base_url
@@ -2411,6 +2539,12 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                 model_id = item.get('id')
                 if not model_id:
                     continue
+                if urlsplit(base_url).hostname == 'opencode.ai':
+                    item = self._opencode_scan_payload(item)
+                    if item is None:
+                        continue
+                if native_gemini and model_id.startswith('models/'):
+                    model_id = model_id[len('models/') :]
 
                 models.append(self._enrich_scanned_model(model_id, item))
 

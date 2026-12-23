@@ -23,17 +23,7 @@ from tests.e2e.test_mcp_server_e2e import (
     mcp_session,
     tool_json,
 )
-from tests.e2e.test_runner_plugin_runtime import (
-    _init_and_auth,
-    _install_qa_plugin,
-    runner_client,
-    runner_e2e_config_path,
-    runner_e2e_port,
-    runner_e2e_tmpdir as _runner_e2e_tmpdir,
-    runner_langbot_process,
-    runner_runtime_ports,
-    runner_runtime_process,
-)
+from tests.e2e.utils.runner_runtime import init_and_auth, install_plugin
 
 from tools.cases.lifecycle import CallbackReceiver
 
@@ -67,11 +57,11 @@ def mcp_e2e_tmpdir(_mcp_e2e_tmpdir):
     _export_service_logs(_mcp_e2e_tmpdir, 'mcp')
 
 
-@pytest.fixture(scope='session')
-def runner_e2e_tmpdir(_runner_e2e_tmpdir):
+@pytest.fixture(scope='module')
+def runner_e2e_tmpdir(runner_e2e_tmpdir):
     # The process fixtures stop before this teardown and the source directory is still available.
-    yield _runner_e2e_tmpdir
-    _export_service_logs(_runner_e2e_tmpdir, 'runner')
+    yield runner_e2e_tmpdir
+    _export_service_logs(runner_e2e_tmpdir, 'runner')
 
 
 def _data(response):
@@ -289,9 +279,9 @@ def test_plugin_upserts_and_receives_scheduled_callback(runner_client, tmp_path)
         """),
         )
 
-    token = _init_and_auth(runner_client)
+    token = init_and_auth(runner_client)
     headers = {'Authorization': f'Bearer {token}'}
-    _install_qa_plugin(runner_client, token, package, runner_id='plugin:e2e/schedule-probe')
+    install_plugin(runner_client, token, package, runner_id='plugin:e2e/schedule-probe')
     deadline = time.monotonic() + 60
     while True:
         tasks = _tasks(runner_client, headers, owner_type='plugin')

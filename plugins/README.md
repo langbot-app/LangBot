@@ -2,7 +2,7 @@
 
 Official and example plugins, maintained in the `plugins/` directory of [LangBot](https://github.com/langbot-app/LangBot).
 
-Each plugin is an independent package with its own `manifest.yaml`, dependencies, and README. Install plugins from [LangBot Space](https://space.langbot.app/market?type=plugin), or run `lbp build` inside a plugin directory.
+Each plugin is an independent package with its own `manifest.yaml`, dependencies, and README. Install plugins from [LangBot Space](https://space.langbot.app/market?type=plugin&utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=plugins_readme_market), or run `lbp build` inside a plugin directory.
 
 ## Directory layout
 
@@ -38,10 +38,12 @@ publication. Plugins are not included in Core release artifacts.
 - [LangRAG](KnowledgeEngine/LangRAG/README.md)
 - [LongTermMemory](KnowledgeEngine/LongTermMemory/README.md)
 - [RAGFlowConnector](KnowledgeEngine/RAGFlowConnector/README.md)
+- [WeKnoraConnector](KnowledgeEngine/WeKnoraConnector/README.md)
 
 ## misc
 
 - [AgenticRAG](misc/AgenticRAG/README.md)
+- [AgentTeam](misc/AgentTeam/README.md)
 - [AIImagePlugin](misc/AIImagePlugin/README.md)
 - [AutoTranslate](misc/AutoTranslate/README.md)
 - [DailyLimitPlugin](misc/DailyLimitPlugin/README.md)
@@ -66,6 +68,7 @@ publication. Plugins are not included in Core release artifacts.
 - [URLSummary](misc/URLSummary/README.md)
 - [WebSearch](misc/WebSearch/README.md)
 - [WordFSRS](misc/WordFSRS/README.md)
+- [XmasHat](misc/XmasHat/README.md)
 
 ## Deployment: dedicated and shared placement
 

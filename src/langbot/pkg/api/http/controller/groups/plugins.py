@@ -11,6 +11,7 @@ import httpx
 import uuid
 import os
 import zipfile
+from importlib.resources import files
 from urllib.parse import urlparse
 import sqlalchemy
 
@@ -21,6 +22,7 @@ from ...context import ExecutionContext, RequestContext
 from .....operation_trace import service as settings_service
 from .. import group
 from .....workspace.errors import WorkspaceNotFoundError
+from .....plugin.errors import PluginTombstonedError
 from langbot_plugin.entities.io.errors import ActionCallError
 from .....plugin.github import validate_github_plugin_install_info
 from .....plugin.compatibility import compatibility
@@ -30,6 +32,7 @@ from .....utils import httpclient
 from langbot_plugin.runtime.plugin.mgr import PluginInstallSource
 
 
+from .....plugin.config_coercion import coerce_plugin_config
 from .....plugin.management import (
     count_plugin_components,
     parse_github_repo_url,
@@ -39,16 +42,17 @@ from .....plugin.management import (
 )
 
 
-# Resolve the built-in page SDK JS from the langbot_plugin package
-_PAGE_SDK_PATH = None
-try:
-    import langbot_plugin.assets as _assets_pkg
+_PAGE_SDK_ASSETS = files('langbot_plugin').joinpath('assets')
 
-    _candidate = os.path.join(os.path.dirname(_assets_pkg.__file__), 'langbot-page-sdk.js')
-    if os.path.exists(_candidate):
-        _PAGE_SDK_PATH = _candidate
-except Exception:
-    pass
+
+async def _page_sdk_asset(filename: str, mimetype: str) -> quart.Response:
+    """Serve only the bundled files named by the two public Page routes."""
+    try:
+        content = await asyncio.to_thread(_PAGE_SDK_ASSETS.joinpath(filename).read_bytes)
+    except FileNotFoundError:
+        # An older installed SDK may provide the JS bridge without Page UI.
+        return quart.Response(status=404, mimetype=mimetype)
+    return quart.Response(content, mimetype=mimetype)
 
 
 def _is_plugin_not_installed(exc: BaseException) -> bool:
@@ -161,7 +165,8 @@ class PluginsRouterGroup(group.RouterGroup):
             .where(persistence_plugin.PluginSetting.plugin_name == plugin_name)
         )
         persisted_config = result.scalar_one_or_none()
-        return persisted_config if persisted_config is not None else plugin['plugin_config']
+        config = persisted_config if persisted_config is not None else plugin['plugin_config']
+        return coerce_plugin_config(config, plugin.get('manifest'))
 
     async def _github_query(self, operation, request_context):
         try:
@@ -171,6 +176,58 @@ class PluginsRouterGroup(group.RouterGroup):
             return self.http_status(exc.error.status_code, exc.error.code, exc.error.message)
 
     async def initialize(self) -> None:
+        from .....plugin import tombstone
+
+        @self.route(
+            '/tombstone',
+            methods=['GET'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_VIEW,
+        )
+        async def tombstone_info(request_context: RequestContext):
+            return self.success(data=await tombstone.info(self.ap, request_context.workspace_uuid))
+
+        @self.route(
+            '/tombstone/dismiss',
+            methods=['POST'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_MANAGE,
+        )
+        async def dismiss_tombstone(request_context: RequestContext):
+            return self.success(data=await tombstone.info(self.ap, request_context.workspace_uuid, dismiss=True))
+
+        async def queue_restore(request_context, target):
+            execution = await self._require_authenticated_plugin_runtime_context(request_context)
+            ctx = taskmgr.TaskContext.new()
+            ctx.metadata.update({'operation': 'restore', 'plugin_name': '/'.join(target) if target else 'all'})
+            wrapper = self.ap.task_mgr.create_user_task(
+                self._run_fenced_plugin_operation(execution, lambda: tombstone.restore(self.ap, execution, target)),
+                kind='plugin-operation',
+                name='plugin-restore',
+                label='Restoring plugins',
+                context=ctx,
+                **self._task_scope(request_context),
+            )
+            return self.success(data={'task_id': wrapper.id})
+
+        @self.route(
+            '/tombstone/restore-all',
+            methods=['POST'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_MANAGE,
+        )
+        async def restore_all(request_context: RequestContext):
+            return await queue_restore(request_context, None)
+
+        @self.route(
+            '/<author>/<plugin_name>/restore',
+            methods=['POST'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_MANAGE,
+        )
+        async def restore_plugin(author: str, plugin_name: str, request_context: RequestContext):
+            return await queue_restore(request_context, (author, plugin_name))
+
         @self.route(
             '/<author>/<plugin_name>/permissions',
             methods=['GET', 'PUT'],
@@ -197,12 +254,11 @@ class PluginsRouterGroup(group.RouterGroup):
 
         @self.route('/_sdk/page-sdk.js', methods=['GET'], auth_type=group.AuthType.NONE)
         async def _() -> quart.Response:
-            """Serve the built-in LangBot page SDK JavaScript."""
-            if _PAGE_SDK_PATH and os.path.exists(_PAGE_SDK_PATH):
-                with open(_PAGE_SDK_PATH, 'r') as f:
-                    content = f.read()
-                return quart.Response(content, mimetype='application/javascript')
-            return quart.Response('// SDK not found', status=404, mimetype='application/javascript')
+            return await _page_sdk_asset('langbot-page-sdk.js', 'application/javascript')
+
+        @self.route('/_sdk/page-ui.css', methods=['GET'], auth_type=group.AuthType.NONE)
+        async def _() -> quart.Response:
+            return await _page_sdk_asset('langbot-page-ui.css', 'text/css')
 
         @self.route(
             '',
@@ -650,6 +706,7 @@ class PluginsRouterGroup(group.RouterGroup):
                 )
             except ValueError as exc:
                 return self.http_status(400, -1, str(exc))
+            config = coerce_plugin_config(config, plugin.get('manifest'))
             await self._require_authenticated_plugin_runtime_context(request_context)
             await self.ap.plugin_connector.set_plugin_config(author, plugin_name, config)
 
@@ -718,7 +775,7 @@ class PluginsRouterGroup(group.RouterGroup):
                 # A plugin that is not installed for this Workspace is a missing
                 # resource, not a server fault: the WebUI asks for icons by plugin
                 # identity and must be able to fall back silently.
-                if isinstance(exc, ActionCallError) or _is_plugin_not_installed(exc):
+                if isinstance(exc, (ActionCallError, PluginTombstonedError)) or _is_plugin_not_installed(exc):
                     return quart.Response('Icon not found', status=404)
                 raise
             icon_bytes = await asyncio.to_thread(base64.b64decode, icon_data['plugin_icon_base64'])

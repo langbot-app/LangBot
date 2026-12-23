@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import datetime
 import uuid
 import typing
@@ -23,6 +24,7 @@ from ..entity.persistence.workspace import (
     WorkspaceType,
 )
 from ..utils import constants
+from ..utils import perf
 from .errors import (
     WorkspaceExecutionUnavailableError,
     WorkspaceGenerationMismatchError,
@@ -55,6 +57,11 @@ class WorkspaceService:
         self.ap = ap
         self.policy = policy or SingleWorkspacePolicy()
         self._instance_uuid = instance_uuid
+        self._inbound_recorded: dict[str, datetime.datetime] = {}
+        self._pending_bindings: dict[
+            tuple[asyncio.AbstractEventLoop, str, int | None, bool],
+            list[asyncio.Future[WorkspaceExecutionBinding | None]],
+        ] = {}
         self._startup_execution_bindings: (
             tuple[
                 WorkspaceExecutionBinding,
@@ -69,6 +76,17 @@ class WorkspaceService:
         if not instance_uuid:
             raise WorkspaceInvariantError('LangBot instance UUID is empty')
         return instance_uuid
+
+    async def record_inbound(self, workspace_uuid: str) -> None:
+        from ..persistence.plugin_idle import touch
+
+        now = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
+        previous = self._inbound_recorded.get(workspace_uuid)
+        if previous and now - previous < datetime.timedelta(hours=1):
+            return
+        async with self.ap.persistence_mgr.tenant_uow(workspace_uuid) as uow:
+            await touch(uow, workspace_uuid, now)
+        self._inbound_recorded[workspace_uuid] = now
 
     async def get_workspace(
         self,
@@ -91,19 +109,41 @@ class WorkspaceService:
 
         return await self._run(operation, session=session)
 
+    def _require_singleton(self, workspaces: list[Workspace]) -> Workspace:
+        if not workspaces:
+            raise WorkspaceNotFoundError('The local workspace has not been initialized')
+        if len(workspaces) != 1:
+            raise WorkspaceInvariantError(
+                f'Expected one local workspace for {self.instance_uuid!r}, found {len(workspaces)}'
+            )
+        self.ap._telemetry_default_workspace = workspaces[0].uuid
+        return workspaces[0]
+
     async def get_singleton_workspace(self, *, session: AsyncSession | None = None) -> Workspace:
         async def operation(repository: WorkspaceRepository) -> Workspace:
-            workspaces = await repository.list_local_workspaces(self.instance_uuid)
-            if not workspaces:
-                raise WorkspaceNotFoundError('The local workspace has not been initialized')
-            if len(workspaces) != 1:
-                raise WorkspaceInvariantError(
-                    f'Expected one local workspace for {self.instance_uuid!r}, found {len(workspaces)}'
-                )
-            self.ap._telemetry_default_workspace = workspaces[0].uuid
-            return workspaces[0]
+            return self._require_singleton(await repository.list_local_workspaces(self.instance_uuid))
 
         return await self._run(operation, session=session)
+
+    async def get_singleton_with_membership(
+        self, account_uuid: str, *, session: AsyncSession
+    ) -> tuple[Workspace, WorkspaceMembership | None]:
+        # Keep every local workspace visible to the singleton check, even for nonmembers.
+        statement = (
+            sqlalchemy.select(Workspace, WorkspaceMembership)
+            .outerjoin(
+                WorkspaceMembership,
+                sqlalchemy.and_(
+                    WorkspaceMembership.workspace_uuid == Workspace.uuid,
+                    WorkspaceMembership.account_uuid == account_uuid,
+                    WorkspaceMembership.status == MembershipStatus.ACTIVE.value,
+                ),
+            )
+            .where(Workspace.instance_uuid == self.instance_uuid, Workspace.source == WorkspaceSource.LOCAL.value)
+        )
+        rows = (await session.execute(statement)).all()
+        workspace = self._require_singleton([row[0] for row in rows])
+        return workspace, rows[0][1]
 
     async def get_execution_state(
         self,
@@ -203,6 +243,55 @@ class WorkspaceService:
                 self.ap.logger.warning(f'Skipping invalid Workspace execution projection {workspace_uuid!r}: {exc}')
         return bindings
 
+    @perf.timed('workspace.binding')
+    async def _read_binding(
+        self, workspace_uuid: str, expected_generation: int | None, require_local: bool
+    ) -> WorkspaceExecutionBinding:
+        """Group independent checks during checkout only. Never cache a completed read."""
+        manager = self.ap.persistence_mgr
+        loop = asyncio.get_running_loop()
+        key = (loop, workspace_uuid, expected_generation, require_local)
+        pending = None
+        can_group = getattr(manager, 'can_group_workspace_reads', None)
+        if callable(can_group) and can_group(workspace_uuid) is True:
+            existing = self._pending_bindings.get(key)
+            if existing is not None:
+                # Each caller owns its cancellation and wakes directly on publication.
+                waiter = loop.create_future()
+                existing.append(waiter)
+                binding = await waiter
+                if binding is not None:
+                    self._require_directory_projection()
+                    self._require_deployment_admission()
+                    return binding
+            else:
+                pending = []
+                self._pending_bindings[key] = pending
+
+        result = None
+        try:
+            async with manager.tenant_uow(workspace_uuid) as uow:
+                # Close the group before issuing the SELECT. Later checks must
+                # see a new snapshot, even when this query is still in flight.
+                if pending is not None:
+                    del self._pending_bindings[key]
+                binding = await self.get_execution_binding(
+                    workspace_uuid,
+                    expected_generation=expected_generation,
+                    session=uow.session,
+                    _require_local=require_local,
+                )
+            result = binding
+            return binding
+        finally:
+            if pending is not None:
+                if self._pending_bindings.get(key) is pending:
+                    del self._pending_bindings[key]
+                # On leader cancellation or failure, waiters read independently.
+                for waiter in pending:
+                    if not waiter.done():
+                        waiter.set_result(result)
+
     async def get_execution_binding(
         self,
         workspace_uuid: str | None = None,
@@ -223,13 +312,7 @@ class WorkspaceService:
 
         tenant_uow = getattr(self.ap.persistence_mgr, 'tenant_uow', None)
         if session is None and workspace_uuid is not None and callable(tenant_uow):
-            async with tenant_uow(workspace_uuid) as uow:
-                return await self.get_execution_binding(
-                    workspace_uuid,
-                    expected_generation=expected_generation,
-                    session=uow.session,
-                    _require_local=_require_local,
-                )
+            return await self._read_binding(workspace_uuid, expected_generation, _require_local)
 
         async def operation(repository: WorkspaceRepository) -> WorkspaceExecutionBinding:
             selected_uuid = workspace_uuid

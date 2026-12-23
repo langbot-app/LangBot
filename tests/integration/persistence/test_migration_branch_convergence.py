@@ -456,6 +456,79 @@ async def test_empty_database_startup_schema_then_real_migrations(convergence_en
     assert await get_alembic_current(engine) == get_alembic_head()
 
 
+@pytest.mark.asyncio
+@pytest.mark.contract('migration_history')
+async def test_operation_log_unknown_preserves_history_and_refuses_lossy_downgrade(convergence_engine):
+    engine = convergence_engine
+    previous, current = '0070_backfill_plugin_inbound', '0071_operation_log_unknown'
+    table = 'workspace_operation_logs'
+    fixture = json.loads((FIXTURES / 'master_schema.json').read_text())
+    async with engine.begin() as conn:
+        for statement in fixture['dialects'][engine.dialect.name]:
+            await conn.exec_driver_sql(statement)
+    await run_alembic_upgrade(engine, fixture['revision'])
+    await _seed_common(engine)
+    await run_alembic_upgrade(engine, previous)
+
+    async def insert(outcome, **values):
+        async with engine.begin() as conn:
+            await _insert(conn, table, workspace_uuid=WORKSPACE, outcome=outcome, **values)
+
+    async def history():
+        async with engine.connect() as conn:
+            return (
+                await conn.execute(
+                    sa.text('SELECT id, outcome, record_hash, prev_hash FROM workspace_operation_logs ORDER BY id')
+                )
+            ).all()
+
+    async def check_schema():
+        async with engine.connect() as conn:
+            indexes = await conn.run_sync(lambda c: sa.inspect(c).get_indexes(table))
+            assert {index['name'] for index in indexes} == {i.name for i in Base.metadata.tables[table].indexes}
+            fks = await conn.run_sync(lambda c: sa.inspect(c).get_foreign_keys(table))
+            assert any(
+                fk['referred_table'] == 'workspaces' and fk['options'].get('ondelete') == 'CASCADE' for fk in fks
+            )
+            if engine.dialect.name == 'postgresql':
+                row = (
+                    await conn.execute(
+                        sa.text(
+                            "SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE oid = 'workspace_operation_logs'::regclass"
+                        )
+                    )
+                ).one()
+                assert row == (True, True)
+
+    await insert('ok', record_hash='a' * 64)
+    await insert('denied', prev_hash='a' * 64, record_hash='b' * 64)
+    await insert('error', prev_hash='b' * 64, record_hash='c' * 64)
+    before = await history()
+    with pytest.raises(sa.exc.IntegrityError, match='ck_workspace_operation_logs_outcome'):
+        await insert('unknown')
+    await run_alembic_upgrade(engine, current)
+    await check_schema()
+    assert await history() == before
+    with pytest.raises(sa.exc.IntegrityError, match='ck_workspace_operation_logs_outcome'):
+        await insert('invalid')
+    with pytest.raises(sa.exc.IntegrityError, match='ck_workspace_operation_logs_level'):
+        await insert('ok', level=3)
+
+    await run_alembic_downgrade(engine, previous)
+    await check_schema()
+    assert await history() == before
+    with pytest.raises(sa.exc.IntegrityError, match='ck_workspace_operation_logs_outcome'):
+        await insert('unknown')
+    await run_alembic_upgrade(engine, current)
+    await insert('unknown', prev_hash='c' * 64, record_hash='d' * 64)
+    with pytest.raises(RuntimeError, match='unknown outcomes'):
+        await run_alembic_downgrade(engine, previous)
+    assert await get_alembic_current(engine) == current
+    rows = await history()
+    assert rows[:-1] == before
+    assert rows[-1][1:] == ('unknown', 'd' * 64, 'c' * 64)
+
+
 def _legacy_shared_certification(**overrides):
     certification = {
         'normalized_digest': 'B' * 64,

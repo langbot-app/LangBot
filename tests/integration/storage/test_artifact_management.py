@@ -315,8 +315,8 @@ async def test_read_waiting_for_asset_lock_rechecks_even_persistent_run_output(a
     authorize = service._authorize_run
     late = artifact_module._now() + dt.timedelta(minutes=5)
 
-    async def after_authorization(context):
-        result = await authorize(context)
+    async def after_authorization(context, *, output):
+        result = await authorize(context, output=output)
         authorized.set()
         await proceed.wait()
         return result

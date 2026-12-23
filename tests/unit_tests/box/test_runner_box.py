@@ -2,13 +2,18 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 import asyncio
 import base64
+import json
+import threading
 
 import pytest
 from langbot_plugin.api.entities.builtin.platform.message import File, MessageChain
-from langbot_plugin.box.errors import BoxValidationError
+from langbot_plugin.box.errors import BoxSessionNotFoundError, BoxValidationError
+from langbot.pkg.agent.runner import output_files
+from langbot.pkg.storage.artifact_reader import read_artifact_content
 from langbot.pkg.box.runner import RunnerBoxService, RunBoxBinding, exported_message
+from langbot.pkg.entity.shared_sandbox import SharedSandbox
 from tests.utils.artifact_store import seed_run, _artifact_store  # noqa: F401 -- fixture
-from tests.unit_tests.box.test_box_service import _CONTEXT
+from tests.utils.box import BOX_CONTEXT as _CONTEXT
 
 
 def service():
@@ -74,8 +79,8 @@ async def test_plugin_cannot_supply_mount_or_limit_overrides():
             await api.acquire('ws', {'reuse_key': 'global', 'options': {field: '/etc'}})
     api.box.create_session.assert_not_called()
     api.box.managed_admission_required = True
-    with pytest.raises(BoxValidationError, match='global'):
-        await api.acquire('ws', {'reuse_key': 'other'})
+    await api.acquire('ws', {'reuse_key': 'other'})
+    assert api.box.create_session.await_args.args[1]['session_id'].startswith('runner-')
 
 
 @pytest.mark.asyncio
@@ -595,3 +600,263 @@ async def test_bound_upload_import_uses_authorized_bytes_and_preserves_initial_d
     with pytest.raises(FileNotFoundError):
         await api.import_attachments(query, [other_asset['id']])
     api.box.materialize_inbound_attachments.assert_awaited_once()
+
+
+@pytest.mark.parametrize('local_first', [False, True])
+@pytest.mark.asyncio
+async def test_box_and_runner_outputs_share_handles_lock_and_budget(artifact_store, local_first, monkeypatch):
+    from langbot.pkg.agent.runner import output_files
+
+    api = service()
+    await artifact_store(api.box.ap, _CONTEXT)
+    await seed_run(api.box.ap, _CONTEXT, 'run')
+    query = SimpleNamespace(_execution_context=_CONTEXT, variables={})
+    session = await api.acquire(_CONTEXT, {'reuse_key': 'global'})
+
+    async def upload(key):
+        return (
+            await output_files.register_run_output(api.box.ap, query, 'run', 'remote.txt', 'YQ==', 'text/plain', key)
+        )['file']
+
+    if local_first:
+        remote = await upload('remote')
+    await api.bind(_CONTEXT, query, 'run', session['id'])
+    if not local_first:
+        remote = await upload('remote')
+    api.box.collect_selected_files = AsyncMock(return_value=[{'name': 'box.txt', 'type': 'File', 'base64': 'Yg=='}])
+    result = await api.export_files(query, ['/workspace/box.txt'])
+    box_file = next(row for row in result['items'] if row['name'] == 'box.txt')
+    assert query._box_binding.lock is query._run_outputs.lock
+    assert remote['id'] in query._box_binding.exported
+    assert box_file['id'] in query._run_outputs.exported
+    chain = await exported_message(api.box.ap, query, [box_file['id'], remote['id']], consume=True)
+    assert [item.name for item in chain] == ['box.txt', 'remote.txt']
+    monkeypatch.setattr(output_files, 'MAX_RUN_OUTPUT_BYTES', 2)
+    with pytest.raises(BoxValidationError, match='limit'):
+        await upload('another')
+    assert (await upload('remote'))['id'] == remote['id']
+
+
+@pytest.mark.parametrize(
+    ('auto', 'target', 'tools', 'publication', 'expected'),
+    [
+        (False, {}, [], None, False),
+        (True, {}, [], None, False),
+        (False, {'target_id': 'g', 'target_type': 'group'}, [], None, False),
+        (True, {'target_id': 'g', 'target_type': 'group'}, [], None, True),
+        (False, {}, [{'tool_name': 'event_reply', 'tool_type': 'platform'}], None, False),
+        (
+            False,
+            {'target_id': 'g', 'target_type': 'group'},
+            [{'tool_name': 'event_reply', 'tool_type': 'plugin'}],
+            None,
+            False,
+        ),
+        (
+            False,
+            {'target_id': 'g', 'target_type': 'group'},
+            [{'tool_name': 'event_reply', 'tool_type': 'platform', 'operations': ['read']}],
+            None,
+            False,
+        ),
+        (
+            False,
+            {'target_id': 'g', 'target_type': 'group'},
+            [{'tool_name': 'event_reply', 'tool_type': 'platform', 'operations': ['call']}],
+            None,
+            True,
+        ),
+        (False, {}, [], {'producer_id': 'a'}, True),
+    ],
+)
+def test_local_output_grant_requires_a_delivery_destination(auto, target, tools, publication, expected):
+    from langbot.pkg.agent.runner.output_files import can_register_outputs
+
+    assert can_register_outputs({'automatic_reply': auto, 'reply_target': target}, tools, publication) is expected
+
+
+def test_boxless_output_registry_must_match_the_active_run_without_an_explicit_id():
+    from langbot.pkg.agent.runner.output_files import RunOutputs, outputs_for
+
+    stale = RunOutputs('old-run')
+    query = SimpleNamespace(_output_run_id='current-run', _run_outputs=stale)
+    with pytest.raises(BoxValidationError, match='does not belong'):
+        outputs_for(query)
+    assert query._run_outputs is stale
+
+
+def test_bound_run_refuses_two_output_registries_even_for_the_same_run_id():
+    from langbot.pkg.agent.runner.output_files import RunOutputs, outputs_for
+
+    binding = RunBoxBinding('run', 'box', {}, 'run')
+    query = SimpleNamespace(_box_binding=binding, _run_outputs=RunOutputs('run'))
+    with pytest.raises(BoxValidationError, match='does not belong'):
+        outputs_for(query, run_id='run', allow_closed=True)
+    assert query._run_outputs is not binding.outputs
+
+
+@pytest.mark.asyncio
+async def test_scheduled_box_requires_its_own_acquisition_and_generation():
+    api = service()
+    api.box.get_status = AsyncMock(return_value={'available': True})
+    task = 'scheduled-' + 'a' * 64
+    first = SimpleNamespace(_sandbox_scope=task)
+    second = SimpleNamespace(_sandbox_scope=task)
+    other = SimpleNamespace(_sandbox_scope='scheduled-' + 'b' * 64)
+    ordinary = await api.acquire('ws', {'reuse_key': task})
+    assert (await api.status('ws', first))['required_reuse_key'] == task
+    with pytest.raises(BoxValidationError):
+        await api.acquire('ws', {'reuse_key': 'global'}, first)
+    box = await api.acquire('ws', {'reuse_key': task}, first)
+    assert box != ordinary
+    assert [item['session_id'] for item in await api.sessions('ws')] == [ordinary['id']]
+    assert [item['session_id'] for item in await api.sessions('ws', first)] == [box['id']]
+    assert not await api.sessions('ws', other)
+    for query, candidate in [(other, box), (second, box), (SimpleNamespace(), box), (first, ordinary)]:
+        with pytest.raises(BoxValidationError, match='not found'):
+            await api.bind('ws', query, 'run', candidate['id'])
+    assert await api.acquire('ws', {'reuse_key': task}, second) == box
+    a = await api.bind('ws', first, 'order', box['id'])
+    b = await api.bind('ws', second, 'finance', box['id'])
+    assert a['box_id'] == b['box_id'] and a['outbox'] != b['outbox']
+    stale = SimpleNamespace(_sandbox_scope=task, _scheduled_box_receipt=(box['id'], 'expired'))
+    with pytest.raises(BoxValidationError, match='not found'):
+        await api.bind('ws', stale, 'stale', box['id'])
+
+
+@pytest.mark.asyncio
+async def test_global_only_policy_never_merges_scoped_tasks():
+    api = service()
+    api.box.managed_admission_required = True
+    api.box.get_status = AsyncMock(return_value={'available': True})
+    api.box.custom_session_scope = AsyncMock(return_value=False)
+    assert (await api.status('ws'))['required_reuse_key'] == 'global'
+    query = SimpleNamespace(_sandbox_scope='scheduled-' + 'c' * 64)
+    with pytest.raises(BoxValidationError, match='Isolated'):
+        await api.status('ws', query)
+    with pytest.raises(BoxValidationError, match='Isolated'):
+        await api.acquire('ws', {'reuse_key': query._sandbox_scope}, query)
+    api.box.create_session.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_shared_workflow_box_pins_generation_and_requires_each_runner_to_acquire():
+    api = service()
+    api.box.get_status = AsyncMock(return_value={'available': True})
+    shared = SharedSandbox.for_workflow('ws', 'run')
+    first = SimpleNamespace(_sandbox_scope=shared)
+    second = SimpleNamespace(_sandbox_scope=shared)
+    key = (await api.status('ws', first))['required_reuse_key']
+    assert key == shared.scope
+    with pytest.raises(BoxValidationError, match='own sandbox scope'):
+        await api.acquire('ws', {'reuse_key': 'global'}, first)
+    handle = await api.acquire('ws', {'reuse_key': key}, first)
+    assert shared.receipt == (handle['id'], f'gen-{key}')
+    assert not await api.sessions('ws', second)
+    assert not await api.sessions('ws')
+    with pytest.raises(BoxValidationError, match='not found'):
+        await api.bind('ws', second, 'two', handle['id'])
+    assert await api.acquire('ws', {'reuse_key': key}, second) == handle
+    assert api.box.create_session.await_args.args[1]['expected_session_generation'] == shared.receipt[1]
+    await api.bind('ws', second, 'two', handle['id'])
+    # An incompatible Runtime must not silently swap a session even if its logical ID matches.
+    api.box.create_session = AsyncMock(return_value={'session_id': handle['id'], 'session_generation': 'new'})
+    third = SimpleNamespace(_sandbox_scope=shared)
+    with pytest.raises(BoxSessionNotFoundError, match='expired'):
+        await api.acquire('ws', {'reuse_key': key}, third)
+    assert not await api.sessions('ws', third)
+    assert shared.receipt == (handle['id'], f'gen-{key}')
+
+
+@pytest.mark.asyncio
+async def test_shared_workflow_box_rejects_invalid_or_conflicting_scopes_before_rpc():
+    api = service()
+    shared = SharedSandbox.for_workflow('ws', 'run')
+    for query in (
+        SimpleNamespace(_sandbox_scope=SharedSandbox.for_workflow('other', 'run')),
+        SimpleNamespace(_sandbox_scope=shared, _agent_box_turn=object()),
+        SimpleNamespace(_sandbox_scope=shared.scope),
+        SimpleNamespace(_sandbox_scope='scheduled-unsafe'),
+    ):
+        with pytest.raises(BoxValidationError):
+            await api.acquire('ws', {'reuse_key': shared.scope}, query)
+        with pytest.raises(BoxValidationError):
+            await api.sessions('ws', query)
+        with pytest.raises(BoxValidationError):
+            await api.bind('ws', query, 'invocation', shared.scope)
+    api.box.create_session.assert_not_awaited()
+    api.box.client.get_sessions.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('operation', ['text', 'image', 'delivery', 'budget'])
+async def test_large_output_yields_to_event_loop(operation, monkeypatch):
+    from langbot.pkg.box import runner as box_runner
+    from langbot.pkg.storage import artifact_reader
+
+    loop = asyncio.get_running_loop()
+    owner = threading.get_ident()
+    heartbeat = threading.Event()
+    module, name = {
+        'text': (artifact_reader, '_read_content'),
+        'image': (artifact_reader, '_read_content'),
+        'delivery': (box_runner, '_encode_attachment'),
+        'budget': (output_files, '_content_bytes'),
+    }[operation]
+    worker = getattr(module, name)
+
+    def check_responsiveness(*args, **kwargs):
+        # A fast executor future can already be done when awaited. Keep the
+        # worker in flight until the loop has answered its own callback.
+        assert threading.get_ident() != owner
+        heartbeat.clear()
+        loop.call_soon_threadsafe(heartbeat.set)
+        result = worker(*args, **kwargs)
+        assert heartbeat.wait(timeout=5), 'Event loop did not respond while the worker was running'
+        return result
+
+    monkeypatch.setattr(module, name, check_responsiveness)
+    if operation == 'text':
+        data = '猫'.encode() * 1024**2
+        result = await read_artifact_content(data, {}, offset=1)
+        assert heartbeat.is_set()
+        window = json.loads(result[0]['text'])
+        assert window['text'] == '猫' * 8192
+        assert window['total_chars'] == 1024**2
+        return
+
+    data = b'\x89PNG\r\n\x1a\n' + bytes(3 * 1024**2)
+    meta = {'name': '猫".png', 'mime_type': 'image/png', 'size': len(data)}
+    url = 'data:image/png;base64,' + base64.b64encode(data).decode('ascii')
+    outputs = output_files.RunOutputs('run', exported={'item': {**meta, 'type': 'Image', 'artifact_id': 'x'}})
+    query = SimpleNamespace(_run_outputs=outputs, _execution_context=_CONTEXT)
+    source = AsyncMock(return_value={'content': data, 'metadata': meta})
+    ap = SimpleNamespace(artifact_service=SimpleNamespace(read_run_output=source))
+
+    if operation == 'image':
+        result = await read_artifact_content(data, meta)
+        assert result[1]['image_base64'] == url
+    elif operation == 'delivery':
+        message = await exported_message(ap, query, ['item'])
+        assert message[0].base64 == url
+    else:
+        expected = [
+            {'type': 'text', 'text': json.dumps({'artifact': meta, 'mode': 'image'}, ensure_ascii=False)},
+            {'type': 'image_base64', 'image_base64': url},
+        ]
+        size = len(json.dumps(expected, ensure_ascii=False).encode())
+
+        def measure(value, **kwargs):
+            assert threading.get_ident() != owner
+            serialized = json.dumps(value, **kwargs)
+            assert len(serialized) < 1024
+            return serialized
+
+        monkeypatch.setattr(output_files, 'json', SimpleNamespace(dumps=measure))
+        with pytest.raises(BoxValidationError, match='budget'):
+            await output_files.read_run_file(ap, query, 'item', max_total_bytes=size - 1)
+        assert outputs.read_content_bytes == 0
+        result = await output_files.read_run_file(ap, query, 'item', max_total_bytes=size)
+        assert result == {'contents': expected}
+        assert outputs.read_content_bytes == size
+    assert heartbeat.is_set()

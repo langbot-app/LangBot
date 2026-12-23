@@ -5,11 +5,11 @@ import yaml
 from langbot_plugin.api.entities.builtin.runner.manifest import RunnerManifest
 from langbot_plugin.api.definition.components.manifest import ComponentManifest
 
-from tests.e2e.test_runner_plugin_runtime import _write_qa_runner_plugin
+from tests.e2e.utils.qa_runner_plugin import write_qa_runner_plugin
 
 
 def test_real_runtime_fixture_contains_all_four_component_kinds(tmp_path):
-    _write_qa_runner_plugin(tmp_path)
+    write_qa_runner_plugin(tmp_path)
     manifest = yaml.safe_load((tmp_path / 'manifest.yaml').read_text())
     assert set(manifest['spec']['components']) == {'Runner', 'Tool', 'Command', 'EventListener'}
     kinds = set()

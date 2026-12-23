@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { loadTs } from './load-ts.mjs';
+import { loadLocale, loadTs, locales } from './load-ts.mjs';
 
 const {
   buildSchedulePayload,
@@ -9,6 +9,9 @@ const {
   draftFromTask,
   draftProblem,
   emptyDraft,
+  isSandboxEditLocked,
+  isSandboxGroupLocked,
+  keepsAction,
   previewForDisplay,
   recentRunsForDisplay,
   runReason,
@@ -16,7 +19,12 @@ const {
   serverDate,
   sessionTarget,
   targetsForDisplay,
-} = loadTs(new URL('../../src/app/home/schedules/helpers.ts', import.meta.url));
+} = loadTs(
+  new URL('../../src/app/home/schedules/helpers.ts', import.meta.url),
+  {
+    '@/i18n/locale': { uiLocale: () => 'en-US' },
+  },
+);
 
 // A translator that shows the key and its options, enough to check wiring.
 const t = (key, options) =>
@@ -199,6 +207,95 @@ test('a chat task enters the conversation through the route or a chosen Agent', 
   });
 });
 
+test('background schedules opt into a group by name and never send it to chat actions', () => {
+  const value = {
+    ...draft(),
+    action_type: 'agent',
+    sandbox_group: '  reports_1:team-A.v2  ',
+  };
+  assert.equal(draftProblem(value), null);
+  assert.equal(
+    buildSchedulePayload(value).action_spec.sandbox_group,
+    'reports_1:team-A.v2',
+  );
+  for (const action_type of ['conversation', 'bot_message']) {
+    const changed = { ...value, action_type, message: 'hello' };
+    assert.equal(draftProblem(changed), null);
+    assert.equal(
+      'sandbox_group' in buildSchedulePayload(changed).action_spec,
+      false,
+    );
+  }
+  for (const group of ['a/b', 'two words', 'a'.repeat(129), '组']) {
+    assert.equal(
+      draftProblem({ ...value, sandbox_group: group }),
+      'schedules.errors.sandboxGroup',
+    );
+  }
+  assert.equal(
+    draftProblem({ ...value, sandbox_group: 'a'.repeat(128) }),
+    null,
+  );
+});
+
+test('editing a member group preserves unrelated settings and supports leaving the group', () => {
+  const task = {
+    ...buildSchedulePayload({
+      ...draft(),
+      action_type: 'agent',
+      sandbox_group: 'daily',
+    }),
+    owner_type: 'user',
+    can_edit_sandbox_group: true,
+  };
+  task.action_spec.requested_tools = ['read'];
+  task.action_spec.artifact_ids = ['report'];
+  const editable = draftFromTask(task);
+  assert.equal(editable.sandbox_group, 'daily');
+  assert.equal(buildSchedulePayload(editable, task).action_spec, undefined);
+  assert.equal(
+    buildSchedulePayload({ ...editable, prompt_template: 'new' }, task)
+      .action_spec.sandbox_group,
+    'daily',
+  );
+  const cleared = buildSchedulePayload(
+    { ...editable, sandbox_group: '  ' },
+    task,
+  );
+  assert.equal('sandbox_group' in cleared.action_spec, false);
+  assert.deepEqual(cleared.action_spec.requested_tools, ['read']);
+  assert.deepEqual(cleared.action_spec.artifact_ids, ['report']);
+});
+
+test('the editor preserves other members’ grouped actions and plugin scopes', () => {
+  const base = {
+    ...buildSchedulePayload({ ...draft(), action_type: 'agent' }),
+    owner_type: 'user',
+  };
+  for (const action_spec of [
+    { ...base.action_spec, sandbox_scope: 'task:123' },
+    { ...base.action_spec, sandbox_group: 'private' },
+  ]) {
+    const task = { ...base, action_spec, can_edit_sandbox_group: false };
+    assert.ok(keepsAction(task));
+    assert.ok(isSandboxEditLocked(task));
+    assert.equal(isSandboxGroupLocked(task), !!action_spec.sandbox_group);
+    const original = draftFromTask(task);
+    assert.equal(original.sandbox_group, '');
+    assert.equal(
+      buildSchedulePayload({ ...original, prompt_template: 'new' }, task)
+        .action_spec,
+      undefined,
+    );
+  }
+  assert.equal(keepsAction(base), false);
+  assert.equal(isSandboxEditLocked(base), false);
+  assert.equal(
+    runReason({ status_reason: 'sandbox_scope_denied' }, t),
+    'schedules.reasons.sandbox_scope_denied',
+  );
+});
+
 test('older Agent tasks that delivered to a chat edit as "this Agent in that chat"', () => {
   const restored = draftFromTask({
     name: 'legacy',
@@ -344,6 +441,18 @@ test('known run reasons are explained and unknown ones shown as-is', () => {
   assert.equal(runReason({}, t), null);
 });
 
+test('run history distinguishes runner cancellation from a member stopping a run', () => {
+  assert.equal(
+    runReason({ status_reason: 'runner_cancelled' }, t),
+    'schedules.reasons.runner_cancelled',
+  );
+  for (const locale of locales) {
+    const { reasons } = loadLocale(locale).schedules;
+    assert.ok(reasons.runner_cancelled?.trim(), locale);
+    assert.notEqual(reasons.runner_cancelled, reasons.user_cancelled, locale);
+  }
+});
+
 test('editing a plugin task preserves ownership and plugin action data', () => {
   const actionSpec = {
     type: 'plugin_handler',
@@ -351,18 +460,71 @@ test('editing a plugin task preserves ownership and plugin action data', () => {
     handler_key: 'daily-report',
     payload: { format: 'brief' },
   };
-  const payload = buildSchedulePayload(draft(), {
+  const task = {
+    name: 'Original',
     owner_type: 'plugin',
     owner_ref: 'installation',
     owner_key: 'daily-report',
     owner_plugin_id: 'author/plugin',
     action_type: 'plugin_handler',
     action_spec: actionSpec,
-  });
-  assert.equal(payload.owner_type, undefined);
-  assert.equal(payload.action_type, 'plugin_handler');
-  assert.deepEqual(payload.action_spec, actionSpec);
-  assert.equal(payload.cron_expression, '0 9 * * *');
+    schedule_type: 'cron',
+    cron_expression: '0 8 * * *',
+    timezone: 'UTC',
+  };
+  assert.deepEqual(
+    buildSchedulePayload({ ...draftFromTask(task), time: '09:00' }, task),
+    { name: 'Original', description: '', cron_expression: '0 9 * * *' },
+  );
+});
+
+test('editing an interval task preserves the original cadence until changed', () => {
+  const task = {
+    name: 'Original',
+    owner_type: 'user',
+    schedule_type: 'interval',
+    interval_seconds: 90,
+    timezone: 'UTC',
+    action_type: 'bot_message',
+    action_spec: {
+      type: 'bot_message',
+      bot_uuid: 'bot',
+      target: { target_type: 'group', target_id: 'team' },
+      message_chain: [{ type: 'Plain', text: 'Hello' }],
+    },
+  };
+  const renamed = { ...draftFromTask(task), name: 'Renamed' };
+  const metadata = { name: 'Renamed', description: '' };
+  assert.deepEqual(buildSchedulePayload(renamed, task), metadata);
+  assert.deepEqual(
+    buildSchedulePayload({ ...renamed, timezone: 'Asia/Shanghai' }, task),
+    { ...metadata, timezone: 'Asia/Shanghai' },
+  );
+  assert.deepEqual(
+    buildSchedulePayload({ ...renamed, interval_value: '3' }, task),
+    { ...metadata, interval_seconds: 180 },
+  );
+});
+
+test('renaming a finished one-time task needs no new run time', () => {
+  const task = {
+    name: 'Original',
+    owner_type: 'user',
+    schedule_type: 'once',
+    run_at: '2001-01-01T00:00:15',
+    timezone: 'UTC',
+    action_type: 'bot_message',
+    action_spec: {
+      type: 'bot_message',
+      message_chain: [{ type: 'Image', url: 'https://example.com/image.png' }],
+    },
+  };
+  const renamed = { ...draftFromTask(task), name: 'Renamed' };
+  assert.equal(draftProblem(renamed, task), null);
+  assert.equal(
+    draftProblem({ ...renamed, run_at: '2001-01-01T01:00' }, task),
+    'schedules.errors.runAt',
+  );
 });
 
 test('editing a workflow task only sends non-definition fields', () => {
@@ -389,6 +551,7 @@ test('editing a workflow task only sends non-definition fields', () => {
 
 const helpers = loadTs(
   new URL('../../src/app/home/schedules/helpers.ts', import.meta.url),
+  { '@/i18n/locale': { uiLocale: () => 'en-US' } },
 );
 
 test('one-time schedules use the wall clock of their own time zone', () => {

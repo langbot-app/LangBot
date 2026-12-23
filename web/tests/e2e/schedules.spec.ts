@@ -100,7 +100,11 @@ function reply(route: Route, data: unknown) {
   });
 }
 
-async function openSchedules(page: Page, readOnly = false) {
+async function openSchedules(
+  page: Page,
+  readOnly = false,
+  extraRoutes?: () => Promise<void>,
+) {
   const workspace = makeWorkspaceEntry(
     'workspace-playwright',
     'Playwright Workspace',
@@ -165,6 +169,7 @@ async function openSchedules(page: Page, readOnly = false) {
         const created = {
           ...request.postDataJSON(),
           uuid: 'created',
+          can_edit_sandbox_group: true,
           owner_type: 'user',
           enabled: true,
           status: 'active',
@@ -234,6 +239,7 @@ async function openSchedules(page: Page, readOnly = false) {
       );
     },
   );
+  await extraRoutes?.();
   await page.goto(path);
   await expect(row(page, 'Morning summary')).toBeVisible();
   return requests;
@@ -405,6 +411,71 @@ for (const kind of ['daily', 'interval', 'once'] as const) {
   });
 }
 
+test('background Agent schedules validate, save and clear a sandbox group', async ({
+  page,
+}) => {
+  const requests = await openSchedules(page);
+  await page.getByRole('button', { name: 'New schedule' }).click();
+  const dialog = page.getByRole('dialog', { name: 'New schedule' });
+  await dialog.getByLabel('Name').fill('Shared reports');
+  const group = dialog.getByLabel('Shared sandbox group (optional)');
+  await expect(group).toHaveCount(0);
+  await dialog.getByRole('radio', { name: /Run in the background/ }).click();
+  await choose(dialog, page, 'Agent', 'Summary writer');
+  await dialog.getByLabel('Task', { exact: true }).fill('Publish report');
+  await group.fill('daily/bad');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog.getByRole('status')).toContainText('1–128');
+  expect(callsTo(requests, 'POST', '')).toHaveLength(0);
+  await group.fill(' reports.daily ');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(row(page, 'Shared reports')).toBeVisible();
+  expect(
+    callsTo(requests, 'POST', '')[0].postDataJSON().action_spec.sandbox_group,
+  ).toBe('reports.daily');
+  await menu(page, row(page, 'Shared reports'), 'Edit');
+  const edit = page.getByRole('dialog', { name: 'Edit schedule' });
+  const savedGroup = edit.getByLabel('Shared sandbox group (optional)');
+  await expect(savedGroup).toHaveValue('reports.daily');
+  await savedGroup.fill('');
+  await edit.getByRole('button', { name: 'Save' }).click();
+  await expect(edit).toBeHidden();
+  expect(
+    callsTo(requests, 'PUT', '/created')[0].postDataJSON().action_spec,
+  ).not.toHaveProperty('sandbox_group');
+});
+
+test('another member cannot edit, resume or run a shared sandbox schedule', async ({
+  page,
+}) => {
+  const task = {
+    ...schedules[0],
+    status: 'paused',
+    enabled: false,
+    can_edit_sandbox_group: false,
+    action_spec: { ...schedules[0].action_spec, sandbox_group: 'reports' },
+  };
+  await openSchedules(page, false, async () => {
+    await page.route(
+      (url) => url.pathname === api,
+      (route) => reply(route, { schedules: [task] }),
+    );
+  });
+  const item = row(page, task.name);
+  const sheet = page.getByRole('dialog', { name: task.name });
+  for (const name of ['Run now', 'Resume']) {
+    await expect(item.getByRole('button', { name })).toBeDisabled();
+  }
+  await item.getByRole('button', { name: 'More' }).click();
+  await expect(page.getByRole('menuitem', { name: 'Edit' })).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await item.click();
+  for (const name of ['Run now', 'Resume', 'Edit']) {
+    await expect(sheet.getByRole('button', { name })).toBeDisabled();
+  }
+  await expect(sheet.getByText('reports')).toHaveCount(0);
+});
+
 test('saving explains what is missing instead of sending an incomplete task', async ({
   page,
 }) => {
@@ -424,7 +495,7 @@ test('saving explains what is missing instead of sending an incomplete task', as
   expect(callsTo(requests, 'POST', '')).toHaveLength(0);
 });
 
-test('editing a plugin schedule keeps its owner and complete handler spec', async ({
+test('editing a plugin schedule sends only the changed interval and metadata', async ({
   page,
 }) => {
   const requests = await openSchedules(page);
@@ -440,14 +511,7 @@ test('editing a plugin schedule keeps its owner and complete handler spec', asyn
   expect(puts[0].postDataJSON()).toEqual({
     name: 'Weekly cleanup',
     description: '',
-    schedule_type: 'interval',
     interval_seconds: 604800,
-    timezone: 'UTC',
-    timeout_seconds: 300,
-    retry_policy: { max_attempts: 0 },
-    misfire_policy: 'skip',
-    action_type: 'plugin_handler',
-    action_spec: pluginAction,
   });
   await row(page, 'Weekly cleanup').click();
   await expect(
@@ -539,4 +603,61 @@ test('viewer can inspect schedules and has no management controls', async ({
   await expect(
     page.getByRole('dialog', { name: /Hourly cleanup/ }),
   ).toBeVisible();
+});
+
+test('the chat to message is picked from the bot’s recent chats', async ({
+  page,
+}) => {
+  const routes = async () => {
+    await page.route('**/api/v1/platform/bots', (route) =>
+      reply(route, {
+        bots: [{ uuid: 'support', name: 'Support bot', adapter: 'x' }],
+      }),
+    );
+    await page.route('**/api/v1/monitoring/session-candidates**', (route) => {
+      const url = new URL(route.request().url());
+      expect(url.searchParams.getAll('botId')).toEqual(['support']);
+      return reply(route, {
+        candidates: [
+          {
+            bot_uuid: 'support',
+            bot_name: 'Support bot',
+            platform: null,
+            session: 'group_engineering',
+            type: 'group',
+            id: 'engineering',
+            display_name: null,
+            last_sender_name: 'Ana',
+            last_active: '2030-03-09T07:00:00Z',
+            message_count: 4,
+          },
+        ],
+        total: 1,
+        limit: 200,
+        offset: 0,
+      });
+    });
+  };
+  const requests = await openSchedules(page, false, routes);
+  await page.getByRole('button', { name: 'New schedule' }).click();
+  const dialog = page.getByRole('dialog', { name: 'New schedule' });
+  await dialog.getByLabel('Name').fill('Standup');
+  await dialog.getByRole('radio', { name: /Send a fixed message/ }).click();
+  await choose(dialog, page, 'Bot', 'Support bot');
+  await dialog.getByRole('combobox', { name: 'Target ID' }).click();
+  const picker = page.getByTestId('session-picker');
+  await expect(picker.getByRole('option')).toContainText('last: Ana');
+  await picker.getByRole('option', { name: /Group engineering/ }).click();
+  await expect(
+    dialog.getByRole('combobox', { name: 'Target ID' }),
+  ).toContainText('group_engineering');
+  await dialog.getByLabel('Message').fill('Standup in 10 minutes');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(row(page, 'Standup')).toBeVisible();
+  expect(callsTo(requests, 'POST', '')[0].postDataJSON()).toMatchObject({
+    action_spec: {
+      bot_uuid: 'support',
+      target: { target_type: 'group', target_id: 'engineering' },
+    },
+  });
 });

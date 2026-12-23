@@ -47,7 +47,7 @@ class WorkflowsRouterGroup(group.RouterGroup):
 
             async def run():
                 workflow = await self.ap.workflow_service.get_workflow(bot.execution_context, workflow_uuid)
-                if not workflow or not workflow.get('is_enabled', True):
+                if not workflow:
                     return None
                 trigger = next(
                     (
@@ -204,7 +204,19 @@ class WorkflowsRouterGroup(group.RouterGroup):
             payload = await quart.request.json
             if not isinstance(payload, dict):
                 return self.http_status(400, -1, 'The request body must be a JSON object')
-            keys = ('session_type', 'graph', 'triggers', 'event', 'start', 'payload', 'memory', 'history', 'session_id')
+            keys = (
+                'session_type',
+                'graph',
+                'triggers',
+                'event',
+                'start',
+                'payload',
+                'memory',
+                'history',
+                'session_id',
+                'interactive',
+                'answer',
+            )
             return await self._execute(
                 request_context,
                 'workflow.test',

@@ -71,6 +71,30 @@ def _invitation_payload(invitation: WorkspaceInvitation) -> dict[str, typing.Any
     }
 
 
+def _mask_invitation_email(email: str) -> str:
+    """Hint which address an invitation targets without disclosing it."""
+    local, sep, domain = (email or '').partition('@')
+    if not sep or not local or not domain:
+        return '***'
+    return f'{local[0]}***@{domain}'
+
+
+def _invitation_preview_payload(invitation: WorkspaceInvitation) -> dict[str, typing.Any]:
+    return {
+        'masked_email': _mask_invitation_email(invitation.normalized_email),
+        'role': invitation.role,
+        'status': invitation.status,
+        'expires_at': invitation.expires_at.isoformat(),
+    }
+
+
+def _workspace_preview_payload(workspace: Workspace) -> dict[str, typing.Any]:
+    return {
+        'name': workspace.name,
+        'slug': workspace.slug,
+    }
+
+
 @group.group_class('workspaces', '/api/v1/workspaces')
 class WorkspacesRouterGroup(group.RouterGroup):
     async def _run_in_workspace_uow(
@@ -84,13 +108,41 @@ class WorkspacesRouterGroup(group.RouterGroup):
         return await operation()
 
     async def initialize(self) -> None:
-        async def sandbox_operation(operation_id, context, payload):
+        async def workspace_operation(operation_id, context, payload):
             from langbot.pkg.api.application import ApplicationAPIException
 
             try:
                 return self.success(data=await self.ap.application_api.execute(operation_id, context, payload))
             except ApplicationAPIException as exc:
                 return self.http_status(exc.error.status_code, exc.error.code, exc.error.message)
+
+        @self.route('/current/services/search', methods=['GET'], permission=Permission.WORKSPACE_VIEW)
+        async def get_search_settings(request_context: RequestContext):
+            return await workspace_operation('services.search.get', request_context, {})
+
+        @self.route('/current/services/search', methods=['PUT'], permission=Permission.WORKSPACE_UPDATE)
+        async def update_search_settings(request_context: RequestContext):
+            return await workspace_operation('services.search.update', request_context, await quart.request.get_json())
+
+        @self.route('/current/services/search/test', methods=['POST'], permission=Permission.WORKSPACE_UPDATE)
+        async def test_search_settings(request_context: RequestContext):
+            return await workspace_operation('services.search.test', request_context, {})
+
+        @self.route('/current/services/render', methods=['GET'], permission=Permission.WORKSPACE_VIEW)
+        async def get_render_settings(request_context: RequestContext):
+            return await workspace_operation('services.render.get', request_context, {})
+
+        @self.route('/current/services/render', methods=['PUT'], permission=Permission.WORKSPACE_UPDATE)
+        async def update_render_settings(request_context: RequestContext):
+            return await workspace_operation('services.render.update', request_context, await quart.request.get_json())
+
+        @self.route('/current/services/render/templates', methods=['GET'], permission=Permission.WORKSPACE_VIEW)
+        async def get_render_templates(request_context: RequestContext):
+            return await workspace_operation('services.render.templates', request_context, {})
+
+        @self.route('/current/services/render/test', methods=['POST'], permission=Permission.WORKSPACE_UPDATE)
+        async def test_render_settings(request_context: RequestContext):
+            return await workspace_operation('services.render.test', request_context, {})
 
         @self.route(
             '/current/sandbox',
@@ -99,7 +151,7 @@ class WorkspacesRouterGroup(group.RouterGroup):
             permission=Permission.WORKSPACE_VIEW,
         )
         async def get_sandbox(request_context: RequestContext):
-            return await sandbox_operation(
+            return await workspace_operation(
                 'workspace.sandbox.get', request_context, {'refresh': quart.request.args.get('refresh') == 'true'}
             )
 
@@ -110,7 +162,9 @@ class WorkspacesRouterGroup(group.RouterGroup):
             permission=Permission.WORKSPACE_UPDATE,
         )
         async def update_sandbox(request_context: RequestContext):
-            return await sandbox_operation('workspace.sandbox.update', request_context, await quart.request.get_json())
+            return await workspace_operation(
+                'workspace.sandbox.update', request_context, await quart.request.get_json()
+            )
 
         @self.route(
             '/current/sandbox',
@@ -119,7 +173,7 @@ class WorkspacesRouterGroup(group.RouterGroup):
             permission=Permission.WORKSPACE_UPDATE,
         )
         async def reset_sandbox(request_context: RequestContext):
-            return await sandbox_operation('workspace.sandbox.reset', request_context, {})
+            return await workspace_operation('workspace.sandbox.reset', request_context, {})
 
         @self.route(
             '/current/sandbox/check',
@@ -128,7 +182,7 @@ class WorkspacesRouterGroup(group.RouterGroup):
             permission=Permission.WORKSPACE_UPDATE,
         )
         async def check_sandbox(request_context: RequestContext):
-            return await sandbox_operation('workspace.sandbox.check', request_context, await quart.request.get_json())
+            return await workspace_operation('workspace.sandbox.check', request_context, await quart.request.get_json())
 
         @self.route(
             '/current/sandbox/test',
@@ -137,7 +191,7 @@ class WorkspacesRouterGroup(group.RouterGroup):
             permission=Permission.WORKSPACE_UPDATE,
         )
         async def test_sandbox(request_context: RequestContext):
-            return await sandbox_operation('workspace.sandbox.test', request_context, await quart.request.get_json())
+            return await workspace_operation('workspace.sandbox.test', request_context, await quart.request.get_json())
 
         @self.route(
             '/current/language',
@@ -551,8 +605,8 @@ class InvitationsRouterGroup(group.RouterGroup):
             )
             return self.success(
                 data={
-                    'invitation': _invitation_payload(invitation),
-                    'workspace': _workspace_payload(workspace),
+                    'invitation': _invitation_preview_payload(invitation),
+                    'workspace': _workspace_preview_payload(workspace),
                 }
             )
 

@@ -62,6 +62,8 @@ API keys can confirm plugin permissions through `plugin.permissions.update` or t
 
 The left sidebar lists all available APIs. You can fill in your instance address (the port address exposed by the backend, default is `http://localhost:5300`) and API Key, then click the `Try it out` button to call the API.
 
+An operation log with `outcome: "unknown"` means a write started but its final result could not be confirmed. Check the affected resource before retrying to avoid repeating a change that already took effect.
+
 ## Core Concepts
 
 ### Provider + Model Architecture

@@ -292,6 +292,39 @@ def test_shared_pool_controller_transfers_process_lifetime_ownership(tmp_path):
     assert controller.capture_stderr is False
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux OOM policy")
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shared", [False, True])
+async def test_worker_oom_priority_and_reaping(tmp_path, caplog, shared):
+    jail = tmp_path / "jail"
+    result = tmp_path / "score"
+    jail.write_text(f"#!/bin/sh\ncat /proc/self/oom_score_adj > '{result}'\nexit 17\n")
+    jail.chmod(0o700)
+    launcher = PluginWorkerLauncher(
+        nsjail_path=str(jail), cgroup_v2_available=True, platform="linux"
+    )
+    launcher.configure(_policy(), "shared")
+    factory = (
+        launcher.create_shared_pool_controller if shared else launcher.create_controller
+    )
+    controller = factory(_launch_spec(tmp_path))
+    processes = []
+
+    async def connected(connection):
+        processes.append(controller.process)
+        await controller.process.wait()
+
+    with caplog.at_level("INFO"):
+        await controller.run(connected)
+    assert int(result.read_text()) == (
+        int(pathlib.Path("/proc/self/oom_score_adj").read_text()) if shared else 1000
+    )
+    assert "exit code=17" in caplog.text
+    assert "OOM-killed" not in caplog.text
+    with pytest.raises(ChildProcessError):
+        os.waitpid(processes[0].pid, os.WNOHANG)
+
+
 def test_shared_launcher_fails_without_nsjail_or_required_cgroup():
     no_nsjail = PluginWorkerLauncher(
         nsjail_path="",
@@ -376,7 +409,8 @@ def test_launcher_builds_profile_specific_controllers(tmp_path):
 
     shared_controller = shared.create_controller(launch_spec)
 
-    assert shared_controller.command == "/usr/bin/nsjail"
+    assert shared_controller.command == "/bin/sh"
+    assert "/usr/bin/nsjail" in shared_controller.args
     assert shared_controller.env == {}
     assert shared_controller.working_dir == "/"
     assert "--chroot" in shared_controller.args
@@ -1123,11 +1157,49 @@ def test_shared_pool_worker_mounts_a_writable_tmp(tmp_path):
 
     args = launcher.build_shared_pool_nsjail_args(_launch_spec(tmp_path))
 
-    tmpfs_index = args.index("--tmpfsmount")
-    assert args[tmpfs_index + 1] == "/tmp"
+    assert "--tmpfsmount" not in args
+    mount_index = args.index("none:/tmp:tmpfs:size=101711872") - 1
+    assert args[mount_index] == "--mount"
     # nsjail options must precede the command separator, otherwise they land in
     # the worker argv instead of the sandbox configuration.
-    assert tmpfs_index < args.index("--")
+    assert mount_index < args.index("--")
+
+
+def test_shared_pool_worker_tmp_fits_knowledge_file_transfers(tmp_path):
+    """nsjail's --tmpfsmount default (4 MiB) made >4 MiB transfers ENOSPC.
+
+    Knowledge base uploads go up to 10 MB and are staged in the worker's
+    /tmp/lbp-rpc, so the tmpfs must be sized from the worker policy.
+    """
+
+    launcher = PluginWorkerLauncher(
+        nsjail_path="/usr/bin/nsjail",
+        cgroup_v2_available=True,
+        platform="linux",
+    )
+    launcher.configure(
+        PluginWorkerPolicy(
+            max_cpus=1,
+            max_memory_mb=512,
+            max_pids=64,
+            max_open_files=256,
+            max_file_size_mb=512,
+            require_hard_limits=True,
+        ),
+        "shared",
+    )
+
+    args = launcher.build_shared_pool_nsjail_args(_launch_spec(tmp_path))
+
+    tmp_mounts = [
+        args[index + 1]
+        for index, arg in enumerate(args)
+        if arg == "--mount" and args[index + 1].startswith("none:/tmp:tmpfs:")
+    ]
+    assert len(tmp_mounts) == 1
+    size = int(tmp_mounts[0].rsplit("size=", 1)[1])
+    # Half of the 512 MiB worker memory limit, well above a 10 MB upload.
+    assert size == 256 * 1024 * 1024
 
 
 def test_shared_pool_worker_carries_the_plugin_process_tag(tmp_path):

@@ -6,6 +6,10 @@
 
 Run a Dify application as a LangBot Runner.
 
+## Files
+
+For chat or agent apps, an assistant-owned Dify file event can return a document or image to the original LangBot conversation. Workflow end outputs can also contain typed Dify file objects. The runner uses the supported Core/SDK run-output capability and registers files after the service finishes successfully. A chat link or an input file is not a request to send a file. The configured Dify endpoint must serve the signed `/files/tools/<id>.<ext>` or `/files/<id>/file-preview` / `image-preview` URL on the same origin. File downloads do not carry the Dify API key or follow redirects. Set `output-files-enabled=false` to disable file delivery. The default `response-mode=streaming` keeps the existing SSE behavior; choose `blocking` for a Dify app that returns final JSON, including its output file records. If blocking chat returns a message ID without file records, the runner checks the most recent 20 messages of the same user and conversation for that exact ID.
+
 ## Runner ID
 
 `plugin:langbot-team/DifyAgent/default`
@@ -323,7 +327,10 @@ A `sender` run whose Host actor is missing or empty is refused before any upstre
 In a group whose pipeline shares context across the group (Host `conversation.session_id` = `group_<group id>`), `sender` uses that group session as the provider user, because Dify binds a conversation to its `user` and all members must continue one conversation. With per-member group context (`groupmember_...`) and in private chats, `sender` is the message sender.
 Explicit `legacy-session` preserves native provider identity using trusted Host run context only;
 missing identity fails before any upstream request, never falls back to the sender or business params.
-`legacy-session` uses `conversation.launcher_type` (`group`/`person`) plus `_` plus the exact `conversation.launcher_id`. Host must project the native Query.session launcher into those fields, including interaction/resume runs. Older Hosts that leave these fields empty must be upgraded.
+`legacy-session` uses `conversation.launcher_type` (`group`/`person`) plus `_` plus the exact `conversation.launcher_id`. Host must project the native Query.session launcher into those fields, including interaction/resume runs. Upgrade older Hosts that omit these fields for chat messages.
+
+For a scheduled conversation without a launcher, `legacy-session` uses the group or person in the Host’s `delivery.reply_target`. Ordinary messages and resumed interactions still require a launcher.
+
 Provider conversation/session persistence remains Runner-owned. Configuration migration does not import old conversation IDs, threads, transcripts, pending forms or files; finish/cancel pending work or perform a separately authorized state migration. Changing identity on an existing stored provider conversation requires an explicit reset/migration decision.
 
 

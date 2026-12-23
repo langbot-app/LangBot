@@ -32,18 +32,15 @@ On Windows pass options as environment variables, e.g. `$env:LANGBOT_DRIVER="doc
 lbctl status              # status and versions
 lbctl logs                # logs
 lbctl doctor              # diagnose problems
-lbctl stop / start / restart
 lbctl upgrade --yes       # upgrade to the latest LangBot
-lbctl update              # update lbctl itself
-lbctl autostart disable   # stop starting on boot
-lbctl uninstall --yes     # uninstall (data kept by default)
-lbctl list                # all local instances
 ```
 `lbctl` follows your system language (English or Chinese); override it with `--lang en` / `--lang zh-Hans`.
 For the full guide (upgrade details, adopting an existing Docker deployment, multiple instances, managing resources from the command line) see Manage LangBot with lbctl.
 
 ## Other deployment options
 - Docker Compose — when you manage containers yourself
+- BT Panel, 1Panel and fnOS — graphical install on a panel or NAS
 - Kubernetes
-- BT Panel and 1Panel
 - Package manager (uvx) — for development and quick experiments, not recommended for everyday use
+- Manual deployment — run from a release archive
+- Community deployment scripts — community-maintained, not official

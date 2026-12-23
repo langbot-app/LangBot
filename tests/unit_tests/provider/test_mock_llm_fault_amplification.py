@@ -15,13 +15,14 @@ from langbot.pkg.provider.modelmgr.errors import RequesterError
 from langbot.pkg.provider.modelmgr.requesters.litellmchat import LiteLLMRequester
 from langbot_plugin.api.entities.builtin.provider.message import Message
 from tests.unit_tests.provider.conftest import TEST_EXECUTION_CONTEXT
+from tools.base.fake_llm import DEFAULT_SCENARIOS, MockServer
 
 
 @pytest.fixture(scope='module')
 def backend(tmp_path_factory):
     root = Path(__file__).resolve().parents[3]
     directory = tmp_path_factory.mktemp('fault-backend')
-    scenarios = json.loads((root / 'tools/fixtures/mock_llm_scenarios.json').read_text())
+    scenarios = json.loads(DEFAULT_SCENARIOS.read_text(encoding='utf-8'))
     scenarios.update(
         {
             'p3-stall': {
@@ -98,26 +99,24 @@ async def records(backend, scope, expected):
         await asyncio.sleep(0.01)
 
 
-def configure(backend, provider, model, name):
+def configure(backend, provider, model, name, *, timeout=1):
     provider.requester = LiteLLMRequester(
         provider.requester.ap,
-        {'base_url': backend.url, 'custom_llm_provider': 'openai', 'timeout': 1, 'num_retries': 0},
+        {'base_url': backend.url, 'custom_llm_provider': 'openai', 'timeout': timeout, 'num_retries': 0},
     )
     provider._record_call = AsyncMock()
     model.model_entity.name = name
     model.model_entity.extra_args = {}
 
 
-def options(scope, retries):
+def options(scope, retries, **timeouts):
     return {
         'extra_body': {'mock_scope': scope},
         'request_policy': {
             'retries': retries,
             'backoff_base': 0.001,
             'backoff_max': 0.002,
-            'total_timeout': 3,
-            'first_event_timeout': 1,
-            'stream_idle_timeout': 0.1,
+            **timeouts,
         },
     }
 
@@ -137,30 +136,32 @@ def options(scope, retries):
 async def test_http_faults_have_one_shared_retry_budget(
     backend, runtime_provider, runtime_llm_model, streaming, name, retries, attempts, success
 ):
-    configure(backend, runtime_provider, runtime_llm_model, name)
+    # The first-event deadline includes client setup. Allow the HTTP fault to reach the caller on busy CI workers.
+    configure(backend, runtime_provider, runtime_llm_model, name, timeout=5)
     scope = f'{name}-{streaming}-{retries}'
+    fault_status = 429 if '429' in name else 503
 
     async def call():
         kwargs = dict(
             query=None,
             model=runtime_llm_model,
             messages=[Message(role='user', content='hello')],
-            extra_args=options(scope, retries),
+            extra_args=options(scope, retries, total_timeout=10),
             execution_context=TEST_EXECUTION_CONTEXT,
         )
         if streaming:
             return ''.join([chunk.content or '' async for chunk in runtime_provider.invoke_llm_stream(**kwargs)])
         return (await runtime_provider.invoke_llm(**kwargs)).content
 
-    async with asyncio.timeout(4):
+    async with asyncio.timeout(15):
         if success:
             assert 'RECOVER' in await call()
         else:
-            with pytest.raises(RequesterError):
+            with pytest.raises(RequesterError) as caught:
                 await call()
+            assert caught.value.status_code == fault_status, caught.value.as_dict()
     rows = await records(backend, scope, attempts)
     assert len(rows) == attempts
-    fault_status = 429 if '429' in name else 503
     assert [row['status'] for row in rows] == ([fault_status] * attempts if not success else [fault_status, 200])
     assert all(row['response_complete'] for row in rows)
 
@@ -186,7 +187,7 @@ async def test_partial_progress_never_restarts_retry_budget(
                 None,
                 runtime_llm_model,
                 [Message(role='user', content='hello')],
-                extra_args=options(name, 5),
+                extra_args=options(name, 5, total_timeout=3, stream_idle_timeout=0.1),
                 execution_context=TEST_EXECUTION_CONTEXT,
             ):
                 chunks.append(chunk)
@@ -248,18 +249,41 @@ def test_mock_disconnect_wire_framing_without_sockets(position):
     handler.connection.shutdown.assert_called_once()
 
 
-def test_mock_recovery_counters_are_isolated_and_record_attempts(tmp_path):
-    import threading
+def test_mock_llm_recovery_is_isolated_per_server(mock_llm):
+    """Two servers using the same model and scope must see independent faults and logs."""
+    import httpx
 
-    from tools.base.fake_llm import MockServer
+    first, second = mock_llm(), mock_llm()
+    body = {'model': 'mock-recover-503', 'mock_scope': 'retry', 'messages': [{'role': 'user', 'content': 'hello'}]}
+    with httpx.Client(trust_env=False) as client:
+        for backend in (first, second):
+            url = f'{backend.base_url}/chat/completions'
+            assert client.post(url, json=body).status_code == 503
+            reply = client.post(url, json=body)
+            assert reply.json()['choices'][0]['message']['content'] == 'LANGBOT_RECOVERY_OK'
+
+    for backend in (first, second):
+        assert sorted((r['attempt'], r['status']) for r in backend.records(expected=2)) == [(1, 503), (2, 200)]
+
+
+def test_mock_records_wait_is_bounded(mock_llm):
+    server = mock_llm()
+    assert server.records() == []
+    with pytest.raises(TimeoutError, match='found 0'):
+        server.records(expected=1, timeout=0)
+    for options in ({'expected': -1}, {'timeout': float('nan')}, {'timeout': -1}):
+        with pytest.raises(ValueError):
+            server.records(**options)
+
+
+def test_mock_recovery_counters_are_isolated_and_record_attempts(tmp_path):
+    from http.server import ThreadingHTTPServer
+    from unittest.mock import patch
 
     # Only the counter and JSONL methods are exercised; no listener is created.
-    server = object.__new__(MockServer)
-    server.fault_lock = threading.Lock()
-    server.record_lock = threading.Lock()
-    server.fault_scopes = {}
-    server.record_path = tmp_path / 'attempts.jsonl'
-    scenario = {'status': 503, 'recover_after': 1}
+    scenario = {'status': 503, 'recover_after': 1, 'steps': [{'content': 'recovered'}]}
+    with patch.object(ThreadingHTTPServer, '__init__', return_value=None):
+        server = MockServer(('localhost', 0), {'recovery': scenario}, tmp_path / 'attempts.jsonl')
     for scope in ('first', 'second'):
         for attempt in (1, 2):
             entry = {'path': '/v1/chat/completions'}

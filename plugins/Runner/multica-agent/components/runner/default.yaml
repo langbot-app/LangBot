@@ -11,6 +11,20 @@ metadata:
 spec:
   usages: [agent]
   config:
+    - name: attachment-download-origin
+      type: string
+      required: false
+      default: ''
+      label:
+        en_US: Signed attachment CDN origin (HTTPS)
+        zh_Hans: 附件签名下载 CDN 源地址（HTTPS）
+    - name: output-files-enabled
+      type: boolean
+      required: false
+      default: true
+      label:
+        en_US: Return generated files
+        zh_Hans: 回传本轮生成的文件
     - name: server-url
       label:
         en_US: Multica API URL

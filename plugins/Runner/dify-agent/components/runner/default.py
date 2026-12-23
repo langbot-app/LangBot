@@ -6,6 +6,7 @@ Real Dify Service API integration supporting chat, agent, and workflow app types
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import json
 import logging
@@ -15,6 +16,7 @@ import re
 import typing
 import uuid
 
+from langbot_plugin.api.agent_tools.async_asset_gateway import register_assets
 from langbot_plugin.api.definition.components.runner.runner import Runner
 from langbot_plugin.api.entities.builtin.provider.message import MessageChunk
 from langbot_plugin.api.entities.builtin.runner import (
@@ -27,7 +29,6 @@ from langbot_plugin.api.entities.builtin.runner import (
     RunnerContext,
     RunnerResult,
 )
-from pkg.asset_gateway import register_assets
 from pkg.dify_client import (
     AsyncDifyClient,
     DifyAPIError,
@@ -38,6 +39,13 @@ from pkg.dify_client import (
 )
 from pkg.http_limits import MAX_STREAM_BUDGET_MB
 from pkg.scoped_identity import scoped_identity
+
+try:
+    from langbot_plugin.api.agent_tools.remote_outputs import RemoteOutputs
+except ImportError:
+    RemoteOutputs = None
+
+from pkg.output_files import DifyOutputs
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +62,10 @@ MAX_CONVERSATION_IDS = 256
 # Dify reports knowledge citations as document names (no download links).
 MAX_CITATIONS = 5
 DEFAULT_CITATIONS_TITLE = "引用："
+
+
+def _text_snapshot(text: str, *, is_final: bool = False) -> MessageChunk:
+    return MessageChunk(role="assistant", content=text, all_content=text, is_final=is_final)
 
 
 def _to_bool(value: typing.Any, default: bool = False) -> bool:
@@ -559,7 +571,11 @@ class DefaultRunner(Runner):
                 code="dify.config_invalid",
             )
 
+        response_mode = config.get("response-mode", "streaming")
+        if response_mode not in {"streaming", "blocking"}:
+            raise DifyConfigError("response-mode must be streaming or blocking")
         return {
+            "response_mode": response_mode,
             "base_url": base_url,
             "api_key": api_key,
             "app_type": app_type,
@@ -583,11 +599,8 @@ class DefaultRunner(Runner):
         if source not in ("sender", "legacy-session"):
             raise DifyConfigError("user-id-source is invalid", code="dify.config_invalid")
         if source == "legacy-session":
-            conversation = ctx.conversation
-            if conversation and conversation.launcher_type in ("group", "person"):
-                launcher_id = conversation.launcher_id
-                if isinstance(launcher_id, str) and launcher_id:
-                    return scoped_identity(self, ctx, f"{conversation.launcher_type}_{launcher_id}")
+            if session := ctx.get_provider_input().legacy_session_id:
+                return scoped_identity(self, ctx, session)
             raise DifyConfigError("user-id-source requires trusted Host identity", code="dify.identity_unavailable")
         shared_group = _shared_group_session(ctx)
         if shared_group:
@@ -838,7 +851,7 @@ class DefaultRunner(Runner):
 
     def _get_input_text(self, ctx: RunnerContext, base_prompt: str) -> str:
         """Get text input, fallback to base_prompt if empty."""
-        text = ctx.input.to_text()
+        text = ctx.get_provider_input().text
         if not text:
             return base_prompt
         return text
@@ -1089,6 +1102,19 @@ class DefaultRunner(Runner):
             )
             return
 
+        outputs = (
+            RemoteOutputs.for_run(ctx, enabled=_to_bool(ctx.config.get("output-files-enabled"), True))
+            if RemoteOutputs
+            else None
+        )
+        events = self._run_dify(ctx, config, outputs)
+        async with contextlib.aclosing(events):
+            outgoing = outputs.finish(ctx, events, error_prefix="dify") if outputs is not None else events
+            async with contextlib.aclosing(outgoing):
+                async for result in outgoing:
+                    yield result
+
+    async def _run_dify(self, ctx, config, outputs):
         client = AsyncDifyClient(
             api_key=config["api_key"],
             base_url=config["base_url"],
@@ -1096,6 +1122,10 @@ class DefaultRunner(Runner):
             max_stream_bytes=config["stream_budget_bytes"],
         )
 
+        client.legacy_image_outputs = RemoteOutputs is None and _to_bool(ctx.config.get("output-files-enabled"), True)
+        collector = None if client.legacy_image_outputs else DifyOutputs(config["base_url"], config["timeout"], outputs)
+        client.file_outputs = collector
+        client.response_mode = config["response_mode"]
         user = self._get_user_tag(ctx)
         input_text = self._get_input_text(ctx, config["base_prompt"])
         remove_think = config["remove_think"]
@@ -1117,13 +1147,16 @@ class DefaultRunner(Runner):
 
             if app_type == "workflow":
                 # Workflow mode - uses different endpoint
-                async for result in self._run_workflow(ctx, client, inputs, input_text, user, files, remove_think):
-                    yield result
+                events = self._run_workflow(ctx, client, inputs, input_text, user, files, remove_think)
             else:
                 # Chat or Agent mode - uses chat-messages endpoint
-                async for result in self._run_chat_or_agent(
+                events = self._run_chat_or_agent(
                     ctx, client, inputs, input_text, user, conversation_id, files, app_type, remove_think
-                ):
+                )
+            async with contextlib.aclosing(events):
+                async for result in events:
+                    if collector is not None and result.type == "run.completed":
+                        await collector.finish_files()
                     yield result
         except DifyAPIError as e:
             yield RunnerResult.run_failed(
@@ -1172,6 +1205,9 @@ class DefaultRunner(Runner):
         last_final = ""
 
         async for event in self._chat_message_events(client, inputs, input_text, user, conversation_id, files):
+            collector = getattr(client, "file_outputs", None)
+            if collector is not None:
+                event = collector.observe(event)
             event_type = event.get("event", "")
             logger.debug(f"Dify {app_type} event: {event_type}")
             usage = _usage_from_payload(event) or usage
@@ -1207,7 +1243,7 @@ class DefaultRunner(Runner):
                     content, _ = process_thinking_content(answer, remove_think)
                     if content:
                         has_response = True
-                        yield RunnerResult.message_delta(ctx.run_id, MessageChunk(role="assistant", content=content))
+                        yield RunnerResult.message_delta(ctx.run_id, _text_snapshot(content))
 
             elif mode == "workflow" and event_type in {"workflow_paused", "human_input_required"}:
                 data = event.get("data") if isinstance(event.get("data"), dict) else {}
@@ -1220,7 +1256,7 @@ class DefaultRunner(Runner):
                     if content:
                         yield RunnerResult.message_delta(
                             ctx.run_id,
-                            MessageChunk(role="assistant", content=content, is_final=True),
+                            _text_snapshot(content, is_final=True),
                         )
                 if final_conversation_id:
                     for result in self._conversation_state_updates(ctx, user, final_conversation_id):
@@ -1248,9 +1284,7 @@ class DefaultRunner(Runner):
                     content, _ = process_thinking_content(pending_content, remove_think)
                     if content:
                         has_response = True
-                        yield RunnerResult.message_delta(
-                            ctx.run_id, MessageChunk(role="assistant", content=content, is_final=False)
-                        )
+                        yield RunnerResult.message_delta(ctx.run_id, _text_snapshot(content, is_final=False))
 
             elif event_type == "message_end":
                 # Final message for chat mode
@@ -1259,7 +1293,7 @@ class DefaultRunner(Runner):
                     has_response = True
                     last_final = content
                     yield RunnerResult.message_delta(
-                        ctx.run_id, MessageChunk(role="assistant", content=citations.attach(content), is_final=True)
+                        ctx.run_id, _text_snapshot(citations.attach(content), is_final=True)
                     )
                 pending_content = ""
 
@@ -1277,7 +1311,7 @@ class DefaultRunner(Runner):
                     content, _ = process_thinking_content(pending_content, remove_think)
                     if content:
                         has_response = True
-                        yield RunnerResult.message_delta(ctx.run_id, MessageChunk(role="assistant", content=content))
+                        yield RunnerResult.message_delta(ctx.run_id, _text_snapshot(content))
                     pending_content = ""
 
                 # Report tool call as message_delta with tool_calls
@@ -1301,7 +1335,9 @@ class DefaultRunner(Runner):
                     )
 
             elif event_type == "message_file":
-                # Handle image/file output from agent
+                if collector is not None or not getattr(client, "legacy_image_outputs", True):
+                    continue
+                # Older SDKs can still render their existing inline image reply.
                 if event.get("type") == "image" and event.get("belongs_to") == "assistant":
                     image_url = event.get("url", "")
                     if image_url:
@@ -1336,16 +1372,12 @@ class DefaultRunner(Runner):
             content, _ = process_thinking_content(pending_content, remove_think)
             if content:
                 has_response = True
-                yield RunnerResult.message_delta(
-                    ctx.run_id, MessageChunk(role="assistant", content=citations.attach(content), is_final=True)
-                )
+                yield RunnerResult.message_delta(ctx.run_id, _text_snapshot(citations.attach(content), is_final=True))
         elif last_final and not citations.attached and citations.footer():
             # Sources arrived after the final answer (e.g. a later knowledge node).
-            yield RunnerResult.message_delta(
-                ctx.run_id, MessageChunk(role="assistant", content=citations.attach(last_final), is_final=True)
-            )
+            yield RunnerResult.message_delta(ctx.run_id, _text_snapshot(citations.attach(last_final), is_final=True))
 
-        if not has_response:
+        if not has_response and not (getattr(client, "file_outputs", None) and client.file_outputs.pending):
             raise DifyAPIError(
                 "Dify API returned no response",
                 code="dify.api_error",
@@ -1416,6 +1448,9 @@ class DefaultRunner(Runner):
             user=user,
             files=files,
         ):
+            collector = getattr(client, "file_outputs", None)
+            if collector is not None:
+                event = collector.observe(event)
             event_type = event.get("event", "")
             logger.debug(f"Dify workflow event: {event_type}")
             usage = _usage_from_payload(event) or usage
@@ -1461,7 +1496,7 @@ class DefaultRunner(Runner):
                         has_response = True
                         yield RunnerResult.message_delta(
                             ctx.run_id,
-                            MessageChunk(role="assistant", content=citations.attach(content), is_final=True),
+                            _text_snapshot(citations.attach(content), is_final=True),
                         )
 
             elif event_type in {"workflow_paused", "human_input_required"}:
@@ -1475,7 +1510,7 @@ class DefaultRunner(Runner):
                     if content:
                         yield RunnerResult.message_delta(
                             ctx.run_id,
-                            MessageChunk(role="assistant", content=content, is_final=True),
+                            _text_snapshot(content, is_final=True),
                         )
                 if session_created:
                     yield RunnerResult.state_updated(
@@ -1506,7 +1541,7 @@ class DefaultRunner(Runner):
                     content, _ = process_thinking_content(summary, remove_think)
                     has_response = True
                     yield RunnerResult.message_delta(
-                        ctx.run_id, MessageChunk(role="assistant", content=citations.attach(content), is_final=True)
+                        ctx.run_id, _text_snapshot(citations.attach(content), is_final=True)
                     )
 
         # Handle remaining pending content
@@ -1514,11 +1549,9 @@ class DefaultRunner(Runner):
             content, _ = process_thinking_content(pending_content, remove_think)
             if content:
                 has_response = True
-                yield RunnerResult.message_delta(
-                    ctx.run_id, MessageChunk(role="assistant", content=citations.attach(content), is_final=True)
-                )
+                yield RunnerResult.message_delta(ctx.run_id, _text_snapshot(citations.attach(content), is_final=True))
 
-        if not has_response:
+        if not has_response and not (getattr(client, "file_outputs", None) and client.file_outputs.pending):
             raise DifyAPIError(
                 "Dify workflow returned no response",
                 code="dify.api_error",
@@ -1580,6 +1613,9 @@ class DefaultRunner(Runner):
             user=str(continuation["user"]),
             action=str(action),
         ):
+            collector = getattr(client, "file_outputs", None)
+            if collector is not None:
+                event = collector.observe(event)
             event_type = event.get("event", "")
             usage = _usage_from_payload(event) or usage
             citations.add_event(event)
@@ -1609,7 +1645,7 @@ class DefaultRunner(Runner):
                         has_response = True
                         yield RunnerResult.message_delta(
                             ctx.run_id,
-                            MessageChunk(role="assistant", content=content, is_final=False),
+                            _text_snapshot(content, is_final=False),
                         )
             elif event_type == "node_finished":
                 data = event.get("data", {})
@@ -1623,7 +1659,7 @@ class DefaultRunner(Runner):
                             streamed_content = content
                             yield RunnerResult.message_delta(
                                 ctx.run_id,
-                                MessageChunk(role="assistant", content=citations.attach(content), is_final=True),
+                                _text_snapshot(citations.attach(content), is_final=True),
                             )
             elif event_type in {"workflow_paused", "human_input_required"}:
                 if pending_content:
@@ -1633,7 +1669,7 @@ class DefaultRunner(Runner):
                         streamed_content = content
                         yield RunnerResult.message_delta(
                             ctx.run_id,
-                            MessageChunk(role="assistant", content=content, is_final=True),
+                            _text_snapshot(content, is_final=True),
                         )
                 data = event.get("data") if isinstance(event.get("data"), dict) else {}
                 if not _workflow_run_id(event):
@@ -1664,7 +1700,7 @@ class DefaultRunner(Runner):
                         streamed_content = content
                         yield RunnerResult.message_delta(
                             ctx.run_id,
-                            MessageChunk(role="assistant", content=citations.attach(content), is_final=True),
+                            _text_snapshot(citations.attach(content), is_final=True),
                         )
                 terminal = True
 
@@ -1679,9 +1715,9 @@ class DefaultRunner(Runner):
                 has_response = True
                 yield RunnerResult.message_delta(
                     ctx.run_id,
-                    MessageChunk(role="assistant", content=citations.attach(content), is_final=True),
+                    _text_snapshot(citations.attach(content), is_final=True),
                 )
-        if not has_response:
+        if not has_response and not (getattr(client, "file_outputs", None) and client.file_outputs.pending):
             raise DifyAPIError(
                 "Dify workflow returned no response after human input",
                 code="dify.api_error",

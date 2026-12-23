@@ -13,6 +13,14 @@ It is a thin runtime adapter:
 - LangBot tools, knowledge bases, and history are exposed through the SDK-owned run-scoped MCP bridge.
 - `!new` resets the current ACP binding for any location. Daemon mode additionally provides `!list`, `!sessions`, `!switch`, and `!delete` when the ACP client advertises the required session capabilities. `!stop` uses the Host's generic Runner cancellation contract.
 
+## Scheduled tasks
+
+For a Host scheduler event (`schedule.triggered`), the Runner sends the task and its author as user-level turn data. The event grants no additional tools or permissions. Internal assignments ask for the deliverable only. When the scheduler allows a silent reply, the model may return `[NO_REPLY]`. Review the execution account and workspace before scheduling unattended work.
+
+This build requires `langbot-plugin>=0.7.37,<0.8`. Use Core, the Plugin Runtime and the SDK from this checkout. The Runtime rejects incompatible packages before loading the Runner. References arrive as untrusted data in the current user turn. An external client may retain them in its conversation history. Use a separate session for participants who must not share history.
+
+For turns with references, ACP ignores the selection made by `!switch` and uses the session bound to the current Host conversation, or starts a new one. Set `reuse-session=false` for fresh sessions on ordinary runs. Checkpoint recovery follows the original run.
+
 ## Runner ID
 
 `plugin:langbot-team/ACPAgentRunner/default`
@@ -180,6 +188,10 @@ The runner accepts LangBot structured input and attachments. It maps them to ACP
 - URL-backed images or files are sent as ACP `resource_link` blocks;
 - unsupported inline attachments are not silently dropped; the prompt receives a
   short attachment note explaining which content was not sent.
+
+With `location=local`, ordinary document attachments are copied from their authorized run references into the ACP working directory. The first prompt lists their real local paths. A file too large for the original embedded prompt can still be opened by a local script. Images and audio keep their ACP prompt formats.
+
+Local file delivery is enabled by default. To send a result, write it in the **current run's output directory** shown in the prompt and call `deliver_output_file` with its filename. The runner sends selected files only after a successful ACP turn and uses the original conversation's reply permission. Output delivery needs an enabled LangBot asset bridge, a compatible Core and SDK, and permission to reply. Use a trusted or isolated ACP execution environment. Set `local-output-files-enabled=false` to disable both staging incoming documents and returning local files. Remote SSH and daemon modes retain their existing prompt inputs.
 
 Provider support still depends on the ACP executable being launched. A runtime
 that does not advertise image prompt support can still handle normal text input
@@ -369,7 +381,7 @@ This plugin intentionally does not implement an agent platform, task board, work
 
 ## Shared-worker candidate / daemon upgrade
 
-This version pins `langbot-plugin==0.6.0b5` and remains dedicated; no shared-worker eligibility is claimed.
+Run this plugin in a dedicated worker.
 It is a candidate, not a certificate or proof of vendor execution. Local,
 remote-SSH and daemon modes remain available. Native children use the worker's
 nsjail/cgroup policy, not the separate Box managed-process quota.
@@ -385,8 +397,9 @@ nsjail/cgroup policy, not the separate Box managed-process quota.
   workers. Assign a unique explicit `daemon-port` per installation and configure
   TLS routing for remote clients; port conflicts fail with configuration guidance.
 - Upgrade **both `daemon.py` and its entire `pkg/` directory** from this exact
-  plugin version on the target. Stock b5/older clients are rejected: the bundled
-  plugin-owned relay negotiates `coding-relay-v1`. No installed SDK is patched.
+  plugin version on the target. Install its `requirements.txt` in the daemon
+  environment and upgrade the Plugin Runtime SDK before switching plugins.
+  Both ends must support the SDK's `coding-relay-v1` protocol.
 - A daemon ID cannot replace a connected socket. Jobs/events/MCP/finish belong
   to the accepted socket incarnation. Cancellation revokes run tools and waits
   for client process-group cleanup before acknowledging, or fences that daemon.

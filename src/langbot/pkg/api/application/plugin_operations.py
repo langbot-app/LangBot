@@ -24,6 +24,7 @@ from ...i18n import t
 from ...plugin.archive import inspect_plugin_archive_metadata
 from ...plugin.github import validate_github_plugin_install_info
 from ...plugin.github_mirror import GitHubSources
+from ...plugin.config_coercion import coerce_plugin_config
 from ...plugin.management import (
     count_plugin_components,
     normalize_plugin_asset_path,
@@ -32,7 +33,7 @@ from ...plugin.management import (
     restore_plugin_secret_placeholders,
 )
 from ...utils import httpclient
-from ...workspace.errors import WorkspaceNotFoundError
+from ...workspace.errors import ExtensionLimitReachedError, WorkspaceNotFoundError
 from ..authz import Permission
 from ..context import PrincipalType
 from ..http.service.workspace_limits import workspace_limits
@@ -202,7 +203,7 @@ MARKETPLACE_README_CHARS = 10_000
 class MarketplaceReadmeInput(Input):
     author: str = Field(pattern=r'^[A-Za-z0-9_.-]{1,64}$')
     plugin_name: str = Field(pattern=r'^[A-Za-z0-9_.-]{1,64}$')
-    language: Literal['en_US', 'zh_Hans', 'zh_Hant', 'ja_JP', 'es_ES', 'ru_RU', 'th_TH', 'vi_VN'] = 'en_US'
+    language: Literal['en_US', 'zh_Hans', 'zh_Hant', 'ja_JP', 'es_ES', 'ru_RU', 'th_TH', 'vi_VN', 'pt_BR'] = 'en_US'
     start: int = Field(default=0, ge=0, description='Where to continue: next_start of the previous call.')
 
 
@@ -262,7 +263,8 @@ async def _stored_config(ap, context, payload, plugin):
         .where(persistence_plugin.PluginSetting.plugin_name == payload.plugin_name)
     )
     config = result.scalar_one_or_none()
-    return config if config is not None else plugin['plugin_config']
+    stored = config if config is not None else plugin['plugin_config']
+    return coerce_plugin_config(stored, plugin.get('manifest') if isinstance(plugin, dict) else None)
 
 
 async def list_plugins(ap, context, payload):
@@ -300,6 +302,7 @@ async def get_config(ap, context, payload):
 async def update_config(ap, context, payload):
     plugin = await _get(ap, context, payload)
     config = restore_plugin_secret_placeholders(payload.config, await _stored_config(ap, context, payload, plugin))
+    config = coerce_plugin_config(config, plugin.get('manifest') if isinstance(plugin, dict) else None)
     await _fence(ap, context)
     await ap.plugin_connector.set_plugin_config(payload.author, payload.plugin_name, config)
     return {}
@@ -539,7 +542,9 @@ async def _check_limit(ap, context):
         plugins = await ap.plugin_connector.list_plugins()
         servers = await ap.mcp_service.get_mcp_servers(context)
         if len(plugins) + len(servers) >= limit:
-            raise ValueError(t('Maximum number of {resource} ({limit}) reached', resource=t('extensions'), limit=limit))
+            raise ExtensionLimitReachedError(
+                t('Maximum number of {resource} ({limit}) reached', resource=t('extensions'), limit=limit)
+            )
 
 
 async def _run_fenced(ap, execution, operation):

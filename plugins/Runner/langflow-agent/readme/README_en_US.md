@@ -8,6 +8,12 @@ Tweaks must be a JSON object (a JSON string or an object). Missing, null, empty,
 
 Run a Langflow flow as a LangBot Runner.
 
+## Files in a conversation
+
+To receive originals, configure `input-file-component` with the ID of the flow’s Read File component, such as `File-a1b2`. The Runner uploads authorized files to that flow and fills the component’s `path` list with the returned storage paths. To send files back, have the Chat Output component return an assistant Message whose `files` are paths in this flow’s file store. The Runner reads the current execution’s final Machine message for the same flow and session. An arbitrary local server filename or Markdown link cannot identify a Langflow API download.
+
+File return is enabled by default when the Host grants it for the run. Set `output-files-enabled` to false to turn off file return independently of input attachments. File transfer requires an SDK and service version supporting the APIs above.
+
 ## Runner ID
 
 `plugin:langbot-team/LangflowAgent/default`

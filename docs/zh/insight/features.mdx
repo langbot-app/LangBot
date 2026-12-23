@@ -1,19 +1,19 @@
 ---
 title: "特性规格"
-description: "LangBot 是开源、生产级的 LLM 原生即时通信机器人开发平台，支持 QQ、微信、企业微信、飞书、钉钉、Discord、Telegram、Slack 等全球主流平台，内置 Agent、RAG 知识库、MCP、技能（Skills）与代码沙箱，深度集成 Dify、Coze、n8n、Langflow 等 Agent 平台。"
+description: "让 AI 在对话里干活。LangBot 是开源的多平台 AI 助手平台，把大模型以及 Dify、Coze、n8n 应用接进微信、QQ、飞书、钉钉、Slack、Discord 等聊天软件，内置知识库、工作流、MCP、Skills 与代码沙箱。"
 ---
 
-LangBot 是一个**开源、生产级**的大语言模型（LLM）原生即时通信机器人开发平台。一套代码即可把 AI Agent 接入 QQ、微信、企业微信、飞书、钉钉、Discord、Telegram、Slack 等全球主流平台，内置 **Agent、RAG 知识库、MCP、技能（Skills）、代码沙箱**，深度集成 Dify、Coze、n8n、Langflow 等 Agent 平台，并通过浏览器中的 Web 管理面板完成全部配置与监控——无需手写配置文件。
+让 AI 在对话里干活。LangBot 是一个开源的多平台 AI 助手平台，可以把 OpenAI、Anthropic Claude、Gemini、DeepSeek 等大模型，以及 Dify、Coze、n8n、Langflow 里搭好的应用，接进 QQ、微信、企业微信、飞书、钉钉、Discord、Telegram、Slack 等聊天软件。你在工作区用浏览器就能完成配置和监控，不用手写配置文件，也可以配合内置的知识库、工作流、MCP、Skills 和代码沙箱，让它照看社群、分担团队杂事或回答客户问题。
 
 <Tip>
-**不想自己部署？** 试试 [LangBot Cloud](https://space.langbot.app/cloud) —— 无需服务器，注册即可立即开始使用。
+**不想自己部署？** 试试在线版 [LangBot Cloud](https://cloud.langbot.app)，不用服务器，注册后就能用。
 </Tip>
 
 ## 核心能力一览
 
 - **AI 对话与 Agent** —— 多轮对话、工具调用（Function Calling）、多模态（图片/语音/文件）、流式输出，开箱即用。
 - **工作流（Beta）** —— 在可视化画布上编排固定步骤：从消息、命令、定时、平台事件或 Webhook 开始，再分类、调用模型、Agent 或 API、存数据、回复。说一句需求，工作区助手会在画布上全自动搭好、自测并启用。详见[工作流](/zh/usage/workflows)。
-- **RAG 知识库** —— 内置知识库引擎（向量检索 + Rerank 重排序），让机器人基于你的私有知识作答；并支持通过插件扩展，可无缝接入 RAGFlow、Dify、FastGPT 等外部知识库服务。
+- **RAG 知识库** —— 内置知识库引擎（向量检索 + Rerank 重排序），让机器人基于你的私有知识作答；并支持通过插件扩展，可无缝接入 RAGFlow、Dify、FastGPT、WeKnora 等外部知识库服务。
 - **全平台覆盖** —— 一套代码同时接入 QQ、微信、企业微信、飞书、钉钉、Discord、Telegram、Slack、LINE、KOOK、Matrix 等平台。
 - **深度集成 Agent 平台** —— 原生对接 Dify、Coze、n8n、Langflow、Deerflow、阿里云百炼、蚂蚁百宝箱等编排与工作流平台。
 - **技能（Skills）与代码沙箱** —— 按需激活的指令包，配合安全隔离的代码执行沙箱，让 Agent 真正"动手做事"。
@@ -46,7 +46,8 @@ LangBot 用统一的适配层覆盖全球主流即时通信平台，一次开发
 | Matrix | ✅ | 通过桥接可触达 Signal、WhatsApp、Messenger、iMessage、Mattermost、Google Chat、IRC、XMPP、Zulip 等 |
 | Email（邮件） | ✅ | 以邮件作为对话通道 |
 | 网页机器人 | ✅ | 可嵌入网页的对话窗口 |
-| WhatsApp | 🚧 | 开发中（也可经 Matrix 桥接使用） |
+| WhatsApp | ✅ | 接入 WhatsApp Business Cloud API（Meta 官方 API），社区维护 |
+| Zalo | ✅ | 接入 Zalo Bot API，支持机器人令牌或扫码连接私人机器人，社区维护 |
 
 🚧：正在开发中
 
@@ -71,8 +72,10 @@ LangBot 以 **LiteLLM 作为统一的模型请求后端**，因此除下表内�
 | [Mistral](https://mistral.ai/) | ✅ |  |
 | [Groq](https://groq.com/) | ✅ |  |
 | [OpenRouter](https://openrouter.ai/) | ✅ | 全球大模型聚合 |
+| [OpenCode Go](https://opencode.ai/docs/console/go) | ✅ | 订阅制模型套餐，填写个人 API Key（`oc_sk_…`） |
 | [Ollama](https://ollama.com/) | ✅ | 本地大模型运行平台 |
 | [LMStudio](https://lmstudio.ai/) | ✅ | 本地大模型运行平台 |
+| [Rapid-MLX](https://github.com/raullenchai/Rapid-MLX) | ✅ | 本地大模型（Apple Silicon） |
 | [SiliconFlow](https://siliconflow.cn/) | ✅ | 大模型聚合平台 |
 | [阿里云百炼](https://bailian.console.aliyun.com/) | ✅ | 大模型聚合平台 / Agent 平台 |
 | [火山方舟](https://console.volcengine.com/ark) | ✅ | 大模型聚合平台 / Agent 平台 |
@@ -115,7 +118,7 @@ LangBot 把主流的 LLM 应用范式做成了开箱即用的能力，覆盖从"
 | 应用范式 | 状态 | 说明 |
 | --- | --- | --- |
 | Agent | ✅ | 内置 Agent，支持工具调用、多轮推理、多模态与流式输出 |
-| RAG（知识库） | ✅ | 内置知识库引擎（默认 Chroma 向量库 + Rerank 重排序），并可经插件接入 RAGFlow、Dify、FastGPT 等外部知识库 |
+| RAG（知识库） | ✅ | 内置知识库引擎（默认 Chroma 向量库 + Rerank 重排序），并可经插件接入 RAGFlow、Dify、FastGPT、WeKnora 等外部知识库 |
 | MCP | ✅ | 作为 MCP 客户端接入工具生态，支持 Stdio 与 HTTP |
 | 技能（Skills） | ✅ | 按需激活的指令包，匹配时才拉入上下文，零额外开销 |
 | 代码沙箱（Sandbox） | ✅ | 安全隔离的代码执行环境，支持 Docker / nsjail / E2B 后端 |

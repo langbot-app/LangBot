@@ -17,6 +17,16 @@ description: 声明插件需要的权限，并了解工作区成员如何授予�
 
 ## 声明权限
 
+渲染卡片需在 `spec.permissions.workspace_operations` 声明 `render.html` 或 `render.text`。授予这些操作需要 `runtime.operate`，返回的工作区图片键可直接用于回复：
+
+```python
+result = await self.plugin.workspace.render_html('<b>排行榜</b>')
+if result['ok']:
+    await ctx.reply(MessageChain([Image(url=result['result']['image'])]))
+```
+
+页面不执行 JavaScript。固定高度模板不会自动分页或裁剪。缩放系数降到 1 后仍超过 8,000,000 像素时，`render.html` 返回 `too_large`。最大 CSS 高度为 `floor(8000000 / (宽度 × DSF²))`；宽 800、DSF 为 1 时，上限为 10,000 px。
+
 权限属于整个插件，所以写在 `manifest.yaml` 插件级的 `spec` 下，而不是某个组件里。同一份授权适用于插件的所有组件：命令、事件监听器、工具、知识引擎、解析器和运行器。
 
 ```yaml
@@ -41,7 +51,7 @@ spec:
 
 两个列表对应两类不同的访问：
 
-- **`capabilities`（插件能力）**：解锁 `self.plugin` 上的常规 SDK 方法，例如 `invoke_llm`、`send_message`、`set_plugin_storage`。全部 16 项见[下表](#插件能力)。
+- **`capabilities`（插件能力）** 控制 `invoke_llm` 等 SDK 方法、事件钩子和委托执行权限。可申请的能力见[下表](#插件能力)。
 - **`workspace_operations`（工作区操作）**：解锁[工作区 API](/zh/plugin/dev/apis/workspace) 中的操作。这些操作与 LangBot 的 HTTP API、MCP 服务和工作区助手所用的完全相同，每一项都是一个操作 ID，例如 `pipeline.list`。
 
 只声明插件真正用到的权限。清单越短、越合理，成员越愿意授予；授权范围越小，插件一旦被滥用，造成的影响也越小。
@@ -60,6 +70,8 @@ spec:
 
 ### 通配符
 
+通用 Runner 可以在插件的 `spec.permissions` 中单独写 `workspace_operations: ['*']`。Core 会列出所有公开给插件的非流式工作区操作。成员在「插件权限」中勾选具体操作，支持按领域或全选。自动确认不会新增这些授权，升级保留仍有效的选择。新操作默认不勾选。请勿将 `'*'` 与其他条目混用。插件专用的 `schedule.self.*` 仍需单独声明。
+
 工作区操作可以用 `.*` 结尾，一次申请某个前缀下的全部操作，例如 `knowledge.*` 或 `model.llm.*`。成员确认时，LangBot 会把通配符展开为具体的操作 ID 并保存下来。如果以后的 LangBot 版本在这个前缀下新增了操作，新操作不会自动授予，安装会重新进入待确认状态。
 
 有些操作永远不能授予插件：流式操作、只允许其他调用方使用的操作（例如只有登录成员才能调用的操作），以及完全不通过 API 开放的操作。声明这类操作或未知的 ID 会让权限声明无效。通配符同理：只要前缀下包含这类操作，整个通配符就会被拒绝，所以 `bot.*`、`agent.*`、`pipeline.*`、`plugin.*` 和 `monitoring.*` 都不能用，需要逐个列出，或者改用更窄的前缀。
@@ -73,26 +85,38 @@ spec:
 
 ## 插件能力
 
-每项能力解锁一组 SDK 方法。确认这项能力的成员需要具备第三列的工作区权限；最后一列说明成员实际批准的是什么。
+表格第三列列出成员授权时需要具备的工作区权限，第四列说明插件获得授权后能做什么。
 
-| 能力 | 解锁的 SDK 方法 | 授予者需要 | 含义 |
-| --- | --- | --- | --- |
-| `langbot.info` | `get_langbot_version` | `resource.view` | 只读 |
-| `bot.read` | `get_bots`、`get_bot_info` | `resource.view` | 只读 |
-| `bot.message.send` | `send_message` | `runtime.operate` | 可以给用户和群组发消息 |
-| `bot.platform_api` | `call_platform_api` | `runtime.operate`、`resource.manage` | **危险**：直接调用 IM 平台原生接口 |
-| `models.read` | `get_llm_models` | `resource.view` | 只读 |
-| `models.invoke` | `invoke_llm`、`invoke_llm_with_usage`、`invoke_llm_stream`、`invoke_llm_stream_events`、`invoke_embedding`、`invoke_rerank` | `runtime.operate` | 消耗模型供应商额度 |
-| `storage.plugin` | `get/set/delete_plugin_storage`、`get_plugin_storage_keys` | `resource.manage` | 读写插件自己的存储 |
-| `storage.workspace` | `get/set/delete_workspace_storage`、`get_workspace_storage_keys` | `resource.manage` | 读写所有插件共享的存储 |
-| `knowledge.read` | `list_knowledge_bases`、`retrieve_knowledge`、`get_knowledge_file_stream` | `resource.view` | 读取知识库 |
-| `knowledge.vector` | `vector_upsert`、`vector_search`、`vector_delete`、`vector_list` | `resource.manage` | 写入向量库 |
-| `knowledge.parser` | `list_parsers`、`invoke_parser` | `runtime.operate` | 运行文档解析器 |
-| `config.read` | `get_config_file` | `resource.view` | 读取上传的配置文件 |
-| `plugin_tools` | 对插件工具调用 `list_tools`、`get_tool_detail`、`call_tool` | `runtime.operate` | 运行其他插件的工具 |
-| `mcp` | 对 MCP 工具调用 `call_tool` | `runtime.operate` | **危险**：运行 MCP 工具 |
-| `sandbox` | `get_box_status`、`list_boxes`、`acquire_box`，以及对沙盒工具调用 `call_tool` | `runtime.operate` | **危险**：在沙盒中执行代码 |
-| `plugin.read` | `list_plugins_manifest`、`list_commands` | `resource.view` | 列出已安装的插件 |
+插件能力分两类。**插件专用**能力只对插件有意义：插件自己的存储和配置文件、Runner 调用模型、知识引擎和解析器之间的协作、运行工具和沙盒、调用平台原生接口、查询版本，工作区 API 没有对应操作，是长期保留的正式接口。另有几项能力和[工作区 API](/zh/plugin/dev/apis/workspace) 的操作重复，表中标为“等同于”某个操作；它们会继续可用，新插件可以任选一种方式。
+
+| 能力 | 解锁的 SDK 方法 | 授予者需要 | 含义 | 类型 |
+| --- | --- | --- | --- | --- |
+| `langbot.info` | `get_langbot_version` | `resource.view` | 只读 | 插件专用 |
+| `bot.read` | `get_bots`、`get_bot_info` | `resource.view` | 只读 | 等同于 `bot.list`, `bot.get` |
+| `agent.context` | `AgentContextRequested` | `resource.manage`, `runtime.operate` | 仅本轮对话补充智能体上下文，必须显式授权。 | 插件专用 |
+| `agent.context.query` | `AgentContextRequested` | `resource.manage`, `runtime.operate` | 声明的工具和触发范围匹配时，允许读取本轮检索文本。需另行授权。 | 插件专用 |
+| `bot.message.send` | `send_message` | `runtime.operate` | 可以给用户和群组发消息 | 等同于 `bot.message.send` |
+| `bot.platform_api` | `call_platform_api` | `runtime.operate`、`resource.manage` | **危险**：直接调用 IM 平台原生接口 | 插件专用 |
+| `models.read` | `get_llm_models` | `resource.view` | 只读 | 等同于 `model.llm.list` |
+| `models.invoke` | `invoke_llm`、`invoke_llm_with_usage`、`invoke_llm_stream`、`invoke_llm_stream_events`、`invoke_embedding`、`invoke_rerank` | `runtime.operate` | 消耗模型供应商额度 | 插件专用 |
+| `storage.plugin` | `get/set/delete_plugin_storage`、`get_plugin_storage_keys` | `resource.manage` | 读写插件自己的存储 | 插件专用 |
+| `storage.workspace` | `get/set/delete_workspace_storage`、`get_workspace_storage_keys` | `resource.manage` | 读写所有插件共享的存储 | 插件专用 |
+| `knowledge.read` | `list_knowledge_bases`、`retrieve_knowledge`、`read_knowledge_base`、`get_knowledge_file_stream` | `resource.view` | 读取知识库 | 等同于 `knowledge.base.list`, `knowledge.base.retrieve` |
+| `knowledge.vector` | `vector_upsert`、`vector_search`、`vector_delete`、`vector_list` | `resource.manage` | 写入向量库 | 插件专用 |
+| `knowledge.parser` | `list_parsers`、`invoke_parser` | `runtime.operate` | 运行文档解析器 | 插件专用 |
+| `config.read` | `get_config_file` | `resource.view` | 读取上传的配置文件 | 插件专用 |
+| `plugin_tools` | 对插件工具调用 `list_tools`、`get_tool_detail`、`call_tool` | `runtime.operate` | 运行其他插件的工具 | 插件专用 |
+| `mcp` | 对 MCP 工具调用 `call_tool` | `runtime.operate` | **危险**：运行 MCP 工具 | 插件专用 |
+| `sandbox` | `get_box_status`、`list_boxes`、`acquire_box`，以及对沙盒工具调用 `call_tool` | `runtime.operate` | **危险**：在沙盒中执行代码 | 插件专用 |
+| `schedule.sandbox` | 通过 `schedule.create` 调度智能体 | `runtime.operate` | **危险**。插件可以请求智能体在隔离沙箱中使用已获授权的内置工具。插件本身不会获得直接访问沙箱的权限。 | 插件专用 |
+| `schedule.plugin_tools` | 独立 Agent 定时任务 | `runtime.operate` | **危险**。委托 Agent 使用其他插件提供的指定工具。需单独确认。 | 插件专用 |
+| `plugin.read` | `list_plugins_manifest`、`list_commands` | `resource.view` | 列出已安装的插件 | 等同于 `plugin.list`, `plugin.commands.list` |
+
+要让定时任务中的智能体共享文件，插件需分别申请 `schedule.create` 和 `schedule.sandbox`，并由成员授权。仅在任务之间可以安全共享文件和进程时，才使用相同的沙箱范围。每个智能体仍受自身工具配置限制，其运行器也需要 `sandbox` 权限。旧版兼容模式不会自动授予 `schedule.sandbox`。
+
+插件通过 `schedule.create` 创建独立 Agent 任务或带 `input_text` 的独立消息工作流时，可将 `action_spec.sandbox_scope` 设为稳定的本地标识，例如 `task:42`。使用 1 到 128 个英文字母、数字、点、下划线、连字符或冒号。直接调度 Agent 时，在 `requested_tools` 中按需列出 `exec`、`read`、`write`、`edit`、`glob`、`grep`。执行时会重新核对创建者和当前授权。工作流中的 Agent 节点沿用自己的工具选择。该标识不能指定聊天沙箱或其他插件安装实例的沙箱。
+
+自动确认不会新增 `agent.context.query` 或 `schedule.plugin_tools` 授权。提供方通过 `spec.permissions.agent_context` 声明[本轮上下文的检索条件](/zh/plugin/dev/components/event-listener#为智能体补充本轮上下文)，通过 `spec.permissions.scheduled_tools` 列出可供调度的工具。详见[在智能体定时任务中选择工具](/zh/plugin/dev/apis/workspace#在智能体定时任务中选择工具)。
 
 关于工具有两点需要注意。插件调用其他插件的工具时，那个工具按**它自己**安装的授权运行，而不是按你的授权。另外，能力是按工具来源分别检查的：只有 `plugin_tools` 并不能调用 MCP 工具或沙盒工具。
 
@@ -100,9 +124,9 @@ spec:
 
 ## 确认插件安装
 
-以下途径由当前登录成员直接安装，安装后会自动确认插件声明的全部权限，不会停在待授权：初始化向导（勾选自动授权时）、在 Agent 或聊天表单里直接安装运行器或事件处理器、在知识库表单里直接安装知识引擎，以及聊天迁移和知识库迁移。自动确认同样受下面的“谁可以确认”规则限制，成员权限不足时安装任务会失败并说明原因。
+在初始化向导中勾选自动授权，或从 Agent、聊天、知识库表单直接安装插件时，LangBot 会自动确认常规声明的权限。聊天和知识库迁移也采用此流程。自动确认保留 `['*']` 目录中已授予的有效操作，不会新增授权。成员权限不足时，安装任务会报告失败原因。
 
-其他途径新安装或升级后需要确认的插件，会在插件列表和详情页上显示 **待授权**，并保持停用。成员打开详情页的 **插件权限**，查看所申请的权限，取消勾选不想授予的项，再点 **授权**。确认对话框会单独标出危险能力和发消息能力。
+需要手动确认时，在插件详情页打开 **插件权限**，选择要授予的项目，点击 **授权**。标记为 `opt_in: true` 的权限默认未勾选，已授予的项目保留原选择。确认对话框会单独标出危险能力和发消息能力。
 
 谁可以确认：
 
@@ -169,3 +193,5 @@ WebUI 使用以下接口，你也可以用成员令牌调用：
 - 插件列表和详情接口的返回中包含 `permission_status`，其中有 `compatibility_mode` 和 `pending_confirmation`。
 
 对应的 Application API 操作是 `plugin.permissions.get` 和 `plugin.permissions.update`。LangBot 的 MCP 服务提供 `get_plugin_permissions` 和 `revoke_plugin_permissions`；使用 API Key 认证的 MCP 客户端不能确认新的授权。
+
+会话推送链接：`bot.push_webhook.list` 仅向工作区助手提供不含凭据的元数据。创建、修改、轮换、测试和删除属于管理操作，不是可授予插件的权限。

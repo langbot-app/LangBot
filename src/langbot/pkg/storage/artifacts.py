@@ -7,6 +7,7 @@ import asyncio
 from dataclasses import replace
 import hashlib
 import json
+import mimetypes
 import posixpath
 import re
 import uuid
@@ -22,6 +23,9 @@ from ..entity.persistence.plugin import PluginSetting
 from ..entity.persistence.agent_run import AgentRun
 from ..entity.persistence.apikey import ApiKey
 from ..persistence.dialect import lock_rows_for_write, resolve_dialect_name
+from ..persistence.sqlite_artifact_blob import SQLITE_LARGE_UPLOAD_BYTES
+from ..utils.bounded_executor import run_blocking_atomic
+from .artifacts_upload import PreparedArtifactUpload
 
 MAX_ARTIFACT_BYTES = 10 * 1024 * 1024
 MAX_PLUGIN_ARTIFACT_BYTES = 256 * 1024
@@ -388,16 +392,26 @@ class ArtifactService:
             'expires_at': timestamp(row['expires_at']),
         }
 
+    async def prepare_upload(self, stream) -> bytes | PreparedArtifactUpload | None:
+        """Measure the completed multipart spool before opening any write transaction."""
+        if self.content.supports_streamed_artifacts():
+            return await run_blocking_atomic(PreparedArtifactUpload.from_stream, stream, MAX_ARTIFACT_BYTES)
+        return await asyncio.to_thread(stream.read, MAX_ARTIFACT_BYTES + 1)
+
     async def create(
         self,
         context,
         filename: str,
-        content: bytes,
+        content: bytes | PreparedArtifactUpload,
         mime_type: str = 'application/octet-stream',
         ttl_seconds: int = DEFAULT_TTL_SECONDS,
     ) -> dict:
         owner = await self._authorize(context, write=True, operation='artifact.create')
-        if owner[0] == 'plugin' and isinstance(content, bytes) and len(content) > MAX_PLUGIN_ARTIFACT_BYTES:
+        if (
+            owner[0] == 'plugin'
+            and isinstance(content, (bytes, PreparedArtifactUpload))
+            and len(content) > MAX_PLUGIN_ARTIFACT_BYTES
+        ):
             raise ArtifactError('artifact_too_large', 'Artifact exceeds the size limit.', 413)
         return await self._create_owned(context, owner, filename, content, mime_type, ttl_seconds)
 
@@ -418,19 +432,6 @@ class ArtifactService:
         if owner_type not in {'upload_image', 'upload_document'} or owner != expected_owner:
             raise PermissionDeniedError('Permission denied')
         storage = self.ap.storage_mgr
-        if not storage.persistent_content:
-            file_key = await storage.save_scoped(
-                context,
-                owner_type=owner_type,
-                owner=owner,
-                key=key,
-                value=value,
-            )
-            return {'artifact': None, 'file_key': file_key}
-        # Legacy aliases are still read through StorageMgr's configured bound. Never persist
-        # a successful upload that its compatibility handle cannot subsequently read.
-        if isinstance(value, bytes) and len(value) > min(storage._object_read_limit(), MAX_ARTIFACT_BYTES):
-            raise ArtifactError('artifact_too_large', 'Artifact exceeds the size limit.', 413)
         metadata_name = filename or key
         if isinstance(metadata_name, str) and len(metadata_name) > 255:
             # Legacy routes stored UUID keys and did not constrain display-name length.
@@ -442,6 +443,36 @@ class ArtifactService:
             if isinstance(metadata_name, str) and len(metadata_name) > 255:
                 # Legacy document extensions were unbounded too; MIME is stored separately.
                 metadata_name = 'upload-' + hashlib.sha256(metadata_name.encode('utf-8')).hexdigest()
+        if not storage.persistent_content:
+            file_key = await storage.save_scoped(
+                context,
+                owner_type=owner_type,
+                owner=owner,
+                key=key,
+                value=value,
+            )
+            if owner_type == 'upload_document' and not key.lower().endswith('.zip'):
+                # The opaque legacy key does not contain the uploaded name.
+                metadata_key = storage.scoped_object_key(
+                    context, owner_type=owner_type, owner=owner, key=file_key + '.name'
+                )
+                try:
+                    await storage.save_scoped(
+                        context,
+                        owner_type=owner_type,
+                        owner=owner,
+                        key=file_key + '.name',
+                        value=metadata_name.encode(),
+                    )
+                except BaseException:
+                    for object_key in (file_key, metadata_key):
+                        await storage.delete_scoped_object_key(context, object_key, expected_owner_type=owner_type)
+                    raise
+            return {'artifact': None, 'file_key': file_key}
+        # Legacy aliases are still read through StorageMgr's configured bound. Never persist
+        # a successful upload that its compatibility handle cannot subsequently read.
+        if isinstance(value, bytes) and len(value) > min(storage._object_read_limit(), MAX_ARTIFACT_BYTES):
+            raise ArtifactError('artifact_too_large', 'Artifact exceeds the size limit.', 413)
         file_key = storage.scoped_object_key(context, owner_type=owner_type, owner=owner, key=key)
         if len(file_key) > 255:
             raise ValueError('Invalid artifact reference')
@@ -472,6 +503,53 @@ class ArtifactService:
             )
             await uow.execute(sa.update(Artifact).where(*self._scope(context, row['id'])).values(expires_at=None))
             return {'artifact': self._public(await self._row(uow, context, row['id'], principal)), 'file_key': file_key}
+
+    async def artifact_for_document_upload(self, context: RequestContext, file_key: str, owner: str) -> dict:
+        """Resolve an already owner-checked upload for the knowledge file admission path."""
+        storage = self.ap.storage_mgr
+        if storage.persistent_content:
+            async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
+                artifact_id = (
+                    await uow.execute(
+                        sa.select(ArtifactReference.artifact_id).where(
+                            ArtifactReference.workspace_uuid == context.workspace_uuid,
+                            ArtifactReference.holder_type == 'legacy_alias',
+                            ArtifactReference.holder_id == file_key,
+                        )
+                    )
+                ).scalar_one_or_none()
+                if artifact_id is not None:
+                    principal = await self._authorize(context, write=True)
+                    return self._public(await self._row(uow, context, artifact_id, principal, public=True))
+        filename = posixpath.basename(file_key)
+        if not storage.persistent_content:
+            name_key = storage.scoped_object_key(
+                context, owner_type='upload_document', owner=owner, key=file_key + '.name'
+            )
+            if await storage.exists_scoped_object_key(context, name_key, expected_owner_type='upload_document'):
+                filename = (
+                    await storage.load_scoped_object_key(context, name_key, expected_owner_type='upload_document')
+                ).decode()
+        content = await storage.load_scoped_object_key(context, file_key, expected_owner_type='upload_document')
+        return await self.create(
+            context, filename, content, mimetypes.guess_type(filename)[0] or 'application/octet-stream'
+        )
+
+    async def consume_document_upload(self, context: RequestContext, file_key: str, owner: str) -> None:
+        storage = self.ap.storage_mgr
+        if storage.persistent_content:
+            await storage.delete_scoped_object_key(context, file_key, expected_owner_type='upload_document')
+            return
+        keys = [file_key]
+        if not file_key.lower().endswith('.zip'):
+            keys.append(
+                storage.scoped_object_key(context, owner_type='upload_document', owner=owner, key=file_key + '.name')
+            )
+        # Raw storage has no rollback. Wait for the document and its holder to commit.
+        async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid):
+            for key in keys:
+                if await storage.exists_scoped_object_key(context, key, expected_owner_type='upload_document'):
+                    self.content.delete_after_transaction(storage.storage_provider, key, committed=True)
 
     async def create_skill_resource(
         self,
@@ -700,11 +778,20 @@ class ArtifactService:
                 )
 
     async def create_run_output(self, context, filename, content, mime_type):
-        owner = 'run_output', await self._authorize_run(context)
+        owner = 'run_output', await self._authorize_run(context, output=True)
         return await self._create_owned(context, owner, filename, content, mime_type, DEFAULT_TTL_SECONDS)
 
+    async def authorize_output_delivery(self, context):
+        await self._authorize_run(context, output=True)
+
+    async def get_run_output_metadata(self, context, artifact_id):
+        """Revalidate the original output on an upload retry without loading its bytes."""
+        owner = 'run_output', await self._authorize_run(context, output=True)
+        async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
+            return self._public(await self._row(uow, context, artifact_id, owner, run_read=True))
+
     async def read_run_output(self, context, artifact_id, *, max_bytes=MAX_ARTIFACT_BYTES):
-        owner = 'run_output', await self._authorize_run(context)
+        owner = 'run_output', await self._authorize_run(context, output=True)
         return await self._read_owned(context, owner, artifact_id, max_bytes, run_read=True)
 
     async def commit_run_outputs(
@@ -724,10 +811,10 @@ class ArtifactService:
             else:
                 manager_context = await self.resolve_manager_context(context, manager_context)
             manager = await self._authorize(manager_context, write=True)
-            owner = 'run_output', await self._authorize_run(context)
+            owner = 'run_output', await self._authorize_run(context, output=True)
             # Authorize the whole batch before pinning; lock order prevents reversed-batch deadlocks.
             rows = await self._rows(uow, context, sorted(artifact_ids), owner, lock=True, run_read=True)
-            await self._require_run_lease(uow, context, owner[1])
+            await self._require_run_lease(uow, context, owner[1], output=True)
             for artifact_id, row in rows.items():
                 if row['manager_type'] is not None and (row['manager_type'], row['manager_id']) != manager:
                     raise ArtifactError('artifact_manager_conflict', 'Artifact has a different manager', 409)
@@ -770,21 +857,24 @@ class ArtifactService:
                     .values(manager_type=manager[0], manager_id=manager[1], expires_at=None)
                 )
             # The locked rows supply the response; a released publication must not be pinned again.
-            await self._require_run_lease(uow, context, owner[1])
+            await self._require_run_lease(uow, context, owner[1], output=True)
             return [
                 self._public(dict(rows[key], expires_at=None) if rows[key]['manager_type'] is None else rows[key])
                 for key in artifact_ids
             ]
 
-    async def _authorize_run(self, context):
+    async def _authorize_run(self, context, *, output=False):
         run_id = self._run_owner(context)[1]
         await self.content._validate(context)
         async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
-            await self._require_run_lease(uow, context, run_id)
+            await self._require_run_lease(uow, context, run_id, output=output)
         return run_id
 
-    async def _require_run_lease(self, uow, context, run_id):
-        if not (await uow.execute(sa.select(self._live_run(context.workspace_uuid, run_id)))).scalar_one():
+    async def _require_run_lease(self, uow, context, run_id, *, output=False):
+        lease = self._live_run(context.workspace_uuid, run_id)
+        if output:
+            lease = lease.where(AgentRun.cancel_requested_at.is_(None))
+        if not (await uow.execute(sa.select(lease))).scalar_one():
             raise ArtifactError('artifact_run_not_active', 'Artifact access requires an active run lease', 403)
 
     async def expire_run_outputs(self, context):
@@ -854,19 +944,27 @@ class ArtifactService:
             or not re.fullmatch(r'[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+', mime_type)
         ):
             raise ValueError('Invalid artifact MIME type')
-        if not isinstance(content, bytes):
+        if not isinstance(content, (bytes, PreparedArtifactUpload)):
             raise ValueError('Artifact content must be bytes')
         if len(content) > MAX_ARTIFACT_BYTES:
             raise ArtifactError('artifact_too_large', 'Artifact exceeds the size limit.', 413)
         if type(ttl_seconds) is not int or not 1 <= ttl_seconds <= MAX_TTL_SECONDS:
             raise ValueError('Artifact TTL must be between 1 and 604800 seconds')
         artifact_id = 'art_' + uuid.uuid4().hex
-        async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
+        manager = self.ap.persistence_mgr
+        if isinstance(content, PreparedArtifactUpload) and len(content) > SQLITE_LARGE_UPLOAD_BYTES:
+            transaction = manager.tenant_write_uow(context.workspace_uuid, operation='artifact.upload')
+        else:
+            transaction = manager.tenant_uow(context.workspace_uuid)
+        async with transaction as uow:
             content_ref = await self.content.put(
                 context, owner_type='artifact', owner=artifact_id, key=artifact_id, value=content
             )
             if owner[0] == 'run_output':
-                await self._require_run_lease(uow, context, owner[1])
+                await self._require_run_lease(uow, context, owner[1], output=True)
+            digest = (
+                content.digest if isinstance(content, PreparedArtifactUpload) else hashlib.sha256(content).hexdigest()
+            )
             await uow.execute(
                 sa.insert(Artifact).values(
                     id=artifact_id,
@@ -876,7 +974,7 @@ class ArtifactService:
                     name=filename,
                     mime_type=mime_type,
                     size=len(content),
-                    digest=hashlib.sha256(content).hexdigest(),
+                    digest=digest,
                     content_ref=content_ref,
                     expires_at=_now() + dt.timedelta(seconds=ttl_seconds),
                 )
@@ -930,7 +1028,7 @@ class ArtifactService:
                 business_holder=business_holder,
             )
             if business_holder is not None:
-                await self._require_business_file(uow, context, artifact_id, business_holder[1])
+                await self._require_business_file(uow, context, artifact_id, business_holder[1], business_holder[0])
             if row['size'] > max_bytes:
                 raise ArtifactError('artifact_too_large', 'Artifact exceeds the read size limit', 413)
             content_row = await self.content._row(uow, context.workspace_uuid, row['content_ref'])
@@ -994,11 +1092,15 @@ class ArtifactService:
     @staticmethod
     def _business_holder(holder_type, holder_id):
         # Internal KB adapter only; arbitrary caller-selected reference kinds are never accepted.
-        if holder_type != 'knowledge_file' or not isinstance(holder_id, str) or not 1 <= len(holder_id) <= 255:
+        if (
+            holder_type not in {'knowledge_file', 'knowledge_image'}
+            or not isinstance(holder_id, str)
+            or not 1 <= len(holder_id) <= 255
+        ):
             raise ValueError('Invalid artifact reference')
         return holder_type, holder_id
 
-    async def _require_business_file(self, uow, context, artifact_id, holder_id):
+    async def _require_business_file(self, uow, context, artifact_id, holder_id, holder_type):
         from ..entity.persistence.rag import File, KnowledgeBase
 
         row = (
@@ -1011,14 +1113,18 @@ class ArtifactService:
                 .where(
                     File.workspace_uuid == context.workspace_uuid,
                     File.uuid == holder_id,
-                    File.artifact_id == artifact_id,
+                    # Only the original is a column on File. An image is authorized
+                    # by its own exact (artifact, file) pin checked by _row on read.
+                    File.artifact_id == artifact_id
+                    if holder_type == 'knowledge_file'
+                    else KnowledgeBase.deleting.is_(False),
                 )
             )
         ).first()
         if row is None:
             raise FileNotFoundError('Resource not found')
 
-    async def bind_business(self, context, artifact_id, *, holder_type='knowledge_file', holder_id):
+    async def bind_business(self, context, artifact_id, *, holder_type='knowledge_file', holder_id, upload_key=None):
         """Pin an explicitly authorized source inside the KB file-creation transaction.
 
         The KB service authorizes the destination before calling this internal seam.
@@ -1026,12 +1132,22 @@ class ArtifactService:
         """
         self._business_holder(holder_type, holder_id)
         owner = await self._authorize(context, write=True)
-        require_permission(context, Permission.RESOURCE_VIEW)
+        if upload_key is None:
+            require_permission(context, Permission.RESOURCE_VIEW)
+        else:
+            # Legacy upload admission only takes the caller's own scoped file_id. The KB
+            # constructs the Artifact from that upload (or its ZIP member) server-side.
+            self.ap.storage_mgr.require_scoped_object_key(
+                context,
+                upload_key,
+                expected_owner_type='upload_document',
+                expected_owner=('account:' if owner[0] == 'account' else 'api-key:') + owner[1],
+            )
         async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
             row = await self._row(uow, context, artifact_id, owner, lock=True, public=True)
             if row['source_version_id'] is not None or row['owner_type'] not in {'account', 'api_key'}:
                 raise PermissionDeniedError('Permission denied')
-            await self._require_business_file(uow, context, artifact_id, holder_id)
+            await self._require_business_file(uow, context, artifact_id, holder_id, holder_type)
             pin = dict(
                 workspace_uuid=context.workspace_uuid,
                 artifact_id=artifact_id,
@@ -1043,8 +1159,10 @@ class ArtifactService:
             await uow.execute(sa.update(Artifact).where(*self._scope(context, artifact_id)).values(expires_at=None))
             return self._public(await self._row(uow, context, artifact_id, owner, public=True))
 
-    async def release_business(self, context, artifact_id, *, holder_type='knowledge_file', holder_id):
-        """Detach exactly one authorized KB holder in its deletion transaction, never delete bytes.
+    async def release_business(
+        self, context, artifact_id, *, holder_type='knowledge_file', holder_id, expire_upload=False
+    ):
+        """Detach exactly one authorized KB holder in the caller's transaction.
 
         Only the trusted KB service may call this after destination authorization. File deletion
         may already have happened in the same UoW, so the former File row is not required here.
@@ -1062,11 +1180,14 @@ class ArtifactService:
                 )
             )
             if removed.rowcount and not await self._has_references(uow, context, artifact_id, durable_only=True):
+                # Only consumed, otherwise unreferenced uploads may expire immediately.
+                # An independently supplied artifact keeps its ordinary release grace period.
+                expire_now = expire_upload and not await self._has_references(uow, context, artifact_id)
                 await uow.execute(
                     sa.update(Artifact)
                     .where(*self._scope(context, artifact_id))
                     .values(
-                        expires_at=_now() + dt.timedelta(seconds=DEFAULT_TTL_SECONDS),
+                        expires_at=_now() if expire_now else _now() + dt.timedelta(seconds=DEFAULT_TTL_SECONDS),
                     )
                 )
 
@@ -1081,7 +1202,7 @@ class ArtifactService:
         await self.content._validate(context)
         async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
             await self._row(uow, context, artifact_id, business_holder=holder)
-            await self._require_business_file(uow, context, artifact_id, holder_id)
+            await self._require_business_file(uow, context, artifact_id, holder_id, holder_type)
         return result
 
     def _references(self, context, artifact_id, *, durable_only=False):
@@ -1279,67 +1400,65 @@ class ArtifactService:
                 self.ap.logger.exception('Artifact collection failed; its tombstone is retained for retry')
         return collected
 
-    async def _delete_orphaned_external_content(self, context, content_ref: str, backend: str, locator: dict) -> bool:
+    @staticmethod
+    def _orphaned_external_content(workspace_uuid: str):
+        # Aliases and Skill versions can retain the bytes independently of an Artifact.
+        return sa.and_(
+            ContentObject.workspace_uuid == workspace_uuid,
+            ContentObject.owner_type == 'artifact',
+            ContentObject.backend != 'database',
+            *(
+                ~sa.exists().where(
+                    holder.workspace_uuid == ContentObject.workspace_uuid,
+                    holder.content_ref == ContentObject.ref,
+                )
+                for holder in (Artifact, ContentAlias, SkillVersion)
+            ),
+        )
+
+    async def _delete_orphaned_external_content(self, context, content_ref: str) -> bool:
+        # Use the committed state for both first attempts and retries. No transaction spans storage I/O.
+        orphan = self._orphaned_external_content(context.workspace_uuid) & (ContentObject.ref == content_ref)
+        async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
+            row = (
+                await uow.execute(sa.select(ContentObject.backend, ContentObject.locator).where(orphan))
+            ).one_or_none()
+        if row is None:
+            return False
         try:
-            external_provider, _ = await self.content._s3(backend, locator)
-            await external_provider.delete(locator['key'])
+            external_provider, _ = await self.content._s3(row.backend, row.locator)
+            await external_provider.delete(row.locator['key'])
         except Exception:
             self.ap.logger.exception('Artifact external object deletion failed; ContentObject retained for retry')
             return False
         async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
-            referenced = await uow.session.scalar(
-                sa.select(
-                    sa.exists().where(
-                        Artifact.workspace_uuid == context.workspace_uuid,
-                        Artifact.content_ref == content_ref,
-                    )
-                )
-            )
-            if referenced:
-                return False
-            await uow.execute(
-                sa.delete(ContentObject).where(
-                    ContentObject.workspace_uuid == context.workspace_uuid,
-                    ContentObject.ref == content_ref,
-                )
-            )
-        return True
+            result = await uow.execute(sa.delete(ContentObject).where(orphan))
+            return result.rowcount == 1
 
     async def _collect_orphaned_external_content(self, context, *, limit: int) -> int:
         async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
             orphans = (
                 (
                     await uow.execute(
-                        sa.select(ContentObject.ref, ContentObject.backend, ContentObject.locator)
-                        .where(
-                            ContentObject.workspace_uuid == context.workspace_uuid,
-                            ContentObject.owner_type == 'artifact',
-                            ContentObject.backend != 'database',
-                            sa.not_(
-                                sa.exists().where(
-                                    Artifact.workspace_uuid == ContentObject.workspace_uuid,
-                                    Artifact.content_ref == ContentObject.ref,
-                                )
-                            ),
-                        )
+                        sa.select(ContentObject.ref)
+                        .where(self._orphaned_external_content(context.workspace_uuid))
                         .order_by(ContentObject.ref)
                         .limit(limit)
                     )
                 )
-                .mappings()
+                .scalars()
                 .all()
             )
         swept = 0
-        for item in orphans:
+        for content_ref in orphans:
             try:
-                if await self._delete_orphaned_external_content(context, item['ref'], item['backend'], item['locator']):
+                if await self._delete_orphaned_external_content(context, content_ref):
                     swept += 1
             except Exception:
                 self.ap.logger.exception('Orphaned external content sweep failed; ContentObject retained for retry')
         return swept
 
     async def _collect_one(self, context, artifact_id):
-        pending_external: tuple[str, str, dict] | None = None
         async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
             try:
                 row = await self._row(uow, context, artifact_id, lock=True, live=False)
@@ -1369,9 +1488,6 @@ class ArtifactService:
                     )
                 )
                 return True
-            # Keep ContentObject persisted as a durable deletion queue entry until
-            # external storage deletion succeeds outside the DB transaction.
-            pending_external = (row['content_ref'], content['backend'], dict(content['locator']))
-        if pending_external is None:
-            return False
-        return await self._delete_orphaned_external_content(context, *pending_external)
+            # ContentObject retains the locator for retries after this transaction commits.
+            content_ref = row['content_ref']
+        return await self._delete_orphaned_external_content(context, content_ref)

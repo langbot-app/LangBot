@@ -17,7 +17,7 @@ Run from the repository root with the project Python environment (`.venv` / `uv 
 
 ## 2. Wiring a New Feature or Subsystem into Tests & CI Jobs
 
-Pick the smallest layers that exercise your changed boundary:
+Start with the [focused test map](../../tests/README.md#find-a-focused-test-for-a-change) and `python3 tools/ci_core_tests.py suggest --base origin/master` to find affected checks.
 
 | What your PR changes | Required tests | Required CI / harness wiring |
 | --- | --- | --- |
@@ -32,9 +32,10 @@ Pick the smallest layers that exercise your changed boundary:
 Every workflow touching Core/Runtime is checked automatically by `tools/tests/test_ci_{workflows,telemetry,selection}.py`:
 
 1. **Disable telemetry**: set `SPACE__DISABLE_TELEMETRY: 'true'` and `ANONYMIZED_TELEMETRY: 'False'` on service jobs.
+   For Compose jobs in `docker/`, set `COMPOSE_FILE: docker-compose.yaml:compose.ci.yaml` and check the rendered Core environment before startup as in `test-dev-image.yaml`. Runner variables alone do not reach the container.
 2. **Verify JUnit reports**: pass `--junitxml=<path>` to `pytest` and validate with `python tools/verify_junit.py <path>` (rejects empty/skipped-only runs).
 3. **Scan service logs**: run `uv run --no-sync python -m tools.runners.log_scan --input <logs> --allowlist tools/log_scan_allowlist.yaml` so silent tracebacks/5xx fail the job.
-4. **Keep `tools/` layers clean**: if your E2E test imports a file under `tools/`, add it to `E2E_IMPORTED_TOOLS` in `.github/actions/classify-test-changes/classify.py`, and keep `tools/base -> capabilities -> cases -> runners` strictly downward.
+4. **Keep `tools/` layers clean**: if your E2E test imports a file under `tools/`, add it to `E2E_TOOL_PATHS` in `.github/actions/classify-test-changes/classify.py`, and keep `tools/base -> capabilities -> cases -> runners` strictly downward.
 
 ## 3. Pre-PR Self-Check Commands
 

@@ -15,6 +15,12 @@
 - 非消息事件不伪造成用户文本消息。
 - 平台动作通过已授权的语义工具执行；结构化交互通过 `action.requested` 中的 `interaction.requested` 白名单执行。
 
+### 单 Agent 并发边界
+
+`config.max_concurrent_runs` 是 Agent 自身的整数设置。缺省值 0 保持原有行为，1–64 在单 Core 实例内按可信的 Workspace ID 和 Agent ID 共同限流。Bot、调试、引用已保存 Agent 的工作流和独立调度在创建 AgentBinding 时读取同一字段。AgentRunOrchestrator 在调用 Runner 前统一按到达顺序取号，释放、取消与超时均回收名额。设置变化由下一次到达的绑定带入，降低上限不会中断在途运行。
+
+排队期间 Core 已建立运行记录和会话。查询 `agent.runs.list` 或 `agent.runs.events` 可见 `queued` 和 `agent_concurrency_limit`。底层记录保留本地运行租约，避免外部 Runtime 认领。调试流通过不占用 Runner 事件序号的进度通知显示等待。该队列仅限制 Runner 调用，不限制调用前的资源准备，也不跨 Core 进程共享或持久化待执行内容。
+
 ## 2. 事件不是消息
 
 `message.received` 只是事件的一种。协议不应假设：一定有用户文本、一定有 conversation history、一定要返回一条聊天消息、actor 一定等于 sender、subject 一定等于当前消息。

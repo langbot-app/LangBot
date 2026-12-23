@@ -8,7 +8,9 @@ Local Agent 是 LangBot 官方的进程内运行器。它在 LangBot 插件进�
 
 ## SDK 兼容性
 
-LocalAgent 要求 `langbot-plugin>=0.7.18`，不设版本上限。插件包与项目声明保持一致；CI 每次安装 PyPI 最新稳定版 SDK，记录实际版本并验证契约和测试。`uv.lock` 保存最近一次解析结果，CI 会更新其中的 SDK 选择。
+此版本要求 `langbot-plugin>=0.7.37,<0.8`。请使用同一工作树的 Core、插件运行时和 SDK。版本不匹配时，运行时会在加载 Runner 前拒绝该插件包。CI 使用 `uv.lock` 和仓内 SDK 验证接口与行为。
+
+LocalAgent 通过 `ctx.get_scheduled_task()` 读取宿主核实过的任务，通过 `await ctx.get_prompt()` 获取本轮参考资料。后续工具循环复用这份上下文。
 
 ## 主要能力
 
@@ -29,7 +31,7 @@ LangBot 负责运行信封、资源授权与结果投递；Local Agent 负责 Ag
 
 1. 获取预处理后的有效提示词和授权的历史记录。
 2. 组装当前输入、历史、RAG 结果、技能提示和工具定义。
-3. 使用 Host token 计数 API 计算上下文预算；计数异常或超过 5 秒时，本轮文本输入使用保守本地估算并记录告警。媒体无法安全估算或固定输入超出预算时停止本轮。
+3. 使用 Host token 计数 API 计算上下文预算。单次计数最多等待 5 秒，合并两次计数最多 10 秒。对 `n` 条历史消息，Host 二分查找的总等待上限为 `5 * n.bit_length()` 秒，最多 11 步。所有等待均受运行截止时间限制。无法使用 `find_history_suffix` 时由 LocalAgent 自行查找，最终模型输入仍会校验。计数超时或异常时，本轮文本输入使用保守本地估算并记录告警。媒体无法安全估算或固定输入超出预算时停止本轮。
 4. 必要时生成或复用会话级压缩摘要。
 5. 调用模型并处理工具调用，直到得到最终回复或达到迭代上限。首轮回答既没有文本也没有工具调用时，视为空回复：先按顺序切换到下一个备用模型；没有备用模型时，运行以 `runner.empty_response` 失败，由流水线按异常处理设置回复用户，不再当作成功静默结束。工具执行后的空结束仍视为正常完成。
 6. 将流式增量、工具事件、状态更新和最终结果交给 LangBot 投递。
@@ -47,6 +49,7 @@ LangBot 负责运行信封、资源授权与结果投递；Local Agent 负责 Ag
 | `box-session-id-template` | `string` | 是 | `{launcher_type}_{launcher_id}` | 预设下拉选择共享范围，支持自定义插值模板 |
 | `advanced-settings` | `boolean` | 否 | `false` | 展开检索、工具、超时和上下文管理的高级参数；仅影响表单显示 |
 | `date-grounding` | `boolean` | 否 | `true` | 注入当前 UTC 日期，并提醒核实时效信息 |
+| `knowledge-tool-enabled` | `boolean` | 否 | `false` | 允许模型用 `knowledge` 工具主动补查已选且获授权的知识库。保留自动检索。支持段落阅读的 Core 和 SDK 可在全文库中按命中块阅读上下文，或按文档分页阅读。 |
 | `retrieval-top-k` | `integer` | 否 | `5` | 每个知识库请求的检索条数 |
 | `rerank-model` | `rerank-model-selector` | 否 | 空 | 可选重排模型 |
 | `rerank-top-k` | `integer` | 否 | `5` | 重排后保留的结果数 |
@@ -87,12 +90,12 @@ Local Agent 不按固定对话轮数截断历史，而是按最终 provider 消�
 ## 开发与测试
 
 ```bash
-uv sync --extra dev --upgrade-package langbot-plugin
+uv sync --locked --extra dev
 uv run --no-sync pytest -q
 uv run --no-sync ruff check .
 ```
 
-测试使用已发布的 SDK。若导入或契约检查失败，先核对实际安装版本和 PyPI 发布内容；不要用本地 SDK 源码替代发布包掩盖兼容问题。
+在本插件目录执行以上命令。`uv` 通过 `../../../sdk` 加载同一工作树的开发版 SDK。
 
 ## 文件交付
 
@@ -100,7 +103,7 @@ uv run --no-sync ruff check .
 
 清理警告不代表导出失败，不应因此重复交付。Core 接收后的平台发送失败会终止运行，避免重新生成或重发可能已经送达的文件。流式文字已发出时不会被撤回。
 
-最低 SDK 版本已包含显式路径导出 API。Core 和 Plugin Runtime 也须提供配套契约；缺少 `export_box_files(paths)` 时，插件会明确拒绝准备文件工具。
+本版本直接调用 SDK 的 `export_box_files(paths)`。请配套升级 Core 和插件运行时，并按本次运行的权限配置文件交付。
 
 ## 当前边界
 

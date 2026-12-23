@@ -16,7 +16,7 @@ from langbot.pkg.api.http.service.provider import ModelProviderService
 from langbot.pkg.entity.persistence.model import EmbeddingModel, LLMModel, ModelProvider, RerankModel
 from langbot.pkg.entity.persistence.pipeline import LegacyPipeline
 from langbot.pkg.entity.persistence.rag import KnowledgeBase
-from langbot.pkg.rag.knowledge.kbmgr import RAGManager
+from langbot.pkg.rag.knowledge.kbmgr import RAGManager, RuntimeKnowledgeBase
 from tests.integration.api.test_application_foundation import context, foundation  # noqa: F401
 
 
@@ -25,6 +25,7 @@ async def resources(foundation):  # noqa: F811 - pytest resolves the imported fi
     api, ap, engine = foundation
     runtime_provider = SimpleNamespace(provider_entity=SimpleNamespace(requester='test-requester'))
     ap.model_mgr = SimpleNamespace(
+        is_requester_available=lambda name: True,
         load_provider=AsyncMock(return_value=runtime_provider),
         cache_provider=AsyncMock(),
         reload_provider=AsyncMock(),
@@ -32,7 +33,7 @@ async def resources(foundation):  # noqa: F811 - pytest resolves the imported fi
         get_available_requester_manifest_by_name=lambda name: SimpleNamespace(
             spec={'support_type': ['llm', 'text-embedding', 'rerank']}
         ),
-        llm_model_dict={},
+        runtime_llm_models_for_workspace=AsyncMock(return_value={}),
     )
     for family in ('llm', 'embedding', 'rerank'):
         setattr(ap.model_mgr, f'load_{family}_model_with_provider', AsyncMock())
@@ -96,6 +97,10 @@ async def test_provider_models_sql_ownership_and_secret_round_trip(resources, fa
     with pytest.raises(ApplicationAPIException) as denied:
         await api.execute(f'model.{family}.get', reader, {'model_uuid': model, 'include_secret': True})
     assert denied.value.error.code == 'permission_denied'
+    manager = context(permissions={Permission.RESOURCE_VIEW, Permission.RESOURCE_MANAGE})
+    with pytest.raises(ApplicationAPIException) as denied:
+        await api.execute(f'model.{family}.get', manager, {'model_uuid': model, 'include_secret': True})
+    assert denied.value.error.code == 'permission_denied'
     for operation, payload in (
         (f'model.{family}.get', {'model_uuid': model}),
         (f'model.{family}.update', {'model_uuid': model, 'model_data': {'name': 'stolen'}}),
@@ -128,6 +133,17 @@ async def test_provider_models_sql_ownership_and_secret_round_trip(resources, fa
         assert (await connection.execute(sa.select(sa.func.count()).select_from(table))).scalar_one() == 1
     await api.execute(f'model.{family}.delete', context(), {'model_uuid': model})
     assert await api.execute(f'model.{family}.list', context(), {}) == []
+
+
+@pytest.mark.asyncio
+async def test_optional_model_defaults_and_missing_resource_have_distinct_results(resources):
+    api, ap, _ = resources
+    ap.instance_config.data['space'] = {'disable_models_service': True}
+    assert await api.execute('model.llm.starred.get', context(), {}) is None
+    assert await api.execute('model.llm.default.get', context(), {}) is None
+    with pytest.raises(ApplicationAPIException) as missing:
+        await api.execute('model.llm.get', context(), {'model_uuid': 'missing'})
+    assert missing.value.error.status_code == 404
 
 
 @pytest.mark.asyncio
@@ -194,12 +210,14 @@ async def test_knowledge_draft_crud_and_secret_projection_with_real_rag_manager(
                 'knowledge_engine_plugin_id': 'test/engine',
                 'defer_initialization': True,
                 'creation_settings': {'api_key': 'knowledge-secret'},
+                'retain_originals': True,
                 'workspace_uuid': 'workspace-b',
             }
         },
     )
     visible = await api.execute('knowledge.base.get', context(permissions={Permission.RESOURCE_VIEW}), {'kb_uuid': kb})
     assert visible['creation_settings']['api_key'] == '***'
+    assert visible['retain_originals'] is True
     assert visible['initialized'] is False
     await api.execute(
         'knowledge.base.update',
@@ -218,10 +236,71 @@ async def test_knowledge_draft_crud_and_secret_projection_with_real_rag_manager(
         row = (await connection.execute(sa.select(KnowledgeBase).where(KnowledgeBase.uuid == kb))).mappings().one()
         assert row['workspace_uuid'] == 'workspace-a'
         assert row['name'] == 'updated'
+        assert row['retain_originals'] is True
         assert row['creation_settings']['api_key'] == 'knowledge-secret'
     await api.execute('knowledge.base.delete', context(), {'kb_uuid': kb})
     async with engine.connect() as connection:
         assert (await connection.execute(sa.select(sa.func.count()).select_from(KnowledgeBase))).scalar_one() == 0
+
+
+@pytest.mark.asyncio
+async def test_knowledge_form_persists_metadata_during_create_initialize_and_update(resources, monkeypatch):
+    api, _, engine = resources
+    plugin_create = AsyncMock(side_effect=RuntimeError('initialization failed'))
+    monkeypatch.setattr(RuntimeKnowledgeBase, '_on_kb_create', plugin_create)
+    kb = await api.execute(
+        'knowledge.base.create',
+        context(),
+        {
+            'kb_data': {
+                'name': 'draft',
+                'emoji': '📋',
+                'knowledge_engine_plugin_id': 'test/engine',
+                'defer_initialization': True,
+            }
+        },
+    )
+
+    async def stored():
+        async with engine.connect() as connection:
+            row = (await connection.execute(sa.select(KnowledgeBase).where(KnowledgeBase.uuid == kb))).mappings().one()
+            return (
+                row['initialized'],
+                row['name'],
+                row['description'],
+                row['emoji'],
+                row['retrieval_settings'],
+                row['retain_originals'],
+            )
+
+    assert await stored() == (False, 'draft', '', '📋', {}, False)
+    payload = {
+        'kb_uuid': kb,
+        'kb_data': {
+            'initialize_engine': True,
+            'emoji': '🚀',
+            'name': 'ready',
+            'description': 'first',
+            'retrieval_settings': {'top_k': 3},
+            'retain_originals': True,
+        },
+    }
+    with pytest.raises(ApplicationAPIException):
+        await api.execute('knowledge.base.update', context(), payload)
+    assert await stored() == (False, 'draft', '', '📋', {}, False)
+    plugin_create.side_effect = None
+    await api.execute('knowledge.base.update', context(), payload)
+    assert await stored() == (True, 'ready', 'first', '🚀', {'top_k': 3}, True)
+
+    await api.execute(
+        'knowledge.base.update', context(), {'kb_uuid': kb, 'kb_data': {'emoji': '🎨', 'description': 'second'}}
+    )
+    assert await stored() == (True, 'ready', 'second', '🎨', {'top_k': 3}, True)
+    with pytest.raises(ApplicationAPIException):
+        await api.execute('knowledge.base.update', context(), {'kb_uuid': kb, 'kb_data': {'retain_originals': 'false'}})
+    assert (await stored())[-1] is True
+    await api.execute('knowledge.base.update', context(), {'kb_uuid': kb, 'kb_data': {'retain_originals': False}})
+    assert await stored() == (True, 'ready', 'second', '🎨', {'top_k': 3}, False)
 
 
 @pytest.mark.asyncio
@@ -291,6 +370,7 @@ async def test_knowledge_upload_returns_real_integer_task_id(resources, tmp_path
     from langbot.pkg.core.taskmgr import AsyncTaskManager
     from langbot.pkg.entity.persistence.rag import File
     from langbot.pkg.entity.persistence.workspace import Workspace, WorkspaceExecutionState
+    from langbot.pkg.storage.artifacts import ArtifactService
     from langbot.pkg.storage.mgr import StorageMgr
     from langbot.pkg.storage.providers import localstorage
 
@@ -328,6 +408,7 @@ async def test_knowledge_upload_returns_real_integer_task_id(resources, tmp_path
     ap.task_mgr = AsyncTaskManager(ap)
     monkeypatch.setattr(localstorage, 'LOCAL_STORAGE_PATH', str(tmp_path / 'uploads'))
     ap.storage_mgr = StorageMgr(ap)
+    ap.artifact_service = ArtifactService(ap)
     ap.storage_mgr.storage_provider = localstorage.LocalStorageProvider(ap)
     entered, release = asyncio.Event(), asyncio.Event()
 
@@ -351,9 +432,9 @@ async def test_knowledge_upload_returns_real_integer_task_id(resources, tmp_path
         with zipfile.ZipFile(buffer, 'w') as archive:
             archive.writestr('document.txt', content)
         content = buffer.getvalue()
-    upload = await ap.storage_mgr.save_scoped(
-        execution, owner_type='upload_document', owner='ingestion-test', key='document.' + extension, value=content
-    )
+    upload = (
+        await api.execute('file.document.upload', request, {'filename': 'document.' + extension, 'content': content})
+    )['file_id']
     try:
         task_id = await api.execute('knowledge.file.store', request, {'kb_uuid': kb_data['uuid'], 'file_id': upload})
         assert type(task_id) is int

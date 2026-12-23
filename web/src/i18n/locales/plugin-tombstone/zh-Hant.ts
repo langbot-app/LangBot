@@ -1,0 +1,38 @@
+export default {
+  status: '已因閒置解除安裝',
+  allPlugins: '全部已解除安裝的外掛',
+  policyTitle: '閒置 {{count}} 天後會自動解除安裝外掛',
+  policyDescription:
+    '如果工作區內所有機器人連續 {{count}} 天都沒有收到訊息，系統會停止並解除安裝本工作區的全部外掛。設定和資料都會保留，隨時可以重新安裝。',
+  policyEta: '按最近一次活躍時間計算，預計{{relative}}（{{time}}）清理。',
+  policyDue:
+    '工作區已達到閒置上限，如果在下次清理前仍沒有收到訊息，外掛將被解除安裝。',
+  paidPlansUnaffected: '付費方案不受此限制。',
+  upgradePlan: '升級訂閱方案',
+  summaryTitle: '{{count}} 個外掛因閒置已解除安裝',
+  summaryDescription:
+    '工作區連續 {{days}} 天沒有收到訊息。設定和資料都已保留，重新安裝即可繼續使用。',
+  restoreAll: '全部恢復',
+  restore: '重新安裝',
+  bannerTitle: '{{count}} 個外掛因閒置已自動解除安裝',
+  bannerDescription:
+    '工作區連續 {{days}} 天沒有收到訊息，系統於 {{time}} 停止並解除安裝了外掛，設定和資料都已保留。',
+  goRestore: '前往恢復',
+  dismiss: '關閉',
+  dismissFailed: '無法關閉提示',
+  detailDescription: '此外掛目前沒有執行，重新安裝後即可繼續使用。',
+  reasonLabel: '原因',
+  timeLabel: '解除安裝時間',
+  reasonIdle: '連續 {{count}} 天沒有收到訊息',
+  reasonIdleGeneric: '工作區長期閒置',
+  reasonOther: '由系統解除安裝',
+  dataKept: '設定、權限和儲存的資料都已保留，重新安裝後恢復原樣。',
+  docsUnavailable: '重新安裝外掛後即可查看文件。',
+  restoreTitle: '正在重新安裝 {{name}}',
+  restoreAllTitle: '正在重新安裝已解除安裝的外掛',
+  restoringStage: '正在準備執行環境',
+  restoreComplete: '外掛已重新安裝',
+  restoreCompleteDescription: '設定和資料已恢復，閒置計時從現在重新開始。',
+  restoreSuccess: '外掛已重新安裝',
+  restoreFailed: '重新安裝外掛失敗。',
+};

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import typing
 import inspect
 
@@ -16,6 +17,18 @@ from langbot_plugin.api.entities.builtin.command import context as command_conte
 from . import operators
 
 importutil.import_modules_in_pkg(operators)
+
+# The command name ends at its first whitespace, a newline or a tab included, as
+# the plugin command matcher reads it (str.split). Arguments keep the split on
+# single spaces, so "draw  cat" still has an empty argument.
+_COMMAND_NAME_END = re.compile(r'\r\n|\s')
+
+
+def _split_command_text(command_text: str) -> list[str]:
+    end = _COMMAND_NAME_END.search(command_text)
+    if end is None:
+        return [command_text]
+    return [command_text[: end.start()], *command_text[end.end() :].split(' ')]
 
 
 class CommandManager:
@@ -63,6 +76,8 @@ class CommandManager:
         operator_list: list[operator.CommandOperator],
         operator: operator.CommandOperator = None,
         bound_plugins: list[str] | None = None,
+        *,
+        runner_id: str | None = None,
     ) -> typing.AsyncGenerator[command_context.CommandReturn, None]:
         """执行命令"""
 
@@ -81,14 +96,24 @@ class CommandManager:
 
         command_list = await self.ap.plugin_connector.list_commands(bound_plugins)
 
-        for command in command_list:
-            if command.metadata.name == context.command:
-                self._apply_command_config(context, command)
-                async for ret in self.ap.plugin_connector.execute_command(context, bound_plugins):
-                    yield ret
-                break
-        else:
+        matches = [cmd for cmd in command_list if cmd.metadata.name == context.command]
+        # The Runtime dispatches by name to every bound plugin. A legacy pipeline
+        # call without an admitted runner must never reach a scoped handler.
+        if runner_id is not None or any(command_processor.command_runner_id(cmd) is not None for cmd in matches):
+            matches = [
+                cmd
+                for cmd in matches
+                if command_processor.command_runner_id(cmd) == runner_id
+                and runner_id != ''
+                and (bound_plugins is None or cmd.owner in bound_plugins)
+            ]
+            bound_plugins = [cmd.owner for cmd in matches]
+        if not matches:
             yield command_context.CommandReturn(error=command_errors.CommandNotFoundError(context.command))
+            return
+        self._apply_command_config(context, matches[0])
+        async for ret in self.ap.plugin_connector.execute_command(context, bound_plugins):
+            yield ret
 
     @staticmethod
     def _apply_command_config(context: command_context.ExecuteContext, command: typing.Any) -> None:
@@ -194,8 +219,8 @@ class CommandManager:
             full_command_text=full_command_text,
             command='',
             crt_command='',
-            params=command_text.split(' '),
-            crt_params=command_text.split(' '),
+            params=_split_command_text(command_text),
+            crt_params=_split_command_text(command_text),
             privilege=privilege,
         )
         if config and 'config' in command_context.ExecuteContext.model_fields:
@@ -209,9 +234,11 @@ class CommandManager:
         self,
         context: command_context.ExecuteContext,
         bound_plugins: list[str] | None = None,
+        *,
+        runner_id: str | None = None,
     ) -> typing.AsyncGenerator[command_context.CommandReturn, None]:
         """Execute a prepared command context."""
-        async for ret in self._execute(context, self.cmd_list, bound_plugins=bound_plugins):
+        async for ret in self._execute(context, self.cmd_list, bound_plugins=bound_plugins, runner_id=runner_id):
             yield ret
 
     async def execute(

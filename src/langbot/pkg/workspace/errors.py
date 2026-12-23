@@ -19,6 +19,12 @@ class WorkspaceLimitExceededError(WorkspaceError):
     code = 'edition_limit'
 
 
+class ExtensionLimitReachedError(ValueError):
+    """Raised when a Workspace already holds as many plugins and MCP servers as its plan allows."""
+
+    code = 'extension_limit'
+
+
 class WorkspaceOwnerAlreadyExistsError(WorkspaceError):
     """Raised when another account already owns the singleton workspace."""
 

@@ -11,6 +11,7 @@ from langbot.pkg.agent.runner.errors import RunnerNotFoundError
 from langbot.pkg.message_policy.manager import MessagePolicyManager
 from langbot.pkg.pipeline.controller import Controller
 from langbot.pkg.pipeline.pool import QueryPool
+from langbot.pkg.provider.session.sessionmgr import SessionManager
 
 
 def make_app():
@@ -281,7 +282,7 @@ async def test_unhandled_stop_uses_an_available_second_session_slot():
     app = make_app()
     app.query_pool = QueryPool()
     session = SimpleNamespace(_semaphore=asyncio.Semaphore(2))
-    app.sess_mgr.get_session = AsyncMock(return_value=session)
+    app.sess_mgr.get_scheduling_session = Mock(return_value=session)
     app.persistence_mgr = SimpleNamespace(mode=SimpleNamespace(value='oss'))
     app.workspace_service = SimpleNamespace(
         get_execution_binding=AsyncMock(
@@ -348,11 +349,59 @@ async def test_unhandled_stop_uses_an_available_second_session_slot():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('limit', ['max_entries_per_workspace', 'max_entries'])
+async def test_full_cache_schedules_cached_query_then_retries_head(limit):
+    from langbot_plugin.api.entities.builtin.provider.session import LauncherTypes
+
+    app = make_app()
+    app.instance_config.data = {
+        'concurrency': {'session': 2, 'pipeline': 3},
+        'system': {'session_retention': {limit: 1}},
+    }
+    pool = app.query_pool = QueryPool()
+    app.sess_mgr = SessionManager(app)
+    head, cached = make_query(1, 'p'), make_query(2, 'p')
+    for query in (head, cached):
+        query.launcher_type = LauncherTypes.PERSON
+        query.launcher_id = query.sender_id = str(query.query_id)
+    session = app.sess_mgr.get_scheduling_session(cached)
+    await session._semaphore.acquire()
+    pool.queries.extend([head, cached])
+    events = []
+
+    def dispatch(coro, *, name, **kwargs):
+        coro.close()
+        events.append(name)
+        if name == 'query-1':
+            raise asyncio.CancelledError
+
+    async def release_on_wait():
+        if 'wait' in events:
+            raise asyncio.CancelledError
+        events.append('wait')
+        session._semaphore.release()
+        session._semaphore.release()
+
+    app.task_mgr = SimpleNamespace(create_task=dispatch)
+    with (
+        patch.object(pool.condition, 'wait', side_effect=release_on_wait),
+        patch('langbot.pkg.pipeline.controller.asyncio.sleep', side_effect=asyncio.CancelledError),
+        pytest.raises(asyncio.CancelledError),
+    ):
+        await Controller(app).consumer()
+
+    assert events == ['query-2', 'wait', 'query-1']
+    assert pool.queries == []
+    assert app.sess_mgr.session_list == [app.sess_mgr.get_scheduling_session(head)]
+    app.logger.error.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_consumer_transfers_query_from_queue_to_running_task():
     app = make_app()
     app.query_pool = QueryPool()
     session = SimpleNamespace(_semaphore=asyncio.Semaphore(1))
-    app.sess_mgr.get_session = AsyncMock(return_value=session)
+    app.sess_mgr.get_scheduling_session = Mock(return_value=session)
     app.persistence_mgr = SimpleNamespace(mode=SimpleNamespace(value='oss'))
     app.workspace_service = SimpleNamespace(
         get_execution_binding=AsyncMock(
@@ -414,5 +463,6 @@ async def test_consumer_transfers_query_from_queue_to_running_task():
     assert app.query_pool.cached_queries == {}
     assert app.query_pool.active_query_count_by_workspace == {}
     assert session._semaphore._value == 1
+    app.sess_mgr.get_session.assert_not_awaited()
     assert controller.semaphore._value == 10
     app.logger.error.assert_not_called()

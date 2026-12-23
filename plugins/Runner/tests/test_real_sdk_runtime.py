@@ -28,8 +28,6 @@ PLUGINS = {
 
 
 def plugin_python(plugin):
-    # Coding payloads still pin b3. Verify their real RPC/dependencies there,
-    # while aggregate compatibility and the HTTP release use the b5 environment.
     return os.environ.get("CODING_RUNNER_TEST_PYTHON", sys.executable) if plugin in CODING_PLUGINS else sys.executable
 
 

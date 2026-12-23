@@ -20,6 +20,24 @@ CHECKED = '2026-12-02'
 
 # Notes are short facts in the UI languages the catalog carries; others fall back to en_US.
 _CATALOG: dict[str, dict] = {
+    'zalo': {
+        'level': 'limited',
+        'notes': [
+            {
+                'en_US': 'Use a Zalo chat ID. A QR-linked bot can only message its owner.',
+                'zh_Hans': '使用 Zalo 会话 ID 发送。扫码绑定的机器人只能向绑定人发送消息。',
+                'zh_Hant': '使用 Zalo 對話 ID 傳送。掃碼綁定的機器人只能傳訊給綁定者。',
+                'ja_JP': 'Zalo のチャット ID を指定します。QR で連携したボットの送信先は所有者のみです。',
+                'vi_VN': 'Dùng ID cuộc trò chuyện Zalo. Bot liên kết bằng mã QR chỉ gửi được tin nhắn cho chủ sở hữu.',
+                'ru_RU': 'Укажите ID чата Zalo. Бот, подключённый по QR-коду, может писать только владельцу.',
+                'es_ES': 'Usa el ID del chat de Zalo. Un bot vinculado por QR solo puede escribir a su propietario.',
+                'pt_BR': 'Use o ID da conversa do Zalo. Um bot vinculado por QR só envia mensagens ao proprietário.',
+                'th_TH': 'ใช้ ID แชท Zalo โดยบอทที่เชื่อมต่อด้วย QR จะส่งข้อความถึงเจ้าของได้เท่านั้น',
+            }
+        ],
+        'source': 'https://bot.zaloplatforms.com/',
+        'checked': '2026-12-14',
+    },
     'qqofficial': {
         'level': 'limited',
         'notes': [
@@ -33,6 +51,7 @@ _CATALOG: dict[str, dict] = {
                 'ru_RU': 'Отвечать на сообщение можно в течение 60 минут (до 4 в личных чатах, до 5 в группах).',
                 'th_TH': 'ตอบกลับข้อความได้ภายใน 60 นาที (สูงสุด 4 ข้อความในแชทส่วนตัว และ 5 ข้อความในกลุ่ม)',
                 'vi_VN': 'Được phép trả lời tin nhắn trong 60 phút (tối đa 4 tin trong chat riêng, 5 tin trong nhóm).',
+                'pt_BR': 'Respostas a uma mensagem são permitidas por 60 minutos (até 4 em chats privados, 5 em grupos).',
             },
             {
                 'en_US': 'Private chats: after that, at most one recall message per window within 30 days '
@@ -52,6 +71,7 @@ _CATALOG: dict[str, dict] = {
                 'vi_VN': 'Chat riêng: sau đó, tối đa một tin nhắn nhắc quay lại cho mỗi khung thời gian '
                 'trong vòng 30 ngày kể từ tin nhắn cuối của người dùng; người dùng có thể tắt tin '
                 'nhắn chủ động.',
+                'pt_BR': 'Chats privados: depois disso, no máximo uma mensagem de retorno por janela, em até 30 dias após a última mensagem do usuário; o usuário pode desativar mensagens proativas.',
             },
             {
                 'en_US': 'Groups: up to 20 per minute and 1,000 per day per group. Tencent has been tightening '
@@ -68,6 +88,7 @@ _CATALOG: dict[str, dict] = {
                 'เข้มงวดกับข้อความเชิงรุกมากขึ้นเรื่อย ๆ โปรดทดสอบกับบอทของคุณเอง',
                 'vi_VN': 'Nhóm: tối đa 20 tin mỗi phút và 1000 tin mỗi ngày cho mỗi nhóm. Tencent liên tục '
                 'siết chặt tin nhắn chủ động; hãy thử với bot của chính bạn.',
+                'pt_BR': 'Grupos: até 20 por minuto e 1.000 por dia por grupo. A Tencent vem restringindo mensagens proativas; teste com o seu próprio bot.',
             },
         ],
         'source': 'https://bot.q.qq.com/wiki/develop/api-v2/server-inter/message/overview.html',
@@ -92,6 +113,7 @@ _CATALOG: dict[str, dict] = {
                 'หรือสูงสุด 3 ข้อความภายใน 1 นาทีหลังการกดเมนู การติดตาม หรือการสแกน QR',
                 'vi_VN': 'Tin nhắn chăm sóc khách hàng: tối đa 5 tin trong 48 giờ sau tin nhắn của người '
                 'dùng, hoặc 3 tin trong 1 phút sau khi nhấp menu, theo dõi hoặc quét mã QR.',
+                'pt_BR': 'Mensagens de atendimento: até 5 em 48 horas após a mensagem do usuário, ou 3 em 1 minuto após um clique no menu, um follow ou a leitura de um QR code.',
             },
             {
                 'en_US': 'Outside that window only certified service accounts can send template messages '
@@ -108,6 +130,7 @@ _CATALOG: dict[str, dict] = {
                 'th_TH': 'นอกช่วงเวลานั้น เฉพาะบัญชีบริการที่ผ่านการรับรองเท่านั้นที่ส่งข้อความเทมเพลตหรือการแจ้งเตือนการสมัครรับที่ผู้ใช้ยินยอมได้',
                 'vi_VN': 'Ngoài khoảng thời gian đó, chỉ tài khoản dịch vụ đã xác minh mới có thể gửi tin '
                 'nhắn mẫu hoặc thông báo đăng ký mà người dùng đã đồng ý.',
+                'pt_BR': 'Fora dessa janela, só contas de serviço certificadas podem enviar mensagens de modelo ou avisos de assinatura que o usuário aceitou.',
             },
         ],
         'source': 'https://developers.weixin.qq.com/doc/service/api/customer/message/api_sendcustommessage.html',
@@ -129,6 +152,7 @@ _CATALOG: dict[str, dict] = {
                 'ข้อความต่อชั่วโมงถึงสมาชิกคนเดียวกัน ข้อความที่เกินจะถูกทิ้ง',
                 'vi_VN': 'Thành viên trong phạm vi hiển thị của ứng dụng: tối đa 30 tin mỗi phút và 1000 '
                 'tin mỗi giờ cho cùng một thành viên; tin vượt mức sẽ bị bỏ.',
+                'pt_BR': 'Membros no escopo de visibilidade do app: até 30 por minuto e 1.000 por hora para o mesmo membro; mensagens excedentes são descartadas.',
             },
             {
                 'en_US': 'Per app per day: licensed seats × 200 recipients.',
@@ -139,6 +163,7 @@ _CATALOG: dict[str, dict] = {
                 'ru_RU': 'На приложение в сутки: число лицензированных мест × 200 получателей.',
                 'th_TH': 'ต่อแอปต่อวัน: จำนวนที่นั่งที่มีใบอนุญาต × 200 ผู้รับ',
                 'vi_VN': 'Mỗi ứng dụng mỗi ngày: số chỗ được cấp phép × 200 người nhận.',
+                'pt_BR': 'Por app por dia: licenças contratadas × 200 destinatários.',
             },
         ],
         'source': 'https://developer.work.weixin.qq.com/document/path/90236',
@@ -156,6 +181,7 @@ _CATALOG: dict[str, dict] = {
                 'ru_RU': 'Только в режиме долгого соединения и только в диалоги, где пользователь уже писал боту.',
                 'th_TH': 'ใช้ได้เฉพาะโหมดการเชื่อมต่อแบบยาว และส่งได้เฉพาะการสนทนาที่ผู้ใช้เคยส่งข้อความถึงบอทแล้ว',
                 'vi_VN': 'Chỉ ở chế độ kết nối dài, và chỉ gửi đến các cuộc trò chuyện mà người dùng đã nhắn cho bot.',
+                'pt_BR': 'Somente no modo de conexão longa e para conversas em que o usuário já escreveu para o bot.',
             },
             {
                 'en_US': 'Up to 30 per minute and 1,000 per hour per conversation, shared with replies.',
@@ -167,6 +193,7 @@ _CATALOG: dict[str, dict] = {
                 'th_TH': 'สูงสุด 30 ข้อความต่อนาทีและ 1000 ข้อความต่อชั่วโมงต่อการสนทนา ใช้ร่วมกับการตอบกลับ',
                 'vi_VN': 'Tối đa 30 tin mỗi phút và 1000 tin mỗi giờ cho mỗi cuộc trò chuyện, dùng chung '
                 'với tin trả lời.',
+                'pt_BR': 'Até 30 por minuto e 1.000 por hora por conversa, limite compartilhado com as respostas.',
             },
         ],
         'source': 'https://developer.work.weixin.qq.com/document/path/101463',
@@ -183,6 +210,7 @@ _CATALOG: dict[str, dict] = {
                 'ru_RU': 'Только в течение 48 часов после последнего сообщения клиента, не более 5 сообщений.',
                 'th_TH': 'ส่งได้เฉพาะภายใน 48 ชั่วโมงหลังข้อความล่าสุดของลูกค้า สูงสุด 5 ข้อความ',
                 'vi_VN': 'Chỉ trong 48 giờ sau tin nhắn cuối của khách hàng, tối đa 5 tin.',
+                'pt_BR': 'Somente em até 48 horas após a última mensagem do cliente, no máximo 5 mensagens.',
             },
         ],
         'source': 'https://developer.work.weixin.qq.com/document/path/94677',
@@ -202,6 +230,7 @@ _CATALOG: dict[str, dict] = {
                 'th_TH': 'ผู้ใช้ภายในขอบเขตที่แอปใช้งานได้ ในกลุ่มบอทต้องเป็นสมาชิกที่ได้รับอนุญาตให้พูด',
                 'vi_VN': 'Người dùng trong phạm vi khả dụng của ứng dụng; trong nhóm, bot phải là thành '
                 'viên được phép nhắn tin.',
+                'pt_BR': 'Usuários dentro da disponibilidade do app; em grupos, o bot precisa ser um membro com permissão para falar.',
             },
             {
                 'en_US': 'Up to 5 per second per user and per group.',
@@ -212,6 +241,7 @@ _CATALOG: dict[str, dict] = {
                 'ru_RU': 'До 5 в секунду на пользователя и на группу.',
                 'th_TH': 'สูงสุด 5 ข้อความต่อวินาทีต่อผู้ใช้และต่อกลุ่ม',
                 'vi_VN': 'Tối đa 5 tin mỗi giây cho mỗi người dùng và mỗi nhóm.',
+                'pt_BR': 'Até 5 por segundo por usuário e por grupo.',
             },
         ],
         'source': 'https://open.feishu.cn/document/server-docs/im-v1/message/create',
@@ -228,6 +258,7 @@ _CATALOG: dict[str, dict] = {
                 'ru_RU': 'Бот должен быть установлен в организации с включёнными личными сообщениями.',
                 'th_TH': 'ต้องติดตั้งบอทในองค์กรและเปิดใช้งานข้อความแบบตัวต่อตัว',
                 'vi_VN': 'Bot phải được cài đặt trong tổ chức và bật tin nhắn một-một.',
+                'pt_BR': 'O bot precisa estar instalado na organização com mensagens individuais ativadas.',
             },
             {
                 'en_US': 'Group webhook robots: up to 20 per minute, then throttled for 10 minutes.',
@@ -238,6 +269,7 @@ _CATALOG: dict[str, dict] = {
                 'ru_RU': 'Webhook-роботы групп: до 20 в минуту, затем ограничение на 10 минут.',
                 'th_TH': 'หุ่นยนต์ Webhook ของกลุ่ม: สูงสุด 20 ข้อความต่อนาที หลังจากนั้นจะถูกจำกัดเป็นเวลา 10 นาที',
                 'vi_VN': 'Robot webhook của nhóm: tối đa 20 tin mỗi phút, sau đó bị giới hạn trong 10 phút.',
+                'pt_BR': 'Robôs de webhook de grupo: até 20 por minuto; depois disso, ficam limitados por 10 minutos.',
             },
         ],
         'source': 'https://open.dingtalk.com/document/orgapp/custom-robots-send-group-messages',
@@ -256,6 +288,7 @@ _CATALOG: dict[str, dict] = {
                 'тогда бот сможет писать.',
                 'th_TH': 'ผู้ใช้ต้องเริ่มบอทหรือเพิ่มบอทเข้ากลุ่มก่อน บอทจึงจะส่งข้อความได้',
                 'vi_VN': 'Người dùng phải khởi động bot hoặc thêm bot vào nhóm trước thì bot mới có thể nhắn tin.',
+                'pt_BR': 'O usuário precisa ter iniciado o bot, ou adicionado o bot ao grupo, antes que ele possa escrever.',
             },
             {
                 'en_US': 'About 1 message per second per chat, 20 per minute per group, 30 per second in total.',
@@ -268,6 +301,7 @@ _CATALOG: dict[str, dict] = {
                 'th_TH': 'ประมาณ 1 ข้อความต่อวินาทีต่อแชท 20 ข้อความต่อนาทีต่อกลุ่ม และรวม 30 ข้อความต่อวินาที',
                 'vi_VN': 'Khoảng 1 tin mỗi giây cho mỗi cuộc chat, 20 tin mỗi phút cho mỗi nhóm và tổng '
                 'cộng 30 tin mỗi giây.',
+                'pt_BR': 'Cerca de 1 mensagem por segundo por chat, 20 por minuto por grupo e 30 por segundo no total.',
             },
         ],
         'source': 'https://core.telegram.org/bots/faq',
@@ -286,6 +320,7 @@ _CATALOG: dict[str, dict] = {
                 'пользователь их не принимает.',
                 'th_TH': 'ช่องที่บอทโพสต์ได้ ข้อความส่วนตัวจะล้มเหลวหากผู้ใช้ไม่รับ',
                 'vi_VN': 'Các kênh mà bot có thể đăng; tin nhắn trực tiếp sẽ thất bại khi người dùng không chấp nhận.',
+                'pt_BR': 'Canais em que o bot pode publicar; mensagens diretas falham quando o usuário não as aceita.',
             },
             {
                 'en_US': 'Up to 50 requests per second per bot; per-channel limits come with each response.',
@@ -298,6 +333,7 @@ _CATALOG: dict[str, dict] = {
                 'th_TH': 'สูงสุด 50 คำขอต่อวินาทีต่อบอท ขีดจำกัดต่อช่องจะแนบมากับแต่ละการตอบกลับ',
                 'vi_VN': 'Tối đa 50 yêu cầu mỗi giây cho mỗi bot; giới hạn theo từng kênh được trả về cùng '
                 'mỗi phản hồi.',
+                'pt_BR': 'Até 50 requisições por segundo por bot; os limites por canal vêm em cada resposta.',
             },
         ],
         'source': 'https://docs.discord.com/developers/topics/rate-limits',
@@ -314,6 +350,7 @@ _CATALOG: dict[str, dict] = {
                 'ru_RU': 'Бот должен быть в канале; примерно 1 сообщение в секунду на канал.',
                 'th_TH': 'บอทต้องอยู่ในช่อง ประมาณ 1 ข้อความต่อวินาทีต่อช่อง',
                 'vi_VN': 'Bot phải ở trong kênh; khoảng 1 tin mỗi giây cho mỗi kênh.',
+                'pt_BR': 'O bot precisa estar no canal; cerca de 1 mensagem por segundo por canal.',
             },
         ],
         'source': 'https://docs.slack.dev/reference/methods/chat.postMessage',
@@ -330,6 +367,7 @@ _CATALOG: dict[str, dict] = {
                 'ru_RU': 'Только пользователям, которые добавили аккаунт в друзья и не заблокировали его.',
                 'th_TH': 'ส่งได้เฉพาะผู้ใช้ที่เพิ่มบัญชีเป็นเพื่อนและไม่ได้บล็อก',
                 'vi_VN': 'Chỉ gửi cho người dùng đã thêm tài khoản làm bạn và chưa chặn.',
+                'pt_BR': 'Somente para usuários que adicionaram a conta como amiga e não a bloquearam.',
             },
             {
                 'en_US': 'Push messages use the monthly quota of your LINE plan (Japan free plan: 200 per month); '
@@ -345,9 +383,48 @@ _CATALOG: dict[str, dict] = {
                 'ข้อความต่อเดือน) การตอบกลับไม่เสียค่าใช้จ่าย',
                 'vi_VN': 'Tin nhắn push dùng hạn mức hằng tháng của gói LINE của bạn (gói miễn phí tại '
                 'Nhật: 200 tin mỗi tháng); tin trả lời miễn phí.',
+                'pt_BR': 'Mensagens push consomem a cota mensal do seu plano LINE (plano gratuito no Japão: 200 por mês); respostas são gratuitas.',
             },
         ],
         'source': 'https://developers.line.biz/en/docs/messaging-api/pricing/',
+    },
+    'whatsapp': {
+        'level': 'limited',
+        'notes': [
+            {
+                'en_US': 'Free-form replies are only allowed inside the 24-hour customer service window, '
+                'which opens with every message the user sends.',
+                'zh_Hans': '只能在 24 小时客服窗口内发送自由消息；用户每发来一条消息，窗口都会重新计时。',
+                'zh_Hant': '只能在 24 小時客服視窗內傳送自由訊息；使用者每傳來一則訊息，視窗都會重新計時。',
+                'ja_JP': '自由形式の返信は 24 時間のカスタマーサービスウィンドウ内でのみ可能です。'
+                'ユーザーがメッセージを送るたびにウィンドウは再開します。',
+                'es_ES': 'Las respuestas de formato libre solo se permiten dentro de la ventana de servicio '
+                'al cliente de 24 horas, que se abre con cada mensaje del usuario.',
+                'ru_RU': 'Сообщения в свободной форме разрешены только в 24-часовом окне обслуживания '
+                'клиентов, которое открывается каждым сообщением пользователя.',
+                'th_TH': 'ข้อความแบบอิสระส่งได้เฉพาะภายในหน้าต่างบริการลูกค้า 24 ชั่วโมง ซึ่งเปิดใหม่ทุกครั้งที่ผู้ใช้ส่งข้อความ',
+                'vi_VN': 'Tin nhắn tự do chỉ được gửi trong cửa sổ chăm sóc khách hàng 24 giờ, '
+                'mở lại mỗi khi người dùng gửi tin nhắn.',
+                'pt_BR': 'Respostas livres só são permitidas dentro da janela de atendimento de 24 horas, que reabre a cada mensagem enviada pelo usuário.',
+            },
+            {
+                'en_US': 'Outside that window only approved template messages can be sent; '
+                'a free-form message can never start a conversation.',
+                'zh_Hans': '窗口之外只能发送已审核通过的模板消息；自由消息不能用来发起对话。',
+                'zh_Hant': '視窗之外只能傳送已審核通過的範本訊息；自由訊息不能用來發起對話。',
+                'ja_JP': 'ウィンドウ外では承認済みテンプレートメッセージのみ送信でき、'
+                '自由形式のメッセージで会話を開始することはできません。',
+                'es_ES': 'Fuera de esa ventana solo se pueden enviar plantillas aprobadas; '
+                'un mensaje de formato libre nunca puede iniciar una conversación.',
+                'ru_RU': 'Вне окна можно отправлять только одобренные шаблонные сообщения; '
+                'сообщение в свободной форме не может начать диалог.',
+                'th_TH': 'นอกหน้าต่างนั้นส่งได้เฉพาะข้อความเทมเพลตที่อนุมัติแล้ว ข้อความแบบอิสระไม่สามารถเริ่มการสนทนาได้',
+                'vi_VN': 'Ngoài cửa sổ đó chỉ có thể gửi tin nhắn mẫu đã được phê duyệt; '
+                'tin nhắn tự do không thể mở đầu cuộc trò chuyện.',
+                'pt_BR': 'Fora dessa janela só é possível enviar mensagens de modelo aprovadas; uma mensagem livre nunca pode iniciar uma conversa.',
+            },
+        ],
+        'source': 'https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing/non-template-messages.md',
     },
     'kook': {
         'level': 'yes',
@@ -362,6 +439,7 @@ _CATALOG: dict[str, dict] = {
                 'th_TH': 'สูงสุด 10000 ข้อความต่อวันต่อบัญชีนักพัฒนา รวมทุกบอทของบัญชีนั้น',
                 'vi_VN': 'Tối đa 10000 tin mỗi ngày cho mỗi tài khoản nhà phát triển, tính chung cho tất '
                 'cả bot của tài khoản đó.',
+                'pt_BR': 'Até 10.000 mensagens por dia por conta de desenvolvedor, somando todos os seus bots.',
             },
         ],
         'source': 'https://developer.kookapp.cn/doc/rate-limit',
@@ -382,6 +460,7 @@ _CATALOG: dict[str, dict] = {
                 'th_TH': 'ไคลเอนต์ที่ไม่เป็นทางการ: ไม่มีขีดจำกัดที่เผยแพร่ แต่การส่งข้อความเชิงรุกบ่อยครั้งเสี่ยงให้บัญชี QQ ถูกจำกัด',
                 'vi_VN': 'Ứng dụng khách không chính thức: không có giới hạn được công bố, nhưng gửi tin '
                 'nhắn chủ động thường xuyên có nguy cơ khiến tài khoản QQ bị hạn chế.',
+                'pt_BR': 'Cliente não oficial: não há limites publicados, mas mensagens proativas frequentes podem levar a restrições na conta do QQ.',
             },
         ],
         'source': None,
@@ -399,6 +478,7 @@ _CATALOG: dict[str, dict] = {
                 'ru_RU': 'Неофициальный протокол: проактивные сообщения могут привести к ограничениям аккаунта WeChat.',
                 'th_TH': 'โปรโตคอลที่ไม่เป็นทางการ: การส่งข้อความเชิงรุกเสี่ยงให้บัญชี WeChat ถูกจำกัด',
                 'vi_VN': 'Giao thức không chính thức: tin nhắn chủ động có nguy cơ khiến tài khoản WeChat bị hạn chế.',
+                'pt_BR': 'Protocolo não oficial: mensagens proativas podem levar a restrições na conta do WeChat.',
             },
         ],
         'source': None,
@@ -415,6 +495,7 @@ _CATALOG: dict[str, dict] = {
                 'ru_RU': 'Действуют правила платформы, которая стоит за сервером Satori.',
                 'th_TH': 'เป็นไปตามกฎของแพลตฟอร์มที่อยู่เบื้องหลังเซิร์ฟเวอร์ Satori',
                 'vi_VN': 'Tuân theo quy tắc của nền tảng đứng sau máy chủ Satori.',
+                'pt_BR': 'Segue as regras da plataforma por trás do servidor Satori.',
             },
         ],
         'source': 'https://satori.js.org/en-US/advanced/passive.html',
@@ -436,6 +517,7 @@ _CATALOG: dict[str, dict] = {
                 'ประมาณ 1 ข้อความทุก 5 วินาที ส่งต่อเนื่องได้ 10 ข้อความ)',
                 'vi_VN': 'Các phòng mà bot đã tham gia; Homeserver giới hạn tần suất (mặc định của '
                 'Synapse: khoảng một tin mỗi 5 giây, cho phép bùng phát 10 tin).',
+                'pt_BR': 'Salas em que o bot entrou; o homeserver limita a frequência (padrão do Synapse: cerca de uma mensagem a cada 5 segundos, rajadas de 10).',
             },
         ],
         'source': 'https://element-hq.github.io/synapse/latest/usage/configuration/config_documentation.html',
@@ -454,6 +536,7 @@ _CATALOG: dict[str, dict] = {
                 'запросов в секунду.',
                 'th_TH': 'การจำกัดอัตราของเซิร์ฟเวอร์ปิดอยู่โดยค่าเริ่มต้น เมื่อเปิดใช้งานคือ 10 คำขอต่อวินาที',
                 'vi_VN': 'Giới hạn tần suất của máy chủ mặc định tắt; khi bật là 10 yêu cầu mỗi giây.',
+                'pt_BR': 'A limitação de taxa do servidor vem desativada por padrão; quando ativada, 10 requisições por segundo.',
             },
         ],
         'source': 'https://docs.mattermost.com/administration-guide/configure/rate-limiting-configuration-settings.html',
@@ -470,6 +553,7 @@ _CATALOG: dict[str, dict] = {
                 'ru_RU': 'Отправляется на ваш callback URL; ограничений платформы нет.',
                 'th_TH': 'ส่งไปยัง Callback URL ของคุณ ไม่มีขีดจำกัดจากแพลตฟอร์ม',
                 'vi_VN': 'Được gửi đến URL callback của bạn; không có giới hạn từ nền tảng.',
+                'pt_BR': 'Enviado para a sua URL de callback; sem limites de plataforma.',
             },
         ],
         'source': None,
@@ -486,6 +570,7 @@ _CATALOG: dict[str, dict] = {
                 'ru_RU': 'Доходит только до посетителей, у которых в этот момент открыта страница чата.',
                 'th_TH': 'ส่งถึงเฉพาะผู้เข้าชมที่เปิดหน้าแชทอยู่ในขณะนั้น',
                 'vi_VN': 'Chỉ đến được những khách truy cập đang mở trang chat vào lúc đó.',
+                'pt_BR': 'Só chega a visitantes que estão com a página de chat aberta naquele momento.',
             },
         ],
         'source': None,
@@ -526,7 +611,7 @@ def proactive_info(adapter: str | None) -> dict:
         'level': entry['level'],
         'notes': [dict(note) for note in entry['notes']],
         'source': entry['source'],
-        'checked': CHECKED,
+        'checked': entry.get('checked', CHECKED),
     }
 
 

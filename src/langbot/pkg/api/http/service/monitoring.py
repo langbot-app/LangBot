@@ -212,6 +212,30 @@ class MonitoringService(ExecutionDetailsMixin):
     def _summary_writer(self):
         return SessionSummaryWriter(self.ap.persistence_mgr.get_db_engine())
 
+    async def initialize_session_summaries(self, workspace: str) -> None:
+        """Only OSS can repair history at startup before any writers start."""
+        from ....persistence.mgr import PersistenceMode
+        from ....persistence.session_summary_backfill import (
+            SessionSummaryBackfill,
+            initialization_pending,
+            require_initialized,
+        )
+
+        persistence = self.ap.persistence_mgr
+        async with self._summary_session(workspace) as session:
+            if persistence.mode != PersistenceMode.OSS_COMPAT:
+                await require_initialized(session, workspace)
+                return
+            if not await initialization_pending(session, workspace):
+                return
+
+        backfill = SessionSummaryBackfill(
+            functools.partial(self._summary_session, write=True), persistence.get_db_engine()
+        )
+        self.ap.logger.info(f'Initializing session summaries for Workspace {workspace} before starting services.')
+        await backfill.run(workspace)
+        self.ap.logger.info(f'Session summaries for Workspace {workspace} initialized; continuing startup.')
+
     @asynccontextmanager
     async def _summary_write_session(self, workspace: str, operation='monitoring.summary'):
         from ....persistence.session_summary_backfill import require_initialized
@@ -1260,7 +1284,10 @@ class MonitoringService(ExecutionDetailsMixin):
                 MonitoringMessage.role != 'assistant',
                 sqlalchemy.and_(
                     MonitoringMessage.parent_message_id.is_(None),
-                    sqlalchemy.func.coalesce(MonitoringMessage.handled_by, '').like('plugin:%'),
+                    sqlalchemy.or_(
+                        sqlalchemy.func.coalesce(MonitoringMessage.handled_by, '').like('plugin:%'),
+                        MonitoringMessage.handled_by == 'push_webhook',
+                    ),
                 ),
             ),
             # A message a workflow handled is listed as that workflow's run.
@@ -2762,6 +2789,25 @@ class MonitoringService(ExecutionDetailsMixin):
         for target in (conversation, *member_conversations):
             await reset_runner_context(self.ap.persistence_mgr, workspace, bot_id, target)
         return {'reset': True, 'session_id': session_id}
+
+    async def get_session_candidates(
+        self,
+        context: TenantContext,
+        bot_ids: list[str] | None = None,
+        q: str = '',
+        types: list[str] | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> dict:
+        workspace = require_workspace_uuid(context)
+        if not 1 <= limit <= 200 or offset < 0:
+            raise ValueError('Expected limit between 1 and 200 and non-negative offset')
+        if any(kind not in ('person', 'group') for kind in types or []):
+            raise ValueError('Expected person or group in types')
+        candidates, total = await self._session_list.list_candidates(
+            workspace, bot_ids or [], q, types or [], limit, offset
+        )
+        return {'candidates': candidates, 'total': total, 'limit': limit, 'offset': offset}
 
     async def get_sessions(
         self,

@@ -1,6 +1,6 @@
 # ExecutionAPI 操作一览与作用域说明
 
-LangBot Core 通过统一的 `ExecutionAPI` facade 暴露 83 项核心业务能力。插件与 Agent Runner 可以通过统一的授权契约与 SDK 入口调用这些能力。
+LangBot Core 通过统一的 `ExecutionAPI` facade 暴露 85 项核心业务能力。插件与 Agent Runner 可以通过统一的授权契约与 SDK 入口调用这些能力。
 
 ## 作用域（Scopes）说明
 
@@ -59,7 +59,7 @@ async for chunk in api.execution.stream(
 
 ---
 
-## 80 项操作完整清单
+## 操作完整清单
 
 本表与 `tests/data/execution_api_catalog.json`（由 LangBot Core 的 `scripts/build/export_execution_catalog.py` 导出）一致，由 `tests/api/test_execution_api_consistency.py` 校验。
 
@@ -105,6 +105,7 @@ async for chunk in api.execution.stream(
 | `execution.retrieve_knowledge` | `plugin_or_run` | 否 | 否 | 检索指定知识库中的切片内容 |
 | `execution.list_pipeline_knowledge_bases` | `plugin` | 否 | 否 | 列出当前查询所属流水线绑定的知识库 |
 | `execution.retrieve_knowledge_base` | `plugin_or_run` | 否 | 否 | 检索指定知识库切片（兼容入口） |
+| `execution.read_knowledge_base` | `plugin_or_run` | 否 | 否 | 在当前查询或运行授权的全文知识库内，按命中块读取相邻原文或按文档分页读取 |
 | `execution.get_prompt` | `run` | 否 | 否 | 获取当前运行预处理后的有效 Prompt |
 | `execution.history_page` | `run` | 否 | 否 | 分页获取当前会话的历史交互记录 |
 | `execution.history_search` | `run` | 否 | 否 | 在当前会话历史中搜索消息 |
@@ -124,6 +125,7 @@ async for chunk in api.execution.stream(
 | `execution.read_input_attachment` | `run` | 否 | 否 | 按 ref 读取当前事件输入附件的字节 |
 | `execution.read_input_attachment_content` | `run` | 否 | 否 | 按当前 Run 的冻结权限读取输入附件，返回有界文本或结构化媒体 |
 | `execution.export_box_files` | `run` | 是 | 否 | 导出 Box 沙箱生成的文件 |
+| `execution.register_run_output` | `run` | 是 | 否 | 将本次运行选定的文件内容登记为临时输出，返回可用于文件回复的句柄 |
 | `execution.read_run_file` | `run` | 否 | 否 | 按当前 Run 的文件句柄有界读取已导出 Artifact 的结构化内容 |
 | `execution.commit_run_files` | `run` | 是 | 否 | 按 Host 冻结并重新核验的执行器策略，将已导出文件发布给具名接收人 |
 | `execution.run_get` | `runner_admin` | 否 | 否 | 管理员查询指定 Agent Run 状态 |

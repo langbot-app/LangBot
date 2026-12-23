@@ -8,6 +8,7 @@ from langbot_plugin.api.entities.builtin.runner.manifest import (
     I18nObject,
 )
 from langbot_plugin.api.entities.builtin.runner.trigger import AgentTrigger
+from langbot_plugin.api.entities.builtin.runner.turn_input import ProviderInput
 from langbot_plugin.api.entities.builtin.runner.input import (
     AgentInput,
     InputAttachment,
@@ -22,6 +23,14 @@ from langbot_plugin.api.entities.builtin.runner.resources import (
     WorkspaceOperationResource,
 )
 from langbot_plugin.api.entities.builtin.runner.runtime import AgentRuntimeContext
+from langbot_plugin.api.entities.builtin.runner.session_controls import (
+    SESSION_SETTING_KEYS,
+    SessionSettingKey,
+    SessionControls,
+    SessionReply,
+    SessionRequest,
+    SessionSetting,
+)
 from langbot_plugin.api.entities.builtin.runner.state import (
     AgentRunState,
     VALID_STATE_SCOPES,
@@ -129,6 +138,12 @@ __all__ = [
     "WorkspaceOperationResource",
     "AgentRuntimeContext",
     "AgentRunState",
+    "SESSION_SETTING_KEYS",
+    "SessionSettingKey",
+    "SessionControls",
+    "SessionReply",
+    "SessionRequest",
+    "SessionSetting",
     "VALID_STATE_SCOPES",
     "ConversationContext",
     "AgentEventContext",
@@ -156,6 +171,7 @@ __all__ = [
     "AdapterContext",
     # Main context and result
     "RunnerContext",
+    "ProviderInput",
     "ActionRequestedPayload",
     "RunnerResult",
     "RunnerResultType",

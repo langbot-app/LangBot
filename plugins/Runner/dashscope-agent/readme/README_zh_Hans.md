@@ -56,3 +56,7 @@ DashScope Agent 将阿里云百炼 Agent 或 Workflow 应用接入 LangBot 运�
 uv run --no-sync pytest -q
 uv run --no-sync ruff check .
 ```
+
+使用支持视觉理解的 Agent 应用时，Runner 会将 Host 授权的 PNG、JPEG、GIF 或 WebP 原图以 Data URL 放入 Application API 的 image_list，合计最多 10 MiB。工作流保留其已配置的业务输入。百炼文档问答需要文件上传租约和会话文件 ID，当前适配器不向百炼工作空间上传普通文档。Agent 2.0 工具生成的下载链接和工作流自定义 JSON 作为应用内容返回；知识库文档引用用于标记来源。[应用 API](https://help.aliyun.com/zh/model-studio/new-agent-application-api-reference) · [文件问答](https://help.aliyun.com/zh/model-studio/file-q-a)
+
+若需要回传上游生成的文件，在已有的 langbot-assets-enabled 资源桥上配置一个工作流节点调用 deliver_output_bytes(filename, content_base64, mime_type, upload_id)，同时传入本轮 run_token。直接提供选定文件的 Base64 编码原件，每件最多 512 KiB，同一文件重试要复用 upload_id。LangBot 只在上游确认成功完成且本轮获准回复后交付到原会话。设置 output-files-enabled: false 可关闭回传，保留其他网关工具。

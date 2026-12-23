@@ -1,0 +1,24 @@
+---
+title: "怎么让机器人基于公司文档回答？（知识库 / RAG）"
+description: "在 LangBot 中创建内置 LangRAG 知识库（支持全文、向量和混合检索及 Rerank），上传 PDF、Word、Markdown 或 TXT 文档，并在聊天或 Agent 中绑定即可。"
+---
+
+LangBot 原生内置 RAG（检索增强生成）知识库系统，无需写代码就能让机器人基于公司手册、产品文档或内部资料准确回答问题。
+
+## 搭建知识库问答的步骤
+
+1. **创建知识库**：进入「知识库」页面，选择内置引擎 **LangRAG**（支持仅全文检索，或结合嵌入模型开启向量与混合检索），也可按需配置 Rerank 重排序模型。
+2. **上传文档**：导入 PDF、Word（`.docx`）、Markdown 或 TXT 文档，也支持在网页端直接新建和编辑 Markdown 文档。
+3. **绑定到聊天或 Agent**：在聊天或独立 Agent 的配置页选中该知识库，机器人在回答时就会自动检索相关段落。
+
+如果你已经在 **RAGFlow**、**Dify**、**FastGPT** 或 **WeKnora** 建好了知识库，也可以通过插件市场中的连接器插件直接接入。
+
+## 相关文档
+
+- [知识库（RAG）使用指南](/zh/usage/knowledge/readme)
+- [模型配置：嵌入模型与重排序](/zh/usage/models/readme)
+
+## 相关问题
+
+- [LangBot 能识别图片、语音和文件吗？](/zh/faq/image-voice-file)
+- [怎么接入 Dify、n8n、Coze 等智能体平台？](/zh/faq/agent-platforms)

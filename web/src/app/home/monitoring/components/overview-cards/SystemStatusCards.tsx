@@ -36,6 +36,7 @@ import {
 } from '@/components/ui/tooltip';
 import { httpClient } from '@/app/infra/http/HttpClient';
 
+import { uiLocale } from '@/i18n/locale';
 type StatusState = 'ok' | 'disabled' | 'failed' | null;
 
 // Neutral tile: the status dots already carry the health colour, so the card's
@@ -73,9 +74,14 @@ export default function SystemStatusCard({
         httpClient.getPluginSystemStatus().catch(() => null),
         httpClient.getBoxRuntimeStatus().catch(() => null),
       ]);
-      const sessions = box?.hidden
-        ? []
-        : await httpClient.getBoxSessions().catch(() => [] as BoxSessionInfo[]);
+      // Sessions only exist on a reachable Box; skip the request otherwise
+      // instead of polling an endpoint that can only fail.
+      const sessions =
+        box?.hidden || !box?.available
+          ? []
+          : await httpClient
+              .getBoxSessions()
+              .catch(() => [] as BoxSessionInfo[]);
       setPluginStatus(plugin);
       setBoxStatus(box);
       setBoxSessions(Array.isArray(sessions) ? sessions : []);
@@ -377,7 +383,7 @@ export default function SystemStatusCard({
                                     <span className="text-foreground">
                                       {new Date(
                                         session.created_at,
-                                      ).toLocaleString()}
+                                      ).toLocaleString(uiLocale())}
                                     </span>
                                   </span>
                                 </div>
@@ -388,7 +394,7 @@ export default function SystemStatusCard({
                                     <span className="text-foreground">
                                       {new Date(
                                         session.last_used_at,
-                                      ).toLocaleString()}
+                                      ).toLocaleString(uiLocale())}
                                     </span>
                                   </span>
                                 </div>

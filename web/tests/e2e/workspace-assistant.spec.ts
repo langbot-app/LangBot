@@ -921,7 +921,9 @@ test('setup login starts the existing LangBot Account authorization flow', async
     'Bearer playwright-token',
   );
   expect(authorization.headers()['x-workspace-id']).toBeUndefined();
-  await expect(page).toHaveURL(authorizationUrl);
+  await expect(page).toHaveURL(
+    `${authorizationUrl}&utm_source=local_webui&utm_medium=app&utm_campaign=signup&utm_content=assistant`,
+  );
 });
 
 test('switches conversations, restores background progress after reload and stops only the selected task', async ({
@@ -1483,8 +1485,13 @@ test('the chosen model stays chosen until it is gone', async ({ page }) => {
   const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
   const model = assistant.getByRole('combobox', { name: 'Select Model' });
   await expect(model).toContainText('First model');
-  // Wide enough for a model's name.
-  expect((await model.boundingBox())!.width).toBeGreaterThan(200);
+  // Wide enough for a model's name: the label is not cut off.
+  expect(
+    await model.evaluate((el) => {
+      const label = el.querySelector('.truncate')!;
+      return label.scrollWidth <= label.clientWidth;
+    }),
+  ).toBe(true);
   await model.click();
   await page.getByRole('option', { name: /Second model/ }).click();
   await expect(model).toContainText('Second model');
@@ -1519,7 +1526,6 @@ test('the open page goes along with a message, and a draft grows on the canvas',
     uuid: 'wf-1',
     name: 'Customer flow',
     emoji: '🧭',
-    is_enabled: false,
     timezone: 'UTC',
     graph: {
       nodes: [
@@ -1692,7 +1698,6 @@ test('what the assistant built is shown whole, and stopping always frees the can
     uuid: 'wf-1',
     name: 'Customer flow',
     emoji: '🧭',
-    is_enabled: false,
     timezone: 'UTC',
     graph: { nodes: [start], edges: [] as object[] },
   };
@@ -1827,7 +1832,6 @@ test('the canvas is free again even when stopping fails', async ({ page }) => {
           workflow: {
             uuid: 'wf-1',
             name: 'Customer flow',
-            is_enabled: false,
             timezone: 'UTC',
             graph: {
               nodes: [
@@ -1936,6 +1940,61 @@ test('the sandbox shows its state, is managed and says why it cannot be used', a
   }
 });
 
+test('Cloud keeps assistant files for a while and they can be emptied', async ({
+  page,
+}) => {
+  const entry = makeWorkspaceEntry(
+    'workspace-playwright',
+    'Playwright',
+    'local',
+  );
+  entry.permissions = [...entry.permissions, 'workspace.update'];
+  await showChat(page, {}, { workspaces: [entry] });
+  let sandbox: Record<string, unknown> = {
+    state: 'ready',
+    backend: 'opensandbox',
+    enabled: true,
+    network: false,
+    ephemeral: true,
+    effective_network: false,
+    persistent_files: true,
+    retention_sec: 3600,
+    exists: true,
+    size_bytes: 1048576,
+    quota_bytes: 4294967296,
+    workspace_disk_reserved_bytes: 8589934592,
+    workspace_disk_limit_bytes: 42949672960,
+  };
+  let resets = 0;
+  await page.route('**/api/v1/assistant/sandbox', (route) =>
+    route.fulfill({ json: { code: 0, data: sandbox } }),
+  );
+  await page.route('**/api/v1/assistant/sandbox/reset', (route) => {
+    resets += 1;
+    sandbox = { ...sandbox, exists: false, size_bytes: 0 };
+    return route.fulfill({ json: { code: 0, data: sandbox } });
+  });
+  await page.goto('/home/bots');
+  await page.getByRole('button', { name: 'Assistant sandbox' }).click();
+  const panel = page.getByRole('dialog', { name: 'Assistant sandbox' });
+  await expect(panel).toContainText('kept for 1 h after the last use');
+  await expect(panel).toContainText('1.0 MB / 4.0 GB · opensandbox');
+  await expect(panel).toContainText('8.0 GB / 40.0 GB reserved');
+  await expect(panel.getByRole('status')).toHaveText('Ready');
+  await panel.getByRole('button', { name: 'Empty the sandbox' }).click();
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: 'Confirm' })
+    .click();
+  await expect.poll(() => resets).toBe(1);
+  if (!(await panel.isVisible()))
+    await page.getByRole('button', { name: 'Assistant sandbox' }).click();
+  await expect(panel.getByRole('status')).toHaveText('Not used yet');
+  await expect(
+    panel.getByRole('button', { name: 'Empty the sandbox' }),
+  ).toHaveCount(0);
+});
+
 test('files handed over can be downloaded from the answer', async ({
   page,
 }) => {
@@ -1974,4 +2033,815 @@ test('files handed over can be downloaded from the answer', async ({
   await assistant.getByTestId('assistant-steps').click();
   await assistant.getByRole('button', { name: /Run a command/ }).click();
   await expect(assistant.getByText('$ python3 report.py')).toBeVisible();
+});
+
+test('the approval mode is chosen per conversation and switching never approves', async ({
+  page,
+}) => {
+  const state = await showChat(page, {
+    revision: 3,
+    status: 'approval',
+    approval_mode: 'pre_approval',
+    messages: [
+      { role: 'user', content: 'Clean up old bots' },
+      {
+        role: 'tool',
+        content: '{}',
+        tool: {
+          name: 'workspace_call',
+          arguments: { operation_id: 'bot.update' },
+          result: { ok: true },
+          write: true,
+          auto_approved: true,
+        },
+      },
+    ],
+    pending: [
+      {
+        name: 'workspace_call',
+        arguments: { operation_id: 'bot.delete', arguments: { uuid: 'b1' } },
+        operation: {
+          id: 'bot.delete',
+          label: { en_US: 'Delete bot' },
+          risk: 'dangerous',
+        },
+      },
+    ],
+  });
+  const switched: Record<string, unknown>[] = [];
+  let turn: Record<string, unknown> | null = null;
+  await page.route(
+    '**/api/v1/assistant/conversations/assistant-test/approval-mode',
+    (route) => {
+      expect(route.request().method()).toBe('PATCH');
+      const body = route.request().postDataJSON();
+      switched.push(body);
+      state.current = {
+        ...state.current,
+        revision: (state.current.revision as number) + 1,
+        approval_mode: body.approval_mode,
+      };
+      return route.fulfill({ json: { code: 0, data: state.current } });
+    },
+  );
+  await page.route(
+    '**/api/v1/assistant/conversations/*/turn/stream',
+    (route) => {
+      turn = route.request().postDataJSON();
+      state.current = {
+        ...state.current,
+        revision: (state.current.revision as number) + 1,
+        status: 'ready',
+        pending: [],
+      };
+      return route.fulfill({
+        contentType: 'application/x-ndjson',
+        body: JSON.stringify({ kind: 'completed', data: state.current }) + '\n',
+      });
+    },
+  );
+
+  await page.goto('/home/bots');
+  const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
+  await assistant.getByTestId('assistant-steps').click();
+  await expect(assistant.getByText('Auto-run')).toBeVisible();
+  const mode = assistant.getByRole('button', { name: 'Approval mode' });
+  await expect(mode).toHaveAttribute('data-mode', 'pre_approval');
+
+  await mode.click();
+  await expect(page.getByRole('menuitemradio', { checked: true })).toHaveText(
+    /Pre-approval/,
+  );
+  await page.getByRole('menuitemradio', { name: /Checkpoint/ }).click();
+  // The icon-only trigger still names the current mode.
+  await expect(mode).toHaveAccessibleName('Approval mode: Checkpoint');
+  await expect(mode).toHaveAttribute('data-mode', 'checkpoint');
+  expect(switched).toEqual([{ revision: 3, approval_mode: 'checkpoint' }]);
+  // The waiting batch is still waiting for its own answer.
+  expect(turn).toBeNull();
+
+  const confirm = assistant.getByRole('button', {
+    name: 'Confirm and execute',
+  });
+  await expect(confirm).toBeDisabled();
+  await assistant
+    .getByLabel(/I understand this operation is dangerous/)
+    .check();
+  await confirm.click();
+  await expect
+    .poll(() => turn)
+    .toMatchObject({
+      revision: 4,
+      approved: true,
+      confirm_dangerous: true,
+    });
+});
+
+test('a new conversation starts in the mode picked last; older servers keep it read-only', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, {
+    authenticated: true,
+    withAssistant: true,
+  });
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      'langbot-assistant:workspace-playwright:account-playwright:approval-mode',
+      'auto',
+    );
+  });
+  let created: unknown = null;
+  let turn: Record<string, unknown> | null = null;
+  // An older server ignores the body and leaves approval_mode out.
+  const legacy = {
+    ...chat,
+    model_uuid: 'llm-valid',
+    model_name: 'Assistant model',
+  };
+  await page.route('**/api/v1/assistant/conversations', (route) => {
+    if (route.request().method() === 'POST') {
+      created = route.request().postDataJSON();
+      return route.fulfill({ json: { code: 0, data: legacy } });
+    }
+    return route.fulfill({ json: { code: 0, data: { conversations: [] } } });
+  });
+  await page.route(
+    '**/api/v1/assistant/conversations/assistant-test',
+    (route) => route.fulfill({ json: { code: 0, data: legacy } }),
+  );
+  await page.route(
+    '**/api/v1/assistant/conversations/*/turn/stream',
+    (route) => {
+      turn = route.request().postDataJSON();
+      return route.fulfill({
+        contentType: 'application/x-ndjson',
+        body:
+          JSON.stringify({
+            kind: 'completed',
+            data: {
+              ...legacy,
+              revision: 1,
+              messages: [
+                { role: 'user', content: 'Hello' },
+                { role: 'assistant', content: 'Hi there.' },
+              ],
+            },
+          }) + '\n',
+      });
+    },
+  );
+
+  await page.goto('/home/bots');
+  const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
+  const mode = assistant.getByRole('button', { name: 'Approval mode' });
+  await expect(mode).toHaveAttribute('data-mode', 'auto');
+  await expect(mode).toBeEnabled();
+  await assistant.getByRole('textbox').fill('Hello');
+  await assistant.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(assistant.getByText('Hi there.')).toBeVisible();
+  expect(created).toEqual({ approval_mode: 'auto' });
+  expect(turn).not.toHaveProperty('approval_mode');
+  await expect(mode).toBeDisabled();
+});
+
+test('a checkpoint pause shows the plan and is approved like any batch', async ({
+  page,
+}) => {
+  const state = await showChat(page, {
+    revision: 5,
+    status: 'checkpoint',
+    approval_mode: 'checkpoint',
+    messages: [{ role: 'user', content: 'Rename my bot' }],
+    checkpoint_plan: [
+      {
+        name: 'workspace_call',
+        arguments: { operation_id: 'bot.update', arguments: { uuid: 'b1' } },
+      },
+    ],
+    pending: [
+      {
+        name: 'workspace_call',
+        arguments: { operation_id: 'bot.update', arguments: { uuid: 'b1' } },
+        operation: {
+          id: 'bot.update',
+          label: { en_US: 'Update bot' },
+          risk: 'write',
+        },
+      },
+    ],
+  });
+  let turn: Record<string, unknown> | null = null;
+  await page.route(
+    '**/api/v1/assistant/conversations/*/turn/stream',
+    (route) => {
+      turn = route.request().postDataJSON();
+      state.current = {
+        ...state.current,
+        revision: 6,
+        status: 'ready',
+        pending: [],
+      };
+      return route.fulfill({
+        contentType: 'application/x-ndjson',
+        body: JSON.stringify({ kind: 'completed', data: state.current }) + '\n',
+      });
+    },
+  );
+
+  await page.goto('/home/bots');
+  const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
+  await expect(assistant.getByText('Approve this plan')).toBeVisible();
+  await expect(
+    assistant.getByLabel(/I understand this operation is dangerous/),
+  ).toHaveCount(0);
+  await assistant.getByRole('button', { name: 'Confirm and execute' }).click();
+  await expect
+    .poll(() => turn)
+    .toEqual(expect.objectContaining({ revision: 5, approved: true }));
+  expect(turn).not.toHaveProperty('confirm_dangerous');
+});
+
+test('a checkpoint plan lists its steps and a dangerous one needs its own confirmation', async ({
+  page,
+}) => {
+  const state = await showChat(page, {
+    revision: 7,
+    status: 'checkpoint',
+    approval_mode: 'checkpoint',
+    messages: [{ role: 'user', content: 'Tidy up my workspace' }],
+    checkpoint_plan: [
+      {
+        name: 'workspace_call',
+        arguments: {
+          operation_id: 'pipeline.update',
+          arguments: { uuid: 'p1' },
+        },
+      },
+      {
+        name: 'workspace_call',
+        arguments: { operation_id: 'bot.delete', arguments: { uuid: 'b1' } },
+      },
+    ],
+    pending: [
+      {
+        name: 'workspace_call',
+        arguments: {
+          operation_id: 'pipeline.update',
+          arguments: { uuid: 'p1' },
+        },
+        operation: {
+          id: 'pipeline.update',
+          label: { en_US: 'Update Chat' },
+          risk: 'write',
+        },
+      },
+      {
+        name: 'workspace_call',
+        arguments: { operation_id: 'bot.delete', arguments: { uuid: 'b1' } },
+        operation: {
+          id: 'bot.delete',
+          label: { en_US: 'Delete bot' },
+          risk: 'dangerous',
+        },
+      },
+    ],
+  });
+  let turn: Record<string, unknown> | null = null;
+  await page.route(
+    '**/api/v1/assistant/conversations/*/turn/stream',
+    (route) => {
+      turn = route.request().postDataJSON();
+      state.current = {
+        ...state.current,
+        revision: 8,
+        status: 'ready',
+        pending: [],
+        checkpoint_plan: null,
+      };
+      return route.fulfill({
+        contentType: 'application/x-ndjson',
+        body: JSON.stringify({ kind: 'completed', data: state.current }) + '\n',
+      });
+    },
+  );
+
+  await page.goto('/home/bots');
+  const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
+  // The plan is visible step by step, not as raw JSON.
+  await expect(assistant.getByText('Approve this plan')).toBeVisible();
+  const steps = assistant.getByTestId('assistant-approval-item');
+  await expect(steps).toHaveCount(2);
+  await expect(steps.first()).toContainText('1.');
+  await expect(steps.first()).toContainText('Update Chat');
+  await expect(steps.last()).toContainText('2.');
+  await expect(steps.last()).toContainText('Delete bot');
+  await expect(
+    assistant.getByText(
+      'Sensitive Operation: This operation carries high risk and may be irreversible. Please verify arguments carefully before confirming.',
+    ),
+  ).toBeVisible();
+
+  const confirm = assistant.getByRole('button', {
+    name: 'Confirm and execute',
+  });
+  await expect(confirm).toBeDisabled();
+  await assistant
+    .getByLabel(/I understand this operation is dangerous/)
+    .check();
+  await expect(confirm).toBeEnabled();
+  await confirm.click();
+  await expect
+    .poll(() => turn)
+    .toEqual(
+      expect.objectContaining({
+        revision: 7,
+        approved: true,
+        confirm_dangerous: true,
+      }),
+    );
+});
+
+test('Auto runs its work but still stops at the choices it needs', async ({
+  page,
+}) => {
+  const state = await showChat(page, {
+    revision: 2,
+    status: 'choice',
+    approval_mode: 'auto',
+    messages: [{ role: 'user', content: 'Set up a QQ bot' }],
+    choice_plan: {
+      summary: 'Choose how the bot answers.',
+      fields: [
+        {
+          key: 'model',
+          label: 'Model',
+          control: 'select',
+          selected: 'model-one',
+          options: [
+            { id: 'model-one', label: 'Model one', description: '' },
+            { id: 'model-two', label: 'Model two', description: '' },
+          ],
+        },
+      ],
+    },
+  });
+  let turn: Record<string, unknown> | null = null;
+  await page.route(
+    '**/api/v1/assistant/conversations/*/turn/stream',
+    (route) => {
+      turn = route.request().postDataJSON();
+      state.current = {
+        ...state.current,
+        revision: 3,
+        status: 'ready',
+        choice_plan: null,
+        messages: [
+          { role: 'user', content: 'Set up a QQ bot' },
+          { role: 'assistant', content: 'Set up.' },
+        ],
+      };
+      return route.fulfill({
+        contentType: 'application/x-ndjson',
+        body: JSON.stringify({ kind: 'completed', data: state.current }) + '\n',
+      });
+    },
+  );
+
+  await page.goto('/home/bots');
+  const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
+  await expect(
+    assistant.getByRole('button', { name: 'Approval mode' }),
+  ).toHaveAttribute('data-mode', 'auto');
+  // A choice is a decision, not work the mode may take over.
+  await expect(assistant.getByText('Setup plan')).toBeVisible();
+  await expect(assistant.getByText('Approve this plan')).toHaveCount(0);
+  await expect(
+    assistant.getByRole('button', { name: 'Confirm and execute' }),
+  ).toHaveCount(0);
+
+  const plan = assistant.getByText('Setup plan').locator('..').locator('..');
+  await plan.getByRole('combobox').click();
+  await page.getByRole('option', { name: 'Model two' }).click();
+  await plan.getByRole('button', { name: 'Continue setup' }).click();
+  await expect(assistant.getByText('Set up.', { exact: true })).toBeVisible();
+  expect(turn).toMatchObject({
+    revision: 2,
+    choices: { model: 'model-two' },
+  });
+});
+
+test('a checkpoint pause after plan writes ran asks about steps outside the plan', async ({
+  page,
+}) => {
+  const call = (name: string) => ({
+    name: 'workspace_call',
+    arguments: {
+      operation_id: 'pipeline.delete',
+      arguments: { pipeline_uuid: name },
+    },
+  });
+  const state = await showChat(page, {
+    revision: 8,
+    status: 'checkpoint',
+    approval_mode: 'checkpoint',
+    messages: [
+      { role: 'user', content: 'Replace the old pipeline' },
+      {
+        role: 'tool',
+        content: '{}',
+        tool: {
+          name: 'workspace_call',
+          arguments: { operation_id: 'pipeline.create' },
+          result: { ok: true },
+          write: true,
+          auto_approved: true,
+        },
+      },
+    ],
+    checkpoint_plan: [call('p-old')],
+    pending: [
+      {
+        ...call('p-old'),
+        operation: {
+          id: 'pipeline.delete',
+          label: { en_US: 'Delete pipeline' },
+          risk: 'dangerous',
+        },
+      },
+    ],
+  });
+  let turn: Record<string, unknown> | null = null;
+  await page.route(
+    '**/api/v1/assistant/conversations/*/turn/stream',
+    (route) => {
+      turn = route.request().postDataJSON();
+      state.current = {
+        ...state.current,
+        revision: 9,
+        status: 'ready',
+        pending: [],
+      };
+      return route.fulfill({
+        contentType: 'application/x-ndjson',
+        body: JSON.stringify({ kind: 'completed', data: state.current }) + '\n',
+      });
+    },
+  );
+
+  await page.goto('/home/bots');
+  const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
+  await expect(
+    assistant.getByText('Confirm steps outside the plan'),
+  ).toBeVisible();
+  await expect(assistant.getByText('Approve this plan')).toHaveCount(0);
+  const confirm = assistant.getByRole('button', {
+    name: 'Confirm and execute',
+  });
+  await expect(confirm).toBeDisabled();
+  await assistant
+    .getByLabel(/I understand this operation is dangerous/)
+    .check();
+  await confirm.click();
+  await expect
+    .poll(() => turn)
+    .toEqual(
+      expect.objectContaining({
+        revision: 8,
+        approved: true,
+        confirm_dangerous: true,
+      }),
+    );
+});
+
+const checkpointWrite = (operationId: string, label: string) => ({
+  name: 'workspace_call',
+  arguments: { operation_id: operationId, arguments: { uuid: 'x1' } },
+  operation: { id: operationId, label: { en_US: label }, risk: 'write' },
+});
+
+test('a checkpoint pause the server calls outside the plan says so without guessing', async ({
+  page,
+}) => {
+  await showChat(page, {
+    revision: 4,
+    status: 'checkpoint',
+    approval_mode: 'checkpoint',
+    checkpoint_reason: 'out_of_plan_or_dangerous',
+    messages: [{ role: 'user', content: 'Add a pipeline and clean up' }],
+    checkpoint_plan: [
+      {
+        name: 'workspace_call',
+        arguments: { operation_id: 'pipeline.create', arguments: {} },
+      },
+    ],
+    pending: [checkpointWrite('pipeline.create', 'Create pipeline')],
+  });
+
+  await page.goto('/home/bots');
+  const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
+  // No write ran earlier in this turn, so only the server's reason can say this.
+  await expect(
+    assistant.getByText('Confirm steps outside the plan'),
+  ).toBeVisible({ timeout: 15000 });
+  await expect(assistant.getByText('Approve this plan')).toHaveCount(0);
+});
+
+test('a checkpoint the server calls the first plan keeps its plan card after earlier writes', async ({
+  page,
+}) => {
+  await showChat(page, {
+    revision: 5,
+    status: 'checkpoint',
+    approval_mode: 'checkpoint',
+    checkpoint_reason: 'initial_plan',
+    messages: [
+      { role: 'user', content: 'Rename my bot and tidy up' },
+      {
+        role: 'tool',
+        content: '{}',
+        tool: {
+          name: 'workspace_call',
+          arguments: { operation_id: 'bot.update' },
+          result: { ok: true },
+          write: true,
+          auto_approved: true,
+        },
+      },
+    ],
+    checkpoint_plan: [
+      {
+        name: 'workspace_call',
+        arguments: { operation_id: 'pipeline.update', arguments: {} },
+      },
+    ],
+    pending: [checkpointWrite('pipeline.update', 'Update Chat')],
+  });
+
+  await page.goto('/home/bots');
+  const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
+  // The explicit reason wins over the transcript heuristic.
+  await expect(assistant.getByText('Approve this plan')).toBeVisible({
+    timeout: 15000,
+  });
+  await expect(
+    assistant.getByText('Confirm steps outside the plan'),
+  ).toHaveCount(0);
+});
+
+test('a write the member confirmed is not labelled as auto-run', async ({
+  page,
+}) => {
+  const state = await showChat(page, {
+    revision: 6,
+    status: 'checkpoint',
+    approval_mode: 'checkpoint',
+    checkpoint_reason: 'initial_plan',
+    messages: [{ role: 'user', content: 'Rename my bot' }],
+    checkpoint_plan: [
+      {
+        name: 'workspace_call',
+        arguments: { operation_id: 'bot.update', arguments: { uuid: 'b1' } },
+      },
+    ],
+    pending: [checkpointWrite('bot.update', 'Update bot')],
+  });
+  await page.route(
+    '**/api/v1/assistant/conversations/*/turn/stream',
+    (route) => {
+      state.current = {
+        ...state.current,
+        revision: 7,
+        status: 'ready',
+        pending: [],
+        checkpoint_plan: null,
+        checkpoint_reason: null,
+        messages: [
+          { role: 'user', content: 'Rename my bot' },
+          {
+            role: 'tool',
+            content: '{}',
+            tool: {
+              name: 'workspace_call',
+              arguments: { operation_id: 'bot.update' },
+              result: { ok: true },
+              write: true,
+            },
+          },
+          { role: 'assistant', content: 'Renamed.' },
+        ],
+      };
+      return route.fulfill({
+        contentType: 'application/x-ndjson',
+        body: JSON.stringify({ kind: 'completed', data: state.current }) + '\n',
+      });
+    },
+  );
+
+  await page.goto('/home/bots');
+  const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
+  // The panel polls the conversation, so the card is replaced while it waits.
+  await assistant
+    .getByRole('button', { name: 'Confirm and execute' })
+    .click({ force: true });
+  await expect(assistant.getByText('Renamed.', { exact: true })).toBeVisible({
+    timeout: 15000,
+  });
+  await assistant.getByTestId('assistant-steps').click();
+  // The member approved this call, so it must not claim it ran on its own.
+  await expect(assistant.getByText('Auto-run')).toHaveCount(0);
+});
+
+test('a message sent during a checkpoint pause continues instead of approving', async ({
+  page,
+}) => {
+  const state = await showChat(page, {
+    revision: 3,
+    status: 'checkpoint',
+    approval_mode: 'checkpoint',
+    checkpoint_reason: 'initial_plan',
+    messages: [{ role: 'user', content: 'Tidy up my workspace' }],
+    checkpoint_plan: [
+      {
+        name: 'workspace_call',
+        arguments: { operation_id: 'pipeline.update', arguments: {} },
+      },
+    ],
+    pending: [checkpointWrite('pipeline.update', 'Update Chat')],
+  });
+  let turn: Record<string, unknown> | null = null;
+  await page.route(
+    '**/api/v1/assistant/conversations/*/turn/stream',
+    (route) => {
+      turn = route.request().postDataJSON();
+      state.current = {
+        ...state.current,
+        revision: 4,
+        status: 'ready',
+        pending: [],
+        checkpoint_plan: null,
+        checkpoint_reason: null,
+        messages: [
+          { role: 'user', content: 'Actually keep it' },
+          { role: 'assistant', content: 'Kept it.' },
+        ],
+      };
+      return route.fulfill({
+        contentType: 'application/x-ndjson',
+        body: JSON.stringify({ kind: 'completed', data: state.current }) + '\n',
+      });
+    },
+  );
+
+  await page.goto('/home/bots');
+  const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
+  await assistant
+    .getByLabel('Describe your application…')
+    .fill('Actually keep it');
+  await assistant.getByRole('button', { name: 'Send' }).click();
+  await expect(assistant.getByText('Kept it.', { exact: true })).toBeVisible();
+  expect(turn).toMatchObject({ revision: 3, text: 'Actually keep it' });
+  expect(turn).not.toHaveProperty('approved');
+  expect(turn).not.toHaveProperty('confirm_dangerous');
+});
+
+const outOfQuota = {
+  revision: 1,
+  status: 'failed',
+  error: 'model_quota_exceeded',
+  model_name: 'Model',
+  messages: [{ role: 'user', content: 'Build a QQ assistant' }],
+};
+
+/** The run's model comes from LangBot Models, billed to the owner's account. */
+async function useLangBotModels(page: import('@playwright/test').Page) {
+  await page.route('**/api/v1/user/info', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          account_uuid: 'account-playwright',
+          user: 'admin@example.com',
+          account_type: 'space',
+          has_password: true,
+        },
+      },
+    }),
+  );
+  await page.route('**/api/v1/provider/models/llm', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          models: [
+            {
+              uuid: 'llm-valid',
+              name: 'Model',
+              provider_uuid: 'provider-space',
+              provider: {
+                uuid: 'provider-space',
+                name: 'LangBot Models',
+                requester: 'space-chat-completions',
+              },
+              abilities: ['func_call'],
+            },
+          ],
+        },
+      },
+    }),
+  );
+  await page.route('**/api/v1/provider/requesters', (route) =>
+    route.fulfill({ json: { code: 0, data: { requesters: [] } } }),
+  );
+  await page.route('**/api/v1/provider/providers', (route) =>
+    route.fulfill({ json: { code: 0, data: { providers: [] } } }),
+  );
+}
+
+test('running out of LangBot credits offers the owner a top-up, model settings and a retry', async ({
+  page,
+}) => {
+  const state = await showChat(page, outOfQuota);
+  await useLangBotModels(page);
+  let submitted: Record<string, unknown> | null = null;
+  await page.route(
+    '**/api/v1/assistant/conversations/*/turn/stream',
+    (route) => {
+      submitted = route.request().postDataJSON();
+      state.current = {
+        ...state.current,
+        revision: 2,
+        status: 'ready',
+        error: null,
+      };
+      return route.fulfill({
+        contentType: 'application/x-ndjson',
+        body: JSON.stringify({ kind: 'completed', data: state.current }) + '\n',
+      });
+    },
+  );
+
+  await page.goto('/home/bots');
+  const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
+  const notice = assistant.getByTestId('assistant-quota-notice');
+  await expect(notice.getByText('Out of credits')).toBeVisible();
+  await expect(notice.getByText(/Top up to continue/)).toBeVisible();
+  await expect(notice.getByRole('link', { name: 'Top up' })).toHaveAttribute(
+    'href',
+    'https://space.langbot.app/profile?tab=billing&utm_source=local_webui&utm_medium=app&utm_campaign=signup&utm_content=assistant_billing',
+  );
+  if (process.env.QUOTA_SHOTS)
+    await assistant.screenshot({
+      path: `${process.env.QUOTA_SHOTS}/owner.png`,
+    });
+
+  await notice.getByRole('button', { name: 'Model settings' }).click();
+  await expect(
+    page.getByRole('dialog', { name: 'Settings', exact: true }),
+  ).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await notice.getByRole('button', { name: 'Retry' }).click();
+  await expect(notice).toBeHidden();
+  expect(submitted).toMatchObject({ revision: 1, continue_run: true });
+});
+
+test('a member who cannot top up is told who pays for LangBot credits', async ({
+  page,
+}) => {
+  const entry = makeWorkspaceEntry('workspace-playwright', 'Playwright');
+  entry.membership.role = 'operator';
+  await showChat(page, outOfQuota, { workspaces: [entry] });
+  await useLangBotModels(page);
+
+  await page.goto('/home/bots');
+  const notice = page
+    .getByRole('dialog', { name: 'Workspace assistant' })
+    .getByTestId('assistant-quota-notice');
+  await expect(notice.getByText(/Ask the owner to top up/)).toBeVisible();
+  await expect(notice.getByRole('link', { name: 'Top up' })).toHaveCount(0);
+  await expect(
+    notice.getByRole('button', { name: 'Model settings' }),
+  ).toBeVisible();
+  if (process.env.QUOTA_SHOTS)
+    await notice.screenshot({ path: `${process.env.QUOTA_SHOTS}/member.png` });
+});
+
+test('quota reported by a model the workspace provides points at its provider', async ({
+  page,
+}) => {
+  await showChat(page, outOfQuota);
+
+  await page.goto('/home/bots');
+  const notice = page
+    .getByRole('dialog', { name: 'Workspace assistant' })
+    .getByTestId('assistant-quota-notice');
+  await expect(
+    notice.getByText(/provider reported insufficient quota/),
+  ).toBeVisible();
+  await expect(notice.getByRole('link', { name: 'Top up' })).toHaveCount(0);
+  await expect(
+    notice.getByRole('button', { name: 'Model settings' }),
+  ).toBeVisible();
+  if (process.env.QUOTA_SHOTS)
+    await notice.screenshot({ path: `${process.env.QUOTA_SHOTS}/own.png` });
 });

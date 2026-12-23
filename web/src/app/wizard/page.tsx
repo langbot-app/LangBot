@@ -1,3 +1,4 @@
+import { spaceLink } from '@/lib/space-link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -2450,7 +2451,10 @@ function StepAIEngine({
       <div className="flex justify-center">
         <Button variant="outline" size="sm" asChild>
           <a
-            href="https://space.langbot.app/market?type=plugin&component=Runner"
+            href={spaceLink(
+              'https://space.langbot.app/market?type=plugin&component=Runner',
+              'wizard_runner',
+            )}
             target="_blank"
             rel="noopener noreferrer"
           >

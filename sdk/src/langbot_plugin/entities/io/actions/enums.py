@@ -43,6 +43,7 @@ class PluginToRuntimeAction(ActionType):
     READ_INPUT_ATTACHMENT = "read_input_attachment"
     READ_INPUT_ATTACHMENT_CONTENT = "read_input_attachment_content"
     EXPORT_BOX_FILES = "export_box_files"
+    REGISTER_RUN_OUTPUT = "register_run_output"
     READ_RUN_FILE = "read_run_file"
     COMMIT_RUN_FILES = "commit_run_files"
 
@@ -98,6 +99,7 @@ class PluginToRuntimeAction(ActionType):
     """Knowledge Base Query APIs (query-based, pipeline-scoped)"""
     LIST_PIPELINE_KNOWLEDGE_BASES = "list_pipeline_knowledge_bases"
     RETRIEVE_KNOWLEDGE_BASE = "retrieve_knowledge_base"
+    READ_KNOWLEDGE_BASE = "read_knowledge_base"
 
     """Agent History/Event APIs (run-scoped, requires run_id authorization)"""
     GET_PROMPT = "get_prompt"

@@ -12,7 +12,9 @@ import sqlalchemy as sa
 
 from ..entity.persistence.content import ContentAlias, ContentObject
 from ..persistence.dialect import lock_rows_for_write, reserve_write_lock, upsert_insert
+from ..persistence.sqlite_artifact_blob import supports_incremental_blob
 from ..persistence.tenant_uow import PersistenceScopeKind, TenantScopeRequiredError
+from .artifacts_upload import PreparedArtifactUpload
 from .provider import HARD_MAX_STORAGE_OBJECT_BYTES, normalize_read_limit
 
 
@@ -27,7 +29,7 @@ class ContentStore:
         self._provider_lock = asyncio.Lock()
         self._cleanup_tasks = set()
 
-    def _delete_after_transaction(self, provider, key, *, committed):
+    def delete_after_transaction(self, provider, key, *, committed):
         gate = self.ap.persistence_mgr.create_after_commit_gate()
         if gate is None:
             raise RuntimeError('Content cleanup requires an active transaction')
@@ -50,6 +52,11 @@ class ContentStore:
 
     def _config(self):
         return self.ap.instance_config.data.get('storage', {}).get('content', {}) or {}
+
+    def supports_streamed_artifacts(self) -> bool:
+        return self._config().get('backend', 'database') == 'database' and supports_incremental_blob(
+            self.ap.persistence_mgr.get_db_engine()
+        )
 
     @staticmethod
     async def _save_complete(provider, key, value):
@@ -113,15 +120,27 @@ class ContentStore:
             return await self._put(uow, context.workspace_uuid, owner_type, owner, key, value)
 
     async def _put(self, uow, workspace, owner_type, owner, key, value, *, public_key=None):
-        if not isinstance(value, bytes) or len(value) > HARD_MAX_STORAGE_OBJECT_BYTES:
+        if not isinstance(value, (bytes, PreparedArtifactUpload)) or len(value) > HARD_MAX_STORAGE_OBJECT_BYTES:
             raise ValueError('Content must be bytes within the storage size limit')
         if not isinstance(owner_type, str) or not re.fullmatch(r'[a-z][a-z0-9_-]{0,63}', owner_type):
             raise ValueError('Invalid content owner type')
         if not isinstance(owner, str) or not owner or len(owner) > 255 or not isinstance(key, str) or not key:
             raise ValueError('Content owner and key are required')
-        digest = hashlib.sha256(value).hexdigest()
+        digest = value.digest if isinstance(value, PreparedArtifactUpload) else hashlib.sha256(value).hexdigest()
         identity = json.dumps([workspace, owner_type, owner, key, digest, public_key], separators=(',', ':'))
         ref = 'ct1_' + hashlib.sha256(identity.encode()).hexdigest()
+        if isinstance(value, PreparedArtifactUpload):
+            if (
+                owner_type != 'artifact'
+                or key != owner
+                or public_key is not None
+                or not self.supports_streamed_artifacts()
+            ):
+                raise ValueError('A prepared upload requires private SQLite Artifact storage')
+            await uow.insert_sqlite_artifact_content(
+                ref=ref, artifact_id=owner, stream=value.stream, size=value.size, digest=digest
+            )
+            return ref
         existing = (
             await uow.execute(
                 sa.select(ContentObject.ref).where(ContentObject.workspace_uuid == workspace, ContentObject.ref == ref)
@@ -138,7 +157,7 @@ class ContentStore:
 
             # shortcut: process crashes can leave UUID uploads; reclaim only aged keys absent from committed locators.
             object_key = f'content/{workspace}/{uuid.uuid4().hex}'
-            self._delete_after_transaction(provider, object_key, committed=False)
+            self.delete_after_transaction(provider, object_key, committed=False)
             await self._save_complete(provider, object_key, value)
             locator = {**location, 'key': object_key}
         values = dict(
@@ -162,7 +181,7 @@ class ContentStore:
             .on_conflict_do_nothing(index_elements=['ref'])
         )
         if locator is not None and inserted.rowcount == 0:
-            self._delete_after_transaction(provider, object_key, committed=True)
+            self.delete_after_transaction(provider, object_key, committed=True)
         return ref
 
     @staticmethod
@@ -232,7 +251,7 @@ class ContentStore:
             )
             if row['backend'] != 'database':
                 provider, _ = await self._s3(row['backend'], row['locator'])
-                self._delete_after_transaction(provider, row['locator']['key'], committed=True)
+                self.delete_after_transaction(provider, row['locator']['key'], committed=True)
 
     async def save_alias(self, context, object_key, *, owner_type, owner, value):
         await self._validate(context)

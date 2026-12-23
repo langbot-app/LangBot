@@ -29,6 +29,9 @@ pytestmark = pytest.mark.asyncio
 
 
 SENSITIVE_ADAPTER_ROUTES = (
+    ('post', '/api/v1/platform/adapters/zalo/login'),
+    ('get', '/api/v1/platform/adapters/zalo/login/status/missing'),
+    ('delete', '/api/v1/platform/adapters/zalo/login/missing'),
     ('post', '/api/v1/platform/adapters/lark/create-app'),
     ('get', '/api/v1/platform/adapters/lark/create-app/status/missing'),
     ('delete', '/api/v1/platform/adapters/lark/create-app/missing'),

@@ -44,9 +44,25 @@ async def ask(ap, runtime, *, text, actions, fields, seconds, responders, step_i
     target = delivery.get('reply_target') or {}
     if not target.get('target_type') or not target.get('target_id'):
         raise ValueError('There is nobody to ask here')
-    runtime.replies.append(transcript(text, actions))
     if (delivery.get('platform_capabilities') or {}).get('debug_mock') is True:
-        # A test run goes on as if the first choice was taken.
+        if runtime.ask_tester is not None:
+            # An interactive test run shows the buttons or form and waits for the tester.
+            runtime.replies.append(transcript(text, []))
+            title, _, description = text.partition('\n')
+            request = {
+                'interaction_id': f'{step_id[:80]}-{uuid.uuid4().hex}',
+                'kind': 'choice' if actions else 'form',
+                'title': title[:1000],
+                'description': description.strip()[:10000] or None,
+                'fields': fields,
+                'actions': actions,
+            }
+            async with contextlib.AsyncExitStack() as waiting:
+                if runtime.pause is not None:
+                    await waiting.enter_async_context(runtime.pause())
+                return await runtime.ask_tester(request, seconds)
+        # Otherwise a test run goes on as if the first choice was taken.
+        runtime.replies.append(transcript(text, actions))
         first = actions[0] if actions else {}
         return {
             'answered': True,
@@ -54,6 +70,7 @@ async def ask(ap, runtime, *, text, actions, fields, seconds, responders, step_i
             'values': {field['id']: field['options'][0]['value'] if field.get('options') else None for field in fields},
             'simulated': True,
         }
+    runtime.replies.append(transcript(text, actions))
     bot_id = authorization.get('bot_id')
     bot = await ap.platform_mgr.get_bot_by_uuid(runtime.execution_context, bot_id) if bot_id else None
     if bot is None:

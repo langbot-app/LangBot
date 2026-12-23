@@ -1,6 +1,6 @@
 ---
 name: langbot-skills-maintenance
-description: Maintain the langbot-skills repository with low duplication. Use when adding, editing, or auditing LangBot skills, references, cases, troubleshooting entries, indexes, or periodic entropy-control checks for this skills repository.
+description: Maintain the LangBot skills directory (skills/ in the LangBot repository) with low duplication. Use when adding, editing, or auditing LangBot skills, references, cases, troubleshooting entries, indexes, or periodic entropy-control checks for this directory.
 ---
 
 # LangBot Skills Maintenance

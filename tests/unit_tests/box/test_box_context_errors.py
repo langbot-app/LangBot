@@ -12,7 +12,7 @@ from langbot_plugin.box.errors import BoxAdmissionError, BoxError, BoxValidation
 from langbot.pkg.api.context import ExecutionContext, PrincipalType
 from langbot.pkg.box.runner import RunBoxBinding, RunnerBoxService, binding_for, run_artifact_context
 from langbot.pkg.box.service import BoxService
-from tests.unit_tests.box.test_box_service import make_app
+from tests.utils.box import make_app
 
 
 _CONTEXT = ExecutionContext(instance_uuid='instance-a', workspace_uuid='workspace-a', placement_generation=1)
@@ -95,11 +95,11 @@ async def test_cloud_box_service_requires_admission_and_passes_context_to_admiss
     with pytest.raises(BoxAdmissionError, match='admission is unavailable'):
         await service.require_workspace_sandbox(_CONTEXT)
 
-    service.resolve_workspace_selection = AsyncMock(return_value=SimpleNamespace(credential_source='none'))
+    service.resolve_workspace_selection = AsyncMock(return_value=SimpleNamespace(backend='opensandbox', credential_source='none'))
     admission = SimpleNamespace(require=AsyncMock())
     service._admission = admission
     assert await service.require_workspace_sandbox(_CONTEXT) == _CONTEXT
-    admission.require.assert_awaited_once_with(_CONTEXT, credential_source='none')
+    admission.require.assert_awaited_once_with(_CONTEXT, backend='opensandbox', credential_source='none')
 
 
 @pytest.mark.asyncio

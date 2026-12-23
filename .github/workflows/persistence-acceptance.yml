@@ -4,7 +4,7 @@ on:
   workflow_call:
     inputs:
       uploaded_artifacts:
-        description: Require the real two-Core uploaded Artifact PostgreSQL and MinIO contract
+        description: Require uploaded Artifact recovery, reference and lease contracts on PostgreSQL and MinIO
         type: boolean
         default: false
 
@@ -15,7 +15,7 @@ jobs:
   persistence-runtime:
     name: Daily Skill persistence and Plugin Runtime contracts
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: ${{ inputs.uploaded_artifacts && 50 || 20 }}
     env:
       SPACE__DISABLE_TELEMETRY: 'true'
       LANGBOT_NETWORK_PLUGIN_E2E: '1'
@@ -53,6 +53,7 @@ jobs:
         run: |
           uv sync --dev --frozen
       - name: Prepare disposable PostgreSQL and MinIO
+        id: stores
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -125,6 +126,51 @@ jobs:
             --basetemp=.qa/persistence-runtime/artifact-upload-processes \
             --junitxml=.qa/persistence-runtime/artifact-upload.xml
           python3 tools/verify_junit.py .qa/persistence-runtime/artifact-upload.xml
+      - name: Require Artifact GC, leases and replica recovery on PostgreSQL and MinIO
+        if: inputs.uploaded_artifacts
+        run: |
+          # Each fixture owns its PostgreSQL schema and, for external content, its MinIO bucket.
+          cases=(
+            test_artifacts.py::test_gc_checks_existing_content_references_before_deleting_bytes
+            test_artifacts.py::test_gc_protects_pins_and_retries_failed_object_deletion
+            test_artifacts.py::test_retain_and_delete_serialize_across_replicas
+            test_artifacts.py::test_upload_download_survives_core_replacement
+            test_artifact_management.py::test_read_lease_blocks_delete_and_gc_without_pinning_retention
+            test_artifact_management.py::test_read_cancellation_timeout_and_abandoned_lease_are_recoverable
+            test_artifact_management.py::test_crashed_input_consumer_does_not_leave_a_permanent_pin
+            test_skill_artifacts.py::test_skill_artifact_gc_never_deletes_package_or_other_reference
+          )
+          nodes=()
+          for backend in postgres-database postgres-minio; do
+            for case_id in "${cases[@]}"; do
+              nodes+=("tests/integration/storage/${case_id}[${backend}]")
+            done
+          done
+          report=.qa/persistence-runtime/artifact-gc.xml
+          printf -- '--deselect=%s\n' "${nodes[@]}" > .qa/persistence-runtime/gc-selection.args
+          uv run --no-sync pytest "${nodes[@]}" -q --tb=short -rs -o xfail_strict=true --junitxml="$report"
+          python3 - "$report" "${#nodes[@]}" <<'PY_VERIFY'
+          from pathlib import Path
+          import sys
+          from tools.verify_junit import verify_report
+
+          passed = verify_report(Path(sys.argv[1]))
+          if passed != int(sys.argv[2]):
+              raise SystemExit(f'Expected {sys.argv[2]} Artifact cases, found {passed}')
+          print(f'{passed} mandatory Artifact cases passed on PostgreSQL and MinIO.')
+          PY_VERIFY
+      - name: Run remaining PostgreSQL and MinIO storage combinations
+        if: ${{ !cancelled() && inputs.uploaded_artifacts && steps.stores.outcome == 'success' }}
+        run: |
+          # The Skill suite owns the legacy migration file. Run every other
+          # storage parameter except the exact GC cases selected above.
+          out=.qa/persistence-runtime
+          extra=()
+          if [[ -s "$out/gc-selection.args" ]]; then extra=("@$out/gc-selection.args"); fi
+          uv run --no-sync pytest tests/integration/storage -m 'not skill_persistence' \
+            -k 'postgres-database or postgres-minio' "${extra[@]}" \
+            -q --tb=short -rs -o xfail_strict=true --junitxml="$out/storage-backends.xml"
+          python tools/verify_junit.py "$out/storage-backends.xml"
       - name: Preserve execution scope and service logs
         if: always()
         run: |

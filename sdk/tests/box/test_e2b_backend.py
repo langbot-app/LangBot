@@ -22,7 +22,7 @@ from langbot_plugin.box.e2b_backend import (
     _check_e2b_available,
     _rewrite_command_paths_for_e2b,
 )
-from langbot_plugin.box.errors import BoxError
+from langbot_plugin.box.errors import BoxError, BoxExecutionOutcomeUnknownError
 from langbot_plugin.box.models import (
     BoxExecutionStatus,
     BoxHostMountMode,
@@ -59,6 +59,7 @@ def mock_e2b_module():
 
     mock_async_sandbox.get_info = mock.AsyncMock(return_value=SimpleNamespace())
     mock_async_sandbox.set_timeout = mock.AsyncMock()
+    mock_async_sandbox.pause = mock.AsyncMock(return_value=True)
 
     # Mock AsyncSandbox.kill
     mock_async_sandbox.kill = mock.AsyncMock(return_value=True)
@@ -240,6 +241,7 @@ async def test_configure_from_langbot(backend, mock_e2b_module):
         {
             "api_key": "config-api-key",
             "api_url": "http://127.0.0.1:3000",
+            "sandbox_url": "http://127.0.0.1:80",
             "template": "python-3.11",
         }
     )
@@ -248,6 +250,7 @@ async def test_configure_from_langbot(backend, mock_e2b_module):
     # Environment variable takes precedence, so if not set, use config
     assert backend._api_key == "config-api-key"
     assert backend._api_url == "http://127.0.0.1:3000"
+    assert backend._sandbox_url == "http://127.0.0.1:80"
     assert backend._template == "python-3.11"
 
 
@@ -255,12 +258,18 @@ async def test_configure_from_langbot(backend, mock_e2b_module):
 async def test_env_vars_override_config(backend, mock_e2b_module):
     """Environment variables take precedence over config.yaml values."""
     with mock.patch.dict(
-        "os.environ", {"E2B_API_KEY": "env-api-key", "E2B_API_URL": "http://env-url"}
+        "os.environ",
+        {
+            "E2B_API_KEY": "env-api-key",
+            "E2B_API_URL": "http://env-url",
+            "E2B_SANDBOX_URL": "http://env-sandbox-url",
+        },
     ):
         backend.configure(
             {
                 "api_key": "config-api-key",
                 "api_url": "http://config-url",
+                "sandbox_url": "http://config-sandbox-url",
             }
         )
         await backend.initialize()
@@ -268,6 +277,7 @@ async def test_env_vars_override_config(backend, mock_e2b_module):
         # Environment variables should win
         assert backend._api_key == "env-api-key"
         assert backend._api_url == "http://env-url"
+        assert backend._sandbox_url == "http://env-sandbox-url"
 
 
 # ── start_session ─────────────────────────────────────────────────────
@@ -346,15 +356,85 @@ async def test_start_session_with_envs(backend, mock_e2b_module):
 
 @pytest.mark.anyio
 async def test_start_session_with_api_url(backend, mock_e2b_module):
-    """start_session passes domain for CubeSandbox self-deployment."""
+    """start_session passes api_url (not domain) for HTTP(S) self-hosted endpoints."""
     backend._api_key = "dummy"
-    backend._api_url = "http://127.0.0.1:3000"
+    backend._api_url = "http://127.0.0.1:3000/"
+    backend._sandbox_url = "http://127.0.0.1:80/"
     spec = BoxSpec(session_id="sess4", cmd="ls")
+
+    info = await backend.start_session(spec)
+
+    call_kwargs = mock_e2b_module.create.call_args.kwargs
+    assert call_kwargs.get("api_url") == "http://127.0.0.1:3000"
+    assert call_kwargs.get("sandbox_url") == "http://127.0.0.1:80"
+    assert "domain" not in call_kwargs
+
+    # Verify stop_session and is_session_alive forward the same connection kwargs
+    from e2b import SandboxState
+
+    mock_e2b_module.list.return_value = SimpleNamespace(
+        has_next=False, next_items=mock.AsyncMock(return_value=[])
+    )
+    mock_e2b_module.get_info.return_value = SimpleNamespace(
+        sandbox_id=info.backend_session_id,
+        metadata=call_kwargs["metadata"],
+        state=SandboxState.RUNNING,
+    )
+    assert await backend.is_session_alive(info) is True
+    listing = mock_e2b_module.list.call_args.kwargs
+    for key in ("api_key", "api_url", "sandbox_url"):
+        assert listing[key] == call_kwargs[key]
+    mock_e2b_module.get_info.assert_awaited_once_with(
+        sandbox_id="sandbox-test-123",
+        api_key="dummy",
+        api_url="http://127.0.0.1:3000",
+        sandbox_url="http://127.0.0.1:80",
+    )
+
+    await backend.stop_session(info)
+    mock_e2b_module.kill.assert_awaited_once_with(
+        sandbox_id="sandbox-test-123",
+        api_key="dummy",
+        api_url="http://127.0.0.1:3000",
+        sandbox_url="http://127.0.0.1:80",
+    )
+
+
+@pytest.mark.anyio
+async def test_start_session_with_bare_domain_keeps_domain_kwarg(
+    backend, mock_e2b_module
+):
+    """Bare domain without scheme still maps to E2B SDK's domain parameter."""
+    backend._api_key = "dummy"
+    backend._api_url = "sandbox.example.com"
+    spec = BoxSpec(session_id="sess4-domain", cmd="ls")
 
     await backend.start_session(spec)
 
     call_kwargs = mock_e2b_module.create.call_args.kwargs
-    assert call_kwargs.get("domain") == "http://127.0.0.1:3000"
+    assert call_kwargs.get("domain") == "sandbox.example.com"
+    assert "api_url" not in call_kwargs
+
+
+def test_connection_kwargs_resolve_in_real_e2b_connection_config(backend):
+    """Real e2b.ConnectionConfig must resolve HTTP(S) api_url and sandbox_url cleanly."""
+    from e2b.connection_config import ConnectionConfig
+
+    with mock.patch.dict("os.environ", {}, clear=True):
+        backend._api_key = "cs_test_key"
+        backend._api_url = "http://35.206.216.0:3000/"
+        backend._sandbox_url = "http://35.206.216.0/"
+
+        cfg = ConnectionConfig(**backend._connection_kwargs("sbx-123"))
+        assert cfg.api_url == "http://35.206.216.0:3000"
+        assert cfg._sandbox_url == "http://35.206.216.0"
+        assert cfg.headers["E2b-Sandbox-Id"] == "sbx-123"
+
+        backend._api_url = "sandbox.example.com"
+        backend._sandbox_url = None
+        domain_cfg = ConnectionConfig(**backend._connection_kwargs())
+        assert domain_cfg.api_url == "https://api.sandbox.example.com"
+        assert domain_cfg._sandbox_url is None
 
 
 @pytest.mark.anyio
@@ -629,7 +709,7 @@ async def test_exec_timeout(backend, mock_e2b_module):
 
     # Mock timeout error
     mock_e2b_module.commands.run = mock.AsyncMock(
-        side_effect=Exception("Command timed out after 30 seconds")
+        side_effect=TimeoutError("deadline exceeded")
     )
 
     session = BoxSessionInfo(
@@ -648,6 +728,87 @@ async def test_exec_timeout(backend, mock_e2b_module):
     assert result.status == BoxExecutionStatus.TIMED_OUT
     assert result.exit_code is None
     assert "timed out" in result.stderr.lower()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("exit_code", [7, 137])
+async def test_exit_keeps_code_and_output_without_logging_contents(
+    backend, mock_e2b_module, caplog, exit_code
+):
+    import hashlib
+
+    from e2b import CommandExitException
+
+    spec = BoxSpec(session_id="s", cmd="private-command", timeout_sec=23)
+    session = backend._session_info(spec, "private-sandbox")
+    session.session_generation = "private-generation"
+    mock_e2b_module.commands.run.side_effect = CommandExitException(
+        stdout="private-output",
+        stderr="private timeout message",
+        exit_code=exit_code,
+        error=None,
+    )
+    with caplog.at_level(logging.INFO):
+        result = await backend.exec(session, spec)
+    assert result.status == BoxExecutionStatus.COMPLETED and not result.ok
+    assert result.exit_code == exit_code
+    assert result.stderr == "private timeout message"
+    assert result.stdout == "private-output"
+    assert f"outcome=nonzero_exit exit_code={exit_code}" in caplog.text
+    assert "timeout_sec=23" in caplog.text
+    assert (
+        f"sandbox_ref={hashlib.sha256(b'private-sandbox').hexdigest()[:16]}"
+        in caplog.text
+    )
+    assert (
+        f"session_ref={hashlib.sha256(b'private-generation').hexdigest()[:16]}"
+        in caplog.text
+    )
+    assert "private" not in caplog.text
+
+
+@pytest.mark.anyio
+async def test_transport_timeout_does_not_trigger_command_reset(
+    backend, mock_e2b_module
+):
+    import httpx
+
+    spec = BoxSpec(session_id="s", cmd="true")
+    session = backend._session_info(spec, "sandbox")
+    mock_e2b_module.commands.run.side_effect = httpx.ConnectTimeout("connect timeout")
+    with pytest.raises(
+        BoxExecutionOutcomeUnknownError, match="E2B command execution failed"
+    ):
+        await backend.exec(session, spec)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "kind",
+    ["TimeoutException", "SandboxUnreachableException", "SandboxNotRunningException"],
+)
+async def test_exec_distinguishes_provider_timeout_subclasses(
+    backend, mock_e2b_module, kind
+):
+    import e2b
+    from langbot_plugin.box.models import E2BConnectionConfig
+
+    if not hasattr(e2b, kind):
+        pytest.skip("E2B SDK predates this exception")
+    backend.connection_config = E2BConnectionConfig(api_key="test")
+    spec = BoxSpec(session_id="s", cmd="true")
+    session = backend._session_info(spec, "sandbox")
+    mock_e2b_module.commands.run.side_effect = getattr(e2b, kind)(
+        "private timeout message"
+    )
+    if kind == "TimeoutException":
+        assert (
+            await backend.exec(session, spec)
+        ).status == BoxExecutionStatus.TIMED_OUT
+    else:
+        with pytest.raises(BoxError, match=kind) as caught:
+            await backend.exec(session, spec)
+        assert "private" not in str(caught.value)
 
 
 @pytest.mark.anyio
@@ -1254,34 +1415,28 @@ async def test_box_restart_reuses_only_verified_ready_revision(backend, tmp_path
 # ── _check_e2b_available ──────────────────────────────────────────────
 
 
-def test_check_e2b_available_caches_result():
-    """_check_e2b_available caches the import check result."""
-    # Reset the cache
-    import langbot_plugin.box.e2b_backend as e2b_backend
+@pytest.fixture
+def empty_e2b_import_cache(monkeypatch):
+    from langbot_plugin.box import e2b_backend
 
-    e2b_backend._e2b_available = None
+    for field in ("_e2b_available", "_AsyncSandbox", "_CommandResult"):
+        monkeypatch.setattr(e2b_backend, field, None)
 
-    # First call
+
+def test_check_e2b_available_caches_result(empty_e2b_import_cache):
+    """The second check uses the cached SDK without importing it again."""
     with mock.patch.dict("sys.modules", {"e2b": mock.MagicMock()}):
-        result1 = _check_e2b_available()
+        assert _check_e2b_available()
+    with mock.patch(
+        "builtins.__import__", side_effect=AssertionError("unexpected import")
+    ):
+        assert _check_e2b_available()
 
-    # Second call should use cached result
-    result2 = _check_e2b_available()
 
-    assert result1 == result2
-
-
-def test_check_e2b_available_returns_false_on_import_error():
+def test_check_e2b_available_returns_false_on_import_error(empty_e2b_import_cache):
     """_check_e2b_available returns False when import fails."""
-    import langbot_plugin.box.e2b_backend as e2b_backend
-
-    e2b_backend._e2b_available = None
-    e2b_backend._AsyncSandbox = None
-
     with mock.patch("builtins.__import__", side_effect=ImportError("No e2b")):
-        result = _check_e2b_available()
-
-    assert result is False
+        assert not _check_e2b_available()
 
 
 @pytest.mark.anyio
@@ -1514,6 +1669,10 @@ def test_workspace_template_overrides_task_image():
     [
         ("ready", True, "ready", None),
         ("building", False, "not_ready", "template_not_ready"),
+        ("cube_ready", True, "ready", None),
+        ("cube_pending", False, "not_ready", "template_not_ready"),
+        ("missing_status", False, "failed", "template_query_failed"),
+        ("builds_first", False, "not_ready", "template_not_ready"),
         ("disabled", True, "unsupported", None),
         ("not_found", False, "not_found", "template_not_found"),
         ("forbidden", True, "unsupported", None),
@@ -1547,8 +1706,19 @@ async def test_lightweight_template_check_never_creates(
                 403, json={"message": "private-key provider diagnostic"}
             )
         if request.url.path.startswith("/templates/aliases/"):
+            if case.startswith("cube_"):
+                return httpx.Response(400, json={"message": "invalid alias"})
             return httpx.Response(
                 200, json={"templateID": "resolved-id", "public": False}
+            )
+        if case in ("cube_ready", "cube_pending"):
+            status = "READY" if case == "cube_ready" else "PENDING"
+            return httpx.Response(200, json={"templateID": "chosen", "status": status})
+        if case == "missing_status":
+            return httpx.Response(200, json={"templateID": "resolved-id"})
+        if case == "builds_first":
+            return httpx.Response(
+                200, json={"status": "READY", "builds": [{"status": "building"}]}
             )
         if case == "forbidden_template":
             return httpx.Response(
@@ -1579,7 +1749,9 @@ async def test_lightweight_template_check_never_creates(
     assert paths[0] == "/templates/aliases/chosen"
     if case != "forbidden":
         assert paths[-1] == (
-            "/templates/chosen" if case == "disabled" else "/templates/resolved-id"
+            "/templates/chosen"
+            if case == "disabled" or case.startswith("cube_")
+            else "/templates/resolved-id"
         )
 
 

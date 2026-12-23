@@ -58,6 +58,7 @@ export default function BotMessagePolicyPanel({
   scope,
   onScopeChange,
   adapter,
+  botUuid,
 }: {
   botPolicy: MessagePolicy | undefined;
   onBotPolicyChange: (policy: MessagePolicy) => void;
@@ -67,6 +68,8 @@ export default function BotMessagePolicyPanel({
   scope: string;
   onScopeChange: (scope: string) => void;
   adapter: string;
+  /** Unset while the bot is being created. */
+  botUuid?: string;
 }) {
   const { t } = useTranslation();
   const [metadata, setMetadata] = useState<MessagePolicyMetadata | null>(null);
@@ -241,6 +244,7 @@ export default function BotMessagePolicyPanel({
         policy={shown}
         neutral={metadata.neutral ?? {}}
         disabled={!editable}
+        botUuid={botUuid}
         onWrite={writeStage}
         streamingNote={
           t('bots.policy.streamingNote') +

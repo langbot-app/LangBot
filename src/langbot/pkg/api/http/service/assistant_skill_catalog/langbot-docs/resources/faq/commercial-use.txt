@@ -1,0 +1,18 @@
+# Can I use LangBot for commercial purposes?
+
+> Yes. LangBot is licensed under Apache-2.0, permitting commercial use, modification, and distribution; you must also comply with the terms of connected models, chat platforms, and third-party plugins.
+
+Yes. The LangBot repository uses the **Apache-2.0** open-source license, allowing individuals and organizations to use it free of charge for commercial projects, internal systems, or secondary development and distribution.
+
+## Things to Keep in Mind for Commercial Use
+- **Apache-2.0 requirements**: When modifying or distributing the code, keep the original copyright and license notices and note changes in modified files.
+- **Third-party service terms**: While LangBot itself permits commercial use, the LLM providers, chat platforms (such as WeChat Official Account, WeCom, QQ Official Bot, WhatsApp, etc.), and third-party plugins/MCP services you connect each have their own commercial and compliance terms.
+- **Enterprise support**: If your team needs enterprise technical support or custom delivery, see the Enterprise documentation.
+
+## Related Docs
+- Enterprise Overview
+- Feature Specifications
+
+## Related FAQs
+- Is LangBot free? Open-source license and pricing
+- Where is LangBot data stored? Are chat logs private?

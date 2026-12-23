@@ -146,11 +146,18 @@ class ModelTurnEvent:
 class AgentLoopHooks:
     """Async extension points for Pi-style loop lifecycle customization."""
 
+    def on_fallback(self, model_id: str) -> None:
+        """Switch request preparation before the first attempt on another model."""
+
     async def prepare_model_turn(self, messages: list[Message]) -> list[Message]:
         return [message.model_copy(deep=True) for message in messages]
 
     async def recover_context_overflow(self, messages: list[Message], error: Exception) -> list[Message] | None:
         return None
+
+    async def recover_content_policy(self, error: Exception) -> bool:
+        """Drop context that may have caused a content-review refusal before one retry."""
+        return False
 
     async def before_tool_call(self, prepared: PreparedToolCall) -> PreparedToolCall:
         return prepared

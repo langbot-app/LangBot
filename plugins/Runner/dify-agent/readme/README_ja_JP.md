@@ -2,6 +2,10 @@
 
 `remove-think`（真偽値、既定値 `false`）は未完了の内容を含む think タグ内の推論を非表示にします。`app-type` は `chatflow` もサポートします。
 
+## ファイルの送受信
+
+Dify のアシスタントが出力したファイルイベント、または成功したワークフローの出力に含まれる Dify ファイル型を元の会話に返信できます。メッセージ本文のリンクや入力ファイルは自動送信しません。ダウンロードには設定済み Dify API と同一オリジンの署名付き `/files/tools/<id>.<ext>`、`/files/<id>/file-preview` または `image-preview` を使用します。API キーの転送やリダイレクトは行いません。`output-files-enabled=false` で停止できます。`response-mode` の既定値は `streaming` で、最終 JSON を返すアプリには `blocking` を指定できます。最終 JSON にファイル一覧がない場合、同じユーザーと会話の直近 20 件から今回のメッセージ ID に一致するファイル記録を参照します。
+
 ## 概要
 
 Dify アプリを LangBot Runner として実行します。
@@ -59,5 +63,8 @@ Per-pipeline Runner parameter, not plugin-global configuration. `sender` remains
 A `sender` run whose Host actor is missing or empty is refused before any upstream request, instead of minting a per-run provider user; select `legacy-session` explicitly when a conversation-scoped provider user is intended.
 Explicit `legacy-session` preserves native provider identity using trusted Host run context only;
 missing identity fails before any upstream request, never falls back to the sender or business params.
-`legacy-session` uses `conversation.launcher_type` (`group`/`person`) plus `_` plus the exact `conversation.launcher_id`. Host must project the native Query.session launcher into those fields, including interaction/resume runs. Older Hosts that leave these fields empty must be upgraded.
+`legacy-session` uses `conversation.launcher_type` (`group`/`person`) plus `_` plus the exact `conversation.launcher_id`. Host must project the native Query.session launcher into those fields, including interaction/resume runs. Upgrade older Hosts that omit these fields for chat messages.
+
+定期実行の会話で launcher がない場合、`legacy-session` は Host の `delivery.reply_target` からグループまたは個人を識別します。通常のメッセージと対話の再開には引き続き launcher が必要です。
+
 Provider conversation/session persistence remains Runner-owned. Configuration migration does not import old conversation IDs, threads, transcripts, pending forms or files; finish/cancel pending work or perform a separately authorized state migration. Changing identity on an existing stored provider conversation requires an explicit reset/migration decision.

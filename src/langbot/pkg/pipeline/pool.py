@@ -13,6 +13,7 @@ import langbot_plugin.api.entities.builtin.platform.message as platform_message
 import langbot_plugin.api.entities.builtin.provider.session as provider_session
 
 from ..api.http.context import ExecutionContext
+from ..utils import perf
 from . import plugin_diagnostics
 
 QueryCacheKey = tuple[str, str]
@@ -318,6 +319,8 @@ class QueryPool:
             object.__setattr__(query, '_execution_context', execution_context)
 
             if enqueue:
+                if perf.enabled():
+                    object.__setattr__(query, '_perf_enqueued', perf.start())
                 self.queries.append(query)
             self.cached_queries[(execution_context.workspace_uuid, query_uuid)] = query
             self.active_query_count_by_workspace[execution_context.workspace_uuid] = (
@@ -346,6 +349,8 @@ class QueryPool:
             scope = get_query_execution_context(query)
             if self.cached_queries.get((scope.workspace_uuid, query.query_uuid)) is not query:
                 raise QueryNotFoundError('Query is no longer registered')
+            if perf.enabled():
+                object.__setattr__(query, '_perf_enqueued', perf.start())
             self.queries.append(query)
             self.condition.notify_all()
 

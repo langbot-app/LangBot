@@ -22,6 +22,8 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
+import RenderTemplateEditor from '@/app/home/components/render/RenderTemplateEditor';
+import { SessionMultiSelector } from '@/app/home/components/session-select/SessionSelect';
 import { Label } from '@/components/ui/label';
 import {
   Select,
@@ -54,6 +56,19 @@ function list(value: unknown): string[] {
 function num(value: unknown, fallback = 0): number {
   const n = Number(value);
   return Number.isFinite(n) ? n : fallback;
+}
+
+type AccessNote = { entry: string; note: string };
+
+function accessNotes(value: unknown): AccessNote[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter(
+    (item): item is AccessNote =>
+      item != null &&
+      typeof item === 'object' &&
+      typeof item.entry === 'string' &&
+      typeof item.note === 'string',
+  );
 }
 
 /** Chips plus an input; Enter or the add button appends a value. */
@@ -200,7 +215,10 @@ export default function PolicySettings({
   onWrite,
   disabled,
   streamingNote,
+  botUuid,
 }: {
+  /** The bot whose recent chats the access list offers. */
+  botUuid?: string;
   policy: MessagePolicy;
   neutral: MessagePolicy;
   onWrite: Write;
@@ -208,6 +226,7 @@ export default function PolicySettings({
   streamingNote: string;
 }) {
   const { t } = useTranslation();
+  const [editingEmptyBlacklist, setEditingEmptyBlacklist] = useState(false);
   const stage = (section: MessagePolicySectionName, name: string): Values => ({
     ...((neutral[section]?.[name] as Values) ?? {}),
     ...((policy[section]?.[name] as Values) ?? {}),
@@ -230,8 +249,18 @@ export default function PolicySettings({
   const setFilter = patch('safety', 'content-filter');
   const rate = stage('safety', 'rate-limit');
   const setRate = patch('safety', 'rate-limit');
-  const longText = stage('output', 'long-text-processing');
-  const setLongText = patch('output', 'long-text-processing');
+  // Core migrates long-text-processing to message-conversion; read the old key only as a fallback.
+  const legacyConversion = policy.output?.['message-conversion']
+    ? {}
+    : ((policy.output?.['long-text-processing'] as Values) ?? {});
+  const longText = {
+    ...stage('output', 'message-conversion'),
+    ...legacyConversion,
+  };
+  const writeConversion = patch('output', 'message-conversion');
+  // Write the whole stage so a policy still read from the legacy key moves over intact.
+  const setLongText = (values: Values) =>
+    writeConversion({ ...longText, ...values });
   const delay = stage('output', 'force-delay');
   const setDelay = patch('output', 'force-delay');
   const outMisc = stage('output', 'misc');
@@ -259,10 +288,14 @@ export default function PolicySettings({
   const accessMode = String(access.mode ?? 'blacklist');
   const blacklist = list(access.blacklist);
   const whitelist = list(access.whitelist);
+  const activeList = accessMode === 'whitelist' ? whitelist : blacklist;
+  const notesKey =
+    accessMode === 'whitelist' ? 'whitelist-notes' : 'blacklist-notes';
+  const notes = accessNotes(access[notesKey]);
   const accessChoice =
     accessMode === 'whitelist'
       ? 'whitelist'
-      : blacklist.length
+      : blacklist.length || editingEmptyBlacklist
         ? 'blacklist'
         : 'everyone';
   const accessSummary =
@@ -283,6 +316,7 @@ export default function PolicySettings({
   const delayMin = num(delay.min);
   const delayMax = num(delay.max);
   const longStrategy = String(longText.strategy ?? 'none');
+  const threshold = Math.max(0, num(longText.threshold, 0));
   const exception = String(outMisc['exception-handling'] ?? 'show-hint');
   const hintKeys = [
     'failure-hint',
@@ -406,8 +440,13 @@ export default function PolicySettings({
             disabled={disabled}
             onValueChange={(value) => {
               if (!value) return;
+              setEditingEmptyBlacklist(value === 'blacklist');
               if (value === 'everyone')
-                setAccess({ mode: 'blacklist', blacklist: [] });
+                setAccess({
+                  mode: 'blacklist',
+                  blacklist: [],
+                  'blacklist-notes': [],
+                });
               else setAccess({ mode: value });
             }}
           >
@@ -426,18 +465,44 @@ export default function PolicySettings({
               <p className="text-xs text-muted-foreground">
                 {t(k('access.format'))}
               </p>
-              <ListInput
-                mono
-                value={accessChoice === 'whitelist' ? whitelist : blacklist}
+              <SessionMultiSelector
+                className="max-w-lg"
+                botUuids={botUuid ? [botUuid] : []}
+                allowWildcard
                 disabled={disabled}
-                placeholder="group_123456"
+                value={activeList}
                 onChange={(next) =>
-                  setAccess(
-                    accessChoice === 'whitelist'
-                      ? { whitelist: next }
-                      : { blacklist: next },
-                  )
+                  setAccess({
+                    [accessChoice]: next,
+                    [notesKey]: notes.filter((item) =>
+                      next.includes(item.entry),
+                    ),
+                  })
                 }
+                renderExtra={(entry) => (
+                  <Input
+                    id={`access-note-${entry}`}
+                    aria-label={`${t(k('access.note'))}: ${entry}`}
+                    placeholder={t(k('access.note'))}
+                    className="h-7 min-w-0 flex-1 text-sm"
+                    disabled={disabled}
+                    value={
+                      notes.find((item) => item.entry === entry)?.note ?? ''
+                    }
+                    onChange={(event) => {
+                      const note = event.target.value;
+                      const rest = notes.filter((item) => item.entry !== entry);
+                      // Keep notes in list order so typing does not reorder them.
+                      const next = note ? [...rest, { entry, note }] : rest;
+                      next.sort(
+                        (a, b) =>
+                          activeList.indexOf(a.entry) -
+                          activeList.indexOf(b.entry),
+                      );
+                      setAccess({ [notesKey]: next });
+                    }}
+                  />
+                )}
               />
             </div>
           )}
@@ -719,46 +784,63 @@ export default function PolicySettings({
           summary={
             longStrategy === 'none'
               ? t(k('long.none'))
-              : t(k('long.summary'), {
-                  threshold: num(longText.threshold, 1000),
-                  strategy: t(k(`long.strategy.${longStrategy}`)),
-                })
+              : threshold === 0
+                ? t(k('long.summaryAll'), {
+                    strategy: t(k(`long.strategy.${longStrategy}`)),
+                  })
+                : t(k('long.summary'), {
+                    threshold,
+                    strategy: t(k(`long.strategy.${longStrategy}`)),
+                  })
           }
         >
-          <div className="flex flex-wrap items-center gap-2 text-sm">
-            {t(k('long.when'))}
-            <NumberInput
-              value={num(longText.threshold, 1000)}
-              min={1}
-              className="w-24"
-              disabled={disabled || longStrategy === 'none'}
-              onChange={(value) =>
-                setLongText({ threshold: Math.max(1, value) })
-              }
-            />
-            {t(k('long.chars'))}
-            <ToggleGroup
-              type="single"
-              variant="outline"
-              size="sm"
-              value={longStrategy}
+          <ToggleGroup
+            type="single"
+            variant="outline"
+            size="sm"
+            value={longStrategy}
+            disabled={disabled}
+            className="flex-wrap justify-start"
+            onValueChange={(strategy) => strategy && setLongText({ strategy })}
+          >
+            {['none', 'image', 'html', 'forward'].map((strategy) => (
+              <ToggleGroupItem key={strategy} value={strategy} className="px-3">
+                {t(k(`long.strategy.${strategy}`))}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+          {longStrategy !== 'none' && (
+            <>
+              <p className="text-xs text-muted-foreground">
+                {t(k(`long.hint.${longStrategy}`))}
+              </p>
+              <div className="flex flex-wrap items-center gap-2 text-sm">
+                {t(k('long.when'))}
+                <NumberInput
+                  value={threshold}
+                  min={0}
+                  className="w-24"
+                  disabled={disabled}
+                  onChange={(value) =>
+                    setLongText({ threshold: Math.max(0, value) })
+                  }
+                />
+                {t(k('long.chars'))}
+                <span className="text-xs text-muted-foreground">
+                  {t(k('long.zeroMeansAll'))}
+                </span>
+              </div>
+            </>
+          )}
+          {longStrategy === 'html' && (
+            <RenderTemplateEditor
+              kind="card"
+              value={String(longText.template ?? '')}
               disabled={disabled}
-              onValueChange={(strategy) =>
-                strategy && setLongText({ strategy })
-              }
-            >
-              {['none', 'forward', 'image'].map((strategy) => (
-                <ToggleGroupItem
-                  key={strategy}
-                  value={strategy}
-                  className="px-3"
-                >
-                  {t(k(`long.strategy.${strategy}`))}
-                </ToggleGroupItem>
-              ))}
-            </ToggleGroup>
-          </div>
-          {longStrategy === 'image' && (
+              onChange={(template) => setLongText({ template })}
+            />
+          )}
+          {(longStrategy === 'image' || longStrategy === 'html') && (
             <div className="space-y-1.5">
               <Label className="text-sm font-normal">{t(k('long.font'))}</Label>
               <Input

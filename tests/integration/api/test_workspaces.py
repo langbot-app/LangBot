@@ -291,7 +291,15 @@ async def test_workspace_sandbox_reset_clears_only_its_overrides_and_is_idempote
         await connection.execute(
             sqlalchemy.insert(WorkspaceMetadata).values(workspace_uuid=ws, key='unrelated', value='keep')
         )
-    await set_backend(ap, ws, 'e2b', e2b_config={'api_key': 'workspace-private-key'}, limits={'timeout_sec': 60})
+    await set_backend(
+        ap,
+        ws,
+        'e2b',
+        e2b_config={'api_key': 'workspace-private-key'},
+        e2b_source='platform',
+        limits={'timeout_sec': 60},
+    )
+    assert (await get_settings(ap, ws))['e2b_source'] == 'platform'
     await set_backend(ap, 'reset-other', 'nsjail', e2b_config={'api_key': 'other-private-key'}, limits={'cpus': 1})
     other = await get_settings(ap, 'reset-other')
     ap.instance_config.data['box'] = {'e2b': {'api_key': 'deployment-private-key'}}
@@ -314,7 +322,7 @@ async def test_workspace_sandbox_reset_clears_only_its_overrides_and_is_idempote
         assert public['limits'] == {} and public['e2b']['source'] == 'deployment'
         assert public['e2b']['api_key_configured']
         assert 'private-key' not in await reset.get_data(as_text=True)
-        assert await get_settings(ap, ws) == {'backend': None, 'e2b': None, 'limits': None}
+        assert await get_settings(ap, ws) == {'backend': None, 'e2b': None, 'e2b_source': None, 'limits': None}
         assert await get_settings(ap, 'reset-other') == other
     async with engine.begin() as connection:
         kept = await connection.execute(
@@ -329,7 +337,7 @@ async def test_workspace_sandbox_reset_clears_only_its_overrides_and_is_idempote
     box.client.get_backends.side_effect = RuntimeError('Runtime unavailable')
     reset = await client.delete('/api/v1/workspaces/current/sandbox', headers=headers)
     assert reset.status_code == 200 and (await reset.get_json())['data'] == {'reset': True}
-    assert await get_settings(ap, ws) == {'backend': None, 'e2b': None, 'limits': None}
+    assert await get_settings(ap, ws) == {'backend': None, 'e2b': None, 'e2b_source': None, 'limits': None}
     box.client.get_backends.assert_not_awaited()
 
 
@@ -383,7 +391,7 @@ async def test_workspace_sandbox_reset_rolls_back_and_masks_storage_errors(works
     assert await get_settings(ap, workspace_uuid) == before
     retried = await client.delete('/api/v1/workspaces/current/sandbox', headers=headers)
     assert retried.status_code == 200 and (await retried.get_json())['data'] == {'reset': True}
-    assert await get_settings(ap, workspace_uuid) == {'backend': None, 'e2b': None, 'limits': None}
+    assert await get_settings(ap, workspace_uuid) == {'backend': None, 'e2b': None, 'e2b_source': None, 'limits': None}
 
 
 async def test_account_bootstrap_uses_the_account_resolved_from_the_token(workspace_api):
@@ -504,8 +512,14 @@ async def test_owner_invites_second_account_and_secret_is_not_persisted(workspac
     )
     assert inspect_response.status_code == 200
     inspected = (await inspect_response.get_json())['data']
-    assert inspected['workspace']['uuid'] == workspace_uuid
-    assert inspected['invitation']['normalized_email'] == 'member@example.com'
+    assert set(inspected['workspace']) == {'name', 'slug'}
+    assert inspected['workspace'] == {key: current['workspace'][key] for key in ('name', 'slug')}
+    assert set(inspected['invitation']) == {'masked_email', 'role', 'status', 'expires_at'}
+    assert inspected['invitation']['masked_email'] == 'm***@example.com'
+    assert 'member@example.com' not in str(inspected)
+    assert inspected['invitation']['role'] == 'viewer'
+    assert inspected['invitation']['status'] == 'pending'
+    assert inspected['invitation']['expires_at']
 
     accept_response = await client.post(
         '/api/v1/invitations/accept',
@@ -1326,8 +1340,8 @@ async def test_workspace_sandbox_setting_routes_new_boxes_and_preserves_old(work
     from langbot.pkg.box.settings import get_backend
     from langbot.pkg.api.http.context import ExecutionContext
     from langbot_plugin.box.runtime import BoxRuntime
-    from langbot_plugin.box.models import BoxSpec
-    from tests.unit_tests.box.test_box_service import FakeBackend, _InProcessBoxRuntimeClient
+    from langbot_plugin.box.models import BoxHostMountMode, BoxSpec
+    from tests.utils.box import FakeBackend, InProcessBoxRuntimeClient
 
     application, client, engine, owner_token = workspace_api
     current = (await (await client.get('/api/v1/workspaces/current', headers=_auth(owner_token))).get_json())['data']
@@ -1335,10 +1349,12 @@ async def test_workspace_sandbox_setting_routes_new_boxes_and_preserves_old(work
     headers = _auth(owner_token, workspace_uuid)
     docker, e2b = FakeBackend(application.logger), FakeBackend(application.logger)
     docker.name, e2b.name = 'docker', 'e2b'
+    # The remote provider owns its filesystem regardless of its display name.
+    e2b.uses_runtime_directory = False
     runtime = BoxRuntime(application.logger, backends=[docker, e2b], session_ttl_sec=0, data_dir=tmp_path / 'identity')
     runtime._box_config = {'backend': 'docker'}
 
-    class Client(_InProcessBoxRuntimeClient):
+    class Client(InProcessBoxRuntimeClient):
         async def get_backends(self, *, refresh=False, **options):
             return await self._runtime.get_backends(refresh=refresh)
 
@@ -1368,6 +1384,9 @@ async def test_workspace_sandbox_setting_routes_new_boxes_and_preserves_old(work
         new = await runner.acquire(context, {'reuse_key': 'shared'}, new_query)
         await runner.bind(context, new_query, 'new-run', new['id'])
         assert old['id'] != new['id']
+        assert docker.start_specs[0].host_path is not None
+        assert e2b.start_specs[0].host_path is None
+        assert e2b.start_specs[0].host_path_mode == BoxHostMountMode.NONE
         assert old_query._box_binding.spec['backend'] == 'docker'
         assert new_query._box_binding.spec['backend'] == 'e2b'
         for query, expected in [(old_query, 'docker'), (new_query, 'e2b')]:
@@ -1407,6 +1426,10 @@ async def test_workspace_sandbox_setting_routes_new_boxes_and_preserves_old(work
             )
         assert (await client.get('/api/v1/workspaces/current/sandbox', headers=headers)).status_code == 200
         assert (await client.delete('/api/v1/workspaces/current/sandbox', headers=headers)).status_code == 403
+        probe = await client.post(
+            '/api/v1/workspaces/current/sandbox/test', headers=headers, json={'backend': 'opensandbox'}
+        )
+        assert probe.status_code == 403
         assert (
             await client.put('/api/v1/workspaces/current/sandbox', headers=headers, json={'backend': 'docker'})
         ).status_code == 403
@@ -1451,7 +1474,7 @@ async def test_workspace_e2b_drafts_are_private_and_only_saved_after_confirmatio
     checked = await client.post('/api/v1/workspaces/current/sandbox/check', headers=headers, json={'e2b': draft})
     assert checked.status_code == 200
     assert key not in await checked.get_data(as_text=True)
-    assert (await get_settings(ap, ws)) == {'backend': None, 'e2b': None, 'limits': None}
+    assert (await get_settings(ap, ws)) == {'backend': None, 'e2b': None, 'e2b_source': None, 'limits': None}
     saved = await client.put(
         '/api/v1/workspaces/current/sandbox', headers=headers, json={'backend': 'e2b', 'e2b': draft}
     )
@@ -1459,6 +1482,7 @@ async def test_workspace_e2b_drafts_are_private_and_only_saved_after_confirmatio
     assert key not in await saved.get_data(as_text=True)
     stored = await get_settings(ap, ws)
     assert stored['backend'] == 'e2b' and stored['e2b']['config'] == draft
+    assert stored['e2b_source'] == 'workspace'
     assert observed[-1] == stored['e2b']['config']
     visible = await client.get('/api/v1/workspaces/current/sandbox', headers=headers)
     public = (await visible.get_json())['data']['e2b']
@@ -1611,6 +1635,14 @@ async def test_workspace_limits_and_explicit_test_run_are_separate(workspace_api
     calls.clear()
     assert (await http.post('/api/v1/workspaces/current/sandbox/test', headers=headers, json={})).status_code == 200
     assert calls[0]['validate_e2b_template'] is True
+    calls.clear()
+    for extra in ({'e2b': {'api_key': 'private-draft-key'}}, {'e2b_source': 'workspace'}):
+        response = await http.post(
+            '/api/v1/workspaces/current/sandbox/test', headers=headers, json={'backend': 'opensandbox', **extra}
+        )
+        assert response.status_code == 400
+        assert 'private-draft-key' not in await response.get_data(as_text=True)
+    assert not calls
     assert await get_settings(ap, ws) != stored  # Only the confirmed limits update changed metadata.
 
 
@@ -1638,3 +1670,87 @@ async def test_workspace_sandbox_requires_supported_sdk_without_exposing_draft(w
     assert selection.backend is None
     assert selection['e2b'] == {}
     assert selection['limits'] == {}
+
+
+async def test_cloud_invitation_preview_hides_identity_and_requires_signed_in_account(workspace_api):
+    application, client, engine, owner_token = workspace_api
+    current = (await (await client.get('/api/v1/workspaces/current', headers=_auth(owner_token))).get_json())['data']
+    workspace_uuid = current['workspace']['uuid']
+    invite_response = await client.post(
+        f'/api/v1/workspaces/{workspace_uuid}/invitations',
+        headers=_auth(owner_token, workspace_uuid),
+        json={'email': 'cloud-member@example.com', 'role': 'viewer'},
+    )
+    assert invite_response.status_code == 200
+    invitation_token = (await invite_response.get_json())['data']['token']
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    async with AsyncSession(engine, expire_on_commit=False) as session, session.begin():
+        session.add(application.user_service._new_account('cloud-member@example.com', 'unused-hash'))
+    member = await application.user_service.get_user_by_email('cloud-member@example.com')
+    member_token = await application.user_service.generate_jwt_token(member)
+
+    application.deployment = SimpleNamespace(mode='cloud')
+
+    inspect_response = await client.post('/api/v1/invitations/inspect', json={'token': invitation_token})
+    assert inspect_response.status_code == 200
+    inspected = (await inspect_response.get_json())['data']
+    assert inspected['invitation'] == {
+        'masked_email': 'c***@example.com',
+        'role': 'viewer',
+        'status': 'pending',
+        'expires_at': inspected['invitation']['expires_at'],
+    }
+    assert inspected['workspace'] == {'name': current['workspace']['name'], 'slug': current['workspace']['slug']}
+    assert 'cloud-member@example.com' not in json.dumps(inspected)
+    assert workspace_uuid not in json.dumps(inspected)
+
+    anonymous = await client.post(
+        '/api/v1/invitations/accept',
+        json={
+            'token': invitation_token,
+            'registration': {'email': 'cloud-member@example.com', 'password': 'cloud-member-password'},
+        },
+    )
+    assert anonymous.status_code == 401
+    assert (await anonymous.get_json())['code'] == 'account_exists_login_required'
+
+    wrong_account = await client.post(
+        '/api/v1/invitations/accept',
+        headers={'Authorization': f'Bearer {owner_token}'},
+        json={'token': invitation_token},
+    )
+    assert (await wrong_account.get_json())['code'] == 'invitation_email_mismatch'
+
+    class PlanResolver:
+        async def resolve(self, resolved_workspace_uuid: str, *, minimum_revision: int = 0):
+            from langbot.pkg.cloud.entitlements import EntitlementSnapshot
+
+            return EntitlementSnapshot(
+                instance_uuid='instance-workspace-api',
+                workspace_uuid=resolved_workspace_uuid,
+                entitlement_revision=max(1, minimum_revision),
+                status='active',
+                not_before=1,
+                expires_at=4102444800,
+                plan_name='team',
+                plan_revision=1,
+                monthly_bonus_credits=0,
+                subscription_started_at=1720000000,
+                limits={
+                    'bots.max': 2,
+                    'pipelines.max': 3,
+                    'plugins.max': 4,
+                    'knowledge_bases.max': 5,
+                    'members.max': 5,
+                },
+            )
+
+    application.entitlement_resolver = PlanResolver()
+    accepted = await client.post(
+        '/api/v1/invitations/accept',
+        headers={'Authorization': f'Bearer {member_token}'},
+        json={'token': invitation_token},
+    )
+    assert accepted.status_code == 200, await accepted.get_json()
+    assert (await accepted.get_json())['data']['workspace_uuid'] == workspace_uuid

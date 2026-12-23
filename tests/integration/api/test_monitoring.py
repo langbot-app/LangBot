@@ -299,6 +299,32 @@ class TestMonitoringEmbeddingCallsEndpoint:
 class TestMonitoringSessionsEndpoint:
     """Tests for /api/v1/monitoring/sessions endpoint."""
 
+    @pytest.mark.session_summary
+    @pytest.mark.parametrize('query', ['limit=201', 'offset=-1', 'limit=NaN', 'types=all'])
+    async def test_invalid_candidate_filter(self, quart_test_client, fake_monitoring_app, monkeypatch, query):
+        from langbot.pkg.api.http.service.monitoring import MonitoringService
+
+        monkeypatch.setattr(
+            fake_monitoring_app.monitoring_service,
+            'get_session_candidates',
+            MonitoringService(fake_monitoring_app).get_session_candidates,
+        )
+        response = await quart_test_client.get(
+            '/api/v1/monitoring/session-candidates?' + query, headers={'Authorization': 'Bearer test_token'}
+        )
+        assert response.status_code == 400
+
+    @pytest.mark.session_summary
+    async def test_candidate_permission(self, quart_test_client, fake_monitoring_app, monkeypatch):
+        membership = (
+            fake_monitoring_app.workspace_collaboration_service.resolve_account_workspace.return_value.membership
+        )
+        monkeypatch.setattr(membership, 'role', 'unassigned')
+        response = await quart_test_client.get(
+            '/api/v1/monitoring/session-candidates', headers={'Authorization': 'Bearer test_token'}
+        )
+        assert response.status_code == 403
+
     @pytest.mark.asyncio
     async def test_get_sessions_success(self, quart_test_client):
         """GET /api/v1/monitoring/sessions."""

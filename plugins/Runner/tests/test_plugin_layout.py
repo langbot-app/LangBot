@@ -1407,6 +1407,7 @@ def test_codex_file_change_approval_uses_cached_item_details() -> None:
     assert request.kind == "confirmation"
     assert "config.yaml" in str(request.description)
     assert "README.md" in str(request.description)
+    assert "Reply 1 to approve once or 2 to reject." in str(request.fallback_text)
     assert continuation["approval_category"] == "file_change"
     assert len(continuation["approval_fingerprint"]) == 64
 
@@ -1839,6 +1840,33 @@ def test_dify_runner_only_reuses_dify_uuid_conversation_id() -> None:
 
     ctx.state.conversation = {"external.conversation_id": "person_websocket_local_session"}
     assert runner._get_external_conversation_id(ctx) == ""
+
+
+def test_coze_runner_ignores_host_seeded_local_conversation_id() -> None:
+    module = _load_runner_module("coze-agent")
+    runner = object.__new__(module.DefaultRunner)
+
+    ctx = types.SimpleNamespace(
+        state=types.SimpleNamespace(
+            conversation={"external.conversation_id": "person_session-230e2c91"},
+        ),
+        conversation=types.SimpleNamespace(
+            conversation_id="person_session-230e2c91",
+            session_id="person_session-230e2c91",
+        ),
+    )
+    assert runner._get_external_conversation_id(ctx) is None
+
+    # Pre-reset conversation_id may differ from reset-stable session_id; both are local.
+    ctx.state.conversation = {"external.conversation_id": "person_session-stable"}
+    ctx.conversation = types.SimpleNamespace(
+        conversation_id="person_session-ephemeral",
+        session_id="person_session-stable",
+    )
+    assert runner._get_external_conversation_id(ctx) is None
+
+    ctx.state.conversation = {"external.conversation_id": "coze-conv-123"}
+    assert runner._get_external_conversation_id(ctx) == "coze-conv-123"
 
 
 def test_acp_runner_only_prepends_foreground_guidance_for_claude_code() -> None:

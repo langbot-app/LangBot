@@ -2,7 +2,6 @@ import { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { httpClient } from '@/app/infra/http/HttpClient';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import {
   Dialog,
   DialogContent,
@@ -13,6 +12,12 @@ import {
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Trash2, Plus, ShieldCheck } from 'lucide-react';
 import { toast } from 'sonner';
+import {
+  SessionLabel,
+  SessionPicker,
+  useSessionLookup,
+} from '@/app/home/components/session-select/SessionSelect';
+import { splitSession } from '@/app/home/components/session-select/session-value';
 
 export interface BotAdmin {
   id: number;
@@ -36,16 +41,17 @@ export default function BotAdminsDialog({
   onAdminsChange,
 }: BotAdminsDialogProps) {
   const { t } = useTranslation();
-  const [newId, setNewId] = useState('');
   const [adding, setAdding] = useState(false);
+  const lookup = useSessionLookup([botId], ['person'], open);
 
-  async function handleAdd() {
-    if (!newId.trim()) return;
+  async function handleAdd(value: string) {
+    const target = splitSession(value);
+    if (!target || target.type !== 'person') return;
+    if (admins.some((admin) => admin.launcher_id === target.id)) return;
     setAdding(true);
     try {
-      await httpClient.addBotAdmin(botId, 'person', newId.trim());
+      await httpClient.addBotAdmin(botId, 'person', target.id);
       toast.success(t('bots.admins.addSuccess'));
-      setNewId('');
       onAdminsChange();
     } catch (e: unknown) {
       const err = e as { msg?: string; message?: string };
@@ -81,23 +87,18 @@ export default function BotAdminsDialog({
 
         <div className="space-y-4">
           {/* Add row */}
-          <div className="flex gap-2 items-center">
-            <Input
-              className="flex-1"
-              placeholder={t('bots.admins.placeholderId')}
-              value={newId}
-              onChange={(e) => setNewId(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && handleAdd()}
-            />
-            <Button
-              size="sm"
-              onClick={handleAdd}
-              disabled={adding || !newId.trim()}
-            >
+          <SessionPicker
+            botUuids={[botId]}
+            types={['person']}
+            selected={admins.map((admin) => `person_${admin.launcher_id}`)}
+            onPick={handleAdd}
+            disabled={adding}
+          >
+            <Button size="sm" disabled={adding}>
               <Plus className="size-4 mr-1" />
               {t('bots.admins.addAdmin')}
             </Button>
-          </div>
+          </SessionPicker>
 
           {/* List */}
           {admins.length === 0 ? (
@@ -122,8 +123,14 @@ export default function BotAdminsDialog({
                         key={admin.id}
                         className="border-b last:border-0 hover:bg-muted/30"
                       >
-                        <td className="px-3 py-2 font-mono">
-                          {admin.launcher_id}
+                        <td className="px-3 py-2">
+                          <SessionLabel
+                            value={`person_${admin.launcher_id}`}
+                            candidate={lookup.get(
+                              `person_${admin.launcher_id}`,
+                            )}
+                            showBot={false}
+                          />
                         </td>
                         <td className="px-2 py-2">
                           <button

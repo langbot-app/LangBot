@@ -12,6 +12,7 @@ from langbot.pkg.agent.runner.descriptor import RunnerDescriptor
 from langbot.pkg.agent.runner.binding_resolver import AgentBindingResolver
 from langbot.pkg.agent.runner.query_entry_adapter import QueryEntryAdapter
 from langbot.pkg.agent.runner.resource_builder import AgentResourceBuilder
+from langbot.pkg.agent.runner.resource_policy import ResourcePolicyProjector
 from langbot.pkg.agent.runner.host_models import (
     AgentBinding,
     AgentEventEnvelope,
@@ -614,6 +615,48 @@ async def test_build_tools_materializes_independent_agent_all_tools_policy(app):
 
 
 @pytest.mark.asyncio
+async def test_agent_dynamic_catalog_applies_exclusions_each_run_and_preserves_platform_grants(app):
+    policy = ResourcePolicyProjector.from_agent_config(
+        {'excluded_tools': ['skip', 'event_reply']}, {}, allowed_platform_tool_names=['event_reply']
+    )
+    binding = AgentBinding(
+        binding_id='agent-binding',
+        scope=BindingScope(scope_type='agent', scope_id='agent-1'),
+        runner_id=RUNNER_ID,
+        resource_policy=policy,
+    )
+    event = AgentEventEnvelope(
+        event_id='platform-event',
+        event_type='message.received',
+        source='platform',
+        bot_id='bot-1',
+        input=AgentInput(text='hello'),
+        delivery=DeliveryContext(
+            surface='platform',
+            reply_target={'target_type': 'person', 'target_id': 'user-1'},
+            platform_capabilities={'supported_apis': ['send_message']},
+        ),
+    )
+    catalog = [{'name': 'existing', 'source': 'plugin', 'source_id': 'test/first'}]
+    app.tool_mgr.get_resolved_tool_catalog.return_value = catalog
+
+    async def run():
+        return await AgentResourceBuilder(app).build_resources_from_binding(
+            execution_context=TEST_CONTEXT,
+            event=event,
+            binding=binding,
+            descriptor=make_descriptor(capabilities={'tool_calling': True}),
+        )
+
+    first = await run()
+    catalog.extend({'name': name, 'source': 'plugin', 'source_id': 'test/second'} for name in ('new', 'skip'))
+    second = await run()
+    assert [tool['tool_name'] for tool in first['tools']] == ['existing', 'event_reply']
+    assert [tool['tool_name'] for tool in second['tools']] == ['existing', 'new', 'event_reply']
+    assert second['tools'][1]['source_id'] == 'test/second'
+
+
+@pytest.mark.asyncio
 async def test_build_tools_denies_mcp_resource_tools_when_agent_reads_disabled(app):
     app.tool_mgr.get_resolved_tool_catalog = AsyncMock(
         return_value=[
@@ -750,3 +793,61 @@ async def test_build_storage_intersects_manifest_and_binding_policy(app):
         'plugin_storage': True,
         'workspace_storage': False,
     }
+
+
+@pytest.mark.asyncio
+async def test_knowledge_editor_requires_explicit_agent_and_installation_grants(app):
+    from langbot.pkg.agent.runner.resource_policy import ResourcePolicyProjector
+    from langbot.pkg.agent.runner.knowledge_tools import TOOL_NAME
+
+    descriptor = make_descriptor(
+        capabilities={'knowledge_retrieval': True, 'tool_calling': True},
+        config_schema=[{'name': 'knowledge-bases', 'type': 'knowledge-base-multi-selector'}],
+    )
+    event = AgentEventEnvelope(
+        event_id='chat',
+        event_type='message.received',
+        source='platform',
+        input=AgentInput(text='hello'),
+        delivery=DeliveryContext(surface='platform', reply_target={'target_type': 'person', 'target_id': 'user'}),
+    )
+    runner = {'knowledge-bases': ['read', 'write'], 'enable-all-tools': True}
+    app.rag_mgr.get_knowledge_base_by_uuid.return_value = SimpleNamespace(
+        get_name=lambda: 'Guide', knowledge_base_entity=SimpleNamespace(kb_type='default')
+    )
+    builder = AgentResourceBuilder(app)
+
+    async def build(config, kind='agent', source='platform'):
+        policy = ResourcePolicyProjector.from_agent_config(config, runner, allowed_platform_tool_names=[])
+        binding = AgentBinding(
+            binding_id='bot:a',
+            runner_id=RUNNER_ID,
+            runner_config=runner,
+            resource_policy=policy,
+            processor_type=kind,
+            processor_id='configured',
+        )
+        return await builder.build_resources_from_binding(
+            TEST_CONTEXT, event.model_copy(update={'source': source}), binding, descriptor
+        )
+
+    assert not (await build({}))['tools']
+    config = {'editable_knowledge_base_uuids': ['write', 'unbound']}
+    assert not (await build(config, kind='pipeline'))['tools']
+    assert not (await build(config, kind='event_processor'))['tools']
+    assert not (await build(config, source='webui'))['tools']
+    resources = await build(config)
+    (tool,) = resources['tools']
+    assert tool['tool_name'] == TOOL_NAME == 'knowledge_document'
+    assert {'knowledge', 'query_knowledge'}.isdisjoint({item['tool_name'] for item in resources['tools']})
+    assert tool['parameters']['properties']['kb_uuid']['enum'] == ['write']
+    assert set(tool['parameters']['properties']['action']['enum']) == {'files', 'read', 'create', 'edit'}
+    setting = SimpleNamespace(
+        permission_declaration={'capabilities': ['knowledge.read']},
+        permission_grants={'capabilities': ['knowledge.read']},
+    )
+    builder.apply_installation_grants(resources, setting)
+    assert resources['tools'] == [tool]
+    setting.permission_grants = {'capabilities': []}
+    builder.apply_installation_grants(resources, setting)
+    assert resources['tools'] == [] and resources['knowledge_bases'] == []

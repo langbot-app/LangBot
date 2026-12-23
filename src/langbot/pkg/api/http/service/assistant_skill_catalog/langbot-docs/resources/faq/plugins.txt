@@ -1,0 +1,22 @@
+# What are LangBot plugins and how do I install them?
+
+> LangBot plugins extend bots with tools, commands, event handlers, RAG engines, and runners. Install them in one click from the Plugin Marketplace, upload a .lbpkg file, or install from GitHub Releases.
+
+LangBot plugins are cross-process, event-driven extensions that add new capabilities to your bots without modifying core source code.
+
+## What Plugins Can Provide
+- **Tools**: Invoked by the built-in LocalAgent during conversations (such as web search, web fetching, or external APIs).
+- **Commands & Event Handlers**: Handle group/private chat commands, or intercept and modify context before and after message processing.
+- **RAG Engines & Runners**: Add external knowledge base integrations (such as RAGFlow) or external agent runners.
+
+## How to Install and Enable Plugins
+1. Open **Plugins** in the WebUI, click the top-right action to install in one click from the **Plugin Marketplace** (only plugins compatible with your current version are shown), or upload a local `.lbpkg` package / install from a GitHub Release.
+2. After installation, enable the plugin under **Bot Details → Event Routes → Plugins & Commands**, or select the tools you want AI to call in your Chat/Agent settings.
+
+## Related Docs
+- LangBot Plugins Overview
+- LangBot Plugin Marketplace (https://space.langbot.app/market)
+
+## Related FAQs
+- Does LangBot support MCP (Model Context Protocol)?
+- Can LangBot search the web?

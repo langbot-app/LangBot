@@ -89,6 +89,33 @@ def test_agent_resources_without_workspace_operations_backward_compat():
 
 
 @pytest.mark.asyncio
+async def test_model_selected_requires_a_run_and_preserves_the_envelope():
+    handler = Mock()
+    handler.call_action = AsyncMock(return_value={"ok": True, "result": []})
+    plugin = LangBotAPIProxy(handler)
+    denied = await plugin.workspace.call_selected("bot.list", {})
+    assert not denied["ok"] and denied["error"]["code"] == "permission_denied"
+    handler.call_action.assert_not_called()
+
+    ctx = Mock(spec=RunnerContext, run_id="active", resources=AgentResources())
+    runner = RunnerAPIProxy(ctx, handler)
+    args = {"model_selected": False, "run_id": "other"}
+    await runner.workspace.call_selected("bot.list", args)
+    assert handler.call_action.await_args.args[1] == {
+        "operation_id": "bot.list",
+        "arguments": args,
+        "model_selected": True,
+        "run_id": "active",
+    }
+    await runner.workspace.call("bot.list")
+    assert handler.call_action.await_args.args[1] == {
+        "operation_id": "bot.list",
+        "arguments": {},
+        "run_id": "active",
+    }
+
+
+@pytest.mark.asyncio
 async def test_workspace_proxy_list_success():
     handler = Mock()
     handler.call_action = AsyncMock(

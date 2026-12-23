@@ -26,7 +26,7 @@ from langbot.pkg.box.runner import RunnerBoxService
 from langbot.pkg.api.http.context import ExecutionContext
 from langbot_plugin.box.backend import BaseSandboxBackend
 from langbot_plugin.box.client import ActionRPCBoxClient
-from langbot_plugin.box.errors import BoxBackendUnavailableError
+from langbot_plugin.box.errors import BoxBackendUnavailableError, BoxSessionNotFoundError, BoxValidationError
 from langbot_plugin.box.models import BoxExecutionStatus, BoxNetworkMode, BoxSpec
 from langbot_plugin.box.runtime import BoxRuntime
 from langbot_plugin.box.server import BoxGenerationFence, BoxServerHandler
@@ -426,3 +426,66 @@ async def test_full_service_to_remote_runtime(tmp_path):
         server_task.cancel()
         client_task.cancel()
         await runtime.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_workflow_agent_and_code_share_one_sandbox_generation(tmp_path):
+    """A code step and two Runner invocations exchange files in one real Docker Box."""
+    from langbot.pkg.workflow.operations import code
+    from langbot.pkg.workflow.runtime import WorkflowRuntime
+    from tests.utils.box import BOX_CONTEXT, docker_box, make_app
+
+    app = make_app(_logger)
+    runtime = WorkflowRuntime(BOX_CONTEXT)
+    runtime.prepare_sandbox(BOX_CONTEXT.workspace_uuid, 'parent', share=True)
+    shared = runtime.sandbox_scope
+
+    async with docker_box(app, tmp_path / 'runtime-data') as box:
+        runner = RunnerBoxService(box)
+
+        async def agent(number, command):
+            query = pipeline_query.Query.model_construct(
+                query_id=number,
+                instance_uuid=BOX_CONTEXT.instance_uuid,
+                workspace_uuid=BOX_CONTEXT.workspace_uuid,
+                placement_generation=BOX_CONTEXT.placement_generation,
+            )
+            object.__setattr__(query, '_sandbox_scope', shared)
+            key = (await runner.status(BOX_CONTEXT, query))['required_reuse_key']
+            handle = await runner.acquire(BOX_CONTEXT, {'reuse_key': key}, query)
+            await runner.bind(BOX_CONTEXT, query, f'agent-{number}', handle['id'])
+            result = await box.execute_tool({'command': command}, query)
+            assert result['ok'], result
+            return result['stdout'].strip()
+
+        await agent(1, 'echo first > /workspace/from-agent')
+        receipt = shared.receipt
+        result = await code(
+            {
+                'code': (
+                    'from pathlib import Path\n'
+                    'text = Path("/workspace/from-agent").read_text().strip()\n'
+                    'Path("/workspace/from-code").write_text(text + "-second")\n'
+                    'return {"received": text}'
+                )
+            },
+            app,
+            runtime,
+        )
+        assert result == {'received': 'first'}
+        assert await agent(2, 'cat /workspace/from-code') == 'first-second'
+        assert shared.receipt == receipt
+        [session] = await box.get_sessions(BOX_CONTEXT)
+        assert (session['session_id'], session['session_generation']) == receipt
+        assert await runner.sessions(BOX_CONTEXT) == []
+        with pytest.raises(BoxValidationError, match='not found'):
+            await runner.bind(BOX_CONTEXT, SimpleNamespace(), 'other', receipt[0])
+
+        # Late steps must not start an empty replacement after the owning workflow exits.
+        await box.release_workflow_sandbox(BOX_CONTEXT, shared)
+        assert await box.get_sessions(BOX_CONTEXT) == []
+        with pytest.raises(BoxSessionNotFoundError):
+            await code({'code': 'return {}'}, app, runtime)
+        with pytest.raises(BoxSessionNotFoundError):
+            await agent(3, 'echo should-not-run')
+        assert await box.get_sessions(BOX_CONTEXT) == []

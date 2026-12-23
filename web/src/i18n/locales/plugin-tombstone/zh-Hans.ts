@@ -1,0 +1,38 @@
+export default {
+  status: '已因闲置卸载',
+  allPlugins: '全部已卸载插件',
+  policyTitle: '闲置 {{count}} 天后会自动卸载插件',
+  policyDescription:
+    '如果工作区内所有机器人连续 {{count}} 天都没有收到消息，系统会停止并卸载本工作区的全部插件。配置和数据都会保留，随时可以重新安装。',
+  policyEta: '按最近一次活跃时间计算，预计{{relative}}（{{time}}）清理。',
+  policyDue:
+    '工作区已达到闲置上限，如果在下次清理前仍没有收到消息，插件将被卸载。',
+  paidPlansUnaffected: '付费计划不受此限制。',
+  upgradePlan: '升级订阅计划',
+  summaryTitle: '{{count}} 个插件因闲置已卸载',
+  summaryDescription:
+    '工作区连续 {{days}} 天没有收到消息。配置和数据都已保留，重新安装即可继续使用。',
+  restoreAll: '全部恢复',
+  restore: '重新安装',
+  bannerTitle: '{{count}} 个插件因闲置已自动卸载',
+  bannerDescription:
+    '工作区连续 {{days}} 天没有收到消息，系统于 {{time}} 停止并卸载了插件，配置和数据都已保留。',
+  goRestore: '去恢复',
+  dismiss: '关闭',
+  dismissFailed: '无法关闭提示',
+  detailDescription: '该插件当前没有运行，重新安装后即可继续使用。',
+  reasonLabel: '原因',
+  timeLabel: '卸载时间',
+  reasonIdle: '连续 {{count}} 天没有收到消息',
+  reasonIdleGeneric: '工作区长期闲置',
+  reasonOther: '由系统卸载',
+  dataKept: '配置、权限和存储的数据都已保留，重新安装后恢复原样。',
+  docsUnavailable: '重新安装插件后即可查看文档。',
+  restoreTitle: '正在重新安装 {{name}}',
+  restoreAllTitle: '正在重新安装已卸载的插件',
+  restoringStage: '正在准备运行环境',
+  restoreComplete: '插件已重新安装',
+  restoreCompleteDescription: '配置和数据已恢复，闲置计时从现在重新开始。',
+  restoreSuccess: '插件已重新安装',
+  restoreFailed: '重新安装插件失败。',
+};

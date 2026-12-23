@@ -5,6 +5,7 @@ import os
 import signal
 import subprocess
 import time
+from uuid import uuid4
 
 from tools.base.observations import read_process_snapshot, read_system_snapshot
 from tools.capabilities.observability_contract import (
@@ -62,7 +63,17 @@ def supervise(command, output, budget, pids, env=None, *, service_logs=None):
     elapsed = time.monotonic() - started
     (output / 'resources.jsonl').write_text(''.join(json.dumps(sample) + '\n' for sample in samples))
     summary_path = output / 'suite' / 'summary.json'
-    summary = json.loads(summary_path.read_text()) if summary_path.exists() else {}
+    # An interrupted suite may leave a partial write. Still reconcile actions and persist the gate evidence.
+    summary_error = None
+    try:
+        summary = json.loads(summary_path.read_text(encoding='utf-8'))
+        if not isinstance(summary, dict):
+            raise ValueError('expected a JSON object')
+    except FileNotFoundError:
+        summary = {}
+    except (OSError, ValueError) as exc:
+        summary = {}
+        summary_error = f'Invalid suite/summary.json: {exc}'
     result = {
         'passed': process.returncode == 0
         and summary.get('passed') is True
@@ -85,6 +96,8 @@ def supervise(command, output, budget, pids, env=None, *, service_logs=None):
             for name in pids
         },
     }
+    if summary_error:
+        result['infrastructure_error'] = summary_error
     (output / 'gate.json').write_text(json.dumps(result, indent=2) + '\n')
     interrupted_reason = None
     if timed_out:
@@ -113,17 +126,18 @@ def supervise(command, output, budget, pids, env=None, *, service_logs=None):
             seen_action_paths.add(actions_path)
             action_paths.append(actions_path)
 
+    run_id = uuid4().hex if output.name == 'gate' else output.name
     trace_index = output / 'trace-index.json'
     write_trace_index(
         trace_index,
         [output / 'observations.jsonl', *action_paths],
-        run_id=output.name,
+        run_id=run_id,
         service_logs=service_logs,
         allow_corrupt=True,
     )
     write_manifest(
         output / 'run-manifest.json',
-        run_id=output.name,
+        run_id=run_id,
         expected_sources=['regression_gate'],
         observed_sources=observations.sources,
         artifacts=[

@@ -1,10 +1,11 @@
-"""A deterministic OpenAI Chat Completions server for local regression tests."""
+"""Deterministic OpenAI-compatible chat and embeddings for local regression tests."""
 
 import base64
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import math
+from pathlib import Path
 import re
 import socket
 import struct
@@ -17,6 +18,8 @@ from .fake_llm_control import MockControl, mark_timing, time_fields
 from .fake_llm_fixture import select_fixture_message
 
 
+DEFAULT_SCENARIOS = Path(__file__).resolve().parents[1] / 'fixtures/mock_llm_scenarios.json'
+MAX_FLOAT32 = 3.4028234663852886e38
 MAX_BODY_BYTES = 1024 * 1024
 USAGE = {'prompt_tokens': 10, 'completion_tokens': 5, 'total_tokens': 15}
 GROUP_TURN = re.compile(r'LB_GROUP=(\S+) LB_TURN=(\d+) LB_TOKEN=([a-f0-9]+) LB_PREVIOUS=(none|[a-f0-9]+)')
@@ -99,8 +102,19 @@ def group_ack(messages, start):
     return f' GROUP_ACK={token}'
 
 
-def mock_embeddings(body):
-    """Return deterministic normalized token hashes, not semantic model inference."""
+def _token_vector(text, dimensions):
+    vector = [0.0] * dimensions
+    for token in re.findall(r'\w+', text.casefold()) or [text]:
+        digest = hashlib.sha256(token.encode()).digest()
+        vector[int.from_bytes(digest[:4], 'little') % dimensions] += 1 if digest[4] % 2 else -1
+    norm = math.sqrt(sum(value * value for value in vector))
+    if not norm:
+        vector[0], norm = 1.0, 1.0
+    return [value / norm for value in vector]
+
+
+def mock_embeddings(body, fixed_vector=None):
+    """Repeat the scenario's fixed vector or compute normalized token hashes per input."""
     inputs = body.get('input')
     inputs = [inputs] if isinstance(inputs, str) else inputs
     if (
@@ -109,22 +123,17 @@ def mock_embeddings(body):
         or any(not isinstance(text, str) or not text for text in inputs)
     ):
         raise ValueError('embedding input must contain 1..128 non-empty strings')
-    dimensions = body.get('dimensions', 384)
+    dimensions = body.get('dimensions', len(fixed_vector) if fixed_vector is not None else 384)
     if isinstance(dimensions, bool) or not isinstance(dimensions, int) or not 1 <= dimensions <= 4096:
         raise ValueError('embedding dimensions must be an integer in 1..4096')
+    if fixed_vector is not None and len(fixed_vector) != dimensions:
+        raise ValueError('requested dimensions differ from the configured vector')
     encoding = body.get('encoding_format', 'float')
     if encoding not in ('float', 'base64'):
         raise ValueError('embedding encoding_format must be float or base64')
     data = []
     for index, text in enumerate(inputs):
-        vector = [0.0] * dimensions
-        for token in re.findall(r'\w+', text.casefold()) or [text]:
-            digest = hashlib.sha256(token.encode()).digest()
-            vector[int.from_bytes(digest[:4], 'little') % dimensions] += 1 if digest[4] % 2 else -1
-        norm = math.sqrt(sum(value * value for value in vector))
-        if not norm:
-            vector[0], norm = 1.0, 1.0
-        vector = [value / norm for value in vector]
+        vector = fixed_vector if fixed_vector is not None else _token_vector(text, dimensions)
         embedding = (
             base64.b64encode(struct.pack(f'<{dimensions}f', *vector)).decode() if encoding == 'base64' else vector
         )
@@ -188,7 +197,17 @@ def _has_exact_image(messages, expected):
     return len(images) == 1 and isinstance(images[0], dict) and images[0].get('url') == expected
 
 
-def select_message(body, scenario):
+def _validate_functions(key, items):
+    if items is None:
+        return
+    if not isinstance(items, list):
+        raise ValueError(f'{key} must be an array')
+    for item in items:
+        if not isinstance(item, dict) or not isinstance(item.get('function', item), dict):
+            raise ValueError(f'{key} entries and their functions must be objects')
+
+
+def _chat_messages(body):
     messages = body.get('messages')
     if not isinstance(messages, list) or not messages or any(not isinstance(m, dict) for m in messages):
         raise ValueError('messages must be a non-empty array of objects')
@@ -196,6 +215,14 @@ def select_message(body, scenario):
         raise ValueError('stream must be a boolean')
     if body.get('stream_options') is not None and not isinstance(body['stream_options'], dict):
         raise ValueError('stream_options must be an object')
+    _validate_functions('tools', body.get('tools'))
+    for message in messages:
+        _validate_functions('tool_calls', message.get('tool_calls'))
+    return messages
+
+
+def select_message(body, scenario):
+    messages = _chat_messages(body)
     scope = fault_scope(body, False) if scenario.get('substitute_mock_scope') else None
     if scenario.get('substitute_mock_scope') and scope is None:
         raise ValueError('this scenario requires mock_scope or LB_MOCK_SCOPE for tool file isolation')
@@ -219,9 +246,11 @@ def select_message(body, scenario):
     calls = [i for i, m in enumerate(turn) if m.get('role') == 'assistant' and m.get('tool_calls')]
     for index, position in enumerate(calls):
         end = calls[index + 1] if index + 1 < len(calls) else len(turn)
-        requested = {call['id'] for call in turn[position]['tool_calls']}
+        requested = [call.get('id') for call in turn[position]['tool_calls']]
+        if any(not isinstance(key, str) or not key for key in requested) or len(set(requested)) != len(requested):
+            raise ValueError('tool call IDs must be non-empty and unique within each batch')
         returned = [m.get('tool_call_id') for m in turn[position + 1 : end] if m.get('role') == 'tool']
-        if len(returned) != len(requested) or set(returned) != requested:
+        if len(returned) != len(requested) or set(returned) != set(requested):
             raise ValueError('each tool call must have exactly one matching tool result')
     steps = scenario['steps']
     memory_marker = None
@@ -278,11 +307,7 @@ def select_message(body, scenario):
     message = {'role': 'assistant', 'content': content + acknowledgement if content is not None else None}
     if tool_calls := step.get('tool_calls'):
         tools = body.get('tools', [])
-        if not isinstance(tools, list) or any(
-            not isinstance(t, dict) or not isinstance(t.get('function'), dict) for t in tools
-        ):
-            raise ValueError('tools must be an array of objects')
-        available = {t.get('function', {}).get('name') for t in tools if t.get('type') == 'function'}
+        available = {t.get('function', {}).get('name') for t in tools or [] if t.get('type') == 'function'}
         if body.get('tool_choice') == 'none' or any(call['name'] not in available for call in tool_calls):
             raise ValueError('scenario tools must be advertised and enabled by the caller')
 
@@ -316,14 +341,23 @@ class MockServer(ThreadingHTTPServer):
 
     def __init__(self, address, scenarios, record_path=None, *, fixture=None, model=None, config=None):
         validate_scenarios(scenarios)
+        self.fixture = fixture
+        self.control = MockControl(model, {} if config is None else config) if fixture is not None else None
+        if record_path is not None:
+            # Fail before advertising readiness if the evidence file cannot be opened.
+            record_path.open('a', encoding='utf-8').close()
+        self.closing = threading.Event()
         super().__init__(address, Handler)
         self.scenarios = {'mock-embedding': {'kind': 'embedding'}, **scenarios}
         self.record_path = record_path
-        self.record_lock = threading.Lock()
+        self.record_lock = threading.Condition()
+        self.record_error = None
         self.fault_lock = threading.Lock()
         self.fault_scopes = {}
-        self.fixture = fixture
-        self.control = MockControl(model, config or {}) if fixture is not None else None
+
+    def server_close(self):
+        self.closing.set()
+        super().server_close()
 
     def fault_controls(self, body, scenario, entry):
         scope = fault_scope(body, entry['path'] == '/v1/embeddings')
@@ -347,15 +381,47 @@ class MockServer(ThreadingHTTPServer):
         return scenario if entry['fault_active'] else {}
 
     def record(self, entry):
-        if self.record_path:
-            with (
-                self.record_lock,
-                self.record_path.open('a', encoding='utf-8') as stream,
-            ):
-                stream.write(json.dumps(entry, ensure_ascii=False) + '\n')
+        if self.record_path is not None:
+            with self.record_lock:
+                try:
+                    with self.record_path.open('a', encoding='utf-8', errors='backslashreplace') as stream:
+                        stream.write(json.dumps(entry, ensure_ascii=False) + '\n')
+                except OSError as error:
+                    self.record_error = error
+                    raise
+                finally:
+                    self.record_lock.notify_all()
+
+    def records(self, expected: int = 0, *, timeout: float = 2, scope: str | None = None) -> list[dict]:
+        """Return all matching records, waiting for handlers to log at least expected responses."""
+        if self.record_path is None:
+            raise ValueError('request recording is disabled')
+        if type(expected) is not int or expected < 0:
+            raise ValueError('expected must be a non-negative integer')
+        if type(timeout) not in (int, float) or not 0 <= timeout <= threading.TIMEOUT_MAX:
+            raise ValueError('timeout must be a valid non-negative wait in seconds')
+        deadline = time.monotonic() + timeout
+        rows = []
+        # Handlers append after sending the response. Resume at EOF when another record arrives.
+        with self.record_lock, self.record_path.open(encoding='utf-8') as stream:
+            while True:
+                if self.record_error:
+                    raise self.record_error
+                for line in stream:
+                    row = json.loads(line)
+                    if scope is None or row.get('scope') == scope:
+                        rows.append(row)
+                if len(rows) >= expected:
+                    return rows
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError(f'Expected >= {expected} requests, found {len(rows)} in {self.record_path}')
+                self.record_lock.wait(remaining)
 
 
 class Handler(BaseHTTPRequestHandler):
+    timeout = 10
+
     def log_message(self, *_args):
         pass
 
@@ -435,11 +501,11 @@ class Handler(BaseHTTPRequestHandler):
     def delay(self, seconds, kind, entry):
         if seconds:
             start = time.monotonic()
-            time.sleep(seconds)
+            if self.server.closing.wait(seconds):
+                raise ConnectionResetError('mock server closing')
             entry['faults'].append({'kind': kind, 'seconds': seconds, 'elapsed_seconds': time.monotonic() - start})
 
     def read_json(self):
-        self.connection.settimeout(10)
         length = int(self.headers.get('Content-Length', 0))
         if self.headers.get('Transfer-Encoding') or not 0 < length <= MAX_BODY_BYTES:
             raise ValueError('a Content-Length between 1 and 1048576 is required')
@@ -454,12 +520,15 @@ class Handler(BaseHTTPRequestHandler):
                 self.json_response(200, self.server.control.snapshot(reset=True))
                 return
             body = self.read_json()
+            reset = body.pop('reset_request_count', True)
+            if not isinstance(reset, bool):
+                raise ValueError('reset_request_count must be a boolean')
+            if 'config' in body and len(body) != 1:
+                raise ValueError('put all configuration fields inside config or use a flat request')
             updates = body.get('config', body)
             if not isinstance(updates, dict):
                 raise ValueError('config must be an object')
-            self.json_response(
-                200, self.server.control.snapshot(updates=updates, reset=body.get('reset_request_count') is not False)
-            )
+            self.json_response(200, self.server.control.snapshot(updates=updates, reset=reset))
         except (ValueError, TimeoutError) as exc:
             self.json_response(400, {'error': {'message': str(exc), 'type': 'invalid_request_error'}})
 
@@ -509,8 +578,9 @@ class Handler(BaseHTTPRequestHandler):
                 if embedding != (scenario.get('kind') == 'embedding'):
                     raise ValueError('model does not support this endpoint')
             if embedding:
-                payload = mock_embeddings(body)
+                payload = mock_embeddings(body, scenario.get('vector'))
             elif fixture_chat:
+                _chat_messages(body)
                 config, record = control.begin(body, entry, path)
                 message = select_fixture_message(body, self.server.fixture, config, record['id'])
                 reply = message.get('content') or ''
@@ -854,6 +924,16 @@ def validate_scenarios(scenarios):
             raise ValueError(f'{name}: stall_after_chunks and stall_seconds must be set together')
         if scenario.get('embedding_fault') not in (None, 'count', 'dimension'):
             raise ValueError(f'{name}: embedding_fault must be count or dimension')
+        if 'vector' in scenario:
+            vector = scenario['vector']
+            if (
+                scenario.get('kind') != 'embedding'
+                or not isinstance(vector, list)
+                or not 1 <= len(vector) <= 4096
+                or 'embedding_fault' in scenario
+                or any(type(value) not in (int, float) or not -MAX_FLOAT32 <= value <= MAX_FLOAT32 for value in vector)
+            ):
+                raise ValueError(f'{name}: vector requires 1..4096 finite float32 values and no embedding_fault')
         if scenario.get('kind') == 'embedding':
             if any(
                 key in scenario

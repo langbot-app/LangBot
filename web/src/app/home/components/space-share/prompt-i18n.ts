@@ -24,6 +24,7 @@ export const PROMPT_LANGUAGE_NAMES: Record<string, string> = {
   vi_VN: 'Tiếng Việt',
   es_ES: 'Español',
   ru_RU: 'Русский',
+  pt_BR: 'Português (Brasil)',
 };
 
 export function promptLanguageName(language: string) {

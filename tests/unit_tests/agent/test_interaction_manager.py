@@ -1,6 +1,7 @@
 """Blocking interaction and callback authorization tests."""
 
 import asyncio
+import copy
 import time
 from types import SimpleNamespace
 
@@ -21,6 +22,33 @@ from langbot.pkg.agent.runner.interaction_store import (
     InteractionStore,
 )
 from langbot.pkg.entity.persistence.base import Base
+from langbot.pkg.message_policy.runtime import MessagePolicyRuntime
+
+
+@pytest.mark.parametrize('changed_config', ['_raw_pipeline_config', 'pipeline_config'])
+@pytest.mark.parametrize('coerced', [False, True])
+def test_pipeline_interaction_admission_with_bot_policy(changed_config, coerced):
+    runner = 'plugin:test/Runner/default'
+    raw_db_config = {'ai': {'runner': {'id': runner}}, 'output': {'misc': {'failure-hint': 'pipeline hint'}}}
+    query = SimpleNamespace(pipeline_uuid='pipeline-1', session=SimpleNamespace(using_conversation=object()))
+    policy = MessagePolicyRuntime(None, {'output': {'misc': {'failure-hint': 'bot hint'}}})
+    raw_db_config['ai']['runner']['expire-time'] = '60'
+    runtime_config = copy.deepcopy(raw_db_config)
+    if coerced:
+        query._raw_pipeline_config = copy.deepcopy(raw_db_config)
+        runtime_config['ai']['runner']['expire-time'] = 60
+    policy.attach(query, runtime_config)
+    assert query.pipeline_config['ai']['runner']['expire-time'] == runtime_config['ai']['runner']['expire-time']
+    assert query.pipeline_config['output']['misc']['failure-hint'] == 'bot hint'
+
+    admission = InteractionManager._pipeline_tool_admission(
+        {'execution_query': query}, {'processor_type': 'pipeline', 'processor_id': 'pipeline-1'}, runner
+    )
+    assert admission['expected_config'] == raw_db_config
+    assert admission['authority_check']() is True
+
+    getattr(query, changed_config)['output']['misc']['failure-hint'] = 'changed hint'
+    assert admission['authority_check']() is False
 
 
 def _session():
@@ -97,19 +125,46 @@ async def store(tmp_path):
     await engine.dispose()
 
 
-async def _start(manager, adapter, *, request=None):
+async def _start(
+    manager, adapter, *, request=None, session=None, timeout=30, responders='actor', on_unsupported='error'
+):
+    # SQLite admission precedes delivery. Allow for CI scheduling without
+    # turning a failed request into a timeout waiting for an unsent card.
     task = asyncio.create_task(
         manager.request_interaction(
-            session=_session(),
+            session=session if session is not None else _session(),
             adapter=adapter,
             request_payload=request or _request(),
-            timeout=2,
-            on_unsupported='error',
-            responders='actor',
+            timeout=timeout,
+            on_unsupported=on_unsupported,
+            responders=responders,
         )
     )
-    await asyncio.wait_for(adapter.sent.wait(), 1)
-    return task
+    sent = asyncio.create_task(adapter.sent.wait())
+    try:
+        await asyncio.wait({task, sent}, timeout=10, return_when=asyncio.FIRST_COMPLETED)
+        if task.done():
+            await task
+            pytest.fail('Interaction finished before a response could be submitted')
+        assert sent.done(), 'Adapter did not send the interaction within 10 seconds'
+        return task
+    except BaseException:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        raise
+    finally:
+        sent.cancel()
+        await asyncio.gather(sent, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_start_surfaces_admission_failure(store, monkeypatch):
+    async def fail(**kwargs):
+        raise RuntimeError('admission failed')
+
+    monkeypatch.setattr(store, 'create_request', fail)
+    with pytest.raises(RuntimeError, match='admission failed'):
+        await _start(InteractionManager(SimpleNamespace(), store=store), Adapter())
 
 
 def _callback(token, **overrides):
@@ -159,17 +214,7 @@ async def test_forged_token_actor_and_conversation_do_not_consume(store):
 async def test_responder_list_rejects_other_actor_before_consuming(store):
     adapter = Adapter()
     manager = InteractionManager(SimpleNamespace(), store=store)
-    task = asyncio.create_task(
-        manager.request_interaction(
-            session=_session(),
-            adapter=adapter,
-            request_payload=_request(),
-            timeout=2,
-            on_unsupported='error',
-            responders=['user-1'],
-        )
-    )
-    await asyncio.wait_for(adapter.sent.wait(), 1)
+    task = await _start(manager, adapter, responders=['user-1'])
     with pytest.raises(ValueError, match='allowed responder'):
         await manager.consume_callback(**_callback(adapter.token, actor_id='attacker'))
     assert (await store.get_request('run-1', 'approval'))['status'] == 'pending'
@@ -203,17 +248,7 @@ async def test_human_wait_pauses_runner_budget(store, monkeypatch, cancel):
     elapsed = 0
     clock = SimpleNamespace(time=time.time, monotonic=lambda: elapsed)
     monkeypatch.setattr('langbot.pkg.agent.runner.interaction_manager.time', clock)
-    task = asyncio.create_task(
-        manager.request_interaction(
-            session=session,
-            adapter=adapter,
-            request_payload=_request(),
-            timeout=3600,
-            on_unsupported='error',
-            responders='actor',
-        )
-    )
-    await asyncio.wait_for(adapter.sent.wait(), 2)
+    task = await _start(manager, adapter, session=session, timeout=3600)
     assert runtime['deadline_at'] == now + 3660
     elapsed = 2400
     if cancel:
@@ -346,17 +381,9 @@ class LegacyAdapter:
 async def test_legacy_adapter_without_capabilities_uses_text_fallback(store):
     adapter = LegacyAdapter()
     manager = InteractionManager(SimpleNamespace(), store=store)
-    task = asyncio.create_task(
-        manager.request_interaction(
-            session=_session(),
-            adapter=adapter,
-            request_payload=_request(fallback_text='Approve the request?'),
-            timeout=2,
-            on_unsupported='degrade',
-            responders='actor',
-        )
+    task = await _start(
+        manager, adapter, request=_request(fallback_text='Approve the request?'), on_unsupported='degrade'
     )
-    await asyncio.wait_for(adapter.sent.wait(), 1)
     assert 'Approve the request?' in adapter.messages[0]
     assert '1 Yes / 2 No' in adapter.messages[0]
 
@@ -369,6 +396,59 @@ async def test_legacy_adapter_without_capabilities_uses_text_fallback(store):
     )
 
     assert consumed
-    result = await asyncio.wait_for(task, 1)
+    result = await asyncio.wait_for(task, 10)
     assert result['status'] == 'submitted'
     assert result['submission']['action_id'] == 'no'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('ordinary', [True, False])
+async def test_interrupted_card_helps_original_user_without_replaying_submission(store, ordinary):
+    from unittest.mock import AsyncMock
+
+    from langbot.pkg.platform.botmgr import RuntimeBot
+    from langbot_plugin.api.entities.builtin.platform.events import InteractionCallbackEvent
+
+    request = (
+        _request(title='Trip', actions=[], fields=[{'id': 'where', 'type': 'text', 'label': 'Destination?'}])
+        if ordinary
+        else _request(kind='confirmation')
+    )
+    adapter = Adapter()
+    task = await _start(InteractionManager(SimpleNamespace(), store=store), adapter, request=request)
+    await store.cancel_orphaned_pending(set())
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    bot = object.__new__(RuntimeBot)
+    bot.bot_entity = SimpleNamespace(uuid='bot-1')
+    bot.workspace_uuid = 'workspace-1'
+    bot.ap = SimpleNamespace(
+        agent_run_orchestrator=SimpleNamespace(interaction_manager=InteractionManager(SimpleNamespace(), store=store)),
+        _message_language_cache={'workspace-1': ('zh_Hans', time.monotonic() + 60)},
+    )
+    adapter.update_interaction = AsyncMock()
+    event = InteractionCallbackEvent(
+        adapter_name='lark-omni',
+        callback_token=adapter.token,
+        target_type='group',
+        target_id='chat-1',
+        actor_id='user-1',
+        action_id=None if ordinary else 'yes',
+        values={'where': 'private answer'} if ordinary else {},
+    )
+    await bot._handle_interaction_submission(event.model_copy(update={'actor_id': 'other'}), adapter)
+    adapter.update_interaction.assert_not_awaited()
+    await bot._handle_interaction_submission(event, adapter)
+    handle, status = adapter.update_interaction.await_args.args
+    assert status == 'expired'
+    title = handle.context['request']['title']
+    assert 'private answer' not in title
+    if ordinary:
+        assert 'Destination?' in title and '新消息' in title
+    else:
+        assert '本次回答未生效' in title and '新消息' not in title
+    record = await store.get_request('run-1', request['interaction_id'])
+    assert record['status'] == 'cancelled' and record['submission'] is None
+    assert record['request']['title'] == request['title']

@@ -2,14 +2,16 @@
 
 from concurrent.futures import ThreadPoolExecutor
 import base64
-from http.client import HTTPResponse, IncompleteRead
+from http.client import HTTPResponse, IncompleteRead, RemoteDisconnected
 import json
 from io import BytesIO
+import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import struct
 import threading
-import time
 import unittest
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
@@ -23,11 +25,13 @@ class MockLLMTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
-        cls.record = Path(cls.tmp.name) / 'requests.jsonl'
-        cls.record.touch()
-        scenarios = json.loads(
-            (Path(__file__).resolve().parents[1] / 'fixtures' / 'mock_llm_scenarios.json').read_text()
-        )
+        scenarios = json.loads(mock_llm.DEFAULT_SCENARIOS.read_text(encoding='utf-8'))
+        scenarios['test-fixed-vector'] = {
+            'kind': 'embedding',
+            'vector': [1.25, -2.5, 0],
+            'status': 503,
+            'recover_after': 1,
+        }
         scenarios['test-stall-recovery'] = {
             **scenarios['mock-stream-stall'],
             'stall_seconds': 0.2,
@@ -39,7 +43,7 @@ class MockLLMTest(unittest.TestCase):
             'steps': [{'content': 'RECOVERED'}],
         }
         scenarios['test-partial-frame'] = {'steps': [{'content': 'ok'}], 'truncate_after_bytes': 12}
-        cls.server = MockServer(('127.0.0.1', 0), scenarios, cls.record)
+        cls.server = MockServer(('127.0.0.1', 0), scenarios, Path(cls.tmp.name) / 'requests.jsonl')
         cls.thread = threading.Thread(target=cls.server.serve_forever)
         cls.thread.start()
         cls.url = f'http://127.0.0.1:{cls.server.server_port}'
@@ -79,15 +83,8 @@ class MockLLMTest(unittest.TestCase):
             return json.load(response)
 
     def records(self, scope, count):
-        deadline = time.monotonic() + 5
-        while time.monotonic() < deadline:
-            with self.server.record_lock:
-                rows = [json.loads(line) for line in self.record.read_text().splitlines()]
-            rows = [row for row in rows if row.get('scope') == scope]
-            if len(rows) >= count:
-                return sorted(rows, key=lambda row: row.get('attempt', 0))
-            time.sleep(0.01)
-        self.fail(f'missing completed request records for {scope}')
+        rows = self.server.records(expected=count, timeout=5, scope=scope)
+        return sorted(rows, key=lambda row: row.get('attempt', 0))
 
     def release(self, scope):
         with urlopen(Request(self.url + '/_mock/scopes/' + scope, method='DELETE'), timeout=5) as response:
@@ -147,6 +144,21 @@ class MockLLMTest(unittest.TestCase):
             self.addCleanup(caught.exception.close)
             self.assertEqual(caught.exception.code, 400)
 
+    def test_fixed_vector_batch_and_recovery(self):
+        options = {'model': 'test-fixed-vector', 'mock_scope': 'fixed-vector'}
+        # A dimension mismatch must fail without consuming the first injected fault.
+        for dimensions, status in ((4, 400), (3, 503)):
+            with self.assertRaises(HTTPError) as caught:
+                self.embed(**options, dimensions=dimensions)
+            self.addCleanup(caught.exception.close)
+            self.assertEqual(caught.exception.code, status)
+        rows = self.embed(**options)['data']
+        self.assertEqual([row['index'] for row in rows], [0, 1])
+        self.assertEqual([row['embedding'] for row in rows], [[1.25, -2.5, 0]] * 2)
+        encoded = self.embed(**options, dimensions=3, encoding_format='base64')['data']
+        expected = struct.pack('<3f', 1.25, -2.5, 0)
+        self.assertEqual([base64.b64decode(row['embedding']) for row in encoded], [expected, expected])
+
     def box_turn(self, streaming=False):
         messages = [{'role': 'user', 'content': 'run box checks'}]
         tools = [
@@ -194,6 +206,20 @@ class MockLLMTest(unittest.TestCase):
     def test_tool_rounds_and_fragmented_stream(self):
         self.box_turn()
         self.box_turn(streaming=True)
+
+    def test_tool_results_require_distinct_call_ids(self):
+        for ids in (['same', 'same'], [None], ['']):
+            messages = [
+                {'role': 'user', 'content': 'run box checks'},
+                {'role': 'assistant', 'tool_calls': [{'id': key} for key in ids]},
+                {'role': 'tool', 'tool_call_id': ids[0], 'content': 'LANGBOT_BOX_SENTINEL'},
+            ]
+            tools = [{'type': 'function', 'function': {'name': 'exec'}}]
+            with self.subTest(ids=ids), self.assertRaises(HTTPError) as error:
+                self.post('mock-box', messages=messages, tools=tools)
+            with error.exception as response:
+                self.assertEqual(response.code, 400)
+                self.assertIn('tool call IDs', json.load(response)['error']['message'])
 
     def test_concurrent_turns_do_not_share_progress(self):
         with ThreadPoolExecutor(max_workers=4) as pool:
@@ -290,7 +316,7 @@ class MockLLMTest(unittest.TestCase):
                 self.assertIn('LANGBOT_CHAT_OK', self.post())
                 result = self.post(model, stream=stream, mock_scope=model)
                 self.assertIn('data: [DONE]' if stream else 'RECOVERED', result)
-                rows = sorted(self.records(model, 2), key=lambda row: row['attempt'])
+                rows = self.records(model, 2)
                 self.assertEqual(rows[0]['faults'][0]['kind'], kind)
                 self.assertGreaterEqual(rows[0]['faults'][0]['elapsed_seconds'], 0.2)
                 self.assertEqual(rows[1]['faults'], [])
@@ -443,11 +469,10 @@ class MockLLMTest(unittest.TestCase):
         self.assertEqual(caught.exception.code, 400)
 
     def test_record_omits_authorization(self):
-        self.post()
-        with self.server.record_lock:
-            recorded = self.record.read_text()
-        self.assertNotIn('must-not-be-recorded', recorded)
-        self.assertIn('"request_id"', recorded)
+        self.post(mock_scope='authorization-log')
+        recorded = self.records('authorization-log', 1)[0]
+        self.assertNotIn('must-not-be-recorded', json.dumps(recorded))
+        self.assertIn('request_id', recorded)
 
 
 class ScenarioFaultTest(unittest.TestCase):
@@ -476,6 +501,27 @@ class ScenarioFaultTest(unittest.TestCase):
         response.begin()
         self.addCleanup(response.close)
         return response
+
+    def test_recording_failure_cannot_look_like_an_empty_log(self):
+        with (
+            tempfile.TemporaryDirectory() as root,
+            MockServer(
+                ('127.0.0.1', 0), {'model': {'steps': [{'content': 'ok'}]}}, Path(root) / 'requests.jsonl'
+            ) as server,
+        ):
+            with patch.object(Path, 'open', side_effect=OSError('disk full')), self.assertRaises(OSError):
+                server.record({'status': 200})
+            with self.assertRaisesRegex(OSError, 'disk full'):
+                server.records(expected=1, timeout=0)
+
+    def test_closing_interrupts_injected_delay_and_keeps_incomplete_evidence(self):
+        server = self.server({'steps': [{'content': 'ok'}], 'delay_seconds': 1})
+        server.closing.set()
+        with self.assertRaises(RemoteDisconnected):
+            self.request(server)
+        entry = server.record.call_args.args[0]
+        self.assertTrue(entry['disconnected'])
+        self.assertFalse(entry['response_complete'])
 
     def test_retry_after_is_only_on_injected_error(self):
         for status, delay, embedding in ((429, 0, False), (503, 12, True)):
@@ -511,6 +557,14 @@ class ScenarioFaultTest(unittest.TestCase):
                 self.assertFalse(entry['response_complete'])
                 self.assertEqual(self.request(server, stream=True).read(), full)
 
+    def test_invalid_fixed_vectors(self):
+        for vector in ([], [0] * 4097, [True], ['1'], [float('nan')], [1e100], [10**400]):
+            with self.subTest(vector=vector), self.assertRaisesRegex(ValueError, 'vector'):
+                validate_scenarios({'model': {'kind': 'embedding', 'vector': vector}})
+        for scenario in ({'kind': 'embedding', 'embedding_fault': 'count'}, {'steps': [{'content': 'chat'}]}):
+            with self.subTest(scenario=scenario), self.assertRaisesRegex(ValueError, 'vector'):
+                validate_scenarios({'model': {**scenario, 'vector': [0.5]}})
+
     def test_invalid_controls(self):
         for controls in (
             {'retry_after': 1},
@@ -526,6 +580,35 @@ class ScenarioFaultTest(unittest.TestCase):
 
 
 FIXTURE_PATH = Path(__file__).resolve().parents[1] / 'fixtures/mock_llm/e2e_local_agent.json'
+
+
+class MockCLITest(unittest.TestCase):
+    def test_invalid_configuration_fails_before_ready(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            scenarios = root / 'broken.json'
+            scenarios.write_text('{', encoding='utf-8')
+            state = root / 'ready.json'
+            for option, value, reason in (
+                ('--scenarios', scenarios, 'broken.json'),
+                ('--e2e-fixture', root / 'missing.json', 'missing.json'),
+                ('--e2e-fixture', FIXTURE_PATH, 'fault_status'),
+                ('--record', root, 'IsADirectoryError'),
+                ('--port', '-1', 'port'),
+            ):
+                with self.subTest(option=option, value=value):
+                    result = subprocess.run(
+                        [sys.executable, '-m', 'tools.runners.mock_llm', '--state-file', state, option, str(value)],
+                        cwd=Path(__file__).resolve().parents[2],
+                        env={**os.environ, 'LANGBOT_FAKE_PROVIDER_FAULT_STATUS': '200'},
+                        capture_output=True,
+                        text=True,
+                        timeout=5,
+                    )
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn(reason, result.stderr)
+                    self.assertNotIn('Traceback', result.stderr)
+                    self.assertFalse(state.exists())
 
 
 def fixture_body(text, *, tools=(), previous=(), **options):
@@ -617,6 +700,14 @@ class MockFixtureTest(unittest.TestCase):
             for index in range(2)
         ]
         self.assertNotEqual(loop[0]['id'], loop[1]['id'])
+        previous = [
+            {
+                'role': 'assistant',
+                'content': None,
+                'tool_calls': [{'function': {'name': 'echo', 'arguments': 'azalea-cobalt-7421'}}],
+            }
+        ]
+        self.assertEqual(self.select('check history', previous=previous)['content'], 'azalea-cobalt-7421')
         mcp = self.select('Call qa_mcp_echo with exactly this text: qa-custom:123', tools=['qa_mcp_echo'])
         self.assertEqual(json.loads(mcp['tool_calls'][0]['function']['arguments']), {'text': 'qa-custom:123'})
 
@@ -645,6 +736,30 @@ class MockFixtureHTTPTest(unittest.TestCase):
         with urlopen(request, timeout=5) as response:
             return response.read().decode()
 
+    def test_invalid_input_does_not_consume_a_configured_failure(self):
+        self.request('/__qa/config', {'fail_first_n': 1, 'fault_status': 503})
+        for invalid in (
+            {'messages': []},
+            {'stream': 'false'},
+            {'tools': [None]},
+            {'tools': [{'function': 'bad'}]},
+            {'messages': [{'role': 'assistant', 'tool_calls': ['bad']}]},
+            {'tools': 'bad'},
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(HTTPError) as caught:
+                self.request('/chat/completions', {**fixture_body('hi'), **invalid})
+            with caught.exception as response:
+                self.assertEqual(response.code, 400)
+                self.assertEqual(json.load(response)['error']['type'], 'invalid_request_error')
+        self.assertEqual(json.loads(self.request('/__qa/config'))['request_count'], 0)
+        body = fixture_body([{'type': 'text', 'text': 'Reply "reply-ok"'}, {'type': 'image_url'}])
+        with self.assertRaises(HTTPError) as caught:
+            self.request('/chat/completions', body)
+        with caught.exception as response:
+            self.assertEqual(response.code, 503)
+        result = json.loads(self.request('/chat/completions', body))
+        self.assertEqual(result['choices'][0]['message']['content'], 'reply-ok')
+
     def test_aliases_config_fault_and_stream_telemetry(self):
         self.assertTrue(json.loads(self.request('/healthz'))['ok'])
         self.assertEqual(json.loads(self.request('/models'))['data'][0]['id'], 'qa-model')
@@ -663,6 +778,21 @@ class MockFixtureHTTPTest(unittest.TestCase):
         self.assertEqual(requests[1]['content_chunk_count'], 2)
         self.assertIsNotNone(requests[1]['first_content_chunk_epoch_ms'])
         self.assertEqual(json.loads(self.request('/__qa/reset', {}))['request_count'], 0)
+
+    def test_config_preserves_counts_and_rejects_ambiguous_resets(self):
+        self.request('/chat/completions', fixture_body('Reply "abc"'))
+        for patch in ({'chunk_count': 2}, {'config': {'chunk_count': 3}}):
+            state = json.loads(self.request('/__qa/config', {**patch, 'reset_request_count': False}))
+            self.assertEqual(state['request_count'], 1)
+            self.assertEqual(state['config']['chunk_count'], patch.get('config', patch)['chunk_count'])
+        for patch in ({'reset_request_count': 'false'}, {'config': {}, 'chunk_count': 4}):
+            with self.assertRaises(HTTPError) as caught:
+                self.request('/__qa/config', patch)
+            self.addCleanup(caught.exception.close)
+            self.assertEqual(caught.exception.code, 400)
+        current = json.loads(self.request('/__qa/config'))
+        self.assertEqual(current['request_count'], 1)
+        self.assertEqual(current['config']['chunk_count'], 3)
 
     def test_midstream_error_and_disconnect_have_no_done_marker(self):
         for mode in ('error_event', 'disconnect'):

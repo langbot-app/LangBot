@@ -142,12 +142,19 @@ def next_every_slot(every, timezone_name, after=None):
         zone = ZoneInfo(timezone_name or 'UTC')
     except (ValueError, ZoneInfoNotFoundError):
         zone = timezone.utc
-    local = (after or datetime.now(timezone.utc)).astimezone(zone).replace(second=0, microsecond=0)
+    instant = (after or datetime.now(timezone.utc)).astimezone(timezone.utc).replace(second=0, microsecond=0)
+    local = instant.astimezone(zone)
     minute = local.hour * 60 + local.minute
-    following = (minute // every + 1) * every
-    midnight = local.replace(hour=0, minute=0)
-    slot = midnight + timedelta(minutes=following) if following < 1440 else midnight + timedelta(days=1)
-    return slot.astimezone(timezone.utc)
+    wait = min(every - minute % every, 1440 - minute)
+    candidate = instant + timedelta(minutes=wait)
+    if candidate.astimezone(zone).utcoffset() == local.utcoffset():
+        return candidate
+
+    # A clock change can skip or repeat slots. Walk real minutes only in that case.
+    while True:
+        instant += timedelta(minutes=1)
+        if schedule_due({'every': every}, instant.astimezone(zone)):
+            return instant
 
 
 def parse_run_at(value):

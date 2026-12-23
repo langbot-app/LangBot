@@ -11,6 +11,13 @@ metadata:
 spec:
   usages: [agent]
   config:
+    - name: output-files-enabled
+      type: boolean
+      required: false
+      default: true
+      label:
+        en_US: Return generated files
+        zh_Hans: 回传本轮生成的文件
     - name: api-base
       label:
         en_US: API Base URL

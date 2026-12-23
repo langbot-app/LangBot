@@ -4,10 +4,12 @@
 
 Chạy Codex CLI dưới dạng LangBot Runner.
 
+Phiên bản này yêu cầu `langbot-plugin>=0.7.37,<0.8`. Hãy dùng Core, Plugin Runtime và SDK từ cùng một bản mã nguồn. Runtime từ chối gói không tương thích trước khi tải Runner.
+
 ## Thông tin gói
 
 - **Runner ID**: `plugin:langbot-team/CodexAgent/default`
-- **Phiên bản**: `0.1.9`
+- **Phiên bản**: `0.1.25`
 - **Kho mã nguồn**: [https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/codex-agent](https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/codex-agent)
 
 ## Khả năng chính
@@ -35,6 +37,8 @@ Chạy Codex CLI dưới dạng LangBot Runner.
 | `timeout` | `integer` | Không | `300` |
 | `streaming` | `boolean` | Không | true |
 | `reuse-session` | `boolean` | Không | true |
+| `desktop-owners-json` | `string` | Không | `""` |
+| `desktop-queue` | `boolean` | Không | false |
 | `approval-policy` | `select` | Không | `never` |
 | `sandbox-mode` | `select` | Không | `danger-full-access` |
 | `knowledge-bases` | `knowledge-base-multi-selector` | Không | `[]` |
@@ -63,3 +67,5 @@ Chạy Codex CLI dưới dạng LangBot Runner.
 
 
 > Shared runtime / daemon upgrade: [required setup and safety contract](../README.md#shared-worker-candidate--daemon-upgrade). Shared 模式必须配置独立强 token 和端口；默认本地工作目录为 `/data/workspace`。请同时升级 daemon.py 与完整 pkg 目录；旧客户端不兼容。
+
+Chỉ dành cho một chủ sở hữu đáng tin cậy. Cho phép truy cập các dự án cục bộ. [Desktop mode (English)](https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/codex-agent#private-desktop-threads)

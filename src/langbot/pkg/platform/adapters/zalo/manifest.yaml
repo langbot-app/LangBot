@@ -1,0 +1,89 @@
+apiVersion: v1
+kind: MessagePlatformAdapter
+metadata:
+  name: zalo-omni
+  label:
+    en_US: Zalo Bot
+    zh_Hans: Zalo 机器人
+    vi_VN: Bot Zalo
+  description:
+    en_US: Zalo Bot API with long polling or Webhook. Use a bot token or scan to connect a private Zalo bot.
+    zh_Hans: 通过长轮询或 Webhook 接入 Zalo Bot API，可填写机器人令牌或扫码连接私人机器人。
+    vi_VN: Kết nối Zalo Bot API qua long polling hoặc Webhook bằng token hoặc quét mã để dùng bot Zalo riêng.
+    ja_JP: Zalo Bot API にロングポーリングまたは Webhook で接続します。トークンまたは個人用ボットの QR コードを使用できます。
+  icon: zalo.svg
+spec:
+  community_maintained: true
+  categories: [global]
+  help_links:
+    zh: https://langbot.app/docs/zh/usage/platforms/zalo
+    en: https://langbot.app/docs/en/usage/platforms/zalo
+    ja: https://langbot.app/docs/ja/usage/platforms/zalo
+  config:
+    - name: one-click-bind
+      label:
+        en_US: Connect a private Zalo bot
+        zh_Hans: 一键扫码连接私人机器人
+        zh_Hant: 一鍵掃碼連接私人機器人
+        vi_VN: Kết nối bot Zalo riêng
+        ja_JP: 個人用ボットに接続
+      description:
+        en_US: Only the person who scans can chat with this bot. For groups or other users, enter a regular bot token below.
+        zh_Hans: 仅扫码本人可私聊。如需接待其他用户或加入群聊，请在下方填写普通机器人的令牌。
+        zh_Hant: 僅限掃碼者私訊。如需接待其他使用者或加入群組，請在下方填寫一般機器人的權杖。
+        vi_VN: Chỉ người quét mã mới có thể trò chuyện với bot này. Để dùng cho nhóm hoặc người khác, hãy nhập token bot thông thường bên dưới.
+        ja_JP: スキャンした本人のみ利用できます。グループや他のユーザー向けには通常の Bot トークンを入力してください。
+      type: qr-code-login
+      login_platform: zalo
+      required: false
+    - name: token
+      label:
+        en_US: Bot Token
+        zh_Hans: 机器人令牌
+        vi_VN: Token của bot
+      type: secret
+      required: true
+      default: ""
+    - name: connection_mode
+      label:
+        en_US: Connection mode
+        zh_Hans: 接收消息方式
+        zh_Hant: 接收訊息方式
+        vi_VN: Chế độ kết nối
+        ja_JP: 接続方法
+      description:
+        en_US: Auto uses Webhook on Cloud with an HTTPS callback prefix and long polling otherwise.
+        zh_Hans: 自动模式下，已配置 HTTPS 回调前缀的 Cloud 实例使用 Webhook，其他情况使用长轮询。
+        zh_Hant: 自動模式下，已設定 HTTPS 回呼前綴的 Cloud 實例使用 Webhook，其他情況使用長輪詢。
+        vi_VN: Chế độ tự động dùng Webhook trên Cloud khi có URL HTTPS, các trường hợp khác dùng long polling.
+        ja_JP: 自動では HTTPS のコールバック先がある Cloud で Webhook を使い、それ以外ではロングポーリングを使います。
+      type: select
+      default: auto
+      required: false
+      options:
+        - name: auto
+          label: {en_US: Auto, zh_Hans: 自动, zh_Hant: 自動, vi_VN: Tự động, ja_JP: 自動}
+        - name: polling
+          label: {en_US: Long polling, zh_Hans: 长轮询, zh_Hant: 長輪詢, vi_VN: Long polling, ja_JP: ロングポーリング}
+        - name: webhook
+          label: {en_US: Webhook, zh_Hans: Webhook}
+    - name: webhook_url
+      label: {en_US: Webhook URL, zh_Hans: Webhook 回调地址, vi_VN: URL Webhook, ja_JP: Webhook URL}
+      type: webhook-url
+      required: false
+      default: ""
+      show_if:
+        field: connection_mode
+        operator: eq
+        value: webhook
+  supported_events: [message.received]
+  supported_apis:
+    required: [send_message, reply_message]
+    optional: [call_platform_api]
+  platform_specific_apis:
+    - action: get_me
+      description: { en_US: "Get the bot identity", zh_Hans: "获取机器人身份", vi_VN: "Lấy thông tin bot" }
+execution:
+  python:
+    path: ./adapter.py
+    attr: ZaloAdapter

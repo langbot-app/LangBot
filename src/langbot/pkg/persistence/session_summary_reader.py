@@ -8,7 +8,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..entity.persistence.monitoring import MonitoringSession
-from .session_summary_contract import SessionListFilter
+from .session_summary_contract import SessionListFilter, parse_group_member_id
 
 
 SessionScope = Callable[[str], AbstractAsyncContextManager[AsyncSession]]
@@ -32,6 +32,74 @@ SUMMARY_FIELDS = (
 class SqlSessionSummaryReader:
     def __init__(self, session_scope: SessionScope):
         self._session_scope = session_scope
+
+    async def list_candidates(
+        self, workspace: str, bot_ids: list[str], q: str, types: list[str], limit: int, offset: int
+    ) -> tuple[list[dict], int]:
+        model = MonitoringSession
+        query = (
+            sa.select(
+                model.bot_id,
+                model.session_id,
+                model.bot_name,
+                model.platform,
+                model.user_id,
+                model.user_name,
+                model.message_count,
+                model.last_activity,
+                model.metadata_role,
+                model.metadata_timestamp,
+            )
+            .where(model.workspace_uuid == workspace)
+            .order_by(model.last_activity.desc(), model.bot_id, model.session_id)
+        )
+        if bot_ids:
+            query = query.where(model.bot_id.in_(bot_ids))
+        grouped = {}
+        matched = set()
+        sender_ranks = {}
+        needle = q.strip().casefold()
+        async with self._session_scope(workspace) as session:
+            rows = await session.execute(query)
+            for row in rows:
+                kind, _, identifier = row.session_id.partition('_')
+                kind = kind.lower()
+                if kind == 'groupmember':
+                    member = parse_group_member_id(row.session_id)
+                    if not member:
+                        continue
+                    kind, identifier = 'group', member[0]
+                elif kind == 'group':
+                    identifier = identifier.partition('#')[0]
+                if kind not in ('person', 'group') or not identifier or (types and kind not in types):
+                    continue
+                launcher = f'{kind}_{identifier}'
+                key = row.bot_id, launcher
+                if key not in grouped:
+                    grouped[key] = dict(
+                        bot_uuid=row.bot_id,
+                        bot_name=row.bot_name,
+                        platform=row.platform,
+                        session=launcher,
+                        type=kind,
+                        id=identifier,
+                        display_name=None,
+                        last_sender_name=None,
+                        last_active=row.last_activity.isoformat(),
+                        message_count=0,
+                    )
+                candidate = grouped[key]
+                candidate['message_count'] += row.message_count
+                rank = (row.metadata_role != 'assistant', row.metadata_timestamp or row.last_activity)
+                if key not in sender_ranks or rank > sender_ranks[key]:
+                    sender_ranks[key] = rank
+                    candidate['display_name' if kind == 'person' else 'last_sender_name'] = row.user_name
+                if not needle or any(
+                    needle in value.casefold() for value in (launcher, row.user_id, row.user_name) if value
+                ):
+                    matched.add(key)
+        candidates = [value for key, value in grouped.items() if key in matched]
+        return candidates[offset : offset + limit], len(candidates)
 
     async def list_page(
         self, workspace: str, filters: SessionListFilter, limit: int, offset: int

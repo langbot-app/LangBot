@@ -33,6 +33,7 @@ from langbot.pkg.platform.adapters.telegram.message_converter import TelegramMes
 from langbot.pkg.platform.adapters.telegram.event_converter import TelegramEventConverter, LegacyEventConverter
 from langbot.pkg.platform.adapters.telegram.api_impl import TelegramAPIMixin
 from langbot.pkg.platform.adapters.telegram.platform_api import PLATFORM_API_MAP
+from langbot.pkg.platform.telegram_topics import telegram_message, topic_thread_id
 from langbot.pkg.platform.adapters.telegram.interaction import (
     interaction_delivery_capabilities,
     interaction_event_from_update,
@@ -356,6 +357,8 @@ class TelegramAdapter(TelegramAPIMixin, abstract_platform_adapter.AbstractPlatfo
     ):
         assert isinstance(message_source.source_platform_object, Update)
         components = await TelegramMessageConverter.yiri2target(message, self.bot)
+        incoming = telegram_message(message_source.source_platform_object)
+        thread_id = topic_thread_id(incoming)
 
         sent_messages = []
         for component in components:
@@ -364,11 +367,11 @@ class TelegramAdapter(TelegramAPIMixin, abstract_platform_adapter.AbstractPlatfo
                 'chat_id': message_source.source_platform_object.effective_chat.id,
             }
 
-            if message_source.source_platform_object.message.message_thread_id:
-                args['message_thread_id'] = message_source.source_platform_object.message.message_thread_id
+            if thread_id is not None:
+                args['message_thread_id'] = thread_id
 
-            if quote_origin:
-                args['reply_to_message_id'] = message_source.source_platform_object.message.id
+            if quote_origin and incoming is not None:
+                args['reply_to_message_id'] = incoming.id
 
             if component_type == 'text':
                 if self.config.get('markdown_card', False):
@@ -470,8 +473,8 @@ class TelegramAdapter(TelegramAPIMixin, abstract_platform_adapter.AbstractPlatfo
         assert isinstance(event.source_platform_object, Update)
         update = event.source_platform_object
         chat_id = update.effective_chat.id
-        effective_message = update.effective_message
-        message_thread_id = getattr(effective_message, 'message_thread_id', None) if effective_message else None
+        effective_message = telegram_message(update)
+        message_thread_id = topic_thread_id(effective_message)
 
         args = self._build_message_args(chat_id, 'Thinking...', message_thread_id)
         send_msg = await self.bot.send_message(**args)
@@ -493,8 +496,8 @@ class TelegramAdapter(TelegramAPIMixin, abstract_platform_adapter.AbstractPlatfo
         assert isinstance(message_source.source_platform_object, Update)
         update = message_source.source_platform_object
         chat_id = update.effective_chat.id
-        effective_message = update.effective_message
-        message_thread_id = getattr(effective_message, 'message_thread_id', None) if effective_message else None
+        effective_message = telegram_message(update)
+        message_thread_id = topic_thread_id(effective_message)
 
         if message_id not in self.msg_stream_id:
             return
@@ -596,21 +599,18 @@ class TelegramAdapter(TelegramAPIMixin, abstract_platform_adapter.AbstractPlatfo
             if is_final and bot_message.tool_calls is None:
                 self.msg_stream_id.pop(message_id)
 
-    # ---- Forum Topic / Custom launcher_id (preserving original logic) ----
+    # ---- Forum topics and channel comments ----
 
     def get_launcher_id(self, event: platform_events.MessageEvent) -> str | None:
         if not isinstance(event.source_platform_object, Update):
             return None
 
-        message = event.source_platform_object.message
-        if not message:
-            return None
-
-        if message.message_thread_id:
+        thread_id = topic_thread_id(telegram_message(event.source_platform_object))
+        if thread_id is not None:
             if isinstance(event, platform_events.GroupMessage):
-                return f'{event.group.id}#{message.message_thread_id}'
-            elif isinstance(event, platform_events.FriendMessage):
-                return f'{event.sender.id}#{message.message_thread_id}'
+                return f'{event.group.id}#{thread_id}'
+            if isinstance(event, platform_events.FriendMessage):
+                return f'{event.sender.id}#{thread_id}'
 
         return None
 

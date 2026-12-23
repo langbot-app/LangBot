@@ -6,16 +6,11 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from tests.e2e.test_local_runner_fake_provider import (
+from tests.e2e.utils.local_agent import (
     FAKE_MODEL_UUID,
     LOCAL_RUNNER_ID,
-    _inject_llm_model,
-    _run_local_agent_probe,
-    local_agent_e2e_config_path,  # noqa: F401 -- pytest fixture
-    local_agent_e2e_port,  # noqa: F401 -- pytest fixture
-    local_agent_e2e_tmpdir,  # noqa: F401 -- pytest fixture
-    local_agent_runtime_ports,  # noqa: F401 -- pytest fixture
-    local_agent_runtime_process,  # noqa: F401 -- pytest fixture
+    inject_llm_model,
+    local_agent,  # noqa: F401 -- pytest fixture
 )
 from tests.utils.artifact_media import make_artifact_media
 
@@ -40,16 +35,13 @@ def live_profile():
 
 def test_live_model_understands_artifact_body_after_tool_transport(
     live_profile,
-    local_agent_e2e_tmpdir,  # noqa: F811 -- pytest fixture
-    local_agent_e2e_config_path,  # noqa: F811 -- pytest fixture
-    local_agent_runtime_process,  # noqa: F811 -- pytest fixture
+    local_agent,  # noqa: F811 -- pytest fixture
 ):
     """Serial independent conversations distinguish payload delivery from semantic correctness."""
     from langbot.pkg.api.authz import Permission
     from langbot.pkg.api.context import PrincipalContext, PrincipalType, RequestContext, WorkspaceContext
     from langbot.pkg.provider.modelmgr.requesters.litellmchat import LiteLLMRequester
 
-    del local_agent_e2e_config_path, local_agent_runtime_process
     key, model, provider, base = live_profile
     session = 'artifact-live-model'
     corpus = make_artifact_media(session)
@@ -60,7 +52,7 @@ def test_live_model_understands_artifact_body_after_tool_transport(
             {'requester_name': 'litellm', 'custom_llm_provider': provider, 'base_url': base},
         )
         await requester.initialize()
-        await _inject_llm_model(
+        await inject_llm_model(
             ap,
             requester,
             model_name=model,
@@ -135,7 +127,7 @@ def test_live_model_understands_artifact_body_after_tool_transport(
                 outcomes.append(f'{fixture.kind}/{mode}: {reason}; attachment tool completed={tool_completed}')
         return outcomes
 
-    outcomes = _run_local_agent_probe(local_agent_e2e_tmpdir, probe)
+    outcomes = local_agent.run(probe)
     print('\n'.join(outcomes))
     assert len(outcomes) == 4 and all(item.endswith(': verified body') for item in outcomes), outcomes
 
