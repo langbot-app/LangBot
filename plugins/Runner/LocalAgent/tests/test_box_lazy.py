@@ -131,3 +131,38 @@ async def test_runner_text_only_with_sandbox_authorization_never_contacts_box(mo
     backend.get_box_status.assert_not_awaited()
     backend.call_tool.assert_not_awaited()
     assert "export_box_files" in {tool.name for tool in backend.count_tokens.await_args_list[0].kwargs["funcs"]}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("legacy_host", [False, True])
+async def test_open_and_export_use_new_context_and_only_fall_back_before_export(legacy_host):
+    ctx = context()
+    backend = api()
+    backend.get_box_status.return_value = BoxStatus(enabled=True, available=True, required_reuse_key="workflow")
+    ctx.open_box = AsyncMock(return_value=ctx.bind_box.return_value)
+    selected = BoxFile(id="new", name="a", type="File", size=1)
+    pending = BoxFile(id="earlier", name="a", type="File", size=1)
+    ctx.export_selected_box_files = AsyncMock(return_value=None if legacy_host else [selected])
+    ctx.export_box_files.return_value = [pending, selected]
+    box = LocalAgentBox(ctx, backend)
+    await asyncio.gather(box.prepare(), box.prepare())
+    ctx.open_box.assert_awaited_once_with("workflow")
+    backend.acquire_box.assert_not_awaited()
+    ctx.bind_box.assert_not_awaited()
+    await box.export_files(["/workspace/a"])
+    ctx.export_selected_box_files.assert_awaited_once_with(["/workspace/a"])
+    assert ctx.export_box_files.await_count == int(legacy_host)
+    assert box.file_ids == (["earlier", "new"] if legacy_host else ["new"])
+
+
+@pytest.mark.asyncio
+async def test_empty_selection_or_failure_never_attempts_a_second_export():
+    ctx = context()
+    ctx.export_selected_box_files = AsyncMock(side_effect=[[], TimeoutError("lost reply")])
+    box = LocalAgentBox(ctx, api())
+    assert (await box.export_files(["/workspace/a"]))["items"] == []
+    with pytest.raises(TimeoutError, match="lost reply"):
+        await box.export_files(["/workspace/b"])
+    assert not box.file_ids
+    ctx.export_box_files.assert_not_awaited()
+    ctx.reply_files.assert_not_awaited()

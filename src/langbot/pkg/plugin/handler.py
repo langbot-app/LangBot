@@ -1530,7 +1530,12 @@ class RuntimeConnectionHandler(handler.Handler):
             return handler.ActionResponse.success(
                 data={
                     'version': constants.semantic_version,
-                    'api_features': ['llm.reasoning_level', 'llm.count_tokens_with_suffix', 'llm.history_budget'],
+                    'api_features': [
+                        'llm.reasoning_level',
+                        'llm.count_tokens_with_suffix',
+                        'llm.history_budget',
+                        'box.selected_ids',
+                    ],
                 },
             )
 

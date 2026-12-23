@@ -166,7 +166,8 @@ def test_agent_run_external_tools_are_annotation_backed() -> None:
     assert mcp_tools["langbot_get_current_event"]["annotations"]["readOnlyHint"] is True
 
 
-def test_agent_run_external_tools_are_run_authorization_filtered() -> None:
+@pytest.mark.asyncio
+async def test_agent_run_external_tools_are_run_authorization_filtered() -> None:
     api = FakeRunAPI()
     tools = AgentRunExternalTools(api, _ctx())
 
@@ -176,7 +177,7 @@ def test_agent_run_external_tools_are_run_authorization_filtered() -> None:
     }
 
     with pytest.raises(ValueError, match="Unknown LangBot external tool"):
-        asyncio.run(tools.call_tool("langbot_history_page", {"limit": 1}))
+        await tools.call_tool("langbot_history_page", {"limit": 1})
 
 
 @pytest.mark.asyncio
@@ -206,7 +207,7 @@ async def test_external_box_tools_use_authorized_run_api(
     method, args, forwarded, kwargs
 ):
     ctx = _authorized_ctx()
-    api = MagicMock()
+    api = MagicMock(spec=[method])
     operation = AsyncMock(return_value={"ok": True})
     setattr(api, method, operation)
     tools = AgentRunExternalTools(api, ctx)
@@ -218,6 +219,27 @@ async def test_external_box_tools_use_authorized_run_api(
     assert name in {tool["name"] for tool in tools.mcp_tools()}
     assert await tools.call_tool(name, args) == {"ok": True}
     operation.assert_awaited_once_with(*forwarded, **kwargs)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("selected", [None, [], [{"id": "this-batch"}]])
+async def test_external_export_only_falls_back_before_export(selected):
+    ctx = _authorized_ctx()
+    api = MagicMock()
+    api.export_selected_box_files = AsyncMock(return_value=selected)
+    pending = [{"id": "earlier"}, {"id": "this-batch"}]
+    api.export_box_files = AsyncMock(return_value=pending)
+    tools = AgentRunExternalTools(api, ctx)
+    args = {"paths": ["/workspace/a"]}
+    with pytest.raises(ValueError, match="Unknown LangBot external tool"):
+        await tools.call_tool("langbot_export_box_files", args)
+    api.export_selected_box_files.assert_not_called()
+    api.export_box_files.assert_not_called()
+    ctx.context.available_apis.box = True
+    result = await tools.call_tool("langbot_export_box_files", args)
+    api.export_selected_box_files.assert_awaited_once_with(args["paths"])
+    assert result == (pending if selected is None else selected)
+    assert api.export_box_files.await_count == int(selected is None)
 
 
 @pytest.mark.asyncio
