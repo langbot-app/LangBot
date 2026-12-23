@@ -1,0 +1,24 @@
+tests/unit_tests/plugin/test_connector_ping.py
+  s_e34f9e031ec474::t_d7a3262c0667c5 12,77-142,144-154
+  s_e34f9e031ec474::t_15ffb46ca374df 143
+  s_e34f9e031ec474::t_f1407ebed15826 155-156
+src/langbot/pkg/plugin/connector.py
+  s_e34f9e031ec474::t_c00ff194f2422d 1595,1598,1605-1606,1612,1664-1669
+  s_e34f9e031ec474::t_9a52ede03bfc44 25,120,1596-1597,1599-1604,1607-1611,1613-1617
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "48a17b8435e1eef81ce0f12f17ae81af7fb1c1c9",
+  "prompts": {},
+  "sessions": {
+    "s_e34f9e031ec474": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28d04-eff2-7f73-a005-c8500ede84c2",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
