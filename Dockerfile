@@ -116,11 +116,13 @@ RUN uv sync --frozen --no-dev --extra audio $UV_SKIP_ONNX $UV_SKIP_K8S
 FROM python:3.12-slim-trixie AS langbot
 
 # Keep testing packages isolated to the SQLite release with the WAL-reset fix.
+# forky only serves its current upload, so an exact version pin breaks the build
+# whenever Debian moves on; require at least the first release with the fix.
 RUN printf 'deb http://deb.debian.org/debian forky main\n' > /etc/apt/sources.list.d/sqlite.list \
     && printf 'Package: libsqlite3-0\nPin: release n=forky\nPin-Priority: 990\n\nPackage: *\nPin: release n=forky\nPin-Priority: -1\n' > /etc/apt/preferences.d/sqlite \
     && apt-get update \
-    && apt-get install -y --no-install-recommends libsqlite3-0=3.54.1-2 \
-    && python -c 'import sqlite3; assert sqlite3.sqlite_version == "3.54.1"' \
+    && apt-get install -y --no-install-recommends libsqlite3-0 \
+    && python -c 'import sqlite3; assert sqlite3.sqlite_version_info >= (3, 54, 1), sqlite3.sqlite_version' \
     && rm -rf /var/lib/apt/lists/*
 
 RUN apt-get update \
