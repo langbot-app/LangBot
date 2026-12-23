@@ -112,6 +112,22 @@ def test_split_hard_cut_keeps_emoji_sequences_and_combining_marks():
     assert all(len(chunk) <= 2000 for chunk in chunks)
 
 
+def test_split_keeps_flag_when_hard_cut_would_split_it():
+    flag = '\U0001f1e8\U0001f1f3'
+    head = 'a' * 1999
+    tail = flag + ' is available'
+    assert split_discord_text(head + tail) == [head, tail]
+
+
+def test_split_keeps_pairing_in_a_run_of_regional_indicators():
+    first = '\U0001f1e8\U0001f1f3'
+    second = '\U0001f1ef\U0001f1f5'
+    for head_length in (1997, 1998):
+        head = 'a' * head_length + first
+        tail = second + '!'
+        assert split_discord_text(head + tail) == [head, tail]
+
+
 def test_split_closes_and_reopens_code_fences():
     code = '\n'.join(f'print({i})  # some code' for i in range(300))
     text = 'Here is the code:\n```python\n' + code + '\n```\nDone.'
