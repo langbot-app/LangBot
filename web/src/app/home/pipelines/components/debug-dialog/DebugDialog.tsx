@@ -20,7 +20,10 @@ import {
 } from '@/app/infra/entities/message';
 import { toast } from 'sonner';
 import AtBadge from './AtBadge';
-import { WebSocketClient } from '@/app/infra/websocket/WebSocketClient';
+import {
+  WebSocketClient,
+  getDebugChatSessionId,
+} from '@/app/infra/websocket/WebSocketClient';
 import ImagePreviewDialog from './ImagePreviewDialog';
 import {
   DailyQuotaExceededCard,
@@ -191,6 +194,7 @@ export default function DebugDialog({
         const response = await httpClient.getWebSocketHistoryMessages(
           pipelineId,
           sessionType,
+          getDebugChatSessionId(),
         );
         if (generation !== historyRequestGenerationRef.current) return;
         setMessages(Array.isArray(response.messages) ? response.messages : []);
@@ -204,7 +208,11 @@ export default function DebugDialog({
 
   const resetConversation = useCallback(async () => {
     try {
-      await httpClient.resetWebSocketSession(selectedPipelineId, sessionType);
+      await httpClient.resetWebSocketSession(
+        selectedPipelineId,
+        sessionType,
+        getDebugChatSessionId(),
+      );
       invalidateHistoryRequests();
       setMessages([]);
       setActivity(null);
@@ -235,7 +243,12 @@ export default function DebugDialog({
         previousClient?.disconnect();
 
         // Create new connection
-        wsClient = new WebSocketClient(pipelineId, sessionType);
+        wsClient = new WebSocketClient(
+          pipelineId,
+          sessionType,
+          undefined,
+          getDebugChatSessionId(),
+        );
         // Store the client before awaiting connect so effect cleanup can also
         // cancel sockets that are still authenticating.
         wsClientRef.current = wsClient;
