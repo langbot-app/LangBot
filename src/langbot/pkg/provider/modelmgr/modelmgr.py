@@ -50,6 +50,12 @@ _ModelEntity = TypeVar(
 )
 
 
+def _requester_class_available(requester_cls: type) -> bool:
+    """Requester classes that don't declare ``is_available`` are always usable."""
+    is_available = getattr(requester_cls, 'is_available', None)
+    return True if is_available is None else bool(is_available())
+
+
 class ModelManager:
     """Workspace-scoped runtime provider and model cache."""
 
@@ -512,9 +518,7 @@ class ModelManager:
                     runtime_provider,
                 )
             except provider_errors.RequesterNotFoundError as exc:
-                self.ap.logger.warning(
-                    f'Requester {exc.requester_name} not found, skipping provider {provider_entity.uuid}'
-                )
+                self.ap.logger.warning(f'{exc}, skipping provider {provider_entity.uuid}')
             except Exception as exc:
                 self.ap.logger.error(f'Failed to load provider {provider_entity.uuid}: {exc}\n{traceback.format_exc()}')
 
@@ -592,9 +596,7 @@ class ModelManager:
                     runtime_provider,
                 )
             except provider_errors.RequesterNotFoundError as exc:
-                self.ap.logger.warning(
-                    f'Requester {exc.requester_name} not found, skipping provider {provider_entity.uuid}'
-                )
+                self.ap.logger.warning(f'{exc}, skipping provider {provider_entity.uuid}')
             except Exception as exc:
                 self.ap.logger.error(f'Failed to load provider {provider_entity.uuid}: {exc}\n{traceback.format_exc()}')
 
@@ -1007,6 +1009,8 @@ class ModelManager:
         else:
             if provider_entity.requester not in self.requester_dict:
                 raise provider_errors.RequesterNotFoundError(provider_entity.requester)
+            if not _requester_class_available(self.requester_dict[provider_entity.requester]):
+                raise provider_errors.RequesterUnavailableError(provider_entity.requester)
             requester_inst = self.requester_dict[provider_entity.requester](ap=self.ap, config=config)
 
         await requester_inst.initialize()
@@ -1489,14 +1493,26 @@ class ModelManager:
             self._cache_key(execution_context, model_uuid),
         )
 
+    def is_requester_available(self, name: str) -> bool:
+        """Whether providers using ``name`` can run in this deployment."""
+        manifest = self.get_available_requester_manifest_by_name(name)
+        if manifest is None:
+            return False
+        if self._get_litellm_provider_from_manifest(manifest):
+            return True
+        requester_cls = self.requester_dict.get(name)
+        # A manifest without a loaded class keeps its previous behaviour (listed;
+        # loading reports RequesterNotFoundError). Only hide requesters whose
+        # class says its optional dependencies are missing.
+        return requester_cls is None or _requester_class_available(requester_cls)
+
     def get_available_requesters_info(self, model_type: str) -> list[dict]:
-        if model_type:
-            return [
-                component.to_plain_dict()
-                for component in self.requester_components
-                if model_type in component.spec['support_type']
-            ]
-        return [component.to_plain_dict() for component in self.requester_components]
+        return [
+            component.to_plain_dict()
+            for component in self.requester_components
+            if (not model_type or model_type in component.spec['support_type'])
+            and self.is_requester_available(component.metadata.name)
+        ]
 
     def get_available_requester_info_by_name(self, name: str) -> dict | None:
         for component in self.requester_components:

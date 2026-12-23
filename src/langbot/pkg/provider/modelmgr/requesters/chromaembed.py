@@ -20,6 +20,8 @@ class ChromaEmbedding(requester.LocalEmbeddingRequester):
         'base_url': '',
     }
 
+    required_modules = ('chromadb', 'onnxruntime')
+
     @staticmethod
     def _create_embedding_function():
         try:
