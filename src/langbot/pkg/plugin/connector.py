@@ -22,6 +22,7 @@ import httpx
 import sqlalchemy
 from urllib.parse import urljoin, urlparse
 from langbot_plugin.api.entities.builtin.pipeline.query import provider_session
+from langbot_plugin.runtime.io.connections.stdio import StdioConnection
 
 from ..core import app
 from ..telemetry import usage
@@ -116,6 +117,7 @@ _GITHUB_ASSET_HOSTS = frozenset(
 )
 _HTTP_REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 _DEFAULT_CONNECT_TIMEOUT_SECONDS = 180.0
+_MANAGED_RUNTIME_SHUTDOWN_SECONDS = 2.0
 _HEARTBEAT_INTERVAL_SEC = 20.0
 _HEARTBEAT_FAILURE_THRESHOLD = 3
 _RECONNECT_MAX_DELAY_SEC = 60.0
@@ -1590,6 +1592,29 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         finally:
             self._reconnect_task = None
 
+    async def _stop_managed_runtime(self) -> None:
+        # The local Runtime handles SIGTERM by shutting down its plugins and
+        # closing its control connection. Closing stdin first races that hook.
+        conn = getattr(getattr(self, 'handler', None), 'conn', None)
+        ctrl = getattr(self, 'ctrl', None)
+        if os.name != 'posix' or not isinstance(conn, StdioConnection) or getattr(ctrl, 'connection', None) is not conn:
+            return
+        process = conn.process
+        if process is None or getattr(ctrl, 'process', None) is not process or process.returncode is not None:
+            return
+        if conn.expecting_eof or conn.stdout.at_eof():
+            return
+        try:
+            process.terminate()
+            conn.expecting_eof = True
+            async with asyncio.timeout(_MANAGED_RUNTIME_SHUTDOWN_SECONDS):
+                code = await process.wait()
+        except OSError as exc:
+            self.ap.logger.error(f'Plugin Runtime shutdown failed ({type(exc).__name__})')
+        else:
+            if code != 0:
+                self.ap.logger.error(f'Plugin Runtime exited with code {code} during shutdown')
+
     async def _stop_transport(self) -> None:
         self._connected.clear()
         self._invalidate_workspace_caches()
@@ -1636,8 +1661,12 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
             self.heartbeat_task.cancel()
             await asyncio.gather(self.heartbeat_task, return_exceptions=True)
             self.heartbeat_task = None
-        await self._stop_transport()
-        await self.runtime_ops_reporter.stop()
+        self._connected.clear()
+        try:
+            await self._stop_managed_runtime()
+        finally:
+            await self._stop_transport()
+            await self.runtime_ops_reporter.stop()
 
     @staticmethod
     def _runtime_port_from_url(url: str, *, default: int) -> int:
