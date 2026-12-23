@@ -219,14 +219,11 @@ async def test_register_output_uses_run_authorization_independently_of_box():
 
 
 @pytest.mark.asyncio
-async def test_open_box_uses_only_authorized_acquire_and_bind():
+async def test_open_box_uses_one_authorized_run_action():
     ctx = create_mock_context()
     handler = MagicMock()
     handler.call_action = AsyncMock(
-        side_effect=[
-            {"id": "box", "status": "ready"},
-            {"box_id": "box", "outbox": "/out/run"},
-        ]
+        return_value={"box_id": "box", "outbox": "/out/run"}
     )
     ctx._api = RunnerAPIProxy(ctx=ctx, plugin_runtime_handler=handler)
     with pytest.raises(PermissionDeniedError):
@@ -237,25 +234,24 @@ async def test_open_box_uses_only_authorized_acquire_and_bind():
     ctx.context.available_apis.box = True
     binding = await ctx.open_box("key", options={"image": "custom"})
     assert binding.box_id == "box" and binding.outbox == "/out/run"
-    assert [call.args[:2] for call in handler.call_action.await_args_list] == [
-        (
-            Action.ACQUIRE_BOX,
-            {"run_id": ctx.run_id, "reuse_key": "key", "options": {"image": "custom"}},
-        ),
-        (Action.BIND_BOX, {"run_id": ctx.run_id, "box_id": "box"}),
-    ]
+    handler.call_action.assert_awaited_once()
+    assert handler.call_action.await_args.args[:2] == (
+        Action.OPEN_BOX,
+        {"run_id": ctx.run_id, "reuse_key": "key", "options": {"image": "custom"}},
+    )
 
 
 @pytest.mark.asyncio
-async def test_selected_export_checks_legacy_host_before_consuming_any_files():
+async def test_open_failure_is_never_retried_as_independent_acquire_and_bind():
     ctx = create_mock_context()
     ctx.context.available_apis.box = True
     handler = MagicMock()
-    handler.call_action = AsyncMock(return_value={"version": "old"})
+    handler.call_action = AsyncMock(side_effect=TimeoutError("lost open result"))
     ctx._api = RunnerAPIProxy(ctx=ctx, plugin_runtime_handler=handler)
-    assert await ctx.export_selected_box_files(["/workspace/file"]) is None
+    with pytest.raises(TimeoutError):
+        await ctx.open_box("key")
     handler.call_action.assert_awaited_once()
-    assert handler.call_action.await_args.args[0] == Action.GET_LANGBOT_VERSION
+    assert handler.call_action.await_args.args[0] == Action.OPEN_BOX
 
 
 @pytest.mark.asyncio
@@ -273,9 +269,7 @@ async def test_selection_order_warning_and_pending_compatibility(via_mcp, select
     ]
     response = {"items": items, "selected_ids": selected, "warning": "retained"}
     handler = MagicMock()
-    handler.call_action = AsyncMock(
-        side_effect=[{"api_features": ["box.selected_ids"]}, response, response]
-    )
+    handler.call_action = AsyncMock(side_effect=[response, response])
     ctx._api = RunnerAPIProxy(ctx=ctx, plugin_runtime_handler=handler)
     if via_mcp:
         result = await AgentRunExternalTools(ctx.api, ctx).call_tool(
@@ -286,7 +280,7 @@ async def test_selection_order_warning_and_pending_compatibility(via_mcp, select
         files = await ctx.export_selected_box_files(paths)
     assert [item.id for item in files] == selected
     assert all(item.warning == "retained" for item in files)
-    assert handler.call_action.await_count == 2
+    handler.call_action.assert_awaited_once()
     call = handler.call_action.await_args
     assert call.args[:2] == (
         Action.EXPORT_BOX_FILES,
@@ -316,7 +310,6 @@ async def test_malformed_selection_is_terminal_and_never_resent(selection):
     handler = MagicMock()
     handler.call_action = AsyncMock(
         side_effect=[
-            {"api_features": ["box.selected_ids"]},
             {"items": [item], **selection},
         ]
     )
@@ -325,4 +318,4 @@ async def test_malformed_selection_is_terminal_and_never_resent(selection):
         await ctx.export_selected_box_files(["/workspace/a", "/workspace/b"])
     assert error.value.error.code == "box.export.invalid_response"
     assert not error.value.error.retryable
-    assert handler.call_action.await_count == 2
+    handler.call_action.assert_awaited_once()

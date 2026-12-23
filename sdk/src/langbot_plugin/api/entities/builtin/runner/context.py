@@ -218,8 +218,8 @@ class RunnerContext(pydantic.BaseModel):
         """Register selected paths and return all pending files for this run."""
         return await self.api.export_box_files(paths)
 
-    async def export_selected_box_files(self, paths: list[str]) -> list[BoxFile] | None:
-        """Return only this batch's pending files, or None before export on older Hosts."""
+    async def export_selected_box_files(self, paths: list[str]) -> list[BoxFile]:
+        """Return only the pending files selected by this call, in order."""
         return await self.api.export_selected_box_files(paths)
 
     async def register_run_output(

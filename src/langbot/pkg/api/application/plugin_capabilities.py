@@ -192,6 +192,7 @@ CONTEXT_ACTIONS = frozenset(
         PluginAction.CREATE_NEW_CONVERSATION,
         PluginAction.REPLY_STREAM,
         PluginAction.REQUEST_INTERACTION,
+        PluginAction.OPEN_BOX,
         PluginAction.BIND_BOX,
         PluginAction.IMPORT_BOX_ATTACHMENTS,
         PluginAction.READ_INPUT_ATTACHMENT,

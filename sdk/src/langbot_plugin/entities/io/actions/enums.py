@@ -38,6 +38,7 @@ class PluginToRuntimeAction(ActionType):
     GET_BOX_STATUS = "get_box_status"
     LIST_BOXES = "list_boxes"
     ACQUIRE_BOX = "acquire_box"
+    OPEN_BOX = "open_box"
     BIND_BOX = "bind_box"
     IMPORT_BOX_ATTACHMENTS = "import_box_attachments"
     READ_INPUT_ATTACHMENT = "read_input_attachment"

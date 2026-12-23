@@ -157,12 +157,11 @@ def _write_file_runner(plugin_root):
                             report['denied'] = str(error)
                     else:
                         status = await ctx.api.get_box_status()
-                        box = await ctx.api.acquire_box(
+                        box = await ctx.open_box(
                             status.required_reuse_key or ctx.config['reuse_key'],
                             {'image': ctx.config['image']} if ctx.config['image'] else {},
                         )
-                        await ctx.bind_box(box.id)
-                        report['box_id'] = box.id
+                        report['box_id'] = box.box_id
                         if request['operation'] in ('workspace-write', 'workspace-read'):
                             marker = '/workspace/turn-marker'
                             command = (
@@ -205,7 +204,7 @@ def _write_file_runner(plugin_root):
                                        ' && printf %s ' + shlex.quote(probe) + ' > ' + shlex.quote(text_output))
                             result = await ctx.call_tool('exec', {'command': command, 'timeout_sec': 10})
                             assert result['ok'], result
-                            exported = await ctx.export_box_files([output, text_output])
+                            exported = await ctx.export_selected_box_files([output, text_output])
                             assert len(exported) == 2 and not any(item.warning for item in exported), exported
                             binary = next(item for item in exported if item.name.endswith('.bin'))
                             text_file = next(item for item in exported if item.name.endswith('.txt'))

@@ -207,9 +207,10 @@ async def test_external_box_tools_use_authorized_run_api(
     method, args, forwarded, kwargs
 ):
     ctx = _authorized_ctx()
-    api = MagicMock(spec=[method])
+    target = "export_selected_box_files" if method == "export_box_files" else method
+    api = MagicMock(spec=[target])
     operation = AsyncMock(return_value={"ok": True})
-    setattr(api, method, operation)
+    setattr(api, target, operation)
     tools = AgentRunExternalTools(api, ctx)
     name = f"langbot_{method}"
     with pytest.raises(ValueError, match="Unknown LangBot external tool"):
@@ -222,8 +223,8 @@ async def test_external_box_tools_use_authorized_run_api(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("selected", [None, [], [{"id": "this-batch"}]])
-async def test_external_export_only_falls_back_before_export(selected):
+@pytest.mark.parametrize("selected", [[], [{"id": "this-batch"}]])
+async def test_external_export_uses_only_the_current_selection(selected):
     ctx = _authorized_ctx()
     api = MagicMock()
     api.export_selected_box_files = AsyncMock(return_value=selected)
@@ -238,8 +239,8 @@ async def test_external_export_only_falls_back_before_export(selected):
     ctx.context.available_apis.box = True
     result = await tools.call_tool("langbot_export_box_files", args)
     api.export_selected_box_files.assert_awaited_once_with(args["paths"])
-    assert result == (pending if selected is None else selected)
-    assert api.export_box_files.await_count == int(selected is None)
+    assert result == selected
+    api.export_box_files.assert_not_called()
 
 
 @pytest.mark.asyncio

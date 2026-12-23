@@ -1534,7 +1534,6 @@ class RuntimeConnectionHandler(handler.Handler):
                         'llm.reasoning_level',
                         'llm.count_tokens_with_suffix',
                         'llm.history_budget',
-                        'box.selected_ids',
                     ],
                 },
             )

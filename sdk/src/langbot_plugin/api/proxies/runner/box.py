@@ -59,10 +59,13 @@ class RunnerBoxAPIMixin:
         )
 
     async def open_box(self, reuse_key: str, options: dict | None = None) -> BoxBinding:
-        """Use the existing run-scoped acquisition and binding actions, in order."""
+        """Ask the Host to acquire and bind under one run-scoped operation."""
         self._require_context_api("box")
-        box = await self.acquire_box(reuse_key, options)
-        return await self.bind_box(box.id)
+        return BoxBinding.model_validate(
+            await self._box_call(
+                Action.OPEN_BOX, reuse_key=reuse_key, options=options or {}
+            )
+        )
 
     async def import_box_attachments(
         self, attachment_ids: list[str] | None = None
@@ -80,15 +83,9 @@ class RunnerBoxAPIMixin:
             for item in result["items"]
         ]
 
-    async def export_selected_box_files(self, paths: list[str]) -> list[BoxFile] | None:
-        """Return pending handles in selection order. None means no export was attempted."""
+    async def export_selected_box_files(self, paths: list[str]) -> list[BoxFile]:
+        """Return just the pending handles from this selection, in path order."""
         self._require_context_api("box")
-        features = await self._api._host_features(
-            timeout=self._bounded_timeout(default=15.0)
-        )
-        if "box.selected_ids" not in features:
-            return None
-
         # An export may consume the source files. Never retry or infer a batch
         # from names, list order, or a diff of prior responses.
         result = await self._box_call(Action.EXPORT_BOX_FILES, paths=paths)

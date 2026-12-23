@@ -20,6 +20,7 @@ def register(h):
         run_id = data.get('run_id')
         context_actions = {
             upload_action,
+            Action.OPEN_BOX,
             Action.BIND_BOX,
             Action.IMPORT_BOX_ATTACHMENTS,
             Action.EXPORT_BOX_FILES,
@@ -49,6 +50,9 @@ def register(h):
             )
             if query is None:
                 return ActionResponse.error('The current execution context has expired')
+            from ..box.binding import run_context
+
+            run_context(query).require_open(run_id)
             if shared_output:
                 outputs_for(query, run_id=run_id)
         if action == upload_action:
@@ -91,8 +95,14 @@ def register(h):
                     ]
                 }
             )
-        if action == Action.ACQUIRE_BOX:
+        if action in {Action.ACQUIRE_BOX, Action.OPEN_BOX}:
             request = {k: v for k, v in data.items() if k not in {'run_id', 'caller_plugin_identity'}}
+            if action == Action.OPEN_BOX:
+                return ActionResponse.success(
+                    await service.open(
+                        context, query, run_id, request, installation_uuid=action_context.installation_uuid
+                    )
+                )
             return ActionResponse.success(
                 await service.acquire(context, request, query, installation_uuid=action_context.installation_uuid)
             )
@@ -124,6 +134,7 @@ def register(h):
         Action.GET_BOX_STATUS,
         Action.LIST_BOXES,
         Action.ACQUIRE_BOX,
+        Action.OPEN_BOX,
         Action.BIND_BOX,
         Action.IMPORT_BOX_ATTACHMENTS,
         Action.EXPORT_BOX_FILES,

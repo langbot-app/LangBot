@@ -652,6 +652,13 @@ EXECUTION_OPERATIONS = (
         True,
     ),
     ExecutionOperation(
+        'open_box',
+        _input('ExecutionOpenBoxInput', reuse_key=(Text, ...), options=(Object, {})),
+        _output('ExecutionOpenBoxOutput', box_id=(str, ...), outbox=(str, ...)),
+        'run',
+        True,
+    ),
+    ExecutionOperation(
         'bind_box',
         _input('ExecutionBindBoxInput', box_id=(Text, ...)),
         _output('ExecutionBoxBindingOutput', box_id=(str, ...), outbox=(str, ...)),

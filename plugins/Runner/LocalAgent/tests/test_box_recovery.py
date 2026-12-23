@@ -14,7 +14,7 @@ from pkg.box import LocalAgentBox
 @pytest.mark.asyncio
 async def test_explicit_export_error_then_retry():
     ctx = SimpleNamespace(
-        export_box_files=AsyncMock(
+        export_selected_box_files=AsyncMock(
             side_effect=[RuntimeError("file missing: /out/a"), [BoxFile(id="file", name="a", type="File", size=1)]]
         ),
         delivery=SimpleNamespace(automatic_reply=True),
@@ -49,7 +49,7 @@ async def test_parallel_exports_keep_handles_and_delivery_unique(automatic):
 
     file = BoxFile(id="file", name="a", type="File", size=1, warning="cleanup failed")
     ctx = SimpleNamespace(
-        export_box_files=AsyncMock(return_value=[file]),
+        export_selected_box_files=AsyncMock(return_value=[file]),
         delivery=SimpleNamespace(automatic_reply=automatic),
         reply_files=AsyncMock(),
     )
@@ -68,7 +68,7 @@ async def test_platform_failure_is_fatal_and_cannot_reexport_or_redeliver(failur
     from pkg.agent_core.types import NonRetryableToolError
 
     ctx = SimpleNamespace(
-        export_box_files=AsyncMock(return_value=[BoxFile(id="file", name="a", type="File", size=1)]),
+        export_selected_box_files=AsyncMock(return_value=[BoxFile(id="file", name="a", type="File", size=1)]),
         delivery=SimpleNamespace(automatic_reply=False),
         reply_files=AsyncMock(side_effect=failure),
     )
@@ -82,7 +82,7 @@ async def test_platform_failure_is_fatal_and_cannot_reexport_or_redeliver(failur
     for _ in range(2):
         with pytest.raises(NonRetryableToolError, match="platform delivery failed"):
             await executor.execute(executor.prepare(request))
-    ctx.export_box_files.assert_awaited_once_with(["/out/a"])
+    ctx.export_selected_box_files.assert_awaited_once_with(["/out/a"])
     ctx.reply_files.assert_awaited_once_with(["file"])
 
 
@@ -91,7 +91,7 @@ async def test_invalid_host_response_is_not_a_generation_retry():
     from pkg.agent_core.types import NonRetryableToolError
 
     ctx = SimpleNamespace(
-        export_box_files=AsyncMock(
+        export_selected_box_files=AsyncMock(
             side_effect=RuntimeError(
                 'ActionCallError: LANGBOT_EXPORT_V1:{"code":"box.export.invalid_response","message":"invalid attachment data","retryable":false}'
             )
