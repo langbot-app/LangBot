@@ -111,10 +111,9 @@ async def main_entry(loop: asyncio.AbstractEventLoop):
 def main():
     """Main function to be called by console script entry point"""
     # Check Python version
-    if sys.version_info < (3, 10, 1):
-        print('需要 Python 3.10.1 及以上版本，当前 Python 版本为：', sys.version)
-        print('Your Python version is not supported.')
-        print('Python 3.10.1 or higher is required. Current version:', sys.version)
+    if not (3, 11, 5) <= sys.version_info[:3] < (4, 0, 0):
+        print('需要 Python 3.11.5 或更高版本（低于 4.0），当前 Python 版本为：', sys.version)
+        print('Python 3.11.5 or newer (below 4.0) is required. Current version:', sys.version)
         sys.exit(1)
 
     # Set up the working directory
