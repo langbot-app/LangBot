@@ -40,6 +40,7 @@ async def ingress(tmp_path):
         runner_id=descriptor.id,
         plugin_identity=descriptor.get_plugin_id(),
         query_id=1,
+        actor_id=plan.event.actor.actor_id,
         resources=make_resources(),
         available_apis={'steering_pull': True, 'steering_ack': True},
         conversation_id=plan.event.conversation_id,
@@ -208,7 +209,13 @@ async def test_platform_followups_survive_shutdown_in_order_without_overwriting_
     host = ingress.orchestrator
     host.interaction_manager.waiting_run_ids = set
     binding = ingress.binding.model_copy(update={'processor_type': 'agent'})
-    source = ingress.event
+    source = ingress.event.model_copy(deep=True)
+    source.delivery.reply_target = {'target_type': 'group'}
+    other = source.model_copy(deep=True)
+    other.actor.actor_id = 'other-member'
+    assert not await host.try_claim_steering_from_event(
+        other.model_copy(update={'input': source.input.model_copy(update={'attachments': []})}), binding, TEST_CONTEXT
+    )
     run_id = 'pending-steering-run'
     await ingress.ledger.create_run(
         run_id=run_id,
@@ -255,6 +262,9 @@ async def test_platform_followups_survive_shutdown_in_order_without_overwriting_
         )
 
     assert await recover('wrong-binding', binding.model_copy(update={'binding_id': 'other'})) == []
+    assert not await host._load_recoverable_steering(
+        event=other, descriptor=ingress.descriptor, run_id='other-actor', binding=binding
+    )
     recovered = await recover('next-run', binding)
     assert [item['input']['text'] for item in recovered] == ['A', 'B']
     assert all(item['conversation']['workspace_id'] == TEST_CONTEXT.workspace_uuid for item in recovered)

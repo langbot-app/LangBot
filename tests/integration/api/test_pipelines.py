@@ -69,6 +69,7 @@ def mock_circular_import_chain():
 def fake_pipeline_app():
     """Create FakeApp with pipeline-specific services (module scope for reuse)."""
     app = FakeApp()
+    app.schedule_service = AsyncMock()
 
     # Pipeline config
     app.instance_config.data.update(
@@ -580,6 +581,149 @@ class TestPipelineDashboardWebSocket:
             access.membership.role = original_role
 
         adapter.handle_websocket_message.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ('query', 'expected_session_id'),
+        [
+            (
+                '&session_id=2f6c1e5a-7b3d-4c8e-9a1f-0d2e3c4b5a69',
+                'debug-account-test-2f6c1e5a-7b3d-4c8e-9a1f-0d2e3c4b5a69',
+            ),
+            ('', None),
+        ],
+        ids=['own-dialog-conversation', 'legacy-shared-conversation'],
+    )
+    async def test_websocket_registers_the_dialog_conversation(
+        self,
+        quart_test_client,
+        fake_pipeline_app,
+        monkeypatch,
+        query,
+        expected_session_id,
+    ):
+        import langbot.pkg.api.http.controller.groups.pipelines.websocket_chat as chat
+
+        add_connection = AsyncMock(wraps=chat.ws_connection_manager.add_connection)
+        monkeypatch.setattr(chat.ws_connection_manager, 'add_connection', add_connection)
+        async with quart_test_client.websocket(
+            f'/api/v1/pipelines/test-pipeline-uuid/ws/connect?session_type=person{query}',
+            headers={'Origin': 'http://localhost'},
+        ) as websocket:
+            await websocket.send(
+                json.dumps({'type': 'authenticate', 'token': 'test_token', 'workspace_uuid': 'workspace-test'})
+            )
+            assert json.loads(await websocket.receive())['type'] == 'connected'
+            await websocket.send(json.dumps({'type': 'disconnect'}))
+
+        assert add_connection.await_args.kwargs['session_id'] == expected_session_id
+
+    @pytest.mark.asyncio
+    async def test_websocket_rejects_malformed_dialog_conversation(
+        self,
+        quart_test_client,
+        fake_pipeline_app,
+        monkeypatch,
+    ):
+        import langbot.pkg.api.http.controller.groups.pipelines.websocket_chat as chat
+
+        add_connection = AsyncMock(wraps=chat.ws_connection_manager.add_connection)
+        monkeypatch.setattr(chat.ws_connection_manager, 'add_connection', add_connection)
+        async with quart_test_client.websocket(
+            '/api/v1/pipelines/test-pipeline-uuid/ws/connect?session_type=person&session_id=other-dialog',
+            headers={'Origin': 'http://localhost'},
+        ) as websocket:
+            await websocket.send(
+                json.dumps({'type': 'authenticate', 'token': 'test_token', 'workspace_uuid': 'workspace-test'})
+            )
+            assert json.loads(await websocket.receive()) == {'type': 'error', 'message': 'session_id must be a UUID4'}
+
+        add_connection.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ('method', 'path', 'adapter_method'),
+        [('get', 'messages', 'get_websocket_messages'), ('post', 'reset', 'reset_session')],
+    )
+    async def test_dashboard_history_and_reset_use_the_dialog_conversation(
+        self,
+        quart_test_client,
+        fake_pipeline_app,
+        method,
+        path,
+        adapter_method,
+    ):
+        adapter = fake_pipeline_app.platform_mgr.get_websocket_proxy_bot.return_value.adapter
+        headers = {'Authorization': 'Bearer test_token', 'X-Workspace-Id': 'workspace-test'}
+        url = f'/api/v1/pipelines/test-pipeline-uuid/ws/{path}/person'
+        session_id = '2f6c1e5a-7b3d-4c8e-9a1f-0d2e3c4b5a69'
+        request = getattr(quart_test_client, method)
+
+        getattr(adapter, adapter_method).reset_mock()
+        assert (await request(f'{url}?session_id={session_id}', headers=headers)).status_code == 200
+        assert (await request(url, headers=headers)).status_code == 200
+        assert (await request(f'{url}?session_id=not-a-uuid', headers=headers)).status_code == 400
+
+        assert [call.args for call in getattr(adapter, adapter_method).call_args_list] == [
+            ('test-pipeline-uuid', 'person', f'debug-account-test-{session_id}'),
+            ('test-pipeline-uuid', 'person', None),
+        ]
+
+    async def test_two_open_dialogs_keep_replies_and_history_separate(
+        self, quart_test_client, fake_pipeline_app, monkeypatch
+    ):
+        import asyncio
+        import uuid
+        from contextlib import AsyncExitStack
+        from langbot_plugin.api.entities.builtin.platform import events, message
+        from langbot.pkg.platform.adapters.websocket.adapter import WebSocketAdapter
+
+        logger = AsyncMock()
+        logger.execution_context = SimpleNamespace(
+            instance_uuid='instance-test', workspace_uuid='workspace-test', placement_generation=1
+        )
+        adapter = WebSocketAdapter.model_construct(ap=Mock(), logger=logger)
+        adapter.ap.sess_mgr.session_list = []
+        proxy = fake_pipeline_app.platform_mgr.get_websocket_proxy_bot.return_value
+        monkeypatch.setattr(proxy, 'adapter', adapter)
+
+        async def echo(event, transport):
+            await transport.reply_message(
+                event, message.MessageChain([message.Plain(text=f'echo-{event.message_chain}')])
+            )
+
+        adapter.register_listener(events.FriendMessage, echo)
+        sessions = [str(uuid.uuid4()) for _ in range(2)]
+        root = '/api/v1/pipelines/test-pipeline-uuid/ws'
+        headers = {'Authorization': 'Bearer test_token', 'X-Workspace-Id': 'workspace-test'}
+        async with AsyncExitStack() as stack:
+            sockets = []
+            for sid in sessions:
+                ws = await stack.enter_async_context(
+                    quart_test_client.websocket(
+                        f'{root}/connect?session_id={sid}', headers={'Origin': 'http://localhost'}
+                    )
+                )
+                await ws.send_json({'type': 'authenticate', 'token': 'test_token', 'workspace_uuid': 'workspace-test'})
+                assert (await ws.receive_json())['type'] == 'connected'
+                sockets.append(ws)
+            await asyncio.gather(
+                *(
+                    ws.send_json({'type': 'message', 'message': [{'type': 'Plain', 'text': str(i)}]})
+                    for i, ws in enumerate(sockets)
+                )
+            )
+            for i, ws in enumerate(sockets):
+                async with asyncio.timeout(5):
+                    frames = [await ws.receive_json(), await ws.receive_json()]
+                assert [f['data']['content'] for f in frames] == [str(i), f'echo-{i}']
+                await ws.send_json({'type': 'disconnect'})
+
+        response = await quart_test_client.post(f'{root}/reset/person?session_id={sessions[0]}', headers=headers)
+        assert response.status_code == 200
+        for sid, expected in zip(sessions, [[], ['1', 'echo-1']], strict=True):
+            response = await quart_test_client.get(f'{root}/messages/person?session_id={sid}', headers=headers)
+            assert [m['content'] for m in (await response.get_json())['data']['messages']] == expected
 
     @pytest.mark.asyncio
     async def test_dashboard_history_requires_runtime_permission(self, quart_test_client, fake_pipeline_app):

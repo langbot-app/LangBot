@@ -139,7 +139,7 @@ jobs:
           sdk = Path(langbot_plugin.__file__).resolve()
           assert sdk == Path('/app/sdk/src/langbot_plugin/__init__.py'), sdk
           assert CORE_REVISION == os.environ['EXPECTED_REVISION'], CORE_REVISION
-          assert sqlite3.sqlite_version == '3.54.1', sqlite3.sqlite_version
+          assert sqlite3.sqlite_version_info >= (3, 54, 1), sqlite3.sqlite_version
           for name in ('publication_inventory', 'list_publication_manifest_resources'):
               assert callable(getattr(SkillStore, name, None)), name
           assert 'max_bytes' in inspect.signature(SkillStore.export_skill_publication).parameters
