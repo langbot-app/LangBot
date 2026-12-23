@@ -27,6 +27,7 @@ from .tenancy import namespace_session_id
 
 if TYPE_CHECKING:
     from .runtime import BoxRuntime
+    from .start_recovery import FailedStartAttempt
 
 
 class CapacityManager:
@@ -35,9 +36,21 @@ class CapacityManager:
         self._registry = registry
         self.reserved: dict[WorkspaceKey, set[str]] = {}
         self._units: dict[str, tuple[WorkspaceKey, int]] = {}
+        self._retry_owners: dict[str, str] = {}
         self.workspace_queue = AdmissionQueue()
         self.global_queue = AdmissionQueue()
         self._starting_processes = 0
+
+    def track_uncertain_start(self, sid: str, owner: str) -> None:
+        # A retry waits for confirmation that this exact allocation is gone.
+        # Until then its pending receipt and start reservation share one slot.
+        self._retry_owners[sid] = owner
+
+    def _covered_by_recovery(self, sid: str) -> bool:
+        owner = self._retry_owners.get(sid)
+        return owner is not None and self._runtime._managed_recovery.pending_owner(
+            owner
+        )
 
     def occupied_slots(self) -> int:
         registry = self._registry
@@ -46,6 +59,7 @@ class CapacityManager:
             sid not in registry.live
             and sid not in registry.closing
             and sid not in registry.failed
+            and not self._covered_by_recovery(sid)
             for sid in registry.creating
         )
         return (
@@ -58,9 +72,17 @@ class CapacityManager:
         )
 
     def _workspace_slots(self, key: WorkspaceKey) -> int:
-        return len(
-            self.reserved.get(key, ())
-        ) + self._runtime._managed_recovery.workspace_slots(key)
+        reserved = self.reserved.get(key, ())
+        overlap = sum(
+            self._covered_by_recovery(sid)
+            for sid in self._retry_owners
+            if sid in reserved
+        )
+        return (
+            len(reserved)
+            + self._runtime._managed_recovery.workspace_slots(key)
+            - overlap
+        )
 
     def snapshot(
         self, key: WorkspaceKey, workspace_limit: int | None
@@ -108,6 +130,7 @@ class CapacityManager:
             units
             for sid, (owner, units) in self._units.items()
             if (key is None or key == owner)
+            and not (retained and self._covered_by_recovery(sid))
             and ((key is None and retained) or sid not in self._registry.paused)
         )
 
@@ -129,6 +152,13 @@ class CapacityManager:
                 f"Box session capacity reached ({self._runtime.max_sessions})"
             )
         self._reserve(spec.session_id, key)
+
+    def finish_start(
+        self, key: WorkspaceKey | None, sid: str, failed: FailedStartAttempt | None
+    ) -> None:
+        self._retry_owners.pop(sid, None)
+        if self._registry.finish_start(sid, failed):
+            self.release(key, sid)
 
     def release(self, key: WorkspaceKey | None, sid: str) -> None:
         self._units.pop(sid, None)

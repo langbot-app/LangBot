@@ -71,6 +71,13 @@ class TurnHolds:
         return len(due)
 
     @property
+    def has_live_lease(self) -> bool:
+        if not self._deadlines:
+            return False
+        now = asyncio.get_running_loop().time()
+        return any(deadline > now for deadline in self._deadlines.values())
+
+    @property
     def next_expiry(self) -> float | None:
         return min(self._deadlines.values(), default=None)
 

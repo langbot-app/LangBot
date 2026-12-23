@@ -87,6 +87,11 @@ class SessionAcquisitionCoordinator:
                     )
             except (E2BCreateBusy, E2BCreateUnconfirmed) as exc:
                 uncertain = getattr(exc, "owner", None)
+                if uncertain:
+                    async with self._runtime._lock:
+                        self._runtime._capacity.track_uncertain_start(
+                            spec.session_id, uncertain
+                        )
                 self._runtime._provider_failures += 1
                 if self._runtime._provider_failures >= self._runtime.provider_threshold:
                     self._runtime._provider_open_until = (
@@ -759,12 +764,9 @@ class SessionAcquisitionCoordinator:
                     raise
                 finally:
                     async with self._runtime._lock:
-                        if self._runtime._registry.finish_start(
-                            spec.session_id, failed_start
-                        ):
-                            self._runtime._capacity.release(
-                                workspace_key, spec.session_id
-                            )
+                        self._runtime._capacity.finish_start(
+                            workspace_key, spec.session_id, failed_start
+                        )
                         if failed_start is not None:
                             self._runtime.start_background_reaper()
 

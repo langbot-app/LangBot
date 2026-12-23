@@ -573,3 +573,55 @@ async def test_platform_final_hold_pauses_billing_and_retains_units(platform_clo
     )
     resumed = await cloud.acquire(managed_turn_id=NEXT)
     assert resumed["session_generation"] == generation and len(cloud.opened) == 1
+
+
+@pytest.mark.parametrize("cancel_retry", [False, True])
+async def test_pending_retry_does_not_double_count_workspace_or_global_slots(
+    cloud, monkeypatch, cancel_retry
+):
+    from langbot_plugin.box.e2b_recovery import E2BCreateUnconfirmed
+
+    runtime = cloud.runtime
+    runtime.max_sessions = 2
+    runtime.queue_timeout = 2
+    recovery = runtime._managed_recovery
+    monkeypatch.setattr(recovery, "retry", lambda: None)
+    peer = _context(workspace="peer")
+    await runtime.upsert_sandbox_admission_grant(_grant(peer))
+    with monkeypatch.context() as patches:
+        patches.setattr(
+            E2BSandboxBackend,
+            "start_managed_session",
+            AsyncMock(side_effect=E2BCreateUnconfirmed("lost reply")),
+        )
+        creating = asyncio.create_task(runtime.create_session(cloud.spec, cloud.ctx))
+        try:
+            await wait_until(lambda: recovery.pending_count == 1)
+            (owner,) = recovery._pending
+            assert runtime._occupied_session_slots() == 1
+            assert (await runtime.get_capacity(cloud.ctx))["used"] == 1
+            assert (await runtime.get_capacity(peer))["remaining"] == 1
+            patches.undo()
+            await runtime.create_session(
+                cloud.spec.model_copy(
+                    update={"session_id": namespace_session_id(peer, "global")}
+                ),
+                peer,
+            )
+            if not cancel_retry:
+                await recovery.forget(owner)
+                # The retry still owns its reservation between provider calls.
+                assert runtime._occupied_session_slots() == 2
+                assert (await runtime.get_capacity(cloud.ctx))["used"] == 1
+                await asyncio.wait_for(creating, timeout=3)
+        finally:
+            creating.cancel()
+            await asyncio.gather(creating, return_exceptions=True)
+    assert runtime._occupied_session_slots() == 2
+    assert (await runtime.get_capacity(cloud.ctx))["used"] == 1
+    if cancel_retry:
+        assert creating.cancelled() and recovery.pending_count == 1
+        await recovery.forget(owner)
+        assert runtime._occupied_session_slots() == 1
+    else:
+        assert recovery.pending_count == 0

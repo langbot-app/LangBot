@@ -29,7 +29,8 @@ def turn_lease_options(client) -> dict[str, int]:
 class TurnRenewals:
     """Keep confirmed holds alive. Renewal can never acquire or resume a Box."""
 
-    def __init__(self):
+    def __init__(self, on_expired=None):
+        self._on_expired = on_expired
         self._holds = {}
         self._task = None
         self._closed = False
@@ -45,10 +46,15 @@ class TurnRenewals:
         self._holds.pop(receipt, None)
 
     async def _renew(self, receipt, client, context):
+        registration = self._holds.get(receipt)
+        if registration is None:
+            return
         try:
             renewed = await client.renew_managed_turn(*receipt, context, managed_turn_lease_sec=_LEASE_SEC)
-            if not renewed:
+            if not renewed and self._holds.get(receipt) is registration:
                 self.forget(receipt)
+                if self._on_expired is not None:
+                    self._on_expired(receipt)
         except Exception as exc:
             # A missing response is not proof of release. The Runtime deadline
             # bounds a lost Core, and every new action still checks admission.
@@ -79,9 +85,9 @@ class ManagedBoxTurn:
         self.closed = False
         self.receipts: set[tuple[str, str, str]] = set()
         self._uncertain: set[tuple[str, str, str]] = set()
-        self._suspended: tuple[str, str] | None = None
+        self._suspended: dict[str, str] = {}
         self._waiting_depth = 0
-        self._renewals = TurnRenewals()
+        self._renewals = TurnRenewals(self.receipts.discard)
 
     @classmethod
     def for_run(cls, box, query, run_id, context):
@@ -125,7 +131,7 @@ class ManagedBoxTurn:
                     self._uncertain.add(receipt)
                     try:
                         if self._waiting_depth > 0:
-                            self._suspended = (session, generation)
+                            self._suspended[session] = generation
                         else:
                             await self._retain(client, session, generation)
                     finally:
@@ -143,7 +149,7 @@ class ManagedBoxTurn:
         receipt = (session_id, generation, self.id)
         self.receipts.add(receipt)
         self._renewals.track(client, receipt, self.context)
-        self._suspended = None
+        self._suspended.pop(session_id, None)
 
     async def bind(self, client, run_id, session_id, generation):
         async with self.lock:
@@ -182,15 +188,15 @@ class ManagedBoxTurn:
                 self._uncertain.discard(receipt)
 
     async def _resume(self, client):
-        if self._suspended is None:
-            return
-        session, self._suspended = self._suspended, None
-        try:
-            await self._retain(client, *session)
-        except Exception as exc:
-            # A callback must not renew an expired grant or replace a stale session.
-            # A later actual operation still validates admission and generation.
-            logger.warning('Managed Box turn registration failed (%s)', type(exc).__name__)
+        # A Runner can inspect multiple resources before selecting one. A late
+        # create can also return while an interaction is in progress.
+        for session_id, generation in list(self._suspended.items()):
+            try:
+                await self._retain(client, session_id, generation)
+            except Exception as exc:
+                # Do not renew an expired grant or replace a stale session.
+                logger.warning('Managed Box turn registration failed (%s)', type(exc).__name__)
+            self._suspended.pop(session_id, None)
 
     async def finish(self, client):
         self.closed = True
@@ -212,8 +218,7 @@ class ManagedBoxTurn:
                     entered = True
                     for session_id, generation, token in self.receipts:
                         if token == self.id:
-                            self._suspended = (session_id, generation)
-                            break
+                            self._suspended[session_id] = generation
                     self.id = uuid.uuid4().hex
                     if self._suspended:
                         await self._release(client)

@@ -602,3 +602,62 @@ async def test_renewal_is_opt_in_even_when_peer_advertises_support_to_old_sdk():
     assert turn._renewals._task is None
     await turn.finish(client)
     assert not client.holders
+
+
+async def test_wait_restores_every_acquired_session_including_late_receipt():
+    turn = ManagedBoxTurn('run', 'ctx')
+    held = set()
+
+    async def retain(session, generation, token, _ctx):
+        held.add((session, generation, token))
+        return True
+
+    async def release(session, generation, token, _ctx):
+        held.remove((session, generation, token))
+        return True
+
+    client = SimpleNamespace(retain_managed_turn=retain, finish_managed_turn=release)
+    started, deliver = asyncio.Event(), asyncio.Event()
+
+    async def create(token):
+        started.set()
+        await deliver.wait()
+        await retain('c', 'g3', token, 'ctx')
+        return dict(managed_turn_tracked=True, session_id='c', session_generation='g3')
+
+    await turn.bind(client, 'run', 'a', 'g1')
+    await turn.bind(client, 'run', 'b', 'g2')
+    pending = asyncio.create_task(turn.acquire(client, create))
+    await asyncio.wait_for(started.wait(), 2)
+    async with turn.waiting(client):
+        deliver.set()
+        await asyncio.wait_for(pending, 2)
+        assert not held
+    try:
+        expected = {('a', 'g1', turn.id), ('b', 'g2', turn.id), ('c', 'g3', turn.id)}
+        assert turn.receipts == held == expected
+    finally:
+        await turn.finish(client)
+    assert not held
+
+
+async def test_renewal_rejection_does_not_leave_a_phantom_hold():
+    client = SimpleNamespace(
+        capabilities=frozenset({'managed_turn_lease'}),
+        retain_managed_turn=AsyncMock(return_value=True),
+        renew_managed_turn=AsyncMock(return_value=False),
+        finish_managed_turn=AsyncMock(return_value=True),
+    )
+    turn = ManagedBoxTurn('run', 'ctx')
+    try:
+        await turn.bind(client, 'run', 'a', 'g1')
+        receipt = ('a', 'g1', turn.id)
+        await turn._renewals._renew(receipt, client, turn.context)
+        # A negative renewal response must not silently turn the next explicit
+        # bind into a success using the stale local receipt.
+        client.retain_managed_turn.return_value = False
+        with pytest.raises(BoxValidationError):
+            await turn.bind(client, 'run', 'a', 'g1')
+        assert client.retain_managed_turn.await_count == 2
+    finally:
+        await turn.finish(client)

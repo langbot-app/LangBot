@@ -2352,6 +2352,7 @@ class BoxRuntime:
             if (
                 ttl > 0
                 and session.info.last_used_at < now - dt.timedelta(seconds=ttl)
+                and not session.turns.has_live_lease
                 and session.active_exec_count <= 0
                 and session.lease_count <= 0
                 and not any(mp.is_running for mp in session.managed_processes.values())

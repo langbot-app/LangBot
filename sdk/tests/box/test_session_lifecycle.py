@@ -414,3 +414,34 @@ async def test_relay_checks_session_generation_before_process_lookup(tmp_path):
                     assert (await response.json())["error"]["code"] == expected
     finally:
         await rt.shutdown()
+
+
+@pytest.mark.parametrize("leased", [True, False])
+async def test_idle_reaping_respects_renewable_holds_only(cloud, leased):
+    import datetime as dt
+
+    rt, ctx = cloud.runtime, cloud.contexts[0]
+    row = await rt.create_session(
+        cloud.spec.model_copy(update={"idle_ttl_sec": 30}),
+        ctx,
+        managed_turn_lease_sec=120 if leased else None,
+    )
+    sid, gen = row["session_id"], row["session_generation"]
+    session = rt._sessions[sid]
+    if leased:
+        assert await rt.renew_managed_turn(
+            sid, gen, cloud.spec.managed_turn_id, ctx, managed_turn_lease_sec=120
+        )
+    async with rt._lock:
+        session.info.last_used_at -= dt.timedelta(seconds=60)
+        cleanup = await rt._reap_expired_sessions_locked()
+    await asyncio.gather(*cleanup)
+    assert (sid in rt._sessions) is leased
+    if leased:
+        assert rt._occupied_session_slots() == 1
+        await cloud.finish(row)
+        await wait_until(
+            lambda: sid in rt._paused_session_ids or sid not in rt._sessions
+        )
+    else:
+        assert rt._occupied_session_slots() == 0
