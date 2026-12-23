@@ -2349,6 +2349,7 @@ class RuntimeBot:
                     if (
                         target_type == 'agent'
                         and shared_sandbox is None
+                        and not getattr(event, '_langbot_standalone_turn', False)
                         and await self.ap.agent_run_orchestrator.try_claim_steering_from_event(
                             envelope, binding, self.execution_context
                         )
@@ -3223,6 +3224,7 @@ class RuntimeBot:
             legacy,
             adapter,
             pipeline_uuid_override=pipeline_uuid,
+            variables={'_standalone_turn': True} if getattr(event, '_langbot_standalone_turn', False) else None,
             routed_by_event_binding=routed_by_event_binding,
             route_id=route_id,
         )
