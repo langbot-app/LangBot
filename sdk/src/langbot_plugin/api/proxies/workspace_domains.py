@@ -2219,7 +2219,7 @@ class RenderDomain:
         return cast(OperationResult[RenderHtmlOutput], await self._workspace.call('render.html', **arguments))
 
     async def text(self, *, data: Union[dict[str, JSONValue], _Unset] = _UNSET, template: str = '', text: str, width: int = 800) -> OperationResult[RenderTextOutput]:
-        'render.text: Requires runtime.operate and an explicit plugin grant. Returns workspace image keys, dimensions and all pages. Space charges 0.01 credits per successful page.\nParameters (Python -> wire): data -> data, template -> template, text -> text, width -> width.'
+        'render.text: Requires runtime.operate and an explicit plugin grant. Returns workspace image keys, dimensions and all pages. Space charges 0.1 credits per successful page.\nParameters (Python -> wire): data -> data, template -> template, text -> text, width -> width.'
         arguments: RenderTextArguments = {'template': template, 'text': text, 'width': width}
         if not isinstance(data, _Unset):
             arguments['data'] = data

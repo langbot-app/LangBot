@@ -3572,7 +3572,7 @@ export class BackendClient extends BaseHttpClient {
   public getRenderTemplates(): Promise<{ card: string; html: string }> {
     return this.get('/api/v1/workspaces/current/services/render/templates');
   }
-  /** Space renders one small image (0.01 credits); a custom renderer is probed at /healthz. */
+  /** Space renders one small image (0.1 credits); a custom renderer is probed at /healthz. */
   public testRenderService(): Promise<{ ok: boolean }> {
     return this.post('/api/v1/workspaces/current/services/render/test', {});
   }

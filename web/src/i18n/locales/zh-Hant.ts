@@ -429,7 +429,7 @@ const zhHant = {
       off: '關閉',
       autoHelp: '實例設定了渲染服務時用它，否則在登入 LangBot 帳號後使用 Space',
       spaceHelp:
-        '透過 LangBot Models 閘道渲染，每張圖扣 0.01 點數，需要登入 LangBot 帳號',
+        '透過 LangBot Models 閘道渲染，每張圖扣 0.1 點數，需要登入 LangBot 帳號',
       customHelp:
         '使用自行部署的 langbot-renderer，例如 docker compose --profile all 啟動的服務',
       offHelp: '不使用渲染服務：文字轉圖片改用內建繪製，HTML 渲染不可用',
@@ -440,7 +440,7 @@ const zhHant = {
       tokenSaved: '已儲存一個權杖；修改位址或填寫新權杖會取代它',
       tokenOptional: '選填',
       test: '測試連線',
-      testSpaceHelp: '會用 Space 渲染一張小圖，扣 0.01 點數',
+      testSpaceHelp: '會用 Space 渲染一張小圖，扣 0.1 點數',
       testCustomHelp: '會請求已儲存服務的 /healthz',
       testOffHelp: '關閉時沒有可測試的服務',
       testPassed: '渲染服務可用',
@@ -6271,7 +6271,7 @@ const zhHant = {
       },
       inputText: '要轉換的文字',
       inputHtml: '要渲染的 HTML',
-      hint: '結果裡的 image 可以放進「回覆訊息」的圖片；渲染失敗時 text 是原文，可以照常回覆。走 LangBot Space 時每張圖扣 0.01 點數。',
+      hint: '結果裡的 image 可以放進「回覆訊息」的圖片；渲染失敗時 text 是原文，可以照常回覆。走 LangBot Space 時每張圖扣 0.1 點數。',
       width: '寬度',
       widthHint: '頁面寬度（CSS 像素），預設 800',
     },
