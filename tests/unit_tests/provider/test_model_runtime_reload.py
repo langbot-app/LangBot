@@ -201,3 +201,71 @@ async def test_writes_racing_with_reload_are_not_overwritten_by_stale_rows(cloud
     with pytest.raises(ValueError, match='not found'):
         await model_mgr.get_model_by_uuid(_context('ws-a'), 'model-ws-a')
     assert (await model_mgr.get_model_by_uuid(_context('ws-b'), 'model-ws-b')).model_entity.uuid == 'model-ws-b'
+
+
+@pytest.mark.asyncio
+async def test_workspace_refresh_publishes_only_committed_scope(cloud_mgr):
+    mgr, db = cloud_mgr
+    await mgr.load_models_from_db()
+    ctx = _context('ws-a')
+    before = await mgr.get_model_by_uuid(ctx, 'model-ws-a')
+    before.provider.requester.aclose = AsyncMock()
+    other = await mgr.get_model_by_uuid(_context('ws-b'), 'model-ws-b')
+    renamed, added = _llm('ws-a'), _llm('ws-a')
+    renamed.name = 'renamed'
+    added.uuid = 'added'
+    db.llm_models['ws-a'] = [renamed, added]
+    db.providers['ws-a'] = [_provider('ws-a', ['rotated'])]
+    db.failing_workspaces.add('ws-a')
+    with pytest.raises(RuntimeError):
+        await mgr.refresh_workspace_models(_binding('ws-a'))
+    assert await mgr.get_model_by_uuid(ctx, 'model-ws-a') is before
+    before.provider.requester.aclose.assert_not_awaited()
+
+    db.failing_workspaces.clear()
+    await mgr.refresh_workspace_models(_binding('ws-a'))
+    after = await mgr.get_model_by_uuid(ctx, 'model-ws-a')
+    assert after.model_entity.name == 'renamed'
+    assert after.provider.token_mgr.get_token() == 'rotated'
+    before.provider.requester.aclose.assert_awaited_once()
+    assert (await mgr.get_model_by_uuid(ctx, 'added')).provider is after.provider
+    db.llm_models['ws-a'] = [added]
+    await mgr.refresh_workspace_models(_binding('ws-a'))
+    assert mgr._cache_key(ctx, 'model-ws-a') not in mgr.llm_model_dict
+    assert mgr._llm_keys_by_scope[(INSTANCE, 'ws-a')] == {mgr._cache_key(ctx, 'added')}
+    assert await mgr.get_model_by_uuid(_context('ws-b'), 'model-ws-b') is other
+
+
+@pytest.mark.asyncio
+async def test_workspace_refresh_preserves_writes_during_staging(cloud_mgr):
+    mgr, db = cloud_mgr
+    await mgr.load_models_from_db()
+    ctx = _context('ws-a')
+    before = await mgr.get_model_by_uuid(ctx, 'model-ws-a')
+    staged, release = asyncio.Event(), asyncio.Event()
+
+    @contextlib.asynccontextmanager
+    async def paused_uow(ws):
+        async with db.tenant_uow(ws):
+            yield
+            staged.set()
+            await release.wait()
+
+    mgr.ap.persistence_mgr.tenant_uow = paused_uow
+    refresh = asyncio.create_task(mgr.refresh_workspace_models(_binding('ws-a')))
+    await asyncio.wait_for(staged.wait(), 5)
+    assert await mgr.get_model_by_uuid(ctx, 'model-ws-a') is before
+    await mgr.remove_llm_model(ctx, 'model-ws-a')
+    entity = _llm('ws-a')
+    entity.uuid = 'written'
+    written = mgr._build_llm_model(ctx, entity, before.provider)
+    await mgr.cache_llm_model(ctx, written)
+    db.providers['ws-a'] = [_provider('ws-a', ['new'])]
+    await mgr.reload_provider(ctx, 'provider-ws-a')
+    replacement = await mgr.get_provider_by_uuid(ctx, 'provider-ws-a')
+    release.set()
+    await refresh
+    assert mgr._cache_key(ctx, 'model-ws-a') not in mgr.llm_model_dict
+    assert await mgr.get_model_by_uuid(ctx, 'written') is written
+    assert written.provider is replacement
+    assert await mgr.get_provider_by_uuid(ctx, 'provider-ws-a') is replacement

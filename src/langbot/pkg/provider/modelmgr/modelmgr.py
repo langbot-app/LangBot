@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import traceback
 from typing import TypeVar
+from weakref import WeakValueDictionary
 
 import sqlalchemy
 
@@ -86,6 +87,8 @@ class ModelManager:
         # cache; they are invalidated after the swap and lazily reloaded.
         self._reload_dirty: set[tuple[str, _CacheKey]] | None = None
         self._reload_lock = asyncio.Lock()
+        self._workspace_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+        self._workspace_dirty: dict[tuple[str, str], set[tuple[str, _CacheKey]]] = {}
         # Runtime providers a staging reload may adopt instead of rebuilding.
         self._reusable_providers: dict[_CacheKey, requester.RuntimeProvider] = {}
 
@@ -98,6 +101,9 @@ class ModelManager:
     def _mark_reload_dirty(self, cache: dict, key: _CacheKey) -> None:
         if self._reload_dirty is not None:
             self._reload_dirty.add((self._cache_name(cache), key))
+        dirty = self._workspace_dirty.get(key[:2])
+        if dirty is not None:
+            dirty.add((self._cache_name(cache), key))
 
     def _cache_index(self, cache: dict) -> dict[tuple[str, str], set[_CacheKey]]:
         if cache is self.provider_dict:
@@ -155,22 +161,20 @@ class ModelManager:
             raise WorkspaceInvariantError('Model runtime placement generation rolled back')
         if previous_generation == context.placement_generation:
             return ()
-        retired_providers: list[requester.RuntimeProvider] = []
-        if previous_generation is not None:
-            for cache, index in (
-                (self.provider_dict, self._provider_keys_by_scope),
-                (self.llm_model_dict, self._llm_keys_by_scope),
-                (self.embedding_model_dict, self._embedding_keys_by_scope),
-                (self.rerank_model_dict, self._rerank_keys_by_scope),
-                (self.asr_model_dict, self._asr_keys_by_scope),
-                (self.tts_model_dict, self._tts_keys_by_scope),
-            ):
-                for key in index.pop(scope, ()):
-                    removed = cache.pop(key, None)
-                    if cache is self.provider_dict and removed is not None:
-                        retired_providers.append(removed)
+        retired = self._drop_scope(scope) if previous_generation is not None else []
         self._scope_generations[scope] = context.placement_generation
-        return tuple(retired_providers)
+        return tuple(retired)
+
+    def _drop_scope(self, scope: tuple[str, str]) -> list[requester.RuntimeProvider]:
+        retired = []
+        for name in ('provider_dict', *_MODEL_CACHE_ATTRS):
+            cache = getattr(self, name)
+            for key in self._cache_index(cache).pop(scope, ()):
+                removed = cache.pop(key, None)
+                if name == 'provider_dict' and removed is not None:
+                    retired.append(removed)
+        self._scope_generations.pop(scope, None)
+        return retired
 
     async def _close_runtime_providers(
         self,
@@ -188,7 +192,7 @@ class ModelManager:
                 await provider.requester.aclose()
             except Exception as exc:
                 self.ap.logger.warning(
-                    f'Failed to close model requester for provider {provider.provider_entity.uuid}: {exc}'
+                    f'Failed to close model requester for provider {provider.provider_entity.uuid} ({type(exc).__name__})'
                 )
 
     async def _observe_and_close_execution_context(
@@ -410,6 +414,62 @@ class ModelManager:
                 dirty, self._reload_dirty = self._reload_dirty, None
             await self._adopt_runtime_state(staging, dirty or set())
 
+    async def refresh_workspace_models(self, binding: WorkspaceExecutionBinding) -> bool:
+        """Refresh one committed catalog projection without clearing live entries during I/O."""
+        context = self._context_from_binding(
+            binding, trigger_principal=PrincipalContext(principal_type=PrincipalType.SYSTEM)
+        )
+        async with self._workspace_locks.setdefault(context.workspace_uuid, asyncio.Lock()):
+            await self._stage_workspace(context)
+        return True
+
+    async def _stage_workspace(self, context: ExecutionContext) -> None:
+        scope = (context.instance_uuid, context.workspace_uuid)
+        staging = ModelManager(self.ap)
+        staging.requester_components = self.requester_components
+        staging.requester_dict = self.requester_dict
+        dirty = self._workspace_dirty[scope] = set()
+        try:
+            async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid):
+                await staging._load_workspace_models(context)
+            if self._scope_generations.get(scope, 0) > context.placement_generation:
+                raise WorkspaceInvariantError('Model runtime placement generation rolled back')
+        except BaseException:
+            await staging.shutdown()
+            raise
+        finally:
+            del self._workspace_dirty[scope]
+
+        # Replay newer local writes (including deletions) onto the private snapshot.
+        # There is no await between reading the live keys and publishing all six indexes.
+        retired = list(staging.provider_dict.values())
+        for name, key in dirty:
+            cache = getattr(staging, name)
+            live = getattr(self, name).get(key)
+            if live is None:
+                staging._cache_pop(cache, key)
+            else:
+                staging._cache_set(cache, key, live)
+        if dirty:
+            for name in _MODEL_CACHE_ATTRS:
+                cache = getattr(staging, name)
+                for key, model in list(cache.items()):
+                    provider = staging.provider_dict.get(self._cache_key(context, model.model_entity.provider_uuid))
+                    if provider is None:
+                        staging._cache_pop(cache, key)
+                    else:
+                        model.provider = provider
+
+        retired.extend(self._drop_scope(scope))
+        for name in ('provider_dict', *_MODEL_CACHE_ATTRS):
+            cache = getattr(self, name)
+            cache.update(getattr(staging, name))
+            self._cache_index(cache).update(staging._cache_index(getattr(staging, name)))
+        if staging.provider_dict:
+            self._scope_generations[scope] = context.placement_generation
+        live_ids = {id(provider) for provider in staging.provider_dict.values()}
+        await self._close_runtime_providers([provider for provider in retired if id(provider) not in live_ids])
+
     async def _adopt_runtime_state(self, staging: ModelManager, dirty: set[tuple[str, _CacheKey]]) -> None:
         previous_providers = list(self.provider_dict.values())
         for name in _RUNTIME_STATE_ATTRS:
@@ -595,8 +655,6 @@ class ModelManager:
                 self.ap.logger.warning(
                     f'Requester {exc.requester_name} not found, skipping provider {provider_entity.uuid}'
                 )
-            except Exception as exc:
-                self.ap.logger.error(f'Failed to load provider {provider_entity.uuid}: {exc}\n{traceback.format_exc()}')
 
         await self._load_workspace_model_kind(
             context,
@@ -634,21 +692,16 @@ class ModelManager:
             sqlalchemy.select(entity_type).where(entity_type.workspace_uuid == context.workspace_uuid)
         )
         for model_entity in result.all():
-            try:
-                provider = self.provider_dict.get(self._cache_key(context, model_entity.provider_uuid))
-                if provider is None:
-                    self.ap.logger.warning(
-                        f'Provider {model_entity.provider_uuid} not found for model {model_entity.uuid}'
-                    )
-                    continue
-                runtime_model = builder(context, model_entity, provider)
-                self._cache_set(
-                    cache,
-                    self._cache_key(context, model_entity.uuid),
-                    runtime_model,
-                )
-            except Exception as exc:
-                self.ap.logger.error(f'Failed to load model {model_entity.uuid}: {exc}\n{traceback.format_exc()}')
+            provider = self.provider_dict.get(self._cache_key(context, model_entity.provider_uuid))
+            if provider is None:
+                self.ap.logger.warning(f'Provider {model_entity.provider_uuid} not found for model {model_entity.uuid}')
+                continue
+            runtime_model = builder(context, model_entity, provider)
+            self._cache_set(
+                cache,
+                self._cache_key(context, model_entity.uuid),
+                runtime_model,
+            )
 
     async def sync_new_models_from_space(self, context: ExecutionContext) -> None:
         """Sync legacy Space models for the explicitly selected OSS Workspace."""
@@ -1076,6 +1129,8 @@ class ModelManager:
             (self.llm_model_dict, self._llm_keys_by_scope),
             (self.embedding_model_dict, self._embedding_keys_by_scope),
             (self.rerank_model_dict, self._rerank_keys_by_scope),
+            (self.asr_model_dict, self._asr_keys_by_scope),
+            (self.tts_model_dict, self._tts_keys_by_scope),
         ):
             for key in tuple(index.get(scope, ())):
                 model = cache.get(key)
