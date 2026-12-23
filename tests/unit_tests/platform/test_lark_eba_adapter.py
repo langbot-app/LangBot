@@ -349,6 +349,27 @@ async def test_lark_message_converter_maps_inbound_components():
 
 
 @pytest.mark.asyncio
+async def test_lark_text_message_maps_mention_all_placeholder():
+    chain = await LarkMessageConverter.target2yiri(
+        lark_event(content='{"text":"@_all 请看公告"}').event.message, DummyAPIClient()
+    )
+
+    assert any(isinstance(part, platform_message.AtAll) for part in chain)
+    assert not any(isinstance(part, platform_message.Plain) and '@_all' in part.text for part in chain)
+
+
+@pytest.mark.asyncio
+async def test_lark_text_mention_all_requires_token_boundary():
+    chain = await LarkMessageConverter.target2yiri(
+        lark_event(content='{"text":"@_all_employees ping"}').event.message, DummyAPIClient()
+    )
+
+    assert not any(isinstance(part, platform_message.AtAll) for part in chain)
+    text = ''.join(part.text for part in chain if isinstance(part, platform_message.Plain))
+    assert '@_all_employees' in text
+
+
+@pytest.mark.asyncio
 async def test_lark_event_converter_maps_group_and_private_message():
     group_event = await LarkEventConverter.target2yiri(lark_event('group'), DummyAPIClient())
 

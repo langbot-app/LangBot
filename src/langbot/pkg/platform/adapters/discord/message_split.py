@@ -30,14 +30,25 @@ def _is_joiner(char: str) -> bool:
     )
 
 
+def _is_regional_indicator(char: str) -> bool:
+    return '\U0001f1e6' <= char <= '\U0001f1ff'
+
+
 def _safe_hard_cut(text: str, cut: int, floor: int) -> int:
-    """Move ``cut`` left so it does not separate a character from its modifiers."""
+    """Move ``cut`` left to keep combining sequences and flag pairs intact."""
     pos = cut
     while pos > floor and pos < len(text) and (_is_joiner(text[pos]) or text[pos - 1] == '‍'):
         pos -= 1
     if pos > floor and 0xD800 <= ord(text[pos - 1]) <= 0xDBFF:
         # Lone high surrogate (only possible with malformed input); keep the pair together.
         pos -= 1
+    if floor < pos < len(text) and _is_regional_indicator(text[pos]):
+        # Regional indicators pair from the beginning of the run (UAX #29 GB12/GB13).
+        start = pos
+        while start > 0 and _is_regional_indicator(text[start - 1]):
+            start -= 1
+        if (pos - start) % 2:
+            return pos - 1
     return pos if pos > floor else cut
 
 
@@ -49,6 +60,9 @@ def _open_fence(text: str) -> str | None:
         if not stripped.startswith(_FENCE):
             continue
         if info is None:
+            if stripped.endswith(_FENCE) and stripped.strip('`'):
+                # A one-line block such as ```pip install langbot``` opens and closes on this line.
+                continue
             info = stripped[len(_FENCE) :].strip()
         elif stripped == _FENCE or stripped.rstrip('`') == '':
             info = None
