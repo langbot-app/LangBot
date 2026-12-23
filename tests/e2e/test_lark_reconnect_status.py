@@ -2,16 +2,15 @@ import time
 
 import pytest
 
-from tests.e2e.utils.runner_runtime import init_and_auth
-
 
 @pytest.mark.e2e
-def test_unreachable_lark_ws_is_not_running_after_liveness_window(e2e_client):
-    headers = {'Authorization': 'Bearer ' + init_and_auth(e2e_client)}
+def test_unreachable_lark_ws_is_not_running_after_liveness_window(e2e_client, e2e_headers):
+    headers = e2e_headers
     prefix = '/api/v1/platform/bots'
     response = e2e_client.post(
         prefix,
         headers=headers,
+        timeout=60.0,  # creation waits for the first (refused) connection attempt
         json={
             'name': 'Offline WS',
             'adapter': 'lark-omni',
