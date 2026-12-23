@@ -3997,10 +3997,12 @@ class PluginManager:
                     if plugin._runtime_plugin_handler is None:
                         continue
 
-                    async for resp in plugin._runtime_plugin_handler.execute_command(
+                    stream = plugin._runtime_plugin_handler.execute_command(
                         command_context.model_dump(mode="json")
-                    ):
-                        yield CommandReturn.model_validate(resp["command_response"])
+                    )
+                    async with contextlib.aclosing(stream):
+                        async for resp in stream:
+                            yield CommandReturn.model_validate(resp["command_response"])
 
                     break
 
