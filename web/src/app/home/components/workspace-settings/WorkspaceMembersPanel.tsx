@@ -1,3 +1,4 @@
+import { spaceLink } from '@/lib/space-link';
 import { useCallback, useEffect, useState } from 'react';
 import { ArrowRight, Copy, Loader2, Trash2, UserPlus } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -230,7 +231,10 @@ export default function WorkspaceMembersPanel({ active }: { active: boolean }) {
                     </p>
                     <Button size="sm" variant="outline" asChild>
                       <a
-                        href={`${systemInfo.cloud_service_url.replace(/\/+$/, '')}/cloud`}
+                        href={spaceLink(
+                          `${systemInfo.cloud_service_url.replace(/\/+$/, '')}/cloud`,
+                          'workspace_members',
+                        )}
                         target="_blank"
                         rel="noopener noreferrer"
                       >

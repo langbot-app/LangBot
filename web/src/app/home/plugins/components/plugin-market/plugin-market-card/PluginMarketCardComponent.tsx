@@ -1,3 +1,4 @@
+import { spaceLink } from '@/lib/space-link';
 import { CertifiedPluginBadge } from '@/components/market/CertifiedPluginBadge';
 import { PluginMarketCardVO } from './PluginMarketCardVO';
 import { useRef, useState, useEffect } from 'react';
@@ -50,7 +51,10 @@ export default function PluginMarketCardComponent({
   const [likeCount, setLikeCount] = useState(cardVO.likeCount);
   const [isLiking, setIsLiking] = useState(false);
 
-  const pluginDetailUrl = `https://space.langbot.app/market/${cardVO.author}/${cardVO.pluginName}`;
+  const pluginDetailUrl = spaceLink(
+    `https://space.langbot.app/market/${cardVO.author}/${cardVO.pluginName}`,
+    'plugin_card',
+  );
 
   const isDeprecated = (() => {
     if (!cardVO.components) return false;

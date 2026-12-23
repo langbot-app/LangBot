@@ -19,8 +19,8 @@
 
 <a href="https://langbot.app">الموقع الإلكتروني</a> ｜
 <a href="https://langbot.app/docs/en/insight/guide">التوثيق</a> ｜
-<a href="https://cloud.langbot.app">استخدمه عبر الإنترنت</a> ｜
-<a href="https://space.langbot.app/market">سوق الامتدادات</a> ｜
+<a href="https://cloud.langbot.app?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=signup&amp;utm_content=readme_ar_cloud">استخدمه عبر الإنترنت</a> ｜
+<a href="https://space.langbot.app/market?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=signup&amp;utm_content=readme_ar_market">سوق الامتدادات</a> ｜
 <a href="https://langbot.app/en/roadmap">خارطة الطريق</a>
 
 </div>
@@ -50,9 +50,9 @@
 
 ### خدمة LangBot Cloud (موصى بها)
 
-[![Deploy on LangBot Cloud](res/langbot-cloud.svg)](https://cloud.langbot.app)
+[![Deploy on LangBot Cloud](res/langbot-cloud.svg)](https://cloud.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_ar_cloud)
 
-[cloud.langbot.app](https://cloud.langbot.app)
+[cloud.langbot.app](https://cloud.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_ar_cloud)
 
 لا حاجة إلى كتابة أي شيفرة ولا إلى استئجار خادم. تتضمن الباقة المجانية نماذج LangBot (LangBot Models) فلا تحتاج إلى مفتاح API خاص بك، وتتصل منصات مثل QQ بمسح رمز QR.
 
@@ -153,7 +153,7 @@ docker compose --profile default up -d
 - **يعمل مع الذكاء الاصطناعي الذي تملكه بالفعل**: اختر نموذجًا مباشرة، أو اربط تطبيق Dify أو Coze أو n8n قائمًا، أو حمّل مستنداتك الخاصة في قاعدة المعرفة.
 - **سير العمل للمهام المتكررة**: أخبر مساعد مساحة العمل (Workspace) بما تريد أتمتته، فيبني سير العمل على مساحة التصميم، ويجري اختبارًا، ويفعّله بعد تأكيدك.
 
-تدعم المحادثات السياق عبر جولات متعددة، واستدعاء الأدوات، والصور والملفات، والردود المتدفقة، وبيئة معزولة (sandbox) لتنفيذ الشيفرة. وتدير الروبوتات والمعالجات (Chat / Agent / Workflow) وقواعد المعرفة من لوحة التحكم على الويب دون تعديل ملفات التهيئة يدويًا، ويمكنك دعوة زملائك للتعاون. ولإضافة قدرات أخرى، ثبّت الإضافات (plugins) وخوادم MCP والمهارات (Skills) من [سوق الامتدادات](https://space.langbot.app/market)، أو اكتب إضافتك الخاصة. تجد مزيدًا من التفاصيل في [الميزات](https://langbot.app/docs/en/insight/features).
+تدعم المحادثات السياق عبر جولات متعددة، واستدعاء الأدوات، والصور والملفات، والردود المتدفقة، وبيئة معزولة (sandbox) لتنفيذ الشيفرة. وتدير الروبوتات والمعالجات (Chat / Agent / Workflow) وقواعد المعرفة من لوحة التحكم على الويب دون تعديل ملفات التهيئة يدويًا، ويمكنك دعوة زملائك للتعاون. ولإضافة قدرات أخرى، ثبّت الإضافات (plugins) وخوادم MCP والمهارات (Skills) من [سوق الامتدادات](https://space.langbot.app/market?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_ar_market)، أو اكتب إضافتك الخاصة. تجد مزيدًا من التفاصيل في [الميزات](https://langbot.app/docs/en/insight/features).
 
 ### مصمم للأعمال وعمليات الفرق
 
@@ -180,7 +180,7 @@ Read https://langbot.app/llms.txt first and follow its official guidance to help
 - **`skills/` داخل المستودع**: يغطي الدليل [`skills/`](skills/) تطوير الإضافات، وتطوير النواة، والاختبار الشامل (end-to-end)، والنشر، واستخدام MCP.
 - **`AGENTS.md`**: يأتي ضمن المستودع ([`AGENTS.md`](AGENTS.md)) ويتضمن ملاحظات عن البنية وأعراف التطوير.
 - **`llms.txt`**: تعليمات مقروءة آليًا لوكلاء الذكاء الاصطناعي على `https://langbot.app/llms.txt`.
-- **خادم LangBot Space MCP**: يوفّر [LangBot Space](https://space.langbot.app) خادم MCP يتطلب المصادقة برمز وصول شخصي (Personal Access Token)، ليتمكن الوكلاء من البحث في الإضافات وخوادم MCP والمهارات (Skills) في سوق الامتدادات وفحصها.
+- **خادم LangBot Space MCP**: يوفّر [LangBot Space](https://space.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_ar_space) خادم MCP يتطلب المصادقة برمز وصول شخصي (Personal Access Token)، ليتمكن الوكلاء من البحث في الإضافات وخوادم MCP والمهارات (Skills) في سوق الامتدادات وفحصها.
 
 ---
 

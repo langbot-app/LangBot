@@ -267,3 +267,25 @@ test("prebuild is deterministic and preserves local assets and SEO files", async
     await rm(temp, { recursive: true, force: true });
   }
 });
+
+test("Space and Cloud links identify the docs page without changing examples or existing campaigns", () => {
+  const source = [
+    "[Market](https://space.langbot.app/market?type=plugin#runner)",
+    '<a href="https://cloud.langbot.app">Cloud</a>',
+    "[Campaign](https://space.langbot.app/?ref=partner)",
+    "[API](https://space.langbot.app/api/v1/test)",
+    "```md", "[Example](https://space.langbot.app)", "```",
+  ];
+  const lines = normalizeMdxContent(source.join("\n"), "zh/usage/models.mdx").split("\n");
+  const market = new URL(lines[0].split("](")[1].slice(0, -1));
+  assert.equal(market.searchParams.get("utm_content"), "zh/usage/models");
+  assert.equal(market.searchParams.get("type"), "plugin");
+  assert.equal(market.hash, "#runner");
+  assert.match(lines[1], /utm_source=docs/);
+  assert.deepEqual(lines.slice(2), source.slice(2));
+});
+
+test("a bare Cloud link ends before closing punctuation in translated articles", () => {
+  const result = normalizeMdxContent("Cloud（https://cloud.langbot.app）。立即使用。", "zh/articles/example.mdx");
+  assert.match(result, /utm_content=zh%2Farticles%2Fexample\)）。立即使用。$/);
+});

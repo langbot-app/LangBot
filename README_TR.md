@@ -19,8 +19,8 @@
 
 <a href="https://langbot.app">Web sitesi</a> ｜
 <a href="https://langbot.app/docs/en/insight/guide">Dokümantasyon</a> ｜
-<a href="https://cloud.langbot.app">Çevrimiçi Kullan</a> ｜
-<a href="https://space.langbot.app/market">Eklenti Pazarı</a> ｜
+<a href="https://cloud.langbot.app?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=signup&amp;utm_content=readme_tr_cloud">Çevrimiçi Kullan</a> ｜
+<a href="https://space.langbot.app/market?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=signup&amp;utm_content=readme_tr_market">Eklenti Pazarı</a> ｜
 <a href="https://langbot.app/en/roadmap">Yol Haritası</a>
 
 </div>
@@ -48,9 +48,9 @@ Başlamak üç adım sürer: bir sohbet uygulaması seçin, bir yapay zekâ seç
 
 ### LangBot Cloud (Önerilen)
 
-[![Deploy on LangBot Cloud](res/langbot-cloud.svg)](https://cloud.langbot.app)
+[![Deploy on LangBot Cloud](res/langbot-cloud.svg)](https://cloud.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_tr_cloud)
 
-[cloud.langbot.app](https://cloud.langbot.app)
+[cloud.langbot.app](https://cloud.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_tr_cloud)
 
 Yazılacak kod yok, kiralanacak sunucu yok. Ücretsiz katman LangBot Models'ı içerir, bu yüzden kendi API anahtarınıza ihtiyacınız olmaz; QQ gibi platformlar bir QR taramasıyla bağlanır.
 
@@ -152,7 +152,7 @@ Desteklenen sağlayıcıların tam listesi için [dokümantasyona](https://langb
 - **Elinizdeki yapay zekâyla çalışır**: Doğrudan bir model seçin, mevcut bir Dify, Coze veya n8n uygulamasını bağlayın ya da kendi belgelerinizi bir bilgi tabanına yükleyin.
 - **Tekrarlanan görevler için iş akışları**: Workspace asistanına neyi otomatikleştirmek istediğinizi söyleyin; akışı tuvalde oluşturur, bir test çalıştırır ve siz onayladıktan sonra etkinleştirir.
 
-Sohbetler çok turlu bağlamı, araç çağırmayı, görselleri ve dosyaları, akışlı yanıtları ve yalıtılmış bir kod sanal alanını (sandbox) destekler. Botları, işlemcileri (Chat / Agent / Workflow) ve bilgi tabanlarını yapılandırma dosyalarını elle düzenlemeden web panelinden yönetir, ekip arkadaşlarınızı iş birliğine davet edersiniz. Daha fazla yetenek eklemek için [eklenti pazarından](https://space.langbot.app/market) eklentiler, MCP sunucuları ve Skill'ler kurun ya da kendi eklentinizi yazın. Daha fazla ayrıntı [Özellikler](https://langbot.app/docs/en/insight/features) sayfasındadır.
+Sohbetler çok turlu bağlamı, araç çağırmayı, görselleri ve dosyaları, akışlı yanıtları ve yalıtılmış bir kod sanal alanını (sandbox) destekler. Botları, işlemcileri (Chat / Agent / Workflow) ve bilgi tabanlarını yapılandırma dosyalarını elle düzenlemeden web panelinden yönetir, ekip arkadaşlarınızı iş birliğine davet edersiniz. Daha fazla yetenek eklemek için [eklenti pazarından](https://space.langbot.app/market?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_tr_market) eklentiler, MCP sunucuları ve Skill'ler kurun ya da kendi eklentinizi yazın. Daha fazla ayrıntı [Özellikler](https://langbot.app/docs/en/insight/features) sayfasındadır.
 
 ### İşletme ve Ekip Operasyonları İçin Tasarlandı
 
@@ -179,7 +179,7 @@ Depo ve araçlar, ajanlar için yapılandırılmış arayüzler de sunar:
 - **Depo içi `skills/`**: [`skills/`](skills/) dizini eklenti geliştirme, çekirdek geliştirme, uçtan uca test, kurulum ve MCP kullanımını kapsar.
 - **`AGENTS.md`**: Mimari notları ve geliştirme kurallarıyla birlikte depoda yer alır ([`AGENTS.md`](AGENTS.md)).
 - **`llms.txt`**: Yapay zekâ ajanları için makine tarafından okunabilir talimatlar: `https://langbot.app/llms.txt`.
-- **LangBot Space MCP Sunucusu**: [LangBot Space](https://space.langbot.app), ajanların eklenti pazarındaki eklentileri, MCP sunucularını ve Skill'leri arayıp incelemesi için bir MCP sunucusu (Kişisel Erişim Belirteci ile kimliği doğrulanan) sağlar.
+- **LangBot Space MCP Sunucusu**: [LangBot Space](https://space.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_tr_space), ajanların eklenti pazarındaki eklentileri, MCP sunucularını ve Skill'leri arayıp incelemesi için bir MCP sunucusu (Kişisel Erişim Belirteci ile kimliği doğrulanan) sağlar.
 
 ---
 

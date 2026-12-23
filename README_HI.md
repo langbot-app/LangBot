@@ -19,8 +19,8 @@
 
 <a href="https://langbot.app">वेबसाइट</a> ｜
 <a href="https://langbot.app/docs/en/insight/guide">दस्तावेज़</a> ｜
-<a href="https://cloud.langbot.app">ऑनलाइन उपयोग करें</a> ｜
-<a href="https://space.langbot.app/market">एक्सटेंशन मार्केटप्लेस</a> ｜
+<a href="https://cloud.langbot.app?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=signup&amp;utm_content=readme_hi_cloud">ऑनलाइन उपयोग करें</a> ｜
+<a href="https://space.langbot.app/market?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=signup&amp;utm_content=readme_hi_market">एक्सटेंशन मार्केटप्लेस</a> ｜
 <a href="https://langbot.app/en/roadmap">रोडमैप</a>
 
 </div>
@@ -48,9 +48,9 @@
 
 ### LangBot Cloud (अनुशंसित)
 
-[![Deploy on LangBot Cloud](res/langbot-cloud.svg)](https://cloud.langbot.app)
+[![Deploy on LangBot Cloud](res/langbot-cloud.svg)](https://cloud.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_hi_cloud)
 
-[cloud.langbot.app](https://cloud.langbot.app)
+[cloud.langbot.app](https://cloud.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_hi_cloud)
 
 कोई कोड नहीं लिखना है और कोई सर्वर किराए पर नहीं लेना है। मुफ़्त टियर में LangBot Models शामिल हैं, इसलिए आपको अपनी API कुंजी की ज़रूरत नहीं है, और QQ जैसे प्लेटफ़ॉर्म QR स्कैन से जुड़ जाते हैं।
 
@@ -152,7 +152,7 @@ OpenAI, Anthropic Claude, Google Gemini, DeepSeek, Qwen / Alibaba Cloud Bailian,
 - **आपके मौजूदा AI के साथ काम करता है**: सीधे कोई मॉडल चुनें, मौजूदा Dify, Coze या n8n ऐप जोड़ें, या अपने दस्तावेज़ नॉलेज बेस में लोड करें।
 - **दोहराए जाने वाले कामों के लिए वर्कफ़्लो**: Workspace सहायक को बताएँ कि आप क्या स्वचालित करना चाहते हैं, और यह कैनवास पर फ़्लो बनाता है, टेस्ट चलाता है और आपके पुष्टि करने के बाद उसे सक्षम करता है।
 
-बातचीत में मल्टी-टर्न संदर्भ, टूल कॉलिंग, छवियाँ और फ़ाइलें, स्ट्रीमिंग प्रतिक्रियाएँ और एक अलग कोड सैंडबॉक्स समर्थित हैं। आप कॉन्फ़िग फ़ाइलों को हाथ से संपादित किए बिना वेब डैशबोर्ड से बॉट, प्रोसेसर (Chat / Agent / Workflow) और नॉलेज बेस प्रबंधित करते हैं, और टीम के सदस्यों को सहयोग के लिए आमंत्रित करते हैं। अधिक क्षमताएँ जोड़ने के लिए [एक्सटेंशन मार्केटप्लेस](https://space.langbot.app/market) से प्लगइन, MCP सर्वर और Skills इंस्टॉल करें, या अपना प्लगइन लिखें। अधिक विवरण [Features](https://langbot.app/docs/en/insight/features) में हैं।
+बातचीत में मल्टी-टर्न संदर्भ, टूल कॉलिंग, छवियाँ और फ़ाइलें, स्ट्रीमिंग प्रतिक्रियाएँ और एक अलग कोड सैंडबॉक्स समर्थित हैं। आप कॉन्फ़िग फ़ाइलों को हाथ से संपादित किए बिना वेब डैशबोर्ड से बॉट, प्रोसेसर (Chat / Agent / Workflow) और नॉलेज बेस प्रबंधित करते हैं, और टीम के सदस्यों को सहयोग के लिए आमंत्रित करते हैं। अधिक क्षमताएँ जोड़ने के लिए [एक्सटेंशन मार्केटप्लेस](https://space.langbot.app/market?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_hi_market) से प्लगइन, MCP सर्वर और Skills इंस्टॉल करें, या अपना प्लगइन लिखें। अधिक विवरण [Features](https://langbot.app/docs/en/insight/features) में हैं।
 
 ### व्यवसाय और टीम संचालन के लिए बनाया गया
 
@@ -179,7 +179,7 @@ Read https://langbot.app/llms.txt first and follow its official guidance to help
 - **रिपो में `skills/`**: [`skills/`](skills/) निर्देशिका प्लगइन विकास, कोर विकास, एंड-टू-एंड परीक्षण, डिप्लॉयमेंट और MCP उपयोग को कवर करती है।
 - **`AGENTS.md`**: रिपॉज़िटरी में शामिल है ([`AGENTS.md`](AGENTS.md)), जिसमें आर्किटेक्चर नोट्स और विकास परंपराएँ हैं।
 - **`llms.txt`**: `https://langbot.app/llms.txt` पर AI एजेंटों के लिए मशीन-पठनीय निर्देश।
-- **LangBot Space MCP सर्वर**: [LangBot Space](https://space.langbot.app) एक MCP सर्वर प्रदान करता है (Personal Access Token से प्रमाणित) ताकि एजेंट एक्सटेंशन मार्केटप्लेस में प्लगइन, MCP सर्वर और Skills खोज और जाँच सकें।
+- **LangBot Space MCP सर्वर**: [LangBot Space](https://space.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_hi_space) एक MCP सर्वर प्रदान करता है (Personal Access Token से प्रमाणित) ताकि एजेंट एक्सटेंशन मार्केटप्लेस में प्लगइन, MCP सर्वर और Skills खोज और जाँच सकें।
 
 ---
 

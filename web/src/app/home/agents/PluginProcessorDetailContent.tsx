@@ -1,3 +1,4 @@
+import { spaceLink } from '@/lib/space-link';
 import GuidedTour, {
   type GuidedTourStep,
 } from '@/app/home/components/guided-tour/GuidedTour';
@@ -121,7 +122,10 @@ export default function PluginProcessorDetailContent({
         description: t('guidedTour.pluginProcessor.select.description'),
         onEnter: () => setActiveTab('config'),
         action: {
-          href: 'https://space.langbot.app/market?type=plugin&component=Runner&runner_usage=event',
+          href: spaceLink(
+            'https://space.langbot.app/market?type=plugin&component=Runner&runner_usage=event',
+            'event_runner',
+          ),
           label: t('guidedTour.runner.select.action'),
         },
       },
