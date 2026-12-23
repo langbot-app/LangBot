@@ -165,6 +165,8 @@ This log records implementation choices made while delivering the Workspace arch
 
 ### Long-lived WebSockets continuously revalidate authority
 
+Dashboard clients can pass one canonical UUID4 `session_id` per dialog on connect, history, and reset. The server scopes this identifier by the authenticated account inside the Workspace and Pipeline, separately from public widget sessions. Omission selects the shared legacy dialog.
+
 - Decision: Dashboard WebSockets re-authenticate the Account, Membership, permission, resource ownership, instance, Workspace, and execution generation for every inbound message, not only during the initial frame. A changed role, removed Membership, or fenced execution binding takes effect without waiting for reconnect.
 - Public embed boundary: The embed connection re-resolves its Bot before every message and rejects a Bot that was disabled, deleted, moved, or rebound. The public connection may identify a Bot, but it cannot make the initial Bot object an indefinite authorization capability.
 - Reason: Authorization and resource state can change while a socket remains open. Connection-time validation alone leaves a revocation gap.
