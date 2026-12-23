@@ -193,7 +193,7 @@ The Plugin Runtime supports stdio and WebSocket control transports. Direct local
 
 ## Box Runtime and Skills
 
-For lifecycle ownership, mixed-version behavior and rollback, see [Box lifecycle](dev-docs/architecture/box-lifecycle.md).
+For lifecycle ownership, deployment and rollback, see [Box lifecycle](dev-docs/architecture/box-lifecycle.md).
 
 Core owns Workspace settings, entitlement projection, retention and transfer limits,
 and turn ownership. Core reads deployment policy through `pkg/box/config.py` and
@@ -207,14 +207,21 @@ APIs (`get_box_status`, `list_boxes`, `acquire_box`) and run-bound operations
 owns backend lifecycle and atomically enforces capacity on acquisition. Reusing an existing
 Box is allowed when no additional capacity remains.
 
-`pkg/box/binding.py` separates a trusted `BoxScope` from the immutable
-`SessionHandle` returned for one incarnation. `ctx.open_box()` uses the existing
-acquire and bind actions. For a run-scoped acquire, Core retains the first
-receipt for that ID. Bind looks up the session directly and compares the
-receipt, placement, backend and configuration. Binding a previously listed
-visible session without acquiring it remains supported. Workflow steps share
-one pinned generation and never adopt a timeout successor. Automatic workflow
-cleanup uses `conditional_session_delete` or leaves legacy sessions for expiry.
+One `BoxRunContext` holds the execution identity, Workspace selection, Box
+receipts, binding, turns, MCP sessions, attachment spools and output ownership. Runner, Agent and
+workflow invocations attach it to the current Query. Assistant passes the same
+context directly. Preparation claims the Query before the first asynchronous
+resource lookup. Each invocation owns its input references and read budgets.
+Closing rejects new work before cleanup locks are acquired.
+Release clears the references and allows another invocation to use that Query.
+
+`BoxScope` identifies an owner. A binding stores one immutable `SessionHandle`
+for a specific incarnation. `ctx.open_box()` sends one run-scoped action to
+the Host. The Host serializes opens and binds, checks the creation receipt
+against a direct lookup, and returns only the confirmed binding. A conflicting
+key fails before allocation. A failed bind does not imply that a shared
+environment can be deleted. Explicit listing and binding remain available.
+Workflow steps pin one generation and never adopt a timeout successor.
 
 Runtime status counts running slots, including in-flight starts and cleanup.
 Core can only narrow the reported availability. Status reads never increase
@@ -237,13 +244,11 @@ the run. Output export requires explicit normalized absolute sandbox file paths 
 opaque handles scoped to that run. The selected files are validated as one batch
 before registration; successful export removes only those files, and cleanup
 failure is a warning with accepted handles retained. Writing an outbox file alone
-does not deliver it. Core and Plugin Runtime must provide the selected-path API;
-LocalAgent CI verifies this contract against the latest stable published SDK.
-`message.completed.file_ids` attaches explicitly exported files to Pipeline output;
-Agents send them explicitly with `ctx.reply_files()`, subject to event reply permission.
-The Pipeline wrapper never scans a Box. With `box.selected_ids`, the Runner
-can request only the handles from the current export. Older consumers still
-receive the run-wide pending list. Do not retry an ambiguous export. Closing
+does not deliver it. `message.completed.file_ids` attaches explicitly exported
+files to Pipeline output. Agents send them with `ctx.reply_files()`, subject to
+event reply permission. The Pipeline wrapper never scans a Box. The Runner
+uses `selected_ids` to distinguish the current batch from earlier pending
+files. A malformed or missing selection is terminal. Closing
 a run fences file access before cleanup, then releases its holds. A reusable
 session may outlive its run. Runtime removes temporary storage after confirmed
 stop. Named volumes and managed file leases have separate retention policies.
@@ -263,12 +268,14 @@ paths. Retained files must match their original digests. User edits are never
 overwritten during recovery. Intermediate results in lost temporary storage
 cannot be recreated this way.
 
-Native file tools use `structured_file_operation` when negotiated. The
-existing guest script executes under the same admission and generation
-checks as a command. Its bounded JSON record bypasses display truncation.
-With a legacy Runtime the same record is decoded in Core before formatting.
-MCP process operations and relay attachment use `managed_process_generation`
-to pin the acquired incarnation separately from the Workspace placement.
+Native file tools pass a typed request to the public SDK client. The
+`typed_file_operations` RPC carries session policy and one validated operation.
+Core never sends a guest script for these tools. Runtime checks generation,
+mounts, admission, quotas and timeouts under the same lifecycle as EXEC.
+Each provider chooses its own adapter. A file result bypasses command preview
+formatting. An ambiguous write or edit cannot be automatically replayed.
+Process probes, stops and relay connections pin both session and process
+generations so a delayed request cannot reach a same-name restart.
 
 Box is the optional sandbox subsystem used by native execution tools, stdio MCP servers, agent-side skill authoring, and managed processes. Skill storage and read-only access are Core responsibilities and remain available without Box. Core and Box communicate exclusively over authenticated RPC; Core never shares a filesystem with Box and user host mounts are not supported.
 

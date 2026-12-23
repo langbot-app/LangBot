@@ -9,6 +9,8 @@ Box 由 LangBot 主进程配置，Box Runtime 负责实际执行。常规部署�
 本页所有 `box.*` 配置都写在 `data/config.yaml` 中。配置文件的位置和加载机制详见[系统环境设置](../../deploy/settings)。
 </Note>
 
+请同步升级 Core、SDK、Plugin Runtime、Box Runtime 和 LocalAgent。Docker 镜像需要 Python 3 才能运行内置文件工具。Host 和 Docker 通过标准输入传递文件数据。只支持命令的后端需要 Python 3，编码后的整条命令上限为 120 KiB。较大文件请使用附件导入和显式文件导出。
+
 ## 推荐配置
 
 ```yaml

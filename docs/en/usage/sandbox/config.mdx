@@ -9,6 +9,8 @@ Box settings are owned by the LangBot main process; Box Runtime performs the act
 All `box.*` settings on this page live in `data/config.yaml`. See [System Environment Settings](../../deploy/settings) for the file's location and how it's loaded.
 </Note>
 
+Upgrade Core, the SDK, both Runtimes and LocalAgent together. Docker images need Python 3 for the built-in file tools. Host and Docker pass file data over standard input. Providers that only accept commands require Python 3 and limit the encoded command to 120 KiB. Use attachment import and explicit export for larger files.
+
 ## Recommended Configuration
 
 ```yaml

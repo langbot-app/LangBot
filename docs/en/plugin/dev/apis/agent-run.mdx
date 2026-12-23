@@ -276,10 +276,10 @@ The Runner owns enablement, acquisition, and reuse policy. Use the [LangBot Box 
 
 | Method | Returns | Behavior |
 | --- | --- | --- |
-| `await ctx.open_box(reuse_key, options=None)` | `BoxBinding` | Acquire and bind a Box. The Host releases the binding at run end. Tool grants still apply |
+| `await ctx.open_box(reuse_key, options=None)` | `BoxBinding` | Open and bind a Box with one Host call. The Host releases the binding at run end. Tool grants still apply |
 | `await ctx.bind_box(box_id)` | `BoxBinding` | Bind a Workspace Box and return `box_id` and `outbox`. A run cannot switch Boxes |
 | `await ctx.import_box_attachments(attachment_ids=None)` | `list[BoxFile]` | Import selected input `ref` values, or all inputs; returns sandbox paths |
-| `await ctx.export_selected_box_files(paths)` | `list[BoxFile]` or `None` | Return only pending files from this batch, in path order. On an older Host, return `None` before export |
+| `await ctx.export_selected_box_files(paths)` | `list[BoxFile]` | Return only pending files selected by this call, in path order |
 | `await ctx.export_box_files(paths)` | `list[BoxFile]` | Register selected absolute sandbox paths and return all pending files for this run, including previous batches |
 | `await ctx.register_run_output(filename, content, mime_type=..., upload_id=...)` | `BoxFile` | Register selected output bytes with the live run |
 | `await ctx.read_run_file(file_id, **options)` | `list[dict]` | Read an exported file as bounded text or structured image/PDF content |
@@ -300,7 +300,7 @@ Batch registration must complete before sandbox source files are removed. Regist
 
 Check `await ctx.api.get_box_status()` first. Pass the Host's `required_reuse_key` to `ctx.open_box()` when present. Otherwise you can compute a key from `ctx.variables`. Runs sharing a Box still have separate attachment directories.
 
-Neither export method sends a message. Only a `None` result from `export_selected_box_files` lets you choose the legacy method before an export has started. An empty list means this batch has no pending files. Do not automatically repeat an export after a timeout or malformed response.
+Neither method sends a message. Use `export_selected_box_files` to deliver one batch or `export_box_files` to see all pending files in the run. An empty selection is valid. Do not automatically retry after a timeout or an invalid response.
 
 `ctx.delivery.automatic_reply` is `True` for Chat execution: return files using `RunnerResult.message_completed(ctx.run_id, message, file_ids=[...])`. Agents and plugin processors explicitly call `ctx.reply_files()`.
 

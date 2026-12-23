@@ -480,8 +480,9 @@ and returns opaque handles scoped to the current run. File creation alone does
 not deliver an attachment. Core validates the selected batch before accepting it,
 then removes only the accepted files; unselected files remain. A cleanup warning
 is carried on the returned BoxFile handles and does not mean export failed.
-Core, LocalAgent and the SDK must upgrade together: older no-argument export
-clients are incompatible with this selected-path contract.
+Upgrade Core, Box Runtime, Plugin Runtime, SDK and LocalAgent together.
+`ctx.open_box()` uses one authorized Host action. Selected export reads
+`selected_ids` directly and never falls back to a second export.
 `message.completed.file_ids` attaches explicitly exported files to Pipeline output;
 Agents send them explicitly with `ctx.reply_files()`, subject to event reply permission.
 The Pipeline wrapper never scans a Box. Binding ends with the run. The reusable
@@ -566,8 +567,31 @@ inside a live session. A caller with a receipt must reject a downgrade.
 Process startup holds a session lease through publication. A failed or
 interrupted stop leaves a still-running process discoverable.
 
-With `structured_file_operation`, native file tools receive the parsed result
-of a generation-bound command separately from its display preview.
+### Typed file operations
+
+The public client exports `parse_file_request`, `FileRequest` and
+`FILE_READ_MAX_BYTES`. The `typed_file_operations` capability selects one
+`FILE_OPERATION` action. Its two fields are `session` (the bound session's
+policy and generation) and `operation` (a discriminated union). Sending
+`cmd`, `env`, `workdir` or recovery fields on this action is invalid.
+
+| Operation | Request and result rules |
+| --- | --- |
+| `stat` | Report kind, size in bytes and modification time in nanoseconds. |
+| `list` | Sort names and return up to 1,000 per page. Start at zero and use the returned `next_offset`. A scan over 100,000 entries fails explicitly. A page does not freeze a mutable directory. |
+| `read` | Read text from a one-based line offset or base64 from a zero-based byte offset. Read at most 2,048 bytes per file page. |
+| `write`, `edit` | Write or append text or base64 data, or replace a single unambiguous UTF-8 match. Published artifacts are read-only. |
+| `glob`, `grep` | Apply bounded matching, traversal and result limits. |
+
+The Runtime checks each artifact root against the mounted revisions before
+dispatch. All providers share execution admission, session locking, quota,
+cancellation and timeout retirement. Host runs an isolated SDK worker with the
+Runtime interpreter. Docker launches the fixed worker with Python 3 inside
+the container. Both pass file data over stdin. Command-only adapters require
+Python 3 and reject encoded commands above 120 KiB before execution. New
+providers can implement `execute_file_operation` directly. Both ends check
+the result against the original request. An invalid mutation receipt has an
+unknown outcome and cannot be replayed automatically.
 
 ### Skills and file transfer
 
@@ -772,6 +796,15 @@ lease journal with it across restarts.
    removes the lease directory; the empty backing filesystem stays in the pool.
 
 ## Backend Selection
+
+`box/provider_registry.py` owns the provider profiles, explicit and default
+selection, configuration, activation and discovery. Workspace credentials
+create scoped provider instances outside the shared cache. A configuration
+change invalidates in-flight discovery and readiness results. A provider
+reports its supported limits and explains why a request is unavailable.
+`SessionRegistry` owns transitions between active, pausing, paused and
+unknown pause outcomes. After a provider confirms pause, cancellation cannot
+interrupt the corresponding registry update.
 
 The Runtime selects a `BaseSandboxBackend` and routes a trusted Workspace
 through `for_workspace`. Existing backends use the same instance and return
