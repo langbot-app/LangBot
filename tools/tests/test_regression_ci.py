@@ -27,18 +27,31 @@ from tools.runners.ci_scenarios import (
     state_pgvector_config,
     suite_profile,
 )
-from tools.base.env import ROOT, _stop_owned_process
+from tools.base.env import ROOT, stop_owned_process
 from tools.capabilities.coverage import load_catalog
 from tools.runners.suite_engine import validate
 
 
 class OwnedProcessTeardownTests(unittest.TestCase):
+    def test_shutdown_failure_still_reaps_other_services_and_closes_logs(self):
+        owned = regression_env.OwnedProcesses(ROOT, ROOT, {}, stop_timeout=5)
+        runtime, core, log = Mock(), Mock(), Mock()
+        owned.processes.extend([runtime, core])
+        owned.logs.append(log)
+        error = subprocess.TimeoutExpired(['core'], 5)
+        with patch.object(regression_env, 'stop_owned_process', side_effect=[error, True]) as stop:
+            with self.assertRaises(subprocess.TimeoutExpired) as raised:
+                owned.close()
+        self.assertIs(raised.exception, error)
+        self.assertEqual(stop.call_args_list, [call(core, 5), call(runtime, 5)])
+        log.close.assert_called_once_with()
+
     def test_graceful_stop_terminates_leader_before_group_cleanup(self):
         process = Mock(pid=1234)
         process.poll.return_value = None
 
         with patch('tools.base.env.os.killpg') as killpg:
-            _stop_owned_process(process, timeout=5)
+            self.assertTrue(stop_owned_process(process, timeout=5))
 
         process.terminate.assert_called_once_with()
         process.wait.assert_called_once_with(timeout=5)
@@ -47,21 +60,68 @@ class OwnedProcessTeardownTests(unittest.TestCase):
     def test_timeout_escalates_to_sigkill(self):
         process = Mock(pid=1234)
         process.poll.return_value = None
-        process.wait.side_effect = [subprocess.TimeoutExpired(['service'], 5), 0]
+        process.wait.side_effect = [subprocess.TimeoutExpired(['service'], 15), 0]
 
         with patch('tools.base.env.os.killpg') as killpg:
-            _stop_owned_process(process, timeout=5)
+            self.assertFalse(stop_owned_process(process, timeout=15))
 
         process.terminate.assert_called_once_with()
-        process.wait.assert_has_calls([call(timeout=5), call()])
+        process.wait.assert_has_calls([call(timeout=15), call(timeout=5)])
         killpg.assert_called_once_with(1234, signal.SIGKILL)
+
+    def test_crash_kills_the_owned_group_without_requesting_graceful_shutdown(self):
+        process = Mock(pid=1234)
+        with patch('tools.base.env.os.killpg') as killpg:
+            self.assertFalse(stop_owned_process(process, timeout=15, abrupt=True))
+
+        process.terminate.assert_not_called()
+        killpg.assert_called_once_with(1234, signal.SIGKILL)
+        process.wait.assert_called_once_with(timeout=5)
+
+    def test_group_cleanup_runs_only_after_owner_exit(self):
+        process = Mock(pid=1234)
+        process.poll.return_value = None
+        events = []
+        process.terminate.side_effect = lambda: events.append('terminate')
+        process.wait.side_effect = lambda timeout: events.append('reaped')
+
+        def group_signal(pid, sig):
+            self.assertEqual(pid, process.pid)
+            events.append(sig)
+            if sig == 0:
+                raise ProcessLookupError
+
+        with patch('tools.base.env.os.killpg', side_effect=group_signal):
+            stop_owned_process(process, timeout=15, group_grace=5)
+        self.assertEqual(events, ['terminate', 'reaped', signal.SIGTERM, 0])
+
+    def test_windows_stop_does_not_signal_process_groups(self):
+        with patch('tools.base.env.os.name', 'nt'), patch('tools.base.env.os.killpg', create=True) as killpg:
+            for abrupt in (False, True):
+                process = Mock(pid=1234)
+                process.poll.return_value = None
+                stop_owned_process(process, timeout=15, abrupt=abrupt)
+                self.assertEqual(process.kill.called, abrupt)
+                self.assertEqual(process.terminate.called, not abrupt)
+                process.wait.assert_called_once_with(timeout=5 if abrupt else 15)
+            killpg.assert_not_called()
+
+    def test_windows_timeout_kills_the_leader(self):
+        process = Mock(pid=1234)
+        process.poll.return_value = None
+        process.wait.side_effect = [subprocess.TimeoutExpired(['service'], 15), 0]
+        with patch('tools.base.env.os.name', 'nt'), patch('tools.base.env.os.killpg', create=True) as killpg:
+            self.assertFalse(stop_owned_process(process, timeout=15))
+        process.terminate.assert_called_once_with()
+        process.kill.assert_called_once_with()
+        killpg.assert_not_called()
 
     def test_missing_process_group_is_ignored_after_leader_exit(self):
         process = Mock(pid=1234)
         process.poll.return_value = 0
 
         with patch('tools.base.env.os.killpg', side_effect=ProcessLookupError) as killpg:
-            _stop_owned_process(process, timeout=5)
+            stop_owned_process(process, timeout=5)
 
         process.terminate.assert_not_called()
         killpg.assert_called_once_with(1234, signal.SIGTERM)
@@ -176,7 +236,7 @@ class CIProfileTest(unittest.TestCase):
                     patch.object(regression_ci, 'prepare_source_plugins', return_value={'plugins': []}),
                     patch.object(regression_ci, 'package_marketplace', return_value=nullcontext('http://localhost')),
                     patch.object(subprocess, 'Popen', return_value=Mock(pid=123)),
-                    patch.object(regression_env, '_stop_owned_process') as stop,
+                    patch.object(regression_env, 'stop_owned_process') as stop,
                     patch.object(regression_ci, 'ready'),
                     patch.object(regression_ci.Suite, 'call', return_value={'workspace_uuid': 'ws'}),
                     patch.object(regression_ci, 'api', return_value=(200, {'code': 0, 'data': {'token': 'test'}})),

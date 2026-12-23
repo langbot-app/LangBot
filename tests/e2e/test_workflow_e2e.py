@@ -1231,4 +1231,4 @@ def test_workflow_box_code_node_e2e(
                     _data(client.delete(f'{WORKFLOWS}/{bad_wf_uuid}', headers=owner))
                 _data(client.delete(f'{WORKFLOWS}/{wf_uuid}', headers=owner))
     finally:
-        process.stop(core_first=True)
+        process.stop()
