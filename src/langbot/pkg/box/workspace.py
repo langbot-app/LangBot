@@ -48,6 +48,7 @@ class BoxWorkspaceSession:
         self.session_id = session_id
         self.session_generation: str | None = None
         self._fence_processes = False
+        self._process_receipts: dict[str, str] | None = None
         self._conditional_delete = False
         self.workdir = workdir
         self.env = dict(env or {})
@@ -169,13 +170,41 @@ class BoxWorkspaceSession:
         self.selected_backend = result['backend_name']
         self.session_generation = generation
         self._fence_processes = fence
+        self._process_receipts = (
+            {} if fence and getattr(self.box_service, 'supports_managed_process_receipt', False) is True else None
+        )
         self._conditional_delete = conditional_delete
         return result
 
-    def _process_options(self) -> dict[str, str]:
-        if self._fence_processes and self.session_generation:
-            return {'expected_session_generation': self.session_generation}
-        return {}
+    def _process_options(self, process_id: str | None = None, *, discover: bool = False) -> dict[str, str]:
+        if not self._fence_processes or not self.session_generation:
+            return {}
+        options = {'expected_session_generation': self.session_generation}
+        if self._process_receipts is not None and process_id is not None:
+            generation = self._process_receipts.get(process_id)
+            if generation is not None:
+                options['expected_process_generation'] = generation
+            elif not discover:
+                # A lost start reply does not give us ownership of whatever is running now.
+                raise ValueError('Box process has no confirmed receipt')
+        return options
+
+    def _pin_process(self, process_id: str, result, receipts, *, started: bool) -> None:
+        if receipts is None:
+            return
+        if self._process_receipts is not receipts:
+            raise ValueError('Box session changed before receiving process receipt')
+        generation = (
+            result.get('process_generation')
+            if isinstance(result, dict)
+            else getattr(result, 'process_generation', None)
+        )
+        if not isinstance(generation, str) or not generation.strip():
+            raise ValueError('Box Runtime did not return a process generation')
+        # A delayed inspection must never overwrite the receipt for a new process.
+        if not started and receipts.setdefault(process_id, generation) != generation:
+            raise ValueError('Managed Box process changed during inspection')
+        receipts[process_id] = generation
 
     def build_process_payload(
         self,
@@ -203,18 +232,28 @@ class BoxWorkspaceSession:
     ):
         payload = self.build_process_payload(command, args, env=env, cwd=cwd)
         payload['process_id'] = process_id
-        return await self.box_service.start_managed_process(
-            self.execution_context, self.session_id, payload, **self._process_options()
+        receipts = self._process_receipts
+        result = await self.box_service.start_managed_process(
+            self.execution_context,
+            self.session_id,
+            payload,
+            **self._process_options(),
+            **({'require_process_absent': True} if receipts is not None else {}),
         )
+        self._pin_process(process_id, result, receipts, started=True)
+        return result
 
     async def get_managed_process(self, process_id: str = 'default'):
-        return await self.box_service.get_managed_process(
-            self.execution_context, self.session_id, process_id, **self._process_options()
+        receipts = self._process_receipts
+        result = await self.box_service.get_managed_process(
+            self.execution_context, self.session_id, process_id, **self._process_options(process_id, discover=True)
         )
+        self._pin_process(process_id, result, receipts, started=False)
+        return result
 
     async def stop_managed_process(self, process_id: str = 'default') -> None:
         await self.box_service.stop_managed_process(
-            self.execution_context, self.session_id, process_id, **self._process_options()
+            self.execution_context, self.session_id, process_id, **self._process_options(process_id)
         )
 
     async def get_managed_process_websocket_connection(
@@ -225,7 +264,7 @@ class BoxWorkspaceSession:
             self.execution_context,
             self.session_id,
             process_id,
-            **self._process_options(),
+            **self._process_options(process_id),
         )
 
     async def cleanup(self) -> None:

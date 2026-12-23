@@ -1150,12 +1150,30 @@ class BoxService:
             and 'managed_process_generation' in caps
         )
 
-    def _process_guard(self, generation: str | None) -> dict[str, str]:
-        if generation is None:
-            return {}
-        if not self.supports_managed_process_generation:
-            raise BoxValidationError('The Box Runtime cannot verify the managed process session generation')
-        return {'expected_session_generation': generation}
+    @property
+    def supports_managed_process_receipt(self) -> bool:
+        return (
+            self.supports_managed_process_generation
+            and getattr(self.client, 'supports_managed_process_receipt', False) is True
+            and 'managed_process_receipt' in self.client.capabilities
+        )
+
+    def _process_guard(
+        self, generation: str | None, process: str | None = None, *, require_process_absent: bool = False
+    ) -> dict[str, str | bool]:
+        options: dict[str, str | bool] = {}
+        if process is not None or require_process_absent:
+            if not generation or not self.supports_managed_process_receipt:
+                raise BoxValidationError('The Box Runtime cannot verify the managed process receipt')
+            if process is not None:
+                options['expected_process_generation'] = process
+            if require_process_absent:
+                options['require_process_absent'] = True
+        if generation is not None:
+            if not self.supports_managed_process_generation:
+                raise BoxValidationError('The Box Runtime cannot verify the managed process session generation')
+            options['expected_session_generation'] = generation
+        return options
 
     async def start_managed_process(
         self,
@@ -1164,6 +1182,7 @@ class BoxService:
         process_payload: dict,
         *,
         expected_session_generation: str | None = None,
+        require_process_absent: bool = False,
     ) -> BoxManagedProcessInfo:
         self._reject_cloud_managed_process()
         execution_context = await self._validated_execution_context(context)
@@ -1172,7 +1191,7 @@ class BoxService:
             session_id,
             process_spec,
             action_context=self._action_context(execution_context),
-            **self._process_guard(expected_session_generation),
+            **self._process_guard(expected_session_generation, require_process_absent=require_process_absent),
         )
 
     async def get_managed_process(
@@ -1182,6 +1201,7 @@ class BoxService:
         process_id: str = 'default',
         *,
         expected_session_generation: str | None = None,
+        expected_process_generation: str | None = None,
     ) -> BoxManagedProcessInfo:
         self._reject_cloud_managed_process()
         execution_context = await self._validated_execution_context(context)
@@ -1189,7 +1209,7 @@ class BoxService:
             session_id,
             process_id,
             action_context=self._action_context(execution_context),
-            **self._process_guard(expected_session_generation),
+            **self._process_guard(expected_session_generation, expected_process_generation),
         )
 
     async def stop_managed_process(
@@ -1199,6 +1219,7 @@ class BoxService:
         process_id: str = 'default',
         *,
         expected_session_generation: str | None = None,
+        expected_process_generation: str | None = None,
     ) -> None:
         self._reject_cloud_managed_process()
         execution_context = await self._validated_execution_context(context)
@@ -1206,7 +1227,7 @@ class BoxService:
             session_id,
             process_id,
             action_context=self._action_context(execution_context),
-            **self._process_guard(expected_session_generation),
+            **self._process_guard(expected_session_generation, expected_process_generation),
         )
 
     def _get_managed_process_websocket_url(
@@ -1237,6 +1258,7 @@ class BoxService:
         process_id: str = 'default',
         *,
         expected_session_generation: str | None = None,
+        expected_process_generation: str | None = None,
     ) -> tuple[str, dict[str, str]]:
         """Resolve a relay URL and headers after fencing the placement.
 
@@ -1253,11 +1275,15 @@ class BoxService:
             )
         action_context = self._action_context(execution_context)
         headers = self._runtime_connector.get_relay_headers(action_context)
+        self._process_guard(expected_session_generation, expected_process_generation)
         if expected_session_generation is not None:
-            self._process_guard(expected_session_generation)
             from langbot_plugin.box.security import BOX_SESSION_GENERATION_HEADER
 
             headers = {**headers, BOX_SESSION_GENERATION_HEADER: expected_session_generation}
+        if expected_process_generation is not None:
+            from langbot_plugin.box.security import BOX_PROCESS_GENERATION_HEADER
+
+            headers[BOX_PROCESS_GENERATION_HEADER] = expected_process_generation
         return (
             self._get_managed_process_websocket_url(
                 execution_context,

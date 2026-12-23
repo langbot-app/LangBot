@@ -681,3 +681,47 @@ async def test_start_timeout_does_not_permit_replay(client, handler, action):
     with pytest.raises(BoxExecutionOutcomeUnknownError):
         await client._call(action, {})
     handler.call_action.assert_awaited_once()
+
+
+async def test_process_receipts_are_never_sent_to_an_unaware_peer(client, handler):
+    from langbot_plugin.box.errors import BoxRuntimeCompatibilityError
+
+    guard = {
+        "expected_session_generation": "g1",
+        "expected_process_generation": "1" * 32,
+    }
+    client.capabilities = frozenset({"managed_process_generation"})
+    with pytest.raises(BoxRuntimeCompatibilityError):
+        await client.stop_managed_process("s1", **guard)
+    with pytest.raises(BoxRuntimeCompatibilityError):
+        await client.start_managed_process(
+            "s1",
+            BoxManagedProcessSpec(command="python"),
+            expected_session_generation="g1",
+            require_process_absent=True,
+        )
+    handler.call_action.assert_not_awaited()
+
+    client.capabilities = client.capabilities | {"managed_process_receipt"}
+    handler.call_action.return_value = _managed_process_payload(
+        process_generation="1" * 32
+    )
+    await client.start_managed_process(
+        "s1",
+        BoxManagedProcessSpec(command="python"),
+        expected_session_generation="g1",
+        require_process_absent=True,
+    )
+    assert handler.call_action.await_args.args[1]["require_process_absent"] is True
+    await client.get_managed_process("s1", **guard)
+    assert handler.call_action.await_args.args[1] == {
+        "session_id": "s1",
+        "process_id": "default",
+        **guard,
+    }
+    await client.stop_managed_process("s1", **guard)
+    assert handler.call_action.await_args.args[1] == {
+        "session_id": "s1",
+        "process_id": "default",
+        **guard,
+    }

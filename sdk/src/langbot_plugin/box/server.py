@@ -65,6 +65,7 @@ from .errors import (
     BoxRuntimeCompatibilityError,
     BoxSessionNotFoundError,
     BoxStalePlacementError,
+    BoxValidationError,
 )
 from .protocol import (
     CAP_ARTIFACT_CACHE_PREFLIGHT,
@@ -74,6 +75,7 @@ from .protocol import (
     CAP_MANAGED_TURN_RELEASE,
     CAP_MANAGED_TURN_LEASE,
     CAP_MANAGED_PROCESS_GENERATION,
+    CAP_MANAGED_PROCESS_RECEIPT,
     CAP_CONDITIONAL_DELETE,
     CAP_FILE_OPERATION,
     CAP_NETWORK_WORKSPACE,
@@ -100,6 +102,7 @@ from .security import (
     BOX_INSTANCE_HEADER,
     BOX_PLACEMENT_GENERATION_HEADER,
     BOX_SESSION_GENERATION_HEADER,
+    BOX_PROCESS_GENERATION_HEADER,
     BOX_TRUSTED_INSTANCE_ENV,
     BOX_WORKSPACE_HEADER,
     normalize_instance_uuid,
@@ -1065,13 +1068,27 @@ class BoxServerHandler(Handler):
                 )
             )
 
-        def process_guard(data: dict) -> dict[str, str]:
-            if "expected_session_generation" not in data:
-                return {}
-            generation = data["expected_session_generation"]
-            if not isinstance(generation, str) or not generation.strip():
-                raise BoxSessionNotFoundError("Invalid session generation")
-            return {"expected_session_generation": generation}
+        def process_guard(data: dict, *, start: bool = False) -> dict[str, Any]:
+            options = {}
+            for key in ("expected_session_generation", "expected_process_generation"):
+                if key in data:
+                    value = data[key]
+                    if not isinstance(value, str) or not value.strip():
+                        raise BoxSessionNotFoundError("Invalid generation")
+                    options[key] = value
+            if "require_process_absent" in data:
+                if not start or type(data["require_process_absent"]) is not bool:
+                    raise BoxValidationError(
+                        "Invalid managed process creation condition"
+                    )
+                options["require_process_absent"] = data["require_process_absent"]
+            if start and "expected_process_generation" in options:
+                raise BoxValidationError("Cannot supply a process receipt on start")
+            if options and "expected_session_generation" not in options:
+                raise BoxValidationError(
+                    "A process receipt requires the session generation"
+                )
+            return options
 
         @self.action(LangBotToBoxAction.START_MANAGED_PROCESS)
         async def start_managed_process(data: dict[str, Any]) -> ActionResponse:
@@ -1085,11 +1102,11 @@ class BoxServerHandler(Handler):
                     session_id,
                     spec,
                     action_context=self._action_context(),
-                    **process_guard(data),
+                    **process_guard(data, start=True),
                 )
             else:
                 info = await self._runtime.start_managed_process(
-                    session_id, spec, **process_guard(data)
+                    session_id, spec, **process_guard(data, start=True)
                 )
             return ActionResponse.success(self._logical_session_data(info))
 
@@ -1270,6 +1287,7 @@ class BoxServerHandler(Handler):
             features = {
                 CAP_CONDITIONAL_DELETE: True,
                 CAP_MANAGED_PROCESS_GENERATION: True,
+                CAP_MANAGED_PROCESS_RECEIPT: True,
                 CAP_FILE_OPERATION: True,
                 CAP_NETWORK_WORKSPACE: self._runtime.network_workspace,
                 CAP_DIRECTORY_ARCHIVE: True,
@@ -1371,7 +1389,11 @@ async def handle_managed_process_ws(request: web.Request) -> web.StreamResponse:
         )
 
     managed_process = runtime_session.managed_processes.get(process_id)
-    if managed_process is None:
+    expected_process = request.headers.get(BOX_PROCESS_GENERATION_HEADER)
+    if managed_process is None or (
+        expected_process is not None
+        and (not expected or managed_process.process_generation != expected_process)
+    ):
         return _error_response(
             BoxManagedProcessNotFoundError(
                 f"session {session_id} has no managed process with process_id={process_id}"
@@ -1395,6 +1417,16 @@ async def handle_managed_process_ws(request: web.Request) -> web.StreamResponse:
 
     try:
         async with managed_process.attach_lock:
+            # WS handshake and lock acquisition can both outlive a replacement.
+            if expected is not None and (
+                runtime._sessions.get(session_id) is not runtime_session
+                or runtime_session.closing
+                or runtime_session.managed_processes.get(process_id)
+                is not managed_process
+                or not managed_process.is_running
+            ):
+                await ws.close(message=b"managed process replaced")
+                return ws
             process = managed_process.process
             stdout = process.stdout
             stdin = process.stdin

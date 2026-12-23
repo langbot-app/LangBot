@@ -30,6 +30,7 @@ from .protocol import (
     CAP_MANAGED_TURN_RELEASE,
     CAP_MANAGED_TURN_LEASE,
     CAP_MANAGED_PROCESS_GENERATION,
+    CAP_MANAGED_PROCESS_RECEIPT,
     CAP_CONDITIONAL_DELETE,
     CAP_FILE_OPERATION,
     MIN_BOX_PROTOCOL_VERSION,
@@ -143,6 +144,7 @@ class BoxRuntimeClient(abc.ABC):
         action_context: ActionContext | None = None,
         *,
         expected_session_generation: str | None = None,
+        require_process_absent: bool = False,
     ) -> BoxManagedProcessInfo: ...
 
     @abc.abstractmethod
@@ -153,6 +155,7 @@ class BoxRuntimeClient(abc.ABC):
         action_context: ActionContext | None = None,
         *,
         expected_session_generation: str | None = None,
+        expected_process_generation: str | None = None,
     ) -> BoxManagedProcessInfo: ...
 
     @abc.abstractmethod
@@ -163,6 +166,7 @@ class BoxRuntimeClient(abc.ABC):
         action_context: ActionContext | None = None,
         *,
         expected_session_generation: str | None = None,
+        expected_process_generation: str | None = None,
     ) -> None: ...
 
     @abc.abstractmethod
@@ -257,6 +261,7 @@ class ActionRPCBoxClient(BoxRuntimeClient):
     """Client that talks to BoxRuntime via the action RPC protocol."""
 
     supports_managed_process_generation = True
+    supports_managed_process_receipt = True
     supports_juicefs_workspace = True
     supports_workspace_probes = True
 
@@ -854,14 +859,30 @@ class ActionRPCBoxClient(BoxRuntimeClient):
             action_context=action_context,
         )
 
-    def _process_guard(self, generation: str | None) -> dict[str, str]:
-        if generation is None:
-            return {}
-        if CAP_MANAGED_PROCESS_GENERATION not in self.capabilities:
-            raise BoxRuntimeCompatibilityError(
-                "Managed process session generation unavailable"
-            )
-        return {"expected_session_generation": generation}
+    def _process_guard(
+        self,
+        generation: str | None,
+        process: str | None = None,
+        *,
+        require_process_absent: bool = False,
+    ) -> dict[str, str | bool]:
+        options: dict[str, str | bool] = {}
+        if process is not None or require_process_absent:
+            if not generation or CAP_MANAGED_PROCESS_RECEIPT not in self.capabilities:
+                raise BoxRuntimeCompatibilityError(
+                    "Managed process receipt unavailable"
+                )
+            if process is not None:
+                options["expected_process_generation"] = process
+            if require_process_absent:
+                options["require_process_absent"] = True
+        if generation is not None:
+            if CAP_MANAGED_PROCESS_GENERATION not in self.capabilities:
+                raise BoxRuntimeCompatibilityError(
+                    "Managed process session generation unavailable"
+                )
+            options["expected_session_generation"] = generation
+        return options
 
     async def start_managed_process(
         self,
@@ -870,13 +891,17 @@ class ActionRPCBoxClient(BoxRuntimeClient):
         action_context: ActionContext | None = None,
         *,
         expected_session_generation: str | None = None,
+        require_process_absent: bool = False,
     ) -> BoxManagedProcessInfo:
         data = await self._call(
             LangBotToBoxAction.START_MANAGED_PROCESS,
             {
                 "session_id": session_id,
                 "spec": spec.model_dump(mode="json"),
-                **self._process_guard(expected_session_generation),
+                **self._process_guard(
+                    expected_session_generation,
+                    require_process_absent=require_process_absent,
+                ),
             },
             # Starting a managed process can involve a cold dependency bootstrap
             # (e.g. `uvx <pkg>` downloading the package + interpreter on first
@@ -895,13 +920,16 @@ class ActionRPCBoxClient(BoxRuntimeClient):
         action_context: ActionContext | None = None,
         *,
         expected_session_generation: str | None = None,
+        expected_process_generation: str | None = None,
     ) -> BoxManagedProcessInfo:
         data = await self._call(
             LangBotToBoxAction.GET_MANAGED_PROCESS,
             {
                 "session_id": session_id,
                 "process_id": process_id,
-                **self._process_guard(expected_session_generation),
+                **self._process_guard(
+                    expected_session_generation, expected_process_generation
+                ),
             },
             action_context=action_context,
         )
@@ -914,13 +942,16 @@ class ActionRPCBoxClient(BoxRuntimeClient):
         action_context: ActionContext | None = None,
         *,
         expected_session_generation: str | None = None,
+        expected_process_generation: str | None = None,
     ) -> None:
         await self._call(
             LangBotToBoxAction.STOP_MANAGED_PROCESS,
             {
                 "session_id": session_id,
                 "process_id": process_id,
-                **self._process_guard(expected_session_generation),
+                **self._process_guard(
+                    expected_session_generation, expected_process_generation
+                ),
             },
             timeout=30.0,
             action_context=action_context,

@@ -1015,12 +1015,14 @@ async def test_init(handler, mock_runtime):
             "durable_workspace_checkpoints",
             "managed_e2b_pause_reconcile",
             "managed_process_generation",
+            "managed_process_receipt",
             "structured_box_error",
             "structured_file_operation",
             "timeout_retirement_recovery",
         ],
         "conditional_session_delete": True,
         "managed_process_generation": True,
+        "managed_process_receipt": True,
         "structured_file_operation": True,
         "network_workspace": False,
         "directory_archive": True,
@@ -2040,3 +2042,34 @@ async def test_structured_file_operation_requires_generation_and_preserves_utf8(
         handler, action, {**_spec_data(), "expected_session_generation": "g1"}
     )
     assert not incomplete.data["file_result"]["ok"]
+
+
+async def test_process_receipt_reaches_stop_and_requires_its_session(
+    handler, mock_runtime
+):
+    action = LangBotToBoxAction.STOP_MANAGED_PROCESS
+    data = {
+        "session_id": "s1",
+        "process_id": "p3",
+        "expected_process_generation": "a" * 32,
+    }
+    for broken in [
+        data,
+        {
+            **data,
+            "expected_session_generation": "g1",
+            "expected_process_generation": "",
+        },
+    ]:
+        assert (await _invoke(handler, action, broken)).code != 0
+        mock_runtime.stop_managed_process.assert_not_called()
+    result = await _invoke(
+        handler, action, {**data, "expected_session_generation": "g1"}
+    )
+    assert result.code == 0
+    mock_runtime.stop_managed_process.assert_awaited_once_with(
+        _physical_session_id("s1"),
+        "p3",
+        expected_session_generation="g1",
+        expected_process_generation="a" * 32,
+    )

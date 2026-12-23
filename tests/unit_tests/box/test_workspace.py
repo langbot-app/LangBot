@@ -197,3 +197,43 @@ async def test_workspace_generation_required_only_after_negotiation():
     await handle.create_session()
     await handle.get_managed_process()
     service.get_managed_process.assert_awaited_once_with(_CONTEXT, 'resolved', 'default')
+
+
+@pytest.mark.asyncio
+async def test_delayed_stop_does_not_follow_a_reused_process_name():
+    """Same Box and ID, different process. An old receipt must protect its successor."""
+    from langbot_plugin.box.errors import BoxManagedProcessNotFoundError
+
+    live = {'mcp': 'p1'}
+
+    async def stop(_context, _session, key, *, expected_session_generation, expected_process_generation=None):
+        assert expected_session_generation == 'g1'
+        if expected_process_generation is not None and live[key] != expected_process_generation:
+            raise BoxManagedProcessNotFoundError('replaced')
+        del live[key]
+
+    service = SimpleNamespace(
+        supports_managed_process_generation=True,
+        supports_managed_process_receipt=True,
+        create_session=AsyncMock(
+            return_value={'session_id': 'box', 'session_generation': 'g1', 'backend_name': 'docker'}
+        ),
+        start_managed_process=AsyncMock(return_value={'process_generation': 'p1'}),
+        stop_managed_process=stop,
+        get_managed_process_websocket_connection=AsyncMock(),
+    )
+    handle = BoxWorkspaceSession(service, _CONTEXT, 'box', selected_backend='docker', selected_limits={})
+    await handle.create_session()
+    await handle.start_managed_process('server', process_id='mcp')
+    live['mcp'] = 'p2'
+    try:
+        await handle.stop_managed_process('mcp')
+    except BoxManagedProcessNotFoundError:
+        pass
+    assert live == {'mcp': 'p2'}
+    assert service.start_managed_process.await_args.kwargs['require_process_absent'] is True
+    await handle.get_managed_process_websocket_connection('mcp')
+    assert service.get_managed_process_websocket_connection.await_args.kwargs == {
+        'expected_session_generation': 'g1',
+        'expected_process_generation': 'p1',
+    }

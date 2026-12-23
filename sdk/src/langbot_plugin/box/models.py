@@ -783,6 +783,10 @@ class BoxManagedProcessSpec(pydantic.BaseModel):
 
 
 class BoxManagedProcessInfo(pydantic.BaseModel):
+    # Older Runtimes report only a reusable process_id.
+    process_generation: str | None = pydantic.Field(
+        default=None, min_length=1, exclude_if=lambda value: value is None
+    )
     session_id: str
     process_id: str = "default"
     status: BoxManagedProcessStatus

@@ -12,6 +12,7 @@ import logging
 import os
 from pathlib import Path
 import time
+import uuid
 import weakref
 from typing import TYPE_CHECKING, Literal, TypeVar
 
@@ -165,6 +166,10 @@ class _ManagedProcess:
     started_at: dt.datetime
     attach_lock: asyncio.Lock
     stderr_chunks: collections.deque[str]
+    # A logical MCP server can restart within the very same Box incarnation.
+    process_generation: str = dataclasses.field(
+        default_factory=lambda: uuid.uuid4().hex
+    )
     stderr_total_len: int = 0
     exit_code: int | None = None
     exited_at: dt.datetime | None = None
@@ -1965,12 +1970,14 @@ class BoxRuntime:
         action_context: ActionContext | None = None,
         *,
         expected_session_generation: str | None = None,
+        require_process_absent: bool = False,
     ) -> dict:
         return await _processes(self).start_managed_process(
             session_id,
             spec,
             action_context,
             expected_session_generation=expected_session_generation,
+            require_process_absent=require_process_absent,
         )
 
     def get_managed_process(
@@ -1979,11 +1986,13 @@ class BoxRuntime:
         process_id: str = "default",
         *,
         expected_session_generation: str | None = None,
+        expected_process_generation: str | None = None,
     ) -> dict:
         return _processes(self).get_managed_process(
             session_id,
             process_id,
             expected_session_generation=expected_session_generation,
+            expected_process_generation=expected_process_generation,
         )
 
     async def stop_managed_process(
@@ -1992,11 +2001,13 @@ class BoxRuntime:
         process_id: str = "default",
         *,
         expected_session_generation: str | None = None,
+        expected_process_generation: str | None = None,
     ) -> None:
         return await _processes(self).stop_managed_process(
             session_id,
             process_id,
             expected_session_generation=expected_session_generation,
+            expected_process_generation=expected_process_generation,
         )
 
     # ── Observability ─────────────────────────────────────────────────

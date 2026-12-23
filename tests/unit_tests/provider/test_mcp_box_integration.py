@@ -983,7 +983,8 @@ def test_mcp_workspace_helpers_share_pinned_limit_revision_and_session_id(mcp_mo
 
 
 @pytest.mark.asyncio
-async def test_stdio_reconnect_and_cleanup_keep_authoritative_session_receipt(mcp_module, monkeypatch):
+@pytest.mark.parametrize('receipts', [False, True])
+async def test_stdio_reconnect_and_cleanup_keep_authoritative_session_receipt(mcp_module, monkeypatch, receipts):
     mcp_stdio = sys.modules['langbot.pkg.provider.tools.loaders.mcp_stdio']
 
     @asynccontextmanager
@@ -1000,11 +1001,17 @@ async def test_stdio_reconnect_and_cleanup_keep_authoritative_session_receipt(mc
     box = ap.box_service
     box.available = True
     box.supports_managed_process_generation = True
+    box.supports_managed_process_receipt = receipts
     box.create_session = AsyncMock(
         return_value={'session_id': 'resolved', 'session_generation': 'g1', 'backend_name': 'docker'}
     )
-    box.get_managed_process = AsyncMock(side_effect=[{'status': 'exited'}, {'status': 'running'}])
-    box.start_managed_process = AsyncMock()
+    box.get_managed_process = AsyncMock(
+        side_effect=[
+            {'status': 'exited', 'process_generation': 'p0'},
+            {'status': 'running', 'process_generation': 'p1'},
+        ]
+    )
+    box.start_managed_process = AsyncMock(return_value={'process_generation': 'p1'})
     box.stop_managed_process = AsyncMock()
     session = _make_session(mcp_module, {'uuid': 'mcp', 'mode': 'stdio', 'command': 'python'}, ap)
     await session._cleanup_box_stdio_session()
@@ -1024,6 +1031,12 @@ async def test_stdio_reconnect_and_cleanup_keep_authoritative_session_receipt(mc
         ):
             for call in method.await_args_list:
                 assert call.args[1] == 'resolved'
-                assert call.kwargs == {'expected_session_generation': 'g1'}
+                expected = {'expected_session_generation': 'g1'}
+                if receipts:
+                    if method is box.start_managed_process:
+                        expected['require_process_absent'] = True
+                    elif method is not box.get_managed_process:
+                        expected['expected_process_generation'] = 'p1'
+                assert call.kwargs == expected
     finally:
         await session.exit_stack.aclose()
