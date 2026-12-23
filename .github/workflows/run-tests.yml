@@ -716,6 +716,21 @@ jobs:
       - name: Install dependencies
         run: uv sync --dev --frozen --extra opensandbox
 
+      - name: Replay Box lifecycle interleavings with Core and SDK dependencies
+        run: |
+          uv run --no-sync pytest tools/tests/test_box_dst.py \
+            -q --tb=short -rs --junitxml=box-lifecycle-dst.xml
+          python tools/verify_junit.py box-lifecycle-dst.xml
+
+      - name: Verify Box output publication with SQLite write admission off and on
+        run: |
+          for mode in off on; do
+            ADMISSION="$mode" BENCH_OUT="$RUNNER_TEMP/box-publication-$mode.jsonl" \
+              uv run --no-sync pytest tests/manual/sqlite_write_admission.py \
+                -k sqlite-database -q --tb=short -rs --junitxml="box-lifecycle-sqlite-$mode.xml"
+          done
+          python tools/verify_junit.py box-lifecycle-sqlite-{off,on}.xml
+
       - name: Check Docker runtime
         run: docker info
 
@@ -766,6 +781,7 @@ jobs:
           name: box-results
           path: |
             box-results.xml
+            box-lifecycle-*.xml
             box-checkpoint-results.xml
             box-release-results.xml
             box-e2b-core.xml

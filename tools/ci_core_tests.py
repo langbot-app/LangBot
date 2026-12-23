@@ -429,6 +429,10 @@ def suggest(paths):
             'Check revised support documents, automatic retrieval and explicit AgenticRAG tool calls.',
             'tests/e2e/test_knowledge_customer_journey.py',
         )
+    if 'box' in lanes and touches(
+        'src/langbot/pkg/box/', 'sdk/src/langbot_plugin/box/', 'tools/', 'tests/utils/box.py'
+    ):
+        pytest('Replay Box lifecycle interleavings with Core and SDK dependencies.', 'tools/tests/test_box_dst.py')
     if touches('src/langbot/pkg/box/', 'sdk/src/langbot_plugin/box/', 'tests/utils/box.py'):
         pytest(
             'Check Docker file ownership, explicit delivery and cleanup on a reused Box.',
