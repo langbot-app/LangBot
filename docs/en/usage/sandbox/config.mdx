@@ -31,6 +31,10 @@ box:
 Core owns Skill management, activation and read-only resources without Box; scripts and sandbox draft publication require Box. Core and Box transfer files over authenticated network RPC with no shared Skill or workspace directories. See [Skills](../skills/readme) for persistence and upgrades.
 </Note>
 
+## Session capacity
+
+On new self-hosted installations, `box.allow_workspace_capacity_expansion` is `false`. `box.limits.max_sessions` caps concurrent sessions on the node. A smaller Workspace limit still applies. Older configuration files without the key keep their previous behavior, allowing a larger Workspace setting to increase the Runtime limit. To adopt the fixed limit, set the key to `false`, check the configured node budget and restart Core and Box. Checking status never increases capacity. Zero remaining slots still allows reuse of a compatible running session.
+
 ## Check execution environments
 
 Open **Settings → Execution environment**. **Check again** refreshes the list without enabling Box or saving changes.
