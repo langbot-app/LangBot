@@ -267,7 +267,11 @@ async def network_files(tmp_path, monkeypatch, artifact_store):
                     session = runtime._sessions[
                         namespace_session_id(action_context, run_context(query).binding.session_id)
                     ]
-                    assert runtime._backend is backend and session.info.backend_name == 'e2b'
+                    # INIT invalidates the default cache. A scoped connection must
+                    # leave default resolution and the shared E2B provider intact.
+                    assert await runtime._get_backend() is backend
+                    assert session.info.backend_name == 'e2b'
+                    assert session.backend is not runtime._providers.registered('e2b')
                     assert session.backend.connection_config == e2b_connection
                     assert session.info.host_path is None, 'Network mode must disable the writable E2B host mirror'
                     assert len(created_e2b) == 1
@@ -425,14 +429,15 @@ async def test_real_rpc_cache_recovery_executes_once_and_never_replays_backend_e
     box.service.ap.skill_repository = SimpleNamespace(get_skill_package=get_package)
     register_activated_skill(box.query, {'name': 'pinned', 'revision': revision})
     counter = '/workspace/preflight-counter'
-    command = "printf 'run\\n' >> " + counter + '; cat /opt/langbot-artifacts/' + revision[7:] + '/README.md'
-    assert await _command(box, command) == body.decode().rstrip('\n')
+    # Keep the artifact's trailing newline inside stdout even on backends that trim command output.
+    command = f"printf 'run\\n' >> {counter}; cat /opt/langbot-artifacts/{revision[7:]}/README.md && printf END"
+    assert await _command(box, command) == body.decode() + 'END'
     assert reads == [False]
     assert (
         await box.client.download_file(run_context(box.query).binding.session_id, counter, box.action_context)
         == b'run\n'
     )
-    assert await _command(box, command) == body.decode().rstrip('\n')
+    assert await _command(box, command) == body.decode() + 'END'
     assert reads == [False], 'Warm execution must not read publication metadata or bytes'
     assert (
         await box.client.download_file(run_context(box.query).binding.session_id, counter, box.action_context)
@@ -676,3 +681,17 @@ async def test_native_file_rpc_streams_payload_above_argument_limit(network_file
         box, f"""python3 -c 'import hashlib; print(hashlib.sha256(open("{path}", "rb").read()).hexdigest())'"""
     )
     assert digest.strip() == hashlib.sha256(content.encode()).hexdigest()
+
+
+@pytest.mark.asyncio
+async def test_configured_command_env_does_not_block_typed_files(network_files):
+    from langbot_plugin.box.client import parse_file_request
+
+    box = network_files
+    box.service.default_env = {'BOX_TEST_INPUT': 'per-command'}
+    path = '/workspace/command-env.txt'
+    request = parse_file_request({'op': 'write', 'path': path, 'content': 'stored'})
+    assert (await box.service.execute_file_operation(request, box.query))['ok']
+    assert (await _command(box, 'printf "%s" "$BOX_TEST_INPUT"')) == 'per-command'
+    reply = await box.service.execute_file_operation(parse_file_request({'op': 'read', 'path': path}), box.query)
+    assert reply['content'] == 'stored'

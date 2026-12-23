@@ -230,6 +230,7 @@ def _consistent(request: FileRequest, result: _Record) -> bool:
         return result.path == request.path
     if isinstance(result, _Page):
         assert isinstance(request, ListDirectory)
+        end = result.offset + len(result.entries)
         return (
             result.offset == request.offset
             and len(result.entries) <= request.limit
@@ -238,37 +239,48 @@ def _consistent(request: FileRequest, result: _Record) -> bool:
                 "/" not in name and name not in (".", "..") for name in result.entries
             )
             and len("\n".join(result.entries).encode()) <= _OUTPUT_BYTES
-            and (not result.has_more or bool(result.entries))
-            and result.next_offset
-            == (result.offset + len(result.entries) if result.has_more else None)
+            and end <= FILE_WALK_MAX_ENTRIES
+            and (
+                not result.has_more
+                or (bool(result.entries) and end < FILE_WALK_MAX_ENTRIES)
+            )
+            and result.next_offset == (end if result.has_more else None)
         )
     if isinstance(result, _Binary):
         assert isinstance(request, ReadFile)
+        remaining = max(result.size_bytes - request.byte_offset, 0)
         return (
             result.byte_offset == request.byte_offset
+            and result.max_bytes == request.max_bytes
+            and result.length == min(remaining, request.max_bytes)
             and result.length == len(base64.b64decode(result.content, validate=True))
-            and result.length <= request.max_bytes == result.max_bytes
-            and (not result.has_more or result.length == request.max_bytes)
+            and result.has_more == (remaining > request.max_bytes)
             and result.next_byte_offset
             == (result.byte_offset + result.length if result.has_more else None)
         )
     if isinstance(result, _Text):
         assert isinstance(request, ReadFile)
-        return (
-            result.start_line == request.offset
-            and result.max_bytes == request.max_bytes
-            and result.max_lines == request.max_lines
-            and result.start_line - 1
-            <= result.end_line
-            < result.start_line + result.max_lines
-            and result.truncated == (result.truncated_by is not None)
-            and result.next_offset
-            == (result.end_line + 1 if result.truncated else None)
-            and (
-                len(result.content.encode()) <= request.max_bytes
-                or result.content
+        if (
+            result.start_line != request.offset
+            or result.max_bytes != request.max_bytes
+            or result.max_lines != request.max_lines
+            or result.truncated != (result.truncated_by is not None)
+            or result.next_offset != (result.end_line + 1 if result.truncated else None)
+        ):
+            return False
+        lines = result.end_line - result.start_line + 1
+        if lines == 0:
+            # Only EOF and a single oversized line can return no lines.
+            return (not result.truncated and not result.content) or (
+                result.truncated_by == "bytes"
+                and result.content
                 == f"[Line {request.offset} exceeds the {request.max_bytes}B read limit]"
             )
+        return (
+            lines == result.content.count("\n") + 1
+            and lines <= request.max_lines
+            and (result.truncated_by != "lines" or lines == request.max_lines)
+            and len(result.content.encode()) <= request.max_bytes
         )
     if isinstance(result, _Directory):
         return len(result.content.encode()) <= _OUTPUT_BYTES and result.truncated == (

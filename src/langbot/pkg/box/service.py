@@ -117,7 +117,7 @@ class BoxService:
         self._transfers = BoxTransferCoordinator(self)
         self._policy = BoxPolicyManager(self)
         self._cloud_managed = bool(getattr(getattr(ap, 'deployment', None), 'multi_workspace_enabled', False))
-        self._enabled = self._load_enabled()
+        self._enabled = self._policy.load_enabled()
         self._runtime_connector: BoxRuntimeConnector | None = None
         if client is None:
             # Always construct a connector — its __init__ is side-effect free
@@ -142,9 +142,9 @@ class BoxService:
         self.output_limit_chars = output_limit_chars
         self.profile = self._load_profile()
         self._backend_policy = BackendPolicy.from_config(get_box_config(ap))
-        self.custom_image = self._load_custom_image()
-        self.workspace_quota_mb = self._load_workspace_quota_mb()
-        self.default_env = self._load_default_env()
+        self.custom_image = self._policy.load_custom_image()
+        self.workspace_quota_mb = self._policy.load_workspace_quota_mb()
+        self.default_env = self._policy.load_default_env()
         self._admission_policy = cloud_box_policy(get_box_config(ap)) if self._cloud_managed else None
         self._admission = (
             SandboxAdmissionController(
@@ -480,6 +480,9 @@ class BoxService:
         workspace_timeout = (limits_selection.get('config') or {}).get('timeout_sec')
         try:
             spec = self.build_spec(spec_payload, max_timeout_sec=workspace_timeout)
+            # Local defaults apply to commands, never to a typed file worker.
+            if file_request is not None and spec.env:
+                spec = spec.model_copy(update={'env': {}})
         except BoxError as exc:
             self._record_error(exc, query)
             raise
@@ -941,11 +944,6 @@ class BoxService:
     async def resolve_workspace_selection(self, context: TenantContext) -> WorkspaceSandboxSelection:
         return await _policy_for(self).resolve_workspace_selection(context)
 
-    def _requires_platform_choice(self, backend, saved: dict) -> bool:
-        # A deployment switch must not silently turn a Workspace's own
-        # provider account into a charge against the Workspace owner.
-        return _policy_for(self).requires_platform_choice(backend, saved)
-
     def _saved_selection(self, backend, saved: dict) -> WorkspaceSandboxSelection:
         return _policy_for(self).saved_selection(backend, saved)
 
@@ -959,19 +957,9 @@ class BoxService:
     async def resolve_workspace_backend(self, context: TenantContext) -> str | None:
         return await _policy_for(self).resolve_workspace_backend(context)
 
-    def _deployment_e2b_config(self) -> dict:
-        return _policy_for(self).deployment_e2b_config()
-
     @property
     def allows_workspace_e2b(self) -> bool:
         return _policy_for(self).allows_workspace_e2b
-
-    def _uses_workspace_e2b(self, saved: dict) -> bool:
-        return _policy_for(self).uses_workspace_e2b(saved)
-
-    @staticmethod
-    def _reject_disallowed_cloud_e2b_endpoint(url: str) -> None:
-        return BoxPolicyManager.reject_disallowed_cloud_e2b_endpoint(url)
 
     async def _prepare_e2b_config(self, context: TenantContext, draft: dict) -> E2BConnectionConfig:
         return await _policy_for(self).prepare_e2b_config(context, draft)
@@ -990,9 +978,6 @@ class BoxService:
 
     def _limit_capabilities(self, item: dict) -> dict:
         return _policy_for(self).limit_capabilities(item)
-
-    def _prepare_limits(self, limits: dict, backend: str, settings: dict) -> dict:
-        return _policy_for(self).prepare_limits(limits, backend, settings)
 
     async def _sync_runtime_max_sessions(self, desired_max_sessions: int | None) -> None:
         return await _connection_for(self).sync_runtime_max_sessions(desired_max_sessions)
@@ -1334,26 +1319,8 @@ class BoxService:
             'stderr_chars': len(result.stderr),
         }
 
-    def _local_config(self) -> dict:
-        return _policy_for(self).local_config()
-
-    def _load_enabled(self) -> bool:
-        return _policy_for(self).load_enabled()
-
-    def _load_custom_image(self) -> str | None:
-        return _policy_for(self).load_custom_image()
-
-    def _load_workspace_quota_mb(self) -> int | None:
-        return _policy_for(self).load_workspace_quota_mb()
-
-    def _load_default_env(self) -> dict[str, str]:
-        return _policy_for(self).load_default_env()
-
     def _load_profile(self) -> BoxProfile:
         return _policy_for(self).load_profile()
-
-    def _apply_profile(self, params: dict, *, max_timeout_sec: int | None = None):
-        return _policy_for(self).apply_profile(params, max_timeout_sec=max_timeout_sec)
 
     # ── Observability ─────────────────────────────────────────────────
 
@@ -1466,7 +1433,7 @@ class BoxService:
                 self._cloud_managed
                 and self._admission_policy is not None
                 and selected != self._admission_policy.required_backend
-                and not self._uses_workspace_e2b(saved)
+                and not _policy_for(self).uses_workspace_e2b(saved)
             ):
                 probe_mode = 'cloud_policy_restricted'
                 post_started = time.perf_counter()

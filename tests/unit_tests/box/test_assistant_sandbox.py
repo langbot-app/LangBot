@@ -186,7 +186,8 @@ async def test_commands_run_in_the_one_kept_sandbox_with_a_plain_environment(box
     name, parameters, query = box.ap.tool_mgr.native_tool_loader.invoke_tool.await_args.args
     assert name == 'exec' and parameters['command'].endswith('; ls') and parameters['timeout_sec'] == 120
     assert run_context(query).binding.session_id == SESSION['session_id']
-    assert run_context(query).binding.spec['env']['HOME'] == '/workspace/.home'
+    assert parameters['env']['HOME'] == '/workspace/.home'
+    assert 'env' not in run_context(query).binding.spec
     assert run_context(query).binding.spec['durable_workspace'] == 'assistant'
     assert run_context(query).execution_context.workspace_uuid == 'workspace-a'
 
@@ -357,3 +358,21 @@ async def test_opensandbox_requires_acknowledged_volume_support(box):
     assert state['state'] == 'ready' and state['supports_turn_release']
     status(box, backend={'name': 'docker', 'available': True})
     assert (await sandbox.state(context()))['state'] == 'backend_unavailable'
+
+
+async def test_assistant_file_binding_excludes_command_environment(box):
+    from langbot_plugin.box.client import parse_file_request
+    from langbot_plugin.box.file_rpc import encode_request
+    from langbot_plugin.box.models import BoxSpec
+
+    async def dispatch(name, parameters, query):
+        binding = run_context(query).binding
+        session = BoxSpec(
+            session_id=binding.session_id, expected_session_generation=binding.session_generation, **binding.spec
+        )
+        return encode_request(session, parse_file_request({'op': name, **parameters}))
+
+    box.ap.tool_mgr.native_tool_loader.invoke_tool.side_effect = dispatch
+    wire = await AssistantSandbox(box).call(context(), 'read', {'path': '/workspace/data'})
+    assert wire['operation']['op'] == 'read'
+    assert 'env' not in wire['session']

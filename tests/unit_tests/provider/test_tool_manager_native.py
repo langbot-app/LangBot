@@ -900,3 +900,36 @@ async def test_workspace_admission_cannot_forward_tool_to_reused_query():
     with pytest.raises(BoxValidationError):
         await loader.invoke_tool('read', {'path': '/workspace/private.txt'}, query)
     service.execute_file_operation.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ('op', 'params'),
+    [
+        ('write', {'content': 'replacement'}),
+        ('write', {'mode': 'append', 'content': 'tail'}),
+        ('edit', {'old_string': 'old', 'new_string': 'new'}),
+    ],
+)
+async def test_file_mutation_never_reinterprets_directory_path_as_a_file(tmp_path, op, params):
+    loader, _ = _make_loader_with_workspace(str(tmp_path))
+    original = tmp_path / 'note.txt'
+    original.write_bytes(b'old')
+    result = await loader.invoke_tool(op, {'path': '/workspace/note.txt/', **params}, _make_query())
+    assert original.read_bytes() == b'old'
+    assert not result['ok']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('invalid_option', [{'mode': 'add'}, {'encoding': 'binary'}])
+async def test_invalid_file_write_options_never_replace_existing_data(tmp_path, invalid_option):
+    from langbot_plugin.box.errors import BoxValidationError
+
+    loader, _ = _make_loader_with_workspace(str(tmp_path))
+    original = tmp_path / 'note.txt'
+    original.write_bytes(b'old')
+    with pytest.raises(BoxValidationError, match='Invalid Box file request'):
+        await loader.invoke_tool(
+            'write', {'path': '/workspace/note.txt', 'content': 'new', **invalid_option}, _make_query()
+        )
+    assert original.read_bytes() == b'old'

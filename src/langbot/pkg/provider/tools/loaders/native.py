@@ -213,10 +213,13 @@ class NativeToolLoader(loader.ToolLoader):
         return (root if relative == '.' else f'{root}/{relative}'), root
 
     async def _file_operation(self, query, op: str, path: str, **options) -> dict:
-        path, root = self._box_file_path(path, query)
-        data = {'op': op, 'path': path.rstrip('/') or '/', **options}
-        if op not in {'write', 'edit'}:
-            data['allowed_root'] = root
+        if op in {'write', 'edit'}:
+            if path.endswith('/'):
+                return {'ok': False, 'error': 'A file path must not end with a slash.'}
+            data = {'op': op, 'path': path, **options}
+        else:
+            path, root = self._box_file_path(path, query)
+            data = {'op': op, 'path': path.rstrip('/') or '/', 'allowed_root': root, **options}
         return await self.ap.box_service.execute_file_operation(parse_file_request(data), query)
 
     async def _read_workspace_via_box(self, path: str, parameters: dict, query: pipeline_query.Query) -> dict:
@@ -232,14 +235,20 @@ class NativeToolLoader(loader.ToolLoader):
             max_bytes=self._positive_int(
                 parameters.get('max_bytes'), default=FILE_READ_MAX_BYTES, max_value=FILE_READ_MAX_BYTES
             ),
-            encoding=self._read_encoding(parameters),
+            encoding=parameters.get('encoding', 'text'),
         )
 
     async def _write_workspace_via_box(
         self, path: str, content: str, parameters: dict, query: pipeline_query.Query
     ) -> dict:
-        encoding, mode = self._write_options(parameters)
-        return await self._file_operation(query, 'write', path, content=content, encoding=encoding, mode=mode)
+        return await self._file_operation(
+            query,
+            'write',
+            path,
+            content=content,
+            encoding=parameters.get('encoding', 'text'),
+            mode=parameters.get('mode', 'overwrite'),
+        )
 
     async def _edit_workspace_via_box(
         self, path: str, old_string: str, new_string: str, query: pipeline_query.Query
@@ -307,7 +316,8 @@ class NativeToolLoader(loader.ToolLoader):
         )
         if skill_request is not None:
             selected_skill, relative = skill_request
-            encoding, mode = self._write_options(parameters)
+            encoding = parameters.get('encoding', 'text')
+            mode = parameters.get('mode', 'overwrite')
             return {
                 'ok': False,
                 'error': (
@@ -697,16 +707,6 @@ class NativeToolLoader(loader.ToolLoader):
             'truncated': truncated_by is not None,
             'truncated_by': truncated_by,
         }
-
-    @staticmethod
-    def _read_encoding(parameters: dict) -> str:
-        return 'base64' if parameters.get('encoding') == 'base64' else 'text'
-
-    @staticmethod
-    def _write_options(parameters: dict) -> tuple[str, str]:
-        encoding = 'base64' if parameters.get('encoding') == 'base64' else 'text'
-        mode = 'append' if parameters.get('mode') == 'append' else 'overwrite'
-        return encoding, mode
 
     def _build_read_result_from_text(self, content: str, parameters: dict) -> dict:
         offset = self._positive_int(parameters.get('offset'), default=1)

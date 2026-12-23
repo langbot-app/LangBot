@@ -18,7 +18,6 @@ import weakref
 
 import pydantic
 from langbot_plugin.box.errors import BoxError, BoxValidationError
-from langbot_plugin.box.models import BoxSpec
 from langbot_plugin.entities.io.context import ActionContext
 
 from ..persistence.workspace_metadata import get_workspace_metadata, upsert_workspace_metadata
@@ -171,7 +170,7 @@ class AssistantSandbox:
             storage.check_assistant(backend, features, network=settings.network)
         except BoxValidationError as exc:
             return {**result, 'state': 'backend_unavailable', 'reason': str(exc)}
-        if 'durable_workspace' not in BoxSpec.model_fields or 'durable_workspace' not in features:
+        if 'durable_workspace' not in features:
             return {**result, 'state': 'outdated'}
         if storage.mounted:
             if storage.feature not in features:
@@ -400,6 +399,7 @@ class AssistantSandbox:
         async with self._opened(context) as query:
             if name == 'exec':
                 parameters = {
+                    'env': dict(ENVIRONMENT),
                     **parameters,
                     'command': _PREPARE + parameters['command'],
                     'timeout_sec': min(parameters.get('timeout_sec') or 60, MAX_TIMEOUT_SEC),
@@ -520,7 +520,7 @@ class AssistantSandbox:
         turn = _current_turn.get()
         managed = bool(state.get('ephemeral'))
         turn_field = 'managed_turn_id' if managed else 'durable_turn_id'
-        if turn is not None and state.get('supports_turn_release') and turn_field in BoxSpec.model_fields:
+        if turn is not None and state.get('supports_turn_release'):
             payload[turn_field] = turn.id
         item = await self.box.create_session(
             execution,
@@ -541,7 +541,6 @@ class AssistantSandbox:
         await service.bind(execution, query, run_id, item['session_id'], durable=durable)
         if durable:
             query.binding.spec.update(durable_workspace=durable, workspace_quota_mb=item['workspace_quota_mb'])
-        query.binding.spec['env'] = dict(ENVIRONMENT)
         return query
 
 

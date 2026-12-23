@@ -22,6 +22,7 @@ from langbot_plugin.box.errors import (
 from langbot_plugin.box.models import (
     BUILTIN_PROFILES,
     BoxProfile,
+    BoxSpec,
 )
 
 from ..api.http.service.tenant import TenantContext, require_workspace_uuid
@@ -29,17 +30,10 @@ from .backend_policy import PLATFORM_BACKENDS
 from .config import get_box_config, get_raw_box_config
 
 if TYPE_CHECKING:
-    from langbot_plugin.box.models import BoxSpec, E2BConnectionConfig
+    from langbot_plugin.box.models import E2BConnectionConfig
 
     from ..cloud.sandbox_config import CloudSandboxConfigSnapshot
     from .service import BoxService
-
-
-def _box_spec():
-    """Resolve BoxSpec through service so tests patching service.BoxSpec apply."""
-    from . import service
-
-    return service.BoxSpec
 
 
 _INT_ADAPTER = pydantic.TypeAdapter(int)
@@ -208,8 +202,6 @@ class BoxPolicyManager:
 
         configured_defaults = box.configured_workspace_limit_defaults()
         caps = box.workspace_limit_caps()
-        if (configured_defaults or caps) and 'backend' not in _box_spec().model_fields:
-            raise BoxValidationError('Workspace sandbox limits require an upgraded Box SDK and Runtime')
 
         if not box._cloud_managed:
             for key, value in configured_defaults.items():
@@ -233,9 +225,9 @@ class BoxPolicyManager:
             configured_defaults.get('timeout_sec') or 0,
             max_timeout_sec or 0,
         )
-        box._apply_profile(spec_payload, max_timeout_sec=effective_max_timeout)
+        self.apply_profile(spec_payload, max_timeout_sec=effective_max_timeout)
         try:
-            spec = _box_spec().model_validate(spec_payload)
+            spec = BoxSpec.model_validate(spec_payload)
         except pydantic.ValidationError as exc:
             first_error = exc.errors()[0]
             raise BoxValidationError(first_error.get('msg', 'invalid box arguments')) from None
@@ -249,10 +241,6 @@ class BoxPolicyManager:
         timing_started = time.perf_counter()
         saved = await get_settings(box.ap, require_workspace_uuid(context))
         settings_ms = (time.perf_counter() - timing_started) * 1000
-        if 'backend' not in _box_spec().model_fields:
-            if any(saved.values()):
-                raise BoxValidationError('Workspace sandbox settings require an upgraded Box SDK and Runtime')
-            return box._selection(None, {}, {})
         backend = box._admission_policy.required_backend if box._admission_policy else saved['backend']
         backend_info_ms = 0.0
         backend_cache_hit = False
@@ -297,9 +285,9 @@ class BoxPolicyManager:
 
     def saved_selection(self, backend, saved: dict) -> WorkspaceSandboxSelection:
         box = self._box
-        if box._uses_workspace_e2b(saved):
+        if self.uses_workspace_e2b(saved):
             backend = 'e2b'
-        if box._requires_platform_choice(backend, saved):
+        if self.requires_platform_choice(backend, saved):
             raise BoxAdmissionError('Select the platform sandbox in Workspace settings before using paid compute')
         e2b = None if saved.get('e2b_source') == 'platform' else saved.get('e2b')
         return box._selection(backend, e2b, saved.get('limits'))
@@ -317,7 +305,7 @@ class BoxPolicyManager:
             source = 'workspace'
         elif box._cloud_managed and (platform := box._billing.offer(backend)) is not None:
             source = 'platform'
-        elif backend == 'e2b' and str(box._deployment_e2b_config().get('api_key') or '').strip():
+        elif backend == 'e2b' and str(self.deployment_e2b_config().get('api_key') or '').strip():
             source = 'deployment'
         limits = {**limits, 'config': MappingProxyType(dict(limits['config']))} if limits else {}
         return WorkspaceSandboxSelection(backend, source, revision, config, MappingProxyType(limits), platform)
@@ -397,8 +385,6 @@ class BoxPolicyManager:
         box = self._box
         from .settings import get_settings
 
-        if 'backend' not in _box_spec().model_fields:
-            raise BoxValidationError('Workspace sandbox settings require an upgraded Box SDK and Runtime')
         if box._cloud_managed and not box.allows_workspace_e2b:
             raise BoxValidationError('Custom E2B configuration is restricted by platform policy')
         if not isinstance(draft, dict) or set(draft) - {'api_url', 'sandbox_url', 'api_key', 'template'}:
@@ -419,7 +405,7 @@ class BoxPolicyManager:
                     'template': 'base',
                 }
             else:
-                dep = box._deployment_e2b_config()
+                dep = self.deployment_e2b_config()
                 current = {
                     'api_url': dep.get('api_url') or DEFAULT_E2B_API_URL,
                     'sandbox_url': dep.get('sandbox_url') or DEFAULT_E2B_SANDBOX_URL,
@@ -452,8 +438,8 @@ class BoxPolicyManager:
         if box._cloud_managed:
             if not model.api_key.strip():
                 raise BoxValidationError('Provide a valid E2B API key')
-            box._reject_disallowed_cloud_e2b_endpoint(model.api_url)
-            box._reject_disallowed_cloud_e2b_endpoint(model.sandbox_url)
+            self.reject_disallowed_cloud_e2b_endpoint(model.api_url)
+            self.reject_disallowed_cloud_e2b_endpoint(model.sandbox_url)
             if not all(
                 box._admission_policy.allows_workspace_endpoint(url) for url in (model.api_url, model.sandbox_url)
             ):
@@ -611,8 +597,6 @@ class BoxPolicyManager:
         from .settings import get_settings
 
         await box._validated_execution_context(context)
-        if 'backend' not in _box_spec().model_fields:
-            raise BoxValidationError('Workspace sandbox settings require an upgraded Box SDK and Runtime')
         saved = await get_settings(box.ap, context.workspace_uuid)
         entry = saved['e2b'] if not box._cloud_managed or box.allows_workspace_e2b else None
         if e2b_source == 'platform':
@@ -631,7 +615,7 @@ class BoxPolicyManager:
         elif box._cloud_managed:
             private = {}
         else:
-            private = box._deployment_e2b_config()
+            private = self.deployment_e2b_config()
         public = {key: private.get(key, '') for key in ('api_url', 'sandbox_url', 'template')}
         public.update(
             api_key_configured=bool(private.get('api_key')),
@@ -682,11 +666,11 @@ class BoxPolicyManager:
         }
         if box._cloud_managed and box._admission_policy is not None:
             required = box._admission_policy.required_backend
-            result['effective_backend'] = 'e2b' if box._uses_workspace_e2b(saved) else required
+            result['effective_backend'] = 'e2b' if self.uses_workspace_e2b(saved) else required
             platform_cfg = box._billing.snapshot()
             if platform_cfg is not None and platform_cfg.backend == required == 'opensandbox':
                 summary = platform_cfg.public_summary()
-                if box._requires_platform_choice(required, saved):
+                if self.requires_platform_choice(required, saved):
                     summary['requires_confirmation'] = True
                 result['platform_sandbox'] = summary
         return result
@@ -767,7 +751,7 @@ class BoxPolicyManager:
         if not any(item['name'] == backend and item['available'] for item in settings['backends']):
             raise BoxValidationError('The selected sandbox backend is unavailable')
         values = limits if limits is not None else settings.get('limits', {})
-        checked_limits = box._prepare_limits(values, backend, settings)
+        checked_limits = self.prepare_limits(values, backend, settings)
         await set_backend(
             box.ap,
             context.workspace_uuid,
@@ -800,7 +784,7 @@ class BoxPolicyManager:
             config = selection.e2b_config
             if config is not None:
                 payload['e2b_config'] = dict(config)
-            payload['image'] = (config or box._deployment_e2b_config()).get('template') or 'base'
+            payload['image'] = (config or self.deployment_e2b_config()).get('template') or 'base'
             payload['credential_source'] = 'workspace' if selection.credential_source == 'workspace' else 'local'
         if box._cloud_managed:
             return payload
@@ -839,13 +823,11 @@ class BoxPolicyManager:
         return str(raw).strip().lower() not in ('false', '0', 'no', 'off', '')
 
     def load_custom_image(self) -> str | None:
-        box = self._box
-        raw = str(box._local_config().get('image', '') or '').strip()
+        raw = str(self.local_config().get('image', '') or '').strip()
         return raw or None
 
     def load_workspace_quota_mb(self) -> int | None:
-        box = self._box
-        raw_value = box._local_config().get('workspace_quota_mb')
+        raw_value = self.local_config().get('workspace_quota_mb')
         if raw_value in (None, ''):
             return None
         try:
@@ -868,7 +850,7 @@ class BoxPolicyManager:
         deployments to keep operator values from reaching every tenant's sandbox.
         """
         box = self._box
-        raw_env = box._local_config().get('env')
+        raw_env = self.local_config().get('env')
         if not isinstance(raw_env, dict):
             return {}
         if box._cloud_managed:
@@ -887,8 +869,7 @@ class BoxPolicyManager:
         return env
 
     def load_profile(self) -> BoxProfile:
-        box = self._box
-        profile_name = str(box._local_config().get('profile', 'default')).strip() or 'default'
+        profile_name = str(self.local_config().get('profile', 'default')).strip() or 'default'
 
         profile = BUILTIN_PROFILES.get(profile_name)
         if profile is None:

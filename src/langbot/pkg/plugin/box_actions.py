@@ -9,8 +9,6 @@ from .agent_run_support import _get_run_authorization, _validate_agent_run_sessi
 
 
 def register(h):
-    upload_action = getattr(Action, 'REGISTER_RUN_OUTPUT', None)
-
     async def dispatch(action, data):
         from .handler import _resolve_action_query
 
@@ -19,7 +17,7 @@ def register(h):
         query = None
         run_id = data.get('run_id')
         context_actions = {
-            upload_action,
+            Action.REGISTER_RUN_OUTPUT,
             Action.OPEN_BOX,
             Action.BIND_BOX,
             Action.IMPORT_BOX_ATTACHMENTS,
@@ -31,7 +29,7 @@ def register(h):
             return ActionResponse.error('run_id is required for Box context operations')
         if run_id:
             shared_output = action in {Action.READ_RUN_FILE, Action.COMMIT_RUN_FILES}
-            capability = 'run_outputs' if action == upload_action else 'box'
+            capability = 'run_outputs' if action == Action.REGISTER_RUN_OUTPUT else 'box'
             session, error = await _validate_agent_run_session(
                 run_id,
                 data.get('caller_plugin_identity'),
@@ -46,7 +44,7 @@ def register(h):
                 if not (allowed.get('run_outputs') or allowed.get('box')):
                     return ActionResponse.error('Run file access not authorized')
             query = _resolve_action_query(
-                {} if shared_output or action == upload_action else data, session, h.ap, action_context
+                {} if shared_output or action == Action.REGISTER_RUN_OUTPUT else data, session, h.ap, action_context
             )
             if query is None:
                 return ActionResponse.error('The current execution context has expired')
@@ -55,7 +53,7 @@ def register(h):
             run_context(query).require_open(run_id)
             if shared_output:
                 outputs_for(query, run_id=run_id)
-        if action == upload_action:
+        if action == Action.REGISTER_RUN_OUTPUT:
             result = await register_run_output(
                 h.ap,
                 query,
@@ -128,9 +126,8 @@ def register(h):
             except Exception as exc:
                 return ActionResponse.error(f'{type(exc).__name__}: {exc}')
 
-    if upload_action is not None:
-        register_action(upload_action)
     for action in (
+        Action.REGISTER_RUN_OUTPUT,
         Action.GET_BOX_STATUS,
         Action.LIST_BOXES,
         Action.ACQUIRE_BOX,

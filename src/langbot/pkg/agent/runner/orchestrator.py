@@ -430,12 +430,11 @@ class AgentRunOrchestrator:
             runner_id=binding.runner_id,
             execution_record_id=run_id,
         )
-        if hasattr(PluginToRuntimeAction, 'REGISTER_RUN_OUTPUT'):
-            from .output_files import can_register_outputs
+        from .output_files import can_register_outputs
 
-            context['context']['available_apis']['run_outputs'] = can_register_outputs(
-                context.get('delivery') or {}, resources.get('tools', []), publication
-            )
+        context['context']['available_apis']['run_outputs'] = can_register_outputs(
+            context.get('delivery') or {}, resources.get('tools', []), publication
+        )
         context['context']['available_apis']['reply_stream'] = hasattr(PluginToRuntimeAction, 'REPLY_STREAM') and any(
             tool.get('tool_name') == 'event_reply' and tool.get('tool_type') == 'platform'
             for tool in resources.get('tools', [])

@@ -198,6 +198,7 @@ CONTEXT_ACTIONS = frozenset(
         PluginAction.READ_INPUT_ATTACHMENT,
         PluginAction.READ_INPUT_ATTACHMENT_CONTENT,
         PluginAction.EXPORT_BOX_FILES,
+        PluginAction.REGISTER_RUN_OUTPUT,
         PluginAction.READ_RUN_FILE,
         PluginAction.COMMIT_RUN_FILES,
         PluginAction.GET_PROMPT,
@@ -235,9 +236,6 @@ CONTEXT_ACTIONS = frozenset(
     'run_resume',
     'run_cancel_ack',
 }
-
-if hasattr(PluginAction, 'REGISTER_RUN_OUTPUT'):
-    CONTEXT_ACTIONS |= {PluginAction.REGISTER_RUN_OUTPUT.value}
 
 
 APPLICATION_ACTIONS = frozenset(

@@ -1651,19 +1651,19 @@ async def test_workspace_limits_and_explicit_test_run_are_separate(workspace_api
     assert await get_settings(ap, ws) != stored  # Only the confirmed limits update changed metadata.
 
 
-async def test_workspace_sandbox_requires_supported_sdk_without_exposing_draft(workspace_api, monkeypatch):
+async def test_workspace_sandbox_rejects_invalid_draft_without_exposing_it(workspace_api):
     from langbot.pkg.box.service import BoxService
-    from langbot.pkg.box import service
 
     ap, http, _, token = workspace_api
     ap.box_service = BoxService(ap, client=_network_stub_client())
-    monkeypatch.setattr(service, 'BoxSpec', SimpleNamespace(model_fields={}))
     response = await http.post(
-        '/api/v1/workspaces/current/sandbox/check', headers=_auth(token), json={'e2b': {'api_key': 'private-draft-key'}}
+        '/api/v1/workspaces/current/sandbox/check',
+        headers=_auth(token),
+        json={'e2b': {'api_key': 'private-draft-key', 'unknown': 'bad'}},
     )
     assert response.status_code == 400
     text = await response.get_data(as_text=True)
-    assert 'upgraded Box SDK' in text and 'private-draft-key' not in text
+    assert 'private-draft-key' not in text
     current = (await (await http.get('/api/v1/workspaces/current', headers=_auth(token))).get_json())['data']
     from langbot.pkg.api.http.context import ExecutionContext
 

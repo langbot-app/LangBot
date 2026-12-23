@@ -352,3 +352,86 @@ async def test_docker_stdin_worker_uses_fixed_argv_and_retains_timeout_session(
         assert "executable file not found in $PATH" in result.stderr
     else:
         assert result.ok and json.loads(result.stdout)["path"] == request.path
+
+
+@pytest.mark.parametrize(
+    ("declared_size", "has_more"),
+    [(3, False), (2, True), (1, False)],
+)
+def test_binary_page_must_agree_with_file_size(declared_size, has_more):
+    request = parse_request(
+        {"op": "read", "path": ROOT + "/a", "encoding": "base64", "max_bytes": 2}
+    )
+    reply = dict(
+        ok=True,
+        encoding="base64",
+        byte_offset=0,
+        content="QUI=",
+        length=2,
+        size_bytes=declared_size,
+        has_more=has_more,
+        next_byte_offset=2 if has_more else None,
+        max_bytes=2,
+    )
+    with pytest.raises(BoxValidationError, match="result"):
+        validate_result(request, reply)
+
+
+def test_pagination_rejects_impossible_continuation():
+    request = parse_request({"op": "list", "path": ROOT, "offset": 99_999})
+    with pytest.raises(BoxValidationError, match="result"):
+        validate_result(
+            request,
+            dict(
+                ok=True,
+                entries=["a"],
+                offset=99_999,
+                has_more=True,
+                next_offset=100_000,
+            ),
+        )
+
+
+@pytest.mark.parametrize("content", ["one\ntwo", "wrong page"])
+def test_text_page_must_agree_with_line_range(content):
+    request = parse_request({"op": "read", "path": ROOT + "/a", "offset": 3})
+    end = 3 if "\n" in content else 2
+    with pytest.raises(BoxValidationError, match="result"):
+        validate_result(
+            request,
+            dict(
+                ok=True,
+                content=content,
+                start_line=3,
+                end_line=end,
+                next_offset=end + 1,
+                truncated=True,
+                truncated_by="bytes",
+                max_lines=2000,
+                max_bytes=2048,
+            ),
+        )
+
+
+def test_last_directory_entry_is_a_valid_terminal_page():
+    request = parse_request({"op": "list", "path": ROOT, "offset": 99_999})
+    reply = dict(
+        ok=True, entries=["end"], offset=99_999, has_more=False, next_offset=None
+    )
+    assert validate_result(request, reply) == reply
+
+
+def test_binary_read_past_eof_is_empty_and_terminal(tmp_path, guest):
+    (tmp_path / "file").write_bytes(b"x")
+    reply = guest("read", ROOT + "/file", encoding="base64", byte_offset=10)
+    assert reply["content"] == "" and reply["length"] == 0
+    assert reply["size_bytes"] == 1 and reply["next_byte_offset"] is None
+
+
+def test_empty_text_line_is_not_the_end_of_file(tmp_path, guest):
+    (tmp_path / "file").write_bytes(b"\nrest")
+    reply = guest("read", ROOT + "/file", max_lines=1)
+    assert (
+        reply["content"] == "" and reply["end_line"] == 1 and reply["next_offset"] == 2
+    )
+    assert guest("read", ROOT + "/file", offset=2)["content"] == "rest"

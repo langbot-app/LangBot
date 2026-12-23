@@ -15,7 +15,6 @@ from dataclasses import dataclass, field
 from functools import partial
 from typing import Annotated, Any, Literal
 
-from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
 from langbot_plugin.entities.io.context import InstallationBinding
 from langbot_plugin.entities.io.resp import ActionResponse
 from pydantic import (
@@ -964,8 +963,6 @@ EXECUTION_OPERATIONS = (
         True,
     ),
 )
-if not hasattr(PluginToRuntimeAction, 'REGISTER_RUN_OUTPUT'):
-    EXECUTION_OPERATIONS = tuple(op for op in EXECUTION_OPERATIONS if op.action != 'register_run_output')
 
 _BY_ID = {operation.operation_id: operation for operation in EXECUTION_OPERATIONS}
 
