@@ -20,8 +20,8 @@
 
 <a href="https://langbot.app">Trang chủ</a> ｜
 <a href="https://langbot.app/docs/en/insight/guide">Tài liệu</a> ｜
-<a href="https://cloud.langbot.app">Dùng trực tuyến</a> ｜
-<a href="https://space.langbot.app/market">Chợ tiện ích</a> ｜
+<a href="https://cloud.langbot.app?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=signup&amp;utm_content=readme_vi_cloud">Dùng trực tuyến</a> ｜
+<a href="https://space.langbot.app/market?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=signup&amp;utm_content=readme_vi_market">Chợ tiện ích</a> ｜
 <a href="https://langbot.app/en/roadmap">Lộ trình</a>
 
 </div>
@@ -49,9 +49,9 @@ Chỉ cần ba bước: chọn một ứng dụng chat, chọn một AI và gử
 
 ### LangBot Cloud (khuyên dùng)
 
-[![Deploy on LangBot Cloud](res/langbot-cloud.svg)](https://cloud.langbot.app)
+[![Deploy on LangBot Cloud](res/langbot-cloud.svg)](https://cloud.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_vi_cloud)
 
-[cloud.langbot.app](https://cloud.langbot.app)
+[cloud.langbot.app](https://cloud.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_vi_cloud)
 
 Không cần viết code hay thuê máy chủ. Gói miễn phí có sẵn LangBot Models nên bạn không cần khóa API riêng, và các nền tảng như QQ chỉ cần quét mã QR để kết nối.
 
@@ -153,7 +153,7 @@ Danh sách đầy đủ các nhà cung cấp có trong [tài liệu](https://lan
 - **Dùng AI bạn đã có**: Chọn một mô hình, nối ứng dụng Dify, Coze hoặc n8n sẵn có, hoặc đưa tài liệu của bạn vào cơ sở tri thức.
 - **Workflow cho việc lặp lại**: Nói với trợ lý không gian làm việc điều bạn muốn tự động hóa: nó dựng luồng trên canvas, chạy thử và bật lên sau khi bạn xác nhận.
 
-Hội thoại hỗ trợ ngữ cảnh nhiều lượt, gọi công cụ, hình ảnh và tệp, phản hồi dạng streaming và sandbox chạy code tách biệt. Bot, bộ xử lý (Chat / Agent / Workflow) và cơ sở tri thức đều quản lý trên bảng điều khiển web, không phải tự viết tệp cấu hình, và bạn có thể mời đồng nghiệp cùng quản lý. Muốn thêm tính năng, hãy cài plugin, máy chủ MCP và Skills từ [chợ tiện ích](https://space.langbot.app/market), hoặc tự viết plugin. Xem thêm tại [Tính năng](https://langbot.app/docs/en/insight/features).
+Hội thoại hỗ trợ ngữ cảnh nhiều lượt, gọi công cụ, hình ảnh và tệp, phản hồi dạng streaming và sandbox chạy code tách biệt. Bot, bộ xử lý (Chat / Agent / Workflow) và cơ sở tri thức đều quản lý trên bảng điều khiển web, không phải tự viết tệp cấu hình, và bạn có thể mời đồng nghiệp cùng quản lý. Muốn thêm tính năng, hãy cài plugin, máy chủ MCP và Skills từ [chợ tiện ích](https://space.langbot.app/market?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_vi_market), hoặc tự viết plugin. Xem thêm tại [Tính năng](https://langbot.app/docs/en/insight/features).
 
 ### Cho công việc kinh doanh và vận hành nhóm
 
@@ -180,7 +180,7 @@ Kho mã và bộ công cụ cũng có sẵn giao diện cho agent:
 - **`skills/` trong kho mã**: Thư mục [`skills/`](skills/) hướng dẫn phát triển plugin và lõi, kiểm thử đầu cuối, triển khai và sử dụng MCP.
 - **`AGENTS.md`**: Có sẵn trong kho mã ([`AGENTS.md`](AGENTS.md)), ghi chú về kiến trúc và quy ước phát triển.
 - **`llms.txt`**: Hướng dẫn cho AI agent tại `https://langbot.app/llms.txt`.
-- **Máy chủ MCP của LangBot Space**: [LangBot Space](https://space.langbot.app) cung cấp máy chủ MCP (xác thực bằng Personal Access Token) để tìm và xem plugin, máy chủ MCP và Skills trên chợ tiện ích.
+- **Máy chủ MCP của LangBot Space**: [LangBot Space](https://space.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_vi_space) cung cấp máy chủ MCP (xác thực bằng Personal Access Token) để tìm và xem plugin, máy chủ MCP và Skills trên chợ tiện ích.
 
 ---
 

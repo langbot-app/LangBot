@@ -1,3 +1,4 @@
+import { spaceLink } from '@/lib/space-link';
 import {
   type ReactNode,
   useCallback,
@@ -32,8 +33,10 @@ import {
 } from './knowledge-engine-marketplace';
 import { EngineCapabilityBadges, EngineIcon } from './EngineSummary';
 
-const KNOWLEDGE_ENGINE_MARKETPLACE_URL =
-  'https://space.langbot.app/market?type=plugin&component=KnowledgeEngine';
+const KNOWLEDGE_ENGINE_MARKETPLACE_URL = spaceLink(
+  'https://space.langbot.app/market?type=plugin&component=KnowledgeEngine',
+  'knowledge_gallery',
+);
 
 function installErrorMessage(
   error: unknown,

@@ -1,3 +1,4 @@
+import { spaceLink } from '@/lib/space-link';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
@@ -17,7 +18,7 @@ export function useSpaceBind() {
       const response = await httpClient.getSpaceBindAuthorizeUrl(
         `${window.location.origin}/auth/space/callback?mode=bind`,
       );
-      window.location.href = response.authorize_url;
+      window.location.href = spaceLink(response.authorize_url, 'share');
     } catch {
       toast.error(t('common.spaceLoginFailed'));
       setBinding(false);

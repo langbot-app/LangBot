@@ -20,8 +20,8 @@
 
 <a href="https://langbot.app">Site</a> ｜
 <a href="https://langbot.app/docs/en/insight/guide">Documentação</a> ｜
-<a href="https://cloud.langbot.app">Usar online</a> ｜
-<a href="https://space.langbot.app/market">Loja de extensões</a> ｜
+<a href="https://cloud.langbot.app?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=signup&amp;utm_content=readme_pt_cloud">Usar online</a> ｜
+<a href="https://space.langbot.app/market?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=signup&amp;utm_content=readme_pt_market">Loja de extensões</a> ｜
 <a href="https://langbot.app/en/roadmap">Roadmap</a>
 
 </div>
@@ -49,9 +49,9 @@ Começar leva três passos: escolha um app de chat, escolha uma IA e envie uma m
 
 ### LangBot Cloud (recomendado)
 
-[![Deploy on LangBot Cloud](res/langbot-cloud.svg)](https://cloud.langbot.app)
+[![Deploy on LangBot Cloud](res/langbot-cloud.svg)](https://cloud.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_pt_cloud)
 
-[cloud.langbot.app](https://cloud.langbot.app)
+[cloud.langbot.app](https://cloud.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_pt_cloud)
 
 Sem escrever código e sem alugar servidor. O plano gratuito inclui o LangBot Models, então você não precisa de uma chave de API própria, e plataformas como o QQ se conectam com a leitura de um QR code.
 
@@ -153,7 +153,7 @@ A lista completa de provedores está na [documentação](https://langbot.app/doc
 - **Funciona com a IA que você já tem**: Escolha um modelo, conecte um aplicativo do Dify, Coze ou n8n que já existe ou carregue seus documentos em uma base de conhecimento.
 - **Fluxos de trabalho para tarefas repetitivas**: Diga ao assistente do espaço de trabalho o que você quer automatizar: ele monta o fluxo no canvas, executa um teste e o ativa depois da sua confirmação.
 
-As conversas têm contexto de vários turnos, chamadas de ferramentas, imagens e arquivos, respostas em streaming e um sandbox de código isolado. Bots, processadores (Chat / Agente / Fluxo de trabalho) e bases de conhecimento são gerenciados no painel web, sem editar arquivos de configuração à mão, e você pode convidar colegas para colaborar. Para adicionar mais recursos, instale plugins, servidores MCP e Skills pela [loja de extensões](https://space.langbot.app/market) ou escreva o seu próprio plugin. Mais detalhes em [Recursos](https://langbot.app/docs/en/insight/features).
+As conversas têm contexto de vários turnos, chamadas de ferramentas, imagens e arquivos, respostas em streaming e um sandbox de código isolado. Bots, processadores (Chat / Agente / Fluxo de trabalho) e bases de conhecimento são gerenciados no painel web, sem editar arquivos de configuração à mão, e você pode convidar colegas para colaborar. Para adicionar mais recursos, instale plugins, servidores MCP e Skills pela [loja de extensões](https://space.langbot.app/market?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_pt_market) ou escreva o seu próprio plugin. Mais detalhes em [Recursos](https://langbot.app/docs/en/insight/features).
 
 ### Feito para a operação de empresas e equipes
 
@@ -180,7 +180,7 @@ O repositório e as ferramentas também oferecem interfaces estruturadas para ag
 - **`skills/` no repositório**: O diretório [`skills/`](skills/) cobre desenvolvimento de plugins, desenvolvimento do núcleo, testes de ponta a ponta, implantação e uso de MCP.
 - **`AGENTS.md`**: Incluído no repositório ([`AGENTS.md`](AGENTS.md)), com notas de arquitetura e convenções de desenvolvimento.
 - **`llms.txt`**: Instruções para agentes de IA em `https://langbot.app/llms.txt`.
-- **Servidor MCP do LangBot Space**: O [LangBot Space](https://space.langbot.app) oferece um servidor MCP (autenticado com um Personal Access Token) para que agentes pesquisem e consultem plugins, servidores MCP e Skills da loja de extensões.
+- **Servidor MCP do LangBot Space**: O [LangBot Space](https://space.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_pt_space) oferece um servidor MCP (autenticado com um Personal Access Token) para que agentes pesquisem e consultem plugins, servidores MCP e Skills da loja de extensões.
 
 ---
 

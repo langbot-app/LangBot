@@ -2,7 +2,7 @@
 
 Official and example plugins, maintained in the `plugins/` directory of [LangBot](https://github.com/langbot-app/LangBot).
 
-Each plugin is an independent package with its own `manifest.yaml`, dependencies, and README. Install plugins from [LangBot Space](https://space.langbot.app/market?type=plugin), or run `lbp build` inside a plugin directory.
+Each plugin is an independent package with its own `manifest.yaml`, dependencies, and README. Install plugins from [LangBot Space](https://space.langbot.app/market?type=plugin&utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=plugins_readme_market), or run `lbp build` inside a plugin directory.
 
 ## Directory layout
 

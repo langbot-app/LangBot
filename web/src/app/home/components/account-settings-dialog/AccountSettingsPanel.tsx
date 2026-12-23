@@ -1,3 +1,4 @@
+import { spaceLink } from '@/lib/space-link';
 import { useState, useEffect } from 'react';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
@@ -260,7 +261,10 @@ export default function AccountSettingsPanel({
       const currentOrigin = window.location.origin;
       const redirectUri = `${currentOrigin}/auth/space/callback?mode=bind`;
       const response = await httpClient.getSpaceBindAuthorizeUrl(redirectUri);
-      window.location.href = response.authorize_url;
+      window.location.href = spaceLink(
+        response.authorize_url,
+        'account_settings',
+      );
     } catch {
       toast.error(t('common.spaceLoginFailed'));
       setSpaceBindLoading(false);

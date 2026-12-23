@@ -1,3 +1,4 @@
+import { spaceLink } from '@/lib/space-link';
 import {
   useContext,
   useEffect,
@@ -185,7 +186,7 @@ function AssistantEntry({ storageKey }: { storageKey: string }) {
       const response = await httpClient.getSpaceBindAuthorizeUrl(
         `${window.location.origin}/auth/space/callback?mode=bind`,
       );
-      window.location.href = response.authorize_url;
+      window.location.href = spaceLink(response.authorize_url, 'assistant');
     } catch {
       toast.error(t('common.spaceLoginFailed'));
       setLoginBusy(false);
@@ -1630,7 +1631,10 @@ function AssistantPanel({
                   }
                   topUpUrl={
                     isWorkspaceOwner && systemInfo.cloud_service_url
-                      ? `${systemInfo.cloud_service_url}/profile?tab=billing`
+                      ? spaceLink(
+                          `${systemInfo.cloud_service_url}/profile?tab=billing`,
+                          'assistant_billing',
+                        )
                       : undefined
                   }
                   busy={busy}

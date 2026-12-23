@@ -349,7 +349,7 @@ export default function App() {
         </FooterLink>
         <span className="flex-1" />
         <FooterLink onClick={() => call('open_link', { url: 'https://docs.langbot.app' })}>{t.footerDocs}</FooterLink>
-        <FooterLink onClick={() => call('open_link', { url: 'https://space.langbot.app' })}>{t.footerMarket}</FooterLink>
+        <FooterLink onClick={() => call('open_link', { url: 'https://space.langbot.app?utm_source=langbot_desktop&utm_medium=app&utm_campaign=signup&utm_content=footer_market' })}>{t.footerMarket}</FooterLink>
       </footer>
       {migrateDialog}
     </div>
