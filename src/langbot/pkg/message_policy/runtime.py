@@ -153,16 +153,60 @@ class MessagePolicyRuntime:
 
     # ---------------------------------------------------------------- admission
 
+    @staticmethod
+    def _is_topic_thread_suffix(thread_id: str) -> bool:
+        """Return whether ``thread_id`` is a positive ASCII integer."""
+        return bool(thread_id) and thread_id.isascii() and thread_id.isdigit() and int(thread_id) > 0
+
+    @staticmethod
+    def _session_ids(launcher_id: typing.Any) -> tuple[str, str | None]:
+        """Return ``(full_id, base_chat_id)`` for a launcher id.
+
+        Forum topics, private-chat topics and linked channel comment threads use
+        ``{chat_id}#{thread_id}``. The suffix stays on the launcher id so replies
+        and per-topic context keep working. ``base_chat_id`` is set only when the
+        base is non-empty and the suffix is a positive ASCII integer, matching
+        Telegram's ``topic_thread_id`` contract. Custom session ids that merely
+        contain ``#`` are left unchanged. Ordinary supergroup replies are not
+        stored this way.
+        """
+        full_id = str(launcher_id)
+        base_id, separator, thread_id = full_id.partition('#')
+        if not separator or not base_id or not MessagePolicyRuntime._is_topic_thread_suffix(thread_id):
+            return full_id, None
+        return full_id, base_id
+
     def check_access(
         self,
         launcher_type: str,
         launcher_id: typing.Any,
         sender_id: typing.Any,
     ) -> AccessVerdict:
-        """Apply the session blacklist or whitelist."""
+        """Apply the session blacklist or whitelist.
+
+        ``group_<id>``, ``person_<id>`` and ``*_<id>`` match that chat and every
+        ``<id>#<thread>`` topic or comment thread whose suffix is a positive
+        integer. ``<type>_<id>#<thread>`` matches only that thread. A policy has
+        one mode, so both entries are the same kind of rule: any hit allows
+        (whitelist) or blocks (blacklist). The topic entry does not exempt a
+        chat that is already listed, and listing a topic does not narrow the
+        chat entry.
+
+        ``group_*`` and ``person_*`` match every chat of that type.
+        ``*_<id>`` matches that sender in any chat, and a chat whose id or
+        topic base id is ``<id>``. It does not match a thread id on its own.
+        """
         access = self.policy['trigger']['access-control']
         mode = access['mode']
         sess_list = access[mode]
+        full_id, base_id = self._session_ids(launcher_id)
+        session_keys = {f'{launcher_type}_{full_id}'}
+        # ``*_<id>`` matches the sender, the full launcher id, and the chat id
+        # under a ``#<thread>`` topic suffix.
+        identity_keys = {full_id, str(sender_id)}
+        if base_id is not None:
+            session_keys.add(f'{launcher_type}_{base_id}')
+            identity_keys.add(base_id)
 
         found = False
         if (launcher_type == 'group' and 'group_*' in sess_list) or (
@@ -171,11 +215,10 @@ class MessagePolicyRuntime:
             found = True
         else:
             for sess in sess_list:
-                if sess == f'{launcher_type}_{launcher_id}':
+                if sess in session_keys:
                     found = True
                     break
-                # ``*_<id>`` covers a user in private chat and inside any group.
-                if sess.startswith('*_') and (sess[2:] == str(launcher_id) or sess[2:] == str(sender_id)):
+                if sess.startswith('*_') and sess[2:] in identity_keys:
                     found = True
                     break
 

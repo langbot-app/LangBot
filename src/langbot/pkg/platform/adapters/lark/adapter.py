@@ -11,6 +11,7 @@ from langbot.pkg.platform.sources.lark import (
 
 import threading
 import asyncio
+from langbot.libs.webhook_tasks import WebhookTasks
 import base64
 import hashlib
 import hmac
@@ -126,6 +127,7 @@ class LarkAdapter(LarkAPIMixin, abstract_platform_adapter.AbstractPlatformAdapte
     quart_app: quart.Quart = pydantic.Field(exclude=True)
     cipher: AESCipher = pydantic.Field(exclude=True)
 
+    _webhook_tasks: WebhookTasks = pydantic.PrivateAttr(default_factory=WebhookTasks)
     inbound_event_tasks: set[asyncio.Task] = pydantic.Field(default_factory=set, exclude=True)
     threadsafe_event_futures: set[typing.Any] = pydantic.Field(default_factory=set, exclude=True)
     threadsafe_event_lock: typing.Any = pydantic.Field(default_factory=threading.Lock, exclude=True)
@@ -910,7 +912,8 @@ class LarkAdapter(LarkAPIMixin, abstract_platform_adapter.AbstractPlatformAdapte
                 event_data.sender = EventSender(raw_event['sender'])
                 p2v1.event = event_data
                 p2v1.schema = data.get('schema', '2.0')
-                await self._handle_message_event(p2v1)
+                if not self._webhook_tasks.submit(self._handle_message_event, p2v1, self.logger):
+                    return {'code': 503, 'message': 'webhook capacity reached'}, 503
                 return {'code': 200, 'message': 'ok'}
             if event_type == 'im.chat.member.bot.added_v1':
                 await self._handle_bot_added_event(lark_oapi.im.v1.P2ImChatMemberBotAddedV1(data))
@@ -965,6 +968,7 @@ class LarkAdapter(LarkAPIMixin, abstract_platform_adapter.AbstractPlatformAdapte
                 await asyncio.sleep(1)
 
     async def kill(self) -> bool:
+        await self._webhook_tasks.close()
         with self.threadsafe_event_lock:
             futures = list(self.threadsafe_event_futures)
         for future in futures:
