@@ -46,7 +46,7 @@ description: "将 LangBot 接入各消息平台：Discord、Telegram、Slack、�
 
 在工作区设置 → 服务选择自定义 renderer、LangBot Models 网关（Space）或关闭。未显式选择时，自托管 Core 先用实例地址（`RENDER__URL` 或 `render.url`），连接失败才尝试已关联的网关。Cloud 默认使用网关，不使用实例地址。
 
-自部署可运行 `docker compose --profile all up -d`，填写服务根地址，不要附加 `/v1/render`。自定义服务通过 `/healthz` 测试连接。网关使用 Models API key，地址为 `space.models_gateway_api_url` 加 `/tools/render`；每成功生成一张图扣 0.01 积分，包括测试连接。402 表示余额不足，不切换到其他付费服务。
+自部署可运行 `docker compose --profile all up -d`，填写服务根地址，不要附加 `/v1/render`。自定义服务通过 `/healthz` 测试连接。网关使用 Models API key，地址为 `space.models_gateway_api_url` 加 `/tools/render`；每成功生成一张图扣 0.1 积分，包括测试连接。402 表示余额不足，不切换到其他付费服务。
 
 工作流 `convert` 的原始 HTML 不会拆分：缩放系数为 1 仍超限时，节点输出原文和 `code: too_large`；`render.html` API 则返回 413。
 

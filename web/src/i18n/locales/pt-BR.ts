@@ -478,7 +478,7 @@ const ptBR = {
       autoHelp:
         'Usa o renderizador da instância, se houver; senão, o Space quando uma conta LangBot estiver conectada',
       spaceHelp:
-        'Renderiza pelo gateway LangBot Models; cada imagem consome 0,01 crédito e exige uma conta LangBot',
+        'Renderiza pelo gateway LangBot Models; cada imagem consome 0,1 crédito e exige uma conta LangBot',
       customHelp:
         'Usa o seu próprio langbot-renderer, como o iniciado por docker compose --profile all',
       offHelp:
@@ -492,7 +492,7 @@ const ptBR = {
       tokenOptional: 'Opcional',
       test: 'Testar conexão',
       testSpaceHelp:
-        'Renderiza uma imagem pequena pelo Space e consome 0,01 crédito',
+        'Renderiza uma imagem pequena pelo Space e consome 0,1 crédito',
       testCustomHelp: 'Chama /healthz do serviço salvo',
       testOffHelp: 'Não há serviço para testar enquanto estiver desativado',
       testPassed: 'O serviço de renderização está funcionando',
@@ -6788,7 +6788,7 @@ const ptBR = {
       },
       inputText: 'Texto a converter',
       inputHtml: 'HTML a renderizar',
-      hint: 'Use o image do resultado como imagem em uma etapa de resposta. Se falhar, text traz o original para você responder mesmo assim. Pelo LangBot Space cada imagem consome 0,01 crédito.',
+      hint: 'Use o image do resultado como imagem em uma etapa de resposta. Se falhar, text traz o original para você responder mesmo assim. Pelo LangBot Space cada imagem consome 0,1 crédito.',
       width: 'Largura',
       widthHint: 'Largura da página em pixels CSS; padrão 800',
     },
