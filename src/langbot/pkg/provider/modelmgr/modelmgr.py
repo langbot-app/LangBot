@@ -50,6 +50,12 @@ _ModelEntity = TypeVar(
 )
 
 
+
+def _requester_class_available(requester_cls: type) -> bool:
+    """Requester classes that don't declare ``is_available`` are always usable."""
+    is_available = getattr(requester_cls, 'is_available', None)
+    return True if is_available is None else bool(is_available())
+
 class ModelManager:
     """Workspace-scoped runtime provider and model cache."""
 
@@ -1003,7 +1009,7 @@ class ModelManager:
         else:
             if provider_entity.requester not in self.requester_dict:
                 raise provider_errors.RequesterNotFoundError(provider_entity.requester)
-            if not self.requester_dict[provider_entity.requester].is_available():
+            if not _requester_class_available(self.requester_dict[provider_entity.requester]):
                 raise provider_errors.RequesterUnavailableError(provider_entity.requester)
             requester_inst = self.requester_dict[provider_entity.requester](ap=self.ap, config=config)
 
@@ -1495,7 +1501,7 @@ class ModelManager:
         if self._get_litellm_provider_from_manifest(manifest):
             return True
         requester_cls = self.requester_dict.get(name)
-        return requester_cls is not None and requester_cls.is_available()
+        return requester_cls is not None and _requester_class_available(requester_cls)
 
     def get_available_requesters_info(self, model_type: str) -> list[dict]:
         return [
