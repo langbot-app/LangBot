@@ -17,6 +17,7 @@ from langbot_plugin.runtime.plugin import worker_launcher as worker_launcher_mod
 from langbot_plugin.runtime.plugin.artifact import PluginArtifact, PluginArtifactStore
 from langbot_plugin.runtime.plugin.dependency_environment import (
     DependencyEnvironmentStaging,
+    PluginDependencyEnvironmentStore,
     PluginDependencyEnvironment,
 )
 from langbot_plugin.runtime.plugin.worker_launcher import (
@@ -662,6 +663,10 @@ async def test_prepare_dependency_environment_selects_profile_installer(
     assert captured["runtime_fingerprint"] != shared_fingerprint
     scope = captured["scope"]
     assert len(scope) == 64
+    await oss.prepare_dependency_environment(
+        FakeStore(), launch_spec.artifact, execution_mode="shared-runtime-v1"
+    )
+    assert captured["scope"] is None
     for field in ("plugin_author", "plugin_name"):
         other = dataclasses.replace(launch_spec.artifact, **{field: "other"})
         await oss.prepare_dependency_environment(FakeStore(), other)
@@ -669,6 +674,51 @@ async def test_prepare_dependency_environment_selects_profile_installer(
     monkeypatch.setenv("LANGBOT_PLUGIN_PYPI_INDEX_URL", "https://mirror.invalid/simple")
     await oss.prepare_dependency_environment(FakeStore(), launch_spec.artifact)
     assert captured["scope"] != scope
+
+
+async def test_shared_profile_prepares_separate_trees_for_code_only_releases(tmp_path):
+    launcher = PluginWorkerLauncher(
+        nsjail_path="/usr/bin/nsjail", platform="linux", cgroup_v2_available=True
+    )
+    launcher.configure(_policy(), "shared")
+    store = PluginDependencyEnvironmentStore(tmp_path / "runtime")
+    artifacts = PluginArtifactStore(store.base_path)
+    environments = []
+    for version in ("1.0.0", "1.0.1"):
+        package = io.BytesIO()
+        with zipfile.ZipFile(package, "w") as archive:
+            archive.writestr(
+                "manifest.yaml",
+                f"kind: Plugin\nmetadata: {{author: tester, name: demo, version: {version}}}\n",
+            )
+        content = package.getvalue()
+        artifact = artifacts.install_package(
+            content, hashlib.sha256(content).hexdigest()
+        )
+        environments.append(
+            await launcher.prepare_dependency_environment(store, artifact)
+        )
+    assert environments[0].root_path != environments[1].root_path
+
+
+async def test_windows_release_key_tracks_the_selected_installer(tmp_path, monkeypatch):
+    launcher = PluginWorkerLauncher(platform="win32", cgroup_v2_available=False)
+    launcher.configure(_policy(require_hard_limits=False), "oss_dev")
+    artifact = _launch_spec(tmp_path).artifact
+
+    class Store:
+        async def prepare(self, artifact, **kwargs):
+            return kwargs["package_cache_scope"]
+
+    uv = tmp_path / "uv.exe"
+    monkeypatch.setattr(worker_launcher_module.shutil, "which", lambda name: None)
+    pip_key = await launcher.prepare_dependency_environment(Store(), artifact)
+    uv.write_bytes(b"uv")
+    monkeypatch.setattr(worker_launcher_module.shutil, "which", lambda name: str(uv))
+    uv_key = await launcher.prepare_dependency_environment(Store(), artifact)
+    assert pip_key != uv_key
+    uv.write_bytes(b"updated uv")
+    assert await launcher.prepare_dependency_environment(Store(), artifact) != uv_key
 
 
 def test_dependency_fingerprint_is_stable_across_sdk_releases(monkeypatch):

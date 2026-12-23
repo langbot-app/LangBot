@@ -272,9 +272,10 @@ tenant scope.
 
 Before any desired-state artifact worker is launched, the Runtime prepares an
 immutable dependency tree. The shared profile binds it to the verified artifact,
-requirements bytes, Python ABI, Runtime version and installer schema. The OSS
+requirements bytes, Python ABI and installer schema. The OSS
 profile can reuse the same plugin's tree across code-only releases when the
 resolver and platform match. Each worker retains its exact artifact binding.
+Tombstoning retires the tree only after its last installation releases it.
 The Runtime atomically publishes the tree under
 `environments/sha256/<environment-digest>`. Concurrent installations reuse the
 same ready tree. Failed or partial preparations are removed and reported as the

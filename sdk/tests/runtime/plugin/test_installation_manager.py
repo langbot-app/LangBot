@@ -80,7 +80,7 @@ def _binding(
     )
 
 
-def _manager(tmp_path) -> tuple[RuntimeContext, PluginManager]:
+def _manager(tmp_path, *, profile="shared") -> tuple[RuntimeContext, PluginManager]:
     context = RuntimeContext()
     context.bind_runtime(
         RuntimeIdentity(instance_uuid="instance-1", runtime_id="runtime-1"),
@@ -90,9 +90,9 @@ def _manager(tmp_path) -> tuple[RuntimeContext, PluginManager]:
             max_pids=128,
             max_open_files=256,
             max_file_size_mb=512,
-            require_hard_limits=True,
+            require_hard_limits=profile == "shared",
         ),
-        "shared",
+        profile,
     )
     manager = PluginManager(context)
     manager.artifact_store = PluginArtifactStore(tmp_path / "plugin-runtime")
@@ -592,6 +592,33 @@ async def test_disabled_installation_does_not_leave_a_permanent_half_open_circui
         assert coordinator.snapshot()["state"] == "closed"
     finally:
         await manager.shutdown_all_plugins()
+
+
+async def test_tombstone_keeps_dependencies_used_by_another_release(
+    tmp_path, monkeypatch
+):
+    context, manager = _manager(tmp_path, profile="oss_dev")
+    manager.configure_worker_runtime(context.worker_policy, "oss_dev")
+    monkeypatch.setattr(manager, "_schedule_installation_worker", lambda runtime: None)
+    packages = [_package(body=f"VALUE = {i}") for i in range(2)]
+    bindings = [
+        _binding(slot, hashlib.sha256(package).hexdigest(), workspace_uuid=slot)
+        for slot, package in zip(("a", "b"), packages)
+    ]
+    await asyncio.gather(
+        *(
+            manager.apply_plugin_installation(binding, artifact_package=package)
+            for binding, package in zip(bindings, packages)
+        )
+    )
+    a, b = (manager.installation_runtimes[binding] for binding in bindings)
+    assert a.paths.root_path != b.paths.root_path
+    assert a.artifact.digest != b.artifact.digest
+    assert a.dependency_environment.root_path == b.dependency_environment.root_path
+    await manager.remove_plugin_installation(bindings[0], tombstone=True)
+    assert b.dependency_environment.site_packages_path.is_dir()
+    await manager.remove_plugin_installation(bindings[1], tombstone=True)
+    assert not b.dependency_environment.root_path.exists()
 
 
 async def test_shared_revision_fence_detaches_only_stale_slot(tmp_path, monkeypatch):

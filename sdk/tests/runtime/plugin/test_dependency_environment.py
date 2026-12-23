@@ -201,7 +201,26 @@ async def test_schema_three_remains_available_offline_only_to_its_original_artif
     assert await store.prepare(original, **options) == legacy
     other = await store.prepare(_artifact(tmp_path, version="1.0.1"), **options)
     assert other.root_path != legacy.root_path
+    assert await store.prepare(original, **options) == legacy
     assert len(calls) == 2 and calls[0] is None and calls[1] is not None
+
+
+async def test_release_cache_rejects_missing_distribution_metadata(tmp_path):
+    store = PluginDependencyEnvironmentStore(tmp_path / "plugin-runtime")
+
+    async def install(staging, requirements):
+        _publish_fake_distribution(staging, requirements)
+
+    options = dict(
+        runtime_fingerprint="runtime", installer=install, package_cache_scope="a" * 64
+    )
+    first = await store.prepare(_artifact(tmp_path), **options)
+    info = first.site_packages_path / "third_party_demo-1.0.0.dist-info"
+    info.chmod(0o755)
+    (info / "METADATA").unlink()
+    info.chmod(0o555)
+    with pytest.raises(DependencyEnvironmentPreparationError, match="unsatisfied"):
+        await store.prepare(_artifact(tmp_path, version="1.0.1"), **options)
 
 
 async def test_direct_references_stay_bound_to_the_artifact(tmp_path):

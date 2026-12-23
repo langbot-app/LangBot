@@ -165,32 +165,41 @@ class PluginDependencyEnvironmentStore:
                 raise ValueError("Invalid package cache scope")
             if any(Requirement(value).url for value in requirements):
                 package_cache_scope = None
-        legacy = self._metadata(
+        expected = self._metadata(
             artifact_digest=artifact.digest,
             requirements_digest=requirements_digest,
             runtime_fingerprint=runtime_fingerprint,
+            package_cache_scope=package_cache_scope,
         )
-        expected = legacy
-        if package_cache_scope is not None:
-            expected = self._metadata(
-                artifact_digest=artifact.digest,
-                requirements_digest=requirements_digest,
-                runtime_fingerprint=runtime_fingerprint,
-                package_cache_scope=package_cache_scope,
-            )
         digest = str(expected["digest"])
-        ready = self.get_ready(digest, expected=expected)
-        if ready is None and package_cache_scope is not None:
-            # Old markers lack the package source and platform. They remain valid
-            # for their original artifact but cannot seed a different release.
-            ready = self.get_ready(str(legacy["digest"]), expected=legacy)
+
+        def ready_environment() -> PluginDependencyEnvironment | None:
+            if package_cache_scope is not None:
+                # Prefer the original resolution on rollback. A schema-3 marker
+                # cannot establish the source and platform for another artifact.
+                legacy = self._metadata(
+                    artifact_digest=artifact.digest,
+                    requirements_digest=requirements_digest,
+                    runtime_fingerprint=runtime_fingerprint,
+                )
+                original = self.get_ready(str(legacy["digest"]), expected=legacy)
+                if original is not None:
+                    return original
+            ready = self.get_ready(digest, expected=expected)
+            if ready is not None and package_cache_scope is not None and requirements:
+                self._validate_installed_requirements(
+                    ready.site_packages_path, requirements
+                )
+            return ready
+
+        ready = ready_environment()
         if ready is not None:
             self._record_cache_hit()
             return ready
 
         lock = self._prepare_locks.setdefault(digest, asyncio.Lock())
         async with lock, install_gate or contextlib.nullcontext():
-            ready = self.get_ready(digest, expected=expected)
+            ready = ready_environment()
             if ready is not None:
                 self._record_cache_hit()
                 return ready

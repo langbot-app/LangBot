@@ -2482,9 +2482,9 @@ class PluginManager:
         if (
             environment is not None
             and not any(
-                current != binding
-                and current.artifact_digest == binding.artifact_digest
-                for current in self._active_binding_by_uuid.values()
+                current.dependency_environment is not None
+                and current.dependency_environment.root_path == environment.root_path
+                for current in self._installations.values()
             )
             and environment.root_path.is_dir()
         ):

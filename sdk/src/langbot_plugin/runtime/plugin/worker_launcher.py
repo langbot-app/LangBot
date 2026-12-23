@@ -19,7 +19,11 @@ from typing import Any, Callable, Coroutine, Literal, Sequence
 from packaging.markers import default_environment
 from packaging.tags import sys_tags
 
-from langbot_plugin.entities.io.context import InstallationBinding, PluginWorkerPolicy
+from langbot_plugin.entities.io.context import (
+    InstallationBinding,
+    PluginExecutionMode,
+    PluginWorkerPolicy,
+)
 from langbot_plugin.runtime import bounded_executor
 from langbot_plugin.runtime.helper import pkgmgr as pkgmgr_helper
 from langbot_plugin.runtime.io.controllers.stdio import (
@@ -418,7 +422,10 @@ class PluginWorkerLauncher:
         )
         fingerprint = self.dependency_runtime_fingerprint()
         cache_scope = None
-        if self.runtime_profile == "oss_dev":
+        if (
+            self.runtime_profile == "oss_dev"
+            and execution_mode != PluginExecutionMode.SHARED_CERTIFIED
+        ):
             # Scope writable pip data to one plugin, interpreter and resolver.
             # Index arguments may contain credentials; persist only the hash.
             inputs = {
@@ -426,7 +433,7 @@ class PluginWorkerLauncher:
                 "runtime": fingerprint,
                 "markers": default_environment(),
                 "wheel_tag": str(next(sys_tags())),
-                "pip_version": importlib.metadata.version("pip"),
+                "installer": self._direct_installer_identity(),
                 "index_args": pkgmgr_helper.get_pip_index_args(),
             }
             cache_scope = hashlib.sha256(
@@ -442,6 +449,15 @@ class PluginWorkerLauncher:
             install_gate=install_gate,
             package_cache_scope=cache_scope,
         )
+
+    def _direct_installer_identity(self) -> tuple:
+        # Windows prefers a standalone uv executable, which can be upgraded
+        # independently of the Python environment.
+        uv = shutil.which("uv") if self.platform == "win32" else None
+        if uv:
+            info = os.stat(uv)
+            return ("uv", uv, info.st_size, info.st_mtime_ns)
+        return ("pip", importlib.metadata.version("pip"))
 
     def dependency_runtime_fingerprint(self) -> str:
         """Key environments by the worker ABI and the installer contract.

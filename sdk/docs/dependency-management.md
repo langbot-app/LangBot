@@ -14,8 +14,10 @@ Runtime:
    `data/plugin-runtime/environments/sha256/<environment-digest>`.
 5. Adds that tree to the matching worker's Python import path.
 
-The digest covers the requirements bytes, worker ABI, Runtime version,
-installer schema and profile. Shared runtimes also bind the tree to the exact
+The digest covers the requirements bytes, worker ABI, installer schema and
+profile. The Runtime checks SDK compatibility on each prepare. It reads
+dependencies from `requirements.txt` only and does not install the plugin's
+`pyproject.toml`. Shared runtimes also bind the tree to the exact
 artifact. OSS release reuse is described below. Concurrent preparation within
 a Runtime is serialized, and a failed install does not publish a ready tree.
 
@@ -32,15 +34,16 @@ configuration is owned by the Runtime process through
 
 The `oss_dev` profile runs pip with the Runtime interpreter and an allowlisted
 subprocess environment. Releases by the same author with the same plugin name,
-requirements bytes, Python marker environment, wheel ABI, pip version and
-package source reuse one read-only tree. A code-only upload can start offline.
-Each worker still runs the code from its own verified artifact.
+requirements bytes, Python marker environment, wheel ABI, installer and
+package source reuse one read-only tree. Windows prefers uv when available.
+A code-only upload can start offline. Each worker still runs the code from
+its own verified artifact.
 
 Changing the requirements creates a fresh target. Pip can reuse cacheable
 downloads from `data/plugin-runtime/pip-cache/` for the same plugin and
 resolver. Index metadata may still need to be fetched. A direct URL requirement
 keeps the environment artifact-specific. Pre-existing schema-3 trees also
-remain available to their exact artifacts. Their markers lack package-source
+take precedence for their exact artifacts. Their markers lack package-source
 information, so the first new release using this cache may need one cold install.
 
 Because `data/plugin-runtime` is the normal persistent Runtime volume, prepared
