@@ -221,6 +221,7 @@ class EventLogStore:
         bot_id: str | None = None,
         workspace_id: str | None = None,
         thread_id: str | None = None,
+        actor_id: str | None = None,
         limit: int = 100,
         binding_id: str | None = None,
     ) -> list[dict[str, typing.Any]]:
@@ -241,6 +242,8 @@ class EventLogStore:
                 .where(self._steering_field('status').in_(['queued', 'claimed']))
                 .where(self._steering_field('scope').is_distinct_from('run'))
             )
+            if actor_id is not None:
+                query = query.where(EventLog.actor_id == actor_id)
             if bot_id is not None:
                 query = query.where(EventLog.bot_id == bot_id)
             if binding_id is not None:

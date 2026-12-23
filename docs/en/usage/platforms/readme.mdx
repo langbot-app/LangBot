@@ -21,6 +21,8 @@ The message policy covers:
 | Safety | Content filter, rate limit |
 | General output | Long text, forced delay (finite, nonnegative seconds), @sender, quote the original message, exception handling and notice texts |
 
+In group chats, aggregation combines messages from the same sender. A follow-up can join an active run started by that sender. These rules preserve the configured group history scope.
+
 Access-control entries can have optional notes. Notes are only labels and do not change matching; removing an entry in the WebUI also removes its note.
 
 Notes:
