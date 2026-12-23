@@ -56,6 +56,7 @@ from ..api.http.service.bot_errors import bot_error_message
 from ..workspace.errors import WorkspaceInvariantError
 
 from .logger import EventLogger
+from .ingress_dedup import InboundDeliveries, InboundDelivery, delivery_key
 from ..plugin.message_received import message_received_event
 from ..message_policy import schema as policy_schema
 from ..utils import constants, importutil
@@ -964,11 +965,11 @@ class RuntimeBot:
             # Reuse the ingress execution identity so the run view, the journaled
             # event and the uploaded chain all share one id.
             envelope_event_id = str(execution_id)
-            prefix = f'platform:{self.bot_entity.uuid}:'
+            prefix = self._platform_event_prefix(event)
             event_id = envelope_event_id[len(prefix) :] if envelope_event_id.startswith(prefix) else envelope_event_id
         else:
             event_id = self._platform_event_raw_id(event)
-            envelope_event_id = f'platform:{self.bot_entity.uuid}:{event_id}'
+            envelope_event_id = f'{self._platform_event_prefix(event)}{event_id}'
         target_type, target_id, target_metadata = self._infer_reply_target(event)
         supported_apis = self._get_adapter_supported_apis(adapter)
 
@@ -1096,7 +1097,15 @@ class RuntimeBot:
         Matches the ``AgentEventEnvelope.event_id`` the same event produces, so
         the stored chain and the Space run view share one identity.
         """
-        return f'platform:{self.bot_entity.uuid}:{self._platform_event_raw_id(event)}'
+        return f'{self._platform_event_prefix(event)}{self._platform_event_raw_id(event)}'
+
+    def _platform_event_prefix(self, event) -> str:
+        prefix = f'platform:{self.bot_entity.uuid}:'
+        # Telegram allocates message numbers within each chat. Keep the raw
+        # number unchanged for platform replies and the Agent's raw reference.
+        if isinstance(event, platform_events.MessageReceivedEvent) and event.adapter_name == 'telegram-omni':
+            return f'{prefix}{event.chat_id}:'
+        return prefix
 
     @staticmethod
     def _platform_event_raw_id(event: platform_events.EBAEvent) -> str:
@@ -1117,11 +1126,20 @@ class RuntimeBot:
             getattr(event, 'message_id', None) or getattr(event, 'feedback_id', None) or f'{event_type}:{uuid.uuid4()}'
         )
 
+    @functools.cached_property
+    def _inbound_deliveries(self) -> InboundDeliveries:
+        return InboundDeliveries()
+
     async def _handle_platform_event(
         self,
         event: platform_events.EBAEvent,
         adapter: abstract_platform_adapter.AbstractMessagePlatformAdapter,
     ) -> None:
+        async with self._inbound_deliveries.admit(delivery_key(event)) as delivery:
+            if delivery is not None:
+                await self._process_platform_event(event, adapter, delivery)
+
+    async def _process_platform_event(self, event, adapter, delivery):
         # One inbound event owns one execution trace; every stage recorded while
         # it is handled (routing, runner, platform API calls) joins that trace.
         from ..telemetry import trace as trace_mod
@@ -1160,7 +1178,7 @@ class RuntimeBot:
             # The inbound event is the root workflow step: everything recorded
             # while handling it hangs under this node.
             with trace_mod.stage_scope() as node:
-                await self._handle_platform_event_body(event, adapter, execution_id, node)
+                await self._handle_platform_event_body(event, adapter, execution_id, node, delivery)
 
     @staticmethod
     def _summarize_event_delivery(results: list[typing.Any]) -> tuple[str, str]:
@@ -1813,7 +1831,20 @@ class RuntimeBot:
         adapter: abstract_platform_adapter.AbstractMessagePlatformAdapter,
         execution_id: str | None = None,
         node: str = '',
+        delivery: InboundDelivery | None = None,
     ) -> None:
+        def accept_primary(result):
+            if isinstance(result, BaseException) or (isinstance(result, dict) and result.get('status') == 'failed'):
+                return
+            if delivery is not None:
+                delivery.accept()
+
+        async def deliver_primary(handler):
+            result = await self._run_event_delivery(handler, event, adapter, execution_id=execution_id)
+            # An unrelated subscriber may still be pending when the platform retries.
+            accept_primary(result)
+            return result
+
         results: list[typing.Any] = []
         query = None
         try:
@@ -1867,6 +1898,8 @@ class RuntimeBot:
                     results = cmd_results
                     command_handled = True
 
+            if command_handled:
+                accept_primary(results[0])
             denial = getattr(event, '_command_denial', None)
             if denial:
                 results.append(denial)
@@ -1880,7 +1913,7 @@ class RuntimeBot:
                 seen = set()
                 tasks = []
                 if not command_handled:
-                    tasks.append(self._run_event_delivery(primary_handler, event, adapter, execution_id=execution_id))
+                    tasks.append(deliver_primary(primary_handler))
                 if (
                     not isinstance(event, platform_events.MessageReceivedEvent)
                     and getattr(self.ap, 'plugin_connector', None) is not None
