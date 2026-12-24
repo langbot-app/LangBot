@@ -114,16 +114,20 @@ async def test_sqlite_reset_drains_cancelled_driver_writes_before_reuse(reset_en
     active = asyncio.Event()
     release = threading.Event()
 
-    def block_worker():
-        loop.call_soon_threadsafe(active.set)
-        return int(release.wait(5))
+    class BlockDuringBinding:
+        # Pause the driver thread before sqlite3_step. A SQL function would hold
+        # SQLite's mutex while the event loop reads driver.in_transaction.
+        def __conform__(self, protocol):
+            assert protocol is sqlite3.PrepareProtocol
+            loop.call_soon_threadsafe(active.set)
+            return int(release.wait(5))
 
     async with reset_engine.begin() as setup:
         await setup.exec_driver_sql('CREATE TABLE pending(value INTEGER)')
     async with reset_engine.connect() as connection:
         driver = (await connection.get_raw_connection()).driver_connection
-        await driver.create_function('block_worker', 0, block_worker)
-        blocker = asyncio.create_task(driver.execute('SELECT block_worker()'))
+        changes = driver.total_changes
+        blocker = asyncio.create_task(driver.execute('SELECT ?', (BlockDuringBinding(),)))
         await asyncio.wait_for(active.wait(), 5)
         writer = asyncio.create_task(driver.execute('INSERT INTO pending VALUES (1)'))
         await asyncio.sleep(0)
@@ -136,9 +140,14 @@ async def test_sqlite_reset_drains_cancelled_driver_writes_before_reuse(reset_en
         def release_after_reset_starts(*_):
             loop.call_soon(release.set)
 
-    await (await blocker).close()
+    async with await blocker as cursor:
+        assert await cursor.fetchone() == (1,), 'Driver was released by timeout instead of pool reset'
     assert release.is_set()
     async with reset_engine.connect() as following:
+        reused = (await following.get_raw_connection()).driver_connection
+        assert reused is driver
+        assert reused.total_changes == changes + 1, 'The cancelled write never reached SQLite'
+        assert not reused.in_transaction
         assert not (await following.exec_driver_sql('SELECT * FROM pending')).all()
 
 

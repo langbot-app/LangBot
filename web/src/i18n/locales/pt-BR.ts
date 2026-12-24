@@ -3579,6 +3579,14 @@ const ptBR = {
       stepConfirm: 'Confirmar e enviar',
       stepResult: 'Resultado do envio',
       startUpload: 'Iniciar envio',
+      loadFailedHint:
+        'Não foi possível obter as configurações de envio do plugin. Verifique a conexão com o backend.',
+      localePreview: 'Prévia por idioma',
+      localePreviewHint: 'Selecione um idioma abaixo para ver a prévia',
+      uploadProgress: 'Progresso do envio',
+      syncingHint: 'Sincronizando com o mercado de extensões. Aguarde...',
+      uploadErrorHint:
+        'Ocorreu um erro durante o envio. Verifique e tente novamente.',
       uploadingTitle: 'Enviando para a Loja de extensões...',
       uploadingDesc:
         'Empacotando os arquivos locais do plugin, validando o manifesto e sincronizando com o LangBot Space...',

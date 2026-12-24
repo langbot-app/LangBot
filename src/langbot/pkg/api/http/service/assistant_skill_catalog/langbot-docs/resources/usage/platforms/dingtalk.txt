@@ -13,34 +13,40 @@ LangBot supports one-click DingTalk app creation with automatic credential filli
 5. Choose to **create a new bot** or **select an existing one**
 6. After authorization, the phone will show "Configuration Successful", and Client ID / Client Secret will be **auto-filled** in the LangBot WebUI
 7. Click **Submit** to complete. LangBot automatically identifies the bot.
-One-click setup fills in app credentials but does not create card templates. For streaming replies, import the LangBot streaming reply template, enable Use Card Replies and set Card Template ID to automatically enable streaming replies. Turn off the switch for plain text without deleting the template ID. For human input interactions, import the separate human input template and set Human Input Card Template ID. Enable the required card permissions in your DingTalk app.
+One-click setup only fills in app credentials. With **Use Card Replies** on, LangBot uses its built-in card for Markdown, streaming replies, and interactions such as buttons and forms; no card template is needed. Card features require the `AICard.Instance.Write` permission in the DingTalk app's permission management.
 
-## Configure card templates (use the LangBot templates)
-For card replies, import the templates supplied by LangBot instead of building components and binding variables manually. Enable the required card permissions for your DingTalk app, then choose the template for your use case:
-| Purpose | Download | LangBot field |
-| --- | --- | --- |
-| Streaming replies with separate reasoning and answer regions | `dingtalk_stream_card.json` | Card Template ID |
-| Pause for user input, a choice, or confirmation | `dingtalk_human_input_card.json` | Human Input Card Template ID |
+## Card replies
+**Use Card Replies** is on by default. With it on:
+- Ordinary replies stream into the built-in card. The card appears as soon as a user @-mentions the bot, shows "Generating reply…" (in the workspace's message language) until the first text arrives, and is updated in place while the reply is generated.
+- Buttons, dropdowns, and input fields (for example a Dify Human Input node, or a confirmation requested by an Agent) also use the built-in card, with no extra configuration.
+- Turn the switch off to reply in plain text.
+The built-in card shows "AI-generated" (also in the workspace's message language) and the LangBot mark at the bottom. If you need your own card design, configure a custom template for ordinary replies.
 
-### Create and import the streaming reply template
-1. In the DingTalk adapter configuration, click **Download Streaming Reply Card Template** below **Card Template ID**.
+## Use your own card template (optional)
+Enter a DingTalk Card Platform template ID in **Custom Reply Card Template ID** and ordinary replies use that template, which decides the style and layout. Leave it empty to use the built-in card. Buttons, forms, and other interactions always use the built-in card and are not affected by this setting.
+A custom template also requires the interactive card instance write permission (`Card.Instance.Write`) in the DingTalk app's permission management.
+
+### Start from the sample template
+1. In the DingTalk adapter configuration, click **Download Sample Reply Card Template** to save `dingtalk_stream_card.json`.
 2. Open DingTalk Card Platform (https://open-dev.dingtalk.com/fe/card), select the same organization as your bot app, and click **New Template**.
-3. Enter a name. Set **Card Type** to **Message Card**, **Template Scenario** to **AI Card**, associate your bot app, and select **Build from Blank**. Click **Create Blank Template**. The screenshot shows these options in the Chinese interface.
-4. In the card editor, choose **More → Import Card Template** and select `dingtalk_stream_card.json`.
-The import option is inside the editor, not on the template list page. Importing replaces the current template contents, so use a new blank template. Keep the imported components, variables, and event bindings.
-5. Review the preview, **save and publish** the template, and copy its ID. Saving a draft is insufficient: `param.templateUnpublished` means the template has not been published.
-6. Enable **Use Card Replies**, paste the ID into **Card Template ID** in LangBot, and save to enable streaming replies. Turning off the switch uses plain text and hides but preserves the template settings for later use.
-The template includes LangBot branding and separate reasoning and answer regions. Reasoning is expanded during generation and collapsed by default when finished; users can expand it again. The footer offers answer copying, thumbs-up/down controls, and an AI-generated content label. The Chat still controls whether reasoning is removed. If removed, the reasoning region is hidden. Ordinary messages with reasoning retained show literal `<think>` and `</think>` markers separated from the answer by blank lines.
-Card Auto Layout is enabled by default; the supplied streaming reply template includes the required variables. For an existing bot saved with this option off, enable it and save the configuration. You can keep it off for a narrower card.
-To update, download and import the latest template, then save and publish again. If you create a different template, also replace its ID in LangBot. Existing templates bound only to `content` remain compatible but do not offer the new separate reasoning region.
+3. Enter a name. Set **Card Type** to **Message Card**, **Template Scenario** to **AI Card**, associate your bot app, and select **Build from Blank**. Click **Create Blank Template**.
+4. In the card editor, choose **More → Import Card Template**, select `dingtalk_stream_card.json`, then adjust the design as needed.
+The import entry is inside the card editor, not on the template list page. Importing replaces the current template content, so use a newly created blank template.
+5. **Save and publish** the template, then copy its ID. A draft cannot be sent; `param.templateUnpublished` means the template is not published yet.
+6. Back in LangBot, paste the ID into **Custom Reply Card Template ID** and save the bot configuration.
+The sample template shows reasoning and the answer in separate regions: the reasoning region is expanded while streaming and collapsed once the reply is complete. Whether reasoning is kept is still controlled by the pipeline setting.
 
-## Import the human input card template
-Human input is used when a workflow or plugin waits for information, a choice, or confirmation before continuing, such as a Dify Human Input node. Ordinary chat and streaming replies alone do not require this template.
-1. Next to **Human Input Card Template ID**, click **Download Human Input Card Template** to save `dingtalk_human_input_card.json`.
-2. Follow the creation steps above to create a separate **Message Card → AI Card → Build from Blank** template associated with your bot app.
-3. Choose **More → Import Card Template** in the editor and import the human input JSON. Keep its input fields, buttons, variables, and event bindings.
-4. **Save and publish**, enter this template's ID into **Human Input Card Template ID** in LangBot, and save the bot configuration.
-Import the two templates separately and use their corresponding fields. The human input template does not replace the streaming reply template or automatically enable streaming replies.
+### Template variables
+LangBot writes these variables on every card update; bind the ones you need when building your own template. Templates published for 4.11.4 and earlier use the same variables, but an upgrade does not carry the old template setting over: enter the old template ID in this field to keep using it.
+| Variable | Content |
+| --- | --- |
+| `content` | The whole reply (Markdown). When reasoning is kept, it is separated by `think` markers |
+| `answer` | The answer |
+| `reasoning` | The reasoning, formatted as a block quote |
+| `hasReasoning` | `true` when there is reasoning, otherwise empty |
+| `flowStatus` | `1` waiting, `2` replying, `3` finished |
+| `query` | The text the user sent; `...` for non-text messages |
+If the template cannot be used (wrong ID, unpublished template, missing permission, and so on), LangBot finishes that reply with the built-in card and records the reason in the bot log.
 ---
 
 ## Manual Configuration
@@ -56,13 +62,13 @@ Click `Publish` at the bottom of the page, after successful publication, click `
 If this is the first time creating a bot, the right side is empty, you need to click `Create New Version`, set information in it, then set `Application Visibility Range`, and click save.
 Click `Event Subscription`, change the push method to `Stream Mode Push`.
 If card streaming is needed, you must apply for card permissions in the permission management, as shown:
-For card templates, follow the steps above to import and publish the templates supplied by LangBot.
+A custom card template is optional; see "Use your own card template" above.
 
 ### Fill in Configuration Information
 Click `Credentials and Basic Information`, record `Client ID` and `Client Secret`, and enter these credentials in the LangBot adapter configuration.
-`markdown_card` (Use Card Replies) controls both Markdown and streaming card replies. When enabled, a configured template enables streaming; otherwise ordinary Markdown is used. Disable it for plain text without clearing template settings. Human input cards are configured separately for workflow interactions.
+`markdown_card` (Use Card Replies) controls whether cards are used: on, the built-in card provides Markdown, streaming replies, and interactions; off, replies are plain text. `reply_card_template_id` (Custom Reply Card Template ID) is optional; when set, ordinary replies use your template.
+When a streaming reply ends, LangBot sends attachments separately, even if the reply contains no text.
 Record the above configuration items and fill them in the LangBot bot configuration form
-Click Card Platform (https://open-dev.dingtalk.com/fe/card?spm=ding_open_doc.document.0.0.33cf2281L0fXsV), copy the corresponding bound template ID from the template list, and fill it into the card template ID field.
 **Start LangBot**.
 
 ### Add Bot

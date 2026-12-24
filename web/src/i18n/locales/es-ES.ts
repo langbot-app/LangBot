@@ -3563,6 +3563,15 @@ const esES = {
       stepConfirm: 'Confirmar subida',
       stepResult: 'Resultado de la subida',
       startUpload: 'Iniciar subida',
+      loadFailedHint:
+        'No se pudo obtener la configuración de subida del plugin. Comprueba la conexión con el backend.',
+      localePreview: 'Vista previa por idioma',
+      localePreviewHint: 'Selecciona un idioma para ver la vista previa',
+      uploadProgress: 'Progreso de la subida',
+      syncingHint:
+        'Sincronizando con el mercado de extensiones. Espera un momento...',
+      uploadErrorHint:
+        'Se produjo un error durante la subida. Revísalo e inténtalo de nuevo.',
       uploadingTitle: 'Subiendo al mercado de extensiones...',
       uploadingDesc:
         'Empaquetando los archivos locales del plugin, validando el manifiesto y sincronizando con LangBot Space...',

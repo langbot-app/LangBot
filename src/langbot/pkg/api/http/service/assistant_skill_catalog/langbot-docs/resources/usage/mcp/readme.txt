@@ -17,7 +17,7 @@ MCP tools require the Chat to use the **built-in Agent**, with a model that has 
 ## Installing an MCP Server
 
 ### From LangBot Space (Preferred)
-LangBot Space (https://space.langbot.app) is the official LangBot marketplace, with a curated list of ready-to-use MCP servers. In the WebUI, browse and install them with one click under `Plugin Management` → `MCP Management` — URL, command, and mode are filled in by the listing, so nothing has to be configured by hand.
+LangBot Space (https://space.langbot.app) is the official LangBot marketplace, with a curated list of ready-to-use MCP servers. In **Add Extension**, open an MCP server card to review its details. Choose **Install**, then **Confirm**. The listing supplies the URL, command and mode.
 This covers most cases. For services that aren't listed, use the manual flow below.
 
 ### Adding Manually
@@ -62,6 +62,7 @@ Common fields:
 stdio MCP runs inside Box in network-only mode. Mounting a local host project via `box.host_path` is no longer supported; servers configured with `box.host_path` fail explicitly on startup. Use a package-based stdio command (`npx` / `uvx`) or a remote HTTP/SSE MCP server instead.
 
 ## Share to LangBot Space
+See Share an MCP server for the full steps with screenshots.
 A remote MCP server can be submitted to the marketplace with **Share to Space** on its detail page. Only remote servers can be shared for now.
 - Connect it successfully first; its tool list is published with it.
 - Credentials are never uploaded. Credential-like headers, URL parameters and path segments become `${VAR}` placeholders, and the dialog shows exactly what will be published.

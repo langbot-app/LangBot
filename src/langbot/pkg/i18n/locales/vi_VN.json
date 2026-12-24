@@ -17,6 +17,7 @@
   "Enable a vector database in the instance configuration first": "Trước tiên, hãy bật cơ sở dữ liệu vectơ trong cấu hình phiên bản.",
   "Vector storage is disabled. Enable a vector database or leave the embedding model empty.": "Đã tắt lưu trữ vectơ. Hãy bật cơ sở dữ liệu vectơ hoặc để trống mô hình nhúng.",
   "LangBot push test": "Kiểm tra gửi tin LangBot",
+  "Generating reply…": "Đang tạo phản hồi…",
   "Regenerating reply": "Đang tạo lại phản hồi",
   "Last turn removed": "Đã xóa lượt trao đổi cuối",
   "Switched to {model} for this session": "Đã chuyển sang {model} cho phiên này",
@@ -241,5 +242,13 @@
   "Resumed {count} reminder(s)": "Đã tiếp tục {count} lời nhắc",
   "You can only manage reminders you set yourself": "Bạn chỉ có thể quản lý lời nhắc do chính bạn đặt",
   "No such reminder in this chat": "Không có lời nhắc này trong cuộc trò chuyện",
-  "Usage: {command} [list | cancel <id|all> | off | on]": "Cách dùng: {command} [list | cancel <id|all> | off | on]"
+  "Usage: {command} [list | cancel <id|all> | off | on]": "Cách dùng: {command} [list | cancel <id|all> | off | on]",
+  "[LangBot] Plugins in {workspace} were unloaded due to inactivity": "[LangBot] Plugin trong {workspace} đã bị gỡ do không hoạt động",
+  "Your Workspace is inactive": "Không gian làm việc của bạn không hoạt động",
+  "Bots in Workspace “{workspace}” have not received a message for {days} day(s) in a row, so its plugins were stopped and unloaded. Bots that depend on them cannot work until you reinstall the plugins. Settings and data are kept.": "Bot trong không gian làm việc “{workspace}” không nhận được tin nhắn nào trong {days} ngày liên tiếp, vì vậy các plugin đã bị dừng và gỡ. Các bot phụ thuộc vào chúng sẽ không hoạt động cho đến khi bạn cài đặt lại plugin. Cài đặt và dữ liệu vẫn được giữ lại.",
+  "Unloaded plugins": "Plugin đã bị gỡ",
+  "Reinstall plugins": "Cài đặt lại plugin",
+  "Want to remove this limit? Subscribe to Plus and idle plugins are no longer unloaded.": "Muốn bỏ giới hạn này? Đăng ký Plus để plugin không còn bị gỡ khi không hoạt động.",
+  "Subscribe to Plus": "Đăng ký Plus",
+  "Sent by LangBot Cloud because you own this Workspace.": "Được gửi bởi LangBot Cloud vì bạn là chủ sở hữu không gian làm việc này."
 }

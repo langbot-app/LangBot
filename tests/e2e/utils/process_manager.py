@@ -9,6 +9,7 @@ import subprocess
 import time
 import os
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Optional
 import logging
@@ -206,6 +207,31 @@ precision = 2
 
         self.process = None
         return graceful
+
+    def stop_cleanly(self, *, timeout: float) -> None:
+        """A forced shutdown can lose coverage even after all requests succeeded."""
+        process = self.process
+        assert process is not None, 'Core process is missing'
+        was_running = self.is_running()
+        graceful = self.stop(timeout=timeout)
+        assert was_running and graceful and process.returncode == 0, (
+            f'Core did not exit cleanly: {process.returncode} (was_running={was_running}, graceful={graceful})'
+        )
+
+    @contextmanager
+    def require_clean_exit(self, *, timeout: float):
+        """Check the last Core generation without obscuring an earlier test failure."""
+        try:
+            yield
+        except BaseException as error:
+            if self.process is not None:
+                try:
+                    self.stop_cleanly(timeout=timeout)
+                except Exception as cleanup_error:
+                    error.add_note(f'Core cleanup also failed: {cleanup_error}')
+            raise
+        else:
+            self.stop_cleanly(timeout=timeout)
 
     def is_running(self) -> bool:
         """Check if process is still running."""

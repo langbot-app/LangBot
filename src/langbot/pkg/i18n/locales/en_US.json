@@ -17,6 +17,7 @@
   "Enable a vector database in the instance configuration first": "Enable a vector database in the instance configuration first",
   "Vector storage is disabled. Enable a vector database or leave the embedding model empty.": "Vector storage is disabled. Enable a vector database or leave the embedding model empty.",
   "LangBot push test": "LangBot push test",
+  "Generating reply…": "Generating reply…",
   "Regenerating reply": "Regenerating reply",
   "Last turn removed": "Last turn removed",
   "Switched to {model} for this session": "Switched to {model} for this session",
@@ -241,5 +242,13 @@
   "Resumed {count} reminder(s)": "Resumed {count} reminder(s)",
   "You can only manage reminders you set yourself": "You can only manage reminders you set yourself",
   "No such reminder in this chat": "No such reminder in this chat",
-  "Usage: {command} [list | cancel <id|all> | off | on]": "Usage: {command} [list | cancel <id|all> | off | on]"
+  "Usage: {command} [list | cancel <id|all> | off | on]": "Usage: {command} [list | cancel <id|all> | off | on]",
+  "[LangBot] Plugins in {workspace} were unloaded due to inactivity": "[LangBot] Plugins in {workspace} were unloaded due to inactivity",
+  "Your Workspace is inactive": "Your Workspace is inactive",
+  "Bots in Workspace “{workspace}” have not received a message for {days} day(s) in a row, so its plugins were stopped and unloaded. Bots that depend on them cannot work until you reinstall the plugins. Settings and data are kept.": "Bots in Workspace “{workspace}” have not received a message for {days} day(s) in a row, so its plugins were stopped and unloaded. Bots that depend on them cannot work until you reinstall the plugins. Settings and data are kept.",
+  "Unloaded plugins": "Unloaded plugins",
+  "Reinstall plugins": "Reinstall plugins",
+  "Want to remove this limit? Subscribe to Plus and idle plugins are no longer unloaded.": "Want to remove this limit? Subscribe to Plus and idle plugins are no longer unloaded.",
+  "Subscribe to Plus": "Subscribe to Plus",
+  "Sent by LangBot Cloud because you own this Workspace.": "Sent by LangBot Cloud because you own this Workspace."
 }

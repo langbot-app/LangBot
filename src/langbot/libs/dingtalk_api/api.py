@@ -20,9 +20,10 @@ from .a2ui import (
     serialize_messages,
     update_text_card_messages,
 )
-from .thinking import visible_think_markers
+from .thinking import card_text_fields, visible_think_markers
 import httpx
 import traceback
+from langbot.pkg.i18n import t
 from langbot.pkg.utils import httpclient
 from langbot.pkg.utils.outbound_url import assert_safe_outbound_url
 
@@ -82,6 +83,23 @@ def is_stream_card_configured(config: dict) -> bool:
     return bool(config.get('markdown_card', True))
 
 
+def _stringify_card_param_map(card_param_map: Optional[dict]) -> dict:
+    """DingTalk cardParamMap only accepts string values."""
+    result = {}
+    for key, value in (card_param_map or {}).items():
+        if value is None:
+            result[key] = ''
+        elif isinstance(value, str):
+            result[key] = value
+        else:
+            result[key] = json.dumps(value, ensure_ascii=False)
+    return result
+
+
+# Layout variables the bundled reply template expects on every write.
+TEMPLATE_CARD_LAYOUT = {'config': {'autoLayout': True}, 'autoLayout': 'true'}
+
+
 class DingTalkClient:
     _MAX_INBOUND_TASKS = 100
 
@@ -94,6 +112,7 @@ class DingTalkClient:
         markdown_card: bool,
         logger: None,
         card_action_callback: Optional[Callable[[dict], Awaitable[None]]] = None,
+        card_template_id: str = '',
     ):
         """初始化 WebSocket 连接并自动启动"""
         self.credential = dingtalk_stream.Credential(client_id, client_secret)
@@ -119,6 +138,8 @@ class DingTalkClient:
         self.robot_code = (robot_code or '').strip() or client_id
         self.access_token_expiry_time = ''
         self.markdown_card = markdown_card
+        # Optional self-built template for ordinary reply cards; empty uses A2UI.
+        self.card_template_id = (card_template_id or '').strip()
         self.logger = logger
         # Attachment uploads still use the legacy oapi.dingtalk.com token.
         # The v1.0 application token does not work for that auth domain.
@@ -794,35 +815,73 @@ class DingTalkClient:
     ):
         """Create + deliver the streaming chat card for a chatbot reply.
 
-        Returns ``(card state, out_track_id)`` for subsequent A2UI updates.
+        Returns ``(card state, out_track_id)`` for subsequent updates.
         """
         is_group = str(incoming_message.conversation_type) == '2'
+        query = '...'
+        if getattr(incoming_message, 'message_type', None) == 'text':
+            texts = incoming_message.get_text_list() or []
+            query = texts[0] if texts else '...'
         return await self.create_and_card_for_target(
             'group' if is_group else 'person',
             incoming_message.conversation_id if is_group else incoming_message.sender_staff_id,
+            query=query,
         )
 
-    async def create_and_card_for_target(self, target_type: str, target_id: str):
+    async def create_and_card_for_target(self, target_type: str, target_id: str, query: str = ''):
         """Create a streaming card when the reply has no original chat message."""
         if target_type not in {'group', 'person'} or not target_id:
             raise ValueError('DingTalk streaming card requires a group or person target')
         out_track_id = uuid.uuid4().hex
-        surface_id = f'langbot-{out_track_id}'
         is_group = target_type == 'group'
+
+        template_id = getattr(self, 'card_template_id', '')
+        if template_id:
+            try:
+                await self.create_and_deliver_card(
+                    card_template_id=template_id,
+                    out_track_id=out_track_id,
+                    open_space_id=(
+                        f'dtv1.card//IM_GROUP.{target_id}' if is_group else f'dtv1.card//IM_ROBOT.{target_id}'
+                    ),
+                    is_group=is_group,
+                    card_param_map={**TEMPLATE_CARD_LAYOUT, **self._template_card_fields('', '1'), 'query': query},
+                )
+                return {'template': True}, out_track_id
+            except Exception as exc:
+                # A wrong or unpublished template must not cost the user the reply.
+                if self.logger:
+                    await self.logger.error(
+                        f'DingTalk card template {template_id} could not be used, '
+                        f'falling back to the built-in card: {exc}'
+                    )
+                out_track_id = uuid.uuid4().hex
+
+        surface_id = f'langbot-{out_track_id}'
         open_space_id = f'dtv1.card//im_group.{target_id}' if is_group else f'dtv1.card//im_robot.{target_id}'
 
         await self.create_and_deliver_ai_card(
             out_track_id=out_track_id,
             open_space_id=open_space_id,
             is_group=is_group,
-            a2ui_messages=create_text_card_messages(surface_id),
+            # Shown until the first text replaces it; an A2UI card has no loading state of its own.
+            a2ui_messages=create_text_card_messages(surface_id, t('Generating reply…')),
             flow_status='PROCESSING',
             summary='LangBot is replying',
         )
         return {'surface_id': surface_id}, out_track_id
 
     async def send_card_message(self, card_instance, card_instance_id: str, content: str, is_final: bool):
-        """Replace the streamed Markdown content on an A2UI card."""
+        """Replace the streamed Markdown content on a reply card."""
+        if isinstance(card_instance, dict) and card_instance.get('template'):
+            await self.update_card_data(
+                out_track_id=card_instance_id,
+                card_param_map={
+                    **TEMPLATE_CARD_LAYOUT,
+                    **self._template_card_fields(content, '3' if is_final else '2'),
+                },
+            )
+            return
         surface_id = (
             str(card_instance.get('surface_id') or '') if isinstance(card_instance, dict) else ''
         ) or f'langbot-{card_instance_id}'
@@ -831,6 +890,98 @@ class DingTalkClient:
             a2ui_messages=update_text_card_messages(surface_id, visible_think_markers(content)),
             flow_status='FINISH' if is_final else 'PROCESSING',
         )
+
+    @staticmethod
+    def _template_card_fields(content: str, flow_status: str) -> dict:
+        """Variables a self-built reply template can bind.
+
+        ``content`` carries the whole reply with visible think markers;
+        ``reasoning`` / ``answer`` / ``hasReasoning`` split it for templates
+        that show them separately. ``flowStatus`` is 1 (waiting), 2 (replying)
+        or 3 (finished).
+        """
+        fields = card_text_fields(content)
+        fields['content'] = visible_think_markers(content)
+        fields['flowStatus'] = flow_status
+        fields['brand'] = ''
+        return fields
+
+    async def create_and_deliver_card(
+        self,
+        *,
+        card_template_id: str,
+        out_track_id: str,
+        open_space_id: str,
+        is_group: bool,
+        card_param_map: Optional[dict] = None,
+    ) -> None:
+        """Create and deliver a card from a DingTalk card platform template."""
+        if not await self.check_access_token():
+            await self.get_access_token()
+
+        body: dict = {
+            'cardTemplateId': card_template_id,
+            'outTrackId': out_track_id,
+            'cardData': {'cardParamMap': _stringify_card_param_map(card_param_map)},
+            'callbackType': 'STREAM',
+            'openSpaceId': open_space_id,
+            'imGroupOpenSpaceModel': {'supportForward': True},
+            'imRobotOpenSpaceModel': {'supportForward': True},
+        }
+        if is_group:
+            body['imGroupOpenDeliverModel'] = {'robotCode': self.robot_code or self.key}
+        else:
+            body['imRobotOpenDeliverModel'] = {'spaceType': 'IM_ROBOT'}
+
+        url = f'{DINGTALK_OPENAPI_BASE}/v1.0/card/instances/createAndDeliver'
+        headers = {
+            'x-acs-dingtalk-access-token': self.access_token,
+            'Content-Type': 'application/json',
+        }
+        try:
+            async with self._http_client_context() as client:
+                response = await client.post(url, headers=headers, json=body, timeout=30.0)
+            self._check_template_card_result(response)
+        except Exception as exc:
+            error = RuntimeError(f'DingTalk template card creation failed: {exc}')
+            _stdout_logger.error('%s', error)
+            raise error from exc
+        _stdout_logger.info('DingTalk template card created: outTrackId=%s', out_track_id)
+
+    async def update_card_data(self, *, out_track_id: str, card_param_map: Optional[dict] = None) -> None:
+        """Replace the variables of a template card instance."""
+        if not await self.check_access_token():
+            await self.get_access_token()
+
+        body = {
+            'outTrackId': out_track_id,
+            'cardData': {'cardParamMap': _stringify_card_param_map(card_param_map)},
+        }
+        url = f'{DINGTALK_OPENAPI_BASE}/v1.0/card/instances'
+        headers = {
+            'x-acs-dingtalk-access-token': self.access_token,
+            'Content-Type': 'application/json',
+        }
+        try:
+            async with self._http_client_context() as client:
+                response = await client.put(url, headers=headers, json=body, timeout=30.0)
+            self._check_template_card_result(response)
+        except Exception as exc:
+            error = RuntimeError(f'DingTalk template card update failed: {exc}')
+            _stdout_logger.error('%s', error)
+            raise error from exc
+
+    @staticmethod
+    def _check_template_card_result(response) -> None:
+        try:
+            data = response.json()
+        except Exception:
+            data = {}
+        data = data if isinstance(data, dict) else {}
+        if response.status_code != 200 or data.get('code') or data.get('success') is False:
+            raise RuntimeError(
+                f'HTTP {response.status_code}, code={data.get("code", "unknown")}: {data.get("message", data)}'
+            )
 
     @staticmethod
     def _check_ai_card_result(response) -> dict:

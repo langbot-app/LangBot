@@ -17,6 +17,7 @@
   "Enable a vector database in the instance configuration first": "Сначала включите векторную базу данных в настройках экземпляра.",
   "Vector storage is disabled. Enable a vector database or leave the embedding model empty.": "Векторное хранилище отключено. Включите векторную базу данных или оставьте поле модели эмбеддингов пустым.",
   "LangBot push test": "Проверка отправки LangBot",
+  "Generating reply…": "Генерируется ответ…",
   "Regenerating reply": "Ответ генерируется заново",
   "Last turn removed": "Последний обмен удалён",
   "Switched to {model} for this session": "Для текущего сеанса выбрана модель {model}",
@@ -241,5 +242,13 @@
   "Resumed {count} reminder(s)": "Возобновлено напоминаний: {count}",
   "You can only manage reminders you set yourself": "Вы можете управлять только своими напоминаниями",
   "No such reminder in this chat": "В этом чате нет такого напоминания",
-  "Usage: {command} [list | cancel <id|all> | off | on]": "Использование: {command} [list | cancel <id|all> | off | on]"
+  "Usage: {command} [list | cancel <id|all> | off | on]": "Использование: {command} [list | cancel <id|all> | off | on]",
+  "[LangBot] Plugins in {workspace} were unloaded due to inactivity": "[LangBot] Плагины в {workspace} выгружены из-за неактивности",
+  "Your Workspace is inactive": "Ваше рабочее пространство неактивно",
+  "Bots in Workspace “{workspace}” have not received a message for {days} day(s) in a row, so its plugins were stopped and unloaded. Bots that depend on them cannot work until you reinstall the plugins. Settings and data are kept.": "Боты рабочего пространства «{workspace}» не получали сообщений {days} дн. подряд, поэтому его плагины были остановлены и выгружены. Зависящие от них боты не будут работать, пока вы не переустановите плагины. Настройки и данные сохранены.",
+  "Unloaded plugins": "Выгруженные плагины",
+  "Reinstall plugins": "Переустановить плагины",
+  "Want to remove this limit? Subscribe to Plus and idle plugins are no longer unloaded.": "Хотите снять это ограничение? Оформите подписку Plus, и плагины больше не будут выгружаться при простое.",
+  "Subscribe to Plus": "Оформить Plus",
+  "Sent by LangBot Cloud because you own this Workspace.": "Отправлено LangBot Cloud, так как вы владелец этого рабочего пространства."
 }

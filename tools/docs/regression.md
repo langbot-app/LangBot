@@ -760,7 +760,7 @@ The workload-only and OpenSandbox-only modes keep their narrower scope.
 | --- | --- |
 | [Public journeys](../../tests/daily/test_public_journeys.py) | Chromium revokes one of two integrations against Core. Reload the active list and verify both status records through the API. Copy a pipeline with a non-default prefix, edit the copy, restore it and verify the original throughout. Compare private, shared group and per-member sessions over both synchronous and callback delivery. Match signed callbacks to accepted IDs and verify the public history of both bots. Shared history can use a group context while monitoring retains each sender. |
 | [PostgreSQL](../../.github/workflows/test-migrations.yml) | Exercise media writes against ORM and released schemas, both configuration migrations and URL updates. Hold a real row lock, interrupt the refresh, verify the old URL is visible, then retry. SQLite-only writer tests remain on SQLite. |
-| [Valkey](../../tests/integration/vector/test_valkey_search.py) | Exercise vector, text and hybrid queries, filters, pagination and deletion with the Search module in a disposable service. Missing client, module or server fails the JUnit gate. |
+| [Valkey](../../tests/integration/vector/test_valkey_search.py) | Exercise vector, text and hybrid queries, filters, pagination and deletion on an isolated Docker network. Only a failed GHCR pull can fall back to public ECR, using the same pinned bundle digest. Missing Search, server errors or skipped tests fail the job. |
 | [External Runners](../../.github/workflows/external-runner-protocol.yml) | For Dify, Coze and n8n compare fresh and prior turns in private and shared groups, plus per-member isolation. Verify the simulated provider request and the final recipient and content. Track Core greenlet switches while collecting branch evidence. |
 | [Daily journeys](../../.github/workflows/daily-journeys.yml) | Two schedulers act on a shared SQLite task. Match provider receipts to recovery, cancellation, lost acknowledgement and a safe retry. Exercise retry boundaries, cancellation, pause, exhausted attempts and an edited target. Migrate populated revision 0066 data and check the first turn and scoped state. Exercise Telegram through both adapters with a local Bot API peer. Replace a document in an installed LangRAG pipeline and check both a reversed ranking and malformed-reranker fallback against the updated answer and recorded input. |
 | Historical regressions | On scheduled runs the [JUnit check](../../scripts/gates/check_regression_history.py) requires the mapped cases for 16 reports in the existing Core, browser, Runner, LocalAgent and external protocol jobs. Each case must occur once and pass. This checks execution. Separate negative controls below measure detection. |
@@ -834,7 +834,7 @@ the account forms themselves.
 | Feature | What the result proves |
 | --- | --- |
 | Workspace | A revoked invitation stays closed after a clean restart. A viewer registers and signs in through a second browser. Role changes affect the editor and an authorized edit is visible to the owner. |
-| Chat media | Concurrent uploads with the same filename retain distinct bytes. Removed attachments stay absent and a pending image survives a Core restart in the open editor. For a document and a voice note, compare the selected bytes to the digest computed by the installed Runner, then verify browser history after reload. |
+| Chat media | Read history with the dialog ID observed on the WebSocket. Two tabs on the same pipeline keep distinct bytes and history for identically named files. A second account cannot read the first account's dialog. Removed attachments stay absent and a pending image survives a Core restart. For a document and a voice note, compare the chosen bytes to the installed Runner's digest and verify history after reload. |
 | Bots | Verify delivery after changing a binding and restarting, the effect of blocking and unblocking a conversation, event deduplication, admin commands and monitoring records for concurrent chats. |
 | Console | Check login, independent copies, draft isolation and retry after offline or interrupted writes. Two open sessions send again after Core restarts. |
 | Schedules and workflows | Exercise pause, edit, resume and manual trigger. Compare recipient, text and number of accepted callbacks at a signed loopback peer. Check the saved graph through both the editor and a second HTTP Bot. |
@@ -868,9 +868,9 @@ uploaded. Keep raw browser reports, test data and account state private.
 
 A restart replaces Core, retaining its data directory and the separate
 Runtime. Each replacement must produce a new PID and a fresh Runner reply.
-The workspace case requires a normal exit. Other restarts record any forced
-termination after a bounded grace period. The console also kills Core explicitly
-and holds it down until a save has failed. These cases leave the host and
+Every normal restart requires exit code zero within its existing grace period.
+Only the console's explicit crash exercise expects a forced termination.
+It holds Core down until a save has failed. These cases leave the host and
 Runtime running. They do not establish whole-host recovery, paid model quality,
 or live messaging-platform compatibility.
 

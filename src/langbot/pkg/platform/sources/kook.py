@@ -4,6 +4,7 @@ import typing
 import asyncio
 import json
 import base64
+import time
 import zlib
 import traceback
 
@@ -634,10 +635,6 @@ class KookAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
 
     async def run_async(self):
         """Start the KOOK adapter"""
-        # Debug: Track run_async
-        with open('/tmp/kook_adapter_run.txt', 'w') as f:
-            f.write(f'KOOK adapter run_async called at {time.time()}\n')
-
         self.running = True
 
         try:

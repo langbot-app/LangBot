@@ -17,6 +17,7 @@
   "Enable a vector database in the instance configuration first": "Primero activa una base de datos vectorial en la configuración de la instancia.",
   "Vector storage is disabled. Enable a vector database or leave the embedding model empty.": "El almacenamiento vectorial está desactivado. Activa una base de datos vectorial o deja vacío el modelo de embeddings.",
   "LangBot push test": "Prueba de envío de LangBot",
+  "Generating reply…": "Generando la respuesta…",
   "Regenerating reply": "Regenerando la respuesta",
   "Last turn removed": "Se eliminó el último turno",
   "Switched to {model} for this session": "Se cambió a {model} solo para esta sesión",
@@ -241,5 +242,13 @@
   "Resumed {count} reminder(s)": "Recordatorios reanudados: {count}",
   "You can only manage reminders you set yourself": "Solo puedes gestionar los recordatorios que creaste",
   "No such reminder in this chat": "No existe ese recordatorio en este chat",
-  "Usage: {command} [list | cancel <id|all> | off | on]": "Uso: {command} [list | cancel <id|all> | off | on]"
+  "Usage: {command} [list | cancel <id|all> | off | on]": "Uso: {command} [list | cancel <id|all> | off | on]",
+  "[LangBot] Plugins in {workspace} were unloaded due to inactivity": "[LangBot] Los plugins de {workspace} se desinstalaron por inactividad",
+  "Your Workspace is inactive": "Tu espacio de trabajo está inactivo",
+  "Bots in Workspace “{workspace}” have not received a message for {days} day(s) in a row, so its plugins were stopped and unloaded. Bots that depend on them cannot work until you reinstall the plugins. Settings and data are kept.": "Los bots del espacio de trabajo «{workspace}» no han recibido mensajes durante {days} día(s) seguidos, por lo que sus plugins se detuvieron y desinstalaron. Los bots que dependen de ellos no funcionarán hasta que reinstales los plugins. La configuración y los datos se conservan.",
+  "Unloaded plugins": "Plugins desinstalados",
+  "Reinstall plugins": "Reinstalar plugins",
+  "Want to remove this limit? Subscribe to Plus and idle plugins are no longer unloaded.": "¿Quieres eliminar este límite? Suscríbete a Plus y los plugins inactivos ya no se desinstalarán.",
+  "Subscribe to Plus": "Suscribirse a Plus",
+  "Sent by LangBot Cloud because you own this Workspace.": "Enviado por LangBot Cloud porque eres propietario de este espacio de trabajo."
 }

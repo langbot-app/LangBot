@@ -17,7 +17,8 @@ from langbot.pkg.entity.persistence.plugin import PluginSetting
 from langbot.pkg.entity.persistence.user import User
 from langbot.pkg.entity.persistence.metadata import WorkspaceMetadata
 from langbot.pkg.persistence.plugin_idle import touch
-from langbot.pkg.entity.persistence.workspace import Workspace, WorkspaceMessageUsageDaily
+from langbot.pkg.entity.persistence.workspace import Workspace, WorkspaceMembership, WorkspaceMessageUsageDaily
+from langbot.pkg.notification.email import EmailSendResult, EmailService
 from langbot.pkg.plugin import tombstone
 from langbot.pkg.operation_trace.service import WorkspaceSettingsService
 
@@ -40,6 +41,7 @@ async def idle_workspace(tmp_path, mode='oss', postgres=False):
         User,
         WorkspaceMetadata,
         Workspace,
+        WorkspaceMembership,
         WorkspaceMessageUsageDaily,
         PluginSetting,
         MCPServer,
@@ -104,6 +106,11 @@ async def idle_workspace(tmp_path, mode='oss', postgres=False):
     try:
         yield app, execution, sessions, limits, old
     finally:
+        if postgres:  # Cases share one disposable database.
+            async with engine.begin() as connection:
+                await connection.run_sync(
+                    lambda conn: Base.metadata.drop_all(conn, tables=[model.__table__ for model in tables])
+                )
         await engine.dispose()
 
 
@@ -378,3 +385,131 @@ async def test_sweep_loop_records_last_sweep(monkeypatch):
     assert last['workspaces_scanned'] == 3 and last['workspaces_hit'] == 1 and last['installations'] == 2
     assert last['failures'] == 1 and last['tombstoned_installations'] == 3 and last['workspaces_with_tombstones'] == 2
     assert last['dry_run'] is False and last['duration_ms'] >= 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('postgres', [False, True])
+async def test_idle_unload_emails_the_owner_once_per_idle_period(tmp_path, monkeypatch, postgres):
+    sent = []
+    outcome = {'status': 'failed'}
+
+    async def send(self, *, to, subject, text, html, purpose='email'):
+        sent.append((to, subject, text, html))
+        return EmailSendResult(status=outcome['status'], provider='resend')
+
+    monkeypatch.setattr(EmailService, 'capability', lambda self: {'enabled': True, 'provider': 'resend'})
+    monkeypatch.setattr(EmailService, 'send', send)
+    async with idle_workspace(tmp_path, 'cloud', postgres) as (app, execution, sessions, limits, old):
+        scope = execution.workspace_uuid
+        app.logger = SimpleNamespace(warning=lambda *args: pytest.fail(str(args)))
+        app.plugin_connector._execution_from_binding = lambda binding: binding
+        app.deployment.instance_uuid = 'instance'
+        languages = AsyncMock(return_value={'owner': 'zh_Hans'})
+        app.cloud_owner_languages = SimpleNamespace(fetch_owner_languages=languages)
+        app.workspace_service = SimpleNamespace(get_workspace=AsyncMock(return_value=SimpleNamespace(name='Shop <1>')))
+        app.instance_config.data['workspace'] = {'invitations': {'public_web_url': 'https://cloud.example'}}
+        async with sessions.begin() as session:
+            for account, role in (('owner', 'owner'), ('member', 'developer')):
+                email = f'{account}@example.com'
+                session.add(User(uuid=account, user=email, normalized_email=email, password=''))
+                await session.flush()
+                session.add(
+                    WorkspaceMembership(
+                        uuid=f'm-{account}', workspace_uuid=scope, account_uuid=account, role=role, status='active'
+                    )
+                )
+
+        async def sweep(dry_run=False):
+            await tombstone._sweep_and_count(app, execution, dry_run=dry_run)
+
+        # Paid plans have no idle limit, and a dry run changes nothing.
+        await sweep()
+        limits['plugins.idle_tombstone_days'] = 3
+        await sweep(dry_run=True)
+        assert sent == []
+
+        # A failed delivery is retried by the next sweep; a delivered one is not repeated.
+        await sweep()
+        assert len(sent) == 1
+        # Never guess the language: an unreachable Space defers the email.
+        languages.side_effect = RuntimeError('space down')
+        app.logger = SimpleNamespace(warning=lambda *args: None)
+        await sweep()
+        assert len(sent) == 1
+        languages.side_effect = None
+        outcome['status'] = 'sent'
+        await asyncio.gather(sweep(), sweep()) if postgres else await sweep()
+        await sweep()
+        assert len(sent) == 2
+        languages.assert_awaited_with('instance', scope)
+        to, subject, text, html = sent[-1]
+        assert to == ['owner@example.com']
+        assert subject == '[LangBot] 工作区「Shop <1>」不活跃，插件已卸载' and 'Plugins' not in text
+        assert f'https://cloud.example/home/extensions?workspace={scope}' in text
+        assert f'step=subscription&workspace={scope}' in text and '连续 3 天' in text
+        assert 'Shop &lt;1&gt;' in html and 'Shop <1>' not in html
+
+        # A plugin installed in the same idle period is unloaded without another email.
+        async with sessions.begin() as session:
+            session.add(
+                PluginSetting(workspace_uuid=scope, plugin_author='test', plugin_name='late', config={}, created_at=old)
+            )
+        await sweep()
+        assert await tombstone.tombstoned_count(app, scope) == 3
+        assert len(sent) == 2
+
+        # Restoring starts a new period, which gets its own email.
+        limits['plugins.max'] = 5
+        await tombstone.restore(app, execution)
+        await sweep()
+        assert len(sent) == 2
+        real_policy = tombstone.policy
+
+        async def expired(ap, workspace_uuid, workspace, uow):
+            days, active, _ = await real_policy(ap, workspace_uuid, workspace, uow)
+            return days, active, active
+
+        monkeypatch.setattr(tombstone, 'policy', expired)
+        languages.return_value = {'owner': 'ja_JP'}
+        outcome['status'] = 'failed'
+        await sweep()
+        assert len(sent) == 3 and sent[-1][1].startswith('[LangBot] Shop <1> のプラグイン')
+
+        # An upgrade before the retry cancels the queued email.
+        monkeypatch.setattr(tombstone, 'policy', AsyncMock(return_value=None))
+        await sweep()
+        monkeypatch.setattr(tombstone, 'policy', expired)
+        await sweep()
+        assert len(sent) == 3
+
+        # An undeliverable email is dropped once the retry window has passed.
+        stale = (datetime.datetime.now(datetime.UTC).replace(tzinfo=None) - datetime.timedelta(hours=25)).isoformat()
+        async with sessions.begin() as session:
+            await session.execute(
+                sa.update(WorkspaceMetadata)
+                .where(WorkspaceMetadata.key == 'plugins.idle.email')
+                .values(value=f'pending:{stale}')
+            )
+        await sweep()
+        await sweep()
+        assert len(sent) == 3
+
+
+@pytest.mark.asyncio
+async def test_self_hosted_idle_unload_queues_no_email(tmp_path):
+    async with idle_workspace(tmp_path, 'oss') as (app, execution, sessions, _, _):
+        app.plugin_connector._execution_from_binding = lambda binding: binding
+        assert await tombstone._sweep_and_count(app, execution, dry_run=False) == (2, 2)
+        async with sessions.begin() as session:
+            keys = (await session.scalars(sa.select(WorkspaceMetadata.key))).all()
+        assert 'plugins.idle.email' not in keys
+
+
+def test_idle_email_uses_the_configured_workspace_language():
+    from langbot.pkg.cloud.idle_notice import render_idle_notice_email
+
+    subject, text, html = render_idle_notice_email(
+        workspace='客服', plugins=2, days=3, language='zh_Hans', restore_url=None, upgrade_url=None
+    )
+    assert subject == '[LangBot] 工作区「客服」不活跃，插件已卸载'
+    assert '订阅 Plus' in text and 'Plugins' not in text and '<a ' not in html

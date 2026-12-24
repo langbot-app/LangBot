@@ -3490,6 +3490,13 @@ const viVN = {
       stepConfirm: 'Xác nhận tải lên',
       stepResult: 'Kết quả tải lên',
       startUpload: 'Bắt đầu tải lên',
+      loadFailedHint:
+        'Không thể lấy cấu hình tải plugin lên. Hãy kiểm tra kết nối với backend.',
+      localePreview: 'Xem trước theo ngôn ngữ',
+      localePreviewHint: 'Chọn ngôn ngữ bên dưới để xem trước',
+      uploadProgress: 'Tiến trình tải lên',
+      syncingHint: 'Đang đồng bộ với chợ tiện ích mở rộng. Vui lòng chờ...',
+      uploadErrorHint: 'Đã xảy ra lỗi khi tải lên. Hãy kiểm tra rồi thử lại.',
       uploadingTitle: 'Đang tải lên chợ tiện ích...',
       uploadingDesc:
         'Đang đóng gói tệp plugin cục bộ, kiểm tra manifest và đồng bộ với LangBot Space...',

@@ -192,26 +192,57 @@ jobs:
     name: Valkey vector and text search
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    container: python:3.14-bookworm
-    services:
-      valkey:
-        image: public.ecr.aws/valkey/valkey-bundle:9.1.0
-        options: >-
-          --health-cmd="valkey-cli ping"
-          --health-interval=5s
-          --health-timeout=5s
-          --health-retries=10
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
       - uses: astral-sh/setup-uv@v4
       - name: Install the locked Search client
         run: uv sync --frozen --dev --extra valkey --python 3.14
-      - name: Verify real indexes, filters, pagination and deletion
-        env:
-          TEST_VALKEY_URL: valkey://valkey:6379/0
+      # A services: pull failure aborts the job before any recovery step can run.
+      - name: Pull the pinned Valkey bundle
+        id: bundle
+        shell: bash
         run: |
+          set -euo pipefail
+          # Both upstream registries publish the same multi-architecture manifest.
+          bundle=valkey-bundle:9.1.0@sha256:16004aceeb7a1246e2d1bb85d353e38120eb440951cb7d0c971b6d63fda5b3d7
+          image="ghcr.io/valkey-io/$bundle"
+          if ! timeout 120s docker pull "$image"; then
+            echo "::warning::GHCR pull failed. Trying the identical Valkey bundle on public ECR."
+            image="public.ecr.aws/valkey/$bundle"
+            timeout 120s docker pull "$image"
+          fi
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+      - name: Verify real indexes, filters, pagination and deletion
+        shell: bash
+        env:
+          VALKEY_IMAGE: ${{ steps.bundle.outputs.image }}
+        run: |
+          set -euo pipefail
+          # Keep the server private to this Linux runner, with no published ports.
+          network=$(docker network create --internal "langbot-valkey-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT")
+          server=''
+          cleanup() {
+            local result=$?
+            if [[ -n "$server" ]]; then docker rm -fv "$server" || result=1; fi
+            docker network rm "$network" || result=1
+            exit "$result"
+          }
+          trap cleanup EXIT
+          server=$(docker create --pull never --network "$network" "$VALKEY_IMAGE")
+          docker start "$server"
+          for attempt in {1..10}; do
+            if timeout 5s docker exec "$server" valkey-cli ping | grep -Fxq PONG; then break; fi
+            if [[ "$attempt" == 10 ]]; then docker logs "$server"; exit 1; fi
+            sleep 5
+          done
+          docker exec "$server" valkey-cli INFO modules | grep '^module:name=search,'
+          host=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$server")
+          export TEST_VALKEY_URL="valkey://${host:?Missing Valkey network address}:6379/0"
           uv run --no-sync pytest tests/integration/vector/test_valkey_search.py \
             -q --tb=short -rs -o xfail_strict=true --junitxml=valkey.xml
           python tools/verify_junit.py valkey.xml

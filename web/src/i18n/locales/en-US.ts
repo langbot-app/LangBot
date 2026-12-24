@@ -3505,6 +3505,14 @@ const enUS = {
       stepConfirm: 'Confirm & Upload',
       stepResult: 'Upload Result',
       startUpload: 'Start Upload',
+      loadFailedHint:
+        'Could not read the plugin upload settings. Check the connection to the backend.',
+      localePreview: 'Language preview',
+      localePreviewHint: 'Select a language below to preview it',
+      uploadProgress: 'Upload progress',
+      syncingHint: 'Syncing with the Extension Market. Please wait...',
+      uploadErrorHint:
+        'Something went wrong during the upload. Check and try again.',
       uploadingTitle: 'Uploading to Extension Market...',
       uploadingDesc:
         'Packaging local plugin files, validating manifest, and syncing to LangBot Space...',
