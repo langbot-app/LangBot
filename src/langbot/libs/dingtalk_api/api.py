@@ -23,6 +23,7 @@ from .a2ui import (
 from .thinking import card_text_fields, visible_think_markers
 import httpx
 import traceback
+from langbot.pkg.i18n import t
 from langbot.pkg.utils import httpclient
 from langbot.pkg.utils.outbound_url import assert_safe_outbound_url
 
@@ -863,7 +864,8 @@ class DingTalkClient:
             out_track_id=out_track_id,
             open_space_id=open_space_id,
             is_group=is_group,
-            a2ui_messages=create_text_card_messages(surface_id),
+            # Shown until the first text replaces it; an A2UI card has no loading state of its own.
+            a2ui_messages=create_text_card_messages(surface_id, t('Generating reply…')),
             flow_status='PROCESSING',
             summary='LangBot is replying',
         )

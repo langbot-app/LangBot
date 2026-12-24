@@ -14,6 +14,7 @@ from langbot.libs.dingtalk_api.api import DingTalkClient, is_stream_card_configu
 from langbot.libs.dingtalk_api.dingtalkevent import DingTalkEvent
 import langbot_plugin.api.definition.abstract.platform.adapter as abstract_platform_adapter
 import langbot_plugin.api.definition.abstract.platform.event_logger as abstract_platform_logger
+from langbot.pkg.i18n.adapters import localized_adapter
 from langbot.pkg.platform.adapters.dingtalk.api_impl import DingTalkAPIMixin
 from langbot.pkg.platform.adapters.dingtalk.event_converter import DingTalkEventConverter
 from langbot.pkg.platform.adapters.dingtalk.message_converter import DingTalkMessageConverter
@@ -319,6 +320,7 @@ class DingTalkAdapter(DingTalkAPIMixin, abstract_platform_adapter.AbstractPlatfo
             last_texts.pop(message_id, None)
             await self._send_attachments(message, message_source.source_platform_object.incoming_message)
 
+    @localized_adapter
     async def create_message_card(self, message_id, event):
         while len(self.card_instance_id_dict) >= 1000:
             oldest_id = next(iter(self.card_instance_id_dict))
@@ -330,6 +332,7 @@ class DingTalkAdapter(DingTalkAPIMixin, abstract_platform_adapter.AbstractPlatfo
         self.card_instance_id_dict[message_id] = (card_instance, card_instance_id)
         return True
 
+    @localized_adapter
     async def create_message_card_for_target(self, message_id: str, target_type: str, target_id: str) -> bool:
         card_instance, card_instance_id = await self.bot.create_and_card_for_target(target_type, target_id)
         self.card_instance_id_dict[message_id] = (card_instance, card_instance_id)

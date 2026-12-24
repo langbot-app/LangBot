@@ -17,6 +17,7 @@
   "Enable a vector database in the instance configuration first": "Trước tiên, hãy bật cơ sở dữ liệu vectơ trong cấu hình phiên bản.",
   "Vector storage is disabled. Enable a vector database or leave the embedding model empty.": "Đã tắt lưu trữ vectơ. Hãy bật cơ sở dữ liệu vectơ hoặc để trống mô hình nhúng.",
   "LangBot push test": "Kiểm tra gửi tin LangBot",
+  "Generating reply…": "Đang tạo phản hồi…",
   "Regenerating reply": "Đang tạo lại phản hồi",
   "Last turn removed": "Đã xóa lượt trao đổi cuối",
   "Switched to {model} for this session": "Đã chuyển sang {model} cho phiên này",

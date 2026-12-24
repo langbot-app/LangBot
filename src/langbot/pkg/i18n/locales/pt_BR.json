@@ -17,6 +17,7 @@
   "Enable a vector database in the instance configuration first": "Ative primeiro um banco de dados vetorial na configuração da instância",
   "Vector storage is disabled. Enable a vector database or leave the embedding model empty.": "O armazenamento vetorial está desativado. Ative um banco de dados vetorial ou deixe o modelo de embedding vazio.",
   "LangBot push test": "Teste de envio do LangBot",
+  "Generating reply…": "Gerando a resposta…",
   "Regenerating reply": "Gerando a resposta novamente",
   "Last turn removed": "Última rodada removida",
   "Switched to {model} for this session": "Alterado para {model} nesta sessão",

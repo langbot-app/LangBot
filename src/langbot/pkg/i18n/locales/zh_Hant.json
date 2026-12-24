@@ -17,6 +17,7 @@
   "Enable a vector database in the instance configuration first": "請先在執行個體設定中啟用向量資料庫。",
   "Vector storage is disabled. Enable a vector database or leave the embedding model empty.": "已停用向量儲存。請啟用向量資料庫，或將嵌入模型留空。",
   "LangBot push test": "LangBot 推送測試",
+  "Generating reply…": "正在產生回覆…",
   "Regenerating reply": "正在重新產生回覆",
   "Last turn removed": "已刪除最後一輪問答",
   "Switched to {model} for this session": "已切換為 {model}（僅限目前對話）",

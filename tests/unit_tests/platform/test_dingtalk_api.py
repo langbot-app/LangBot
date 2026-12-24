@@ -9,6 +9,7 @@ import pytest
 
 from langbot.libs.dingtalk_api.a2ui import create_text_card_messages, update_text_card_messages
 from langbot.libs.dingtalk_api.api import DingTalkClient
+from langbot.pkg.i18n import language_scope
 
 
 def _client(http_client):
@@ -396,3 +397,21 @@ async def test_reply_card_passes_the_user_text_as_template_query():
     await client.create_and_card(incoming)
 
     client.create_and_card_for_target.assert_awaited_once_with('group', 'cid-1', query='what is LangBot')
+
+
+@pytest.mark.asyncio
+async def test_builtin_card_shows_a_localized_waiting_hint_until_text_arrives():
+    client = _client(None)
+    client.create_and_deliver_ai_card = AsyncMock(return_value={})
+    client.update_ai_card = AsyncMock(return_value={})
+
+    with language_scope('zh_Hans'):
+        card, track_id = await client.create_and_card_for_target('person', 'staff-1')
+
+    messages = client.create_and_deliver_ai_card.await_args.kwargs['a2ui_messages']
+    assert messages[1]['updateDataModel']['value'] == {'content': '正在生成回复…'}
+
+    # Every update replaces the hint, including an empty final.
+    await client.send_card_message(card, track_id, '', True)
+    update = client.update_ai_card.await_args.kwargs['a2ui_messages'][0]['updateDataModel']
+    assert (update['path'], update['value']) == ('/content', '')

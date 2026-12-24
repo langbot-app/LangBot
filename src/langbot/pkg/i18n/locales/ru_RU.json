@@ -17,6 +17,7 @@
   "Enable a vector database in the instance configuration first": "Сначала включите векторную базу данных в настройках экземпляра.",
   "Vector storage is disabled. Enable a vector database or leave the embedding model empty.": "Векторное хранилище отключено. Включите векторную базу данных или оставьте поле модели эмбеддингов пустым.",
   "LangBot push test": "Проверка отправки LangBot",
+  "Generating reply…": "Генерируется ответ…",
   "Regenerating reply": "Ответ генерируется заново",
   "Last turn removed": "Последний обмен удалён",
   "Switched to {model} for this session": "Для текущего сеанса выбрана модель {model}",
