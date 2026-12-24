@@ -23,6 +23,13 @@ from langbot.pkg.cloud.directory import (
     DirectoryWorkspace,
 )
 from langbot.pkg.cloud.directory_projection import DirectoryProjectionService
+from langbot.pkg.cloud.workspace_defaults import initialize_owner_timezone
+from langbot.pkg.i18n.workspace import (
+    get_workspace_language,
+    get_workspace_timezone_setting,
+    set_workspace_language,
+    set_workspace_timezone,
+)
 from langbot.pkg.entity.persistence.base import Base
 from langbot.pkg.entity.persistence.cloud_directory import DirectoryProjectionInbox, DirectoryProjectionState
 from langbot.pkg.entity.persistence.user import User
@@ -53,6 +60,9 @@ class _Persistence:
             self.engine,
             scope=PersistenceScope.directory(instance_uuid),
         )
+
+    def tenant_uow(self, workspace_uuid: str) -> TenantUnitOfWork:
+        return TenantUnitOfWork(self.engine, scope=PersistenceScope.workspace(workspace_uuid))
 
     def get_db_engine(self):
         return self.engine
@@ -116,6 +126,7 @@ async def projection_context(tmp_path):
         await connection.run_sync(Base.metadata.create_all)
     application = SimpleNamespace(
         persistence_mgr=_Persistence(engine),
+        cloud_owner_languages=None,
         logger=logging.getLogger('test-directory-projection'),
     )
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
@@ -182,6 +193,99 @@ def _delta(
         generated_at=datetime.datetime(2026, 7, 24, 12, 30, tzinfo=datetime.UTC),
         workspaces=[_workspace(revision=2)] if workspaces is None else workspaces,
     )
+
+
+@pytest.mark.parametrize('entry', ['snapshot', 'targeted', 'event'])
+async def test_first_activation_seeds_only_the_initial_owners_settings(projection_context, entry):
+    ap, _ = projection_context
+    pending = []
+    ap.task_mgr = SimpleNamespace(create_task=lambda coro, **_: pending.append(coro))
+    fetch = AsyncMock(return_value={ACCOUNT_UUID: 'zh_Hans', 'other': 'es_ES'})
+    ap.cloud_owner_languages = SimpleNamespace(fetch_owner_languages=fetch)
+    workspace = _workspace(revision=2, role='owner')
+    initial = {'snapshot': [workspace], 'targeted': [], 'event': [_workspace(status='provisioning', role='owner')]}
+    service = DirectoryProjectionService(
+        ap, _Provider([_snapshot(1, workspaces=initial[entry])], deltas=[_delta(workspaces=[workspace])]), INSTANCE_UUID
+    )
+    await service.initialize()
+    if entry == 'targeted':
+        await service.reconcile_workspaces((WORKSPACE_UUID,))
+    elif entry == 'event':
+        event = DirectoryEvent(
+            cursor=2,
+            uuid='20000000-0000-4000-8000-000000000002',
+            aggregate_uuid=WORKSPACE_UUID,
+            event_type='directory.changed',
+            revision=2,
+            payload={'workspace_uuid': WORKSPACE_UUID, 'directory_revision': 2},
+            created_at=datetime.datetime.now(datetime.UTC),
+        )
+        await service.apply_delta(
+            _delta(workspaces=[workspace]),
+            DirectoryEventBatch(
+                instance_uuid=INSTANCE_UUID, after_cursor=1, cursor=2, high_water_cursor=2, events=[event]
+            ),
+        )
+    assert len(pending) == 1
+    fetch.assert_not_awaited()
+    access = SimpleNamespace(workspace=workspace, membership=_member(role='viewer'))
+    await initialize_owner_timezone(ap, access, 'Asia/Tokyo')
+    access.membership = _member(role='owner').model_copy(update={'account_uuid': 'other'})
+    await initialize_owner_timezone(ap, access, 'Europe/Madrid')
+    assert await get_workspace_timezone_setting(ap, WORKSPACE_UUID, refresh=True) is None
+    access.membership = _member(role='owner')
+    if entry == 'targeted':
+        await set_workspace_language(ap, WORKSPACE_UUID, 'en_US')
+        await set_workspace_timezone(ap, WORKSPACE_UUID, 'UTC')
+    await initialize_owner_timezone(ap, access, 'Bad/Zone')
+    await initialize_owner_timezone(ap, access, 'Asia/Shanghai')
+    await pending.pop()
+    fetch.assert_awaited_once_with(INSTANCE_UUID, WORKSPACE_UUID)
+    await service.apply_snapshot(_snapshot(3, workspaces=[workspace]))
+    assert not pending
+    await initialize_owner_timezone(ap, access, 'America/New_York')
+    assert await get_workspace_language(ap, WORKSPACE_UUID) == ('en_US' if entry == 'targeted' else 'zh_Hans')
+    assert await get_workspace_timezone_setting(ap, WORKSPACE_UUID, refresh=True) == (
+        'UTC' if entry == 'targeted' else 'Asia/Shanghai'
+    )
+
+
+async def test_existing_workspace_without_preferences_stays_unconfigured(projection_context):
+    ap, _ = projection_context
+    service = DirectoryProjectionService(ap, _Provider([_snapshot(1)]), INSTANCE_UUID)
+    await service.initialize()
+    ap.cloud_owner_languages = AsyncMock()
+    ap.task_mgr = Mock()
+    workspace = _workspace(revision=2, role='owner')
+    await service.apply_snapshot(_snapshot(2, workspaces=[workspace]))
+    ap.task_mgr.create_task.assert_not_called()
+    access = SimpleNamespace(workspace=workspace, membership=workspace.members[0])
+    await initialize_owner_timezone(ap, access, 'Europe/Madrid')
+    assert await get_workspace_timezone_setting(ap, WORKSPACE_UUID) is None
+    assert await get_workspace_language(ap, WORKSPACE_UUID) == 'en_US'
+
+
+async def test_language_lookup_failure_keeps_timezone_setup_available(projection_context):
+    ap, _ = projection_context
+    ap.cloud_owner_languages = SimpleNamespace(fetch_owner_languages=AsyncMock(side_effect=TimeoutError))
+    ap.task_mgr = Mock()
+    creator = _member(role='admin')
+    owner = creator.model_copy(
+        update={
+            'membership_uuid': SECOND_MEMBERSHIP_UUID,
+            'account_uuid': 'other',
+            'normalized_email': 'other@example.com',
+            'role': 'owner',
+        }
+    )
+    workspace = _workspace().model_copy(update={'members': (creator, owner)})
+    service = DirectoryProjectionService(ap, _Provider([_snapshot(1, workspaces=[workspace])]), INSTANCE_UUID)
+    await service.initialize()
+    await ap.task_mgr.create_task.call_args.args[0]
+    assert await get_workspace_language(ap, WORKSPACE_UUID) == 'en_US'
+    access = SimpleNamespace(workspace=workspace, membership=owner)
+    await initialize_owner_timezone(ap, access, 'Asia/Tokyo')
+    assert await get_workspace_timezone_setting(ap, WORKSPACE_UUID) == 'Asia/Tokyo'
 
 
 async def test_directory_delta_requests_model_catalog_sync_after_commit(projection_context):

@@ -200,6 +200,14 @@ import type {
   ScheduledTaskRun,
 } from '@/app/infra/entities/schedule';
 
+function browserTimezone(): string | undefined {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * 后端服务客户端
  * 负责与后端 API 的所有交互
@@ -2504,7 +2512,7 @@ export class BackendClient extends BaseHttpClient {
   public initUser(user: string, password: string): Promise<object> {
     return this.post(
       '/api/v1/user/init',
-      { user, password },
+      { user, password, timezone: browserTimezone() },
       { skipWorkspace: true },
     );
   }
@@ -3097,6 +3105,7 @@ export class BackendClient extends BaseHttpClient {
         redirect_uri: redirectUri,
         workspace_uuid: workspaceUuid,
         launch_assertion: launchAssertion,
+        timezone: browserTimezone(),
       },
       { skipWorkspace: true } as RequestConfig,
     );
