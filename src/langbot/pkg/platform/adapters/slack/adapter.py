@@ -190,7 +190,9 @@ class SlackAdapter(SlackAPIMixin, abstract_platform_adapter.AbstractPlatformAdap
 
     async def _handle_native_event(self, event: SlackEvent):
         try:
-            self.event_converter.bot_user_id = getattr(self.bot, 'bot_user_id', None) or self.bot_account_id
+            # The client also learns the user ID from events, so mentions match before auth.test has answered.
+            self.bot_account_id = getattr(self.bot, 'bot_user_id', None) or self.bot_account_id
+            self.event_converter.bot_user_id = self.bot_account_id
             raw = event.get('event', {})
             channel = raw.get('channel') or raw.get('item', {}).get('channel', '')
             if (

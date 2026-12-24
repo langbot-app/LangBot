@@ -83,6 +83,8 @@ Quick setup configures the subscriptions and interaction endpoint below. Install
 
 Thread delivery does not imply a bot mention. Unmentioned replies remain available to plugins but do not satisfy the mention-based group response rule in the bot's default message policy.
 
+When a message mentions the bot, the mention is removed from the text before processing, so a command can follow it: send `@YourBot /help` in a channel. Slack keeps messages that start with `/` for its own slash commands.
+
 | Slack event | LangBot event |
 | --- | --- |
 | Direct messages, `app_mention`, replies in this bot's threads | `message.received` |
