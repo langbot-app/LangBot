@@ -1,6 +1,11 @@
 from __future__ import annotations
 
 
+class KnowledgeUploadUnavailable(ValueError):
+    code = 'knowledge_upload_unavailable'
+    status_code = 409
+
+
 class KnowledgeIngestionInProgressError(RuntimeError):
     """A knowledge-base mutation is refused because ingestion is still running.
 

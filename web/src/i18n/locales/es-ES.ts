@@ -4485,6 +4485,17 @@ const esES = {
       supportedFormats: 'PDF, DOCX, TXT, Markdown, HTML, ZIP · Hasta 10 MB',
       uploadSuccess: 'Se ha subido {{name}}',
       uploadError: 'Error al subir el archivo. Inténtalo de nuevo.',
+      langragUnavailable: 'LangRAG no está disponible',
+      langragRecovery:
+        'Comprueba que el complemento LangRAG esté instalado y habilitado en este espacio de trabajo y actualiza la página.',
+      checkFailed: 'No se pudo comprobar el archivo',
+      transferFailed: 'No se pudo subir el archivo',
+      importFailed: 'No se pudo añadir el documento a la base de conocimientos',
+      networkError: 'Comprueba la conexión de red e inténtalo de nuevo.',
+      reportError:
+        'Si el problema persiste, envía el ID de la solicitud al administrador para que revise los registros del servidor.',
+      errorCode: 'Código de error',
+      requestId: 'ID de solicitud',
       checkingFile: 'Comprobando el formato del archivo…',
       singleFileOnly:
         'Sube un archivo a la vez o usa un ZIP para subir varios.',

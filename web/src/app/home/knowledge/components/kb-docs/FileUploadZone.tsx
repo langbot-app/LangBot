@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CloudUpload, FileText, LoaderCircle } from 'lucide-react';
+import { CircleAlert, CloudUpload, FileText, LoaderCircle } from 'lucide-react';
+import CopyableId from '@/components/CopyableId';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import {
   Select,
   SelectContent,
@@ -43,7 +45,12 @@ export default function FileUploadZone({
   const [isDragOver, setIsDragOver] = useState(false);
   const [pending, setPending] = useState<Upload | null>(null);
   const [busy, setBusy] = useState<'checking' | 'uploading' | null>(null);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<{
+    title: string;
+    message: string;
+    code?: string | number;
+    requestId?: string;
+  } | null>(null);
   const active = useRef(true);
 
   useEffect(() => {
@@ -53,24 +60,48 @@ export default function FileUploadZone({
     };
   }, []);
 
-  function fail(cause: unknown) {
-    const error = cause as CustomApiError | null;
+  function rejectFile(message: string) {
+    setError({ title: t('knowledge.documentsTab.checkFailed'), message });
+  }
+
+  function fail(title: string, cause: unknown) {
+    const {
+      code,
+      msg,
+      request_id: requestId,
+    } = (cause ?? {}) as CustomApiError;
     const message =
-      error?.code === 'knowledge_image_too_large'
+      code === 'knowledge_image_too_large'
         ? t('knowledge.documentsTab.imageLimit')
-        : error?.msg || t('knowledge.documentsTab.uploadError');
+        : code === -1 && msg === 'Network Error'
+          ? t('knowledge.documentsTab.networkError')
+          : msg || t('knowledge.documentsTab.uploadError');
     setBusy(null);
-    setError(message);
-    if (!active.current) toast.error(message);
+    setError({
+      title,
+      message,
+      code: code === -1 ? undefined : code,
+      requestId,
+    });
+    if (!active.current) {
+      toast.error(title, {
+        description: [message, code, requestId].filter(Boolean).join(' · '),
+      });
+    }
   }
 
   async function submit({ file, parser }: Upload) {
-    setError('');
+    setError(null);
     setBusy('uploading');
+    let title = t('knowledge.documentsTab.transferFailed');
     try {
-      const result = await httpClient.uploadKnowledgeDocument(
+      const { file_id } = await httpClient.uploadDocumentFile(file, {
+        workspaceUuid,
+      });
+      title = t('knowledge.documentsTab.importFailed');
+      const result = await httpClient.addKnowledgeBaseFile(
         kbId,
-        file,
+        file_id,
         parser === 'builtin' ? undefined : parser,
         workspaceUuid,
       );
@@ -79,12 +110,12 @@ export default function FileUploadZone({
       );
       onUploadSuccess(result.file_uuid, active.current);
     } catch (cause) {
-      fail(cause);
+      fail(title, cause);
     }
   }
 
   async function prepare(file: File) {
-    setError('');
+    setError(null);
     setBusy('checking');
     setPending({ file, options: [], parser: '' });
     try {
@@ -94,7 +125,7 @@ export default function FileUploadZone({
       ) {
         setBusy(null);
         setPending(null);
-        setError(t('knowledge.documentsTab.invalidPdf'));
+        rejectFile(t('knowledge.documentsTab.invalidPdf'));
         return;
       }
       // LangRAG's built-in parser reads DOCX only. A plugin may still handle DOC.
@@ -126,21 +157,42 @@ export default function FileUploadZone({
         setBusy(null);
       }
     } catch (cause) {
-      fail(cause);
+      fail(t('knowledge.documentsTab.checkFailed'), cause);
     }
   }
 
   function select(files: FileList | null) {
     if (!files?.length || pending) return;
     if (files.length > 1) {
-      setError(t('knowledge.documentsTab.singleFileOnly'));
+      rejectFile(t('knowledge.documentsTab.singleFileOnly'));
     } else if (!files[0].size) {
-      setError(t('knowledge.documentsTab.emptyFile'));
+      rejectFile(t('knowledge.documentsTab.emptyFile'));
     } else if (files[0].size > 10 * 1024 * 1024) {
-      setError(t('knowledge.documentsTab.fileSizeExceeded'));
+      rejectFile(t('knowledge.documentsTab.fileSizeExceeded'));
     } else {
       void prepare(files[0]);
     }
+  }
+
+  // A parser can extract text, but cannot replace the knowledge engine that indexes it.
+  if (isLangRAG && !ragEngineCapabilities?.includes('doc_ingestion')) {
+    return (
+      <Alert className="border-destructive/25 bg-destructive/5 [&>svg]:text-destructive">
+        <CircleAlert aria-hidden="true" />
+        <AlertTitle className="line-clamp-none font-semibold">
+          {t('knowledge.documentsTab.langragUnavailable')}
+        </AlertTitle>
+        <AlertDescription className="gap-2">
+          <p>{t('knowledge.documentsTab.langragRecovery')}</p>
+          <Link
+            to="/home/add-extension"
+            className="font-medium text-primary underline underline-offset-4"
+          >
+            {t('sidebar.pluginMarket')}
+          </Link>
+        </AlertDescription>
+      </Alert>
+    );
   }
 
   const unsupported = pending && !busy && !error && !pending.options.length;
@@ -261,9 +313,44 @@ export default function FileUploadZone({
         </div>
       )}
       {error && (
-        <p role="alert" className="text-sm break-words text-destructive">
-          {error}
-        </p>
+        <Alert className="border-destructive/25 bg-destructive/5 [overflow-wrap:anywhere] [&>svg]:text-destructive">
+          <CircleAlert className="text-destructive" aria-hidden="true" />
+          <AlertTitle className="line-clamp-none font-semibold">
+            {error.title}
+          </AlertTitle>
+          <AlertDescription className="min-w-0 gap-1">
+            <p className="max-h-32 overflow-y-auto whitespace-pre-wrap text-foreground/80">
+              {error.message}
+            </p>
+            {error.code === 'internal_error' && error.requestId && (
+              <p>{t('knowledge.documentsTab.reportError')}</p>
+            )}
+            {(error.code != null || error.requestId) && (
+              <dl className="mt-2 grid w-full grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1 border-t border-destructive/15 pt-2 text-xs">
+                {error.code != null && (
+                  <>
+                    <dt>{t('knowledge.documentsTab.errorCode')}</dt>
+                    <dd className="select-all font-mono text-foreground/80">
+                      {error.code}
+                    </dd>
+                  </>
+                )}
+                {error.requestId && (
+                  <>
+                    <dt>{t('knowledge.documentsTab.requestId')}</dt>
+                    <dd>
+                      <CopyableId
+                        className="flex [&>code]:bg-transparent [&>code]:px-0"
+                        value={error.requestId}
+                        label={t('knowledge.documentsTab.requestId')}
+                      />
+                    </dd>
+                  </>
+                )}
+              </dl>
+            )}
+          </AlertDescription>
+        </Alert>
       )}
       {pending && !busy && (
         <div className="flex justify-end gap-2">
@@ -272,7 +359,7 @@ export default function FileUploadZone({
             size="sm"
             onClick={() => {
               setPending(null);
-              setError('');
+              setError(null);
             }}
           >
             {t('knowledge.documentsTab.cancelUpload')}

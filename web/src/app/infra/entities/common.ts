@@ -28,4 +28,5 @@ export interface ComponentManifest {
 export interface CustomApiError {
   code?: string | number;
   msg?: string;
+  request_id?: string;
 }

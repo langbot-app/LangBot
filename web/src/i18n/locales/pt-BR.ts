@@ -4497,6 +4497,18 @@ const ptBR = {
       supportedFormats: 'PDF, DOCX, TXT, Markdown, HTML, ZIP · Até 10 MB',
       uploadSuccess: '{{name}} enviado',
       uploadError: 'Falha no envio. Tente novamente.',
+      langragUnavailable: 'O LangRAG está indisponível',
+      langragRecovery:
+        'Verifique se o plugin LangRAG está instalado e ativado neste espaço de trabalho e atualize a página.',
+      checkFailed: 'Falha ao verificar o arquivo',
+      transferFailed: 'Falha ao enviar o arquivo',
+      importFailed:
+        'Não foi possível adicionar o documento à base de conhecimento',
+      networkError: 'Verifique a conexão de rede e tente novamente.',
+      reportError:
+        'Se o problema persistir, envie o ID da solicitação ao administrador para que ele verifique os logs do servidor.',
+      errorCode: 'Código de erro',
+      requestId: 'ID da solicitação',
       checkingFile: 'Verificando formato do arquivo…',
       singleFileOnly:
         'Envie um arquivo por vez ou use um ZIP para vários arquivos.',

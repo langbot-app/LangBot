@@ -1411,19 +1411,16 @@ export class BackendClient extends BaseHttpClient {
     return response.data;
   }
 
-  public async uploadKnowledgeDocument(
+  public addKnowledgeBaseFile(
     uuid: string,
-    file: File,
+    fileId: string,
     parserPluginId: string | undefined,
     workspaceUuid: string,
   ): Promise<{ task_id: number; file_uuid?: string }> {
-    const config = { workspaceUuid };
-    const filesPath = `/api/v1/knowledge/bases/${encodeURIComponent(uuid)}/files`;
-    const { file_id } = await this.uploadDocumentFile(file, config);
     return this.post(
-      filesPath,
-      { file_id, parser_plugin_id: parserPluginId },
-      config,
+      `/api/v1/knowledge/bases/${encodeURIComponent(uuid)}/files`,
+      { file_id: fileId, parser_plugin_id: parserPluginId },
+      { workspaceUuid },
     );
   }
 

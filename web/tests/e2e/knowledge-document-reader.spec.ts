@@ -38,7 +38,12 @@ const files = [
     created_at: '2025-01-01',
   },
 ];
-async function library(page: Page, viewer = false, mode = 'full_text') {
+async function library(
+  page: Page,
+  viewer = false,
+  mode = 'full_text',
+  capabilities = ['doc_ingestion', 'doc_parsing'],
+) {
   const ws = makeWorkspaceEntry('library-workspace', 'Library', 'local');
   if (viewer) {
     ws.membership.role = 'viewer';
@@ -48,7 +53,7 @@ async function library(page: Page, viewer = false, mode = 'full_text') {
   const engine = {
     plugin_id: 'langbot-team/LangRAG',
     name: { en_US: 'LangRAG' },
-    capabilities: ['doc_ingestion', 'doc_parsing'],
+    capabilities,
     creation_schema: [],
     retrieval_schema: [],
   };
@@ -935,6 +940,26 @@ async function openUpload(page: Page) {
   return input;
 }
 
+test('an unavailable LangRAG engine explains how to restore uploads before file selection', async ({
+  page,
+}) => {
+  await library(page, false, 'legacy', []);
+  await page.goto('/home/knowledge?id=library');
+  await page.getByRole('button', { name: 'Upload', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Upload', exact: true });
+  await expect(dialog.getByRole('alert')).toContainText(
+    'LangRAG is unavailable',
+  );
+  await expect(
+    dialog.getByRole('link', { name: 'Extension Market' }),
+  ).toHaveAttribute('href', '/home/add-extension');
+  await expect(dialog.locator('input[type=file]')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(
+    page.getByRole('heading', { name: 'Departure guide' }),
+  ).toBeVisible();
+});
+
 test('upload checks empty files, PDF headers and DOC support before sending any bytes', async ({
   page,
 }) => {
@@ -976,6 +1001,69 @@ test('upload checks empty files, PDF headers and DOC support before sending any 
   await expect(
     page.getByRole('heading', { name: 'Departure guide' }),
   ).toBeVisible();
+});
+
+test('upload identifies the failing step and replaces diagnostics on retry', async ({
+  page,
+  context,
+}) => {
+  await library(page);
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  let checks = 0;
+  await page.route('**/api/v1/knowledge/parsers**', (route) => {
+    if (++checks === 1) return route.abort();
+    return route.fulfill({ json: { code: 0, data: { parsers: [] } } });
+  });
+  await page.route('**/api/v1/files/documents', (route) =>
+    route.fulfill({ json: { code: 0, data: { file_id: 'upload' } } }),
+  );
+  let attempts = 0;
+  const requestId = '0364c1cc-dd4c-44d7-9b45-d0d561a07e8a';
+  await page.route(basePath + '/files', (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    if (++attempts === 1)
+      return route.fulfill({
+        status: 500,
+        headers: { 'X-Request-Id': requestId },
+        json: { code: 'internal_error', msg: 'Internal server error' },
+      });
+    return route.fulfill({
+      status: 409,
+      json: {
+        code: 'knowledge_vector_index_conflict',
+        msg: 'Index is changing. Retry later.',
+      },
+    });
+  });
+  await page.goto('/home/knowledge?id=library');
+  const input = await openUpload(page);
+  await input.setInputFiles({
+    name: 'Guide.pdf',
+    mimeType: 'application/pdf',
+    buffer: Buffer.from('%PDF-1.4'),
+  });
+  const dialog = page.getByRole('dialog', { name: 'Upload', exact: true });
+  const alert = dialog.getByRole('alert');
+  const retry = dialog.getByRole('button', { name: 'Retry' });
+  await expect(alert).toContainText('File check failed');
+  await expect(alert).toContainText('Check your network connection');
+  await retry.click();
+  await expect(alert).toContainText(
+    'Could not add the document to the knowledge base',
+  );
+  await expect(alert).toContainText('Internal server error');
+  await expect(alert).toContainText('internal_error');
+  await expect(alert).toContainText(requestId);
+  await alert.getByRole('button', { name: 'Copy Request ID' }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    requestId,
+  );
+  await retry.click();
+  await expect(alert).toContainText('Index is changing. Retry later.');
+  await expect(alert).not.toContainText(requestId);
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(input).toBeVisible();
+  await expect(alert).toHaveCount(0);
 });
 
 test('retry opens the exact file without an original even with a duplicate name and timestamp', async ({
@@ -1047,7 +1135,11 @@ test('retry opens the exact file without an original even with a duplicate name 
     buffer: Buffer.from('# Updated handbook'),
   });
   const dialog = page.getByRole('dialog', { name: 'Upload', exact: true });
-  await expect(dialog.getByRole('alert')).toHaveText('Storage unavailable');
+  const alert = dialog.getByRole('alert');
+  await expect(alert).toContainText('File upload failed');
+  await expect(alert).toContainText('Storage unavailable');
+  await expect(alert).toContainText('503');
+  await expect(alert.getByRole('button')).toHaveCount(0);
   await expect(dialog.getByText('Handbook.md', { exact: true })).toBeVisible();
   await dialog.getByRole('button', { name: 'Retry', exact: true }).click();
   await expect(dialog).toHaveCount(0);

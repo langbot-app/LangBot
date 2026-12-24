@@ -58,6 +58,7 @@ def mock_circular_import_chain():
 def fake_knowledge_app():
     """Create FakeApp with knowledge services (module scope for reuse)."""
     app = FakeApp()
+    app.schedule_service = AsyncMock()
 
     app.instance_config.data.update(
         {
@@ -305,6 +306,48 @@ class TestKnowledgeBaseFilesEndpoints:
         assert called.await_args.args[1:] == ('test-kb-uuid', 'test-file-id')
         assert called.await_args.kwargs == {'parser_plugin_id': 'test/parser'}
         assert data['data'] == {'task_id': 17, 'file_uuid': 'test-file-uuid'}
+
+    @pytest.mark.asyncio
+    async def test_upload_errors_preserve_public_reasons_only(self, quart_test_client, fake_knowledge_app, monkeypatch):
+        from zipfile import BadZipFile
+
+        from langbot.pkg.rag.errors import KnowledgeUploadUnavailable
+        from langbot.pkg.rag.knowledge.vector_index import VectorIndexConflict
+        from langbot.pkg.storage.artifacts import ArtifactError
+
+        store = AsyncMock()
+        monkeypatch.setattr(fake_knowledge_app.knowledge_service, 'store_file_with_identity', store)
+        for error, status, code, message in (
+            (KnowledgeUploadUnavailable('Check the engine'), 409, 'knowledge_upload_unavailable', 'Check the engine'),
+            (VectorIndexConflict('Index is changing'), 409, 'knowledge_vector_index_conflict', 'Index is changing'),
+            (
+                ArtifactError('artifact_expired', 'Artifact has expired', 410),
+                410,
+                'artifact_expired',
+                'Artifact has expired',
+            ),
+            (
+                BadZipFile('private path'),
+                400,
+                'invalid_input',
+                'Cannot read this ZIP file. Recreate the archive and try again.',
+            ),
+            (ValueError('private path'), 400, 'invalid_input', 'Invalid or unsupported document upload.'),
+            (RuntimeError('private path'), 500, 'internal_error', 'Internal server error'),
+        ):
+            store.side_effect = error
+            response = await quart_test_client.post(
+                '/api/v1/knowledge/bases/test-kb-uuid/files',
+                headers={'Authorization': 'Bearer test_token'},
+                json={'file_id': 'test-file-id'},
+            )
+            assert response.status_code == status
+            data = await response.get_json()
+            assert data['code'] == code
+            assert data['msg'] == message
+            if status == 500:
+                assert data['request_id'] == response.headers['X-Request-Id']
+                assert 'private path' not in str(data)
 
     @pytest.mark.asyncio
     async def test_delete_file_from_knowledge_base(self, quart_test_client, fake_knowledge_app):
