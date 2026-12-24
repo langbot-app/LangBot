@@ -4431,6 +4431,14 @@ const jaJP = {
       supportedFormats: 'PDF、DOCX、TXT、Markdown、HTML、ZIP ・ 最大 10 MB',
       uploadSuccess: '{{name}} をアップロードしました',
       uploadError: 'アップロードに失敗しました。もう一度お試しください。',
+      checkFailed: 'ファイルの確認に失敗しました',
+      transferFailed: 'ファイルのアップロードに失敗しました',
+      importFailed: 'ナレッジベースに文書を追加できませんでした',
+      networkError: 'ネットワーク接続を確認して、もう一度お試しください。',
+      reportError:
+        '再試行しても失敗する場合は、管理者にリクエスト ID を伝え、サーバーログの確認を依頼してください。',
+      errorCode: 'エラーコード',
+      requestId: 'リクエスト ID',
       checkingFile: 'ファイル形式を確認中…',
       singleFileOnly:
         '一度にアップロードできるのは1ファイルです。複数の場合は ZIP にまとめてください。',

@@ -4447,6 +4447,14 @@ const ruRU = {
       supportedFormats: 'PDF, DOCX, TXT, Markdown, HTML, ZIP · До 10 МБ',
       uploadSuccess: 'Файл {{name}} загружен',
       uploadError: 'Не удалось загрузить файл. Повторите попытку.',
+      checkFailed: 'Не удалось проверить файл',
+      transferFailed: 'Не удалось загрузить файл',
+      importFailed: 'Не удалось добавить документ в базу знаний',
+      networkError: 'Проверьте подключение к сети и повторите попытку.',
+      reportError:
+        'Если ошибка повторится, передайте администратору ID запроса для проверки журналов сервера.',
+      errorCode: 'Код ошибки',
+      requestId: 'ID запроса',
       checkingFile: 'Проверка формата файла…',
       singleFileOnly:
         'Загружайте по одному файлу или объедините несколько в ZIP-архив.',

@@ -7,6 +7,7 @@ import quart
 from .....application import ApplicationAPIException
 from ......rag.knowledge.document_images import InvalidImage
 from ......rag.knowledge.vector_index import VectorIndexConflict
+from ......storage.artifacts import ArtifactError
 
 from ....authz import Permission, has_permission
 from ....context import RequestContext
@@ -184,9 +185,15 @@ class KnowledgeBaseRouterGroup(group.RouterGroup):
                     file_id,
                     parser_plugin_id=parser_plugin_id,
                 )
-            except InvalidImage as exc:
+            except (InvalidImage, VectorIndexConflict) as exc:
                 return self.http_status(exc.status_code, exc.code, str(exc))
-            except (ValueError, BadZipFile):
+            except ArtifactError as exc:
+                return self.http_status(exc.status_code, exc.error_code, str(exc))
+            except BadZipFile:
+                return self.http_status(
+                    400, 'invalid_input', 'Cannot read this ZIP file. Recreate the archive and try again.'
+                )
+            except ValueError:
                 return self.http_status(400, 'invalid_input', 'Invalid or unsupported document upload.')
             return self.success({'task_id': task_id, **({'file_uuid': file_uuid} if file_uuid else {})})
 

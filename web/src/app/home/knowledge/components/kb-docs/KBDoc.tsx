@@ -544,7 +544,7 @@ export default function KBDoc({
       {canManage && (
         <Dialog open={uploadOpen} onOpenChange={setUploadOpen}>
           <DialogContent
-            className="grid-cols-1"
+            className="max-h-[90dvh] grid-cols-1 overflow-y-auto"
             aria-describedby={undefined}
             onCloseAutoFocus={(event) => {
               event.preventDefault();

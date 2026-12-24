@@ -69,6 +69,8 @@ Use the Workspace assistant to review each proposed write. External agents can u
 
 ### Interrupted uploads
 
+If the upload dialog reports an error, check which step failed and why. If validation fails, choose a new file. If the file is still selected, use **Retry** to submit it again. If an internal server error persists, copy the request ID and ask your administrator to look it up in the server logs.
+
 Current LangRAG knowledge bases publish a document only after indexing succeeds. If processing fails or is interrupted, remove the entry from the document menu and upload the file again. Resolve interrupted uploads before changing the vector index. For legacy vector bases and external engines, ask an administrator to check the upstream task first.
 
 ### How agents read illustrations

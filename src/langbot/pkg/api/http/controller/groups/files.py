@@ -205,12 +205,14 @@ class FilesRouterGroup(group.RouterGroup):
             # Check file size limit before reading the file
             content_length = request.content_length
             if content_length and content_length > group.MAX_FILE_SIZE:
-                return self.fail(400, 'File size exceeds 10MB limit. Please split large files into smaller parts.')
+                return self.http_status(
+                    400, 400, 'File size exceeds 10MB limit. Please split large files into smaller parts.'
+                )
 
             # get file bytes from 'file'
             files = await request.files
             if 'file' not in files:
-                return self.fail(400, 'No file provided in request')
+                return self.http_status(400, 400, 'No file provided in request')
 
             file = files['file']
             assert isinstance(file, quart.datastructures.FileStorage)
@@ -219,7 +221,9 @@ class FilesRouterGroup(group.RouterGroup):
 
             # Double-check actual file size after reading
             if len(file_bytes) > group.MAX_FILE_SIZE:
-                return self.fail(400, 'File size exceeds 10MB limit. Please split large files into smaller parts.')
+                return self.http_status(
+                    400, 400, 'File size exceeds 10MB limit. Please split large files into smaller parts.'
+                )
 
             # Split filename and extension properly
             if '.' in file.filename:
@@ -230,7 +234,7 @@ class FilesRouterGroup(group.RouterGroup):
 
             # check if file name contains '/' or '\'
             if '/' in file_name or '\\' in file_name:
-                return self.fail(400, 'File name contains invalid characters')
+                return self.http_status(400, 400, 'File name contains invalid characters')
 
             logical_key = str(uuid.uuid4())
             if extension:
