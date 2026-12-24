@@ -54,7 +54,7 @@ LangBot 向 `space.url` 配置的 LangBot Space 服务（默认为 `https://spac
 
 活跃工作区在启动约 30 秒后首次发送 `instance_heartbeat`。普通部署此后每天发送，Cloud runtime 每 5 分钟刷新。心跳包含部署平台、数据库/向量数据库类型、沙箱配置与可用性、适配器类型，以及机器人、聊天、插件、Agent、工作流及其数据表、定时任务（及其中正在运行的数量）与聊天中设置的提醒、事件处理器、事件绑定、MCP、知识库和技能等资源数量；同时包含机器人消息策略与命令配置的汇总计数（`non_neutral_policy_bots`、`commands_disabled_bots`、`custom_prefix_bots`、`builtin_disabled_bots`、`silent_denial_bots`、`all_plugins_bots`、`route_policy_overrides`），不主动包含资源正文或连接凭据。
 
-自愿参与的应用内问卷会发送问卷 ID、提交的回答、实例 ID、版本及完成/关闭状态。问卷回答是用户主动提供的内容。
+自愿参与的应用内问卷会发送问卷 ID、提交的回答、实例 ID、工作区 ID、版本及完成/关闭状态。问卷回答是用户主动提供的内容。
 
 Space 仍兼容旧版本的 `query` 和 `feature_execution` 数据。旧查询记录可能含模型名称、功能使用计数、自定义技能/MCP 名称及原始 traceback。当前执行记录的字段限制不会追溯清理这些历史数据，也不会改变仍在运行的旧客户端的上报内容。
 

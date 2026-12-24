@@ -1,495 +1,310 @@
-"""Unit tests for survey manager.
-
-Tests cover:
-- SurveyManager initialization
-- Event triggering and tracking
-- Pending survey fetching
-- Survey response submission
-- Survey dismissal
-"""
+"""SurveyManager against a real SQLite database and a mocked Space transport."""
 
 from __future__ import annotations
 
+import asyncio
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
 import httpx
 import pytest
-import json
-from unittest.mock import Mock, AsyncMock
-from importlib import import_module
-
-
-def get_survey_module():
-    """Lazy import to avoid circular import issues."""
-    return import_module('langbot.pkg.survey.manager')
-
-
-def create_mock_app():
-    """Create mock Application for testing."""
-    mock_app = Mock()
-    mock_app.logger = Mock()
-    mock_app.instance_config = Mock()
-    mock_app.instance_config.data = {'space': {'url': 'https://space.example.com'}}
-    mock_app.persistence_mgr = AsyncMock()
-    mock_app.persistence_mgr.execute_async = AsyncMock()
-    mock_app.workspace_service.instance_uuid = 'instance-test'
-
-    def close_scheduled_coroutine(coro, **kwargs):
-        coro.close()
-        return Mock()
-
-    mock_app.task_mgr.create_task = Mock(side_effect=close_scheduled_coroutine)
-    return mock_app
-
-
-def scalar_result(value=None):
-    """Return the scalar-only shape used by Connection column selects."""
-
-    return Mock(scalar_one_or_none=Mock(return_value=value))
-
-
-class TestSurveyManagerInit:
-    """Tests for SurveyManager initialization."""
-
-    @pytest.mark.asyncio
-    async def test_initialize_loads_space_url(self):
-        """Test that initialize loads space URL from config."""
-        survey_module = get_survey_module()
-        mock_app = create_mock_app()
-        mock_app.persistence_mgr.execute_async = AsyncMock(return_value=scalar_result())
-
-        manager = survey_module.SurveyManager(mock_app)
-        await manager.initialize()
-
-        assert manager._space_url == 'https://space.example.com'
-
-    @pytest.mark.asyncio
-    async def test_initialize_strips_trailing_slash_from_url(self):
-        """Test that trailing slash is stripped from URL."""
-        survey_module = get_survey_module()
-        mock_app = create_mock_app()
-        mock_app.instance_config.data = {'space': {'url': 'https://space.example.com/'}}
-        mock_app.persistence_mgr.execute_async = AsyncMock(return_value=scalar_result())
-
-        manager = survey_module.SurveyManager(mock_app)
-        await manager.initialize()
-
-        assert manager._space_url == 'https://space.example.com'
-
-    @pytest.mark.asyncio
-    async def test_initialize_handles_empty_space_config(self):
-        """Test that initialize handles empty space config."""
-        survey_module = get_survey_module()
-        mock_app = create_mock_app()
-        mock_app.instance_config.data = {}
-        mock_app.persistence_mgr.execute_async = AsyncMock(return_value=scalar_result())
-
-        manager = survey_module.SurveyManager(mock_app)
-        await manager.initialize()
-
-        assert manager._space_url == ''
-
-
-class TestLoadTriggeredEvents:
-    """Tests for _load_triggered_events method."""
-
-    @pytest.mark.asyncio
-    async def test_loads_events_from_metadata(self):
-        """Test that events are loaded from metadata table."""
-        survey_module = get_survey_module()
-        mock_app = create_mock_app()
-
-        mock_app.persistence_mgr.execute_async = AsyncMock(return_value=scalar_result(json.dumps(['event1', 'event2'])))
-
-        manager = survey_module.SurveyManager(mock_app)
-        await manager._load_triggered_events()
-
-        assert 'event1' in manager._triggered_events
-        assert 'event2' in manager._triggered_events
-
-    @pytest.mark.asyncio
-    async def test_handles_no_existing_events(self):
-        """Test that empty set is used when no events stored."""
-        survey_module = get_survey_module()
-        mock_app = create_mock_app()
-        mock_app.persistence_mgr.execute_async = AsyncMock(return_value=scalar_result())
-
-        manager = survey_module.SurveyManager(mock_app)
-        await manager._load_triggered_events()
-
-        assert manager._triggered_events == set()
-
-    @pytest.mark.asyncio
-    async def test_handles_exception(self):
-        """Test that exception results in empty set."""
-        survey_module = get_survey_module()
-        mock_app = create_mock_app()
-        mock_app.persistence_mgr.execute_async = AsyncMock(side_effect=Exception('DB error'))
-
-        manager = survey_module.SurveyManager(mock_app)
-        await manager._load_triggered_events()
-
-        assert manager._triggered_events == set()
-
-
-class TestIsSpaceConfigured:
-    """Tests for _is_space_configured method."""
-
-    def test_returns_true_when_url_set(self):
-        """Test returns True when space URL is configured."""
-        survey_module = get_survey_module()
-        mock_app = create_mock_app()
-
-        manager = survey_module.SurveyManager(mock_app)
-        manager._space_url = 'https://space.example.com'
-
-        assert manager._is_space_configured() is True
-
-    def test_returns_false_when_url_empty(self):
-        """Test returns False when space URL is empty."""
-        survey_module = get_survey_module()
-        mock_app = create_mock_app()
-
-        manager = survey_module.SurveyManager(mock_app)
-        manager._space_url = ''
-
-        assert manager._is_space_configured() is False
-
-    def test_returns_false_when_telemetry_disabled(self):
-        """Test returns False when disable_telemetry is True."""
-        survey_module = get_survey_module()
-        mock_app = create_mock_app()
-        mock_app.instance_config.data = {'space': {'url': 'https://space.example.com', 'disable_telemetry': True}}
-
-        manager = survey_module.SurveyManager(mock_app)
-        manager._space_url = 'https://space.example.com'
-
-        assert manager._is_space_configured() is False
-
-
-class TestTriggerEvent:
-    """Tests for trigger_event method."""
-
-    @pytest.mark.asyncio
-    async def test_skips_already_triggered_event(self):
-        """Test that already triggered events are skipped."""
-        survey_module = get_survey_module()
-        mock_app = create_mock_app()
-
-        manager = survey_module.SurveyManager(mock_app)
-        manager._triggered_events.add('event1')
-
-        await manager.trigger_event('event1')
-
-        # Should not call save
-        mock_app.persistence_mgr.execute_async.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_skips_when_space_not_configured(self):
-        """Without Space, an event is not persisted or scheduled."""
-        survey_module = get_survey_module()
-        mock_app = create_mock_app()
-        mock_app.instance_config.data = {}
-        mock_app.persistence_mgr.execute_async.return_value = scalar_result()
-        manager = survey_module.SurveyManager(mock_app)
-        await manager.initialize()
-        mock_app.persistence_mgr.execute_async.reset_mock()
-
-        await manager.trigger_event('new_event')
-
-        mock_app.persistence_mgr.execute_async.assert_not_awaited()
-        mock_app.task_mgr.create_task.assert_not_called()
-        assert manager.get_pending_survey() is None
-
-    @pytest.mark.asyncio
-    async def test_adds_new_event_and_saves(self):
-        """Test that new event is added and saved."""
-        survey_module = get_survey_module()
-        mock_app = create_mock_app()
-        mock_app.persistence_mgr.execute_async = AsyncMock(return_value=scalar_result())
-
-        manager = survey_module.SurveyManager(mock_app)
-        manager._space_url = 'https://space.example.com'
-
-        await manager.trigger_event('new_event')
-
-        assert 'new_event' in manager._triggered_events
-        statements = mock_app.persistence_mgr.execute_async.await_args_list
-        assert len(statements) == 2
-        assert statements[-1].args[0].compile().params == {
-            'key': 'survey_triggered_events',
-            'value': '["new_event"]',
-        }
-
-
-class TestRecordBotResponseSuccess:
-    """Tests for the bot_response_success_<N> milestone counters (20, 100)."""
-
-    def _make_manager(self, survey_module, mock_app):
-        manager = survey_module.SurveyManager(mock_app)
-        manager._space_url = 'https://space.example.com'
-        # No existing metadata rows: select returns no row
-        mock_app.persistence_mgr.execute_async = AsyncMock(return_value=scalar_result())
-        return manager
-
-    @pytest.mark.asyncio
-    async def test_increments_and_persists_count(self):
-        survey_module = get_survey_module()
-        mock_app = create_mock_app()
-        manager = self._make_manager(survey_module, mock_app)
-
-        await manager.record_bot_response_success()
-
-        assert manager._bot_response_count == 1
-        statements = mock_app.persistence_mgr.execute_async.await_args_list
-        assert len(statements) == 2
-        assert statements[-1].args[0].compile().params == {'key': 'survey_bot_response_count', 'value': '1'}
-
-    @pytest.mark.asyncio
-    async def test_fires_milestone_event_at_threshold(self):
-        survey_module = get_survey_module()
-        mock_app = create_mock_app()
-        manager = self._make_manager(survey_module, mock_app)
-        manager._bot_response_count = survey_module.BOT_RESPONSE_MILESTONE - 1
-
-        await manager.record_bot_response_success()
-
-        assert manager._bot_response_count == survey_module.BOT_RESPONSE_MILESTONE
-        assert survey_module.BOT_RESPONSE_MILESTONE_EVENT in manager._triggered_events
-
-    @pytest.mark.asyncio
-    async def test_does_not_fire_below_threshold(self):
-        survey_module = get_survey_module()
-        mock_app = create_mock_app()
-        manager = self._make_manager(survey_module, mock_app)
-        manager._bot_response_count = 5
-
-        await manager.record_bot_response_success()
-
-        assert survey_module.BOT_RESPONSE_MILESTONE_EVENT not in manager._triggered_events
-
-    @pytest.mark.asyncio
-    async def test_milestones_are_20_and_100(self):
-        survey_module = get_survey_module()
-        assert survey_module.BOT_RESPONSE_MILESTONE_EVENTS == (
-            'bot_response_success_20',
-            'bot_response_success_100',
+import pytest_asyncio
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import create_async_engine
+
+from langbot.pkg.entity.persistence.metadata import Metadata, WorkspaceMetadata
+from langbot.pkg.persistence.mgr import PersistenceManager, PersistenceMode
+from langbot.pkg.survey import manager as survey_module
+
+pytestmark = pytest.mark.asyncio
+
+FIRST = 'first_bot_response_success'
+SURVEY = {'survey_id': 'survey-123', 'questions': []}
+
+
+@pytest_asyncio.fixture
+async def engine(tmp_path):
+    engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path / "survey.db"}')
+    async with engine.begin() as conn:
+        for table in (Metadata.__table__, WorkspaceMetadata.__table__):
+            await conn.run_sync(table.create)
+    yield engine
+    await engine.dispose()
+
+
+class Space:
+    """Records requests and answers them like the Space survey endpoints."""
+
+    def __init__(self, monkeypatch):
+        self.requests: list[tuple[str, dict]] = []
+        self.survey: dict | None = SURVEY
+        self.status = 200
+        real_client = httpx.AsyncClient
+        monkeypatch.setattr(
+            httpx,
+            'AsyncClient',
+            lambda **kwargs: real_client(transport=httpx.MockTransport(self._handle), **kwargs),
         )
-        assert survey_module.BOT_RESPONSE_MILESTONE_EVENT == 'bot_response_success_100'
 
-    @pytest.mark.asyncio
-    async def test_fires_20_milestone_only_at_20(self):
-        survey_module = get_survey_module()
-        mock_app = create_mock_app()
-        manager = self._make_manager(survey_module, mock_app)
-        manager._bot_response_count = 18
+    def _handle(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append((str(request.url), json.loads(request.content)))
+        return httpx.Response(self.status, json={'code': 0, 'data': {'survey': self.survey}})
 
-        await manager.record_bot_response_success()
-        assert 'bot_response_success_20' not in manager._triggered_events
-
-        await manager.record_bot_response_success()
-        assert manager._bot_response_count == 20
-        assert 'bot_response_success_20' in manager._triggered_events
-        assert 'bot_response_success_100' not in manager._triggered_events
-        fetches = [c.kwargs['name'] for c in mock_app.task_mgr.create_task.call_args_list]
-        assert fetches == ['survey-fetch-bot_response_success_20']
-
-    @pytest.mark.asyncio
-    async def test_keeps_counting_to_100_after_20_triggered(self):
-        survey_module = get_survey_module()
-        mock_app = create_mock_app()
-        manager = self._make_manager(survey_module, mock_app)
-        manager._triggered_events.add('bot_response_success_20')
-        manager._bot_response_count = 99
-
-        await manager.record_bot_response_success()
-
-        assert manager._bot_response_count == 100
-        assert 'bot_response_success_100' in manager._triggered_events
-        fetches = [c.kwargs['name'] for c in mock_app.task_mgr.create_task.call_args_list]
-        assert fetches == ['survey-fetch-bot_response_success_100']
-
-    @pytest.mark.asyncio
-    async def test_instance_past_100_before_upgrade_gets_20_milestone(self):
-        """Instances that stopped counting at 100 before the 20 anchor existed fire it once."""
-        survey_module = get_survey_module()
-        mock_app = create_mock_app()
-        manager = self._make_manager(survey_module, mock_app)
-        manager._triggered_events.add('bot_response_success_100')
-        manager._bot_response_count = 100
-
-        await manager.record_bot_response_success()
-
-        assert 'bot_response_success_20' in manager._triggered_events
-        fetches = [c.kwargs['name'] for c in mock_app.task_mgr.create_task.call_args_list]
-        assert fetches == ['survey-fetch-bot_response_success_20']
-
-    @pytest.mark.asyncio
-    async def test_stops_counting_after_milestone_triggered(self):
-        survey_module = get_survey_module()
-        mock_app = create_mock_app()
-        manager = self._make_manager(survey_module, mock_app)
-        manager._triggered_events.update(survey_module.BOT_RESPONSE_MILESTONE_EVENTS)
-        manager._bot_response_count = survey_module.BOT_RESPONSE_MILESTONE
-
-        await manager.record_bot_response_success()
-
-        # No persistence write, count unchanged
-        mock_app.persistence_mgr.execute_async.assert_not_called()
-        assert manager._bot_response_count == survey_module.BOT_RESPONSE_MILESTONE
-
-    @pytest.mark.asyncio
-    async def test_skips_when_space_not_configured(self):
-        survey_module = get_survey_module()
-        mock_app = create_mock_app()
-        manager = self._make_manager(survey_module, mock_app)
-        manager._space_url = ''
-
-        await manager.record_bot_response_success()
-
-        assert manager._bot_response_count == 0
-        mock_app.persistence_mgr.execute_async.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_count_loaded_on_initialize(self):
-        survey_module = get_survey_module()
-        mock_app = create_mock_app()
-
-        def execute_side_effect(stmt):
-            # Both _load_triggered_events and _load_bot_response_count select
-            # Metadata.value; return the count only for the count key.
-            stmt_str = str(stmt.compile(compile_kwargs={'literal_binds': True}))
-            if survey_module.BOT_RESPONSE_COUNT_KEY in stmt_str:
-                return scalar_result('42')
-            return scalar_result()
-
-        mock_app.persistence_mgr.execute_async = AsyncMock(side_effect=execute_side_effect)
-
-        manager = survey_module.SurveyManager(mock_app)
-        await manager.initialize()
-
-        assert manager._bot_response_count == 42
+    def events(self) -> list[tuple[str, str]]:
+        return [(body['workspace_id'], body['event']) for url, body in self.requests if url.endswith('/pending')]
 
 
-class TestPendingSurvey:
-    """Tests for get_pending_survey and clear_pending_survey."""
-
-    def test_returns_none_when_no_pending(self):
-        """Test returns None when no pending survey."""
-        survey_module = get_survey_module()
-        mock_app = create_mock_app()
-
-        manager = survey_module.SurveyManager(mock_app)
-
-        assert manager.get_pending_survey() is None
-
-    def test_returns_pending_survey(self):
-        """Test returns the pending survey."""
-        survey_module = get_survey_module()
-        mock_app = create_mock_app()
-
-        manager = survey_module.SurveyManager(mock_app)
-        manager._pending_survey = {'survey_id': '123', 'questions': []}
-
-        result = manager.get_pending_survey()
-
-        assert result['survey_id'] == '123'
-
-    def test_clear_pending_survey(self):
-        """Test that clear_pending_survey sets to None."""
-        survey_module = get_survey_module()
-        mock_app = create_mock_app()
-
-        manager = survey_module.SurveyManager(mock_app)
-        manager._pending_survey = {'survey_id': '123'}
-
-        manager.clear_pending_survey()
-
-        assert manager._pending_survey is None
+@pytest.fixture
+def space(monkeypatch):
+    return Space(monkeypatch)
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize('operation', ['respond', 'dismiss'])
-@pytest.mark.parametrize(
-    'status',
-    [
-        pytest.param(None, id='no-space'),
-        pytest.param(200, id='success'),
-        pytest.param(503, id='retryable-failure'),
-    ],
-)
-async def test_survey_write_checks_actual_transport_and_pending_state(monkeypatch, operation, status):
-    survey_module = get_survey_module()
-    app = create_mock_app()
-    app.instance_config.data = {} if status is None else {'space': {'url': 'https://space.example.invalid/'}}
-    app.persistence_mgr.execute_async.return_value = scalar_result()
-    manager = survey_module.SurveyManager(app)
-    await manager.initialize()
-    pending = {'survey_id': 'survey-123'}
-    manager._pending_survey = pending
-    requests = []
-
-    def record(request):
-        requests.append(request)
-        return httpx.Response(status or 500)
-
-    real_async_client = httpx.AsyncClient
-    monkeypatch.setattr(
-        httpx,
-        'AsyncClient',
-        lambda **kwargs: real_async_client(transport=httpx.MockTransport(record), **kwargs),
+async def make_manager(engine, *, mode=PersistenceMode.CLOUD_RUNTIME, space_config=None):
+    persistence_mgr = PersistenceManager(object(), mode=mode)
+    persistence_mgr.db = SimpleNamespace(get_engine=lambda: engine, name='sqlite')
+    ap = SimpleNamespace(
+        logger=Mock(),
+        instance_config=SimpleNamespace(
+            data={'space': {'url': 'https://space.example/'} if space_config is None else space_config}
+        ),
+        persistence_mgr=persistence_mgr,
+        workspace_service=SimpleNamespace(instance_uuid='instance-test'),
+        user_service=SimpleNamespace(
+            get_user_by_email=AsyncMock(
+                return_value=SimpleNamespace(account_type='space', space_account_uuid='space-acc-1')
+            )
+        ),
+        tasks=[],
     )
+    ap.task_mgr = SimpleNamespace(create_task=lambda coro, **_kwargs: ap.tasks.append(asyncio.ensure_future(coro)))
+    manager = survey_module.SurveyManager(ap)
+    await manager.initialize()
+    return manager
 
-    body = {'survey_id': pending['survey_id'], 'instance_id': survey_module.constants.instance_id}
+
+async def drain(manager):
+    await asyncio.gather(*manager.ap.tasks)
+    manager.ap.tasks.clear()
+
+
+async def rows(engine):
+    async with engine.connect() as conn:
+        result = await conn.execute(
+            sa.select(WorkspaceMetadata.workspace_uuid, WorkspaceMetadata.key, WorkspaceMetadata.value)
+        )
+        return {(workspace, key): value for workspace, key, value in result}
+
+
+async def seed_instance_state(engine, *, count, events):
+    async with engine.begin() as conn:
+        await conn.execute(
+            sa.insert(Metadata),
+            [
+                {'key': survey_module.BOT_RESPONSE_COUNT_KEY, 'value': str(count)},
+                {'key': survey_module.SURVEY_TRIGGERED_KEY, 'value': json.dumps(events)},
+            ],
+        )
+
+
+async def test_milestones_count_each_workspace_separately(engine, space):
+    manager = await make_manager(engine)
+
+    for _ in range(20):
+        await manager.record_bot_response_success('ws-a')
+    for _ in range(19):
+        await manager.record_bot_response_success('ws-b')
+    await drain(manager)
+
+    assert space.events() == [('ws-a', 'bot_response_success_20')]
+    assert await manager.get_pending_survey('ws-a') == SURVEY
+    assert await manager.get_pending_survey('ws-b') is None
+
+    await manager.record_bot_response_success('ws-b')
+    await drain(manager)
+    assert space.events()[-1] == ('ws-b', 'bot_response_success_20')
+    assert await manager.get_pending_survey('ws-b') == SURVEY
+
+
+async def test_event_fires_once_per_workspace(engine, space):
+    manager = await make_manager(engine)
+
+    for workspace in ('ws-a', 'ws-a', 'ws-b'):
+        await manager.trigger_event(workspace, FIRST)
+    await drain(manager)
+
+    assert space.events() == [('ws-a', FIRST), ('ws-b', FIRST)]
+
+
+async def test_concurrent_responses_are_all_counted(engine, space):
+    manager = await make_manager(engine)
+
+    await asyncio.gather(*(manager.record_bot_response_success('ws-a') for _ in range(20)))
+    await drain(manager)
+
+    assert (await rows(engine))[('ws-a', survey_module.BOT_RESPONSE_COUNT_KEY)] == '20'
+    assert space.events() == [('ws-a', 'bot_response_success_20')]
+
+
+async def test_counting_stops_after_last_milestone(engine, space):
+    manager = await make_manager(engine)
+    for _ in range(105):
+        await manager.record_bot_response_success('ws-a')
+    await drain(manager)
+
+    assert space.events() == [('ws-a', 'bot_response_success_20'), ('ws-a', 'bot_response_success_100')]
+    assert (await rows(engine))[('ws-a', survey_module.BOT_RESPONSE_COUNT_KEY)] == '100'
+
+
+async def test_state_and_pending_survey_survive_restart(engine, space):
+    manager = await make_manager(engine)
+    await manager.trigger_event('ws-a', FIRST)
+    await manager.record_bot_response_success('ws-a')
+    await drain(manager)
+
+    restarted = await make_manager(engine)
+    assert await restarted.get_pending_survey('ws-a') == SURVEY
+    await restarted.trigger_event('ws-a', FIRST)
+    await restarted.record_bot_response_success('ws-a')
+    assert restarted.ap.tasks == []
+    assert (await rows(engine))[('ws-a', survey_module.BOT_RESPONSE_COUNT_KEY)] == '2'
+
+
+async def test_self_hosted_keeps_state_recorded_per_instance(engine, space):
+    await seed_instance_state(engine, count=19, events=[FIRST])
+    manager = await make_manager(engine, mode=PersistenceMode.OSS_COMPAT)
+
+    await manager.record_bot_response_success('ws-a')
+    # The count row exists now, the triggered row was written with it.
+    restarted = await make_manager(engine, mode=PersistenceMode.OSS_COMPAT)
+    await restarted.trigger_event('ws-a', FIRST)
+    await drain(manager)
+    await drain(restarted)
+
+    assert space.events() == [('ws-a', 'bot_response_success_20')]
+
+
+async def test_self_hosted_keeps_instance_events_after_only_the_count_moved(engine, space):
+    await seed_instance_state(engine, count=3, events=[FIRST])
+    manager = await make_manager(engine, mode=PersistenceMode.OSS_COMPAT)
+    await manager.record_bot_response_success('ws-a')
+
+    restarted = await make_manager(engine, mode=PersistenceMode.OSS_COMPAT)
+    await restarted.trigger_event('ws-a', FIRST)
+    assert restarted.ap.tasks == []
+
+
+async def test_cloud_ignores_state_mixed_across_tenants(engine, space):
+    await seed_instance_state(engine, count=100, events=[FIRST, 'bot_response_success_100'])
+    manager = await make_manager(engine)
+
+    await manager.trigger_event('ws-a', FIRST)
+    await manager.record_bot_response_success('ws-a')
+    await drain(manager)
+
+    assert space.events() == [('ws-a', FIRST)]
+    assert (await rows(engine))[('ws-a', survey_module.BOT_RESPONSE_COUNT_KEY)] == '1'
+
+
+async def test_load_failure_does_not_reset_stored_state(engine, space, monkeypatch):
+    manager = await make_manager(engine)
+    await manager.record_bot_response_success('ws-a')
+
+    restarted = await make_manager(engine)
+    with monkeypatch.context() as patch:
+        patch.setattr(survey_module, 'get_workspace_metadata_map', AsyncMock(side_effect=RuntimeError('db down')))
+        assert await restarted.get_pending_survey('ws-a') is None
+        with pytest.raises(RuntimeError, match='db down'):
+            await restarted.record_bot_response_success('ws-a')
+
+    await restarted.record_bot_response_success('ws-a')
+    assert (await rows(engine))[('ws-a', survey_module.BOT_RESPONSE_COUNT_KEY)] == '2'
+
+
+@pytest.mark.parametrize('operation', ['respond', 'dismiss'])
+@pytest.mark.parametrize('status', [200, 404, 503])
+async def test_answering_clears_only_that_workspace(engine, space, operation, status):
+    manager = await make_manager(engine)
+    for workspace in ('ws-a', 'ws-b'):
+        await manager.trigger_event(workspace, FIRST)
+    await drain(manager)
+    space.requests.clear()
+    space.status = status
+
+    body = {
+        'survey_id': 'survey-123',
+        'instance_id': survey_module.constants.instance_id,
+        'workspace_id': 'ws-a',
+    }
     if operation == 'respond':
-        answers = {'q1': 'answer-1'}
-        result = await manager.submit_response(pending['survey_id'], answers, completed=False)
-        body.update(
-            answers=answers,
-            completed=False,
-            metadata={
+        result = await manager.submit_response(
+            'ws-a', 'survey-123', {'q': 'a'}, completed=False, user_email='user@example.com'
+        )
+        body |= {
+            'answers': {'q': 'a'},
+            'completed': False,
+            'metadata': {
                 'version': survey_module.constants.semantic_version,
                 'instance_id': survey_module.constants.instance_id,
+                'login_account': 'user@example.com',
+                'account_type': 'space',
+                'space_account_uuid': 'space-acc-1',
             },
-        )
+        }
     else:
-        result = await manager.dismiss_survey(pending['survey_id'])
+        result = await manager.dismiss_survey('ws-a', 'survey-123')
 
     assert result is (status == 200)
-    assert manager.get_pending_survey() == (None if status == 200 else pending)
-    if status is None:
-        assert requests == []
-    else:
-        assert [(request.method, str(request.url)) for request in requests] == [
-            ('POST', f'https://space.example.invalid/api/v1/survey/{operation}')
-        ]
-        assert json.loads(requests[0].content) == body
+    assert space.requests == [(f'https://space.example/api/v1/survey/{operation}', body)]
+    # A survey closed on Space (404 on respond) must stop showing as well.
+    cleared = status == 200 or (status == 404 and operation == 'respond')
+    for current in (manager, await make_manager(engine)):
+        assert await current.get_pending_survey('ws-a') == (None if cleared else SURVEY)
+        assert await current.get_pending_survey('ws-b') == SURVEY
 
 
-@pytest.mark.asyncio
-async def test_submit_response_attaches_login_account(monkeypatch):
-    """Responses carry the WebUI account so Space can attribute adopted answers."""
-    survey_module = get_survey_module()
-    app = create_mock_app()
-    app.persistence_mgr.execute_async.return_value = scalar_result()
-    app.user_service.get_user_by_email = AsyncMock(
-        return_value=Mock(account_type='space', space_account_uuid='space-acc-1')
-    )
-    manager = survey_module.SurveyManager(app)
-    await manager.initialize()
-    requests = []
+async def test_answering_an_older_survey_keeps_the_pending_one(engine, space):
+    manager = await make_manager(engine)
+    await manager.trigger_event('ws-a', FIRST)
+    await drain(manager)
 
-    def record(request):
-        requests.append(request)
-        return httpx.Response(200)
+    assert await manager.submit_response('ws-a', 'older-survey', {})
+    assert await manager.get_pending_survey('ws-a') == SURVEY
 
-    real_async_client = httpx.AsyncClient
-    monkeypatch.setattr(
-        httpx,
-        'AsyncClient',
-        lambda **kwargs: real_async_client(transport=httpx.MockTransport(record), **kwargs),
-    )
 
-    assert await manager.submit_response('survey-123', {'q': 'a'}, user_email='user@example.com')
-    metadata = json.loads(requests[0].content)['metadata']
-    assert metadata['login_account'] == 'user@example.com'
-    assert metadata['account_type'] == 'space'
-    assert metadata['space_account_uuid'] == 'space-acc-1'
+async def test_no_survey_for_event_leaves_nothing_pending(engine, space):
+    space.survey = None
+    manager = await make_manager(engine)
+    await manager.trigger_event('ws-a', FIRST)
+    await drain(manager)
+    assert await manager.get_pending_survey('ws-a') is None
+
+
+@pytest.mark.parametrize('space_config', [{}, {'url': 'https://space.example', 'disable_telemetry': True}])
+async def test_disabled_space_records_and_sends_nothing(engine, space, space_config):
+    manager = await make_manager(engine, space_config=space_config)
+
+    await manager.trigger_event('ws-a', FIRST)
+    await manager.record_bot_response_success('ws-a')
+
+    assert await manager.get_pending_survey('ws-a') is None
+    assert await manager.submit_response('ws-a', 'survey-123', {}) is False
+    assert await manager.dismiss_survey('ws-a', 'survey-123') is False
+    assert await manager.submit_feedback('ws-a', 'A report', []) is False
+    assert manager.ap.tasks == [] and space.requests == [] and await rows(engine) == {}
+
+
+async def test_feedback_carries_workspace_and_reports_failures(engine, space):
+    manager = await make_manager(engine)
+
+    assert await manager.submit_feedback('ws-a', 'A report', [{'name': 'log.txt'}], user_email='user@example.com')
+    url, body = space.requests[0]
+    assert url == 'https://space.example/api/v1/survey/feedback'
+    assert body['workspace_id'] == 'ws-a'
+    assert body['content'] == 'A report'
+    assert body['attachments'] == [{'name': 'log.txt'}]
+    assert body['metadata']['login_account'] == 'user@example.com'
+
+    space.status = 503
+    assert await manager.submit_feedback('ws-a', 'A report', []) is False
+    manager.ap.logger.warning.assert_called_once()
