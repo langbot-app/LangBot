@@ -33,7 +33,7 @@ If a change modifies SDK entities, component APIs, action protocols, `lbp rt`, o
 
 The process entrypoint is small and layered:
 
-1. `main.py` delegates to `langbot.__main__.main()`.
+1. `main.py` delegates to `langbot.__main__.main()`. On Linux the Core server uses uvloop when installed to reduce cross-thread wakeup costs. Other platforms, environments without uvloop, and the migration command use the default asyncio event loop. The entrypoint does not change the process-wide loop policy.
 2. `src/langbot/__main__.py` parses `--standalone-runtime`, `--standalone-box`, and `--debug`, checks dependencies, generates missing config/data files, and calls `pkg.core.boot.main()`.
 3. `pkg/core/boot.py` executes startup stages in order: `LoadConfigStage`, `GenKeysStage`, `SetupLoggerStage`, `BuildAppStage`, `ShowNotesStage`.
 4. `BuildAppStage` constructs the `Application` object by wiring managers, services, runtime connectors, and controllers.
