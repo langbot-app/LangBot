@@ -174,7 +174,7 @@ test('the reader shows document previews without download or index actions', asy
   await expect(page.locator('.markdown-body strong')).toHaveText('22:35');
   await expectReadingActionsHidden(page);
   await expect(
-    page.getByRole('button', { name: 'Add document', exact: true }),
+    page.getByRole('button', { name: 'Upload', exact: true }),
   ).toHaveCount(0);
   await expect(
     page.getByRole('button', { name: 'Delete', exact: true }),
@@ -595,6 +595,14 @@ test('resizing the document list preserves the reader and remembers its width', 
   await dragBy(-40);
   await expect.poll(listWidth).toBe(initial + 40);
   expect(await original.evaluate((node) => node.isConnected)).toBe(true);
+  // Persistence runs after pointer capture is released.
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        localStorage.getItem('langbot-knowledge-directory-width'),
+      ),
+    )
+    .toBe('280');
   await page.reload();
   await expect(divider).toHaveAttribute('aria-valuenow', '280');
   await divider.press('ArrowRight');
@@ -645,7 +653,7 @@ test('library dialogs preserve the reading position on close, outside click and 
   const filename = documentHeader.getByText('Handbook.md', { exact: true });
   await expect(filename).toBeVisible();
   await expect(
-    documentHeader.getByRole('button', { name: 'Document options' }),
+    documentHeader.getByRole('button', { name: 'Version history' }),
   ).toBeVisible();
   await expect(
     documentHeader.getByRole('button', {
@@ -933,31 +941,139 @@ test('hits without page metadata open the matching passage and keep its position
 });
 
 async function openUpload(page: Page) {
-  await page.getByRole('button', { name: 'Add document', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Upload', exact: true }).click();
+  await page.getByRole('button', { name: 'Upload', exact: true }).click();
   const input = page.locator('#file-upload');
   await expect(input).toBeFocused();
+  await expect(
+    page.getByRole('combobox', { name: 'Select Parser' }),
+  ).toHaveCount(0);
+  await expect(parserSettings(page)).toHaveCount(0);
   return input;
 }
 
-test('an unavailable LangRAG engine explains how to restore uploads before file selection', async ({
+function parserSettings(page: Page) {
+  return page
+    .getByRole('dialog', { name: 'Upload', exact: true })
+    .getByRole('button', { name: 'Parser settings', exact: true });
+}
+
+test('missing LangRAG blocks writes and search before file selection but retains reading and cleanup', async ({
   page,
 }) => {
   await library(page, false, 'legacy', []);
-  await page.goto('/home/knowledge?id=library');
-  await page.getByRole('button', { name: 'Upload', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Upload', exact: true });
-  await expect(dialog.getByRole('alert')).toContainText(
-    'LangRAG is unavailable',
+  await page.route(basePath + '/files', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          files: [
+            { ...files[0], status: 'completed' },
+            {
+              ...files[0],
+              uuid: 'failed',
+              file_name: 'Failed.txt',
+              status: 'failed',
+            },
+          ],
+        },
+      },
+    }),
   );
+  await page.goto('/home/knowledge?id=library&tab=retrieve');
+  const warning = page
+    .getByRole('alert')
+    .filter({ hasText: 'LangRAG is unavailable' });
+  await expect(warning).toBeVisible();
   await expect(
-    dialog.getByRole('link', { name: 'Extension Market' }),
+    warning.getByRole('link', { name: 'Extension Market' }),
   ).toHaveAttribute('href', '/home/add-extension');
-  await expect(dialog.locator('input[type=file]')).toHaveCount(0);
-  await page.keyboard.press('Escape');
+  await expect(
+    page.getByRole('button', { name: 'Upload', exact: true }),
+  ).toBeDisabled();
+  await expect(
+    page.getByRole('button', { name: 'Retrieve Test', exact: true }),
+  ).toBeDisabled();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(
     page.getByRole('heading', { name: 'Departure guide' }),
   ).toBeVisible();
+  for (const [index, enabled] of [
+    [0, false],
+    [1, true],
+  ] as const) {
+    await page
+      .locator('nav[aria-label="Documents"] button[aria-haspopup="menu"]')
+      .nth(index)
+      .click();
+    await expect(page.getByRole('menuitem', { name: 'Delete' })).toBeEnabled({
+      enabled,
+    });
+    await page.keyboard.press('Escape');
+  }
+  await page.getByRole('button', { name: 'Knowledge base settings' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.locator('input[name="name"]')).toBeDisabled();
+  await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await page.route('**/api/v1/knowledge/engines', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          engines: [
+            {
+              plugin_id: 'langbot-team/LangRAG',
+              name: { en_US: 'LangRAG' },
+              capabilities: ['doc_ingestion'],
+            },
+          ],
+        },
+      },
+    }),
+  );
+  await warning.getByRole('button', { name: 'Refresh' }).click();
+  await expect(warning).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: 'Upload', exact: true }),
+  ).toBeEnabled();
+});
+
+test('a registered retrieval-only engine with empty capabilities is usable', async ({
+  page,
+}) => {
+  await library(page);
+  const engine = {
+    plugin_id: 'acme/search',
+    name: { en_US: 'Search' },
+    capabilities: [],
+  };
+  await page.route(basePath, (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          base: {
+            uuid: 'library',
+            name: 'Transit',
+            knowledge_engine_plugin_id: engine.plugin_id,
+            knowledge_engine: engine,
+          },
+        },
+      },
+    }),
+  );
+  await page.route('**/api/v1/knowledge/engines', (route) =>
+    route.fulfill({ json: { code: 0, data: { engines: [engine] } } }),
+  );
+  await page.goto('/home/knowledge?id=library');
+  await expect(page.getByRole('textbox')).toBeEnabled();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await page.route('**/api/v1/knowledge/engines', (route) =>
+    route.fulfill({ json: { code: 0, data: { engines: [] } } }),
+  );
+  await page.reload();
+  await expect(page.getByRole('alert')).toContainText('acme/search');
+  await expect(page.getByRole('textbox')).toBeDisabled();
 });
 
 test('upload checks empty files, PDF headers and DOC support before sending any bytes', async ({
@@ -996,7 +1112,7 @@ test('upload checks empty files, PDF headers and DOC support before sending any 
   expect(transfers).toBe(0);
   await page.keyboard.press('Escape');
   await expect(
-    page.getByRole('button', { name: 'Add document', exact: true }),
+    page.getByRole('button', { name: 'Upload', exact: true }),
   ).toBeFocused();
   await expect(
     page.getByRole('heading', { name: 'Departure guide' }),
@@ -1054,7 +1170,7 @@ test('binary files LangRAG cannot read are stopped while text still uploads', as
   await page.goto('/home/knowledge?id=library');
   const input = await openUpload(page);
   const dialog = page.getByRole('dialog', { name: 'Upload', exact: true });
-  await expect(input).not.toHaveAttribute('accept', /xlsx/);
+  await expect(input).not.toHaveAttribute('accept');
   for (const [name, type] of [
     ['Budget.xlsx', xlsxType],
     ['Budget.xlsx', ''],
@@ -1071,23 +1187,36 @@ test('binary files LangRAG cannot read are stopped while text still uploads', as
   }
   expect(added).toEqual([]);
   await drop(page, 'prices.csv', '', Buffer.from('item,price\r\ntea,4\r\n'));
+  await expect(parserSettings(page)).toHaveAttribute('aria-expanded', 'false');
+  await expect(dialog.getByRole('combobox')).toHaveCount(0);
+  expect(added).toEqual([]);
+  await dialog.getByRole('button', { name: 'Upload', exact: true }).click();
   await expect.poll(() => added.length).toBe(1);
   expect(added[0]).toBeFalsy();
 });
 
-test('an installed parser opens the picker to its formats and receives the file', async ({
+test('a single compatible parser is preselected and waits for upload confirmation', async ({
   page,
 }) => {
   await library(page);
   const { added, lookups } = await parserRoutes(page, true);
   await page.goto('/home/knowledge?id=library');
-  const input = await openUpload(page);
+  await openUpload(page);
   const dialog = page.getByRole('dialog', { name: 'Upload', exact: true });
-  await expect(input).toHaveAttribute('accept', /\.xlsx/);
   await expect(dialog).toContainText('HTML, ZIP, XLSX · Up to 10 MB');
   // Some systems report no type for a dropped workbook.
+  const requests: string[] = [];
+  page.on('request', (request) => {
+    if (request.url().endsWith('/api/v1/files/documents'))
+      requests.push(request.url());
+  });
   await drop(page, 'Budget.xlsx', '', xlsxBytes);
+  await expect(parserSettings(page)).toHaveAttribute('aria-expanded', 'false');
+  await expect(dialog.getByRole('combobox')).toHaveCount(0);
+  expect(requests).toHaveLength(0);
+  await dialog.getByRole('button', { name: 'Upload', exact: true }).click();
   await expect.poll(() => added).toEqual(['acme/Sheets']);
+  expect(requests).toHaveLength(1);
   expect(lookups.at(-1)).toBe(xlsxType);
 });
 
@@ -1138,6 +1267,7 @@ test('upload identifies the failing step and replaces diagnostics on retry', asy
   await expect(alert).toContainText('File check failed');
   await expect(alert).toContainText('Check your network connection');
   await retry.click();
+  await dialog.getByRole('button', { name: 'Upload', exact: true }).click();
   await expect(alert).toContainText(
     'Could not add the document to the knowledge base',
   );
@@ -1226,6 +1356,7 @@ test('retry opens the exact file without an original even with a duplicate name 
   });
   const dialog = page.getByRole('dialog', { name: 'Upload', exact: true });
   const alert = dialog.getByRole('alert');
+  await dialog.getByRole('button', { name: 'Upload', exact: true }).click();
   await expect(alert).toContainText('File upload failed');
   await expect(alert).toContainText('Storage unavailable');
   await expect(alert).toContainText('503');
@@ -1270,7 +1401,7 @@ test('a ZIP upload uses archive ingestion and keeps the workspace on both reques
   await page.goto('/home/knowledge?id=library');
   await expect(page.getByText('No documents', { exact: true })).toBeVisible();
   const upload = page.getByRole('button', {
-    name: 'Add document',
+    name: 'Upload',
     exact: true,
   });
   const documentSidebar = page.locator('aside').filter({
@@ -1278,14 +1409,13 @@ test('a ZIP upload uses archive ingestion and keeps the workspace on both reques
   });
   await expect(upload).toHaveCount(1);
   await expect(
-    documentSidebar.getByRole('button', { name: 'Add document', exact: true }),
+    documentSidebar.getByRole('button', { name: 'New document', exact: true }),
   ).toBeVisible();
   await expect(upload.locator('svg')).toBeVisible();
   await expect(upload).toHaveText('');
   await upload.hover();
-  await expect(page.getByRole('tooltip')).toHaveText('Add document');
+  await expect(page.getByRole('tooltip')).toHaveText('Upload');
   await upload.click();
-  await page.getByRole('menuitem', { name: 'Upload', exact: true }).click();
   const linked = page.waitForRequest(
     (req) =>
       req.method() === 'POST' &&
@@ -1297,6 +1427,10 @@ test('a ZIP upload uses archive ingestion and keeps the workspace on both reques
     mimeType: 'application/zip',
     buffer: Buffer.from('archive'),
   });
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: 'Upload', exact: true })
+    .click();
   await linked;
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(
@@ -1336,3 +1470,430 @@ for (const mode of ['vector', 'hybrid']) {
     else await expect(distance).toHaveCount(0);
   });
 }
+
+test('parser dropdown installs a matching parser without losing the file or uploading it early', async ({
+  page,
+}) => {
+  await library(page);
+  const { added } = await parserRoutes(page, false);
+  let installed = false;
+  let installs = 0;
+  const parser = {
+    plugin_id: 'acme/Sheets',
+    name: { en_US: 'Sheets' },
+    supported_mime_types: [xlsxType],
+  };
+  await page.route('**/api/v1/knowledge/parsers**', (route) =>
+    route.fulfill({
+      json: { code: 0, data: { parsers: installed ? [parser] : [] } },
+    }),
+  );
+  await page.route('**/api/v1/marketplace/**/search', async (route) => {
+    if (route.request().postDataJSON().component_filter !== 'Parser')
+      return route.fallback();
+    const plugin = {
+      author: 'acme',
+      name: 'Sheets',
+      label: { en_US: 'Sheets' },
+      description: { en_US: 'Read spreadsheets' },
+      type: 'plugin',
+      components: { Parser: 1 },
+      latest_version: '1.2.0',
+      install_count: 2,
+    };
+    return route.fulfill({
+      json: { code: 0, data: { total: 1, extensions: [plugin] } },
+    });
+  });
+  await page.route('**/api/v1/plugins/install/marketplace', (route) => {
+    installs++;
+    expect(route.request().postDataJSON()).toMatchObject({
+      plugin_author: 'acme',
+      plugin_name: 'Sheets',
+      plugin_version: '1.2.0',
+    });
+    return route.fulfill({ json: { code: 0, data: { task_id: 44 } } });
+  });
+  await page.route('**/api/v1/system/tasks/44', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          id: 44,
+          name: 'plugin-install-marketplace',
+          runtime: { done: installed, exception: null },
+          task_context: {
+            current_action: 'Downloading',
+            metadata: { progress_percent: 10 },
+          },
+        },
+      },
+    }),
+  );
+  await page.goto('/home/knowledge?id=library');
+  const input = await openUpload(page);
+  const dialog = page.getByRole('dialog', { name: 'Upload', exact: true });
+  const select = dialog.getByRole('combobox', { name: 'Select Parser' });
+  await input.setInputFiles({
+    name: 'Budget.xlsx',
+    mimeType: xlsxType,
+    buffer: xlsxBytes,
+  });
+  await expect(dialog.getByRole('alert')).toContainText('No parser supports');
+  await select.click();
+  await expect(page.getByRole('option', { name: /LangRAG/ })).toHaveCount(0);
+  const install = page.getByRole('button', { name: 'Install Sheets' });
+  await install.click();
+  await expect(install).toContainText('%');
+  installed = true;
+  await expect(install).toHaveCount(0, { timeout: 15000 });
+  await expect(dialog.getByRole('alert')).toHaveCount(0);
+  await parserSettings(page).click();
+  await expect(select).toContainText('Sheets');
+  await expect(dialog).toContainText('Budget.xlsx');
+  expect(installs).toBe(1);
+  expect(added).toEqual([]);
+  await dialog.getByRole('button', { name: 'Upload', exact: true }).click();
+  await expect.poll(() => added).toEqual(['acme/Sheets']);
+});
+
+test('parser defaults follow successful uploads per format and ignore stale choices', async ({
+  page,
+}) => {
+  await library(page);
+  const { added } = await parserRoutes(page, false);
+  let removePreferred = false;
+  await page.route('**/api/v1/knowledge/parsers**', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          parsers: (removePreferred ? ['Other'] : ['Other', 'Office']).map(
+            (name) => ({
+              plugin_id: 'acme/' + name,
+              name: { en_US: name },
+              supported_mime_types: ['application/pdf', 'text/plain'],
+            }),
+          ),
+        },
+      },
+    }),
+  );
+  await page.goto('/home/knowledge?id=library');
+  const dialog = page.getByRole('dialog', { name: 'Upload', exact: true });
+  const select = dialog.getByRole('combobox', { name: 'Select Parser' });
+  async function pick(name: string) {
+    const input = await openUpload(page);
+    await input.setInputFiles({
+      name,
+      mimeType: '',
+      buffer: Buffer.from('%PDF-1.4'),
+    });
+    await expect(dialog.getByText(name, { exact: true })).toBeVisible();
+    await parserSettings(page).click();
+  }
+  await pick('First.PDF');
+  await select.click();
+  await page.getByRole('option', { name: /Office/ }).click();
+  await dialog.getByRole('button', { name: 'Upload', exact: true }).click();
+  await expect.poll(() => added).toEqual(['acme/Office']);
+  await expect(dialog).toHaveCount(0);
+  await page.reload();
+  await pick('Second.pdf');
+  await expect(select).toContainText('Office');
+  await select.click();
+  await page.getByRole('option', { name: /Other/ }).click();
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await expect(dialog).toHaveCount(0);
+  await pick('Note.txt');
+  await expect(select).toContainText('LangRAG');
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await expect(dialog).toHaveCount(0);
+  await pick('Third.pdf');
+  await expect(select).toContainText('Office');
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await expect(dialog).toHaveCount(0);
+  removePreferred = true;
+  await pick('Fourth.pdf');
+  await expect(select).toContainText('LangRAG');
+  expect(added).toEqual(['acme/Office']);
+});
+
+test('batch upload keeps independent parser selections and retries only failed files', async ({
+  page,
+}) => {
+  await library(page);
+  let checks = 0;
+  await page.route('**/api/v1/knowledge/parsers**', (route) => {
+    const type = new URL(route.request().url()).searchParams.get('mime_type');
+    if (type === 'application/pdf') checks++;
+    return route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          parsers: [
+            {
+              plugin_id: 'acme/Office',
+              name: { en_US: 'Office' },
+              supported_mime_types: ['application/pdf'],
+            },
+          ],
+        },
+      },
+    });
+  });
+  const files: string[] = [];
+  const imports: object[] = [];
+  await page.route('**/api/v1/files/documents', (route) => {
+    const name = route
+      .request()
+      .postDataBuffer()!
+      .toString()
+      .match(/filename="([^"]+)"/)![1];
+    files.push(name);
+    return route.fulfill({ json: { code: 0, data: { file_id: name } } });
+  });
+  await page.route(basePath + '/files', (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    imports.push(route.request().postDataJSON());
+    if (imports.length === 2)
+      return route.fulfill({
+        status: 400,
+        json: { code: 400, msg: 'Import stopped' },
+      });
+    return route.fulfill({ json: { code: 0, data: { task_id: 1 } } });
+  });
+  await page.goto('/home/knowledge?id=library');
+  const input = await openUpload(page);
+  await input.setInputFiles(
+    ['First.pdf', 'Next.pdf'].map((name) => ({
+      name,
+      mimeType: 'application/pdf',
+      buffer: Buffer.from('%PDF-1.4'),
+    })),
+  );
+  const dialog = page.getByRole('dialog', { name: 'Upload', exact: true });
+  const picker = (name: string) =>
+    dialog.getByRole('listitem', { name }).getByRole('combobox');
+  await parserSettings(page).click();
+  await picker('Next.pdf').click();
+  await page.getByRole('option', { name: /Office/ }).click();
+  await drop(page, 'Third.txt', 'text/plain', Buffer.from('third'));
+  await expect(picker('Third.txt')).toContainText('LangRAG');
+  await expect(picker('First.pdf')).toContainText('LangRAG');
+  await expect(picker('Next.pdf')).toContainText('Office');
+  expect(checks).toBe(1);
+  expect(files).toEqual([]);
+  await dialog.getByRole('button', { name: 'Upload (3)' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('Import stopped');
+  const retry = dialog.getByRole('button', { name: 'Retry' });
+  await expect(retry).toBeEnabled();
+  expect(imports).toEqual([
+    { file_id: 'First.pdf' },
+    { file_id: 'Next.pdf', parser_plugin_id: 'acme/Office' },
+    { file_id: 'Third.txt' },
+  ]);
+  await retry.click();
+  await expect(dialog).toHaveCount(0);
+  expect(files).toEqual(['First.pdf', 'Next.pdf', 'Third.txt', 'Next.pdf']);
+  expect(imports[3]).toEqual(imports[1]);
+});
+
+test('dropping multiple files isolates invalid rows even with duplicate names', async ({
+  page,
+}) => {
+  await library(page);
+  const { added } = await parserRoutes(page, false);
+  await page.goto('/home/knowledge?id=library');
+  await openUpload(page);
+  const data = await page.evaluateHandle(() => {
+    const transfer = new DataTransfer();
+    for (const content of ['', 'notes'])
+      transfer.items.add(
+        new File([content], 'same.txt', { type: 'text/plain' }),
+      );
+    return transfer;
+  });
+  await page
+    .locator('label:has(#file-upload)')
+    .dispatchEvent('drop', { dataTransfer: data });
+  const dialog = page.getByRole('dialog', { name: 'Upload', exact: true });
+  await expect(dialog.getByRole('listitem')).toHaveCount(2);
+  await expect(parserSettings(page)).toBeEnabled();
+  await expect(dialog.getByRole('combobox')).toHaveCount(0);
+  await dialog
+    .getByRole('listitem')
+    .filter({ has: page.getByRole('alert') })
+    .getByRole('button', { name: /Remove/ })
+    .click();
+  await dialog.getByRole('button', { name: 'Upload', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(added).toHaveLength(1);
+});
+
+test('the built-in parser shares the engine icon between the selected value and menu', async ({
+  page,
+}) => {
+  await library(page);
+  const { added } = await parserRoutes(page, false);
+  let requests = 0;
+  await page.route(
+    '**/api/v1/plugins/langbot-team/LangRAG/authenticated-icon',
+    (route) => {
+      expect(route.request().headers()['x-workspace-id']).toBe(
+        'library-workspace',
+      );
+      requests++;
+      return route.fulfill({
+        contentType: 'image/svg+xml',
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48"><rect width="48" height="48" fill="blue"/></svg>',
+      });
+    },
+  );
+  await page.goto('/home/knowledge?id=library');
+  const input = await openUpload(page);
+  await input.setInputFiles({
+    name: 'Notes.md',
+    mimeType: 'text/markdown',
+    buffer: Buffer.from('# Notes'),
+  });
+  await parserSettings(page).click();
+  const picker = page.getByRole('combobox', { name: 'Select Parser' });
+  await expect(picker).toContainText('LangRAG');
+  const icon = picker.locator('img');
+  await expect(icon).toHaveJSProperty('naturalWidth', 48);
+  const url = await icon.getAttribute('src');
+  await picker.click();
+  const option = page.getByRole('option', { name: /LangRAG/ });
+  await expect(option.locator('img')).toHaveAttribute('src', url!);
+  await expect(option.locator('img')).toHaveJSProperty('naturalWidth', 48);
+  await option.click();
+  expect(requests).toBe(1);
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: 'Upload', exact: true })
+    .click();
+  await expect.poll(() => added).toEqual([undefined]);
+});
+
+test('a common parser applies to the batch and can be overridden on individual files', async ({
+  page,
+}) => {
+  await library(page);
+  const { added } = await parserRoutes(page, false);
+  await page.route('**/api/v1/knowledge/parsers**', (route) => {
+    const type = new URL(route.request().url()).searchParams.get('mime_type');
+    const parsers = [
+      {
+        plugin_id: 'acme/Office',
+        name: { en_US: 'Office' },
+        supported_mime_types: ['application/pdf', 'text/plain'],
+      },
+      {
+        plugin_id: 'acme/PDF',
+        name: { en_US: 'PDF only' },
+        supported_mime_types: ['application/pdf'],
+      },
+    ].filter((parser) => !type || parser.supported_mime_types.includes(type));
+    return route.fulfill({ json: { code: 0, data: { parsers } } });
+  });
+  await page.goto('/home/knowledge?id=library');
+  const input = await openUpload(page);
+  const dialog = page.getByRole('dialog', { name: 'Upload', exact: true });
+  const all = dialog.getByRole('combobox', { name: 'Parser for all files' });
+  const picker = (name: string) =>
+    dialog.getByRole('listitem', { name }).getByRole('combobox');
+  await input.setInputFiles([
+    {
+      name: 'Guide.pdf',
+      mimeType: 'application/pdf',
+      buffer: Buffer.from('%PDF-1.4'),
+    },
+    { name: 'Notes.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') },
+  ]);
+  await expect(parserSettings(page)).toBeEnabled();
+  await expect(dialog.getByRole('combobox')).toHaveCount(0);
+  await parserSettings(page).click();
+  await expect(all).toContainText('LangRAG');
+  await all.click();
+  await expect(page.getByRole('option', { name: /PDF only/ })).toHaveCount(0);
+  await page.getByRole('option', { name: /Office/ }).click();
+  await expect(picker('Guide.pdf')).toContainText('Office');
+  await expect(picker('Notes.txt')).toContainText('Office');
+  await picker('Guide.pdf').click();
+  await page.getByRole('option', { name: /PDF only/ }).click();
+  await expect(all).toContainText('Mixed parsers');
+  await expect(picker('Notes.txt')).toContainText('Office');
+  await all.click();
+  await page.getByRole('option', { name: /LangRAG/ }).click();
+  await expect(picker('Guide.pdf')).toContainText('LangRAG');
+  await expect(picker('Notes.txt')).toContainText('LangRAG');
+  await picker('Guide.pdf').click();
+  await page.getByRole('option', { name: /PDF only/ }).click();
+  await parserSettings(page).click();
+  await expect(dialog.getByRole('combobox')).toHaveCount(0);
+  expect(added).toEqual([]);
+  await dialog.getByRole('button', { name: 'Upload (2)' }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(added).toEqual(['acme/PDF', undefined]);
+});
+
+test('incompatible formats keep their own parser and the common picker follows removals', async ({
+  page,
+}) => {
+  await library(page);
+  await parserRoutes(page, true);
+  await page.goto('/home/knowledge?id=library');
+  const input = await openUpload(page);
+  await input.setInputFiles([
+    { name: 'Budget.xlsx', mimeType: xlsxType, buffer: xlsxBytes },
+    ...['A.txt', 'B.txt'].map((name) => ({
+      name,
+      mimeType: 'text/plain',
+      buffer: Buffer.from(name),
+    })),
+  ]);
+  const dialog = page.getByRole('dialog', { name: 'Upload', exact: true });
+  const all = dialog.getByRole('combobox', { name: 'Parser for all files' });
+  await expect(parserSettings(page)).toBeEnabled();
+  await expect(dialog).not.toContainText('No parser supports all these files');
+  await parserSettings(page).click();
+  await expect(dialog).toContainText('No parser supports all these files');
+  await expect(all).toHaveCount(0);
+  await expect(
+    dialog.getByRole('listitem', { name: 'Budget.xlsx' }).getByRole('combobox'),
+  ).toContainText('Sheets');
+  await dialog.getByRole('button', { name: 'Remove Budget.xlsx' }).click();
+  await expect(all).toContainText('LangRAG');
+  await dialog.getByRole('button', { name: 'Remove B.txt' }).click();
+  await expect(all).toHaveCount(0);
+  await expect(dialog.getByRole('combobox')).toContainText('LangRAG');
+});
+
+test('only unmatched files prompt for a parser while compatible files upload directly', async ({
+  page,
+}) => {
+  await library(page);
+  const { added } = await parserRoutes(page, false);
+  await page.goto('/home/knowledge?id=library');
+  const input = await openUpload(page);
+  await input.setInputFiles([
+    {
+      name: 'Notes.md',
+      mimeType: 'text/markdown',
+      buffer: Buffer.from('# Notes'),
+    },
+    { name: 'Budget.xlsx', mimeType: xlsxType, buffer: xlsxBytes },
+  ]);
+  const dialog = page.getByRole('dialog', { name: 'Upload', exact: true });
+  const notes = dialog.getByRole('listitem', { name: 'Notes.md' });
+  const sheet = dialog.getByRole('listitem', { name: 'Budget.xlsx' });
+  await expect(sheet.getByRole('alert')).toContainText('No parser supports');
+  await expect(sheet.getByRole('combobox')).toBeEnabled();
+  await expect(notes.getByRole('combobox')).toHaveCount(0);
+  await expect(dialog.getByRole('combobox')).toHaveCount(1);
+  await dialog.getByRole('button', { name: 'Upload (1)' }).click();
+  await expect(notes.getByRole('status')).toHaveText('Submitted');
+  await expect(sheet.getByRole('combobox')).toBeEnabled();
+  expect(added).toEqual([undefined]);
+});

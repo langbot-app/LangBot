@@ -40,6 +40,7 @@ const reactMock = {
 };
 
 const httpMock = {
+  useCurrentWorkspace: () => ({ workspace: { uuid: 'test' } }),
   httpClient: {
     getAuthenticatedPluginIconURL: () => {
       throw new Error('fetch not configured for this test');
@@ -176,4 +177,36 @@ test('returns a marketplace URL verbatim without fetching', () => {
   assert.equal(value, 'https://space.langbot.app/icon');
   assert.equal(fetches, 0);
   assert.equal(lastCleanup, undefined);
+});
+
+test('workspace and version changes isolate icons and release abandoned requests', async () => {
+  reset();
+  const hook = loadHook();
+  let fetches = 0;
+  httpMock.httpClient.getAuthenticatedPluginIconURL = async (
+    _,
+    name,
+    workspace,
+  ) => 'blob:' + workspace + '/' + name + ++fetches;
+  const original = httpMock.useCurrentWorkspace;
+  try {
+    hook('acme', 'demo', null, '1');
+    lastCleanup();
+    hook('acme', 'demo', null, '2');
+    const release = lastCleanup;
+    httpMock.useCurrentWorkspace = () => ({ workspace: { uuid: 'other' } });
+    hook('acme', 'demo', null, '2');
+    await flush();
+    assert.equal(fetches, 3);
+    assert.deepEqual(revoked, ['blob:test/demo1']);
+    release();
+    lastCleanup();
+    assert.deepEqual(revoked, [
+      'blob:test/demo1',
+      'blob:test/demo2',
+      'blob:other/demo3',
+    ]);
+  } finally {
+    httpMock.useCurrentWorkspace = original;
+  }
 });

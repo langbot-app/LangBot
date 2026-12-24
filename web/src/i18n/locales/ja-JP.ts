@@ -3381,6 +3381,7 @@ const jaJP = {
     getPluginListError: 'プラグインリストの取得に失敗しました：',
     noPluginInstalled: 'プラグインがインストールされていません',
     noExtensionInstalled: '拡張機能がインストールされていません',
+    allFormatsShort: 'すべて',
     searchInstalled: 'インストール済み拡張機能を検索',
     noMatchingExtensions: '「{{query}}」に一致する拡張機能はありません',
     loadingExtensions: '拡張機能を読み込み中...',
@@ -4426,9 +4427,9 @@ const jaJP = {
       name: '名前',
       status: 'ステータス',
       noResults: 'ドキュメントがありません',
-      dragAndDrop: 'ファイルをドロップするか、クリックして選択',
+      dragAndDrop: 'ファイルをドロップするか、クリックして複数選択',
       uploading: 'アップロード中...',
-      supportedFormats: '{{formats}} ・ 最大 10 MB',
+      supportedFormats: '{{formats}} · 1 ファイル最大 10 MB',
       uploadSuccess: '{{name}} をアップロードしました',
       uploadError: 'アップロードに失敗しました。もう一度お試しください。',
       langragUnavailable: 'LangRAG を利用できません',
@@ -4443,8 +4444,16 @@ const jaJP = {
       errorCode: 'エラーコード',
       requestId: 'リクエスト ID',
       checkingFile: 'ファイル形式を確認中…',
-      singleFileOnly:
-        '一度にアップロードできるのは1ファイルです。複数の場合は ZIP にまとめてください。',
+      addFiles: 'ファイルを追加',
+      removeFile: '{{name}} を外す',
+      submitted: '送信済み',
+      batchSubmitted: '{{count}} 件を送信しました',
+      parserSettings: '解析設定',
+      batchParser: '全ファイルのパーサー',
+      mixedParsers: '個別に設定済み',
+      noCommonParser:
+        'すべてのファイルに対応するパーサーがありません。ファイルごとに選択してください。',
+      batchProgress: '{{done}} / {{total}} 件送信済み',
       emptyFile: 'ファイルが空です。内容のあるファイルを選択してください。',
       convertDoc:
         'DOC ファイルを DOCX 形式で保存してからアップロードするか、DOC 対応のパーサーをインストールしてください。',
@@ -4481,6 +4490,19 @@ const jaJP = {
     knowledgeEngine: 'ナレッジエンジン',
     knowledgeEngineRequired: 'ナレッジエンジンは必須です',
     selectKnowledgeEngine: 'ナレッジエンジンを選択',
+    installedParsers: 'インストール済みのパーサー',
+    marketplaceParsers: 'マーケットのパーサー',
+    noInstalledParsers:
+      '利用可能なパーサーがありません。以下からインストールしてください。',
+    noMarketplaceParsers: '他のパーサーはありません。',
+    parserInstallFailed:
+      'パーサーをインストールできませんでした。再試行してください。',
+    parserNotReady:
+      'プラグインはインストール済みですが、パーサーはまだ利用できません。',
+    parserMismatch: '新しいパーサーは {{name}} に対応していません。',
+    engineUnavailable: 'ナレッジエンジン {{engine}} を利用できません',
+    engineRecovery:
+      'このワークスペースでプラグインをインストールまたは有効化し、更新してください。それまではアップロード、文書の編集、検索ができません。',
     installedEngines: 'インストール済みのナレッジエンジン',
     noInstalledEngines:
       'ナレッジエンジンプラグインはまだインストールされていません。',

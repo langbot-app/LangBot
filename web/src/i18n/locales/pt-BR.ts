@@ -3437,6 +3437,7 @@ const ptBR = {
     getPluginListError: 'Falha ao obter a lista de plugins:',
     noPluginInstalled: 'Nenhum plugin instalado',
     noExtensionInstalled: 'Nenhuma extensão instalada',
+    allFormatsShort: 'Todos',
     searchInstalled: 'Pesquisar extensões instaladas',
     noMatchingExtensions: 'Nenhuma extensão corresponde a "{{query}}"',
     loadingExtensions: 'Carregando extensões...',
@@ -4492,9 +4493,9 @@ const ptBR = {
       name: 'Nome',
       status: 'Status',
       noResults: 'Nenhum documento',
-      dragAndDrop: 'Solte um arquivo aqui ou clique para escolher',
+      dragAndDrop: 'Arraste arquivos ou clique para selecionar',
       uploading: 'Enviando...',
-      supportedFormats: '{{formats}} · Até 10 MB',
+      supportedFormats: '{{formats}} · Até 10 MB por arquivo',
       uploadSuccess: '{{name}} enviado',
       uploadError: 'Falha no envio. Tente novamente.',
       langragUnavailable: 'O LangRAG está indisponível',
@@ -4510,8 +4511,16 @@ const ptBR = {
       errorCode: 'Código de erro',
       requestId: 'ID da solicitação',
       checkingFile: 'Verificando formato do arquivo…',
-      singleFileOnly:
-        'Envie um arquivo por vez ou use um ZIP para vários arquivos.',
+      addFiles: 'Adicionar arquivos',
+      removeFile: 'Remover {{name}}',
+      submitted: 'Enviado',
+      batchSubmitted: 'Enviados {{count}}',
+      parserSettings: 'Opções de análise',
+      batchParser: 'Analisador para todos',
+      mixedParsers: 'Vários analisadores',
+      noCommonParser:
+        'Nenhum analisador aceita todos estes arquivos. Escolha um para cada arquivo.',
+      batchProgress: 'Enviados {{done}} de {{total}}',
       emptyFile: 'Este arquivo está vazio. Escolha um arquivo com conteúdo.',
       convertDoc:
         'Salve o arquivo DOC como DOCX antes de enviar ou instale um parser que suporte DOC.',
@@ -4548,6 +4557,18 @@ const ptBR = {
     knowledgeEngine: 'Mecanismo de conhecimento',
     knowledgeEngineRequired: 'O mecanismo de conhecimento é obrigatório',
     selectKnowledgeEngine: 'Selecionar mecanismo de conhecimento',
+    installedParsers: 'Analisadores instalados',
+    marketplaceParsers: 'Analisadores no mercado',
+    noInstalledParsers: 'Nenhum analisador disponível. Instale um abaixo.',
+    noMarketplaceParsers: 'Não há outros analisadores disponíveis.',
+    parserInstallFailed: 'Falha ao instalar o analisador. Tente novamente.',
+    parserNotReady:
+      'O plugin foi instalado, mas o analisador ainda não está pronto.',
+    parserMismatch: 'O novo analisador não aceita {{name}}.',
+    engineUnavailable:
+      'O mecanismo de conhecimento {{engine}} está indisponível',
+    engineRecovery:
+      'Instale ou ative o plugin neste espaço e atualize a página. Até lá, não será possível enviar ou editar documentos nem pesquisar.',
     installedEngines: 'Mecanismos de conhecimento instalados',
     noInstalledEngines:
       'Nenhum plugin de mecanismo de conhecimento instalado ainda.',

@@ -21,23 +21,19 @@ export function documentType(file: File) {
   return mime.getType(extensionOf(file.name)) ?? reported;
 }
 
-/** Formats that only installed parsers can read, plus everything to accept. */
+/** Format hints for the drop zone, including installed parsers. */
 export function uploadFormats(parserTypes: string[]) {
   const labels = new Set(BUILT_IN_FORMATS.map((f) => f.label));
-  // DOC stays selectable so the dialog can explain how to convert it.
-  const accept = new Set([...builtInExtensions, '.doc', '.csv']);
   for (const type of parserTypes) {
     const extensions = [...(mime.getAllExtensions(type) ?? [])].map(
       (extension) => `.${extension}`,
     );
-    accept.add(type);
-    extensions.forEach((extension) => accept.add(extension));
     if (!extensions.some((e) => builtInExtensions.includes(e))) {
       const primary = mime.getExtension(type);
       if (primary) labels.add(primary.toUpperCase());
     }
   }
-  return { labels: [...labels], accept: [...accept].join(',') };
+  return [...labels];
 }
 
 /**

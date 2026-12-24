@@ -222,20 +222,29 @@ export default function PluginInstallTaskQueue() {
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button variant="outline" className="relative px-4 py-4 cursor-pointer">
-          <ListTodo className="w-4 h-4 mr-2" />
-          {t('plugins.installProgress.taskQueue')}
+        <Button
+          variant="outline"
+          className="relative size-9 has-[>svg]:px-0 @[52rem]:w-auto @[52rem]:has-[>svg]:px-3"
+          title={t('plugins.installProgress.taskQueue')}
+        >
+          <ListTodo className="size-4" />
+          <span className="sr-only @[52rem]:not-sr-only">
+            {t('plugins.installProgress.taskQueue')}
+          </span>
           {runningCount > 0 && (
             <Badge
               variant="default"
-              className="ml-2 h-5 min-w-5 px-1.5 text-xs"
+              className="absolute -top-1.5 -right-1.5 h-4 min-w-4 px-1 text-[10px] @[52rem]:static @[52rem]:h-5 @[52rem]:min-w-5 @[52rem]:text-xs"
             >
               {runningCount}
             </Badge>
           )}
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-[340px] p-2" align="end">
+      <PopoverContent
+        className="w-[340px] max-w-[calc(100vw-2rem)] p-2"
+        align="end"
+      >
         <div className="flex items-center justify-between px-2 py-1.5 mb-1">
           <span className="text-sm font-semibold">
             {t('plugins.installProgress.taskQueue')}

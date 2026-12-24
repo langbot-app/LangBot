@@ -1,28 +1,29 @@
-.pageContainer {
-  width: 100%;
+.formatTab[data-slot='tabs-trigger'] {
+  position: relative;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted-foreground);
+  box-shadow: none;
 }
 
-.marketComponentBody {
-  width: 100%;
-  height: calc(100% - 60px);
+.formatTab[data-slot='tabs-trigger']:is(:hover, [data-state='active']) {
+  color: var(--foreground);
+}
+
+.formatTab[data-state='active']::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 2px;
+  border-radius: 2px;
+  background: #2288ee;
 }
 
 .pluginListContainer {
-  width: 100%;
-  padding-left: 0.8rem;
-  padding-right: 0.8rem;
-  padding-top: 2rem;
-  padding-bottom: 2rem;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr));
-  gap: 1.25rem;
-  justify-items: stretch;
-  align-items: start;
-}
-
-@media (min-width: 640px) {
-  .pluginListContainer {
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 28rem), 1fr));
-    gap: 2rem;
-  }
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
+  gap: 1rem;
 }

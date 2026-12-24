@@ -58,17 +58,9 @@ test('LangRAG reads its own formats and decodable text only', async () => {
     assert.equal(await langRAGCanParse(file(name, bytes)), expected, name);
 });
 
-test('installed parsers extend the picker without repeating built-in formats', () => {
+test('installed parsers extend format hints without repeating built-in formats', () => {
   const plain = uploadFormats([]);
-  assert.deepEqual(plain.labels, [
-    'PDF',
-    'DOCX',
-    'TXT',
-    'Markdown',
-    'HTML',
-    'ZIP',
-  ]);
-  assert.ok(!plain.accept.includes('.xlsx'));
+  assert.deepEqual(plain, ['PDF', 'DOCX', 'TXT', 'Markdown', 'HTML', 'ZIP']);
 
   const extended = uploadFormats([
     'application/pdf',
@@ -76,8 +68,5 @@ test('installed parsers extend the picker without repeating built-in formats', (
     XLSX,
     'application/x-not-registered',
   ]);
-  assert.deepEqual(extended.labels, [...plain.labels, 'XLSX']);
-  const accept = extended.accept.split(',');
-  for (const entry of ['.xlsx', XLSX, 'application/x-not-registered'])
-    assert.ok(accept.includes(entry), entry);
+  assert.deepEqual(extended, [...plain, 'XLSX']);
 });

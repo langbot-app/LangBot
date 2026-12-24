@@ -3421,6 +3421,7 @@ const esES = {
     getPluginListError: 'Error al obtener la lista de plugins:',
     noPluginInstalled: 'No hay plugins instalados',
     noExtensionInstalled: 'No hay extensiones instaladas',
+    allFormatsShort: 'Todos',
     searchInstalled: 'Buscar extensiones instaladas',
     noMatchingExtensions: 'Ninguna extensión coincide con "{{query}}"',
     loadingExtensions: 'Cargando extensiones...',
@@ -4480,9 +4481,9 @@ const esES = {
       name: 'Nombre',
       status: 'Estado',
       noResults: 'No hay documentos',
-      dragAndDrop: 'Arrastra un archivo aquí o haz clic para elegirlo',
+      dragAndDrop: 'Arrastra archivos aquí o haz clic para elegirlos',
       uploading: 'Subiendo...',
-      supportedFormats: '{{formats}} · Hasta 10 MB',
+      supportedFormats: '{{formats}} · Hasta 10 MB por archivo',
       uploadSuccess: 'Se ha subido {{name}}',
       uploadError: 'Error al subir el archivo. Inténtalo de nuevo.',
       langragUnavailable: 'LangRAG no está disponible',
@@ -4497,8 +4498,16 @@ const esES = {
       errorCode: 'Código de error',
       requestId: 'ID de solicitud',
       checkingFile: 'Comprobando el formato del archivo…',
-      singleFileOnly:
-        'Sube un archivo a la vez o usa un ZIP para subir varios.',
+      addFiles: 'Añadir archivos',
+      removeFile: 'Quitar {{name}}',
+      submitted: 'Enviado',
+      batchSubmitted: 'Enviados {{count}}',
+      parserSettings: 'Ajustes de análisis',
+      batchParser: 'Analizador para todos',
+      mixedParsers: 'Varios analizadores',
+      noCommonParser:
+        'Ningún analizador admite todos estos archivos. Elige uno para cada archivo.',
+      batchProgress: 'Enviados {{done}} de {{total}}',
       emptyFile: 'El archivo está vacío. Elige un archivo con contenido.',
       convertDoc:
         'Guarda el archivo DOC como DOCX antes de subirlo o instala un analizador compatible con DOC.',
@@ -4535,6 +4544,19 @@ const esES = {
     knowledgeEngine: 'Motor de conocimiento',
     knowledgeEngineRequired: 'El motor de conocimiento es obligatorio',
     selectKnowledgeEngine: 'Seleccionar motor de conocimiento',
+    installedParsers: 'Analizadores instalados',
+    marketplaceParsers: 'Analizadores del mercado',
+    noInstalledParsers:
+      'No hay analizadores disponibles. Instala uno a continuación.',
+    noMarketplaceParsers: 'No hay más analizadores disponibles.',
+    parserInstallFailed:
+      'No se pudo instalar el analizador. Inténtalo de nuevo.',
+    parserNotReady:
+      'El complemento está instalado, pero su analizador aún no está listo.',
+    parserMismatch: 'El nuevo analizador no admite {{name}}.',
+    engineUnavailable: 'El motor de conocimiento {{engine}} no está disponible',
+    engineRecovery:
+      'Instala o activa el complemento en este espacio y actualiza la página. Hasta entonces no podrás subir ni editar documentos ni realizar búsquedas.',
     installedEngines: 'Motores de conocimiento instalados',
     noInstalledEngines:
       'Aún no hay plugins de motores de conocimiento instalados.',
