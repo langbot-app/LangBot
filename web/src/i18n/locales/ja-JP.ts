@@ -4481,6 +4481,19 @@ const jaJP = {
     knowledgeEngine: 'ナレッジエンジン',
     knowledgeEngineRequired: 'ナレッジエンジンは必須です',
     selectKnowledgeEngine: 'ナレッジエンジンを選択',
+    installedParsers: 'インストール済みのパーサー',
+    marketplaceParsers: 'マーケットのパーサー',
+    noInstalledParsers:
+      '利用可能なパーサーがありません。以下からインストールしてください。',
+    noMarketplaceParsers: '他のパーサーはありません。',
+    parserInstallFailed:
+      'パーサーをインストールできませんでした。再試行してください。',
+    parserNotReady:
+      'プラグインはインストール済みですが、パーサーはまだ利用できません。',
+    parserMismatch: '新しいパーサーは {{name}} に対応していません。',
+    engineUnavailable: 'ナレッジエンジン {{engine}} を利用できません',
+    engineRecovery:
+      'このワークスペースでプラグインをインストールまたは有効化し、更新してください。それまではアップロード、文書の編集、検索ができません。',
     installedEngines: 'インストール済みのナレッジエンジン',
     noInstalledEngines:
       'ナレッジエンジンプラグインはまだインストールされていません。',

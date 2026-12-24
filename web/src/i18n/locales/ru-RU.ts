@@ -4497,6 +4497,17 @@ const ruRU = {
     knowledgeEngine: 'Движок знаний',
     knowledgeEngineRequired: 'Движок знаний обязателен',
     selectKnowledgeEngine: 'Выберите движок знаний',
+    installedParsers: 'Установленные парсеры',
+    marketplaceParsers: 'Парсеры в магазине',
+    noInstalledParsers:
+      'Нет доступных парсеров. Установите один из списка ниже.',
+    noMarketplaceParsers: 'Других парсеров нет.',
+    parserInstallFailed: 'Не удалось установить парсер. Повторите попытку.',
+    parserNotReady: 'Плагин установлен, но его парсер ещё не готов.',
+    parserMismatch: 'Новый парсер не поддерживает {{name}}.',
+    engineUnavailable: 'Движок базы знаний {{engine}} недоступен',
+    engineRecovery:
+      'Установите или включите плагин в этом рабочем пространстве и обновите страницу. До этого загрузка, редактирование документов и поиск недоступны.',
     installedEngines: 'Установленные движки знаний',
     noInstalledEngines: 'Плагины движков знаний ещё не установлены.',
     marketplaceEngines: 'Плагины движков знаний в магазине',

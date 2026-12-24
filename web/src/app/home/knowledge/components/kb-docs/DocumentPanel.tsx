@@ -120,6 +120,7 @@ export default function DocumentPanel({
   kbId,
   workspaceUuid,
   canManage,
+  engineReady,
   supportsDocuments,
   drafts,
   page,
@@ -141,11 +142,12 @@ export default function DocumentPanel({
   kbId: string;
   workspaceUuid: string;
   canManage: boolean;
+  engineReady: boolean;
   supportsDocuments: boolean;
   drafts: Map<string, DocumentDraft>;
   page?: number;
   onSelect: (id: string) => void;
-  onRetrieve: () => void;
+  onRetrieve?: () => void;
   onSaved: (doc: KnowledgeDocument, name: string, created: boolean) => void;
   onCancelNew: () => void;
   actionsContainer: HTMLDivElement | null;
@@ -159,10 +161,11 @@ export default function DocumentPanel({
   const canRead =
     supportsDocuments &&
     !unavailable &&
+    (engineReady || !!file?.document_version) &&
     (!file ||
       (file.status === 'completed' &&
         !!(file.document_version || file.artifact_id)));
-  const canEdit = canManage && canRead;
+  const canEdit = canManage && engineReady && canRead;
   // A citation can target a PDF page only when the original was retained.
   // Otherwise show revisions first and never send Word/HTML to a blank viewer.
   const defaultView =
@@ -578,15 +581,18 @@ export default function DocumentPanel({
               editor.current?.focus();
             }}
           >
-            {canEdit && !editing && (
-              <DropdownMenuItem onSelect={() => edit(false)}>
+            {canManage && !editing && (
+              <DropdownMenuItem
+                disabled={!engineReady}
+                onSelect={() => edit(false)}
+              >
                 <Pencil />
                 {t('common.edit')}
               </DropdownMenuItem>
             )}
-            {canEdit && (
+            {canManage && (
               <DropdownMenuItem
-                disabled={sourceActive && sourceRequired}
+                disabled={!engineReady || (sourceActive && sourceRequired)}
                 onSelect={() => edit(!sourceActive)}
               >
                 {sourceActive ? <TextCursorInput /> : <Code2 />}

@@ -10,7 +10,8 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { PageHeaderContext } from '@/app/home/components/app-shell/shell-bar';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Alert, AlertTitle, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -40,6 +41,7 @@ import { CustomApiError } from '@/app/infra/entities/common';
 import { toast } from 'sonner';
 import {
   type LucideIcon,
+  AlertTriangle,
   Loader2,
   Search,
   Settings2,
@@ -51,10 +53,12 @@ import { useCurrentWorkspace } from '@/app/infra/http';
 function KnowledgeHeaderAction({
   label,
   icon: Icon,
+  disabled,
   onClick,
 }: {
   label: string;
   icon: LucideIcon;
+  disabled?: boolean;
   onClick: () => void;
 }) {
   return (
@@ -66,6 +70,7 @@ function KnowledgeHeaderAction({
           size="icon"
           className="size-8 text-muted-foreground hover:text-foreground"
           aria-label={label}
+          disabled={disabled}
           onClick={onClick}
         >
           <Icon className="size-4" aria-hidden="true" />
@@ -121,7 +126,7 @@ function KnowledgeDialog({
             </Button>
           </DialogClose>
         </DialogHeader>
-        <div className="min-h-0 overflow-y-auto overscroll-contain p-5">
+        <div className="min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6">
           {children}
         </div>
         {footer && (
@@ -143,6 +148,8 @@ export default function KBDetailContent({ id }: { id: string }) {
   const { refreshKnowledgeBases, knowledgeBases, setDetailEntityName } =
     useSidebarData();
 
+  const [engineUnavailable, setEngineUnavailable] = useState(false);
+  const [canCreate, setCanCreate] = useState(false);
   const [kbInfo, setKbInfo] = useState<KnowledgeBase | null>(null);
 
   // Set breadcrumb entity name
@@ -190,14 +197,34 @@ export default function KBDetailContent({ id }: { id: string }) {
   const [loadFailed, setLoadFailed] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [formDirty, setFormDirty] = useState(false);
-  useUnsavedChanges(formDirty);
+  useUnsavedChanges(formDirty && !engineUnavailable);
 
   const loadKbInfo = useCallback(
     async (kbId: string) => {
       setLoadFailed(false);
       try {
         const resp = await httpClient.getKnowledgeBase(kbId);
-        setKbInfo(resp.base);
+        const { base } = resp;
+        const pluginId = base.knowledge_engine_plugin_id;
+        let engine = base.knowledge_engine;
+        // Core returns a placeholder with no capabilities for missing plugins.
+        // A registered retrieval-only engine may also have no capabilities.
+        if (
+          pluginId &&
+          (engine?.plugin_id !== pluginId || !engine.capabilities?.length)
+        ) {
+          const catalog = await httpClient
+            .getKnowledgeEngines()
+            .catch(() => null);
+          engine = catalog?.engines.find((item) => item.plugin_id === pluginId);
+        }
+        setEngineUnavailable(
+          !engine ||
+            !pluginId ||
+            (pluginId === 'langbot-team/LangRAG' &&
+              !engine.capabilities.includes('doc_ingestion')),
+        );
+        setKbInfo({ ...base, knowledge_engine: engine });
       } catch (e) {
         setLoadFailed(true);
         console.error('Failed to load KB info:', e);
@@ -265,7 +292,7 @@ export default function KBDetailContent({ id }: { id: string }) {
             <Button
               type="submit"
               form="kb-form"
-              disabled={formSaving}
+              disabled={formSaving || !canCreate}
               data-guide="knowledge-submit"
             >
               {formSaving && (
@@ -281,6 +308,7 @@ export default function KBDetailContent({ id }: { id: string }) {
             <fieldset className="contents" disabled={!canManage}>
               <KBForm
                 initKbId={undefined}
+                onEngineReady={setCanCreate}
                 onNewKbCreated={handleNewKbCreated}
                 onKbUpdated={handleKbUpdated}
                 onSavingChange={setFormSaving}
@@ -304,12 +332,43 @@ export default function KBDetailContent({ id }: { id: string }) {
     kbInfo.retrieval_mode === 'full_text'
       ? 'full_text'
       : (kbInfo.retrieval_settings?.search_type ?? kbInfo.retrieval_mode);
+  const engineWarning = engineUnavailable && (
+    <Alert className="mb-3 shrink-0 border-amber-500/40 bg-amber-500/10 text-amber-950 dark:text-amber-100">
+      <AlertTriangle aria-hidden="true" />
+      <AlertTitle className="line-clamp-none font-semibold [overflow-wrap:anywhere]">
+        {t('knowledge.engineUnavailable', {
+          engine:
+            kbInfo.knowledge_engine_plugin_id || t('knowledge.unknownEngine'),
+        })}
+      </AlertTitle>
+      <AlertDescription className="flex flex-wrap items-center gap-x-4 gap-y-1 text-current">
+        <span>{t('knowledge.engineRecovery')}</span>
+        <span className="flex gap-3 font-medium">
+          {canManage && (
+            <Link
+              to="/home/add-extension"
+              className="underline underline-offset-4"
+            >
+              {t('sidebar.pluginMarket')}
+            </Link>
+          )}
+          <button
+            type="button"
+            className="underline underline-offset-4"
+            onClick={() => setLoadAttempt((n) => n + 1)}
+          >
+            {t('common.refresh')}
+          </button>
+        </span>
+      </AlertDescription>
+    </Alert>
+  );
   const saveSettings = canManage && (
     <Button
       type="submit"
       size="sm"
       form="kb-form"
-      disabled={!formDirty || formSaving}
+      disabled={engineUnavailable || !formDirty || formSaving}
       data-guide="knowledge-config-save"
     >
       {formSaving && <Loader2 className="animate-spin" aria-hidden="true" />}
@@ -323,7 +382,7 @@ export default function KBDetailContent({ id }: { id: string }) {
         type="button"
         size="sm"
         variant="ghost"
-        className="me-auto text-muted-foreground hover:text-destructive"
+        className="me-auto text-destructive hover:bg-destructive/10 hover:text-destructive"
         disabled={formSaving}
         onClick={() => setShowDeleteConfirm(true)}
       >
@@ -333,7 +392,11 @@ export default function KBDetailContent({ id }: { id: string }) {
     );
     const contents = (
       <div className="space-y-6">
-        <fieldset className="min-w-0" disabled={!canManage}>
+        {!isDraft && engineWarning}
+        <fieldset
+          className="min-w-0"
+          disabled={!canManage || engineUnavailable}
+        >
           {form}
         </fieldset>
 
@@ -369,6 +432,7 @@ export default function KBDetailContent({ id }: { id: string }) {
   const retrieve = (
     <KBRetrieveGeneric
       kbId={id}
+      disabled={engineUnavailable}
       retrieveFunction={retrieveFunction}
       files={files}
       showDistance={searchType !== 'full_text' && searchType !== 'hybrid'}
@@ -390,6 +454,7 @@ export default function KBDetailContent({ id }: { id: string }) {
         <KnowledgeHeaderAction
           label={t('knowledge.retrieve')}
           icon={Search}
+          disabled={engineUnavailable}
           onClick={() => openOverlay('retrieve')}
         />
       )}
@@ -407,14 +472,20 @@ export default function KBDetailContent({ id }: { id: string }) {
         {header &&
           createPortal(isDraft ? saveSettings : libraryActions, header)}
 
+        {engineWarning}
         {(isDraft || overlay === 'settings' || formDirty || formSaving) && (
           <KBForm
             initKbId={id}
+            engineUnavailable={engineUnavailable}
             onNewKbCreated={handleNewKbCreated}
             onKbUpdated={handleKbUpdated}
             onSavingChange={setFormSaving}
             onDirtyChange={setFormDirty}
-            guideEnabled={canManage && (isDraft || overlay === 'settings')}
+            guideEnabled={
+              canManage &&
+              !engineUnavailable &&
+              (isDraft || overlay === 'settings')
+            }
             renderFrame={settingsFrame}
           />
         )}
@@ -436,7 +507,9 @@ export default function KBDetailContent({ id }: { id: string }) {
               isLangRAG={isLangRAG}
               ragEngineName={kbInfo.knowledge_engine?.name}
               ragEngineCapabilities={kbInfo.knowledge_engine?.capabilities}
-              onRetrieve={() => openOverlay('retrieve')}
+              onRetrieve={
+                engineUnavailable ? undefined : () => openOverlay('retrieve')
+              }
             />
           </div>
         )}
@@ -448,16 +521,19 @@ export default function KBDetailContent({ id }: { id: string }) {
             {retrieve}
           </section>
         )}
-        {!isDraft && hasDocuments && overlay === 'retrieve' && (
-          <KnowledgeDialog
-            title={t('knowledge.retrieve')}
-            open
-            onDismiss={dismissOverlay}
-            onReturnFocus={restoreFocus}
-          >
-            {retrieve}
-          </KnowledgeDialog>
-        )}
+        {!isDraft &&
+          !engineUnavailable &&
+          hasDocuments &&
+          overlay === 'retrieve' && (
+            <KnowledgeDialog
+              title={t('knowledge.retrieve')}
+              open
+              onDismiss={dismissOverlay}
+              onReturnFocus={restoreFocus}
+            >
+              {retrieve}
+            </KnowledgeDialog>
+          )}
       </div>
       {/* Delete confirmation dialog */}
       <Dialog open={showDeleteConfirm} onOpenChange={setShowDeleteConfirm}>

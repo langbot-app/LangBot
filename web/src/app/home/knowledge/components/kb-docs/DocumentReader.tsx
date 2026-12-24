@@ -282,7 +282,7 @@ function ChunkReader({
   kbId,
   workspaceUuid,
   onRetrieve,
-}: ReaderProps & { onRetrieve: () => void }) {
+}: ReaderProps & { onRetrieve?: () => void }) {
   const { t } = useTranslation();
   const [offset, setOffset] = useState(0);
   const [attempt, setAttempt] = useState(0);
@@ -356,7 +356,12 @@ function ChunkReader({
                 {t('common.next')}
               </Button>
             )}
-            <Button size="sm" variant="outline" onClick={onRetrieve}>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!onRetrieve}
+              onClick={onRetrieve}
+            >
               {t('knowledge.retrieve')}
             </Button>
           </div>
@@ -366,7 +371,7 @@ function ChunkReader({
   );
 }
 export default function DocumentReader(
-  props: ReaderProps & { onRetrieve: () => void },
+  props: ReaderProps & { onRetrieve?: () => void },
 ) {
   const [originalMissing, setOriginalMissing] = useState(false);
   const markOriginalMissing = useCallback(() => setOriginalMissing(true), []);

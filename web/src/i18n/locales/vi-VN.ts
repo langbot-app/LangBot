@@ -4443,6 +4443,17 @@ const viVN = {
     knowledgeEngine: 'Công cụ tri thức',
     knowledgeEngineRequired: 'Công cụ tri thức là bắt buộc',
     selectKnowledgeEngine: 'Chọn công cụ tri thức',
+    installedParsers: 'Trình phân tích đã cài đặt',
+    marketplaceParsers: 'Trình phân tích trên chợ',
+    noInstalledParsers:
+      'Chưa có trình phân tích phù hợp. Hãy cài đặt từ danh sách bên dưới.',
+    noMarketplaceParsers: 'Không còn trình phân tích nào khác.',
+    parserInstallFailed: 'Không thể cài trình phân tích. Hãy thử lại.',
+    parserNotReady: 'Đã cài plugin nhưng trình phân tích chưa sẵn sàng.',
+    parserMismatch: 'Trình phân tích mới không hỗ trợ {{name}}.',
+    engineUnavailable: 'Công cụ tri thức {{engine}} không khả dụng',
+    engineRecovery:
+      'Cài đặt hoặc bật plugin trong không gian làm việc này rồi tải lại. Trước đó, bạn không thể tải lên, chỉnh sửa tài liệu hay tìm kiếm.',
     installedEngines: 'Bộ máy tri thức đã cài đặt',
     noInstalledEngines: 'Chưa cài plugin bộ máy tri thức nào.',
     marketplaceEngines: 'Plugin bộ máy tri thức trên chợ',

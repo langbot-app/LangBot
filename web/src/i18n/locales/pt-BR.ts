@@ -4548,6 +4548,18 @@ const ptBR = {
     knowledgeEngine: 'Mecanismo de conhecimento',
     knowledgeEngineRequired: 'O mecanismo de conhecimento é obrigatório',
     selectKnowledgeEngine: 'Selecionar mecanismo de conhecimento',
+    installedParsers: 'Analisadores instalados',
+    marketplaceParsers: 'Analisadores no mercado',
+    noInstalledParsers: 'Nenhum analisador disponível. Instale um abaixo.',
+    noMarketplaceParsers: 'Não há outros analisadores disponíveis.',
+    parserInstallFailed: 'Falha ao instalar o analisador. Tente novamente.',
+    parserNotReady:
+      'O plugin foi instalado, mas o analisador ainda não está pronto.',
+    parserMismatch: 'O novo analisador não aceita {{name}}.',
+    engineUnavailable:
+      'O mecanismo de conhecimento {{engine}} está indisponível',
+    engineRecovery:
+      'Instale ou ative o plugin neste espaço e atualize a página. Até lá, não será possível enviar ou editar documentos nem pesquisar.',
     installedEngines: 'Mecanismos de conhecimento instalados',
     noInstalledEngines:
       'Nenhum plugin de mecanismo de conhecimento instalado ainda.',

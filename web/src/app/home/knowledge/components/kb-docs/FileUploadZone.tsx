@@ -1,22 +1,17 @@
-import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { CircleAlert, CloudUpload, FileText, LoaderCircle } from 'lucide-react';
 import CopyableId from '@/components/CopyableId';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
+import RunnerSelect from '@/app/home/agents/components/RunnerSelect';
+import { useCurrentWorkspace } from '@/app/infra/http';
+import type { ParserInfo } from '@/app/infra/entities/api';
 import { Button } from '@/components/ui/button';
 import { httpClient } from '@/app/infra/http/HttpClient';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import type { CustomApiError, I18nObject } from '@/app/infra/entities/common';
-import { extractI18nObject } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
+import { extractI18nObject } from '@/i18n/I18nProvider';
 import { documentType, langRAGCanParse, uploadFormats } from './upload-formats';
 
 interface FileUploadZoneProps {
@@ -30,8 +25,37 @@ interface FileUploadZoneProps {
 
 interface Upload {
   file: File;
-  options: { id: string; name: string }[];
+  options: ParserInfo[];
   parser: string;
+}
+
+// Store only a format and plugin ID, never a filename or document content.
+function parserPreferenceKey(
+  file: File,
+  workspaceUuid: string,
+  account?: string,
+) {
+  const format =
+    documentType(file) ||
+    file.name.toLowerCase().match(/\.[a-z0-9]{1,12}$/)?.[0];
+  if (!format || !account) return null;
+  return `langbot:parser:${workspaceUuid}:${account}:${format}`;
+}
+
+function lastParser(key: string | null) {
+  try {
+    return key && localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function rememberParser(key: string | null, parser: string) {
+  try {
+    if (key) localStorage.setItem(key, parser);
+  } catch {
+    // Local preferences are optional in browsers with storage disabled.
+  }
 }
 
 export default function FileUploadZone({
@@ -43,6 +67,7 @@ export default function FileUploadZone({
   onUploadSuccess,
 }: FileUploadZoneProps) {
   const { t, i18n } = useTranslation();
+  const account = useCurrentWorkspace()?.membership.account_uuid;
   const [isDragOver, setIsDragOver] = useState(false);
   const [pending, setPending] = useState<Upload | null>(null);
   const [busy, setBusy] = useState<'checking' | 'uploading' | null>(null);
@@ -52,7 +77,16 @@ export default function FileUploadZone({
     code?: string | number;
     requestId?: string;
   } | null>(null);
-  const [parserTypes, setParserTypes] = useState<string[]>([]);
+  const [installed, setInstalled] = useState<ParserInfo[]>([]);
+  const [preferred, setPreferred] = useState('');
+  const [loadingParsers, setLoadingParsers] = useState(true);
+  const builtinLabel = t('knowledge.documentsTab.builtInParser');
+  const builtin: ParserInfo = {
+    plugin_id: 'builtin',
+    name: ragEngineName ?? { en_US: builtinLabel, zh_Hans: builtinLabel },
+    supported_mime_types: [],
+  };
+  const canParse = ragEngineCapabilities?.includes('doc_parsing');
   const active = useRef(true);
 
   useEffect(() => {
@@ -68,11 +102,13 @@ export default function FileUploadZone({
     let current = true;
     httpClient
       .listParsers()
-      .then(({ parsers }) => {
-        if (current)
-          setParserTypes(parsers.flatMap((p) => p.supported_mime_types ?? []));
+      .then(({ parsers = [] }) => {
+        if (current) setInstalled(parsers);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (current) setLoadingParsers(false);
+      });
     return () => {
       current = false;
     };
@@ -123,6 +159,7 @@ export default function FileUploadZone({
         parser === 'builtin' ? undefined : parser,
         workspaceUuid,
       );
+      rememberParser(parserPreferenceKey(file, workspaceUuid, account), parser);
       toast.success(
         t('knowledge.documentsTab.uploadSuccess', { name: file.name }),
       );
@@ -148,29 +185,29 @@ export default function FileUploadZone({
       }
       // Without a type the endpoint lists every parser, matching or not.
       const type = documentType(file);
-      const { parsers } = type
+      const { parsers = [] } = type
         ? await httpClient.listParsers(type)
         : { parsers: [] };
       // Other engines validate formats themselves.
-      const builtIn =
-        ragEngineCapabilities?.includes('doc_parsing') &&
-        (!isLangRAG || (await langRAGCanParse(file)));
+      const builtIn = canParse && (!isLangRAG || (await langRAGCanParse(file)));
       if (!active.current) return;
-      const options = parsers.map((parser) => ({
-        id: parser.plugin_id,
-        name: extractI18nObject(parser.name),
-      }));
-      if (builtIn) {
-        options.unshift({
-          id: 'builtin',
-          name: ragEngineName
-            ? extractI18nObject(ragEngineName)
-            : t('knowledge.documentsTab.builtInParser'),
-        });
-      }
-      const upload = { file, options, parser: options[0]?.id ?? '' };
+      const options = builtIn ? [builtin, ...parsers] : parsers;
+      const previous = lastParser(
+        parserPreferenceKey(file, workspaceUuid, account),
+      );
+      const match =
+        options.find((option) => option.plugin_id === preferred) ??
+        options.find((option) => option.plugin_id === previous);
+      const upload = {
+        file,
+        options,
+        parser: match?.plugin_id ?? options[0]?.plugin_id ?? '',
+      };
       setPending(upload);
-      if (options.length === 1) {
+      if (
+        options.length === 1 &&
+        (!preferred || match?.plugin_id === preferred)
+      ) {
         void submit(upload);
       } else {
         setBusy(null);
@@ -193,28 +230,47 @@ export default function FileUploadZone({
     }
   }
 
-  // A parser can extract text, but cannot replace the knowledge engine that indexes it.
-  if (isLangRAG && !ragEngineCapabilities?.includes('doc_ingestion')) {
-    return (
-      <Alert className="border-destructive/25 bg-destructive/5 [&>svg]:text-destructive">
-        <CircleAlert aria-hidden="true" />
-        <AlertTitle className="line-clamp-none font-semibold">
-          {t('knowledge.documentsTab.langragUnavailable')}
-        </AlertTitle>
-        <AlertDescription className="gap-2">
-          <p>{t('knowledge.documentsTab.langragRecovery')}</p>
-          <Link
-            to="/home/add-extension"
-            className="font-medium text-primary underline underline-offset-4"
-          >
-            {t('sidebar.pluginMarket')}
-          </Link>
-        </AlertDescription>
-      </Alert>
-    );
-  }
+  const currentUpload = useRef(pending);
+  currentUpload.current = pending;
+  const parserInstalled = useCallback(
+    (parser: ParserInfo) => {
+      if (!active.current) return;
+      const pending = currentUpload.current;
+      setInstalled((current) => [
+        ...current.filter((p) => p.plugin_id !== parser.plugin_id),
+        parser,
+      ]);
+      if (!pending) {
+        setPreferred(parser.plugin_id);
+        toast.success(t('plugins.installSuccess'));
+        return;
+      }
+      // Marketplace metadata only identifies the component. Check the registered
+      // parser's formats before offering it for the pending file.
+      const type = documentType(pending.file);
+      if (!type || !parser.supported_mime_types?.includes(type)) {
+        toast.info(t('knowledge.parserMismatch', { name: pending.file.name }));
+        return;
+      }
+      toast.success(t('plugins.installSuccess'));
+      setPending({
+        ...pending,
+        options: [
+          ...pending.options.filter((p) => p.plugin_id !== parser.plugin_id),
+          parser,
+        ],
+        parser: parser.plugin_id,
+      });
+    },
+    [t],
+  );
 
-  const formats = uploadFormats(parserTypes);
+  const options =
+    pending?.options ?? (canParse ? [builtin, ...installed] : installed);
+  const selected = pending?.parser ?? preferred;
+  const formats = uploadFormats(
+    installed.flatMap((p) => p.supported_mime_types ?? []),
+  );
   const separator = /^(zh|ja)/.test(i18n.language) ? '、' : ', ';
   const unsupported = pending && !busy && !error && !pending.options.length;
 
@@ -223,7 +279,7 @@ export default function FileUploadZone({
       {!pending ? (
         <label
           className={cn(
-            'relative flex min-h-40 cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border border-dashed px-4 py-6 text-center transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring',
+            'relative flex min-h-32 cursor-pointer flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed px-4 py-5 text-center transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring',
             isDragOver
               ? 'border-primary bg-primary/5'
               : 'border-muted-foreground/40 bg-muted/20 hover:bg-muted/50',
@@ -303,36 +359,41 @@ export default function FileUploadZone({
                     : 'knowledge.documentsTab.noParserAvailable',
                 )}
               </p>
-              <Link
-                to="/home/add-extension"
-                className="mt-1 inline-block text-primary hover:underline"
-              >
-                {t('knowledge.documentsTab.installParserHint')}
-              </Link>
             </div>
           )}
-          {!busy && pending.options.length > 1 && (
-            <div className="space-y-2 text-sm">
-              <label htmlFor="document-parser">
-                {t('knowledge.documentsTab.selectParser')}
-              </label>
-              <Select
-                value={pending.parser}
-                onValueChange={(parser) => setPending({ ...pending, parser })}
-              >
-                <SelectTrigger id="document-parser" className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {pending.options.map((option) => (
-                    <SelectItem key={option.id} value={option.id}>
-                      {option.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          )}
+        </div>
+      )}
+      {!busy && (!error || pending?.parser) && (
+        <div className="flex min-w-0 items-start gap-3">
+          <span className="shrink-0 text-sm font-medium leading-9">
+            {t('market.componentName.Parser')}
+          </span>
+          <RunnerSelect
+            usage="parser"
+            label={t('knowledge.documentsTab.selectParser')}
+            installScope="knowledge-document-parser"
+            disabled={loadingParsers && !options.length}
+            options={options.map((parser) => ({
+              name:
+                parser.plugin_id === 'builtin'
+                  ? 'builtin'
+                  : `plugin:${parser.plugin_id}`,
+              label: parser.name,
+              description:
+                parser.description && extractI18nObject(parser.description),
+            }))}
+            value={
+              selected && selected !== 'builtin'
+                ? `plugin:${selected}`
+                : selected
+            }
+            onValueChange={(value) => {
+              const parser = value.replace(/^plugin:/, '');
+              if (pending) setPending({ ...pending, parser });
+              else setPreferred(parser);
+            }}
+            onParserInstalled={parserInstalled}
+          />
         </div>
       )}
       {error && (

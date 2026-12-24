@@ -71,7 +71,7 @@ export default function KBDoc({
   } | null;
   onSelect: (id: string | null) => void;
   onFiles: (files: KnowledgeBaseFile[]) => void;
-  onRetrieve: () => void;
+  onRetrieve?: () => void;
 }) {
   const { t } = useTranslation();
   const [files, setFiles] = useState<KnowledgeBaseFile[] | null>(null);
@@ -268,8 +268,16 @@ export default function KBDoc({
     setRefresh((n) => n + 1);
   }
 
+  const engineReady = !!ragEngineCapabilities?.includes('doc_ingestion');
+  function canDelete(file: KnowledgeBaseFile) {
+    if (file.status === 'pending' || file.status === 'processing') return false;
+    if (file.status === 'interrupted') return supportsDocuments;
+    // Core can discard failed LangRAG imports without a running engine.
+    return engineReady || (isLangRAG && file.status === 'failed');
+  }
+
   async function remove() {
-    if (!deleteTarget || deleting) return;
+    if (!deleteTarget || !canDelete(deleteTarget) || deleting) return;
     setDeleting(true);
     try {
       await httpClient.deleteKnowledgeBaseFile(kbId, deleteTarget.uuid, {
@@ -306,6 +314,7 @@ export default function KBDoc({
       variant="ghost"
       className="size-7 text-muted-foreground hover:text-foreground [&_svg]:size-[18px]"
       aria-label={addLabel}
+      disabled={!engineReady}
       onClick={supportsDocuments ? undefined : upload}
     >
       <Plus className="size-4" aria-hidden="true" />
@@ -327,7 +336,9 @@ export default function KBDoc({
             <Tooltip>
               <TooltipTrigger asChild>
                 {supportsDocuments ? (
-                  <DropdownMenuTrigger asChild>{addButton}</DropdownMenuTrigger>
+                  <DropdownMenuTrigger disabled={!engineReady} asChild>
+                    {addButton}
+                  </DropdownMenuTrigger>
                 ) : (
                   addButton
                 )}
@@ -395,7 +406,7 @@ export default function KBDoc({
               hasDraft={file.uuid in draftNames}
               selected={!creating && selected?.uuid === file.uuid}
               canManage={canManage && !savingIds.has(file.uuid)}
-              canDelete={file.status !== 'interrupted' || supportsDocuments}
+              canDelete={canDelete(file)}
               onSelect={selectDocument}
               onRename={rename}
               onDelete={setDeleteTarget}
@@ -501,6 +512,7 @@ export default function KBDoc({
                   : undefined
               }
               canManage={canManage}
+              engineReady={engineReady}
               supportsDocuments={supportsDocuments}
               drafts={drafts.current}
               onSaved={saved}
@@ -521,7 +533,7 @@ export default function KBDoc({
               <p className="text-base font-medium">
                 {t('knowledge.documentsTab.noResults')}
               </p>
-              {canManage && supportsDocuments && (
+              {canManage && engineReady && supportsDocuments && (
                 <p className="hidden text-sm text-muted-foreground @3xl/reader:block">
                   {t('knowledge.editor.emptyHint')}
                 </p>
@@ -541,10 +553,10 @@ export default function KBDoc({
           )}
         </div>
       </section>
-      {canManage && (
+      {canManage && engineReady && (
         <Dialog open={uploadOpen} onOpenChange={setUploadOpen}>
           <DialogContent
-            className="max-h-[90dvh] grid-cols-1 overflow-y-auto"
+            className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-md"
             aria-describedby={undefined}
             onCloseAutoFocus={(event) => {
               event.preventDefault();

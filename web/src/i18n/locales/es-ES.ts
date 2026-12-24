@@ -4535,6 +4535,19 @@ const esES = {
     knowledgeEngine: 'Motor de conocimiento',
     knowledgeEngineRequired: 'El motor de conocimiento es obligatorio',
     selectKnowledgeEngine: 'Seleccionar motor de conocimiento',
+    installedParsers: 'Analizadores instalados',
+    marketplaceParsers: 'Analizadores del mercado',
+    noInstalledParsers:
+      'No hay analizadores disponibles. Instala uno a continuación.',
+    noMarketplaceParsers: 'No hay más analizadores disponibles.',
+    parserInstallFailed:
+      'No se pudo instalar el analizador. Inténtalo de nuevo.',
+    parserNotReady:
+      'El complemento está instalado, pero su analizador aún no está listo.',
+    parserMismatch: 'El nuevo analizador no admite {{name}}.',
+    engineUnavailable: 'El motor de conocimiento {{engine}} no está disponible',
+    engineRecovery:
+      'Instala o activa el complemento en este espacio y actualiza la página. Hasta entonces no podrás subir ni editar documentos ni realizar búsquedas.',
     installedEngines: 'Motores de conocimiento instalados',
     noInstalledEngines:
       'Aún no hay plugins de motores de conocimiento instalados.',

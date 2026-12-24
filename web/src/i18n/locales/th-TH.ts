@@ -4369,6 +4369,17 @@ const thTH = {
     knowledgeEngine: 'เครื่องมือความรู้',
     knowledgeEngineRequired: 'กรุณาเลือกเครื่องมือความรู้',
     selectKnowledgeEngine: 'เลือกเครื่องมือความรู้',
+    installedParsers: 'ตัวแยกวิเคราะห์ที่ติดตั้งแล้ว',
+    marketplaceParsers: 'ตัวแยกวิเคราะห์ในตลาด',
+    noInstalledParsers:
+      'ไม่มีตัวแยกวิเคราะห์ที่ใช้ได้ โปรดติดตั้งจากรายการด้านล่าง',
+    noMarketplaceParsers: 'ไม่มีตัวแยกวิเคราะห์อื่นในตลาด',
+    parserInstallFailed: 'ติดตั้งตัวแยกวิเคราะห์ไม่สำเร็จ โปรดลองอีกครั้ง',
+    parserNotReady: 'ติดตั้งปลั๊กอินแล้ว แต่ตัวแยกวิเคราะห์ยังไม่พร้อมใช้งาน',
+    parserMismatch: 'ตัวแยกวิเคราะห์ใหม่ไม่รองรับ {{name}}',
+    engineUnavailable: 'เอนจินความรู้ {{engine}} ไม่พร้อมใช้งาน',
+    engineRecovery:
+      'ติดตั้งหรือเปิดใช้ปลั๊กอินในพื้นที่ทำงานนี้แล้วรีเฟรช ระหว่างนี้จะไม่สามารถอัปโหลด แก้ไขเอกสาร หรือค้นหาได้',
     installedEngines: 'เอนจินความรู้ที่ติดตั้ง',
     noInstalledEngines: 'ยังไม่ได้ติดตั้งปลั๊กอินเอนจินความรู้',
     marketplaceEngines: 'ปลั๊กอินเอนจินความรู้ในตลาด',
