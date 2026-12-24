@@ -3365,6 +3365,7 @@ const enUS = {
     getPluginListError: 'Failed to get plugin list:',
     noPluginInstalled: 'No plugins installed',
     noExtensionInstalled: 'No extensions installed',
+    allFormatsShort: 'All',
     searchInstalled: 'Search installed extensions',
     noMatchingExtensions: 'No extensions match "{{query}}"',
     loadingExtensions: 'Loading extensions...',

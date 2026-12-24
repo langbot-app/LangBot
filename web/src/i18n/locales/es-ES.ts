@@ -3421,6 +3421,7 @@ const esES = {
     getPluginListError: 'Error al obtener la lista de plugins:',
     noPluginInstalled: 'No hay plugins instalados',
     noExtensionInstalled: 'No hay extensiones instaladas',
+    allFormatsShort: 'Todos',
     searchInstalled: 'Buscar extensiones instaladas',
     noMatchingExtensions: 'Ninguna extensión coincide con "{{query}}"',
     loadingExtensions: 'Cargando extensiones...',

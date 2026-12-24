@@ -1840,9 +1840,12 @@ export class BackendClient extends BaseHttpClient {
   public getAuthenticatedPluginIconURL(
     author: string,
     name: string,
+    workspaceUuid?: string,
   ): Promise<string> {
     return this.getAuthenticatedObjectURL(
       `/api/v1/plugins/${author}/${name}/authenticated-icon`,
+      false,
+      workspaceUuid,
     );
   }
 

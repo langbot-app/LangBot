@@ -3437,6 +3437,7 @@ const ptBR = {
     getPluginListError: 'Falha ao obter a lista de plugins:',
     noPluginInstalled: 'Nenhum plugin instalado',
     noExtensionInstalled: 'Nenhuma extensão instalada',
+    allFormatsShort: 'Todos',
     searchInstalled: 'Pesquisar extensões instaladas',
     noMatchingExtensions: 'Nenhuma extensão corresponde a "{{query}}"',
     loadingExtensions: 'Carregando extensões...',

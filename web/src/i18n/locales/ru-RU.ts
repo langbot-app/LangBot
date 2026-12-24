@@ -3401,6 +3401,7 @@ const ruRU = {
     getPluginListError: 'Не удалось получить список плагинов:',
     noPluginInstalled: 'Плагины не установлены',
     noExtensionInstalled: 'Расширения не установлены',
+    allFormatsShort: 'Все',
     searchInstalled: 'Поиск установленных расширений',
     noMatchingExtensions: 'Нет расширений, соответствующих «{{query}}»',
     loadingExtensions: 'Загрузка расширений...',

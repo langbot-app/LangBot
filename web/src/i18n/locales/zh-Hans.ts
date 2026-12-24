@@ -3153,6 +3153,7 @@ const zhHans = {
     getPluginListError: '获取插件列表失败:',
     noPluginInstalled: '暂未安装任何插件',
     noExtensionInstalled: '暂未安装任何扩展',
+    allFormatsShort: '全部',
     searchInstalled: '搜索已安装扩展',
     noMatchingExtensions: '没有匹配「{{query}}」的扩展',
     loadingExtensions: '正在加载扩展...',

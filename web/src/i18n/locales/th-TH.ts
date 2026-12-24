@@ -3290,6 +3290,7 @@ const thTH = {
     getPluginListError: 'ไม่สามารถดึงรายการปลั๊กอินได้:',
     noPluginInstalled: 'ยังไม่มีปลั๊กอินที่ติดตั้ง',
     noExtensionInstalled: 'ยังไม่มีส่วนขยายที่ติดตั้ง',
+    allFormatsShort: 'ทั้งหมด',
     searchInstalled: 'ค้นหาส่วนขยายที่ติดตั้งแล้ว',
     noMatchingExtensions: 'ไม่มีส่วนขยายที่ตรงกับ "{{query}}"',
     loadingExtensions: 'กำลังโหลดส่วนขยาย...',

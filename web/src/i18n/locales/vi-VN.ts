@@ -3351,6 +3351,7 @@ const viVN = {
     getPluginListError: 'Lấy danh sách plugin thất bại:',
     noPluginInstalled: 'Chưa cài đặt plugin nào',
     noExtensionInstalled: 'Chưa cài đặt tiện ích mở rộng nào',
+    allFormatsShort: 'Tất cả',
     searchInstalled: 'Tìm tiện ích mở rộng đã cài đặt',
     noMatchingExtensions: 'Không có tiện ích mở rộng nào khớp với "{{query}}"',
     loadingExtensions: 'Đang tải tiện ích mở rộng...',

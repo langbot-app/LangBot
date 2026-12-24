@@ -3152,6 +3152,7 @@ const zhHant = {
     getPluginListError: '取得外掛清單失敗:',
     noPluginInstalled: '暫未安裝任何外掛',
     noExtensionInstalled: '暫未安裝任何擴充功能',
+    allFormatsShort: '全部',
     searchInstalled: '搜尋已安裝擴充功能',
     noMatchingExtensions: '沒有符合「{{query}}」的擴充功能',
     loadingExtensions: '正在載入擴充功能...',
