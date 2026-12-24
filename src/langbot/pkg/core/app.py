@@ -68,6 +68,7 @@ from ..cloud import support_admin as cloud_support_admin_module
 from ..cloud import directory_projection as cloud_directory_projection_module
 from ..cloud import entitlements as cloud_entitlements_module
 from ..cloud import model_catalog as cloud_model_catalog_module
+from ..cloud import owner_contacts as cloud_owner_contacts_module
 from ..api.http.context import ExecutionContext, PrincipalContext, PrincipalType
 from ..api.application import ApplicationAPI
 
@@ -181,6 +182,7 @@ class Application:
     cloud_model_catalog_service: cloud_model_catalog_module.CloudModelCatalogSyncService | None = None
     cloud_sandbox_config_service: cloud_sandbox_config_module.CloudSandboxConfigSyncService | None = None
     cloud_usage_reporter: cloud_sandbox_config_module.CloudUsageReporter | None = None
+    cloud_owner_languages: cloud_owner_contacts_module.OwnerLanguageProvider | None = None
     manifest_refresh_service: cloud_bootstrap_module.CloudManifestRefreshService | None = None
 
     entitlement_resolver: cloud_entitlements_module.EntitlementResolver | None = None

@@ -241,5 +241,13 @@
   "Resumed {count} reminder(s)": "เปิดการเตือนอีกครั้ง {count} รายการ",
   "You can only manage reminders you set yourself": "คุณจัดการได้เฉพาะการเตือนที่คุณตั้งไว้เอง",
   "No such reminder in this chat": "ไม่พบการเตือนนี้ในแชตนี้",
-  "Usage: {command} [list | cancel <id|all> | off | on]": "วิธีใช้: {command} [list | cancel <id|all> | off | on]"
+  "Usage: {command} [list | cancel <id|all> | off | on]": "วิธีใช้: {command} [list | cancel <id|all> | off | on]",
+  "[LangBot] Plugins in {workspace} were unloaded due to inactivity": "[LangBot] ปลั๊กอินใน {workspace} ถูกยกเลิกการโหลดเนื่องจากไม่มีการใช้งาน",
+  "Your Workspace is inactive": "เวิร์กสเปซของคุณไม่มีการใช้งาน",
+  "Bots in Workspace “{workspace}” have not received a message for {days} day(s) in a row, so its plugins were stopped and unloaded. Bots that depend on them cannot work until you reinstall the plugins. Settings and data are kept.": "บอตในเวิร์กสเปซ “{workspace}” ไม่ได้รับข้อความติดต่อกัน {days} วัน ระบบจึงหยุดและยกเลิกการโหลดปลั๊กอิน บอตที่ต้องใช้ปลั๊กอินเหล่านี้จะทำงานไม่ได้จนกว่าคุณจะติดตั้งปลั๊กอินใหม่ การตั้งค่าและข้อมูลยังคงอยู่",
+  "Unloaded plugins": "ปลั๊กอินที่ถูกยกเลิกการโหลด",
+  "Reinstall plugins": "ติดตั้งปลั๊กอินใหม่",
+  "Want to remove this limit? Subscribe to Plus and idle plugins are no longer unloaded.": "ต้องการยกเลิกข้อจำกัดนี้หรือไม่ สมัคร Plus แล้วปลั๊กอินที่ไม่มีการใช้งานจะไม่ถูกยกเลิกการโหลดอีก",
+  "Subscribe to Plus": "สมัคร Plus",
+  "Sent by LangBot Cloud because you own this Workspace.": "ส่งโดย LangBot Cloud เนื่องจากคุณเป็นเจ้าของเวิร์กสเปซนี้"
 }
