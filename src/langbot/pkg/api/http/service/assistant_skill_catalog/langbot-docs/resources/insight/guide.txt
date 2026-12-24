@@ -18,7 +18,7 @@ Getting started takes three steps: pick a chat app, choose an AI, and send a tes
 - Answer using our own docs: Set up a knowledge base
 - Run tasks on a schedule or event: Build workflows
 - Connect existing Dify, n8n or Coze apps: View integration recipes
-- Add plugins, MCP servers or Skills: Plugins · MCP · Skills
+- Add plugins, MCP servers or Skills: Plugins & Extensions · MCP · Skills
 - Build plugins or contribute code: Plugin development · Core dev setup
 
 ## Workflows

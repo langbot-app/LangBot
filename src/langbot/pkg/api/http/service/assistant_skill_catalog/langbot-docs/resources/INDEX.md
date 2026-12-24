@@ -161,7 +161,7 @@ resources/
 - `plugin/dev/publish/market.txt` — Publish to Plugin Marketplace
 - `plugin/dev/style.txt` — Code Style Guide
 - `plugin/dev/tutor.txt` — Plugin Development Tutorial
-- `plugin/plugin-intro.txt` — LangBot Plugins
+- `plugin/plugin-intro.txt` — LangBot Plugins & Extensions
 
 ## recipes
 
