@@ -2345,6 +2345,7 @@ const viVN = {
     description:
       'Tạo và quản lý Bot, là điểm kết nối của LangBot với các nền tảng khác nhau',
     createBot: 'Tạo Bot',
+    createFirstBot: 'Tạo bot đầu tiên',
     selectFromSidebar: 'Chọn một Bot từ thanh bên',
     editBot: 'Chỉnh sửa Bot',
     getBotListError: 'Lấy danh sách Bot thất bại: ',

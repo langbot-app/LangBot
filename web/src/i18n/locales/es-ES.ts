@@ -2389,6 +2389,7 @@ const esES = {
     description:
       'Crea y gestiona Bots, que son los puntos de entrada para que LangBot se conecte con diversas plataformas',
     createBot: 'Crear Bot',
+    createFirstBot: 'Crea tu primer bot',
     selectFromSidebar: 'Selecciona un Bot de la barra lateral',
     editBot: 'Editar Bot',
     getBotListError: 'Error al obtener la lista de Bots: ',

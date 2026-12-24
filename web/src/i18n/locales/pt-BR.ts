@@ -2396,6 +2396,7 @@ const ptBR = {
     description:
       'Crie e gerencie bots, que são os pontos de entrada para o LangBot se conectar a várias plataformas',
     createBot: 'Criar bot',
+    createFirstBot: 'Crie seu primeiro bot',
     selectFromSidebar: 'Selecione um bot na barra lateral',
     editBot: 'Editar bot',
     getBotListError: 'Falha ao obter a lista de bots: ',

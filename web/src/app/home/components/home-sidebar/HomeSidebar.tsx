@@ -686,6 +686,13 @@ function NavItems({
         const isCollapsed = sidebarState === 'collapsed' && !isMobile;
         const showPopover = isCollapsed && isCollapseOnly;
 
+        const openCreatePage = () => {
+          navigate(`${routePrefix}?id=new`);
+          if (showPopover) {
+            setPopoverOpen((prev) => ({ ...prev, [categoryId]: false }));
+          }
+        };
+
         // Shared entity list renderer used by both popover and collapsible
         const renderEntityList = (inPopover: boolean) => {
           const sortedItems = isExtensionsCategory
@@ -707,6 +714,23 @@ function NavItems({
           const hiddenCount = sortedItems.length - maxItems;
 
           if (sortedItems.length === 0) {
+            if (isBot && canCreate && !quota.disabled) {
+              const action = (
+                <button
+                  type="button"
+                  onClick={openCreatePage}
+                  className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs font-medium text-primary hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <Plus className="size-3.5 shrink-0" />
+                  {t('bots.createFirstBot')}
+                </button>
+              );
+              return inPopover ? (
+                action
+              ) : (
+                <SidebarMenuSubItem>{action}</SidebarMenuSubItem>
+              );
+            }
             return (
               <div
                 className={cn(
@@ -1221,13 +1245,7 @@ function NavItems({
                             aria-disabled={quota.disabled}
                             aria-label={`${t('common.create')} ${config.name}`}
                             className="p-1 rounded-sm text-muted-foreground hover:bg-accent hover:text-accent-foreground transition-colors disabled:pointer-events-none disabled:opacity-40"
-                            onClick={() => {
-                              navigate(`${routePrefix}?id=new`);
-                              setPopoverOpen((prev) => ({
-                                ...prev,
-                                [config.id]: false,
-                              }));
-                            }}
+                            onClick={openCreatePage}
                           >
                             <Plus className="size-3.5" />
                           </button>
@@ -1453,7 +1471,7 @@ function NavItems({
                             className="p-1 rounded-sm text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground transition-all disabled:pointer-events-none disabled:opacity-40"
                             onClick={(e) => {
                               e.stopPropagation();
-                              navigate(`${routePrefix}?id=new`);
+                              openCreatePage();
                             }}
                           >
                             <Plus className="size-3.5" />

@@ -2301,6 +2301,7 @@ const thTH = {
     description:
       'สร้างและจัดการ Bot ซึ่งเป็นจุดเชื่อมต่อของ LangBot กับแพลตฟอร์มต่างๆ',
     createBot: 'สร้าง Bot',
+    createFirstBot: 'สร้างบอตตัวแรก',
     selectFromSidebar: 'เลือก Bot จากแถบด้านข้าง',
     editBot: 'แก้ไข Bot',
     getBotListError: 'ไม่สามารถดึงรายการ Bot ได้: ',
