@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime
+from contextlib import aclosing
 import quart
 
 from ...authz import Permission
@@ -87,8 +88,12 @@ class MonitoringRouterGroup(group.RouterGroup):
                 return result
 
             async def frames():
-                async for frame in inflight_hub.watch(workspace, snapshot):
-                    yield 'data: ' + json.dumps(frame, ensure_ascii=False) + '\n\n'
+                # The HTTP server drains open responses before Core can exit.
+                async with aclosing(
+                    inflight_hub.watch(workspace, snapshot, shutdown=self.ap.shutdown_started)
+                ) as stream:
+                    async for frame in stream:
+                        yield 'data: ' + json.dumps(frame, ensure_ascii=False) + '\n\n'
 
             response = quart.Response(frames(), content_type='text/event-stream')
             response.headers['Cache-Control'] = 'no-cache, no-store'
