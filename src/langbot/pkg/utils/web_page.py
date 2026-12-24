@@ -4,14 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
-import ipaddress
 import urllib.parse
 
 import aiohttp
-import aiohttp.abc
-from aiohttp.resolver import DefaultResolver
 
-from .outbound_url import UnsafeOutboundUrlError, _reject_reason, assert_safe_outbound_url
+from .outbound_url import UnsafeOutboundUrlError, PublicResolver, assert_safe_outbound_url
 
 MAX_BYTES = 2 * 1024 * 1024
 MAX_REDIRECTS = 5
@@ -34,23 +31,6 @@ class WebPage:
     text: str
     content_type: str
     links: tuple[tuple[str, str], ...]
-
-
-class _PublicResolver(aiohttp.abc.AbstractResolver):
-    """Checks the addresses a connection is really made to, so a name cannot change between check and use."""
-
-    def __init__(self):
-        self._resolver = DefaultResolver()
-
-    async def resolve(self, host, port=0, family=0):
-        found = await self._resolver.resolve(host, port, family)
-        for item in found:
-            if reason := _reject_reason(ipaddress.ip_address(item['host'])):
-                raise UnsafeOutboundUrlError(f'refusing to fetch {host}: {reason}')
-        return found
-
-    async def close(self):
-        await self._resolver.close()
 
 
 def _extract(html: str, base: str) -> tuple[str, str, tuple[tuple[str, str], ...]]:
@@ -79,7 +59,7 @@ def _extract(html: str, base: str) -> tuple[str, str, tuple[tuple[str, str], ...
 
 async def read_page(url: str, *, max_bytes: int = MAX_BYTES) -> WebPage:
     """A public page as text. Redirects are followed one by one, each checked like the first."""
-    connector = aiohttp.TCPConnector(resolver=_PublicResolver())
+    connector = aiohttp.TCPConnector(resolver=PublicResolver())
     timeout = aiohttp.ClientTimeout(total=TIMEOUT)
     headers = {
         'User-Agent': 'Mozilla/5.0 (compatible; LangBot)',
