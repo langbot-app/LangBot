@@ -17,6 +17,7 @@
   "Enable a vector database in the instance configuration first": "เปิดใช้ฐานข้อมูลเวกเตอร์ในการตั้งค่าอินสแตนซ์ก่อน",
   "Vector storage is disabled. Enable a vector database or leave the embedding model empty.": "ปิดใช้งานพื้นที่จัดเก็บเวกเตอร์อยู่ โปรดเปิดใช้ฐานข้อมูลเวกเตอร์หรือเว้นช่องโมเดลฝังตัวไว้",
   "LangBot push test": "ทดสอบการส่งข้อความ LangBot",
+  "Generating reply…": "กำลังสร้างคำตอบ…",
   "Regenerating reply": "กำลังสร้างคำตอบใหม่",
   "Last turn removed": "ลบการโต้ตอบครั้งล่าสุดแล้ว",
   "Switched to {model} for this session": "เปลี่ยนเป็น {model} สำหรับเซสชันนี้แล้ว",

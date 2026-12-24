@@ -17,6 +17,7 @@
   "Enable a vector database in the instance configuration first": "Enable a vector database in the instance configuration first",
   "Vector storage is disabled. Enable a vector database or leave the embedding model empty.": "Vector storage is disabled. Enable a vector database or leave the embedding model empty.",
   "LangBot push test": "LangBot push test",
+  "Generating reply…": "Generating reply…",
   "Regenerating reply": "Regenerating reply",
   "Last turn removed": "Last turn removed",
   "Switched to {model} for this session": "Switched to {model} for this session",

@@ -147,9 +147,9 @@ export const PLATFORMS = [
       ja: "DingTalk アプリロボット（**Client ID** と **Client Secret**）。ワンクリック設定でスマートフォンから認可すると自動入力されます。",
     },
     setup: {
-      en: ["Create a bot with the **DingTalk** adapter and use **One-Click Setup**, or create the robot manually and enter its credentials.", "Use **Stream Mode** for event delivery. For streaming replies, import LangBot's `dingtalk_stream_card.json` card template, enable **Use Card Replies** and paste the Card Template ID."],
-      zh: ["新建机器人，选择 **钉钉** 适配器并使用 **一键创建**，或手动创建机器人后填写凭据。", "消息推送方式选择 **Stream 模式**。需要流式回复时，导入 LangBot 提供的 `dingtalk_stream_card.json` 卡片模板，开启 **使用卡片回复** 并填入卡片模板 ID。"],
-      ja: ["**DingTalk** アダプターでボットを作成して **ワンクリック設定** を使うか、ロボットを手動で作成して認証情報を入力します。", "イベント配信は **Stream モード** を使います。ストリーミング返信には LangBot の `dingtalk_stream_card.json` カードテンプレートをインポートし、**カード返信を使用** を有効にしてテンプレート ID を入力します。"],
+      en: ["Create a bot with the **DingTalk** adapter and use **One-Click Setup**, or create the robot manually and enter its credentials.", "Use **Stream Mode** for event delivery. Keep **Use Card Replies** on for Markdown and streaming replies; no card template is needed. A custom reply card template is optional."],
+      zh: ["新建机器人，选择 **钉钉** 适配器并使用 **一键创建**，或手动创建机器人后填写凭据。", "消息推送方式选择 **Stream 模式**。保持 **使用卡片回复** 开启即可获得 Markdown 与流式回复，无需卡片模板；自建回复卡片模板为可选项。"],
+      ja: ["**DingTalk** アダプターでボットを作成して **ワンクリック設定** を使うか、ロボットを手動で作成して認証情報を入力します。", "イベント配信は **Stream モード** を使います。**Use Card Replies** を有効のままにすれば Markdown とストリーミング返信が使え、カードテンプレートは不要です。自作の返信カードテンプレートは任意です。"],
     },
     networkNote: {
       en: "In Stream Mode LangBot connects out to DingTalk, so no public callback URL is needed.",

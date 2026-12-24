@@ -17,6 +17,7 @@
   "Enable a vector database in the instance configuration first": "先にインスタンス設定でベクトルデータベースを有効にしてください。",
   "Vector storage is disabled. Enable a vector database or leave the embedding model empty.": "ベクトルストレージが無効です。ベクトルデータベースを有効にするか、埋め込みモデルを空欄にしてください。",
   "LangBot push test": "LangBot プッシュテスト",
+  "Generating reply…": "返信を生成しています…",
   "Regenerating reply": "応答を再生成しています",
   "Last turn removed": "最後のやり取りを削除しました",
   "Switched to {model} for this session": "このセッションのモデルを {model} に切り替えました",

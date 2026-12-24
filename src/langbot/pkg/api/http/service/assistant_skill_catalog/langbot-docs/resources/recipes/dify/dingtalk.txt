@@ -28,7 +28,7 @@ Open **Chats** in the LangBot WebUI, create a Chat (or edit the default one) and
 
 ## 3. Create the DingTalk bot
 1. Create a bot with the **DingTalk** adapter and use **One-Click Setup**, or create the robot manually and enter its credentials.
-2. Use **Stream Mode** for event delivery. For streaming replies, import LangBot's `dingtalk_stream_card.json` card template, enable **Use Card Replies** and paste the Card Template ID.
+2. Use **Stream Mode** for event delivery. Keep **Use Card Replies** on for Markdown and streaming replies; no card template is needed. A custom reply card template is optional.
 
 ## 4. Bind and test
 Open the bot, select the Chat you created, save and make sure the bot is enabled.

@@ -9,6 +9,7 @@ import pytest
 
 from langbot.libs.dingtalk_api.a2ui import create_text_card_messages, update_text_card_messages
 from langbot.libs.dingtalk_api.api import DingTalkClient
+from langbot.pkg.i18n import language_scope
 
 
 def _client(http_client):
@@ -288,3 +289,131 @@ def test_open_retry_delay_resets_from_initial_value():
 
     assert _open_retry_delay(1) == 10
     assert _open_retry_delay(10_000) == 180
+
+
+def _template_response(status=200, payload=None):
+    body = payload if payload is not None else {'success': True, 'result': {}}
+    return type('Response', (), {'status_code': status, 'json': lambda self: body})()
+
+
+@pytest.mark.asyncio
+async def test_custom_template_reply_card_is_created_and_streamed_with_template_variables():
+    post = AsyncMock(return_value=_template_response())
+    put = AsyncMock(return_value=_template_response())
+    client = _client(type('HttpClient', (), {'post': post, 'put': put})())
+    client.card_template_id = 'tpl.schema'
+    client.create_and_deliver_ai_card = AsyncMock()
+    client.update_ai_card = AsyncMock()
+
+    card, track_id = await client.create_and_card_for_target('group', 'cid-1', query='hi')
+
+    assert card == {'template': True}
+    assert post.await_args.args[0].endswith('/v1.0/card/instances/createAndDeliver')
+    body = post.await_args.kwargs['json']
+    assert body['cardTemplateId'] == 'tpl.schema'
+    assert body['outTrackId'] == track_id
+    assert body['openSpaceId'] == 'dtv1.card//IM_GROUP.cid-1'
+    assert body['imGroupOpenDeliverModel'] == {'robotCode': 'robot-code'}
+    assert 'a2uiMessages' not in body
+    params = body['cardData']['cardParamMap']
+    assert params['flowStatus'] == '1'
+    assert params['query'] == 'hi'
+    assert params['content'] == params['answer'] == params['reasoning'] == ''
+    assert all(isinstance(value, str) for value in params.values())
+
+    await client.send_card_message(card, track_id, '<think>plan</think>hello', False)
+    await client.send_card_message(card, track_id, '<think>plan</think>hello world', True)
+
+    assert put.await_args.args[0].endswith('/v1.0/card/instances')
+    updates = [call.kwargs['json'] for call in put.await_args_list]
+    assert [update['outTrackId'] for update in updates] == [track_id, track_id]
+    assert [update['cardData']['cardParamMap']['flowStatus'] for update in updates] == ['2', '3']
+    final = updates[-1]['cardData']['cardParamMap']
+    assert final['answer'] == 'hello world'
+    assert final['reasoning'] == '> plan'
+    assert final['hasReasoning'] == 'true'
+    assert 'hello world' in final['content']
+    client.create_and_deliver_ai_card.assert_not_awaited()
+    client.update_ai_card.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_custom_template_single_chat_uses_robot_space():
+    post = AsyncMock(return_value=_template_response())
+    client = _client(type('HttpClient', (), {'post': post})())
+    client.card_template_id = 'tpl.schema'
+
+    await client.create_and_card_for_target('person', 'staff-1')
+
+    body = post.await_args.kwargs['json']
+    assert body['openSpaceId'] == 'dtv1.card//IM_ROBOT.staff-1'
+    assert body['imRobotOpenDeliverModel'] == {'spaceType': 'IM_ROBOT'}
+    assert 'imGroupOpenDeliverModel' not in body
+
+
+@pytest.mark.asyncio
+async def test_unusable_custom_template_falls_back_to_builtin_card():
+    post = AsyncMock(return_value=_template_response(400, {'code': 'param.error', 'message': 'template not found'}))
+    client = _client(type('HttpClient', (), {'post': post})())
+    client.card_template_id = 'missing.schema'
+    client.logger = type('Logger', (), {'error': AsyncMock()})()
+    client.create_and_deliver_ai_card = AsyncMock(return_value={})
+    client.update_ai_card = AsyncMock(return_value={})
+
+    card, track_id = await client.create_and_card_for_target('person', 'staff-1')
+
+    assert card == {'surface_id': f'langbot-{track_id}'}
+    assert 'missing.schema' in client.logger.error.await_args.args[0]
+    client.create_and_deliver_ai_card.assert_awaited_once()
+    await client.send_card_message(card, track_id, 'hello', True)
+    client.update_ai_card.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_template_card_update_failure_is_raised():
+    put = AsyncMock(return_value=_template_response(500, {'code': 'ServiceUnavailable', 'message': 'busy'}))
+    client = _client(type('HttpClient', (), {'put': put})())
+
+    with pytest.raises(RuntimeError, match='template card update failed'):
+        await client.send_card_message({'template': True}, 'track-id', 'hello', False)
+
+
+@pytest.mark.asyncio
+async def test_reply_card_passes_the_user_text_as_template_query():
+    client = _client(None)
+    client.create_and_card_for_target = AsyncMock(return_value=({'template': True}, 'track-id'))
+    incoming = type(
+        'Incoming',
+        (),
+        {
+            'conversation_type': '2',
+            'conversation_id': 'cid-1',
+            'sender_staff_id': 'staff-1',
+            'message_type': 'text',
+            'get_text_list': lambda self: ['what is LangBot'],
+        },
+    )()
+
+    await client.create_and_card(incoming)
+
+    client.create_and_card_for_target.assert_awaited_once_with('group', 'cid-1', query='what is LangBot')
+
+
+@pytest.mark.asyncio
+async def test_builtin_card_localizes_the_waiting_hint_and_footer():
+    client = _client(None)
+    client.create_and_deliver_ai_card = AsyncMock(return_value={})
+    client.update_ai_card = AsyncMock(return_value={})
+
+    with language_scope('zh_Hans'):
+        card, track_id = await client.create_and_card_for_target('person', 'staff-1')
+
+    messages = client.create_and_deliver_ai_card.await_args.kwargs['a2ui_messages']
+    assert messages[1]['updateDataModel']['value'] == {'content': '正在生成回复…'}
+    components = {item['id']: item for item in messages[2]['updateComponents']['components']}
+    assert components['langbot-generated']['text'] == '内容由 AI 生成'
+
+    # Every update replaces the hint, including an empty final.
+    await client.send_card_message(card, track_id, '', True)
+    update = client.update_ai_card.await_args.kwargs['a2ui_messages'][0]['updateDataModel']
+    assert (update['path'], update['value']) == ('/content', '')
