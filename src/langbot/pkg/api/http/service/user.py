@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from ....i18n import t
+from ....i18n import language, t
+from ....i18n.workspace import initialize_workspace_locale
 
 import sqlalchemy
 import argon2
@@ -341,12 +342,19 @@ class UserService:
         policy = getattr(workspace_service, 'policy', None)
         return getattr(policy, 'multi_workspace_enabled', False) is not True
 
-    async def create_user(self, user_email: str, password: str) -> None:
+    async def create_user(self, user_email: str, password: str, *, timezone: str | None = None) -> None:
         """Create the first local Account and Workspace owner atomically."""
 
-        await self.create_initial_account(user_email, password)
+        await self.create_initial_account(user_email, password, timezone=timezone)
 
-    async def create_initial_account(self, user_email: str, password: str) -> user.User:
+    async def _initialize_owner_locale(self, workspace_uuid: str, timezone: str | None) -> None:
+        try:
+            await initialize_workspace_locale(self.ap, workspace_uuid, language.get(), timezone)
+        except Exception:
+            # Account creation is already committed. Keep login available on a settings failure.
+            self.ap.logger.exception('Could not initialize Workspace locale for %s', workspace_uuid)
+
+    async def create_initial_account(self, user_email: str, password: str, *, timezone: str | None = None) -> user.User:
         self._require_local_directory()
         normalized_email = normalize_email(user_email)
         hashed_password = await self._hash_password(password)
@@ -362,8 +370,11 @@ class UserService:
                     account = self._new_account(normalized_email, hashed_password)
                     session.add(account)
                     await session.flush()
-                    await self.ap.workspace_service.bootstrap_local_account(account.uuid, session=session)
-                    return account
+                    workspace, _ = await self.ap.workspace_service.bootstrap_local_account(
+                        account.uuid, session=session
+                    )
+                await self._initialize_owner_locale(workspace.uuid, timezone)
+                return account
 
     async def register_invited_account(
         self,
@@ -698,6 +709,8 @@ class UserService:
         refresh_token: str,
         api_key: str,
         expires_in: int = 0,
+        *,
+        timezone: str | None = None,
     ) -> user.User:
         """Create or update a Space user account (only if system not initialized or user exists)"""
         if self._uses_control_plane_directory():
@@ -795,7 +808,10 @@ class UserService:
                         )
                         session.add(account)
                         await session.flush()
-                        await self.ap.workspace_service.bootstrap_local_account(account.uuid, session=session)
+                        workspace, _ = await self.ap.workspace_service.bootstrap_local_account(
+                            account.uuid, session=session
+                        )
+                    await self._initialize_owner_locale(workspace.uuid, timezone)
             else:
                 # Compatibility path for lightweight service tests without a real engine.
                 await self.ap.persistence_mgr.execute_async(
@@ -883,7 +899,7 @@ class UserService:
             return refreshed
 
     async def authenticate_space_user(
-        self, access_token: str, refresh_token: str, expires_in: int = 0
+        self, access_token: str, refresh_token: str, expires_in: int = 0, *, timezone: str | None = None
     ) -> typing.Tuple[str, user.User]:
         """Authenticate with Space and return JWT token"""
         # Get user info from Space using raw API (token just obtained, no need to validate)
@@ -906,6 +922,7 @@ class UserService:
             refresh_token=refresh_token,
             api_key=api_key,
             expires_in=expires_in,
+            timezone=timezone,
         )
 
         # Generate JWT token

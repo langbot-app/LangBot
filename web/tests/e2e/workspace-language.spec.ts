@@ -78,3 +78,28 @@ test('viewer can read but cannot edit workspace language', async ({ page }) => {
   await expect(select).toHaveText('English');
   await expect(select).toBeDisabled();
 });
+
+test.describe('new workspace defaults', () => {
+  test.use({ timezoneId: 'Asia/Taipei' });
+
+  test('registration sends the selected UI language and browser time zone', async ({
+    page,
+  }) => {
+    await installLangBotApiMocks(page, { language: 'zh-Hant' });
+    await page.route('**/api/v1/user/init', (route) =>
+      route.fulfill({ json: { code: 0, data: { initialized: false } } }),
+    );
+    await page.goto('/register');
+    await page.locator('input[name="email"]').fill('owner@example.com');
+    await page.locator('input[name="password"]').fill('local-test-only');
+    const submitted = page.waitForRequest(
+      (request) =>
+        request.method() === 'POST' &&
+        request.url().endsWith('/api/v1/user/init'),
+    );
+    await page.locator('form button[type="submit"]').click();
+    const request = await submitted;
+    expect(request.headers()['x-langbot-language']).toBe('zh-Hant');
+    expect(request.postDataJSON().timezone).toBe('Asia/Taipei');
+  });
+});

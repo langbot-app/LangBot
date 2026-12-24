@@ -9,6 +9,15 @@ LangBot runtime configuration lives in `data/config.yaml`. The first startup gen
 Most self-hosted deployments only need to change public URLs, databases/vector stores, object storage, and Box Runtime. Keep capacity and Cloud safety limits at their defaults unless you understand their operational impact.
 </Info>
 
+## Workspace language and time zone
+
+The Workspace language controls notices, default bot messages and business errors. The Workspace time zone applies to schedules and the current time shown to Agents. You can change both under **Settings → Workspace**.
+
+- Self-hosted and dedicated Cloud instances use the first owner's interface language and browser time zone at registration.
+- On multi-Workspace Cloud, activation uses the initial owner's LangBot Account language. The owner's first sign-in supplies the browser time zone.
+
+English and UTC apply when the corresponding setting is unavailable. Changing your interface language, switching devices or transferring ownership preserves saved settings. Upgrades leave existing Workspaces unchanged.
+
 ## Workspace sandbox overrides
 
 Workspace sandbox settings override deployment defaults. With a matching Core and `lbctl`, use `lbctl sandbox config reset --dry-run` to check prerequisites, then `lbctl sandbox config reset --yes` to clear the Workspace backend, E2B connection credentials and resource limits. New tasks inherit deployment defaults. Existing tasks retain their configuration snapshots.

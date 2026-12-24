@@ -7,6 +7,25 @@ Pipeline default notices and international platform replies. Supported locales a
 Workspaces without a setting default to English. Existing custom messages and
 historical records are not rewritten.
 
+## Initial language and time zone
+
+Password setup and Space OAuth on a singleton use the first owner's
+`X-LangBot-Language` and optional IANA `timezone` from the registration or
+callback body. Only a successful initial owner binding triggers the write.
+
+In multi-Workspace Cloud the directory projection reports newly active rows
+after commit, including transitions from provisioning. The membership table
+allows one active owner. A detached task reads that owner's
+language through the signed owner-languages API. English applies until the
+lookup succeeds and remains the fallback if Space is unavailable.
+
+Space has no account time zone. New Cloud Workspaces store `initial_timezone_owner`
+in tenant metadata until that owner supplies a valid browser zone through an
+authorized OAuth callback or direct launch. A support session cannot set it.
+The time zone defaults to UTC. Each setting uses insert-on-conflict-do-nothing,
+so a late response cannot replace a manual choice. Replayed projections and
+existing Workspaces without settings do not trigger initialization.
+
 ## Storage and boundaries
 
 `pkg/i18n/workspace.py` stores `message_language` in existing `WorkspaceMetadata`;

@@ -5,7 +5,11 @@ from __future__ import annotations
 import time
 from collections import OrderedDict
 
-from ..persistence.workspace_metadata import get_workspace_metadata, upsert_workspace_metadata
+from ..persistence.workspace_metadata import (
+    get_workspace_metadata,
+    insert_workspace_metadata_if_absent,
+    upsert_workspace_metadata,
+)
 from . import DEFAULT_LANGUAGE, SUPPORTED_LANGUAGES, normalize_language
 
 LANGUAGE_KEY = 'message_language'
@@ -115,6 +119,18 @@ async def set_workspace_timezone(ap, workspace_uuid: str, value: str) -> str:
         await upsert_workspace_metadata(uow, workspace_uuid, TIMEZONE_KEY, timezone_name, target=ap.persistence_mgr)
     _remember_timezone(ap, workspace_uuid, timezone_name)
     return timezone_name
+
+
+async def initialize_workspace_locale(ap, workspace_uuid: str, locale: str, timezone: str | None = None) -> None:
+    """Seed a newly owned Workspace after bootstrap commits, without replacing manual settings."""
+    zone = normalize_timezone(timezone)
+    async with ap.persistence_mgr.tenant_uow(workspace_uuid) as uow:
+        await insert_workspace_metadata_if_absent(uow, workspace_uuid, LANGUAGE_KEY, normalize_language(locale))
+        if zone:
+            await insert_workspace_metadata_if_absent(uow, workspace_uuid, TIMEZONE_KEY, zone)
+    await get_workspace_language(ap, workspace_uuid, refresh=True)
+    if zone:
+        await get_workspace_timezone_setting(ap, workspace_uuid, refresh=True)
 
 
 QUIET_HOURS_KEY = 'reminder_quiet_hours'
