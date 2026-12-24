@@ -13,6 +13,7 @@ metadata:
     ja_JP: Zalo Bot API にロングポーリングまたは Webhook で接続します。トークンまたは個人用ボットの QR コードを使用できます。
   icon: zalo.svg
 spec:
+  community_maintained: true
   categories: [global]
   help_links:
     zh: https://langbot.app/docs/zh/usage/platforms/zalo

@@ -31,7 +31,7 @@ A fixed-height template does not paginate automatically. Pages do not run JavaSc
 
 ### Rendering service
 Under Workspace settings → Services, choose a custom renderer, the LangBot Models gateway (Space), or Off. Without a selection, self-hosted Core tries the instance renderer first (`RENDER__URL` or `render.url`), then the linked gateway if the instance cannot be reached. Cloud uses the gateway, not the instance URL.
-For a self-hosted renderer run `docker compose --profile all up -d` and configure its base URL, not `/v1/render`. A custom connection test uses `/healthz`. The gateway uses the Models API key and `space.models_gateway_api_url` plus `/tools/render`; a successful image (including a connection test) costs 0.01 credits. A 402 means insufficient credits; Core does not retry another paid service.
+For a self-hosted renderer run `docker compose --profile all up -d` and configure its base URL, not `/v1/render`. A custom connection test uses `/healthz`. The gateway uses the Models API key and `space.models_gateway_api_url` plus `/tools/render`; a successful image (including a connection test) costs 0.1 credits. A 402 means insufficient credits; Core does not retry another paid service.
 Raw HTML is not split: at scale 1 a size rejection gives the `convert` step the original text and `code: too_large`; `render.html` returns a 413 error.
 
 ## Session Monitoring & Upgrade Checks
@@ -42,7 +42,7 @@ Raw HTML is not split: at scale 1 a size rejection gives the `convert` step the 
 | ------ | ---- | ---- | ---- |
 | Discord | ✅ |  | Tutorial |
 | Telegram | ✅ |  | Tutorial |
-| Zalo Bot | ✅ | Use a Bot Token or scan for a private bot. Supports long polling and webhooks. | Tutorial |
+| Zalo Bot | ✅ | Use a Bot Token or scan for a private bot. Supports long polling and webhooks. Community maintained | Tutorial |
 | Slack | ✅ |  | Tutorial |
 | Mattermost | ✅ | Supports the open-source, Free, Professional, and Enterprise editions | Tutorial |
 | LINE | ✅ |  | Tutorial |

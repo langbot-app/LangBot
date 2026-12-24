@@ -87,7 +87,7 @@ class DefaultRunner(Runner):
         )
 
     def _get_input_text(self, ctx: RunnerContext, base_prompt: str) -> str:
-        text = ctx.input.to_text()
+        text = ctx.get_provider_input().text
         return text if text else base_prompt
 
     def _should_stream(self, ctx: RunnerContext) -> bool:

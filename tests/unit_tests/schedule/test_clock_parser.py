@@ -122,6 +122,49 @@ def test_dst_gap_is_shifted_and_fold_fires_once():
     assert fold.next_run(first) == dt.datetime(2026, 11, 2, 6, 30)
 
 
+@pytest.mark.parametrize(
+    ('cron', 'after', 'expected'),
+    [
+        ('*/15 * * * *', (5, 45), (6, 0)),
+        ('*/15 * * * *', (6, 0), (6, 15)),
+        ('0 * * * *', (5, 0), (6, 0)),
+        ('*/15 1 * * *', (5, 45), (6, 0)),
+        ('30 * * * *', (5, 30), (6, 30)),
+    ],
+)
+def test_wildcard_cron_repeats_through_the_fall_back_hour(cron, after, expected):
+    spec = parse_schedule('cron', cron_expression=cron, timezone='America/New_York')
+    assert spec.next_run(dt.datetime(2026, 11, 1, *after)) == dt.datetime(2026, 11, 1, *expected)
+
+
+def test_fixed_time_cron_does_not_repeat_when_asked_during_the_second_hour():
+    spec = parse_schedule('cron', cron_expression='30 1 * * *', timezone='America/New_York')
+    assert spec.next_run(dt.datetime(2026, 11, 1, 6, 10)) == dt.datetime(2026, 11, 2, 6, 30)
+
+
+@pytest.mark.parametrize(
+    ('zone', 'start'),
+    [
+        ('America/New_York', dt.datetime(2026, 11, 1, 3)),
+        ('America/New_York', dt.datetime(2026, 3, 8, 5)),
+        # Lord Howe turns its clocks back by half an hour.
+        ('Australia/Lord_Howe', dt.datetime(2026, 4, 4, 12)),
+    ],
+)
+@pytest.mark.parametrize('jitter_seconds', [0, 1800])
+def test_wildcard_cron_across_clock_changes_matches_every_real_minute(zone, start, jitter_seconds):
+    spec = parse_schedule(
+        'cron', cron_expression='*/15 * * * *', timezone=zone, task_uuid='task-1', jitter_seconds=jitter_seconds
+    )
+    jitter = spec.next_run(start) - start
+    jitter %= dt.timedelta(minutes=15)
+    # Every real quarter hour is a wall-clock quarter hour in these zones.
+    slots = [start + dt.timedelta(minutes=15 * i) + jitter for i in range(-8, 33)]
+    for minute in range(0, 6 * 60):
+        after = start + dt.timedelta(minutes=minute)
+        assert spec.next_run(after) == next(slot for slot in slots if slot > after), after
+
+
 def test_jitter_is_stable_and_independent_of_python_hash_seed():
     values = {
         parse_schedule(

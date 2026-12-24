@@ -4,6 +4,11 @@ import json
 from types import SimpleNamespace
 
 import pytest
+from langbot_plugin.api.entities.builtin.provider.message import ContentElement
+from langbot_plugin.api.entities.builtin.runner import (
+    ConversationContext,
+    ProviderInput,
+)
 from langbot_plugin.api.entities.builtin.runner.context import RunnerContext
 from langbot_plugin.api.entities.builtin.runner.session_controls import SessionRequest
 from langbot_plugin.api.entities.builtin.runner.turn_input import ScheduledTurn
@@ -88,6 +93,8 @@ def test_instruction_needs_matching_envelope(invalid):
         ctx.event.data["schedule"] = None
     assert ctx.get_turn_input() == ""
     assert ctx.get_turn_input("MCP attachment") == ""
+    with pytest.raises(ValueError, match="invalid scheduled task"):
+        ctx.get_provider_input()
 
 
 def test_plain_reference_is_transient_and_not_a_standalone_turn():
@@ -129,6 +136,41 @@ def test_explicit_host_denial_survives_transport(exclude_none):
     assert received.get_scheduled_task() is None
     assert received.get_turn_input() == ""
     assert received.get_turn_input("MCP attachment") == ""
+    with pytest.raises(ValueError, match="invalid scheduled task"):
+        received.get_provider_input()
+
+
+def test_literal_input_uses_frozen_assignment_without_rendering_a_prompt():
+    ctx = context()
+    ctx.context.scheduled_task = ctx.get_scheduled_task()
+    ctx.event.data["instruction"] = "stale"
+    ctx.input.contents = [ContentElement.from_text("pinned")]
+    before = ctx.model_dump_json()
+    assert ctx.get_provider_input() == ProviderInput(
+        "Complete this assignment\n\npinned", None, False
+    )
+    assert ctx.model_dump_json() == before
+    ctx.input.text = "  explicit\n"
+    assert ctx.get_provider_input().text == "  explicit\n"
+
+
+@pytest.mark.parametrize("kind", ["person", "group"])
+def test_literal_chat_and_conversation_assignment_keep_the_original_launcher(kind):
+    ctx = context()
+    ctx.event.data["task_mode"] = "conversation"
+    ctx.delivery.reply_target = {"target_type": kind, "target_id": "42"}
+    assert ctx.get_provider_input().legacy_session_id == f"{kind}_42"
+    ctx.conversation = ConversationContext(launcher_type="person", launcher_id="alice")
+    assert ctx.get_provider_input().legacy_session_id == "person_alice"
+    ctx.event.data["task_mode"] = "isolated"
+    assert ctx.get_provider_input().legacy_session_id is None
+    ctx.event.event_type = ctx.trigger.type = "message.received"
+    ctx.input.text = "  /status\n"
+    assert ctx.get_provider_input() == ProviderInput(
+        "  /status\n", "person_alice", True
+    )
+    ctx.conversation = None
+    assert ctx.get_provider_input().legacy_session_id is None
 
 
 @pytest.mark.parametrize(

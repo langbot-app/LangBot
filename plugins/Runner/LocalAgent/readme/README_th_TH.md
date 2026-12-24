@@ -9,7 +9,7 @@
 ## ข้อมูลแพ็กเกจ
 
 - **Runner ID**: `plugin:langbot-team/LocalAgent/default`
-- **เวอร์ชัน**: `0.2.22`
+- **เวอร์ชัน**: `0.2.23`
 - **ที่เก็บโค้ด**: [https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/LocalAgent](https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/LocalAgent)
 
 ## ความสามารถหลัก

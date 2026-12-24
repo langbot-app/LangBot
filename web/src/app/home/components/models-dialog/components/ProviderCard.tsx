@@ -1,3 +1,4 @@
+import { spaceLink } from '@/lib/space-link';
 import { useState } from 'react';
 import {
   Plus,
@@ -255,7 +256,10 @@ export default function ProviderCard({
                       onClick={(e) => {
                         e.stopPropagation();
                         window.open(
-                          `${systemInfo.cloud_service_url}/profile?tab=billing`,
+                          spaceLink(
+                            `${systemInfo.cloud_service_url}/profile?tab=billing`,
+                            'model_billing',
+                          ),
                           '_blank',
                         );
                       }}

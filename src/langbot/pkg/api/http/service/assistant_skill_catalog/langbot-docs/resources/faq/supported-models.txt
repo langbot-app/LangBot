@@ -1,0 +1,19 @@
+# Which LLMs does LangBot support? Can I use DeepSeek, Qwen, or Ollama?
+
+> Powered by LiteLLM, LangBot supports OpenAI, Claude, Gemini, DeepSeek, Qwen, Ollama, LMStudio, OpenRouter, and any OpenAI- or Anthropic-compatible API.
+
+Yes. LangBot uses **LiteLLM** as its unified model backend, supporting built-in providers as well as any OpenAI- or Anthropic-compatible endpoint.
+
+## Supported Model Providers
+- **Cloud LLM providers**: OpenAI, Anthropic Claude, Google Gemini, DeepSeek, Alibaba Cloud Bailian (Qwen), Zhipu AI, Moonshot, xAI, Groq, Mistral, and more.
+- **Model aggregators**: OpenRouter, SiliconFlow, Volcano Ark, ModelScope, 302.AI, and custom Base URL gateways.
+- **Local & private models**: **Ollama**, **LMStudio**, and Rapid-MLX (for Apple Silicon), allowing completely local inference.
+In addition to chat LLMs, you can configure embedding models (including built-in Chroma or SeekDB) and rerank models (Cohere, Jina, Voyage AI) for RAG knowledge bases.
+
+## Related Docs
+- Model Configuration
+- Feature Specifications
+
+## Related FAQs
+- Can I use LangBot without my own LLM API key?
+- How do I make the bot answer from company documents (Knowledge Base / RAG)?

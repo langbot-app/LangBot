@@ -1,0 +1,24 @@
+---
+title: "LangBot は MCP に対応していますか？"
+description: "はい。LangBot は MCP クライアントとしてリモート（Streamable HTTP / SSE 自動判定）およびローカル（stdio）の MCP サーバーに対応し、LangBot Space からワンクリック導入できます。"
+---
+
+はい、対応しています。LangBot は MCP（Model Context Protocol）クライアント機能を備えており、外部 MCP サーバーのツールやデータソースを会話から呼び出せます。
+
+## 対応モードと追加方法
+
+- **リモートモード（`remote`）**：URL を入力するだけで、Streamable HTTP と SSE を自動判別して接続します。
+- **ローカルモード（`stdio`）**：起動コマンドを指定してローカルの MCP サーバーを実行します（Box Runtime が利用可能な環境が必要です）。
+- **追加手順**：WebUI の **プラグイン管理 → MCP 管理** から **LangBot Space** の公開 MCP をワンクリック導入するか、手動で URL・コマンドを登録して接続テストを行えます。
+
+MCP ツールを使うには、ランナーに内蔵の **LocalAgent** を選び、モデル設定で**ツール呼び出し（Tool Use）**を有効にしてください。
+
+## 関連ドキュメント
+
+- [MCP サーバー設定ガイド](/ja/usage/mcp/readme)
+- [モデルのツール呼び出し設定](/ja/usage/models/readme)
+
+## 関連する質問
+
+- [プラグインとは何ですか？インストール方法は？](/ja/faq/plugins)
+- [ボットは Web 検索（インターネット検索）ができますか？](/ja/faq/web-search)

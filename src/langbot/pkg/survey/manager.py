@@ -17,9 +17,23 @@ from ..utils import constants, httpclient
 SURVEY_TRIGGERED_KEY = 'survey_triggered_events'
 BOT_RESPONSE_COUNT_KEY = 'survey_bot_response_count'
 
-# Milestone event fired when an instance accumulates this many successful bot responses
+# Milestone events fired when an instance accumulates this many successful bot
+# responses. Each threshold N emits ``bot_response_success_<N>`` once. Keep in
+# sync with KNOWN_SURVEY_EVENTS in the Space admin survey page.
+BOT_RESPONSE_MILESTONES: tuple[int, ...] = (20, 100)
+
+
+def bot_response_milestone_event(threshold: int) -> str:
+    return f'bot_response_success_{threshold}'
+
+
+BOT_RESPONSE_MILESTONE_EVENTS: tuple[str, ...] = tuple(
+    bot_response_milestone_event(threshold) for threshold in BOT_RESPONSE_MILESTONES
+)
+
+# Backward-compatible aliases for the original single milestone.
 BOT_RESPONSE_MILESTONE = 100
-BOT_RESPONSE_MILESTONE_EVENT = f'bot_response_success_{BOT_RESPONSE_MILESTONE}'
+BOT_RESPONSE_MILESTONE_EVENT = bot_response_milestone_event(BOT_RESPONSE_MILESTONE)
 
 
 class SurveyManager:
@@ -134,13 +148,13 @@ class SurveyManager:
             self.ap.logger.debug(f'Failed to save survey bot response count: {e}')
 
     async def record_bot_response_success(self):
-        """Count a successful bot response; fires the milestone event at the threshold.
+        """Count a successful bot response; fires each milestone event at its threshold.
 
         Called by the chat handler after each successful (non-WebSocket) response.
-        The count is persisted so it survives restarts. Once the milestone event
+        The count is persisted so it survives restarts. Once every milestone event
         has been triggered, counting stops (no further writes needed).
         """
-        if BOT_RESPONSE_MILESTONE_EVENT in self._triggered_events:
+        if all(event in self._triggered_events for event in BOT_RESPONSE_MILESTONE_EVENTS):
             return
         if not self._is_space_configured():
             return
@@ -148,8 +162,9 @@ class SurveyManager:
         self._bot_response_count += 1
         await self._save_bot_response_count()
 
-        if self._bot_response_count >= BOT_RESPONSE_MILESTONE:
-            await self.trigger_event(BOT_RESPONSE_MILESTONE_EVENT)
+        for threshold, event in zip(BOT_RESPONSE_MILESTONES, BOT_RESPONSE_MILESTONE_EVENTS):
+            if self._bot_response_count >= threshold:
+                await self.trigger_event(event)
 
     async def trigger_event(self, event: str):
         """Called when an event occurs. Checks Space for a pending survey."""
@@ -214,8 +229,18 @@ class SurveyManager:
                 pass
         return metadata
 
-    async def submit_response(self, survey_id: str, answers: dict, completed: bool = True) -> bool:
-        """Submit a survey response to Space."""
+    async def submit_response(
+        self,
+        survey_id: str,
+        answers: dict,
+        completed: bool = True,
+        user_email: str | None = None,
+    ) -> bool:
+        """Submit a survey response to Space.
+
+        ``user_email`` is the logged-in WebUI account; it lets Space attribute the
+        response (e.g. to reward an adopted answer to the matching account).
+        """
         if not self._is_space_configured():
             return False
         try:
@@ -224,7 +249,7 @@ class SurveyManager:
                 'survey_id': survey_id,
                 'instance_id': constants.instance_id,
                 'answers': answers,
-                'metadata': await self._build_base_metadata(),
+                'metadata': await self._build_base_metadata(user_email),
                 'completed': completed,
             }
             async with httpx.AsyncClient(

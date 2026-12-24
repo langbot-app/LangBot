@@ -48,6 +48,8 @@ LangBot Modelsは、LangBotが公式に提供するモデルサービスです�
 
 これら4つのパラメータを入力します: `モデル名`、`モデルプロバイダー`、`リクエストURL`、`APIキー`、そして送信します。その後、ナレッジベースでこのモデルを使用するように設定してください。
 
+Chroma と SeekDB の内蔵埋め込みモデルは、Core プロセスごとに 1 つのワーカースレッドを共有します。リクエストは 1 件ずつ実行され、最大 128 件が待機できます。各ワークスペースの上限は実行中のリクエストを含めて 4 件です。HTTP 429（`blocking_work_capacity_exceeded`）が返された場合は、同時に送信するリクエスト数を減らし、しばらくしてから再試行してください。
+
 ### seekdb 内蔵埋め込みモデルの使用（オプション依存関係が必要）
 リクエストパラメータの入力は不要です。ワンラインインストール（lbctl ネイティブ）では `lbctl install --extra seekdb`、ソースデプロイでは `uv sync --extra seekdb`、パッケージデプロイでは `uvx --from 'langbot[seekdb]@latest' langbot` を使用します。Docker/Kubernetes デプロイでは `-seekdb` サフィックス付きの公式イメージ（例：`rockchin/langbot:latest-seekdb`）を使用してください。デフォルトイメージには SeekDB は含まれません。ネイティブデプロイの対応環境は `pylibseekdb` wheel に依存します。
 - 「埋め込みモデル」ページで「seekdb-内蔵」を選択します；

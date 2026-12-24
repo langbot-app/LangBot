@@ -50,6 +50,38 @@ async def test_build_context_shifts_only_the_command_token_and_preserves_empty_a
     assert context.privilege == 1
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize('command_text', ['draw\na cat', 'draw\ta cat', 'draw\r\na cat'])
+async def test_build_context_ends_the_command_name_at_any_whitespace(command_text):
+    # The plugin command matcher reads the name with str.split(), so "/draw"
+    # followed by a newline must run "draw", not look up "draw\na".
+    manager = CommandManager(SimpleNamespace())
+    session = Session(
+        launcher_type=LauncherTypes.PERSON,
+        launcher_id='test-user',
+        sender_id='test-user',
+    )
+
+    context = await manager.build_context(
+        command_text=command_text,
+        full_command_text='/' + command_text,
+        session=session,
+        instance_uuid='fixture-instance',
+        workspace_uuid='fixture-workspace',
+        placement_generation=1,
+        query_id=42,
+        query_uuid='fixture-query-uuid',
+        bot_uuid='fixture-bot',
+        launcher_type='person',
+        launcher_id='test-user',
+        is_admin=False,
+    )
+
+    assert context.command == context.crt_command == 'draw'
+    assert context.params == ['draw', 'a', 'cat']
+    assert context.crt_params == ['a', 'cat']
+
+
 @pytest.mark.parametrize(
     'settings',
     [

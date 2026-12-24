@@ -1,0 +1,19 @@
+# Does LangBot support MCP (Model Context Protocol)?
+
+> Yes. LangBot acts as an MCP client supporting both remote servers (auto-detecting Streamable HTTP and SSE) and local stdio servers, with one-click installs from LangBot Space.
+
+Yes. LangBot includes built-in MCP (Model Context Protocol) client support so your Agents can call external MCP tools and data sources during conversations.
+
+## Supported Modes & Setup
+- **Remote (`remote`)**: Paste a remote MCP server URL and LangBot automatically negotiates Streamable HTTP or SSE transport.
+- **Local (`stdio`)**: Run local command-based MCP servers (requires Box Runtime to be available).
+- **How to add**: Go to **Plugins → MCP Management** in the WebUI to install curated MCP servers from **LangBot Space** in one click, or add any custom server manually and test connectivity.
+To invoke MCP tools, use the built-in **LocalAgent** runner with an LLM that has **Tool Use** enabled in model settings.
+
+## Related Docs
+- MCP Servers Guide
+- Model Tool Calling Setup
+
+## Related FAQs
+- What are LangBot plugins and how do I install them?
+- Can LangBot search the web?

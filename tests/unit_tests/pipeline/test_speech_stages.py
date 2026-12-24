@@ -166,6 +166,65 @@ async def test_asr_success_keep_original_voice(mock_app, sample_query):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('keep', [False, True])
+async def test_asr_multiple_voices_preserve_order(mock_app, sample_query, monkeypatch, keep):
+    config = {'enable': True, 'model': 'asr', 'keep-original-voice': keep}
+    sample_query.pipeline_config = {'speech': {'speech-recognition': config}}
+    first = platform_message.Voice(base64='first')
+    second = platform_message.Voice(base64='second')
+    middle = platform_message.Plain(text='between')
+    sample_query.message_chain = platform_message.MessageChain([first, middle, second])
+    extract = AsyncMock(side_effect=lambda voice: (voice.base64.encode(), 'wav'))
+    monkeypatch.setattr(speech_module.audio_utils, 'extract_voice_bytes', extract)
+    model = Mock()
+    model.provider.invoke_asr = AsyncMock(side_effect=lambda **kwargs: kwargs['audio'].decode().upper())
+    mock_app.model_mgr.get_asr_model_by_uuid = AsyncMock(return_value=model)
+
+    result = await speech_module.SpeechRecognitionStage(mock_app).process(sample_query, 'SpeechRecognitionStage')
+
+    assert result.result_type == ResultType.CONTINUE
+    assert sample_query.variables['voice_transcript'] == 'FIRST\nSECOND'
+    one, two = platform_message.Plain(text='FIRST'), platform_message.Plain(text='SECOND')
+    assert list(sample_query.message_chain) == ([first, one, middle, second, two] if keep else [one, middle, two])
+    mock_app.model_mgr.get_asr_model_by_uuid.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('policy', ['notify', 'ignore'])
+@pytest.mark.parametrize('too_long', [False, True])
+async def test_asr_middle_voice_failure(mock_app, sample_query, monkeypatch, policy, too_long):
+    config = {'enable': True, 'model': 'asr', 'max-duration': 30, 'on-failure': policy}
+    sample_query.pipeline_config = {'speech': {'speech-recognition': config}}
+    voices = [platform_message.Voice(base64=str(i), length=45 if too_long and i == 2 else 1) for i in (1, 2, 3)]
+    sample_query.message_chain = platform_message.MessageChain(voices)
+    extract = AsyncMock(side_effect=lambda voice: (voice.base64.encode(), 'wav'))
+    monkeypatch.setattr(speech_module.audio_utils, 'extract_voice_bytes', extract)
+    model = Mock()
+    model.provider.invoke_asr = AsyncMock(side_effect=['one', 'three'] if too_long else ['one', ValueError(), 'three'])
+    mock_app.model_mgr.get_asr_model_by_uuid = AsyncMock(return_value=model)
+
+    result = await speech_module.SpeechRecognitionStage(mock_app).process(sample_query, 'SpeechRecognitionStage')
+
+    if policy == 'notify':
+        assert result.result_type == ResultType.INTERRUPT
+        assert list(sample_query.message_chain) == voices
+        assert 'voice_transcript' not in sample_query.variables
+        assert result.user_notice == (
+            'Voice message exceeds maximum duration.' if too_long else 'Voice transcription failed.'
+        )
+    else:
+        assert result.result_type == ResultType.CONTINUE
+        assert sample_query.variables['voice_transcript'] == 'one\nthree'
+        assert list(sample_query.message_chain) == [
+            platform_message.Plain(text='one'),
+            voices[1],
+            platform_message.Plain(text='three'),
+        ]
+    if too_long:
+        assert voices[1] not in [call.args[0] for call in extract.await_args_list]
+
+
+@pytest.mark.asyncio
 async def test_asr_failure_notify_stops(mock_app, sample_query):
     wav_bytes = _create_wav_bytes()
     b64_str = base64.b64encode(wav_bytes).decode('ascii')

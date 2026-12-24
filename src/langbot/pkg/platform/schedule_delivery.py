@@ -8,8 +8,13 @@ from __future__ import annotations
 
 import inspect
 import logging
+import socket
 import uuid
 from typing import Any
+
+import aiohttp
+import httpx
+import requests
 
 from ..schedule.spi import ErrorBucket
 
@@ -38,6 +43,35 @@ def policy_query(execution_context: Any, event: Any, runtime: Any, *, adapter: A
     runtime.attach(query, config or {})
     object.__setattr__(query, '_execution_context', execution_context)
     return query
+
+
+def _send_error_bucket(exc: Exception) -> ErrorBucket:
+    """Only retry a non-idempotent send when the failure indicates non-delivery."""
+    if isinstance(
+        exc,
+        (
+            ConnectionRefusedError,
+            socket.gaierror,
+            aiohttp.ClientConnectorError,
+            aiohttp.ConnectionTimeoutError,
+            httpx.ConnectError,
+            httpx.ConnectTimeout,
+            requests.exceptions.ConnectTimeout,
+        ),
+    ):
+        return ErrorBucket.TEMPORARY_UNAVAILABLE
+
+    # A read timeout can carry a status from an intermediary. In particular,
+    # requests timeouts also inherit OSError. Neither proves the send failed.
+    if isinstance(exc, (TimeoutError, httpx.TimeoutException, requests.exceptions.Timeout)):
+        return ErrorBucket.DELIVERY_UNKNOWN
+
+    response = getattr(exc, 'response', None)
+    status = getattr(exc, 'status_code', None) or getattr(exc, 'status', None) or getattr(response, 'status_code', None)
+    if status == 503:
+        return ErrorBucket.TEMPORARY_UNAVAILABLE
+    # A reset, broken pipe or gateway error can follow an accepted send.
+    return ErrorBucket.DELIVERY_UNKNOWN
 
 
 class ScheduleDeliveryError(RuntimeError):
@@ -139,17 +173,7 @@ class ScheduleDeliveryService:
         except ScheduleDeliveryError:
             raise
         except Exception as exc:
-            response = getattr(exc, 'response', None)
-            status = getattr(exc, 'status_code', getattr(exc, 'status', getattr(response, 'status_code', None)))
-            if isinstance(status, int) and status >= 500:
-                bucket = ErrorBucket.TEMPORARY_UNAVAILABLE
-            elif isinstance(exc, (TimeoutError,)):  # delivery may have happened
-                bucket = ErrorBucket.DELIVERY_UNKNOWN
-            elif isinstance(exc, (ConnectionError, OSError)):
-                bucket = ErrorBucket.TEMPORARY_UNAVAILABLE
-            else:
-                bucket = ErrorBucket.DELIVERY_UNKNOWN
-            raise ScheduleDeliveryError(bucket, str(exc)) from exc
+            raise ScheduleDeliveryError(_send_error_bucket(exc), str(exc)) from exc
 
         message_id = _value(result, 'id') or _value(result, 'message_id') if result is not None else None
         monitoring_id = await self._record(

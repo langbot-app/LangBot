@@ -1261,6 +1261,27 @@
     <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/articles" />
   </url>
   <url>
+    <loc>https://langbot.app/docs/en/articles/community-bot-workflow-signups</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/articles/community-bot-workflow-signups" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/articles/community-bot-workflow-signups" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/articles/community-bot-workflow-signups" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/articles/community-bot-workflow-signups" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/articles/community-bot-workflow-signups</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/articles/community-bot-workflow-signups" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/articles/community-bot-workflow-signups" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/articles/community-bot-workflow-signups" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/articles/community-bot-workflow-signups" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/articles/community-bot-workflow-signups</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/articles/community-bot-workflow-signups" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/articles/community-bot-workflow-signups" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/articles/community-bot-workflow-signups" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/articles/community-bot-workflow-signups" />
+  </url>
+  <url>
     <loc>https://langbot.app/docs/en/articles/connect-deepseek-to-wechat</loc>
     <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/articles/connect-deepseek-to-wechat" />
     <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/articles/connect-deepseek-to-wechat" />
@@ -1408,6 +1429,27 @@
     <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/articles/dify-langbot-writing-assistant" />
   </url>
   <url>
+    <loc>https://langbot.app/docs/en/articles/dify-new-agent</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/articles/dify-new-agent" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/articles/dify-new-agent" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/articles/dify-new-agent" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/articles/dify-new-agent" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/articles/dify-new-agent</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/articles/dify-new-agent" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/articles/dify-new-agent" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/articles/dify-new-agent" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/articles/dify-new-agent" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/articles/dify-new-agent</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/articles/dify-new-agent" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/articles/dify-new-agent" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/articles/dify-new-agent" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/articles/dify-new-agent" />
+  </url>
+  <url>
     <loc>https://langbot.app/docs/en/articles/langbot-cloud-multi-user-workspaces</loc>
     <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/articles/langbot-cloud-multi-user-workspaces" />
     <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/articles/langbot-cloud-multi-user-workspaces" />
@@ -1490,6 +1532,27 @@
     <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/articles/langbot-v411-event-driven-agents" />
     <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/articles/langbot-v411-event-driven-agents" />
     <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/articles/langbot-v411-event-driven-agents" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/en/articles/langbot-v412-workflows</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/articles/langbot-v412-workflows" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/articles/langbot-v412-workflows" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/articles/langbot-v412-workflows" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/articles/langbot-v412-workflows" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/articles/langbot-v412-workflows</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/articles/langbot-v412-workflows" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/articles/langbot-v412-workflows" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/articles/langbot-v412-workflows" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/articles/langbot-v412-workflows" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/articles/langbot-v412-workflows</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/articles/langbot-v412-workflows" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/articles/langbot-v412-workflows" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/articles/langbot-v412-workflows" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/articles/langbot-v412-workflows" />
   </url>
   <url>
     <loc>https://langbot.app/docs/en/articles/langbot-v490-rag-plugin-architecture</loc>
@@ -1618,25 +1681,25 @@
     <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/deploy/alerts" />
   </url>
   <url>
-    <loc>https://langbot.app/docs/en/deploy/command</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/deploy/command" />
-    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/deploy/command" />
-    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/deploy/command" />
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/deploy/command" />
+    <loc>https://langbot.app/docs/en/deploy/community-scripts</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/deploy/community-scripts" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/deploy/community-scripts" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/deploy/community-scripts" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/deploy/community-scripts" />
   </url>
   <url>
-    <loc>https://langbot.app/docs/zh/deploy/command</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/deploy/command" />
-    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/deploy/command" />
-    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/deploy/command" />
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/deploy/command" />
+    <loc>https://langbot.app/docs/zh/deploy/community-scripts</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/deploy/community-scripts" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/deploy/community-scripts" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/deploy/community-scripts" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/deploy/community-scripts" />
   </url>
   <url>
-    <loc>https://langbot.app/docs/ja/deploy/command</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/deploy/command" />
-    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/deploy/command" />
-    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/deploy/command" />
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/deploy/command" />
+    <loc>https://langbot.app/docs/ja/deploy/community-scripts</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/deploy/community-scripts" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/deploy/community-scripts" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/deploy/community-scripts" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/deploy/community-scripts" />
   </url>
   <url>
     <loc>https://langbot.app/docs/en/deploy/langbot/docker</loc>
@@ -2099,6 +2162,720 @@
     <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/enterprise/submit-ticket" />
     <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/enterprise/submit-ticket" />
     <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/enterprise/submit-ticket" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/en/faq</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/faq</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/faq</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/en/faq/access-control</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/access-control" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/access-control" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/access-control" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/access-control" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/faq/access-control</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/access-control" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/access-control" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/access-control" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/access-control" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/faq/access-control</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/access-control" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/access-control" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/access-control" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/access-control" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/en/faq/agent-platforms</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/agent-platforms" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/agent-platforms" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/agent-platforms" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/agent-platforms" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/faq/agent-platforms</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/agent-platforms" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/agent-platforms" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/agent-platforms" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/agent-platforms" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/faq/agent-platforms</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/agent-platforms" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/agent-platforms" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/agent-platforms" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/agent-platforms" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/en/faq/backup-migrate</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/backup-migrate" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/backup-migrate" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/backup-migrate" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/backup-migrate" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/faq/backup-migrate</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/backup-migrate" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/backup-migrate" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/backup-migrate" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/backup-migrate" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/faq/backup-migrate</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/backup-migrate" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/backup-migrate" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/backup-migrate" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/backup-migrate" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/en/faq/cloud-vs-self-hosted</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/cloud-vs-self-hosted" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/cloud-vs-self-hosted" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/cloud-vs-self-hosted" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/cloud-vs-self-hosted" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/faq/cloud-vs-self-hosted</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/cloud-vs-self-hosted" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/cloud-vs-self-hosted" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/cloud-vs-self-hosted" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/cloud-vs-self-hosted" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/faq/cloud-vs-self-hosted</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/cloud-vs-self-hosted" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/cloud-vs-self-hosted" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/cloud-vs-self-hosted" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/cloud-vs-self-hosted" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/en/faq/coding-agents</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/coding-agents" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/coding-agents" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/coding-agents" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/coding-agents" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/faq/coding-agents</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/coding-agents" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/coding-agents" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/coding-agents" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/coding-agents" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/faq/coding-agents</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/coding-agents" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/coding-agents" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/coding-agents" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/coding-agents" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/en/faq/commercial-use</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/commercial-use" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/commercial-use" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/commercial-use" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/commercial-use" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/faq/commercial-use</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/commercial-use" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/commercial-use" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/commercial-use" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/commercial-use" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/faq/commercial-use</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/commercial-use" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/commercial-use" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/commercial-use" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/commercial-use" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/en/faq/context-memory</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/context-memory" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/context-memory" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/context-memory" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/context-memory" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/faq/context-memory</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/context-memory" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/context-memory" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/context-memory" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/context-memory" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/faq/context-memory</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/context-memory" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/context-memory" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/context-memory" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/context-memory" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/en/faq/data-privacy</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/data-privacy" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/data-privacy" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/data-privacy" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/data-privacy" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/faq/data-privacy</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/data-privacy" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/data-privacy" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/data-privacy" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/data-privacy" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/faq/data-privacy</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/data-privacy" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/data-privacy" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/data-privacy" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/data-privacy" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/en/faq/desktop-windows-mac</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/desktop-windows-mac" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/desktop-windows-mac" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/desktop-windows-mac" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/desktop-windows-mac" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/faq/desktop-windows-mac</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/desktop-windows-mac" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/desktop-windows-mac" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/desktop-windows-mac" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/desktop-windows-mac" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/faq/desktop-windows-mac</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/desktop-windows-mac" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/desktop-windows-mac" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/desktop-windows-mac" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/desktop-windows-mac" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/en/faq/group-trigger</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/group-trigger" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/group-trigger" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/group-trigger" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/group-trigger" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/faq/group-trigger</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/group-trigger" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/group-trigger" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/group-trigger" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/group-trigger" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/faq/group-trigger</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/group-trigger" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/group-trigger" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/group-trigger" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/group-trigger" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/en/faq/image-voice-file</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/image-voice-file" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/image-voice-file" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/image-voice-file" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/image-voice-file" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/faq/image-voice-file</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/image-voice-file" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/image-voice-file" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/image-voice-file" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/image-voice-file" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/faq/image-voice-file</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/image-voice-file" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/image-voice-file" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/image-voice-file" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/image-voice-file" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/en/faq/is-langbot-free</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/is-langbot-free" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/is-langbot-free" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/is-langbot-free" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/is-langbot-free" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/faq/is-langbot-free</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/is-langbot-free" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/is-langbot-free" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/is-langbot-free" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/is-langbot-free" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/faq/is-langbot-free</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/is-langbot-free" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/is-langbot-free" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/is-langbot-free" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/is-langbot-free" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/en/faq/knowledge-base</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/knowledge-base" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/knowledge-base" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/knowledge-base" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/knowledge-base" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/faq/knowledge-base</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/knowledge-base" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/knowledge-base" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/knowledge-base" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/knowledge-base" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/faq/knowledge-base</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/knowledge-base" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/knowledge-base" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/knowledge-base" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/knowledge-base" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/en/faq/mcp</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/mcp" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/mcp" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/mcp" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/mcp" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/faq/mcp</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/mcp" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/mcp" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/mcp" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/mcp" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/faq/mcp</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/mcp" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/mcp" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/mcp" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/mcp" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/en/faq/multiple-bots</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/multiple-bots" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/multiple-bots" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/multiple-bots" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/multiple-bots" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/faq/multiple-bots</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/multiple-bots" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/multiple-bots" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/multiple-bots" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/multiple-bots" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/faq/multiple-bots</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/multiple-bots" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/multiple-bots" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/multiple-bots" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/multiple-bots" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/en/faq/nas-panel-deploy</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/nas-panel-deploy" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/nas-panel-deploy" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/nas-panel-deploy" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/nas-panel-deploy" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/faq/nas-panel-deploy</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/nas-panel-deploy" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/nas-panel-deploy" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/nas-panel-deploy" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/nas-panel-deploy" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/faq/nas-panel-deploy</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/nas-panel-deploy" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/nas-panel-deploy" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/nas-panel-deploy" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/nas-panel-deploy" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/en/faq/no-api-key</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/no-api-key" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/no-api-key" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/no-api-key" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/no-api-key" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/faq/no-api-key</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/no-api-key" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/no-api-key" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/no-api-key" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/no-api-key" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/faq/no-api-key</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/no-api-key" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/no-api-key" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/no-api-key" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/no-api-key" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/en/faq/no-server-public-ip</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/no-server-public-ip" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/no-server-public-ip" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/no-server-public-ip" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/no-server-public-ip" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/faq/no-server-public-ip</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/no-server-public-ip" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/no-server-public-ip" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/no-server-public-ip" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/no-server-public-ip" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/faq/no-server-public-ip</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/no-server-public-ip" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/no-server-public-ip" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/no-server-public-ip" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/no-server-public-ip" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/en/faq/persona-prompt</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/persona-prompt" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/persona-prompt" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/persona-prompt" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/persona-prompt" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/faq/persona-prompt</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/persona-prompt" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/persona-prompt" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/persona-prompt" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/persona-prompt" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/faq/persona-prompt</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/persona-prompt" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/persona-prompt" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/persona-prompt" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/persona-prompt" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/en/faq/personal-wechat</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/personal-wechat" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/personal-wechat" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/personal-wechat" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/personal-wechat" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/faq/personal-wechat</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/personal-wechat" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/personal-wechat" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/personal-wechat" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/personal-wechat" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/faq/personal-wechat</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/personal-wechat" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/personal-wechat" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/personal-wechat" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/personal-wechat" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/en/faq/plugins</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/plugins" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/plugins" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/plugins" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/plugins" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/faq/plugins</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/plugins" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/plugins" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/plugins" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/plugins" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/faq/plugins</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/plugins" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/plugins" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/plugins" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/plugins" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/en/faq/proactive-scheduled</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/proactive-scheduled" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/proactive-scheduled" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/proactive-scheduled" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/proactive-scheduled" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/faq/proactive-scheduled</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/proactive-scheduled" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/proactive-scheduled" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/proactive-scheduled" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/proactive-scheduled" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/faq/proactive-scheduled</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/proactive-scheduled" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/proactive-scheduled" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/proactive-scheduled" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/proactive-scheduled" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/en/faq/qq-personal-vs-official</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/qq-personal-vs-official" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/qq-personal-vs-official" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/qq-personal-vs-official" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/qq-personal-vs-official" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/faq/qq-personal-vs-official</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/qq-personal-vs-official" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/qq-personal-vs-official" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/qq-personal-vs-official" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/qq-personal-vs-official" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/faq/qq-personal-vs-official</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/qq-personal-vs-official" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/qq-personal-vs-official" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/qq-personal-vs-official" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/qq-personal-vs-official" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/en/faq/reset-password</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/reset-password" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/reset-password" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/reset-password" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/reset-password" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/faq/reset-password</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/reset-password" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/reset-password" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/reset-password" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/reset-password" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/faq/reset-password</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/reset-password" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/reset-password" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/reset-password" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/reset-password" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/en/faq/streaming-long-reply</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/streaming-long-reply" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/streaming-long-reply" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/streaming-long-reply" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/streaming-long-reply" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/faq/streaming-long-reply</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/streaming-long-reply" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/streaming-long-reply" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/streaming-long-reply" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/streaming-long-reply" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/faq/streaming-long-reply</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/streaming-long-reply" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/streaming-long-reply" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/streaming-long-reply" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/streaming-long-reply" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/en/faq/supported-models</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/supported-models" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/supported-models" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/supported-models" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/supported-models" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/faq/supported-models</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/supported-models" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/supported-models" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/supported-models" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/supported-models" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/faq/supported-models</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/supported-models" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/supported-models" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/supported-models" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/supported-models" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/en/faq/supported-platforms</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/supported-platforms" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/supported-platforms" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/supported-platforms" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/supported-platforms" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/faq/supported-platforms</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/supported-platforms" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/supported-platforms" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/supported-platforms" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/supported-platforms" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/faq/supported-platforms</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/supported-platforms" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/supported-platforms" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/supported-platforms" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/supported-platforms" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/en/faq/system-requirements</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/system-requirements" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/system-requirements" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/system-requirements" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/system-requirements" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/faq/system-requirements</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/system-requirements" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/system-requirements" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/system-requirements" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/system-requirements" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/faq/system-requirements</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/system-requirements" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/system-requirements" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/system-requirements" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/system-requirements" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/en/faq/upgrade</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/upgrade" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/upgrade" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/upgrade" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/upgrade" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/faq/upgrade</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/upgrade" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/upgrade" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/upgrade" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/upgrade" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/faq/upgrade</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/upgrade" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/upgrade" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/upgrade" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/upgrade" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/en/faq/web-search</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/web-search" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/web-search" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/web-search" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/web-search" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/faq/web-search</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/web-search" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/web-search" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/web-search" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/web-search" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/faq/web-search</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/web-search" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/web-search" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/web-search" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/web-search" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/en/faq/what-is-langbot</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/what-is-langbot" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/what-is-langbot" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/what-is-langbot" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/what-is-langbot" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/faq/what-is-langbot</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/what-is-langbot" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/what-is-langbot" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/what-is-langbot" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/what-is-langbot" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/faq/what-is-langbot</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/what-is-langbot" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/what-is-langbot" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/what-is-langbot" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/what-is-langbot" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/en/faq/workflows</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/workflows" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/workflows" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/workflows" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/workflows" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/faq/workflows</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/workflows" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/workflows" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/workflows" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/workflows" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/faq/workflows</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/workflows" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/workflows" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/workflows" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/workflows" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/en/faq/workspace-assistant</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/workspace-assistant" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/workspace-assistant" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/workspace-assistant" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/workspace-assistant" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/faq/workspace-assistant</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/workspace-assistant" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/workspace-assistant" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/workspace-assistant" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/workspace-assistant" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/faq/workspace-assistant</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/faq/workspace-assistant" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/faq/workspace-assistant" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/faq/workspace-assistant" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/faq/workspace-assistant" />
   </url>
   <url>
     <loc>https://langbot.app/docs/en/insight/community</loc>

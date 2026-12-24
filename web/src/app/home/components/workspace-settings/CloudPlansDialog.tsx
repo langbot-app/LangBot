@@ -1,3 +1,4 @@
+import { spaceLink } from '@/lib/space-link';
 import { useEffect, useState, type ReactNode, type ComponentType } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -674,9 +675,12 @@ export default function CloudPlansDialog({
                                 variant={plan.highlight ? 'default' : 'outline'}
                               >
                                 <a
-                                  href={cloudSubscriptionManagementURL(
-                                    spaceURL,
-                                    workspace.workspace.uuid,
+                                  href={spaceLink(
+                                    cloudSubscriptionManagementURL(
+                                      spaceURL,
+                                      workspace.workspace.uuid,
+                                    ),
+                                    'manage_subscription',
                                   )}
                                   target="_blank"
                                   rel="noopener noreferrer"
@@ -697,9 +701,9 @@ export default function CloudPlansDialog({
                             variant={plan.highlight ? 'default' : 'outline'}
                           >
                             <a
-                              href={
+                              href={spaceLink(
                                 workspace.plan_name &&
-                                workspace.plan_name !== 'free'
+                                  workspace.plan_name !== 'free'
                                   ? cloudSubscriptionManagementURL(
                                       spaceURL,
                                       workspace.workspace.uuid,
@@ -710,8 +714,9 @@ export default function CloudPlansDialog({
                                       plan.name,
                                       cycle,
                                       currency,
-                                    )
-                              }
+                                    ),
+                                'workspace_plans',
+                              )}
                               target="_blank"
                               rel="noopener noreferrer"
                             >
@@ -776,7 +781,10 @@ export default function CloudPlansDialog({
                   </ul>
                   <Button asChild className="mt-6 w-full" variant="outline">
                     <a
-                      href={cloudDedicatedPlansURL(spaceURL)}
+                      href={spaceLink(
+                        cloudDedicatedPlansURL(spaceURL),
+                        'dedicated_plans',
+                      )}
                       target="_blank"
                       rel="noopener noreferrer"
                     >

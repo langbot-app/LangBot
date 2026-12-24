@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -159,6 +160,26 @@ def _make_client(monkeypatch, upload_resp: GetUploadUrlResponse, outcomes):
 
 def _ok(param='download-param'):
     return _FakeResponse(200, {'x-encrypted-param': param})
+
+
+@pytest.mark.asyncio
+async def test_upload_media_preserves_server_url_across_retry(monkeypatch):
+    """Exercise get_upload_url's wire response mapping as well as CDN selection and retry."""
+    client = OpenClawWeixinClient('https://example.invalid', 'token')
+    full_url = 'https://upload.example.invalid/edge?sig=a%2Bb%3D'
+    response = AsyncMock(return_value={'upload_param': 'legacy', 'upload_full_url': full_url})
+    session = _FakeSession([_FakeResponse(500), _ok('accepted')])
+    monkeypatch.setattr(client, '_post', response)
+    monkeypatch.setattr(client, '_get_session', AsyncMock(return_value=session))
+    monkeypatch.setattr(client_module, 'CDN_UPLOAD_RETRY_BASE_DELAY', 0)
+
+    result = await client.upload_media(b'image-bytes', 'recipient', 1)
+
+    response.assert_awaited_once()
+    assert response.await_args.args[0] == 'ilink/bot/getuploadurl'
+    assert [str(call['url']) for call in session.calls] == [full_url, full_url]
+    assert session.calls[0]['data'] == session.calls[1]['data']
+    assert result.encrypt_query_param == 'accepted'
 
 
 @pytest.mark.asyncio

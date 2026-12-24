@@ -18,7 +18,7 @@ LangBot v4.10.0 is our biggest Agent update yet. It ships two features that poin
 
 Both capabilities were led by community contributor [@huanghuoguoguo](https://github.com/huanghuoguoguo). Let's dig in.
 
-> **New to LangBot?** [LangBot](https://github.com/langbot-app/LangBot) is an open-source LLM bot platform (15k+ GitHub stars) that lets you deploy AI chatbots across **Discord, Telegram, WeChat (个人微信 / 企业微信), Slack, Lark (Feishu), DingTalk, QQ** and more — all from a single instance. It connects 20+ large language models (OpenAI GPT, Anthropic Claude, Google Gemini, DeepSeek, and others) to 13+ messaging platforms, with built-in Agent, RAG knowledge bases, MCP support, and a plugin ecosystem. You can self-host it with one Docker command or run it managed on [LangBot Cloud](https://space.langbot.app/cloud).
+> **New to LangBot?** [LangBot](https://github.com/langbot-app/LangBot) is an open-source LLM bot platform (15k+ GitHub stars) that lets you deploy AI chatbots across **Discord, Telegram, WeChat (个人微信 / 企业微信), Slack, Lark (Feishu), DingTalk, QQ** and more — all from a single instance. It connects 20+ large language models (OpenAI GPT, Anthropic Claude, Google Gemini, DeepSeek, and others) to 13+ messaging platforms, with built-in Agent, RAG knowledge bases, MCP support, and a plugin ecosystem. You can self-host it with one Docker command or run it managed on [LangBot Cloud](https://space.langbot.app/cloud?utm_source=langbot_site&utm_medium=blog&utm_campaign=signup).
 
 ## 📦 Sandbox: a real workspace for your Agent
 
@@ -96,7 +96,7 @@ These were planned for v4.10.0 but shipped early in the 4.9.x line:
 
 The sandbox needs an execution backend, depending on how you deploy:
 
-- **Docker**: run `docker compose --profile default up`, which also launches the `langbot_box` container.
+- **Docker**: run `docker compose --profile all up`, which also launches the `langbot_box` container.
 - **Manual / `uvx`**: runs as a stdio subprocess automatically, nothing to do.
 - **LangBot Cloud**: ready out of the box — the sandbox is already set up for you, nothing to install.
 
@@ -110,6 +110,6 @@ Sandbox and Skills are, at their core, answering the same question: **how do we 
 
 The sandbox solves the "**hands**" problem — giving the Agent the ability to execute and room to experiment. Skills solve the "**brain**" problem — letting the Agent reach for the right knowledge at the right moment, without drowning in irrelevant information.
 
-The fastest way to try it is to spin up a managed instance on [LangBot Cloud](https://space.langbot.app/cloud), where the sandbox is ready to go. You can also read the [full release notes](https://github.com/langbot-app/LangBot/releases/tag/v4.10.0) for every change.
+The fastest way to try it is to spin up a managed instance on [LangBot Cloud](https://space.langbot.app/cloud?utm_source=langbot_site&utm_medium=blog&utm_campaign=signup), where the sandbox is ready to go. You can also read the [full release notes](https://github.com/langbot-app/LangBot/releases/tag/v4.10.0) for every change.
 
 Thank you to everyone building with LangBot. We'll keep making the cloud Agent experience more stable and more capable.

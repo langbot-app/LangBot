@@ -121,6 +121,14 @@ best-effort scoped cancellation, and producers explicitly close their iterators.
 The wire timeout bounds idle reads and ACK waits, not arbitrary time spent by
 application code processing a yielded value.
 
+Event and tool calls propagate timeouts and caller cancellation from Core to
+the Runtime and from the Runtime to the active plugin. Each hop sends a
+best-effort `__cancel_action` for its own request sequence and installation
+binding. For a batch, Core uses the first binding and the Runtime uses the
+binding currently being dispatched. Closing a command stream also closes
+the downstream iterators. Cancellation is cooperative and cannot undo
+side effects a handler has already performed.
+
 The runtime protocol is a bidirectional action RPC protocol over stdio or WebSocket. It is implemented by `runtime/io/handler.py` and data models under `entities/io/`.
 
 Core opts into inline JSON decoding and envelope validation for ASCII text
@@ -263,9 +271,15 @@ RPC carries an exact current `InstallationBinding` and cannot select or rebind
 tenant scope.
 
 Before any desired-state artifact worker is launched, the Runtime prepares an
-immutable dependency tree. The resulting `site-packages` tree is keyed by the
-verified artifact, requirements bytes, Python ABI, Runtime version, installer
-schema, and Runtime profile, then atomically published under
+immutable dependency tree. The shared profile binds it to the verified artifact,
+requirements bytes, Python ABI and installer schema. The OSS
+profile can reuse the same plugin's tree across code-only releases when the
+resolver and platform match. Each worker retains its exact artifact binding.
+A stable per-artifact binding preserves the selected tree on offline replay.
+Tombstoning retires the tree only after its last installation releases it.
+The last OSS installation also releases the plugin's tracked trees and pip
+caches from previous revisions.
+The Runtime atomically publishes the tree under
 `environments/sha256/<environment-digest>`. Concurrent installations reuse the
 same ready tree. Failed or partial preparations are removed and reported as the
 stable `dependency_prepare_failed` desired-state failure. Pip control options in

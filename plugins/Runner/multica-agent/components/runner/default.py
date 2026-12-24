@@ -174,12 +174,13 @@ class DefaultRunner(Runner):
             return
 
         client = self._make_client(config)
-        text = (ctx.input.to_text() or "").strip()
+        turn = ctx.get_provider_input()
+        text = turn.text.strip() if turn.allow_commands else turn.text
         state = dict(ctx.state.conversation or {})
         submitted = False
 
         try:
-            command = _parse_command(text, config["command_prefix"])
+            command = _parse_command(text, config["command_prefix"]) if turn.allow_commands else None
             if command is not None:
                 async for result in self._handle_command(ctx, client, config, state, *command):
                     yield result
@@ -203,7 +204,7 @@ class DefaultRunner(Runner):
             progress = _Progress(
                 ctx.run_id, config["progress_mode"], config["progress_interval"], config["progress_max_messages"]
             )
-            issue_cards = await self._issue_cards(client, config, text)
+            issue_cards = await self._issue_cards(client, config, text) if turn.allow_commands else ""
             if issue_cards and only_identifiers(text) and not has_inputs:
                 # Nothing was asked besides the issues themselves: no agent task is needed.
                 for result in progress.answer(issue_cards):

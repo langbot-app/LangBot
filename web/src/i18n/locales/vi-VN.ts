@@ -464,7 +464,7 @@ const viVN = {
       autoHelp:
         'Dùng trình kết xuất của phiên bản nếu đã cấu hình, nếu không thì dùng Space khi đã đăng nhập tài khoản LangBot',
       spaceHelp:
-        'Kết xuất qua cổng LangBot Models; mỗi ảnh trừ 0,01 tín dụng và cần tài khoản LangBot',
+        'Kết xuất qua cổng LangBot Models; mỗi ảnh trừ 0,1 tín dụng và cần tài khoản LangBot',
       customHelp:
         'Dùng langbot-renderer do bạn tự triển khai, ví dụ dịch vụ khởi động bằng docker compose --profile all',
       offHelp:
@@ -477,7 +477,7 @@ const viVN = {
         'Đã lưu một token; đổi URL hoặc nhập token mới sẽ thay thế nó',
       tokenOptional: 'Không bắt buộc',
       test: 'Kiểm tra kết nối',
-      testSpaceHelp: 'Kết xuất một ảnh nhỏ qua Space và trừ 0,01 tín dụng',
+      testSpaceHelp: 'Kết xuất một ảnh nhỏ qua Space và trừ 0,1 tín dụng',
       testCustomHelp: 'Gọi /healthz của dịch vụ đã lưu',
       testOffHelp: 'Không có dịch vụ nào để kiểm tra khi đang tắt',
       testPassed: 'Dịch vụ kết xuất hoạt động',
@@ -1342,6 +1342,7 @@ const viVN = {
         'Đã bỏ qua trong lúc nghỉ sau nhiều lần thất bại liên tiếp.',
       misfire_grace_exceeded: 'LangBot không chạy vào thời điểm đã lên lịch.',
       user_cancelled: 'Đã dừng bởi một thành viên.',
+      runner_cancelled: 'Trình chạy Agent đã hủy lần chạy này.',
       host_lease_expired: 'LangBot đã khởi động lại khi tác vụ này đang chạy.',
       host_shutdown: 'LangBot đã tắt khi tác vụ này đang chạy.',
       timeout: 'Mất nhiều thời gian hơn thời gian chờ.',
@@ -2005,7 +2006,7 @@ const viVN = {
           whitelistEmpty: 'Danh sách trống: không trả lời ai',
           note: 'Ghi chú (không bắt buộc)',
           format:
-            'Định dạng: person_<id người dùng> cho chat riêng, group_<id nhóm> cho nhóm; person_* / group_* = mọi chat riêng / mọi nhóm.',
+            'Định dạng: person_<id người dùng> cho chat riêng, group_<id nhóm> cho nhóm. Mục này cũng gồm mọi chủ đề diễn đàn, chủ đề chat riêng và chuỗi bình luận kênh đã liên kết trong cuộc chat đó; thêm #<id chủ đề> để khớp một chủ đề. person_* / group_* = mọi chat riêng / mọi nhóm.',
         },
         ignore: {
           title: 'Tin nhắn bỏ qua',
@@ -2350,6 +2351,7 @@ const viVN = {
     botName: 'Tên Bot',
     botDescription: 'Mô tả Bot',
     botNameRequired: 'Tên Bot không được để trống',
+    botTextTooLong: 'Tối đa 255 ký tự',
     botDescriptionRequired: 'Mô tả Bot không được để trống',
     adapterRequired: 'Adapter không được để trống',
     connectionMode: 'Phương thức kết nối',
@@ -6619,7 +6621,7 @@ const viVN = {
       },
       inputText: 'Văn bản cần chuyển',
       inputHtml: 'HTML cần kết xuất',
-      hint: 'Dùng image trong kết quả làm ảnh ở bước trả lời. Nếu thất bại, text chứa nội dung gốc để vẫn trả lời được. Qua LangBot Space mỗi ảnh trừ 0,01 tín dụng.',
+      hint: 'Dùng image trong kết quả làm ảnh ở bước trả lời. Nếu thất bại, text chứa nội dung gốc để vẫn trả lời được. Qua LangBot Space mỗi ảnh trừ 0,1 tín dụng.',
       width: 'Chiều rộng',
       widthHint: 'Chiều rộng trang (pixel CSS); mặc định 800',
     },

@@ -21,6 +21,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import subprocess
 import time
 from typing import Any
 
@@ -174,14 +175,35 @@ async def _wait_peer_text(
     peer: OneBotMock,
     expected: str,
     *,
+    since: int = 0,
     actions: tuple[str, ...] = SEND_ACTIONS,
     timeout: float = 20.0,
 ) -> dict[str, Any]:
     async with asyncio.timeout(timeout):
         while True:
-            for item in peer.requests:
+            for item in peer.requests[since:]:
                 if item.get('action') in actions and expected in json.dumps(item.get('params', {}), ensure_ascii=False):
                     return item
+            await asyncio.sleep(0.1)
+
+
+async def _wait_recorded_reply(client: httpx.AsyncClient, bot: str, handled_by: str) -> None:
+    """A wire reply precedes the final database write. Keep the socket open until that write commits."""
+    async with asyncio.timeout(20):
+        while True:
+            rows = _data(await client.get('/api/v1/monitoring/messages', params={'botId': bot}))['messages']
+            replies = [row for row in rows if row['role'] == 'assistant' and row['handled_by'] == handled_by]
+            if replies:
+                assert len(replies) == 1
+                assert replies[0]['bot_id'] == bot and replies[0]['status'] == 'success'
+                # The ingress event commits after the message. Disconnecting earlier
+                # cancels that final write and can leave a "running" event behind.
+                event_id = replies[0]['event_id']
+                assert event_id
+                event = _data(await client.get(f'/api/v1/monitoring/executions/event/{event_id}'))['row']
+                if event['status'] != 'running':
+                    assert event['event_id'] == event_id and event['status'] == 'completed'
+                    return
             await asyncio.sleep(0.1)
 
 
@@ -310,6 +332,7 @@ def test_renderer_onebot_image(render_workspace, convert_node, tmp_path, fixed_h
                     if any(row['status'] == 'completed' for row in executions['executions']):
                         break
                     await asyncio.sleep(0.1)
+                await _wait_recorded_reply(observer, bot, f'workflow:{flow["workflow"]["uuid"]}')
             if fixed_height and convert_node:
                 item = await _wait_peer_text(peer, '<p>Workflow QA</p>', timeout=60)
                 assert any(
@@ -794,21 +817,34 @@ def test_workflow_command_and_webhook_triggers(
                         'self_id': 43,
                     }
 
-                await peer.emit(private('/weather Beijing', 101))
-                await _wait_peer_text(peer, 'weather Beijing #1')
-                await peer.emit(private('/tq Shanghai', 102))
-                await _wait_peer_text(peer, 'weather Shanghai #2')
-                await peer.emit(private('/weather', 103))
-                await _wait_peer_text(peer, 'Usage: /weather <city>')
-                await peer.emit(private('/help', 104))
-                await _wait_peer_text(peer, '/weather <city>')
+                for msg_id, text, expected in (
+                    (101, '/weather Beijing', 'weather Beijing #1'),
+                    (102, '/tq Shanghai', 'weather Shanghai #2'),
+                    (103, '/weather', 'Usage: /weather <city>'),
+                    (104, '/help', '/weather <city> — Look up the weather'),
+                ):
+                    # The usage error also contains the command syntax shown in /help.
+                    before = len(peer.requests)
+                    await peer.emit(private(text, msg_id))
+                    reply = await _wait_peer_text(
+                        peer, expected, since=before, actions=('send_msg', 'send_private_msg')
+                    )
+                    assert reply['params']['user_id'] == peer.user['user_id']
 
                 hook_path = f'{WORKFLOWS}/hooks/{bot_uuid}/{hook_uuid}'
+                async with httpx.AsyncClient(
+                    base_url=workflow_base_url, headers=owner, timeout=30.0, trust_env=False
+                ) as observer:
+                    await _wait_recorded_reply(observer, bot_uuid, 'command:help')
                 async with httpx.AsyncClient(base_url=workflow_base_url, timeout=30.0, trust_env=False) as aclient:
                     assert (await aclient.post(f'{hook_path}/wrong-secret', json={'title': 'x'})).status_code == 404
+                    before = len(peer.requests)
                     ok = _data(await aclient.post(f'{hook_path}/{hook_secret}', json={'title': 'Release 1.0'}))
                     assert ok['status'] == 'completed', ok
-                    await _wait_peer_text(peer, 'hook Release 1.0', actions=('send_group_msg', 'send_msg'))
+                    push = await _wait_peer_text(
+                        peer, 'hook Release 1.0', since=before, actions=('send_group_msg', 'send_msg')
+                    )
+                    assert push['params']['group_id'] == 20001
 
         asyncio.run(_drive())
     finally:
@@ -1084,7 +1120,38 @@ def _check_workflow_sandbox_handoff(client, owner):
             _data(client.delete(f'{WORKFLOWS}/{workflow}', headers=owner))
 
 
+def _stop_scheduled_boxes(work_dir: Path) -> None:
+    """Reclaim reusable scheduled sandboxes after this temporary Core has stopped."""
+    box = (work_dir / 'data' / 'box').resolve()
+    for lock in box.glob('instance_*.lock'):
+        instance = lock.stem
+        query = [
+            'docker',
+            'ps',
+            '--all',
+            '--quiet',
+            '--no-trunc',
+            '--filter',
+            'label=langbot.box=true',
+            '--filter',
+            f'label=langbot.box.instance_id={instance}',
+        ]
+        for container in subprocess.check_output(query, text=True, timeout=10).split():
+            info = json.loads(subprocess.check_output(['docker', 'inspect', container], timeout=10))[0]
+            mounts = [Path(m['Source']).resolve() for m in info['Mounts'] if m['Type'] == 'bind']
+            if not (
+                info['HostConfig']['AutoRemove']
+                and '-scheduled-' in info['Config']['Labels'].get('langbot.session_id', '')
+                and all(path.is_relative_to(box) for path in mounts)
+                and any(instance in path.parts for path in mounts)
+            ):
+                pytest.fail('Refusing to stop a sandbox outside this test workspace')
+            subprocess.run(['docker', 'stop', '--time', '3', container], check=True, timeout=15)
+        assert not subprocess.check_output(query, text=True, timeout=10).strip(), 'Leaked workflow sandbox'
+
+
 def test_workflow_box_code_node_e2e(
+    request: pytest.FixtureRequest,
     tmp_path_factory: pytest.TempPathFactory,
     unused_tcp_port_factory: pytest.FuncFixture,
     workflow_http_client: httpx.Client,
@@ -1106,6 +1173,7 @@ def test_workflow_box_code_node_e2e(
         return
 
     work_dir = tmp_path_factory.mktemp('langbot_workflow_box_e2e')
+    request.addfinalizer(lambda: _stop_scheduled_boxes(work_dir))
     port = unused_tcp_port_factory()
     process = _start_langbot(work_dir, port, enable_box=True)
     try:

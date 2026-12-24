@@ -35,7 +35,9 @@ def extract_frontmatter(text: str) -> tuple[dict[str, str], str]:
     return metadata, text[end + 5 :]
 
 
-def resolve_doc_target(source: PurePosixPath, target: str) -> str | None:
+def resolve_doc_target(
+    source: PurePosixPath, target: str, *, document_routes: set[PurePosixPath] | None = None
+) -> str | None:
     parsed = urlsplit(target)
     if parsed.scheme or parsed.netloc or target.startswith("#"):
         return None
@@ -64,17 +66,21 @@ def resolve_doc_target(source: PurePosixPath, target: str) -> str | None:
     # same redirect in the flat Wiki mirror so historical source links still work.
     if len(normalized.parts) >= 3 and normalized.parts[1] == "deploy" and normalized.parts[2] in MOVED_SECTIONS:
         normalized = PurePosixPath(normalized.parts[0], "usage", *normalized.parts[2:])
+    if document_routes is not None and normalized not in document_routes and normalized / "index" in document_routes:
+        normalized = normalized / "index"
     return urlunsplit(("", "", page_name(normalized), parsed.query, parsed.fragment))
 
 
-def rewrite_url(source: PurePosixPath, target: str, *, image: bool = False) -> str:
+def rewrite_url(
+    source: PurePosixPath, target: str, *, image: bool = False, document_routes: set[PurePosixPath] | None = None
+) -> str:
     parsed = urlsplit(target)
     if parsed.scheme or parsed.netloc or target.startswith(("#", "mailto:")):
         return target
     if image:
         path = parsed.path.lstrip("/") if parsed.path.startswith("/") else (source.parent / parsed.path).as_posix()
         return urlunsplit(("https", "raw.githubusercontent.com", f"/langbot-app/LangBot/master/docs/{path}", parsed.query, parsed.fragment))
-    return resolve_doc_target(source, target) or target
+    return resolve_doc_target(source, target, document_routes=document_routes) or target
 
 
 def convert_callouts(text: str) -> str:
@@ -100,7 +106,9 @@ def convert_callouts(text: str) -> str:
     return text
 
 
-def convert_mdx(source: PurePosixPath, text: str) -> tuple[str, str]:
+def convert_mdx(
+    source: PurePosixPath, text: str, *, document_routes: set[PurePosixPath] | None = None
+) -> tuple[str, str]:
     metadata, body = extract_frontmatter(text)
     title = metadata.get("title") or source.stem.replace("-", " ").title()
     body = convert_callouts(body)
@@ -118,7 +126,7 @@ def convert_mdx(source: PurePosixPath, text: str) -> tuple[str, str]:
     )
     body = re.sub(
         r"(?<!!)\[([^\]]+)\]\(([^)\s]+)([^)]*)\)",
-        lambda m: f"[{m.group(1)}]({rewrite_url(source, m.group(2))}{m.group(3)})",
+        lambda m: f"[{m.group(1)}]({rewrite_url(source, m.group(2), document_routes=document_routes)}{m.group(3)})",
         body,
     )
     body = re.sub(
@@ -225,9 +233,10 @@ def build(root: Path, output: Path) -> int:
     output.mkdir(parents=True)
     index: dict[str, list[tuple[str, str]]] = {language: [] for language in LANGUAGES}
     titles: dict[str, str] = {}
+    document_routes = {PurePosixPath(path.relative_to(root).as_posix()).with_suffix("") for path in documents}
     for path in documents:
         source = PurePosixPath(path.relative_to(root).as_posix())
-        title, converted = convert_mdx(source, path.read_text(encoding="utf-8"))
+        title, converted = convert_mdx(source, path.read_text(encoding="utf-8"), document_routes=document_routes)
         name = page_name(source)
         (output / f"{name}.md").write_text(converted, encoding="utf-8")
         index[source.parts[0]].append((name, title))

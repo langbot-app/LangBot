@@ -4,12 +4,55 @@ from __future__ import annotations
 
 import json
 import logging
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 import pydantic
 
 if TYPE_CHECKING:
     from .context import RunnerContext
+
+
+@dataclass(frozen=True)
+class ProviderInput:
+    """Literal input for an external service, without prompt formatting."""
+
+    text: str
+    legacy_session_id: str | None
+    allow_commands: bool
+
+
+def provider_input(ctx: RunnerContext) -> ProviderInput:
+    """Use the same validated turn as structured Runners. Never mutate the event."""
+    task = ctx.get_scheduled_task()
+    if ctx.is_scheduled and task is None:
+        raise ValueError("Missing or invalid scheduled task.")
+
+    text = ctx.input.to_text()
+    if task and not ctx.input.text:
+        text = f"{task.instruction}\n\n{text}" if text else task.instruction
+
+    # Preserve the Host's launcher (including member isolation) when present.
+    # Only a conversation assignment can use a frozen delivery target instead.
+    conversation = ctx.conversation
+    kind = conversation.launcher_type if conversation else None
+    identifier = conversation.launcher_id if conversation else None
+    if task and task.task_mode != "conversation":
+        kind = identifier = None
+    elif task and not identifier and ctx.delivery.surface == "scheduler":
+        target = ctx.delivery.reply_target or {}
+        kind, identifier = target.get("target_type"), target.get("target_id")
+
+    session = None
+    if (
+        kind in ("group", "person")
+        and isinstance(identifier, str)
+        and identifier.strip()
+    ):
+        session = f"{kind}_{identifier}"
+    return ProviderInput(
+        text, session, allow_commands=task is None and ctx.session_control is None
+    )
 
 
 class ScheduledTurn(pydantic.BaseModel):

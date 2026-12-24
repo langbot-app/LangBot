@@ -95,6 +95,14 @@ jobs:
             echo "- digest: \`rockchin/langbot@${DIGEST}\`"
             while IFS= read -r tag; do echo "- tag: \`${tag}\`"; done <<< "${TAGS}"
           } >> "$GITHUB_STEP_SUMMARY"
+          printf '%s %s\n' "$GITHUB_SHA" "$DIGEST" > "$RUNNER_TEMP/langbot-image.txt"
+
+      - name: Pass the exact Core image to Test Dev Image
+        uses: actions/upload-artifact@v4
+        with:
+          name: dev-image-reference-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/langbot-image.txt
+          if-no-files-found: error
 
       - name: Build and push OpenSandbox Box image
         if: github.event_name == 'workflow_dispatch' && inputs.opensandbox

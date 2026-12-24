@@ -9,7 +9,7 @@ Phiên bản này yêu cầu `langbot-plugin>=0.7.37,<0.8`. Hãy dùng Core, Plu
 ## Thông tin gói
 
 - **Runner ID**: `plugin:langbot-team/LocalAgent/default`
-- **Phiên bản**: `0.2.22`
+- **Phiên bản**: `0.2.23`
 - **Kho mã nguồn**: [https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/LocalAgent](https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/LocalAgent)
 
 ## Khả năng chính

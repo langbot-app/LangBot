@@ -102,34 +102,15 @@ def _validate_llm_reasoning_capability(
     model_reasoning.validate_reasoning_capabilities(config, capabilities, model_entity.name)
 
 
-def _runtime_llm_models_by_uuid(ap: app.Application, workspace_uuid: str | None) -> dict:
-    """Return this Workspace's runtime LLM models keyed by model UUID.
-
-    The runtime cache holds every Workspace's models (about 125k on Cloud), so
-    serializers must never scan it once per model.
-    """
+async def _runtime_llm_models_by_uuid(ap: app.Application, context: TenantContext) -> dict:
+    """Resolve one Workspace once per response, before serializing its models."""
     model_mgr = getattr(ap, 'model_mgr', None)
     if model_mgr is None:
         return {}
-    lookup = getattr(model_mgr, 'runtime_llm_models_for_workspace', None)
-    if callable(lookup):
-        models = lookup(workspace_uuid)
-        if isinstance(models, dict):
-            return models
-    models: dict = {}
-    for runtime_model in getattr(model_mgr, 'llm_model_dict', {}).values():
-        if runtime_model.model_entity.workspace_uuid == workspace_uuid:
-            models.setdefault(runtime_model.model_entity.uuid, runtime_model)
-    return models
+    return await model_mgr.runtime_llm_models_for_workspace(context)
 
 
-def _reasoning_capabilities(
-    ap: app.Application,
-    model: persistence_model.LLMModel,
-    runtime_models: dict | None = None,
-) -> dict:
-    if runtime_models is None:
-        runtime_models = _runtime_llm_models_by_uuid(ap, model.workspace_uuid)
+def _reasoning_capabilities(model: persistence_model.LLMModel, runtime_models: dict) -> dict:
     runtime_model = runtime_models.get(model.uuid)
     if runtime_model is not None and runtime_model.model_entity.workspace_uuid == model.workspace_uuid:
         return runtime_model.provider.requester.get_reasoning_capabilities(runtime_model)
@@ -142,11 +123,11 @@ def _reasoning_capabilities(
 def _serialize_llm_model(
     ap: app.Application,
     model: persistence_model.LLMModel,
-    runtime_models: dict | None = None,
+    runtime_models: dict,
 ) -> dict:
     model_dict = ap.persistence_mgr.serialize_model(persistence_model.LLMModel, model)
     model_dict['reasoning_config'] = model_reasoning.normalize_reasoning_config(model_dict.get('reasoning_config'))
-    model_dict['reasoning_capabilities'] = _reasoning_capabilities(ap, model, runtime_models)
+    model_dict['reasoning_capabilities'] = _reasoning_capabilities(model, runtime_models)
     return model_dict
 
 
@@ -169,7 +150,7 @@ async def _list_models_with_providers(ap, context: TenantContext, model_type, in
 
     runtime_models = None
     if model_type is persistence_model.LLMModel:
-        runtime_models = _runtime_llm_models_by_uuid(ap, require_workspace_uuid(context))
+        runtime_models = await _runtime_llm_models_by_uuid(ap, context)
 
     items = []
     for model in models:
@@ -411,7 +392,7 @@ class LLMModelsService:
             )
         )
         models = result.all()
-        runtime_models = _runtime_llm_models_by_uuid(self.ap, require_workspace_uuid(context))
+        runtime_models = await _runtime_llm_models_by_uuid(self.ap, context)
         serialized = [_serialize_llm_model(self.ap, model, runtime_models) for model in models]
         return serialized if include_secret else [_redact_model_secrets(model) for model in serialized]
 
@@ -506,7 +487,7 @@ class LLMModelsService:
         if model is None:
             return None
 
-        model_dict = _serialize_llm_model(self.ap, model)
+        model_dict = _serialize_llm_model(self.ap, model, await _runtime_llm_models_by_uuid(self.ap, context))
 
         # Get provider
         provider_result = await self.ap.persistence_mgr.execute_async(

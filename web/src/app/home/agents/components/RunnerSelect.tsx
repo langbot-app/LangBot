@@ -1,3 +1,4 @@
+import { spaceLink } from '@/lib/space-link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Bot,
@@ -413,8 +414,10 @@ export default function RunnerSelect({
           installed: 'plugins.installed',
           noInstalled: 'agents.commandProcessor.noPlugins',
           marketplace: 'plugins.marketplace',
-          marketUrl:
+          marketUrl: spaceLink(
             'https://space.langbot.app/market?type=plugin&component=Command',
+            'runner_select',
+          ),
           noMarketplace: 'agents.commandProcessor.noMarketplace',
           docs: 'agents.commandProcessor.docs',
           docsUrl: 'https://langbot.app/docs/zh/plugin/dev/components/command',
@@ -437,7 +440,10 @@ export default function RunnerSelect({
             usage === 'event'
               ? 'plugins.marketplace'
               : 'agents.marketplaceRunners',
-          marketUrl: `https://space.langbot.app/market?type=plugin&component=Runner&runner_usage=${usage}`,
+          marketUrl: spaceLink(
+            `https://space.langbot.app/market?type=plugin&component=Runner&runner_usage=${usage}`,
+            'runner_select',
+          ),
           noMarketplace: 'wizard.aiEngine.noMarketplaceRunners',
           docs:
             usage === 'event'

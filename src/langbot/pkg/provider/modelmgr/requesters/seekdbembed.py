@@ -1,13 +1,19 @@
 from __future__ import annotations
 
+import threading
 import typing
 
+from ....utils.bounded_executor import BlockingWorkCapacityError
 from .. import requester
+from .local_embedding import run_local_embedding
 
 REQUESTER_NAME: str = 'seekdb-embedding'
 
+# pyseekdb lazily constructs a process-wide singleton without its own lock.
+_default_embedding_lock = threading.Lock()
 
-class SeekDBEmbedding(requester.ProviderAPIRequester):
+
+class SeekDBEmbedding(requester.LocalEmbeddingRequester):
     """SeekDB built-in embedding requester.
 
     Uses pyseekdb's local embedding function (all-MiniLM-L6-v2).
@@ -18,9 +24,10 @@ class SeekDBEmbedding(requester.ProviderAPIRequester):
         'base_url': '',
     }
 
-    _embedding_function = None
+    required_modules = ('pyseekdb',)
 
-    async def initialize(self):
+    @staticmethod
+    def _create_embedding_function():
         try:
             import pyseekdb
         except ImportError:
@@ -30,7 +37,8 @@ class SeekDBEmbedding(requester.ProviderAPIRequester):
                 'or use the rockchin/langbot:<tag>-seekdb Docker image.'
             )
 
-        self._embedding_function = pyseekdb.get_default_embedding_function()
+        with _default_embedding_lock:
+            return pyseekdb.get_default_embedding_function()
 
     async def invoke_llm(
         self,
@@ -54,11 +62,11 @@ class SeekDBEmbedding(requester.ProviderAPIRequester):
             await self.initialize()
 
         try:
-            result = self._embedding_function(input_text)
-            # Ensure JSON serialization compatibility
-            if isinstance(result, list):
-                return [item.tolist() if hasattr(item, 'tolist') else item for item in result]
-            return result.tolist() if hasattr(result, 'tolist') else result
+            return await run_local_embedding(
+                self._embedding_function, input_text, model.execution_context.workspace_uuid
+            )
+        except BlockingWorkCapacityError:
+            raise
         except Exception as e:
             from .. import errors
 

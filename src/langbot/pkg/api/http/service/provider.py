@@ -189,6 +189,14 @@ class ModelProviderService:
             provider_dict = redact_provider(provider_dict)
         return provider_dict
 
+    def _ensure_requester_available(self, requester_name: str) -> None:
+        """Reject requesters that are unknown or cannot run in this deployment before persisting."""
+        if not self.ap.model_mgr.is_requester_available(requester_name):
+            raise ValueError(
+                f'Requester {requester_name} is not available in this deployment: it is unknown or needs an '
+                'optional dependency that is not installed. Choose another provider type.'
+            )
+
     async def create_provider(self, context: TenantContext, provider_data: dict) -> str:
         """Create a new provider"""
         self._validate_provider_data(provider_data, require_requester=True)
@@ -203,6 +211,7 @@ class ModelProviderService:
         provider_data['api_keys'] = self._normalize_api_keys(
             restore_secret_placeholders(provider_data.get('api_keys'), sensitive=True)
         )
+        self._ensure_requester_available(provider_data['requester'])
         if provider_data.get('requester') == CODEX_REQUESTER:
             async with self.ap.persistence_mgr.tenant_uow(provider_data['workspace_uuid']):
                 await self.ap.persistence_mgr.execute_async(
@@ -240,6 +249,8 @@ class ModelProviderService:
             current = await self.get_provider(context, provider_uuid, include_secret=True)
             if current is None:
                 raise WorkspaceNotFoundError('Provider not found')
+            if provider_data.get('requester', current.get('requester')) != current.get('requester'):
+                self._ensure_requester_available(provider_data['requester'])
             if 'base_url' in provider_data:
                 if contains_secret_placeholder({'base_url': provider_data['base_url']}):
                     provider_data['base_url'] = _restore_provider_url(provider_data['base_url'], current['base_url'])

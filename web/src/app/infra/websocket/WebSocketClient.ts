@@ -43,6 +43,48 @@ export interface WebSocketResponse {
   message?: string;
 }
 
+const DEBUG_CHAT_SESSION_KEY = 'langbot_debug_chat_session';
+const UUID4_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+let fallbackSessionId: string | undefined;
+
+function randomUuid4(): string {
+  // crypto.randomUUID is unavailable on plain-HTTP self-hosted origins.
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0'));
+  return [
+    hex.slice(0, 4).join(''),
+    hex.slice(4, 6).join(''),
+    hex.slice(6, 8).join(''),
+    hex.slice(8, 10).join(''),
+    hex.slice(10).join(''),
+  ].join('-');
+}
+
+/**
+ * Debug Chat session of this browser tab.
+ *
+ * Kept in sessionStorage so a reload or reconnect resumes the same dialog,
+ * while another tab of the same account gets its own history and replies.
+ */
+export function getDebugChatSessionId(): string {
+  try {
+    const stored = window.sessionStorage.getItem(DEBUG_CHAT_SESSION_KEY);
+    if (stored && UUID4_PATTERN.test(stored)) return stored;
+    const created = randomUuid4();
+    window.sessionStorage.setItem(DEBUG_CHAT_SESSION_KEY, created);
+    return created;
+  } catch {
+    // Storage can be blocked; the dialog then lasts until the page unloads.
+    fallbackSessionId ??= randomUuid4();
+    return fallbackSessionId;
+  }
+}
+
 export class WebSocketClient {
   private ws: WebSocket | null = null;
   private connectionId: string | null = null;
@@ -87,6 +129,7 @@ export class WebSocketClient {
     private pipelineId: string,
     private sessionType: 'person' | 'group' = 'person',
     private token?: string,
+    private sessionId?: string,
   ) {}
 
   /**
@@ -133,6 +176,7 @@ export class WebSocketClient {
           `api/v1/pipelines/${encodeURIComponent(this.pipelineId)}/ws/connect`,
         );
         url.searchParams.set('session_type', this.sessionType);
+        if (this.sessionId) url.searchParams.set('session_id', this.sessionId);
         const socket = new WebSocket(url.toString());
         this.ws = socket;
         if (!this.recoveryListenersAttached) {

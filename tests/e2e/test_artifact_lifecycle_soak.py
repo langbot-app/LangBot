@@ -584,6 +584,18 @@ def _report(frame, prefix):
     return None
 
 
+def _assert_terminal(case, row):
+    prefix = f'Agent runner {runtime.QA_RUNNER_ID} execution failed: '
+    expected = {
+        'active': ('completed', 'stop'),
+        'cancel': ('cancelled', 'consumer_cancelled'),
+        'timeout': ('timeout', prefix + 'Runner timed out'),
+        'disconnect': ('failed', prefix + 'Connection closed'),
+    }
+    assert row['finished_at'] is not None, (case, row)
+    assert (row['status'], row['status_reason']) == expected[case], (case, row)
+
+
 def _resources(core, plugin_runtime):
     processes = {}
     for process in (core.process, plugin_runtime.process):
@@ -770,13 +782,33 @@ def test_artifact_lifecycle_soak(
         assert response.status_code == 200, response.text
         assert len(response.content) == len(content) and hashlib.sha256(response.content).hexdigest() == digest
 
+    expected_logs = []
+
+    def expect_close(case, pattern, start):
+        expected_logs.append(
+            {
+                'case': case,
+                'pattern': pattern,
+                'reason': 'The lifecycle test intentionally stopped the peer during this interval.',
+                'max_count': 1,
+                'not_before': start.isoformat(),
+                'not_after': dt.datetime.now(dt.timezone.utc).isoformat(),
+            }
+        )
+
+    def stop_core(case):
+        assert core.is_running()
+        stopping = dt.datetime.now(dt.timezone.utc)
+        core.stop()
+        expect_close(case, 'box|BOX.RUNTIME|receive||Error receiving message: 标准输出流已关闭。', stopping)
+
     def restart_core(reason):
         nonlocal other_workspace, foreign_workspace
         # OSS bootstrap deliberately requires one legacy public-media Workspace.
         # The extra QA tenant has no assets; recreate it after startup so each
         # denial still uses a real, authorized second Workspace context.
         observer.remove_foreign_workspace(other_workspace)
-        core.stop()
+        stop_core(reason)
         for name in ('langbot.stdout.log', 'langbot.stderr.log'):
             source = runner_e2e_tmpdir / name
             (evidence / f'{lane}.generation-{generation}.{reason}.{name}').write_bytes(source.read_bytes())
@@ -882,6 +914,7 @@ def test_artifact_lifecycle_soak(
                     elif case == 'cancel':
                         break
                     elif case == 'disconnect':
+                        disconnect_started = dt.datetime.now(dt.timezone.utc)
                         plugin_runtime.stop()
                 done = _report(frame, 'SOAK_DONE ')
                 if done is not None:
@@ -899,15 +932,29 @@ def test_artifact_lifecycle_soak(
                 assert len(active_leases) >= 3 and (max(active_leases) - min(active_leases)).total_seconds() >= 90, (
                     active_leases
                 )
-        if case in {'cancel', 'timeout', 'disconnect'}:
-            end = time.monotonic() + 30
-            while time.monotonic() < end:
-                row = observer.query('SELECT status FROM agent_run WHERE run_id=:id', {'id': report['run_id']})[0]
-                if row['status'] in {'cancelled', 'failed', 'timeout'}:
-                    break
-                time.sleep(0.1)
-            assert row['status'] in {'cancelled', 'failed', 'timeout'}, row
+        # The same assets can be reclaimed after a misclassified run. Check
+        # the Host ledger for this staged run before restart or GC can mask it.
+        end = time.monotonic() + 30
+        while True:
+            (row,) = observer.query(
+                'SELECT status, status_reason, finished_at FROM agent_run WHERE run_id=:id',
+                {'id': report['run_id']},
+            )
+            if row['finished_at'] is not None or time.monotonic() >= end:
+                break
+            time.sleep(0.1)
+        _assert_terminal(case, row)
+        record(
+            'terminal_verified', case=case, run_id=report['run_id'], status=row['status'], reason=row['status_reason']
+        )
         if case == 'disconnect':
+            # Only the intercepted stream of the fixture Runner may close before its terminal failure.
+            expect_close(
+                'disconnect',
+                'core|CORE.AGENT|invoke||Runner plugin:e#e/agent-runner-qa/default unexpected error: Traceback*'
+                'langbot_plugin.entities.io.errors.ConnectionClosedError: Connection closed',
+                disconnect_started,
+            )
             plugin_runtime.start()
             restart_core('runtime-disconnect')
         for artifact_id in (report['artifact_id'], report['text_artifact_id']):
@@ -1096,6 +1143,8 @@ def test_artifact_lifecycle_soak(
             'resource_windows_checked': checked,
             'expiry_accelerated': True,
         }
+        stop_core('teardown')
+        (evidence / 'expected-log-anomalies.json').write_text(json.dumps(expected_logs, indent=2), encoding='utf-8')
         (evidence / (lane + '.summary.json')).write_text(json.dumps(summary, indent=2), encoding='utf-8')
         record('completed', **summary)
     except BaseException as error:

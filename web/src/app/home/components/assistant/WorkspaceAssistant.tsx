@@ -1,3 +1,4 @@
+import { spaceLink } from '@/lib/space-link';
 import {
   useContext,
   useEffect,
@@ -185,7 +186,7 @@ function AssistantEntry({ storageKey }: { storageKey: string }) {
       const response = await httpClient.getSpaceBindAuthorizeUrl(
         `${window.location.origin}/auth/space/callback?mode=bind`,
       );
-      window.location.href = response.authorize_url;
+      window.location.href = spaceLink(response.authorize_url, 'assistant');
     } catch {
       toast.error(t('common.spaceLoginFailed'));
       setLoginBusy(false);
@@ -317,6 +318,8 @@ function wroteSomethingSinceUserSpoke(messages: Conversation['messages']) {
 
 const ASSISTANT_WIDTH_STORAGE_KEY = 'langbot-assistant-width';
 const ASSISTANT_OPEN_STORAGE_KEY = 'langbot-assistant-open';
+const POLL_INTERVAL = 1500;
+const POLL_MAX_INTERVAL = 30000;
 const WIDTH_MIN = 320;
 const WIDTH_DEFAULT = 400;
 const WIDTH_MAX = 720;
@@ -660,20 +663,41 @@ function AssistantPanel({
     return () => abort.abort();
   }, [storageKey, canUseModels, initialModelUuid]);
 
+  const panelShown = open && !closing;
+  const conversationRunning = conversation?.status === 'running';
   useEffect(() => {
+    // A collapsed panel only needs the running conversation for its button.
+    const watchConversation = !sending && !!conversation?.uuid;
+    if (!panelShown && !(watchConversation && conversationRunning)) return;
     let active = true;
-    let timer: ReturnType<typeof setTimeout>;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let delay = POLL_INTERVAL;
+    function schedule(wait: number) {
+      clearTimeout(timer);
+      timer = setTimeout(refresh, wait);
+    }
+    function onVisibilityChange() {
+      if (document.visibilityState === 'visible') {
+        delay = POLL_INTERVAL;
+        schedule(0);
+      }
+    }
     async function refresh() {
+      timer = undefined;
+      // Hidden tabs resume on visibilitychange instead of polling.
+      if (!active || document.visibilityState !== 'visible') return;
       try {
-        const result = await backendClient.request<{
-          conversations: typeof sessions;
-        }>({
-          method: 'GET',
-          url: '/api/v1/assistant/conversations',
-          signal: controller.current.signal,
-        });
-        if (active) setSessions(result.conversations ?? []);
-        if (!sending && conversation?.uuid) {
+        if (panelShown) {
+          const result = await backendClient.request<{
+            conversations: typeof sessions;
+          }>({
+            method: 'GET',
+            url: '/api/v1/assistant/conversations',
+            signal: controller.current.signal,
+          });
+          if (active) setSessions(result.conversations ?? []);
+        }
+        if (watchConversation) {
           const latest = await backendClient.request<Conversation>({
             method: 'GET',
             url: `/api/v1/assistant/conversations/${conversation.uuid}`,
@@ -691,18 +715,23 @@ function AssistantPanel({
             );
           }
         }
+        delay = POLL_INTERVAL;
       } catch {
-        // Polling is read-only. A failed refresh never retries a turn.
+        // Polling is read-only. A failed refresh never retries a turn; it
+        // backs off so an expired session or an outage is not hammered.
+        delay = Math.min(delay * 2, POLL_MAX_INTERVAL);
       } finally {
-        if (active) timer = setTimeout(refresh, 1500);
+        if (active && document.visibilityState === 'visible') schedule(delay);
       }
     }
+    document.addEventListener('visibilitychange', onVisibilityChange);
     void refresh();
     return () => {
       active = false;
       clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [conversation?.uuid, sending]);
+  }, [conversation?.uuid, sending, panelShown, conversationRunning]);
 
   // Switching only changes the policy; a waiting batch still needs its own answer.
   async function changeApprovalMode(mode: ApprovalMode) {
@@ -1630,7 +1659,10 @@ function AssistantPanel({
                   }
                   topUpUrl={
                     isWorkspaceOwner && systemInfo.cloud_service_url
-                      ? `${systemInfo.cloud_service_url}/profile?tab=billing`
+                      ? spaceLink(
+                          `${systemInfo.cloud_service_url}/profile?tab=billing`,
+                          'assistant_billing',
+                        )
                       : undefined
                   }
                   busy={busy}

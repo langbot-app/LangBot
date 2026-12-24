@@ -1,0 +1,21 @@
+# What is the difference between LangBot Cloud and self-hosting?
+
+> LangBot Cloud requires no server and includes a domain, HTTPS, and free starter model credits; self-hosting keeps all data locally and fits intranet services, local models, or deep customization.
+
+Both editions share the same core web console and capabilities, differing mainly in hosting environment, network setup, and data ownership.
+
+## When to Choose LangBot Cloud
+- **No server or HTTPS setup**: LangBot Cloud (https://cloud.langbot.app) works out of the box with a built-in domain and HTTPS callback URLs, making it much simpler to connect Webhook-based platforms such as WeCom, WeChat Official Account, Lark, and QQ Official Bot.
+- **Quick start**: The ¥0 free tier includes 1 bot and starter LangBot Models credits so you can start configuring immediately after signing in.
+
+## When to Choose Self-Hosting (Open-Source)
+- **Full control over data and runtime**: Chat logs, knowledge base files, plugins, and sandboxes stay on your own computer, NAS, or server, with direct access to intranet systems and local models like Ollama.
+- **Flexible extensions**: Better suited when you need long-running custom local scripts, private-network MCP servers, or local vector databases.
+
+## Related Docs
+- Quickstart Guide
+- One-Line Installation
+
+## Related FAQs
+- Can I use LangBot without a server or public IP?
+- Where is LangBot data stored? Are chat logs private?

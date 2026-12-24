@@ -166,21 +166,44 @@ async def test_is_available_no_binary(backend):
 
 @pytest.mark.anyio
 async def test_is_available_binary_ok(backend):
-    proc = _FakeProcess(returncode=0, stdout=b"docker info ok")
+    proc = _FakeProcess(returncode=0, stdout=b"26.1.3\n")
     patcher, mock_exec = _patch_exec(proc)
     with mock.patch("shutil.which", return_value="/usr/bin/docker"), patcher:
         assert await backend.is_available() is True
 
     argv = _argv_of(mock_exec)
-    assert argv == ["docker", "info"]
+    assert argv == ["docker", "version", "--format", "{{.Server.Version}}"]
 
 
 @pytest.mark.anyio
-async def test_is_available_info_nonzero(backend):
+async def test_is_available_daemon_unreachable(backend):
     proc = _FakeProcess(returncode=1, stderr=b"cannot connect")
     patcher, _ = _patch_exec(proc)
     with mock.patch("shutil.which", return_value="/usr/bin/docker"), patcher:
         assert await backend.is_available() is False
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "reply",
+    [
+        _CommandResult(0, "\n", ""),
+        _CommandResult(0, "<no value>\n", ""),
+        _CommandResult(1, "26.1.3\n", "access denied"),
+        _CommandResult(0, "26.1.3\n", "", timed_out=True),
+    ],
+)
+async def test_docker_probe_requires_confirmed_server_version(backend, reply):
+    with (
+        mock.patch("shutil.which", return_value="/usr/bin/docker"),
+        mock.patch.object(backend, "_run_command", return_value=reply) as command,
+    ):
+        assert await backend.is_available() is False
+        command.assert_awaited_once_with(
+            ["docker", "version", "--format", "{{.Server.Version}}"],
+            timeout_sec=5,
+            check=False,
+        )
 
 
 # ── start_session: argv construction ──────────────────────────────────

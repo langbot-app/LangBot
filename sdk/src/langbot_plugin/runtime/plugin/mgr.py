@@ -645,10 +645,13 @@ class PluginManager:
     def _revoke_registration_capabilities_for_binding(
         self,
         binding: InstallationBinding,
-    ) -> None:
+    ) -> bool:
+        pending = False
         for key, registration in list(self._pending_registrations.items()):
             if registration.binding == binding:
                 self._pending_registrations.pop(key, None)
+                pending = True
+        return pending
 
     @staticmethod
     def _windows_plugin_environment() -> dict[str, str]:
@@ -2475,27 +2478,37 @@ class PluginManager:
         if runtime is None:
             return
         environment = runtime.dependency_environment
-        retired = None
-        if (
-            environment is not None
-            and not any(
-                current != binding
-                and current.artifact_digest == binding.artifact_digest
-                for current in self._active_binding_by_uuid.values()
-            )
-            and environment.root_path.is_dir()
+        paths = set()
+        if environment is not None and not any(
+            current.dependency_environment is not None
+            and current.dependency_environment.root_path == environment.root_path
+            for current in self._installations.values()
         ):
-            retired = environment.root_path.with_name(f".retired-{uuid.uuid4().hex}")
-            environment.root_path.rename(retired)
+            paths.add(environment.root_path)
+        artifact = runtime.artifact
+        if self.worker_launcher.runtime_profile == "oss_dev" and not any(
+            current.artifact.plugin_author == artifact.plugin_author
+            and current.artifact.plugin_name == artifact.plugin_name
+            for current in self._installations.values()
+        ):
+            paths.update(self.dependency_environment_store.release_paths(artifact))
+
+        # Detach before yielding so a concurrent apply never sees a retiring tree.
+        retired = []
+        for path in paths:
+            if path.is_dir():
+                retired.append(
+                    path.rename(path.with_name(f".retired-{uuid.uuid4().hex}"))
+                )
 
         def clean():
             for path in (runtime.paths.jail_root_path, runtime.paths.tmp_path):
                 if path.exists():
                     shutil.rmtree(path)
-            if retired is not None:
-                for directory, _, _ in os.walk(retired):
+            for path in retired:
+                for directory, _, _ in os.walk(path):
                     os.chmod(directory, 0o700)
-                shutil.rmtree(retired)
+                shutil.rmtree(path)
 
         await self._run_artifact_store_operation(clean)
 
@@ -2503,17 +2516,19 @@ class PluginManager:
         self,
         binding: InstallationBinding,
     ) -> None:
-        self._revoke_registration_capabilities_for_binding(binding)
+        pending = self._revoke_registration_capabilities_for_binding(binding)
         runtime = self._installations.get(binding)
         if runtime is None:
             return
-        await self._stop_installation_worker(runtime)
+        await self._stop_installation_worker(runtime, registration_revoked=pending)
         if self._installations.get(binding) is runtime:
             self._installations.pop(binding, None)
 
     async def _stop_installation_worker(
         self,
         runtime: PluginInstallationRuntime,
+        *,
+        registration_revoked: bool = False,
     ) -> None:
         if runtime.shared_worker is not None:
             await self._detach_shared_worker_slot(runtime)
@@ -2523,8 +2538,16 @@ class PluginManager:
         if handler is not None:
             handler.cancel_inflight_messages()
             self._mark_connection_expecting_eof(handler.conn)
+            process = handler.stdio_process
             try:
-                await _await_worker_cleanup(handler.shutdown_plugin())
+                if registration_revoked and process is not None:
+                    # An unregistered child sends REGISTER_PLUGIN before it can
+                    # acknowledge SHUTDOWN. Stop it before yielding to that RPC.
+                    if process.returncode is None:
+                        with contextlib.suppress(ProcessLookupError):
+                            process.terminate()
+                else:
+                    await _await_worker_cleanup(handler.shutdown_plugin())
             except Exception as exc:
                 logger.warning("Failed to notify revoked plugin worker: %s", exc)
             close = getattr(handler, "close", None)
@@ -2539,7 +2562,6 @@ class PluginManager:
                 if handler in self.plugin_handlers:
                     self.plugin_handlers.remove(handler)
                 runtime.plugin_handler = None
-            process = handler.stdio_process
             if process is not None and process.returncode is None:
                 try:
                     stopped = await stdio_client_controller.stop_process(process)
@@ -3985,10 +4007,12 @@ class PluginManager:
                     if plugin._runtime_plugin_handler is None:
                         continue
 
-                    async for resp in plugin._runtime_plugin_handler.execute_command(
+                    stream = plugin._runtime_plugin_handler.execute_command(
                         command_context.model_dump(mode="json")
-                    ):
-                        yield CommandReturn.model_validate(resp["command_response"])
+                    )
+                    async with contextlib.aclosing(stream):
+                        async for resp in stream:
+                            yield CommandReturn.model_validate(resp["command_response"])
 
                     break
 

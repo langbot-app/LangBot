@@ -1,6 +1,20 @@
 name: Long Real-Clock Soak
 
 on:
+  workflow_call:
+    inputs:
+      duration_minutes:
+        type: string
+        default: '70'
+      backend:
+        type: string
+        default: sqlite
+      workload:
+        type: string
+        default: mixed
+      mixload_profile:
+        type: string
+        default: tools/profiles/mixload-soak-4h.json
   workflow_dispatch:
     inputs:
       duration_minutes:
@@ -48,7 +62,7 @@ jobs:
       DATABASE_URL: postgresql+asyncpg://postgres@127.0.0.1:5432/langbot_soak
     services:
       postgres:
-        image: pgvector/pgvector:pg16
+        image: ${{ inputs.backend == 'postgres' && 'pgvector/pgvector:pg16' || '' }}
         env:
           POSTGRES_USER: postgres
           POSTGRES_DB: langbot_soak
@@ -161,6 +175,9 @@ jobs:
         if: always()
         run: |
           uv run --no-sync python -m tools.runners.long_soak --run .qa/long-soak/run
+          jq -e --arg minutes "$DURATION_MINUTES" '
+            [.phases[] | select(.name == "long-soak") | .duration_requested_seconds] ==
+            [($minutes | tonumber) * 60]' .qa/long-soak/run/gate/suite/summary.json
       - name: Scan service logs strictly
         if: always()
         run: |

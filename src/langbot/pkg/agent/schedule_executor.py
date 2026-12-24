@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import inspect
-from collections.abc import Callable
 from typing import Any
 
 from ..api.application.plugin_permissions import load_schedule_installation
 from .runner.config_resolver import RunnerConfigResolver
 from .runner.host_models import AgentBinding, AgentEventEnvelope, BindingScope, ResourcePolicy
-from .schedule_event import build_schedule_event, is_skip
+from .schedule_event import ScheduledRunObserver, build_schedule_event, is_skip
 from ..schedule.schemas import AgentActionSpec
 from ..schedule.spi import (
     ErrorBucket,
@@ -184,7 +183,7 @@ class AgentScheduledExecutor:
         event: AgentEventEnvelope,
         binding: AgentBinding,
         context: ScheduledExecutionContext,
-        on_run_created: Callable[[str], None],
+        run: ScheduledRunObserver,
         sandbox_scope: str | None = None,
         creator: SchedulePlugin | None = None,
     ) -> Any:
@@ -202,7 +201,8 @@ class AgentScheduledExecutor:
                 binding,
                 adapter_context={
                     '_execution_context': execution_context,
-                    '_on_run_created': on_run_created,
+                    '_on_run_created': run.on_created,
+                    '_result_observer': run.observe,
                     # Transport this out of band. No event payload or prompt can
                     # opt a Runner into the native member-schedule tool path.
                     '_isolated_schedule': context,
@@ -213,10 +213,7 @@ class AgentScheduledExecutor:
         if inspect.isawaitable(result):
             return await result
         if hasattr(result, '__aiter__'):
-            items = []
-            async for item in result:
-                items.append(item)
-            return items
+            return await run.collect(result)
         return result
 
     @staticmethod
@@ -309,11 +306,7 @@ class AgentScheduledExecutor:
                 allow_skip=delivery.condition == 'on_non_empty',
             )
 
-        run_id: str | None = None
-
-        def remember_run(created_id: str) -> None:
-            nonlocal run_id
-            run_id = created_id
+        run = ScheduledRunObserver()
 
         result: Any = None
         try:
@@ -335,12 +328,14 @@ class AgentScheduledExecutor:
                     sandbox_scope = creator.sandbox_scope if creator else None
             except PermissionError:
                 return ScheduledExecutionResult.failure(ErrorBucket.PERMISSION_DENIED, reason='sandbox_scope_denied')
-            result = await self._invoke(
-                self._event(context, spec), binding, context, remember_run, sandbox_scope, creator
-            )
+            result = await self._invoke(self._event(context, spec), binding, context, run, sandbox_scope, creator)
+            if run.cancelled:
+                return ScheduledExecutionResult(
+                    status='cancelled', status_reason='runner_cancelled', agent_run_id=run.run_id
+                )
             text = self._text(result).strip()
-            if run_id is None:
-                run_id = _value(result, 'agent_run_id') or _value(result, 'run_id') or _value(result, 'id')
+            if run.run_id is None:
+                run.run_id = _value(result, 'agent_run_id') or _value(result, 'run_id') or _value(result, 'id')
             delivery = spec.response_delivery
             should_deliver = delivery.mode == 'bot_target' and delivery.target is not None
             if delivery.condition == 'on_non_empty':
@@ -367,11 +362,11 @@ class AgentScheduledExecutor:
                     )
                 except ScheduleDeliveryError as exc:
                     return ScheduledExecutionResult.failure(
-                        exc.bucket, reason=str(exc), result_summary=text, agent_run_id=run_id
+                        exc.bucket, reason=str(exc), result_summary=text, agent_run_id=run.run_id
                     )
             return ScheduledExecutionResult.success(
                 text or None,
-                agent_run_id=run_id,
+                agent_run_id=run.run_id,
                 monitoring_message_id=message_id,
             )
         except Exception as exc:
@@ -380,7 +375,7 @@ class AgentScheduledExecutor:
                 ErrorBucket.TEMPORARY_UNAVAILABLE,
                 reason='agent_execution_failed',
                 error_message=str(exc),
-                agent_run_id=run_id,
+                agent_run_id=run.run_id,
             )
 
 

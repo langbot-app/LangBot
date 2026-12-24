@@ -84,6 +84,9 @@ jobs:
           ET.ElementTree(schedules).write('schedules-junit.xml', encoding='utf-8')
           PY_SCHEDULES
           python3 ../tools/verify_junit.py schedules-junit.xml
+      - name: Verify historical browser regressions
+        if: github.event_name == 'schedule'
+        run: python3 ../scripts/gates/check_regression_history.py browser frontend-junit.xml
       - name: Production bundle (daily and manual)
         if: ${{ !cancelled() && steps.install.outcome == 'success' && github.event_name != 'pull_request' }}
         run: pnpm build

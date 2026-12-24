@@ -1,3 +1,4 @@
+import { spaceLink } from '@/lib/space-link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -517,7 +518,10 @@ export default function AddBotPluginDialog({
               className="w-full text-xs text-muted-foreground hover:text-foreground"
             >
               <a
-                href="https://space.langbot.app/market?type=plugin"
+                href={spaceLink(
+                  'https://space.langbot.app/market?type=plugin',
+                  'bot_plugin',
+                )}
                 target="_blank"
                 rel="noopener noreferrer"
               >

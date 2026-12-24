@@ -30,11 +30,15 @@ lbp comp Runner
 
 `message.completed` 只表示一条消息结束。模型、工具和状态操作全部完成后，使用 `run.completed`、`run.failed` 或 `run.cancelled` 明确结束 Run。Host 校验并完成该事件的内部处理后，会先持久化终态，再关闭结果流；下游消息投递可能仍未完成。合法终态之后的结果不再处理。
 
+定时会话任务或隔离 Agent 任务收到 `run.cancelled`，或收到带有 `code="cancelled"` 的 `run.failed` 时，本次运行记为 `cancelled`，原因为 `runner_cancelled`。调度器不会重试，即使已收到 `message.completed` 也不会投递待发送的回复。正常完成但主动选择不回复的运行仍算成功。
+
 ## 给外部 Agent 提供本次运行的资源
 
 在 `run(ctx)` 中用 `ctx.api` 调用 Host。如果外部 Agent 支持 MCP，可在调用期间打开 `AgentRunMCPAccess`。下面的 `client.run` 代表你的客户端，请按它的接口转换服务器配置，并在退出 `with` 前完成调用。不要记录或跨运行复用这份配置。
 
 文本客户端先处理原生命令和附件，再调用一次 `ctx.get_turn_input()`。已有处理过的文本时用 `ctx.get_turn_input(text)`，其中已包含任务数据和本轮参考资料。结构化 Runner 通过 `ctx.get_scheduled_task()` 和 `await ctx.get_prompt()` 读取，不再拼接这份文本。这两个方法需要 `langbot-plugin>=0.7.37,<0.8`。联调时使用同一工作树的 Core、插件运行时和开发版 SDK。运行时在加载 Runner 前检查 SDK 版本。用 `lbp` 生成 Runner 时会自动将该依赖写入 `requirements.txt`。升级已有 Runner 时请自行更新依赖。
+
+外部工作流需要输入原文时，调用 `turn = ctx.get_provider_input()`，把 `turn.text` 传给服务。此方法使用 Host 已校验的任务，保留显式文本和普通消息的格式，不额外拼接提示词。仅在 `turn.allow_commands` 为真时解析聊天命令。兼容旧会话时使用 `turn.legacy_session_id`，再按插件安装范围隔离。缺少标识时请报告配置错误。需要 `langbot-plugin>=0.7.37,<0.8`。
 
 ```python
 from langbot_plugin.api.agent_tools import AgentRunMCPAccess

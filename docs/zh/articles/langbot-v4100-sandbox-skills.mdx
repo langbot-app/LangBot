@@ -16,7 +16,7 @@ LangBot v4.10.0 是迄今为止幅度最大的一次 Agent 更新。它做了两
 
 这两项能力均由社区贡献者 [@huanghuoguoguo](https://github.com/huanghuoguoguo) 主导开发。下面分别展开。
 
-> **第一次了解 LangBot？** [LangBot](https://github.com/langbot-app/LangBot) 是一个开源的大模型机器人平台（GitHub 15k+ stars），让你用一个实例就能把 AI 聊天机器人部署到 **QQ、微信（个人微信 / 企业微信）、飞书、钉钉、Discord、Telegram、Slack** 等十几个平台。它把 20+ 大语言模型（OpenAI GPT、Anthropic Claude、Google Gemini、DeepSeek 等）接入 13+ 即时通讯平台，内置 Agent、RAG 知识库、MCP 支持和插件生态。你可以用一条 Docker 命令自部署，也可以在 [LangBot 云](https://space.langbot.app/cloud)上使用托管版本。
+> **第一次了解 LangBot？** [LangBot](https://github.com/langbot-app/LangBot) 是一个开源的大模型机器人平台（GitHub 15k+ stars），让你用一个实例就能把 AI 聊天机器人部署到 **QQ、微信（个人微信 / 企业微信）、飞书、钉钉、Discord、Telegram、Slack** 等十几个平台。它把 20+ 大语言模型（OpenAI GPT、Anthropic Claude、Google Gemini、DeepSeek 等）接入 13+ 即时通讯平台，内置 Agent、RAG 知识库、MCP 支持和插件生态。你可以用一条 Docker 命令自部署，也可以在 [LangBot 云](https://space.langbot.app/cloud?utm_source=langbot_site&utm_medium=blog&utm_campaign=signup)上使用托管版本。
 
 ## 📦 沙箱：给 Agent 一个真正的工作空间
 
@@ -94,7 +94,7 @@ Agent 平时只能看到**可用技能的列表**（名称 + 简介），这只�
 
 沙箱需要一个执行后端，按部署方式不同：
 
-- **Docker**：运行 `docker compose --profile default up`，会一并启动 `langbot_box` 容器。
+- **Docker**：运行 `docker compose --profile all up`，会一并启动 `langbot_box` 容器。
 - **手动 / `uvx`**：自动以 stdio 子进程方式运行，无需额外操作。
 - **LangBot 云**：开箱即用，沙箱已经为你配置好，无需安装。
 
@@ -108,6 +108,6 @@ Agent 平时只能看到**可用技能的列表**（名称 + 简介），这只�
 
 沙箱解决的是"**手**"——让 Agent 有能力执行、有空间试错；技能解决的是"**脑**"——让 Agent 在合适的时机调用合适的知识，而不被无关信息淹没。
 
-最快的体验方式是在 [LangBot 云](https://space.langbot.app/cloud)上一键部署一个托管实例，沙箱已经就绪。也可以查看[完整发布说明](https://github.com/langbot-app/LangBot/releases/tag/v4.10.0)了解全部变更。
+最快的体验方式是在 [LangBot 云](https://space.langbot.app/cloud?utm_source=langbot_site&utm_medium=blog&utm_campaign=signup)上一键部署一个托管实例，沙箱已经就绪。也可以查看[完整发布说明](https://github.com/langbot-app/LangBot/releases/tag/v4.10.0)了解全部变更。
 
 感谢每一位与 LangBot 一起构建的开发者。我们会继续把云端 Agent 的体验做得更稳、更强。

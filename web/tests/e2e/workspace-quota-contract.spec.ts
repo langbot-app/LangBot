@@ -321,12 +321,14 @@ test('marketplace skill requires explicit confirmation after preview', async ({
   const preview = page.getByRole('dialog', { name: 'Grid skill', exact: true });
   await expect(preview).toContainText('quota-qa/grid-skill');
   await expect(preview).toContainText('1.0.0');
-  await expect(
-    preview.getByRole('link', { name: 'LangBot Space' }),
-  ).toHaveAttribute(
-    'href',
+  const source = preview.getByRole('link', { name: 'LangBot Space' });
+  const url = new URL(
+    await source.evaluate((link: HTMLAnchorElement) => link.href),
+  );
+  expect(url.origin + url.pathname).toBe(
     'https://space.langbot.app/market/quota-qa/grid-skill',
   );
+  expect(url.searchParams.get('utm_content')).toBe('plugin_card');
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
   const card = page.getByRole('button', { name: 'View Details: Grid skill' });

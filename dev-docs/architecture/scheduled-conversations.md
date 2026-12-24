@@ -36,6 +36,7 @@ Code: `schedule/schemas.py` (`ConversationActionSpec`), `agent/schedule_event.py
    - `agent`: the given Agent, with no route.
 4. **Access control.** The policy of the matched route is resolved (`message_policy_mgr.get_runtime`). A conversation its access control blocks is skipped with `session_banned`.
 5. **Result.**
+   - The Agent run ledger treats both `run.cancelled` and `run.failed` with `code='cancelled'` as cancellations. Conversation and isolated Agent tasks retain the Agent run ID, record `cancelled` with `status_reason='runner_cancelled'`, and discard pending output. The scheduler neither retries the attempt nor counts a failure toward the circuit breaker. Messages already sent by tools remain delivered.
    - Empty output or `[NO_REPLY]` (after `<think>` removal): `completed`, `status_reason='agent_skipped'`, nothing sent. `[NO_REPLY]` is honoured even when `allow_skip` is false, so the literal token is never sent to users; `allow_skip` only controls whether the Runner is told it may skip.
    - Text the Agent already sent itself through a send tool is not sent again (`agent_sent`).
    - Otherwise the text is delivered (below).
@@ -73,6 +74,14 @@ LocalAgent 0.2.17:
 - `schedule.triggered` gets a fixed system section: current local time, the task, and "speak to the user directly; output only [NO_REPLY] if you should not disturb them now" (the skip clause only when `allow_skip`).
 - A `member` instruction is a developer instruction (system). `agent` / `end_user` instructions stay in the "treat as data" event message, and the system section says so.
 - The date-grounding block adds: only promise a reminder after a reminder tool call succeeded.
+
+### External Runner input
+
+Dify, Coze, n8n, DashScope, Tbox, DeerFlow, Langflow, WeKnora and Multica pass the literal scheduled instruction to the provider. Explicit text takes precedence. Pinned MCP content in an otherwise empty input accompanies the instruction. Multica treats scheduled text as task data and skips chat commands and issue shortcuts.
+
+With SDK 0.7.37 and later, these plugins use `ctx.get_scheduled_task()`. If it returns no task, they never recover the instruction or scheduled identity from the raw event. For earlier SDKs without this method, each standalone package checks the scheduler trigger, source, actor, attempt ID, task mode and author before using the instruction.
+
+For Dify, Coze and n8n, `user-id-source=legacy-session` prefers the existing launcher. A scheduled conversation with no launcher uses the Host's `delivery.reply_target` (group or person) under the usual installation scope. An isolated task without either identity still fails in this mode. The default sender policy is unchanged.
 
 ## Legacy actions
 
@@ -123,6 +132,6 @@ At submission, include each name in `requested_tools` and pin its owner in `requ
 
 ## Scheduled turn input
 
-Core validates the scheduler envelope and freezes the task and transient references. Text Runners call `ctx.get_turn_input()` once. Structured Runners use `ctx.get_scheduled_task()` for the task and `GET_PROMPT` for the effective prompt and references. Use Core, the Plugin Runtime and SDK from this checkout. The four Runners that consume these helpers declare `langbot-plugin>=0.7.37,<0.8`. The Runtime checks this range before loading them.
+Core validates the scheduler envelope and freezes the task and transient references. Text Runners call `ctx.get_turn_input()` once. Structured Runners use `ctx.get_scheduled_task()` for the task and `GET_PROMPT` for the effective prompt and references. Use Core, the Plugin Runtime and SDK from this checkout. LocalAgent, Codex, Claude Code and ACP require `langbot-plugin>=0.7.37,<0.8`. The Runtime checks this range before loading them.
 
 An isolated member task uses its saved instruction for retrieval. An eligible plugin assignment uses the explicit `action_spec.retrieval_query`, never text extracted from the formatted prompt. This field grants no authority. Query-aware providers need both context grants, a matching scope and their own callable tool. Scheduled context contains no personal chat identity.

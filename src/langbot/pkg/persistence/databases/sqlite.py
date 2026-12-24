@@ -4,6 +4,7 @@ import sqlalchemy
 import sqlalchemy.ext.asyncio as sqlalchemy_asyncio
 
 from .. import alembic_runner, database, perf_events, sqlite_migration_backup, sqlite_reclamation, sqlite_startup
+from ..tenant_uow import is_sqlite_uow_commit
 from ..write_admission import enable_sqlite_write_queue, enable_sqlite_write_timing
 
 
@@ -21,6 +22,8 @@ _WORKSPACE_ALEMBIC_REVISION = '0009_workspace_tenancy'
 
 WAL_RETAIN_BYTES = 64 * 1024 * 1024
 BUSY_TIMEOUT_MS = 30_000
+# Preserve the default queue's concurrency ceiling (5 pooled + 10 overflow).
+SQLITE_CONNECTION_LIMIT = 15
 
 
 def _configure_connection(dbapi_connection, _connection_record):
@@ -42,6 +45,18 @@ def _enable_foreign_keys(dbapi_connection, _connection_record):
         cursor.close()
 
 
+def _reset_sqlite_connection(dbapi_connection, _connection_record, state):
+    # After COMMIT a second aiosqlite rollback is a no-op, but it yields while
+    # returning the checkout. A disconnect there invalidates a clean connection.
+    if not state.asyncio_safe or state.transaction_was_reset:
+        return
+    # For other checkouts, including the raw driver, rollback also drains
+    # queued work that may not have started a transaction yet.
+    if is_sqlite_uow_commit(dbapi_connection) and not dbapi_connection.driver_connection.in_transaction:
+        return
+    dbapi_connection.rollback()
+
+
 @database.manager_class('sqlite')
 class SQLiteDatabaseManager(database.BaseDatabaseManager):
     """SQLite database manager"""
@@ -49,8 +64,15 @@ class SQLiteDatabaseManager(database.BaseDatabaseManager):
     async def initialize(self) -> None:
         config = self.ap.instance_config.data.get('database', {}).get('sqlite', {})
         db_file_path = config.get('path', 'data/langbot.db')
-        engine_url = f'sqlite+aiosqlite:///{db_file_path}'
-        self.engine = sqlalchemy_asyncio.create_async_engine(engine_url)
+        engine_url = sqlalchemy.engine.make_url(f'sqlite+aiosqlite:///{db_file_path}')
+        # Each aiosqlite connection owns a thread. Repeatedly discarding overflow
+        # workers leaves their freed pages resident in allocator arenas. Reuse
+        # workers on demand and leave the dialect's in-memory StaticPool alone.
+        options = {}
+        if issubclass(engine_url.get_dialect().get_pool_class(engine_url), sqlalchemy.pool.QueuePool):
+            options = {'pool_size': SQLITE_CONNECTION_LIMIT, 'max_overflow': 0}
+        self.engine = sqlalchemy_asyncio.create_async_engine(engine_url, pool_reset_on_return=None, **options)
+        sqlalchemy.event.listen(self.engine.sync_engine, 'reset', _reset_sqlite_connection)
         perf_events.install(self.engine)
         mode = config.get('experimental_write_queue', 'split')
         if mode == 'split':

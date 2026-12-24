@@ -1,3 +1,4 @@
+import { spaceLink } from '@/lib/space-link';
 import { useSnapshotDirty } from '@/app/infra/hooks/useSnapshotDirty';
 import EntityLoadState from '@/components/EntityLoadState';
 import {
@@ -715,7 +716,10 @@ function AgentFormComponent(
         title: t('guidedTour.runner.select.title'),
         description: t('guidedTour.runner.select.description'),
         action: {
-          href: 'https://space.langbot.app/market?type=plugin&component=Runner&runner_usage=agent',
+          href: spaceLink(
+            'https://space.langbot.app/market?type=plugin&component=Runner&runner_usage=agent',
+            'agent_runner',
+          ),
           label: t('guidedTour.runner.select.action'),
         },
       },

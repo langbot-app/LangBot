@@ -11,6 +11,8 @@ import yaml
 import telegram
 from telegram.ext import CallbackQueryHandler, ChatMemberHandler, MessageHandler, MessageReactionHandler
 
+from langbot.pkg.message_policy import schema
+from langbot.pkg.message_policy.runtime import MessagePolicyRuntime
 from langbot.pkg.platform.adapters.telegram.event_converter import TelegramEventConverter
 from langbot.pkg.platform.adapters.telegram.platform_api import PLATFORM_API_MAP
 from langbot.pkg.platform.adapters.telegram.adapter import TelegramAdapter
@@ -19,6 +21,7 @@ from langbot.pkg.platform.adapters.telegram.interaction import (
     parse_interaction_callback,
 )
 from langbot.pkg.platform.botmgr import RuntimeBot
+from langbot.pkg.platform.sources.telegram import TelegramAdapter as LegacyTelegramAdapter
 from langbot_plugin.api.definition.abstract.platform.event_logger import AbstractEventLogger
 from langbot_plugin.api.entities.builtin.platform import entities as platform_entities
 from langbot_plugin.api.entities.builtin.platform import events as platform_events
@@ -278,12 +281,18 @@ async def test_telegram_update_interaction_removes_buttons():
     )
 
 
-def test_telegram_interaction_callback_builds_scoped_host_event():
+@pytest.mark.parametrize(
+    ('topic_fields', 'expected_target'),
+    [({}, '-1001'), ({'is_topic_message': False}, '-1001'), ({'is_topic_message': True}, '-1001#7')],
+    ids=['ordinary-implicit', 'ordinary-explicit', 'forum-topic'],
+)
+def test_telegram_interaction_callback_builds_scoped_host_event(topic_fields, expected_target):
     update = SimpleNamespace(
         callback_query=SimpleNamespace(
             message=SimpleNamespace(
                 chat=SimpleNamespace(id=-1001, type='supergroup'),
                 message_thread_id=7,
+                **topic_fields,
             ),
             from_user=SimpleNamespace(id=456),
         )
@@ -299,7 +308,7 @@ def test_telegram_interaction_callback_builds_scoped_host_event():
     assert event.raw_submission['action_ref'] == 1
     assert event.actor_id == '456'
     assert event.target_type == 'group'
-    assert event.target_id == '-1001#7'
+    assert event.target_id == expected_target
 
 
 @pytest.mark.asyncio
@@ -337,6 +346,66 @@ async def test_telegram_interaction_callback_answers_and_dispatches_once():
     event = listener.await_args.args[0]
     assert isinstance(event, platform_events.InteractionCallbackEvent)
     assert event.raw_submission['action_ref'] == 0
+
+
+@pytest.fixture(params=[LegacyTelegramAdapter, TelegramAdapter], ids=['legacy', 'omni'])
+def group_adapter(request):
+    bot = SimpleNamespace(send_message=AsyncMock(return_value=SimpleNamespace(message_id=901)))
+    return request.param.model_construct(bot=bot, config={}, msg_stream_id={}, seq=1, listeners={})
+
+
+@pytest.fixture(
+    params=[
+        pytest.param((False, {}, None), id='ordinary-implicit'),
+        pytest.param((False, {'is_topic_message': False}, None), id='ordinary-explicit'),
+        pytest.param((True, {}, None), id='forum-general'),
+        pytest.param((True, {'is_topic_message': True}, 7), id='forum-topic'),
+    ]
+)
+async def group_reply(request, group_adapter):
+    # Telegram also supplies the root message id for a reply outside a forum topic.
+    forum, fields, expected_thread = request.param
+    chat = {'id': -100123, 'type': 'supergroup', 'title': 'Group', 'is_forum': forum}
+    root = base_message_payload(chat=chat, message_id=7)
+    message = base_message_payload(chat=chat, message_thread_id=7, reply_to_message=root, **fields)
+    update = make_update({'message': message})
+    event = await group_adapter.event_converter.target2yiri(update, update.get_bot(), 'test_bot')
+    if isinstance(event, platform_events.MessageReceivedEvent):
+        event = event.to_legacy_event()
+    return event, expected_thread
+
+
+@pytest.mark.asyncio
+async def test_telegram_group_reply_session_and_access(group_adapter, group_reply):
+    event, thread = group_reply
+    # RuntimeBot uses the group id unless the adapter selects a more specific session.
+    launcher = group_adapter.get_launcher_id(event) or event.group.id
+    policy = schema.neutral_policy()
+    policy['trigger']['access-control'] = {'mode': 'whitelist', 'blacklist': [], 'whitelist': ['group_-100123']}
+    runtime = MessagePolicyRuntime(SimpleNamespace(), policy)
+    verdict = runtime.check_access('group', launcher, event.sender.id)
+
+    # A group_<id> whitelist covers the group session and every #<thread> topic.
+    assert verdict.allowed, verdict.console_notice
+    assert launcher == (-100123 if thread is None else '-100123#7')
+
+
+@pytest.mark.asyncio
+async def test_telegram_group_reply_routing(group_adapter, group_reply):
+    event, thread = group_reply
+    chain = platform_message.MessageChain([platform_message.Plain(text='answer')])
+    await group_adapter.reply_message(event, chain, quote_origin=True)
+    await group_adapter.create_message_card('stream', event)
+
+    reply, card = group_adapter.bot.send_message.await_args_list
+    assert reply.kwargs['text'] == 'answer'
+    assert reply.kwargs['reply_to_message_id'] == 10
+    for call in (reply, card):
+        assert call.kwargs['chat_id'] == -100123
+        if thread is None:
+            assert 'message_thread_id' not in call.kwargs
+        else:
+            assert call.kwargs['message_thread_id'] == thread
 
 
 @pytest.mark.asyncio
@@ -1019,3 +1088,66 @@ async def test_other_bad_requests_are_not_split():
     with pytest.raises(telegram.error.BadRequest, match='Chat not found'):
         await adapter._send_text({'chat_id': 1}, 'hello')
     bot.send_message.assert_awaited_once()
+
+
+@pytest.mark.parametrize('delay,final,calls', [(2, True, 2), (1, False, 1), (61, True, 1), (25, True, 3), (1, True, 4)])
+async def test_stream_edit_flood_control(monkeypatch, delay, final, calls):
+    sleep = AsyncMock()
+    monkeypatch.setattr('langbot.pkg.platform.adapters.telegram.adapter.asyncio.sleep', sleep)
+    adapter = make_adapter()
+    retry = telegram.error.RetryAfter(delay)
+    edit = AsyncMock(side_effect=[retry, None] if delay == 2 else retry)
+    bot = SimpleNamespace(edit_message_text=edit, send_message=AsyncMock())
+    object.__setattr__(adapter, 'bot', bot)
+    adapter.msg_stream_id['reply'] = ('message', 5, True)
+    source = platform_events.MessageReceivedEvent(
+        message_id=88, source_platform_object=make_update({'message': base_message_payload(message_id=88)})
+    )
+    chunk = SimpleNamespace(resp_message_id='reply', msg_sequence=1, tool_calls=None)
+    chain = platform_message.MessageChain([platform_message.Plain(text='answer')])
+    delivery = adapter.reply_message_chunk(source, chunk, chain, is_final=final)
+    if final and delay != 2:
+        with pytest.raises(telegram.error.RetryAfter):
+            await delivery
+    else:
+        await delivery
+        assert ('reply' in adapter.msg_stream_id) is not final
+    assert edit.await_count == calls
+    assert all(c.kwargs['message_id'] == 5 for c in edit.await_args_list)
+    assert [c.args[0] for c in sleep.await_args_list] == [delay] * (calls - 1)
+    bot.send_message.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('with_file', [False, True])
+async def test_stream_preserves_text_parts_in_order(with_file):
+    bot = SimpleNamespace(
+        send_message=AsyncMock(return_value=SimpleNamespace(message_id=900)),
+        edit_message_text=AsyncMock(),
+        send_document=AsyncMock(return_value=SimpleNamespace(message_id=901)),
+    )
+    adapter = TelegramAdapter.model_construct(bot=bot, config={'enable-stream-reply': True}, msg_stream_id={})
+    source = platform_events.MessageReceivedEvent(
+        message_id=88, source_platform_object=make_update({'message': base_message_payload(message_id=88)})
+    )
+    parts = [platform_message.Plain(text='alpha'), platform_message.Plain(text='beta')]
+    if with_file:
+        parts.insert(1, platform_message.File(name='report.txt', base64='b2s='))
+    chain = platform_message.MessageChain(parts)
+    await adapter.reply_message(source, chain)
+    expected = [call.kwargs['text'] for call in bot.send_message.await_args_list]
+    assert expected == ['alpha', 'beta']
+
+    await adapter.create_message_card('stream', source)
+    bot.send_message.reset_mock()
+    bot.send_document.reset_mock()
+    chunk = SimpleNamespace(resp_message_id='stream', msg_sequence=1, tool_calls=None)
+    await adapter.reply_message_chunk(source, chunk, chain, is_final=False)
+    bot.send_message.assert_not_awaited()
+    await adapter.reply_message_chunk(source, chunk, chain, quote_origin=True, is_final=True)
+
+    following = [call.kwargs['text'] for call in bot.send_message.await_args_list]
+    assert [bot.edit_message_text.await_args.kwargs['text'], *following] == expected
+    assert bot.send_message.await_args.kwargs['reply_to_message_id'] == 88
+    assert bot.send_document.await_count == int(with_file)
+    assert 'stream' not in adapter.msg_stream_id

@@ -18,11 +18,14 @@ import functools
 import hashlib
 import json
 import logging
+import random
 import re
 import time
 import traceback
 import typing
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+
 import sqlalchemy
 
 from ..core import app, entities as core_entities, taskmgr
@@ -53,9 +56,10 @@ from ..api.http.service.bot_errors import bot_error_message
 from ..workspace.errors import WorkspaceInvariantError
 
 from .logger import EventLogger
+from .ingress_dedup import InboundDeliveries, InboundDelivery, delivery_key
 from ..plugin.message_received import message_received_event
 from ..message_policy import schema as policy_schema
-from ..utils import constants
+from ..utils import constants, importutil
 from .adapter_names import canonical_adapter_name
 from .command_registration import PlatformCommandEvent, PlatformCommandRegistrar
 
@@ -183,6 +187,8 @@ class RuntimeBot:
         self.enable = bot_entity.enable
         self.adapter = adapter
         self.task_wrapper = None
+        self.adapter_status = None
+        self.last_adapter_error = None
         self.task_context = taskmgr.TaskContext()
         self.logger = logger
         self._shutdown_lock = asyncio.Lock()
@@ -959,11 +965,11 @@ class RuntimeBot:
             # Reuse the ingress execution identity so the run view, the journaled
             # event and the uploaded chain all share one id.
             envelope_event_id = str(execution_id)
-            prefix = f'platform:{self.bot_entity.uuid}:'
+            prefix = self._platform_event_prefix(event)
             event_id = envelope_event_id[len(prefix) :] if envelope_event_id.startswith(prefix) else envelope_event_id
         else:
             event_id = self._platform_event_raw_id(event)
-            envelope_event_id = f'platform:{self.bot_entity.uuid}:{event_id}'
+            envelope_event_id = f'{self._platform_event_prefix(event)}{event_id}'
         target_type, target_id, target_metadata = self._infer_reply_target(event)
         supported_apis = self._get_adapter_supported_apis(adapter)
 
@@ -1091,7 +1097,15 @@ class RuntimeBot:
         Matches the ``AgentEventEnvelope.event_id`` the same event produces, so
         the stored chain and the Space run view share one identity.
         """
-        return f'platform:{self.bot_entity.uuid}:{self._platform_event_raw_id(event)}'
+        return f'{self._platform_event_prefix(event)}{self._platform_event_raw_id(event)}'
+
+    def _platform_event_prefix(self, event) -> str:
+        prefix = f'platform:{self.bot_entity.uuid}:'
+        # Telegram allocates message numbers within each chat. Keep the raw
+        # number unchanged for platform replies and the Agent's raw reference.
+        if isinstance(event, platform_events.MessageReceivedEvent) and event.adapter_name == 'telegram-omni':
+            return f'{prefix}{event.chat_id}:'
+        return prefix
 
     @staticmethod
     def _platform_event_raw_id(event: platform_events.EBAEvent) -> str:
@@ -1112,11 +1126,20 @@ class RuntimeBot:
             getattr(event, 'message_id', None) or getattr(event, 'feedback_id', None) or f'{event_type}:{uuid.uuid4()}'
         )
 
+    @functools.cached_property
+    def _inbound_deliveries(self) -> InboundDeliveries:
+        return InboundDeliveries()
+
     async def _handle_platform_event(
         self,
         event: platform_events.EBAEvent,
         adapter: abstract_platform_adapter.AbstractMessagePlatformAdapter,
     ) -> None:
+        async with self._inbound_deliveries.admit(delivery_key(event)) as delivery:
+            if delivery is not None:
+                await self._process_platform_event(event, adapter, delivery)
+
+    async def _process_platform_event(self, event, adapter, delivery):
         # One inbound event owns one execution trace; every stage recorded while
         # it is handled (routing, runner, platform API calls) joins that trace.
         from ..telemetry import trace as trace_mod
@@ -1155,7 +1178,7 @@ class RuntimeBot:
             # The inbound event is the root workflow step: everything recorded
             # while handling it hangs under this node.
             with trace_mod.stage_scope() as node:
-                await self._handle_platform_event_body(event, adapter, execution_id, node)
+                await self._handle_platform_event_body(event, adapter, execution_id, node, delivery)
 
     @staticmethod
     def _summarize_event_delivery(results: list[typing.Any]) -> tuple[str, str]:
@@ -1808,7 +1831,20 @@ class RuntimeBot:
         adapter: abstract_platform_adapter.AbstractMessagePlatformAdapter,
         execution_id: str | None = None,
         node: str = '',
+        delivery: InboundDelivery | None = None,
     ) -> None:
+        def accept_primary(result):
+            if isinstance(result, BaseException) or (isinstance(result, dict) and result.get('status') == 'failed'):
+                return
+            if delivery is not None:
+                delivery.accept()
+
+        async def deliver_primary(handler):
+            result = await self._run_event_delivery(handler, event, adapter, execution_id=execution_id)
+            # An unrelated subscriber may still be pending when the platform retries.
+            accept_primary(result)
+            return result
+
         results: list[typing.Any] = []
         query = None
         try:
@@ -1862,6 +1898,8 @@ class RuntimeBot:
                     results = cmd_results
                     command_handled = True
 
+            if command_handled:
+                accept_primary(results[0])
             denial = getattr(event, '_command_denial', None)
             if denial:
                 results.append(denial)
@@ -1875,7 +1913,7 @@ class RuntimeBot:
                 seen = set()
                 tasks = []
                 if not command_handled:
-                    tasks.append(self._run_event_delivery(primary_handler, event, adapter, execution_id=execution_id))
+                    tasks.append(deliver_primary(primary_handler))
                 if (
                     not isinstance(event, platform_events.MessageReceivedEvent)
                     and getattr(self.ap, 'plugin_connector', None) is not None
@@ -2346,6 +2384,7 @@ class RuntimeBot:
                     if (
                         target_type == 'agent'
                         and shared_sandbox is None
+                        and not getattr(event, '_langbot_standalone_turn', False)
                         and await self.ap.agent_run_orchestrator.try_claim_steering_from_event(
                             envelope, binding, self.execution_context
                         )
@@ -3220,6 +3259,7 @@ class RuntimeBot:
             legacy,
             adapter,
             pipeline_uuid_override=pipeline_uuid,
+            variables={'_standalone_turn': True} if getattr(event, '_langbot_standalone_turn', False) else None,
             routed_by_event_binding=routed_by_event_binding,
             route_id=route_id,
         )
@@ -3401,26 +3441,90 @@ class RuntimeBot:
         except Exception:
             pass
 
+    def adapter_reconnecting(self, adapter):
+        if self._shutdown_started or self.adapter is not adapter or self.adapter_status not in ('running', 'starting'):
+            return
+        self.adapter_status = 'retrying'
+        self.task_context.set_current_action('Retrying...')
+        self.last_adapter_error = 'connection lost'
+        self._observe_alert(error_type='ConnectionError', error_message=self.last_adapter_error)
+
+    def adapter_connected(self, adapter):
+        if self._shutdown_started or self.adapter is not adapter or self.adapter_status not in ('starting', 'retrying'):
+            return
+        self.adapter_status = 'running'
+        self.task_context.set_current_action('Running...')
+        self._observe_alert(recovered=True)
+
     async def run(self):
         # run_async may return while adapter-owned listeners are still active.
         if self.task_wrapper is not None or self._shutdown_started:
             return
 
+        async def supervise():
+            delay = 5
+            retry = False
+            while self.enable and not self._shutdown_started:
+                try:
+                    if retry:
+                        await asyncio.wait_for(self.adapter.kill(), timeout=15)
+                        self.adapter = self.ap.platform_mgr._create_adapter(self.bot_entity, self.logger)
+                        if hasattr(self.adapter, 'bind_runtime'):
+                            self.adapter.bind_runtime(self)
+                        await self.initialize()
+                    self.adapter_status = 'starting'
+                    self.task_context.set_current_action('Starting...')
+                    listener = asyncio.create_task(self.adapter.run_async())
+                    try:
+                        window = None if getattr(self.adapter, 'startup_returns_when_connected', False) else 30
+                        done, _ = await asyncio.wait({listener}, timeout=window)
+                        if done:
+                            await listener
+                        if self.adapter_status == 'starting':
+                            self.adapter_connected(self.adapter)
+                        if retry and self.adapter_status == 'running':
+                            await self.logger.info('Platform adapter recovered.')
+                        delay = 5
+                        await listener
+                        if window is not None:
+                            self.task_context.set_current_action('Exited.')
+                    finally:
+                        if not listener.done():
+                            listener.cancel()
+                            await asyncio.gather(listener, return_exceptions=True)
+                    return
+                except Exception as exc:
+                    message = bot_error_message(exc, self.bot_entity.adapter_config)
+                    self.last_adapter_error = f'{type(exc).__name__}: {message}'
+                    self._observe_alert(error_type=type(exc).__name__, error_message=message)
+                    logging.getLogger(__name__).error(
+                        'Adapter %s failed in workspace %s: %s',
+                        self.bot_entity.uuid,
+                        self.workspace_uuid,
+                        self.last_adapter_error,
+                        exc_info=(RuntimeError, RuntimeError(message), exc.__traceback__),
+                    )
+                    await self.logger.error(f'平台适配器运行出错:\n{self.last_adapter_error}')
+                    if isinstance(exc, platform_errors.AdapterConfigurationError):
+                        self.adapter_status = 'exited_with_error'
+                        self.task_context.set_current_action('Exited with error.')
+                        return
+                    self.adapter_status = 'retrying'
+                    self.task_context.set_current_action('Retrying...')
+                    wait = random.uniform(0.8 * delay, delay)
+                    await self.logger.warning(f'Retrying platform adapter in {wait:.1f}s.')
+                    await asyncio.sleep(wait)
+                    delay = min(300, delay * 2)
+                    retry = True
+
         async def exception_wrapper():
             try:
-                self.task_context.set_current_action('Running...')
-                self._observe_alert(recovered=True)
-                await self.adapter.run_async()
-                self.task_context.set_current_action('Exited.')
+                await supervise()
             except asyncio.CancelledError:
                 self.task_context.set_current_action('Exited.')
                 raise
-            except Exception as e:
-                self.task_context.set_current_action('Exited with error.')
-                message = bot_error_message(e, self.bot_entity.adapter_config)
-                self._observe_alert(error_type=type(e).__name__, error_message=message)
-                await self.logger.error(f'平台适配器运行出错:\n{type(e).__name__}: {message}')
 
+        self.adapter_status = 'starting'
         self.task_wrapper = self.ap.task_mgr.create_task(
             exception_wrapper(),
             kind='platform-adapter',
@@ -3446,13 +3550,13 @@ class RuntimeBot:
             for task in tuple(self._waiting_events):
                 task.cancel()
             try:
-                await asyncio.wait_for(self.adapter.kill(), timeout=15)
-            finally:
                 if wrapper is not None:
                     self.ap.task_mgr.cancel_task(wrapper.id)
                     if wrapper.task is not asyncio.current_task():
                         with contextlib.suppress(asyncio.CancelledError, asyncio.TimeoutError):
                             await asyncio.wait_for(wrapper.task, timeout=5)
+            finally:
+                await asyncio.wait_for(self.adapter.kill(), timeout=15)
             self._shutdown_complete = True
 
 
@@ -3483,6 +3587,11 @@ class PlatformManager:
         self._scope_generations: dict[tuple[str, str], int] = {}
         self._proxy_last_accessed: dict[str, float] = {}
         self._runtime_mutation_lock = asyncio.Lock()
+        # Submit at most one cold import. Other starts wait on Core, outside
+        # the runtime lock, so they can recheck their Bot before submitting.
+        self._import_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix='langbot-adapter')
+        self._adapter_import: tuple[str, asyncio.Task[None]] | None = None
+        self._stopping = False
 
     @staticmethod
     def _runtime_bot_key(bot: RuntimeBot) -> tuple[str, str, str]:
@@ -3630,6 +3739,36 @@ class PlatformManager:
                 if bot.enable:
                     await bot.shutdown()
         self._scope_generations[scope] = context.placement_generation
+
+    async def prepare_adapter(self, adapter: str) -> bool:
+        """Return False after waiting so the caller rechecks the saved Bot."""
+        adapter = canonical_adapter_name(adapter)
+        if adapter in self.adapter_dict or self._stopping:
+            return True
+        if self._adapter_import is None:
+            task = asyncio.create_task(self._import_cold_adapter(adapter))
+            self._adapter_import = adapter, task
+            task.add_done_callback(self._adapter_import_done)
+
+        # Cancelling a request must not cancel a shared import. Only callers
+        # asking for this platform should see its import error.
+        importing, task = self._adapter_import
+        await asyncio.wait({task})
+        if importing == adapter and not task.cancelled():
+            task.result()
+        return False
+
+    async def _import_cold_adapter(self, adapter: str) -> None:
+        component = self._require_adapter_component(adapter)
+        # Publish only successful results on Core. Constructors and listeners also belong there.
+        self.adapter_dict[adapter] = await importutil.import_off_loop(
+            component.get_python_component_class, executor=self._import_worker
+        )
+
+    def _adapter_import_done(self, task: asyncio.Task[None]) -> None:
+        self._adapter_import = None
+        if not task.cancelled():
+            task.exception()  # Collected here, because everyone who waited may have left.
 
     async def initialize(self):
         # delete all bot log images
@@ -3925,8 +4064,15 @@ class PlatformManager:
         bot_entity: persistence_bot.Bot | sqlalchemy.Row[persistence_bot.Bot] | dict,
         *,
         _binding_validated: bool = False,
-    ) -> RuntimeBot:
-        """加载机器人"""
+        read_saved: typing.Callable[[], typing.Awaitable[sqlalchemy.Row[persistence_bot.Bot] | None]] | None = None,
+    ) -> RuntimeBot | None:
+        """加载机器人
+
+        ``read_saved`` reads the Bot again under the lock that every change takes after it
+        is saved. That version is loaded, so nothing saved since ``bot_entity`` was read is
+        undone. The result is None if there is nothing to start: the Bot was deleted, disabled
+        or given another adapter meanwhile, or LangBot is shutting down.
+        """
         if isinstance(bot_entity, sqlalchemy.Row):
             bot_entity = persistence_bot.Bot(**bot_entity._mapping)
         elif isinstance(bot_entity, dict):
@@ -3943,13 +4089,27 @@ class PlatformManager:
                 execution_context.workspace_uuid,
                 expected_generation=execution_context.placement_generation,
             )
+        # A cold SDK is imported before taking the lock, because every Bot lookup needs that lock.
+        while not await self.prepare_adapter(bot_entity.adapter):
+            pass
         async with self._runtime_mutation_lock:
+            if self._stopping:
+                return None
             if not _binding_validated:
                 await self.ap.workspace_service.get_execution_binding(
                     execution_context.workspace_uuid,
                     expected_generation=execution_context.placement_generation,
                 )
             await self._observe_execution_context_unlocked(execution_context)
+            if read_saved is not None:
+                saved = await read_saved()
+                if (
+                    saved is None
+                    or not saved.enable
+                    or canonical_adapter_name(saved.adapter) != canonical_adapter_name(bot_entity.adapter)
+                ):
+                    return None
+                bot_entity = persistence_bot.Bot(**saved._mapping)
 
             logger = EventLogger(
                 name=f'platform-adapter-{bot_entity.name}',
@@ -3959,16 +4119,7 @@ class PlatformManager:
             )
 
             bot_entity.adapter = canonical_adapter_name(bot_entity.adapter)
-            adapter_inst = self._get_adapter_class(bot_entity.adapter)(
-                bot_entity.adapter_config,
-                logger,
-            )
-            if hasattr(adapter_inst, 'ap'):
-                adapter_inst.ap = self.ap
-
-            # 如果 adapter 支持 set_bot_uuid 方法，设置 bot_uuid（用于统一 webhook）
-            if hasattr(adapter_inst, 'set_bot_uuid'):
-                adapter_inst.set_bot_uuid(bot_entity.uuid)
+            adapter_inst = self._create_adapter(bot_entity, logger)
 
             runtime_bot = RuntimeBot(
                 ap=self.ap,
@@ -3994,7 +4145,8 @@ class PlatformManager:
                 raise
             self._register_runtime_bot(runtime_bot)
 
-            return runtime_bot
+            # A shutdown that began meanwhile gets the lock next and removes this Bot.
+            return None if self._stopping else runtime_bot
 
     async def get_bot_by_uuid(
         self,
@@ -4071,14 +4223,28 @@ class PlatformManager:
                     await bot.shutdown()
                 self._pop_runtime_bot(key)
 
+    def _create_adapter(self, bot_entity, logger):
+        adapter_class = self._get_adapter_class(bot_entity.adapter)
+        if bot_entity.uuid == constants.WEBSOCKET_PROXY_BOT_UUID:
+            return adapter_class(bot_entity.adapter_config, logger, ap=self.ap)
+        adapter = adapter_class(bot_entity.adapter_config, logger)
+        if hasattr(adapter, 'ap'):
+            adapter.ap = self.ap
+        if hasattr(adapter, 'set_bot_uuid'):
+            adapter.set_bot_uuid(bot_entity.uuid)
+        return adapter
+
+    def _require_adapter_component(self, name: str) -> engine.Component:
+        component = self.get_available_adapter_manifest_by_name(name)
+        if component is None:
+            raise platform_errors.AdapterNotFoundError(name)
+        return component
+
     def _get_adapter_class(self, name: str) -> type[abstract_platform_adapter.AbstractMessagePlatformAdapter]:
         name = canonical_adapter_name(name)
         if name not in self.adapter_dict:
-            component = self.get_available_adapter_manifest_by_name(name)
-            if component is None:
-                raise platform_errors.AdapterNotFoundError(name)
-            # Keep unused platform SDKs out of the process until a Bot needs them.
-            self.adapter_dict[name] = component.get_python_component_class()
+            # The built-in WebSocket proxy has no external platform SDK.
+            self.adapter_dict[name] = self._require_adapter_component(name).get_python_component_class()
         return self.adapter_dict[name]
 
     def get_available_adapters_info(self) -> list[dict]:
@@ -4142,6 +4308,12 @@ class PlatformManager:
                 await bot.run()
 
     async def shutdown(self):
+        # Set before waiting for the lock: a load that gets it later must not start its Bot.
+        self._stopping = True
+        if self._adapter_import is not None:
+            # Stop waiting without joining a thread in the middle of an import.
+            self._adapter_import[1].cancel()
+        self._import_worker.shutdown(wait=False, cancel_futures=True)
         async with self._runtime_mutation_lock:
             runtime_bots = [*self.websocket_proxy_bots.values(), *self.bots]
             self.websocket_proxy_bots = {}

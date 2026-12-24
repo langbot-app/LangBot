@@ -1,0 +1,75 @@
+---
+title: "Add sign-ups and a morning note to your community bot in one sentence"
+description: "With LangBot 4.12 Workflows, one sentence gets you a community helper: a weekday morning note, /signup that records names and counts them, and AI answers when someone mentions the bot. Built on a real deployment."
+---
+
+This article is synchronized from the LangBot Blog. [Read the canonical version](https://langbot.app/en/blog/community-bot-workflow-signups).
+
+Published 2026-12-08 · Author: LangBot Team
+
+Anyone who has run a meetup knows the routine. Post "sign-ups for this week are open" in the group, scroll back through the chat to see who said they are coming, count them, and answer "is it OK for beginners?" one more time.
+
+None of it is hard. It just repeats every week. We handed it to a bot with **Workflows** in LangBot 4.12, and we did not drag a single box ourselves. We described it in one sentence.
+
+Here is how that went for a maker community called Maker Club, on a real LangBot deployment.
+
+## The result first
+
+This is what the group looks like now:
+
+- On weekday mornings at 9:00 the bot posts a short note with the date and reminds everyone to sign up with `/signup <name>`.
+- When someone sends `/signup Mia`, the bot replies "You're on the list… that makes 1 maker signed up so far", and the count goes up with the next person.
+- When someone mentions the bot and asks "Is the meetup beginner-friendly?", the AI answers as the community helper. When it does not know a detail, it says so and points to an organizer.
+- Ordinary chat in the group is left alone.
+
+![The Maker Club room: a morning note, two sign-up confirmations and an AI answer](/images/articles/source/images/langbot-412/wf-12-group-chat.png)
+
+## Built from one request
+
+In LangBot we opened **Ask assistant** at the bottom right and sent this:
+
+> Build a workflow for the Maker Club Helper bot. Every weekday at 9:00, post a short, friendly morning note to the Maker Club group with today's date and a reminder that people can sign up for this week's meetup with /signup. When someone sends /signup with their name, save the name and sender to a data table called Meetup signups, then reply with a confirmation that includes how many people have signed up so far. Any other group message that mentions the bot should be answered by AI as a friendly community helper.
+
+The assistant created a "Meetup signups" data table, opened an empty workflow and drew three flows on the canvas: the morning note, sign-ups and AI answers. It ran each branch with sample data and then stopped to ask the one thing it could not look up: the ID of the room to post in. Once we pasted it, the assistant saved and enabled the workflow and pointed group mentions of the bot at it.
+
+![The assistant building from this request: three flows taking shape on the canvas](/images/articles/source/images/langbot-412/wf-17-build-maker.png)
+
+![Three flows on one canvas: weekday schedule, group message and the /signup command](/images/articles/source/images/langbot-412/wf-02-canvas.png)
+
+The bar at the top left lists the three starts, and each start leads into its own steps. The schedule flow gets today's date, has the model write the note and posts it. The sign-up flow checks that a name was given and that the person is not already on the list, then saves the row, counts the rows and replies.
+
+## Trying it in the real room
+
+The first time we sent `/signup Mia` in the room, the bot did not record it and answered with small talk instead. We told the assistant exactly that, and it rebuilt the sign-up part around a **command start**, so LangBot itself reads the name after `/signup`. We also relaxed the bot's group reply rules so commands work without mentioning the bot. The next try was right: names and counts were correct.
+
+Two takeaways. The assistant is not a one-shot generator; you keep talking to it to change things. And it is worth running both a **test run** and a real chat: the test run pane shows every step's input and output, and the Runs tab shows every real trigger.
+
+## Adding a weekly digest
+
+With the list in place, the organizers wanted a Monday recap. We created an empty workflow, chose **Describe it to AI**, and wrote:
+
+> Every Monday at 10:00, read the sign-up table, have the model write a short recap and post it to the Maker Club room. Also reply with the same recap when someone sends /digest.
+
+The assistant drew it as we watched: two starts (the Monday schedule and a `/digest` command) leading into one flow that reads the table, writes the recap and sends it.
+
+![The Workspace assistant drafting the weekly digest on the canvas](/images/articles/source/images/langbot-412/wf-07-assistant-drafting.png)
+
+After it saved, Mia typed `/digest` in the room and got this week's recap right away.
+
+![Sending /digest in the room and getting the sign-up recap](/images/articles/source/images/langbot-412/wf-13-digest-chat.png)
+
+## What it saves
+
+- Nobody has to post the weekly reminder.
+- The sign-up list builds itself, with no duplicates and a running count, and the data table is always there to check.
+- Repeated questions get a first answer, and the ones the bot cannot answer go to an organizer.
+- Changes are one sentence away, and version history lets you roll back.
+
+We wrote no code and installed no plugins along the way.
+
+## Try it yourself
+
+- **Fastest**: open [LangBot Cloud (cloud.langbot.app)](https://cloud.langbot.app?utm_source=langbot_site&utm_medium=blog&utm_campaign=signup). There is nothing to deploy and no model API to find; models and free credits come with your account. Connect a bot to your group and tell the assistant what you need.
+- **Self-host**: LangBot is open source and installs with one command; see [GitHub](https://github.com/langbot-app/LangBot).
+
+This example used a Matrix room. Discord, Telegram, Slack, LINE, WeChat, QQ, Lark, DingTalk and other platforms are covered in the [platform docs](https://langbot.app/docs/en/usage/platforms/readme), and the [Workflows docs](https://langbot.app/docs/en/usage/workflows) cover every option. For everything new in 4.12, see the [release post](https://langbot.app/en/blog/langbot-v412-workflows).

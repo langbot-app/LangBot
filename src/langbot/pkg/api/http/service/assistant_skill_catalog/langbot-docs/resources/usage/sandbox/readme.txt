@@ -11,7 +11,7 @@ Once Box is enabled, the built-in Agent automatically gains six tools — no nee
 | `exec` | Run shell commands inside the sandbox |
 | `read` | Read workspace files |
 | `write` | Create or overwrite files |
-| `edit` | Modify files via string replacement |
+| `edit` | Replace a unique string in a UTF-8 file. If UTF-8 decoding fails, the tool returns an error and leaves the file unchanged. |
 | `glob` | Find files by glob pattern |
 | `grep` | Search file contents by regex |
 All six tools execute inside the Box session against `/workspace`. With Host selected, commands run directly on the Box Runtime host.
@@ -88,7 +88,7 @@ The Workspace assistant has a sandbox of its own to run code, work with files an
 - Do not put passwords or keys into it.
 It needs Docker, nsjail, E2B or OpenSandbox with persistence with `box.file_transfer_mode: network` and `box.workspace_mode: private`, the defaults. The `host` backend is not isolated and is not used by the assistant; the cloud is not supported yet. The panel says why it is not available.
 With local storage, Docker and nsjail keep files under `workspaces/.langbot-durable-workspaces` in the Box Runtime data directory. Include it in backups and keep it on a persistent volume in container deployments. E2B keeps files in the paused sandbox.
-If Docker startup fails and Box cannot confirm container removal, Box keeps an `<owner>.docker-start` file in that directory and blocks reuse of the affected workspace. This applies to the assistant and private Agent chats. Stop Box Runtime and check the recorded container name and workspace owner. Once you confirm that the container is gone and all other writers have stopped, remove only that workspace's `.docker-start` file and restart Box Runtime. Keep the file if you cannot confirm this.
+If Docker startup fails and Box cannot confirm container removal, Box keeps an `<owner>.docker-start` file in that directory and blocks reuse of the affected workspace. This applies to the assistant and private Agent chats. The current Box Runtime retries the check. Once it confirms the container never started or has stopped, it removes the marker and releases the slot, keeping the workspace files. If the workspace remains blocked, stop Box Runtime and check the recorded container name and workspace owner. Once you confirm that the container is gone and all other writers have stopped, remove only that workspace's `.docker-start` file and restart Box Runtime. Keep the file if you cannot confirm this.
 
 ### Use JuiceFS for the assistant workspace
 Consider JuiceFS when a large workspace moves between hosts and the first task reads only a few files. The assistant keeps using `/workspace`. This option applies to self-hosted Linux Docker and nsjail. It leaves ordinary Agent scratch space, attachment import and Artifact publication unchanged. Managed Cloud, E2B and Host do not support it.

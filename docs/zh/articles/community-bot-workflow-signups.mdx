@@ -1,0 +1,75 @@
+---
+title: "一句话给社群机器人加上报名和早安提醒"
+description: "用 LangBot 4.12 的工作流，一句话让 AI 搭出社群助手：工作日早上自动发提醒，群友发 /signup 自动登记并报人数，@ 机器人提问由 AI 回答。全程真实部署截图。"
+---
+
+本文同步自 LangBot Blog。 [阅读 Blog 原文](https://langbot.app/zh/blog/community-bot-workflow-signups).
+
+发布于 2026-12-08 · 作者：LangBot Team
+
+办过线下活动的人都熟悉这套流程：每周在群里提醒一遍「这周聚会开始报名」，然后在聊天记录里一条条翻谁说了要来，数人数，再回答一遍「新手能来吗」「要不要带电脑」。
+
+这些事都不难，就是重复。我们用 LangBot 4.12 的**工作流**把它交给了机器人，而且没有自己拖一个节点——只说了一句话。
+
+下面是一个叫 Maker Club 的创客社群，在一台真实部署的 LangBot 上从头跑通的过程。
+
+## 先看结果
+
+群里现在是这样的：
+
+- 工作日早上 9 点，机器人自动发一条带日期的早安提醒，告诉大家可以用 `/signup 名字` 报名；
+- 有人发 `/signup Mia`，机器人回「你已经在名单上了，目前一共 1 人报名」，下一位报名时人数自动变成 2；
+- 有人 @ 机器人问「新手能来吗」，AI 以社群助手的口吻回答；不知道的细节，它会老实说去问组织者；
+- 群里的普通闲聊，机器人不插话。
+
+![Maker Club 群里：早安提醒、两次报名确认和一次 AI 回答](/images/articles/source/images/langbot-412/wf-12-group-chat.png)
+
+## 一句话搭出来
+
+在 LangBot 里打开右下角的**询问助手**，我们只发了这样一段需求：
+
+> 给 Maker Club Helper 机器人做一个工作流：每个工作日 9:00 在群里发一条简短友好的早安提醒，带上日期，提醒大家用 /signup 报名本周聚会；有人发 /signup 加名字时，把名字和发送人存进「Meetup signups」数据表，然后回复确认，告诉他目前有多少人报名；其他 @ 机器人的群消息，由 AI 以社群助手的身份回答。
+
+助手先建了一张「Meetup signups」数据表，再打开一个空工作流，在画布上一步步把三条流程画出来：定时提醒、报名登记、AI 答疑。画完后它用模拟数据把每条分支跑了一遍，然后停下来问了一件它自己查不到的事：要发提醒的那个群的房间号。我们贴上之后，它保存、启用，并把群里 @ 机器人的消息指向了这个工作流。
+
+![助手按这段需求在画布上搭建时的画面：三条流程同时成形](/images/articles/source/images/langbot-412/wf-17-build-maker.png)
+
+![一张画布上的三条流程：工作日定时、群消息、/signup 命令](/images/articles/source/images/langbot-412/wf-02-canvas.png)
+
+画布左上角列着三个起点，每个起点往下是自己的步骤：定时那条是「取今天日期 → 让模型写提醒 → 发到群里」；报名那条会先判断有没有写名字、是不是已经报过，再存表、计数、回复。
+
+## 真实群里试一次
+
+第一次在群里发 `/signup Mia`，机器人没有登记，而是用 AI 回了一句客套话。我们把现象原样告诉助手，它把报名改成了一个**命令起点**——由 LangBot 直接解析 `/signup` 后面的名字。我们再在机器人设置里把群聊响应规则放开，让不 @ 机器人的命令也能进来。再试就对了，名单和人数都正确。
+
+这一步说明了两件事：一是助手不是一次性生成完就不管，你可以接着对话改；二是**试运行和真实群聊都值得跑一遍**，工作流编辑器右上角的试运行能看到每一步的输入输出，运行记录页能看到每一次真实触发。
+
+## 再加一个周报
+
+报名表有了，组织者还想每周一看一眼谁报了名。我们新建一个空工作流，选**用 AI 描述**，说：
+
+> 每周一上午 10 点读取报名表，让模型写一段简短回顾，发到 Maker Club 群里；有人发 /digest 也立刻回一份。
+
+助手在画布上边画边搭，几步就好：两个起点（周一定时、`/digest` 命令）汇到同一条流程，读表、写回顾、发出去。
+
+![工作区助手在画布上搭周报工作流](/images/articles/source/images/langbot-412/wf-07-assistant-drafting.png)
+
+保存后，Mia 在群里发了一句 `/digest`，机器人马上回了这周的报名情况。
+
+![群里发送 /digest，机器人回复本周报名回顾](/images/articles/source/images/langbot-412/wf-13-digest-chat.png)
+
+## 省下了什么
+
+- 每周的提醒不用再手动发；
+- 报名名单自己长出来，去重、计数都不用人管，数据表里随时能看；
+- 重复的问题有人先接住，答不了的会引导去找组织者；
+- 想调整时说一句话，改完能在历史版本里回退。
+
+整个过程我们没有写一行代码，也没有装插件。
+
+## 自己试试
+
+- **最快的方式**：打开 [LangBot Cloud（cloud.langbot.app）](https://cloud.langbot.app?utm_source=langbot_site&utm_medium=blog&utm_campaign=signup)，不用自己部署，也不用自己找模型 API，登录就有模型和免费额度，把机器人接到你的群里，再对助手说出你的需求。
+- **自己部署**：LangBot 是开源的，一行命令安装，见 [GitHub](https://github.com/langbot-app/LangBot)。
+
+这个例子用的是 Matrix 群；QQ、微信、飞书、钉钉、Discord、Telegram、Slack 等平台接法见[平台文档](https://langbot.app/docs/zh/usage/platforms/readme)，工作流的完整说明见[工作流文档](https://langbot.app/docs/zh/usage/workflows)。4.12 的全部新功能见[发版文章](https://langbot.app/zh/blog/langbot-v412-workflows)。

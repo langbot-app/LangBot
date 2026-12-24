@@ -292,3 +292,35 @@ P.S. Community maintained
 | Reply with rich text messages | ❌ | Text and media are sent as separate WhatsApp messages |
 | Send proactive messages | ✅ | Free-form only inside the 24-hour customer service window; outside it approved templates or the configured fallback template |
 | Send streaming response | ❌ | A reply is sent once, complete |
+
+## Zalo
+
+P.S. Community maintained
+
+### Receive
+
+| Feature | Status | Remarks |
+| --- | --- | --- |
+| Receive private messages | ✅ |  |
+| Receive group mention messages | ✅ | Zalo group access is in limited testing; an `@` matching the bot name becomes a mention |
+| Receive group regular messages | ✅ | Zalo group access is in limited testing |
+| Receive image messages | ✅ |  |
+| Receive voice messages | ❌ |  |
+| Receive file messages | ❌ |  |
+| Receive rich text messages | ✅ | An image with a caption |
+| Get private message event user name | ✅ | Display name from the update |
+| Get group message event group name | ✅ | When Zalo includes it in the update |
+| Get group message event sender name | ✅ | Display name from the update |
+
+### Send
+
+| Feature | Status | Remarks |
+| --- | --- | --- |
+| Reply to private messages | ✅ |  |
+| Reply to group messages | ✅ |  |
+| Reply with image messages | ✅ | Public image URLs only |
+| Reply with voice messages | ❌ |  |
+| Reply with file messages | ❌ |  |
+| Reply with rich text messages | ❌ | Text and images are sent as separate messages in order |
+| Send proactive messages | ✅ | A QR-linked private bot can only message its owner |
+| Send streaming response | ❌ | A reply is sent once, complete |

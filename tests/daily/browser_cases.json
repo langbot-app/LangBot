@@ -1,0 +1,59 @@
+{
+  "workspace": [
+    "a revoked invitation stays closed after restart and an unrelated invitation remains open",
+    "register a viewer from a one-time invitation and refresh both member lists",
+    "an owner changes a logged-in viewer to developer then restores read-only access"
+  ],
+  "media": [
+    "two tabs sending identically named images keep separate bytes and histories",
+    "a removed attachment stays gone when the same file is selected again",
+    "removing a document from a mixed draft uploads only the retained picture",
+    "debug chat delivers a File attachment and reloads its history once",
+    "debug chat delivers a Voice attachment and reloads its history once",
+    "an unsent picture survives Core restart and is sent exactly once after reconnect"
+  ],
+  "bot": [
+    "create a disabled HTTP bot, correct an invalid name, rename and remove it",
+    "disable a bot and restore delivery without replaying the rejected turn",
+    "retain a changed route after Core restart without redirecting the neighboring bot",
+    "block a single private chat, keep its neighbor active and undo the block",
+    "switch between two concurrent private sessions without leaking the other reply",
+    "accept a repeated HTTP event once and show one reply in the session monitor",
+    "grant and revoke a bot administrator while another user stays unprivileged"
+  ],
+  "console": [
+    "local account opens the dashboard and survives a fresh navigation",
+    "offline save leaves the live pipeline intact and retry applies the draft",
+    "two operators save copies concurrently and each chat uses its own configuration",
+    "an unsaved edit cannot affect a second browser or survive a discarded draft",
+    "restart retains concurrent saves and reconnects two live debug sessions",
+    "a failed save during a Core crash is not published until explicit retry"
+  ],
+  "dispatch": [
+    "pause a reminder, restart Core, then resume and deliver the edited text",
+    "correct an incomplete schedule and send it to a recent group",
+    "two tabs dispatch independent reminders to different recipients",
+    "a missing bot is reported as failed and the archived task can be deleted",
+    "create a keyword workflow, save it and execute the restored graph",
+    "two workflow conversations answer the same question on opposite branches",
+    "clearing a waiting workflow cancels it before the next conversation"
+  ],
+  "extensions": [
+    "correct malformed event data and run an installed agent exactly once",
+    "disable reminders for one agent without changing a neighboring agent",
+    "edit a skill and verify the published instructions after restart",
+    "deleting a skill preserves a separately created neighbor",
+    "connect a loopback MCP server and rediscover its advertised tool after reload",
+    "revoke a single plugin permission and keep other grants after reopening"
+  ],
+  "knowledge": [
+    "Test a local provider and persist its new chat model",
+    "Require an embedding selection before creating and searching a hybrid library",
+    "Publish Markdown from the editor and restore the first indexed version",
+    "Protect the winning edit while keeping the stale tab draft recoverable",
+    "Keep only the winning search result when two editors save together",
+    "Cancel then confirm deletion without removing the other indexed document",
+    "Answer a fresh pipeline chat using only the revised return policy",
+    "Recover a saved document after Core restart and continue editing"
+  ]
+}

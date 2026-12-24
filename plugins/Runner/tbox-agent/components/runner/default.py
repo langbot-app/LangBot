@@ -367,7 +367,7 @@ class DefaultRunner(Runner):
 
     def _get_input_text(self, ctx: RunnerContext) -> str:
         """Get text input from context."""
-        return ctx.input.to_text()
+        return ctx.get_provider_input().text
 
     def _should_stream(self, ctx: RunnerContext) -> bool:
         """Decide whether to request streaming from Tbox."""

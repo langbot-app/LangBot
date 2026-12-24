@@ -1,3 +1,4 @@
+import { spaceLink } from '@/lib/space-link';
 import { BaseHttpClient } from './BaseHttpClient';
 import {
   ApiRespMarketplacePluginDetail,
@@ -423,7 +424,10 @@ export class CloudServiceClient extends BaseHttpClient {
     author: string,
     name: string,
   ): string {
-    return `${cloud_service_url}/market/${author}/${name}`;
+    return spaceLink(
+      `${cloud_service_url}/market/${author}/${name}`,
+      'installed_plugin',
+    );
   }
 
   public getLangBotReleases(): Promise<GitHubRelease[]> {

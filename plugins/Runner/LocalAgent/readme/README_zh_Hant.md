@@ -9,7 +9,7 @@
 ## 套件資訊
 
 - **運行器 ID**: `plugin:langbot-team/LocalAgent/default`
-- **版本**: `0.2.22`
+- **版本**: `0.2.23`
 - **程式碼儲存庫**: [https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/LocalAgent](https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/LocalAgent)
 
 ## 主要能力

@@ -115,6 +115,35 @@ class ChangeSelectionTests(unittest.TestCase):
                 self.assertTrue(expected <= lanes, expected - lanes)
                 self.assertFalse(excluded & lanes, excluded & lanes)
 
+    def test_platform_and_runner_regressions_follow_individual_product_changes(self):
+        from fnmatch import fnmatchcase
+
+        import yaml
+
+        from tools.ci_core_tests import select_core_tests
+
+        for source, test in (
+            ('src/langbot/pkg/platform/sources/line.py', 'test_line_eba_adapter.py'),
+            ('src/langbot/pkg/platform/adapters/line/adapter.py', 'test_line_eba_adapter.py'),
+            ('src/langbot/pkg/platform/sources/telegram.py', 'test_telegram_eba_adapter.py'),
+            ('src/langbot/pkg/platform/adapters/telegram/interaction.py', 'test_telegram_eba_adapter.py'),
+            ('src/langbot/libs/openclaw_weixin_api/client.py', 'test_openclaw_weixin_client.py'),
+        ):
+            with self.subTest(source=source):
+                self.git('reset', '--hard', self.base)
+                self.write(source)
+                self.commit()
+                lanes, paths = self.run_selector()
+                self.assertIn('core', lanes)
+                unit, _ = select_core_tests(paths, 'core_full' in lanes, ROOT)
+                self.assertTrue(any(Path('tests/unit_tests/platform', test).is_relative_to(p) for p in unit))
+        workflow = yaml.safe_load((ROOT / '.github/workflows/plugins-runner-tests.yml').read_text())
+        filters = workflow[True]['pull_request']['paths']
+        for runner in ('dify', 'n8n', 'multica'):
+            path = f'plugins/Runner/{runner}-agent/components/runner/default.py'
+            matches = [p for p in filters if fnmatchcase(path, p.removeprefix('!'))]
+            self.assertTrue(matches and not matches[-1].startswith('!'), path)
+
     def test_large_diff_keeps_tail_and_checks_both_sides_of_rename(self):
         original = 'src/langbot/pkg/persistence/old.py'
         self.write(original)
@@ -286,6 +315,8 @@ class ChangeSelectionTests(unittest.TestCase):
             ),
             ('tools/runners/mock_llm.py', {'core', 'box', 'packaging'}, {'compatibility', 'frontend', 'docs'}),
             ('tools/ci_core_tests.py', ci_tool_lanes, {'production_image'}),
+            ('tools/ci_startup.py', ci_tool_lanes, {'production_image'}),
+            ('tools/ci_core_shards.py', ci_tool_lanes, {'production_image'}),
             ('tools/verify_junit.py', ci_tool_lanes, {'production_image'}),
             ('tools/check_ci_telemetry.py', ci_tool_lanes, {'production_image'}),
             ('tools/tests/test_ci_selection.py', ci_tool_lanes, {'production_image'}),

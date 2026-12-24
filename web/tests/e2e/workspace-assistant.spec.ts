@@ -921,7 +921,9 @@ test('setup login starts the existing LangBot Account authorization flow', async
     'Bearer playwright-token',
   );
   expect(authorization.headers()['x-workspace-id']).toBeUndefined();
-  await expect(page).toHaveURL(authorizationUrl);
+  await expect(page).toHaveURL(
+    `${authorizationUrl}&utm_source=local_webui&utm_medium=app&utm_campaign=signup&utm_content=assistant`,
+  );
 });
 
 test('switches conversations, restores background progress after reload and stops only the selected task', async ({
@@ -2785,7 +2787,7 @@ test('running out of LangBot credits offers the owner a top-up, model settings a
   await expect(notice.getByText(/Top up to continue/)).toBeVisible();
   await expect(notice.getByRole('link', { name: 'Top up' })).toHaveAttribute(
     'href',
-    'https://space.langbot.app/profile?tab=billing',
+    'https://space.langbot.app/profile?tab=billing&utm_source=local_webui&utm_medium=app&utm_campaign=signup&utm_content=assistant_billing',
   );
   if (process.env.QUOTA_SHOTS)
     await assistant.screenshot({
@@ -2842,4 +2844,81 @@ test('quota reported by a model the workspace provides points at its provider', 
   ).toBeVisible();
   if (process.env.QUOTA_SHOTS)
     await notice.screenshot({ path: `${process.env.QUOTA_SHOTS}/own.png` });
+});
+
+test('the session list is polled only while the panel shows, and failures back off', async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  await installLangBotApiMocks(page, {
+    authenticated: true,
+    withAssistant: true,
+  });
+  await page.route('**/api/v1/assistant/recommended-model', (route) =>
+    route.fulfill({
+      json: { code: 0, data: { uuid: 'llm-valid', name: 'Model' } },
+    }),
+  );
+  let lists = 0;
+  let failing = false;
+  await page.route('**/api/v1/assistant/conversations', (route) => {
+    lists += 1;
+    return failing
+      ? route.fulfill({ status: 500, json: { code: -1, msg: 'down' } })
+      : route.fulfill({ json: { code: 0, data: { conversations: [] } } });
+  });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/home/bots');
+  const ask = page
+    .locator('[data-slot="app-bar"]')
+    .getByRole('button', { name: 'Ask assistant' });
+  await expect(ask).toBeVisible();
+  if ((await ask.getAttribute('aria-expanded')) === 'true') await ask.click();
+  await expect(ask).toHaveAttribute('aria-expanded', 'false');
+  await page.waitForTimeout(500);
+  const start = lists;
+
+  // Collapsed with no running conversation: nothing to refresh.
+  await page.waitForTimeout(4000);
+  expect(lists).toBe(start);
+
+  await ask.click();
+  await expect(ask).toHaveAttribute('aria-expanded', 'true');
+  await expect
+    .poll(() => lists - start, { timeout: 5000 })
+    .toBeGreaterThanOrEqual(3);
+
+  // A hidden tab stops polling and refreshes as soon as it is shown again.
+  const setVisibility = (state: string) =>
+    page.evaluate((value) => {
+      Object.defineProperty(document, 'visibilityState', {
+        configurable: true,
+        get: () => value,
+      });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, state);
+  await setVisibility('hidden');
+  await page.waitForTimeout(2000);
+  const hidden = lists;
+  await page.waitForTimeout(4000);
+  expect(lists).toBe(hidden);
+  await setVisibility('visible');
+  await expect.poll(() => lists - hidden, { timeout: 1000 }).toBeGreaterThan(0);
+
+  // A failing server is retried less and less often.
+  failing = true;
+  await page.waitForTimeout(2000);
+  const before = lists;
+  await page.waitForTimeout(6000);
+  expect(lists - before).toBeLessThanOrEqual(2);
+
+  // Collapsing stops it again.
+  failing = false;
+  await ask.click();
+  await expect(ask).toHaveAttribute('aria-expanded', 'false');
+  await page.waitForTimeout(500);
+  const collapsed = lists;
+  await page.waitForTimeout(4000);
+  expect(lists).toBe(collapsed);
 });

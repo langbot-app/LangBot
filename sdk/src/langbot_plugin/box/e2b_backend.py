@@ -26,6 +26,7 @@ from .async_utils import (
     await_shielded_background_detach,
 )
 from .errors import (
+    BoxBackendUnavailableError,
     BoxError,
     BoxExecutionOutcomeUnknownError,
     BoxSessionNotFoundError,
@@ -42,6 +43,7 @@ from .e2b_recovery import (
 )
 from .models import (
     ARTIFACT_MOUNT_ROOT,
+    DEFAULT_E2B_API_URL,
     BoxExecutionResult,
     BoxExecutionStatus,
     BoxHostMountMode,
@@ -138,6 +140,7 @@ def _check_e2b_available(force: bool = False) -> bool:
 #: Marks the sandbox that keeps a durable workspace with whose it is.
 _DURABLE_METADATA = "langbot-durable-workspace"
 _DURABLE_NETWORK_METADATA = "langbot-durable-network"
+_SESSION_METADATA = "langbot-session"
 #: Without a Runtime to pause it, a durable sandbox pauses by itself after this long.
 _DURABLE_TIMEOUT_SEC = 900
 
@@ -729,9 +732,18 @@ class E2BSandboxBackend(BaseSandboxBackend):
         return sandbox
 
     async def start_session(self, spec: BoxSpec) -> BoxSessionInfo:
-        return await self._create_session(
-            spec, timeout=_resolve_sandbox_timeout(spec, durable=False)
+        # A self-hosted provider may disable detail lookups. Bind its listing
+        # to this creation, without exposing a workspace ID or a reuse key.
+        metadata = {}
+        if self._api_url and self._api_url.rstrip("/") != DEFAULT_E2B_API_URL:
+            metadata[_SESSION_METADATA] = uuid.uuid4().hex
+        session = await self._create_session(
+            spec,
+            timeout=_resolve_sandbox_timeout(spec, durable=False),
+            metadata=metadata,
         )
+        session._e2b_session_marker = metadata.get(_SESSION_METADATA)
+        return session
 
     async def _create_session(
         self,
@@ -1879,9 +1891,62 @@ if candidate != manifest or 'sha256:'+hashlib.sha256(body).hexdigest() != expect
                 f"Failed to delete E2B durable workspace: {self._safe_error(exc)}"
             ) from None
 
+    async def _check_session_marker(self, sandbox_id: str, marker: str) -> bool:
+        if not _check_e2b_available() or _AsyncSandbox is None:
+            raise BoxBackendUnavailableError(
+                "Cannot verify E2B session without the SDK"
+            )
+        from e2b import SandboxNotFoundException, SandboxQuery, SandboxState
+
+        options = self._connection_kwargs()
+        pages = _AsyncSandbox.list(
+            query=SandboxQuery(metadata={_SESSION_METADATA: marker}),
+            limit=2,
+            **options,
+        )
+        rows = await pages.next_items()
+        if pages.has_next or len(rows) > 1:
+            raise BoxBackendUnavailableError("Ambiguous E2B sandbox listing")
+        if rows:
+            info = rows[0]
+        else:
+            # A list miss alone cannot confirm loss. Never connect to probe
+            # liveness, as that would resume a paused sandbox or renew its lease.
+            try:
+                info = await _AsyncSandbox.get_info(sandbox_id=sandbox_id, **options)
+            except SandboxNotFoundException:
+                return False
+        metadata = info.metadata or {}
+        if (
+            info.sandbox_id != sandbox_id
+            or metadata.get(_SESSION_METADATA) != marker
+            or MANAGED_OWNER in metadata
+            or _DURABLE_METADATA in metadata
+            or info.state != SandboxState.RUNNING
+        ):
+            raise BoxBackendUnavailableError(
+                "Cannot confirm E2B sandbox identity and state"
+            )
+        return True
+
     async def is_session_alive(self, session: BoxSessionInfo) -> bool:
         """Probe the remote sandbox rather than trusting stale local metadata."""
         owner = session._e2b_managed_owner
+        if not owner and session._e2b_session_marker:
+            try:
+                return await asyncio.wait_for(
+                    self._check_session_marker(
+                        session.backend_session_id, session._e2b_session_marker
+                    ),
+                    timeout=10,
+                )
+            except BoxBackendUnavailableError:
+                raise
+            except Exception as exc:
+                raise BoxBackendUnavailableError(
+                    f"Cannot verify E2B session ({type(exc).__name__})"
+                ) from None
+
         if not _check_e2b_available():
             if owner:
                 raise BoxError("Cannot verify managed E2B liveness without the SDK")

@@ -21,6 +21,7 @@ resources/
 - `deploy/` — 15 pages
 - `develop/` — 5 pages
 - `enterprise/` — 4 pages
+- `faq/` — 34 pages
 - `insight/` — 6 pages
 - `plugin/` — 29 pages
 - `recipes/` — 141 pages
@@ -50,7 +51,7 @@ resources/
 ## deploy
 
 - `deploy/alerts.txt` — Alerts
-- `deploy/command.txt` — Command
+- `deploy/community-scripts.txt` — Community Deployment Scripts
 - `deploy/langbot/docker.txt` — Docker Deployment
 - `deploy/langbot/kubernetes.txt` — Kubernetes Deployment
 - `deploy/langbot/manual.txt` — Manual Deployment
@@ -79,6 +80,43 @@ resources/
 - `enterprise/procurement.txt` — Procurement and activation
 - `enterprise/service-scope.txt` — Service scope and response
 - `enterprise/submit-ticket.txt` — Submit a ticket
+
+## faq
+
+- `faq/access-control.txt` — How do I control who can use the bot (allowlist and denylist)?
+- `faq/agent-platforms.txt` — How do I connect Dify, n8n, Coze, or other agent platforms?
+- `faq/backup-migrate.txt` — How do I back up and migrate LangBot to a new server?
+- `faq/cloud-vs-self-hosted.txt` — What is the difference between LangBot Cloud and self-hosting?
+- `faq/coding-agents.txt` — Can I use Claude Code or Codex inside chat apps?
+- `faq/commercial-use.txt` — Can I use LangBot for commercial purposes?
+- `faq/context-memory.txt` — Does the bot remember conversation context? How do I reset it?
+- `faq/data-privacy.txt` — Where is LangBot data stored? Are chat logs private?
+- `faq/desktop-windows-mac.txt` — Does LangBot run on Windows or macOS? Is there a desktop app?
+- `faq/group-trigger.txt` — Do I have to @mention the bot in groups? How do triggers work?
+- `faq/image-voice-file.txt` — Can LangBot understand images, voice messages, and files?
+- `faq/index.txt` — Frequently Asked Questions (FAQ)
+- `faq/is-langbot-free.txt` — Is LangBot free? Open-source license and pricing
+- `faq/knowledge-base.txt` — How do I make the bot answer from company documents (Knowledge Base / RAG)?
+- `faq/mcp.txt` — Does LangBot support MCP (Model Context Protocol)?
+- `faq/multiple-bots.txt` — Can one LangBot instance connect multiple bots and platforms?
+- `faq/nas-panel-deploy.txt` — Can LangBot be deployed on NAS, 1Panel, Baota, or fnOS?
+- `faq/no-api-key.txt` — Can I use LangBot without my own LLM API key?
+- `faq/no-server-public-ip.txt` — Can I use LangBot without a server or public IP?
+- `faq/persona-prompt.txt` — How do I set a persona and system prompt for my bot?
+- `faq/personal-wechat.txt` — Can LangBot connect to personal WeChat? How does it differ from Official Account and WeCom?
+- `faq/plugins.txt` — What are LangBot plugins and how do I install them?
+- `faq/proactive-scheduled.txt` — Can LangBot send proactive or scheduled messages?
+- `faq/qq-personal-vs-official.txt` — What is the difference between personal QQ (OneBot) and QQ Official Bot?
+- `faq/reset-password.txt` — What should I do if I forget the LangBot admin password?
+- `faq/streaming-long-reply.txt` — Does LangBot support streaming? Will long replies be truncated?
+- `faq/supported-models.txt` — Which LLMs does LangBot support? Can I use DeepSeek, Qwen, or Ollama?
+- `faq/supported-platforms.txt` — Which chat platforms does LangBot support?
+- `faq/system-requirements.txt` — What server specs are required to deploy LangBot?
+- `faq/upgrade.txt` — How do I upgrade LangBot? Will upgrading lose data?
+- `faq/web-search.txt` — Can LangBot search the web?
+- `faq/what-is-langbot.txt` — What is LangBot and what can it do?
+- `faq/workflows.txt` — What are LangBot Workflows and what can they do?
+- `faq/workspace-assistant.txt` — What is the LangBot Workspace Assistant?
 
 ## insight
 

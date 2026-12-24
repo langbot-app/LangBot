@@ -170,6 +170,20 @@ def validate_exported_files(query, file_ids: list[str], *, allow_submitted=False
     return [binding.exported[key] for key in file_ids]
 
 
+def _content_bytes(contents: list[dict]) -> int:
+    # The reader generates ASCII data URLs with no JSON escapes. Measure only
+    # the envelope with empty strings and add the payload lengths directly.
+    envelope = []
+    payload_bytes = 0
+    for part in contents:
+        key = part['type']
+        if key in {'image_base64', 'file_base64'}:
+            payload_bytes += len(part[key])
+            part = {**part, key: ''}
+        envelope.append(part)
+    return payload_bytes + len(json.dumps(envelope, ensure_ascii=False).encode('utf-8'))
+
+
 async def read_run_file(ap, query, file_id, *, max_total_bytes=MAX_RUN_OUTPUT_BYTES, **options):
     from ...storage.artifact_reader import read_artifact_content
 
@@ -184,7 +198,7 @@ async def read_run_file(ap, query, file_id, *, max_total_bytes=MAX_RUN_OUTPUT_BY
             item['artifact_id'],
         )
         contents = await read_artifact_content(result['content'], result['metadata'], **options)
-        returned_bytes = len(json.dumps(contents, ensure_ascii=False).encode('utf-8'))
+        returned_bytes = await asyncio.to_thread(_content_bytes, contents)
         if binding.read_content_bytes + returned_bytes > max_total_bytes:
             raise BoxValidationError(t('Run file content budget is exhausted.'))
         binding.read_content_bytes += returned_bytes

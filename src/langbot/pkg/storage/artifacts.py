@@ -23,6 +23,9 @@ from ..entity.persistence.plugin import PluginSetting
 from ..entity.persistence.agent_run import AgentRun
 from ..entity.persistence.apikey import ApiKey
 from ..persistence.dialect import lock_rows_for_write, resolve_dialect_name
+from ..persistence.sqlite_artifact_blob import SQLITE_LARGE_UPLOAD_BYTES
+from ..utils.bounded_executor import run_blocking_atomic
+from .artifacts_upload import PreparedArtifactUpload
 
 MAX_ARTIFACT_BYTES = 10 * 1024 * 1024
 MAX_PLUGIN_ARTIFACT_BYTES = 256 * 1024
@@ -389,16 +392,26 @@ class ArtifactService:
             'expires_at': timestamp(row['expires_at']),
         }
 
+    async def prepare_upload(self, stream) -> bytes | PreparedArtifactUpload | None:
+        """Measure the completed multipart spool before opening any write transaction."""
+        if self.content.supports_streamed_artifacts():
+            return await run_blocking_atomic(PreparedArtifactUpload.from_stream, stream, MAX_ARTIFACT_BYTES)
+        return await asyncio.to_thread(stream.read, MAX_ARTIFACT_BYTES + 1)
+
     async def create(
         self,
         context,
         filename: str,
-        content: bytes,
+        content: bytes | PreparedArtifactUpload,
         mime_type: str = 'application/octet-stream',
         ttl_seconds: int = DEFAULT_TTL_SECONDS,
     ) -> dict:
         owner = await self._authorize(context, write=True, operation='artifact.create')
-        if owner[0] == 'plugin' and isinstance(content, bytes) and len(content) > MAX_PLUGIN_ARTIFACT_BYTES:
+        if (
+            owner[0] == 'plugin'
+            and isinstance(content, (bytes, PreparedArtifactUpload))
+            and len(content) > MAX_PLUGIN_ARTIFACT_BYTES
+        ):
             raise ArtifactError('artifact_too_large', 'Artifact exceeds the size limit.', 413)
         return await self._create_owned(context, owner, filename, content, mime_type, ttl_seconds)
 
@@ -931,19 +944,27 @@ class ArtifactService:
             or not re.fullmatch(r'[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+', mime_type)
         ):
             raise ValueError('Invalid artifact MIME type')
-        if not isinstance(content, bytes):
+        if not isinstance(content, (bytes, PreparedArtifactUpload)):
             raise ValueError('Artifact content must be bytes')
         if len(content) > MAX_ARTIFACT_BYTES:
             raise ArtifactError('artifact_too_large', 'Artifact exceeds the size limit.', 413)
         if type(ttl_seconds) is not int or not 1 <= ttl_seconds <= MAX_TTL_SECONDS:
             raise ValueError('Artifact TTL must be between 1 and 604800 seconds')
         artifact_id = 'art_' + uuid.uuid4().hex
-        async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
+        manager = self.ap.persistence_mgr
+        if isinstance(content, PreparedArtifactUpload) and len(content) > SQLITE_LARGE_UPLOAD_BYTES:
+            transaction = manager.tenant_write_uow(context.workspace_uuid, operation='artifact.upload')
+        else:
+            transaction = manager.tenant_uow(context.workspace_uuid)
+        async with transaction as uow:
             content_ref = await self.content.put(
                 context, owner_type='artifact', owner=artifact_id, key=artifact_id, value=content
             )
             if owner[0] == 'run_output':
                 await self._require_run_lease(uow, context, owner[1], output=True)
+            digest = (
+                content.digest if isinstance(content, PreparedArtifactUpload) else hashlib.sha256(content).hexdigest()
+            )
             await uow.execute(
                 sa.insert(Artifact).values(
                     id=artifact_id,
@@ -953,7 +974,7 @@ class ArtifactService:
                     name=filename,
                     mime_type=mime_type,
                     size=len(content),
-                    digest=hashlib.sha256(content).hexdigest(),
+                    digest=digest,
                     content_ref=content_ref,
                     expires_at=_now() + dt.timedelta(seconds=ttl_seconds),
                 )

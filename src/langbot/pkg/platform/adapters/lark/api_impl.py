@@ -49,7 +49,10 @@ class LarkAPIMixin:
             timestamp=0,
             source_platform_object=items[0],
         )
-        self._message_cache[str(message_id)] = event
+        if hasattr(self, '_store_cached_message'):
+            self._store_cached_message(event)
+        else:
+            self._message_cache[str(message_id)] = event
         return event
 
     async def get_group_info(self, group_id: typing.Union[int, str]) -> platform_entities.UserGroup:
