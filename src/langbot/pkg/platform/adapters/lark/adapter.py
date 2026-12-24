@@ -91,36 +91,70 @@ from langbot_plugin.api.entities.builtin.runner.interaction import (
 )
 
 
-# Markdown table detection for outbound messages. ``sources/lark.py`` is frozen, so the
-# current adapter keeps its own copy instead of reusing ``LegacyLarkAdapter._has_markdown_table``.
-# A GFM delimiter cell is one or more hyphens with optional alignment colons; leading and
-# trailing pipes are optional, but the delimiter row must contain at least one pipe.
-_TABLE_DELIMITER_CELL = r':?-+:?'
-_MARKDOWN_TABLE_ROW_PATTERN = re.compile(r'^[^\n|]*\|[^\n]*$', re.MULTILINE)
-_MARKDOWN_TABLE_SEPARATOR_PATTERN = re.compile(
-    r'^[ \t]*(?:'
-    rf'\|[ \t]*{_TABLE_DELIMITER_CELL}(?:[ \t]*\|[ \t]*{_TABLE_DELIMITER_CELL})*[ \t]*\|?'
-    r'|'
-    rf'{_TABLE_DELIMITER_CELL}(?:[ \t]*\|[ \t]*{_TABLE_DELIMITER_CELL})+[ \t]*\|?'
-    r')[ \t]*$',
-    re.MULTILINE,
-)
+# Outbound Markdown table detection. Tables the frozen legacy check recognizes always use a
+# card; the helpers below add the GFM forms it misses (alignment colons, optional outer pipes).
+_CODE_FENCE_PATTERN = re.compile(r'(`{3,}(?=[^`]*$)|~{3,})(.*)')
+_TABLE_DELIMITER_CELL_PATTERN = re.compile(r':?-+:?')
+_UNESCAPED_PIPE_PATTERN = re.compile(r'(?<!\\)\|')
+# Feishu renders at most four tables in one card Markdown component.
+_MAX_CARD_MARKDOWN_TABLES = 4
 
 
-def _has_markdown_table(text_elements: list[list[dict]]) -> bool:
-    """Return whether ``md`` elements contain a GFM Markdown table."""
+def _table_cells(line: str) -> list[str]:
+    """Split a stripped table row into cells, ignoring optional outer pipes."""
+    if '|' not in line:
+        return []
+    cells = [cell.strip() for cell in _UNESCAPED_PIPE_PATTERN.split(line)]
+    if len(cells) > 1 and not cells[0]:
+        cells = cells[1:]
+    if len(cells) > 1 and not cells[-1]:
+        cells = cells[:-1]
+    return cells
+
+
+def _count_gfm_tables(text: str) -> int:
+    """Count header rows directly followed by a delimiter row of equal width, outside code fences."""
+    count = 0
+    fence = ''
+    header: list[str] = []
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        match = _CODE_FENCE_PATTERN.fullmatch(line)
+        if fence:
+            if match and match[1].startswith(fence) and not match[2].strip():
+                fence = ''
+            continue
+        if match:
+            fence = match[1]
+            header = []
+            continue
+        cells = _table_cells(line)
+        if header and len(cells) == len(header) and all(map(_TABLE_DELIMITER_CELL_PATTERN.fullmatch, cells)):
+            count += 1
+            cells = []
+        header = cells
+    return count
+
+
+def _card_markdown(text_elements: list[list[dict]]) -> str:
+    """Render outbound elements as card Markdown, keeping mentions off the table rows."""
+    paragraphs = []
     for paragraph in text_elements:
+        text = ''
+        previous_tag = None
+        previous_has_table = False
         for ele in paragraph:
-            if ele.get('tag') != 'md':
-                continue
-            text = ele.get('text', '')
-            if (
-                '|' in text
-                and _MARKDOWN_TABLE_ROW_PATTERN.search(text)
-                and _MARKDOWN_TABLE_SEPARATOR_PATTERN.search(text)
-            ):
-                return True
-    return False
+            tag = ele.get('tag')
+            content = f'<at id={ele.get("user_id", "")}></at>' if tag == 'at' else ele.get('text', '')
+            has_table = tag == 'md' and (
+                LegacyLarkAdapter._has_markdown_table([[ele]]) or _count_gfm_tables(content) > 0
+            )
+            if (previous_tag == 'at' and has_table) or (previous_has_table and tag == 'at'):
+                text += '\n\n'
+            text += content
+            previous_tag, previous_has_table = tag, has_table
+        paragraphs.append(text)
+    return '\n\n'.join(paragraphs)
 
 
 class AESCipher:
@@ -521,15 +555,19 @@ class LarkAdapter(LarkAPIMixin, abstract_platform_adapter.AbstractPlatformAdapte
         payloads: list[tuple[str, dict]] = []
         if text_elements:
             needs_post = any(ele.get('tag') == 'at' for paragraph in text_elements for ele in paragraph)
-            if _has_markdown_table(text_elements):
-                text = '\n\n'.join(''.join(ele.get('text', '') for ele in row) for row in text_elements)
+            card_text = _card_markdown(text_elements)
+            # Paragraphs are split on blank lines, so scan the joined text to see whole code fences.
+            if (
+                LegacyLarkAdapter._has_markdown_table(text_elements)
+                or 0 < _count_gfm_tables(card_text) <= _MAX_CARD_MARKDOWN_TABLES
+            ):
                 payloads.append(
                     (
                         'interactive',
                         {
                             'schema': '2.0',
                             'config': {'wide_screen_mode': True},
-                            'body': {'elements': [{'tag': 'markdown', 'content': text}]},
+                            'body': {'elements': [{'tag': 'markdown', 'content': card_text}]},
                         },
                     )
                 )

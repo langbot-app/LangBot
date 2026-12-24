@@ -20,13 +20,20 @@ TABLES = {
     'plain_separator': '| a | b |\n|---|---|\n| 1 | 2 |',
     'left_right_alignment': '| a | b |\n|:---|---:|\n| 1 | 2 |',
     'center_alignment': '| a | b |\n|:---:|:---:|\n| 1 | 2 |',
-    'alignment_with_spaces': '| a | b |\n| :--- | :---: | ---: |\n| 1 | 2 |',
+    'alignment_with_spaces': '| a | b | c |\n| :--- | :---: | ---: |\n| 1 | 2 | 3 |',
     'no_outer_pipes': 'a | b\n--- | ---\n1 | 2',
     'no_outer_pipes_aligned': 'a | b\n:--- | ---:',
     'leading_pipe_only': '| a | b\n| :--- | ---:\n| 1 | 2',
     'trailing_pipe_only': 'a | b |\n:--- | ---: |\n1 | 2 |',
     'indented_lines': '  | a | b |\n  |:---|---:|\n  | 1 | 2 |',
     'single_column_aligned': '| a |\n|:---:|\n| 1 |',
+    'crlf': '| a | b |\r\n|---|---|\r\n| 1 | 2 |',
+    'crlf_aligned': 'a | b\r\n:--- | ---:\r\n1 | 2',
+    'unicode_whitespace': '\u00a0| a | b |\n|---|---|\u3000\n| 1 | 2 |',
+    'unicode_whitespace_aligned': '| a | b |\n\u00a0|:---|---:|\u3000\n| 1 | 2 |',
+    'escaped_pipe_in_header': 'a \\| x | b\n:--- | ---:\n1 | 2',
+    'after_closed_code_fence': '```sh\na | b\n```\na | b\n--- | ---\n1 | 2',
+    'after_inline_triple_backticks': '```x``` done\na | b\n--- | ---\n1 | 2',
     'table_after_text': 'Here is the result:\n\n| a | b |\n|:---|---:|\n| 1 | 2 |',
 }
 
@@ -38,6 +45,15 @@ NOT_TABLES = {
     'colon_without_dash': 'a | b\n: | :\n1 | 2',
     'dash_list': '- item one\n- item two',
     'separator_with_letters': '| a | b |\n|--x--|--|\n| 1 | 2 |',
+    'code_fence': '```text\na | b\n--- | ---\n1 | 2\n```',
+    'code_fence_aligned_tilde': '~~~\n| a | b |\n|:---|---:|\n~~~',
+    'code_fence_longer_than_inner': '````md\n```\na | b\n--- | ---\n```\n````',
+    'code_fence_unclosed': '```\na | b\n--- | ---',
+    'delimiter_not_adjacent': 'a | b\n\n--- | ---',
+    'delimiter_without_header': '--- | ---\n1 | 2',
+    'column_count_mismatch': 'if a || b then\n-- | --\nend',
+    'diff_header': '--- a/x | 3\n+++ b/x | 4',
+    'mediawiki_table': '{| class="wikitable"\n|-\n| a || b\n|}',
     'inline_code_pipe': 'use `a | b` or `c | d`',
 }
 
@@ -59,13 +75,34 @@ def test_table_card_keeps_original_markdown():
     assert content['body']['elements'] == [{'tag': 'markdown', 'content': text}]
 
 
-def test_table_with_mentions_still_uses_interactive_card():
-    elements = [[{'tag': 'at', 'user_id': 'ou_1'}, {'tag': 'md', 'text': TABLES['center_alignment']}]]
-    assert _msg_types(elements) == ['interactive']
+async def _payloads(*components) -> list[tuple[str, dict]]:
+    elements, media = await LarkMessageConverter.yiri2target(platform_message.MessageChain(list(components)), None)
+    return LarkAdapter.model_construct()._outbound_payloads(elements, media)
 
 
-def test_non_md_elements_are_not_scanned_for_tables():
-    assert _msg_types([[{'tag': 'text', 'text': TABLES['left_right_alignment']}]]) == ['text']
+@pytest.mark.asyncio
+@pytest.mark.parametrize('name', ['plain_separator', 'center_alignment', 'no_outer_pipes'])
+async def test_table_card_keeps_mentions_on_separate_lines(name):
+    table = TABLES[name]
+    [(msg_type, content)] = await _payloads(
+        platform_message.At(target='ou_1'),
+        platform_message.Plain(text=table),
+        platform_message.AtAll(),
+    )
+    assert msg_type == 'interactive'
+    assert content['body']['elements'][0]['content'] == f'<at id=ou_1></at>\n\n{table}\n\n<at id=all></at>'
+
+
+@pytest.mark.asyncio
+async def test_code_fence_with_blank_lines_is_not_a_table():
+    """The converter splits on blank lines, so the fence and its table land in different paragraphs."""
+    [(msg_type, _)] = await _payloads(platform_message.Plain(text='```\nx\n\na | b\n--- | ---\n1 | 2\n\ny\n```'))
+    assert msg_type == 'text'
+
+
+@pytest.mark.parametrize('count, expected', [(4, 'interactive'), (5, 'text')])
+def test_newly_detected_tables_respect_the_card_table_limit(count, expected):
+    assert _msg_types(_md('\n\n'.join([TABLES['no_outer_pipes']] * count))) == [expected]
 
 
 @pytest.mark.asyncio
