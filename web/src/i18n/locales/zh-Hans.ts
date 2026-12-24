@@ -3283,6 +3283,12 @@ const zhHans = {
       stepConfirm: '确认上传',
       stepResult: '发布结果',
       startUpload: '开始上传',
+      loadFailedHint: '无法获取插件上传配置信息，请检查后台服务连接。',
+      localePreview: '多语言预览',
+      localePreviewHint: '点击下方语种切换实时预览',
+      uploadProgress: '上传进度',
+      syncingHint: '正在与 Space 扩展市场同步，请稍候...',
+      uploadErrorHint: '上传过程中遇到错误，请检查后重试。',
       uploadingTitle: '正在上传到扩展市场...',
       uploadingDesc:
         '正在打包本地插件资源、验证规范并同步至 LangBot Space，请稍候...',

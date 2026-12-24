@@ -3522,6 +3522,15 @@ const jaJP = {
       stepConfirm: 'アップロード確認',
       stepResult: 'アップロード結果',
       startUpload: 'アップロード開始',
+      loadFailedHint:
+        'プラグインのアップロード設定を取得できませんでした。バックエンドへの接続を確認してください。',
+      localePreview: '言語プレビュー',
+      localePreviewHint: '下の言語を選択するとプレビューが切り替わります',
+      uploadProgress: 'アップロードの進行状況',
+      syncingHint:
+        '拡張機能マーケットと同期しています。しばらくお待ちください...',
+      uploadErrorHint:
+        'アップロード中にエラーが発生しました。確認してからもう一度お試しください。',
       uploadingTitle: '拡張マーケットにアップロード中...',
       uploadingDesc:
         'プラグインファイルをパッケージ化し、マニフェストを検証して LangBot Space と同期しています...',

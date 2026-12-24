@@ -3282,6 +3282,12 @@ const zhHant = {
       stepConfirm: '確認上傳',
       stepResult: '發布結果',
       startUpload: '開始上傳',
+      loadFailedHint: '無法取得外掛上傳設定，請檢查後端服務連線。',
+      localePreview: '多語言預覽',
+      localePreviewHint: '點擊下方語言即時切換預覽',
+      uploadProgress: '上傳進度',
+      syncingHint: '正在與 Space 擴充市場同步，請稍候...',
+      uploadErrorHint: '上傳過程中發生錯誤，請檢查後重試。',
       uploadingTitle: '正在上傳至擴充市集...',
       uploadingDesc:
         '正在打包本機外掛程式資源、驗證清單並同步至 LangBot Space，請稍候...',
