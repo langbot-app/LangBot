@@ -400,7 +400,7 @@ async def test_reply_card_passes_the_user_text_as_template_query():
 
 
 @pytest.mark.asyncio
-async def test_builtin_card_shows_a_localized_waiting_hint_until_text_arrives():
+async def test_builtin_card_localizes_the_waiting_hint_and_footer():
     client = _client(None)
     client.create_and_deliver_ai_card = AsyncMock(return_value={})
     client.update_ai_card = AsyncMock(return_value={})
@@ -410,6 +410,8 @@ async def test_builtin_card_shows_a_localized_waiting_hint_until_text_arrives():
 
     messages = client.create_and_deliver_ai_card.await_args.kwargs['a2ui_messages']
     assert messages[1]['updateDataModel']['value'] == {'content': '正在生成回复…'}
+    components = {item['id']: item for item in messages[2]['updateComponents']['components']}
+    assert components['langbot-generated']['text'] == '内容由 AI 生成'
 
     # Every update replaces the hint, including an empty final.
     await client.send_card_message(card, track_id, '', True)

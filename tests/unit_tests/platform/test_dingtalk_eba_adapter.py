@@ -962,3 +962,31 @@ def test_dingtalk_adapter_passes_custom_reply_template_to_client():
     assert fields['reply_card_template_id']['default'] == ''
     assert fields['reply_card_template_id']['required'] is False
     assert fields['stream_card_template_download']['url'] == '/api/v1/platform/adapters/dingtalk/stream-card-template'
+
+
+@pytest.mark.asyncio
+async def test_dingtalk_interaction_card_footer_follows_the_workspace_language():
+    adapter = make_adapter()
+    params = {
+        'request': {'title': 'Confirm', 'actions': [{'id': 'ok', 'label': 'OK'}]},
+        'callback_token': 'token',
+        'reply_target': {'target_type': 'person', 'target_id': 'user-1'},
+    }
+
+    def footer(call):
+        for message in call.kwargs['a2ui_messages']:
+            for item in message.get('updateComponents', {}).get('components', []):
+                if item['id'] == 'langbot-generated':
+                    return item['text']
+
+    with (
+        patch('langbot.pkg.i18n.adapters._owner', return_value=(object(), 'workspace-1')),
+        patch('langbot.pkg.i18n.adapters.get_workspace_language', AsyncMock(return_value='zh_Hans')),
+    ):
+        handle = await _send_interaction(adapter, params)
+        await _update_interaction(
+            adapter, {'update_target': handle, 'request': params['request'], 'submission': {'action_id': 'ok'}}
+        )
+
+    assert footer(adapter.bot.create_and_deliver_ai_card.await_args) == '内容由 AI 生成'
+    assert footer(adapter.bot.update_ai_card.await_args) == '内容由 AI 生成'

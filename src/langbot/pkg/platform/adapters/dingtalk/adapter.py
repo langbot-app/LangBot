@@ -181,6 +181,7 @@ class DingTalkAdapter(DingTalkAPIMixin, abstract_platform_adapter.AbstractPlatfo
     def get_interaction_capabilities(self) -> dict[str, typing.Any]:
         return interaction_delivery_capabilities()
 
+    @localized_adapter
     async def send_interaction(
         self,
         target_type: str,
@@ -201,6 +202,7 @@ class DingTalkAdapter(DingTalkAPIMixin, abstract_platform_adapter.AbstractPlatfo
         handle.context['request'] = request.model_dump(mode='json')
         return handle
 
+    @localized_adapter
     async def update_interaction(
         self,
         handle: InteractionHandle,
