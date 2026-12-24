@@ -4,7 +4,6 @@ import {
   ArrowRight,
   ExternalLink,
   LayoutTemplate,
-  Loader2,
   Sparkles,
 } from 'lucide-react';
 import { backendClient, useCurrentWorkspace } from '@/app/infra/http';
@@ -34,34 +33,6 @@ export function useAssistantReady(): boolean {
     };
   }, [allowed]);
   return allowed && ready;
-}
-
-export function AssistantSetupHint({
-  busy,
-  onAsk,
-}: {
-  busy: boolean;
-  onAsk: () => void;
-}) {
-  const { t } = useTranslation();
-  return (
-    <div data-testid="wizard-assistant-hint">
-      <Button
-        variant="ghost"
-        size="sm"
-        className="h-auto rounded-full text-muted-foreground whitespace-normal"
-        disabled={busy}
-        onClick={onAsk}
-      >
-        {busy ? (
-          <Loader2 className="size-4 animate-spin" />
-        ) : (
-          <Sparkles className="size-4 text-[#2288ee]" />
-        )}
-        {t('wizard.onboarding.askButton')}
-      </Button>
-    </div>
-  );
 }
 
 const FEATURED_TEMPLATES = 4;
@@ -110,25 +81,19 @@ export function WizardNextSteps({
       </h3>
 
       {assistantReady && (
-        <div className="flex flex-col gap-3 rounded-lg border bg-card px-4 py-3 sm:flex-row sm:items-center">
-          <span className="hidden size-8 shrink-0 place-items-center rounded-md border bg-background sm:grid">
-            <Sparkles className="size-4 text-primary" />
+        <Button
+          variant="outline"
+          className="h-auto w-full justify-start gap-3 rounded-xl p-4 text-left whitespace-normal"
+          disabled={busy}
+          onClick={onAskAssistant}
+          data-testid="wizard-next-assistant"
+        >
+          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-blue-500/10 text-blue-500">
+            <Sparkles className="size-4" />
           </span>
-          <p className="min-w-0 flex-1 text-sm font-medium">
-            {t('wizard.onboarding.refineTitle')}
-          </p>
-          <Button
-            size="sm"
-            variant="outline"
-            className="shrink-0"
-            disabled={busy}
-            onClick={onAskAssistant}
-            data-testid="wizard-next-assistant"
-          >
-            {t('wizard.onboarding.refineButton')}
-            <ArrowRight className="size-4" />
-          </Button>
-        </div>
+          {t('wizard.onboarding.refineTitle')}
+          <ArrowRight className="ml-auto size-4" />
+        </Button>
       )}
 
       {showTemplates && (

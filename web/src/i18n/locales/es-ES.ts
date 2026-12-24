@@ -5685,8 +5685,7 @@ const esES = {
       rescanModels: 'Volver a detectar modelos',
       moreFeaturesTitle: 'Usar la configuración predeterminada',
       moreFeaturesDescription: 'Agente integrado y modelo recomendado',
-      runnerDescription:
-        'Selecciona un Runner para el Agent externo y configura su conexión.',
+      runnerDescription: 'Elige la plataforma donde configuraste tu agente.',
       backToChoices: 'Volver a las opciones',
       backToList: 'Volver a la lista',
       createExternal: 'Crear y vincular',
@@ -5751,9 +5750,11 @@ const esES = {
       loadError: 'No se pudieron cargar los escenarios.',
       chatPerson: 'Chat privado',
       chatGroup: 'Chat de grupo',
-      customTitle: 'Configurarlo yo mismo',
-      customDescription:
-        'Conecta solo la plataforma y un modelo. Define después las reglas de respuesta y los permisos.',
+      externalTitle: 'Conectar otra plataforma',
+      externalDescription:
+        'Usa un agente que ya configuraste en Dify, n8n, Codex, Claude u otra plataforma.',
+      exploreTitle: 'Explorar por mi cuenta',
+      exploreDescription: 'Ir al panel y configurar todo más tarde.',
       ownerHintTitle: 'Escribe al bot en privado desde tu propia cuenta',
       setupTitle: 'Configurar {{scenario}}',
       optional: ' (opcional)',
@@ -5792,14 +5793,10 @@ const esES = {
       },
     },
     onboarding: {
-      askButton: 'Configurar con el asistente',
-      setupRequest:
-        'Es la primera vez que uso LangBot y quiero conectar un bot de chat. Primero pregúntame qué plataforma quiero usar y para qué es el bot; después ayúdame paso a paso a crear el bot y configurar sus respuestas.',
       nextTitle: 'Qué hacer ahora',
-      refineTitle: 'Mejora tu bot con el asistente',
-      refineButton: 'Abrir el asistente',
+      refineTitle: 'Personalizar más funciones con el asistente',
       refineRequest:
-        'Acabo de conectar este bot con el inicio rápido. Revisa su configuración, dime qué puedo mejorar (por ejemplo, un prompt de personalidad, una base de conocimiento o un flujo de trabajo automatizado) y ayúdame con el primer paso.',
+        'Acabo de conectar el bot «{{bot}}». Pregúntame qué funciones quiero añadir y guíame paso a paso.',
       templatesTitle: 'Empieza con una plantilla',
       browseTemplates: 'Ver todas las plantillas',
     },

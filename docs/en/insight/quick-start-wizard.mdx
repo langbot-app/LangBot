@@ -3,7 +3,7 @@ title: "Quick Start Wizard"
 description: "On your first visit, pick what the bot is for, then connect a platform and a model. LangBot sets reply rules and permissions for that use."
 ---
 
-The first time you open a workspace, LangBot starts the Quick Start wizard. You can open it again later from "Quick Start" in the sidebar. It has six steps: Scenario, Platform, Bot Setup, AI Engine, Setup and Done.
+The first time you open a workspace, LangBot starts the Quick Start wizard. You can open it again later from "Quick Start" in the sidebar. Preset scenarios have six steps, from choosing a scenario and connecting a platform to configuring the bot, its AI engine and the scenario settings, then finishing setup.
 
 ![The scenario step of the Quick Start wizard](/images/en/insight/wizard-scenarios.png)
 
@@ -17,9 +17,10 @@ Select a card to see its reply rules and permissions. LangBot then sets who the 
 | Character companion | Playing a character in private or group chats | Writes a prompt from the character you describe; in groups replies when @-mentioned, and optionally when a message starts with a nickname you choose; no plugins, MCP or sandbox, and cannot change LangBot |
 | Team assistant | Answering questions in team groups | Can use knowledge bases; in groups replies when @-mentioned; can be limited to chosen groups; can set reminders; cannot change LangBot |
 | Customer service | Answering customers about your business | Writes a prompt from your business name, supported topics and human contact; a knowledge base is recommended; uses knowledge retrieval only, no other tools; hides tool-call hints; cannot change LangBot |
-| Set it up myself | Choosing every setting yourself | Connects the platform and a model only and skips the Setup step |
+| Connect an external platform | You already have an agent | Choose a runner and enter its connection details, then connect a chat platform and verify a message. You can skip the built-in model and scenario settings. |
+| Explore on my own | You want to look around first | Select Next to open the workbench. You can reopen Quick Start from the sidebar. |
 
-When the workspace assistant is available, the scenario step also lets you hand the whole setup to it.
+For an agent already set up in Dify, n8n, Codex, Claude or another platform, choose “Connect an external platform” on the first screen. Available platforms depend on the runners installed or available to install in your workspace. Reloading before saving clears unsaved credentials.
 
 ## Connect the platform and verify a message
 
@@ -29,7 +30,7 @@ After saving and enabling your bot, follow the prompt to send a message. Once th
 
 ## Choose the AI engine
 
-With a LangBot account you can keep the default setup (LocalAgent with the recommended model). With a local account, choose "Use My Own Model", add a model provider and pick a model. Scenarios configure the built-in LocalAgent, so this step offers no external Agent when a scenario is selected. To connect an external Agent such as Dify, n8n or Coze, choose "Set it up myself".
+With a LangBot account you can keep the default setup (LocalAgent with the recommended model). With a local account, choose "Use My Own Model", add a model provider and pick a model.
 
 ## Setup
 
@@ -46,4 +47,4 @@ Applying the same scenario again replaces its earlier settings instead of adding
 
 ## After the wizard
 
-The Done step lists the settings that were applied. Try the bot in your real chat app, ask the [workspace assistant](/en/usage/workspace-assistant) to refine it, or start from a workflow in the template market. The workspace assistant uses the same scenarios, so you can simply ask it to "set this bot up for customer service".
+Try the bot in your chat app. If the [workspace assistant](/en/usage/workspace-assistant) is available, choose “Customize more features with the assistant” on the final screen. This opens the bot page with a draft request you can review and send. You can also start a workflow from the template market.

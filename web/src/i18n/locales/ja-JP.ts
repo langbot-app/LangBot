@@ -5607,7 +5607,7 @@ const jaJP = {
       rescanModels: 'モデルを再スキャン',
       moreFeaturesTitle: '既定の設定を使う',
       moreFeaturesDescription: '内蔵エージェントと推奨モデル',
-      runnerDescription: '外部 Agent の Runner を選択し、接続を設定します。',
+      runnerDescription: 'エージェントを設定したサービスを選んでください。',
       backToChoices: '選択肢に戻る',
       backToList: '一覧に戻る',
       createExternal: '作成して関連付ける',
@@ -5673,9 +5673,11 @@ const jaJP = {
       loadError: 'シナリオを読み込めませんでした。',
       chatPerson: '個人チャット',
       chatGroup: 'グループチャット',
-      customTitle: '自分で設定する',
-      customDescription:
-        'プラットフォームとモデルだけを接続し、返信範囲と権限は後で自分で設定します。',
+      externalTitle: '外部サービスと連携',
+      externalDescription:
+        'Dify、n8n、Codex、Claude などで設定済みのエージェントを接続します。',
+      exploreTitle: '自分で試す',
+      exploreDescription: 'ワークスペースを開き、後で設定します。',
       ownerHintTitle:
         '自分のアカウントからボットに個人メッセージを送ってください',
       setupTitle: '{{scenario}}を設定',
@@ -5713,14 +5715,10 @@ const jaJP = {
       },
     },
     onboarding: {
-      askButton: 'アシスタントに任せる',
-      setupRequest:
-        'LangBot を初めて使います。チャットボットを接続したいです。まずどのプラットフォームに接続し、何に使うのかを質問してから、ボットの作成と返信の設定を一歩ずつ手伝ってください。',
       nextTitle: '次にできること',
-      refineTitle: 'アシスタントとボットを仕上げる',
-      refineButton: 'アシスタントを開く',
+      refineTitle: 'アシスタントと機能を追加する',
       refineRequest:
-        'クイックスタートでこのボットを接続しました。設定を確認し、次に何を改善できるか（ペルソナのプロンプト、ナレッジベース、自動化ワークフローなど）を教えて、最初の一歩を手伝ってください。',
+        'ボット「{{bot}}」を接続しました。追加したい機能を聞いてから、設定方法を順に案内してください。',
       templatesTitle: 'テンプレートから始める',
       browseTemplates: 'すべてのテンプレート',
     },

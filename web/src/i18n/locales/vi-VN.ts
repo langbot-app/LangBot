@@ -5565,7 +5565,7 @@ const viVN = {
       rescanModels: 'Quét lại mô hình',
       moreFeaturesTitle: 'Dùng cấu hình mặc định',
       moreFeaturesDescription: 'Agent tích hợp và mô hình đề xuất',
-      runnerDescription: 'Chọn Runner cho Agent bên ngoài và cấu hình kết nối.',
+      runnerDescription: 'Chọn nền tảng bạn đã dùng để thiết lập tác nhân.',
       backToChoices: 'Quay lại các tùy chọn',
       backToList: 'Quay lại danh sách',
       createExternal: 'Tạo và liên kết',
@@ -5630,9 +5630,11 @@ const viVN = {
       loadError: 'Không tải được danh sách kịch bản.',
       chatPerson: 'Trò chuyện riêng',
       chatGroup: 'Trò chuyện nhóm',
-      customTitle: 'Tự thiết lập',
-      customDescription:
-        'Chỉ kết nối nền tảng và mô hình. Quy tắc trả lời và quyền hạn tự thiết lập sau.',
+      externalTitle: 'Kết nối nền tảng khác',
+      externalDescription:
+        'Dùng tác nhân đã thiết lập trên Dify, n8n, Codex, Claude hoặc nền tảng khác.',
+      exploreTitle: 'Tự khám phá',
+      exploreDescription: 'Đến không gian làm việc và thiết lập sau.',
       ownerHintTitle: 'Nhắn riêng cho bot từ tài khoản của chính bạn',
       setupTitle: 'Thiết lập {{scenario}}',
       optional: ' (không bắt buộc)',
@@ -5668,14 +5670,10 @@ const viVN = {
       },
     },
     onboarding: {
-      askButton: 'Thiết lập cùng trợ lý',
-      setupRequest:
-        'Tôi mới dùng LangBot và muốn kết nối một chatbot. Trước tiên hãy hỏi tôi muốn dùng nền tảng nào và bot dùng để làm gì, sau đó giúp tôi tạo bot và cấu hình trả lời từng bước.',
       nextTitle: 'Tiếp theo',
-      refineTitle: 'Hoàn thiện bot cùng trợ lý',
-      refineButton: 'Mở trợ lý',
+      refineTitle: 'Nhờ trợ lý tùy chỉnh thêm tính năng',
       refineRequest:
-        'Tôi vừa kết nối bot này qua bắt đầu nhanh. Hãy kiểm tra cấu hình, cho tôi biết nên cải thiện gì tiếp (ví dụ prompt nhân vật, cơ sở tri thức hoặc quy trình tự động) và giúp tôi làm bước đầu tiên.',
+        'Tôi vừa kết nối bot “{{bot}}”. Hãy hỏi tôi muốn thêm tính năng gì, sau đó hướng dẫn tôi từng bước.',
       templatesTitle: 'Bắt đầu từ mẫu',
       browseTemplates: 'Xem tất cả mẫu',
     },

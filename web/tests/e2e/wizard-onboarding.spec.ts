@@ -34,7 +34,7 @@ async function freshWorkspace(page: Page) {
   return endings;
 }
 
-test('the scenario step hands the setup to the workspace assistant', async ({
+test('the assistant helps customize the connected bot only after setup', async ({
   page,
 }) => {
   await installLangBotApiMocks(page, {
@@ -42,29 +42,23 @@ test('the scenario step hands the setup to the workspace assistant', async ({
     withAssistant: true,
   });
   const endings = await freshWorkspace(page);
-
   await page.goto('/wizard');
   await expect(
-    page.getByRole('heading', { name: 'What should your bot do?' }),
+    page.getByTestId('wizard-scenario-personal-agent'),
   ).toBeVisible();
-  const hint = page.getByTestId('wizard-assistant-hint');
-  await expect(hint).toBeVisible();
-  await hint.getByRole('button', { name: 'Set up with the assistant' }).click();
-
-  await expect(page).toHaveURL(/\/home\/bots$/);
-  expect(endings).toEqual(['skipped']);
-  const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
-  await expect(assistant.getByRole('textbox')).toHaveValue(
-    /^I'm new to LangBot and want to connect a chat bot\./,
-  );
-
-  // The request is handed over once, not on every visit.
+  await expect(page.getByTestId('wizard-assistant-hint')).toHaveCount(0);
+  await expect(page.getByTestId('wizard-next-assistant')).toHaveCount(0);
+  await scenarioDraft(page, 'companion', 5, endings);
   await page.reload();
-  await expect(
-    page
-      .getByRole('dialog', { name: 'Workspace assistant' })
-      .getByRole('textbox'),
-  ).not.toHaveValue(/I'm new to LangBot/);
+  await page.getByTestId('wizard-next-assistant').click();
+  await expect(page).toHaveURL(/\/home\/bots\?id=bot-1$/);
+  expect(endings).toEqual(['completed']);
+  const textbox = page
+    .getByRole('dialog', { name: 'Workspace assistant' })
+    .getByRole('textbox');
+  await expect(textbox).toHaveValue(/I just connected my bot .*bot-1/);
+  await page.reload();
+  await expect(textbox).not.toHaveValue(/I just connected my bot/);
 });
 
 test('the assistant shortcut stays hidden without a tool-calling model', async ({
@@ -74,7 +68,7 @@ test('the assistant shortcut stays hidden without a tool-calling model', async (
     authenticated: true,
     withAssistant: true,
   });
-  await freshWorkspace(page);
+  await scenarioDraft(page, 'companion', 5);
   await page.route('**/api/v1/provider/models/llm', async (route) => {
     await route.fulfill({
       contentType: 'application/json',
@@ -99,16 +93,22 @@ test('the assistant shortcut stays hidden without a tool-calling model', async (
   const models = page.waitForResponse('**/api/v1/provider/models/llm');
   await page.goto('/wizard');
   await expect(
-    page.getByRole('heading', { name: 'What should your bot do?' }),
+    page.getByRole('button', { name: 'Back to Workbench' }),
   ).toBeVisible();
   await models;
-  await expect(page.getByTestId('wizard-assistant-hint')).toHaveCount(0);
+  await expect(page.getByTestId('wizard-next-assistant')).toHaveCount(0);
 });
 
 /** Resume a scenario draft at ``step`` for the fixture bot and processor. */
-async function scenarioDraft(page: Page, scenario: string, step: number) {
+async function scenarioDraft(
+  page: Page,
+  scenario: string,
+  step: number,
+  endings: string[] = [],
+) {
   const saved: Record<string, unknown>[] = [];
   await page.route('**/api/v1/system/info', async (route) => {
+    if (endings.length) return route.fallback();
     await route.fulfill({
       contentType: 'application/json',
       body: ok({
@@ -139,27 +139,37 @@ async function scenarioDraft(page: Page, scenario: string, step: number) {
   return saved;
 }
 
-test('lists the scenarios and keeps a custom setup', async ({ page }) => {
+test('exploring opens the workbench without creating resources', async ({
+  page,
+}) => {
   await installLangBotApiMocks(page, { authenticated: true });
-  await freshWorkspace(page);
+  const endings = await freshWorkspace(page);
+  const created: string[] = [];
+  page.on('request', (r) => {
+    if (
+      r.method() === 'POST' &&
+      /\/(platform\/bots|pipelines|agents)$/.test(r.url())
+    )
+      created.push(r.url());
+  });
   await page.goto('/wizard');
   for (const id of [
     'personal-agent',
     'companion',
     'team-assistant',
     'customer-service',
-    'custom',
+    'external',
+    'explore',
   ])
     await expect(page.getByTestId(`wizard-scenario-${id}`)).toBeVisible();
+  await expect(page.getByTestId('wizard-scenario-custom')).toHaveCount(0);
   const next = page.getByRole('button', { name: 'Next' });
   await expect(next).toBeDisabled();
-  await page.getByTestId('wizard-scenario-custom').click();
+  await page.getByTestId('wizard-scenario-explore').click();
   await next.click();
-  await expect(
-    page.getByRole('heading', { name: 'Select a Platform' }),
-  ).toBeVisible();
-  // The custom setup has no scenario step in the stepper.
-  await expect(page.getByText('Setup', { exact: true })).toHaveCount(0);
+  await expect(page).toHaveURL(/\/home(\/.*)?$/);
+  expect(endings).toEqual(['skipped']);
+  expect(created).toEqual([]);
 });
 
 test('scenario presets offer only the built-in agent', async ({ page }) => {

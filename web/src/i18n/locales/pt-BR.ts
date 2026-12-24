@@ -5695,7 +5695,7 @@ const ptBR = {
       moreFeaturesTitle: 'Usar a configuração padrão',
       moreFeaturesDescription: 'Agente integrado e modelo recomendado',
       runnerDescription:
-        'Selecione um Runner para o agente externo e configure a conexão.',
+        'Escolha a plataforma onde você configurou seu agente.',
       backToChoices: 'Voltar às opções',
       backToList: 'Voltar à lista',
       createExternal: 'Criar e vincular',
@@ -5761,9 +5761,11 @@ const ptBR = {
       loadError: 'Não foi possível carregar os cenários.',
       chatPerson: 'Chat privado',
       chatGroup: 'Chat em grupo',
-      customTitle: 'Configurar eu mesmo',
-      customDescription:
-        'Conecte só a plataforma e um modelo. Defina depois as regras de resposta e as permissões.',
+      externalTitle: 'Conectar outra plataforma',
+      externalDescription:
+        'Use um agente já configurado no Dify, n8n, Codex, Claude ou em outra plataforma.',
+      exploreTitle: 'Explorar por conta própria',
+      exploreDescription: 'Ir ao painel e configurar depois.',
       ownerHintTitle:
         'Envie uma mensagem privada ao bot pela sua própria conta',
       setupTitle: 'Configurar {{scenario}}',
@@ -5803,14 +5805,10 @@ const ptBR = {
       },
     },
     onboarding: {
-      askButton: 'Configurar com o assistente',
-      setupRequest:
-        'É a primeira vez que uso o LangBot e quero conectar um bot de chat. Primeiro pergunte qual plataforma quero usar e para que serve o bot; depois me ajude passo a passo a criar o bot e configurar as respostas.',
       nextTitle: 'Próximos passos',
-      refineTitle: 'Aprimore seu bot com o assistente',
-      refineButton: 'Abrir o assistente',
+      refineTitle: 'Personalizar mais funções com o assistente',
       refineRequest:
-        'Acabei de conectar este bot pelo início rápido. Revise a configuração, diga o que posso melhorar (por exemplo, um prompt de persona, uma base de conhecimento ou um fluxo de trabalho automatizado) e me ajude com o primeiro passo.',
+        'Acabei de conectar o bot “{{bot}}”. Pergunte quais recursos quero adicionar e me ajude a configurar tudo passo a passo.',
       templatesTitle: 'Comece com um modelo',
       browseTemplates: 'Ver todos os modelos',
     },

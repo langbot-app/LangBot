@@ -8,7 +8,6 @@ import {
   Info,
   Loader2,
   ShieldAlert,
-  SlidersHorizontal,
 } from 'lucide-react';
 
 import { httpClient } from '@/app/infra/http';
@@ -48,8 +47,9 @@ import { BotProfileCard, ProfileCardPlaceholder } from './bot-profile';
 import { SCENARIO_TEXT } from './scenario-art';
 import { ScenarioAvatar } from './scenario-avatar';
 
-/** ``custom`` skips the scenario step: only the platform and the model are set up. */
-export const CUSTOM_SCENARIO = 'custom';
+// These are navigation choices, never server-side presets.
+export const EXTERNAL_SCENARIO = 'external';
+export const EXPLORE_SCENARIO = 'explore';
 
 export function useOnboardingScenarios() {
   const [scenarios, setScenarios] = useState<OnboardingScenario[] | null>(null);
@@ -90,8 +90,29 @@ export function StepScenario({
 }) {
   const { t } = useTranslation();
   const chosen = scenarios?.find((scenario) => scenario.id === selected);
+  const shortcuts = [
+    {
+      id: EXTERNAL_SCENARIO,
+      label: t('wizard.scenario.externalTitle'),
+      description: t('wizard.scenario.externalDescription'),
+    },
+    {
+      id: EXPLORE_SCENARIO,
+      label: t('wizard.scenario.exploreTitle'),
+      description: t('wizard.scenario.exploreDescription'),
+    },
+  ];
+  const options = [
+    ...(scenarios ?? []).map((scenario) => ({
+      id: scenario.id,
+      label: extractI18nObject(scenario.label),
+      description: extractI18nObject(scenario.description),
+    })),
+    ...shortcuts,
+  ];
+  const shortcut = shortcuts.find((item) => item.id === selected);
   return (
-    <div className="mx-auto flex min-h-full max-w-4xl flex-col items-center justify-center gap-4 py-3 sm:gap-5 sm:pb-14">
+    <div className="mx-auto flex min-h-full max-w-3xl flex-col items-center justify-center gap-3 py-2 sm:gap-5">
       <h2 className="mb-2 text-center text-2xl font-semibold tracking-tight sm:text-3xl">
         {t('wizard.scenario.title')}
       </h2>
@@ -113,49 +134,34 @@ export function StepScenario({
         aria-label={t('wizard.scenario.title')}
         variant="outline"
         spacing={3}
-        className="grid w-full grid-cols-2 items-stretch gap-3 sm:gap-4 md:grid-cols-4"
+        className="grid w-full grid-cols-2 items-stretch gap-3 sm:gap-4 sm:grid-cols-3"
       >
-        {scenarios === null
-          ? Array.from({ length: 4 }, (_, i) => (
-              <Skeleton key={i} className="h-36 rounded-2xl sm:h-52" />
-            ))
-          : scenarios.map((scenario) => {
-              const label = extractI18nObject(scenario.label);
-              const description = extractI18nObject(scenario.description);
-              return (
-                <ToggleGroupItem
-                  key={scenario.id}
-                  value={scenario.id}
-                  aria-label={label}
-                  aria-description={description}
-                  title={description}
-                  data-testid={`wizard-scenario-${scenario.id}`}
-                  className="group relative h-auto w-full flex-col justify-start gap-0 rounded-2xl border bg-card p-1.5 text-center whitespace-normal shadow-xs hover:border-blue-300 hover:bg-card hover:text-foreground data-[state=on]:border-[#2288ee] data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:ring-1 data-[state=on]:ring-[#2288ee] dark:data-[state=on]:bg-card"
-                >
-                  <ScenarioAvatar id={scenario.id} />
-                  <span className="flex flex-1 items-center px-1 pt-2.5 pb-1.5 text-[15px] font-semibold sm:pt-4 sm:pb-3 sm:text-base">
-                    {label}
-                  </span>
-                  <span
-                    aria-hidden
-                    className="absolute top-3 right-3 hidden size-5 items-center justify-center rounded-full bg-[#2288ee] text-white group-data-[state=on]:flex"
-                  >
-                    <Check className="size-3.5" strokeWidth={3} />
-                  </span>
-                </ToggleGroupItem>
-              );
-            })}
-        <ToggleGroupItem
-          value={CUSTOM_SCENARIO}
-          aria-label={t('wizard.scenario.customTitle')}
-          title={t('wizard.scenario.customDescription')}
-          data-testid="wizard-scenario-custom"
-          className="group col-span-full h-auto justify-self-center rounded-full border-transparent px-4 py-2 text-muted-foreground whitespace-normal shadow-none data-[state=on]:bg-blue-50 data-[state=on]:text-blue-600 dark:data-[state=on]:bg-blue-500/15 dark:data-[state=on]:text-blue-300"
-        >
-          <SlidersHorizontal className="size-4 group-data-[state=on]:hidden" />
-          <Check className="hidden size-4 group-data-[state=on]:block" />
-          {t('wizard.scenario.customTitle')}
-        </ToggleGroupItem>
+        {scenarios === null &&
+          Array.from({ length: 4 }, (_, i) => (
+            <Skeleton key={i} className="h-32 rounded-2xl sm:h-44" />
+          ))}
+        {options.map(({ id, label, description }) => (
+          <ToggleGroupItem
+            key={id}
+            value={id}
+            aria-label={label}
+            aria-description={description}
+            title={description}
+            data-testid={`wizard-scenario-${id}`}
+            className="group relative h-auto w-full flex-col justify-start gap-0 rounded-2xl border bg-card p-1.5 text-center whitespace-normal shadow-xs hover:border-blue-300 hover:bg-card hover:text-foreground data-[state=on]:border-[#2288ee] data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:ring-1 data-[state=on]:ring-[#2288ee] dark:data-[state=on]:bg-card"
+          >
+            <ScenarioAvatar id={id} />
+            <span className="flex flex-1 items-center px-1 pt-2 pb-1 text-sm font-semibold sm:pt-3 sm:pb-2 sm:text-base">
+              {label}
+            </span>
+            <span
+              aria-hidden
+              className="absolute top-3 right-3 hidden size-5 items-center justify-center rounded-full bg-[#2288ee] text-white group-data-[state=on]:flex"
+            >
+              <Check className="size-3.5" strokeWidth={3} />
+            </span>
+          </ToggleGroupItem>
+        ))}
       </ToggleGroup>
 
       <div
@@ -176,10 +182,8 @@ export function StepScenario({
               {extractI18nObject(highlight)}
             </span>
           ))
-        ) : selected === CUSTOM_SCENARIO ? (
-          <span className="text-center">
-            {t('wizard.scenario.customDescription')}
-          </span>
+        ) : shortcut ? (
+          <span className="text-center">{shortcut.description}</span>
         ) : null}
       </div>
       {children}

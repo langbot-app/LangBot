@@ -173,7 +173,7 @@ test.describe('wizard and QR platform regressions', () => {
     await page.goto('/wizard');
     const personal = page.getByTestId('wizard-scenario-personal-agent');
     await expect(personal).toBeInViewport();
-    await expect(page.getByTestId('wizard-scenario-custom')).toBeInViewport();
+    await expect(page.getByTestId('wizard-scenario-explore')).toBeInViewport();
     await personal.press('Space');
     await expect(page.getByTestId('wizard-scenario-highlights')).toContainText(
       'Only the owner',
@@ -641,7 +641,7 @@ test.describe('wizard and QR platform regressions', () => {
   });
 
   for (const accountType of ['local', 'space'] as const) {
-    test(`creates only a message pipeline after message verification and valid Runner configuration for ${accountType}`, async ({
+    test(`configures an external runner before enabling the bot and verifying a message for ${accountType}`, async ({
       page,
     }) => {
       await installLangBotApiMocks(page, {
@@ -760,10 +760,78 @@ test.describe('wizard and QR platform regressions', () => {
         });
       });
 
+      let draft: Record<string, unknown> | null = null;
+      await page.route('**/api/v1/system/wizard/progress', async (route) => {
+        draft = route.request().postDataJSON();
+        await route.fulfill({ contentType: 'application/json', body: ok({}) });
+      });
+      await page.route('**/api/v1/system/info', (route) =>
+        route.fulfill({
+          contentType: 'application/json',
+          body: ok({
+            version: 'frontend-smoke',
+            edition: 'community',
+            wizard_status: 'none',
+            cloud_service_url: 'https://space.langbot.app',
+            enable_marketplace: true,
+            wizard_progress: draft,
+          }),
+        }),
+      );
+      const unexpected: string[] = [];
+      page.on('request', (r) => {
+        if (
+          /recommended-model|onboarding\/scenarios\/.*\/(apply|preview)|plugins\/install\/marketplace/.test(
+            r.url(),
+          )
+        )
+          unexpected.push(r.url());
+      });
       await page.goto('/wizard');
-      await chooseWizardScenario(page);
+      await page.getByTestId('wizard-scenario-external').click();
+      const next = page.getByRole('button', { name: 'Next', exact: true });
+      await next.click();
+      await expect(
+        page.getByText('Use the default setup', { exact: true }),
+      ).toHaveCount(0);
+      await expect(next).toBeDisabled();
+      await page
+        .locator('[data-slot="card"]')
+        .filter({ has: page.getByText('External Runner', { exact: true }) })
+        .getByRole('button', { name: 'Use This Runner' })
+        .click();
+
+      await expect(next).toBeDisabled();
+      const key = page.locator('input[name="api-key"]');
+      await key.fill('app-real-api-key');
+      await next.click();
+      await expect
+        .poll(() => draft)
+        .toMatchObject({
+          step: 1,
+          selected_scenario: 'external',
+          selected_runner: 'external-runner',
+        });
+      expect(JSON.stringify(draft)).not.toContain('app-real-api-key');
+      if (accountType === 'local') {
+        // Back navigation keeps the in-memory form. Reload requires re-entering unsaved secrets.
+        await page.getByRole('button', { name: 'Previous' }).click();
+        await expect(key).toHaveValue('app-real-api-key');
+        await next.click();
+        await expect.poll(() => draft).toMatchObject({ step: 1 });
+        await page.reload();
+        await expect(key).not.toHaveValue('app-real-api-key');
+        await expect(next).toBeDisabled();
+        await key.fill('app-real-api-key');
+        await next.click();
+      }
       await page.getByText('Playwright Adapter', { exact: true }).click();
       await page.getByRole('button', { name: 'Confirm, Create Bot' }).click();
+      const bindingRequest = page.waitForRequest(
+        (request) =>
+          request.method() === 'PUT' &&
+          new URL(request.url()).pathname === '/api/v1/pipelines/pipeline-1',
+      );
       await page.getByRole('button', { name: 'Save & Enable Bot' }).click();
       await expect(page.getByRole('button', { name: 'Next' })).toBeDisabled();
       await expect(
@@ -776,42 +844,31 @@ test.describe('wizard and QR platform regressions', () => {
       await expect(
         page.getByRole('button', { name: 'Next', exact: true }),
       ).toBeEnabled();
-      const localWarning = page.getByText(
-        'Your bot may not reply without a LangBot Account. You can add your own model in the next step.',
-        { exact: true },
-      );
-      if (accountType === 'local') await expect(localWarning).toBeVisible();
-      else await expect(localWarning).toHaveCount(0);
-      await page.getByRole('button', { name: 'Next' }).click();
-      await expect(
-        page.getByText('Use the default setup', { exact: true }),
-      ).toBeVisible();
-      await page
-        .getByText('Connect an External Agent', { exact: true })
-        .click();
-      await page
-        .locator('[data-slot="card"]')
-        .filter({ has: page.getByText('External Runner', { exact: true }) })
-        .getByRole('button', { name: 'Use This Runner' })
-        .click();
-
-      const deployButton = page.getByRole('button', {
-        name: 'Create & Deploy',
-      });
-      await expect(deployButton).toBeDisabled();
-      await page.getByRole('textbox').fill('app-real-api-key');
-      await expect(deployButton).toBeEnabled();
-      const bindingRequest = page.waitForRequest(
-        (request) =>
-          request.method() === 'PUT' &&
-          new URL(request.url()).pathname === '/api/v1/pipelines/pipeline-1',
-      );
-      await deployButton.click();
       const body = (await bindingRequest).postDataJSON();
       expect(body.config.ai.runner.id).toBe('external-runner');
       expect(body.config.ai.runner_config['external-runner']['api-key']).toBe(
         'app-real-api-key',
       );
+      await expect(
+        page.getByText(/Your bot may not reply without/),
+      ).toHaveCount(0);
+      await expect
+        .poll(() => draft)
+        .toMatchObject({
+          step: 2,
+          bot_saved: true,
+          message_received: true,
+          selected_runner: 'external-runner',
+        });
+      if (accountType === 'space') {
+        await page.reload();
+        await expect(
+          page.getByRole('button', { name: 'Re-save Configuration' }),
+        ).toBeVisible();
+        await expect(next).toBeEnabled();
+      }
+      await next.click();
+      expect(unexpected).toEqual([]);
       await expect(
         page.getByRole('button', { name: 'Back to Workbench' }),
       ).toBeVisible();

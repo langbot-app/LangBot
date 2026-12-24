@@ -74,6 +74,7 @@ import {
 import {
   LOCAL_AGENT_RUNNER_ID,
   configureLocalAgentPrimaryModel,
+  configureExternalRunner,
   ensureHttpBotSigningSecret,
   isRequiredRunnerConfigComplete,
   isWebhookModeEnabled,
@@ -83,7 +84,6 @@ import OwnModelSetup, {
   type OwnModelSelection,
 } from '@/app/wizard/components/OwnModelSetup';
 import {
-  AssistantSetupHint,
   WizardNextSteps,
   useAssistantReady,
 } from '@/app/wizard/components/onboarding';
@@ -91,7 +91,8 @@ import { OwnerArt } from '@/app/wizard/components/scenario-art';
 import { leaveWizard } from '@/app/wizard/leave';
 import { BotProfileCard } from '@/app/wizard/components/bot-profile';
 import {
-  CUSTOM_SCENARIO,
+  EXTERNAL_SCENARIO,
+  EXPLORE_SCENARIO,
   ScenarioSummaryList,
   StepScenario,
   StepScenarioSetup,
@@ -158,7 +159,10 @@ import {
 // Types
 // ---------------------------------------------------------------------------
 
-/** Step indexes; ``setup`` is skipped for the custom scenario. */
+// Keep the old model-only path resumable without offering it to new users.
+const CUSTOM_SCENARIO = 'custom';
+
+/** Persisted IDs, independent of the order in which steps appear. */
 const STEP = {
   scenario: 0,
   platform: 1,
@@ -185,7 +189,7 @@ export default function WizardPage() {
 
   // ---- Wizard state ----
   const [currentStep, setCurrentStep] = useState(0);
-  const [aiChoice, setAiChoice] = useState<AIChoice>('more-features');
+  const [modelChoice, setModelChoice] = useState<AIChoice>('more-features');
   const [ownModelSelection, setOwnModelSelection] =
     useState<OwnModelSelection | null>(null);
   const [preparingDefault, setPreparingDefault] = useState(false);
@@ -258,8 +262,39 @@ export default function WizardPage() {
     () => scenarios?.find((item) => item.id === selectedScenario) ?? null,
     [scenarios, selectedScenario],
   );
+  const external = selectedScenario === EXTERNAL_SCENARIO;
+  const exploring = selectedScenario === EXPLORE_SCENARIO;
+  const aiChoice = external ? 'external' : modelChoice;
   const usesScenario =
-    selectedScenario !== null && selectedScenario !== CUSTOM_SCENARIO;
+    !external &&
+    !exploring &&
+    selectedScenario !== null &&
+    selectedScenario !== CUSTOM_SCENARIO;
+  const startStep = { step: STEP.scenario, label: t('wizard.step.scenario') };
+  const botSteps = [
+    { step: STEP.platform, label: t('wizard.step.platform') },
+    { step: STEP.botConfig, label: t('wizard.step.botConfig') },
+  ];
+  const doneStep = { step: STEP.done, label: t('wizard.step.done') };
+  const stepItems = exploring
+    ? [startStep]
+    : external
+      ? [
+          startStep,
+          { step: STEP.aiEngine, label: t('wizard.scenario.externalTitle') },
+          ...botSteps,
+          doneStep,
+        ]
+      : [
+          startStep,
+          ...botSteps,
+          { step: STEP.aiEngine, label: t('wizard.step.aiEngine') },
+          ...(selectedScenario === CUSTOM_SCENARIO
+            ? []
+            : [{ step: STEP.setup, label: t('wizard.step.setup') }]),
+          doneStep,
+        ];
+  const position = stepItems.findIndex(({ step }) => step === currentStep);
 
   const loadRunnerCatalog = useCallback(async () => {
     setIsRunnerCatalogLoading(true);
@@ -396,11 +431,34 @@ export default function WizardPage() {
         // Drafts without a flow come from the platform-first wizard: no
         // scenario step, and every later step sat one index lower.
         const scenarioFlow = progress?.flow === 'scenarios';
+        const externalDraft =
+          scenarioFlow && progress?.selected_scenario === EXTERNAL_SCENARIO;
+        // Credentials belong to the pipeline, never to the wizard progress.
+        const draftRunner =
+          externalDraft &&
+          aiTab?.stages.find(
+            (stage) =>
+              stage.name === progress?.selected_runner &&
+              stage.name !== LOCAL_AGENT_RUNNER_ID,
+          );
+        if (draftRunner) {
+          setSelectedRunner(draftRunner.name);
+          setRunnerConfig(
+            withNewChatRunnerDefaults(
+              getDefaultValues(draftRunner.config),
+              draftRunner.config,
+            ),
+          );
+        }
         if (progress && scenarioFlow && !progress.created_bot_uuid) {
           if (progress.selected_scenario) {
             setSelectedScenario(progress.selected_scenario);
             setScenarioAnswers(progress.scenario_answers ?? EMPTY_ANSWERS);
-            setCurrentStep(Math.min(progress.step, STEP.platform));
+            setCurrentStep(
+              externalDraft && progress.step !== STEP.scenario
+                ? STEP.aiEngine
+                : Math.min(progress.step, STEP.platform),
+            );
           }
         }
         if (progress && progress.created_bot_uuid) {
@@ -481,6 +539,12 @@ export default function WizardPage() {
                 !!aiTab?.stages.some((stage) => stage.name === id) &&
                 (id !== LOCAL_AGENT_RUNNER_ID ||
                   !!ai?.runner_config?.[id]?.model?.primary);
+              if (externalDraft) {
+                pipelineReady =
+                  !!draftRunner && draftRunner.name === id && pipelineReady;
+                if (pipelineReady && id && !cancelled)
+                  setRunnerConfig(ai?.runner_config?.[id] ?? {});
+              }
             }
             if (cancelled) return;
             setBotSaved(
@@ -489,7 +553,7 @@ export default function WizardPage() {
                 (progress.bot_saved ?? false),
             );
             setMessageReceived(progress.message_received ?? false);
-            setSelectedRunner(progress.selected_runner);
+            if (!externalDraft) setSelectedRunner(progress.selected_runner);
 
             // Restore bot name from fetched bot data
             setBotName(botData.bot.name);
@@ -505,9 +569,13 @@ export default function WizardPage() {
 
             // Later steps are resumable so a refresh cannot create a duplicate processor.
             setCurrentStep(
-              pipelineReady
-                ? Math.min(restoredStep, STEP.done)
-                : STEP.botConfig,
+              restoredStep === STEP.scenario
+                ? STEP.scenario
+                : pipelineReady
+                  ? Math.min(restoredStep, STEP.done)
+                  : externalDraft
+                    ? STEP.aiEngine
+                    : STEP.botConfig,
             );
           } catch {
             // Clear stale or unsupported progress without modifying its resources.
@@ -715,7 +783,8 @@ export default function WizardPage() {
   );
 
   useEffect(() => {
-    if (isLoading) return;
+    if (isLoading || currentStep !== STEP.aiEngine || aiChoice !== 'external')
+      return;
     const pending = readPendingRunnerInstall(WIZARD_RUNNER_INSTALL_SCOPE);
     if (!pending) return;
 
@@ -762,6 +831,8 @@ export default function WizardPage() {
     };
   }, [
     handleSelectRunner,
+    currentStep,
+    aiChoice,
     isLoading,
     updateRunnerInstallProgress,
     finishRunnerProgress,
@@ -774,8 +845,9 @@ export default function WizardPage() {
     switch (currentStep) {
       case STEP.scenario:
         return (
-          selectedScenario === CUSTOM_SCENARIO ||
-          (selectedScenario !== null && scenario !== null)
+          selectedScenario === EXTERNAL_SCENARIO ||
+          selectedScenario === EXPLORE_SCENARIO ||
+          scenario !== null
         );
       case STEP.platform:
         return selectedAdapter !== null;
@@ -784,7 +856,11 @@ export default function WizardPage() {
       case STEP.aiEngine:
         if (aiChoice === 'own-model') return ownModelSelection !== null;
         if (aiChoice === 'external')
-          return selectedRunner !== null && isRunnerConfigComplete;
+          return (
+            selectedRunner !== null &&
+            isRunnerConfigComplete &&
+            !installingRunnerPluginId
+          );
         return createdPipelineUuid !== null;
       case STEP.setup:
         return (
@@ -812,25 +888,27 @@ export default function WizardPage() {
     messageReceived,
     selectedRunner,
     isRunnerConfigComplete,
+    installingRunnerPluginId,
   ]);
 
-  const goNext = useCallback(() => {
-    if (currentStep < STEP.done && canProceed()) {
-      const nextStep = currentStep + 1;
-      setCurrentStep(nextStep);
-      saveProgress({ step: nextStep });
-    }
-  }, [currentStep, canProceed, saveProgress]);
+  function goNext() {
+    const next = stepItems[position + 1];
+    if (!next || !canProceed()) return;
+    // Revisit the enable step after editing the external connection.
+    const reconfigure = external && currentStep === STEP.aiEngine;
+    if (reconfigure) setBotSaved(false);
+    setCurrentStep(next.step);
+    saveProgress({ step: next.step, ...(reconfigure && { bot_saved: false }) });
+  }
 
-  const goPrev = useCallback(() => {
-    if (currentStep > STEP.scenario) {
-      const prevStep = currentStep - 1;
-      setCurrentStep(prevStep);
-      saveProgress({ step: prevStep });
-    }
-  }, [currentStep, saveProgress]);
+  function goPrev() {
+    const prev = stepItems[position - 1];
+    if (!prev) return;
+    setCurrentStep(prev.step);
+    saveProgress({ step: prev.step });
+  }
 
-  // ---- Create Bot (Step 0) ----
+  // ---- Create Bot ----
   // Creates a disabled bot using the adapter label as name.
 
   const handleCreateBot = useCallback(async () => {
@@ -892,6 +970,8 @@ export default function WizardPage() {
       setAdapterConfig(
         (resp.bot.adapter_config ?? initialConfig) as Record<string, unknown>,
       );
+      setBotSaved(false);
+      setMessageReceived(false);
       setCreatedBotUuid(resp.uuid);
       setCreatedPipelineUuid(botDraft.current.pipelineUuid);
 
@@ -919,7 +999,7 @@ export default function WizardPage() {
         created_pipeline_uuid: botDraft.current.pipelineUuid,
         bot_saved: false,
         message_received: false,
-        selected_runner: null,
+        selected_runner: external ? selectedRunner : null,
       });
     } catch (err) {
       const apiErr = err as { msg?: string };
@@ -930,14 +1010,26 @@ export default function WizardPage() {
       botOperationPending.current = false;
       setIsCreatingBot(false);
     }
-  }, [selectedAdapter, adapters, createdBotUuid, t, saveProgress]);
+  }, [
+    selectedAdapter,
+    adapters,
+    createdBotUuid,
+    external,
+    selectedRunner,
+    t,
+    saveProgress,
+  ]);
 
-  // ---- Save Bot Config & Enable (Step 1) ----
+  // ---- Save Bot Config & Enable ----
   // Updates the bot's adapter config and enables it.
 
   const handleSaveBot = useCallback(async () => {
     if (!createdBotUuid || !selectedAdapter || botOperationPending.current)
       return;
+    if (external && (!selectedRunner || !isRunnerConfigComplete)) {
+      setCurrentStep(STEP.aiEngine);
+      return;
+    }
     botOperationPending.current = true;
     setIsSavingBot(true);
     setBotSaved(false);
@@ -951,46 +1043,6 @@ export default function WizardPage() {
       );
       setAdapterConfig(configToSave);
 
-      setDefaultPreparationProgress(0);
-      setPreparingDefault(true);
-      const onDefaultInstallProgress = (task: AsyncTask) => {
-        const progress = asyncTaskToPluginInstallTask(task);
-        // Reserve the final 10% for registration, model setup and bot binding.
-        setDefaultPreparationProgress(
-          Math.min(90, Math.round(progress.overallProgress * 0.9)),
-        );
-      };
-      const metadata = await httpClient.getGeneralPipelineMetadata();
-      let configTab = metadata.configs.find((tab) => tab.name === 'ai');
-      if (
-        !configTab?.stages.some((stage) => stage.name === LOCAL_AGENT_RUNNER_ID)
-      ) {
-        const scope = 'wizard-default';
-        const pending = readPendingRunnerInstall(scope);
-        const installed = pending
-          ? await resumePendingRunnerInstall(scope, onDefaultInstallProgress)
-          : await installMarketplaceRunner(
-              (
-                await (
-                  await getCloudServiceClient()
-                ).getPluginDetail('langbot-team', 'LocalAgent')
-              ).plugin,
-              {
-                scope,
-                autoConfirmPermissions: true,
-                onProgress: onDefaultInstallProgress,
-              },
-            );
-        configTab = installed?.configTab;
-      }
-      const localStage = configTab?.stages.find(
-        (stage) => stage.name === LOCAL_AGENT_RUNNER_ID,
-      );
-      if (!localStage)
-        throw new Error(t('wizard.aiEngine.defaultRunnerUnavailable'));
-      setAiConfigTab(configTab ?? null);
-      setDefaultPreparationProgress(92);
-
       if (!previewPipelineUuid) {
         const pipelineResp = await httpClient.createPipeline({
           name: `${botName} ${t('agents.pipelineType')}`,
@@ -1003,40 +1055,88 @@ export default function WizardPage() {
 
       const { pipeline } = await httpClient.getPipeline(previewPipelineUuid);
       const config = pipeline.config as unknown as Record<string, unknown>;
-      const ai = (config.ai ?? {}) as Record<string, unknown>;
-      const configs = (ai.runner_config ?? {}) as Record<
-        string,
-        Record<string, unknown>
-      >;
-      const localConfig = {
-        ...withNewChatRunnerDefaults(
-          getDefaultValues(localStage.config),
-          localStage.config,
-        ),
-        ...configs[LOCAL_AGENT_RUNNER_ID],
-      };
-      const model = localConfig.model as { primary?: string } | undefined;
-      const modelUuid =
-        model?.primary || (await httpClient.getWizardRecommendedModel()).uuid;
-      if (!modelUuid)
-        throw new Error(t('wizard.aiEngine.defaultModelUnavailable'));
-      setDefaultPreparationProgress(96);
-      await httpClient.updatePipeline(previewPipelineUuid, {
-        config: configureLocalAgentPrimaryModel(
-          {
-            ...config,
-            ai: {
-              ...ai,
-              runner_config: {
-                ...configs,
-                [LOCAL_AGENT_RUNNER_ID]: localConfig,
+      if (external && selectedRunner) {
+        await httpClient.updatePipeline(previewPipelineUuid, {
+          config: configureExternalRunner(config, selectedRunner, runnerConfig),
+        });
+      } else {
+        setDefaultPreparationProgress(0);
+        setPreparingDefault(true);
+        const onDefaultInstallProgress = (task: AsyncTask) => {
+          const progress = asyncTaskToPluginInstallTask(task);
+          // Reserve the final 10% for registration, model setup and bot binding.
+          setDefaultPreparationProgress(
+            Math.min(90, Math.round(progress.overallProgress * 0.9)),
+          );
+        };
+        const metadata = await httpClient.getGeneralPipelineMetadata();
+        let configTab = metadata.configs.find((tab) => tab.name === 'ai');
+        if (
+          !configTab?.stages.some(
+            (stage) => stage.name === LOCAL_AGENT_RUNNER_ID,
+          )
+        ) {
+          const scope = 'wizard-default';
+          const pending = readPendingRunnerInstall(scope);
+          const installed = pending
+            ? await resumePendingRunnerInstall(scope, onDefaultInstallProgress)
+            : await installMarketplaceRunner(
+                (
+                  await (
+                    await getCloudServiceClient()
+                  ).getPluginDetail('langbot-team', 'LocalAgent')
+                ).plugin,
+                {
+                  scope,
+                  autoConfirmPermissions: true,
+                  onProgress: onDefaultInstallProgress,
+                },
+              );
+          configTab = installed?.configTab;
+        }
+        const localStage = configTab?.stages.find(
+          (stage) => stage.name === LOCAL_AGENT_RUNNER_ID,
+        );
+        if (!localStage)
+          throw new Error(t('wizard.aiEngine.defaultRunnerUnavailable'));
+        setAiConfigTab(configTab ?? null);
+        setDefaultPreparationProgress(92);
+
+        const ai = (config.ai ?? {}) as Record<string, unknown>;
+        const configs = (ai.runner_config ?? {}) as Record<
+          string,
+          Record<string, unknown>
+        >;
+        const localConfig = {
+          ...withNewChatRunnerDefaults(
+            getDefaultValues(localStage.config),
+            localStage.config,
+          ),
+          ...configs[LOCAL_AGENT_RUNNER_ID],
+        };
+        const model = localConfig.model as { primary?: string } | undefined;
+        const modelUuid =
+          model?.primary || (await httpClient.getWizardRecommendedModel()).uuid;
+        if (!modelUuid)
+          throw new Error(t('wizard.aiEngine.defaultModelUnavailable'));
+        setDefaultPreparationProgress(96);
+        await httpClient.updatePipeline(previewPipelineUuid, {
+          config: configureLocalAgentPrimaryModel(
+            {
+              ...config,
+              ai: {
+                ...ai,
+                runner_config: {
+                  ...configs,
+                  [LOCAL_AGENT_RUNNER_ID]: localConfig,
+                },
               },
             },
-          },
-          modelUuid,
-        ),
-      });
-      setDefaultPreparationProgress(98);
+            modelUuid,
+          ),
+        });
+        setDefaultPreparationProgress(98);
+      }
 
       const botUpdate: Partial<Bot> = {
         name: botName,
@@ -1109,6 +1209,10 @@ export default function WizardPage() {
     botDescription,
     adapterConfig,
     createdPipelineUuid,
+    external,
+    selectedRunner,
+    runnerConfig,
+    isRunnerConfigComplete,
     t,
     saveProgress,
   ]);
@@ -1119,7 +1223,7 @@ export default function WizardPage() {
     saveProgress({ step: STEP.botConfig, message_received: true });
   }, [messageReceived, saveProgress]);
 
-  // ---- Create Pipeline & Link (Step 2 finish) ----
+  // ---- Apply a model choice to the connected pipeline ----
 
   const handleFinish = useCallback(async () => {
     if (!createdBotUuid || !createdPipelineUuid || !canProceed()) return;
@@ -1144,21 +1248,11 @@ export default function WizardPage() {
           createdModelUuid = model.uuid;
           updatedConfig = configureLocalAgentPrimaryModel(config, model.uuid);
         } else if (aiChoice === 'external' && selectedRunner) {
-          const ai = (config.ai ?? {}) as Record<string, unknown>;
-          updatedConfig = {
-            ...config,
-            ai: {
-              ...ai,
-              runner: {
-                ...(ai.runner as Record<string, unknown>),
-                id: selectedRunner,
-              },
-              runner_config: {
-                ...(ai.runner_config as Record<string, unknown>),
-                [selectedRunner]: runnerConfig,
-              },
-            },
-          };
+          updatedConfig = configureExternalRunner(
+            config,
+            selectedRunner,
+            runnerConfig,
+          );
         } else {
           return;
         }
@@ -1208,12 +1302,19 @@ export default function WizardPage() {
       setScenarioPreview({ status: 'incomplete' });
       setDangerAcknowledged(false);
       setAppliedScenario(null);
-      // Presets configure the built-in agent, so an external Runner no longer fits.
-      if (id !== CUSTOM_SCENARIO && aiChoice === 'external')
-        setAiChoice('more-features');
-      saveProgress({ selected_scenario: id, scenario_answers: EMPTY_ANSWERS });
+      const switchEngine = external !== (id === EXTERNAL_SCENARIO);
+      if (switchEngine) setBotSaved(false);
+      setModelChoice('more-features');
+      setSelectedRunner(null);
+      setRunnerConfig({});
+      saveProgress({
+        selected_scenario: id,
+        scenario_answers: EMPTY_ANSWERS,
+        selected_runner: null,
+        ...(switchEngine && { bot_saved: false }),
+      });
     },
-    [selectedScenario, aiChoice, saveProgress],
+    [selectedScenario, external, saveProgress],
   );
 
   const handleScenarioAnswersChange = useCallback(
@@ -1285,21 +1386,6 @@ export default function WizardPage() {
     navigate('/home');
   }, [navigate, t]);
 
-  // ---- Hand the setup to the workspace assistant instead ----
-  const assistantReady = useAssistantReady();
-  const handleAskAssistantSetup = useCallback(async () => {
-    setIsSkipping(true);
-    try {
-      await leaveWizard('skipped');
-    } catch {
-      toast.error(t('wizard.skipSaveError'));
-      setIsSkipping(false);
-      return;
-    }
-    queueAssistantRequest(t('wizard.onboarding.setupRequest'));
-    navigate('/home/bots');
-  }, [navigate, t]);
-
   // ---- Render ----
 
   if (isLoading) {
@@ -1313,23 +1399,11 @@ export default function WizardPage() {
     );
   }
 
-  const stepItems = [
-    { step: STEP.scenario, label: t('wizard.step.scenario') },
-    { step: STEP.platform, label: t('wizard.step.platform') },
-    { step: STEP.botConfig, label: t('wizard.step.botConfig') },
-    { step: STEP.aiEngine, label: t('wizard.step.aiEngine') },
-    ...(selectedScenario === CUSTOM_SCENARIO
-      ? []
-      : [{ step: STEP.setup, label: t('wizard.step.setup') }]),
-    { step: STEP.done, label: t('wizard.step.done') },
-  ];
-
   const platform = adapters.find((item) => item.name === selectedAdapter);
   const platformDocs = getAdapterDocUrl(
     platform?.spec.help_links,
     i18n.language,
   );
-  const position = stepItems.findIndex(({ step }) => step === currentStep);
 
   return (
     <div
@@ -1353,15 +1427,13 @@ export default function WizardPage() {
         >
           <span className="font-medium">{stepItems[position]?.label}</span>
           <span className="flex gap-1">
-            {stepItems.map(({ step, label }) => (
+            {stepItems.map(({ step, label }, index) => (
               <span
                 key={step}
                 title={label}
                 className={cn(
                   'h-1 w-5 rounded-full transition-colors sm:w-8',
-                  step <= currentStep
-                    ? 'bg-[#2288ee]'
-                    : 'bg-muted-foreground/20',
+                  index <= position ? 'bg-[#2288ee]' : 'bg-muted-foreground/20',
                 )}
               />
             ))}
@@ -1405,23 +1477,15 @@ export default function WizardPage() {
             selected={selectedScenario}
             onSelect={handleSelectScenario}
           >
-            <div className="flex w-full flex-col items-center gap-3">
-              <Button
-                size="lg"
-                className="h-11 w-full max-w-60 rounded-xl"
-                onClick={goNext}
-                disabled={!canProceed()}
-              >
-                {t('wizard.next')}
-                <ArrowRight className="size-4" />
-              </Button>
-              {assistantReady && !createdBotUuid && (
-                <AssistantSetupHint
-                  busy={isSkipping}
-                  onAsk={() => void handleAskAssistantSetup()}
-                />
-              )}
-            </div>
+            <Button
+              size="lg"
+              className="h-11 w-full max-w-60 rounded-xl"
+              onClick={exploring ? handleSkipConfirm : goNext}
+              disabled={isSkipping || !canProceed()}
+            >
+              {t('wizard.next')}
+              <ArrowRight className="size-4" />
+            </Button>
           </StepScenario>
         )}
         {currentStep === STEP.platform && (
@@ -1433,6 +1497,7 @@ export default function WizardPage() {
         )}
         {currentStep === STEP.botConfig && (
           <StepBotConfig
+            external={external}
             ownerBinding={!!scenario?.requires.owner_binding}
             adapterConfigItems={selectedAdapterConfig}
             adapterConfigValues={adapterConfig}
@@ -1454,9 +1519,9 @@ export default function WizardPage() {
         )}
         {currentStep === STEP.aiEngine && (
           <StepAIEngine
-            allowExternal={!usesScenario}
+            allowExternal={selectedScenario === CUSTOM_SCENARIO}
             choice={aiChoice}
-            onChoiceChange={setAiChoice}
+            onChoiceChange={setModelChoice}
             onOwnModelSelectionChange={setOwnModelSelection}
             runnerOptions={runnerOptions.filter(
               (runner) => runner.name !== LOCAL_AGENT_RUNNER_ID,
@@ -1514,7 +1579,6 @@ export default function WizardPage() {
         {currentStep === STEP.done && (
           <StepDone
             botUuid={createdBotUuid}
-            assistantReady={assistantReady}
             scenario={usesScenario ? scenario : null}
             applied={appliedScenario}
             scenarioAnswers={scenarioAnswers}
@@ -1542,7 +1606,11 @@ export default function WizardPage() {
             variant="ghost"
             onClick={goPrev}
             disabled={
-              isSavingBot || isSubmitting || isCreatingBot || isApplyingScenario
+              isSavingBot ||
+              isSubmitting ||
+              isCreatingBot ||
+              isApplyingScenario ||
+              !!installingRunnerPluginId
             }
           >
             <ArrowLeft className="size-4" />
@@ -1593,7 +1661,7 @@ export default function WizardPage() {
               {t('wizard.confirmCreateBot')}
               <ArrowRight className="w-4 h-4 ml-1.5" />
             </Button>
-          ) : currentStep === STEP.botConfig ? (
+          ) : currentStep === STEP.botConfig || external ? (
             <Button onClick={goNext} disabled={!canProceed()}>
               {t('wizard.next')}
               <ArrowRight className="w-4 h-4 ml-1.5" />
@@ -1903,6 +1971,7 @@ function PageBotFloatingWidget({
 }
 
 function StepBotConfig({
+  external,
   ownerBinding,
   adapterConfigItems,
   adapterConfigValues,
@@ -1921,6 +1990,7 @@ function StepBotConfig({
   webhookUrl,
   extraWebhookUrl,
 }: {
+  external: boolean;
   ownerBinding: boolean;
   adapterConfigItems: IDynamicFormItemSchema[];
   adapterConfigValues: Record<string, unknown>;
@@ -2185,7 +2255,7 @@ function StepBotConfig({
                 {t('wizard.botConfig.checkSettings')}
               </p>
             )}
-            {verified && userInfo?.account_type !== 'space' && (
+            {verified && !external && userInfo?.account_type !== 'space' && (
               <div className="flex gap-2 rounded-lg bg-amber-500/10 p-3 text-xs leading-relaxed text-amber-800 dark:text-amber-200">
                 <AlertTriangle className="mt-0.5 size-4 shrink-0" />
                 <p>
@@ -2278,7 +2348,7 @@ function StepBotConfig({
                 </span>
               </Button>
 
-              {!botSaved && (
+              {!botSaved && !external && (
                 <p className="text-center text-xs leading-relaxed text-muted-foreground">
                   {t('wizard.aiEngine.autoConfirmPermissions')}
                 </p>
@@ -2883,29 +2953,27 @@ function StepAIEngine({
           {t('wizard.aiEngine.externalTitle')}
         </h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          {t(
-            selected
-              ? 'wizard.aiEngine.description'
-              : 'wizard.aiEngine.runnerDescription',
-          )}
+          {t('wizard.aiEngine.runnerDescription')}
         </p>
       </div>
-      <Button
-        variant="ghost"
-        size="sm"
-        className="shrink-0 self-start"
-        onClick={() => {
-          if (selected) onSelect(null);
-          else onChoiceChange('more-features');
-        }}
-      >
-        <ArrowLeft className="size-4 mr-1.5" />
-        {t(
-          selected
-            ? 'wizard.aiEngine.backToList'
-            : 'wizard.aiEngine.backToChoices',
-        )}
-      </Button>
+      {(selected || allowExternal) && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="shrink-0 self-start"
+          onClick={() => {
+            if (selected) onSelect(null);
+            else onChoiceChange('more-features');
+          }}
+        >
+          <ArrowLeft className="size-4 mr-1.5" />
+          {t(
+            selected
+              ? 'wizard.aiEngine.backToList'
+              : 'wizard.aiEngine.backToChoices',
+          )}
+        </Button>
+      )}
       {selected ? (
         <div className="flex min-h-0 flex-col gap-6 lg:flex-1 lg:flex-row">
           <div className="w-full shrink-0 lg:w-[300px] lg:overflow-y-auto lg:pr-2">
@@ -2947,7 +3015,6 @@ function StepAIEngine({
 
 function StepDone({
   botUuid,
-  assistantReady,
   scenario,
   applied,
   scenarioAnswers,
@@ -2955,7 +3022,6 @@ function StepDone({
   botName,
 }: {
   botUuid: string | null;
-  assistantReady: boolean;
   scenario: OnboardingScenario | null;
   applied: OnboardingScenarioApplyResult | null;
   scenarioAnswers: WizardScenarioAnswers;
@@ -2966,6 +3032,7 @@ function StepDone({
   const { t } = useTranslation();
   const navigate = useNavigate();
 
+  const assistantReady = useAssistantReady();
   const [isCompleting, setIsCompleting] = useState(false);
 
   const botPage = botUuid
@@ -2991,8 +3058,12 @@ function StepDone({
 
   const handleBack = useCallback(() => void complete('/home/bots'), [complete]);
   const handleAskAssistant = useCallback(
-    () => void complete(botPage, t('wizard.onboarding.refineRequest')),
-    [botPage, complete, t],
+    () =>
+      void complete(
+        botPage,
+        t('wizard.onboarding.refineRequest', { bot: botName }),
+      ),
+    [botPage, botName, complete, t],
   );
   const handleUseTemplate = useCallback(
     (item: LibraryWorkflow) =>

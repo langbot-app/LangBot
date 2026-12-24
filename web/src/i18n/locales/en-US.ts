@@ -5585,8 +5585,7 @@ const enUS = {
       rescanModels: 'Scan models again',
       moreFeaturesTitle: 'Use the default setup',
       moreFeaturesDescription: 'Built-in agent and recommended model',
-      runnerDescription:
-        'Select a runner for the external agent and configure its connection.',
+      runnerDescription: 'Choose the platform where you set up your agent.',
       backToChoices: 'Back to options',
       backToList: 'Back to list',
       createExternal: 'Create and Bind',
@@ -5652,9 +5651,11 @@ const enUS = {
       loadError: 'Could not load the scenarios.',
       chatPerson: 'Private chat',
       chatGroup: 'Group chat',
-      customTitle: 'Set it up myself',
-      customDescription:
-        'Connect the platform and a model only. Set reply rules and permissions yourself later.',
+      externalTitle: 'Connect an external platform',
+      externalDescription:
+        'Use an agent you already set up in Dify, n8n, Codex, Claude or another platform.',
+      exploreTitle: 'Explore on my own',
+      exploreDescription: 'Go to the workbench and set things up later.',
       ownerHintTitle: 'Message the bot privately from your own account',
       setupTitle: 'Set up {{scenario}}',
       optional: ' (optional)',
@@ -5690,14 +5691,10 @@ const enUS = {
       },
     },
     onboarding: {
-      askButton: 'Set up with the assistant',
-      setupRequest:
-        "I'm new to LangBot and want to connect a chat bot. First ask me which platform I want to use and what the bot is for, then help me create the bot and set up its replies step by step.",
       nextTitle: 'What to do next',
-      refineTitle: 'Refine your bot with the assistant',
-      refineButton: 'Open the assistant',
+      refineTitle: 'Customize more features with the assistant',
       refineRequest:
-        'I just connected this bot through the quick start. Please review its setup, tell me what to improve next (for example a persona prompt, a knowledge base or an automation workflow), and help me with the first step.',
+        'I just connected my bot “{{bot}}”. Ask me what features I want to add, then guide me through the setup.',
       templatesTitle: 'Start from a template',
       browseTemplates: 'Browse all templates',
     },
