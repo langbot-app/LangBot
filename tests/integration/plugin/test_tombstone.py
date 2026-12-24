@@ -403,6 +403,9 @@ async def test_idle_unload_emails_the_owner_once_per_idle_period(tmp_path, monke
         scope = execution.workspace_uuid
         app.logger = SimpleNamespace(warning=lambda *args: pytest.fail(str(args)))
         app.plugin_connector._execution_from_binding = lambda binding: binding
+        app.deployment.instance_uuid = 'instance'
+        languages = AsyncMock(return_value={'owner': 'zh_Hans'})
+        app.cloud_owner_languages = SimpleNamespace(fetch_owner_languages=languages)
         app.workspace_service = SimpleNamespace(get_workspace=AsyncMock(return_value=SimpleNamespace(name='Shop <1>')))
         app.instance_config.data['workspace'] = {'invitations': {'public_web_url': 'https://cloud.example'}}
         async with sessions.begin() as session:
@@ -428,15 +431,22 @@ async def test_idle_unload_emails_the_owner_once_per_idle_period(tmp_path, monke
         # A failed delivery is retried by the next sweep; a delivered one is not repeated.
         await sweep()
         assert len(sent) == 1
+        # Never guess the language: an unreachable Space defers the email.
+        languages.side_effect = RuntimeError('space down')
+        app.logger = SimpleNamespace(warning=lambda *args: None)
+        await sweep()
+        assert len(sent) == 1
+        languages.side_effect = None
         outcome['status'] = 'sent'
         await asyncio.gather(sweep(), sweep()) if postgres else await sweep()
         await sweep()
         assert len(sent) == 2
+        languages.assert_awaited_with('instance', scope)
         to, subject, text, html = sent[-1]
         assert to == ['owner@example.com']
-        assert '工作区「Shop <1>」不活跃' in subject and 'unloaded due to inactivity' in subject
+        assert subject == '[LangBot] 工作区「Shop <1>」不活跃，插件已卸载' and 'Plugins' not in text
         assert f'https://cloud.example/home/extensions?workspace={scope}' in text
-        assert f'step=subscription&workspace={scope}' in text and '连续 3 天' in text and '3 day(s)' in text
+        assert f'step=subscription&workspace={scope}' in text and '连续 3 天' in text
         assert 'Shop &lt;1&gt;' in html and 'Shop <1>' not in html
 
         # A plugin installed in the same idle period is unloaded without another email.
@@ -460,9 +470,10 @@ async def test_idle_unload_emails_the_owner_once_per_idle_period(tmp_path, monke
             return days, active, active
 
         monkeypatch.setattr(tombstone, 'policy', expired)
+        languages.return_value = {'owner': 'ja_JP'}
         outcome['status'] = 'failed'
         await sweep()
-        assert len(sent) == 3
+        assert len(sent) == 3 and sent[-1][1].startswith('[LangBot] Shop <1> のプラグイン')
 
         # An upgrade before the retry cancels the queued email.
         monkeypatch.setattr(tombstone, 'policy', AsyncMock(return_value=None))
