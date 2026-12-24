@@ -78,6 +78,9 @@ if TYPE_CHECKING:
     from .startup_timing import StartupTimer
 
 
+_HTTP_DRAIN_SECONDS = 3.0
+
+
 class Application:
     """Runtime application object and context"""
 
@@ -260,7 +263,7 @@ class Application:
     def __init__(self):
         self._shutdown_lock = asyncio.Lock()
         self._shutdown_complete = False
-        self._stopping = False
+        self.shutdown_started = asyncio.Event()
         self._shutdown_task: asyncio.Task | None = None
         self.event_loop_monitor = event_loop_monitor.EventLoopLagMonitor()
 
@@ -882,10 +885,19 @@ class Application:
         async with self._shutdown_lock:
             if self._shutdown_complete:
                 return
-            self._stopping = True
+            self.shutdown_started.set()
 
             if self.task_mgr is not None:
                 self.task_mgr.cancel_by_scope(core_entities.LifecycleControlScope.APPLICATION)
+            # The scheduler owns its own loop. Stop dispatch before waiting on HTTP.
+            if self.scheduler_mgr is not None:
+                with contextlib.suppress(Exception):
+                    await self.scheduler_mgr.shutdown(drain_timeout=10.0)
+            # Hypercorn closes the listener on cancellation but existing HTTP
+            # requests can still need the Runtime. Drain before disposing it.
+            server = getattr(self.http_ctrl, 'server_task', None)
+            if isinstance(server, asyncio.Task) and server is not asyncio.current_task():
+                await asyncio.wait({server}, timeout=_HTTP_DRAIN_SECONDS)
             plugin_runtime_task = getattr(self, '_plugin_runtime_initialization_task', None)
             if plugin_runtime_task is not None and not plugin_runtime_task.done():
                 plugin_runtime_task.cancel()
@@ -900,9 +912,6 @@ class Application:
             if mcp_mount is not None:
                 with contextlib.suppress(Exception):
                     await mcp_mount.stop_session_manager()
-            if self.scheduler_mgr is not None:
-                with contextlib.suppress(Exception):
-                    await self.scheduler_mgr.shutdown(drain_timeout=10.0)
             if self.platform_mgr is not None:
                 with contextlib.suppress(Exception):
                     await self.platform_mgr.shutdown()
@@ -954,7 +963,7 @@ class Application:
     @property
     def stopping(self) -> bool:
         """Whether shutdown has begun; late work must not reopen resources."""
-        return self._stopping
+        return self.shutdown_started.is_set()
 
     def dispose(self):
         """Compatibility wrapper for callers that cannot await shutdown."""
