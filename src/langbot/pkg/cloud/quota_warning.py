@@ -230,13 +230,16 @@ async def send_warning(ap, workspace_uuid: str, *, used: int, limit: int, usage_
     return status
 
 
-async def _workspace_identity(ap, workspace_uuid: str) -> tuple[str, str]:
-    name = 'Workspace'
+async def workspace_name(ap, workspace_uuid: str) -> str:
     try:
         workspace = await ap.workspace_service.get_workspace(workspace_uuid)
-        name = str(getattr(workspace, 'name', '') or name)
+        return str(getattr(workspace, 'name', '') or 'Workspace')
     except Exception:
-        pass
+        return 'Workspace'
+
+
+async def _workspace_identity(ap, workspace_uuid: str) -> tuple[str, str]:
+    name = await workspace_name(ap, workspace_uuid)
     language = 'en_US'
     try:
         from ..i18n.workspace import get_workspace_language
@@ -248,6 +251,13 @@ async def _workspace_identity(ap, workspace_uuid: str) -> tuple[str, str]:
 
 
 def plans_url(ap, workspace_uuid: str) -> str | None:
+    url = workspace_url(ap, workspace_uuid, '/home/monitoring')
+    return f'{url}&open=plans' if url else None
+
+
+def workspace_url(ap, workspace_uuid: str, path: str) -> str | None:
+    """Public WebUI link that opens ``path`` in this Workspace."""
+
     try:
         from ..workspace.invitation_delivery import InvitationDeliveryService
 
@@ -256,7 +266,7 @@ def plans_url(ap, workspace_uuid: str) -> str | None:
         return None
     if not base or base.startswith('http://127.0.0.1') or base.startswith('http://localhost'):
         return None
-    return f'{base}/home/monitoring?workspace={workspace_uuid}&open=plans'
+    return f'{base}{path}?workspace={workspace_uuid}'
 
 
 def _log(ap, message: str) -> None:
