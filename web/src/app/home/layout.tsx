@@ -230,6 +230,7 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
     zh_Hans: '',
   });
   const { detailEntityName } = useSidebarData();
+  const currentWorkspace = useCurrentWorkspace();
   const location = useLocation();
   const pathname = location.pathname;
   const pluginPage =
