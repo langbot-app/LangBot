@@ -72,6 +72,6 @@ For an existing deployment:
 The release connects three decisions: **which event starts a task, which runner or processor handles it, and how to manage and observe the result**. Keep familiar chat-based flows where they work, then introduce community interactions and event-driven tasks incrementally.
 - Download v4.11.0 and read the full release notes (https://github.com/langbot-app/LangBot/releases/tag/v4.11.0)
 - Read the deployment and usage documentation (https://langbot.app/docs/en/insight/guide)
-- Try LangBot Cloud (https://cloud.langbot.app)
+- Try LangBot Cloud (https://cloud.langbot.app?utm_source=langbot_site&utm_medium=blog&utm_campaign=signup)
 Thanks to everyone who contributed code, testing, documentation, and feedback. This article focuses on the main product changes; the complete contributor list is in the release notes.
 *Image sources: the event-routing and runner-overview images come from the v4.11.0 GitHub Release. The other five screenshots were captured from an independently launched official `rockchin/langbot:v4.11.0` instance. Screenshots use English for consistent cross-language reference. No production bots were connected, and the demo screens are not presented as evidence of production task execution.*

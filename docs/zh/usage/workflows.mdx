@@ -181,6 +181,10 @@ description: "按固定步骤处理消息、命令、定时任务和平台事件
 
 ![运行记录页列出真实运行与试运行，以及每一步的结果](/images/workflows/wf-09-runs.png)
 
+## 分享工作流
+
+编辑页右上角「⋯」→「分享到模板市场」可以把已保存的工作流发布到 LangBot Space，密钥和本工作区的绑定不会上传。步骤和截图见[分享工作流](/zh/usage/publish#分享工作流)。
+
 ## 用其他工具管理工作流
 
 编辑器里能做的事都可以用程序完成：HTTP Service API（`/api/v1/workflows`）、LangBot [MCP 服务](/zh/deploy/mcp-server)的工具（`list_workflows`、`create_workflow`、`test_workflow`、`list_workflow_runs`、`list_workflow_versions`、`list_workflow_data_tables` 等）、`lbctl workflow …` 命令，以及插件通过工作区 API 调用的 `workflow.*` 操作。权限和编辑器相同。

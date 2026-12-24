@@ -1450,6 +1450,27 @@
     <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/articles/dify-new-agent" />
   </url>
   <url>
+    <loc>https://langbot.app/docs/en/articles/github-trending-2026-12</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/articles/github-trending-2026-12" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/articles/github-trending-2026-12" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/articles/github-trending-2026-12" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/articles/github-trending-2026-12" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/articles/github-trending-2026-12</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/articles/github-trending-2026-12" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/articles/github-trending-2026-12" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/articles/github-trending-2026-12" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/articles/github-trending-2026-12" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/articles/github-trending-2026-12</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/articles/github-trending-2026-12" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/articles/github-trending-2026-12" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/articles/github-trending-2026-12" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/articles/github-trending-2026-12" />
+  </url>
+  <url>
     <loc>https://langbot.app/docs/en/articles/langbot-cloud-multi-user-workspaces</loc>
     <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/articles/langbot-cloud-multi-user-workspaces" />
     <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/articles/langbot-cloud-multi-user-workspaces" />
@@ -7349,6 +7370,27 @@
     <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/usage/platforms/zalo" />
     <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/usage/platforms/zalo" />
     <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/usage/platforms/zalo" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/en/usage/publish</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/usage/publish" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/usage/publish" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/usage/publish" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/usage/publish" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/usage/publish</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/usage/publish" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/usage/publish" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/usage/publish" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/usage/publish" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/usage/publish</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/usage/publish" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/usage/publish" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/usage/publish" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/usage/publish" />
   </url>
   <url>
     <loc>https://langbot.app/docs/en/usage/sandbox/config</loc>

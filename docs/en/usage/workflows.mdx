@@ -181,6 +181,10 @@ Messages one person sends in one chat are handled one after another.
 
 ![The Runs tab lists real runs and test runs with each step's result](/images/workflows/wf-09-runs.png)
 
+## Share a workflow
+
+In the editor, **⋯** → **Share to template market** publishes the saved workflow to LangBot Space. Secrets and Workspace bindings are not uploaded. See [Share a workflow](/en/usage/publish#share-a-workflow) for the steps with screenshots.
+
 ## Managing workflows from other tools
 
 Everything in the editor is also available to programs: the HTTP Service API (`/api/v1/workflows`), the LangBot [MCP server](/en/deploy/mcp-server) tools (`list_workflows`, `create_workflow`, `test_workflow`, `list_workflow_runs`, `list_workflow_versions`, `list_workflow_data_tables` and so on), `lbctl workflow …` commands and plugins through the Workspace API (`workflow.*` operations). They use the same permissions as the editor.

@@ -14,7 +14,7 @@ LangBot plugins are cross-process, event-driven extensions that add new capabili
 2. After installation, enable the plugin under **Bot Details → Event Routes → Plugins & Commands**, or select the tools you want AI to call in your Chat/Agent settings.
 
 ## Related Docs
-- LangBot Plugins Overview
+- LangBot Plugins & Extensions
 - LangBot Plugin Marketplace (https://space.langbot.app/market)
 
 ## Related FAQs
