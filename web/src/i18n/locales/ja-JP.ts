@@ -4428,7 +4428,7 @@ const jaJP = {
       noResults: 'ドキュメントがありません',
       dragAndDrop: 'ファイルをドロップするか、クリックして選択',
       uploading: 'アップロード中...',
-      supportedFormats: 'PDF、DOCX、TXT、Markdown、HTML、ZIP ・ 最大 10 MB',
+      supportedFormats: '{{formats}} ・ 最大 10 MB',
       uploadSuccess: '{{name}} をアップロードしました',
       uploadError: 'アップロードに失敗しました。もう一度お試しください。',
       langragUnavailable: 'LangRAG を利用できません',

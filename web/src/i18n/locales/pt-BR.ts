@@ -4494,7 +4494,7 @@ const ptBR = {
       noResults: 'Nenhum documento',
       dragAndDrop: 'Solte um arquivo aqui ou clique para escolher',
       uploading: 'Enviando...',
-      supportedFormats: 'PDF, DOCX, TXT, Markdown, HTML, ZIP · Até 10 MB',
+      supportedFormats: '{{formats}} · Até 10 MB',
       uploadSuccess: '{{name}} enviado',
       uploadError: 'Falha no envio. Tente novamente.',
       langragUnavailable: 'O LangRAG está indisponível',

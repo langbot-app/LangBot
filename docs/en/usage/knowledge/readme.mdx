@@ -73,6 +73,10 @@ Keep editing enabled only in trusted chats. Anyone who can message that Agent ma
 
 Use the Workspace assistant to review each proposed write. External agents can use MCP or `lbctl kb document` with the permissions of their account or API key. Per-base Agent grants apply only to the built-in chat tool.
 
+### Upload Excel and other formats
+
+The upload dialog lists the built-in formats and those supported by your installed document parsers. LangRAG reads PDF, DOCX, TXT, Markdown, HTML, ZIP and plain-text files such as CSV. For other files, such as Excel workbooks (`.xlsx`), first install a parser plugin that supports the format from the Extension Market. Without one, a LangRAG knowledge base reports that no parser is available and does not upload the file.
+
 ### Failed or interrupted uploads
 
 If a LangRAG document shows **Failed**, open its **…** menu, select **Delete**, confirm, and upload the file again. You can remove the failed entry and any partial index even when the LangRAG plugin is offline.

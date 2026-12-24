@@ -4410,7 +4410,7 @@ const enUS = {
       noResults: 'No documents',
       dragAndDrop: 'Drop a file here or click to choose',
       uploading: 'Uploading...',
-      supportedFormats: 'PDF, DOCX, TXT, Markdown, HTML, ZIP · Up to 10 MB',
+      supportedFormats: '{{formats}} · Up to 10 MB',
       uploadSuccess: 'Uploaded {{name}}',
       uploadError: 'Upload failed. Please try again.',
       langragUnavailable: 'LangRAG is unavailable',

@@ -4143,7 +4143,7 @@ const zhHant = {
       noResults: '暫無文件',
       dragAndDrop: '拖入檔案或點擊選擇',
       uploading: '上傳中...',
-      supportedFormats: 'PDF、DOCX、TXT、Markdown、HTML、ZIP · 最大 10 MB',
+      supportedFormats: '{{formats}} · 最大 10 MB',
       uploadSuccess: '已上傳 {{name}}',
       uploadError: '上傳失敗，請重試。',
       langragUnavailable: 'LangRAG 暫時無法使用',

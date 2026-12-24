@@ -162,6 +162,9 @@ dependencies:
   lucide-react:
     specifier: ^0.507.0
     version: 0.507.0(react@19.2.1)
+  mime:
+    specifier: 4.1.0
+    version: 4.1.0
   postcss:
     specifier: ^8.5.31
     version: 8.5.31
@@ -5585,6 +5588,12 @@ packages:
     engines: {node: '>= 0.6'}
     dependencies:
       mime-db: 1.52.0
+    dev: false
+
+  /mime@4.1.0:
+    resolution: {integrity: sha512-X5ju04+cAzsojXKes0B/S4tcYtFAJ6tTMuSPBEn9CPGlrWr8Fiw7qYeLT0XyH80HSoAoqWCaz+MWKh22P7G1cw==}
+    engines: {node: '>=16'}
+    hasBin: true
     dev: false
 
   /mimic-fn@4.0.0:

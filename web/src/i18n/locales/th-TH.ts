@@ -4318,7 +4318,7 @@ const thTH = {
       noResults: 'ไม่มีเอกสาร',
       dragAndDrop: 'ลากไฟล์มาวางที่นี่หรือคลิกเพื่อเลือก',
       uploading: 'กำลังอัปโหลด...',
-      supportedFormats: 'PDF, DOCX, TXT, Markdown, HTML, ZIP · สูงสุด 10 MB',
+      supportedFormats: '{{formats}} · สูงสุด 10 MB',
       uploadSuccess: 'อัปโหลด {{name}} แล้ว',
       uploadError: 'อัปโหลดไม่สำเร็จ โปรดลองอีกครั้ง',
       langragUnavailable: 'ไม่สามารถใช้งาน LangRAG ได้',

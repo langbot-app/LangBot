@@ -4145,7 +4145,7 @@ const zhHans = {
       noResults: '暂无文档',
       dragAndDrop: '拖入文件或点击选择',
       uploading: '上传中...',
-      supportedFormats: 'PDF、DOCX、TXT、Markdown、HTML、ZIP · 最大 10 MB',
+      supportedFormats: '{{formats}} · 最大 10 MB',
       uploadSuccess: '已上传 {{name}}',
       uploadError: '上传失败，请重试。',
       langragUnavailable: 'LangRAG 暂不可用',

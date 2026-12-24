@@ -4482,7 +4482,7 @@ const esES = {
       noResults: 'No hay documentos',
       dragAndDrop: 'Arrastra un archivo aquí o haz clic para elegirlo',
       uploading: 'Subiendo...',
-      supportedFormats: 'PDF, DOCX, TXT, Markdown, HTML, ZIP · Hasta 10 MB',
+      supportedFormats: '{{formats}} · Hasta 10 MB',
       uploadSuccess: 'Se ha subido {{name}}',
       uploadError: 'Error al subir el archivo. Inténtalo de nuevo.',
       langragUnavailable: 'LangRAG no está disponible',

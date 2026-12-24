@@ -17,6 +17,7 @@ import { useTranslation } from 'react-i18next';
 import type { CustomApiError, I18nObject } from '@/app/infra/entities/common';
 import { extractI18nObject } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
+import { documentType, langRAGCanParse, uploadFormats } from './upload-formats';
 
 interface FileUploadZoneProps {
   kbId: string;
@@ -41,7 +42,7 @@ export default function FileUploadZone({
   ragEngineCapabilities,
   onUploadSuccess,
 }: FileUploadZoneProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [isDragOver, setIsDragOver] = useState(false);
   const [pending, setPending] = useState<Upload | null>(null);
   const [busy, setBusy] = useState<'checking' | 'uploading' | null>(null);
@@ -51,6 +52,7 @@ export default function FileUploadZone({
     code?: string | number;
     requestId?: string;
   } | null>(null);
+  const [parserTypes, setParserTypes] = useState<string[]>([]);
   const active = useRef(true);
 
   useEffect(() => {
@@ -59,6 +61,22 @@ export default function FileUploadZone({
       active.current = false;
     };
   }, []);
+
+  // Offer the formats of installed parsers. Each file is checked again later,
+  // so a failed lookup only leaves the picker with the built-in formats.
+  useEffect(() => {
+    let current = true;
+    httpClient
+      .listParsers()
+      .then(({ parsers }) => {
+        if (current)
+          setParserTypes(parsers.flatMap((p) => p.supported_mime_types ?? []));
+      })
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [workspaceUuid]);
 
   function rejectFile(message: string) {
     setError({ title: t('knowledge.documentsTab.checkFailed'), message });
@@ -128,20 +146,21 @@ export default function FileUploadZone({
         rejectFile(t('knowledge.documentsTab.invalidPdf'));
         return;
       }
-      // LangRAG's built-in parser reads DOCX only. A plugin may still handle DOC.
-      const legacyWord = /\.doc$/i.test(file.name);
-      const { parsers } = await httpClient.listParsers(
-        legacyWord ? 'application/msword' : file.type || undefined,
-      );
+      // Without a type the endpoint lists every parser, matching or not.
+      const type = documentType(file);
+      const { parsers } = type
+        ? await httpClient.listParsers(type)
+        : { parsers: [] };
+      // Other engines validate formats themselves.
+      const builtIn =
+        ragEngineCapabilities?.includes('doc_parsing') &&
+        (!isLangRAG || (await langRAGCanParse(file)));
       if (!active.current) return;
       const options = parsers.map((parser) => ({
         id: parser.plugin_id,
         name: extractI18nObject(parser.name),
       }));
-      if (
-        ragEngineCapabilities?.includes('doc_parsing') &&
-        !(isLangRAG && legacyWord)
-      ) {
+      if (builtIn) {
         options.unshift({
           id: 'builtin',
           name: ragEngineName
@@ -195,6 +214,8 @@ export default function FileUploadZone({
     );
   }
 
+  const formats = uploadFormats(parserTypes);
+  const separator = /^(zh|ja)/.test(i18n.language) ? '、' : ', ';
   const unsupported = pending && !busy && !error && !pending.options.length;
 
   return (
@@ -226,13 +247,15 @@ export default function FileUploadZone({
             {t('knowledge.documentsTab.dragAndDrop')}
           </span>
           <span className="text-xs text-muted-foreground">
-            {t('knowledge.documentsTab.supportedFormats')}
+            {t('knowledge.documentsTab.supportedFormats', {
+              formats: formats.labels.join(separator),
+            })}
           </span>
           <input
             type="file"
             id="file-upload"
             className="absolute inset-0 size-full cursor-pointer opacity-0"
-            accept=".pdf,.doc,.docx,.txt,.md,.html,.zip"
+            accept={formats.accept}
             onChange={(event) => {
               select(event.target.files);
               event.target.value = '';
