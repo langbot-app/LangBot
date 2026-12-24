@@ -623,7 +623,10 @@ class KnowledgeService(KnowledgeDocumentService):
         if runtime_kb is None:
             raise WorkspaceNotFoundError('Knowledge base not found')
 
-        await self._check_doc_capability(context, kb_uuid, 'document deletion')
+        # LangRAG's incomplete uploads can be cleaned up even when the plugin is offline.
+        # Published documents still require the engine's acknowledgement in delete_file.
+        if runtime_kb.get_knowledge_engine_plugin_id() != LANGRAG_PLUGIN_ID:
+            await self._check_doc_capability(context, kb_uuid, 'document deletion')
 
         await runtime_kb.delete_file(execution_context, file_id)
 

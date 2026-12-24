@@ -124,6 +124,23 @@ def _item(row, knowledge_base_uuid: str) -> dict[str, Any]:
     return {'id': row.chunk_id, 'document': row.text, 'metadata': metadata}
 
 
+async def require_processing_uploads(uow, workspace_uuid, knowledge_base_uuid, uploads):
+    """Reject late LangRAG batches after failure or removal under the caller's KB lock."""
+    if uploads:
+        files = await uow.execute(
+            sa.select(File.uuid)
+            .where(
+                File.workspace_uuid == workspace_uuid,
+                File.kb_id == knowledge_base_uuid,
+                File.uuid.in_(uploads),
+                File.status == 'processing',
+            )
+            .with_for_update()
+        )
+        if set(files.scalars()) != uploads:
+            raise WorkspaceNotFoundError('Knowledge file not found or no longer processing')
+
+
 class TextStore:
     """All operations receive a KB UUID resolved by the RAG runtime, never a plugin collection name."""
 
@@ -186,19 +203,7 @@ class TextStore:
             # An upload must still belong to a processing file. An edit may
             # stage a new Markdown document before its first file row exists.
             uploads = {upload_owner(doc) or doc for doc in docs if upload_owner(doc) or not draft_owner(doc)}
-            if uploads:
-                files = await uow.execute(
-                    sa.select(File.uuid)
-                    .where(
-                        File.workspace_uuid == workspace_uuid,
-                        File.kb_id == knowledge_base_uuid,
-                        File.uuid.in_(uploads),
-                        File.status == 'processing',
-                    )
-                    .with_for_update()
-                )
-                if set(files.scalars()) != uploads:
-                    raise WorkspaceNotFoundError('Knowledge file not found or no longer processing')
+            await require_processing_uploads(uow, workspace_uuid, knowledge_base_uuid, uploads)
             # The KB lock serializes this check with other upserts. Never move an
             # existing chunk to a different file or silently skip part of a batch.
             owners = await uow.execute(
