@@ -868,9 +868,9 @@ uploaded. Keep raw browser reports, test data and account state private.
 
 A restart replaces Core, retaining its data directory and the separate
 Runtime. Each replacement must produce a new PID and a fresh Runner reply.
-The workspace case requires a normal exit. Other restarts record any forced
-termination after a bounded grace period. The console also kills Core explicitly
-and holds it down until a save has failed. These cases leave the host and
+Every normal restart requires exit code zero within its existing grace period.
+Only the console's explicit crash exercise expects a forced termination.
+It holds Core down until a save has failed. These cases leave the host and
 Runtime running. They do not establish whole-host recovery, paid model quality,
 or live messaging-platform compatibility.
 

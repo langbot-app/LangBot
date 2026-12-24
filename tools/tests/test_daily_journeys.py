@@ -161,7 +161,20 @@ class DailyJourneyTests(unittest.TestCase):
             directory = Path(folder)
             with self.assertRaises(ValueError):
                 check(directory, catalog)
-            for fault in ('none', 'duplicate', 'skip', 'receiver', 'missing', 'crash', 'reply'):
+            for fault in (
+                'none',
+                'duplicate',
+                'skip',
+                'receiver',
+                'missing',
+                'crash',
+                'reply',
+                'forced',
+                'terminated',
+                'bad_status',
+                'bad_crash',
+                'false_code',
+            ):
                 with self.subTest(fault=fault):
                     cases = [{'name': name, 'status': 'passed'} for name in catalog['console']]
                     if fault == 'duplicate':
@@ -169,8 +182,18 @@ class DailyJourneyTests(unittest.TestCase):
                     if fault == 'skip':
                         cases[1]['status'] = 'skipped'
                     restarts = [
-                        {'mode': 'restart', 'exit_code': 0, 'runner_reply': fault != 'reply'},
-                        {'mode': 'crash', 'exit_code': 0 if fault == 'crash' else -9, 'runner_reply': True},
+                        {
+                            'mode': 'restart',
+                            'exit_code': {'forced': -9, 'terminated': -15, 'false_code': False}.get(fault, 0),
+                            'termination': 'forced' if fault == 'bad_status' else 'stopped',
+                            'runner_reply': fault != 'reply',
+                        },
+                        {
+                            'mode': 'crash',
+                            'exit_code': 0 if fault == 'crash' else -9,
+                            'termination': 'stopped' if fault == 'bad_crash' else 'crash',
+                            'runner_reply': True,
+                        },
                     ]
                     evidence = {
                         'cases': cases,
