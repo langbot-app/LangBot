@@ -106,6 +106,11 @@ async def idle_workspace(tmp_path, mode='oss', postgres=False):
     try:
         yield app, execution, sessions, limits, old
     finally:
+        if postgres:  # Cases share one disposable database.
+            async with engine.begin() as connection:
+                await connection.run_sync(
+                    lambda conn: Base.metadata.drop_all(conn, tables=[model.__table__ for model in tables])
+                )
         await engine.dispose()
 
 
