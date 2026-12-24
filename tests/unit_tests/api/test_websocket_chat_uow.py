@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import uuid
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -142,3 +143,29 @@ async def test_duplex_websocket_tasks_share_trusted_workspace_budget() -> None:
         ('send', 'workspace-a'),
     ]
     assert current_blocking_work_scope() is None
+
+
+def test_group_debug_dialog_ids_fit_every_conversation_column() -> None:
+    """A group launcher and its sender both embed the dialog ID (PostgreSQL enforces the length)."""
+    from langbot.pkg.entity.persistence.agent_run import AgentRun
+    from langbot.pkg.entity.persistence.event_log import EventLog
+    from langbot.pkg.entity.persistence.transcript import Transcript
+    from langbot.pkg.persistence.session_summary_contract import build_monitoring_session_id
+
+    session_id = str(uuid.uuid4())
+    account_uuid = str(uuid.uuid4())
+    pipeline_uuid = str(uuid.uuid4())
+
+    def dialog(account: str, session: str) -> str:
+        return WebSocketChatRouterGroup._dialog_session(SimpleNamespace(account_uuid=account), session)
+
+    launcher = f'{pipeline_uuid}:{dialog(account_uuid, session_id)}'
+    conversation_id = build_monitoring_session_id('group', f'websocketgroup_{launcher}', f'websocket_{launcher}')
+
+    for model in (Transcript, EventLog, AgentRun):
+        assert len(conversation_id) <= model.__table__.c.conversation_id.type.length
+
+    # Reconnects keep the dialog; other accounts and dialogs never share it.
+    assert dialog(account_uuid, session_id) == dialog(account_uuid, session_id)
+    assert dialog(account_uuid, session_id) != dialog(str(uuid.uuid4()), session_id)
+    assert dialog(account_uuid, session_id) != dialog(account_uuid, str(uuid.uuid4()))
