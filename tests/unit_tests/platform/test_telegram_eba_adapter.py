@@ -387,7 +387,7 @@ async def test_telegram_group_reply_session_and_access(group_adapter, group_repl
 
     # A group_<id> whitelist covers the group session and every #<thread> topic.
     assert verdict.allowed, verdict.console_notice
-    assert launcher == (-100123 if thread is None else '-100123#7')
+    assert launcher == (-100123 if thread is None else '-100123#7'), 'Telegram reply selected the wrong group session'
 
 
 @pytest.mark.asyncio

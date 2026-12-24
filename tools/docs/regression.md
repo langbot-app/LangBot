@@ -834,7 +834,7 @@ the account forms themselves.
 | Feature | What the result proves |
 | --- | --- |
 | Workspace | A revoked invitation stays closed after a clean restart. A viewer registers and signs in through a second browser. Role changes affect the editor and an authorized edit is visible to the owner. |
-| Chat media | Concurrent uploads with the same filename retain distinct bytes. Removed attachments stay absent and a pending image survives a Core restart in the open editor. For a document and a voice note, compare the selected bytes to the digest computed by the installed Runner, then verify browser history after reload. |
+| Chat media | Read history with the dialog ID observed on the WebSocket. Two tabs on the same pipeline keep distinct bytes and history for identically named files. A second account cannot read the first account's dialog. Removed attachments stay absent and a pending image survives a Core restart. For a document and a voice note, compare the chosen bytes to the installed Runner's digest and verify history after reload. |
 | Bots | Verify delivery after changing a binding and restarting, the effect of blocking and unblocking a conversation, event deduplication, admin commands and monitoring records for concurrent chats. |
 | Console | Check login, independent copies, draft isolation and retry after offline or interrupted writes. Two open sessions send again after Core restarts. |
 | Schedules and workflows | Exercise pause, edit, resume and manual trigger. Compare recipient, text and number of accepted callbacks at a signed loopback peer. Check the saved graph through both the editor and a second HTTP Bot. |
