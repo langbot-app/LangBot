@@ -13,7 +13,7 @@ from ....api.http.authz import WorkspaceRequiredError
 from ....api.http.context import ExecutionContext, RequestContext
 from ....core import app
 from ....entity.persistence import rag as persistence_rag
-from ....rag.errors import KnowledgeIngestionInProgressError
+from ....rag.errors import KnowledgeIngestionInProgressError, KnowledgeUploadUnavailable
 from ....rag.knowledge import vector_index
 from ....rag.knowledge.settings import (
     LANGRAG_PLUGIN_ID,
@@ -388,6 +388,13 @@ class KnowledgeService(KnowledgeDocumentService):
             raise WorkspaceNotFoundError('Knowledge base not found')
         capabilities = kb_info.get('knowledge_engine', {}).get('capabilities', [])
         if 'doc_ingestion' not in capabilities:
+            if operation == 'document upload':
+                raise KnowledgeUploadUnavailable(
+                    t(
+                        'This knowledge base does not support document upload. '
+                        'Check that its engine plugin is installed and enabled in this workspace.'
+                    )
+                )
             raise Exception(f'This knowledge base does not support {operation}')
 
     async def store_file(

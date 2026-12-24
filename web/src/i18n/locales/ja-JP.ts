@@ -4431,6 +4431,9 @@ const jaJP = {
       supportedFormats: 'PDF、DOCX、TXT、Markdown、HTML、ZIP ・ 最大 10 MB',
       uploadSuccess: '{{name}} をアップロードしました',
       uploadError: 'アップロードに失敗しました。もう一度お試しください。',
+      langragUnavailable: 'LangRAG を利用できません',
+      langragRecovery:
+        'このワークスペースに LangRAG プラグインがインストールされ、有効になっているか確認し、ページを再読み込みしてください。',
       checkFailed: 'ファイルの確認に失敗しました',
       transferFailed: 'ファイルのアップロードに失敗しました',
       importFailed: 'ナレッジベースに文書を追加できませんでした',

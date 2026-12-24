@@ -311,12 +311,14 @@ class TestKnowledgeBaseFilesEndpoints:
     async def test_upload_errors_preserve_public_reasons_only(self, quart_test_client, fake_knowledge_app, monkeypatch):
         from zipfile import BadZipFile
 
+        from langbot.pkg.rag.errors import KnowledgeUploadUnavailable
         from langbot.pkg.rag.knowledge.vector_index import VectorIndexConflict
         from langbot.pkg.storage.artifacts import ArtifactError
 
         store = AsyncMock()
         monkeypatch.setattr(fake_knowledge_app.knowledge_service, 'store_file_with_identity', store)
         for error, status, code, message in (
+            (KnowledgeUploadUnavailable('Check the engine'), 409, 'knowledge_upload_unavailable', 'Check the engine'),
             (VectorIndexConflict('Index is changing'), 409, 'knowledge_vector_index_conflict', 'Index is changing'),
             (
                 ArtifactError('artifact_expired', 'Artifact has expired', 410),

@@ -4447,6 +4447,9 @@ const ruRU = {
       supportedFormats: 'PDF, DOCX, TXT, Markdown, HTML, ZIP · До 10 МБ',
       uploadSuccess: 'Файл {{name}} загружен',
       uploadError: 'Не удалось загрузить файл. Повторите попытку.',
+      langragUnavailable: 'LangRAG недоступен',
+      langragRecovery:
+        'Убедитесь, что плагин LangRAG установлен и включён в этом рабочем пространстве, затем обновите страницу.',
       checkFailed: 'Не удалось проверить файл',
       transferFailed: 'Не удалось загрузить файл',
       importFailed: 'Не удалось добавить документ в базу знаний',

@@ -4321,6 +4321,9 @@ const thTH = {
       supportedFormats: 'PDF, DOCX, TXT, Markdown, HTML, ZIP · สูงสุด 10 MB',
       uploadSuccess: 'อัปโหลด {{name}} แล้ว',
       uploadError: 'อัปโหลดไม่สำเร็จ โปรดลองอีกครั้ง',
+      langragUnavailable: 'ไม่สามารถใช้งาน LangRAG ได้',
+      langragRecovery:
+        'โปรดตรวจสอบว่าได้ติดตั้งและเปิดใช้ปลั๊กอิน LangRAG ในพื้นที่ทำงานนี้แล้ว จากนั้นรีเฟรชหน้า',
       checkFailed: 'ตรวจสอบไฟล์ไม่สำเร็จ',
       transferFailed: 'อัปโหลดไฟล์ไม่สำเร็จ',
       importFailed: 'เพิ่มเอกสารลงในฐานความรู้ไม่สำเร็จ',

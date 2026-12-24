@@ -10,6 +10,7 @@ import pytest
 from langbot.pkg.api.http.authz import WorkspaceRequiredError
 from langbot.pkg.api.http.context import ExecutionContext
 from langbot.pkg.api.http.service.knowledge import KnowledgeService
+from langbot.pkg.rag.errors import KnowledgeUploadUnavailable
 from langbot.pkg.workspace.errors import WorkspaceNotFoundError
 
 
@@ -582,7 +583,7 @@ class TestCheckDocCapability:
             'knowledge_engine': {'capabilities': ['other_capability']}
         }
 
-        with pytest.raises(Exception, match='does not support document upload'):
+        with pytest.raises(KnowledgeUploadUnavailable, match='installed and enabled'):
             await KnowledgeService(app)._check_doc_capability(
                 CONTEXT,
                 'kb1',

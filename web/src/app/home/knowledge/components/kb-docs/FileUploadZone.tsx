@@ -174,6 +174,27 @@ export default function FileUploadZone({
     }
   }
 
+  // A parser can extract text, but cannot replace the knowledge engine that indexes it.
+  if (isLangRAG && !ragEngineCapabilities?.includes('doc_ingestion')) {
+    return (
+      <Alert className="border-destructive/25 bg-destructive/5 [&>svg]:text-destructive">
+        <CircleAlert aria-hidden="true" />
+        <AlertTitle className="line-clamp-none font-semibold">
+          {t('knowledge.documentsTab.langragUnavailable')}
+        </AlertTitle>
+        <AlertDescription className="gap-2">
+          <p>{t('knowledge.documentsTab.langragRecovery')}</p>
+          <Link
+            to="/home/add-extension"
+            className="font-medium text-primary underline underline-offset-4"
+          >
+            {t('sidebar.pluginMarket')}
+          </Link>
+        </AlertDescription>
+      </Alert>
+    );
+  }
+
   const unsupported = pending && !busy && !error && !pending.options.length;
 
   return (

@@ -4394,6 +4394,9 @@ const viVN = {
       supportedFormats: 'PDF, DOCX, TXT, Markdown, HTML, ZIP · Tối đa 10 MB',
       uploadSuccess: 'Đã tải {{name}} lên',
       uploadError: 'Không tải được tệp. Vui lòng thử lại.',
+      langragUnavailable: 'LangRAG không khả dụng',
+      langragRecovery:
+        'Hãy kiểm tra xem plugin LangRAG đã được cài đặt và bật trong không gian làm việc này chưa, rồi tải lại trang.',
       checkFailed: 'Không thể kiểm tra tệp',
       transferFailed: 'Không thể tải tệp lên',
       importFailed: 'Không thể thêm tài liệu vào cơ sở kiến thức',

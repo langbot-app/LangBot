@@ -4148,6 +4148,9 @@ const zhHans = {
       supportedFormats: 'PDF、DOCX、TXT、Markdown、HTML、ZIP · 最大 10 MB',
       uploadSuccess: '已上传 {{name}}',
       uploadError: '上传失败，请重试。',
+      langragUnavailable: 'LangRAG 暂不可用',
+      langragRecovery:
+        '请确认已在当前工作区安装并启用 LangRAG 插件，然后刷新页面。',
       checkFailed: '文件检查失败',
       transferFailed: '文件上传失败',
       importFailed: '文档导入知识库失败',

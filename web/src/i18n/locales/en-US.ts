@@ -4413,6 +4413,9 @@ const enUS = {
       supportedFormats: 'PDF, DOCX, TXT, Markdown, HTML, ZIP · Up to 10 MB',
       uploadSuccess: 'Uploaded {{name}}',
       uploadError: 'Upload failed. Please try again.',
+      langragUnavailable: 'LangRAG is unavailable',
+      langragRecovery:
+        'Check that the LangRAG plugin is installed and enabled in this workspace, then refresh the page.',
       checkFailed: 'File check failed',
       transferFailed: 'File upload failed',
       importFailed: 'Could not add the document to the knowledge base',

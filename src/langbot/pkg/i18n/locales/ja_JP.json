@@ -9,6 +9,7 @@
   "No answer was applied. Check what already ran and ask for a new prompt.": "回答は反映されていません。完了した手順を確認してから、もう一度質問するよう依頼してください。",
   "Cannot confirm text-only support. Check the installed LangRAG plugin and retry.": "全文検索のみの利用に対応しているか確認できません。インストール済みの LangRAG プラグインを確認して再試行してください。",
   "Full-text knowledge bases require SQLite with FTS5 support.": "全文検索用のナレッジベースには FTS5 対応の SQLite が必要です。",
+  "This knowledge base does not support document upload. Check that its engine plugin is installed and enabled in this workspace.": "このナレッジベースには文書をアップロードできません。このワークスペースに対応するエンジンプラグインがインストールされ、有効になっているか確認してください。",
   "The knowledge base index is changing or being removed. Retry the upload.": "ナレッジベースのインデックスを変更または削除しています。後でもう一度アップロードしてください。",
   "Cannot read this ZIP file. Recreate the archive and try again.": "ZIP ファイルを読み取れません。圧縮し直して再試行してください。",
   "Invalid or unsupported document upload.": "文書が無効か、対応していない形式です。",

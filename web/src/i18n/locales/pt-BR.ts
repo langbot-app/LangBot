@@ -4497,6 +4497,9 @@ const ptBR = {
       supportedFormats: 'PDF, DOCX, TXT, Markdown, HTML, ZIP · Até 10 MB',
       uploadSuccess: '{{name}} enviado',
       uploadError: 'Falha no envio. Tente novamente.',
+      langragUnavailable: 'O LangRAG está indisponível',
+      langragRecovery:
+        'Verifique se o plugin LangRAG está instalado e ativado neste espaço de trabalho e atualize a página.',
       checkFailed: 'Falha ao verificar o arquivo',
       transferFailed: 'Falha ao enviar o arquivo',
       importFailed:

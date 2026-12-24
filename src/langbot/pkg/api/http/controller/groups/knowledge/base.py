@@ -5,6 +5,7 @@ from urllib.parse import quote
 import quart
 
 from .....application import ApplicationAPIException
+from ......rag.errors import KnowledgeUploadUnavailable
 from ......rag.knowledge.document_images import InvalidImage
 from ......rag.knowledge.vector_index import VectorIndexConflict
 from ......storage.artifacts import ArtifactError
@@ -185,7 +186,7 @@ class KnowledgeBaseRouterGroup(group.RouterGroup):
                     file_id,
                     parser_plugin_id=parser_plugin_id,
                 )
-            except (InvalidImage, VectorIndexConflict) as exc:
+            except (InvalidImage, KnowledgeUploadUnavailable, VectorIndexConflict) as exc:
                 return self.http_status(exc.status_code, exc.code, str(exc))
             except ArtifactError as exc:
                 return self.http_status(exc.status_code, exc.error_code, str(exc))

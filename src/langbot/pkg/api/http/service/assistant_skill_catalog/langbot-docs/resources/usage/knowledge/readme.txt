@@ -22,6 +22,10 @@ On single-workspace upgrades, if both the original and workspace-specific collec
 **Knowledge base settings → Keep original uploads** is off by default and works independently of vector search. New LangRAG knowledge bases can parse PDF, Word (`.docx`), Markdown and TXT files with full-text search alone. You can read and search the parsed text and view any images the parser extracted. After import, LangBot schedules the temporary upload for cleanup and hides the original preview.
 To preview a PDF in its original layout, turn the setting on and save before uploading. Changes apply only to future uploads. Turning it off keeps previously saved originals available. Legacy LangRAG bases keep their existing retrieval method.
 
+### Troubleshooting uploads
+If LangRAG is unavailable, search for LangRAG in the Extension Market, make sure the plugin is installed and enabled in the current workspace, and refresh the knowledge base page. A parser extracts content, but the knowledge engine must still index it.
+If the upload dialog reports an error, check which step failed and why. If validation fails, choose a new file. If the file is still selected, use **Retry** to submit it again. If an internal server error persists, copy the request ID and ask your administrator to look it up in the server logs.
+
 ## Reading documents
 Open an initialized LangRAG knowledge base and select a document from the list to read it. Markdown displays headings, lists, tables and code. Retained PDFs open in the browser’s PDF viewer.
 On desktop, drag the divider between the document list and the reading pane to make the list wider or narrower. Double-click the divider to restore the default width. On narrow screens, select **Documents** to open the list in a side drawer.

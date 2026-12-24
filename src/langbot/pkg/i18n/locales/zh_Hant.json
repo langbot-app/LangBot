@@ -9,6 +9,7 @@
   "No answer was applied. Check what already ran and ask for a new prompt.": "本次回答未生效。請先核對已完成的步驟，再請助理重新提問。",
   "Cannot confirm text-only support. Check the installed LangRAG plugin and retry.": "無法確認是否支援純全文檢索，請檢查已安裝的 LangRAG 外掛後重試。",
   "Full-text knowledge bases require SQLite with FTS5 support.": "建立全文知識庫需要支援 FTS5 的 SQLite。",
+  "This knowledge base does not support document upload. Check that its engine plugin is installed and enabled in this workspace.": "此知識庫目前無法匯入文件。請確認已在目前的工作區安裝並啟用對應的知識引擎外掛程式。",
   "The knowledge base index is changing or being removed. Retry the upload.": "知識庫索引正在變更或移除，請稍後重新上傳。",
   "Cannot read this ZIP file. Recreate the archive and try again.": "無法讀取 ZIP 檔案，請重新壓縮後再試。",
   "Invalid or unsupported document upload.": "文件無效或格式不受支援，請檢查檔案後重新上傳。",

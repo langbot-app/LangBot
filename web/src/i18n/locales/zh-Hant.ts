@@ -4146,6 +4146,9 @@ const zhHant = {
       supportedFormats: 'PDF、DOCX、TXT、Markdown、HTML、ZIP · 最大 10 MB',
       uploadSuccess: '已上傳 {{name}}',
       uploadError: '上傳失敗，請重試。',
+      langragUnavailable: 'LangRAG 暫時無法使用',
+      langragRecovery:
+        '請確認已在目前的工作區安裝並啟用 LangRAG 外掛程式，然後重新整理頁面。',
       checkFailed: '檔案檢查失敗',
       transferFailed: '檔案上傳失敗',
       importFailed: '無法將文件匯入知識庫',

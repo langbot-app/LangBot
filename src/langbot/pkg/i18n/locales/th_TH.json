@@ -9,6 +9,7 @@
   "No answer was applied. Check what already ran and ask for a new prompt.": "ยังไม่ได้ใช้คำตอบนี้ ตรวจสอบขั้นตอนที่ทำเสร็จแล้วและขอให้ถามอีกครั้ง",
   "Cannot confirm text-only support. Check the installed LangRAG plugin and retry.": "ไม่สามารถยืนยันการรองรับการค้นหาด้วยข้อความเพียงอย่างเดียวได้ โปรดตรวจสอบปลั๊กอิน LangRAG ที่ติดตั้งแล้วลองอีกครั้ง",
   "Full-text knowledge bases require SQLite with FTS5 support.": "ฐานความรู้แบบค้นหาข้อความต้องใช้ SQLite ที่รองรับ FTS5",
+  "This knowledge base does not support document upload. Check that its engine plugin is installed and enabled in this workspace.": "ไม่สามารถอัปโหลดเอกสารไปยังฐานความรู้นี้ได้ โปรดตรวจสอบว่าได้ติดตั้งและเปิดใช้ปลั๊กอินของเอนจินในพื้นที่ทำงานนี้แล้ว",
   "The knowledge base index is changing or being removed. Retry the upload.": "กำลังเปลี่ยนแปลงหรือลบดัชนีฐานความรู้ โปรดลองอัปโหลดอีกครั้งในภายหลัง",
   "Cannot read this ZIP file. Recreate the archive and try again.": "อ่านไฟล์ ZIP ไม่ได้ โปรดสร้างไฟล์บีบอัดใหม่แล้วลองอีกครั้ง",
   "Invalid or unsupported document upload.": "เอกสารไม่ถูกต้องหรือรูปแบบไม่รองรับ",

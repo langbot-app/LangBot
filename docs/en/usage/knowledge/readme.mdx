@@ -33,6 +33,12 @@ On single-workspace upgrades, if both the original and workspace-specific collec
 
 To preview a PDF in its original layout, turn the setting on and save before uploading. Changes apply only to future uploads. Turning it off keeps previously saved originals available. Legacy LangRAG bases keep their existing retrieval method.
 
+### Troubleshooting uploads
+
+If LangRAG is unavailable, search for LangRAG in the Extension Market, make sure the plugin is installed and enabled in the current workspace, and refresh the knowledge base page. A parser extracts content, but the knowledge engine must still index it.
+
+If the upload dialog reports an error, check which step failed and why. If validation fails, choose a new file. If the file is still selected, use **Retry** to submit it again. If an internal server error persists, copy the request ID and ask your administrator to look it up in the server logs.
+
 ## Reading documents
 
 Open an initialized LangRAG knowledge base and select a document from the list to read it. Markdown displays headings, lists, tables and code. Retained PDFs open in the browser’s PDF viewer.
@@ -68,8 +74,6 @@ Keep editing enabled only in trusted chats. Anyone who can message that Agent ma
 Use the Workspace assistant to review each proposed write. External agents can use MCP or `lbctl kb document` with the permissions of their account or API key. Per-base Agent grants apply only to the built-in chat tool.
 
 ### Interrupted uploads
-
-If the upload dialog reports an error, check which step failed and why. If validation fails, choose a new file. If the file is still selected, use **Retry** to submit it again. If an internal server error persists, copy the request ID and ask your administrator to look it up in the server logs.
 
 Current LangRAG knowledge bases publish a document only after indexing succeeds. If processing fails or is interrupted, remove the entry from the document menu and upload the file again. Resolve interrupted uploads before changing the vector index. For legacy vector bases and external engines, ask an administrator to check the upstream task first.
 

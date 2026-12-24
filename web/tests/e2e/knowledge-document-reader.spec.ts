@@ -38,7 +38,12 @@ const files = [
     created_at: '2025-01-01',
   },
 ];
-async function library(page: Page, viewer = false, mode = 'full_text') {
+async function library(
+  page: Page,
+  viewer = false,
+  mode = 'full_text',
+  capabilities = ['doc_ingestion', 'doc_parsing'],
+) {
   const ws = makeWorkspaceEntry('library-workspace', 'Library', 'local');
   if (viewer) {
     ws.membership.role = 'viewer';
@@ -48,7 +53,7 @@ async function library(page: Page, viewer = false, mode = 'full_text') {
   const engine = {
     plugin_id: 'langbot-team/LangRAG',
     name: { en_US: 'LangRAG' },
-    capabilities: ['doc_ingestion', 'doc_parsing'],
+    capabilities,
     creation_schema: [],
     retrieval_schema: [],
   };
@@ -934,6 +939,26 @@ async function openUpload(page: Page) {
   await expect(input).toBeFocused();
   return input;
 }
+
+test('an unavailable LangRAG engine explains how to restore uploads before file selection', async ({
+  page,
+}) => {
+  await library(page, false, 'legacy', []);
+  await page.goto('/home/knowledge?id=library');
+  await page.getByRole('button', { name: 'Upload', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Upload', exact: true });
+  await expect(dialog.getByRole('alert')).toContainText(
+    'LangRAG is unavailable',
+  );
+  await expect(
+    dialog.getByRole('link', { name: 'Extension Market' }),
+  ).toHaveAttribute('href', '/home/add-extension');
+  await expect(dialog.locator('input[type=file]')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(
+    page.getByRole('heading', { name: 'Departure guide' }),
+  ).toBeVisible();
+});
 
 test('upload checks empty files, PDF headers and DOC support before sending any bytes', async ({
   page,
