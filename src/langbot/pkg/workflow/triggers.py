@@ -65,7 +65,8 @@ def _cron_field(field, low, high):
     values = set()
     for part in field.split(','):
         step = 1
-        if '/' in part:
+        has_step = '/' in part
+        if has_step:
             part, raw_step = part.split('/', 1)
             step = int(raw_step)
             if step < 1:
@@ -75,7 +76,9 @@ def _cron_field(field, low, high):
         elif '-' in part:
             start, end = (int(value) for value in part.split('-', 1))
         else:
-            start = end = int(part)
+            start = int(part)
+            # 5/15 starts at 5 and repeats to the end of the field, as cron does.
+            end = high if has_step else start
         if not low <= start <= end <= high:
             raise ValueError('Cron value out of range')
         values.update(range(start, end + 1, step))
