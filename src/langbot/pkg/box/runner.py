@@ -582,7 +582,15 @@ class RunnerBoxService:
         """Under recovery_lock, restore only refs successfully imported into the retired Box."""
         if not binding.pending_inputs:
             return
-        generation = binding.session_generation
+        guard = BoxRunGuard(query)
+        if guard.binding is not binding:
+            raise BoxValidationError(t('The Box binding changed during timeout recovery'))
+
+        def check_target() -> None:
+            guard.check_target()
+            if binding.timed_out_reset:
+                raise BoxValidationError(t('The Box generation changed during attachment import'))
+
         available = input_files(query)
         # A retained directory can contain user edits. On older managed OpenSandbox
         # peers the presence of a file pool is unknown, so only verify the file.
@@ -596,17 +604,16 @@ class RunnerBoxService:
             )
         )
         for key, previous in list(binding.pending_inputs.items()):
-            if binding_for(query) is not binding or binding.outputs.closed:
-                raise BoxValidationError(t('Run file access has ended.'))
             if key not in available:
                 raise BoxValidationError(t('The Box input could not be restored. Start a new run.'))
             if retained:
-                context = await self.box.require_workspace_sandbox(self.box._query_execution_context(query))
+                context = await self.box.require_workspace_sandbox(guard.context)
+                check_target()
                 content = await self.box.client.download_file(
                     binding.session_id,
                     previous['path'],
                     action_context=self.box.action_context(context),
-                    expected_session_generation=generation,
+                    expected_session_generation=guard.handle.generation,
                 )
                 await self.box._validated_execution_context(context)
                 scope = binding.input_scope(key)
@@ -616,14 +623,12 @@ class RunnerBoxService:
                 items = await self.box.materialize_inbound_attachments(query, attachment=(key, available[key]))
                 if not items or items[0].get('path') != previous['path']:
                     raise BoxValidationError(t('The Box input could not be restored. Start a new run.'))
-            if binding_for(query) is not binding or binding.outputs.closed:
-                raise BoxValidationError(t('Run file access has ended.'))
-            if generation != binding.session_generation or binding.timed_out_reset:
-                raise BoxValidationError(t('The Box generation changed during attachment import'))
+            check_target()
             binding.imported[key] = binding.pending_inputs.pop(key)
 
     async def import_attachments(self, query, attachment_ids):
-        binding = binding_for(query)
+        guard = BoxRunGuard(query)
+        binding = guard.binding
         available = input_files(query)
         ids = list(available) if attachment_ids is None else attachment_ids
         if not isinstance(ids, list) or any(type(key) is not str or key not in available for key in ids):
@@ -634,8 +639,7 @@ class RunnerBoxService:
             if (binding.timed_out_reset or binding.pending_inputs) and binding.session_generation is not None:
                 await self.box._recover_timed_out_binding(query, binding)
             async with binding.recovery_lock:
-                if binding_for(query) is not binding or binding.outputs.closed:
-                    raise BoxValidationError(t('Run file access has ended.'))
+                guard.check()
                 if (binding.timed_out_reset or binding.pending_inputs) and binding.session_generation is not None:
                     continue
                 generation = binding.session_generation
@@ -666,8 +670,7 @@ class RunnerBoxService:
                     if binding.session_generation != generation or binding.timed_out_reset:
                         retry_generation = True
                         break
-                    if binding_for(query) is not binding or binding.outputs.closed:
-                        raise BoxValidationError(t('Run file access has ended.'))
+                    guard.check()
                     if not items:
                         raise BoxValidationError(f'Failed to import input attachment {key}')
                     entry = {'id': key, **items[0]}

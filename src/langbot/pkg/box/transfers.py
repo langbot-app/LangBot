@@ -75,7 +75,7 @@ class BoxTransferCoordinator:
 
         return await read_component_bytes(component, max_bytes=max_bytes, adapter=adapter)
 
-    async def write_files_network(self, run: BoxRunGuard, target_dir: str, files: list[tuple[str, bytes]]) -> list[str]:
+    async def write_files_network(self, run: BoxRunGuard, target_dir: str, files: list[tuple[str, bytes]]) -> None:
         box = self._box
         binding = run.binding
         generation = run.handle.generation
@@ -106,7 +106,6 @@ class BoxTransferCoordinator:
                 )
             await box._validated_execution_context(context)
             run.check_target()
-            return written
         except BaseException:
             if written and run.can_cleanup():
                 from .selected_files import selected_files_script
@@ -434,22 +433,17 @@ class BoxTransferCoordinator:
                 raise BoxValidationError(t('The Box input could not be restored. Start a new run.'))
             binding.import_scopes.add(scope)
         target_dir = f'{box.INBOX_MOUNT_DIR}/{scope}'
-        written = await self.write_files_network(run, target_dir, pending)
+        await self.write_files_network(run, target_dir, pending)
         if key is not None:
             binding.input_digests[scope] = digest
-        written_basenames = {os.path.basename(p) for p in written}
 
-        result: list[dict] = []
         for desc in descriptors:
-            if desc['name'] in written_basenames:
-                desc['path'] = f'{target_dir}/{desc["name"]}'
-                result.append(desc)
-        if result:
-            box.ap.logger.info(
-                f'Materialized {len(result)} inbound attachment(s) into sandbox: '
-                f'run_id={binding.run_id} dir={target_dir}'
-            )
-        return result
+            desc['path'] = f'{target_dir}/{desc["name"]}'
+        box.ap.logger.info(
+            f'Materialized {len(descriptors)} inbound attachment(s) into sandbox: '
+            f'run_id={binding.run_id} dir={target_dir}'
+        )
+        return descriptors
 
     async def collect_selected_files(self, query, paths):
         box = self._box

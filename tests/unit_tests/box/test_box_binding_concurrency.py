@@ -201,6 +201,37 @@ async def test_input_restore_rejects_changed_source_before_upload_or_execution(s
     assert [cmd for _, cmd in backend.exec_calls] == ['slow']
 
 
+@pytest.mark.parametrize('change', ['close', 'replace', 'timeout'])
+async def test_retained_input_restore_rechecks_target_after_authorization(siblings, change):
+    service, _, _, query, _ = siblings
+    state = run_context(query)
+    binding = state.binding
+    state.inputs.components = {'a': File(name='a.txt', base64='YQ==')}
+    service.client.upload_file = AsyncMock()
+    download = service.client.download_file = AsyncMock(return_value=b'a')
+    runner = RunnerBoxService(service)
+    await runner.import_attachments(query, ['a'])
+    binding.spec['durable_workspace'] = 'assistant'
+    binding.pending_inputs.update(binding.imported)
+    binding.imported.clear()
+
+    async def authorize(context):
+        if change == 'close':
+            state.close()
+        elif change == 'timeout':
+            binding.timed_out_reset = True
+        else:
+            binding.handle = replace(binding.handle, generation='successor')
+        return context
+
+    service.require_workspace_sandbox = authorize
+    async with binding.recovery_lock:
+        with pytest.raises((BoxValidationError, BoxSessionNotFoundError)):
+            await runner.restore_pending_inputs(query, binding)
+    download.assert_not_awaited()
+    assert not binding.imported and set(binding.pending_inputs) == {'a'}
+
+
 async def test_retained_workspace_verifies_input_and_never_overwrites_an_edit(siblings):
     service, _, _, query, _ = siblings
     binding = run_context(query).binding
