@@ -14,6 +14,7 @@ import { toast } from 'sonner';
 
 import { getCloudServiceClientSync, httpClient } from '@/app/infra/http';
 import { useInstalledPluginIcon } from '@/app/infra/hooks/useInstalledPluginIcon';
+import type { I18nObject } from '@/app/infra/entities/common';
 import type { IDynamicFormItemOption } from '@/app/infra/entities/form/dynamic';
 import type { PluginV4 } from '@/app/infra/entities/plugin';
 import type {
@@ -87,7 +88,7 @@ function installErrorMessage(
 }
 
 type RunnerOption = IDynamicFormItemOption & {
-  description?: string;
+  description?: string | I18nObject;
   iconPluginId?: string | null;
 };
 
@@ -648,7 +649,10 @@ export default function RunnerSelect({
             {displayOptions.length > 0 ? (
               displayOptions.map((option) => {
                 const description =
-                  option.description ||
+                  (typeof option.description === 'string'
+                    ? option.description
+                    : option.description &&
+                      extractI18nObject(option.description)) ||
                   (usage === 'parser' && option.name === 'builtin'
                     ? t('knowledge.documentsTab.builtInParser')
                     : installedRunnerDescription(

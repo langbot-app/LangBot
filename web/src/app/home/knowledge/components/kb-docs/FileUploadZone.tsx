@@ -29,7 +29,6 @@ import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import type { CustomApiError } from '@/app/infra/entities/common';
 import { cn } from '@/lib/utils';
-import { extractI18nObject } from '@/i18n/I18nProvider';
 import { documentType, langRAGCanParse, uploadFormats } from './upload-formats';
 
 interface FileUploadZoneProps {
@@ -144,7 +143,7 @@ function parserOption(option: ParserInfo, enginePluginId?: string | null) {
     name: builtin ? 'builtin' : `plugin:${option.plugin_id}`,
     iconPluginId: builtin ? enginePluginId : undefined,
     label: option.name,
-    description: option.description && extractI18nObject(option.description),
+    description: option.description,
   };
 }
 

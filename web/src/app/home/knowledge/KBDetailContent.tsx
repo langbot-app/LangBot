@@ -215,7 +215,12 @@ export default function KBDetailContent({ id }: { id: string }) {
         ) {
           const catalog = await httpClient
             .getKnowledgeEngines()
-            .catch(() => null);
+            .catch((error) => {
+              // Drafts need the catalog to load their form. Existing documents
+              // remain readable even if the catalog is temporarily unavailable.
+              if (base.initialized === false) throw error;
+              return null;
+            });
           engine = catalog?.engines.find((item) => item.plugin_id === pluginId);
         }
         setEngineUnavailable(
