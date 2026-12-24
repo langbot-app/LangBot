@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import math
 import time
 
 # Header names (kept here so adapter + clients agree on a single source).
@@ -81,8 +82,14 @@ def verify(
         return False, 'missing_headers'
 
     try:
-        ts_int = int(float(timestamp))
+        ts_float = float(timestamp)
     except (ValueError, TypeError):
+        return False, 'bad_timestamp'
+    if not math.isfinite(ts_float):
+        return False, 'bad_timestamp'
+    try:
+        ts_int = int(ts_float)
+    except (ValueError, OverflowError):
         return False, 'bad_timestamp'
 
     if abs(int(time.time()) - ts_int) > replay_window:
