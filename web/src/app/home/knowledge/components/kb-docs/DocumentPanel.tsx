@@ -6,13 +6,13 @@ import {
   useRef,
   useState,
   type MouseEvent,
+  type ComponentProps,
 } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import {
   Code2,
-  Ellipsis,
   FileText,
   History,
   ImagePlus,
@@ -33,12 +33,6 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import DocumentCanvas, { type ReadingPosition } from './DocumentCanvas';
 import DocumentReader, { DocumentMarkdown } from './DocumentReader';
 import DocumentHistory from './DocumentHistory';
@@ -107,6 +101,30 @@ function readingSelection(article: HTMLElement) {
   }
 }
 
+function DocumentAction({
+  label,
+  children,
+  ...props
+}: ComponentProps<typeof Button> & { label: string }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="size-8 text-muted-foreground hover:text-foreground"
+          aria-label={label}
+          {...props}
+        >
+          {children}
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="bottom">{label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
 export default function DocumentPanel({
   id,
   saving,
@@ -127,6 +145,7 @@ export default function DocumentPanel({
   onSelect,
   onRetrieve,
   onSaved,
+  onRename,
   onCancelNew,
   actionsContainer,
 }: {
@@ -148,6 +167,7 @@ export default function DocumentPanel({
   page?: number;
   onSelect: (id: string) => void;
   onRetrieve?: () => void;
+  onRename?: (name: string) => Promise<void>;
   onSaved: (doc: KnowledgeDocument, name: string, created: boolean) => void;
   onCancelNew: () => void;
   actionsContainer: HTMLDivElement | null;
@@ -202,8 +222,7 @@ export default function DocumentPanel({
   const picker = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
   const busy = saving || uploading;
-  const focusAfterMenu = useRef(false);
-  const options = useRef<HTMLButtonElement>(null);
+  const historyButton = useRef<HTMLButtonElement>(null);
   const historyOpener = useRef<HTMLButtonElement | null>(null);
   function openHistory(event: MouseEvent<HTMLButtonElement>) {
     historyOpener.current = event.currentTarget;
@@ -212,6 +231,11 @@ export default function DocumentPanel({
   const mounted = useRef(true);
   const editing = view === 'edit' && canEdit;
   const dirty = !!draft && isDirty(draft);
+  const canSave =
+    canEdit &&
+    dirty &&
+    !busy &&
+    !!(draft.markdown.trim() || (!draft.initial && draft.name.trim()));
   const needsRead =
     !!file && ((editing && !draft) || (view === 'text' && !current));
   const canSwitchOriginal =
@@ -220,7 +244,9 @@ export default function DocumentPanel({
   const canClickEdit =
     canEdit &&
     (view === 'text' ||
-      (view === 'original' && isMarkdown && !canSwitchOriginal));
+      (view === 'original' &&
+        ((isMarkdown && !canSwitchOriginal) ||
+          (isPlainText && (file?.document_version ?? 0) <= 1))));
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -229,7 +255,6 @@ export default function DocumentPanel({
   }, []);
   useEffect(() => {
     if (file) return;
-    // Let the add menu restore focus to its trigger before focusing the new title.
     const frame = requestAnimationFrame(() =>
       title.current?.focus({ preventScroll: true }),
     );
@@ -282,7 +307,6 @@ export default function DocumentPanel({
 
   function edit(asSource: boolean, event?: MouseEvent<HTMLElement>) {
     if (!canEdit || busy) return;
-    focusAfterMenu.current = !event;
     focus.current = event
       ? {
           x: event.clientX,
@@ -422,7 +446,7 @@ export default function DocumentPanel({
   }
 
   async function save() {
-    if (!draft || !canEdit || !dirty || busy || !draft.markdown.trim()) return;
+    if (!draft || !canSave) return;
     const title = draft.name.trim() || t('knowledge.editor.untitled');
     const fileName =
       file || /\.(md|markdown)$/i.test(title) ? title : title + '.md';
@@ -479,55 +503,6 @@ export default function DocumentPanel({
           })}
         </span>
       )}
-      {editing && draft && (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="size-8 text-muted-foreground hover:text-foreground"
-              disabled={busy}
-              aria-label={t(
-                uploading
-                  ? 'knowledge.documentsTab.uploadingFile'
-                  : 'knowledge.editor.insertImage',
-              )}
-              aria-busy={uploading}
-              onClick={() => picker.current?.click()}
-            >
-              {uploading ? (
-                <LoaderCircle className="animate-spin" />
-              ) : (
-                <ImagePlus />
-              )}
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent side="bottom">
-            {t('knowledge.editor.insertImage')}
-          </TooltipContent>
-        </Tooltip>
-      )}
-      {editing && (!file || dirty || failed) && (
-        <>
-          <Button size="sm" variant="ghost" disabled={busy} onClick={leaveEdit}>
-            {t('common.cancel')}
-          </Button>
-          {dirty && (
-            <Button
-              size="sm"
-              disabled={busy || !draft?.markdown.trim()}
-              aria-busy={saving}
-              onClick={save}
-            >
-              {saving && (
-                <LoaderCircle className="animate-spin" aria-hidden="true" />
-              )}
-              {t(saving ? 'common.saving' : 'common.save')}
-            </Button>
-          )}
-        </>
-      )}
       {canShowOriginal && !isMarkdown && (
         <div className="flex shrink-0 items-center rounded-lg bg-muted p-0.5">
           {(['original', 'text'] as const).map((option) => {
@@ -556,78 +531,81 @@ export default function DocumentPanel({
           })}
         </div>
       )}
-      {canRead && (canEdit || file) && (
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              ref={options}
-              variant="ghost"
-              size="icon"
-              className="size-8 text-muted-foreground hover:text-foreground"
-              disabled={busy}
-              aria-label={t('knowledge.editor.actions')}
-              title={t('knowledge.editor.actions')}
-            >
-              <Ellipsis />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent
-            align="end"
-            className="min-w-44"
-            onCloseAutoFocus={(event) => {
-              if (!focusAfterMenu.current) return;
-              focusAfterMenu.current = false;
-              event.preventDefault();
-              editor.current?.focus();
-            }}
+      {canShowOriginal && isMarkdown && (
+        <DocumentAction label={originalLabel} onClick={toggleOriginal}>
+          <FileText />
+        </DocumentAction>
+      )}
+      {canRead && file && !dirty && (
+        <DocumentAction
+          ref={historyButton}
+          label={t('knowledge.editor.history')}
+          disabled={busy}
+          onClick={openHistory}
+        >
+          <History />
+        </DocumentAction>
+      )}
+      {canRead && canManage && (
+        <DocumentAction
+          label={t(
+            sourceActive
+              ? 'knowledge.editor.richText'
+              : 'knowledge.editor.source',
+          )}
+          disabled={busy || !engineReady || (sourceActive && sourceRequired)}
+          onClick={() => edit(!sourceActive)}
+        >
+          {sourceActive ? <TextCursorInput /> : <Code2 />}
+        </DocumentAction>
+      )}
+      {canRead && canManage && !editing && (
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={!engineReady || busy}
+          aria-label={t('common.edit')}
+          onClick={() => edit(false)}
+        >
+          <Pencil />
+          <span className="hidden @lg/panel:inline">{t('common.edit')}</span>
+        </Button>
+      )}
+      {editing && draft && (
+        <DocumentAction
+          label={t(
+            uploading
+              ? 'knowledge.documentsTab.uploadingFile'
+              : 'knowledge.editor.insertImage',
+          )}
+          disabled={busy}
+          aria-busy={uploading}
+          onClick={() => picker.current?.click()}
+        >
+          {uploading ? (
+            <LoaderCircle className="animate-spin" />
+          ) : (
+            <ImagePlus />
+          )}
+        </DocumentAction>
+      )}
+      {editing && (
+        <>
+          <Button size="sm" variant="ghost" disabled={busy} onClick={leaveEdit}>
+            {t('common.cancel')}
+          </Button>
+          <Button
+            size="sm"
+            disabled={!canSave}
+            aria-busy={saving}
+            onClick={save}
           >
-            {canManage && !editing && (
-              <DropdownMenuItem
-                disabled={!engineReady}
-                onSelect={() => edit(false)}
-              >
-                <Pencil />
-                {t('common.edit')}
-              </DropdownMenuItem>
+            {saving && (
+              <LoaderCircle className="animate-spin" aria-hidden="true" />
             )}
-            {canManage && (
-              <DropdownMenuItem
-                disabled={!engineReady || (sourceActive && sourceRequired)}
-                onSelect={() => edit(!sourceActive)}
-              >
-                {sourceActive ? <TextCursorInput /> : <Code2 />}
-                {t(
-                  sourceActive
-                    ? 'knowledge.editor.richText'
-                    : 'knowledge.editor.source',
-                )}
-              </DropdownMenuItem>
-            )}
-            {canShowOriginal && isMarkdown && (
-              <DropdownMenuItem onSelect={toggleOriginal}>
-                <FileText />
-                {originalLabel}
-              </DropdownMenuItem>
-            )}
-            {file && (
-              <DropdownMenuItem
-                disabled={dirty}
-                onSelect={() => {
-                  historyOpener.current = options.current;
-                  setShowHistory(true);
-                }}
-              >
-                <History />
-                {t('knowledge.editor.history')}
-              </DropdownMenuItem>
-            )}
-            {file && editing && !dirty && (
-              <DropdownMenuItem onSelect={leaveEdit}>
-                {t('common.cancel')}
-              </DropdownMenuItem>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
+            {t(saving ? 'common.saving' : 'common.save')}
+          </Button>
+        </>
       )}
     </>
   );
@@ -738,6 +716,7 @@ export default function DocumentPanel({
             mode={sourceActive ? 'source' : 'text'}
             onHistory={file && !editing ? openHistory : undefined}
             title={titleText}
+            onRename={onRename}
             editedAt={
               current?.created_at ??
               (current?.version === 1 ? file?.created_at : undefined)
@@ -747,6 +726,7 @@ export default function DocumentPanel({
             {!file && draft && (
               <input
                 ref={title}
+                id="kb-document-title"
                 className="kb-title w-full min-w-0 bg-transparent outline-none placeholder:text-muted-foreground/60"
                 aria-label={t('knowledge.editor.title')}
                 placeholder={t('knowledge.editor.untitled')}
@@ -807,6 +787,7 @@ export default function DocumentPanel({
               workspaceUuid={workspaceUuid}
               onSelect={onSelect}
               onRetrieve={onRetrieve}
+              onRename={onRename}
               onEdit={canClickEdit ? clickToEdit : undefined}
             />
           )
@@ -821,7 +802,7 @@ export default function DocumentPanel({
             onClose={() => setShowHistory(false)}
             onReturnFocus={() => {
               const opener = historyOpener.current;
-              (opener?.isConnected ? opener : options.current)?.focus({
+              (opener?.isConnected ? opener : historyButton.current)?.focus({
                 preventScroll: true,
               });
             }}

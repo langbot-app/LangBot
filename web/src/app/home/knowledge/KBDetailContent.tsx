@@ -505,8 +505,7 @@ export default function KBDetailContent({ id }: { id: string }) {
               onFiles={setFiles}
               canManage={canManage}
               isLangRAG={isLangRAG}
-              ragEngineName={kbInfo.knowledge_engine?.name}
-              ragEngineCapabilities={kbInfo.knowledge_engine?.capabilities}
+              ragEngine={kbInfo.knowledge_engine}
               onRetrieve={
                 engineUnavailable ? undefined : () => openOverlay('retrieve')
               }

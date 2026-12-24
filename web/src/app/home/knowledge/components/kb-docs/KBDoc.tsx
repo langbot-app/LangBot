@@ -9,8 +9,9 @@ import { httpClient } from '@/app/infra/http/HttpClient';
 import type {
   KnowledgeBaseFile,
   KnowledgeDocument,
+  KnowledgeEngineInfo,
 } from '@/app/infra/entities/api';
-import type { I18nObject, CustomApiError } from '@/app/infra/entities/common';
+import type { CustomApiError } from '@/app/infra/entities/common';
 import EntityLoadState from '@/components/EntityLoadState';
 import { Button } from '@/components/ui/button';
 import {
@@ -34,12 +35,7 @@ import {
 } from '@/components/ui/dialog';
 import FileUploadZone from './FileUploadZone';
 import DocumentPanel, { type DocumentDraft } from './DocumentPanel';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
+import DocumentTitle from './DocumentTitle';
 import DocumentRow from './DocumentRow';
 import DocumentDirectoryPane from './DocumentDirectoryPane';
 
@@ -49,8 +45,7 @@ export default function KBDoc({
   canManage,
   supportsDocuments,
   isLangRAG,
-  ragEngineName,
-  ragEngineCapabilities,
+  ragEngine,
   selection,
   onSelect,
   onFiles,
@@ -61,8 +56,7 @@ export default function KBDoc({
   canManage: boolean;
   supportsDocuments: boolean;
   isLangRAG: boolean;
-  ragEngineName?: I18nObject;
-  ragEngineCapabilities?: string[];
+  ragEngine?: KnowledgeEngineInfo;
   selection: {
     id: string;
     page?: number;
@@ -78,7 +72,8 @@ export default function KBDoc({
   const [failed, setFailed] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [uploadOpen, setUploadOpen] = useState(false);
-  const addTrigger = useRef<HTMLButtonElement>(null);
+  const [submittingFiles, setSubmittingFiles] = useState(false);
+  const uploadTrigger = useRef<HTMLButtonElement>(null);
   const directoryTrigger = useRef<HTMLButtonElement>(null);
   const pendingUpload = useRef<{
     fileUuid?: string;
@@ -213,6 +208,11 @@ export default function KBDoc({
     ? draftNames[creating]?.trim() || t('knowledge.editor.untitled')
     : selected?.display_name || selected?.file_name;
 
+  const renameSelected =
+    !creating && selected && canManage && !savingIds.has(selected.uuid)
+      ? (name: string) => rename(selected.uuid, name)
+      : undefined;
+
   function selectDocument(id: string) {
     const openingDraft = id.startsWith('draft:');
     if (openingDraft && !creating)
@@ -268,7 +268,7 @@ export default function KBDoc({
     setRefresh((n) => n + 1);
   }
 
-  const engineReady = !!ragEngineCapabilities?.includes('doc_ingestion');
+  const engineReady = !!ragEngine?.capabilities?.includes('doc_ingestion');
   function canDelete(file: KnowledgeBaseFile) {
     if (file.status === 'pending' || file.status === 'processing') return false;
     if (file.status === 'interrupted') return supportsDocuments;
@@ -301,25 +301,8 @@ export default function KBDoc({
     }
   }
 
-  const addLabel = t(
-    supportsDocuments
-      ? 'knowledge.editor.add'
-      : 'knowledge.documentsTab.confirmUpload',
-  );
-  const addButton = (
-    <Button
-      ref={addTrigger}
-      type="button"
-      size="icon"
-      variant="ghost"
-      className="size-7 text-muted-foreground hover:text-foreground [&_svg]:size-[18px]"
-      aria-label={addLabel}
-      disabled={!engineReady}
-      onClick={supportsDocuments ? undefined : upload}
-    >
-      <Plus className="size-4" aria-hidden="true" />
-    </Button>
-  );
+  const uploadLabel = t('knowledge.documentsTab.confirmUpload');
+  const createLabel = t('knowledge.editor.create');
   const directory = (
     <aside className="flex h-full min-h-0 min-w-0 flex-col bg-muted/20">
       <div className="flex h-12 shrink-0 items-center gap-1 ps-4 pe-2">
@@ -332,43 +315,49 @@ export default function KBDoc({
           )}
         </h2>
         {canManage && (
-          <DropdownMenu>
+          <div
+            className="flex items-center gap-0.5"
+            role="group"
+            aria-label={t('knowledge.editor.add')}
+          >
             <Tooltip>
               <TooltipTrigger asChild>
-                {supportsDocuments ? (
-                  <DropdownMenuTrigger disabled={!engineReady} asChild>
-                    {addButton}
-                  </DropdownMenuTrigger>
-                ) : (
-                  addButton
-                )}
+                <Button
+                  ref={uploadTrigger}
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  className="size-7 text-muted-foreground hover:text-foreground"
+                  aria-label={uploadLabel}
+                  disabled={!engineReady}
+                  onClick={upload}
+                >
+                  <Upload />
+                </Button>
               </TooltipTrigger>
-              <TooltipContent side="bottom" sideOffset={4}>
-                {addLabel}
-              </TooltipContent>
+              <TooltipContent side="bottom">{uploadLabel}</TooltipContent>
             </Tooltip>
             {supportsDocuments && (
-              <DropdownMenuContent
-                align="end"
-                onCloseAutoFocus={(event) => {
-                  if (creating || uploadOpen) event.preventDefault();
-                }}
-              >
-                <DropdownMenuItem
-                  onSelect={() =>
-                    selectDocument('draft:' + ++nextDraft.current)
-                  }
-                >
-                  <FilePlus2 />
-                  {t('knowledge.editor.create')}
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={upload}>
-                  <Upload />
-                  {t('knowledge.documentsTab.confirmUpload')}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    size="icon"
+                    variant="ghost"
+                    className="size-7 text-muted-foreground hover:text-foreground [&_svg]:size-[18px]"
+                    aria-label={createLabel}
+                    disabled={!engineReady}
+                    onClick={() =>
+                      selectDocument('draft:' + ++nextDraft.current)
+                    }
+                  >
+                    <Plus />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">{createLabel}</TooltipContent>
+              </Tooltip>
             )}
-          </DropdownMenu>
+          </div>
         )}
       </div>
       {files && (
@@ -423,8 +412,8 @@ export default function KBDoc({
       className="@container/reader flex h-full min-h-0"
     >
       <DocumentDirectoryPane>{directory}</DocumentDirectoryPane>
-      <section className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <header className="flex h-12 shrink-0 items-center gap-1 border-b border-border/75 px-2 @3xl/reader:ps-5 @3xl/reader:pe-3">
+      <section className="@container/panel flex min-h-0 min-w-0 flex-1 flex-col">
+        <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-1 py-1.5 border-b border-border/75 px-2 @3xl/reader:ps-5 @3xl/reader:pe-3">
           <Sheet open={directoryOpen} onOpenChange={setDirectoryOpen}>
             <SheetTrigger asChild>
               <Button
@@ -464,15 +453,27 @@ export default function KBDoc({
               {directory}
             </SheetContent>
           </Sheet>
-          <span
-            title={documentName}
-            className="min-w-0 flex-1 truncate px-1 text-sm font-medium"
-          >
-            {documentName}
-          </span>
+          <div className="min-w-24 flex-1 truncate px-1 text-sm font-medium">
+            {creating ? (
+              <label htmlFor="kb-document-title" className="cursor-text">
+                {documentName}
+              </label>
+            ) : (
+              documentName && (
+                <DocumentTitle
+                  key={selected?.uuid}
+                  compact
+                  name={documentName}
+                  onRename={renameSelected}
+                />
+              )
+            )}
+          </div>
           <div
             ref={setActionsContainer}
-            className="flex shrink-0 items-center gap-1 empty:hidden"
+            className="ms-auto flex max-w-full flex-wrap items-center justify-end gap-1 empty:hidden"
+            role="group"
+            aria-label={t('knowledge.editor.actions')}
           />
         </header>
         <div className="min-h-0 flex-1 overflow-hidden">
@@ -516,6 +517,7 @@ export default function KBDoc({
               supportsDocuments={supportsDocuments}
               drafts={drafts.current}
               onSaved={saved}
+              onRename={renameSelected}
               onCancelNew={() => {
                 if (creating) positions.current.delete(creating);
                 onSelect(previousDocument.current);
@@ -554,14 +556,20 @@ export default function KBDoc({
         </div>
       </section>
       {canManage && engineReady && (
-        <Dialog open={uploadOpen} onOpenChange={setUploadOpen}>
+        <Dialog
+          open={uploadOpen}
+          onOpenChange={(open) => {
+            if (!submittingFiles) setUploadOpen(open);
+          }}
+        >
           <DialogContent
-            className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-md"
+            hideCloseButton={submittingFiles}
+            className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-md sm:has-[[data-batch]]:max-w-xl"
             aria-describedby={undefined}
             onCloseAutoFocus={(event) => {
               event.preventDefault();
-              const target = addTrigger.current?.getClientRects().length
-                ? addTrigger.current
+              const target = uploadTrigger.current?.getClientRects().length
+                ? uploadTrigger.current
                 : directoryTrigger.current;
               target?.focus();
             }}
@@ -575,10 +583,10 @@ export default function KBDoc({
               kbId={kbId}
               workspaceUuid={workspaceUuid}
               isLangRAG={isLangRAG}
-              ragEngineName={ragEngineName}
-              ragEngineCapabilities={ragEngineCapabilities}
-              onUploadSuccess={(fileUuid, active) => {
-                if (active) {
+              ragEngine={ragEngine}
+              onSubmitting={setSubmittingFiles}
+              onUploadSuccess={(fileUuid, complete) => {
+                if (complete) {
                   pendingUpload.current = { fileUuid, previous: selection };
                   setUploadOpen(false);
                 }

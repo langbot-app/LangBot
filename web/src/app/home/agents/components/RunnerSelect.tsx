@@ -86,13 +86,15 @@ function installErrorMessage(
   return getErrorMessage(error) || t(`${scope}.installFailed`);
 }
 
-function pluginOptionParts(option: IDynamicFormItemOption): {
-  author: string;
-  name: string;
-} | null {
-  if (!option.name.startsWith('plugin:')) return null;
-  const match = option.name.match(/^plugin:([^/]+)\/([^/]+)(?:\/|$)/);
-  return match ? { author: match[1], name: match[2] } : null;
+type RunnerOption = IDynamicFormItemOption & {
+  description?: string;
+  iconPluginId?: string | null;
+};
+
+function useRunnerIcon(option: RunnerOption) {
+  const pluginId = option.iconPluginId ?? runnerPluginId(option.name);
+  const [author, name] = (pluginId ?? '').split('/');
+  return useInstalledPluginIcon(author, name);
 }
 
 function usageIcon(usage: CatalogUsage) {
@@ -138,15 +140,14 @@ function SelectIcon({
   );
 }
 
-function InstalledRunnerContent({
+export function InstalledRunnerContent({
   option,
   usage,
 }: {
-  option: IDynamicFormItemOption;
+  option: RunnerOption;
   usage: CatalogUsage;
 }) {
-  const parts = pluginOptionParts(option);
-  const iconURL = useInstalledPluginIcon(parts?.author, parts?.name);
+  const iconURL = useRunnerIcon(option);
 
   return (
     <span className="flex min-w-0 items-center gap-2">
@@ -161,12 +162,11 @@ function InstalledRunnerOptionContent({
   description,
   usage,
 }: {
-  option: IDynamicFormItemOption;
+  option: RunnerOption;
   description: string;
   usage: CatalogUsage;
 }) {
-  const parts = pluginOptionParts(option);
-  const iconURL = useInstalledPluginIcon(parts?.author, parts?.name);
+  const iconURL = useRunnerIcon(option);
 
   return (
     <span className="grid w-full min-w-0 grid-cols-[1.75rem_minmax(0,1fr)] items-center gap-x-2 text-left">
@@ -266,18 +266,20 @@ export default function RunnerSelect({
   installScope,
   onInstalled,
   usage = 'agent',
+  resumeInstall = true,
   disabled = false,
   onEventProcessorInstalled,
   onCommandProcessorInstalled,
   onParserInstalled,
 }: {
-  options: (IDynamicFormItemOption & { description?: string })[];
+  options: RunnerOption[];
   label: string;
   value: string;
   onValueChange: (value: string) => void;
   installScope: string;
   onInstalled?: (installed: InstalledRunner) => void;
   usage?: CatalogUsage;
+  resumeInstall?: boolean;
   disabled?: boolean;
   onEventProcessorInstalled?: (component: RunnerDescriptor) => void;
   onParserInstalled?: (parser: ParserInfo) => void;
@@ -363,6 +365,7 @@ export default function RunnerSelect({
   useEffect(() => {
     if (
       usage === 'agent' ||
+      !resumeInstall ||
       disabled ||
       !readPendingRunnerInstall(installScope)
     )
@@ -402,6 +405,7 @@ export default function RunnerSelect({
   }, [
     installScope,
     usage,
+    resumeInstall,
     disabled,
     onEventProcessorInstalled,
     onCommandProcessorInstalled,
@@ -411,8 +415,9 @@ export default function RunnerSelect({
   ]);
 
   useEffect(() => {
-    void loadCatalog();
-  }, [loadCatalog]);
+    // A batch has one parser picker per file. Load the market only on demand.
+    if (usage !== 'parser') void loadCatalog();
+  }, [loadCatalog, usage]);
 
   useEffect(() => {
     const syncPendingInstall = () =>
@@ -616,7 +621,8 @@ export default function RunnerSelect({
         value={value}
         onValueChange={handleValueChange}
         onOpenChange={(open) => {
-          if (open && catalogError && !catalogLoading) void loadCatalog();
+          if (open && (usage === 'parser' || (catalogError && !catalogLoading)))
+            void loadCatalog();
         }}
       >
         <SelectTrigger

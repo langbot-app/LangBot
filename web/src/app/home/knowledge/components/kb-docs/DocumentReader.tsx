@@ -146,6 +146,7 @@ function OriginalReader({
   page,
   onMissing,
   onEdit,
+  onRename,
   positions,
   onHistory,
 }: ReaderProps & { onMissing: () => void }) {
@@ -241,6 +242,7 @@ function OriginalReader({
       documentId={file.uuid}
       positions={positions}
       mode="original"
+      onRename={onRename}
       onHistory={onHistory}
       editedAt={file.created_at}
       title={
@@ -248,7 +250,7 @@ function OriginalReader({
           ? undefined
           : file.display_name || file.file_name
       }
-      onClick={original.type === 'markdown' ? onEdit : undefined}
+      onClick={onEdit}
     >
       {original.type === 'markdown' ? (
         <DocumentMarkdown
@@ -275,6 +277,7 @@ type ReaderProps = {
   onSelect: (id: string) => void;
   page?: number;
   onEdit?: React.MouseEventHandler<HTMLElement>;
+  onRename?: (name: string) => Promise<void>;
 };
 
 function ChunkReader({
