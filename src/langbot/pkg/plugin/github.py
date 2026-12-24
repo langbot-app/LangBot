@@ -45,13 +45,23 @@ def validate_github_release_asset_url(
         or parsed.fragment
     ):
         raise ValueError('asset_url must be an HTTPS GitHub release asset URL')
-    decoded_path = unquote(parsed.path)
-    expected_prefix = f'/{owner}/{repo}/releases/download/{release_tag}/'
-    if not decoded_path.casefold().startswith(
-        f'/{owner}/{repo}/releases/download/'.casefold()
-    ) or not decoded_path.startswith(expected_prefix):
+    # Compare whole path segments so that dot segments, which HTTP clients
+    # resolve before sending, cannot leave the requested release. Owner and
+    # repository names are case-insensitive on GitHub; the tag is not.
+    segments = unquote(parsed.path).split('/')
+    expected = ['', owner, repo, 'releases', 'download', *release_tag.split('/')]
+    if any(segment in {'.', '..'} for segment in segments):
         raise ValueError('asset_url does not match the requested GitHub release')
-    if decoded_path == expected_prefix or decoded_path.endswith('/'):
+    head = segments[: len(expected)]
+    if (
+        len(head) != len(expected)
+        or head[0] != ''
+        or head[1].casefold() != owner.casefold()
+        or head[2].casefold() != repo.casefold()
+        or head[3:] != expected[3:]
+    ):
+        raise ValueError('asset_url does not match the requested GitHub release')
+    if len(segments) != len(expected) + 1 or not segments[-1]:
         raise ValueError('asset_url must identify a GitHub release asset')
     return normalized_url
 
