@@ -1,14 +1,16 @@
-<p align="center">
-<a href="https://langbot.app">
-<img width="130" src="res/logo-blue.png" alt="LangBot"/>
-</a>
+<h1 align="center"><img width="36" align="absmiddle" src="res/logo-blue.png" alt=""/> LangBot</h1>
 
 <div align="center">
 
-<a href="https://trendshift.io/repositories/15848?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-15848" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/15848" alt="langbot-app%2FLangBot | Trendshift" width="250" height="55"/></a>
+<p><strong>讓 AI 在對話裡幹活</strong></p>
 
-<h3>讓 AI 在對話裡幹活</h3>
-<h4>把 AI 助手接進微信、QQ、飛書、釘釘、Slack、Discord 等聊天軟體，幫你照看社群、分擔團隊雜事、回答客戶問題。開源，可以自己部署，也可以直接線上使用。</h4>
+<p>把 AI 助手接進微信、QQ、飛書、釘釘、Slack、Discord 等聊天軟體，幫你照看社群、分擔團隊雜事、回答客戶問題。開源，可以自己部署，也可以直接線上使用。</p>
+
+<a href="https://langbot.app">官網</a> ｜
+<a href="https://langbot.app/docs/zh/insight/guide">文件</a> ｜
+<a href="https://cloud.langbot.app?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=signup&amp;utm_content=readme_tw_cloud">線上使用</a> ｜
+<a href="https://space.langbot.app/market?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=signup&amp;utm_content=readme_tw_market">擴充市場</a> ｜
+<a href="https://langbot.app/zh/roadmap">路線圖</a>
 
 [English](README.md) / [简体中文](README_CN.md) / 繁體中文 / [日本語](README_JP.md) / [Español](README_ES.md) / [Français](README_FR.md) / [한국어](README_KO.md) / [Русский](README_RU.md) / [Tiếng Việt](README_VI.md) / [Türkçe](README_TR.md) / [Português](README_PT.md) / [हिन्दी](README_HI.md) / [العربية](README_AR.md)
 
@@ -19,15 +21,9 @@
 [![GitHub release (latest by date)](https://img.shields.io/github/v/release/langbot-app/LangBot)](https://github.com/langbot-app/LangBot/releases/latest)
 [![GitHub stars](https://img.shields.io/github/stars/langbot-app/LangBot?style=social)](https://github.com/langbot-app/LangBot/stargazers)
 
-<a href="https://langbot.app">官網</a> ｜
-<a href="https://langbot.app/docs/zh/insight/guide">文件</a> ｜
-<a href="https://cloud.langbot.app?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=signup&amp;utm_content=readme_tw_cloud">線上使用</a> ｜
-<a href="https://space.langbot.app/market?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=signup&amp;utm_content=readme_tw_market">擴充市場</a> ｜
-<a href="https://langbot.app/zh/roadmap">路線圖</a>
+<a href="https://trendshift.io/repositories/15848?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-15848" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/15848" alt="langbot-app%2FLangBot | Trendshift" width="250" height="55"/></a>
 
 </div>
-
-</p>
 
 ---
 
