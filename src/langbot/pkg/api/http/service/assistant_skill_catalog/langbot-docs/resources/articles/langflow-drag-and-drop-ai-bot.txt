@@ -20,9 +20,11 @@ LangBot (https://github.com/langbot-app/LangBot) is an open-source instant messa
 - OpenAI API Key or API keys for other LLM services
 
 ## Step 1: Deploy LangBot
-Install and launch with one command:
+Install and launch with one command (macOS/Linux; Windows PowerShell: `irm https://langbot.app/install.ps1 | iex`):
 ```bash
 curl -fsSL https://langbot.app/install.sh | bash
+
+# Windows PowerShell: irm https://langbot.app/install.ps1 | iex
 ```
 First run auto-initializes and opens your browser to http://127.0.0.1:5300.
 After registration, log in to access the dashboard:

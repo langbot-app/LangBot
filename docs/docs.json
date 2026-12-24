@@ -678,6 +678,7 @@
                 "group": "Using Plugins",
                 "pages": [
                   "en/plugin/plugin-intro",
+              "en/usage/publish",
                   "en/plugin/compatibility"
                 ]
               },
@@ -1264,6 +1265,7 @@
                 "group": "插件使用",
                 "pages": [
                   "zh/plugin/plugin-intro",
+              "zh/usage/publish",
                   "zh/plugin/compatibility"
                 ]
               },
@@ -1851,6 +1853,7 @@
                 "group": "プラグインの利用",
                 "pages": [
                   "ja/plugin/plugin-intro",
+              "ja/usage/publish",
                   "ja/plugin/compatibility"
                 ]
               },

@@ -17,7 +17,7 @@ resources/
 
 ## Sections
 
-- `articles/` — 17 pages
+- `articles/` — 21 pages
 - `deploy/` — 15 pages
 - `develop/` — 5 pages
 - `enterprise/` — 4 pages
@@ -25,11 +25,12 @@ resources/
 - `insight/` — 6 pages
 - `plugin/` — 29 pages
 - `recipes/` — 141 pages
-- `usage/` — 42 pages
+- `usage/` — 43 pages
 - `workshop/` — 7 pages
 
 ## articles
 
+- `articles/community-bot-workflow-signups.txt` — Add sign-ups and a morning note to your community bot in one sentence
 - `articles/connect-deepseek-to-wechat.txt` — How to Connect DeepSeek R1 to WeChat, Discord & Telegram in 5 Minutes (FREE)
 - `articles/deploy-ai-bot-in-5-minutes.txt` — Deploy Your Own AI Bot to Discord, Telegram & WeChat in 5 Minutes
 - `articles/dify-agent-discord-telegram-slack.txt` — Finally Got My Dify Agent Working in Discord, Telegram and Slack
@@ -37,11 +38,14 @@ resources/
 - `articles/dify-langbot-rag-knowledge-base.txt` — LangBot 4.6.0 External Knowledge Base Tutorial: Integrating Dify with LangBot for RAG-powered Conversations
 - `articles/dify-langbot-support-triage.txt` — Route Support Questions in Discord and LINE with Dify and LangBot
 - `articles/dify-langbot-writing-assistant.txt` — A Dify Writing Assistant for Discord and Telegram with GPT-6 Astra and LangBot
+- `articles/dify-new-agent.txt` — Build your agent in Dify, put it in your team chat with LangBot
+- `articles/github-trending-2026-12.txt` — LangBot Reaches #1 on GitHub Trending
 - `articles/index.txt` — LangBot Articles
 - `articles/langbot-cloud-multi-user-workspaces.txt` — The new LangBot Cloud is here — and multi-user Workspaces are now in open source
 - `articles/langbot-plugin-system-deep-dive.txt` — Deep Dive into the LangBot Plugin System: Process Isolation, Event-Driven Hooks, and Component Architecture
 - `articles/langbot-v4100-sandbox-skills.txt` — LangBot v4.10.0: Agentic Sandbox & Skills — Letting Your Agent Work Like a Developer
 - `articles/langbot-v411-event-driven-agents.txt` — LangBot 4.11: Event-Driven Agents, Plugin Runners, and a Workspace Assistant
+- `articles/langbot-v412-workflows.txt` — LangBot 4.12 workflows build themselves from one sentence
 - `articles/langbot-v490-rag-plugin-architecture.txt` — LangBot v4.9.0: Full RAG Plugin Architecture — Knowledge Without Borders
 - `articles/langflow-drag-and-drop-ai-bot.txt` — How I Built a Multi-Platform AI Bot with Langflow's Drag-and-Drop Workflows
 - `articles/langtars-remote-pc-control-dify-n8n.txt` — LangTARS: Open-Source AI Agent for Remote PC Control — Works with Dify, n8n & 10+ Messaging Platforms
@@ -341,6 +345,7 @@ resources/
 - `usage/platforms/whatsapp.txt` — WhatsApp
 - `usage/platforms/wxoa.txt` — WeChat Official Account
 - `usage/platforms/zalo.txt` — Zalo Bot
+- `usage/publish.txt` — Publish and share to LangBot Space
 - `usage/sandbox/config.txt` — Sandbox Configuration
 - `usage/sandbox/readme.txt` — Sandbox
 - `usage/sandbox/runtime-relationships.txt` — Runtimes and Extensions

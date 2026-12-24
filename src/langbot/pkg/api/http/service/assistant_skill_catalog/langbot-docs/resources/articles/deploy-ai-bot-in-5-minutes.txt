@@ -21,7 +21,7 @@ LangBot solves all of this with a single, unified platform.
 
 ### 13+ Messaging Platforms, One Codebase
 Deploy a single LangBot instance and connect it to:
-**Global:** Discord, Telegram, Slack, LINE, WhatsApp, Zalo
+**Global:** Discord, Telegram, Slack, LINE, WhatsApp
 **Asia:** WeChat (Official Account), WeCom, QQ, Lark, DingTalk, Feishu, KOOK
 Each platform gets its own adapter — you just fill in your bot token in the WebUI and you're live.
 
@@ -105,7 +105,7 @@ LangBot is built for production:
 ## Get Started
 - **GitHub:** github.com/langbot-app/LangBot (https://github.com/langbot-app/LangBot) — give us a star!
 - **Documentation:** langbot.app/docs (https://langbot.app/docs)
-- **Plugin Market:** space.langbot.app (https://space.langbot.app)
+- **Plugin Market:** space.langbot.app (https://space.langbot.app?utm_source=langbot_site&utm_medium=blog&utm_campaign=signup)
 ```bash
 git clone https://github.com/langbot-app/LangBot
 cd LangBot/docker
