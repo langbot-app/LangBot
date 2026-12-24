@@ -1,14 +1,16 @@
-<p align="center">
-<a href="https://langbot.app">
-<img width="130" src="res/logo-blue.png" alt="LangBot"/>
-</a>
+<h1 align="center"><img width="36" align="absmiddle" src="res/logo-blue.png" alt=""/> LangBot</h1>
 
 <div align="center">
 
-<a href="https://trendshift.io/repositories/15848?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-15848" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/15848" alt="langbot-app%2FLangBot | Trendshift" width="250" height="55"/></a>
+<p><strong>चैट ऐप्स में काम करने वाले AI एजेंट।</strong></p>
 
-<h3>चैट ऐप्स में काम करने वाले AI एजेंट।</h3>
-<h4>AI सहायकों को Slack, Discord, Telegram, WeChat, QQ, Lark और अन्य चैट ऐप्स में लाएँ, ताकि वे आपके समुदाय की देखभाल करें, आपकी टीम का नियमित काम संभालें और ग्राहकों के सवालों के जवाब दें। ओपन सोर्स: खुद होस्ट करें या ऑनलाइन उपयोग करें।</h4>
+<p>AI सहायकों को Slack, Discord, Telegram, WeChat, QQ, Lark और अन्य चैट ऐप्स में लाएँ, ताकि वे आपके समुदाय की देखभाल करें, आपकी टीम का नियमित काम संभालें और ग्राहकों के सवालों के जवाब दें। ओपन सोर्स: खुद होस्ट करें या ऑनलाइन उपयोग करें।</p>
+
+<a href="https://langbot.app">वेबसाइट</a> ｜
+<a href="https://langbot.app/docs/en/insight/guide">दस्तावेज़</a> ｜
+<a href="https://cloud.langbot.app?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=signup&amp;utm_content=readme_hi_cloud">ऑनलाइन उपयोग करें</a> ｜
+<a href="https://space.langbot.app/market?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=signup&amp;utm_content=readme_hi_market">एक्सटेंशन मार्केटप्लेस</a> ｜
+<a href="https://langbot.app/en/roadmap">रोडमैप</a>
 
 [English](README.md) / [简体中文](README_CN.md) / [繁體中文](README_TW.md) / [日本語](README_JP.md) / [Español](README_ES.md) / [Français](README_FR.md) / [한국어](README_KO.md) / [Русский](README_RU.md) / [Tiếng Việt](README_VI.md) / [Türkçe](README_TR.md) / [Português](README_PT.md) / हिन्दी / [العربية](README_AR.md)
 
@@ -17,15 +19,9 @@
 [![GitHub release (latest by date)](https://img.shields.io/github/v/release/langbot-app/LangBot)](https://github.com/langbot-app/LangBot/releases/latest)
 [![GitHub stars](https://img.shields.io/github/stars/langbot-app/LangBot?style=social)](https://github.com/langbot-app/LangBot/stargazers)
 
-<a href="https://langbot.app">वेबसाइट</a> ｜
-<a href="https://langbot.app/docs/en/insight/guide">दस्तावेज़</a> ｜
-<a href="https://cloud.langbot.app?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=signup&amp;utm_content=readme_hi_cloud">ऑनलाइन उपयोग करें</a> ｜
-<a href="https://space.langbot.app/market?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=signup&amp;utm_content=readme_hi_market">एक्सटेंशन मार्केटप्लेस</a> ｜
-<a href="https://langbot.app/en/roadmap">रोडमैप</a>
+<a href="https://trendshift.io/repositories/15848?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-15848" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/15848" alt="langbot-app%2FLangBot | Trendshift" width="250" height="55"/></a>
 
 </div>
-
-</p>
 
 ---
 
