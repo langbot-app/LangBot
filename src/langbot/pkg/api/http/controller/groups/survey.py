@@ -4,19 +4,20 @@ import base64
 import quart
 
 from .. import group
+from ....context import RequestContext
 
 
 @group.group_class('survey', '/api/v1/survey')
 class SurveyRouterGroup(group.RouterGroup):
     async def initialize(self) -> None:
         @self.route('/pending', methods=['GET'], auth_type=group.AuthType.USER_TOKEN)
-        async def _get_pending() -> str:
-            """Get pending survey for the frontend to display."""
-            survey = self.ap.survey.get_pending_survey() if self.ap.survey else None
+        async def _get_pending(ctx: RequestContext) -> str:
+            """Get the Workspace's pending survey for the frontend to display."""
+            survey = await self.ap.survey.get_pending_survey(ctx.workspace_uuid) if self.ap.survey else None
             return self.success(data={'survey': survey})
 
         @self.route('/respond', methods=['POST'], auth_type=group.AuthType.USER_TOKEN)
-        async def _respond(user_email: str) -> str:
+        async def _respond(ctx: RequestContext, user_email: str) -> str:
             """Submit survey response."""
             json_data = await group.require_json_object()
             survey_id = json_data.get('survey_id')
@@ -27,14 +28,16 @@ class SurveyRouterGroup(group.RouterGroup):
                 return self.fail(1, 'survey_id required')
 
             if self.ap.survey:
-                ok = await self.ap.survey.submit_response(survey_id, answers, completed, user_email=user_email)
+                ok = await self.ap.survey.submit_response(
+                    ctx.workspace_uuid, survey_id, answers, completed, user_email=user_email
+                )
                 if ok:
                     return self.success()
                 return self.fail(2, 'Failed to submit response')
             return self.fail(3, 'Survey not available')
 
         @self.route('/feedback', methods=['POST'], auth_type=group.AuthType.USER_TOKEN)
-        async def _feedback(user_email: str) -> str:
+        async def _feedback(ctx: RequestContext, user_email: str) -> str:
             """Submit on-demand user feedback from the sidebar."""
             json_data = await quart.request.get_json(silent=True) or {}
             content = str(json_data.get('content', '')).strip()
@@ -75,6 +78,7 @@ class SurveyRouterGroup(group.RouterGroup):
 
             if self.ap.survey:
                 ok = await self.ap.survey.submit_feedback(
+                    ctx.workspace_uuid,
                     content=content,
                     attachments=normalized_attachments,
                     user_email=user_email,
@@ -85,7 +89,7 @@ class SurveyRouterGroup(group.RouterGroup):
             return self.fail(7, 'Survey not available')
 
         @self.route('/dismiss', methods=['POST'], auth_type=group.AuthType.USER_TOKEN)
-        async def _dismiss() -> str:
+        async def _dismiss(ctx: RequestContext) -> str:
             """Dismiss survey."""
             json_data = await group.require_json_object()
             survey_id = json_data.get('survey_id')
@@ -94,7 +98,7 @@ class SurveyRouterGroup(group.RouterGroup):
                 return self.fail(1, 'survey_id required')
 
             if self.ap.survey:
-                ok = await self.ap.survey.dismiss_survey(survey_id)
+                ok = await self.ap.survey.dismiss_survey(ctx.workspace_uuid, survey_id)
                 if ok:
                     return self.success()
                 return self.fail(2, 'Failed to dismiss')

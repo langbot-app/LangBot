@@ -420,7 +420,7 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
           </div>
         </main>
 
-        <SurveyWidget />
+        <SurveyWidget key={currentWorkspace?.workspace.uuid} />
         <GitHubStarPrompt />
       </SidebarInset>
     </AppShell>
