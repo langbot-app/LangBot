@@ -269,7 +269,10 @@ class PersistenceManager:
         db = getattr(self, 'db', None)
         engine = getattr(db, 'engine', None)
         if engine is not None:
-            await engine.dispose()
+            if callable(getattr(type(db), 'shutdown', None)):
+                await db.shutdown()
+            else:
+                await engine.dispose()
 
     def get_resource_stats(self) -> dict[str, int]:
         """Return database-manager-owned aggregate resource gauges."""
@@ -1847,7 +1850,13 @@ class PersistenceManager:
         row = await read_pending(self, workspace_uuid, _METADATA_VALUES, key)
         if row is UNGROUPED:
             params = {'read_workspace': workspace_uuid, 'read_keys': (key,)}
-            row = (await self.execute_async(_METADATA_VALUES, params)).one_or_none()
+            engine = self._local_workspace_reader(workspace_uuid) if self._active_scope.get() is not None else None
+            if engine is None:
+                result = await self.execute_async(_METADATA_VALUES, params)
+            else:
+                async with engine.connect() as conn:
+                    result = await conn.execute(_METADATA_VALUES, params)
+            row = result.one_or_none()
         return row[1] if row is not None else None
 
     def _independent_workspace_read(self, workspace_uuid: str, database: str) -> bool:
@@ -1859,6 +1868,13 @@ class PersistenceManager:
         boundary = self._active_scope.get()
         return boundary is None or (boundary.owner_task is asyncio.current_task() and boundary.scope == scope)
 
+    def _local_workspace_reader(self, workspace_uuid: str) -> sqlalchemy_asyncio.AsyncEngine | None:
+        if not self._independent_workspace_read(workspace_uuid, 'sqlite') or workspace_uuid != workspace_uuid.strip():
+            return None
+        if getattr(self.db, 'pooled_wal', False) is not True:
+            return None
+        return self.get_db_engine()
+
     async def read_local_workspace_projection(
         self, workspace_uuid: str
     ) -> sqlalchemy.RowMapping | None | NotImplementedType:
@@ -1867,10 +1883,8 @@ class PersistenceManager:
         NotImplemented requires a scoped session. None is an authoritative miss.
         No caller-supplied statement or execution options cross this boundary.
         """
-        if not self._independent_workspace_read(workspace_uuid, 'sqlite') or workspace_uuid != workspace_uuid.strip():
-            return NotImplemented
-        engine = self.get_db_engine()
-        if engine.dialect.name != 'sqlite' or not isinstance(engine.sync_engine.pool, sqlalchemy.pool.QueuePool):
+        engine = self._local_workspace_reader(workspace_uuid)
+        if engine is None:
             return NotImplemented
 
         from .repositories.workspace_execution import read_execution_projection

@@ -12,6 +12,7 @@ import sqlalchemy
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from langbot.pkg.entity.persistence.base import Base
+from langbot.pkg.entity.persistence.metadata import WorkspaceMetadata
 from langbot.pkg.entity.persistence.user import User
 from langbot.pkg.entity.persistence.workspace import (
     Workspace,
@@ -227,6 +228,32 @@ async def test_local_projection_reads_live_generation_and_fence(local_projection
     with pytest.raises(WorkspaceExecutionUnavailableError):
         await service.get_execution_binding(key)
     assert reads == [False] * 4
+
+
+async def test_local_metadata_reads_observe_writes_and_the_callers_transaction(local_projection):
+    _, manager, key, writer, _ = local_projection
+    sessions = []
+
+    @sqlalchemy.event.listens_for(manager.get_db_engine().sync_engine, 'before_cursor_execute')
+    def observe(conn, cursor, statement, parameters, context, many):
+        if statement.startswith('SELECT') and 'workspace_metadata' in statement:
+            sessions.append(manager.current_session() is not None)
+
+    async with manager.tenant_scope(key):
+        assert await manager.read_workspace_metadata(key, 'setting') is None
+        async with writer.begin() as session:
+            session.add(WorkspaceMetadata(workspace_uuid=key, key='setting', value='before'))
+        assert await manager.read_workspace_metadata(key, 'setting') == 'before'
+        async with manager.tenant_uow(key) as uow:
+            await uow.session.execute(
+                sqlalchemy.update(WorkspaceMetadata)
+                .where(WorkspaceMetadata.workspace_uuid == key, WorkspaceMetadata.key == 'setting')
+                .values(value='after')
+            )
+            assert await manager.read_workspace_metadata(key, 'setting') == 'after'
+        assert await manager.read_workspace_metadata(key, 'setting') == 'after'
+
+    assert sessions == [False, False, True, False]
 
 
 async def test_local_projection_preserves_transaction_and_scope_boundaries(local_projection):
