@@ -31,8 +31,20 @@ class EnvironmentSpec:
     credential_source: str
 
     @classmethod
-    def from_spec(cls, spec: BoxSpec) -> EnvironmentSpec:
-        return cls(**{key: getattr(spec, key) for key in _ENVIRONMENT_FIELDS})
+    def from_spec(
+        cls,
+        spec: BoxSpec,
+        *,
+        session: BoxSessionInfo | None = None,
+        image: str | None = None,
+    ) -> EnvironmentSpec:
+        """Project resolved reuse attributes without copying the entire BoxSpec."""
+        values = {key: getattr(spec, key) for key in _ENVIRONMENT_FIELDS}
+        if session is not None:
+            values["host_path"] = session.host_path
+        if image is not None:
+            values["image"] = image
+        return cls(**values)
 
     def require_compatible(self, session: BoxSessionInfo) -> None:
         for key in _ENVIRONMENT_FIELDS:

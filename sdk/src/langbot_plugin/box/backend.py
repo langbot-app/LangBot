@@ -194,10 +194,9 @@ class BaseSandboxBackend(abc.ABC):
         self, spec: BoxSpec, session: BoxSessionInfo
     ) -> EnvironmentSpec:
         """Use the provider's resolved image and the Runtime-owned directory."""
-        normalized = self.session_spec(spec).model_copy(
-            update={"host_path": session.host_path, "image": self.resolve_image(spec)}
+        return EnvironmentSpec.from_spec(
+            self.session_spec(spec), session=session, image=self.resolve_image(spec)
         )
-        return EnvironmentSpec.from_spec(normalized)
 
     def connection_matches(self, spec: BoxSpec) -> bool:
         return self.connection_config == spec.e2b_config

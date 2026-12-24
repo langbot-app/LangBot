@@ -2,9 +2,12 @@
 
 import asyncio
 import logging
+import time
+from unittest.mock import Mock
 
 import pytest
 
+from langbot_plugin.box import runtime
 from langbot_plugin.box.errors import (
     BoxCapacityExceededError,
     BoxSessionNotFoundError,
@@ -21,6 +24,75 @@ from .test_runtime import FakeBackend, _make_spec
 account = test_opensandbox_capacity.account
 cloud = test_opensandbox_capacity.cloud
 LOG = logging.getLogger(__name__)
+
+
+async def test_cached_reuse_claims_execution_without_a_probe_lease(
+    tmp_path, monkeypatch
+):
+    backend = FakeBackend(LOG)
+    rt = BoxRuntime(LOG, backends=[backend], data_dir=tmp_path)
+    ctx = _context()
+    spec = _make_spec()
+    clock = Mock(wraps=time)
+    clock.monotonic.return_value = 1000.0
+    monkeypatch.setattr(runtime, "time", clock)
+    try:
+        assert (await rt.execute(spec, ctx)).ok
+        session = rt._sessions[spec.session_id]
+        bound = spec.model_copy(
+            update={"expected_session_generation": session.info.session_generation}
+        )
+        lease = Mock(wraps=rt._registry.lease)
+        execute = backend.exec
+
+        async def check_execution(info, request):
+            assert session.active_exec_count == 1
+            assert session.lease_count == 0
+            return await execute(info, request)
+
+        monkeypatch.setattr(rt._registry, "lease", lease)
+        monkeypatch.setattr(backend, "exec", check_execution)
+        stale = spec.model_copy(update={"expected_session_generation": "retired"})
+        with pytest.raises(BoxSessionNotFoundError):
+            await rt.execute(stale, ctx)
+
+        clock.monotonic.return_value += runtime._SESSION_LIVENESS_RECHECK_SEC - 0.01
+        assert (await rt.execute(bound, ctx)).ok
+        lease.assert_not_called()
+        backend.is_session_alive.assert_not_awaited()
+        assert not session.active_exec_count
+
+        # A successful command refreshes the probe timestamp.
+        clock.monotonic.return_value += runtime._SESSION_LIVENESS_RECHECK_SEC
+        assert (await rt.execute(bound, ctx)).ok
+        lease.assert_called_once_with(spec.session_id)
+        backend.is_session_alive.assert_awaited_once()
+        assert not session.active_exec_count and not session.lease_count
+        assert backend.started_sessions == 1
+    finally:
+        await rt.shutdown()
+
+
+async def test_reuse_projects_provider_settings_without_changing_the_request(
+    monkeypatch,
+):
+    backend = FakeBackend(LOG)
+    original = _make_spec(image="resolved", memory_mb=1024)
+    info = await backend.start_session(original)
+    request = original.model_copy(
+        update={"image": "alias", "host_path": "/caller", "memory_mb": 512}
+    )
+    monkeypatch.setattr(backend, "resolve_image", lambda spec: "resolved")
+    monkeypatch.setattr(
+        backend,
+        "session_spec",
+        lambda spec: spec.model_copy(update={"memory_mb": 1024}),
+    )
+    environment = backend.reuse_environment(request, info)
+    environment.require_compatible(info)
+    assert environment.host_path is None
+    assert request.host_path == "/caller"
+    assert request.image == "alias" and request.memory_mb == 512
 
 
 async def test_conditional_delete_preserves_retirement_and_replacement(tmp_path):

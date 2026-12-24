@@ -1132,12 +1132,10 @@ class BoxRuntime:
     ) -> dict:
         return await _files(self).prepare_artifact(descriptor, content, action_context)
 
-    @contextlib.asynccontextmanager
-    async def _resolved_artifact_spec(
+    def _resolved_artifact_spec(
         self, spec: BoxSpec, action_context: ActionContext | None
     ):
-        async with _files(self)._resolved_artifact_spec(spec, action_context) as value:
-            yield value
+        return _files(self)._resolved_artifact_spec(spec, action_context)
 
     async def _pin_session_artifacts(
         self,

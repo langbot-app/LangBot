@@ -164,9 +164,10 @@ class ProviderRegistry:
             )
 
     def registered(self, name: str | None) -> BaseSandboxBackend | None:
-        return next(
-            (b for b in self.backends if b is not None and b.name == name), None
-        )
+        for backend in self.backends:
+            if backend is not None and backend.name == name:
+                return backend
+        return None
 
     def probes(self):
         rt = self._runtime
@@ -262,8 +263,10 @@ class ProviderRegistry:
             raise BoxAdmissionError(
                 "policy_restricted: Backend is restricted by managed sandbox policy"
             )
-        factory = profile_for(name).workspace_factory
-        if connection is not None and factory is not None:
+        if (
+            connection is not None
+            and (factory := profile_for(name).workspace_factory) is not None
+        ):
             # Never cache a workspace connection on the deployment singleton.
             backend = factory(rt.logger, connection)
             backend.instance_id = rt.instance_id

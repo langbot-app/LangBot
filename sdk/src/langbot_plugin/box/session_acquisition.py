@@ -114,16 +114,18 @@ class SessionAcquisitionCoordinator:
         managed_turn_lease_sec: int | None = None,
         action_context: ActionContext | None = None,
     ) -> runtime._RuntimeSession:
-        context = None
-        if action_context is not None:
-            context = ActionContext.model_validate(
-                action_context
-            ).without_installation()
-        elif spec.workspace_max_sessions is not None:
+        if action_context is None and spec.workspace_max_sessions is not None:
             raise BoxValidationError(
                 "Workspace session limits require a trusted Workspace context"
             )
         if spec.durable_workspace:
+            if action_context is None:
+                raise BoxValidationError(
+                    "Durable workspaces require a trusted Workspace context"
+                )
+            context = ActionContext.model_validate(
+                action_context
+            ).without_installation()
             existing_session = self._runtime._sessions.get(spec.session_id)
             if existing_session is not None and not (
                 self._runtime.admission_required
@@ -161,6 +163,36 @@ class SessionAcquisitionCoordinator:
             managed_turn_lease_sec=managed_turn_lease_sec,
             action_context=action_context,
         )
+
+    def _reuse_locked(
+        self,
+        existing: runtime._RuntimeSession,
+        spec: BoxSpec,
+        *,
+        register_turn: bool,
+        managed_turn_lease_sec: int | None,
+        track_active_exec: bool,
+    ) -> runtime._RuntimeSession:
+        """Register the turn or command under the lock that verified the session."""
+        existing.info.last_used_at = dt.datetime.now(runtime._UTC)
+        if register_turn or spec.expected_session_generation is None:
+            existing.turns.register_durable(
+                spec.durable_turn_id if register_turn else None
+            )
+            self._runtime._managed_lifecycle.register_turn(
+                existing,
+                spec.managed_turn_id if register_turn else None,
+                managed_turn_lease_sec,
+            )
+        if track_active_exec:
+            existing.operations.active_exec_count += 1
+        self._runtime.logger.info(
+            "LangBot Box session reused: "
+            f"session_id={spec.session_id} "
+            f"backend_session_id={existing.info.backend_session_id} "
+            f"backend={existing.info.backend_name}"
+        )
+        return existing
 
     async def _acquire_session(
         self,
@@ -380,6 +412,26 @@ class SessionAcquisitionCoordinator:
                                     "acquire a Box with a distinct reuse key for different host mounts. "
                                     "The existing session was preserved."
                                 )
+                            # Only a real probe or resume can suspend. A fresh active
+                            # session can hand off ownership in this critical section.
+                            if (
+                                existing.pause_state == PauseState.ACTIVE
+                                and existing.liveness_checked_at is not None
+                                and runtime.time.monotonic()
+                                - existing.liveness_checked_at
+                                < runtime._SESSION_LIVENESS_RECHECK_SEC
+                            ):
+                                self._runtime.logger.info(
+                                    "box_session_probe_timing "
+                                    f"session_id={spec.session_id} probe_ms=0.000 alive=True cached=True"
+                                )
+                                return self._reuse_locked(
+                                    existing,
+                                    spec,
+                                    register_turn=register_turn,
+                                    managed_turn_lease_sec=managed_turn_lease_sec,
+                                    track_active_exec=track_active_exec,
+                                )
                             self._runtime._registry.lease(spec.session_id)
 
                 if cleanup_task is not None:
@@ -389,11 +441,6 @@ class SessionAcquisitionCoordinator:
                     continue
 
                 if existing is not None:
-                    probe_due = (
-                        existing.liveness_checked_at is None
-                        or runtime.time.monotonic() - existing.liveness_checked_at
-                        >= runtime._SESSION_LIVENESS_RECHECK_SEC
-                    )
                     probe_started = runtime.time.perf_counter()
                     leased = True
                     try:
@@ -417,7 +464,7 @@ class SessionAcquisitionCoordinator:
                                     raise
                                 alive = False
                             await operation.enter_async_context(operation_lock)
-                        elif probe_due:
+                        else:
                             try:
                                 if existing.meter is not None:
                                     async with existing.meter.lock:
@@ -442,17 +489,11 @@ class SessionAcquisitionCoordinator:
                             existing.liveness_checked_at = (
                                 runtime.time.monotonic() if alive else None
                             )
-                        else:
-                            alive = True
-                        probe_ms = (
-                            (runtime.time.perf_counter() - probe_started) * 1000
-                            if probe_due
-                            else 0.0
-                        )
+                        probe_ms = (runtime.time.perf_counter() - probe_started) * 1000
                         self._runtime.logger.info(
                             "box_session_probe_timing "
                             f"session_id={spec.session_id} probe_ms={probe_ms:.3f} "
-                            f"alive={alive} cached={not probe_due}"
+                            f"alive={alive} cached=False"
                         )
 
                         async with self._runtime._lock:
@@ -464,30 +505,13 @@ class SessionAcquisitionCoordinator:
                             leased = False
                             current = self._runtime._sessions.get(spec.session_id)
                             if current is existing and not existing.closing and alive:
-                                existing.info.last_used_at = dt.datetime.now(
-                                    runtime._UTC
+                                return self._reuse_locked(
+                                    existing,
+                                    spec,
+                                    register_turn=register_turn,
+                                    managed_turn_lease_sec=managed_turn_lease_sec,
+                                    track_active_exec=track_active_exec,
                                 )
-                                if (
-                                    register_turn
-                                    or spec.expected_session_generation is None
-                                ):
-                                    existing.turns.register_durable(
-                                        spec.durable_turn_id if register_turn else None
-                                    )
-                                    self._runtime._managed_lifecycle.register_turn(
-                                        existing,
-                                        spec.managed_turn_id if register_turn else None,
-                                        managed_turn_lease_sec,
-                                    )
-                                if track_active_exec:
-                                    existing.operations.active_exec_count += 1
-                                self._runtime.logger.info(
-                                    "LangBot Box session reused: "
-                                    f"session_id={spec.session_id} "
-                                    f"backend_session_id={existing.info.backend_session_id} "
-                                    f"backend={existing.info.backend_name}"
-                                )
-                                return existing
                             if current is existing:
                                 self._runtime.logger.warning(
                                     "LangBot Box session backend disappeared, "
