@@ -445,6 +445,69 @@ async def test_api_key_can_confirm_an_empty_declaration(app):
 
 
 @pytest.mark.asyncio
+async def test_file_sqlite_installation_reads_are_live_and_workspace_bound(tmp_path):
+    import sqlalchemy as sa
+
+    from langbot.pkg.api.application.plugin_permissions import load_installation
+    from langbot.pkg.entity.persistence.plugin import PluginSetting
+    from langbot.pkg.persistence.databases.sqlite import SQLiteDatabaseManager
+    from langbot.pkg.persistence.mgr import PersistenceManager
+    from langbot.pkg.persistence.repositories.plugin_settings import workspace_settings
+    from langbot.pkg.persistence.tenant_uow import CrossScopeTransactionError
+
+    config = {'database': {'sqlite': {'path': str(tmp_path / 'settings.db')}}}
+    app = SimpleNamespace(instance_config=SimpleNamespace(data=config))
+    app.persistence_mgr = manager = PersistenceManager(app)
+    manager.db = SQLiteDatabaseManager(app)
+    await manager.db.initialize()
+    engine = manager.get_db_engine()
+
+    async def read(enabled_only=False):
+        return await load_installation(app, 'ws', 'a', enabled_only=enabled_only)
+
+    async def directory():
+        return [entry.installation_uuid for entry in await workspace_settings(manager, 'ws')]
+
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(PluginSetting.__table__.create)
+            for key, workspace, priority in [('a', 'ws', 1), ('b', 'ws', 2), ('c', 'other', 3)]:
+                await conn.execute(
+                    sa.insert(PluginSetting).values(
+                        installation_uuid=key,
+                        workspace_uuid=workspace,
+                        plugin_author='author',
+                        plugin_name=key,
+                        priority=priority,
+                    )
+                )
+        target = PluginSetting.installation_uuid == 'a'
+        async with manager.tenant_scope('ws'):
+            assert (await read(True)).enabled is True
+            assert (await read()).plugin_name == 'a'
+            assert await directory() == ['b', 'a']
+            with pytest.raises(ApplicationAPIException):
+                await load_installation(app, 'ws', 'c')
+            async with engine.begin() as conn:
+                await conn.execute(sa.update(PluginSetting).where(target).values(enabled=False, priority=5))
+            assert (await read(True)).enabled is False
+            assert (await read()).enabled is False
+            assert await directory() == ['a', 'b']
+            async with manager.tenant_uow('ws') as uow:
+                await uow.execute(sa.delete(PluginSetting).where(PluginSetting.workspace_uuid == 'ws', target))
+                with pytest.raises(ApplicationAPIException):
+                    await read(True)
+                assert await directory() == ['b']
+            with pytest.raises(ApplicationAPIException):
+                await read()
+        async with manager.tenant_scope('other'):
+            with pytest.raises(CrossScopeTransactionError):
+                await directory()
+    finally:
+        await manager.shutdown()
+
+
+@pytest.mark.asyncio
 async def test_run_get_reads_only_live_enabled_flag_for_this_workspace(app):
     import sqlalchemy as sa
     from sqlalchemy.ext.asyncio import create_async_engine
