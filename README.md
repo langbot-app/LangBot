@@ -202,3 +202,4 @@ Thanks to all [contributors](https://github.com/langbot-app/LangBot/graphs/contr
 
 If you're a code agent based on LLM, you should read [AGENTS.md](AGENTS.md) to understand the project structure and development process before you start any development.
 -->
+![OSS Club · Winter ’27](./oss-club-light.svg) [![Sponsored by InstaBox](./sponsored-light.svg)](https://instabox.sh)
