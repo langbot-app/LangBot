@@ -38,16 +38,20 @@ def apply_items(values, items):
         path = key.split('.')
         if not all(path):
             raise ValueError('Memory keys must be non-empty')
+        op = item.get('op', 'set')
         parent = values
         for segment in path[:-1]:
-            parent = parent.setdefault(segment, {})
+            # Deleting a key that is not there must not create its parents.
+            parent = parent.get(segment) if op == 'delete' else parent.setdefault(segment, {})
+            if parent is None:
+                break
             if not isinstance(parent, dict):
                 raise ValueError(f'Memory key {key} is not a map')
         leaf = path[-1]
         value = item.get('value', '')
-        op = item.get('op', 'set')
         if op == 'delete':
-            parent.pop(leaf, None)
+            if parent is not None:
+                parent.pop(leaf, None)
             changed[key] = None
             continue
         if op == 'increment':
@@ -141,6 +145,13 @@ class RunMemory:
                 .filter_by(**identity)
                 .where(WorkflowMemory.key.in_(roots), WorkflowMemory.expires_at <= utcnow())
             )
+            stored = set(
+                (
+                    await transaction.execute(
+                        sa.select(WorkflowMemory.key).filter_by(**identity).where(WorkflowMemory.key.in_(roots))
+                    )
+                ).scalars()
+            )
             for root in roots:
                 await transaction.execute(
                     upsert_insert(self.manager, WorkflowMemory)
@@ -156,6 +167,12 @@ class RunMemory:
                 if '.' not in key and values.get(key) == {} and item.get('op') in ('increment', 'append', 'remove'):
                     values.pop(key)
             changed = apply_items(values, items)
+            for root in roots:
+                # Only deleting under a key that was never stored leaves nothing to keep.
+                if root not in stored and all(
+                    item.get('op') == 'delete' for item in items if item['key'].split('.')[0] == root
+                ):
+                    values.pop(root, None)
             for root in roots:
                 row = sa.update(WorkflowMemory).filter_by(**identity, key=root)
                 if root not in values:
