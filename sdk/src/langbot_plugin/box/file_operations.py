@@ -87,6 +87,9 @@ FileRequest = Annotated[
     Field(discriminator="op"),
 ]
 _REQUEST = TypeAdapter(FileRequest)
+# Local policy shared by path resolution, mount checks and receipt handling.
+# Never accept the effect of an operation from its caller.
+FILE_MUTATIONS = frozenset({"write", "edit"})
 
 
 def _under(path: str, root: str) -> bool:
@@ -114,7 +117,7 @@ def _check_paths(request: FileRequest) -> str:
         raise BoxValidationError("Invalid Box file root")
     if not _under(request.path, root):
         raise BoxValidationError("Invalid Box file path")
-    if isinstance(request, (WriteFile, EditFile)) and (
+    if request.op in FILE_MUTATIONS and (
         request.path == root or _under(request.path, _WORKSPACE + "/.skills")
     ):
         raise BoxValidationError("A writable Workspace file is required")

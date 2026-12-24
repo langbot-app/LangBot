@@ -7,7 +7,7 @@ import json
 from .errors import BoxExecutionOutcomeUnknownError, BoxValidationError
 from .models import BoxExecutionResult, BoxFileOperationResult, BoxSpec
 
-from .file_operations import FileRequest, parse_request, validate_result
+from .file_operations import FILE_MUTATIONS, FileRequest, parse_request, validate_result
 
 # Session policy is composed by Core. The operation carries no shell fields,
 # creation recovery options or caller-selected command environment.
@@ -41,7 +41,7 @@ def decode_request(data: dict) -> tuple[BoxSpec, FileRequest]:
 
 
 def _invalid_response(request: FileRequest) -> dict:
-    if request.op in {"write", "edit"}:
+    if request.op in FILE_MUTATIONS:
         raise BoxExecutionOutcomeUnknownError(
             "Box file mutation returned an incomplete result. Do not replay it."
         )

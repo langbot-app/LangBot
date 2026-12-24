@@ -821,16 +821,11 @@ class BoxService:
 
     INBOX_MOUNT_DIR = '/workspace/inbox'
     OUTBOX_MOUNT_DIR = '/workspace/outbox'
-    INBOX_SUBDIR = 'inbox'
-    OUTBOX_SUBDIR = 'outbox'
     # Hard cap on a single attachment. The HTTP upload endpoints already cap
     # uploads at 10MiB; keep parity.
     ATTACHMENT_MAX_BYTES = transfers.ATTACHMENT_MAX_BYTES
     ATTACHMENT_MAX_FILES = transfers.ATTACHMENT_MAX_FILES
     ATTACHMENT_MAX_TOTAL_BYTES = transfers.ATTACHMENT_MAX_TOTAL_BYTES
-
-    def _attachment_query_key(self, query: pipeline_query.Query) -> str:
-        return _transfers_for(self).attachment_query_key(query)
 
     @staticmethod
     def _sanitize_attachment_name(name: str, fallback: str) -> str:
@@ -839,18 +834,6 @@ class BoxService:
     @classmethod
     async def _component_to_bytes(cls, component, adapter=None) -> tuple[bytes, str] | None:
         return await BoxTransferCoordinator.component_to_bytes(component, adapter, max_bytes=cls.ATTACHMENT_MAX_BYTES)
-
-    async def _write_files_into_sandbox(
-        self,
-        query: pipeline_query.Query,
-        subdir: str,
-        target_mount_dir: str,
-        files: list[tuple[str, bytes]],
-    ) -> list[str]:
-        return await _transfers_for(self).write_files_into_sandbox(query, subdir, target_mount_dir, files)
-
-    async def _write_files_network(self, query, target_dir, files):
-        return await _transfers_for(self).write_files_network(query, target_dir, files)
 
     async def _execute_file_script(
         self,
@@ -898,9 +881,9 @@ class BoxService:
         return await _transfers_for(self).export_skill_draft(query, sandbox_path)
 
     async def materialize_inbound_attachments(
-        self, query: pipeline_query.Query, *, resolved: tuple[object, bytes] | None = None
+        self, query: pipeline_query.Query, *, attachment: tuple[str, object] | None = None
     ) -> list[dict]:
-        return await _transfers_for(self).materialize_inbound_attachments(query, resolved=resolved)
+        return await _transfers_for(self).materialize_inbound_attachments(query, attachment=attachment)
 
     async def collect_selected_files(self, query, paths):
         return await _transfers_for(self).collect_selected_files(query, paths)

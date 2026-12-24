@@ -941,7 +941,7 @@ async def test_persistent_cloud_sessions_do_not_trigger_global_reaper_scan(
         await runtime.create_session(
             _make_spec("first", persistent=True), action_context=_CTX
         )
-        runtime._sessions = NoGlobalIterationDict(runtime._sessions)
+        runtime._registry.live = NoGlobalIterationDict(runtime._sessions)
 
         second = await runtime.create_session(
             _make_spec("second", persistent=True), action_context=_CTX
@@ -1646,7 +1646,7 @@ async def test_workspace_session_index_avoids_global_scan_and_cleans_up(logger):
             _make_spec("session-b"),
             action_context=workspace_b,
         )
-        runtime._sessions = NoGlobalIterationDict(runtime._sessions)
+        runtime._registry.live = NoGlobalIterationDict(runtime._sessions)
 
         sessions_a = runtime.get_sessions_for_workspace(workspace_a)
         assert [session["session_id"] for session in sessions_a] == ["session-a"]
@@ -2284,13 +2284,15 @@ async def test_idle_ttl_snapshot_expires_persistent_but_never_active_sessions(lo
     )
     for session in runtime._sessions.values():
         session.info.last_used_at -= dt.timedelta(seconds=3)
-    runtime._sessions["active"].active_exec_count = 1
     async with runtime._lock:
+        runtime._registry.claim_execution(runtime._sessions["active"])
         cleanup = await runtime._reap_expired_sessions_locked()
     await runtime._wait_for_session_cleanups(cleanup)
     assert set(runtime._sessions) == {"active", "legacy"}
-    runtime._sessions["active"].active_exec_count = 0
     async with runtime._lock:
+        active = runtime._sessions["active"]
+        runtime._registry.finish_execution(active)
+        active.info.last_used_at -= dt.timedelta(seconds=3)
         cleanup = await runtime._reap_expired_sessions_locked()
     await runtime._wait_for_session_cleanups(cleanup)
     assert set(runtime._sessions) == {"legacy"}

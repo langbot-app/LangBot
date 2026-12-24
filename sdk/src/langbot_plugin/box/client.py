@@ -26,6 +26,7 @@ from .actions import LangBotToBoxAction
 
 # Public request contract. Backend adapters stay private to the Runtime.
 from .file_operations import (
+    FILE_MUTATIONS,
     FileRequest,
     parse_request as parse_file_request,
     READ_MAX_BYTES as FILE_READ_MAX_BYTES,
@@ -73,6 +74,7 @@ __all__ = [
     "ActionRPCBoxClient",
     "BoxRuntimeClient",
     "FileRequest",
+    "FILE_MUTATIONS",
     "FILE_READ_MAX_BYTES",
     "parse_file_request",
 ]

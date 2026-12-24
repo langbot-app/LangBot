@@ -78,7 +78,7 @@ async def managed(provider, tmp_path, monkeypatch):
         await runtime.upsert_sandbox_admission_grant(_grant(_CTX))
         created = await runtime.create_session(spec, _CTX)
         session = runtime._sessions[created["session_id"]]
-        session.managed_turns = set()
+        session.turns.managed = set()
         yield runtime, session, fake.rows[session.info.backend_session_id]
     finally:
         fake.errors.clear()
@@ -142,7 +142,7 @@ async def test_byok_timeout_requires_confirmed_delete(
         vm = fake.rows[info.backend_session_id]
         fake.errors["kill"] = status
         async with runtime._lock:
-            session.timed_out = True
+            runtime._registry.fence(session, timed_out=True)
             cleanup = runtime._drop_session_locked(sid)
         with pytest.raises(BoxError, match=message):
             await cleanup

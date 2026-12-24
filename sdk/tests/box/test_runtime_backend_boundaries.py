@@ -16,12 +16,13 @@ from langbot_plugin.box.backend import (
     DockerBackend,
 )
 from langbot_plugin.box.e2b_backend import E2BSandboxBackend
+from langbot_plugin.box.errors import BoxSessionNotFoundError
 from langbot_plugin.box.host_backend import HostProcessBackend
 from langbot_plugin.box.models import BoxSpec
 from langbot_plugin.box.nsjail_backend import NsjailBackend
 from langbot_plugin.box.opensandbox_backend import OpenSandboxBackend
 from langbot_plugin.box.provider_registry import ProviderRegistry
-from langbot_plugin.box.runtime import BoxRuntime
+from langbot_plugin.box.runtime import BoxRuntime, _RuntimeSession
 from langbot_plugin.box.session_registry import SessionRegistry
 
 BOX = Path(__file__).parents[2] / "src/langbot_plugin/box"
@@ -238,15 +239,24 @@ async def test_minimal_backend_defaults():
         await backend.inspect_template()
 
 
+def _lease_session():
+    return _RuntimeSession(
+        info=SimpleNamespace(session_id="id", last_used_at=None),
+        lock=asyncio.Lock(),
+        backend=MinimalBackend(logging.getLogger(__name__)),
+    )
+
+
 @pytest.mark.parametrize("touch, pause", [(True, True), (False, True), (False, False)])
 async def test_session_lease_releases_on_cancellation(touch, pause):
-    session = SimpleNamespace(lease_count=1, info=SimpleNamespace(last_used_at=None))
+    session = _lease_session()
     registry = SessionRegistry()
     registry.live["id"] = session
+    assert registry.lease("id") is session
     runtime = SimpleNamespace(_registry=registry, _schedule_managed_pause=Mock())
     with pytest.raises(asyncio.CancelledError):
         async with BoxRuntime._session_lease(
-            runtime, session, "id", touch=touch, schedule_pause=pause
+            runtime, session, touch=touch, schedule_pause=pause
         ):
             assert not registry.lock.locked()
             raise asyncio.CancelledError
@@ -256,14 +266,22 @@ async def test_session_lease_releases_on_cancellation(touch, pause):
 
 
 async def test_session_lease_ignores_replaced_session():
-    old = SimpleNamespace(lease_count=1)
-    new = SimpleNamespace(lease_count=1)
+    old = _lease_session()
+    new = _lease_session()
     registry = SessionRegistry()
     registry.live["id"] = old
     runtime = SimpleNamespace(_registry=registry)
-    async with BoxRuntime._session_lease(runtime, old, "id", touch=True):
+    assert registry.lease("id") is old
+    registry.claim_execution(old)
+    async with BoxRuntime._session_lease(runtime, old, touch=True):
         registry.live["id"] = new
+        assert registry.lease("id") is new
+        registry.claim_execution(new)
+        with pytest.raises(BoxSessionNotFoundError):
+            registry.claim_execution(old)
+        assert not registry.finish_execution(old)
     assert old.lease_count == new.lease_count == 1
+    assert old.active_exec_count == new.active_exec_count == 1
 
 
 @pytest.mark.parametrize("factory", [SimpleNamespace, Mock])

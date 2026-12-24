@@ -185,7 +185,7 @@ class SessionAcquisitionCoordinator:
                 managed_turn_lease_sec,
             )
         if track_active_exec:
-            existing.operations.active_exec_count += 1
+            self._runtime._registry.claim_execution(existing)
         self._runtime.logger.info(
             "LangBot Box session reused: "
             f"session_id={spec.session_id} "
@@ -445,6 +445,10 @@ class SessionAcquisitionCoordinator:
                     leased = True
                     try:
                         if existing.pause_state != PauseState.ACTIVE:
+                            if action_context is None:
+                                raise BoxAdmissionError(
+                                    "Managed sandbox session requires a trusted Workspace context"
+                                )
                             await operation.aclose()
                             try:
                                 await self._runtime._resume_managed_session(
@@ -472,7 +476,7 @@ class SessionAcquisitionCoordinator:
                                             runtime.time.time()
                                         )
                                 else:
-                                    alive = await backend.is_session_alive(
+                                    alive = await existing.backend.is_session_alive(
                                         existing.info
                                     )
                             except Exception as exc:
@@ -499,9 +503,7 @@ class SessionAcquisitionCoordinator:
                         async with self._runtime._lock:
                             # Hand off the probe lease to a turn or an execution
                             # atomically. Idle reaping must never see a gap.
-                            self._runtime._registry.release_lease(
-                                spec.session_id, existing
-                            )
+                            self._runtime._registry.release_lease(existing)
                             leased = False
                             current = self._runtime._sessions.get(spec.session_id)
                             if current is existing and not existing.closing and alive:
@@ -529,9 +531,7 @@ class SessionAcquisitionCoordinator:
                             # The last hold may have ended while this probe
                             # was running. A failed probe cannot strand a VM.
                             async with self._runtime._registry.finalizing():
-                                if self._runtime._registry.release_lease(
-                                    spec.session_id, existing
-                                ):
+                                if self._runtime._registry.release_lease(existing):
                                     self._runtime._schedule_managed_pause(existing)
                     if cleanup_task is not None:
                         await self._runtime._wait_for_session_cleanup(
@@ -578,9 +578,10 @@ class SessionAcquisitionCoordinator:
                     )
 
                     admission_error = None
+                    execution_claimed = False
 
                     async def start_session():
-                        nonlocal admission_error
+                        nonlocal admission_error, execution_claimed
                         if spec.credential_source == "platform":
                             if (
                                 not isinstance(backend, MeteredSandboxBackend)
@@ -707,10 +708,11 @@ class SessionAcquisitionCoordinator:
                                         )
                                 except (BoxAdmissionError, BoxReadinessError) as exc:
                                     admission_error = exc
-                            runtime_session.closing = (
+                            if (
                                 self._runtime._shutdown_in_progress
                                 or admission_error is not None
-                            )
+                            ):
+                                self._runtime._registry.fence(runtime_session)
                             self._runtime._registry.publish(
                                 runtime_session,
                                 retirement if recovery is not None else None,
@@ -724,8 +726,9 @@ class SessionAcquisitionCoordinator:
                                     spec.managed_turn_id,
                                     managed_turn_lease_sec,
                                 )
-                            if track_active_exec:
-                                runtime_session.operations.active_exec_count += 1
+                            if track_active_exec and not runtime_session.closing:
+                                self._runtime._registry.claim_execution(runtime_session)
+                                execution_claimed = True
                         return runtime_session
 
                     def mark_cancelled() -> None:
@@ -774,7 +777,7 @@ class SessionAcquisitionCoordinator:
 
                     async def retire_created_session():
                         async with self._runtime._lock:
-                            if track_active_exec:
+                            if execution_claimed:
                                 # Publication charged an execution that will never
                                 # be dispatched. A failed stop must not retain it.
                                 self._runtime._registry.finish_execution(

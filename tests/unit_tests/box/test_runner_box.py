@@ -1,6 +1,6 @@
 from dataclasses import replace
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 import asyncio
 import base64
 import json
@@ -12,10 +12,11 @@ from langbot_plugin.box.errors import BoxSessionNotFoundError, BoxValidationErro
 from langbot.pkg.agent.runner import output_files
 from langbot.pkg.storage.artifact_reader import read_artifact_content
 from langbot.pkg.box.binding import BoxRunContext, run_context
+from langbot.pkg.box.service import BoxService
 from langbot.pkg.box.runner import RunnerBoxService, exported_message
 from langbot.pkg.entity.shared_sandbox import SharedSandbox
 from tests.utils.artifact_store import seed_run, _artifact_store  # noqa: F401 -- fixture
-from tests.utils.box import make_binding, BOX_CONTEXT as _CONTEXT
+from tests.utils.box import make_app, make_binding, BOX_CONTEXT as _CONTEXT
 
 
 def service():
@@ -148,15 +149,12 @@ async def test_selective_import_is_idempotent_and_separates_duplicate_names():
         _box_run=BoxRunContext(binding=make_binding('run', 'box', {}, 'run')),
     )
 
-    async def materialize(query):
-        return [
-            {
-                'name': 'same.txt',
-                'type': 'File',
-                'size': 1,
-                'path': f'/workspace/inbox/{run_context(query).binding.io_scope}/same.txt',
-            }
-        ]
+    async def materialize(query, *, attachment):
+        key, component = attachment
+        assert query is q
+        assert component is q.message_chain[int(key[-1]) - 1]
+        scope = run_context(query).binding.input_scope(key)
+        return [{'name': component.name, 'type': 'File', 'size': 1, 'path': f'/workspace/inbox/{scope}/same.txt'}]
 
     api.box.materialize_inbound_attachments = AsyncMock(side_effect=materialize)
     a = await api.import_attachments(q, ['att-2'])
@@ -630,7 +628,10 @@ async def test_bound_upload_import_uses_authorized_bytes_and_preserves_initial_d
     from langbot.pkg.box.runner import run_artifact_context
     from tests.utils.artifact_store import named_key_context
 
-    api = service()
+    box = BoxService(make_app(Mock()), client=Mock())
+    box._available = True
+    box.client.upload_file = AsyncMock()
+    api = RunnerBoxService(box)
     await artifact_store(api.box.ap, _CONTEXT)
     await seed_run(api.box.ap, _CONTEXT, 'run')
     manager = await named_key_context(api.box.ap, _CONTEXT)
@@ -645,16 +646,11 @@ async def test_bound_upload_import_uses_authorized_bytes_and_preserves_initial_d
     api.box.ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024
     await api.box.ap.artifact_service.bind_run_inputs(manager, run_artifact_context(query), [asset['id']])
 
-    async def materialize(transfer, *, resolved=None):
-        component, content = resolved
-        assert component is original and content == b'bound upload'
-        assert not hasattr(transfer, 'message_chain')
-        return [{'name': component.name, 'type': 'File', 'size': 12, 'path': '/workspace/inbox/bound/uploaded.txt'}]
-
-    api.box.materialize_inbound_attachments = AsyncMock(side_effect=materialize)
     first = await api.import_attachments(query, [asset['id']])
     assert await api.import_attachments(query, [asset['id']]) == first
-    api.box.materialize_inbound_attachments.assert_awaited_once()
+    box.client.upload_file.assert_awaited_once()
+    assert box.client.upload_file.await_args.args == ('box', first['items'][0]['path'], b'bound upload')
+    assert not hasattr(query, 'message_chain')
     assert not original.base64 and not original.url and not original.path
     await seed_run(api.box.ap, _CONTEXT, 'foreign-run')
     foreign = SimpleNamespace(
@@ -670,7 +666,7 @@ async def test_bound_upload_import_uses_authorized_bytes_and_preserves_initial_d
     run_context(query).inputs.components[other_asset['id']] = File(name='unbound.txt')
     with pytest.raises(FileNotFoundError):
         await api.import_attachments(query, [other_asset['id']])
-    api.box.materialize_inbound_attachments.assert_awaited_once()
+    box.client.upload_file.assert_awaited_once()
 
 
 @pytest.mark.parametrize('local_first', [False, True])

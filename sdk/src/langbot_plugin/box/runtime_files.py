@@ -633,7 +633,7 @@ done
                 if expected_session_generation is not None:
                     return  # The old incarnation is gone; never clean its replacement.
                 raise BoxSessionNotFoundError(f"session {session_id} not found")
-        async with self._runtime._session_lease(session, session_id):
+        async with self._runtime._session_lease(session):
             async with session.lock:
                 if (
                     session.closing
@@ -721,7 +721,7 @@ done
         # The command may still be mutating the workspace. Fence queued callers
         # before releasing session.lock. Only wait for stop registration here,
         # since the stop task itself needs the same lock.
-        session.closing = True
+        self._runtime._registry.fence(session)
         # Require confirmation without granting timeout recovery for a user command.
         session.info._require_confirmed_stop = True
         await await_shielded_deferred_cancel(
@@ -763,7 +763,7 @@ done
             )
             if session is None:
                 raise BoxSessionNotFoundError(f"session {session_id} not found")
-        async with self._runtime._session_lease(session, session_id, touch=True):
+        async with self._runtime._session_lease(session, touch=True):
             try:
                 async with session.lock:
                     if (

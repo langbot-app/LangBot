@@ -6,7 +6,7 @@ import posixpath
 import langbot_plugin.api.entities.builtin.resource.tool as resource_tool
 from langbot_plugin.api.entities.events import pipeline_query
 import regex
-from langbot_plugin.box.client import FILE_READ_MAX_BYTES, parse_file_request
+from langbot_plugin.box.client import FILE_MUTATIONS, FILE_READ_MAX_BYTES, parse_file_request
 from ....box.binding import BoxRunGuard, execution_context_for
 
 from .. import loader
@@ -213,7 +213,7 @@ class NativeToolLoader(loader.ToolLoader):
         return (root if relative == '.' else f'{root}/{relative}'), root
 
     async def _file_operation(self, query, op: str, path: str, **options) -> dict:
-        if op in {'write', 'edit'}:
+        if op in FILE_MUTATIONS:
             if path.endswith('/'):
                 return {'ok': False, 'error': 'A file path must not end with a slash.'}
             data = {'op': op, 'path': path, **options}

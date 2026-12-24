@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import copy
 import hashlib
 import json
 import mimetypes
@@ -12,6 +11,7 @@ import re
 import uuid
 from typing import TYPE_CHECKING
 
+from langbot_plugin.api.entities.builtin.platform import message as platform_message
 from langbot_plugin.box.errors import BoxError, BoxSessionNotFoundError, BoxValidationError
 from langbot_plugin.box.models import BoxHostMountMode
 
@@ -48,20 +48,6 @@ class BoxTransferCoordinator:
     def __init__(self, box: BoxService):
         self._box = box
 
-    def attachment_query_key(self, query: pipeline_query.Query) -> str:
-        box = self._box
-        binding = run_context(query).binding
-        if binding is not None:
-            return binding.io_scope
-        query_uuid = str(getattr(query, 'query_uuid', '') or '').strip()
-        if query_uuid:
-            if query_uuid in {'.', '..'} or '/' in query_uuid or '\\' in query_uuid or '\x00' in query_uuid:
-                raise BoxValidationError('Query attachment identity is invalid')
-            return query_uuid
-        if box._cloud_managed:
-            raise BoxValidationError('Cloud attachment transfer requires query_uuid')
-        return str(query.query_id)
-
     @staticmethod
     def sanitize_attachment_name(name: str, fallback: str) -> str:
         """Reduce an arbitrary attachment name to a safe basename.
@@ -89,24 +75,10 @@ class BoxTransferCoordinator:
 
         return await read_component_bytes(component, max_bytes=max_bytes, adapter=adapter)
 
-    async def write_files_into_sandbox(
-        self,
-        query: pipeline_query.Query,
-        subdir: str,
-        target_mount_dir: str,
-        files: list[tuple[str, bytes]],
-    ) -> list[str]:
-        """Write *files* (name, bytes) into the per-query sandbox directory via Box RPC."""
+    async def write_files_network(self, run: BoxRunGuard, target_dir: str, files: list[tuple[str, bytes]]) -> list[str]:
         box = self._box
-        if not files:
-            return []
-        return await box._write_files_network(query, target_mount_dir, files)
-
-    async def write_files_network(self, query, target_dir, files):
-        box = self._box
-        run = BoxRunGuard(query)
         binding = run.binding
-        generation = binding.session_generation
+        generation = run.handle.generation
         if (
             len(files) > box.ATTACHMENT_MAX_FILES
             or sum(len(data) for _, data in files) > box.ATTACHMENT_MAX_TOTAL_BYTES
@@ -121,7 +93,7 @@ class BoxTransferCoordinator:
         written = []
         try:
             for name, data in files:
-                run.check()
+                run.check_target()
                 path = f'{target_dir}/{name}'
                 written.append(path)
                 binding.needs_file_cleanup = True
@@ -133,7 +105,7 @@ class BoxTransferCoordinator:
                     expected_session_generation=generation,
                 )
             await box._validated_execution_context(context)
-            run.check()
+            run.check_target()
             return written
         except BaseException:
             if written and run.can_cleanup():
@@ -147,7 +119,7 @@ class BoxTransferCoordinator:
                     cleanup=digests,
                 )
                 await box._cleanup_network_script(
-                    query, script, 'incomplete attachment batch', expected_session_generation=generation
+                    run.query, script, 'incomplete attachment batch', expected_session_generation=generation
                 )
             raise
 
@@ -175,17 +147,20 @@ class BoxTransferCoordinator:
 
     async def cleanup_network_script(self, query, script, subject, *, expected_session_generation: str | None = None):
         box = self._box
-        # Pin the binding before scheduling. The parent can be rebound before
-        # the child first runs, while the shared RunOutputs still signals close.
-        cleanup = asyncio.create_task(
-            box._execute_file_script(
-                copy.copy(query),
+        run = BoxRunGuard(query)
+
+        async def clean():
+            # A reused Query can move to a different run before the child starts.
+            run.check()
+            return await box._execute_file_script(
+                query,
                 script,
                 prepare_artifacts=False,
                 allow_timeout_recovery=False,
                 expected_session_generation=expected_session_generation,
             )
-        )
+
+        cleanup = asyncio.create_task(clean())
         interrupted = False
         while not cleanup.done():
             try:
@@ -252,9 +227,9 @@ class BoxTransferCoordinator:
             return []
         run = BoxRunGuard(query)
         binding = run.binding
-        generation = binding.session_generation
+        generation = run.handle.generation
         context = await box.require_workspace_sandbox(run.context)
-        run.check()
+        run.check_target()
         if (
             box.build_spec({'session_id': binding.session_id, **binding.spec}).host_path_mode
             == BoxHostMountMode.READ_ONLY
@@ -262,25 +237,26 @@ class BoxTransferCoordinator:
             raise BoxValidationError(
                 'Network export requires a writable workspace for temporary snapshots; use a writable profile'
             )
-        root = (
-            '/workspace/.langbot-snapshots/' + box._attachment_query_key(query) + '/.langbot-export-' + uuid.uuid4().hex
-        )
+        root = f'/workspace/.langbot-snapshots/{binding.io_scope}/.langbot-export-{uuid.uuid4().hex}'
         script = selected_files_script(
             paths,
             max_file_bytes=box.ATTACHMENT_MAX_BYTES,
             max_total_bytes=box.ATTACHMENT_MAX_TOTAL_BYTES,
             snapshot_root=root,
         )
-        try:
-            preparation = asyncio.create_task(
-                box._file_metadata(
-                    copy.copy(query),
-                    script,
-                    paths,
-                    allow_timeout_recovery=False,
-                    expected_session_generation=generation,
-                )
+
+        async def prepare():
+            run.check_target()
+            return await box._file_metadata(
+                query,
+                script,
+                paths,
+                allow_timeout_recovery=False,
+                expected_session_generation=generation,
             )
+
+        try:
+            preparation = asyncio.create_task(prepare())
             try:
                 metadata = await asyncio.shield(preparation)
             except asyncio.CancelledError:
@@ -315,7 +291,7 @@ class BoxTransferCoordinator:
                 total += size
                 if total > box.ATTACHMENT_MAX_TOTAL_BYTES:
                     raise export_error('invalid_response')
-                run.check()
+                run.check_target()
                 content = await box.client.download_file(
                     run.session_id,
                     root + '/' + filename,
@@ -329,7 +305,7 @@ class BoxTransferCoordinator:
                     {'name': source_path, 'content': content, 'digest': digest, '_session_generation': generation}
                 )
             await box._validated_execution_context(context)
-            run.check()
+            run.check_target()
             return entries
         finally:
             if run.can_cleanup():
@@ -353,7 +329,7 @@ class BoxTransferCoordinator:
         ):
             raise BoxValidationError('Skill draft path must be a normalized absolute path under /workspace')
         context = await box.require_workspace_sandbox(run.context)
-        run.check()
+        run.check_target()
         if (
             box.build_spec({'session_id': binding.session_id, **binding.spec}).host_path_mode
             == BoxHostMountMode.READ_ONLY
@@ -364,16 +340,16 @@ class BoxTransferCoordinator:
             sandbox_path,
             action_context=box.action_context(context),
             directory_archive=True,
-            expected_session_generation=binding.session_generation,
+            expected_session_generation=run.handle.generation,
         )
         if len(content) > 20 * _MIB:
             raise BoxValidationError('Skill draft archive exceeds the size limit (20 MiB)')
         await box._validated_execution_context(context)
-        run.check()
+        run.check_target()
         return content
 
     async def materialize_inbound_attachments(
-        self, query: pipeline_query.Query, *, resolved: tuple[object, bytes] | None = None
+        self, query: pipeline_query.Query, *, attachment: tuple[str, object] | None = None
     ) -> list[dict]:
         """Persist message-chain attachments into the sandbox inbox.
 
@@ -384,13 +360,16 @@ class BoxTransferCoordinator:
         box = self._box
         if not box._available:
             return []
-        run = BoxRunGuard(query) if run_context(query).binding is not None else None
+
+        run = BoxRunGuard(query) if attachment is not None or run_context(query).binding is not None else None
         if box._cloud_managed:
             await box.require_workspace_sandbox(box._query_execution_context(query))
+            if run is not None:
+                run.check_target()
 
-        import langbot_plugin.api.entities.builtin.platform.message as platform_message
-
-        message_chain = [resolved[0]] if resolved is not None else getattr(query, 'message_chain', None)
+        # The Runner selects a pre-authorized ref. Never rewrite the parent message chain.
+        key, component = attachment if attachment is not None else (None, None)
+        message_chain = (component,) if attachment is not None else getattr(query, 'message_chain', None)
         if not message_chain:
             return []
 
@@ -413,8 +392,13 @@ class BoxTransferCoordinator:
                 continue
             kind, prefix, default_ext = matched
 
-            if resolved is not None:
-                data = resolved[1]
+            if key is not None and key in getattr(query, '_input_artifact_ids', ()):
+                from ..agent.runner.output_files import run_artifact_context
+
+                authorized = await box.ap.artifact_service.read_bound_run_input(
+                    run_artifact_context(query), key, max_bytes=box.ATTACHMENT_MAX_BYTES
+                )
+                data = authorized['content']
             else:
                 payload = await box._component_to_bytes(component, getattr(query, 'adapter', None))
                 if payload is None:
@@ -439,22 +423,20 @@ class BoxTransferCoordinator:
             return []
         if run is None:
             raise BoxValidationError('Runner must bind a Box before importing files')
-        run.check()
-
-        query_key = box._attachment_query_key(query)
-        target_dir = f'{box.INBOX_MOUNT_DIR}/{query_key}'
+        run.check_target()
         binding = run.binding
-        # Runner imports use one stable directory per ref. An expiring URL can
-        # resolve to different bytes later. Check before sending anything.
-        digest = None
-        if query_key in getattr(binding, 'import_scopes', ()):
+        scope = binding.io_scope
+        # Each Runner ref keeps its own directory and content across timeout recovery.
+        if key is not None:
+            scope = binding.input_scope(key)
             digest = hashlib.sha256(pending[0][1]).hexdigest()
-            if binding.input_digests.get(query_key, digest) != digest:
+            if binding.input_digests.get(scope, digest) != digest:
                 raise BoxValidationError(t('The Box input could not be restored. Start a new run.'))
-        written = await box._write_files_into_sandbox(query, box.INBOX_SUBDIR, target_dir, pending)
-        run.check()
-        if digest is not None:
-            binding.input_digests[query_key] = digest
+            binding.import_scopes.add(scope)
+        target_dir = f'{box.INBOX_MOUNT_DIR}/{scope}'
+        written = await self.write_files_network(run, target_dir, pending)
+        if key is not None:
+            binding.input_digests[scope] = digest
         written_basenames = {os.path.basename(p) for p in written}
 
         result: list[dict] = []
@@ -465,7 +447,7 @@ class BoxTransferCoordinator:
         if result:
             box.ap.logger.info(
                 f'Materialized {len(result)} inbound attachment(s) into sandbox: '
-                f'query_id={query.query_id} dir={target_dir}'
+                f'run_id={binding.run_id} dir={target_dir}'
             )
         return result
 

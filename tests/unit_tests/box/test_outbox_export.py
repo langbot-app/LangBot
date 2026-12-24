@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from langbot.pkg.box.binding import run_context
+from langbot.pkg.box.binding import BoxRunGuard, run_context
 from langbot.pkg.box.export_errors import BoxExportError, script_export_error
 from langbot.pkg.box.runner import RunnerBoxService, binding_for
 from langbot.pkg.box.service import BoxService
@@ -294,7 +294,7 @@ async def test_transfer_rejects_query_rebound_during_placement(operation):
         elif operation == 'snapshot':
             await box._read_selected_files_network(query, ['/workspace/report'])
         else:
-            await box._write_files_network(query, '/workspace/inbox/r', [('a', b'a')])
+            await box._transfers.write_files_network(BoxRunGuard(query), '/workspace/inbox/r', [('a', b'a')])
     box.client.download_file.assert_not_awaited()
     box.client.upload_file.assert_not_awaited()
     box._file_metadata.assert_not_awaited()
@@ -313,7 +313,7 @@ async def test_upload_stops_after_run_closes_between_files():
     box.client.upload_file = AsyncMock(side_effect=close)
     box._cleanup_network_script = AsyncMock()
     with pytest.raises(BoxValidationError):
-        await box._write_files_network(query, '/workspace/inbox/r', [('a', b'a'), ('b', b'b')])
+        await box._transfers.write_files_network(BoxRunGuard(query), '/workspace/inbox/r', [('a', b'a'), ('b', b'b')])
     box.client.upload_file.assert_awaited_once()
     box._cleanup_network_script.assert_not_awaited()
 
@@ -336,3 +336,57 @@ async def test_inbound_media_does_not_follow_query_to_a_new_run():
     with pytest.raises(BoxValidationError):
         await box.materialize_inbound_attachments(query)
     box.client.upload_file.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('change', ['binding', 'generation'])
+async def test_runner_import_stops_if_target_changes_during_media_read(change):
+    from langbot_plugin.api.entities.builtin.platform.message import File
+
+    box = BoxService(make_app(Mock()), client=Mock(spec=BoxRuntimeClient))
+    box._available = True
+    query = make_query()
+    state = run_context(query)
+    binding = state.binding
+    state.inputs.components = {'ref': File(name='before.txt')}
+    original_chain = query.message_chain = []
+
+    async def switch_target(*_):
+        if change == 'binding':
+            state.binding = run_context(make_query(43)).binding
+        else:
+            binding.handle = replace(binding.handle, generation='unexpected')
+        return b'old content', 'text/plain'
+
+    box._component_to_bytes = switch_target
+    box.client.upload_file = AsyncMock()
+    with pytest.raises(BoxValidationError if change == 'binding' else BoxSessionNotFoundError):
+        await RunnerBoxService(box).import_attachments(query, ['ref'])
+    box.client.upload_file.assert_not_awaited()
+    assert not binding.imported and not binding.input_digests
+    assert query.message_chain is original_chain
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('when', ['placement', 'download'])
+async def test_skill_draft_cannot_follow_a_replacement_generation(when):
+    box = BoxService(make_app(Mock()), client=Mock(spec=BoxRuntimeClient))
+    query = make_query()
+    binding = binding_for(query)
+    binding.handle = replace(binding.handle, generation='g1')
+
+    async def placement(context):
+        if when == 'placement':
+            binding.handle = replace(binding.handle, generation='g2')
+        return context
+
+    async def download(*args, expected_session_generation, **kwargs):
+        assert expected_session_generation == 'g1'
+        binding.handle = replace(binding.handle, generation='g2')
+        return b'stale draft'
+
+    box.require_workspace_sandbox = placement
+    box.client.download_file = AsyncMock(side_effect=download)
+    with pytest.raises(BoxSessionNotFoundError):
+        await box.export_skill_draft(query, '/workspace/draft')
+    assert box.client.download_file.await_count == int(when == 'download')

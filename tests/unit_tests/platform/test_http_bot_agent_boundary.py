@@ -115,14 +115,14 @@ async def test_signed_http_file_reaches_box_and_authorized_agent_reply_reaches_s
     box = BoxService(app, client=Mock(spec=BoxRuntimeClient))
     box._available = True
 
-    async def write_files(query, subdir, target_dir, pending):
+    async def write_files(run, target_dir, pending):
         for name, content in pending:
             destination = tmp_path / target_dir.lstrip('/') / name
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(content)
         return [f'{target_dir}/{name}' for name, content in pending]
 
-    box._write_files_into_sandbox = AsyncMock(side_effect=write_files)
+    box._transfers.write_files_network = AsyncMock(side_effect=write_files)
     runner_box = RunnerBoxService(box)
     received = []
     listener_errors = []

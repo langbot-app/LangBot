@@ -11,7 +11,8 @@ from langbot_plugin.box.errors import BoxValidationError
 from langbot.pkg.agent.runner.errors import RunnerExecutionError
 from langbot.pkg.agent.runner.orchestrator import AgentRunOrchestrator
 from langbot.pkg.agent.runner.session_registry import get_session_registry
-from langbot.pkg.box.binding import BoxRunContext, run_context
+from langbot.pkg.box.binding import BoxRunContext, BoxRunGuard, run_context
+from langbot.pkg.box.transfers import BoxTransferCoordinator
 from tests.utils.box import make_binding
 from langbot.pkg.box.managed_turn import ManagedBoxTurn
 from langbot.pkg.box.runner import RunnerBoxService
@@ -507,7 +508,9 @@ async def test_only_a_passive_managed_binding_can_skip_run_file_cleanup(activity
     await RunnerBoxService(box).bind('ctx', query, 'run', 'global')
     if activity == 'upload_timeout':
         with pytest.raises(asyncio.TimeoutError):
-            await BoxService._write_files_network(box, query, '/workspace/inbox/run', [('in.txt', b'x')])
+            await BoxTransferCoordinator(box).write_files_network(
+                BoxRunGuard(query), '/workspace/inbox/run', [('in.txt', b'x')]
+            )
     if activity == 'import':
         run_context(query).binding.import_scopes.add('run-import')
     await BoxService.cleanup_run_files(box, query)

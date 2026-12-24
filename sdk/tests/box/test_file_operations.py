@@ -28,6 +28,7 @@ ROOT = "/workspace"
         {"op": "exec"},
         {"op": "read", "cmd": "ignored"},
         {"op": "write", "content": "x", "mode": "replace"},
+        {"op": "write", "content": "x", "mutates": False},
         {"op": "write", "content": "x", "allowed_root": ROOT},
         {"op": "edit", "old_string": "", "new_string": "x"},
         {"op": "read", "max_lines": True},
@@ -44,12 +45,28 @@ ROOT = "/workspace"
         {"op": "stat", "path": "/workspace//file"},
         {"op": "read", "path": "/workspace/a\0b"},
         {"op": "write", "path": "/workspace/.skills/demo/x", "content": "x"},
+        {
+            "op": "edit",
+            "path": "/workspace/.skills/demo/x",
+            "old_string": "a",
+            "new_string": "b",
+        },
         {"op": "read", "allowed_root": "/workspace/other"},
     ],
 )
 def test_strict_operation_contract(request_data):
     with pytest.raises(BoxValidationError):
         parse_request({"path": "/workspace/x", **request_data})
+
+
+def test_file_mutation_policy_covers_the_request_union():
+    from pydantic import TypeAdapter
+
+    from langbot_plugin.box.client import FILE_MUTATIONS, FileRequest
+
+    variants = TypeAdapter(FileRequest).json_schema()["discriminator"]["mapping"]
+    assert FILE_MUTATIONS == {"write", "edit"}
+    assert variants.keys() == FILE_MUTATIONS | {"stat", "list", "read", "glob", "grep"}
 
 
 @pytest.fixture(params=["worker", "command"])
@@ -282,8 +299,17 @@ async def test_host_worker_maps_execution_mounts_without_invoking_shell(
         write = parse_request(
             {"op": "write", "path": read.path, "content": "keep /workspace unchanged"}
         )
-        with pytest.raises(BoxValidationError, match="writable mount"):
-            await backend.execute_file_operation(session, write, mounted)
+        edit = parse_request(
+            {
+                "op": "edit",
+                "path": read.path,
+                "old_string": "mounted",
+                "new_string": "changed",
+            }
+        )
+        for mutation in (write, edit):
+            with pytest.raises(BoxValidationError, match="writable mount"):
+                await backend.execute_file_operation(session, mutation, mounted)
         if readonly:
             with pytest.raises(BoxValidationError, match="writable mount"):
                 await backend.execute_file_operation(session, write, spec)

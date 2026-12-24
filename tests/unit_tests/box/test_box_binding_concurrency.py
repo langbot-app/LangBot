@@ -111,19 +111,19 @@ async def test_timeout_recovery_restores_imported_attachments_before_next_tool(s
     binding = run_context(query).binding
     original = binding.session_generation
     run_context(query).inputs.components = {'a': File(name='a.txt', base64='YQ==')}
-    upload = service.materialize_inbound_attachments = AsyncMock(return_value=[{'path': '/workspace/a.txt'}])
+    upload = service.client.upload_file = AsyncMock()
     await runner.import_attachments(query, ['a'])
     assert binding.imported_generation == original and 'a' in binding.imported
     assert (await service.execute_tool({'command': 'slow'}, query))['status'] == 'timed_out'
     assert binding.timed_out_reset
     if not immediate:
         await service.execute_tool({'command': 'next'}, query)
-        assert binding.imported['a']['path'] == '/workspace/a.txt'
+        assert binding.imported['a']['path'] == upload.await_args.args[1]
         assert binding.imported_generation == binding.session_generation
     await runner.import_attachments(query, ['a'])
     assert binding.session_generation != original and not binding.timed_out_reset
     assert binding.imported_generation == binding.session_generation
-    assert [run_context(call.args[0]).binding.session_generation for call in upload.await_args_list] == [
+    assert [call.kwargs['expected_session_generation'] for call in upload.await_args_list] == [
         original,
         binding.session_generation,
     ]
@@ -256,7 +256,8 @@ async def test_inflight_import_discards_stale_upload_and_retries_once(siblings, 
     started, release = asyncio.Event(), asyncio.Event()
     generations = []
 
-    async def upload(transfer):
+    async def upload(transfer, *, attachment):
+        assert transfer is query and attachment[0] == 'a'
         generation = run_context(transfer).binding.session_generation
         generations.append(generation)
         if generation == original:
@@ -293,7 +294,8 @@ async def test_missing_session_during_upload_requires_timeout_successor(siblings
     run_context(query).inputs.components = {'a': File(name='a.txt', base64='YQ==')}
     generations = []
 
-    async def upload(transfer):
+    async def upload(transfer, *, attachment):
+        assert transfer is query and attachment[0] == 'a'
         generation = run_context(transfer).binding.session_generation
         generations.append(generation)
         if generation == original:

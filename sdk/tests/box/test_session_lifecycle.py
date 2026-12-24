@@ -10,13 +10,14 @@ import pytest
 from langbot_plugin.box import runtime
 from langbot_plugin.box.errors import (
     BoxCapacityExceededError,
+    BoxError,
     BoxSessionNotFoundError,
     BoxValidationError,
 )
 from langbot_plugin.box.models import BoxExecutionStatus
 from langbot_plugin.box.runtime import BoxRuntime
 
-from . import test_opensandbox_capacity
+from . import test_durable_workspace, test_opensandbox_capacity
 from .test_admission import _context, _grant
 from .test_opensandbox_capacity import wait_until
 from .test_runtime import FakeBackend, _make_spec
@@ -93,6 +94,51 @@ async def test_reuse_projects_provider_settings_without_changing_the_request(
     assert environment.host_path is None
     assert request.host_path == "/caller"
     assert request.image == "alias" and request.memory_mb == 512
+
+
+async def test_durable_quota_error_cannot_reopen_an_unconfirmed_delete(
+    tmp_path, monkeypatch
+):
+    rt = await test_durable_workspace.start(tmp_path, monkeypatch)
+    ctx = test_durable_workspace.context()
+    spec = test_durable_workspace.spec(ctx)
+    sid = spec.session_id
+    deletion = None
+
+    async def check_quota(session, request, phase):
+        nonlocal deletion
+        if phase == "after execution":
+            deletion = asyncio.create_task(rt.delete_session(sid))
+            await wait_until(lambda: session.closing)
+            raise BoxValidationError("workspace over quota")
+
+    monkeypatch.setattr(rt, "_enforce_network_workspace_quota", check_quota)
+    rt._backend.stop_session.side_effect = BoxError("unconfirmed stop")
+    try:
+        with pytest.raises(BoxValidationError, match="over quota"):
+            await rt.execute(spec, ctx)
+        with pytest.raises(BoxError, match="unconfirmed stop"):
+            await deletion
+
+        session = rt._sessions[sid]
+        assert session.closing and not session.active_exec_count
+        assert rt._occupied_session_slots() == 1
+        with pytest.raises(BoxSessionNotFoundError):
+            await rt.execute(
+                spec.model_copy(
+                    update={
+                        "expected_session_generation": session.info.session_generation
+                    }
+                ),
+                ctx,
+            )
+        assert len(rt._backend.exec_calls) == 1
+        rt._backend.stop_session.side_effect = rt._backend._stop_session
+        await rt.delete_session(sid)
+        assert not rt._occupied_session_slots()
+    finally:
+        rt._backend.stop_session.side_effect = rt._backend._stop_session
+        await test_durable_workspace.stop(rt)
 
 
 async def test_conditional_delete_preserves_retirement_and_replacement(tmp_path):

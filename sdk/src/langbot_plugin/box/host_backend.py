@@ -279,7 +279,7 @@ class HostProcessBackend(BaseSandboxBackend):
         self, session: BoxSessionInfo, request: FileRequest, spec: BoxSpec
     ) -> BoxExecutionResult:
         from . import _file_guest
-        from .file_operations import worker_input
+        from .file_operations import FILE_MUTATIONS, worker_input
 
         state = self._execution_state(session, spec)
         # Use the most specific execution-scoped mount, just like exec, but
@@ -295,7 +295,7 @@ class HostProcessBackend(BaseSandboxBackend):
         if mount is None:
             raise BoxValidationError("Box file path has no host mount")
         self._map_path(state, request.path)
-        if request.op in ("write", "edit"):
+        if request.op in FILE_MUTATIONS:
             mode = next(
                 (m.mode for m in spec.extra_mounts if m.mount_path == mount[0]),
                 session.host_path_mode,

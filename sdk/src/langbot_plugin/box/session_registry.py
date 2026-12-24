@@ -204,6 +204,17 @@ class SessionRegistry:
         session.pause_state = PauseState.ACTIVE
         session.liveness_checked_at = checked_at
 
+    @staticmethod
+    def fence(session: _RuntimeSession, *, timed_out: bool = False) -> None:
+        """Reject queued work before releasing the guest or registry lock.
+
+        Only the first close can be a recoverable command timeout. A concurrent
+        explicit delete revokes that right and a failed stop never reopens it.
+        """
+        if not session.closing:
+            session.closing = True
+            session.timed_out = timed_out
+
     def request_delete(self, sid: str, expected_generation: str | None) -> None:
         session = self.closing.get(sid) or self.live.get(sid)
         if expected_generation is not None and (
@@ -226,7 +237,7 @@ class SessionRegistry:
         self.with_processes.discard(sid)
         if session is None:
             return None
-        session.closing = True
+        self.fence(session)
         session.cancel_pause()
         session.turns.cancel_timer()
         key = session.workspace_key
@@ -234,8 +245,6 @@ class SessionRegistry:
             self.by_workspace[key].discard(sid)
             if not self.by_workspace[key]:
                 del self.by_workspace[key]
-        if session.backend is None:
-            return None
         task = asyncio.create_task(cleanup(sid, session, session.backend))
         # Reaper-triggered tasks can have no waiter. Cleanup logs the failure.
         task.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
@@ -280,6 +289,12 @@ class SessionRegistry:
             )
         return True
 
+    def claim_execution(self, session: _RuntimeSession) -> None:
+        """Charge the published incarnation before releasing the registry lock."""
+        if self.live.get(session.info.session_id) is not session or session.closing:
+            raise BoxSessionNotFoundError("Bound Box generation is no longer available")
+        session.operations.active_exec_count += 1
+
     def lease(self, sid: str, generation: str | None = None) -> _RuntimeSession | None:
         session = self.live.get(sid)
         if (
@@ -293,27 +308,24 @@ class SessionRegistry:
         session.operations.lease_count += 1
         return session
 
-    def release_lease(
-        self, sid: str, session: _RuntimeSession, *, touch: bool = False
-    ) -> bool:
+    def release_lease(self, session: _RuntimeSession, *, touch: bool = False) -> bool:
         """Return true when the final lease on this live incarnation ends."""
-        if self.live.get(sid) is session:
-            if touch:
-                session.info.last_used_at = dt.datetime.now(dt.timezone.utc)
-            session.lease_count -= 1
-            return not session.lease_count
-        if self.closing.get(sid) is session:
-            # A failed stop may put this same incarnation back in the registry.
-            session.lease_count -= 1
-        return False
+        sid = session.info.session_id
+        live = self.live.get(sid) is session
+        if not live and self.closing.get(sid) is not session:
+            return False
+        if live and touch:
+            session.info.last_used_at = dt.datetime.now(dt.timezone.utc)
+        session.operations.lease_count -= 1
+        return live and not session.operations.lease_count
 
     def finish_execution(self, session: _RuntimeSession) -> bool:
         sid = session.info.session_id
-        if self.live.get(sid) is session:
+        live = self.live.get(sid) is session
+        # A failed stop may put this same incarnation back in the registry.
+        if not live and self.closing.get(sid) is not session:
+            return False
+        if live:
             session.info.last_used_at = dt.datetime.now(dt.timezone.utc)
-            session.operations.active_exec_count -= 1
-            return True
-        if self.closing.get(sid) is session:
-            # A failed stop may put this same incarnation back in the registry.
-            session.operations.active_exec_count -= 1
-        return False
+        session.operations.active_exec_count -= 1
+        return live

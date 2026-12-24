@@ -26,6 +26,7 @@ from langbot_plugin.box.models import (
 )
 
 from ..api.http.service.tenant import TenantContext, require_workspace_uuid
+from ..entity.box_session_id import workspace_session_id
 from .backend_policy import PLATFORM_BACKENDS
 from .config import get_box_config, get_raw_box_config
 
@@ -786,19 +787,13 @@ class BoxPolicyManager:
                 payload['e2b_config'] = dict(config)
             payload['image'] = (config or self.deployment_e2b_config()).get('template') or 'base'
             payload['credential_source'] = 'workspace' if selection.credential_source == 'workspace' else 'local'
-        if box._cloud_managed:
-            return payload
-
-        if selection.limits.get('config'):
-            marker = '-limits-' + selection.limits['revision']
-            if marker not in payload['session_id']:
-                payload['session_id'] += marker
-        if backend is not None:
-            suffix = '-backend-' + backend
-            if selection.settings_revision:
-                suffix += '-' + selection.settings_revision
-            if not payload['session_id'].endswith(suffix):
-                payload['session_id'] += suffix
+        if not box._cloud_managed and (backend is not None or selection.limits.get('config')):
+            payload['session_id'] = workspace_session_id(
+                payload['session_id'],
+                backend=backend,
+                limits=selection.limits,
+                settings_revision=selection.settings_revision,
+            )
         return payload
 
     def local_config(self) -> dict:

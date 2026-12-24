@@ -569,8 +569,11 @@ interrupted stop leaves a still-running process discoverable.
 
 ### Typed file operations
 
-The public client exports `parse_file_request`, `FileRequest` and
-`FILE_READ_MAX_BYTES`. The `typed_file_operations` capability selects one
+The public client exports `parse_file_request`, `FileRequest`,
+`FILE_READ_MAX_BYTES` and `FILE_MUTATIONS`. Core and Runtime use the same set
+of mutating operations for path, mount and receipt checks. The operation
+determines this property locally. Callers cannot set it in a request.
+The `typed_file_operations` capability selects one
 `FILE_OPERATION` action. Its two fields are `session` (the bound session's
 policy and generation) and `operation` (a discriminated union). Sending
 `cmd`, `env`, `workdir` or recovery fields on this action is invalid.

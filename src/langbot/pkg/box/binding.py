@@ -8,9 +8,10 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING, Literal
 
-from langbot_plugin.box.errors import BoxValidationError
+from langbot_plugin.box.errors import BoxSessionNotFoundError, BoxValidationError
 
 from ..api.context import ExecutionContext
+from ..entity.box_session_id import matches_logical_id
 from ..entity.shared_sandbox import SharedSandbox
 from ..i18n import t
 from ..api.http.service.tenant import require_workspace_uuid
@@ -86,11 +87,7 @@ class SessionHandle:
     config_revision: int | None
 
     def matches_logical_id(self, logical_id: str) -> bool:
-        # Runner IDs are stable digests, host-assigned scopes or 'global'.
-        # Core appends deployment revisions after selecting the scope.
-        return self.session_id == logical_id or self.session_id.startswith(
-            (logical_id + '-limits-', logical_id + '-backend-')
-        )
+        return matches_logical_id(self.session_id, logical_id)
 
     @classmethod
     def from_session(cls, scope: BoxScope, item: dict) -> SessionHandle:
@@ -277,28 +274,40 @@ class BoxRunGuard:
         from ..agent.runner.output_files import outputs_for
         from .runner import binding_for
 
-        self._query = query
+        self.query = query
         self.run = run_context(query)
         self.binding = binding_for(query)
         self._run_id = self.binding.run_id
-        self.session_id = self.binding.session_id
+        self.handle = self.binding.handle
         self.context = execution_context_for(query)
         self._outputs = outputs_for(query, run_id=self._run_id)
         self._turn = self.run.turn
+
+    @property
+    def session_id(self):
+        return self.handle.session_id
+
+    def check_target(self) -> None:
+        """Transfers must stay on the exact generation selected before reading input."""
+        self.check()
+        if self.binding.handle != self.handle:
+            raise BoxSessionNotFoundError(
+                t('Bound Box generation is no longer available; start a new run and explicitly acquire a Box')
+            )
 
     def check(self):
         from ..agent.runner.output_files import outputs_for
         from .runner import binding_for
 
         if (
-            run_context(self._query) is not self.run
-            or binding_for(self._query) is not self.binding
+            run_context(self.query) is not self.run
+            or binding_for(self.query) is not self.binding
             or self.binding.run_id != self._run_id
             or self.binding.session_id != self.session_id
-            or outputs_for(self._query, run_id=self._run_id) is not self._outputs
+            or outputs_for(self.query, run_id=self._run_id) is not self._outputs
             or self.run.turn is not self._turn
             or (self._turn is not None and (self._turn.closed or self._turn.run_id != self._run_id))
-            or execution_context_for(self._query) != self.context
+            or execution_context_for(self.query) != self.context
         ):
             raise BoxValidationError('Box operation no longer belongs to the active run')
 

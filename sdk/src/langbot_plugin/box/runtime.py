@@ -172,7 +172,7 @@ class _ManagedProcess:
 class _RuntimeSession:
     info: BoxSessionInfo
     lock: asyncio.Lock
-    backend: BaseSandboxBackend | None = None
+    backend: BaseSandboxBackend
     workspace_key: tuple[str, str] | None = None
     placement_generation: int | None = None
     operations: SessionOperations = dataclasses.field(default_factory=SessionOperations)
@@ -214,25 +214,13 @@ class _RuntimeSession:
     def lease_count(self) -> int:
         return self.operations.lease_count
 
-    @lease_count.setter
-    def lease_count(self, value: int) -> None:
-        self.operations.lease_count = value
-
     @property
     def active_exec_count(self) -> int:
         return self.operations.active_exec_count
 
-    @active_exec_count.setter
-    def active_exec_count(self, value: int) -> None:
-        self.operations.active_exec_count = value
-
     @property
     def managed_turns(self) -> set[str] | None:
         return self.turns.managed
-
-    @managed_turns.setter
-    def managed_turns(self, value: set[str] | None) -> None:
-        self.turns.managed = value
 
     @property
     def durable_turns(self) -> set[str] | None:
@@ -534,10 +522,6 @@ class BoxRuntime:
     @property
     def _sessions(self) -> dict[str, _RuntimeSession]:
         return self._registry.live
-
-    @_sessions.setter
-    def _sessions(self, value: dict[str, _RuntimeSession]) -> None:
-        self._registry.live = value
 
     @property
     def _closing_sessions(self):
@@ -1304,14 +1288,15 @@ class BoxRuntime:
                                 )
                         except BoxValidationError:
                             # A durable workspace would be just as full in a new session.
-                            session.closing = session.info.durable_workspace is None
+                            if session.info.durable_workspace is None:
+                                self._registry.fence(session)
                             raise
                     except BoxExecutionInterruptedError:
-                        session.closing = True
+                        self._registry.fence(session)
                         raise
                     except asyncio.CancelledError:
                         execution_cancelled = True
-                        session.closing = True
+                        self._registry.fence(session)
                         raise
                     except Exception:
                         session.liveness_checked_at = None
@@ -1324,10 +1309,7 @@ class BoxRuntime:
                     else:
                         session.liveness_checked_at = None
                     if result.status == BoxExecutionStatus.TIMED_OUT:
-                        # A concurrent explicit delete takes precedence over timeout.
-                        session.timed_out = not session.closing
-                        # Fence queued callers before releasing the execution lock.
-                        session.closing = True
+                        self._registry.fence(session, timed_out=True)
             if retired_wait_cleanup:
                 # Cleanup acquires session.lock and explicit deletion can revoke retirement.
                 async with self._lock:
@@ -1455,7 +1437,6 @@ class BoxRuntime:
     async def _session_lease(
         self,
         session: _RuntimeSession,
-        session_id: str,
         *,
         touch: bool = False,
         schedule_pause: bool = True,
@@ -1466,7 +1447,7 @@ class BoxRuntime:
         finally:
             async with self._registry.finalizing():
                 if (
-                    self._registry.release_lease(session_id, session, touch=touch)
+                    self._registry.release_lease(session, touch=touch)
                     and schedule_pause
                 ):
                     self._schedule_managed_pause(session)

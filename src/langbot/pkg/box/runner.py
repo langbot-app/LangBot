@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import copy
 import asyncio
 import base64
 import hashlib
 import mimetypes
 import uuid
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 
 from langbot_plugin.api.entities.builtin.platform import message as pm
 from langbot_plugin.api.entities.builtin.runner.box import BoxAcquireRequest
@@ -26,6 +25,7 @@ from ..agent.runner.output_files import (
     validate_exported_files,
 )
 from ..api.http.service.tenant import require_workspace_uuid
+from ..entity.box_session_id import backend_suffix, has_limits_revision
 from ..entity.shared_sandbox import SharedSandbox
 from ..i18n import t
 
@@ -524,13 +524,13 @@ class RunnerBoxService:
             spec['backend'] = backend
         if not self.box.managed_admission_required:
             limits = state.limits or {}
-            if limits.get('config') and '-limits-' + limits['revision'] not in box_id:
+            if limits.get('config') and not has_limits_revision(box_id, limits['revision']):
                 raise BoxValidationError('Box does not match the task workspace limits')
             if limits.get('config'):
                 spec = self.box.apply_workspace_limits(spec, limits)
             selected_config = state.e2b_config
             if item.get('backend_name') == 'e2b' and selected_config is not None:
-                suffix = '-backend-e2b' + ('-' + selected_config['revision'] if selected_config else '')
+                suffix = backend_suffix('e2b', selected_config['revision'] if selected_config else None)
                 if not item['session_id'].endswith(suffix):
                     raise BoxValidationError('Box does not match the task E2B configuration')
             if item.get('backend_name') == 'e2b' and selected_config:
@@ -578,25 +578,6 @@ class RunnerBoxService:
             'outbox': f'/workspace/outbox/{binding.io_scope}',
         }
 
-    async def _import_one(self, query, binding: RunBoxBinding, key, component):
-        transfer = copy.copy(query)
-        # Each input has a stable directory, including on a verified successor.
-        scope = binding.input_scope(key)
-        binding.import_scopes.add(scope)
-        # Keep this input's directory and generation frozen while the owner may
-        # recover. The output lock and close marker remain shared with its run.
-        transfer_run = replace(run_context(query), binding=replace(binding, io_scope=scope))
-        object.__setattr__(transfer, '_box_run', transfer_run)
-        if key in getattr(query, '_input_artifact_ids', frozenset()):
-            authorized = await self.box.ap.artifact_service.read_bound_run_input(
-                run_artifact_context(query),
-                key,
-                max_bytes=self.box.ATTACHMENT_MAX_BYTES,
-            )
-            return await self.box.materialize_inbound_attachments(transfer, resolved=(component, authorized['content']))
-        transfer.message_chain = pm.MessageChain([component])
-        return await self.box.materialize_inbound_attachments(transfer)
-
     async def restore_pending_inputs(self, query, binding: RunBoxBinding) -> None:
         """Under recovery_lock, restore only refs successfully imported into the retired Box."""
         if not binding.pending_inputs:
@@ -632,7 +613,7 @@ class RunnerBoxService:
                 if hashlib.sha256(content).hexdigest() != binding.input_digests.get(scope):
                     raise BoxValidationError(t('The Box input could not be restored. Start a new run.'))
             else:
-                items = await self._import_one(query, binding, key, available[key])
+                items = await self.box.materialize_inbound_attachments(query, attachment=(key, available[key]))
                 if not items or items[0].get('path') != previous['path']:
                     raise BoxValidationError(t('The Box input could not be restored. Start a new run.'))
             if binding_for(query) is not binding or binding.outputs.closed:
@@ -671,7 +652,7 @@ class RunnerBoxService:
                         results[key] = binding.imported[key]
                         continue
                     try:
-                        items = await self._import_one(query, binding, key, available[key])
+                        items = await self.box.materialize_inbound_attachments(query, attachment=(key, available[key]))
                     except BoxSessionNotFoundError:
                         migrated = (
                             generation is not None

@@ -78,7 +78,7 @@ class RuntimeProcesses:
                 raise BoxSessionNotFoundError(f"session {session_id} not found")
 
         async with (
-            self._runtime._session_lease(runtime_session, session_id),
+            self._runtime._session_lease(runtime_session),
             runtime_session.lock,
         ):
             await self._runtime._mount_usage(runtime_session)

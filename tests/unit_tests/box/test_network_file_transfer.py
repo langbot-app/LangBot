@@ -475,12 +475,13 @@ async def test_run_cleanup_removes_exact_import_scopes_and_keeps_other_runs(netw
     )
     if failed_import:
 
-        async def incomplete_materialization(query):
-            imported = '/workspace/inbox/' + run_context(query).binding.io_scope + '/cleanup.bin'
+        async def incomplete_materialization(run, target_dir, files):
+            assert run.query is box.query and files == [('cleanup.bin', b'current input')]
+            imported = target_dir + '/cleanup.bin'
             await box.client.upload_file(binding.session_id, imported, b'partial', box.action_context)
             raise BoxError('incomplete input materialization')
 
-        monkeypatch.setattr(box.service, 'materialize_inbound_attachments', incomplete_materialization)
+        monkeypatch.setattr(box.service._transfers, 'write_files_network', incomplete_materialization)
         with pytest.raises(BoxError, match='incomplete input'):
             await box.runner.import_attachments(box.query, [reference])
         assert not binding.imported
