@@ -43,7 +43,7 @@ CONTROLS = {
         "if getattr(message, 'is_topic_message', None) is True:",
         'if thread_id:',
         PLATFORM + 'test_telegram_eba_adapter.py::test_telegram_group_reply_session_and_access[omni-ordinary-implicit]',
-        'assert verdict.allowed',
+        'Telegram reply selected the wrong group session',
     ),
     '3728': Replay(
         RUNNERS + 'dify-agent/components/runner/default.py',

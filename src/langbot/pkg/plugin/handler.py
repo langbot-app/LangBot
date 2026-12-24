@@ -3317,7 +3317,7 @@ class RuntimeConnectionHandler(handler.Handler):
             LangBotToRuntimeAction.EMIT_EVENT,
             data,
             timeout=180 * (len(installation_bindings) if installation_bindings else 1),
-            cancel_peer_on_cancel=installation_bindings is not None,
+            cancel_peer_on_cancel=True,
         )
 
     async def notify_plugin_diagnostic(self, diagnostic: dict[str, Any]) -> dict[str, Any]:
@@ -3602,6 +3602,7 @@ class RuntimeConnectionHandler(handler.Handler):
                     **({AUDIT_CORRELATION_FIELD: correlation} if correlation is not None else {}),
                 },
                 timeout=tool_timeout + TOOL_CALL_TIMEOUT_MARGIN_SECONDS,
+                cancel_peer_on_cancel=True,
             )
 
         return result['tool_response']

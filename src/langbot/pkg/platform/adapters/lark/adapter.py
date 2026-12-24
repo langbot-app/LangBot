@@ -5,10 +5,13 @@ from langbot.pkg.i18n.adapters import adapter_t, localized_adapter
 from langbot.pkg.platform.sources.lark import (
     LarkAdapter as LegacyLarkAdapter,
     NonBlockingLarkWSClient,
+    bind_lark_runtime,
+    connect_lark_ws,
 )
 
 import threading
 import asyncio
+from langbot.libs.webhook_tasks import WebhookTasks
 import base64
 import hashlib
 import hmac
@@ -57,7 +60,6 @@ from lark_oapi.api.im.v1 import (
     ReplyMessageRequestBody,
     ReplyMessageResponse,
 )
-import lark_oapi.ws.exception
 import pydantic
 import quart
 
@@ -125,6 +127,7 @@ class LarkAdapter(LarkAPIMixin, abstract_platform_adapter.AbstractPlatformAdapte
     quart_app: quart.Quart = pydantic.Field(exclude=True)
     cipher: AESCipher = pydantic.Field(exclude=True)
 
+    _webhook_tasks: WebhookTasks = pydantic.PrivateAttr(default_factory=WebhookTasks)
     inbound_event_tasks: set[asyncio.Task] = pydantic.Field(default_factory=set, exclude=True)
     threadsafe_event_futures: set[typing.Any] = pydantic.Field(default_factory=set, exclude=True)
     threadsafe_event_lock: typing.Any = pydantic.Field(default_factory=threading.Lock, exclude=True)
@@ -909,7 +912,8 @@ class LarkAdapter(LarkAPIMixin, abstract_platform_adapter.AbstractPlatformAdapte
                 event_data.sender = EventSender(raw_event['sender'])
                 p2v1.event = event_data
                 p2v1.schema = data.get('schema', '2.0')
-                await self._handle_message_event(p2v1)
+                if not self._webhook_tasks.submit(self._handle_message_event, p2v1, self.logger):
+                    return {'code': 503, 'message': 'webhook capacity reached'}, 503
                 return {'code': 200, 'message': 'ok'}
             if event_type == 'im.chat.member.bot.added_v1':
                 await self._handle_bot_added_event(lark_oapi.im.v1.P2ImChatMemberBotAddedV1(data))
@@ -943,7 +947,13 @@ class LarkAdapter(LarkAPIMixin, abstract_platform_adapter.AbstractPlatformAdapte
     def _webhook_header(self, data: dict):
         return type('LarkWebhookHeader', (), data.get('header', {}))()
 
-    @localized_adapter
+    @property
+    def startup_returns_when_connected(self) -> bool:
+        return not self.config.get('enable-webhook', False)
+
+    def bind_runtime(self, runtime):
+        bind_lark_runtime(self, runtime)
+
     async def run_async(self):
         self.event_loop = asyncio.get_running_loop()
         if self.config.get('app_type', 'self') != 'isv':
@@ -952,21 +962,13 @@ class LarkAdapter(LarkAPIMixin, abstract_platform_adapter.AbstractPlatformAdapte
             except Exception as exc:
                 await self.logger.warning(f'Lark bot identity lookup failed; will retry on incoming message: {exc}')
         if not self.config.get('enable-webhook', False):
-            try:
-                await self.bot._connect()
-            except lark_oapi.ws.exception.ClientException:
-                raise
-            except Exception:
-                await self.bot._disconnect()
-                if self.bot._auto_reconnect:
-                    await self.bot._reconnect()
-                else:
-                    raise
+            await connect_lark_ws(self.bot)
         else:
             while True:
                 await asyncio.sleep(1)
 
     async def kill(self) -> bool:
+        await self._webhook_tasks.close()
         with self.threadsafe_event_lock:
             futures = list(self.threadsafe_event_futures)
         for future in futures:

@@ -29,7 +29,7 @@ AggregationKey = tuple[
     str,
     str | None,
     str,
-    int | str,
+    int | str | tuple[int | str, int | str],
     str | None,
 ]
 
@@ -95,6 +95,8 @@ class MessageAggregator:
         launcher_id: int | str,
         pipeline_uuid: str | None,
         route_id: str | None = None,
+        *,
+        sender_id: int | str,
     ) -> AggregationKey:
         """Build a key that cannot alias another Workspace, bot, or pipeline."""
 
@@ -105,7 +107,9 @@ class MessageAggregator:
             bot_uuid,
             pipeline_uuid,
             launcher_type.value,
-            launcher_id,
+            # A merged query replies to its first sender. Keep history shared
+            # while coalescing consecutive messages only within one member.
+            (launcher_id, sender_id) if launcher_type == provider_session.LauncherTypes.GROUP else launcher_id,
             route_id,
         )
 
@@ -214,6 +218,7 @@ class MessageAggregator:
             launcher_id,
             pipeline_uuid,
             route_id,
+            sender_id=sender_id,
         )
         pending_msg = PendingMessage(
             entry_query=getattr(message_event, '_entry_query', None),
@@ -422,6 +427,7 @@ class MessageAggregator:
             base_msg.launcher_id,
             base_msg.pipeline_uuid,
             base_msg.route_id,
+            sender_id=base_msg.sender_id,
         )
         for message in messages[1:]:
             message_key = self._get_aggregation_key(
@@ -431,6 +437,7 @@ class MessageAggregator:
                 message.launcher_id,
                 message.pipeline_uuid,
                 message.route_id,
+                sender_id=message.sender_id,
             )
             if message_key != base_key or message.execution_context != base_msg.execution_context:
                 raise ExecutionContextMismatchError('Cannot merge pending messages from different execution scopes')

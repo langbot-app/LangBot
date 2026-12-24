@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
+from contextlib import aclosing
 from pathlib import Path
 from typing import Any, AsyncGenerator
 
@@ -600,10 +601,12 @@ class ControlConnectionHandler(handler.Handler):
                 command_context.inherit_execution_scope(action_context)
                 command_context.session.inherit_execution_scope(action_context)
             include_plugins = data.get("include_plugins")
-            async for resp in self.context.plugin_mgr.execute_command(
+            stream = self.context.plugin_mgr.execute_command(
                 command_context, include_plugins
-            ):
-                yield handler.ActionResponse.success(resp.model_dump(mode="json"))
+            )
+            async with aclosing(stream):
+                async for resp in stream:
+                    yield handler.ActionResponse.success(resp.model_dump(mode="json"))
 
         # Runner actions
         @self.action(LangBotToRuntimeAction.LIST_RUNNERS)

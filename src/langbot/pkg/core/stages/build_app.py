@@ -266,6 +266,7 @@ class BuildAppStage(stage.BootingStage):
                 lap('cloud_sandbox_config')
                 ap.cloud_sandbox_config_service = cloud_sandbox_config_service
             ap.cloud_usage_reporter = deployment.usage_reporter
+            ap.cloud_owner_languages = deployment.owner_language_provider
 
         # Persistence and the Workspace directory are both ready now. Open the
         # cheap global traceability gate if any Workspace already has tracing

@@ -429,7 +429,7 @@ const zhHans = {
       off: '关闭',
       autoHelp: '实例配置了渲染服务时用它，否则在登录 LangBot 账号后使用 Space',
       spaceHelp:
-        '通过 LangBot Models 网关渲染，每张图扣 0.01 积分，需要登录 LangBot 账号',
+        '通过 LangBot Models 网关渲染，每张图扣 0.1 积分，需要登录 LangBot 账号',
       customHelp:
         '使用自己部署的 langbot-renderer，例如 docker compose --profile all 启动的服务',
       offHelp: '不使用渲染服务：文本转图片改用内置绘制，HTML 渲染不可用',
@@ -440,7 +440,7 @@ const zhHans = {
       tokenSaved: '已保存一个令牌；修改地址或填写新令牌会替换它',
       tokenOptional: '可选',
       test: '测试连接',
-      testSpaceHelp: '会用 Space 渲染一张小图，扣 0.01 积分',
+      testSpaceHelp: '会用 Space 渲染一张小图，扣 0.1 积分',
       testCustomHelp: '会请求已保存服务的 /healthz',
       testOffHelp: '关闭时没有可测试的服务',
       testPassed: '渲染服务可用',
@@ -1893,7 +1893,7 @@ const zhHans = {
           whitelistEmpty: '名单为空，不会回复任何会话',
           note: '备注（可选）',
           format:
-            '会话格式：私聊 person_QQ号，群聊 group_群号；person_* / group_* 表示所有私聊 / 所有群聊。',
+            '会话格式：私聊 person_QQ号，群聊 group_群号。这两类条目也覆盖该会话的论坛话题、私聊话题和频道评论串；只匹配其中一个时加上 #<话题ID>。person_* / group_* 表示所有私聊 / 所有群聊。',
         },
         ignore: {
           title: '忽略的消息',
@@ -3283,6 +3283,12 @@ const zhHans = {
       stepConfirm: '确认上传',
       stepResult: '发布结果',
       startUpload: '开始上传',
+      loadFailedHint: '无法获取插件上传配置信息，请检查后台服务连接。',
+      localePreview: '多语言预览',
+      localePreviewHint: '点击下方语种切换实时预览',
+      uploadProgress: '上传进度',
+      syncingHint: '正在与 Space 扩展市场同步，请稍候...',
+      uploadErrorHint: '上传过程中遇到错误，请检查后重试。',
       uploadingTitle: '正在上传到扩展市场...',
       uploadingDesc:
         '正在打包本地插件资源、验证规范并同步至 LangBot Space，请稍候...',
@@ -6273,7 +6279,7 @@ const zhHans = {
       },
       inputText: '要转换的文字',
       inputHtml: '要渲染的 HTML',
-      hint: '结果里的 image 可以放进「回复消息」的图片；渲染失败时 text 是原文，可以照常回复。走 LangBot Space 时每张图扣 0.01 积分。',
+      hint: '结果里的 image 可以放进「回复消息」的图片；渲染失败时 text 是原文，可以照常回复。走 LangBot Space 时每张图扣 0.1 积分。',
       width: '宽度',
       widthHint: '页面宽度（CSS 像素），默认 800',
     },

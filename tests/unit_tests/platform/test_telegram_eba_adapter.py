@@ -385,8 +385,9 @@ async def test_telegram_group_reply_session_and_access(group_adapter, group_repl
     runtime = MessagePolicyRuntime(SimpleNamespace(), policy)
     verdict = runtime.check_access('group', launcher, event.sender.id)
 
-    assert verdict.allowed == (thread is None), verdict.console_notice
-    assert launcher == (-100123 if thread is None else '-100123#7')
+    # A group_<id> whitelist covers the group session and every #<thread> topic.
+    assert verdict.allowed, verdict.console_notice
+    assert launcher == (-100123 if thread is None else '-100123#7'), 'Telegram reply selected the wrong group session'
 
 
 @pytest.mark.asyncio
@@ -1087,3 +1088,66 @@ async def test_other_bad_requests_are_not_split():
     with pytest.raises(telegram.error.BadRequest, match='Chat not found'):
         await adapter._send_text({'chat_id': 1}, 'hello')
     bot.send_message.assert_awaited_once()
+
+
+@pytest.mark.parametrize('delay,final,calls', [(2, True, 2), (1, False, 1), (61, True, 1), (25, True, 3), (1, True, 4)])
+async def test_stream_edit_flood_control(monkeypatch, delay, final, calls):
+    sleep = AsyncMock()
+    monkeypatch.setattr('langbot.pkg.platform.adapters.telegram.adapter.asyncio.sleep', sleep)
+    adapter = make_adapter()
+    retry = telegram.error.RetryAfter(delay)
+    edit = AsyncMock(side_effect=[retry, None] if delay == 2 else retry)
+    bot = SimpleNamespace(edit_message_text=edit, send_message=AsyncMock())
+    object.__setattr__(adapter, 'bot', bot)
+    adapter.msg_stream_id['reply'] = ('message', 5, True)
+    source = platform_events.MessageReceivedEvent(
+        message_id=88, source_platform_object=make_update({'message': base_message_payload(message_id=88)})
+    )
+    chunk = SimpleNamespace(resp_message_id='reply', msg_sequence=1, tool_calls=None)
+    chain = platform_message.MessageChain([platform_message.Plain(text='answer')])
+    delivery = adapter.reply_message_chunk(source, chunk, chain, is_final=final)
+    if final and delay != 2:
+        with pytest.raises(telegram.error.RetryAfter):
+            await delivery
+    else:
+        await delivery
+        assert ('reply' in adapter.msg_stream_id) is not final
+    assert edit.await_count == calls
+    assert all(c.kwargs['message_id'] == 5 for c in edit.await_args_list)
+    assert [c.args[0] for c in sleep.await_args_list] == [delay] * (calls - 1)
+    bot.send_message.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('with_file', [False, True])
+async def test_stream_preserves_text_parts_in_order(with_file):
+    bot = SimpleNamespace(
+        send_message=AsyncMock(return_value=SimpleNamespace(message_id=900)),
+        edit_message_text=AsyncMock(),
+        send_document=AsyncMock(return_value=SimpleNamespace(message_id=901)),
+    )
+    adapter = TelegramAdapter.model_construct(bot=bot, config={'enable-stream-reply': True}, msg_stream_id={})
+    source = platform_events.MessageReceivedEvent(
+        message_id=88, source_platform_object=make_update({'message': base_message_payload(message_id=88)})
+    )
+    parts = [platform_message.Plain(text='alpha'), platform_message.Plain(text='beta')]
+    if with_file:
+        parts.insert(1, platform_message.File(name='report.txt', base64='b2s='))
+    chain = platform_message.MessageChain(parts)
+    await adapter.reply_message(source, chain)
+    expected = [call.kwargs['text'] for call in bot.send_message.await_args_list]
+    assert expected == ['alpha', 'beta']
+
+    await adapter.create_message_card('stream', source)
+    bot.send_message.reset_mock()
+    bot.send_document.reset_mock()
+    chunk = SimpleNamespace(resp_message_id='stream', msg_sequence=1, tool_calls=None)
+    await adapter.reply_message_chunk(source, chunk, chain, is_final=False)
+    bot.send_message.assert_not_awaited()
+    await adapter.reply_message_chunk(source, chunk, chain, quote_origin=True, is_final=True)
+
+    following = [call.kwargs['text'] for call in bot.send_message.await_args_list]
+    assert [bot.edit_message_text.await_args.kwargs['text'], *following] == expected
+    assert bot.send_message.await_args.kwargs['reply_to_message_id'] == 88
+    assert bot.send_document.await_count == int(with_file)
+    assert 'stream' not in adapter.msg_stream_id

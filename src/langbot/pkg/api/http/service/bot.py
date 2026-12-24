@@ -4,6 +4,7 @@ import uuid
 import typing
 import json
 import asyncio
+import contextlib
 import datetime
 import sqlalchemy
 
@@ -1290,10 +1291,12 @@ class BotService:
         if persistence_bot is None:
             raise WorkspaceNotFoundError('Bot not found')
 
-        adapter_runtime_values = {}
+        adapter_runtime_values = {'status': None, 'last_error': None}
 
         runtime_bot = await self.ap.platform_mgr.get_bot_by_uuid(context, bot_uuid)
         if runtime_bot is not None:
+            adapter_runtime_values['status'] = runtime_bot.adapter_status
+            adapter_runtime_values['last_error'] = runtime_bot.last_adapter_error
             adapter_runtime_values['bot_account_id'] = runtime_bot.adapter.bot_account_id
 
         # Webhook URL for adapters that declare a generated webhook config item.
@@ -1362,8 +1365,8 @@ class BotService:
             raise WorkspaceNotFoundError('Bot not found')
         try:
             if bot.get('enable'):
-                runtime_bot = await self.ap.platform_mgr.load_bot(context, bot)
-                await runtime_bot.run()
+                async with self._finish_without_client(context, bot['uuid']):
+                    await self._start_bot(context, bot['uuid'])
         except Exception as exc:
             raise BotApplyError(bot_error_message(exc, bot), bot['uuid']) from exc
 
@@ -1569,10 +1572,10 @@ class BotService:
         if bot is None:
             raise WorkspaceNotFoundError('Bot not found')
         try:
-            await self.ap.platform_mgr.remove_bot(context, bot_uuid)
-            if bot.get('enable'):
-                runtime_bot = await self.ap.platform_mgr.load_bot(context, bot)
-                await runtime_bot.run()
+            async with self._finish_without_client(context, bot_uuid):
+                await self.ap.platform_mgr.remove_bot(context, bot_uuid)
+                if bot.get('enable'):
+                    await self._start_bot(context, bot_uuid)
         except Exception as exc:
             raise BotApplyError(bot_error_message(exc, bot), bot['uuid']) from exc
 
@@ -1585,6 +1588,49 @@ class BotService:
             ):
                 session.using_conversation = None
 
+    async def _start_bot(self, context: TenantContext, bot_uuid: str) -> None:
+        while True:
+            # Read the Bot before every import. This start may have waited for seconds, and a Bot
+            # that was disabled or deleted meanwhile must not load its platform SDK for nothing.
+            bot = await self.get_bot(context, bot_uuid, include_secret=True)
+            if bot is None or not bot.get('enable'):
+                return
+            if await self.ap.platform_mgr.prepare_adapter(bot['adapter']):
+                break
+        runtime_bot = await self.ap.platform_mgr.load_bot(
+            context, bot, read_saved=lambda: self._get_bot_row(context, bot_uuid)
+        )
+        if runtime_bot is not None:
+            await runtime_bot.run()
+
+    @contextlib.asynccontextmanager
+    async def _finish_without_client(self, context: TenantContext, bot_uuid: str) -> typing.AsyncIterator[None]:
+        """Apply a saved change in the background if the client leaves first.
+
+        Importing a platform SDK or stopping an adapter can take many seconds.
+        """
+        try:
+            yield
+        except asyncio.CancelledError:
+            if getattr(self.ap, 'stopping', False) is not True:
+                self.ap.task_mgr.create_task(
+                    self._apply_abandoned_change(context, bot_uuid),
+                    kind='bot-apply',
+                    name=f'bot-apply-{bot_uuid}',
+                    workspace_uuid=require_workspace_uuid(context),
+                )
+            raise
+
+    async def _apply_abandoned_change(self, context: TenantContext, bot_uuid: str) -> None:
+        async with self.ap.persistence_mgr.tenant_scope(require_workspace_uuid(context)):
+            try:
+                if await self.get_bot(context, bot_uuid) is None:
+                    await self.ap.platform_mgr.remove_bot(context, bot_uuid)
+                else:
+                    await self._apply_bot_configuration(context, bot_uuid)
+            except Exception as exc:
+                self.ap.logger.error(f'Failed to apply bot {bot_uuid}: {exc}')
+
     async def delete_bot(self, context: TenantContext, bot_uuid: str) -> None:
         """Delete bot"""
         result = await self.ap.persistence_mgr.execute_async(
@@ -1596,7 +1642,8 @@ class BotService:
         )
         if getattr(result, 'rowcount', None) == 0:
             raise WorkspaceNotFoundError('Bot not found')
-        await self.ap.platform_mgr.remove_bot(context, bot_uuid)
+        async with self._finish_without_client(context, bot_uuid):
+            await self.ap.platform_mgr.remove_bot(context, bot_uuid)
 
     async def list_event_logs(
         self, context: TenantContext, bot_uuid: str, from_index: int, max_count: int

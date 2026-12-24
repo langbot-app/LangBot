@@ -1436,6 +1436,7 @@ class PluginConnectionHandler(handler.Handler):
             RuntimeToPluginAction.EMIT_EVENT,
             {"event_context": event_context},
             timeout=LONG_RUNNING_OPERATION_TIMEOUT,
+            cancel_peer_on_cancel=True,
         )
 
         return resp
@@ -1461,6 +1462,7 @@ class PluginConnectionHandler(handler.Handler):
                 **query_ref,
             },
             timeout=LONG_RUNNING_OPERATION_TIMEOUT if timeout is None else timeout,
+            cancel_peer_on_cancel=True,
         )
 
         return resp
@@ -1487,8 +1489,9 @@ class PluginConnectionHandler(handler.Handler):
             timeout=LONG_RUNNING_OPERATION_TIMEOUT,
         )
 
-        async for resp in gen:
-            yield resp
+        async with aclosing(gen):
+            async for resp in gen:
+                yield resp
 
     async def retrieve_knowledge(
         self, retriever_name: str, retrieval_context: dict[str, Any]

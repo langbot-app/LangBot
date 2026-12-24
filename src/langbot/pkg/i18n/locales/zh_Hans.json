@@ -242,5 +242,13 @@
   "Resumed {count} reminder(s)": "已恢复 {count} 条提醒",
   "You can only manage reminders you set yourself": "你只能管理自己设置的提醒",
   "No such reminder in this chat": "本会话没有这条提醒",
-  "Usage: {command} [list | cancel <id|all> | off | on]": "用法：{command} [list | cancel <编号|all> | off | on]"
+  "Usage: {command} [list | cancel <id|all> | off | on]": "用法：{command} [list | cancel <编号|all> | off | on]",
+  "[LangBot] Plugins in {workspace} were unloaded due to inactivity": "[LangBot] 工作区「{workspace}」不活跃，插件已卸载",
+  "Your Workspace is inactive": "你的工作区不活跃",
+  "Bots in Workspace “{workspace}” have not received a message for {days} day(s) in a row, so its plugins were stopped and unloaded. Bots that depend on them cannot work until you reinstall the plugins. Settings and data are kept.": "工作区「{workspace}」的机器人已连续 {days} 天没有收到消息，系统停止并卸载了其中的插件。依赖这些插件的机器人暂时无法工作，重新安装插件后即可继续使用。配置和数据都已保留。",
+  "Unloaded plugins": "已卸载插件",
+  "Reinstall plugins": "重新安装插件",
+  "Want to remove this limit? Subscribe to Plus and idle plugins are no longer unloaded.": "想取消这个限制？订阅 Plus 后，插件不会再因闲置被卸载。",
+  "Subscribe to Plus": "订阅 Plus",
+  "Sent by LangBot Cloud because you own this Workspace.": "由 LangBot Cloud 发送，因为你是该工作区的所有者。"
 }

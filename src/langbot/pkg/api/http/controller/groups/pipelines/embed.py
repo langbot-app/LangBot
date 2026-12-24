@@ -310,10 +310,30 @@ class EmbedRouterGroup(group.RouterGroup):
                 if feedback_type not in (1, 2, 3):
                     return self.http_status(400, -1, 'feedback_type must be 1 (like), 2 (dislike), or 3 (cancel)')
 
-                feedback_id = f'embed_{uuid.uuid4().hex[:12]}'
+                session_id = data.get('session_id')
+                conversation = {}
+                if session_id is None:
+                    feedback_id = f'embed_{uuid.uuid4().hex[:12]}'
+                else:
+                    session_type = data.get('session_type', 'person')
+                    if session_type not in ('person', 'group') or not is_valid_session_id(session_id):
+                        return self.http_status(400, -1, 'Invalid session')
+                    if not str(message_id).isdigit() or len(str(message_id)) > 64:
+                        return self.http_status(400, -1, 'Invalid message_id')
+                    proxy = await self.ap.platform_mgr.get_websocket_proxy_bot(runtime_bot.execution_context)
+                    answer = proxy.adapter.feedback_target(pipeline_uuid, session_type, session_id, message_id)
+                    link = getattr(answer, '_feedback_link', None)
+                    if not link or link[0] != runtime_bot.bot_entity.uuid:
+                        return self.http_status(404, -1, 'Reply not found')
+                    _, monitoring_id, source_id = link
+                    prefix = 'websocketgroup' if session_type == 'group' else 'websocket'
+                    conversation['session_id'] = f'{session_type}_{prefix}_{pipeline_uuid}:{session_id}'
+                    conversation['stream_id'] = monitoring_id
+                    feedback_id = f'embed_{bot_uuid}_{session_id}_{source_id}_{message_id}'
 
                 await self.ap.monitoring_service.record_feedback(
                     runtime_bot.execution_context,
+                    **conversation,
                     feedback_id=feedback_id,
                     feedback_type=feedback_type,
                     bot_id=runtime_bot.bot_entity.uuid,

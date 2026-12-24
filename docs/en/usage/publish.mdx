@@ -1,0 +1,134 @@
+---
+title: "Publish and share to LangBot Space"
+description: "Publish plugins, MCP servers, skills, workflows and prompts to LangBot Space from the LangBot WebUI, with screenshots and troubleshooting."
+---
+
+You can publish what you build to [LangBot Space](https://space.langbot.app) straight from the LangBot WebUI, with no command line. Once approved, other people can find and install it.
+
+| Content | Where to publish | Where it appears |
+| --- | --- | --- |
+| [Plugin](#publish-a-plugin) | Installed list → plugin menu → **Share to Space** | Extension marketplace |
+| [MCP server](#share-an-mcp-server) | MCP detail page → **Share to Space** | Extension marketplace |
+| [Skill](#share-a-skill) | Skill detail page → **Share to Space** | Extension marketplace |
+| [Workflow](#share-a-workflow) | Workflow editor **⋯** → **Share to template market** | Template market |
+| [Prompt](#share-a-prompt) | Top right of the **Prompt** field → **Share** | Prompt library in the template market |
+
+## Before you start
+
+You only need to do this once:
+
+1. **Bind a LangBot Account.** If none is bound, the share dialog shows a **Bind LangBot Account** button (**Connect LangBot Account** for plugins). Follow it to sign in and authorize. If you have not bound your own account, the Workspace owner's account is used and the content is published under the owner's name.
+2. **Create a creator profile.** Open [LangBot Space Profile → Creator Profile](https://space.langbot.app/profile?tab=creator) and fill in your creator slug, display name and bio.
+
+<img width="700" src="/images/en/publish/creator-profile.png" alt="Creating a creator profile on LangBot Space" />
+
+<Warning>
+The creator slug cannot be changed later. It is part of the identifier of everything you publish (`@slug/name`), and `author` in a plugin's `manifest.yaml` must match it.
+</Warning>
+
+Publishing requires the Owner, Admin or Developer role in the Workspace.
+
+## Publish a plugin
+
+These plugins can be published from the WebUI:
+
+- **Plugins installed by local upload or from GitHub**: the installed `.lbpkg` is uploaded as is.
+- **Plugins being debugged**: once connected with `lbp run`, the plugin is packaged and uploaded for you.
+
+Plugins installed from the marketplace do not have this option.
+
+1. Open **Extensions → Installed**, click **⋯** at the bottom right of the plugin card and choose **Share to Space**. For a plugin being debugged the item is **Upload to Extension Market**. The plugin detail page also has an **Upload to Extension Market** button at the top right.
+
+<img width="700" src="/images/en/publish/plugin-entry.png" alt="Share to Space in the plugin menu of the Installed list" />
+
+2. Check the plugin information, add release notes if you like, and go to the next step.
+3. Confirm the name, version and account, then click **Start Upload**.
+
+<img width="600" src="/images/en/publish/plugin-confirm.png" alt="Confirming the plugin name, version and release notes" />
+
+Name, author, version and description come from `manifest.yaml` in the package and cannot be edited in the dialog. To change them, edit the source, bump the version, then rebuild and reinstall before uploading.
+
+Each account can have one plugin in review at a time. For plugin development and publishing with the `lbp` CLI, see [Publish to Plugin Marketplace](/en/plugin/dev/publish/market).
+
+## Share an MCP server
+
+Only **remote** MCP servers can be shared for now. The address must be `https://` on a public domain; stdio servers, private networks and IP addresses are not accepted.
+
+1. Open the MCP server from **Extensions → Installed** and make sure it shows **Connected**. Its tool list is published with the submission.
+2. Click **Share to Space** at the top right.
+3. Check **Configuration to publish**, fill in the display name, identifier and description, then click **Submit for review**.
+
+<img width="600" src="/images/en/publish/mcp-share.png" alt="Sharing an MCP server, with the key replaced by a placeholder" />
+
+Keys are never uploaded. Headers, URL parameters and path segments that look like credentials become placeholders such as `${X_API_KEY}`, and you can give each one a friendly label. After installing, the MCP server stays disabled until the user fills in their own values, saves and enables it.
+
+## Share a skill
+
+1. Open the skill from **Extensions → Installed** and click **Share to Space** at the top right.
+2. Check **Files to submit**, fill in the display name, identifier and description, then click **Submit for review**.
+
+<img width="600" src="/images/en/publish/skill-share.png" alt="Sharing a skill, with the files to submit listed" />
+
+The whole skill package is uploaded, up to 10 MB. Files that contain credentials such as API keys or tokens cannot be submitted, so remove them first. The review checks scripts and outbound requests.
+
+## Share a workflow
+
+1. Open the workflow and save your changes first: the saved version is what gets shared.
+2. Click **⋯** at the top right and choose **Share to template market**.
+
+<img width="700" src="/images/en/publish/workflow-entry.png" alt="Share to template market in the workflow menu" />
+
+3. Check the steps in the preview, fill in the display name, identifier and description, then click **Submit for review**.
+
+<img width="600" src="/images/en/publish/workflow-share.png" alt="Sharing a workflow, with a preview of its steps" />
+
+Values of secret settings, webhook secrets, and the bound models, bots and knowledge bases are not uploaded; users choose their own after importing. Text written directly in a step is kept, so check it for anything that should not be public.
+
+## Share a prompt
+
+With the built-in Agent, the **Prompt** field in a Chat or Agent has a **Share** button at its top right.
+
+<img width="700" src="/images/en/publish/prompt-entry.png" alt="Prompt library and Share at the top right of the prompt field" />
+
+Click it, fill in the display name, identifier and description, then click **Submit for review**. A prompt shared from a Chat is published as a Chat prompt, and one shared from an Agent as an Agent prompt.
+
+<img width="600" src="/images/en/publish/prompt-share.png" alt="Sharing a prompt" />
+
+Others can find it in the [prompt library](/en/usage/pipelines/readme#prompt-library) or on the [templates page](https://space.langbot.app/templates) of LangBot Space.
+
+## Filling in the form
+
+- **Identifier**: 2–64 characters: lowercase letters, digits, `-` and `_`. It cannot be changed after publishing. Plugins use the name in `manifest.yaml`.
+- **Language**: write the display name and description in one language only.
+- **Icon**: optional; PNG, JPEG, WebP or GIF up to 2 MB, preferably square. Prompts have no icon, and plugins use the one in the package.
+- **Sensitive information**: content with credentials cannot be submitted. Email addresses, phone numbers and private URLs need your confirmation first.
+
+## Track and manage submissions
+
+After submitting, open [LangBot Space Profile → My Submissions](https://space.langbot.app/profile?tab=myContent) to see the status. Approved content becomes public. If it is rejected, the reason is shown here and you can submit again after fixing it.
+
+<img width="700" src="/images/en/publish/my-submissions.png" alt="My Submissions on LangBot Space" />
+
+For a plugin in review, open the [marketplace](https://space.langbot.app/market) and click the submission status at the top of the page to view details, add screenshots or withdraw it.
+
+For skills, MCP servers, workflows and prompts, you can withdraw a submission in review. Once published, use the **⋯** menu to edit the info, change the icon (not for prompts), view the version history, unlist or delete it.
+
+## Publish a new version
+
+- **Plugins**: bump `version` in `manifest.yaml`, reinstall or debug the plugin again, then upload it.
+- **Everything else**: share it again, then choose **Update existing** and the item to update. An item with the same identifier is selected automatically.
+
+New versions are reviewed too. Until approval, the marketplace keeps the previous version.
+
+## Troubleshooting
+
+| Problem | What to do |
+| --- | --- |
+| A creator profile is required | Create one on LangBot Space, then reopen the dialog |
+| The plugin author does not match your creator slug | Set `metadata.author` in `manifest.yaml` to your creator slug, then rebuild and reinstall |
+| A plugin submission is already pending review | Wait for the current review to finish, or withdraw it |
+| The account session has expired | Bind the LangBot Account again |
+| The plugin has no share option | Marketplace plugins cannot be shared; use local upload, a GitHub install or debugging |
+| The MCP server has no **Share to Space** button | stdio servers cannot be shared yet |
+| **Submit for review** is disabled for a workflow | Save the workflow, then check that the identifier and description are filled in |
+| There is no **Share** button | Check your Workspace role; Viewers and Operators cannot publish |

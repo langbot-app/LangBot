@@ -61,13 +61,15 @@ def check(directory, required):
         outcomes = []
         for step in restarts:
             exit_code = step['exit_code']
-            killed = exit_code == -signal.SIGKILL
+            termination = step.get('termination')
+            recovered &= type(exit_code) is int
             if step['mode'] == 'crash':
-                recovered &= killed
+                recovered &= exit_code == -signal.SIGKILL and termination == 'crash'
                 outcomes.append('injected crash')
             else:
-                recovered &= (exit_code == 0) if suite == 'workspace' else (killed or exit_code in (0, -signal.SIGTERM))
-                outcomes.append('forced after grace period' if killed else 'normal stop')
+                stopped = exit_code == 0 and termination == 'stopped'
+                recovered &= stopped
+                outcomes.append('normal stop' if stopped else f'unexpected exit {exit_code} ({termination})')
             recovered &= step['runner_reply'] is True
         ok = evidence['passed'] is True and complete and recovered
         print(f'| {suite} | {len(passed)}/{len(names)} | {", ".join(outcomes)} | {"pass" if ok else "fail"} |')

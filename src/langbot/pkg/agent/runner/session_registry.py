@@ -331,12 +331,15 @@ class AgentRunSessionRegistry:
         thread_id: str | None = None,
         binding_id: str | None = None,
         eligible_run_ids: set[str] | None = None,
+        actor_id: str | None = None,
     ) -> str | None:
         """Find the oldest active run that can accept steering for a conversation."""
         async with self._lock:
             candidates: list[tuple[int, str]] = []
             for run_id, session in self._sessions.items():
                 authorization = session['authorization']
+                if actor_id is not None and authorization.get('actor_id') != actor_id:
+                    continue
                 if eligible_run_ids is not None and run_id not in eligible_run_ids:
                     continue
                 if binding_id is not None and authorization.get('binding_id') != binding_id:

@@ -2478,27 +2478,37 @@ class PluginManager:
         if runtime is None:
             return
         environment = runtime.dependency_environment
-        retired = None
-        if (
-            environment is not None
-            and not any(
-                current != binding
-                and current.artifact_digest == binding.artifact_digest
-                for current in self._active_binding_by_uuid.values()
-            )
-            and environment.root_path.is_dir()
+        paths = set()
+        if environment is not None and not any(
+            current.dependency_environment is not None
+            and current.dependency_environment.root_path == environment.root_path
+            for current in self._installations.values()
         ):
-            retired = environment.root_path.with_name(f".retired-{uuid.uuid4().hex}")
-            environment.root_path.rename(retired)
+            paths.add(environment.root_path)
+        artifact = runtime.artifact
+        if self.worker_launcher.runtime_profile == "oss_dev" and not any(
+            current.artifact.plugin_author == artifact.plugin_author
+            and current.artifact.plugin_name == artifact.plugin_name
+            for current in self._installations.values()
+        ):
+            paths.update(self.dependency_environment_store.release_paths(artifact))
+
+        # Detach before yielding so a concurrent apply never sees a retiring tree.
+        retired = []
+        for path in paths:
+            if path.is_dir():
+                retired.append(
+                    path.rename(path.with_name(f".retired-{uuid.uuid4().hex}"))
+                )
 
         def clean():
             for path in (runtime.paths.jail_root_path, runtime.paths.tmp_path):
                 if path.exists():
                     shutil.rmtree(path)
-            if retired is not None:
-                for directory, _, _ in os.walk(retired):
+            for path in retired:
+                for directory, _, _ in os.walk(path):
                     os.chmod(directory, 0o700)
-                shutil.rmtree(retired)
+                shutil.rmtree(path)
 
         await self._run_artifact_store_operation(clean)
 
@@ -3997,10 +4007,12 @@ class PluginManager:
                     if plugin._runtime_plugin_handler is None:
                         continue
 
-                    async for resp in plugin._runtime_plugin_handler.execute_command(
+                    stream = plugin._runtime_plugin_handler.execute_command(
                         command_context.model_dump(mode="json")
-                    ):
-                        yield CommandReturn.model_validate(resp["command_response"])
+                    )
+                    async with contextlib.aclosing(stream):
+                        async for resp in stream:
+                            yield CommandReturn.model_validate(resp["command_response"])
 
                     break
 

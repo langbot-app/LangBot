@@ -242,5 +242,13 @@
   "Resumed {count} reminder(s)": "已恢復 {count} 條提醒",
   "You can only manage reminders you set yourself": "你只能管理自己設定的提醒",
   "No such reminder in this chat": "本會話沒有這條提醒",
-  "Usage: {command} [list | cancel <id|all> | off | on]": "用法：{command} [list | cancel <編號|all> | off | on]"
+  "Usage: {command} [list | cancel <id|all> | off | on]": "用法：{command} [list | cancel <編號|all> | off | on]",
+  "[LangBot] Plugins in {workspace} were unloaded due to inactivity": "[LangBot] 工作區「{workspace}」不活躍，外掛已解除安裝",
+  "Your Workspace is inactive": "你的工作區不活躍",
+  "Bots in Workspace “{workspace}” have not received a message for {days} day(s) in a row, so its plugins were stopped and unloaded. Bots that depend on them cannot work until you reinstall the plugins. Settings and data are kept.": "工作區「{workspace}」的機器人已連續 {days} 天沒有收到訊息，系統停止並解除安裝了其中的外掛。依賴這些外掛的機器人暫時無法運作，重新安裝外掛後即可繼續使用。設定和資料都已保留。",
+  "Unloaded plugins": "已解除安裝的外掛",
+  "Reinstall plugins": "重新安裝外掛",
+  "Want to remove this limit? Subscribe to Plus and idle plugins are no longer unloaded.": "想取消這個限制？訂閱 Plus 後，外掛不會再因閒置被解除安裝。",
+  "Subscribe to Plus": "訂閱 Plus",
+  "Sent by LangBot Cloud because you own this Workspace.": "由 LangBot Cloud 傳送，因為你是該工作區的擁有者。"
 }

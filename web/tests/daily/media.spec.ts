@@ -8,7 +8,9 @@ const picker = (page: Page) =>
   page.locator('[data-debug-composer] input[type="file"]');
 const preview = '[data-debug-chat-attachment-preview]';
 const rendered = '[data-debug-chat-message-image]';
-const history = (id: string) => `/api/v1/pipelines/${id}/ws/messages/person`;
+type Dialog = { id: string; sessionId: string };
+const history = ({ id, sessionId }: Dialog) =>
+  `/api/v1/pipelines/${id}/ws/messages/person?session_id=${encodeURIComponent(sessionId)}`;
 
 function image(color: number) {
   // Two valid 1x1 GIFs can have the same name and different palette bytes.
@@ -27,9 +29,25 @@ async function editor(page: Page) {
     `/api/v1/pipelines/${pipelineId}/copy`,
     {},
   );
-  await openApp(page, `/home/pipelines?id=${uuid}`);
+  return openDialog(page, uuid);
+}
+
+async function openDialog(page: Page, id: string): Promise<Dialog> {
+  // Observe the actual wire identity, independently of the history client.
+  const [connection] = await Promise.all([
+    page.waitForEvent('websocket', (socket) => {
+      const url = new URL(socket.url());
+      return (
+        url.pathname === `/api/v1/pipelines/${id}/ws/connect` &&
+        url.searchParams.get('session_type') === 'person'
+      );
+    }),
+    openApp(page, `/home/pipelines?id=${id}`),
+  ]);
+  const sessionId = new URL(connection.url()).searchParams.get('session_id');
+  if (!sessionId) throw new Error('Missing Debug Chat WebSocket session_id');
   await expect(chat(page)).toBeEnabled({ timeout: 20000 });
-  return uuid as string;
+  return { id, sessionId };
 }
 
 async function send(page: Page, text: string) {
@@ -44,11 +62,11 @@ async function send(page: Page, text: string) {
 
 async function verifyImage(
   page: Page,
-  id: string,
+  dialog: Dialog,
   text: string,
   expected: Buffer,
 ) {
-  const { messages } = await api(page.request, 'GET', history(id));
+  const { messages } = await api(page.request, 'GET', history(dialog));
   expect(messages).toMatchObject([
     {
       role: 'user',
@@ -79,7 +97,7 @@ test('two tabs sending identically named images keep separate bytes and historie
 }) => {
   const other = await context.newPage();
   const [left, right] = await Promise.all([editor(page), editor(other)]);
-  expect(left).not.toBe(right);
+  expect(left.id).not.toBe(right.id);
   const ids = [left, right];
   const keys = await Promise.all(
     [page, other].map(async (tab, i) => {
@@ -93,10 +111,69 @@ test('two tabs sending identically named images keep separate bytes and historie
   expect(keys[0]).not.toBe(keys[1]);
 });
 
+test('one pipeline isolates media across tabs and workspace accounts', async ({
+  context,
+  page,
+  request,
+}) => {
+  const other = await context.newPage();
+  const left = await editor(page);
+  const right = await openDialog(other, left.id);
+  expect(left.sessionId).not.toBe(right.sessionId);
+  const tabs = [page, other];
+  const dialogs = [left, right];
+  const files = [image(33), image(77)];
+  await Promise.all(
+    tabs.map(async (tab, i) => {
+      await picker(tab).setInputFiles(files[i]);
+      await send(tab, 'private-' + i);
+    }),
+  );
+  // Read both histories after both replies and verify the same bytes on reload.
+  for (const [i, tab] of tabs.entries()) {
+    await verifyImage(tab, dialogs[i], 'private-' + i, files[i].buffer);
+    await expect(tab.locator('.user-message-bubble')).toContainText(
+      'private-' + i,
+    );
+  }
+
+  // A second authorized developer can open the same pipeline. Even with the
+  // same dialog ID, that account must receive an empty history.
+  const { workspace } = await api(request, 'GET', '/api/v1/workspaces/current');
+  const email = 'media-member@langbot.test';
+  const password = 'media-local-password';
+  const invitation = await api(
+    request,
+    'POST',
+    `/api/v1/workspaces/${workspace.uuid}/invitations`,
+    { email, role: 'developer' },
+  );
+  const accepted = await request.post(apiUrl + '/api/v1/invitations/accept', {
+    data: { token: invitation.token, registration: { email, password } },
+  });
+  expect((await accepted.json()).data.workspace_uuid).toBe(workspace.uuid);
+  const auth = await request.post(apiUrl + '/api/v1/user/auth', {
+    data: { user: email, password },
+  });
+  const member = (await auth.json()).data.token;
+  expect(member).toBeTruthy();
+  const response = await request.get(apiUrl + history(left), {
+    headers: {
+      Authorization: `Bearer ${member}`,
+      'X-Workspace-Id': workspace.uuid,
+    },
+  });
+  expect(response.status()).toBe(200);
+  expect(await response.json()).toMatchObject({
+    code: 0,
+    data: { messages: [] },
+  });
+});
+
 test('a removed attachment stays gone when the same file is selected again', async ({
   page,
 }) => {
-  const id = await editor(page);
+  const dialog = await editor(page);
   const keep = image(75);
   const input = picker(page);
   await input.setInputFiles(keep);
@@ -104,13 +181,13 @@ test('a removed attachment stays gone when the same file is selected again', asy
   await expect(page.locator(preview)).toHaveCount(0);
   await input.setInputFiles(keep);
   await send(page, 'reselected');
-  await verifyImage(page, id, 'reselected', keep.buffer);
+  await verifyImage(page, dialog, 'reselected', keep.buffer);
 });
 
 test('removing a document from a mixed draft uploads only the retained picture', async ({
   page,
 }) => {
-  const id = await editor(page);
+  const dialog = await editor(page);
   const pic = image(99);
   const name = 'review-notes.txt';
   const uploads: string[] = [];
@@ -126,7 +203,7 @@ test('removing a document from a mixed draft uploads only the retained picture',
   await page.getByRole('button', { name: '×', exact: true }).first().click();
   await expect(page.getByText(name, { exact: true })).toHaveCount(0);
   await send(page, 'remaining');
-  await verifyImage(page, id, 'remaining', pic.buffer);
+  await verifyImage(page, dialog, 'remaining', pic.buffer);
   expect(uploads).toEqual(['/api/v1/files/images']);
 });
 
@@ -158,7 +235,7 @@ for (const item of [
     page,
     request,
   }) => {
-    const id = await editor(page);
+    const dialog = await editor(page);
     const input = chat(page);
     const { name, mimeType, buffer } = item;
     await picker(page).setInputFiles({ name, mimeType, buffer });
@@ -187,7 +264,7 @@ for (const item of [
     await expect(page.locator('.user-message-bubble')).toContainText(
       item.display,
     );
-    const { messages } = await api(request, 'GET', history(id));
+    const { messages } = await api(request, 'GET', history(dialog));
     expect(messages).toMatchObject([
       {
         role: 'user',
@@ -209,7 +286,7 @@ for (const item of [
 test('an unsent picture survives Core restart and is sent exactly once after reconnect', async ({
   page,
 }) => {
-  const id = await editor(page);
+  const dialog = await editor(page);
   const draft = image(117);
   await picker(page).setInputFiles(draft);
   await chat(page).fill('draft');
@@ -224,5 +301,5 @@ test('an unsent picture survives Core restart and is sent exactly once after rec
   ).toBeVisible({
     timeout: 20000,
   });
-  await verifyImage(page, id, 'draft', draft.buffer);
+  await verifyImage(page, dialog, 'draft', draft.buffer);
 });

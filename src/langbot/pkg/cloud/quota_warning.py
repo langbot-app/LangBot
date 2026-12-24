@@ -12,18 +12,15 @@ import asyncio
 import datetime
 import html
 import math
-import re
 
 import sqlalchemy as sa
 
 from ..alerts import render
-from ..entity.persistence.user import AccountStatus, User
-from ..entity.persistence.workspace import MembershipStatus, WorkspaceMembership
 from ..entity.persistence.workspace import WorkspaceMessageUsageDaily as Usage
 from ..notification.email import EmailService
+from .owner_contacts import owner_recipients, workspace_name, workspace_url
 
 WARNING_RATIO = 0.8
-_EMAIL_RE = re.compile(r'^[^@\s]{1,64}@[^@\s]{1,255}\.[^@\s]{1,63}$')
 _tasks: set[asyncio.Task] = set()
 # (workspace, day) pairs this process already settled, to skip the claim query.
 _settled: set[tuple[str, datetime.date]] = set()
@@ -184,44 +181,28 @@ async def _set_claim(ap, workspace_uuid: str, usage_date: datetime.date, value) 
         await uow.execute(statement)
 
 
-async def owner_emails(ap, workspace_uuid: str) -> list[str]:
-    statement = (
-        sa.select(User.normalized_email)
-        .join(WorkspaceMembership, User.uuid == WorkspaceMembership.account_uuid)
-        .where(
-            WorkspaceMembership.workspace_uuid == workspace_uuid,
-            WorkspaceMembership.status == MembershipStatus.ACTIVE.value,
-            WorkspaceMembership.role == 'owner',
-            User.status == AccountStatus.ACTIVE.value,
-        )
-        .order_by(WorkspaceMembership.created_at)
-    )
-    async with ap.persistence_mgr.tenant_uow(workspace_uuid) as uow:
-        rows = (await uow.execute(statement)).scalars().all()
-    return list(dict.fromkeys(email for email in rows if email and _EMAIL_RE.match(email)))
-
-
 async def send_warning(ap, workspace_uuid: str, *, used: int, limit: int, usage_date: datetime.date) -> str:
     """Send the warning to every owner; returns sent | not_configured | no_recipients | failed."""
 
     email_service = EmailService(ap)
     if not email_service.capability()['enabled']:
         return 'not_configured'
-    recipients = await owner_emails(ap, workspace_uuid)
+    # Time-sensitive: without Space, fall back to the Workspace language.
+    recipients = await owner_recipients(ap, workspace_uuid, require_language=False)
     if not recipients:
         return 'no_recipients'
-    workspace_name, language = await _workspace_identity(ap, workspace_uuid)
+    name = await workspace_name(ap, workspace_uuid)
     resets_at = datetime.datetime.combine(usage_date + datetime.timedelta(days=1), datetime.time())
-    subject, text, body = render_quota_warning_email(
-        workspace_name=workspace_name,
-        used=used,
-        limit=limit,
-        resets_at=resets_at,
-        message_language=language,
-        plans_url=plans_url(ap, workspace_uuid),
-    )
     status = 'sent'
-    for address in recipients:
+    for address, language in recipients:
+        subject, text, body = render_quota_warning_email(
+            workspace_name=name,
+            used=used,
+            limit=limit,
+            resets_at=resets_at,
+            message_language=language,
+            plans_url=plans_url(ap, workspace_uuid),
+        )
         result = await email_service.send(
             to=[address], subject=subject, text=text, html=body, purpose='Daily quota warning email'
         )
@@ -230,33 +211,9 @@ async def send_warning(ap, workspace_uuid: str, *, used: int, limit: int, usage_
     return status
 
 
-async def _workspace_identity(ap, workspace_uuid: str) -> tuple[str, str]:
-    name = 'Workspace'
-    try:
-        workspace = await ap.workspace_service.get_workspace(workspace_uuid)
-        name = str(getattr(workspace, 'name', '') or name)
-    except Exception:
-        pass
-    language = 'en_US'
-    try:
-        from ..i18n.workspace import get_workspace_language
-
-        language = await get_workspace_language(ap, workspace_uuid)
-    except Exception:
-        pass
-    return name, language
-
-
 def plans_url(ap, workspace_uuid: str) -> str | None:
-    try:
-        from ..workspace.invitation_delivery import InvitationDeliveryService
-
-        base = InvitationDeliveryService(ap)._public_web_url().rstrip('/')
-    except Exception:
-        return None
-    if not base or base.startswith('http://127.0.0.1') or base.startswith('http://localhost'):
-        return None
-    return f'{base}/home/monitoring?workspace={workspace_uuid}&open=plans'
+    url = workspace_url(ap, workspace_uuid, '/home/monitoring')
+    return f'{url}&open=plans' if url else None
 
 
 def _log(ap, message: str) -> None:

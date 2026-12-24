@@ -1,14 +1,26 @@
 # Publish to Plugin Marketplace
 
-Publish plugins to LangBot Plugin Marketplace (https://space.langbot.app/market) via CLI.
+Publish plugins to the LangBot Plugin Marketplace (https://space.langbot.app/market). We recommend publishing from the WebUI; the `lbp` CLI is also available.
+MCP servers, skills, workflows and prompts can be published from the WebUI too. See Publish and share to LangBot Space.
 
-## Create Account on LangBot Space
+## Publish from the WebUI (recommended)
+1. Create a creator profile on LangBot Space (https://space.langbot.app/profile?tab=creator), and make `author` in `manifest.yaml` match your creator slug.
+2. In LangBot, debug the plugin with `lbp run`, or install it by local upload or from GitHub.
+3. Open **Extensions → Installed** and choose **Share to Space** in the plugin card's **⋯** menu (**Upload to Extension Market** for a plugin being debugged).
+4. Check the details, click **Start Upload** and wait for the review.
+For an installed plugin, the current `.lbpkg` is uploaded as is: author, name and version come from its `manifest.yaml`. To change anything, edit the source, bump the version, then rebuild and reinstall.
+For the full steps and troubleshooting, see Publish a plugin.
+
+## Publish with the CLI
+Use `lbp` when you need to publish from a terminal or an automated process.
+
+### Create Account on LangBot Space
 LangBot Space is LangBot's centralized service platform. Please visit LangBot Space (https://space.langbot.app), click the top-right corner to log in with GitHub and create an account.
 This will redirect to GitHub authorization page, please complete authorization as prompted.
 
-## Log in to LangBot Space Using CLI
+### Log in to LangBot Space Using CLI
 
-### Option 1: Personal Access Token (Recommended)
+#### Option 1: Personal Access Token (Recommended)
 1. Log in to LangBot Space (https://space.langbot.app), click your avatar to open **Account Settings**, find **Personal Access Tokens** under the **Account** tab, and create a new token.
 2. Copy the generated token (shown only once), then run:
 ```bash
@@ -19,7 +31,7 @@ Token saved to: ~/.langbot/cli/config.json
 ==================================================
 ```
 
-### Option 2: Device Code Verification
+#### Option 2: Device Code Verification
 Execute command `lbp login` in any directory:
 ```bash
 ➜  HelloPlugin > lbp login
@@ -44,7 +56,7 @@ Expires in: 21600 seconds
 ```
 After successful login with either method, you can continue using CLI to upload plugins.
 
-## Upload Plugin
+### Upload Plugin
 Please execute `lbp publish` in your plugin directory:
 ```bash
 ➜  HelloPlugin > lbp publish
@@ -58,6 +70,3 @@ Plugin built successfully: dist/tmp/RockChinQ-HelloPlugin-0.1.0.lbpkg
 You can now check your plugin submission task at LangBot Plugin Marketplace (https://space.langbot.app/market). Please wait for approval, after which you can view your plugin in the marketplace.
 Publishing does not involve certification: plugins run in dedicated mode by default. If this release should also be certified, see Certified plugins and shared runtime.
 If you have any questions, you can send an email to `hello@langbot.app` or contact us through Community.
-
-## Share a locally installed plugin from the WebUI
-Besides plugins being debugged, plugins installed by local upload or from GitHub can be shared with **Share to Space** in the Installed list menu. The installed `.lbpkg` is uploaded as is: author, name and version come from its `manifest.yaml` and cannot be edited in the dialog, and the author must match your LangBot Space creator slug. To change anything, edit the source, bump the version, rebuild and reinstall, then share again.

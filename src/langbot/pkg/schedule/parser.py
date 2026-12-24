@@ -245,9 +245,17 @@ class ScheduleSpec:
         zone = ZoneInfo(self.timezone)
         # Search in unshifted UTC so a pending occurrence is not skipped when its cron minute has passed.
         jitter = dt.timedelta(seconds=_jitter(self.task_uuid, self.jitter_seconds))
-        local_after = (after - jitter).replace(tzinfo=dt.timezone.utc).astimezone(zone).replace(tzinfo=None)
-        start = local_after.replace(second=0, microsecond=0) + dt.timedelta(minutes=1)
+        local_after = (after - jitter).replace(tzinfo=dt.timezone.utc).astimezone(zone)
+        start = local_after.replace(tzinfo=None, second=0, microsecond=0) + dt.timedelta(minutes=1)
         assert self._cron is not None
+        # As in classic cron, a wildcard minute or hour runs again in a repeated (fall-back) hour;
+        # fixed times run only the first time.
+        repeats = any(part.startswith('*') for part in _MULTISPACE.split(self._cron.expression)[:2])
+        overlap = local_after.replace(fold=0).utcoffset() - local_after.replace(fold=1).utcoffset()
+        if repeats and overlap > dt.timedelta(0):
+            # The second pass revisits wall times earlier than local_after.
+            start -= overlap
+        repeated_due: dt.datetime | None = None
         for candidate in self._cron.matching_minutes(start):
             aware, shifted = _resolve_local(candidate, zone)
             if shifted:
@@ -257,8 +265,15 @@ class ScheduleSpec:
                     warning_sink.append(message)
             due = aware.astimezone(dt.timezone.utc).replace(tzinfo=None)
             due += jitter
+            if repeats and not shifted and repeated_due is None:
+                second = (
+                    candidate.replace(tzinfo=zone, fold=1).astimezone(dt.timezone.utc).replace(tzinfo=None) + jitter
+                )
+                if second > due and second > after:
+                    repeated_due = second
             if due > after:
-                return due
+                # A later wall time's first pass can follow an earlier wall time's second pass.
+                return due if repeated_due is None else min(due, repeated_due)
         raise ValueError('could not find a matching cron occurrence within search horizon')
 
     calculate_next_run = next_run

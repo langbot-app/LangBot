@@ -220,6 +220,18 @@ async def test_daily_message_quota_warning_email(workspace_api, monkeypatch):
     assert len(sent) == 2 and await warned_at(start.date()) is not None
     mail = sent[-1]
     assert mail['to'] == ['owner@example.com']
+    # The owner's account language wins; without Space the Workspace language is used.
+    async with ap.persistence_mgr.tenant_uow(ws) as uow:
+        owner = (await uow.execute(sqlalchemy.select(User.uuid))).scalars().first()
+    ap.deployment.instance_uuid = 'instance'
+    fetch = AsyncMock(return_value={owner: 'zh_Hans'})
+    ap.cloud_owner_languages = SimpleNamespace(fetch_owner_languages=fetch)
+    warn = {'used': 8, 'limit': 10, 'usage_date': start.date()}
+    assert await quota_warning.send_warning(ap, ws, **warn) == 'sent'
+    assert '今日消息已用' in sent.pop()['subject']
+    fetch.side_effect = RuntimeError('space down')
+    assert await quota_warning.send_warning(ap, ws, **warn) == 'sent'
+    assert "of today's messages" in sent.pop()['subject']
     assert "of today's messages (" in mail['subject'] and '/10)' in mail['subject']
     assert 'https://langbot.example/home/monitoring?workspace=' + ws + '&amp;open=plans' in mail['html']
     assert '2026-11-21 00:00 UTC' in mail['text']

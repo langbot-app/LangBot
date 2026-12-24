@@ -323,6 +323,8 @@ class TestBotServiceGetRuntimeBotInfo:
         runtime_bot = SimpleNamespace()
         runtime_bot.adapter = SimpleNamespace()
         runtime_bot.adapter.bot_account_id = 'runtime-account-123'
+        runtime_bot.adapter_status = 'retrying'
+        runtime_bot.last_adapter_error = 'TimeoutError: pool busy'
         ap.platform_mgr.get_bot_by_uuid = AsyncMock(return_value=runtime_bot)
 
         bot_data = {
@@ -340,6 +342,8 @@ class TestBotServiceGetRuntimeBotInfo:
 
         # Verify
         assert result['adapter_runtime_values']['bot_account_id'] == 'runtime-account-123'
+        assert result['adapter_runtime_values']['status'] == 'retrying'
+        assert result['adapter_runtime_values']['last_error'] == 'TimeoutError: pool busy'
 
 
 class TestBotServiceCreateBot:
@@ -501,6 +505,7 @@ class TestBotServiceCreateBot:
         ap = SimpleNamespace(
             instance_config=SimpleNamespace(data={'system': {'limitation': {'max_bots': -1}}}),
             platform_mgr=SimpleNamespace(
+                prepare_adapter=AsyncMock(),
                 load_bot=AsyncMock(
                     side_effect=[
                         RuntimeError('Invalid token: original-secret'),

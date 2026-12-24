@@ -200,12 +200,7 @@ def deployment():
             env_overrides=env,
         )
 
-        def stop_core():
-            if core.is_running():
-                # A full run must drain the platform and flush Core coverage before SIGKILL.
-                core.stop(timeout=30 if core_config is not None else 5)
-
-        stack.callback(stop_core)
+        stack.enter_context(core.require_clean_exit(timeout=30 if core_config is not None else 5))
         with patch.dict(os.environ, env, clear=True):
             assert core.start(), core.get_logs()
         client = stack.enter_context(httpx.Client(base_url=f'http://127.0.0.1:{port}', timeout=90, trust_env=False))
@@ -492,6 +487,19 @@ def write_log_slices(prefix, offsets):
                 (Path(destination) / f'{prefix}-{path.name}').write_bytes(stream.read())
 
 
+def wait_for_pipeline_status(db, bot, ingress, expected):
+    # A sync reply and the AgentRun verdict can both precede the pipeline's
+    # final error log. Keep the recovery slice tied to the actual next turn.
+    wait_for(
+        lambda: db.execute(
+            "SELECT status FROM monitoring_messages WHERE bot_id=? AND event_id=? AND role='user'",
+            (bot, ingress),
+        ).fetchall()
+        == [(expected,)],
+        f'Pipeline did not record exactly one {expected} user message for {ingress}',
+    )
+
+
 def run_protocol_case(deployment, mode, *, codex_http=False):
     root, work, client, token, env, base, vendor, core, runtime, diagnostics = deployment
     plugin, key, marker = PLUGINS[mode]
@@ -514,14 +522,14 @@ def run_protocol_case(deployment, mode, *, codex_http=False):
             conversation = terminal_conversation(db, bot, runner, ingress, 'completed')
             session = saved_session(db, runner, bot, key)
         if mode in ('acp', 'codex', 'claude'):
-            reply, _ = chat(client, bot, 'MCP_PROBE')
+            reply, followup_ingress = chat(client, bot, 'MCP_PROBE')
             assert marker in reply and 'langbot_history_page:history-seed' in reply, reply
             check_cli(mode, log, session, 'http' if mode == 'acp' or codex_http else 'stdio')
             failures = ['SIM_FAIL']
         else:
             followup = 'SIM_NDJSON' if mode == 'n8n' else 'follow-up'
             expected = 'N8N_STREAM_OK' if mode == 'n8n' else marker
-            reply, _ = chat(client, bot, followup)
+            reply, followup_ingress = chat(client, bot, followup)
             assert expected in reply, reply
             check_vendor(mode, vendor.snapshot()[start:], session)
             failures = ['SIM_HTTP_500']
@@ -529,8 +537,9 @@ def run_protocol_case(deployment, mode, *, codex_http=False):
                 failures.append('SIM_TASK_FAIL')
             if mode in ('dify', 'coze', 'weknora', 'deerflow'):
                 failures.append('SIM_SSE_ERROR')
-        write_log_slices(case, offsets)
         with contextlib.closing(sqlite3.connect(work / 'data/langbot.db')) as db:
+            wait_for_pipeline_status(db, bot, followup_ingress, 'success')
+            write_log_slices(case, offsets)
             for failure in failures:
                 vendor_offset = len(vendor.snapshot())
                 cli_offset = log.stat().st_size if log.exists() else 0
@@ -549,11 +558,13 @@ def run_protocol_case(deployment, mode, *, codex_http=False):
                     assert all(e.get('auth_ok', True) and e.get('workspace_ok', True) for e in events), events
                     requests = json.dumps(events)
                 assert failure in requests, requests
+                wait_for_pipeline_status(db, bot, ingress, 'error')
             assert runtime.poll() is None and core.is_running()
             recovery_offsets = {path: path.stat().st_size for path in logs}
             reply, ingress = chat(client, bot, 'after upstream failure')
             assert terminal_conversation(db, bot, runner, ingress, 'completed') == conversation
             assert marker in reply, reply
+            wait_for_pipeline_status(db, bot, ingress, 'success')
             write_log_slices(f'{case}-recovery', recovery_offsets)
 
 

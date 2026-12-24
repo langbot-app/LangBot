@@ -656,6 +656,14 @@
                 ]
               },
               {
+                "group": "Plugins & Extensions",
+                "pages": [
+                  "en/plugin/plugin-intro",
+                  "en/usage/publish",
+                  "en/plugin/compatibility"
+                ]
+              },
+              {
                 "group": "Advanced Operations",
                 "pages": [
                   "en/deploy/settings",
@@ -672,13 +680,6 @@
                       "en/workshop/302ai-integration"
                     ]
                   }
-                ]
-              },
-              {
-                "group": "Using Plugins",
-                "pages": [
-                  "en/plugin/plugin-intro",
-                  "en/plugin/compatibility"
                 ]
               },
               {
@@ -1230,6 +1231,14 @@
                 ]
               },
               {
+                "group": "插件与扩展",
+                "pages": [
+                  "zh/plugin/plugin-intro",
+                  "zh/usage/publish",
+                  "zh/plugin/compatibility"
+                ]
+              },
+              {
                 "group": "进阶运维",
                 "pages": [
                   "zh/deploy/settings",
@@ -1258,13 +1267,6 @@
                       "zh/tob/contact"
                     ]
                   }
-                ]
-              },
-              {
-                "group": "插件使用",
-                "pages": [
-                  "zh/plugin/plugin-intro",
-                  "zh/plugin/compatibility"
                 ]
               },
               {
@@ -1829,6 +1831,14 @@
                 ]
               },
               {
+                "group": "プラグインと拡張機能",
+                "pages": [
+                  "ja/plugin/plugin-intro",
+                  "ja/usage/publish",
+                  "ja/plugin/compatibility"
+                ]
+              },
+              {
                 "group": "運用ガイド",
                 "pages": [
                   "ja/deploy/settings",
@@ -1845,13 +1855,6 @@
                       "ja/workshop/302ai-integration"
                     ]
                   }
-                ]
-              },
-              {
-                "group": "プラグインの利用",
-                "pages": [
-                  "ja/plugin/plugin-intro",
-                  "ja/plugin/compatibility"
                 ]
               },
               {

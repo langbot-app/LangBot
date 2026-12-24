@@ -990,3 +990,40 @@ async def test_dingtalk_interaction_card_footer_follows_the_workspace_language()
 
     assert footer(adapter.bot.create_and_deliver_ai_card.await_args) == '内容由 AI 生成'
     assert footer(adapter.bot.update_ai_card.await_args) == '内容由 AI 生成'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('tool_calls', [None, []])
+async def test_stream_attachment_only_completion(tool_calls):
+    adapter = make_adapter()
+    adapter.bot.send_attachment = AsyncMock()
+    source = await DingTalkEventConverter.target2yiri(dingtalk_event(), 'LangBot')
+    await adapter.create_message_card('reply', source)
+    file = platform_message.File(name='report.txt', base64='b2s=')
+    chain = platform_message.MessageChain([file])
+    chunk = SimpleNamespace(resp_message_id='reply', content=None, tool_calls=tool_calls)
+
+    await adapter.reply_message_chunk(source, chunk, chain, is_final=True)
+
+    adapter.bot.send_attachment.assert_awaited_once_with(file, source.source_platform_object.incoming_message)
+    assert 'reply' not in adapter.card_instance_id_dict
+    assert 'reply' not in adapter._card_last_updates
+
+
+@pytest.mark.asyncio
+async def test_stream_tool_call_keeps_card_for_text_reply():
+    adapter = make_adapter()
+    adapter.bot.send_attachment = AsyncMock()
+    source = await DingTalkEventConverter.target2yiri(dingtalk_event(), 'LangBot')
+    await adapter.create_message_card('reply', source)
+    chunk = SimpleNamespace(resp_message_id='reply', content=None, tool_calls=[{'id': 'call'}])
+    files = platform_message.MessageChain([platform_message.File(name='report.txt', base64='b2s=')])
+    await adapter.reply_message_chunk(source, chunk, files, is_final=True)
+    adapter.bot.send_attachment.assert_not_awaited()
+    assert 'reply' in adapter.card_instance_id_dict
+
+    chunk.tool_calls = None
+    text = platform_message.MessageChain([platform_message.Plain(text='done')])
+    await adapter.reply_message_chunk(source, chunk, text, is_final=True)
+    adapter.bot.send_card_message.assert_awaited_once_with('card', 'card-id', 'done', True)
+    assert 'reply' not in adapter.card_instance_id_dict

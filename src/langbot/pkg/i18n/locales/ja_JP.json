@@ -242,5 +242,13 @@
   "Resumed {count} reminder(s)": "{count} 件のリマインダーを再開しました",
   "You can only manage reminders you set yourself": "自分で設定したリマインダーのみ管理できます",
   "No such reminder in this chat": "このチャットにそのリマインダーはありません",
-  "Usage: {command} [list | cancel <id|all> | off | on]": "使い方：{command} [list | cancel <ID|all> | off | on]"
+  "Usage: {command} [list | cancel <id|all> | off | on]": "使い方：{command} [list | cancel <ID|all> | off | on]",
+  "[LangBot] Plugins in {workspace} were unloaded due to inactivity": "[LangBot] {workspace} のプラグインは非アクティブのためアンロードされました",
+  "Your Workspace is inactive": "ワークスペースが非アクティブです",
+  "Bots in Workspace “{workspace}” have not received a message for {days} day(s) in a row, so its plugins were stopped and unloaded. Bots that depend on them cannot work until you reinstall the plugins. Settings and data are kept.": "ワークスペース「{workspace}」のボットが {days} 日間連続でメッセージを受信していないため、プラグインを停止してアンロードしました。これらのプラグインに依存するボットは、再インストールするまで動作しません。設定とデータは保持されています。",
+  "Unloaded plugins": "アンロードされたプラグイン",
+  "Reinstall plugins": "プラグインを再インストール",
+  "Want to remove this limit? Subscribe to Plus and idle plugins are no longer unloaded.": "この制限を解除するには Plus をご購読ください。アイドル状態でもプラグインはアンロードされなくなります。",
+  "Subscribe to Plus": "Plus を購読",
+  "Sent by LangBot Cloud because you own this Workspace.": "このワークスペースの所有者であるため、LangBot Cloud から送信されました。"
 }

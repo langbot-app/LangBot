@@ -242,5 +242,13 @@
   "Resumed {count} reminder(s)": "{count} lembrete(s) retomado(s)",
   "You can only manage reminders you set yourself": "Você só pode gerenciar os lembretes que você mesmo criou",
   "No such reminder in this chat": "Esse lembrete não existe neste chat",
-  "Usage: {command} [list | cancel <id|all> | off | on]": "Uso: {command} [list | cancel <id|all> | off | on]"
+  "Usage: {command} [list | cancel <id|all> | off | on]": "Uso: {command} [list | cancel <id|all> | off | on]",
+  "[LangBot] Plugins in {workspace} were unloaded due to inactivity": "[LangBot] Os plugins de {workspace} foram descarregados por inatividade",
+  "Your Workspace is inactive": "Seu espaço de trabalho está inativo",
+  "Bots in Workspace “{workspace}” have not received a message for {days} day(s) in a row, so its plugins were stopped and unloaded. Bots that depend on them cannot work until you reinstall the plugins. Settings and data are kept.": "Os bots do espaço de trabalho “{workspace}” não recebem mensagens há {days} dia(s) seguidos, por isso os plugins foram interrompidos e descarregados. Os bots que dependem deles não funcionarão até que você reinstale os plugins. As configurações e os dados foram mantidos.",
+  "Unloaded plugins": "Plugins descarregados",
+  "Reinstall plugins": "Reinstalar plugins",
+  "Want to remove this limit? Subscribe to Plus and idle plugins are no longer unloaded.": "Quer remover esse limite? Assine o Plus e os plugins inativos não serão mais descarregados.",
+  "Subscribe to Plus": "Assinar o Plus",
+  "Sent by LangBot Cloud because you own this Workspace.": "Enviado pelo LangBot Cloud porque você é proprietário deste espaço de trabalho."
 }

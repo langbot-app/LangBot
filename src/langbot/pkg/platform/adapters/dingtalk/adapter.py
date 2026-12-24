@@ -312,11 +312,11 @@ class DingTalkAdapter(DingTalkAPIMixin, abstract_platform_adapter.AbstractPlatfo
         if content:
             await self.bot.send_card_message(card_instance, card_instance_id, content, is_final)
             last_texts[message_id] = content
-        elif is_final:
+        elif is_final and not bot_message.tool_calls:
             # A final chunk without text (attachments only, or a run with no
             # output) must still end the card's loading state.
             await self.bot.send_card_message(card_instance, card_instance_id, last_texts.get(message_id, ''), True)
-        if is_final and bot_message.tool_calls is None:
+        if is_final and not bot_message.tool_calls:
             self.card_instance_id_dict.pop(message_id)
             last_updates.pop(message_id, None)
             last_texts.pop(message_id, None)

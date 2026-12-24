@@ -13,8 +13,12 @@ from uuid import uuid4
 import pytest
 import yaml
 from lark_oapi.api.im.v1 import Message
+from lark_oapi.ws.exception import ClientException
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 
 from langbot.pkg.platform.adapters.lark.adapter import LarkAdapter
+from langbot.pkg.platform.sources.lark import LarkAdapter as LegacyLarkAdapter
+from langbot.pkg.entity.errors.platform import AdapterConfigurationError
 from langbot.pkg.platform.adapters.lark.event_converter import LarkEventConverter
 from langbot.pkg.platform.adapters.lark.message_converter import LarkMessageConverter
 from langbot.pkg.platform.adapters.lark.platform_api import PLATFORM_API_MAP
@@ -345,6 +349,27 @@ async def test_lark_message_converter_maps_inbound_components():
 
 
 @pytest.mark.asyncio
+async def test_lark_text_message_maps_mention_all_placeholder():
+    chain = await LarkMessageConverter.target2yiri(
+        lark_event(content='{"text":"@_all 请看公告"}').event.message, DummyAPIClient()
+    )
+
+    assert any(isinstance(part, platform_message.AtAll) for part in chain)
+    assert not any(isinstance(part, platform_message.Plain) and '@_all' in part.text for part in chain)
+
+
+@pytest.mark.asyncio
+async def test_lark_text_mention_all_requires_token_boundary():
+    chain = await LarkMessageConverter.target2yiri(
+        lark_event(content='{"text":"@_all_employees ping"}').event.message, DummyAPIClient()
+    )
+
+    assert not any(isinstance(part, platform_message.AtAll) for part in chain)
+    text = ''.join(part.text for part in chain if isinstance(part, platform_message.Plain))
+    assert '@_all_employees' in text
+
+
+@pytest.mark.asyncio
 async def test_lark_event_converter_maps_group_and_private_message():
     group_event = await LarkEventConverter.target2yiri(lark_event('group'), DummyAPIClient())
 
@@ -464,6 +489,19 @@ async def test_lark_send_reply_platform_api_and_modes():
     with pytest.raises(asyncio.CancelledError):
         await task
     webhook_adapter.bot._connect.assert_not_awaited()
+
+
+@pytest.mark.parametrize('adapter_class', [LarkAdapter, LegacyLarkAdapter])
+async def test_lark_connect_is_independent_of_workspace_language(adapter_class):
+    adapter = make_adapter()
+    adapter.logger.ap = SimpleNamespace()
+    adapter.logger.execution_context = SimpleNamespace(workspace_uuid='workspace-a')
+    with patch('langbot.pkg.i18n.adapters.get_workspace_language', side_effect=PoolTimeout('pool exhausted')) as lookup:
+        await adapter_class.run_async(adapter)
+        lookup.assert_not_called()
+    adapter.bot._connect.side_effect = ClientException(1, 'invalid app secret')
+    with pytest.raises(AdapterConfigurationError):
+        await adapter_class.run_async(adapter)
 
 
 def test_lark_interaction_card_uses_host_callback_token_and_indexes():

@@ -67,6 +67,7 @@ A custom card template is optional; see "Use your own card template" above.
 ### Fill in Configuration Information
 Click `Credentials and Basic Information`, record `Client ID` and `Client Secret`, and enter these credentials in the LangBot adapter configuration.
 `markdown_card` (Use Card Replies) controls whether cards are used: on, the built-in card provides Markdown, streaming replies, and interactions; off, replies are plain text. `reply_card_template_id` (Custom Reply Card Template ID) is optional; when set, ordinary replies use your template.
+When a streaming reply ends, LangBot sends attachments separately, even if the reply contains no text.
 Record the above configuration items and fill them in the LangBot bot configuration form
 **Start LangBot**.
 
