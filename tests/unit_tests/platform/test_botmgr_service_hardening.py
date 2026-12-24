@@ -721,3 +721,25 @@ async def test_lookup_discards_runtime_replaced_during_entitlement_check(service
     assert await manager.get_bot_by_uuid(OWNER, bot_id) is None
     current = await manager.get_bot_by_uuid(OWNER, bot_id)
     assert current is not None and current is not original
+
+
+async def test_unattended_wechat_login_stops_requesting_qr_codes(service, monkeypatch):
+    from langbot.libs.openclaw_weixin_api.client import OpenClawWeixinClient
+    from langbot.libs.openclaw_weixin_api.types import QRCodeResponse, QRStatusResponse
+    from langbot.pkg.platform.sources.openclaw_weixin import OpenClawWeixinAdapter
+
+    fetch = AsyncMock(return_value=QRCodeResponse(qrcode='qr', qrcode_img_content='https://qr.test'))
+    monkeypatch.setattr(OpenClawWeixinClient, 'fetch_qrcode', fetch)
+    monkeypatch.setattr(OpenClawWeixinClient, '_fetch_qr_image_base64', AsyncMock(return_value=''))
+    monkeypatch.setattr(
+        OpenClawWeixinClient, 'poll_qrcode_status', AsyncMock(return_value=QRStatusResponse(status='expired'))
+    )
+    service.ap.platform_mgr.adapter_dict['probe'] = OpenClawWeixinAdapter
+    bot_id = await create(service, enabled=True, config={'token': ''})
+    runtime = await service.ap.platform_mgr.get_bot_by_uuid(OWNER, bot_id)
+
+    await asyncio.wait_for(asyncio.shield(runtime.task_wrapper.task), timeout=3)
+
+    assert runtime.adapter_status == 'exited_with_error'
+    assert 'login was not completed' in runtime.last_adapter_error
+    assert fetch.await_count == 5

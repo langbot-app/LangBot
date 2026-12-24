@@ -35,6 +35,7 @@ from .types import (
     GetUpdatesResponse,
     GetUploadUrlResponse,
     ImageItem,
+    LoginNotCompletedError,
     LoginResult,
     MessageItem,
     QRCodeResponse,
@@ -720,6 +721,7 @@ class OpenClawWeixinClient:
         Raises:
             VerifyCodeError: The phone asked for a number nobody can enter, or
                              too many wrong numbers were entered.
+            LoginNotCompletedError: Nobody confirmed any of the QR codes.
             ApiError: On unrecoverable API errors.
         """
         last_qr_base64: Optional[str] = None
@@ -835,7 +837,7 @@ class OpenClawWeixinClient:
             elif last_error == 'verify_code_blocked':
                 raise VerifyCodeError('Too many wrong verification codes, try again later', reason='blocked')
             else:
-                raise ApiError(last_error, status=0)
+                raise LoginNotCompletedError(last_error, status=0)
 
         # Should not reach here, but just in case
         raise ApiError('QR code login failed', status=0)

@@ -2,10 +2,13 @@ import base64
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import aiohttp
 import pytest
 import langbot_plugin.api.entities.builtin.platform.message as platform_message
 
+from langbot.libs.openclaw_weixin_api.types import ApiError, LoginNotCompletedError, VerifyCodeError
 from langbot.pkg.api.http.context import ExecutionContext
+from langbot.pkg.entity.errors.platform import AdapterConfigurationError
 from langbot.pkg.platform.sources import openclaw_weixin
 from langbot.pkg.platform.sources.openclaw_weixin import OpenClawWeixinAdapter
 
@@ -134,3 +137,33 @@ async def test_voice_send_gracefully_degrades_to_file_when_silk_unavailable(monk
         '',
     )
 
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'failure',
+    [
+        LoginNotCompletedError('QR code login failed: max retries exceeded'),
+        VerifyCodeError('WeChat asked for the verification code shown on the phone', reason='required'),
+        aiohttp.InvalidURL('sk-pasted-secret'),
+    ],
+    ids=['nobody-scanned', 'verify-code', 'invalid-base-url'],
+)
+async def test_login_that_needs_a_person_is_not_retried(failure):
+    adapter, _, _ = make_adapter(execution_context=None)
+    adapter.config = {}
+    adapter.client = SimpleNamespace(login=AsyncMock(side_effect=failure))
+
+    with pytest.raises(AdapterConfigurationError) as exc:
+        await adapter.run_async()
+
+    assert 'sk-pasted-secret' not in str(exc.value)
+
+
+@pytest.mark.asyncio
+async def test_transient_login_failure_stays_retryable():
+    adapter, _, _ = make_adapter(execution_context=None)
+    adapter.config = {}
+    adapter.client = SimpleNamespace(login=AsyncMock(side_effect=ApiError('gateway unavailable', status=503)))
+
+    with pytest.raises(ApiError):
+        await adapter.run_async()
