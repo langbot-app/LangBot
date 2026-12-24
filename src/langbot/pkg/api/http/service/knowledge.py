@@ -7,11 +7,18 @@ from ....telemetry import usage
 
 import sqlalchemy
 
+from ....agent.runner import config_schema
+from ....agent.runner.config_resolver import RunnerConfigResolver
+from ....agent.runner.resource_policy import ResourcePolicyProjector
 from ....api.authz import Permission, require_permission
 from ....api.context import PrincipalType
 from ....api.http.authz import WorkspaceRequiredError
 from ....api.http.context import ExecutionContext, RequestContext
 from ....core import app
+from ....entity.persistence.agent import Agent
+from ....entity.persistence.bot import Bot
+from ....entity.persistence.pipeline import LegacyPipeline
+from ....entity.persistence.workflow import Workflow
 from ....entity.persistence import rag as persistence_rag
 from ....rag.errors import KnowledgeIngestionInProgressError
 from ....rag.knowledge import vector_index
@@ -25,7 +32,34 @@ from ....rag.knowledge.settings import (
 from ....workspace.errors import WorkspaceNotFoundError
 from .knowledge_documents import KnowledgeDocumentService, validate_document_name
 from .secrets import redact_secrets, restore_secret_placeholders
-from .tenant import TenantContext, require_workspace_uuid
+from .tenant import TenantContext, require_workspace_uuid, scope_statement
+
+
+def _is_template(value):
+    return isinstance(value, str) and any(marker in value for marker in ('{{', '{%', '{#'))
+
+
+async def _workflow_references(graph, kb_uuid, runner_reference):
+    nodes = graph.get('nodes') if isinstance(graph, dict) else None
+    if not isinstance(nodes, list):
+        yield {'relation': 'uncertain', 'reason': 'invalid_configuration'}
+        return
+    for node in nodes:
+        if not isinstance(node, dict) or node.get('type') not in ('knowledge', 'agent'):
+            continue
+        config = node.get('config')
+        if not isinstance(config, dict):
+            continue
+        match = None
+        if node['type'] == 'agent':
+            match = await runner_reference('workflow', config.get('agent'))
+        elif config.get('kb_uuid') == kb_uuid:
+            match = {'relation': 'direct'}
+        elif _is_template(config.get('kb_uuid')):
+            match = {'relation': 'uncertain', 'reason': 'dynamic_target'}
+        if match:
+            location = {'node_id': node['id']} if isinstance(node.get('id'), str) else {}
+            yield {**location, **match}
 
 
 class KnowledgeService(KnowledgeDocumentService):
@@ -110,6 +144,143 @@ class KnowledgeService(KnowledgeDocumentService):
         if not isinstance(value, bool):
             raise ValueError('retain_originals must be a boolean')
         return value
+
+    async def _reference_sources(self, context, model, *columns, criteria=()):
+        # Keep at most one batch of potentially large prompts, graphs or bindings in memory.
+        query = scope_statement(sqlalchemy.select(model.uuid, model.name, *columns), model, context).where(*criteria)
+        query = query.order_by(model.uuid).limit(16)
+        after = None
+        while True:
+            result = await self.ap.persistence_mgr.execute_async(
+                query if after is None else query.where(model.uuid > after)
+            )
+            count = 0
+            for count, row in enumerate(result, start=1):
+                after = row.uuid
+                yield row
+            if count < 16:
+                return
+
+    async def _knowledge_reference_rows(self, context, kb_uuid):
+        from ....platform.botmgr import RuntimeBot
+
+        descriptors = None
+        targets = set()
+
+        async def runner_reference(kind, config):
+            nonlocal descriptors
+            if kind == 'workflow':
+                # Workflow templates are applied to values at runtime; never return their contents.
+                runner_id = RunnerConfigResolver.resolve_agent_id(config) if isinstance(config, dict) else None
+                if _is_template(config) or _is_template(runner_id):
+                    return {'relation': 'uncertain', 'reason': 'dynamic_target'}
+            try:
+                if kind == 'pipeline':
+                    RunnerConfigResolver.validate_pipeline_config(config)
+                    runner_id = RunnerConfigResolver.resolve_runner_id(config)
+                    selected = RunnerConfigResolver.resolve_runner_config(config, runner_id) if runner_id else {}
+                else:
+                    _, runner_id, selected = RunnerConfigResolver.resolve_agent_config(config)
+                    if runner_id:
+                        RunnerConfigResolver.validate_runner_id(runner_id)
+            except ValueError:
+                return {'relation': 'uncertain', 'reason': 'invalid_configuration'}
+            if not runner_id:
+                return None
+            if descriptors is None:
+                available = await self.ap.runner_registry.list_runners(context, bound_plugins=None, usage=None)
+                descriptors = {descriptor.id: descriptor for descriptor in available}
+            descriptor = descriptors.get(runner_id)
+            source = {'runner_id': runner_id}
+            if descriptor is None:
+                return {**source, 'relation': 'uncertain', 'reason': 'runner_unavailable'}
+            if not config_schema.uses_host_knowledge_bases(descriptor):
+                return None
+            selected_ids = config_schema.extract_knowledge_base_uuids(descriptor, selected)
+            if kind != 'pipeline':
+                if not {'list', 'retrieve'}.intersection(descriptor.permissions.knowledge_bases):
+                    return None
+                policy = ResourcePolicyProjector.from_runner_config(selected)
+                selected_ids.extend(policy.allowed_kb_uuids or [])
+            if kb_uuid in selected_ids:
+                return {**source, 'relation': 'direct'}
+            if kind == 'workflow':
+                fields = config_schema.declared_resource_selectors(descriptor).get('knowledge_bases', [])
+                if any(_is_template(value) for value in selected_ids) or any(
+                    _is_template(selected.get(field)) for field in ['knowledge-bases', *fields]
+                ):
+                    return {**source, 'relation': 'uncertain', 'reason': 'dynamic_target'}
+            return None
+
+        for kind, model in (('pipeline', LegacyPipeline), ('agent', Agent)):
+            criteria = (Agent.kind == 'agent',) if kind == 'agent' else ()
+            async for uuid, name, config in self._reference_sources(context, model, model.config, criteria=criteria):
+                match = await runner_reference(kind, config)
+                if match:
+                    if match['relation'] == 'direct':
+                        targets.add((kind, uuid))
+                    yield {'kind': kind, 'uuid': uuid, 'name': name, **match}
+
+        async for uuid, name, graph in self._reference_sources(context, Workflow, Workflow.graph):
+            async for match in _workflow_references(graph, kb_uuid, runner_reference):
+                if match['relation'] == 'direct':
+                    targets.add(('workflow', uuid))
+                yield {'kind': 'workflow', 'uuid': uuid, 'name': name, **match}
+
+        if not targets:
+            return
+        async for uuid, name, bindings, enabled in self._reference_sources(
+            context, Bot, Bot.event_bindings, Bot.enable
+        ):
+            for route in RuntimeBot._get_event_bindings_from_value(bindings):
+                target_kind, target_uuid = route.get('target_type'), route.get('target_uuid')
+                if (
+                    not isinstance(target_kind, str)
+                    or not isinstance(target_uuid, str)
+                    or (target_kind, target_uuid) not in targets
+                ):
+                    continue
+                row = {
+                    'kind': 'bot',
+                    'uuid': uuid,
+                    'name': name,
+                    'relation': 'bot_route',
+                    'target_kind': target_kind,
+                    'target_uuid': target_uuid,
+                    'enabled': enabled,
+                    'route_enabled': bool(route.get('enabled', True)),
+                }
+                if isinstance(route.get('id'), str) and route['id']:
+                    row['route_id'] = route['id']
+                yield row
+
+    async def list_knowledge_base_references(
+        self, context: TenantContext, kb_uuid: str, limit: int = 50, offset: int = 0
+    ) -> dict:
+        """Inspect saved configuration only; the target need not have a running Knowledge Engine."""
+        model = persistence_rag.KnowledgeBase
+        result = await self.ap.persistence_mgr.execute_async(
+            scope_statement(sqlalchemy.select(model.uuid).where(model.uuid == kb_uuid), model, context)
+        )
+        if result.scalar_one_or_none() is None:
+            raise WorkspaceNotFoundError('Knowledge base not found')
+        rows = []
+        total = 0
+        async for row in self._knowledge_reference_rows(context, kb_uuid):
+            if offset <= total < offset + limit:
+                rows.append(row)
+            total += 1
+        page = {
+            'kb_uuid': kb_uuid,
+            'scope': 'saved_static_configuration',
+            'rows': rows,
+            'total': total,
+            'limit': limit,
+            'offset': offset,
+        }
+        if offset + limit < total:
+            page['next_offset'] = offset + limit
+        return page
 
     async def create_knowledge_base(
         self,
@@ -564,6 +735,16 @@ class KnowledgeService(KnowledgeDocumentService):
 
     async def get_files_by_knowledge_base(self, context: TenantContext, kb_uuid: str) -> list[dict]:
         """获取知识库文件"""
+        return await self.query_knowledge_base_files(context, kb_uuid)
+
+    async def query_knowledge_base_files(
+        self,
+        context: TenantContext,
+        kb_uuid: str,
+        *,
+        upload_id: str | None = None,
+        document_uuid: str | None = None,
+    ) -> list[dict]:
         workspace_uuid = require_workspace_uuid(context)
         if await self.get_knowledge_base(context, kb_uuid) is None:
             raise WorkspaceNotFoundError('Knowledge base not found')
@@ -572,15 +753,19 @@ class KnowledgeService(KnowledgeDocumentService):
             runtime_kb = await self.ap.rag_mgr.get_knowledge_base_by_uuid(execution_context, kb_uuid)
             if runtime_kb is not None:
                 await runtime_kb.reconcile_interrupted_ingestions(execution_context)
-        result = await self.ap.persistence_mgr.execute_async(
-            sqlalchemy.select(persistence_rag.File)
-            .where(persistence_rag.File.workspace_uuid == workspace_uuid)
-            .where(persistence_rag.File.kb_id == kb_uuid)
-        )
-        files = result.all()
+        file = persistence_rag.File
+        query = sqlalchemy.select(file).where(file.workspace_uuid == workspace_uuid, file.kb_id == kb_uuid)
+        if upload_id is not None:
+            query = query.where(file.file_name == upload_id)
+        if document_uuid is not None:
+            query = query.where(file.uuid == document_uuid)
+        if upload_id is not None or document_uuid is not None:
+            # Two matches distinguish an ambiguous upload from a unique document.
+            query = query.limit(2)
+        result = await self.ap.persistence_mgr.execute_async(query)
         return [
-            self.ap.persistence_mgr.serialize_model(persistence_rag.File, file, masked_columns=['index_generation'])
-            for file in files
+            self.ap.persistence_mgr.serialize_model(file, row, masked_columns=['index_generation'])
+            for row in result.all()
         ]
 
     async def rename_file(self, context: RequestContext, kb_uuid: str, file_id: str, file_name: str) -> dict:

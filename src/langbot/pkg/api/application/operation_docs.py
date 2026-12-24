@@ -659,6 +659,19 @@ OPERATION_DOCS: dict[str, OperationDoc] = {
         risk='read',
         exposure='all',
     ),
+    'knowledge.base.references': OperationDoc(
+        domain='knowledge',
+        label={'zh_Hans': '知识库配置引用', 'en_US': 'Knowledge Base Configuration References'},
+        summary='Find saved Chat, Agent and Workflow references to a knowledge base and their configured Bot routes.',
+        description=(
+            'Inspect selected Chat and independent Agent runners, current Workflow knowledge and inline Agent nodes, and Bot event '
+            'routes in this Workspace. Unresolved runners and dynamic targets appear as uncertain rows. '
+            'Includes disabled Bot routes. This paged configuration snapshot cannot establish runtime usage '
+            'or that removal is safe.'
+        ),
+        risk='read',
+        exposure='assistant',
+    ),
     'knowledge.base.retrieve': OperationDoc(
         domain='knowledge',
         label={'zh_Hans': '检索知识库', 'en_US': 'Retrieve Knowledge Chunks'},
@@ -2226,6 +2239,30 @@ OPERATION_DOCS: dict[str, OperationDoc] = {
         description='Requires Workspace resource access. A revision or content digest never grants access by itself.',
         risk='read',
         exposure='none',
+    ),
+    'skill.revision.list': OperationDoc(
+        domain='skill',
+        label={'zh_Hans': '列出保留的技能版本', 'en_US': 'List Retained Skill Revisions'},
+        summary='List the retained revisions and current revision of a database-backed Skill.',
+        description='Requires resource.view. Results are sorted by revision digest. Pass next_after_revision as after_revision to continue. first_recorded_at records when this content was first stored.',
+        risk='read',
+        exposure='all',
+    ),
+    'skill.revision.preview': OperationDoc(
+        domain='skill',
+        label={'zh_Hans': '预览技能版本恢复', 'en_US': 'Preview Skill Revision Restore'},
+        summary='Compare the current Skill with a retained publication before restoring it.',
+        description='Requires resource.view and a matching base_revision. Returns the paths added, modified and removed by switching to the selected revision.',
+        risk='read',
+        exposure='all',
+    ),
+    'skill.revision.restore': OperationDoc(
+        domain='skill',
+        label={'zh_Hans': '恢复保留的技能版本', 'en_US': 'Restore Retained Skill Revision'},
+        summary='Make an existing immutable publication the current Skill revision.',
+        description='Requires resource.manage, resource.view and the reviewed base_revision. An outdated base fails without changing the registered Skill.',
+        risk='write',
+        exposure='all',
     ),
     'skill.package.preview': OperationDoc(
         domain='skill',

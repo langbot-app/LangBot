@@ -67,6 +67,10 @@ Keep editing enabled only in trusted chats. Anyone who can message that Agent ma
 
 Use the Workspace assistant to review each proposed write. External agents can use MCP or `lbctl kb document` with the permissions of their account or API key. Per-base Agent grants apply only to the built-in chat tool.
 
+### Check document status and knowledge base references
+
+Use `lbctl knowledge-base file get <kb-id> <document-id>` to check the status of one document after upload. Before removing a knowledge base, use `lbctl knowledge-base references <kb-id>` to find saved Chat, Agent and Workflow references and their Bot routes. Review uncertain matches separately. Runtime selections can differ from the saved configuration.
+
 ### Interrupted uploads
 
 Current LangRAG knowledge bases publish a document only after indexing succeeds. If processing fails or is interrupted, remove the entry from the document menu and upload the file again. Resolve interrupted uploads before changing the vector index. For legacy vector bases and external engines, ask an administrator to check the upstream task first.

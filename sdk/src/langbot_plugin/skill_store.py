@@ -138,7 +138,7 @@ def parse_frontmatter(content: str) -> tuple[dict, str]:
     for index in range(1, len(lines)):
         if lines[index].strip() == "---":
             metadata_text = "".join(lines[1:index])
-            instructions = "".join(lines[index + 1 :]).lstrip("\n")
+            instructions = "".join(lines[index + 1 :]).lstrip("\r\n")
             try:
                 metadata = yaml.safe_load(metadata_text) or {}
             except yaml.YAMLError as exc:
@@ -1106,8 +1106,8 @@ class SkillStore:
                     staging_skill, relative_path, expect_directory=False
                 )
                 os.makedirs(os.path.dirname(target_path), exist_ok=True)
-                with open(target_path, "w", encoding="utf-8") as file:
-                    file.write(content)
+                with open(target_path, "wb") as file:
+                    file.write(encoded_content)
                 published = self._publish_staged_locked(
                     skill_name,
                     staging_root,
@@ -1763,7 +1763,9 @@ class SkillStore:
         package_root = self._normalize_package_root(package_root)
         os.makedirs(package_root, exist_ok=True)
         content = build_skill_md(metadata, instructions)
-        with open(os.path.join(package_root, "SKILL.md"), "w", encoding="utf-8") as f:
+        with open(
+            os.path.join(package_root, "SKILL.md"), "w", encoding="utf-8", newline=""
+        ) as f:
             f.write(content)
 
     def _build_preview_target_dir(

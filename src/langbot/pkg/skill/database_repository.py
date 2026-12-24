@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import datetime
 import hashlib
 import json
 import mimetypes
@@ -131,6 +132,40 @@ class DatabaseSkillRepository:
             model.instance_uuid == context.instance_uuid,
         )
 
+    async def list_retained_revisions(self, context, name: str, limit: int, after_revision: str | None) -> dict:
+        name = SkillStore._validate_skill_name(name)
+        versions = sqlalchemy.select(SkillVersion.revision, SkillVersion.created_at).where(
+            *self._scope(SkillVersion, context), SkillVersion.name == name
+        )
+        if after_revision is not None:
+            versions = versions.where(SkillVersion.revision > after_revision)
+        page = versions.order_by(SkillVersion.revision).limit(limit + 1).subquery()
+        # Read the active pointer and the bounded page in one snapshot, even for an empty final page.
+        statement = (
+            sqlalchemy.select(SkillRegistry.current_revision, page.c.revision, page.c.created_at)
+            .select_from(SkillRegistry)
+            .outerjoin(page, sqlalchemy.true())
+            .where(*self._scope(SkillRegistry, context), SkillRegistry.name == name)
+            .order_by(page.c.revision)
+        )
+        async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
+            rows = (await uow.execute(statement)).all()
+        if not rows:
+            raise FileNotFoundError('Skill not found')
+        return {
+            'skill_name': name,
+            'current_revision': rows[0].current_revision,
+            'revisions': [
+                {
+                    'revision': row.revision,
+                    'first_recorded_at': row.created_at.replace(tzinfo=datetime.timezone.utc).isoformat(),
+                }
+                for row in rows[:limit]
+                if row.revision is not None
+            ],
+            'next_after_revision': rows[limit - 1].revision if len(rows) > limit else None,
+        }
+
     async def _record(self, context, name: str, revision: str | None = None) -> dict | None:
         name = SkillStore._validate_skill_name(name)
         if revision is not None:
@@ -165,6 +200,47 @@ class DatabaseSkillRepository:
                 'content_ref': version.content_ref,
                 'version_id': version.uuid,
             }
+
+    async def select_retained_revision(self, context, name: str, revision: str, base_revision: str, *, apply: bool):
+        async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
+            current = await self._record(context, name)
+            if current is None:
+                raise FileNotFoundError('Skill not found')
+            current_name, base, before = SkillStore._publication_manifest_identity(
+                current['skill'], current['manifest']
+            )
+            if current_name != name:
+                raise ValueError('Retained Skill publication does not match its identity')
+            SkillStore._require_base_revision(name, {'current_revision': base}, base_revision)
+            target, after = current, before
+            if revision != base:
+                target = await self._record(context, name, revision)
+                target_name, digest, after = SkillStore._publication_manifest_identity(
+                    target['skill'], target['manifest']
+                )
+                if target_name != name or digest != revision:
+                    raise ValueError('Retained Skill publication does not match its identity')
+            if apply:
+                values = {'current_revision': revision}
+                if base == revision:
+                    values['updated_at'] = SkillRegistry.updated_at
+                else:
+                    skill = {**target['skill'], 'updated_at': datetime.datetime.now(datetime.timezone.utc).isoformat()}
+                    if 'created_at' in current['skill']:
+                        skill['created_at'] = current['skill']['created_at']
+                    values['skill_json'] = skill
+                changed = await uow.execute(
+                    sqlalchemy.update(SkillRegistry)
+                    .where(
+                        *self._scope(SkillRegistry, context),
+                        SkillRegistry.name == name,
+                        SkillRegistry.current_revision == base,
+                    )
+                    .values(**values)
+                )
+                if changed.rowcount != 1:
+                    raise SkillRevisionConflictError(f'Skill "{name}" changed since the draft was created')
+            return before, after
 
     @staticmethod
     def _artifact_resource_metadata(record, path):

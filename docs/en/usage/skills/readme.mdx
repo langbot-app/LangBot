@@ -137,6 +137,10 @@ lbctl skill push demo --dir ./demo --base-revision <revision>
 
 The preview validates `SKILL.md`, reports added, modified and deleted files, and shows whether the caller can publish. The package name must match `demo`. Publishing atomically replaces the full package, including binary resources and executable modes. Files absent from the local directory are removed from the new version. Publishing requires `resource.manage` and `resource.view`, and the CLI reads the resulting revision back. A stale revision returns a conflict. Download the latest package, merge the changes and retry with the reviewed revision. Existing runs retain their pinned versions.
 
+With database persistence, use `lbctl skill revisions demo` on a compatible CLI to find a retained revision before downloading or restoring it. The list shows each distinct content digest once, the time Core first recorded it and the active revision. Use the returned cursor to continue. Filesystem deployments can still download a known revision.
+
+To review a restore, run `lbctl skill restore demo --revision <retained> --base-revision <current> --dry-run`. Run it again with `--yes` to apply the reviewed change. Core can select a known revision on either storage backend, preserving the original files and executable modes. If another publication has changed the active revision, review the new base before retrying.
+
 ## Share to LangBot Space
 
 See [Share a skill](/en/usage/publish#share-a-skill) for the full steps with screenshots.

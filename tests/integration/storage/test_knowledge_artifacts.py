@@ -12,6 +12,10 @@ import sqlalchemy as sa
 
 from langbot.pkg.api.context import ExecutionContext, PrincipalContext, PrincipalType
 from langbot.pkg.api.http.service.knowledge import KnowledgeService
+from langbot.pkg.entity.persistence.agent import Agent
+from langbot.pkg.entity.persistence.bot import Bot
+from langbot.pkg.entity.persistence.pipeline import LegacyPipeline
+from langbot.pkg.entity.persistence.workflow import Workflow
 from langbot.pkg.entity.persistence.artifact import ArtifactReference
 from langbot.pkg.entity.persistence.rag import File, KnowledgeBase
 from langbot.pkg.rag.knowledge.kbmgr import RuntimeKnowledgeBase
@@ -499,3 +503,110 @@ async def test_rename_changes_only_the_scoped_document_label(artifact_replicas):
 
     await kb.delete_file(ctx, file.uuid)
     assert (await client.patch(url, headers=case.headers, json={'file_name': 'deleted.md'})).status_code == 404
+
+
+async def test_saved_knowledge_references_cover_selected_runners_and_workflow_nodes(artifact_replicas):
+    runtime, _, ctx = await setup(artifact_replicas)
+    kb = runtime.get_uuid()
+    ap = runtime.ap
+    runner_id = 'plugin:example/custom/default'
+    descriptor = SimpleNamespace(
+        id=runner_id,
+        supports_knowledge_retrieval=lambda: True,
+        permissions=SimpleNamespace(knowledge_bases=['retrieve']),
+        config_schema=[{'name': 'manuals', 'type': 'select-knowledge-bases', 'default': [kb]}],
+    )
+    ap.runner_registry = SimpleNamespace(list_runners=AsyncMock(return_value=[descriptor]))
+    service = KnowledgeService(ap)
+
+    def runner(values, selected=runner_id):
+        return {'runner': {'id': selected}, 'runner_config': {selected: values}}
+
+    # Cross an internal SQL batch even when nearly all selected resources do not match.
+    for index in range(18):
+        config = runner({} if index == 17 else {'manuals': [], 'prompt': kb})
+        await ap.persistence_mgr.execute_async(
+            sa.insert(LegacyPipeline).values(
+                workspace_uuid=ctx.workspace_uuid,
+                uuid=f'pipeline-{index:02}',
+                name='Chat',
+                description='',
+                stages=[],
+                for_version='4',
+                config={'ai': config},
+            )
+        )
+    await ap.persistence_mgr.execute_async(
+        sa.insert(Agent).values(
+            workspace_uuid=ctx.workspace_uuid,
+            uuid='agent',
+            name='Agent',
+            kind='agent',
+            config=runner({'manuals': [], 'knowledge-bases': [kb]}),
+        )
+    )
+    graph = {
+        'nodes': [
+            {'id': 'literal', 'type': 'knowledge', 'config': {'kb_uuid': kb}},
+            {'id': 'inline', 'type': 'agent', 'config': {'agent': runner({'manuals': [kb]})}},
+            {'id': 'dynamic', 'type': 'agent', 'config': {'agent': runner({'manuals': ['{{ memory.secret }}']})}},
+            {
+                'id': 'prompt',
+                'type': 'agent',
+                'config': {'agent': runner({'manuals': [], 'prompt': '{{ memory.secret }}'})},
+            },
+            {
+                'id': 'missing-runner',
+                'type': 'agent',
+                'config': {'agent': runner({}, 'plugin:example/missing/default')},
+            },
+        ]
+    }
+    await ap.persistence_mgr.execute_async(
+        sa.insert(Workflow).values(
+            workspace_uuid=ctx.workspace_uuid,
+            uuid='flow',
+            name='Flow',
+            graph=graph,
+        )
+    )
+    await ap.persistence_mgr.execute_async(
+        sa.insert(Bot).values(
+            workspace_uuid=ctx.workspace_uuid,
+            uuid='bot',
+            name='Bot',
+            description='',
+            adapter='test',
+            adapter_config={},
+            enable=True,
+            event_bindings=[{'id': 'route', 'enabled': False, 'target_type': 'workflow', 'target_uuid': 'flow'}],
+        )
+    )
+    page = await service.list_knowledge_base_references(ctx, kb, limit=3)
+    assert page['total'] == 7 and page['next_offset'] == 3
+    assert [(r['kind'], r['uuid']) for r in page['rows']] == [
+        ('pipeline', 'pipeline-17'),
+        ('agent', 'agent'),
+        ('workflow', 'flow'),
+    ]
+    assert page['rows'][2]['node_id'] == 'literal'
+    ap.runner_registry.list_runners.assert_awaited_once_with(ctx, bound_plugins=None, usage=None)
+    rest = await service.list_knowledge_base_references(ctx, kb, offset=3)
+    assert 'next_offset' not in rest and 'memory.secret' not in str(rest)
+    inline, dynamic, missing, route = rest['rows']
+    assert 'enabled' not in inline
+    assert (inline['node_id'], inline['runner_id'], inline['relation']) == (
+        'inline',
+        runner_id,
+        'direct',
+    )
+    assert (dynamic['node_id'], dynamic['reason']) == ('dynamic', 'dynamic_target')
+    assert (missing['node_id'], missing['reason']) == ('missing-runner', 'runner_unavailable')
+    assert (route['kind'], route['target_uuid'], route['enabled'], route['route_enabled']) == (
+        'bot',
+        'flow',
+        True,
+        False,
+    )
+    with pytest.raises(WorkspaceNotFoundError):
+        await service.list_knowledge_base_references(replace(ctx, workspace_uuid=str(uuid.uuid4())), kb)
