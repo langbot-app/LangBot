@@ -477,6 +477,23 @@ Claude Code 和 Codex Runner 会调用本机的 `claude` / `codex` 命令行。�
 - 在运行插件的环境中安装对应命令行并完成登录，或在 Runner 配置的高级设置里把 `command` 改成命令的绝对路径。
 - 不方便在插件运行环境安装时，把 Runner 的位置改为 SSH 或 daemon 模式，连接到已经装好命令行的机器。
 
+### Runner 没有填写 API 密钥（api-key is required）
+
+**报错信息**
+
+```text
+Agent runner plugin:langbot-team/DifyAgent/default execution failed: api-key is required
+```
+
+**原因**
+
+聊天选择了 Dify、Coze、Langflow 等外部平台的 Runner，但 Runner 配置里的「API 密钥」是空的。报错中的插件名（例如 `DifyAgent`、`CozeAgent`）就是当前使用的 Runner。
+
+**处理方式**
+
+- 打开该聊天的 AI 设置，填写「API 密钥」并保存。密钥要到对应平台获取，例如 Dify 应用的「访问 API」页面。详见 [Dify](/zh/usage/pipelines/dify)、[Coze](/zh/usage/pipelines/coze)、[Langflow](/zh/usage/pipelines/langflow)。
+- 不打算接入外部平台时，把 Runner 换成内置 Agent，并选择一个可用的模型。
+
 ### Dify 连接失败或鉴权失败（All connection attempts failed / Access token is invalid）
 
 **报错信息**
