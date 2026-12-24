@@ -337,6 +337,7 @@ async def test_file_listing_checks_parent_knowledge_base_first():
 async def test_store_and_delete_file_require_runtime_parent_and_capability():
     app = _app()
     runtime_kb = SimpleNamespace(
+        get_knowledge_engine_plugin_id=Mock(return_value='author/engine'),
         store_file=AsyncMock(return_value=17),
         delete_file=AsyncMock(),
     )
@@ -348,6 +349,11 @@ async def test_store_and_delete_file_require_runtime_parent_and_capability():
     runtime_kb.store_file.assert_awaited_once_with(CONTEXT, 'upload.pdf', parser_plugin_id='author/parser')
     await service.delete_file(CONTEXT, 'kb-a', 'file-a')
     runtime_kb.delete_file.assert_awaited_once_with(CONTEXT, 'file-a')
+
+    app.rag_mgr.get_knowledge_base_details.return_value = {'knowledge_engine': {'capabilities': []}}
+    with pytest.raises(Exception, match='does not support document deletion'):
+        await service.delete_file(CONTEXT, 'kb-a', 'file-b')
+    runtime_kb.delete_file.assert_awaited_once()
 
 
 @pytest.mark.asyncio

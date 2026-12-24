@@ -22,7 +22,7 @@ from langbot.pkg.api.http.controller.groups.knowledge.base import KnowledgeBaseR
 from langbot.pkg.api.http.service.knowledge import KnowledgeService
 from langbot.pkg.api.http.service.knowledge_documents import DocumentConflict, DocumentIndexError
 from langbot.pkg.entity.persistence.rag import File, KnowledgeBase, KnowledgeFileVersion
-from langbot.pkg.rag.knowledge.kbmgr import RuntimeKnowledgeBase
+from langbot.pkg.rag.knowledge.kbmgr import RAGManager, RuntimeKnowledgeBase
 from langbot.pkg.rag.knowledge.settings import LANGRAG_PLUGIN_ID
 from langbot.pkg.rag.service.runtime import RAGRuntimeService
 from tests.integration.storage.test_artifacts import artifact_replicas, persistence_case, replicas  # noqa: F401
@@ -71,6 +71,39 @@ async def documents(artifact_replicas):  # noqa: F811
         kb_id=kb_id,
         url=f'/api/v1/knowledge/bases/{kb_id}',
     )
+
+
+@pytest.mark.parametrize('mode', ['full_text', 'legacy'])
+async def test_delete_failed_langrag_upload_without_plugin(documents, mode):
+    d = documents
+    await d.ap.persistence_mgr.execute_async(
+        sa.update(KnowledgeBase).where(KnowledgeBase.uuid == d.kb_id).values(retrieval_mode=mode)
+    )
+    file_id = str(uuid4())
+    await d.ap.persistence_mgr.execute_async(
+        sa.insert(File).values(
+            workspace_uuid=d.context.workspace_uuid,
+            kb_id=d.kb_id,
+            uuid=file_id,
+            file_name='v1/instance/workspace/1/upload_document/upload/notes.md',
+            status='failed',
+        )
+    )
+    d.ap.rag_mgr = RAGManager(d.ap)
+    await d.ap.rag_mgr.initialize()
+    d.ap.rag_runtime_service = RAGRuntimeService(d.ap)
+    d.ap.vector_db_mgr = SimpleNamespace(delete_by_file_id=AsyncMock())
+    response = await d.client.delete(f'{d.url}/files/{file_id}', headers=d.headers)
+    assert response.status_code == 200, await response.get_json()
+    assert (await response.get_json())['code'] == 0
+    listing = await d.client.get(f'{d.url}/files', headers=d.headers)
+    assert (await listing.get_json())['data']['files'] == []
+    if mode == 'legacy':
+        d.ap.vector_db_mgr.delete_by_file_id.assert_awaited_once_with(
+            execution_context=ExecutionContext.from_request(d.context), knowledge_base_uuid=d.kb_id, file_ids=[file_id]
+        )
+    else:
+        d.ap.vector_db_mgr.delete_by_file_id.assert_not_awaited()
 
 
 @pytest.mark.parametrize('cancel_waiter', [False, True])

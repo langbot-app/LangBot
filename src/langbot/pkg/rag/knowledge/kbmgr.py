@@ -1059,7 +1059,17 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             raise RuntimeError(
                 'Cannot delete a file while ingestion is pending or processing; wait for the task to finish'
             )
-        incomplete = self._supports_markdown_index() and file.status in {'failed', 'interrupted'}
+        # Legacy LangRAG writes directly under the Host file ID. Only a confirmed
+        # failure is terminal there; an interrupted writer can still be active.
+        failed_vector_upload = (
+            self.get_knowledge_engine_plugin_id() == LANGRAG_PLUGIN_ID
+            and self.knowledge_base_entity.retrieval_mode in {'legacy', 'vector'}
+            and file.status == 'failed'
+            and file.engine_document_id in (None, file_id)
+        )
+        incomplete = failed_vector_upload or (
+            self._supports_markdown_index() and file.status in {'failed', 'interrupted'}
+        )
         if file.status == 'interrupted' and not incomplete:
             raise RuntimeError(
                 'Knowledge ingestion was interrupted; its remote outcome is unknown. '
@@ -1085,7 +1095,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         await self._assert_execution_context(execution_context)
         async with self.ap.persistence_mgr.tenant_uow(execution_context.workspace_uuid):
             if incomplete:
-                await self._remove_incomplete_index(execution_context, file_id)
+                await self._remove_incomplete_index(execution_context, file_id, file.status)
             if self._supports_markdown_index():
                 await document_images.release_images(self.ap, execution_context, [file_id])
             if file.artifact_id:
@@ -1113,7 +1123,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                     execution_context, self.get_uuid(), file_id
                 )
 
-    async def _remove_incomplete_index(self, execution_context, file_id):
+    async def _remove_incomplete_index(self, execution_context, file_id, status):
         """Only Core-owned LangRAG uploads can be retired without an upstream acknowledgement."""
         workspace = execution_context.workspace_uuid
         kb_id = self.get_uuid()
@@ -1121,7 +1131,12 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         locked = await self.ap.persistence_mgr.execute_async(
             sqlalchemy.update(kb)
             .where(
-                kb.workspace_uuid == workspace, kb.uuid == kb_id, kb.deleting.is_(False), self._same_index_settings()
+                kb.workspace_uuid == workspace,
+                kb.uuid == kb_id,
+                kb.deleting.is_(False),
+                kb.knowledge_engine_plugin_id == LANGRAG_PLUGIN_ID,
+                kb.retrieval_mode == self.knowledge_base_entity.retrieval_mode,
+                self._same_index_settings(),
             )
             .values(updated_at=kb.updated_at)
         )
@@ -1132,16 +1147,18 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                 file.workspace_uuid == workspace,
                 file.kb_id == kb_id,
                 file.uuid == file_id,
-                file.status.in_(('failed', 'interrupted')),
+                file.status == status,
             )
         )
         if pending.first() is None:
             raise WorkspaceNotFoundError('Incomplete upload not found')
-        # Pre-staging attempts may have written directly under the public ID.
-        generations = [upload_document_id(file_id), file_id]
-        for generation in generations:
-            await self.ap.rag_runtime_service.text_store.delete_document(execution_context, kb_id, generation)
-        if self.knowledge_base_entity.retrieval_mode in {'vector', 'hybrid'}:
+        generations = [file_id]
+        if self._supports_markdown_index():
+            # Pre-staging attempts may have written directly under the public ID.
+            generations.insert(0, upload_document_id(file_id))
+            for generation in generations:
+                await self.ap.rag_runtime_service.text_store.delete_document(execution_context, kb_id, generation)
+        if self.knowledge_base_entity.retrieval_mode != 'full_text':
             await self.ap.vector_db_mgr.delete_by_file_id(
                 execution_context=execution_context, knowledge_base_uuid=kb_id, file_ids=generations
             )
