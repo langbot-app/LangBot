@@ -4391,7 +4391,7 @@ const viVN = {
       noResults: 'Không có tài liệu',
       dragAndDrop: 'Thả tệp vào đây hoặc nhấp để chọn',
       uploading: 'Đang tải lên...',
-      supportedFormats: 'PDF, DOCX, TXT, Markdown, HTML, ZIP · Tối đa 10 MB',
+      supportedFormats: '{{formats}} · Tối đa 10 MB',
       uploadSuccess: 'Đã tải {{name}} lên',
       uploadError: 'Không tải được tệp. Vui lòng thử lại.',
       langragUnavailable: 'LangRAG không khả dụng',

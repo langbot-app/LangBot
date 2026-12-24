@@ -1003,6 +1003,94 @@ test('upload checks empty files, PDF headers and DOC support before sending any 
   ).toBeVisible();
 });
 
+const xlsxType =
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const xlsxBytes = Buffer.from('504b0304140006000800000021', 'hex');
+
+async function drop(page: Page, name: string, type: string, bytes: Buffer) {
+  const data = await page.evaluateHandle(
+    ({ name, type, bytes }) => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([new Uint8Array(bytes)], name, { type }));
+      return transfer;
+    },
+    { name, type, bytes: [...bytes] },
+  );
+  await page
+    .locator('label:has(#file-upload)')
+    .dispatchEvent('drop', { dataTransfer: data });
+}
+
+async function parserRoutes(page: Page, installed: boolean) {
+  const added: (string | undefined)[] = [];
+  const lookups: (string | null)[] = [];
+  const parser = {
+    plugin_id: 'acme/Sheets',
+    name: { en_US: 'Sheets' },
+    supported_mime_types: [xlsxType],
+  };
+  await page.route('**/api/v1/knowledge/parsers**', (route) => {
+    const type = new URL(route.request().url()).searchParams.get('mime_type');
+    lookups.push(type);
+    const parsers = installed && (!type || type === xlsxType) ? [parser] : [];
+    return route.fulfill({ json: { code: 0, data: { parsers } } });
+  });
+  await page.route('**/api/v1/files/documents', (route) =>
+    route.fulfill({ json: { code: 0, data: { file_id: 'upload' } } }),
+  );
+  await page.route(basePath + '/files', (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    added.push(route.request().postDataJSON().parser_plugin_id);
+    return route.fulfill({ json: { code: 0, data: { task_id: 1 } } });
+  });
+  return { added, lookups };
+}
+
+test('binary files LangRAG cannot read are stopped while text still uploads', async ({
+  page,
+}) => {
+  await library(page);
+  const { added } = await parserRoutes(page, false);
+  await page.goto('/home/knowledge?id=library');
+  const input = await openUpload(page);
+  const dialog = page.getByRole('dialog', { name: 'Upload', exact: true });
+  await expect(input).not.toHaveAttribute('accept', /xlsx/);
+  for (const [name, type] of [
+    ['Budget.xlsx', xlsxType],
+    ['Budget.xlsx', ''],
+    ['blob', ''],
+  ]) {
+    await drop(page, name, type, xlsxBytes);
+    await expect(dialog.getByRole('alert')).toContainText(
+      'No parser supports this file type',
+    );
+    await expect(
+      dialog.getByRole('button', { name: 'Upload', exact: true }),
+    ).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+  }
+  expect(added).toEqual([]);
+  await drop(page, 'prices.csv', '', Buffer.from('item,price\r\ntea,4\r\n'));
+  await expect.poll(() => added.length).toBe(1);
+  expect(added[0]).toBeFalsy();
+});
+
+test('an installed parser opens the picker to its formats and receives the file', async ({
+  page,
+}) => {
+  await library(page);
+  const { added, lookups } = await parserRoutes(page, true);
+  await page.goto('/home/knowledge?id=library');
+  const input = await openUpload(page);
+  const dialog = page.getByRole('dialog', { name: 'Upload', exact: true });
+  await expect(input).toHaveAttribute('accept', /\.xlsx/);
+  await expect(dialog).toContainText('HTML, ZIP, XLSX · Up to 10 MB');
+  // Some systems report no type for a dropped workbook.
+  await drop(page, 'Budget.xlsx', '', xlsxBytes);
+  await expect.poll(() => added).toEqual(['acme/Sheets']);
+  expect(lookups.at(-1)).toBe(xlsxType);
+});
+
 test('upload identifies the failing step and replaces diagnostics on retry', async ({
   page,
   context,
@@ -1011,7 +1099,9 @@ test('upload identifies the failing step and replaces diagnostics on retry', asy
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   let checks = 0;
   await page.route('**/api/v1/knowledge/parsers**', (route) => {
-    if (++checks === 1) return route.abort();
+    // The picker lists every parser first; only the file check has a type.
+    const isFileCheck = route.request().url().includes('mime_type=');
+    if (isFileCheck && ++checks === 1) return route.abort();
     return route.fulfill({ json: { code: 0, data: { parsers: [] } } });
   });
   await page.route('**/api/v1/files/documents', (route) =>

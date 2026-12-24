@@ -4444,7 +4444,7 @@ const ruRU = {
       noResults: 'Нет документов',
       dragAndDrop: 'Перетащите файл сюда или нажмите для выбора',
       uploading: 'Загрузка...',
-      supportedFormats: 'PDF, DOCX, TXT, Markdown, HTML, ZIP · До 10 МБ',
+      supportedFormats: '{{formats}} · До 10 МБ',
       uploadSuccess: 'Файл {{name}} загружен',
       uploadError: 'Не удалось загрузить файл. Повторите попытку.',
       langragUnavailable: 'LangRAG недоступен',
