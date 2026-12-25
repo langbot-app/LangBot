@@ -286,6 +286,7 @@ class StreamingModelCaller:
         self._usage: dict[str, typing.Any] | None = None
 
     async def _next_model_chunk(self, stream: typing.AsyncIterator[typing.Any]) -> MessageChunk:
+        leading_text: list[str] = []
         while True:
             raw_chunk = await stream.__anext__()
             chunk, usage = _normalize_stream_chunk(raw_chunk)
@@ -296,9 +297,13 @@ class StreamingModelCaller:
                 or (chunk.is_final and (chunk.provider_specific_fields or {}).get("finish_reason") == "stop")
             ):
                 # A normal provider stop is a valid turn with no further tool calls.
-                # Empty transport sentinels still do not commit the model.
+                # Empty transport sentinels still do not commit the model. Preserve
+                # leading whitespace only for the candidate that actually commits.
+                self._accumulated_content += "".join(leading_text)
                 return chunk
             if chunk is not None:
+                if isinstance(chunk.content, str) and chunk.content:
+                    leading_text.append(chunk.content)
                 self._accumulate_provider_fields(chunk)
 
     async def stream(
