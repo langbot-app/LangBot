@@ -205,6 +205,15 @@ LangBot 可以接入 OpenAI、Anthropic Claude、Google Gemini、DeepSeek、通�
 
 [文档源码](https://github.com/langbot-app/LangBot/tree/master/docs) · [langbot-docs archive](https://github.com/langbot-app/langbot-docs)
 
+---
+
+## 赞助
+
+如果 LangBot 对你有帮助，欢迎赞助项目，支持 LangBot 的持续开发与维护：
+
+- [GitHub Sponsors](https://github.com/sponsors/langbot-app)
+- [爱发电](https://ifdian.net/a/langbot)
+
 <!--
 ## For Code Agents
 

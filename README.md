@@ -197,6 +197,15 @@ Thanks to all [contributors](https://github.com/langbot-app/LangBot/graphs/contr
 
 [Documentation source](https://github.com/langbot-app/LangBot/tree/master/docs) · [langbot-docs archive](https://github.com/langbot-app/langbot-docs)
 
+---
+
+## Sponsor
+
+If LangBot is useful to you, please consider sponsoring the project. Your support helps fund its ongoing development and maintenance:
+
+- [GitHub Sponsors](https://github.com/sponsors/langbot-app)
+- [Afdian (爱发电)](https://ifdian.net/a/langbot)
+
 <!--
 ## For Code Agents
 
