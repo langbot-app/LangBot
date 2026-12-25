@@ -1,0 +1,95 @@
+---
+title: "Sealos 一键云端部署"
+description: "通过 Sealos 国内应用商店（sealos.cn）部署 LangBot 及其 Plugin Runtime，自带持久化存储和托管 HTTPS 域名。"
+---
+
+使用 [Sealos 应用商店（sealos.cn）](https://sealos.cn/products/app-store/langbot?utm_source=partner-langbot&utm_medium=docs&utm_campaign=202612-langbot-template&utm_content=docs-deploy-guide) 的 `langbot` 模板在云端一键部署 LangBot 及其 Plugin Runtime。模板默认配套共享持久化存储与托管 HTTPS 入口，适合希望快速获得公网 Webhook 地址的用户。
+
+[![Deploy on Sealos](https://cdn.jsdelivr.net/gh/labring-actions/templates@main/Deploy-on-Sealos.svg)](https://sealos.cn/products/app-store/langbot?utm_source=partner-langbot&utm_medium=docs&utm_campaign=202612-langbot-template&utm_content=docs-deploy-guide)
+
+<Info>
+  该模板由社区在 [`labring-actions/templates`](https://github.com/labring-actions/templates/tree/kb-0.9/template/langbot) 仓库独立维护，当前固定镜像版本为 `rockchin/langbot:v4.11.9`。升级版本和模板问题请前往模板仓库反馈。
+</Info>
+
+## 前置条件
+
+- 拥有可用的 [Sealos 国内版](https://cloud.sealos.run/) 账号（如需使用桌面客户端部署，可从应用商店页面下载 macOS 或 Windows 版 Sealos 客户端）
+- 准备好至少一个大模型提供商的 API Key，以及要接入的消息平台凭据
+
+## 部署步骤
+
+1. 打开 [Sealos 应用商店中的 LangBot 页面](https://sealos.cn/products/app-store/langbot?utm_source=partner-langbot&utm_medium=docs&utm_campaign=202612-langbot-template&utm_content=docs-deploy-guide)。
+
+![Sealos 应用商店 LangBot 页面](/images/zh/deploy/langbot/one-click/sealos_install_01.png)
+
+2. 点击页面上的 `下载 Sealos` 安装客户端；已安装客户端时直接点击 `已安装？直接打开 Sealos`（通过 `sealos://template/deploy?name=langbot` 唤起模板），或点击右上角 `网页登录` 进入控制台操作。
+3. 核对自动生成的应用名称和 HTTPS 域名。该模板无需额外必填参数，确认后启动部署。
+4. 等待约 2–3 分钟，直到主容器与 Plugin Runtime 容器均进入 `2/2 Ready` 状态且 Ingress TLS 证书就绪。
+5. 打开生成的 HTTPS 地址进入 LangBot 首次设置页面，使用邮箱和强密码创建初始管理员账号（模板无预置密码）。
+
+创建管理员后，在 **Models** 中配置模型提供商，在 **Bots** 中创建机器人，并在 **Extensions** 中确认 Plugin Runtime 状态为已连接。
+
+接下来请继续阅读[配置消息平台](/zh/usage/platforms/readme)页。
+
+## 架构与资源
+
+模板以单副本 `StatefulSet` 部署两个容器，并通过 ClusterIP `Service`（`80 -> 5300`）和托管 TLS `Ingress`（`32m` 请求体上限、`300s` 代理超时）对外提供 WebUI 与 HTTP Webhook。
+
+| 组件 | 端口 | CPU 请求 / 上限 | 内存请求 / 上限 | 说明 |
+| --- | --- | --- | --- | --- |
+| LangBot（主容器） | `5300`（对外经 Ingress） | `200m` / `2` | `204Mi` / `2048Mi` | WebUI、API、平台适配器、Pipeline 与 Agent 运行时、SQLite 与本地向量库 |
+| `plugin-runtime`（边车容器） | `5400`（仅 Pod 内可达） | `100m` / `1` | `102Mi` / `1024Mi` | 使用同一镜像运行 `uv run --no-sync -m langbot_plugin.cli.__init__ rt` |
+
+两个容器的启动、就绪与存活探针均检查 `/healthz`。
+
+## 环境变量与密钥
+
+所有密钥均在部署时自动生成或通过控制台注入，无需写入代码仓库。主要环境变量见模板 [`index.yaml`](https://github.com/labring-actions/templates/blob/kb-0.9/template/langbot/index.yaml)：
+
+| 变量名 | 默认值 / 来源 | 说明 |
+| --- | --- | --- |
+| `TZ` | `Asia/Shanghai` | 容器时区 |
+| `LANGBOT_PLUGIN_RUNTIME_CONTROL_TOKEN` | 自动生成 64 位随机串 | 注入两个容器，用于 Pod 内控制 WebSocket 鉴权 |
+| `PLUGIN__RUNTIME_WS_URL` | `ws://127.0.0.1:5400/control/ws` | 主容器连接 Plugin Runtime 的地址 |
+| `BOX__ENABLED` | `false` | 关闭可选 Box 沙箱运行时 |
+| `API__WEBUI_URL` | `https://<生成域名>` | WebUI 外部访问地址 |
+| `API__WEBHOOK_PREFIX` | `https://<生成域名>` | 机器人 Webhook 外部回调前缀 |
+| `LANGBOT_BLOCKING_EXECUTOR_MAX_WORKERS` | `8` | Plugin Runtime 阻塞执行线程池上限 |
+| `LANGBOT_BLOCKING_EXECUTOR_MAX_PENDING` | `128` | Plugin Runtime 等待队列上限 |
+| `LANGBOT_BLOCKING_EXECUTOR_MAX_INFLIGHT_PER_SCOPE` | `4` | Plugin Runtime 单作用域并发上限 |
+
+## 持久化与扩缩容
+
+- 两个容器共享挂载一个 `1Gi` 的 `ReadWriteOnce` 持久卷（`vn-appvn-data`）到 `/app/data`，持久化保存 SQLite 数据库（`/app/data/langbot.db`）、配置文件、日志、媒体缓存、Chroma 向量数据、插件源码及 Plugin Runtime 运行环境。
+- 备份时建议先停止写入或创建卷快照，并同步保存部署参数中的 `LANGBOT_PLUGIN_RUNTIME_CONTROL_TOKEN` 以便恢复到新实例。
+- 由于共享同一个 `ReadWriteOnce` 卷，模板固定为单副本。如需扩容，优先纵向调整 CPU 与内存上限；水平扩容前需先接入外部数据库与共享向量库，并拆分独立的 Plugin Runtime 服务。
+
+## 模板边界与注意事项
+
+<Warning>
+  以下能力受模板默认配置限制：
+  - **Box 沙箱默认关闭**：模板设置 `BOX__ENABLED=false`，未挂载 Docker socket，Skill 管理和只读资源可正常使用，容器级沙箱执行工具不可用。
+  - **未发布反向连接端口 `2280-2285`**：Service 和 Ingress 仅转发 `5300` 端口。HTTP Bot 可直接使用 `https://<生成域名>/bots/<bot-uuid>`（入站签名校验请求头 `X-LB-Timestamp` 与 `X-LB-Signature`，格式为 `sha256=` 加 `<timestamp>.<原始请求体>` 的 HMAC-SHA256 十六进制摘要）；依赖独立反向 WebSocket 端口的适配器需要自行补充 Service 与 Ingress 配置。
+</Warning>
+
+## 升级方式
+
+模板固定使用 `rockchin/langbot:v4.11.9` 镜像标签。升级到新版本时，可关注模板仓库更新，或在控制台同时将主容器与 `plugin-runtime` 容器的镜像标签调整为目标版本（升级前建议先备份 `/app/data` 卷）。
+
+## 验证与排查
+
+该模板在 [templates#857](https://github.com/labring-actions/templates/pull/857) 的实测记录中完成了以下检查：主容器与 Plugin Runtime 达到 `2/2 Ready`（0 重启），60 秒内完成 94 次页面切换且两个容器新增 0 个 CFS 节流周期，Pod 重启后管理员账号、HTTP Bot、事件路由与 Plugin Runtime 连接均正常保留，向 `/bots/<uuid>` 发送有效签名请求返回 HTTP `202`，错误入站密钥返回 HTTP `401`。
+
+常见问题：
+
+- **Webhook 返回 `202` 但无回复**：确认机器人路由正常，并在 **Models** 中为绑定的 Processor 配置可用的模型提供商 API Key。
+- **Webhook 返回 `403` 或 `404`**：确认机器人已启用、UUID 与回调路径一致，且回调域名与 `API__WEBHOOK_PREFIX` 匹配。
+- **Plugin Runtime 未连接**：查看 `plugin-runtime` 容器日志与 `5400` 端口 `/healthz` 探针，核对两个容器的 `LANGBOT_PLUGIN_RUNTIME_CONTROL_TOKEN` 是否一致。
+- **首次打开出现登录页**：数据库已有账号，请使用创建时保存的管理员邮箱和密码登录。
+
+## 维护与支持
+
+- 模板源码与配置：[`labring-actions/templates/tree/kb-0.9/template/langbot`](https://github.com/labring-actions/templates/tree/kb-0.9/template/langbot)
+- 模板问题反馈：[templates Issues](https://github.com/labring-actions/templates/issues)
+- Sealos 文档：[sealos.cn/docs](https://sealos.cn/docs)
+- LangBot 问题反馈：[LangBot Issues](https://github.com/langbot-app/LangBot/issues)
