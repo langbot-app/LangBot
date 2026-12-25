@@ -155,9 +155,6 @@ function MarketPageContent({
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(true);
   const [currentPage, setCurrentPage] = useState(1);
-  const [total, setTotal] = useState(0);
-  // Per-format extension counts shown next to the type filter options.
-  const [typeCounts, setTypeCounts] = useState<Record<string, number>>({});
   const [sortOption, setSortOption] = useState<string>(
     () => loadMarketFilters().sortOption ?? 'hot_score_desc',
   );
@@ -336,7 +333,6 @@ function MarketPageContent({
           setPlugins((prev) => [...prev, ...newPlugins]);
         }
 
-        setTotal(total);
         setHasMore(
           newPlugins.length > 0 &&
             (reset || page === 1
@@ -377,7 +373,6 @@ function MarketPageContent({
       fetchPlugins(1, false, true);
       fetchAvailableTags();
       fetchRecommendationLists();
-      fetchTypeCounts();
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -414,33 +409,6 @@ function MarketPageContent({
       setTagNames(nameMap);
     } catch (error) {
       console.error('Failed to fetch tags:', error);
-    }
-  };
-
-  // 获取各扩展格式的数量（用于筛选器标签上的计数）
-  const fetchTypeCounts = async () => {
-    const types = ['plugin', 'mcp', 'skill'];
-    try {
-      const results = await Promise.all(
-        types.map((type) =>
-          getCloudServiceClientSync()
-            .searchMarketplaceExtensions({
-              page: 1,
-              page_size: 1,
-              type_filter: type,
-            })
-            .then((res) => res.total)
-            .catch(() => 0),
-        ),
-      );
-      const counts: Record<string, number> = {};
-      types.forEach((type, i) => {
-        counts[type] = results[i];
-      });
-      counts.all = results.reduce((sum, n) => sum + n, 0);
-      setTypeCounts(counts);
-    } catch (error) {
-      console.error('Failed to fetch extension type counts:', error);
     }
   };
 
@@ -723,11 +691,7 @@ function MarketPageContent({
           <div className="relative min-w-0 flex-1">
             <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-muted-foreground h-4 w-4" />
             <Input
-              placeholder={
-                total > 0
-                  ? t('market.searchPlaceholderCount', { count: total })
-                  : t('market.searchPlaceholder')
-              }
+              placeholder={t('market.searchPlaceholder')}
               value={searchQuery}
               onChange={(e) => handleSearchInputChange(e.target.value)}
               onCompositionStart={() => {
@@ -810,7 +774,7 @@ function MarketPageContent({
                 'bg-emerald-50 ring-emerald-200 hover:bg-emerald-50 dark:bg-emerald-950/40 dark:ring-emerald-900',
               activeIcon: 'bg-emerald-500 text-white',
             },
-          ].map((o) => ({ ...o, count: typeCounts[o.value] }))}
+          ]}
           value={componentFilter !== 'all' ? 'plugin' : typeFilter}
           onChange={(value) => {
             if (componentFilter !== 'all') handleComponentFilterChange('all');
@@ -947,9 +911,7 @@ function MarketPageContent({
             {/* No more data hint */}
             {!hasMore && plugins.length > 0 && (
               <div className="text-center text-muted-foreground py-6">
-                {searchQuery
-                  ? t('market.allLoadedCount', { count: total })
-                  : t('market.allLoaded')}
+                {t('market.allLoaded')}
                 {' · '}
                 <a
                   href="https://github.com/langbot-app/LangBot/issues/new?template=plugin-request.yml"
