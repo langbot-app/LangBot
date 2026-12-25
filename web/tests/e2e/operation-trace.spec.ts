@@ -1,10 +1,8 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { installLangBotApiMocks } from './fixtures/langbot-api';
 
-test('an interrupted write is displayed as an unknown outcome', async ({
-  page,
-}) => {
-  await installLangBotApiMocks(page, { authenticated: true });
+async function openLog(page: Page, language = 'en-US') {
+  await installLangBotApiMocks(page, { authenticated: true, language });
   const responses = {
     governance: {
       configured_level: 1,
@@ -50,7 +48,31 @@ test('an interrupted write is displayed as an unknown outcome', async ({
     );
   }
   await page.goto('/home?action=showOperationTrace');
+}
+
+test('an interrupted write is displayed as an unknown outcome', async ({
+  page,
+}) => {
+  await openLog(page);
   await expect(
     page.getByText('Outcome unknown', { exact: true }),
   ).toBeVisible();
+});
+
+test('long mobile labels leave log actions and settings navigation accessible', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  await openLog(page, 'es-ES');
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText(/Nivel: Solo cambios/)).toBeVisible();
+  await expect(
+    dialog.getByRole('button', { name: 'Actualizar' }),
+  ).toBeInViewport({ ratio: 1 });
+  await dialog.getByRole('combobox', { name: 'Configuración' }).click();
+  await page.getByRole('option', { name: 'Acerca de LangBot' }).click();
+  await expect(page).toHaveURL(/action=showSupportLangBot/);
+  await expect(
+    dialog.getByRole('link', { name: 'GitHub Sponsors' }),
+  ).toBeInViewport();
 });

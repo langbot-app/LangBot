@@ -773,6 +773,18 @@ const esES = {
     close: 'Cerrar',
     welcome:
       'Dime qué quieres crear. Puedo revisar este espacio de trabajo y proponer configuraciones para bots, Agents, bases de conocimiento, Chats y más, y aplicarlas tras tu confirmación.',
+    externalAgent: {
+      title: 'Gestionar LangBot con otro agente',
+      hint: 'Pega este mensaje en un agente con acceso a esta instancia, como Codex o Claude Code.',
+      intro:
+        'Conéctate a mi instancia de LangBot sin volver a desplegarla. Lee la clave de la variable de entorno LANGBOT_API_KEY. No la pidas ni la muestres en el chat.',
+      mcp: 'Usa de preferencia MCP (Streamable HTTP) en {{mcpEndpoint}}. Envía la clave en la cabecera X-API-Key y verifica la conexión con get_system_info.',
+      cli: 'Si no admites MCP, verifica tu identidad con la CLI:',
+      confirm:
+        'Si falta la clave o no hay conexión, explícame cómo configurar el acceso. Comprueba el espacio de trabajo y los permisos. Pregúntame qué quiero hacer y espera mi confirmación antes de aplicar cambios.',
+      copy: 'Copiar mensaje',
+      copied: 'Copiado',
+    },
     discover: '¿Qué modelos, bases de conocimiento y Chats hay disponibles?',
     build:
       'Crea un asistente de mensajería que responda cuando lo mencionen en un grupo.',
@@ -4955,7 +4967,7 @@ const esES = {
       'Este espacio de trabajo está alojado en LangBot Cloud.',
     loadFailed: 'Error al cargar la información del espacio de trabajo',
     members: 'Miembros',
-    you: 'You',
+    you: 'Tú',
     inviteMember: 'Invitar a un miembro',
     inviteDescription:
       'Crea un enlace de un solo uso para añadir a otro usuario a este espacio de trabajo.',
@@ -5550,7 +5562,34 @@ const esES = {
     boxSessionCreated: 'Creado',
     boxSessionLastUsed: 'Último uso',
   },
+  supportLangBot: {
+    about: 'Acerca de LangBot',
+    changelog: 'Novedades',
+    title: 'Apoya a LangBot',
+    description:
+      'Gracias por usar LangBot. Elige cómo te gustaría apoyar el proyecto.',
+    sponsor: 'Patrocina LangBot',
+    sponsorHint:
+      'Tu apoyo nos da más tiempo para corregir errores, mejorar la documentación y crear nuevas funciones.',
+    afdian: 'Afdian',
+    follow: 'Síguenos',
+    douyin: 'Douyin',
+    bilibili: 'Bilibili',
+    star: 'Danos una estrella',
+    creditsHint: 'Compra créditos para usar modelos de IA en LangBot.',
+    buy: 'Comprar créditos',
+    share: 'Recomiéndanos en redes sociales',
+    post: '¿Quieres un asistente de IA en tu chat de grupo? Prueba LangBot. Es de código abierto, funciona con Discord y Slack y puedes alojarlo en tu servidor.',
+    copy: 'Copiar texto',
+    copied: 'Copiado',
+    copyFailed: 'No se pudo copiar. Selecciona el texto y cópialo manualmente.',
+  },
   settingsDialog: {
+    modelsAndServices: 'Modelos y servicios',
+    operations: 'Operaciones',
+    selfHosted: 'Autohospedado',
+    defaultTimezone: 'UTC por defecto',
+    details: 'Detalles',
     title: 'Configuración',
     nav: {
       services: 'Servicios',

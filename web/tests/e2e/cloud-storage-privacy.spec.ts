@@ -64,7 +64,7 @@ test('Cloud never exposes or requests storage analysis', async ({ page }) => {
   expect(storageAnalysisRequests).toBe(0);
 });
 
-test('an OSS owner opens storage analysis from its storage-icon menu item', async ({
+test('an OSS owner opens storage analysis from Operations', async ({
   page,
 }) => {
   await installLangBotApiMocks(page, { authenticated: true });
@@ -95,14 +95,9 @@ test('an OSS owner opens storage analysis from its storage-icon menu item', asyn
   });
   await page.goto('/home/bots');
   await page.getByRole('button', { name: /admin@example\.com/i }).click();
-  // The account menu names each settings section as the dialog navigation does.
-  const menuItem = page.getByRole('menuitem', {
-    name: 'Storage',
-    exact: true,
-  });
-  await expect(menuItem).toBeVisible();
-  await expect(menuItem.locator('svg.lucide-hard-drive')).toBeVisible();
-  await menuItem.click();
+  await page.getByRole('menuitem', { name: 'Operations' }).click();
+  await page.getByRole('tab', { name: 'Storage', exact: true }).click();
+  await expect(page).toHaveURL(/action=showStorageAnalysis/);
   await expect(
     page
       .getByRole('dialog')

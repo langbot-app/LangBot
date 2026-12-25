@@ -5,7 +5,6 @@ import { toast } from 'sonner';
 import type { AssistantRecordSettings } from '@/app/infra/entities/api';
 import { backendClient, useCurrentWorkspace } from '@/app/infra/http';
 import {
-  PanelBody,
   SettingRow,
   SettingsGroup,
 } from '@/app/home/components/settings-dialog/panel-layout';
@@ -28,6 +27,10 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 
+function revealRecords(element: HTMLElement | null) {
+  element?.scrollIntoView({ block: 'nearest' });
+}
+
 const RETENTION_CHOICES = [0, 30, 90, 180, 365];
 const EXPORT_RANGES = ['7', '30', '90', 'all'] as const;
 
@@ -39,8 +42,10 @@ function shortens(from: number, to: number) {
 /** How long assistant conversations are kept, where they go, and exporting them. */
 export default function AssistantSettingsPanel({
   active,
+  focus,
 }: {
   active: boolean;
+  focus: boolean;
 }) {
   const { t } = useTranslation();
   const canManage = (useCurrentWorkspace()?.permissions ?? []).includes(
@@ -49,6 +54,7 @@ export default function AssistantSettingsPanel({
   const [settings, setSettings] = useState<AssistantRecordSettings | null>(
     null,
   );
+  const [failed, setFailed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [confirming, setConfirming] = useState<number | null>(null);
   const [range, setRange] = useState<(typeof EXPORT_RANGES)[number]>('30');
@@ -57,10 +63,11 @@ export default function AssistantSettingsPanel({
   useEffect(() => {
     if (!active) return;
     let current = true;
+    setFailed(false);
     backendClient
       .getAssistantRecordSettings()
       .then((result) => current && setSettings(result))
-      .catch(() => current && setSettings(null));
+      .catch(() => current && setFailed(true));
     return () => {
       current = false;
     };
@@ -110,6 +117,15 @@ export default function AssistantSettingsPanel({
     }
   }
 
+  if (failed) {
+    return (
+      <SettingsGroup title={t('assistantRecords.label')}>
+        <p role="alert" className="px-4 py-3 text-sm text-muted-foreground">
+          {t('workspace.loadFailed')}
+        </p>
+      </SettingsGroup>
+    );
+  }
   if (!settings) {
     return (
       <div className="flex flex-1 items-center justify-center">
@@ -128,27 +144,26 @@ export default function AssistantSettingsPanel({
       : t('assistantRecords.days', { count: days });
 
   return (
-    <PanelBody className="space-y-6">
+    <>
       <SettingsGroup
         data-testid="workspace-assistant-records"
+        ref={focus ? revealRecords : undefined}
         title={t('assistantRecords.label')}
+        hint={t('assistantRecords.description')}
         description={
-          <>
-            <span id="workspace-assistant-records-description">
-              {t('assistantRecords.description')}
-            </span>{' '}
+          <span id="workspace-assistant-records-description">
             {t(
               settings.deployment === 'cloud'
                 ? 'assistantRecords.cloudUse'
                 : 'assistantRecords.localOnly',
             )}
-          </>
+          </span>
         }
       >
         <SettingRow
           labelId="workspace-assistant-records-label"
           label={t('assistantRecords.keep')}
-          description={t('assistantRecords.keepHelp')}
+          hint={t('assistantRecords.keepHelp')}
         >
           <Select
             value={String(settings.retention_days)}
@@ -241,6 +256,6 @@ export default function AssistantSettingsPanel({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </PanelBody>
+    </>
   );
 }

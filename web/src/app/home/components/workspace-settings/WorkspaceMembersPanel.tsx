@@ -204,7 +204,7 @@ export default function WorkspaceMembersPanel({ active }: { active: boolean }) {
         {canInvite && (
           <SettingsGroup
             title={t('workspace.inviteMember')}
-            description={t('workspace.inviteDescription')}
+            hint={t('workspace.inviteDescription')}
           >
             <div className="space-y-3 p-4">
               {memberLimitReached && (

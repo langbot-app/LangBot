@@ -119,8 +119,7 @@ for (const scenario of [
     ).toBeVisible();
     await page
       .getByRole('dialog')
-      .getByRole('button', { name: 'Members', exact: true })
-      .first()
+      .getByRole('tab', { name: 'Members', exact: true })
       .click();
     await expect(
       page
