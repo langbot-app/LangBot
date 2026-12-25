@@ -424,3 +424,12 @@ async def test_poll_qrcode_status_encodes_verify_code_and_redirect_host(monkeypa
         'https://ilink.test/ilink/bot/get_qrcode_status?qrcode=qr',
     ]
     assert result.redirect_host == 'sz.ilink.test'
+
+
+@pytest.mark.asyncio
+async def test_login_nobody_scans_reports_not_completed(monkeypatch):
+    from langbot.libs.openclaw_weixin_api.types import LoginNotCompletedError
+
+    client, _ = _scripted_login_client(monkeypatch, ['wait', 'expired', 'expired'])
+    with pytest.raises(LoginNotCompletedError):
+        await client.login(max_retries=2, poll_timeout_ms=10_000)

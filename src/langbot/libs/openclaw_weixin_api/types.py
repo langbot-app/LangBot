@@ -29,6 +29,10 @@ class ApiError(Exception):
         return self.code == SESSION_EXPIRED_ERRCODE
 
 
+class LoginNotCompletedError(ApiError):
+    """Every QR code of a login attempt expired before anyone confirmed it."""
+
+
 class VerifyCodeError(ApiError):
     """The QR login stopped on the phone's verification code.
 
