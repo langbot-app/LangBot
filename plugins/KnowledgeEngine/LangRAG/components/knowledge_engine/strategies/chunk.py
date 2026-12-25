@@ -6,7 +6,7 @@ from collections.abc import AsyncGenerator
 
 from .base import IndexStrategy
 from components.offload import BoundedOffload
-from ..chunker import chunk_text, chunk_sections, DEFAULT_CHUNK_SIZE, DEFAULT_CHUNK_OVERLAP
+from ..chunker import chunk_text, chunk_sections, DEFAULT_CHUNK_SIZE, configured_overlap
 
 
 class ChunkStrategy(IndexStrategy):
@@ -31,7 +31,7 @@ class ChunkStrategy(IndexStrategy):
         doc_metadata: dict | None = None,
     ) -> AsyncGenerator[tuple[list[str], list[str], list[dict]], None]:
         chunk_size = creation_settings.get("chunk_size") or DEFAULT_CHUNK_SIZE
-        overlap = creation_settings.get("overlap") or DEFAULT_CHUNK_OVERLAP
+        overlap = configured_overlap(creation_settings)
         doc_fields = self._build_doc_meta_fields(doc_metadata)
         offload = getattr(plugin, "offload", None) or BoundedOffload()
 

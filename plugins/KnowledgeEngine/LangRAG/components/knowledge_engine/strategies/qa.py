@@ -28,7 +28,7 @@ from ..chunker import (
     chunk_text,
     chunk_sections,
     DEFAULT_CHUNK_SIZE,
-    DEFAULT_CHUNK_OVERLAP,
+    configured_overlap,
 )
 
 logger = logging.getLogger(__name__)
@@ -127,7 +127,7 @@ class QAStrategy(IndexStrategy):
             raise RuntimeError("QAStrategy requires a plugin reference for LLM calls")
 
         chunk_size = creation_settings.get("chunk_size") or DEFAULT_CHUNK_SIZE
-        overlap = creation_settings.get("overlap") or DEFAULT_CHUNK_OVERLAP
+        overlap = configured_overlap(creation_settings)
         qa_llm_uuid = creation_settings.get("qa_llm_model_uuid", "")
         n_questions = (
             creation_settings.get("questions_per_chunk") or DEFAULT_QUESTIONS_PER_CHUNK
