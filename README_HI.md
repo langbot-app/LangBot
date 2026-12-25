@@ -197,6 +197,15 @@ LangBot को बेहतर बनाने में मदद करने 
 
 [दस्तावेज़ स्रोत](https://github.com/langbot-app/LangBot/tree/master/docs) · [langbot-docs संग्रह](https://github.com/langbot-app/langbot-docs)
 
+---
+
+## प्रायोजन
+
+यदि LangBot आपके लिए उपयोगी है, तो कृपया इस प्रोजेक्ट को प्रायोजित करने पर विचार करें। आपका सहयोग इसके निरंतर विकास और रखरखाव में मदद करता है:
+
+- [GitHub Sponsors](https://github.com/sponsors/langbot-app)
+- [Afdian (爱发电)](https://ifdian.net/a/langbot)
+
 <!--
 ## For Code Agents
 

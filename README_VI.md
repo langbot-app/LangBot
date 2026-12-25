@@ -197,3 +197,12 @@ Cảm ơn tất cả [người đóng góp](https://github.com/langbot-app/LangB
 </a>
 
 [Mã nguồn tài liệu](https://github.com/langbot-app/LangBot/tree/master/docs) · [langbot-docs archive](https://github.com/langbot-app/langbot-docs)
+
+---
+
+## Tài trợ
+
+Nếu LangBot hữu ích với bạn, hãy cân nhắc tài trợ cho dự án. Sự ủng hộ của bạn giúp duy trì việc phát triển và bảo trì lâu dài:
+
+- [GitHub Sponsors](https://github.com/sponsors/langbot-app)
+- [Afdian (爱发电)](https://ifdian.net/a/langbot)

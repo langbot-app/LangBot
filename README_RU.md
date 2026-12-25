@@ -197,3 +197,12 @@ docker compose --profile default up -d
 </a>
 
 [Исходники документации](https://github.com/langbot-app/LangBot/tree/master/docs) · [langbot-docs archive](https://github.com/langbot-app/langbot-docs)
+
+---
+
+## Спонсорство
+
+Если LangBot вам полезен, поддержите проект как спонсор. Ваша поддержка помогает финансировать его дальнейшую разработку и сопровождение:
+
+- [GitHub Sponsors](https://github.com/sponsors/langbot-app)
+- [Afdian (爱发电)](https://ifdian.net/a/langbot)

@@ -196,3 +196,12 @@ LangBot'u daha iyi hâle getirmeye yardım eden tüm [katkıda bulunanlara](http
 </a>
 
 [Dokümantasyon kaynağı](https://github.com/langbot-app/LangBot/tree/master/docs) · [langbot-docs arşivi](https://github.com/langbot-app/langbot-docs)
+
+---
+
+## Sponsorluk
+
+LangBot işinize yarıyorsa projeye sponsor olmayı düşünebilirsiniz. Desteğiniz, projenin sürekli geliştirilmesine ve bakımına katkı sağlar:
+
+- [GitHub Sponsors](https://github.com/sponsors/langbot-app)
+- [Afdian (爱发电)](https://ifdian.net/a/langbot)

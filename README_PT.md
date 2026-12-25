@@ -197,3 +197,12 @@ Obrigado a todos os [contribuidores](https://github.com/langbot-app/LangBot/grap
 </a>
 
 [Código-fonte da documentação](https://github.com/langbot-app/LangBot/tree/master/docs) · [langbot-docs archive](https://github.com/langbot-app/langbot-docs)
+
+---
+
+## Patrocínio
+
+Se o LangBot é útil para você, considere patrocinar o projeto. Seu apoio ajuda a financiar o desenvolvimento e a manutenção contínuos:
+
+- [GitHub Sponsors](https://github.com/sponsors/langbot-app)
+- [Afdian (爱发电)](https://ifdian.net/a/langbot)

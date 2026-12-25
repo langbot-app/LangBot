@@ -198,6 +198,15 @@ Read https://langbot.app/llms.txt first and follow its official guidance to help
 
 [مصدر التوثيق](https://github.com/langbot-app/LangBot/tree/master/docs) · [أرشيف langbot-docs](https://github.com/langbot-app/langbot-docs)
 
+---
+
+## الرعاية
+
+إذا كان LangBot مفيدًا لك، فيسعدنا أن تدعم المشروع برعايتك. يساعد دعمك في تمويل التطوير والصيانة المستمرين:
+
+- [GitHub Sponsors](https://github.com/sponsors/langbot-app)
+- [Afdian (爱发电)](https://ifdian.net/a/langbot)
+
 <!--
 ## للوكلاء البرمجيين
 

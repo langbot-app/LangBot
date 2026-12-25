@@ -197,3 +197,12 @@ LangBot을 함께 만들어 준 모든 [기여자](https://github.com/langbot-ap
 </a>
 
 [문서 소스](https://github.com/langbot-app/LangBot/tree/master/docs) · [langbot-docs archive](https://github.com/langbot-app/langbot-docs)
+
+---
+
+## 후원
+
+LangBot이 도움이 되었다면 프로젝트 후원을 고려해 주세요. 여러분의 후원은 지속적인 개발과 유지보수에 큰 힘이 됩니다:
+
+- [GitHub Sponsors](https://github.com/sponsors/langbot-app)
+- [Afdian (爱发电)](https://ifdian.net/a/langbot)

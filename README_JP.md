@@ -197,3 +197,12 @@ LangBot に協力してくれたすべての[コントリビューター](https:
 </a>
 
 [ドキュメントのソース](https://github.com/langbot-app/LangBot/tree/master/docs) · [langbot-docs archive](https://github.com/langbot-app/langbot-docs)
+
+---
+
+## スポンサー
+
+LangBot がお役に立ちましたら、ぜひプロジェクトへのご支援をご検討ください。いただいたご支援は、継続的な開発とメンテナンスに役立てられます：
+
+- [GitHub Sponsors](https://github.com/sponsors/langbot-app)
+- [Afdian (爱发电)](https://ifdian.net/a/langbot)
