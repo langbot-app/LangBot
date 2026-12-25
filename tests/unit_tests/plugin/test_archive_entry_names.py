@@ -91,3 +91,17 @@ def test_leading_dot_slash_and_double_slashes_are_normalized_not_rejected():
     )
     inspection = inspect_plugin_archive(package)
     assert (inspection.manifest.get('metadata') or {}).get('name') == 'good'
+
+
+@pytest.mark.parametrize('bad_dir', ['../../evil/', '/abs/dir/', 'C:/escape/', 'a/../../up/'])
+def test_unsafe_directory_entries_are_rejected(bad_dir):
+    """Extraction rejects an unsafe directory entry, so inspection must too."""
+    package = _package({'manifest.yaml': MANIFEST, bad_dir: ''})
+    with pytest.raises(ValueError):
+        inspect_plugin_archive(package)
+
+
+def test_safe_directory_entries_are_still_accepted():
+    package = _package({'components/': '', 'components/commands/': '', 'manifest.yaml': MANIFEST})
+    inspection = inspect_plugin_archive(package)
+    assert inspection.names == ['manifest.yaml']
