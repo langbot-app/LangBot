@@ -103,7 +103,6 @@ spec:
 | `storage.workspace` | `get/set/delete_workspace_storage`、`get_workspace_storage_keys` | `resource.manage` | 读写所有插件共享的存储 | 插件专用 |
 | `knowledge.read` | `list_knowledge_bases`、`retrieve_knowledge`、`read_knowledge_base`、`get_knowledge_file_stream` | `resource.view` | 读取知识库 | 等同于 `knowledge.base.list`, `knowledge.base.retrieve` |
 | `knowledge.vector` | `vector_upsert`、`vector_search`、`vector_delete`、`vector_list` | `resource.manage` | 写入向量库 | 插件专用 |
-| `knowledge.parser` | `list_parsers`、`invoke_parser` | `runtime.operate` | 运行文档解析器 | 插件专用 |
 | `config.read` | `get_config_file` | `resource.view` | 读取上传的配置文件 | 插件专用 |
 | `plugin_tools` | 对插件工具调用 `list_tools`、`get_tool_detail`、`call_tool` | `runtime.operate` | 运行其他插件的工具 | 插件专用 |
 | `mcp` | 对 MCP 工具调用 `call_tool` | `runtime.operate` | **危险**：运行 MCP 工具 | 插件专用 |

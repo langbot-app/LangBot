@@ -8,7 +8,7 @@ patterns:
   - "Failed to install dependency: PyMuPDF>=1.24.0"
   - "ERROR: Could not find a version that satisfies the requirement PyMuPDF"
   - "ERROR: No matching distribution found for PyMuPDF"
-  - "Installing langbot-team-GeneralParsers"
+  - "Installing langbot-team-LangRAG"
 likely_causes:
   - "The LangBot plugin runtime is started without a working network path to PyPI or the configured package index."
   - "The backend was started with proxy variables unset to avoid SOCKS-related HTTP client errors, so plugin dependency installation cannot download uncached packages."
@@ -18,7 +18,7 @@ fix_steps:
   - "Before retrying local plugin install, verify required dependencies with python -m pip install --dry-run '<requirement>'."
   - "If the environment is offline, install from an existing local wheel/cache or another trusted local venv into the active LangBot master venv."
   - "Retry the UI Upload Local install and wait for Plugin installed successfully."
-  - "For GeneralParsers, confirm import fitz works in the active LangBot master venv before retrying."
-verification: "Installed Plugins shows the local plugin initialized, and backend logs include Plugin langbot-team/GeneralParsers initialized."
+  - "For confirm import fitz works in the active LangBot master venv before retrying."
+verification: "Installed Plugins shows the local plugin initialized, and backend logs include Plugin langbot-team/LangRAG initialized."
 related_cases:
   - langrag-parser-golden-e2e

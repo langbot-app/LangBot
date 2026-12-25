@@ -4307,28 +4307,3 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
                     seen.add(key)
                     engines.append(engine)
         return engines
-
-    async def list_parsers(self) -> list[dict[str, Any]]:
-        """List all available parsers from plugins."""
-        if not self.is_enable_plugin or not self._runtime_available():
-            return []
-        runtime_handler = self._runtime_handler()
-        parsers: list[dict[str, Any]] = []
-        seen: set[tuple[str, str]] = set()
-        for binding in await self._operation_bindings():
-            with runtime_handler.installation_scope(binding):
-                scoped = await runtime_handler.list_parsers()
-            for parser in scoped:
-                key = (str(parser.get('plugin_id', '')), str(parser.get('name', '')))
-                if key not in seen:
-                    seen.add(key)
-                    parsers.append(parser)
-        return parsers
-
-    async def call_parser(self, plugin_id: str, context_data: dict[str, Any], file_bytes: bytes) -> dict[str, Any]:
-        """Call plugin to parse a document."""
-        plugin_author, plugin_name = self._parse_plugin_id(plugin_id)
-        runtime_handler = self._runtime_handler()
-        binding = await self._target_binding(plugin_author, plugin_name)
-        with runtime_handler.installation_scope(binding):
-            return await runtime_handler.parse_document(plugin_author, plugin_name, context_data, file_bytes)

@@ -120,7 +120,6 @@ import {
   ApiRespScannedProviderModels,
   ModelProvider,
   ApiRespKnowledgeEngines,
-  ApiRespParsers,
   RagMigrationStatusResp,
   ApiRespTools,
   ApiRespToolDetail,
@@ -1414,12 +1413,11 @@ export class BackendClient extends BaseHttpClient {
   public addKnowledgeBaseFile(
     uuid: string,
     fileId: string,
-    parserPluginId: string | undefined,
     workspaceUuid: string,
   ): Promise<{ task_id: number; file_uuid?: string }> {
     return this.post(
       `/api/v1/knowledge/bases/${encodeURIComponent(uuid)}/files`,
-      { file_id: fileId, parser_plugin_id: parserPluginId },
+      { file_id: fileId },
       { workspaceUuid },
     );
   }
@@ -1586,11 +1584,6 @@ export class BackendClient extends BaseHttpClient {
     return this.get('/api/v1/knowledge/engines');
   }
 
-  // ============ Parsers API ============
-  public listParsers(mimeType?: string): Promise<ApiRespParsers> {
-    const params = mimeType ? `?mime_type=${encodeURIComponent(mimeType)}` : '';
-    return this.get(`/api/v1/knowledge/parsers${params}`);
-  }
 
   // ============ Extensions API ============
   public getExtensions(): Promise<ApiRespExtensions> {

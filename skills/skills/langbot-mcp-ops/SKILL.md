@@ -220,7 +220,7 @@ with `enable_all_plugins=false` denies its AI-callable tools, while allowing its
 | `create_schedule` / `update_schedule` / `pause_schedule` / `resume_schedule` | Create and operate scheduled tasks |
 | `archive_schedule` / `delete_schedule` / `trigger_schedule` | Archive, delete or run a scheduled task immediately |
 | `list_schedule_runs` / `cancel_schedule_run` | Inspect and cancel scheduled task runs |
-| `list_knowledge_engines` / `get_knowledge_creation_schema` / `get_knowledge_retrieval_schema` / `list_knowledge_parsers` | Discover RAG configuration |
+| `list_knowledge_engines` / `get_knowledge_creation_schema` / `get_knowledge_retrieval_schema` | Discover RAG configuration |
 | `get_pipeline_extensions` / `update_pipeline_extensions` | Read or completely replace extension bindings; all lists and switches required |
 | `run_pipeline` | One fresh-session turn; requires `runtime.operate`, executes configured models/tools, never auto-retry an unknown outcome |
 | `get_monitoring_*` tools | Bounded Workspace records and existing message/session details, each following its ApplicationAPI operation schema |
@@ -595,7 +595,7 @@ For comparisons use `list_knowledge_document_versions(kb_uuid, file_id)` and
 
 ## Artifact knowledge-file imports
 
-`add_knowledge_file_artifact(kb_uuid, artifact_id, parser_plugin_id=None)` indexes
+`add_knowledge_file_artifact(kb_uuid, artifact_id)` indexes
 an authorized account-owned Artifact and returns the existing ingestion task ID.
 It creates a knowledge-file business reference without reuploading bytes. Skill
 sources and run-owned files are not accepted by this path. Deleting the knowledge

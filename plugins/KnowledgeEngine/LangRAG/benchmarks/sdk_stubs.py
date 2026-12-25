@@ -130,22 +130,6 @@ class RetrievalResultEntry(SimpleModel):
     pass
 
 
-class ParseContext(SimpleModel):
-    def __init__(
-        self,
-        file_content,
-        filename,
-        mime_type=None,
-        metadata=None,
-    ):
-        super().__init__(
-            file_content=file_content,
-            filename=filename,
-            mime_type=mime_type,
-            metadata=metadata or {},
-        )
-
-
 class RetrievalResponse(SimpleModel):
     def __init__(self, results, total_found, metadata=None):
         super().__init__(
@@ -163,9 +147,6 @@ class KnowledgeEngineCapability:
 class KnowledgeEngine:
     pass
 
-
-class Parser:
-    pass
 
 
 class PageRequest(SimpleModel):
@@ -209,7 +190,7 @@ def _set_module(name: str, **attrs) -> None:
 
 
 def _ensure_optional_parser_deps() -> None:
-    for module_name in ("PyPDF2", "markdown", "fitz"):
+    for module_name in ("markdown", "fitz"):
         try:
             importlib.import_module(module_name)
         except ModuleNotFoundError:
@@ -217,9 +198,6 @@ def _ensure_optional_parser_deps() -> None:
 
     if not hasattr(sys.modules["markdown"], "markdown"):
         sys.modules["markdown"].markdown = lambda text, extensions=None: text
-
-    if not hasattr(sys.modules["PyPDF2"], "PdfReader"):
-        sys.modules["PyPDF2"].PdfReader = object
 
     if not hasattr(sys.modules["fitz"], "TEXT_PRESERVE_WHITESPACE"):
         sys.modules["fitz"].TEXT_PRESERVE_WHITESPACE = 0
@@ -233,7 +211,6 @@ def install_stubs() -> None:
         "langbot_plugin.api",
         "langbot_plugin.api.definition",
         "langbot_plugin.api.definition.components",
-        "langbot_plugin.api.definition.components.parser",
         "langbot_plugin.api.definition.components.page",
         "langbot_plugin.api.entities",
         "langbot_plugin.api.entities.builtin",
@@ -248,10 +225,6 @@ def install_stubs() -> None:
         KnowledgeEngineCapability=KnowledgeEngineCapability,
     )
     _set_module(
-        "langbot_plugin.api.definition.components.parser.parser",
-        Parser=Parser,
-    )
-    _set_module(
         "langbot_plugin.api.definition.components.page",
         Page=Page,
         PageRequest=PageRequest,
@@ -264,7 +237,6 @@ def install_stubs() -> None:
         FileMetadata=FileMetadata,
         FileObject=FileObject,
         TextSection=TextSection,
-        ParseContext=ParseContext,
         ParseResult=ParseResult,
         IngestionContext=IngestionContext,
         IngestionResult=IngestionResult,
@@ -277,7 +249,6 @@ def install_stubs() -> None:
         FileMetadata=FileMetadata,
         FileObject=FileObject,
         TextSection=TextSection,
-        ParseContext=ParseContext,
         ParseResult=ParseResult,
         IngestionContext=IngestionContext,
         IngestionResult=IngestionResult,

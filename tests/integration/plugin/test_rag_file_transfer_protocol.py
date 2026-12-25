@@ -3,7 +3,7 @@
 Run against the intended local SDK (``uv run --no-sync`` after local install).
 The in-memory transport carries JSON strings through Handler.run on both sides;
 send_file, envelope validation, base64 decoding and transfer storage are real.
-Only Core's database/object-storage services, parser dispatch/provider and host
+Only Core's database/object-storage services and host
 sandbox prerequisite probing are doubles. Worker launch/registration is
 represented by its already-registered state.
 """
@@ -22,7 +22,7 @@ import pytest
 
 from langbot.pkg.entity.persistence.plugin import PluginSetting
 from langbot.pkg.plugin.handler import RuntimeConnectionHandler
-from langbot_plugin.entities.io.actions.enums import CommonAction, LangBotToRuntimeAction, PluginToRuntimeAction
+from langbot_plugin.entities.io.actions.enums import CommonAction, PluginToRuntimeAction
 from langbot_plugin.entities.io.context import ActionContext, InstallationBinding, PluginWorkerPolicy, RuntimeIdentity
 from langbot_plugin.runtime.context import RuntimeContext
 from langbot_plugin.runtime.io.connection import Connection
@@ -85,7 +85,7 @@ async def protocol_stack(tmp_path, monkeypatch, profile='oss_dev', binding=LEGAC
     storage_calls = []
 
     async def get_file_stream(execution_context, storage_path, *, plugin_id=None):
-        # Direct engine requests carry identity; legacy parser reads remain internal.
+        # Direct engine requests carry identity.
         assert plugin_id in {None, 'tester/engine'}
         storage_calls.append((execution_context, storage_path))
         assert execution_context.workspace_uuid == BINDING.workspace_uuid
@@ -250,76 +250,3 @@ async def test_candidate_artifact_pretransfer_does_not_require_active_installati
         assert_chunks(stack.core_conn, candidate)
         assert await stack.control.read_local_file(key) == PAYLOAD
         assert not stack.runtime.is_current_installation_binding(candidate)
-
-
-async def test_nested_parser_target_owns_file_and_action_envelopes(tmp_path, monkeypatch):
-    async with protocol_stack(tmp_path, monkeypatch, 'shared', BINDING) as stack:
-        target = BINDING.model_copy(
-            update={
-                'installation_uuid': 'parser-installation',
-                'runtime_revision': 2,
-                'artifact_digest': 'b' * 64,
-            }
-        )
-        stack.runtime.activate_installation_binding(target)
-        parser_calls = []
-        restored = []
-
-        async def parse_document(author, name, context_data, file_bytes):
-            parser_calls.append((stack.control.current_action_context, author, name, context_data, file_bytes))
-            return {'documents': [{'text': 'parsed'}]}
-
-        stack.runtime.plugin_mgr.parse_document = parse_document
-
-        class ParserConnector:
-            async def require_workspace_context(self, context):
-                assert context.workspace_uuid == BINDING.workspace_uuid
-
-            async def call_parser(self, plugin_name, context_data, file_bytes):
-                assert plugin_name == 'tester/parser'
-                assert stack.core.current_action_context == BINDING
-                with stack.core.installation_scope(target):
-                    result = await stack.core.parse_document('tester', 'parser', context_data, file_bytes)
-                restored.append(stack.core.resolve_outbound_action_context(None))
-                return result
-
-        stack.app.plugin_connector = ParserConnector()
-        result = await asyncio.wait_for(
-            stack.plugin.call_action(
-                PluginToRuntimeAction.INVOKE_PARSER,
-                {
-                    'plugin_author': 'tester',
-                    'plugin_name': 'parser',
-                    'storage_path': 'knowledge/original.bin',
-                    'filename': 'original.bin',
-                },
-            ),
-            5,
-        )
-        assert result == {'documents': [{'text': 'parsed'}]}
-        key = assert_chunks(stack.core_conn, target)
-        parse_requests = [
-            message
-            for message in stack.core_conn.sent
-            if message.get('action') == LangBotToRuntimeAction.PARSE_DOCUMENT.value
-        ]
-        assert len(parse_requests) == 1
-        assert parse_requests[0]['context'] == target.model_dump()
-        assert parse_requests[0]['data']['context']['file_key'] == key
-        assert parser_calls == [
-            (
-                target,
-                'tester',
-                'parser',
-                {
-                    'mime_type': 'application/octet-stream',
-                    'filename': 'original.bin',
-                    'metadata': {},
-                },
-                PAYLOAD,
-            )
-        ]
-        assert restored == [BINDING]
-        assert stack.core.current_action_context is None
-        assert stack.core.resolve_outbound_action_context(None) is None
-        assert not (Path(stack.control.file_storage_dir) / key).exists()

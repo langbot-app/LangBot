@@ -98,7 +98,7 @@ Host 在运行开始时冻结策略。`ctx.commit_run_files(file_ids)` 重新检
 
 ## 知识库导入 Artifact
 
-要索引已有且有权访问的 Artifact 而不重新上传，可调用 `knowledge.file.store_artifact`，传入 `kb_uuid`、`artifact_id` 和可选的 `parser_plugin_id`；也可向 `POST /api/v1/knowledge/bases/{kb_uuid}/files/artifact` 发送包含后两项的 JSON。需要同时具备 `resource.view` 和 `resource.manage`。MCP 工具 `add_knowledge_file_artifact` 使用相同参数。返回值保持现有索引任务的 `task_id` 契约。原上传和 `file_id` 入库路径继续可用。
+要索引已有且有权访问的 Artifact 而不重新上传，可调用 `knowledge.file.store_artifact`，传入 `kb_uuid`、`artifact_id` 和可选的 ；也可向 `POST /api/v1/knowledge/bases/{kb_uuid}/files/artifact` 发送包含后两项的 JSON。需要同时具备 `resource.view` 和 `resource.manage`。MCP 工具 `add_knowledge_file_artifact` 使用相同参数。返回值保持现有索引任务的 `task_id` 契约。原上传和 `file_id` 入库路径继续可用。
 
 导入时，Core 验证调用方能否读取 Artifact，并为该文档建立引用。仅知道 Artifact ID 无法获得访问权。此入口不接受 Skill 包或 run 拥有的文件。有效引用会阻止 Artifact 被删除。
 

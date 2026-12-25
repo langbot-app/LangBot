@@ -556,7 +556,7 @@ which you chose and why, and prefer the simplest that fits. One bot can route di
   Agent or Chat. Prefer it over a plugin for anything its steps can do.
 - Plugin: an existing marketplace plugin when one already does the job (search it, read its README). Build a new one
   only when a workflow cannot do it (third-party libraries or SDKs, background connections, WebUI pages, knowledge
-  engines or parsers, new tools for agents), with the Skill langbot-plugin-dev.
+  engines, new tools for agents), with the Skill langbot-plugin-dev.
 When the request fits two equally, ask one short question with a recommended choice (present_setup_plan).
 "工作流" means a LangBot workflow unless the user names Dify, n8n or another product.
 Building a workflow:

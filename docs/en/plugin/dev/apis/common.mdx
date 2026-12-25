@@ -7,7 +7,7 @@ Use `self.plugin` for models, tools, knowledge bases, and storage. For the curre
 See [LLM request configuration](/en/plugin/dev/apis/llm-requests) for retries, timeouts, numeric reasoning budgets, prompt caching, headers and stream cancellation.
 
 <Info>
-Most methods on this page need a capability that your plugin declares in `manifest.yaml` and a Workspace member grants after installation, for example `models.invoke` for `invoke_llm` or `bot.message.send` for `send_message`. Calls without the grant fail with `permission_denied`. See [Plugin permissions](/en/plugin/dev/permissions#capabilities) for which capability each method needs. To manage Agents, Chats, bots and other Workspace resources, use the [Workspace API](/en/plugin/dev/apis/workspace). Storage, config files, model calls, the vector store, parsers, tools and the sandbox are plugin-only APIs and stay supported long term; the few methods that mirror Workspace operations keep working too. See [Plugin permissions](/en/plugin/dev/permissions#capabilities) for which is which.
+Most methods on this page need a capability that your plugin declares in `manifest.yaml` and a Workspace member grants after installation, for example `models.invoke` for `invoke_llm` or `bot.message.send` for `send_message`. Calls without the grant fail with `permission_denied`. See [Plugin permissions](/en/plugin/dev/permissions#capabilities) for which capability each method needs. To manage Agents, Chats, bots and other Workspace resources, use the [Workspace API](/en/plugin/dev/apis/workspace). Storage, config files, model calls, the vector store, tools and the sandbox are plugin-only APIs and stay supported long term; the few methods that mirror Workspace operations keep working too. See [Plugin permissions](/en/plugin/dev/permissions#capabilities) for which is which.
 </Info>
 
 ## LangBot API
@@ -382,18 +382,6 @@ async for event in self.plugin.invoke_llm_stream_events(
 
 `LLMStreamEvent` has optional `chunk` and `usage`; the final event may contain usage without text. `invoke_llm_stream` yields only message/tool-call chunks. `MessageChunk.content` is the current chunk; `all_content`, when supplied, is accumulated text. Replace with accumulated text and append only deltas; an `is_final` chunk may still carry text. Model streaming does not send platform messages; see [Run Context APIs](/en/plugin/dev/apis/agent-run) for explicit streaming replies.
 
-### List Available Parsers
-
-List Parser plugins currently available on the host, optionally filtered by MIME type.
-
-```python
-async def list_parsers(self, mime_type: str | None = None) -> list[dict[str, Any]]:
-    """List available Parser plugins"""
-
-# Usage example
-parsers = await self.plugin.list_parsers(mime_type="application/pdf")
-# Each item includes plugin_id, plugin_author, plugin_name, name, description, supported_mime_types
-```
 
 ### List All Available Tools
 
@@ -874,28 +862,6 @@ scores = await self.plugin.invoke_rerank(
 
 Results usually contain the original document `index` and `relevance_score`.
 
-### Invoke a parser
-
-```python
-async def invoke_parser(
-    self, plugin_author: str, plugin_name: str, storage_path: str,
-    mime_type: str, filename: str, metadata: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    ...
-
-parsers = await self.plugin.list_parsers(mime_type="application/pdf")
-if parsers:
-    parser = parsers[0]
-    parsed = await self.plugin.invoke_parser(
-        plugin_author=parser["plugin_author"],
-        plugin_name=parser["plugin_name"],
-        storage_path=storage_path,
-        mime_type="application/pdf",
-        filename="guide.pdf",
-    )
-```
-
-`storage_path` is a Host storage path, such as `context.file_object.storage_path` during knowledge ingestion, not a plugin-local path. The result dictionary contains `text`, `sections`, and `metadata`.
 
 ### List vector records
 

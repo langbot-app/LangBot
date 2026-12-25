@@ -100,7 +100,7 @@ commit 後は、受取人が `artifact_id` を使って既存のメタデータ�
 
 ## ナレッジベースへの Artifact 取り込み
 
-所有する既存 Artifact を再アップロードせずに索引化するには、`knowledge.file.store_artifact` に `kb_uuid`、`artifact_id`、任意の `parser_plugin_id` を渡します。または `POST /api/v1/knowledge/bases/{kb_uuid}/files/artifact` に後者二つを JSON で送信します。`resource.view` と `resource.manage` の両方が必要です。MCP の `add_knowledge_file_artifact` も同じ引数を使用します。応答は既存の索引タスクの `task_id` 契約を維持します。従来のアップロードと `file_id` による取り込みも引き続き利用できます。
+所有する既存 Artifact を再アップロードせずに索引化するには、`knowledge.file.store_artifact` に `kb_uuid`、`artifact_id`、任意の  を渡します。または `POST /api/v1/knowledge/bases/{kb_uuid}/files/artifact` に後者二つを JSON で送信します。`resource.view` と `resource.manage` の両方が必要です。MCP の `add_knowledge_file_artifact` も同じ引数を使用します。応答は既存の索引タスクの `task_id` 契約を維持します。従来のアップロードと `file_id` による取り込みも引き続き利用できます。
 
 取り込み時に Core は呼び出し元の Artifact へのアクセス権を確認し、文書用の参照を作成します。Artifact ID を知るだけではアクセスできません。この経路では Skill パッケージと run が所有するファイルを受け付けません。有効な参照がある間は Artifact を削除できません。
 

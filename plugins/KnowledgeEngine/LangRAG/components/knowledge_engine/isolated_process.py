@@ -46,7 +46,7 @@ _CREATION_FLAGS = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 #: The worker resolves its target the same way this process would, so the
 #: caller's import roots are handed over explicitly (a child interpreter does
 #: not inherit runtime ``sys.path`` additions).
-_WORKER_SEARCH_PATH_ENV = 'GENERAL_PARSERS_WORKER_SEARCH_PATH'
+_WORKER_SEARCH_PATH_ENV = 'LANGRAG_WORKER_SEARCH_PATH'
 _WORKER_SEARCH_PATH_LIMIT = 16384
 
 _live_workers: set[subprocess.Popen] = set()
@@ -107,7 +107,7 @@ class _Exchange:
     def start(self) -> None:
         thread = threading.Thread(
             target=self._run,
-            name='general-parsers-worker-exchange',
+            name='langrag-parser-worker-exchange',
             daemon=True,
         )
         thread.start()

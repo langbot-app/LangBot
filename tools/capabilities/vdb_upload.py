@@ -142,7 +142,7 @@ def closing_connection(host, port):
 
 
 def attach(api, kb, artifact):
-    task = api.request('POST', f'{KB}/{kb}/files/artifact', {'artifact_id': artifact, 'parser_plugin_id': PARSER})[
+    task = api.request('POST', f'{KB}/{kb}/files/artifact', {'artifact_id': artifact})[
         'task_id'
     ]
     if type(task) is not int:

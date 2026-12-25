@@ -34,8 +34,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-BOUNDARY_MODULE = 'components.general_parsers.isolated_process'
-PDF_MODULE = 'components.general_parsers.parsers.pdf'
+BOUNDARY_MODULE = 'components.knowledge_engine.isolated_process'
+PDF_MODULE = 'components.knowledge_engine.parsers.pdf'
 PYMUPDF_AVAILABLE = util.find_spec('pymupdf') is not None or util.find_spec('fitz') is not None
 
 
@@ -345,7 +345,7 @@ class PdfParsingIsolationTests(unittest.IsolatedAsyncioTestCase):
             'plugin_root, pdf_path = sys.argv[1], sys.argv[2]\n'
             'sys.path.insert(0, plugin_root)\n'
             '\n'
-            'from components.general_parsers.parsers.pdf import parse_pdf\n'
+            'from components.knowledge_engine.parsers.pdf import parse_pdf\n'
             '\n'
             'with open(pdf_path, "rb") as handle:\n'
             '    payload = handle.read()\n'
@@ -421,60 +421,26 @@ class PdfParsingIsolationTests(unittest.IsolatedAsyncioTestCase):
 
 
 class TwoInstallationPdfTests(unittest.IsolatedAsyncioTestCase):
-    """Two installations parsing at once must not see each other's document."""
+    """Concurrent PDF parses must not leak text across documents."""
 
     def setUp(self) -> None:
         if not PYMUPDF_AVAILABLE:
             self.skipTest('PyMuPDF is not installed')
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
 
-    def _binding(self, installation: str):
-        from langbot_plugin.entities.io.context import InstallationBinding
+    async def test_concurrent_parses_keep_their_own_document_text(self):
+        from components.knowledge_engine.parser import FileParser
 
-        return InstallationBinding(
-            instance_uuid='instance-1',
-            workspace_uuid='workspace-1',
-            installation_uuid=installation,
-            runtime_revision=1,
-            artifact_digest='a' * 64,
-        )
-
-    async def test_concurrent_parses_keep_their_own_document_text(self) -> None:
-        from langbot_plugin.api.entities.builtin.rag.models import ParseContext
-        from langbot_plugin.api.proxies.invocation import bind_invocation
-        from components.observability.telemetry import get_telemetry, release_telemetry
-
-        parser_class = getattr(import_module('components.general_parsers.general_parsers'), 'GeneralParsers')
-        handler = object()
-
-        class Plugin:
-            plugin_runtime_handler = handler
-
-            def get_config(self) -> dict:
-                return {'enable_vision': False}
-
-        parser = parser_class()
-        parser.plugin = Plugin()
-
-        first_binding = self._binding('installation-a')
-        second_binding = self._binding('installation-b')
+        parser = FileParser()
         first_pdf = _build_pdf(['Tenant A page one', 'Tenant A page two'])
         second_pdf = _build_pdf(['Tenant B page one', 'Tenant B page two'])
 
-        async def _parse_for(binding, pdf_bytes: bytes, filename: str):
-            # Each task carries its own context, so its invocation binding stays
-            # active for the whole parse and never overlaps the other one.
-            with bind_invocation(handler, config={'enable_vision': False}, binding=binding):
-                return await parser.parse(ParseContext(
-                    file_content=pdf_bytes,
-                    filename=filename,
-                    mime_type='application/pdf',
-                ))
-
         for _ in range(2):
-            first_task = asyncio.create_task(_parse_for(first_binding, first_pdf, 'tenant-a.pdf'))
-            second_task = asyncio.create_task(_parse_for(second_binding, second_pdf, 'tenant-b.pdf'))
+            first_task = asyncio.create_task(
+                parser.parse_document(first_pdf, 'tenant-a.pdf', mime_type='application/pdf')
+            )
+            second_task = asyncio.create_task(
+                parser.parse_document(second_pdf, 'tenant-b.pdf', mime_type='application/pdf')
+            )
             first_result, second_result = await asyncio.gather(first_task, second_task)
 
             self.assertIn('Tenant A page one', first_result.text)
@@ -483,20 +449,3 @@ class TwoInstallationPdfTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn('Tenant B page one', second_result.text)
             self.assertNotIn('Tenant A', second_result.text)
             self.assertEqual(second_result.metadata['page_count'], 2)
-
-        first_snapshot = get_telemetry(first_binding).snapshot()
-        second_snapshot = get_telemetry(second_binding).snapshot()
-        self.assertEqual(
-            {entry['filename'] for entry in first_snapshot['recent_parses']},
-            {'tenant-a.pdf'},
-        )
-        self.assertEqual(
-            {entry['filename'] for entry in second_snapshot['recent_parses']},
-            {'tenant-b.pdf'},
-        )
-        release_telemetry(first_binding)
-        release_telemetry(second_binding)
-
-
-if __name__ == '__main__':
-    unittest.main()

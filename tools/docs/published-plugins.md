@@ -1,7 +1,7 @@
 # Published plugins in regression runs
 
 `tools.runners.regression_ci` and `tools.runners.regression_job` default to the latest published
-LocalAgent, LangRAG and GeneralParsers packages from the official LangBot
+LocalAgent and LangRAG packages from the official LangBot
 marketplace. Plugin preparation happens before business testing. Each run reads
 `latest_version` once for each plugin, downloads that exact version, and fails
 if metadata, downloads, package identity, installation or initialization fail.

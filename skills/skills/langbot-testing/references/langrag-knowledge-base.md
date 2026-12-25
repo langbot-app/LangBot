@@ -14,7 +14,7 @@ Important: a Chroma embedding entry must exist under `embedding_models`. A model
 
 ## Parser Golden Case
 
-Use `cases/langrag-parser-golden-e2e.yaml` when validating the LangRAG + GeneralParsers integration on the current master worktree.
+Use `cases/langrag-parser-golden-e2e.yaml` when validating the LangRAG integration on the current master worktree.
 
 Fixture:
 
@@ -26,13 +26,13 @@ Golden intent:
 
 - Start LangBot from `LANGBOT_REPO`, which should point at the master worktree for this run.
 - Build and install/update local `LANGBOT_RAG_PLUGIN_REPO` and `LANGBOT_PARSER_PLUGIN_REPO`.
-- Upload the HTML fixture and select GeneralParsers when the parser chooser is shown.
-- Confirm retrieval returns `aurora-parser-rag-9137`, `GeneralParsers`, `LangRAG`, and the Markdown table header `| Parser field | Golden value |`.
+- Upload the HTML fixture.
+- Confirm retrieval returns `aurora-parser-rag-9137`, `LangRAG`, `LangRAG`, and the Markdown table header `| Parser field | Golden value |`.
 - Confirm logs show LangRAG used external pre-parsed content instead of the internal fallback parser.
 
 Local install pitfall:
 
-- If GeneralParsers fails while installing `PyMuPDF>=1.24.0`, read `troubleshooting/plugin-dependency-install-offline.yaml`.
+- If LangRAG fails while installing `PyMuPDF>=1.24.0`, read `troubleshooting/plugin-dependency-install-offline.yaml`.
 - The golden case can continue after the active LangBot master venv can `import fitz` and `python -m pip install --dry-run 'PyMuPDF>=1.24.0'` reports the requirement is satisfied.
 
 ## Browser Flow

@@ -262,7 +262,6 @@ async def test_compiled_cli_against_core_http(service, tmp_path):  # noqa: F811
     import sqlalchemy
     from langbot.pkg.api.http.controller.groups.system import SystemRouterGroup
     from langbot.pkg.api.http.controller.groups.knowledge.engines import KnowledgeEnginesRouterGroup
-    from langbot.pkg.api.http.controller.groups.knowledge.parsers import ParsersRouterGroup
     from langbot.pkg.api.http.service.knowledge import KnowledgeService
     from langbot.pkg.entity.persistence.pipeline import LegacyPipeline
 
@@ -292,7 +291,6 @@ async def test_compiled_cli_against_core_http(service, tmp_path):  # noqa: F811
     )
     ap.plugin_connector.get_rag_creation_schema = AsyncMock(return_value={'type': 'object'})
     ap.plugin_connector.get_rag_retrieval_schema = AsyncMock(return_value={'type': 'object'})
-    ap.plugin_connector.list_parsers = AsyncMock(return_value=[{'id': 'text', 'supported_mime_types': ['text/plain']}])
     ap.knowledge_service = KnowledgeService(ap)
     ap.mcp_service = SimpleNamespace(get_mcp_servers=AsyncMock(return_value=[]))
     ap.skill_service = SimpleNamespace(list_skills=AsyncMock(return_value=[]))
@@ -309,7 +307,7 @@ async def test_compiled_cli_against_core_http(service, tmp_path):  # noqa: F811
         return await original_authenticate('a' if key == 'lbk_synthetic_smoke_key_7f36c0' else 'invalid')
 
     ap.apikey_service.authenticate_api_key = smoke_authenticate
-    for cls in (SystemRouterGroup, KnowledgeEnginesRouterGroup, ParsersRouterGroup):
+    for cls in (SystemRouterGroup, KnowledgeEnginesRouterGroup):
         await cls(ap, client.app).initialize()
     listener = socket.socket()
     listener.bind(('127.0.0.1', 0))
@@ -365,7 +363,6 @@ async def test_compiled_cli_against_core_http(service, tmp_path):  # noqa: F811
             ('knowledge-engine', 'list'),
             ('knowledge-engine', 'creation-schema', 'author/engine'),
             ('knowledge-engine', 'retrieval-schema', 'author/engine'),
-            ('knowledge-parser', 'list', '--mime-type', 'text/plain'),
             ('sandbox', 'status'),
             ('sandbox', 'sessions'),
             ('sandbox', 'errors'),

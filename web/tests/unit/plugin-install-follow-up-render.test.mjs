@@ -99,7 +99,7 @@ test('renders nothing without a follow-up component', () => {
   );
   const html = renderToStaticMarkup(
     React.createElement(comp.default, {
-      plugin: { components: [{ manifest: { manifest: { kind: 'Parser' } } }] },
+      plugin: { components: [{ manifest: { manifest: { kind: 'Page' } } }] },
     }),
   );
   assert.equal(html, '');

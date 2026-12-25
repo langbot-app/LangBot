@@ -11,7 +11,7 @@
     {
       "id": "doc_external_parser",
       "title": "外部 Parser 的结构化输出",
-      "content": "GeneralParsers 的目标是把原始文件转换为 LangRAG 可以直接使用的 ParseResult。ParseResult 包含 text、sections 和 metadata。sections 会携带 heading、level、page 等结构信息，适合后续 section-aware chunking。metadata 可以记录 page_count、has_tables、has_images、vision_used、vision_failed_count 等解析统计。它不负责向量检索，也不负责生成最终答案。",
+      "content": "LangRAG 内置解析器的目标是把原始文件转换为 LangRAG 可以直接使用的 ParseResult。ParseResult 包含 text、sections 和 metadata。sections 会携带 heading、level、page 等结构信息，适合后续 section-aware chunking。metadata 可以记录 page_count、has_tables、has_images、vision_used、vision_failed_count 等解析统计。它不负责向量检索，也不负责生成最终答案。",
       "sections": [
         {
           "heading": "ParseResult",
@@ -23,7 +23,7 @@
           "heading": "职责边界",
           "level": 1,
           "page": 2,
-          "content": "GeneralParsers 不负责向量检索，也不负责生成最终答案。"
+          "content": "LangRAG 内置解析器 不负责向量检索，也不负责生成最终答案。"
         }
       ]
     },
@@ -144,13 +144,13 @@
     {
       "id": "doc_table_pdf",
       "title": "表格和 PDF 解析",
-      "content": "复杂 PDF 中，表格、页眉页脚和扫描页会干扰普通文本抽取。GeneralParsers 的 PDF parser 会尝试保留页面边界、把表格转换成 Markdown 表格、过滤重复 header/footer，并在配置 vision 模型后处理扫描页 OCR 和嵌入图片。表格被转换后，LangRAG 的 section-aware chunking 会尽量避免把 Markdown 表格切坏。",
+      "content": "复杂 PDF 中，表格、页眉页脚和扫描页会干扰普通文本抽取。LangRAG 内置解析器的 PDF parser 会尝试保留页面边界、把表格转换成 Markdown 表格、过滤重复 header/footer，并在配置 vision 模型后处理扫描页 OCR 和嵌入图片。表格被转换后，LangRAG 的 section-aware chunking 会尽量避免把 Markdown 表格切坏。",
       "sections": [
         {
           "heading": "PDF 表格",
           "level": 1,
           "page": 8,
-          "content": "GeneralParsers 会把表格转换成 Markdown 表格，并过滤重复 header/footer。"
+          "content": "LangRAG 内置解析器会把表格转换成 Markdown 表格，并过滤重复 header/footer。"
         },
         {
           "heading": "OCR 与图片",
@@ -206,7 +206,7 @@
     {
       "id": "doc_distractor_vision",
       "title": "相机 OCR 备忘录",
-      "content": "移动端相机应用可以对图片进行 OCR，识别票据和名片。它也会保存 metadata，例如拍摄时间和设备型号。这个文档提到 vision、OCR 和 metadata，但与 GeneralParsers 的 PDF 扫描页处理、LangRAG 分块和向量检索没有直接关系。"
+      "content": "移动端相机应用可以对图片进行 OCR，识别票据和名片。它也会保存 metadata，例如拍摄时间和设备型号。这个文档提到 vision、OCR 和 metadata，但与 LangRAG 内置解析器的 PDF 扫描页处理、LangRAG 分块和向量检索没有直接关系。"
     },
     {
       "id": "doc_distractor_weather",
@@ -280,7 +280,7 @@
     },
     {
       "id": "q_parser_boundary",
-      "query": "GeneralParsers 和 LangRAG 的职责边界是什么，哪个负责解析，哪个负责向量检索？",
+      "query": "LangRAG 内置解析器 和 LangRAG 的职责边界是什么，哪个负责解析，哪个负责向量检索？",
       "type": "bridge",
       "relevant_document_ids": ["doc_external_parser", "doc_section_chunking"],
       "relevant_headings": ["职责边界", "结构化分块"]

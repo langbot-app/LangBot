@@ -18,7 +18,6 @@ Capability = Literal[
     "storage.workspace",
     "knowledge.read",
     "knowledge.vector",
-    "knowledge.parser",
     "config.read",
     "plugin_tools",
     "mcp",

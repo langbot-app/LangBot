@@ -578,9 +578,8 @@ async def test_find_plugin_and_component_lists_respect_include_filters():
     manager = _manager()
     tool = _component("Tool", "lookup")
     command = _component("Command", "admin")
-    parser = _component("Parser", "pdf", {"supported_mime_types": ["application/pdf"]})
     manager.plugins = [
-        _plugin(name="demo", components=[tool, command, parser]),
+        _plugin(name="demo", components=[tool, command]),
         _plugin(name="other", components=[_component("Tool", "skip")]),
     ]
 
@@ -589,12 +588,9 @@ async def test_find_plugin_and_component_lists_respect_include_filters():
 
     tools = await manager.list_tools(include_plugins=["tester/demo"])
     commands = await manager.list_commands(include_plugins=["tester/demo"])
-    parsers = await manager.list_parsers()
 
     assert [tool.metadata.name for tool in tools] == ["lookup"]
     assert [command.metadata.name for command in commands] == ["admin"]
-    assert parsers[0]["plugin_id"] == "tester/demo"
-    assert parsers[0]["supported_mime_types"] == ["application/pdf"]
 
 
 @pytest.mark.asyncio
@@ -1936,45 +1932,6 @@ async def test_knowledge_engine_errors_and_retrieve_knowledge_delegate():
 
 
 @pytest.mark.asyncio
-async def test_parser_methods_validate_components_and_delegate_to_handler():
-    manager = _manager()
-    parser = _component(
-        "Parser",
-        "pdf",
-        {"supported_mime_types": ["application/pdf"]},
-    )
-    plugin = _plugin(components=[parser])
-    plugin._runtime_plugin_handler = FakeHandler(plugin)
-    manager.plugins = [plugin]
-
-    parsers = await manager.list_parsers()
-    assert parsers[0]["plugin_id"] == "tester/demo"
-    assert parsers[0]["supported_mime_types"] == ["application/pdf"]
-    assert await manager.parse_document(
-        "tester",
-        "demo",
-        {"filename": "a.txt"},
-        b"hello",
-    ) == {"context": {"filename": "a.txt"}, "text": "hello"}
-
-    plugin._runtime_plugin_handler = None
-    with pytest.raises(ValueError, match="is not connected"):
-        await manager.parse_document("tester", "demo", {}, b"")
-
-
-@pytest.mark.asyncio
-async def test_parser_errors_for_missing_plugin_and_component():
-    manager = _manager()
-
-    with pytest.raises(ValueError, match="Plugin tester/missing not found"):
-        await manager.parse_document("tester", "missing", {}, b"")
-
-    manager.plugins = [_plugin(components=[])]
-    with pytest.raises(ValueError, match="has no Parser component"):
-        await manager.parse_document("tester", "demo", {}, b"")
-
-
-@pytest.mark.asyncio
 async def test_emit_event_should_report_each_emitting_plugin_once():
     manager = _manager()
     plugin = _plugin(components=[_component("EventListener", "events")])
@@ -2214,7 +2171,7 @@ def _command_event():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "kind", [None, "Runner", "Tool", "Command", "Parser", "Page", "KnowledgeEngine"]
+    "kind", [None, "Runner", "Tool", "Command", "Page", "KnowledgeEngine"]
 )
 async def test_emit_event_skips_plugins_without_listener(kind):
     manager = _manager()

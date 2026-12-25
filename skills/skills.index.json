@@ -942,7 +942,7 @@
         },
         {
           "id": "langrag-parser-golden-e2e",
-          "title": "LangRAG and GeneralParsers retrieve a structured golden document",
+          "title": "LangRAG and LangRAG retrieve a structured golden document",
           "mode": "agent-browser",
           "area": "knowledge",
           "type": "regression",

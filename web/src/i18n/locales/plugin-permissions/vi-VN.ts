@@ -99,10 +99,6 @@ export default {
       label: 'Kho vector',
       description: 'Ghi, tìm kiếm và xóa vector',
     },
-    knowledge_parser: {
-      label: 'Trình phân tích tài liệu',
-      description: 'Liệt kê và gọi trình phân tích',
-    },
     config_read: {
       label: 'Đọc tệp cấu hình',
       description: 'Đọc tệp cấu hình đã tải lên',

@@ -24,7 +24,6 @@ import {
   AudioWaveform,
   Hash,
   Book,
-  FileText,
   AppWindow,
   Bot,
   X,
@@ -71,7 +70,6 @@ const MARKET_COMPONENT_VALUES = [
   'Command',
   'EventListener',
   'KnowledgeEngine',
-  'Parser',
   'Page',
   'Runner',
 ];
@@ -231,11 +229,6 @@ function MarketPageContent({
       value: 'KnowledgeEngine',
       label: t('market.componentName.KnowledgeEngine'),
       icon: Book,
-    },
-    {
-      value: 'Parser',
-      label: t('market.componentName.Parser'),
-      icon: FileText,
     },
     {
       value: 'Page',

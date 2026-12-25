@@ -78,7 +78,6 @@ spec:
       - knowledge.file.delete
       - knowledge.file.list
       - knowledge.file.store
-      - knowledge.parser.list
       - mcp.resource.list
       - mcp.resource.read
       - mcp.resource.templates
@@ -227,7 +226,6 @@ spec:
       - bot.platform_api
       - bot.read
       - config.read
-      - knowledge.parser
       - knowledge.read
       - knowledge.vector
       - langbot.info

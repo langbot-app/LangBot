@@ -101,7 +101,6 @@ def _app():
             call_rag_ingest=AsyncMock(return_value={'status': 'success'}),
             call_rag_retrieve=AsyncMock(return_value={'results': []}),
             call_rag_delete_document=AsyncMock(return_value=True),
-            call_parser=AsyncMock(),
         ),
         workspace_service=SimpleNamespace(
             get_execution_binding=AsyncMock(

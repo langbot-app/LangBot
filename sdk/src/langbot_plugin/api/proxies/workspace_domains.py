@@ -229,11 +229,6 @@ KnowledgeFileListArguments = TypedDict('KnowledgeFileListArguments', {
 KnowledgeFileStoreArguments = TypedDict('KnowledgeFileStoreArguments', {
     'file_id': str,
     'kb_uuid': str,
-    'parser_plugin_id': NotRequired[Union[str, None]],
-})
-
-KnowledgeParserListArguments = TypedDict('KnowledgeParserListArguments', {
-    'mime_type': NotRequired[Union[str, None]],
 })
 
 McpResourceListArguments = TypedDict('McpResourceListArguments', {
@@ -1345,7 +1340,7 @@ class KnowledgeBaseDomain:
         return cast(OperationResult[Union[dict[str, JSONValue], None]], await self._workspace.call('knowledge.base.get', **arguments))
 
     async def list(self, *, include_secret: bool = False) -> OperationResult[builtins.list[dict[str, JSONValue]]]:
-        'knowledge.base.list: Retrieve all knowledge bases in the workspace with vector engine types, parser configurations, and document counts.\nParameters (Python -> wire): include_secret -> include_secret.'
+        'knowledge.base.list: Retrieve all knowledge bases in the workspace with knowledge engine types, retrieval configurations, and document counts.\nParameters (Python -> wire): include_secret -> include_secret.'
         arguments: KnowledgeBaseListArguments = {'include_secret': include_secret}
         return cast(OperationResult[builtins.list[dict[str, JSONValue]]], await self._workspace.call('knowledge.base.list', **arguments))
 
@@ -1391,19 +1386,10 @@ class KnowledgeFileDomain:
         arguments: KnowledgeFileListArguments = {'kb_uuid': kb_uuid}
         return cast(OperationResult[builtins.list[dict[str, JSONValue]]], await self._workspace.call('knowledge.file.list', **arguments))
 
-    async def store(self, *, file_id: str, kb_uuid: str, parser_plugin_id: Union[str, None] = None) -> OperationResult[int]:
-        'knowledge.file.store: Ingest and index a document into the specified knowledge base. Triggers parsing, chunking, and embedding generation. Prerequisites: Call knowledge.base.list to obtain kb_uuid. Side effect: Stores document data.\nParameters (Python -> wire): file_id -> file_id, kb_uuid -> kb_uuid, parser_plugin_id -> parser_plugin_id.'
-        arguments: KnowledgeFileStoreArguments = {'file_id': file_id, 'kb_uuid': kb_uuid, 'parser_plugin_id': parser_plugin_id}
+    async def store(self, *, file_id: str, kb_uuid: str) -> OperationResult[int]:
+        'knowledge.file.store: Ingest and index a document into the specified knowledge base. Triggers parsing, chunking, and embedding generation. Prerequisites: Call knowledge.base.list to obtain kb_uuid. Side effect: Stores document data.\nParameters (Python -> wire): file_id -> file_id, kb_uuid -> kb_uuid.'
+        arguments: KnowledgeFileStoreArguments = {'file_id': file_id, 'kb_uuid': kb_uuid}
         return cast(OperationResult[int], await self._workspace.call('knowledge.file.store', **arguments))
-
-class KnowledgeParserDomain:
-    def __init__(self, workspace: "WorkspaceOperationsProxy"):
-        self._workspace = workspace
-
-    async def list(self, *, mime_type: Union[str, None] = None) -> OperationResult[builtins.list[dict[str, JSONValue]]]:
-        'knowledge.parser.list: Retrieve supported file formats (PDF, Markdown, DOCX, HTML) and document parser implementations available for ingestion.\nParameters (Python -> wire): mime_type -> mime_type.'
-        arguments: KnowledgeParserListArguments = {'mime_type': mime_type}
-        return cast(OperationResult[builtins.list[dict[str, JSONValue]]], await self._workspace.call('knowledge.parser.list', **arguments))
 
 class McpResourceDomain:
     def __init__(self, workspace: "WorkspaceOperationsProxy"):
@@ -2015,7 +2001,6 @@ class KnowledgeDomain:
         self.base = KnowledgeBaseDomain(workspace)
         self.engine = KnowledgeEngineDomain(workspace)
         self.file = KnowledgeFileDomain(workspace)
-        self.parser = KnowledgeParserDomain(workspace)
 
 class McpDomain:
     def __init__(self, workspace: "WorkspaceOperationsProxy"):

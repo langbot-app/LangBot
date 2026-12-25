@@ -49,10 +49,6 @@
       "description": "Knowledge engine (plugin-provided) queries"
     },
     {
-      "name": "Parsers",
-      "description": "File parser (plugin-provided) queries"
-    },
-    {
       "name": "Files",
       "description": "File upload operations"
     },
@@ -1909,10 +1905,6 @@
                   "file_id": {
                     "type": "string",
                     "description": "Uploaded file ID"
-                  },
-                  "parser_plugin_id": {
-                    "type": "string",
-                    "description": "Parser plugin ID to use (optional)"
                   }
                 }
               }
@@ -2175,55 +2167,6 @@
                       "properties": {
                         "schema": {
                           "type": "object"
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/knowledge/parsers": {
-      "get": {
-        "tags": [
-          "Parsers"
-        ],
-        "summary": "List available parsers",
-        "description": "List all plugin-provided file parsers. Use mime_type to filter the results.",
-        "parameters": [
-          {
-            "name": "mime_type",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            },
-            "description": "Filter parsers by MIME type"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "integer",
-                      "example": 0
-                    },
-                    "data": {
-                      "type": "object",
-                      "properties": {
-                        "parsers": {
-                          "type": "array",
-                          "items": {
-                            "type": "object"
-                          }
                         }
                       }
                     }

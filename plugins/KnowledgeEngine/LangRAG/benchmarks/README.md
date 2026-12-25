@@ -14,7 +14,7 @@ They are especially useful for:
 
 - catching retrieval regressions before release
 - comparing chunking, parent-child, QA index, rewrite, rerank, and hybrid settings
-- comparing LangRAG's fallback parser with the external GeneralParsers plugin
+- evaluating LangRAG's built-in structured document parser with chunk and parent-child indexing
 - exposing multi-hop failures where one relevant document is retrieved but not
   all required evidence is found
 - tracking cost and performance signals such as chunk count, vector count,
@@ -44,7 +44,7 @@ You can pin a run ID for exact comparisons:
 python3 -m benchmarks.run --run-id local-dev
 ```
 
-To compare LangRAG's fallback parser with the external GeneralParsers plugin:
+To benchmark LangRAG's built-in parser on raw HTML files:
 
 ```bash
 python3 -m benchmarks.run \
@@ -52,10 +52,6 @@ python3 -m benchmarks.run \
   --config benchmarks/configs/parser_compare.json \
   --run-id parser-compare-local
 ```
-
-The parser directory defaults to `misc/GeneralParsers` in this repository. Override it with
-`--parser-repo /path/to/GeneralParsers` or the `LANGBOT_PARSER_REPO`
-environment variable.
 
 The bundled parser comparison dataset uses raw HTML so it can run in a minimal
 Python environment. PDF, DOCX, Markdown, and vision/OCR parser benchmarks can be

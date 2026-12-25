@@ -83,10 +83,6 @@ export default {
     },
     knowledge_read: { label: '读取知识库', description: '列出并检索知识库' },
     knowledge_vector: { label: '向量库', description: '写入、搜索和删除向量' },
-    knowledge_parser: {
-      label: '文档解析器',
-      description: '列出并调用文档解析器',
-    },
     config_read: {
       label: '读取配置文件',
       description: '读取上传的插件配置文件',

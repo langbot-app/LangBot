@@ -290,11 +290,10 @@
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["file", "parser_plugin_id"],
+            "required": ["file"],
             "additionalProperties": true,
             "properties": {
-              "file": {"$ref": "#/$defs/truthy"},
-              "parser_plugin_id": {"$ref": "#/$defs/truthy"}
+              "file": {"$ref": "#/$defs/truthy"}
             }
           }
         }

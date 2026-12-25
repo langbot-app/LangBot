@@ -23,8 +23,8 @@ import yaml
 
 
 MARKETPLACE = 'https://space.langbot.app'
-PLUGIN_IDS = ('langbot-team/LocalAgent', 'langbot-team/LangRAG', 'langbot-team/GeneralParsers')
-PLUGIN_PATHS = ('Runner/LocalAgent', 'KnowledgeEngine/LangRAG', 'misc/GeneralParsers')
+PLUGIN_IDS = ('langbot-team/LocalAgent', 'langbot-team/LangRAG')
+PLUGIN_PATHS = ('Runner/LocalAgent', 'KnowledgeEngine/LangRAG')
 METADATA_LIMIT = 1024 * 1024
 PACKAGE_LIMIT = 64 * 1024 * 1024
 

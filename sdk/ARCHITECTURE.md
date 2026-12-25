@@ -65,7 +65,7 @@ Plugin-facing APIs live under `src/langbot_plugin/api/`.
   sharing of one Worker and one plugin/component singleton, not dedicated mode;
   older v1 claims without signed stateless component model cannot authorize sharing.
 - `entities/` defines event/context/message/provider data models passed across LangBot, runtime, and plugin code.
-- `proxies/` defines methods plugins can call back into LangBot, such as messaging, storage, model invocation, tools, RAG, parser, and query-scoped APIs.
+- `proxies/` defines methods plugins can call back into LangBot, such as messaging, storage, model invocation, tools, RAG, and query-scoped APIs.
 
 Plugins extend LangBot through eight component types:
 
@@ -73,7 +73,6 @@ Plugins extend LangBot through eight component types:
 - `Tool`
 - `EventListener`
 - `KnowledgeEngine`
-- `Parser`
 - `Page`
 - `Webhook` (public HTTP ingress; callers are verified by the plugin)
 - `Runner` (Agent execution and event processing)

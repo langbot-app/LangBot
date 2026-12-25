@@ -6,7 +6,7 @@ Trên phiên bản Core hỗ trợ tìm kiếm toàn văn không cần vectơ, h
 
 ## Đặc trưng
 
--**Tích hợp trình phân tích cú pháp bên ngoài**- Ưu tiên nội dung được phân tích cú pháp trước từ plugin Phân tích cú pháp, chẳng hạn như GeneralParsers, bao gồm các phần có cấu trúc và siêu dữ liệu tài liệu
+-**Tích hợp trình phân tích cú pháp bên ngoài**- Ưu tiên nội dung được phân tích cú pháp trước từ plugin Phân tích cú pháp, chẳng hạn như LangRAG built-in parser, bao gồm các phần có cấu trúc và siêu dữ liệu tài liệu
 -**Phân tích cú pháp nội bộ dự phòng**- Bao gồm trình phân tích cú pháp tích hợp làm dự phòng khi không có trình phân tích cú pháp bên ngoài nào được định cấu hình
 -**Chiến lược nhiều chỉ mục**- Phân chia phẳng, phân chia cha-con, các cặp Hỏi & Đáp do LLM tạo
 -**Truy xuất linh hoạt**- Tìm kiếm vectơ, toàn văn bản hoặc kết hợp
@@ -39,7 +39,7 @@ Trên phiên bản Core hỗ trợ tìm kiếm toàn văn không cần vectơ, h
 LangRAG hiện ưu tiên đầu ra của trình phân tích cú pháp do LangBot Host cung cấp:
 
 1. LangBot đọc file đã tải lên
-2. Một plugin Parser như GeneralParsers trích xuất`văn bản`,`phần`và`siêu dữ liệu`
+2. Một plugin Parser như LangRAG built-in parser trích xuất`văn bản`,`phần`và`siêu dữ liệu`
 3. LangRAG nhập trực tiếp kết quả có cấu trúc đó
 4. Nếu không có đầu ra của trình phân tích cú pháp, LangRAG sẽ quay trở lại trình phân tích cú pháp nội bộ của nó
 5. Chiến lược chỉ mục đã chọn xây dựng các đoạn/cặp Hỏi & Đáp
@@ -87,17 +87,9 @@ Mọi chiến lược đều có thể dùng trực tiếp chỉ mục toàn vă
 -**multi_query**- Tạo 3 biến thể truy vấn, tìm kiếm với mỗi biến thể và hợp nhất các kết quả theo điểm.
 -**step_back**- Tạo câu hỏi và tìm kiếm trừu tượng hơn bằng cả truy vấn gốc và truy vấn trừu tượng.
 
-## Ghép nối với GeneralParsers
+## Built-in Document Parsing & Vision OCR
 
-GeneralParsers hiện là trình phân tích cú pháp được đề xuất cho LangRAG vì nó có thể cung cấp:
-
-- trích xuất PDF sạch hơn
-- phần có cấu trúc
-- văn bản bảo quản bảng
-- siêu dữ liệu cấp tài liệu
-- mô tả hình ảnh và OCR tùy chọn thông qua mô hình tầm nhìn
-
-LangRAG sử dụng trực tiếp các đầu ra của trình phân tích cú pháp đó trong quá trình nhập, thường tạo ra các đoạn tốt hơn và chất lượng truy xuất tốt hơn so với trình phân tích cú pháp dự phòng.
+LangRAG natively parses PDF, DOCX, HTML/HTM, Markdown, TXT, and images (`png`, `jpg`, `jpeg`, `webp`, `gif`, `bmp`, `tif`, `tiff`) with structured sections and optional Vision OCR (`enable_vision` + `vision_llm_model_uuid`).
 
 ## Phát triển
 

@@ -64,7 +64,7 @@ class TextChunk(pydantic.BaseModel):
 
 
 class TextSection(pydantic.BaseModel):
-    """A section of text extracted from a document by a parser."""
+    """A structured section of text extracted from a document."""
 
     content: str
     """Section text content."""
@@ -82,33 +82,17 @@ class TextSection(pydantic.BaseModel):
     """Additional section metadata."""
 
 
-class ParseContext(pydantic.BaseModel):
-    """Context passed to Parser.parse()."""
-
-    file_content: bytes
-    """Raw file bytes (read by LangBot from storage)."""
-
-    mime_type: str
-    """Detected MIME type of the file."""
-
-    filename: str
-    """Original filename."""
-
-    metadata: dict[str, Any] = Field(default_factory=dict)
-    """Extra metadata from FileObject."""
-
-
 class ParseResult(pydantic.BaseModel):
-    """Result returned by a parser after extracting text from a file."""
+    """Structured text extracted from a document or supplied directly by the Host."""
 
     text: str
-    """Full extracted plain text."""
+    """Full extracted plain text or Markdown."""
 
     sections: list[TextSection] = Field(default_factory=list)
     """Structured sections (optional)."""
 
     metadata: dict[str, Any] = Field(default_factory=dict)
-    """Parsing metadata (page_count, language, etc.)."""
+    """Document extraction metadata (page_count, language, etc.)."""
 
 
 class IngestionContext(pydantic.BaseModel):
@@ -127,7 +111,7 @@ class IngestionContext(pydantic.BaseModel):
     """Plugin-specific ingestion settings (from knowledge base creation_settings)."""
 
     parsed_content: ParseResult | None = None
-    """Pre-parsed content from an external Parser plugin. If present, KnowledgeEngine can skip its own parsing."""
+    """Pre-extracted or edited document content supplied by the Host. If present, KnowledgeEngine can skip reading and parsing the raw file."""
 
     def get_collection_id(self) -> str:
         """Get the collection ID, falling back to knowledge_base_id."""

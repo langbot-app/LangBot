@@ -290,10 +290,8 @@ async def _capture_sdk_payloads() -> dict[str, dict[str, typing.Any]]:
             pass
     except Exception:
         pass
-    await try_call(api.invoke_parser('author', 'plugin', 'storage/path', 'text/plain', 'doc.txt'))
     await try_call(api.invoke_rerank('rerank-1', 'query', ['doc']))
     await try_call(api.list_knowledge_bases())
-    await try_call(api.list_parsers())
     await try_call(api.retrieve_knowledge('kb-1', 'query'))
     await try_call(api.send_message('bot-1', 'person', 'target-1', msg_chain))
     await try_call(api.vector_delete('col-1'))
@@ -404,9 +402,9 @@ def test_action_audit_and_catalog_completeness(test_host):
     """Audit that all business actions map to ExecutionAPI and transport controls stay internal."""
     operations = test_host.api.operations()
     expected_count = (
-        85
+        83
         if hasattr(PluginToRuntimeAction, 'READ_KNOWLEDGE_BASE')
-        else (84 if hasattr(PluginToRuntimeAction, 'REGISTER_RUN_OUTPUT') else 83)
+        else (82 if hasattr(PluginToRuntimeAction, 'REGISTER_RUN_OUTPUT') else 81)
     )
     assert len(operations) == expected_count
     assert len(test_host.api.catalog()) == expected_count

@@ -38,7 +38,6 @@ def mock_circular_import_chain():
         'langbot.pkg.api.http.controller.groups.knowledge',
         'langbot.pkg.api.http.controller.groups.knowledge.base',
         'langbot.pkg.api.http.controller.groups.knowledge.engines',
-        'langbot.pkg.api.http.controller.groups.knowledge.parsers',
         'langbot.pkg.api.http.controller.main',
     ]
 
@@ -292,7 +291,7 @@ class TestKnowledgeBaseFilesEndpoints:
         response = await quart_test_client.post(
             '/api/v1/knowledge/bases/test-kb-uuid/files',
             headers={'Authorization': 'Bearer test_token'},
-            json={'file_id': 'test-file-id', 'parser_plugin_id': 'test/parser'},
+            json={'file_id': 'test-file-id'},
         )
 
         assert response.status_code == 200
@@ -304,7 +303,7 @@ class TestKnowledgeBaseFilesEndpoints:
         assert called.await_count == 1
         assert called.await_args.args[0].workspace_uuid == '00000000-0000-0000-0000-00000000000a'
         assert called.await_args.args[1:] == ('test-kb-uuid', 'test-file-id')
-        assert called.await_args.kwargs == {'parser_plugin_id': 'test/parser'}
+        assert called.await_args.kwargs == {}
         assert data['data'] == {'task_id': 17, 'file_uuid': 'test-file-uuid'}
 
     @pytest.mark.asyncio

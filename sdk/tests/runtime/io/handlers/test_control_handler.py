@@ -304,17 +304,6 @@ class FakePluginManager:
         self.calls.append(("get_rag_retrieval_schema", plugin_author, plugin_name))
         return {"schema": [{"name": "top_k"}]}
 
-    async def list_parsers(self):
-        self.calls.append(("list_parsers",))
-        return [{"name": "parser"}]
-
-    async def parse_document(
-        self, plugin_author, plugin_name, context_data, file_bytes
-    ):
-        self.calls.append(
-            ("parse_document", plugin_author, plugin_name, context_data, file_bytes)
-        )
-        return {"text": "parsed"}
 
 
 def _handler(*, configured=True, runtime_config=TEST_RUNTIME_CONFIG):
@@ -1169,68 +1158,6 @@ async def test_control_handler_emit_event_delegates_and_serializes_result():
     assert response["data"]["event_context"]["is_prevent_postorder"] is True
 
 
-async def test_control_handler_parse_document_reads_transferred_file(monkeypatch):
-    handler, manager = _handler()
-    file_ops = []
-
-    async def fake_read_local_file(file_key):
-        file_ops.append(("read", file_key))
-        return b"document"
-
-    async def fake_delete_local_file(file_key):
-        file_ops.append(("delete", file_key))
-
-    monkeypatch.setattr(handler, "read_local_file", fake_read_local_file)
-    monkeypatch.setattr(handler, "delete_local_file", fake_delete_local_file)
-
-    async with ProtocolSession(handler) as session:
-        response = await session.request(
-            LangBotToRuntimeAction.PARSE_DOCUMENT.value,
-            {
-                "plugin_author": "tester",
-                "plugin_name": "demo",
-                "context": {"file_key": "file-key", "mime_type": "text/plain"},
-            },
-        )
-
-    assert file_ops == [("read", "file-key"), ("delete", "file-key")]
-    assert manager.calls == [
-        (
-            "parse_document",
-            "tester",
-            "demo",
-            {"mime_type": "text/plain"},
-            b"document",
-        )
-    ]
-    assert response["data"] == {"text": "parsed"}
-
-
-async def test_control_handler_parse_document_without_file_key_uses_empty_bytes():
-    handler, manager = _handler()
-
-    async with ProtocolSession(handler) as session:
-        response = await session.request(
-            LangBotToRuntimeAction.PARSE_DOCUMENT.value,
-            {
-                "plugin_author": "tester",
-                "plugin_name": "demo",
-                "context": {"mime_type": "text/plain"},
-            },
-        )
-
-    assert manager.calls == [
-        (
-            "parse_document",
-            "tester",
-            "demo",
-            {"mime_type": "text/plain"},
-            b"",
-        )
-    ]
-    assert response["data"] == {"text": "parsed"}
-
-
 async def test_control_handler_lists_tools_and_commands_with_include_filter():
     handler, manager = _handler()
 
@@ -1350,7 +1277,7 @@ async def test_control_handler_call_tool_forwards_optional_timeout(
     assert manager.tool_timeouts == expected
 
 
-async def test_control_handler_rag_and_parser_discovery_actions():
+async def test_control_handler_rag_discovery_action():
     handler, manager = _handler()
 
     async with ProtocolSession(handler) as session:
@@ -1358,14 +1285,9 @@ async def test_control_handler_rag_and_parser_discovery_actions():
             LangBotToRuntimeAction.LIST_KNOWLEDGE_ENGINES.value,
             seq_id=1,
         )
-        parsers = await session.request(
-            LangBotToRuntimeAction.LIST_PARSERS.value,
-            seq_id=2,
-        )
 
     assert engines["data"] == {"engines": [{"name": "rag"}]}
-    assert parsers["data"] == {"parsers": [{"name": "parser"}]}
-    assert manager.calls == [("list_knowledge_engines",), ("list_parsers",)]
+    assert manager.calls == [("list_knowledge_engines",)]
 
 
 async def test_control_handler_rag_ingest_document_delegates_context():

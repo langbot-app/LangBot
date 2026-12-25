@@ -5,13 +5,13 @@
     {
       "id": "doc_parser",
       "title": "LangRAG 与外部解析器",
-      "content": "LangRAG 在文档摄入时优先使用 LangBot Host 提供的 parsed_content。GeneralParsers 这类外部 Parser 插件可以提取 text、sections 和 metadata。结构化 sections 能保留标题、页码和表格边界，因此比只读取纯文本更适合 PDF、Word 和包含表格的知识库。没有外部解析结果时，LangRAG 才回退到内置 FileParser。",
+      "content": "LangRAG 在文档摄入时优先使用 LangBot Host 提供的 parsed_content。LangRAG 内置解析器 这类外部 Parser 插件可以提取 text、sections 和 metadata。结构化 sections 能保留标题、页码和表格边界，因此比只读取纯文本更适合 PDF、Word 和包含表格的知识库。没有外部解析结果时，LangRAG 才回退到内置 FileParser。",
       "sections": [
         {
           "heading": "外部 Parser",
           "level": 1,
           "page": 1,
-          "content": "LangRAG 优先使用 parsed_content。GeneralParsers 可以提供 text、sections 和 metadata。"
+          "content": "LangRAG 优先使用 parsed_content。LangRAG 内置解析器 可以提供 text、sections 和 metadata。"
         },
         {
           "heading": "结构化切分",
@@ -88,7 +88,7 @@
   "queries": [
     {
       "id": "q_parser",
-      "query": "为什么 LangRAG 建议搭配 GeneralParsers 外部解析器？",
+      "query": "为什么 LangRAG 建议搭配 LangRAG 内置解析器 外部解析器？",
       "relevant_document_ids": ["doc_parser"]
     },
     {

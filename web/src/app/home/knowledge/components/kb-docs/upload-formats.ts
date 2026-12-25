@@ -1,11 +1,15 @@
-import mime from 'mime';
-
 const BUILT_IN_FORMATS = [
   { label: 'PDF', extensions: ['.pdf'] },
   { label: 'DOCX', extensions: ['.docx'] },
   { label: 'TXT', extensions: ['.txt'] },
   { label: 'Markdown', extensions: ['.md', '.markdown'] },
-  { label: 'HTML', extensions: ['.html'] },
+  { label: 'HTML', extensions: ['.html', '.htm'] },
+  { label: 'PNG', extensions: ['.png'] },
+  { label: 'JPEG', extensions: ['.jpg', '.jpeg'] },
+  { label: 'WebP', extensions: ['.webp'] },
+  { label: 'GIF', extensions: ['.gif'] },
+  { label: 'BMP', extensions: ['.bmp'] },
+  { label: 'TIFF', extensions: ['.tif', '.tiff'] },
   { label: 'ZIP', extensions: ['.zip'] },
 ];
 
@@ -15,25 +19,9 @@ function extensionOf(name: string) {
   return name.toLowerCase().match(/\.[^.]+$/)?.[0] ?? '';
 }
 
-/** Core passes parsers a type guessed from the name, so match by name first. */
-export function documentType(file: File) {
-  const reported = file.type === 'application/octet-stream' ? '' : file.type;
-  return mime.getType(extensionOf(file.name)) ?? reported;
-}
-
-/** Format hints for the drop zone, including installed parsers. */
-export function uploadFormats(parserTypes: string[]) {
-  const labels = new Set(BUILT_IN_FORMATS.map((f) => f.label));
-  for (const type of parserTypes) {
-    const extensions = [...(mime.getAllExtensions(type) ?? [])].map(
-      (extension) => `.${extension}`,
-    );
-    if (!extensions.some((e) => builtInExtensions.includes(e))) {
-      const primary = mime.getExtension(type);
-      if (primary) labels.add(primary.toUpperCase());
-    }
-  }
-  return [...labels];
+/** Format hints for the drop zone. */
+export function uploadFormats() {
+  return BUILT_IN_FORMATS.map((f) => f.label);
 }
 
 /**

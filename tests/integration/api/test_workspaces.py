@@ -917,7 +917,6 @@ async def test_api_key_context_returns_bound_identity_without_workspace_permissi
             'knowledge_engine.list',
             'knowledge_engine.creation_schema',
             'knowledge_engine.retrieval_schema',
-            'knowledge_parser.list',
             'pipeline.extensions.get',
             'pipeline.extensions.update',
             'pipeline.run',

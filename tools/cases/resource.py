@@ -311,8 +311,6 @@ def retrieval_delete_visibility(suite, case, row):
                         kb_uuid,
                         '--file',
                         str(document),
-                        '--parser-plugin-id',
-                        'langbot-team/GeneralParsers',
                         '--wait',
                     ]
                 )
@@ -424,8 +422,6 @@ def retrieval_replaced(suite, case, row):
                 kb_uuid,
                 '--file',
                 str(document),
-                '--parser-plugin-id',
-                'langbot-team/GeneralParsers',
                 '--wait',
             ]
         )

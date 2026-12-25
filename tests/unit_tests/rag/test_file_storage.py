@@ -207,7 +207,7 @@ class TestStoreZipFile:
         kb.store_file = AsyncMock(side_effect=[17, 18, 19, 20])
 
         zip_key = _upload_key('archive.zip')
-        task_id = await kb._store_zip_file(CONTEXT, zip_key, parser_plugin_id='parser/plugin')
+        task_id = await kb._store_zip_file(CONTEXT, zip_key)
 
         assert task_id == 17
         assert kb.ap.storage_mgr.storage_provider.save.await_count == 4
@@ -301,13 +301,13 @@ class TestStoreZipFile:
             provider.save.assert_not_awaited()
             kb._schedule_file.assert_not_awaited()
         else:
-            assert await kb.store_file(CONTEXT, key, parser_plugin_id='parser/text') == 17
+            assert await kb.store_file(CONTEXT, key) == 17
             saves = [call.args for call in provider.save.await_args_list]
             assert [value for _, value in saves] == list(entries.values())
             assert len({key for key, _ in saves}) == 8
             scheduled = [call.args for call in kb._schedule_file.await_args_list]
-            expected = [(CONTEXT, saved_key, 'parser/text') for saved_key, _ in saves]
-            assert [(ctx, row['file_name'], parser) for ctx, row, parser, _ in scheduled] == expected
+            expected = [(CONTEXT, saved_key) for saved_key, _ in saves]
+            assert [(ctx, row['file_name']) for ctx, row, _ in scheduled] == expected
         provider.delete.assert_awaited_once_with(key)
 
     @pytest.mark.asyncio
@@ -461,38 +461,6 @@ async def test_mid_import_rejection_removes_only_the_unadmitted_file_and_row(loc
 
 
 class TestStoreFileTask:
-    @pytest.mark.asyncio
-    async def test_parser_receives_original_bytes_and_engine_receives_parsed_metadata(self):
-        kb = _make_kb()
-        key = _upload_key('document.txt')
-        file = SimpleNamespace(uuid='document-id', file_name=key, extension='txt', artifact_id=None)
-        payload = b'\xff\xfeA\x00'
-        parsed = {'text': 'A', 'metadata': {'title': 'Résumé', 'page': 0}}
-        kb.ap.storage_mgr.storage_provider.load_bounded.return_value = payload
-        kb.ap.plugin_connector.call_parser = AsyncMock(return_value=parsed)
-        kb.ap.plugin_connector.call_rag_ingest = AsyncMock(
-            return_value={'status': 'completed', 'document_id': 'remote'}
-        )
-
-        await kb._store_file_task(CONTEXT, file, Mock(), parser_plugin_id='parser/text', file_size=len(payload))
-
-        kb.ap.plugin_connector.call_parser.assert_awaited_once_with(
-            'parser/text', {'mime_type': 'text/plain', 'filename': key, 'metadata': {}}, payload
-        )
-        plugin, context = kb.ap.plugin_connector.call_rag_ingest.await_args.args
-        assert plugin == 'author/engine'
-        assert context['parsed_content'] == parsed
-        assert context['file_object'] == {
-            'storage_path': key,
-            'metadata': {
-                'document_id': file.uuid,
-                'filename': key,
-                'extension': 'txt',
-                'file_size': 4,
-                'mime_type': 'text/plain',
-                'knowledge_base_id': kb.get_uuid(),
-            },
-        }
 
     @pytest.mark.asyncio
     async def test_store_file_task_opens_uow_before_first_database_helper(self):

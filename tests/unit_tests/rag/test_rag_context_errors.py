@@ -138,11 +138,11 @@ async def test_runtime_knowledge_base_store_artifact_schedules_file_with_source_
     runtime._schedule_file = AsyncMock(return_value=17)
     request = _request()
 
-    result = await runtime.store_artifact(request, 'artifact-a', parser_plugin_id='parser-a')
+    result = await runtime.store_artifact(request, 'artifact-a')
 
     assert result == 17
     app.artifact_service.get.assert_awaited_once_with(request, 'artifact-a')
-    scheduled_context, file_data, parser_plugin_id, file_size = runtime._schedule_file.await_args.args
+    scheduled_context, file_data, file_size = runtime._schedule_file.await_args.args
     assert scheduled_context == ExecutionContext.from_request(request)
     uuid.UUID(file_data['uuid'])
     assert {key: file_data[key] for key in file_data if key != 'uuid'} == {
@@ -153,7 +153,6 @@ async def test_runtime_knowledge_base_store_artifact_schedules_file_with_source_
         'status': 'pending',
         'artifact_id': 'artifact-a',
     }
-    assert parser_plugin_id == 'parser-a'
     assert file_size == 123
     assert runtime._schedule_file.await_args.kwargs == {'source_context': request, 'upload_key': None, 'archive': None}
 
