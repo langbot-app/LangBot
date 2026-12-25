@@ -11,7 +11,7 @@ const root = path.resolve(import.meta.dirname, "..");
 const articleManifest = JSON.parse(await readFile(path.join(root, "scripts/blog-articles-manifest.json"), "utf8"));
 // The fixed documentation baseline excludes synchronized Blog pages.
 const recipeDocuments = LANGS.length * (1 + SOURCES.length * PLATFORMS.length);
-const expectedDocuments = 453 + articleManifest.articles.length + recipeDocuments;
+const expectedDocuments = 454 + articleManifest.articles.length + recipeDocuments;
 
 const publicRoot = path.join(root, "dist/public");
 
@@ -231,6 +231,7 @@ const locales = ["en", "zh", "ja"];
 const hreflangByLocale = { en: "en", zh: "zh-CN", ja: "ja" };
 const zhOnlyRoutes = [
   ...zhOnlyArticleRoutes,
+  "deploy/langbot/one-click/sealos",
   "develop/adapter/discord/README",
   "develop/adapter/discord/api_reference",
   "develop/adapter/discord/design",
