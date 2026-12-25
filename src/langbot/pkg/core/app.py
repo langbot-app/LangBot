@@ -24,6 +24,7 @@ from ..pipeline import aggregator as message_aggregator
 from ..message_policy import manager as message_policy_manager
 from ..utils import version as version_mgr, proxy as proxy_mgr, httpclient
 from ..persistence import mgr as persistencemgr
+from ..persistence import replica_coordination
 from ..api.http.controller import main as http_controller
 from ..api.http.service import user as user_service
 from ..api.http.service import space as space_service
@@ -160,6 +161,8 @@ class Application:
     logger: logging.Logger = None
 
     persistence_mgr: persistencemgr.PersistenceManager = None
+
+    replica_coordinator: replica_coordination.ReplicaCoordinator = None
 
     workspace_service: workspace_service_module.WorkspaceService = None
 
@@ -633,6 +636,175 @@ class Application:
 
             if maintenance_intervals:
 
+                async def run_maintenance_pass(due: set[str]) -> bool:
+                    try:
+                        bindings = await self.workspace_service.list_active_execution_bindings()
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as exc:
+                        self.logger.warning(f'Resource maintenance Workspace discovery failed: {exc}')
+                    else:
+                        for binding in bindings:
+                            context = ExecutionContext(
+                                instance_uuid=binding.instance_uuid,
+                                workspace_uuid=binding.workspace_uuid,
+                                placement_generation=binding.placement_generation,
+                                trigger_principal=PrincipalContext(PrincipalType.SYSTEM),
+                            )
+                            if 'monitoring' in due:
+                                try:
+                                    deleted = await self.monitoring_service.cleanup_expired_records(
+                                        context,
+                                        retention_days,
+                                        batch_size=delete_batch_size,
+                                    )
+                                    total_deleted = sum(deleted.values())
+                                    if total_deleted > 0:
+                                        self.logger.info(
+                                            f'Monitoring auto-cleanup: deleted {total_deleted} expired records '
+                                            f'for Workspace {context.workspace_uuid} '
+                                            f'(retention={retention_days}d): {deleted}'
+                                        )
+                                except asyncio.CancelledError:
+                                    raise
+                                except Exception as exc:
+                                    self.logger.warning(
+                                        f'Monitoring auto-cleanup failed for Workspace {context.workspace_uuid}: {exc}'
+                                    )
+                            if 'assistant_records' in due:
+                                try:
+                                    from ..api.http.service.assistant_records import shared_records
+
+                                    removed = await shared_records(self).cleanup(context.workspace_uuid)
+                                    if any(removed.values()):
+                                        self.logger.info(
+                                            f'Assistant record retention for Workspace {context.workspace_uuid}: '
+                                            f'removed {removed}'
+                                        )
+                                except asyncio.CancelledError:
+                                    raise
+                                except Exception as exc:
+                                    self.logger.warning(
+                                        f'Assistant record retention failed for '
+                                        f'Workspace {context.workspace_uuid}: {exc}'
+                                    )
+                            if 'workflow_runs' in due:
+                                try:
+                                    stale = await self.workflow_service.fail_stale_runs(context)
+                                    if stale:
+                                        self.logger.warning(
+                                            f'{stale} workflow runs of Workspace {context.workspace_uuid} '
+                                            f'stopped with their process; marked as failed'
+                                        )
+                                except asyncio.CancelledError:
+                                    raise
+                                except Exception as exc:
+                                    self.logger.warning(
+                                        f'Workflow run cleanup failed for Workspace {context.workspace_uuid}: {exc}'
+                                    )
+                            if 'assistant_sandbox' in due:
+                                try:
+                                    from ..box.agent_retention import cleanup_idle_agent_directories
+
+                                    await cleanup_idle_agent_directories(self.box_service, context)
+                                except Exception as exc:
+                                    self.logger.warning(
+                                        f'Agent workspace cleanup failed for Workspace {context.workspace_uuid}: {type(exc).__name__}'
+                                    )
+                                try:
+                                    if await self.box_service.assistant.cleanup_idle(context):
+                                        self.logger.info(
+                                            f'Assistant sandbox of Workspace {context.workspace_uuid} '
+                                            f'was idle past its retention; its files were deleted'
+                                        )
+                                except asyncio.CancelledError:
+                                    raise
+                                except Exception as exc:
+                                    self.logger.warning(
+                                        f'Assistant sandbox cleanup failed for '
+                                        f'Workspace {context.workspace_uuid}: {exc}'
+                                    )
+                            if 'scheduled_runs' in due:
+                                try:
+                                    scheduler_repository = SchedulerRepository(self.persistence_mgr)
+                                    await scheduler_repository.reconcile_workspace_counter(context.workspace_uuid)
+                                    removed = await scheduler_repository.cleanup_terminal_runs(
+                                        context.workspace_uuid,
+                                        datetime.datetime.now(datetime.timezone.utc)
+                                        - datetime.timedelta(days=retention_days),
+                                        batch_size=delete_batch_size,
+                                    )
+                                    if removed:
+                                        self.logger.info(
+                                            f'Scheduled task run cleanup for Workspace {context.workspace_uuid}: '
+                                            f'removed {removed} terminal records'
+                                        )
+                                except asyncio.CancelledError:
+                                    raise
+                                except Exception as exc:
+                                    self.logger.warning(
+                                        f'Scheduled task run cleanup failed for '
+                                        f'Workspace {context.workspace_uuid}: {exc}'
+                                    )
+                            if 'storage' in due:
+                                try:
+                                    deleted = await self.maintenance_service.cleanup_expired_files(context)
+                                    total_deleted = sum(deleted.values())
+                                    if total_deleted > 0:
+                                        self.logger.info(
+                                            f'Storage maintenance for Workspace {context.workspace_uuid}: '
+                                            f'cleaned expired storage data: {deleted}'
+                                        )
+                                except asyncio.CancelledError:
+                                    raise
+                                except Exception as exc:
+                                    self.logger.warning(
+                                        f'Storage maintenance failed for Workspace {context.workspace_uuid}: {exc}'
+                                    )
+                            if 'operation_logs' in due:
+                                # Retention is per Workspace, so this must run
+                                # inside the binding loop; left outside it only
+                                # the last discovered Workspace would ever be
+                                # pruned while the others grew unbounded.
+                                try:
+                                    report = await self.workspace_settings_service.prune(
+                                        context.workspace_uuid,
+                                    )
+                                    removed = report['expired'] + report['trimmed']
+                                    if removed > 0:
+                                        self.logger.info(
+                                            f'Operation log auto-cleanup for Workspace '
+                                            f'{context.workspace_uuid}: removed {removed} records'
+                                        )
+                                except asyncio.CancelledError:
+                                    raise
+                                except Exception as exc:
+                                    self.logger.warning(
+                                        f'Operation log auto-cleanup failed for '
+                                        f'Workspace {context.workspace_uuid}: {exc}'
+                                    )
+                        if 'dedicated_members' in due and dedicated_members is not None:
+                            try:
+                                removed_members = await dedicated_members.sync_all()
+                                if removed_members:
+                                    self.logger.info(
+                                        f'Removed {removed_members} member(s) no longer invited on LangBot Space'
+                                    )
+                            except asyncio.CancelledError:
+                                raise
+                            except Exception as exc:
+                                self.logger.warning(f'Space dedicated member sync failed: {exc}')
+                        if 'invitations' in due:
+                            try:
+                                await self.workspace_collaboration_service.cleanup_expired_invitations(
+                                    active_bindings=bindings,
+                                )
+                            except asyncio.CancelledError:
+                                raise
+                            except Exception as exc:
+                                self.logger.warning(f'Expired Workspace invitation cleanup failed: {exc}')
+                    return True
+
                 async def resource_maintenance_loop():
                     """Share tenant discovery and serialize periodic maintenance."""
 
@@ -645,173 +817,33 @@ class Application:
                         due = {name for name, due_at in next_due.items() if due_at <= observed_at}
                         if not due:
                             continue
-                        try:
-                            bindings = await self.workspace_service.list_active_execution_bindings()
-                        except asyncio.CancelledError:
-                            raise
-                        except Exception as exc:
-                            self.logger.warning(f'Resource maintenance Workspace discovery failed: {exc}')
+                        replica_coordinator = getattr(self, 'replica_coordinator', None)
+                        if replica_coordinator is not None and replica_coordinator.enabled:
+                            maintenance_ttl = max(replica_coordinator.config.lease_ttl_seconds, 120.0)
+                            maintenance_lease = await replica_coordinator.try_acquire_lease(
+                                replica_coordination.LEASE_KIND_MAINTENANCE,
+                                'resource_maintenance',
+                                ttl_seconds=maintenance_ttl,
+                            )
+                            if maintenance_lease is None:
+                                retry_in = min(10.0, max(1.0, min(maintenance_intervals.values())))
+                                retry_at = loop.time() + retry_in
+                                for name in due:
+                                    next_due[name] = retry_at
+                                continue
+                            async with replica_coordinator.maintain_lease(
+                                maintenance_lease,
+                                ttl_seconds=maintenance_ttl,
+                            ):
+                                await run_maintenance_pass(due)
+                                try:
+                                    await replica_coordinator.prune_expired()
+                                except asyncio.CancelledError:
+                                    raise
+                                except Exception as exc:
+                                    self.logger.warning(f'Replica coordination prune failed: {exc}')
                         else:
-                            for binding in bindings:
-                                context = ExecutionContext(
-                                    instance_uuid=binding.instance_uuid,
-                                    workspace_uuid=binding.workspace_uuid,
-                                    placement_generation=binding.placement_generation,
-                                    trigger_principal=PrincipalContext(PrincipalType.SYSTEM),
-                                )
-                                if 'monitoring' in due:
-                                    try:
-                                        deleted = await self.monitoring_service.cleanup_expired_records(
-                                            context,
-                                            retention_days,
-                                            batch_size=delete_batch_size,
-                                        )
-                                        total_deleted = sum(deleted.values())
-                                        if total_deleted > 0:
-                                            self.logger.info(
-                                                f'Monitoring auto-cleanup: deleted {total_deleted} expired records '
-                                                f'for Workspace {context.workspace_uuid} '
-                                                f'(retention={retention_days}d): {deleted}'
-                                            )
-                                    except asyncio.CancelledError:
-                                        raise
-                                    except Exception as exc:
-                                        self.logger.warning(
-                                            f'Monitoring auto-cleanup failed for '
-                                            f'Workspace {context.workspace_uuid}: {exc}'
-                                        )
-                                if 'assistant_records' in due:
-                                    try:
-                                        from ..api.http.service.assistant_records import shared_records
-
-                                        removed = await shared_records(self).cleanup(context.workspace_uuid)
-                                        if any(removed.values()):
-                                            self.logger.info(
-                                                f'Assistant record retention for Workspace {context.workspace_uuid}: '
-                                                f'removed {removed}'
-                                            )
-                                    except asyncio.CancelledError:
-                                        raise
-                                    except Exception as exc:
-                                        self.logger.warning(
-                                            f'Assistant record retention failed for '
-                                            f'Workspace {context.workspace_uuid}: {exc}'
-                                        )
-                                if 'workflow_runs' in due:
-                                    try:
-                                        stale = await self.workflow_service.fail_stale_runs(context)
-                                        if stale:
-                                            self.logger.warning(
-                                                f'{stale} workflow runs of Workspace {context.workspace_uuid} '
-                                                f'stopped with their process; marked as failed'
-                                            )
-                                    except asyncio.CancelledError:
-                                        raise
-                                    except Exception as exc:
-                                        self.logger.warning(
-                                            f'Workflow run cleanup failed for Workspace {context.workspace_uuid}: {exc}'
-                                        )
-                                if 'assistant_sandbox' in due:
-                                    try:
-                                        from ..box.agent_retention import cleanup_idle_agent_directories
-
-                                        await cleanup_idle_agent_directories(self.box_service, context)
-                                    except Exception as exc:
-                                        self.logger.warning(
-                                            f'Agent workspace cleanup failed for Workspace {context.workspace_uuid}: {type(exc).__name__}'
-                                        )
-                                    try:
-                                        if await self.box_service.assistant.cleanup_idle(context):
-                                            self.logger.info(
-                                                f'Assistant sandbox of Workspace {context.workspace_uuid} '
-                                                f'was idle past its retention; its files were deleted'
-                                            )
-                                    except asyncio.CancelledError:
-                                        raise
-                                    except Exception as exc:
-                                        self.logger.warning(
-                                            f'Assistant sandbox cleanup failed for '
-                                            f'Workspace {context.workspace_uuid}: {exc}'
-                                        )
-                                if 'scheduled_runs' in due:
-                                    try:
-                                        scheduler_repository = SchedulerRepository(self.persistence_mgr)
-                                        await scheduler_repository.reconcile_workspace_counter(context.workspace_uuid)
-                                        removed = await scheduler_repository.cleanup_terminal_runs(
-                                            context.workspace_uuid,
-                                            datetime.datetime.now(datetime.timezone.utc)
-                                            - datetime.timedelta(days=retention_days),
-                                            batch_size=delete_batch_size,
-                                        )
-                                        if removed:
-                                            self.logger.info(
-                                                f'Scheduled task run cleanup for Workspace {context.workspace_uuid}: '
-                                                f'removed {removed} terminal records'
-                                            )
-                                    except asyncio.CancelledError:
-                                        raise
-                                    except Exception as exc:
-                                        self.logger.warning(
-                                            f'Scheduled task run cleanup failed for '
-                                            f'Workspace {context.workspace_uuid}: {exc}'
-                                        )
-                                if 'storage' in due:
-                                    try:
-                                        deleted = await self.maintenance_service.cleanup_expired_files(context)
-                                        total_deleted = sum(deleted.values())
-                                        if total_deleted > 0:
-                                            self.logger.info(
-                                                f'Storage maintenance for Workspace {context.workspace_uuid}: '
-                                                f'cleaned expired storage data: {deleted}'
-                                            )
-                                    except asyncio.CancelledError:
-                                        raise
-                                    except Exception as exc:
-                                        self.logger.warning(
-                                            f'Storage maintenance failed for Workspace {context.workspace_uuid}: {exc}'
-                                        )
-                                if 'operation_logs' in due:
-                                    # Retention is per Workspace, so this must run
-                                    # inside the binding loop; left outside it only
-                                    # the last discovered Workspace would ever be
-                                    # pruned while the others grew unbounded.
-                                    try:
-                                        report = await self.workspace_settings_service.prune(
-                                            context.workspace_uuid,
-                                        )
-                                        removed = report['expired'] + report['trimmed']
-                                        if removed > 0:
-                                            self.logger.info(
-                                                f'Operation log auto-cleanup for Workspace '
-                                                f'{context.workspace_uuid}: removed {removed} records'
-                                            )
-                                    except asyncio.CancelledError:
-                                        raise
-                                    except Exception as exc:
-                                        self.logger.warning(
-                                            f'Operation log auto-cleanup failed for '
-                                            f'Workspace {context.workspace_uuid}: {exc}'
-                                        )
-                            if 'dedicated_members' in due and dedicated_members is not None:
-                                try:
-                                    removed_members = await dedicated_members.sync_all()
-                                    if removed_members:
-                                        self.logger.info(
-                                            f'Removed {removed_members} member(s) no longer invited on LangBot Space'
-                                        )
-                                except asyncio.CancelledError:
-                                    raise
-                                except Exception as exc:
-                                    self.logger.warning(f'Space dedicated member sync failed: {exc}')
-                            if 'invitations' in due:
-                                try:
-                                    await self.workspace_collaboration_service.cleanup_expired_invitations(
-                                        active_bindings=bindings,
-                                    )
-                                except asyncio.CancelledError:
-                                    raise
-                                except Exception as exc:
-                                    self.logger.warning(f'Expired Workspace invitation cleanup failed: {exc}')
+                            await run_maintenance_pass(due)
 
                         completed_at = loop.time()
                         for name in due:
@@ -949,6 +981,11 @@ class Application:
                     await asyncio.gather(*tasks, return_exceptions=True)
             with contextlib.suppress(Exception):
                 await httpclient.close_all()
+            if self.replica_coordinator is not None:
+                with contextlib.suppress(Exception):
+                    await self.replica_coordinator.cancel_active_renewals()
+                with contextlib.suppress(Exception):
+                    await self.replica_coordinator.release_all_leases()
             persistence_shutdown = getattr(self.persistence_mgr, 'shutdown', None)
             if callable(persistence_shutdown):
                 with contextlib.suppress(Exception):

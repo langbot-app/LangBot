@@ -224,6 +224,20 @@ database:
         # this environment variable. The operator role must differ from the
         # runtime role above; never put its password in this file or CLI args.
         operator_dsn_env: 'LANGBOT_CLOUD_MIGRATION_DSN'
+replica:
+    # Enable PostgreSQL-backed coordination for multiple Core processes sharing
+    # the same database and Workspace (same system.instance_id). Requires
+    # database.use == 'postgresql' and an explicit non-empty system.instance_id.
+    # Supports REPLICA__ENABLED, REPLICA__LEASE_TTL_SECONDS,
+    # REPLICA__RENEW_INTERVAL_SECONDS, and REPLICA__SESSION_WAIT_POLL_SECONDS.
+    enabled: false
+    # Time-to-live in seconds for PostgreSQL-backed leases (session turns,
+    # stateful bot ownership, workflow schedule claims, maintenance leader).
+    lease_ttl_seconds: 30
+    # Heartbeat renewal interval in seconds; must be <= lease_ttl_seconds / 3.
+    renew_interval_seconds: 10
+    # Bounded retry interval when waiting for another replica's session lease.
+    session_wait_poll_seconds: 0.25
 vdb:
     # Set to none to disable vector storage. Text-only LangRAG does not open a vector backend.
     use: chroma
