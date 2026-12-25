@@ -29,6 +29,13 @@ def test_deleting_below_a_value_that_is_not_a_map_is_refused():
         apply_items({'a': 1}, [{'key': 'a.b', 'op': 'delete'}])
 
 
+def test_deleting_below_a_stored_none_is_refused():
+    values = {'a': None}
+    with pytest.raises(ValueError, match='not a map'):
+        apply_items(values, [{'key': 'a.b', 'op': 'delete'}])
+    assert values == {'a': None}
+
+
 def test_setting_a_nested_key_still_creates_its_parents():
     values = {}
     apply_items(values, [{'key': 'a.b.c', 'value': 1}])
