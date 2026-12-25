@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import threading
 import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -11,6 +12,7 @@ import sqlalchemy
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from langbot.pkg.entity.persistence.base import Base
+from langbot.pkg.entity.persistence.metadata import WorkspaceMetadata
 from langbot.pkg.entity.persistence.user import User
 from langbot.pkg.entity.persistence.workspace import (
     Workspace,
@@ -19,6 +21,9 @@ from langbot.pkg.entity.persistence.workspace import (
     WorkspaceMembership,
     WorkspaceSource,
 )
+from langbot.pkg.persistence.databases.sqlite import SQLiteDatabaseManager
+from langbot.pkg.persistence.mgr import PersistenceManager, PersistenceMode
+from langbot.pkg.persistence.tenant_uow import CrossScopeTransactionError
 from langbot.pkg.workspace import (
     WorkspaceExecutionUnavailableError,
     WorkspaceExecutionBinding,
@@ -183,6 +188,147 @@ async def test_claim_initial_owner_reclassifies_existing_membership_as_local(wor
     assert membership.role == 'owner'
     assert membership.status == 'active'
     assert membership.source == 'local'
+
+
+@pytest.fixture
+async def local_projection(workspace_test_context):
+    service, writer = workspace_test_context
+    key = (await service.ensure_singleton_workspace()).uuid
+    # The original engine remains an independent writer on the same SQLite file.
+    path = service.ap.persistence_mgr.get_db_engine().url.database
+    service.ap.instance_config = SimpleNamespace(data={'database': {'sqlite': {'path': path}}})
+    service.ap.persistence_mgr = manager = PersistenceManager(service.ap)
+    manager.db = SQLiteDatabaseManager(service.ap)
+    await manager.db.initialize()
+    engine = manager.get_db_engine()
+    scoped_reads = []
+
+    @sqlalchemy.event.listens_for(engine.sync_engine, 'before_cursor_execute')
+    def observe(conn, cursor, statement, parameters, context, many):
+        if statement.startswith('SELECT') and 'workspace_execution_states' in statement and 'workspaces' in statement:
+            scoped_reads.append(manager.current_session() is not None)
+
+    try:
+        yield service, manager, key, writer, scoped_reads
+    finally:
+        await engine.dispose()
+
+
+async def test_local_projection_reads_live_generation_and_fence(local_projection):
+    service, manager, key, writer, reads = local_projection
+    async with manager.tenant_scope(key):
+        assert (await service.get_local_execution_binding(key)).placement_generation == 1
+        async with writer.begin() as session:
+            (await session.get(WorkspaceExecutionState, key)).active_generation = 2
+        with pytest.raises(WorkspaceGenerationMismatchError):
+            await service.get_execution_binding(key, expected_generation=1)
+    assert (await service.get_execution_binding(key)).placement_generation == 2
+    async with writer.begin() as session:
+        (await session.get(WorkspaceExecutionState, key)).write_fenced = True
+    with pytest.raises(WorkspaceExecutionUnavailableError):
+        await service.get_execution_binding(key)
+    assert reads == [False] * 4
+
+
+async def test_local_metadata_reads_observe_writes_and_the_callers_transaction(local_projection):
+    _, manager, key, writer, _ = local_projection
+    sessions = []
+
+    @sqlalchemy.event.listens_for(manager.get_db_engine().sync_engine, 'before_cursor_execute')
+    def observe(conn, cursor, statement, parameters, context, many):
+        if statement.startswith('SELECT') and 'workspace_metadata' in statement:
+            sessions.append(manager.current_session() is not None)
+
+    async with manager.tenant_scope(key):
+        assert await manager.read_workspace_metadata(key, 'setting') is None
+        async with writer.begin() as session:
+            session.add(WorkspaceMetadata(workspace_uuid=key, key='setting', value='before'))
+        assert await manager.read_workspace_metadata(key, 'setting') == 'before'
+        async with manager.tenant_uow(key) as uow:
+            await uow.session.execute(
+                sqlalchemy.update(WorkspaceMetadata)
+                .where(WorkspaceMetadata.workspace_uuid == key, WorkspaceMetadata.key == 'setting')
+                .values(value='after')
+            )
+            assert await manager.read_workspace_metadata(key, 'setting') == 'after'
+        assert await manager.read_workspace_metadata(key, 'setting') == 'after'
+
+    assert sessions == [False, False, True, False]
+
+
+async def test_local_projection_preserves_transaction_and_scope_boundaries(local_projection):
+    service, manager, key, _, reads = local_projection
+    with pytest.raises(WorkspaceExecutionUnavailableError):
+        async with manager.tenant_uow(key) as uow:
+            (await uow.session.get(WorkspaceExecutionState, key)).write_fenced = True
+            await service.get_execution_binding(key)
+    async with manager.tenant_scope('another-workspace'):
+        with pytest.raises(CrossScopeTransactionError):
+            await service.get_execution_binding(key)
+    async with manager.tenant_scope(key):
+        await asyncio.create_task(service.get_execution_binding(key))
+    manager.mode = PersistenceMode.CLOUD_RUNTIME
+    await service.get_execution_binding(key)
+    assert reads == [True] * 3
+
+
+async def test_local_projection_never_retries_a_miss_or_database_error(local_projection):
+    service, manager, key, _, reads = local_projection
+    with pytest.raises(WorkspaceNotFoundError):
+        await service.get_execution_binding('unknown-workspace')
+
+    @sqlalchemy.event.listens_for(manager.get_db_engine().sync_engine, 'before_cursor_execute')
+    def fail_query(conn, cursor, statement, parameters, context, many):
+        raise RuntimeError('failed to read workspace')
+
+    with pytest.raises(RuntimeError, match='failed to read workspace'):
+        await service.get_execution_binding(key)
+    assert reads == [False, False]
+
+
+async def test_local_projection_rechecks_admission_after_checkout(local_projection):
+    service, manager, key, _, reads = local_projection
+
+    def require_active():
+        if reads:
+            assert manager.get_db_engine().pool.checkedout() == 0
+            raise RuntimeError('expired during lookup')
+
+    service.ap.deployment_admission = SimpleNamespace(require_active=require_active)
+    with pytest.raises(RuntimeError, match='expired during lookup'):
+        await service.get_execution_binding(key)
+    assert reads == [False]
+
+
+async def test_cancel_local_projection_releases_the_reader(local_projection):
+    service, manager, key, writer, reads = local_projection
+    engine = manager.get_db_engine()
+    loop = asyncio.get_running_loop()
+    entered, release = asyncio.Event(), threading.Event()
+
+    def block_query():
+        if not release.is_set():
+            loop.call_soon_threadsafe(entered.set)
+            release.wait(10)
+        return 0
+
+    async with engine.connect() as conn:
+        driver = (await conn.get_raw_connection()).driver_connection
+        await driver.set_progress_handler(block_query, 1)
+    task = asyncio.create_task(service.get_execution_binding(key))
+    try:
+        await asyncio.wait_for(entered.wait(), 5)
+    finally:
+        task.cancel()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    assert engine.pool.checkedout() == 0
+    async with writer.begin() as session:
+        (await session.get(WorkspaceExecutionState, key)).active_generation = 2
+    assert (await service.get_execution_binding(key)).placement_generation == 2
+    assert reads == [False, False]
 
 
 @pytest.fixture

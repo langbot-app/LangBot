@@ -46,10 +46,8 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-async def main_entry(loop: asyncio.AbstractEventLoop):
+async def main_entry(loop: asyncio.AbstractEventLoop, args: argparse.Namespace):
     """Main entry point for LangBot"""
-    args = _build_parser().parse_args()
-
     if args.standalone_runtime:
         from langbot.pkg.utils import platform
 
@@ -108,6 +106,18 @@ async def main_entry(loop: asyncio.AbstractEventLoop):
     await boot.main(loop)
 
 
+def _new_event_loop() -> asyncio.AbstractEventLoop:
+    """Prefer the installed Linux loop for frequent cross-thread database wakeups."""
+    if sys.platform == 'linux':
+        try:
+            import uvloop
+        except ImportError:
+            pass
+        else:
+            return uvloop.new_event_loop()
+    return asyncio.new_event_loop()
+
+
 def main():
     """Main function to be called by console script entry point"""
     # Check Python version
@@ -127,10 +137,11 @@ def main():
 
     tiktoken_cache.ensure_offline_tiktoken_cache(paths.get_data_path('tiktoken_cache'))
 
-    loop = asyncio.new_event_loop()
+    args = _build_parser().parse_args()
+    loop = asyncio.new_event_loop() if args.command == 'migrate' else _new_event_loop()
 
     try:
-        loop.run_until_complete(main_entry(loop))
+        loop.run_until_complete(main_entry(loop, args))
     except KeyboardInterrupt:
         print('\n正在退出...')
         print('Exiting...')
