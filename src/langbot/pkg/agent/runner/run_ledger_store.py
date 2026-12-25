@@ -899,6 +899,49 @@ class RunLedgerStore:
                     return None
                 return row.status_reason or 'cancel_requested'
 
+    async def find_active_runs_for_conversation(
+        self,
+        *,
+        workspace_id: str,
+        bot_id: str | None,
+        conversation_id: str,
+        runner_id: str | None = None,
+        thread_id: str | None = None,
+        limit: int = 10,
+    ) -> list[dict[str, typing.Any]]:
+        """Return non-terminal runs for one conversation across all replicas."""
+
+        now = as_naive_utc(_utc_now())
+        stmt = sqlalchemy.select(AgentRun.run_id, AgentRun.authorization_json).where(
+            AgentRun.workspace_id == workspace_id,
+            AgentRun.conversation_id == conversation_id,
+            AgentRun.status.notin_(TERMINAL_STATUSES),
+        )
+        if bot_id is not None:
+            stmt = stmt.where(AgentRun.bot_id == bot_id)
+        if runner_id is not None:
+            stmt = stmt.where(AgentRun.runner_id == runner_id)
+        if thread_id is None:
+            stmt = stmt.where(AgentRun.thread_id.is_(None))
+        else:
+            stmt = stmt.where(AgentRun.thread_id == thread_id)
+        stmt = stmt.where(
+            sqlalchemy.or_(
+                AgentRun.execution_lease_expires_at.is_(None),
+                AgentRun.execution_lease_expires_at > now,
+            )
+        )
+        stmt = stmt.order_by(AgentRun.id.desc()).limit(max(1, int(limit)))
+        async with self._session_factory() as session:
+            rows = (await session.execute(stmt)).all()
+        return [
+            {
+                'run_id': row.run_id,
+                'authorization': _json_loads(row.authorization_json, {}) or {},
+            }
+            for row in rows
+        ]
+
     async def register_runtime(
         self,
         *,

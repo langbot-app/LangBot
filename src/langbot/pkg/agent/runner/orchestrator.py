@@ -454,6 +454,7 @@ class AgentRunOrchestrator:
             'bot_id': event.bot_id,
             'workspace_id': event.workspace_id,
             'thread_id': event.thread_id,
+            'trigger_actor': event.actor.actor_id if event.actor else None,
             'state_policy': {
                 'enable_state': binding.state_policy.enable_state,
                 'state_scopes': list(binding.state_policy.state_scopes),
@@ -490,6 +491,9 @@ class AgentRunOrchestrator:
         # owns its own chain; a run inside an ingress reuses that chain.
         trace_binding: trace_mod.TraceBinding | None = None
         run_token: typing.Any = None
+        remote_cancel_event = asyncio.Event()
+        remote_cancel_reason: list[str] = []
+        remote_cancel_watcher: asyncio.Task[None] | None = None
         # Workflow step node for this run; '' until the step scope is opened.
         node = ''
         artifact_input_ids = getattr(execution_query, '_input_artifact_ids', frozenset())
@@ -621,6 +625,63 @@ class AgentRunOrchestrator:
                         event_log_id=event_log_id,
                     )
 
+            replica_coordinator = getattr(self.ap, 'replica_coordinator', None)
+            watch_remote_cancel = bool(replica_coordinator is not None and replica_coordinator.enabled)
+
+            async def _poll_remote_cancel() -> None:
+                while not remote_cancel_event.is_set():
+                    await asyncio.sleep(1.0)
+                    if remote_cancel_event.is_set():
+                        return
+                    try:
+                        reason = await self.journal.get_cancel_reason(run_id)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as exc:
+                        self.ap.logger.warning(f'Remote cancel poll failed for run {run_id}: {exc}')
+                        continue
+                    if reason is not None:
+                        remote_cancel_reason.append(reason)
+                        remote_cancel_event.set()
+                        return
+
+            async def _finalize_cancelled(cancel_reason: str) -> None:
+                nonlocal terminal_status, terminal_reason, finalized
+                terminal_status = 'cancelled'
+                terminal_reason = cancel_reason
+                # The Host closes the stream here, so it owns the missing terminal event.
+                cancelled_result = {
+                    'type': 'run.failed',
+                    'run_id': run_id,
+                    'sequence': last_sequence + 1,
+                    'data': {
+                        'code': 'cancelled',
+                        'error': t(
+                            'Task was cancelled',
+                            locale=await get_workspace_language(self.ap, execution_context.workspace_uuid),
+                        ),
+                        'retryable': False,
+                    },
+                }
+                with persistence_write_deadline(time.monotonic() + _TERMINAL_WRITE_SECONDS, override=True):
+                    cancelled_event = await self.journal.append_run_result(
+                        result_dict=cancelled_result,
+                        run_id=run_id,
+                        sequence=None,
+                        source='host',
+                    )
+                cancelled_result['sequence'] = cancelled_event['sequence']
+                if result_observer is not None:
+                    await result_observer(cancelled_result)
+                finalized = await self._finalize_run(
+                    workspace_id=event.workspace_id,
+                    run_id=run_id,
+                    status=terminal_status,
+                    status_reason=terminal_reason,
+                    usage=terminal_usage,
+                )
+                await self.result_normalizer.normalize(cancelled_result, descriptor)
+
             async def timed_runner_results():
                 agent_id = (binding.agent_id or binding.processor_id) if binding.processor_type == 'agent' else None
                 with self.concurrency.reserve(
@@ -647,24 +708,69 @@ class AgentRunOrchestrator:
                     started = time.monotonic()
                     first_result = first_delta = perf.start()
                     try:
-                        async with contextlib.aclosing(self.invoker.invoke(descriptor, context)) as results:
-                            async for result_dict in results:
-                                if first_result:
-                                    perf.record('runner.first_result', first_result, run_id=run_id)
-                                    first_result = 0
-                                if first_delta and result_dict.get('type') == 'message.delta':
-                                    perf.record('runner.first_delta', first_delta, run_id=run_id)
-                                    first_delta = 0
-                                yield result_dict
+                        async with contextlib.aclosing(self.invoker.invoke(descriptor, context)) as stream:
+                            if not watch_remote_cancel:
+                                async for result_dict in stream:
+                                    if first_result:
+                                        perf.record('runner.first_result', first_result, run_id=run_id)
+                                        first_result = 0
+                                    if first_delta and result_dict.get('type') == 'message.delta':
+                                        perf.record('runner.first_delta', first_delta, run_id=run_id)
+                                        first_delta = 0
+                                    yield result_dict
+                            else:
+                                iterator = stream.__aiter__()
+                                while True:
+                                    next_task = asyncio.create_task(iterator.__anext__())
+                                    cancel_wait = asyncio.create_task(remote_cancel_event.wait())
+                                    try:
+                                        done, _ = await asyncio.wait(
+                                            {next_task, cancel_wait},
+                                            return_when=asyncio.FIRST_COMPLETED,
+                                        )
+                                    except asyncio.CancelledError:
+                                        next_task.cancel()
+                                        cancel_wait.cancel()
+                                        await asyncio.gather(next_task, cancel_wait, return_exceptions=True)
+                                        raise
+                                    if cancel_wait in done:
+                                        next_task.cancel()
+                                        await asyncio.gather(next_task, return_exceptions=True)
+                                        reason = remote_cancel_reason[0] if remote_cancel_reason else 'cancel_requested'
+                                        yield {'type': '__replica_cancel__', 'reason': reason}
+                                        return
+                                    cancel_wait.cancel()
+                                    with contextlib.suppress(asyncio.CancelledError):
+                                        await cancel_wait
+                                    try:
+                                        result_dict = next_task.result()
+                                    except StopAsyncIteration:
+                                        break
+                                    if first_result:
+                                        perf.record('runner.first_result', first_result, run_id=run_id)
+                                        first_result = 0
+                                    if first_delta and result_dict.get('type') == 'message.delta':
+                                        perf.record('runner.first_delta', first_delta, run_id=run_id)
+                                        first_delta = 0
+                                    yield result_dict
                     finally:
                         self.ap.logger.info(
                             f'agent_runner_timing run_id={run_id} runner={descriptor.id} '
                             f'duration_ms={(time.monotonic() - started) * 1000:.3f}'
                         )
 
+            if watch_remote_cancel:
+                remote_cancel_watcher = asyncio.create_task(
+                    _poll_remote_cancel(),
+                    name=f'replica-cancel-watch-{run_id}',
+                )
+
             with trace_mod.stage_scope() as node:
                 async with contextlib.aclosing(timed_runner_results()) as results:
                     async for result_dict in results:
+                        if result_dict.get('type') == '__replica_cancel__':
+                            await _finalize_cancelled(result_dict['reason'])
+                            break
                         result_dict = dict(result_dict)
                         sequence = result_dict.get('sequence')
                         if sequence is not None:
@@ -929,40 +1035,8 @@ class AgentRunOrchestrator:
 
                         cancel_reason = await self.journal.get_cancel_reason(run_id)
                         if cancel_reason is not None:
-                            terminal_status = 'cancelled'
-                            terminal_reason = cancel_reason
-                            # The Host closes the stream here, so it owns the missing terminal event.
-                            cancelled_result = {
-                                'type': 'run.failed',
-                                'run_id': run_id,
-                                'sequence': last_sequence + 1,
-                                'data': {
-                                    'code': 'cancelled',
-                                    'error': t(
-                                        'Task was cancelled',
-                                        locale=await get_workspace_language(self.ap, execution_context.workspace_uuid),
-                                    ),
-                                    'retryable': False,
-                                },
-                            }
-                            with persistence_write_deadline(time.monotonic() + _TERMINAL_WRITE_SECONDS, override=True):
-                                cancelled_event = await self.journal.append_run_result(
-                                    result_dict=cancelled_result,
-                                    run_id=run_id,
-                                    sequence=None,
-                                    source='host',
-                                )
-                            cancelled_result['sequence'] = cancelled_event['sequence']
-                            if result_observer is not None:
-                                await result_observer(cancelled_result)
-                            finalized = await self._finalize_run(
-                                workspace_id=event.workspace_id,
-                                run_id=run_id,
-                                status=terminal_status,
-                                status_reason=terminal_reason,
-                                usage=terminal_usage,
-                            )
-                            await self.result_normalizer.normalize(cancelled_result, descriptor)
+                            await _finalize_cancelled(cancel_reason)
+                            break
             if finalized is None:
                 terminal_status = terminal_status or 'completed'
                 finalized = await self._finalize_run(
@@ -1060,6 +1134,11 @@ class AgentRunOrchestrator:
                 ) from exc
             raise
         finally:
+            remote_cancel_event.set()
+            if remote_cancel_watcher is not None and not remote_cancel_watcher.done():
+                remote_cancel_watcher.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await remote_cancel_watcher
             record_execution(
                 self.ap,
                 execution_context,
@@ -1273,6 +1352,9 @@ class AgentRunOrchestrator:
         )
         return await self.cancel_active_from_event(event, descriptor.id, allow_other_actors, query)
 
+    def _replica_coordinator(self):
+        return getattr(self.ap, 'replica_coordinator', None)
+
     async def cancel_active_from_event(self, event, runner_id, allow_other_actors=False, query=None):
         actor = getattr(event, 'actor', None)
         actor_id = getattr(actor, 'actor_id', None)
@@ -1297,6 +1379,41 @@ class AgentRunOrchestrator:
             if other_actor_run_id is not None and query is not None:
                 query.variables['_stop_command_denied'] = True
         if target_run_id is None:
+            coordinator = self._replica_coordinator()
+            if (
+                coordinator is not None
+                and coordinator.enabled
+                and event.workspace_id
+                and event.conversation_id
+                and runner_id
+            ):
+                from .run_ledger_store import RunLedgerStore
+
+                store = RunLedgerStore(self.ap.persistence_mgr.get_db_engine())
+                candidates = await store.find_active_runs_for_conversation(
+                    workspace_id=event.workspace_id,
+                    bot_id=event.bot_id,
+                    conversation_id=event.ledger_conversation_id,
+                    runner_id=runner_id,
+                    thread_id=event.thread_id,
+                )
+                matched = None
+                other_owned = False
+                for candidate in candidates:
+                    auth = candidate.get('authorization') or {}
+                    run_actor = auth.get('trigger_actor')
+                    if allow_other_actors or (run_actor is not None and run_actor == actor_id):
+                        matched = candidate['run_id']
+                        break
+                    other_owned = True
+                if matched is not None:
+                    await store.request_cancel(
+                        run_id=matched,
+                        status_reason='cancelled by stop command',
+                    )
+                    return matched
+                if other_owned and not allow_other_actors and query is not None:
+                    query.variables['_stop_command_denied'] = True
             return None
         if not await self._session_registry.cancel_task(target_run_id, reason='stop_command'):
             return None
