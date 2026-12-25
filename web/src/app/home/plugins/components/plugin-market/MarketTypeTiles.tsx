@@ -15,7 +15,6 @@ export interface TypeTileOption {
   activeTone: string;
   /** Icon tile colours when selected. */
   activeIcon: string;
-  count?: number;
 }
 
 export interface ChipOption {
@@ -78,11 +77,6 @@ export function MarketTypeTiles({
             <span className="min-w-0 flex-1">
               <span className="flex items-baseline gap-1.5">
                 <span className="truncate text-sm font-medium">{o.label}</span>
-                {typeof o.count === 'number' && (
-                  <span className="text-xs tabular-nums text-muted-foreground">
-                    {o.count}
-                  </span>
-                )}
               </span>
               <span className="mt-0.5 block truncate text-xs text-muted-foreground">
                 {o.description}

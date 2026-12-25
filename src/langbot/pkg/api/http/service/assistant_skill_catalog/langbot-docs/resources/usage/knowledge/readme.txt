@@ -10,7 +10,7 @@ On the knowledge base page, click the `Create Knowledge Base` button:
 1. Enter a name, select **LangRAG** and leave **Enable vector search** off for full-text search.
 2. Choose a **Chunking Strategy**. Expand **Advanced Settings** to adjust chunk size and overlap. Both full-text and vector searches use these settings. By default, chunks contain up to 512 characters and overlap by up to 50 characters. Click **Save** to open your documents. These indexing settings become read-only. If an older engine asks you to initialize the base, confirm its settings.
 3. Upload a document. Once indexing finishes, you can search for keywords in the document. Chat still needs a language model.
-After initialization, open **Knowledge base settings** at the top right of the knowledge base page to adjust **Top K**, query rewriting and reranking under **Retrieval Settings**.
+Settings are grouped by basic information, knowledge engine, indexing and retrieval. The available controls depend on the engine. After initialization, open **Knowledge base settings** at the top right of the knowledge base page to adjust **Top K**, query rewriting and reranking under **Retrieval Settings**.
 If the embedding model is still required, check that both Core and the LangRAG plugin support text-only knowledge bases.
 
 ### Enabling or disabling vectors for an existing knowledge base
@@ -23,7 +23,7 @@ On single-workspace upgrades, if both the original and workspace-specific collec
 To preview a PDF in its original layout, turn the setting on and save before uploading. Changes apply only to future uploads. Turning it off keeps previously saved originals available. Legacy LangRAG bases keep their existing retrieval method.
 
 ### Troubleshooting uploads
-If LangRAG is unavailable, search for LangRAG in the Extension Market, make sure the plugin is installed and enabled in the current workspace, and refresh the knowledge base page. A parser extracts content, but the knowledge engine must still index it.
+When a knowledge engine is unavailable, a banner identifies the plugin. Install or enable it in this workspace and click **Refresh** in the banner. Uploads, editing, retrieval and engine configuration are disabled until it is available. You can still read retained originals and remove eligible failed LangRAG uploads.
 If the upload dialog reports an error, check which step failed and why. If validation fails, choose a new file. If the file is still selected, use **Retry** to submit it again. If an internal server error persists, copy the request ID and ask your administrator to look it up in the server logs.
 
 ## Reading documents
@@ -35,8 +35,9 @@ With **Keep original uploads** on, LangBot keeps each successfully imported file
 LangRAG's internal text parser recognizes UTF-8 and Unicode byte-order marks before using legacy encoding detection. This preserves punctuation and accented characters in UTF-8 files. Corrected decoding applies during ingestion, so affected documents already in an index require re-ingestion.
 
 ### Creating, editing and restoring documents
-Next to the knowledge base name, choose **+ → New document**. Enter a title and press Enter to start writing. To edit an existing document, click its text or choose **… → Edit** in the top right.
-Select text to open the floating toolbar, where you can apply bold formatting or add a link. Type `/` on a blank line to insert a heading, list or code block. To edit the Markdown directly, choose **… → Markdown source** in the top right. The editor opens in source mode when rich-text editing would change the document’s syntax.
+At the top of the document list, choose **+ (New document)**. Enter a title and save it immediately, or press Enter to start writing. If you write the body without a title, LangBot uses a default title.
+Click the document title or the filename in the toolbar to rename it. Press Enter or click elsewhere to save, or press Esc to cancel. Renaming preserves the extension and creates no new content version. To edit the body, click the text or choose **Edit** in the toolbar.
+Select text to open the floating toolbar, where you can apply bold formatting or add a link. Type `/` on a blank line to insert a heading, list or code block. To edit the Markdown directly, choose **Markdown source** in the toolbar. The editor opens in source mode when rich-text editing would change the document’s syntax.
 Click **Save** or press Ctrl+S (⌘S on macOS). The editor saves the text as Markdown and LangRAG updates the index for that document only.
 You can also correct the text extracted from an upload. After saving, full-text search and any enabled vector index use the revised text. If you kept the original PDF, you can still preview it to check your edits.
 
@@ -47,7 +48,9 @@ Keep editing enabled only in trusted chats. Anyone who can message that Agent ma
 Use the Workspace assistant to review each proposed write. External agents can use MCP or `lbctl kb document` with the permissions of their account or API key. Per-base Agent grants apply only to the built-in chat tool.
 
 ### Upload Excel and other formats
-The upload dialog lists the built-in formats and those supported by your installed document parsers. LangRAG reads PDF, DOCX, TXT, Markdown, HTML, ZIP and plain-text files such as CSV. For other files, such as Excel workbooks (`.xlsx`), first install a parser plugin that supports the format from the Extension Market. Without one, a LangRAG knowledge base reports that no parser is available and does not upload the file.
+Choose or drop files (up to 10 MB each) and click **Upload**. LangBot picks a parser for each file automatically. Only files without a match prompt you to choose or install one. For a batch, the button shows how many files are ready. You can retry failed files individually.
+Open **Parser settings** to change the selection for the batch or for individual files. The batch list only includes parsers that support all pending files. After a successful upload, this browser remembers the choice for your account, workspace and file format and reuses it when compatible.
+LangRAG reads PDF, DOCX, TXT, Markdown, HTML, ZIP and plain-text files such as CSV. For other formats such as Excel (`.xlsx`), install a parser from the marketplace section of the parser dropdown. LangBot keeps the file selected and checks compatibility after installation.
 
 ### Failed or interrupted uploads
 If a LangRAG document shows **Failed**, open its **…** menu, select **Delete**, confirm, and upload the file again. You can remove the failed entry and any partial index even when the LangRAG plugin is offline.
@@ -56,7 +59,7 @@ Current LangRAG knowledge bases publish documents only after indexing succeeds. 
 ### How agents read illustrations
 Full-text search locates passages by text or caption. A vision model can then receive nearby local images. The agent shares the budget across matching documents, up to three images per request, each limited to 1,600 pixels on the longest edge and 512 KiB. Include keywords near each figure. Text inside the image is not indexed automatically.
 The built-in parser tries to extract embedded raster images by page from new PDF uploads. It supports up to 100 pages and 32 image resources, limited to 10 MiB each and 40 MiB total. If extraction is unsupported or exceeds these limits, text parsing continues. The model receives relevant passages and available images. Scanned pages, vector graphics and external image links may be unavailable.
-Choose **… → Version history** in the top right, then select a version in the side panel to preview it. **Restore this version** creates a new version and keeps the intervening edits. Editing is available for LangRAG knowledge bases that store their passages in Core.
+Choose **Version history** in the toolbar, then select a version in the side panel to preview it. **Restore this version** creates a new version and keeps the intervening edits. Editing is available for LangRAG knowledge bases that store their passages in Core.
 
 ### Keyword expansion and follow-up reads
 If users describe a problem in different words than your documents, open **Knowledge base settings → Retrieval Settings → Query Rewriting → LLM keyword expansion** and select a rewrite model. LangRAG appends a short list of terms to the original full-text query. Hybrid search still embeds the original question. If the rewrite model is unavailable or returns no usable terms, LangRAG searches with the original question.
