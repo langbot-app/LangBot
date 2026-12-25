@@ -157,7 +157,7 @@ Les conversations gèrent le contexte sur plusieurs tours, l'appel d'outils, les
 - **Observabilité**: Historique des messages, journaux des appels aux modèles, suivi de l'usage et du taux de réussite, et alertes.
 - **Collaboration par rôles**: Espaces de travail multi-utilisateurs avec des rôles fixes (configuration, exploitation quotidienne, lecture seule) et des invitations, sans partager le mot de passe administrateur.
 - **Export des données**: Les membres autorisés peuvent exporter en CSV l'historique des messages, les journaux des appels aux modèles et les retours des utilisateurs.
-- **Open source et support**: Licence Apache 2.0, usage commercial autorisé, avec un support entreprise disponible si votre équipe en a besoin.
+- **Licence et support** : [Licence communautaire LangBot](LICENSE), basée sur Apache 2.0, usage commercial autorisé ; fournir des services à plus de 5 clients commerciaux nécessite une autorisation écrite. Un support entreprise est disponible si votre équipe en a besoin.
 
 ---
 

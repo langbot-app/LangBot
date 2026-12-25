@@ -156,7 +156,7 @@ Sohbetler çok turlu bağlamı, araç çağırmayı, görselleri ve dosyaları, 
 - **Gözlemlenebilirlik**: Mesaj geçmişi, model çağrı kayıtları, kullanım ve başarı oranı izleme ile uyarılar.
 - **Rol tabanlı iş birliği**: Sabit rollere (yapılandırma, günlük operasyonlar, salt okunur) ve üye davetlerine sahip çok kullanıcılı çalışma alanları; böylece kimsenin yönetici şifresini paylaşması gerekmez.
 - **Veri dışa aktarma**: Yetkili üyeler mesaj kayıtlarını, model çağrı kayıtlarını ve kullanıcı geri bildirimlerini CSV olarak dışa aktarabilir.
-- **Açık kaynak ve destek**: Ticari kullanıma uygun Apache 2.0 lisansıyla sunulur; ekibinizin doğrudan desteğe ihtiyacı olduğunda kurumsal destek mevcuttur.
+- **Lisans ve destek**: Apache 2.0 tabanlı [LangBot Topluluk Lisansı](LICENSE) ile sunulur ve ticari kullanıma izin verir; 5’ten fazla ticari müşteriye hizmet vermek yazılı izin gerektirir. Ekibinizin doğrudan desteğe ihtiyacı olduğunda kurumsal destek mevcuttur.
 
 ---
 
