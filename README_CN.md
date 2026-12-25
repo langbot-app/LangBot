@@ -94,7 +94,7 @@ docker compose --profile default up -d
 
 ### 更多部署方式
 
-[![Deploy on Sealos](https://cdn.jsdelivr.net/gh/labring-actions/templates@main/Deploy-on-Sealos.svg)](https://sealos.cn/products/app-store/langbot?utm_source=langbot_official&utm_medium=template_author&utm_campaign=langbot)
+[![Deploy on Sealos](https://cdn.jsdelivr.net/gh/labring-actions/templates@main/Deploy-on-Sealos.svg)](https://sealos.cn/products/app-store/langbot?utm_source=partner-langbot&utm_medium=referral&utm_campaign=202612-langbot-template&utm_content=readme-badge)
 [![Deploy on Railway](https://railway.com/button.svg)](https://railway.app/template/yRrAyL?referralCode=vogKPF)
 
 其他方式见文档：[Docker](https://langbot.app/docs/zh/deploy/langbot/docker) · [手动部署](https://langbot.app/docs/zh/deploy/langbot/manual) · [宝塔面板](https://langbot.app/docs/zh/deploy/langbot/one-click/bt) · [Kubernetes](https://langbot.app/docs/zh/deploy/langbot/kubernetes) · [飞牛 fnOS](https://langbot.app/docs/zh/deploy/langbot/one-click/fnos)
