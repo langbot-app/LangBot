@@ -39,6 +39,8 @@ When a knowledge engine is unavailable, a banner identifies the plugin. Install 
 
 If the upload dialog reports an error, check which step failed and why. If validation fails, choose a new file. If the file is still selected, use **Retry** to submit it again. If an internal server error persists, copy the request ID and ask your administrator to look it up in the server logs.
 
+If you use LangRAG’s QA index strategy, it expects a JSON array with a text question and answer in each entry. Bracketed text in those fields is preserved, and entries without a valid text question and answer are skipped. This applies when generating the index, not to previously generated entries.
+
 ## Reading documents
 
 Open an initialized LangRAG knowledge base and select a document from the list to read it. Markdown displays headings, lists, tables and code. Retained PDFs open in the browser’s PDF viewer.
