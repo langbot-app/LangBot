@@ -102,10 +102,6 @@ export default {
       label: 'Vector store',
       description: 'Write, search and delete vectors',
     },
-    knowledge_parser: {
-      label: 'Document parsers',
-      description: 'List and invoke document parsers',
-    },
     config_read: {
       label: 'Read config files',
       description: 'Read uploaded plugin config files',

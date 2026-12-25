@@ -37,7 +37,7 @@ Declared in `manifest.yaml` `spec.components`; each has a `.yaml` (metadata) and
 - `EventListener`: chat event hooks; enabled on the bot or route, not in a tool list.
 - `Command`: `/command` handlers. `Tool`: functions a model can call.
 - `Runner`: an agent runner or event processor.
-- `KnowledgeEngine`, `KnowledgeRetriever`, `Parser`: knowledge base backends, retrieval, document parsing.
+- `KnowledgeEngine`, `KnowledgeRetriever`: knowledge base backends, retrieval, document parsing.
 - `Page`: a page in the WebUI.
 - `Webhook`: a public URL for pushes from outside systems; it needs no login, so `handle()` must verify
   the caller (token, or HMAC over `request.body`). Never open ports from a plugin.

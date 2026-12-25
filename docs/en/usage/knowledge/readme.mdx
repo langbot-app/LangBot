@@ -75,13 +75,9 @@ Keep editing enabled only in trusted chats. Anyone who can message that Agent ma
 
 Use the Workspace assistant to review each proposed write. External agents can use MCP or `lbctl kb document` with the permissions of their account or API key. Per-base Agent grants apply only to the built-in chat tool.
 
-### Upload Excel and other formats
+### Supported upload formats
 
-Choose or drop files (up to 10 MB each) and click **Upload**. LangBot picks a parser for each file automatically. Only files without a match prompt you to choose or install one. For a batch, the button shows how many files are ready. You can retry failed files individually.
-
-Open **Parser settings** to change the selection for the batch or for individual files. The batch list only includes parsers that support all pending files. After a successful upload, this browser remembers the choice for your account, workspace and file format and reuses it when compatible.
-
-LangRAG reads PDF, DOCX, TXT, Markdown, HTML, ZIP and plain-text files such as CSV. For other formats such as Excel (`.xlsx`), install a parser from the marketplace section of the parser dropdown. LangBot keeps the file selected and checks compatibility after installation.
+LangRAG natively parses PDF, DOCX, TXT, Markdown, HTML/HTM, images (PNG, JPEG, WebP, GIF, BMP, TIFF), ZIP archives, and plain-text files such as CSV.
 
 ### Failed or interrupted uploads
 

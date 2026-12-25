@@ -402,10 +402,9 @@ class KnowledgeService(KnowledgeDocumentService):
         context: RequestContext | ExecutionContext,
         kb_uuid: str,
         file_id: str,
-        parser_plugin_id: str | None = None,
     ) -> int:
         """Preserve the task ID returned by the Workspace operation."""
-        task_id, _ = await self.store_file_with_identity(context, kb_uuid, file_id, parser_plugin_id)
+        task_id, _ = await self.store_file_with_identity(context, kb_uuid, file_id)
         return task_id
 
     async def store_file_with_identity(
@@ -413,7 +412,6 @@ class KnowledgeService(KnowledgeDocumentService):
         context: RequestContext | ExecutionContext,
         kb_uuid: str,
         file_id: str,
-        parser_plugin_id: str | None = None,
     ) -> tuple[int, str | None]:
         execution_context = self._execution_context(context)
         runtime_kb = await self.ap.rag_mgr.get_knowledge_base_by_uuid(execution_context, kb_uuid)
@@ -426,9 +424,9 @@ class KnowledgeService(KnowledgeDocumentService):
             PrincipalType.ACCOUNT,
             PrincipalType.API_KEY,
         }:
-            task_id, file_uuid = await runtime_kb.store_uploaded_file(context, file_id, parser_plugin_id)
+            task_id, file_uuid = await runtime_kb.store_uploaded_file(context, file_id)
         else:
-            task_id = await runtime_kb.store_file(execution_context, file_id, parser_plugin_id=parser_plugin_id)
+            task_id = await runtime_kb.store_file(execution_context, file_id)
             file_uuid = None
 
         # Update the KB's updated_at timestamp
@@ -441,9 +439,7 @@ class KnowledgeService(KnowledgeDocumentService):
 
         return task_id, file_uuid
 
-    async def store_artifact(
-        self, context: RequestContext, kb_uuid: str, artifact_id: str, parser_plugin_id: str | None = None
-    ) -> int:
+    async def store_artifact(self, context: RequestContext, kb_uuid: str, artifact_id: str) -> int:
         """Explicitly delegate an owned Artifact to this knowledge base's ingestion."""
         from ....api.authz import Permission, PermissionDeniedError, require_permission
 
@@ -459,7 +455,7 @@ class KnowledgeService(KnowledgeDocumentService):
         if runtime_kb is None:
             raise WorkspaceNotFoundError('Knowledge base not found')
         await self._check_doc_capability(context, kb_uuid, 'document upload')
-        return await runtime_kb.store_artifact(context, artifact_id, parser_plugin_id=parser_plugin_id)
+        return await runtime_kb.store_artifact(context, artifact_id)
 
     async def retrieve_knowledge_base(
         self,
@@ -757,15 +753,6 @@ class KnowledgeService(KnowledgeDocumentService):
             return []
         await self.ap.plugin_connector.require_workspace_context(context)
         return await self.ap.plugin_connector.list_knowledge_engines()
-
-    async def list_parsers(self, context: TenantContext, mime_type: str | None = None) -> list[dict]:
-        """List parsers, optionally filtered by MIME type."""
-        require_workspace_uuid(context)
-        if not self.ap.plugin_connector.is_enable_plugin:
-            return []
-        await self.ap.plugin_connector.require_workspace_context(context)
-        parsers = await self.ap.plugin_connector.list_parsers()
-        return [p for p in parsers if mime_type in p.get('supported_mime_types', [])] if mime_type else parsers
 
     async def _require_knowledge_engine(self, context: TenantContext, plugin_id: str) -> None:
         engines = await self.list_knowledge_engines(context)

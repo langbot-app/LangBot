@@ -3491,7 +3491,6 @@ const esES = {
       EventListener: 'Hook de eventos de chat',
       Command: 'Comando',
       KnowledgeEngine: 'Motor de conocimiento',
-      Parser: 'Analizador',
       Page: 'Página',
       Webhook: 'Webhook',
       Runner: 'Ejecutor',
@@ -3962,7 +3961,6 @@ const esES = {
       EventListener: 'Hook de eventos de chat',
       Command: 'Comando',
       KnowledgeEngine: 'Motor de conocimiento',
-      Parser: 'Analizador',
       Page: 'Página',
       Webhook: 'Webhook',
       Runner: 'Ejecutor',
@@ -4502,15 +4500,10 @@ const esES = {
       removeFile: 'Quitar {{name}}',
       submitted: 'Enviado',
       batchSubmitted: 'Enviados {{count}}',
-      parserSettings: 'Ajustes de análisis',
-      batchParser: 'Analizador para todos',
-      mixedParsers: 'Varios analizadores',
-      noCommonParser:
-        'Ningún analizador admite todos estos archivos. Elige uno para cada archivo.',
       batchProgress: 'Enviados {{done}} de {{total}}',
       emptyFile: 'El archivo está vacío. Elige un archivo con contenido.',
-      convertDoc:
-        'Guarda el archivo DOC como DOCX antes de subirlo o instala un analizador compatible con DOC.',
+      convertDoc: 'Guarda el archivo DOC como DOCX antes de subirlo.',
+      unsupportedFormat: 'El motor de conocimiento actual no admite este formato de archivo.',
       uploadingFile: 'Subiendo archivo...',
       fileSizeExceeded:
         'El tamaño del archivo supera el límite de 10MB. Por favor, divídelo en archivos más pequeños.',
@@ -4521,11 +4514,6 @@ const esES = {
       processing: 'Procesando',
       completed: 'Completado',
       failed: 'Fallido',
-      selectParser: 'Seleccionar analizador',
-      builtInParser: 'Proporcionado por el motor de conocimiento',
-      noParserAvailable:
-        'Ningún analizador admite este tipo de archivo. Por favor, instala un plugin de analizador que pueda manejar este formato.',
-      installParserHint: 'Buscar plugins de analizador en el Marketplace →',
       confirmUpload: 'Subir',
       cancelUpload: 'Cancelar',
     },
@@ -4544,16 +4532,6 @@ const esES = {
     knowledgeEngine: 'Motor de conocimiento',
     knowledgeEngineRequired: 'El motor de conocimiento es obligatorio',
     selectKnowledgeEngine: 'Seleccionar motor de conocimiento',
-    installedParsers: 'Analizadores instalados',
-    marketplaceParsers: 'Analizadores del mercado',
-    noInstalledParsers:
-      'No hay analizadores disponibles. Instala uno a continuación.',
-    noMarketplaceParsers: 'No hay más analizadores disponibles.',
-    parserInstallFailed:
-      'No se pudo instalar el analizador. Inténtalo de nuevo.',
-    parserNotReady:
-      'El complemento está instalado, pero su analizador aún no está listo.',
-    parserMismatch: 'El nuevo analizador no admite {{name}}.',
     engineUnavailable: 'El motor de conocimiento {{engine}} no está disponible',
     engineRecovery:
       'Instala o activa el complemento en este espacio y actualiza la página. Hasta entonces no podrás subir ni editar documentos ni realizar búsquedas.',

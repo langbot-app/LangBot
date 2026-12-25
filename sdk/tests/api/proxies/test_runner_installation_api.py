@@ -103,24 +103,6 @@ CASES = [
         {"file_key": "local-key"},
         b"hi",
     ),
-    (
-        "list_parsers",
-        (),
-        {"mime_type": "application/pdf"},
-        Action.LIST_PARSERS,
-        None,
-        {"parsers": [{"plugin_name": "P"}]},
-        [{"plugin_name": "P"}],
-    ),
-    (
-        "invoke_parser",
-        ("a", "P", "files/a.pdf", "application/pdf", "a.pdf"),
-        {},
-        Action.INVOKE_PARSER,
-        None,
-        {"text": "t", "sections": [], "metadata": {}},
-        {"text": "t", "sections": [], "metadata": {}},
-    ),
 ]
 
 

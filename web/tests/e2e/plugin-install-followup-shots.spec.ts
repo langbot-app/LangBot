@@ -7,7 +7,7 @@
  *
  *   multi   Runner + Tool + Command + KnowledgeEngine -> one link per distinct
  *           step (agents, pipelines, knowledge) and the pipeline step only once
- *   parser  Parser only -> no follow-up, the banner stays a single line
+ *   page    Page only -> no follow-up, the banner stays a single line
  *   review  a multi-component plugin still awaiting permission review -> the
  *           Review button keeps the banner, no follow-up competes with it
  *
@@ -22,7 +22,7 @@ const SHOTS = process.env.SHOT_DIR || 'test-results/followup-shots';
 
 const KINDS = {
   multi: ['Runner', 'Tool', 'Command', 'KnowledgeEngine'],
-  parser: ['Parser'],
+  page: ['Page'],
   review: ['Runner', 'Tool'],
 } as const;
 
@@ -217,9 +217,9 @@ test('rows work by keyboard on a phone-width screen', async ({ page }) => {
   await expect(page).toHaveURL(/\/home\/agents\?id=new/);
 });
 
-test('parser-only install keeps the banner a single line', async ({ page }) => {
+test('page-only install keeps the banner a single line', async ({ page }) => {
   await installLangBotApiMocks(page, { authenticated: true });
-  const dialog = await shoot(page, 'parser');
+  const dialog = await shoot(page, 'page');
   await expect(dialog.getByRole('list', { name: /Next steps/i })).toHaveCount(
     0,
   );
@@ -329,12 +329,12 @@ test.describe('chinese', () => {
       ).toHaveCount(1);
     });
 
-    test(`${locale} parser-only install has no follow-up`, async ({ page }) => {
+    test(`${locale} page-only install has no follow-up`, async ({ page }) => {
       await installLangBotApiMocks(page, {
         authenticated: true,
         language: locale,
       });
-      const dialog = await shoot(page, 'parser', locale);
+      const dialog = await shoot(page, 'page', locale);
       await expect(dialog.getByRole('list')).toHaveCount(0);
       await expect(dialog.getByRole('link')).toHaveCount(0);
     });

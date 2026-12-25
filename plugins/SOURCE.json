@@ -27,7 +27,6 @@
     "RockChinQ/DailyLimitPlugin": "misc/DailyLimitPlugin",
     "langbot-team/EssentialCommands": "misc/EssentialCommands",
     "RockChinQ/FAQManager": "misc/FAQManager",
-    "langbot-team/GeneralParsers": "misc/GeneralParsers",
     "RockChinQ/GitHubKit": "misc/GitHubKit",
     "langbot-team/GoogleSearch": "misc/GoogleSearch",
     "langbot-team/GroupChatSummary": "misc/GroupChatSummary",

@@ -12,7 +12,6 @@ A context contains data for one component invocation. Each component receives a 
 | Runner | `run(ctx)` or `handler(ctx)` | `RunnerContext` |
 | KnowledgeEngine | `ingest(context)`, `retrieve(context)` | `IngestionContext`, `RetrievalContext` |
 | KnowledgeRetriever | `retrieve(context)` | `RetrievalContext` |
-| Parser | `parse(context)` | `ParseContext` |
 | Page | `handle_api(request)` | `PageRequest` |
 
 This page covers the data and methods available through these contexts. Use `self.plugin` for models, knowledge bases, storage, and other LangBot capabilities; see [LangBot API](/en/plugin/dev/apis/common). For platform operations, see [Platform API](/en/plugin/dev/apis/platform).
@@ -359,7 +358,7 @@ Use `ctx.context.available_apis` to check whether prompt, history, event, state,
 
 During Runner execution, model, tool, knowledge-base, storage, and platform calls through `self.plugin` are automatically associated with the current run and validated against `ctx.resources`. Do not pass `run_id`. After the handler returns, do not use this context or its run-bound calls from background tasks.
 
-The following methods also work inside a run, through `self.plugin` or `ctx.api`. They are not tied to a run, so they are authorized by the installation's [plugin capabilities](/en/plugin/dev/permissions#capabilities) and are not limited by `ctx.resources`: `get_bots`, `get_bot_info`, `get_config_file`, `list_plugins_manifest`, `list_commands`, `vector_upsert`, `vector_search`, `vector_delete`, `vector_list`, `get_knowledge_file_stream`, `list_parsers` and `invoke_parser`. `send_message` inside a run also accepts `timeout`, capped by the run deadline; without it the default is 180 seconds. Requires `langbot-plugin` 0.7.31 or later; earlier versions raise `AttributeError` for these methods inside a run.
+The following methods also work inside a run, through `self.plugin` or `ctx.api`. They are not tied to a run, so they are authorized by the installation's [plugin capabilities](/en/plugin/dev/permissions#capabilities) and are not limited by `ctx.resources`: `get_bots`, `get_bot_info`, `get_config_file`, `list_plugins_manifest`, `list_commands`, `vector_upsert`, `vector_search`, `vector_delete`, `vector_list`, `get_knowledge_file_stream`. `send_message` inside a run also accepts `timeout`, capped by the run deadline; without it the default is 180 seconds. Requires `langbot-plugin` 0.7.31 or later; earlier versions raise `AttributeError` for these methods inside a run.
 
 `ctx.api` is the lower-level run-scoped proxy. Normal component code should prefer the `ctx` methods listed on this page and use `self.plugin` for LangBot APIs. It also has three synchronous methods, `ctx.api.get_allowed_models()`, `ctx.api.get_allowed_tools()` and `ctx.api.get_allowed_knowledge_bases()`, which return copies of the resources granted to this run, the same as `ctx.resources.models`, `ctx.resources.tools` and `ctx.resources.knowledge_bases`.
 
@@ -372,7 +371,6 @@ The following components receive task input rather than an EventListener or Runn
 | `KnowledgeEngine.ingest(context: IngestionContext)` | File, target knowledge base, creation settings, and parse result | [KnowledgeEngine](/en/plugin/dev/components/knowledge-engine#document-ingestion) |
 | `KnowledgeEngine.retrieve(context: RetrievalContext)` | Query, target knowledge base, retrieval settings, and filters | [KnowledgeEngine](/en/plugin/dev/components/knowledge-engine#knowledge-retrieval) |
 | `KnowledgeRetriever.retrieve(context: RetrievalContext)` | Query and external knowledge-base settings | [KnowledgeRetriever](/en/plugin/dev/components/knowledge-retriever#retrieval-context) |
-| `Parser.parse(context: ParseContext)` | File content, filename, MIME type, and metadata | [Parser](/en/plugin/dev/components/parser#parse-method) |
 | `Page.handle_api(request: PageRequest)` | Endpoint, HTTP method, body, and headers | [Page](/en/plugin/dev/components/page#pagerequest-fields) |
 
 ## ACP daemon file replies

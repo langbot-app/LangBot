@@ -244,7 +244,7 @@ def live_profile(
         'coverage_suite': 'live',
         'database_backend': 'sqlite',
         'smoke': {
-            'required_plugins': ['langbot-team/LocalAgent', 'langbot-team/LangRAG', 'langbot-team/GeneralParsers']
+            'required_plugins': ['langbot-team/LocalAgent', 'langbot-team/LangRAG']
         },
         'live': live_meta,
         'cases': cases,
@@ -464,8 +464,6 @@ def run_live_semantic_embedding(suite, config: LiveEmbeddingConfig, row: dict) -
                             owned_kb['uuid'],
                             '--file',
                             str(doc_path),
-                            '--parser-plugin-id',
-                            'langbot-team/GeneralParsers',
                             '--wait',
                         ]
                     )

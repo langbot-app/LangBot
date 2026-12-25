@@ -18,15 +18,15 @@ langs = {
 
 def translate_text(text, target_lang):
     if not text.strip(): return text
-    
+
     gt = GoogleTranslator(source='auto', target=target_lang)
-    
+
     lines = text.split('\n')
     translated_lines = []
-    
+
     in_code_block = False
     buffer = []
-    
+
     def flush_buffer():
         if not buffer: return
         t = '\n'.join(buffer)
@@ -42,27 +42,27 @@ def translate_text(text, target_lang):
         else:
             translated_lines.append(t)
         buffer.clear()
-        
+
     for line in lines:
         if line.strip().startswith('```'):
             flush_buffer()
             in_code_block = not in_code_block
             translated_lines.append(line)
             continue
-            
+
         if in_code_block:
             translated_lines.append(line)
             continue
-            
+
         if line.strip().startswith('http') or (not any(c.isalpha() for c in line) and len(line) < 10):
             flush_buffer()
             translated_lines.append(line)
             continue
-            
+
         buffer.append(line)
         if len(buffer) >= 10:
             flush_buffer()
-            
+
     flush_buffer()
     return '\n'.join(translated_lines)
 
@@ -72,10 +72,10 @@ def bump_version(ver):
     return '.'.join(parts)
 
 plugins = [
-    "AgenticRAG", "AIImagePlugin", "AutoTranslate", "DifyDatasetsConnector", 
-    "EssentialCommands", "FastGPTConnector", "GeneralParsers", "GoogleSearch", 
-    "GroupChatSummary", "HelloPlugin", "KeywordAlert", "LangRAG", "LongTermMemory", 
-    "QWeather", "RAGFlowConnector", "ScheNotify", "SysStatPlugin", "TavilySearch", 
+    "AgenticRAG", "AIImagePlugin", "AutoTranslate", "DifyDatasetsConnector",
+    "EssentialCommands", "FastGPTConnector", "GoogleSearch",
+    "GroupChatSummary", "HelloPlugin", "KeywordAlert", "LangRAG", "LongTermMemory",
+    "QWeather", "RAGFlowConnector", "ScheNotify", "SysStatPlugin", "TavilySearch",
     "URLSummary", "WebSearch"
 ]
 
@@ -99,40 +99,40 @@ with ThreadPoolExecutor(max_workers=10) as executor:
         manifest_path = os.path.join(plugin, "manifest.yaml")
         if not os.path.exists(manifest_path):
             continue
-            
+
         with open(manifest_path, 'r', encoding='utf-8') as f:
             data = yaml.load(f)
-            
+
         en_desc = data['metadata'].get('description', {}).get('en_US', '')
         en_label = data['metadata'].get('label', {}).get('en_US', '')
-        
+
         old_v = str(data['metadata'].get('version', '0.1.0'))
         data['metadata']['version'] = bump_version(old_v)
-        
+
         for l_key, l_code in langs.items():
             if l_key not in data['metadata'].get('description', {}):
                 if 'description' not in data['metadata']:
                     data['metadata']['description'] = {}
                 if en_desc:
                     data['metadata']['description'][l_key] = translate_text(en_desc, l_code)
-                    
+
             if l_key not in data['metadata'].get('label', {}):
                 if 'label' not in data['metadata']:
                     data['metadata']['label'] = {}
                 if en_label:
                     data['metadata']['label'][l_key] = en_label
-                    
+
         with open(manifest_path, 'w', encoding='utf-8') as f:
             yaml.dump(data, f)
-            
+
         readme_base = os.path.join(plugin, "README.md")
         readme_dir = os.path.join(plugin, "readme")
         os.makedirs(readme_dir, exist_ok=True)
-        
+
         if os.path.exists(readme_base):
             with open(readme_base, 'r', encoding='utf-8') as f:
                 readme_text = f.read()
-                
+
             for l_key, l_code in langs.items():
                 executor.submit(translate_file, plugin, l_key, l_code, readme_text)
 

@@ -24,7 +24,7 @@ Declare components in `manifest.yaml` `spec.components`; each component has a `.
 - `EventListener`: Chat event hooks (聊天事件钩子). Enable the plugin on the bot or route, not in the Chat tool list. See [message lifecycle](references/sdk-pitfalls.md#chat-event-hooks) for command ordering and streaming limitations.
 - `Command`: `/command` handlers. `Tool`: LLM function-call tools.
 - `Runner`: an Agent runner/event processor (see LocalAgent and other `plugins/Runner/*`).
-- `KnowledgeEngine`, `KnowledgeRetriever`, `Parser`: RAG backends, retrieval and document parsing.
+- `KnowledgeEngine`, `KnowledgeRetriever`: RAG backends, retrieval and document parsing.
 - `Page`: plugin-provided WebUI pages.
 - `Webhook`: a public HTTP URL for pushes from external systems, for example to message users proactively. The URL needs no login, so `handle()` must verify the caller (token or HMAC over `request.body`). Do not open ports from a plugin or use `page-api` for this. See `components/webhook.mdx`; `references/testing.md` covers calling it locally.
 

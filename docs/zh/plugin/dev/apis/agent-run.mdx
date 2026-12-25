@@ -12,7 +12,6 @@ title: "上下文 API"
 | 运行器 | `run(ctx)` 或 `handler(ctx)` | `RunnerContext` |
 | KnowledgeEngine | `ingest(context)`、`retrieve(context)` | `IngestionContext`、`RetrievalContext` |
 | KnowledgeRetriever | `retrieve(context)` | `RetrievalContext` |
-| Parser | `parse(context)` | `ParseContext` |
 | Page | `handle_api(request)` | `PageRequest` |
 
 本页只介绍上下文中的数据和方法。模型、知识库、存储等 LangBot 能力统一通过 `self.plugin` 调用，见 [LangBot API](/zh/plugin/dev/apis/common)；平台操作见[平台 API](/zh/plugin/dev/apis/platform)。
@@ -361,7 +360,7 @@ Runner 可以从自己的执行目录回传文件，无需申请 Box。先检查
 
 运行器执行期间，通过 `self.plugin` 发起的模型、工具、知识库、存储和平台调用会自动关联当前运行，并按 `ctx.resources` 再次校验，无需传入 `run_id`。处理函数结束后，不要继续在后台任务中使用本次上下文或这些运行关联调用。
 
-以下方法在运行中同样可以通过 `self.plugin` 或 `ctx.api` 调用，但它们不针对某次运行，因此按安装获得的[插件能力](/zh/plugin/dev/permissions#插件能力)授权，不受 `ctx.resources` 限制：`get_bots`、`get_bot_info`、`get_config_file`、`list_plugins_manifest`、`list_commands`、`vector_upsert`、`vector_search`、`vector_delete`、`vector_list`、`get_knowledge_file_stream`、`list_parsers` 和 `invoke_parser`。在运行中调用 `send_message` 也可以传 `timeout`，但不会超过本次运行的截止时间；不传时默认 180 秒。需要 `langbot-plugin` 0.7.31 及以上，更早的版本在运行中调用这些方法会报 `AttributeError`。
+以下方法在运行中同样可以通过 `self.plugin` 或 `ctx.api` 调用，但它们不针对某次运行，因此按安装获得的[插件能力](/zh/plugin/dev/permissions#插件能力)授权，不受 `ctx.resources` 限制：`get_bots`、`get_bot_info`、`get_config_file`、`list_plugins_manifest`、`list_commands`、`vector_upsert`、`vector_search`、`vector_delete`、`vector_list`、`get_knowledge_file_stream`。在运行中调用 `send_message` 也可以传 `timeout`，但不会超过本次运行的截止时间；不传时默认 180 秒。需要 `langbot-plugin` 0.7.31 及以上，更早的版本在运行中调用这些方法会报 `AttributeError`。
 
 `ctx.api` 是底层的运行级代理。普通组件代码应优先使用本页列出的 `ctx` 方法，并通过 `self.plugin` 调用 LangBot API。它额外提供三个同步方法 `ctx.api.get_allowed_models()`、`ctx.api.get_allowed_tools()` 和 `ctx.api.get_allowed_knowledge_bases()`，返回本次运行被授权的资源列表副本，内容与 `ctx.resources.models`、`ctx.resources.tools`、`ctx.resources.knowledge_bases` 相同。
 
@@ -374,7 +373,6 @@ Runner 可以从自己的执行目录回传文件，无需申请 Box。先检查
 | `KnowledgeEngine.ingest(context: IngestionContext)` | 文件、目标知识库、创建配置和解析结果 | [KnowledgeEngine](/zh/plugin/dev/components/knowledge-engine#文档摄取) |
 | `KnowledgeEngine.retrieve(context: RetrievalContext)` | 查询、目标知识库、检索配置和过滤条件 | [KnowledgeEngine](/zh/plugin/dev/components/knowledge-engine#知识检索) |
 | `KnowledgeRetriever.retrieve(context: RetrievalContext)` | 查询和外部知识库配置 | [KnowledgeRetriever](/zh/plugin/dev/components/knowledge-retriever#检索上下文) |
-| `Parser.parse(context: ParseContext)` | 文件内容、文件名、MIME 类型和元数据 | [Parser](/zh/plugin/dev/components/parser#解析方法) |
 | `Page.handle_api(request: PageRequest)` | 接口路径、HTTP 方法、请求体和请求头 | [Page](/zh/plugin/dev/components/page#pagerequest-字段) |
 
 ## ACP daemon 文件回复

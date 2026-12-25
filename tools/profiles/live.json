@@ -5,8 +5,7 @@
   "smoke": {
     "required_plugins": [
       "langbot-team/LocalAgent",
-      "langbot-team/LangRAG",
-      "langbot-team/GeneralParsers"
+      "langbot-team/LangRAG"
     ]
   },
   "live": {

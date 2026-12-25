@@ -145,6 +145,8 @@ class ProbeTool(Tool):
             with open(marker, "a", encoding="utf-8") as handle:
                 handle.write(f"component-init:{os.getpid()}:{id(self)}\\n")
     async def call(self, params, session, query_id):
+        if params and "read_file_key" in params:
+            return (await self.plugin.plugin_runtime_handler.read_local_file(params["read_file_key"])).decode()
         marker = os.environ.get("SHARED_PROBE_MARKER")
         if marker:
             with open(marker, "a", encoding="utf-8") as handle:
@@ -311,8 +313,13 @@ class ProbeTool(Tool):
         denied = await _send(
             shared,
             106,
-            RuntimeToPluginAction.PARSE_DOCUMENT.value,
-            {"context": {"file_key": "private.bin"}},
+            RuntimeToPluginAction.CALL_TOOL.value,
+            {
+                "tool_name": "probe",
+                "tool_parameters": {"read_file_key": "private.bin"},
+                "session": call_payload["session"],
+                "query_id": 2,
+            },
             binding_b,
         )
         assert denied["code"] == 1

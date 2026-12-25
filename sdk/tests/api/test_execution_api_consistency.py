@@ -24,7 +24,7 @@ def _load_catalog() -> list[dict]:
 
 def test_catalog_has_all_operations():
     catalog = _load_catalog()
-    assert len(catalog) == 85
+    assert len(catalog) == 83
     assert {"execution.request_interaction", "execution.read_knowledge_base"} <= {
         item["id"] for item in catalog
     }

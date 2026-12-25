@@ -534,25 +534,6 @@ EXECUTION_OPERATIONS = (
         side_effect=True,
     ),
     ExecutionOperation(
-        'list_parsers',
-        _input('ExecutionParsersInput', mime_type=(str | None, None)),
-        _output('ExecutionParsersOutput', parsers=(list[JsonValue], ...)),
-    ),
-    ExecutionOperation(
-        'invoke_parser',
-        _input(
-            'ExecutionParserInput',
-            plugin_author=(Text, ...),
-            plugin_name=(Text, ...),
-            storage_path=(Text, ...),
-            filename=(str, ''),
-            mime_type=(str, 'application/octet-stream'),
-            metadata=(Object, {}),
-        ),
-        JSONOutput,
-        side_effect=True,
-    ),
-    ExecutionOperation(
         'list_knowledge_bases', Empty, _output('ExecutionKnowledgeBasesOutput', knowledge_bases=(list[JsonValue], ...))
     ),
     ExecutionOperation('retrieve_knowledge', Retrieval, ResultsOutput, 'plugin_or_run'),

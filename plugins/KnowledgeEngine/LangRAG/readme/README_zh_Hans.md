@@ -6,7 +6,7 @@ LangRAG 是 LangBot 的知识引擎插件。使用支持纯全文检索的 Core 
 
 ## 功能特性
 
-- **外部 Parser 集成**：优先使用 GeneralParsers 等 Parser 插件提供的预解析内容，包括结构化 `sections` 和文档 `metadata`
+- **内置结构化文档解析**：原生支持 PDF（独立 PyMuPDF 进程、表格转 Markdown、重复页眉页脚过滤）、DOCX、HTML/HTM、Markdown、TXT 及图片解析，并支持可选 Vision OCR
 - **内置解析兜底**：未配置外部 Parser 时，可回退到插件内置解析器
 - **多种索引策略**：支持平面分块、父子分块、LLM 生成问答对
 - **灵活检索方式**：支持向量检索、全文检索和混合检索
@@ -41,7 +41,7 @@ LangRAG 是 LangBot 的知识引擎插件。使用支持纯全文检索的 Core 
 LangRAG 会优先使用 LangBot Host 提供的 Parser 输出：
 
 1. LangBot 读取上传文件。
-2. GeneralParsers 等 Parser 插件提取 `text`、`sections` 和 `metadata`。
+2. LangRAG 内置解析器直接提取 `text`、结构化 `sections` 和 `metadata`（可选调用视觉模型完成扫描 PDF 与图片 OCR）。
 3. LangRAG 直接消费结构化解析结果。
 4. 如果没有 Parser 输出，LangRAG 回退到内置解析器。
 5. 按所选索引策略构建 chunks 或 Q&A 对。
@@ -95,17 +95,9 @@ LangRAG 会优先使用 LangBot Host 提供的 Parser 输出：
 
 查询改写会增加 LLM 调用成本，建议在召回不足、用户问题表达不稳定或知识库内容较复杂时开启。
 
-## 与 GeneralParsers 搭配使用
+## 内置文档解析与视觉 OCR
 
-GeneralParsers 是当前推荐与 LangRAG 搭配使用的 Parser 插件，因为它可以提供：
-
-- 更干净的 PDF 文本提取
-- 结构化 sections
-- 保留表格结构的文本
-- 文档级 metadata
-- 可选的视觉模型 OCR 和图片描述
-
-LangRAG 在摄入时会直接使用这些 Parser 输出。相比仅使用内置 fallback parser，这通常能得到更好的 chunk 结构、更准确的检索结果和更清晰的引用上下文。
+LangRAG 原生内置 PDF、DOCX、HTML/HTM、Markdown、纯文本与常见图片格式（`png`、`jpg`、`jpeg`、`webp`、`gif`、`bmp`、`tif`、`tiff`）的结构化解析能力，支持表格提取、重复页眉页脚过滤以及可选的视觉模型 OCR（通过知识库配置中的 `enable_vision` 与 `vision_llm_model_uuid` 开启）。
 
 ## 可观测性页面
 
@@ -151,7 +143,7 @@ python3 -m benchmarks.run
 
 Benchmark 数据集、实验配置、确定性本地适配器和指标代码位于 `benchmarks/`。运行结果会写入 `benchmarks/runs/` 下可追踪的 `results.json` 文件。
 
-可以使用本仓库的 `misc/GeneralParsers` 对 Parser 集成效果做 benchmark：
+可以使用内置解析器基准配置运行 benchmark：
 
 ```bash
 python3 -m benchmarks.run \

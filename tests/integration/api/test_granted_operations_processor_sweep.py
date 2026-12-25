@@ -161,7 +161,6 @@ def sweep_app(monkeypatch):
     ap.knowledge_service.list_knowledge_engines = AsyncMock(return_value=[])
     ap.knowledge_service.get_engine_creation_schema = AsyncMock(return_value={})
     ap.knowledge_service.get_engine_retrieval_schema = AsyncMock(return_value={})
-    ap.knowledge_service.list_parsers = AsyncMock(return_value=[])
     ap.knowledge_service.create_knowledge_base = AsyncMock(return_value='kb-1')
     ap.knowledge_service.update_knowledge_base = AsyncMock(return_value=None)
     ap.knowledge_service.delete_knowledge_base = AsyncMock(return_value=None)
@@ -337,7 +336,7 @@ async def test_processor_sweep_all_in_scope_read_operations(sweep_app):
         and not spec.side_effect
         and (spec.principals is None or PrincipalType.PROCESSOR in spec.principals)
     ]
-    assert len(read_op_ids) == 114
+    assert len(read_op_ids) == 113
 
     proc_ctx = await build_processor_request_context(
         sweep_app,

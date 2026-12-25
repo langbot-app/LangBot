@@ -103,7 +103,6 @@ spec:
 | `storage.workspace` | `get/set/delete_workspace_storage`、`get_workspace_storage_keys` | `resource.manage` | 全プラグイン共有ストレージの読み書き | プラグイン専用 |
 | `knowledge.read` | `list_knowledge_bases`、`retrieve_knowledge`、`read_knowledge_base`、`get_knowledge_file_stream` | `resource.view` | ナレッジベースの読み取り | `knowledge.base.list`, `knowledge.base.retrieve` と同等 |
 | `knowledge.vector` | `vector_upsert`、`vector_search`、`vector_delete`、`vector_list` | `resource.manage` | ベクトルストアへの書き込み | プラグイン専用 |
-| `knowledge.parser` | `list_parsers`、`invoke_parser` | `runtime.operate` | ドキュメントパーサーの実行 | プラグイン専用 |
 | `config.read` | `get_config_file` | `resource.view` | アップロードされた設定ファイルの読み取り | プラグイン専用 |
 | `plugin_tools` | プラグインのツールに対する `list_tools`、`get_tool_detail`、`call_tool` | `runtime.operate` | 他のプラグインのツールを実行 | プラグイン専用 |
 | `mcp` | MCP ツールに対する `call_tool` | `runtime.operate` | **危険**：MCP ツールを実行 | プラグイン専用 |

@@ -3,41 +3,35 @@ from __future__ import annotations
 import asyncio
 import codecs
 import re
-from typing import Callable, Any
+from typing import Any, Callable
 
 import chardet
 
+_TABLE_NEWLINE_RE = re.compile(r'[\r\n]+')
+_LATIN_WORD_RE = re.compile(r'[A-Za-z0-9_]+')
+_CJK_CHAR_RE = re.compile(r'[\u4e00-\u9fff\u3400-\u4dbf\u3040-\u30ff\uac00-\ud7af]')
 _PAGE_MARKER_RE = re.compile(r'<!-- PAGE:\d+ -->\n?')
-_TABLE_NEWLINE_RE = re.compile(r'\s*[\r\n]+\s*')
-_LATIN_WORD_RE = re.compile(r"[A-Za-z0-9]+(?:[-'][A-Za-z0-9]+)*")
-_CJK_CHAR_RE = re.compile(
-    r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"
-    r"\U00020000-\U0002a6df\U0002a700-\U0002b73f"
-    r"\U0002b740-\U0002b81f\U0002b820-\U0002ceaf]"
-)
 
 
-def decode_text(file_bytes: bytes) -> str:
-    """Decode bytes to text with BOM-aware, conservative encoding detection."""
+def decode_text(file_bytes: bytes, *, detect_encoding: Callable[[bytes], dict[str, Any]] | None = None) -> str:
+    """Prefer Unicode signatures and valid UTF-8 over encoding guesses, with CJK fallbacks."""
+    if not file_bytes:
+        return ''
+    # UTF-32 LE shares its first two BOM bytes with UTF-16 LE.
     if file_bytes.startswith((codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE)):
-        try:
-            return file_bytes.decode('utf-32')
-        except UnicodeDecodeError:
-            pass
-    elif file_bytes.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
-        try:
-            return file_bytes.decode('utf-16')
-        except UnicodeDecodeError:
-            pass
+        return file_bytes.decode('utf-32', errors='ignore')
+    if file_bytes.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return file_bytes.decode('utf-16', errors='ignore')
 
+    # Unmarked UTF-16/32 ASCII text can also be valid UTF-8 containing NULs.
     if file_bytes.startswith(codecs.BOM_UTF8) or b'\x00' not in file_bytes:
-        for encoding in ('utf-8-sig', 'utf-8'):
-            try:
-                return file_bytes.decode(encoding)
-            except UnicodeDecodeError:
-                pass
+        try:
+            return file_bytes.decode('utf-8-sig')
+        except UnicodeDecodeError:
+            pass
 
-    detected = chardet.detect(file_bytes)
+    detector = detect_encoding or chardet.detect
+    detected = detector(file_bytes) or {}
     detected_encoding = detected.get('encoding')
     confidence = detected.get('confidence') or 0
     if detected_encoding and confidence >= 0.6:

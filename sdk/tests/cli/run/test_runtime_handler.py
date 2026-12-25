@@ -11,7 +11,6 @@ from langbot_plugin.api.definition.components.knowledge_engine.engine import (
     KnowledgeEngine,
 )
 from langbot_plugin.api.definition.components.page import Page, PageRequest
-from langbot_plugin.api.definition.components.parser.parser import Parser
 from langbot_plugin.api.definition.components.webhook import (
     Webhook,
     WebhookRequest,
@@ -25,7 +24,6 @@ from langbot_plugin.api.entities.builtin.rag.context import (
 from langbot_plugin.api.entities.builtin.rag.enums import DocumentStatus
 from langbot_plugin.api.entities.builtin.rag.models import (
     IngestionResult,
-    ParseResult,
 )
 from langbot_plugin.api.entities.builtin.provider.message import ContentElement
 import langbot_plugin.cli.run.handler as runtime_handler_module
@@ -169,14 +167,6 @@ class FakeKnowledgeEngine(KnowledgeEngine):
 
     async def on_knowledge_base_delete(self, kb_id: str) -> None:
         self.deleted.append((kb_id, None))
-
-
-class FakeParser(Parser):
-    async def parse(self, context):
-        return ParseResult(
-            text=context.file_content.decode() or context.filename,
-            metadata={"mime_type": context.mime_type},
-        )
 
 
 def _handler():
@@ -744,74 +734,6 @@ async def test_plugin_runtime_handler_knowledge_engine_reports_missing_states():
 
     assert uninitialized["code"] == 1
     assert uninitialized["message"] == "KnowledgeEngine component is not initialized"
-
-
-async def test_plugin_runtime_handler_parser_actions_succeed(tmp_path, monkeypatch):
-    handler, _initialized = _handler()
-    handler.plugin_container.components = [
-        FakeComponentContainer(Parser.__kind__, "pdf", FakeParser())
-    ]
-    read_keys = []
-    deleted_keys = []
-
-    async def fake_read_local_file(file_key):
-        read_keys.append(file_key)
-        return b"parsed bytes"
-
-    async def fake_delete_local_file(file_key):
-        deleted_keys.append(file_key)
-
-    monkeypatch.setattr(handler, "read_local_file", fake_read_local_file)
-    monkeypatch.setattr(handler, "delete_local_file", fake_delete_local_file)
-
-    async with ProtocolSession(handler) as session:
-        response = await session.request(
-            RuntimeToPluginAction.PARSE_DOCUMENT.value,
-            {
-                "context": {
-                    "file_key": "file-key",
-                    "mime_type": "application/pdf",
-                    "filename": "a.pdf",
-                    "metadata": {"page": 1},
-                }
-            },
-        )
-
-    assert response["data"] == {
-        "text": "parsed bytes",
-        "sections": [],
-        "metadata": {"mime_type": "application/pdf"},
-    }
-    assert read_keys == ["file-key"]
-    assert deleted_keys == ["file-key"]
-
-
-async def test_plugin_runtime_handler_parser_reports_missing_states():
-    handler, _initialized = _handler()
-
-    async with ProtocolSession(handler) as session:
-        missing = await session.request(
-            RuntimeToPluginAction.PARSE_DOCUMENT.value,
-            {"context": {"filename": "a.pdf"}},
-            seq_id=1,
-        )
-
-    assert missing["code"] == 1
-    assert missing["message"] == "Parser component not found in this plugin"
-
-    handler, _initialized = _handler()
-    handler.plugin_container.components = [
-        FakeComponentContainer(Parser.__kind__, "pdf", NoneComponent())
-    ]
-    async with ProtocolSession(handler) as session:
-        uninitialized = await session.request(
-            RuntimeToPluginAction.PARSE_DOCUMENT.value,
-            {"context": {"filename": "a.pdf"}},
-            seq_id=2,
-        )
-
-    assert uninitialized["code"] == 1
-    assert uninitialized["message"] == "Parser component is not initialized"
 
 
 async def test_plugin_runtime_handler_shutdown_schedules_callback():

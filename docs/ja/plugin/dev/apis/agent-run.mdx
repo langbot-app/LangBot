@@ -12,7 +12,6 @@ title: "コンテキスト API"
 | Runner | `run(ctx)` または `handler(ctx)` | `RunnerContext` |
 | KnowledgeEngine | `ingest(context)`、`retrieve(context)` | `IngestionContext`、`RetrievalContext` |
 | KnowledgeRetriever | `retrieve(context)` | `RetrievalContext` |
-| Parser | `parse(context)` | `ParseContext` |
 | Page | `handle_api(request)` | `PageRequest` |
 
 このページでは、コンテキストのデータとメソッドのみを説明します。モデル、ナレッジベース、ストレージなどの LangBot 機能には `self.plugin` を使用します。詳細は [LangBot API](/ja/plugin/dev/apis/common) を参照してください。プラットフォーム操作は[プラットフォーム API](/ja/plugin/dev/apis/platform)に記載しています。
@@ -359,7 +358,7 @@ Runner は自身の実行ディレクトリで生成したファイルを、Box 
 
 Runner の実行中に `self.plugin` から呼び出すモデル、ツール、ナレッジベース、ストレージ、プラットフォーム API は、自動的に現在の実行へ関連付けられ、`ctx.resources` に基づいて再検証されます。`run_id` を渡す必要はありません。ハンドラー終了後にバックグラウンドタスクからこのコンテキストや実行に紐づく呼び出しを使用しないでください。
 
-次のメソッドも実行中に `self.plugin` または `ctx.api` から呼び出せます。これらは特定の実行に紐づかないため、インストールに付与された[プラグインの機能](/ja/plugin/dev/permissions#機能)で認可され、`ctx.resources` の制限は受けません：`get_bots`、`get_bot_info`、`get_config_file`、`list_plugins_manifest`、`list_commands`、`vector_upsert`、`vector_search`、`vector_delete`、`vector_list`、`get_knowledge_file_stream`、`list_parsers`、`invoke_parser`。実行中の `send_message` も `timeout` を受け付けますが、実行の期限を超えることはありません。省略時の既定は 180 秒です。`langbot-plugin` 0.7.31 以降が必要です。それ以前のバージョンでは、実行中にこれらのメソッドを呼ぶと `AttributeError` になります。
+次のメソッドも実行中に `self.plugin` または `ctx.api` から呼び出せます。これらは特定の実行に紐づかないため、インストールに付与された[プラグインの機能](/ja/plugin/dev/permissions#機能)で認可され、`ctx.resources` の制限は受けません：`get_bots`、`get_bot_info`、`get_config_file`、`list_plugins_manifest`、`list_commands`、`vector_upsert`、`vector_search`、`vector_delete`、`vector_list`、`get_knowledge_file_stream`。実行中の `send_message` も `timeout` を受け付けますが、実行の期限を超えることはありません。省略時の既定は 180 秒です。`langbot-plugin` 0.7.31 以降が必要です。それ以前のバージョンでは、実行中にこれらのメソッドを呼ぶと `AttributeError` になります。
 
 `ctx.api` は低レベルの実行スコーププロキシです。通常のコンポーネントコードでは、このページに記載した `ctx` メソッドと、LangBot API 用の `self.plugin` を使用してください。このほか同期メソッド `ctx.api.get_allowed_models()`、`ctx.api.get_allowed_tools()`、`ctx.api.get_allowed_knowledge_bases()` があり、この実行に許可されたリソースのコピーを返します。内容は `ctx.resources.models`、`ctx.resources.tools`、`ctx.resources.knowledge_bases` と同じです。
 
@@ -372,7 +371,6 @@ Runner の実行中に `self.plugin` から呼び出すモデル、ツール、�
 | `KnowledgeEngine.ingest(context: IngestionContext)` | ファイル、対象ナレッジベース、作成設定、解析結果 | [KnowledgeEngine](/ja/plugin/dev/components/knowledge-engine#ドキュメントの取り込み) |
 | `KnowledgeEngine.retrieve(context: RetrievalContext)` | クエリ、対象ナレッジベース、検索設定、フィルター | [KnowledgeEngine](/ja/plugin/dev/components/knowledge-engine#ナレッジ検索) |
 | `KnowledgeRetriever.retrieve(context: RetrievalContext)` | クエリと外部ナレッジベース設定 | [KnowledgeRetriever](/ja/plugin/dev/components/knowledge-retriever#検索コンテキスト) |
-| `Parser.parse(context: ParseContext)` | ファイル内容、ファイル名、MIME タイプ、メタデータ | [Parser](/ja/plugin/dev/components/parser#解析メソッド) |
 | `Page.handle_api(request: PageRequest)` | エンドポイント、HTTP メソッド、本文、ヘッダー | [Page](/ja/plugin/dev/components/page#pagerequestフィールド) |
 
 ## ACP daemon のファイル返信

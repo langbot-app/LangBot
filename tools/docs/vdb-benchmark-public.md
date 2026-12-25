@@ -1,7 +1,7 @@
 # LangBot retrieval benchmark with public BEIR SciFact
 
 This suite uploads published scientific abstracts via Core's Artifact API and
-indexes them through GeneralParsers and LangRAG. Test claims go through Core's
+indexes them through LangRAG. Test claims go through Core's
 real knowledge retrieval API and persistent local Chroma. Real local CPU
 embeddings use all-MiniLM-L6-v2 ONNX (384 dimensions, input cap of 256 word
 pieces, attention-mask mean pooling and L2 normalization). The embedding
@@ -34,7 +34,7 @@ mkdir -p "$QA_ROOT/wheels"
 grep -h -v '^langbot-plugin[<>=~!]' \
   plugins/Runner/LocalAgent/requirements.txt \
   plugins/KnowledgeEngine/LangRAG/requirements.txt \
-  plugins/misc/GeneralParsers/requirements.txt > "$QA_ROOT/wheel-inputs.txt"
+  plugins/misc/LangRAG/requirements.txt > "$QA_ROOT/wheel-inputs.txt"
 python -m pip download --only-binary=:all: \
   -r "$QA_ROOT/wheel-inputs.txt" -d "$QA_ROOT/wheels"
 ```

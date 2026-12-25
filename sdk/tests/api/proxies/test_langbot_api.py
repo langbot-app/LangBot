@@ -354,38 +354,6 @@ async def test_get_knowledge_file_stream_reads_and_deletes_local_chunk_file():
 
 
 @pytest.mark.asyncio
-async def test_parser_helpers_preserve_payload_contracts():
-    handler = FakeHandler(
-        {
-            PluginToRuntimeAction.LIST_PARSERS: {"parsers": [{"name": "parser"}]},
-            PluginToRuntimeAction.INVOKE_PARSER: {"text": "parsed"},
-        }
-    )
-    proxy = LangBotAPIProxy(handler)
-
-    assert await proxy.list_parsers("text/plain") == [{"name": "parser"}]
-    assert await proxy.invoke_parser(
-        "author",
-        "parser",
-        "files/a.txt",
-        "text/plain",
-        "a.txt",
-    ) == {"text": "parsed"}
-    assert handler.calls[-1] == (
-        PluginToRuntimeAction.INVOKE_PARSER,
-        {
-            "plugin_author": "author",
-            "plugin_name": "parser",
-            "storage_path": "files/a.txt",
-            "mime_type": "text/plain",
-            "filename": "a.txt",
-            "metadata": {},
-        },
-        300,
-    )
-
-
-@pytest.mark.asyncio
 async def test_event_origin_is_attribution_only_and_scoped_to_the_handler():
     """Plugin calls made while handling an event carry that event's Query uuid."""
     import asyncio

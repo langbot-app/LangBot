@@ -23,7 +23,7 @@ resources/
 - `enterprise/` — 4 pages
 - `faq/` — 34 pages
 - `insight/` — 6 pages
-- `plugin/` — 29 pages
+- `plugin/` — 28 pages
 - `recipes/` — 141 pages
 - `usage/` — 43 pages
 - `workshop/` — 7 pages
@@ -150,7 +150,6 @@ resources/
 - `plugin/dev/components/knowledge-engine.txt` — Component: Knowledge Engine
 - `plugin/dev/components/knowledge-retriever.txt` — Component: Knowledge Retriever
 - `plugin/dev/components/page.txt` — Component: Page
-- `plugin/dev/components/parser.txt` — Component: Parser
 - `plugin/dev/components/runner.txt` — Component: Runner
 - `plugin/dev/components/tool.txt` — Component: Tool
 - `plugin/dev/components/webhook.txt` — Component: Webhook

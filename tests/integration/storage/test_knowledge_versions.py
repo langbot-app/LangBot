@@ -22,11 +22,10 @@ from langbot.pkg.api.http.controller.groups.knowledge.base import KnowledgeBaseR
 from langbot.pkg.api.http.service.knowledge import KnowledgeService
 from langbot.pkg.api.http.service.knowledge_documents import DocumentConflict, DocumentIndexError
 from langbot.pkg.entity.persistence.rag import File, KnowledgeBase, KnowledgeFileVersion
-from langbot.pkg.rag.knowledge.kbmgr import RAGManager, RuntimeKnowledgeBase
+from langbot.pkg.rag.knowledge.kbmgr import RAGManager
 from langbot.pkg.rag.knowledge.settings import LANGRAG_PLUGIN_ID
 from langbot.pkg.rag.service.runtime import RAGRuntimeService
 from tests.integration.storage.test_artifacts import artifact_replicas, persistence_case, replicas  # noqa: F401
-from tests.integration.storage.test_knowledge_artifacts import rows, setup
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -106,59 +105,6 @@ async def test_delete_failed_langrag_upload_without_plugin(documents, mode):
         d.ap.vector_db_mgr.delete_by_file_id.assert_not_awaited()
 
 
-@pytest.mark.parametrize('cancel_waiter', [False, True])
-async def test_large_parser_waits_with_only_its_artifact_binding(documents, artifact_replicas, cancel_waiter):  # noqa: F811
-    d = documents
-    runtime, tasks, execution = await setup(artifact_replicas, kb_id=d.kb_id)
-    runtime.knowledge_base_entity.knowledge_engine_plugin_id = LANGRAG_PLUGIN_ID
-    runtime.knowledge_base_entity.retrieval_mode = 'full_text'
-    d.ap.rag_runtime_service = RAGRuntimeService(d.ap)
-    reloaded = RuntimeKnowledgeBase(d.ap, runtime.knowledge_base_entity, execution)
-    reloaded._read_artifact_file = AsyncMock(wraps=reloaded._read_artifact_file)
-    first, waiting, resume = asyncio.Event(), asyncio.Event(), asyncio.Event()
-    reserve = reloaded._reserve_langrag_input
-
-    async def reserve_second():
-        waiting.set()
-        return await reserve()
-
-    async def ingest(_, payload):
-        if not first.is_set():
-            first.set()
-            await resume.wait()
-        return {'status': 'completed', 'document_id': payload['file_object']['metadata']['document_id']}
-
-    reloaded._reserve_langrag_input = reserve_second
-    d.ap.plugin_connector.call_parser = AsyncMock(return_value={'text': '# Parsed'})
-    d.ap.plugin_connector.call_rag_ingest.side_effect = ingest
-    artifact = await d.ap.artifact_service.create(d.context, 'source.txt', b'x' * (512 * 1024), 'text/plain')
-    try:
-        await runtime.store_artifact(d.context, artifact['id'], 'author/parser')
-        await asyncio.wait_for(first.wait(), 5)
-        await reloaded.store_artifact(d.context, artifact['id'], 'author/parser')
-        await asyncio.wait_for(waiting.wait(), 5)
-        reloaded._read_artifact_file.assert_not_awaited()
-        assert [file.status for file in await rows(runtime)] == ['processing', 'processing']
-        if cancel_waiter:
-            tasks[1].cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await tasks[1]
-        resume.set()
-        await asyncio.wait_for(tasks[0], 5)
-        if not cancel_waiter:
-            await asyncio.wait_for(tasks[1], 5)
-        assert reloaded._read_artifact_file.await_count == (0 if cancel_waiter else 1)
-        files = await rows(runtime)
-        assert sorted(file.status for file in files) == ['completed', 'interrupted' if cancel_waiter else 'completed']
-        for file in files:
-            if file.status == 'completed':
-                doc = await d.ap.knowledge_service.read_document(d.context, d.kb_id, file.uuid)
-                assert doc['markdown'] == '# Parsed'
-            else:
-                assert file.artifact_id == artifact['id']
-    finally:
-        resume.set()
-        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 async def test_version_contract_permissions_and_cascade(documents):

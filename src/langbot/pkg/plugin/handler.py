@@ -2576,51 +2576,6 @@ class RuntimeConnectionHandler(handler.Handler):
             except Exception as e:
                 return _make_rag_error_response(e, 'FileServiceError', storage_path=storage_path)
 
-        @self.action(PluginToRuntimeAction.LIST_PARSERS)
-        async def list_parsers(data: dict[str, Any]) -> handler.ActionResponse:
-            """Plugin requests host to list available parser plugins."""
-            action_context, _ = await self._require_plugin_action_context()
-            execution_context = self._execution_context(action_context)
-            mime_type = data.get('mime_type')
-            try:
-                parsers = await self.ap.knowledge_service.list_parsers(
-                    execution_context,
-                    mime_type,
-                )
-                return handler.ActionResponse.success(data={'parsers': parsers})
-            except Exception as e:
-                return _make_rag_error_response(e, 'ParserDiscoveryError', mime_type=mime_type)
-
-        @self.action(PluginToRuntimeAction.INVOKE_PARSER)
-        async def invoke_parser(data: dict[str, Any]) -> handler.ActionResponse:
-            """Plugin requests host to invoke a parser plugin."""
-            action_context, _ = await self._require_plugin_action_context()
-            execution_context = self._execution_context(action_context)
-            plugin_author = data['plugin_author']
-            plugin_name = data['plugin_name']
-            storage_path = data['storage_path']
-            mime_type = data.get('mime_type', 'application/octet-stream')
-            filename = data.get('filename', '')
-            metadata = data.get('metadata', {})
-            try:
-                # Read file from storage
-                file_bytes = await self.ap.rag_runtime_service.get_file_stream(
-                    execution_context,
-                    storage_path,
-                )
-                context_data = {
-                    'mime_type': mime_type,
-                    'filename': filename,
-                    'metadata': metadata,
-                }
-                await self.ap.plugin_connector.require_workspace_context(execution_context)
-                result = await self.ap.plugin_connector.call_parser(
-                    f'{plugin_author}/{plugin_name}', context_data, file_bytes
-                )
-                return handler.ActionResponse.success(data=result)
-            except Exception as e:
-                return _make_rag_error_response(e, 'ParserError')
-
         # ================= Knowledge Base Query APIs =================
 
         @self.action(PluginToRuntimeAction.LIST_KNOWLEDGE_BASES)
@@ -3801,34 +3756,6 @@ class RuntimeConnectionHandler(handler.Handler):
         """List all available Knowledge Engines from plugins."""
         result = await self.call_action(LangBotToRuntimeAction.LIST_KNOWLEDGE_ENGINES, {}, timeout=60)
         return result.get('engines', [])
-
-    # ================= Parser Capability Callers (LangBot -> Runtime) =================
-
-    async def list_parsers(self) -> list[dict[str, Any]]:
-        """List all available parsers from plugins."""
-        result = await self.call_action(LangBotToRuntimeAction.LIST_PARSERS, {}, timeout=60)
-        return result.get('parsers', [])
-
-    async def parse_document(
-        self, plugin_author: str, plugin_name: str, context_data: dict[str, Any], file_bytes: bytes
-    ) -> dict[str, Any]:
-        """Send PARSE_DOCUMENT action to runtime.
-
-        Sends file content via chunked FILE_CHUNK transfer, then invokes
-        the PARSE_DOCUMENT action with a file_key reference.
-        """
-        # Send file to runtime via chunked transfer
-        file_key = await self.send_file(file_bytes, '')
-
-        # Include file_key in context_data for the runtime to read
-        context_data['file_key'] = file_key
-
-        result = await self.call_action(
-            LangBotToRuntimeAction.PARSE_DOCUMENT,
-            {'plugin_author': plugin_author, 'plugin_name': plugin_name, 'context': context_data},
-            timeout=300,
-        )
-        return result
 
     async def _read_and_delete_local_file(self, file_key: str) -> bytes:
         """Consume a Runtime file and clean it up when reading fails or is cancelled."""

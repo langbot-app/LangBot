@@ -104,10 +104,6 @@ export default {
       label: 'Almacén vectorial',
       description: 'Escribir, buscar y borrar vectores',
     },
-    knowledge_parser: {
-      label: 'Analizadores',
-      description: 'Listar e invocar analizadores de documentos',
-    },
     config_read: {
       label: 'Leer archivos de configuración',
       description: 'Leer archivos de configuración subidos',

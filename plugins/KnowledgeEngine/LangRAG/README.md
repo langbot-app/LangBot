@@ -8,7 +8,7 @@ On a Core version that supports text-only knowledge bases, leave the embedding m
 
 ## Features
 
-- **External Parser Integration** - Prefers pre-parsed content from a Parser plugin such as GeneralParsers, including structured sections and document metadata
+- **Built-in Structured Parsing** - Natively parses PDF (isolated PyMuPDF worker with table extraction and header/footer filtering), DOCX, HTML/HTM, Markdown, TXT, and images with optional Vision OCR
 - **Fallback Internal Parsing** - Includes a built-in parser as a fallback when no external parser is configured
 - **Multiple Index Strategies** - Flat chunking, parent-child chunking, LLM-generated Q&A pairs
 - **Flexible Retrieval** - Vector, full-text, or hybrid search
@@ -41,7 +41,7 @@ On a Core version that supports text-only knowledge bases, leave the embedding m
 LangRAG now prefers parser output provided by LangBot Host:
 
 1. LangBot reads the uploaded file
-2. A Parser plugin such as GeneralParsers extracts `text`, `sections`, and `metadata`
+2. LangRAG's built-in parser extracts `text`, structured `sections`, and `metadata` (including optional Vision OCR for scanned PDFs and images)
 3. LangRAG ingests that structured result directly
 4. If no parser output is available, LangRAG falls back to its internal parser
 5. The selected index strategy builds chunks / Q&A pairs
@@ -110,17 +110,9 @@ All strategies below can use the text index directly. Embedding a chunk, questio
 - **multi_query** - Generates 3 query variants, searches with each, and merges results by score.
 - **step_back** - Generates a more abstract question and searches with both the original and abstract queries.
 
-## Pairing With GeneralParsers
+## Built-in Document Parsing & Vision OCR
 
-GeneralParsers is currently the recommended parser for LangRAG because it can provide:
-
-- cleaner PDF extraction
-- structured sections
-- table-preserving text
-- document-level metadata
-- optional OCR and image descriptions via a vision model
-
-LangRAG consumes those parser outputs directly during ingestion, which generally produces better chunks and better retrieval quality than the fallback parser.
+LangRAG natively parses PDF, DOCX, HTML/HTM, Markdown, plain text, and images (`png`, `jpg`, `jpeg`, `webp`, `gif`, `bmp`, `tif`, `tiff`) with structured sections, Markdown table extraction, repeated header/footer filtering, and optional Vision LLM OCR (`enable_vision` + `vision_llm_model_uuid`).
 
 ## Observability Page
 
@@ -188,7 +180,7 @@ Benchmark datasets, experiment configs, deterministic local adapters, and metric
 code are stored in `benchmarks/`. Runs write traceable `results.json` files under
 `benchmarks/runs/`.
 
-Parser integration can be benchmarked against `misc/GeneralParsers` in this repository:
+Built-in parser indexing can be benchmarked with:
 
 ```bash
 python3 -m benchmarks.run \

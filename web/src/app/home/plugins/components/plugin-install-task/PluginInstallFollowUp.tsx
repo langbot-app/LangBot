@@ -163,7 +163,7 @@ const FOLLOW_UP_PRESENTATION: Record<
  * plain list, so the step is one click instead of landing somewhere and
  * hunting for the button.
  *
- * Renders nothing when no component needs a follow-up (Parser/Page-only
+ * Renders nothing when no component needs a follow-up (Page-only
  * plugins), so the success banner stays a single line for those.
  */
 export default function PluginInstallFollowUp({

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   CircleAlert,
@@ -6,30 +6,18 @@ import {
   FilePlus2,
   FileText,
   LoaderCircle,
-  SlidersHorizontal,
   X,
 } from 'lucide-react';
 import CopyableId from '@/components/CopyableId';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import RunnerSelect, {
-  InstalledRunnerContent,
-} from '@/app/home/agents/components/RunnerSelect';
-import { useCurrentWorkspace } from '@/app/infra/http';
-import type { KnowledgeEngineInfo, ParserInfo } from '@/app/infra/entities/api';
+import type { KnowledgeEngineInfo } from '@/app/infra/entities/api';
 import { Button } from '@/components/ui/button';
 import { httpClient } from '@/app/infra/http/HttpClient';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import type { CustomApiError } from '@/app/infra/entities/common';
 import { cn } from '@/lib/utils';
-import { documentType, langRAGCanParse, uploadFormats } from './upload-formats';
+import { langRAGCanParse, uploadFormats } from './upload-formats';
 
 interface FileUploadZoneProps {
   kbId: string;
@@ -59,37 +47,6 @@ interface Upload {
     | 'done';
   error?: UploadError;
   file: File;
-  options: ParserInfo[];
-  parser: string;
-}
-
-// Store only a format and plugin ID, never a filename or document content.
-function parserPreferenceKey(
-  file: File,
-  workspaceUuid: string,
-  account?: string,
-) {
-  const format =
-    documentType(file) ||
-    file.name.toLowerCase().match(/\.[a-z0-9]{1,12}$/)?.[0];
-  if (!format || !account) return null;
-  return `langbot:parser:${workspaceUuid}:${account}:${format}`;
-}
-
-function lastParser(key: string | null) {
-  try {
-    return key && localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-function rememberParser(key: string | null, parser: string) {
-  try {
-    if (key) localStorage.setItem(key, parser);
-  } catch {
-    // Local preferences are optional in browsers with storage disabled.
-  }
 }
 
 function UploadAlert({ error }: { error: UploadError }) {
@@ -136,116 +93,6 @@ function UploadAlert({ error }: { error: UploadError }) {
   );
 }
 
-function parserOption(option: ParserInfo, enginePluginId?: string | null) {
-  const builtin = option.plugin_id === 'builtin';
-  return {
-    // The engine's parser keeps the builtin value for uploads.
-    name: builtin ? 'builtin' : `plugin:${option.plugin_id}`,
-    iconPluginId: builtin ? enginePluginId : undefined,
-    label: option.name,
-    description: option.description,
-  };
-}
-
-function canChooseParser(item: Upload) {
-  return item.status === 'ready' || item.status === 'failed';
-}
-
-function BatchParser({
-  rows,
-  enginePluginId,
-  onChange,
-}: {
-  rows: Upload[];
-  enginePluginId?: string | null;
-  onChange: (parser: string) => void;
-}) {
-  const { t } = useTranslation();
-  const [first, ...rest] = rows;
-  const common = first.options.filter((parser) =>
-    rest.every((row) =>
-      row.options.some((option) => option.plugin_id === parser.plugin_id),
-    ),
-  );
-  if (!common.length)
-    return (
-      <p className="text-sm text-muted-foreground">
-        {t('knowledge.documentsTab.noCommonParser')}
-      </p>
-    );
-
-  const value = rest.every((row) => row.parser === first.parser)
-    ? first.parser
-    : '';
-  const label = t('knowledge.documentsTab.batchParser');
-  return (
-    <div className="flex min-w-0 flex-col gap-1.5 @[23rem]:flex-row @[23rem]:items-center @[23rem]:gap-3">
-      <span className="shrink-0 text-sm font-medium">{label}</span>
-      <Select value={value} onValueChange={onChange}>
-        <SelectTrigger
-          aria-label={label}
-          className="w-full min-w-0 *:data-[slot=select-value]:min-w-0"
-        >
-          <SelectValue placeholder={t('knowledge.documentsTab.mixedParsers')} />
-        </SelectTrigger>
-        <SelectContent className="z-[70] w-[var(--radix-select-trigger-width)]">
-          {common.map((option) => (
-            <SelectItem
-              key={option.plugin_id}
-              value={option.plugin_id}
-              className="[&>span:last-child]:min-w-0"
-            >
-              <InstalledRunnerContent
-                usage="parser"
-                option={parserOption(option, enginePluginId)}
-              />
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    </div>
-  );
-}
-
-function FileParser({
-  item,
-  enginePluginId,
-  disabled,
-  resume,
-  onInstall,
-  onChange,
-  batch,
-}: {
-  item: Upload;
-  enginePluginId?: string | null;
-  disabled: boolean;
-  resume: boolean;
-  batch: boolean;
-  onInstall: (id: number, file: File, parser: ParserInfo) => void;
-  onChange: (parser: string) => void;
-}) {
-  const { t } = useTranslation();
-  const { file, id, parser, options } = item;
-  const installed = useCallback(
-    (value: ParserInfo) => onInstall(id, file, value),
-    [id, file, onInstall],
-  );
-  const label = t('knowledge.documentsTab.selectParser');
-  return (
-    <RunnerSelect
-      usage="parser"
-      label={batch ? label + ' · ' + file.name : label}
-      installScope="knowledge-document-parser"
-      resumeInstall={resume}
-      disabled={disabled}
-      options={options.map((option) => parserOption(option, enginePluginId))}
-      value={parser && parser !== 'builtin' ? `plugin:${parser}` : parser}
-      onValueChange={(value) => onChange(value.replace(/^plugin:/, ''))}
-      onParserInstalled={installed}
-    />
-  );
-}
-
 export default function FileUploadZone({
   kbId,
   workspaceUuid,
@@ -255,19 +102,10 @@ export default function FileUploadZone({
   onSubmitting,
 }: FileUploadZoneProps) {
   const { t, i18n } = useTranslation();
-  const account = useCurrentWorkspace()?.membership.account_uuid;
   const [isDragOver, setIsDragOver] = useState(false);
   const [items, setItems] = useState<Upload[]>([]);
-  const [showParsers, setShowParsers] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const nextId = useRef(0);
-  const [installed, setInstalled] = useState<ParserInfo[]>([]);
-  const builtinLabel = t('knowledge.documentsTab.builtInParser');
-  const builtin: ParserInfo = {
-    plugin_id: 'builtin',
-    name: ragEngine?.name ?? { en_US: builtinLabel, zh_Hans: builtinLabel },
-    supported_mime_types: [],
-  };
   const canParse = ragEngine?.capabilities?.includes('doc_parsing');
   const active = useRef(true);
 
@@ -277,21 +115,6 @@ export default function FileUploadZone({
       active.current = false;
     };
   }, []);
-
-  // These labels are hints only. The file picker must also allow formats
-  // that need a new parser, since installation follows file selection.
-  useEffect(() => {
-    let current = true;
-    httpClient
-      .listParsers()
-      .then(({ parsers = [] }) => {
-        if (current) setInstalled(parsers);
-      })
-      .catch(() => {});
-    return () => {
-      current = false;
-    };
-  }, [workspaceUuid]);
 
   function update(id: number, change: Partial<Upload>) {
     setItems((rows) =>
@@ -316,7 +139,6 @@ export default function FileUploadZone({
 
   // Check files in order to avoid loading a whole batch into memory at once.
   async function prepare(rows: Upload[]) {
-    const lookups = new Map<string, Promise<ParserInfo[]>>();
     for (const { id, file } of rows) {
       if (!active.current) return;
       const title = t('knowledge.documentsTab.checkFailed');
@@ -328,30 +150,17 @@ export default function FileUploadZone({
             : /\.pdf$/i.test(file.name) &&
                 (await file.slice(0, 5).text()) !== '%PDF-'
               ? t('knowledge.documentsTab.invalidPdf')
-              : '';
+              : isLangRAG && /\.doc$/i.test(file.name)
+                ? t('knowledge.documentsTab.convertDoc')
+                : !canParse || (isLangRAG && !(await langRAGCanParse(file)))
+                  ? t('knowledge.documentsTab.unsupportedFormat')
+                  : '';
         if (message) {
           update(id, { status: 'invalid', error: { title, message } });
           continue;
         }
-        const type = documentType(file);
-        if (type && !lookups.has(type)) {
-          lookups.set(
-            type,
-            httpClient.listParsers(type).then(({ parsers }) => parsers ?? []),
-          );
-        }
-        const parsers = (await lookups.get(type)) ?? [];
-        const builtIn =
-          canParse && (!isLangRAG || (await langRAGCanParse(file)));
-        const options = builtIn ? [builtin, ...parsers] : parsers;
-        const previous = lastParser(
-          parserPreferenceKey(file, workspaceUuid, account),
-        );
-        const match = options.find((option) => option.plugin_id === previous);
         update(id, {
           status: 'ready',
-          options,
-          parser: match?.plugin_id ?? options[0]?.plugin_id ?? '',
           error: undefined,
         });
       } catch (cause) {
@@ -363,35 +172,15 @@ export default function FileUploadZone({
   const checking = items.some((item) => item.status === 'checking');
   const busy = submitting || checking;
   const batch = items.length > 1;
-  const ready = items.filter((item) => item.status === 'ready' && item.parser);
+  const ready = items.filter((item) => item.status === 'ready');
   const submitted = items.filter((item) => item.status === 'done').length;
-  const editable = items.filter(canChooseParser);
-  const firstPicker = editable.find((item) => showParsers || !item.parser);
-
-  function chooseParser(parser: string, id?: number) {
-    setItems((rows) =>
-      rows.map((row) => {
-        if (
-          !canChooseParser(row) ||
-          (id !== undefined && id !== row.id) ||
-          row.parser === parser ||
-          !row.options.some((option) => option.plugin_id === parser)
-        )
-          return row;
-        return { ...row, parser, status: 'ready', error: undefined };
-      }),
-    );
-  }
 
   function select(files: FileList | null) {
     if (!files?.length || busy) return;
-    if (!items.length) setShowParsers(false);
     const rows = Array.from(files, (file): Upload => ({
       id: nextId.current++,
       file,
       status: 'checking',
-      options: [],
-      parser: '',
     }));
     setItems((current) =>
       current.length === 1 && current[0].status === 'invalid'
@@ -401,8 +190,7 @@ export default function FileUploadZone({
     void prepare(rows);
   }
 
-  // Each request uses its own file and parser. Failed rows stay editable;
-  // successful submissions are excluded from every subsequent retry.
+  // Failed rows stay retryable; successful submissions are excluded from subsequent retries.
   async function submit(rows: Upload[]) {
     if (busy || !rows.length) return;
     setSubmitting(true);
@@ -410,7 +198,7 @@ export default function FileUploadZone({
     let count = 0;
     let lastUuid: string | undefined;
     try {
-      for (const { id, file, parser } of rows) {
+      for (const { id, file } of rows) {
         if (!active.current) break;
         update(id, { status: 'uploading', error: undefined });
         let title = t('knowledge.documentsTab.transferFailed');
@@ -422,12 +210,7 @@ export default function FileUploadZone({
           const result = await httpClient.addKnowledgeBaseFile(
             kbId,
             file_id,
-            parser === 'builtin' ? undefined : parser,
             workspaceUuid,
-          );
-          rememberParser(
-            parserPreferenceKey(file, workspaceUuid, account),
-            parser,
           );
           lastUuid = result.file_uuid;
           count++;
@@ -467,38 +250,7 @@ export default function FileUploadZone({
     }
   }
 
-  const parserInstalled = useCallback(
-    (id: number, file: File, parser: ParserInfo) => {
-      if (!active.current) return;
-      setInstalled((current) => [
-        ...current.filter((p) => p.plugin_id !== parser.plugin_id),
-        parser,
-      ]);
-      const supports = (target: File) =>
-        !!parser.supported_mime_types?.includes(documentType(target));
-      if (supports(file)) toast.success(t('plugins.installSuccess'));
-      else toast.info(t('knowledge.parserMismatch', { name: file.name }));
-      setItems((current) =>
-        current.map((row) => {
-          if (!canChooseParser(row) || !supports(row.file)) return row;
-          return {
-            ...row,
-            options: [
-              ...row.options.filter((p) => p.plugin_id !== parser.plugin_id),
-              parser,
-            ],
-            parser:
-              row.id === id || !row.parser ? parser.plugin_id : row.parser,
-          };
-        }),
-      );
-    },
-    [t],
-  );
-
-  const formats = uploadFormats(
-    installed.flatMap((p) => p.supported_mime_types ?? []),
-  );
+  const formats = uploadFormats();
   const separator = /^(zh|ja)/.test(i18n.language) ? '、' : ', ';
   return (
     <div
@@ -558,17 +310,9 @@ export default function FileUploadZone({
       </label>
       {!!items.length && (
         <>
-          {showParsers && !busy && editable.length > 1 && (
-            <BatchParser
-              rows={editable}
-              enginePluginId={ragEngine?.plugin_id}
-              onChange={chooseParser}
-            />
-          )}
           <ul className="max-h-[min(50dvh,26rem)] divide-y overflow-y-auto overscroll-contain rounded-lg border">
             {items.map((item) => {
               const { id, file, status, error } = item;
-              const needsParser = status === 'ready' && !item.parser;
               const retry = status === 'failed' || status === 'checkFailed';
               return (
                 <li
@@ -630,34 +374,6 @@ export default function FileUploadZone({
                       )}
                     </div>
                   )}
-                  {needsParser && (
-                    <p
-                      role="alert"
-                      className="text-sm text-amber-700 dark:text-amber-400"
-                    >
-                      {t(
-                        isLangRAG && /\.doc$/i.test(file.name)
-                          ? 'knowledge.documentsTab.convertDoc'
-                          : 'knowledge.documentsTab.noParserAvailable',
-                      )}
-                    </p>
-                  )}
-                  {(needsParser || (showParsers && canChooseParser(item))) && (
-                    <div className="flex min-w-0 flex-col gap-1.5 @[21rem]:flex-row @[21rem]:items-start @[21rem]:gap-3">
-                      <span className="shrink-0 text-sm text-muted-foreground @[21rem]:leading-9">
-                        {t('market.componentName.Parser')}
-                      </span>
-                      <FileParser
-                        item={item}
-                        enginePluginId={ragEngine?.plugin_id}
-                        batch={batch}
-                        disabled={busy}
-                        resume={firstPicker?.id === id}
-                        onInstall={parserInstalled}
-                        onChange={(parser) => chooseParser(parser, id)}
-                      />
-                    </div>
-                  )}
                   {error && <UploadAlert error={error} />}
                   {retry && (
                     <Button
@@ -679,20 +395,6 @@ export default function FileUploadZone({
             })}
           </ul>
           <div className="flex flex-wrap items-center justify-end gap-2">
-            {!submitting && editable.some((item) => item.parser) && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="me-auto -ms-2 text-xs text-muted-foreground hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground"
-                aria-expanded={showParsers}
-                disabled={checking}
-                onClick={() => setShowParsers((open) => !open)}
-              >
-                <SlidersHorizontal className="size-3.5" />
-                {t('knowledge.documentsTab.parserSettings')}
-              </Button>
-            )}
             {batch && submitting && (
               <span
                 role="status"

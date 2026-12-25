@@ -7,7 +7,7 @@ title: "LangBot API"
 重试、超时、数字思考预算、prompt caching、请求头和流式取消见 [LLM 请求配置](/zh/plugin/dev/apis/llm-requests)。
 
 <Info>
-本页大多数方法都需要相应的插件能力：插件在 `manifest.yaml` 中声明，工作区成员在安装后授予。例如 `invoke_llm` 需要 `models.invoke`，`send_message` 需要 `bot.message.send`。未获授权的调用会返回 `permission_denied`。每个方法需要哪项能力，见[插件权限](/zh/plugin/dev/permissions#插件能力)。如需管理 Agent、聊天、机器人等工作区资源，请使用[工作区 API](/zh/plugin/dev/apis/workspace)。存储、配置文件、模型调用、向量库、解析器、工具和沙盒等方法是插件专用的正式接口，会长期保留；少数与工作区操作重复的方法也会继续可用，对照见[插件权限](/zh/plugin/dev/permissions#插件能力)。
+本页大多数方法都需要相应的插件能力：插件在 `manifest.yaml` 中声明，工作区成员在安装后授予。例如 `invoke_llm` 需要 `models.invoke`，`send_message` 需要 `bot.message.send`。未获授权的调用会返回 `permission_denied`。每个方法需要哪项能力，见[插件权限](/zh/plugin/dev/permissions#插件能力)。如需管理 Agent、聊天、机器人等工作区资源，请使用[工作区 API](/zh/plugin/dev/apis/workspace)。存储、配置文件、模型调用、向量库、工具和沙盒等方法是插件专用的正式接口，会长期保留；少数与工作区操作重复的方法也会继续可用，对照见[插件权限](/zh/plugin/dev/permissions#插件能力)。
 </Info>
 
 ## LangBot API
@@ -382,18 +382,6 @@ async for event in self.plugin.invoke_llm_stream_events(
 
 `LLMStreamEvent` 包含可选的 `chunk` 和 `usage`，末尾可能只有用量，没有文本。`invoke_llm_stream` 只返回文本或工具调用分块。`MessageChunk.content` 是当前片段，`all_content` 在提供时是累计文本；累计文本应用替换，增量文本才追加；`is_final` 为真时也可能仍有文本。模型流式调用不会直接发送平台消息，主动流式回复见[运行上下文 API](/zh/plugin/dev/apis/agent-run)。
 
-### 列出可用解析器
-
-列出宿主当前可用的 Parser 插件，可按 MIME 类型过滤。
-
-```python
-async def list_parsers(self, mime_type: str | None = None) -> list[dict[str, Any]]:
-    """List available Parser plugins"""
-
-# 调用示例
-parsers = await self.plugin.list_parsers(mime_type="application/pdf")
-# 返回的每项包含 plugin_id、plugin_author、plugin_name、name、description、supported_mime_types
-```
 
 ### 获取所有可用工具
 
@@ -874,28 +862,6 @@ scores = await self.plugin.invoke_rerank(
 
 返回结果通常包含原文档索引 `index` 和相关性分数 `relevance_score`。
 
-### 调用解析器
-
-```python
-async def invoke_parser(
-    self, plugin_author: str, plugin_name: str, storage_path: str,
-    mime_type: str, filename: str, metadata: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    ...
-
-parsers = await self.plugin.list_parsers(mime_type="application/pdf")
-if parsers:
-    parser = parsers[0]
-    parsed = await self.plugin.invoke_parser(
-        plugin_author=parser["plugin_author"],
-        plugin_name=parser["plugin_name"],
-        storage_path=storage_path,
-        mime_type="application/pdf",
-        filename="guide.pdf",
-    )
-```
-
-`storage_path` 是宿主存储中的文件路径，例如知识库摄取上下文的 `context.file_object.storage_path`，不是插件本地路径。返回字典包含 `text`、`sections`、`metadata`。
 
 ### 列出向量记录
 

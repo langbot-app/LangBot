@@ -355,9 +355,6 @@ test('a document list refresh during upload does not submit the same file twice'
   await page.route('**/api/v1/knowledge/bases/docs', (route) =>
     route.fulfill({ json: { code: 0, data: { base } } }),
   );
-  await page.route('**/api/v1/knowledge/parsers**', (route) =>
-    route.fulfill({ json: { code: 0, data: { parsers: [] } } }),
-  );
   let releaseList!: () => void;
   const uploading = new Promise<void>((resolve) => {
     releaseList = resolve;

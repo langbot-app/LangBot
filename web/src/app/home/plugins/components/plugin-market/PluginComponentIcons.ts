@@ -3,7 +3,6 @@ import {
   AudioWaveform,
   Bot,
   Book,
-  FileText,
   Hash,
   Wrench,
   type LucideIcon,
@@ -14,7 +13,6 @@ export const pluginComponentIconMap: Record<string, LucideIcon> = {
   EventListener: AudioWaveform,
   Command: Hash,
   KnowledgeEngine: Book,
-  Parser: FileText,
   Page: AppWindow,
   Runner: Bot,
 };

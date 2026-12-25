@@ -33,7 +33,6 @@ from langbot_plugin.api.definition.components.knowledge_engine.engine import (
 )
 from langbot_plugin.api.definition.components.page import Page
 from langbot_plugin.api.definition.components.webhook import Webhook
-from langbot_plugin.api.definition.components.parser.parser import Parser
 from langbot_plugin.api.definition.components.runner.runner import Runner
 from langbot_plugin.entities.io.errors import ConnectionClosedError
 from langbot_plugin.entities.io.context import InstallationBinding
@@ -411,7 +410,6 @@ class PluginRuntimeController:
             Tool,
             Command,
             KnowledgeEngine,
-            Parser,
             Page,
             Webhook,
             Runner,

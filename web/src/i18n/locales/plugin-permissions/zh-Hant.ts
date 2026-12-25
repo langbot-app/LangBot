@@ -83,10 +83,6 @@ export default {
     },
     knowledge_read: { label: '讀取知識庫', description: '列出並檢索知識庫' },
     knowledge_vector: { label: '向量庫', description: '寫入、搜尋和刪除向量' },
-    knowledge_parser: {
-      label: '文件解析器',
-      description: '列出並呼叫文件解析器',
-    },
     config_read: { label: '讀取設定檔', description: '讀取上傳的外掛設定檔' },
     plugin_tools: {
       label: '外掛工具',

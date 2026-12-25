@@ -49,7 +49,6 @@ publication. Plugins are not included in Core release artifacts.
 - [DailyLimitPlugin](misc/DailyLimitPlugin/README.md)
 - [EssentialCommands](misc/EssentialCommands/README.md)
 - [FAQManager](misc/FAQManager/README.md)
-- [GeneralParsers](misc/GeneralParsers/README.md)
 - [GitHubKit](misc/GitHubKit/README.md)
 - [GoogleSearch](misc/GoogleSearch/README.md)
 - [GroupChatSummary](misc/GroupChatSummary/README.md)

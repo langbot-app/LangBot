@@ -30,12 +30,6 @@ def test_component_input_post_processors_create_python_class_names():
         )["knowledge_engine_attr"]
         == "LocalDocs"
     )
-    assert (
-        renderer.parser_component_input_post_process(
-            {"parser_name": "pdf_reader", "parser_description": "PDF"}
-        )["parser_label"]
-        == "PdfReader"
-    )
     assert renderer.page_component_input_post_process(
         {"page_name": "settings_page"}
     ) == {
@@ -59,7 +53,6 @@ def test_component_type_registry_contains_expected_public_component_kinds():
         "Command",
         "KnowledgeEngine",
         "Runner",
-        "Parser",
         "Page",
         "Webhook",
     }
@@ -98,7 +91,6 @@ def test_render_template_loads_packaged_templates():
             "components/knowledge_engine/{knowledge_engine_name}.yaml.example",
             "knowledge_engine_description",
         ),
-        ("components/parser/{parser_name}.yaml.example", "parser_description"),
         ("components/webhooks/{webhook_name}.yaml.example", "webhook_description"),
         ("components/runner/{runner_name}.yaml.example", "runner_description"),
     ],

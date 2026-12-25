@@ -2660,121 +2660,6 @@
     }
   },
   {
-    "id": "execution.list_parsers",
-    "version": "1",
-    "scope": "plugin",
-    "authorization": "installation_binding_and_existing_host_capabilities",
-    "side_effect": false,
-    "streaming": false,
-    "input_schema": {
-      "additionalProperties": false,
-      "properties": {
-        "mime_type": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Mime Type"
-        }
-      },
-      "title": "ExecutionParsersInput",
-      "type": "object"
-    },
-    "output_schema": {
-      "$defs": {
-        "JsonValue": {}
-      },
-      "additionalProperties": {
-        "$ref": "#/$defs/JsonValue"
-      },
-      "properties": {
-        "parsers": {
-          "items": {
-            "$ref": "#/$defs/JsonValue"
-          },
-          "title": "Parsers",
-          "type": "array"
-        }
-      },
-      "required": [
-        "parsers"
-      ],
-      "title": "ExecutionParsersOutput",
-      "type": "object"
-    }
-  },
-  {
-    "id": "execution.invoke_parser",
-    "version": "1",
-    "scope": "plugin",
-    "authorization": "installation_binding_and_existing_host_capabilities",
-    "side_effect": true,
-    "streaming": false,
-    "input_schema": {
-      "$defs": {
-        "JsonValue": {}
-      },
-      "additionalProperties": false,
-      "properties": {
-        "plugin_author": {
-          "minLength": 1,
-          "title": "Plugin Author",
-          "type": "string"
-        },
-        "plugin_name": {
-          "minLength": 1,
-          "title": "Plugin Name",
-          "type": "string"
-        },
-        "storage_path": {
-          "minLength": 1,
-          "title": "Storage Path",
-          "type": "string"
-        },
-        "filename": {
-          "default": "",
-          "title": "Filename",
-          "type": "string"
-        },
-        "mime_type": {
-          "default": "application/octet-stream",
-          "title": "Mime Type",
-          "type": "string"
-        },
-        "metadata": {
-          "additionalProperties": {
-            "$ref": "#/$defs/JsonValue"
-          },
-          "default": {},
-          "title": "Metadata",
-          "type": "object"
-        }
-      },
-      "required": [
-        "plugin_author",
-        "plugin_name",
-        "storage_path"
-      ],
-      "title": "ExecutionParserInput",
-      "type": "object"
-    },
-    "output_schema": {
-      "$defs": {
-        "JsonValue": {}
-      },
-      "additionalProperties": {
-        "$ref": "#/$defs/JsonValue"
-      },
-      "title": "JSONOutput",
-      "type": "object"
-    }
-  },
-  {
     "id": "execution.list_knowledge_bases",
     "version": "1",
     "scope": "plugin",
@@ -4168,6 +4053,32 @@
           "minLength": 1,
           "title": "Ref",
           "type": "string"
+        },
+        "offset": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Offset"
+        },
+        "length": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Length"
         }
       },
       "required": [
@@ -4219,6 +4130,18 @@
         "content": {
           "title": "Content",
           "type": "string"
+        },
+        "offset": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Offset"
         }
       },
       "required": [

@@ -32,7 +32,7 @@ async def test_knowledge_artifact_mcp_routes_only_reference_and_trusted_context(
     server.application_api.execute.assert_awaited_once_with(
         'knowledge.file.store_artifact',
         context,
-        {'kb_uuid': 'kb-one', 'artifact_id': 'art_example', 'parser_plugin_id': None},
+        {'kb_uuid': 'kb-one', 'artifact_id': 'art_example'},
     )
 
 

@@ -704,20 +704,6 @@ async def test_plugin_handler_forwards_invoke_llm_with_validated_timeout():
             {"query_id": 5, "query": "hello"},
             120.0,
         ),
-        (
-            PluginToRuntimeAction.LIST_PARSERS,
-            {},
-            PluginToRuntimeAction.LIST_PARSERS,
-            {},
-            30,
-        ),
-        (
-            PluginToRuntimeAction.INVOKE_PARSER,
-            {"parser": "pdf", "file_key": "file"},
-            PluginToRuntimeAction.INVOKE_PARSER,
-            {"parser": "pdf", "file_key": "file"},
-            300,
-        ),
     ],
 )
 async def test_plugin_handler_proxies_control_actions(
@@ -1599,7 +1585,6 @@ async def test_plugin_connection_handler_execute_command_and_parse_document_help
     command_chunks = [
         chunk async for chunk in handler.execute_command({"command": "admin"})
     ]
-    parse_result = await handler.parse_document({"filename": "a.pdf"}, b"pdf")
 
     assert command_chunks == [
         {"command_response": {"text": "one"}},
@@ -1611,18 +1596,6 @@ async def test_plugin_connection_handler_execute_command_and_parse_document_help
         {"command_context": {"command": "admin"}},
         plugin_handler_module.LONG_RUNNING_OPERATION_TIMEOUT,
     )
-    assert parse_result == {
-        "parsed": {"context": {"filename": "a.pdf", "file_key": "file-key"}}
-    }
-    assert calls[-2:] == [
-        ("send_file", b"pdf", ""),
-        (
-            "call_action",
-            RuntimeToPluginAction.PARSE_DOCUMENT,
-            {"context": {"filename": "a.pdf", "file_key": "file-key"}},
-            300,
-        ),
-    ]
 
 
 async def test_reply_stream_forwarder_uses_trusted_plugin_identity():

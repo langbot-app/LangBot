@@ -417,7 +417,6 @@ def stateful_lifecycle(suite, row):
         @initialize(top_k=st.integers(1, 8))
         def knowledge(self, top_k):
             api('GET', '/api/v1/knowledge/engines')
-            api('GET', '/api/v1/knowledge/parsers')
             self.create(
                 'base',
                 knowledge_engine_plugin_id='langbot-team/LangRAG',

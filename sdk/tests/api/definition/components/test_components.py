@@ -16,7 +16,6 @@ from langbot_plugin.api.definition.components.page import (
     PageRequest,
     PageResponse,
 )
-from langbot_plugin.api.definition.components.parser.parser import Parser
 from langbot_plugin.api.definition.components.tool.tool import Tool
 from langbot_plugin.api.entities.builtin.command.context import CommandReturn
 from langbot_plugin.api.entities.builtin.command.errors import CommandNotFoundError
@@ -121,6 +120,5 @@ def test_abstract_component_kinds_are_stable():
     assert Command.__kind__ == "Command"
     assert EventListener.__kind__ == "EventListener"
     assert KnowledgeEngine.__kind__ == "KnowledgeEngine"
-    assert Parser.__kind__ == "Parser"
     assert Tool.__kind__ == "Tool"
     assert Page.__kind__ == "Page"

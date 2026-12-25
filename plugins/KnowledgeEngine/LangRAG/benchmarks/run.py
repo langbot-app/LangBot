@@ -29,7 +29,6 @@ from langbot_plugin.api.entities.builtin.rag import (  # noqa: E402
     FileMetadata,
     FileObject,
     IngestionContext,
-    ParseContext,
     ParseResult,
     RetrievalContext,
     TextSection,
@@ -42,7 +41,6 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DATASET = REPO_ROOT / "benchmarks/datasets/mini_zh.json"
 DEFAULT_CONFIG = REPO_ROOT / "benchmarks/configs/local_retrieval.json"
 DEFAULT_OUT_DIR = REPO_ROOT / "benchmarks/runs"
-DEFAULT_PARSER_REPO = REPO_ROOT.parents[1] / "misc/GeneralParsers"
 
 
 def _read_json(path: Path) -> dict[str, Any]:
@@ -118,66 +116,12 @@ def _make_sections(section_rows: list[dict[str, Any]]) -> list[TextSection]:
     ]
 
 
-def _load_general_parsers_class(parser_repo: Path):
-    components_dir = parser_repo / "components"
-    package_dir = components_dir / "general_parsers"
-    init_path = package_dir / "__init__.py"
-    if not init_path.exists():
-        raise FileNotFoundError(f"GeneralParsers package not found: {package_dir}")
-
-    root_name = "_langbot_parser_components"
-    if root_name not in sys.modules:
-        spec = importlib.util.spec_from_loader(root_name, loader=None)
-        module = importlib.util.module_from_spec(spec)
-        module.__path__ = [str(components_dir)]
-        sys.modules[root_name] = module
-
-    package_name = f"{root_name}.general_parsers"
-    if package_name not in sys.modules:
-        spec = importlib.util.spec_from_file_location(
-            package_name,
-            init_path,
-            submodule_search_locations=[str(package_dir)],
-        )
-        if spec is None or spec.loader is None:
-            raise ImportError(f"Could not load parser package from {init_path}")
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[package_name] = module
-        spec.loader.exec_module(module)
-
-    module = importlib.import_module(f"{package_name}.general_parsers")
-    return module.GeneralParsers
-
-
-async def _general_parse(
-    document: dict[str, Any],
-    parser_repo: Path,
-    plugin: LocalBenchmarkPlugin,
-) -> ParseResult:
-    parser_class = _load_general_parsers_class(parser_repo)
-    parser = parser_class()
-    parser.plugin = plugin
-    return await parser.parse(
-        ParseContext(
-            file_content=_raw_bytes(document),
-            filename=_filename(document),
-            mime_type=_mime_type(document),
-            metadata={"dataset_document_id": document["id"]},
-        )
-    )
-
-
 async def _parsed_content_for_document(
     document: dict[str, Any],
     parser_mode: str,
-    parser_repo: Path,
-    plugin: LocalBenchmarkPlugin,
 ) -> ParseResult | None:
     if parser_mode == "internal":
         return None
-
-    if parser_mode == "general_parsers":
-        return await _general_parse(document, parser_repo, plugin)
 
     if parser_mode != "preparsed":
         raise ValueError(f"Unknown parser_mode: {parser_mode}")
@@ -236,7 +180,6 @@ async def _run_experiment(
     dataset: dict[str, Any],
     experiment: dict[str, Any],
     k_values: list[int],
-    parser_repo: Path,
 ) -> dict[str, Any]:
     name = experiment["name"]
     knowledge_base_id = f"bench_{name}"
@@ -282,8 +225,6 @@ async def _run_experiment(
         parsed_content = await _parsed_content_for_document(
             document=document,
             parser_mode=parser_mode,
-            parser_repo=parser_repo,
-            plugin=plugin,
         )
         parser_seconds += time.perf_counter() - parser_started
         if parsed_content is not None:
@@ -435,7 +376,6 @@ async def run_benchmark(
     config_path: Path,
     out_dir: Path,
     run_id: str | None = None,
-    parser_repo: Path = DEFAULT_PARSER_REPO,
 ) -> dict[str, Any]:
     dataset = _read_json(dataset_path)
     config = _read_json(config_path)
@@ -455,8 +395,7 @@ async def run_benchmark(
                 dataset=dataset,
                 experiment=experiment,
                 k_values=k_values,
-                parser_repo=parser_repo,
-            )
+                    )
         )
 
     result = {
@@ -471,7 +410,6 @@ async def run_benchmark(
             "dataset_sha256": _sha256(dataset_path),
             "config_path": str(config_path),
             "config_sha256": _sha256(config_path),
-            "parser_repo": str(parser_repo),
         },
         "dataset": {
             "id": dataset.get("id", dataset_path.stem),
@@ -548,11 +486,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT_DIR)
     parser.add_argument("--run-id", default=None)
-    parser.add_argument(
-        "--parser-repo",
-        type=Path,
-        default=Path(os.environ.get("LANGBOT_PARSER_REPO", DEFAULT_PARSER_REPO)),
-    )
     return parser.parse_args()
 
 
@@ -564,7 +497,6 @@ def main() -> None:
             config_path=args.config,
             out_dir=args.out,
             run_id=args.run_id,
-            parser_repo=args.parser_repo,
         )
     )
     _print_summary(result)

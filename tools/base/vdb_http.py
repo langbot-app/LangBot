@@ -11,7 +11,6 @@ from uuid import uuid4
 KB = '/api/v1/knowledge/bases'
 ARTIFACTS = '/api/v1/artifacts'
 LANGRAG = 'langbot-team/LangRAG'
-PARSER = 'langbot-team/GeneralParsers'
 RETRIEVAL = {'search_type': 'vector', 'query_rewrite': 'off', 'rerank': 'off'}
 IDENT = re.compile(r'[A-Za-z0-9_-]{1,128}\Z')
 

@@ -48,7 +48,7 @@ def run(manifest, docs, queries, api, model, output, sqlite, provenance):
     results = {'passed': False, 'errors': [], 'started_at': datetime.now(UTC).isoformat()}
     results.update(
         backend='chroma',
-        path='Core HTTP Artifact upload and knowledge.retrieve → GeneralParsers/LangRAG → Core Chroma',
+        path='Core HTTP Artifact upload and knowledge.retrieve → LangRAG → Core Chroma',
         provenance=provenance,
         dataset=manifest['dataset'],
         population=manifest['population'],
@@ -132,7 +132,7 @@ def run(manifest, docs, queries, api, model, output, sqlite, provenance):
                     task = api.request(
                         'POST',
                         path + '/files/artifact',
-                        {'artifact_id': artifact, 'parser_plugin_id': PARSER},
+                        {'artifact_id': artifact},
                         timeout=remaining(deadline, timeout),
                     )['task_id']
                     if type(task) is not int or task < 0:

@@ -614,7 +614,7 @@ under `gate/suite/`.
 
 Use [`profiles/smoke.json`](../profiles/smoke.json) for a finite
 functional check on an existing Core. It prepares 35 resources through `lbctl`,
-ingests HTML and plain-text fixtures through GeneralParsers, then executes 28
+ingests HTML and plain-text fixtures through LangRAG, then executes 28
 cases / 43 requests. Reports group the verdicts by stage:
 
 | Stage | Cases and independent checks |
@@ -640,7 +640,7 @@ profile. Do not share the mock with other traffic during this run: fallback
 checks compare requests appended during each case.
 
 Set `plugins: []` to reuse installed plugins; LocalAgent, LangRAG and
-GeneralParsers must still be enabled and initialized. The embedding endpoint
+LangRAG must still be enabled and initialized. The embedding endpoint
 must serve the configured model (`all-MiniLM-L6-v2` by default). Generation is
 deterministic mock traffic; Core, plugins, Box, document parsing and retrieval
 execute normally.
@@ -690,7 +690,7 @@ uses the in-tree SDK, plugins built from the same checkout, `lbctl` built from
 the selected CLI ref (default `main`), a Docker Box and mock generation/embedding.
 It needs no model credentials
 or access to a developer's running environment.
-The SDK CLI builds LocalAgent, LangRAG and GeneralParsers into `.lbpkg` archives.
+The SDK CLI builds LocalAgent and LangRAG into `.lbpkg` archives.
 `plugins/manifest.json` records selection mode, plugin versions, archive hashes
 and exact installation/readiness readback. Build logs are preserved alongside it.
 The published route remains available when `--plugins` is omitted; see
@@ -884,7 +884,7 @@ deployment. Manual dispatch can select an individual lane or all three.
 The mixed mode uses the existing `endurance` profile and harness:
 
 - Three signed HTTP Bots route chat, Box-tool and RAG traffic to separate Pipelines.
-  LocalAgent, LangRAG and GeneralParsers are built from this checkout and installed
+  LocalAgent and LangRAG are built from this checkout and installed
   once. Three independent loopback generation servers back distinct Providers;
   embedding uses its own Provider and the main mock endpoint, and is not counted
   as an additional generation backend.

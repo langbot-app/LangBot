@@ -108,7 +108,6 @@ UNTESTED_PREFIXES = ('res/', 'desktop/', 'skills/')
 # Core Smoke starts Core, the Runtime, plugins and a Box from the checkout. These
 # locations are not read by that stack or by the regression-tool tests.
 SMOKE_UNAFFECTED_PREFIXES = ('docs/', 'dev-docs/', 'res/', 'desktop/', 'examples/', '.github/ISSUE_TEMPLATE/')
-# tools/profiles load this parser fixture in the smoke suite.
 SMOKE_SKILL_FIXTURES = 'skills/skills/langbot-testing/fixtures/'
 
 

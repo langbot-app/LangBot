@@ -98,7 +98,7 @@ At run completion, failure or cancellation, the Host attempts bounded cleanup to
 
 ## Knowledge-base Artifact imports
 
-To index an existing owned Artifact without uploading it again, use `knowledge.file.store_artifact` with `kb_uuid`, `artifact_id` and optional `parser_plugin_id`, or send the latter two fields as JSON to `POST /api/v1/knowledge/bases/{kb_uuid}/files/artifact`. Both `resource.view` and `resource.manage` are required. MCP exposes `add_knowledge_file_artifact` with the same arguments. The response keeps the existing indexing `task_id` contract. Existing upload and `file_id` ingestion paths remain available.
+To index an existing owned Artifact without uploading it again, use `knowledge.file.store_artifact` with `kb_uuid` and `artifact_id`, or send `artifact_id` as JSON to `POST /api/v1/knowledge/bases/{kb_uuid}/files/artifact`. Both `resource.view` and `resource.manage` are required. MCP exposes `add_knowledge_file_artifact` with the same arguments. The response keeps the existing indexing `task_id` contract. Existing upload and `file_id` ingestion paths remain available.
 
 Core checks the caller’s access to the Artifact and creates a reference for the document during import. Knowing an Artifact ID alone grants no access. This path excludes Skill packages and run-owned files. Active references prevent Artifact deletion.
 

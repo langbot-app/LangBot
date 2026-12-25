@@ -99,8 +99,6 @@ async for chunk in api.execution.stream(
 | `execution.vector_delete` | `plugin` | 是 | 否 | 删除特定向量数据 |
 | `execution.vector_list` | `plugin` | 否 | 否 | 列出向量集合中的条目 |
 | `execution.get_knowledge_file_stream` | `plugin` | 是 | 否 | 流式读取知识库文件内容 |
-| `execution.list_parsers` | `plugin` | 否 | 否 | 列出可用的解析器 |
-| `execution.invoke_parser` | `plugin` | 是 | 否 | 调用解析器插件解析文件 |
 | `execution.list_knowledge_bases` | `plugin` | 否 | 否 | 列出插件可访问的知识库 |
 | `execution.retrieve_knowledge` | `plugin_or_run` | 否 | 否 | 检索指定知识库中的切片内容 |
 | `execution.list_pipeline_knowledge_bases` | `plugin` | 否 | 否 | 列出当前查询所属流水线绑定的知识库 |

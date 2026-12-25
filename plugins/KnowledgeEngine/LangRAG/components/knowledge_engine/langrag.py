@@ -20,6 +20,7 @@ from langbot_plugin.api.entities.builtin.rag import (
 )
 
 from .parser import FileParser
+from .utils import config_bool
 from .query_rewrite import expand_query_keywords, retrieve_with_rewrite, search_with_fallback
 from .rerank import llm_rerank, model_rerank
 from .strategies import get_strategy
@@ -485,44 +486,34 @@ class LangRAG(KnowledgeEngine):
         )
 
         try:
-            # 1. Parse file content (prefer pre-parsed content from external Parser plugin)
+            # 1. Parse file content (use Host-provided parsed_content when present, e.g. Markdown edits/images)
             sections = None
             doc_metadata = None
             if context.parsed_content is not None:
                 stage_started = telemetry.start_timer()
                 text_content = context.parsed_content.text
-                parser_source = "external"
-                logger.info(
-                    f"Using pre-parsed content from external parser for {filename}"
-                )
-                # Extract structured sections and metadata if available
+                parser_source = "preparsed"
+                logger.info(f"Using pre-extracted content for {filename}")
                 if context.parsed_content.sections:
                     sections = context.parsed_content.sections
                     telemetry_sections_count = len(sections)
-                    logger.info(
-                        f"Found {len(sections)} structured sections from parser"
-                    )
+                    logger.info(f"Found {len(sections)} structured sections")
                 if context.parsed_content.metadata:
                     doc_metadata = context.parsed_content.metadata
                     correlation.update(
                         telemetry.correlation_summary(doc_metadata, trace_id=trace_id)
                     )
                     logger.info(
-                        f"Found document metadata from parser: "
+                        f"Found document metadata: "
                         f"{[k for k in doc_metadata if k != 'images']}"
                     )
                 add_stage_duration(
                     stage_durations,
-                    "parser_external",
+                    "parser_preparsed",
                     telemetry.elapsed_ms(stage_started),
                 )
             else:
                 parser_source = "internal"
-                logger.warning(
-                    f"No external parser content for {filename}; "
-                    "falling back to internal FileParser. Consider configuring an "
-                    "external parser (e.g. GeneralParsers) for better results."
-                )
                 try:
                     stage_started = telemetry.start_timer()
                     content_bytes = await self.plugin.get_knowledge_file_stream(
@@ -542,17 +533,87 @@ class LangRAG(KnowledgeEngine):
                         status=DocumentStatus.FAILED,
                         error_message=f"Could not read file: {e}",
                     )
+
+                invoke_vision = None
+                plugin_cfg = {}
+                get_cfg = getattr(self.plugin, "get_config", None)
+                if callable(get_cfg):
+                    plugin_cfg = get_cfg() or {}
+                if "enable_vision" in context.creation_settings:
+                    vision_enabled = config_bool(context.creation_settings.get("enable_vision"))
+                else:
+                    vision_enabled = config_bool(plugin_cfg.get("enable_vision"))
+                vision_model_uuid = (
+                    (context.creation_settings.get("vision_llm_model_uuid") or "").strip()
+                    or (plugin_cfg.get("vision_llm_model_uuid") or "").strip()
+                ) if vision_enabled else ""
+                if vision_model_uuid:
+                    async def invoke_vision(image_b64: str, prompt: str) -> str:
+                        from langbot_plugin.api.entities.builtin.provider.message import (
+                            ContentElement,
+                            Message,
+                        )
+                        resp = await self.plugin.invoke_llm(
+                            vision_model_uuid,
+                            [
+                                Message(
+                                    role="user",
+                                    content=[
+                                        ContentElement.from_image_base64(image_b64),
+                                        ContentElement.from_text(prompt),
+                                    ],
+                                )
+                            ],
+                            timeout=60,
+                        )
+                        if isinstance(resp.content, str):
+                            return resp.content
+                        return "".join(
+                            e.text for e in resp.content if e.type == "text" and e.text
+                        )
+
                 parser = FileParser(self.plugin.offload)
                 stage_started = telemetry.start_timer()
-                text_content = await parser.parse(content_bytes, filename)
+                try:
+                    parsed_result = await parser.parse_document(
+                        content_bytes,
+                        filename,
+                        mime_type=getattr(context.file_object.metadata, "mime_type", "") or "",
+                        invoke_vision=invoke_vision,
+                    )
+                except ValueError:
+                    raise
+                except Exception as parse_exc:
+                    add_stage_duration(
+                        stage_durations,
+                        "parser_internal",
+                        telemetry.elapsed_ms(stage_started),
+                    )
+                    err_text = str(parse_exc)
+                    telemetry_error = (
+                        err_text
+                        if "parse" in err_text.lower()
+                        else f"Failed to parse file {filename}: {err_text}"
+                    )
+                    return IngestionResult(
+                        document_id=doc_id,
+                        status=DocumentStatus.FAILED,
+                        error_message=telemetry_error,
+                    )
                 add_stage_duration(
                     stage_durations,
                     "parser_internal",
                     telemetry.elapsed_ms(stage_started),
                 )
-                # FileParser signals an error with None. A blank document yields "".
-                if text_content is None:
-                    raise ValueError("Could not parse document. Check the file format and contents.")
+                text_content = parsed_result.text
+                if parsed_result.sections:
+                    sections = parsed_result.sections
+                    telemetry_sections_count = len(sections)
+                if parsed_result.metadata:
+                    doc_metadata = parsed_result.metadata
+                    correlation.update(
+                        telemetry.correlation_summary(doc_metadata, trace_id=trace_id)
+                    )
 
             # Bound both representations independently: strategies consume the
             # sections when present, not necessarily the parser's flat text.
