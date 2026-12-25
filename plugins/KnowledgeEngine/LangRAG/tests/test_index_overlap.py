@@ -12,7 +12,7 @@ class IndexOverlapTests(unittest.IsolatedAsyncioTestCase):
 
         # Unique characters and no separators give observable, deterministic boundaries.
         text = ''.join(chr(0x4E00 + i) for i in range(128))
-        for settings, overlap in (({}, 50), ({'overlap': None}, 50), ({'overlap': 16}, 16), ({'overlap': 0}, 0)):
+        for settings, overlap in (({}, 50), ({'overlap': None}, 50), ({'overlap': ''}, 50), ({'overlap': 16}, 16), ({'overlap': 0}, 0)):
             starts = [0]
             while starts[-1] + 64 < len(text):
                 starts.append(starts[-1] + 64 - overlap)
