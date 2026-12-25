@@ -107,6 +107,17 @@ async def test_group_access_and_addressed_feedback():
     assert sent == messages(c.page.plugin)
 
 
+async def test_room_language_survives_reload_without_exposing_routes():
+    c, _, _, _, body = await room()
+    restarted = Client(c.host)
+    team = (await restarted.call('board'))['teams'][0]
+    assert team['room_language'] == 'zh'
+    assert team['notice_language'] == 'en'
+    assert '_room' not in team and 'room-lead' not in str(team) and 'peer-id' not in str(team)
+    unbound = await restarted.call('room', id=body['id'], mode='off')
+    assert 'room_language' not in unbound['teams'][0]
+
+
 async def test_binding_validation_and_rotation():
     c, call, actor, task, body = await room()
     await c.call('board')

@@ -4830,7 +4830,7 @@
           const members = [...team.members].sort((a, b) => Number(b.id === team.leader) - Number(a.id === team.leader));
           const labels = ['single', 'multi'];
           if (team.room_mode) labels.push('off');
-          const language = team.notice_language || 'en';
+          const language = team.room_language || team.notice_language || 'en';
           const fields = `
             <p class="muted">${t(
               'Start tasks with the leader bot. Only names, task numbers and stages are posted. Use the same group for every bot.',
