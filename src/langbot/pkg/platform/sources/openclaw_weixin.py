@@ -16,6 +16,7 @@ import logging
 import traceback
 import typing
 
+import aiohttp
 import pydantic
 import sqlalchemy
 
@@ -25,9 +26,12 @@ from langbot.libs.openclaw_weixin_api.client import (
     OpenClawWeixinClient,
 )
 from langbot.libs.openclaw_weixin_api.types import (
+    LoginNotCompletedError,
     MessageItem,
+    VerifyCodeError,
     WeixinMessage,
 )
+from langbot.pkg.entity.errors.platform import AdapterConfigurationError
 from langbot.pkg.entity.persistence import bot as persistence_bot
 from langbot.pkg.utils import httpclient
 
@@ -605,6 +609,15 @@ class OpenClawWeixinAdapter(abstract_platform_adapter.AbstractMessagePlatformAda
             await self.logger.info('No token configured, starting QR code login...')
             try:
                 await self._do_login()
+            except (LoginNotCompletedError, VerifyCodeError) as e:
+                # A person has to scan. Restarting the adapter would only keep
+                # requesting QR codes from WeChat that nobody is looking at.
+                raise AdapterConfigurationError(
+                    f'WeChat login was not completed ({e}). Scan the QR code again from the bot settings.'
+                ) from e
+            except aiohttp.InvalidURL:
+                # The value is often a pasted key or command; never repeat it.
+                raise AdapterConfigurationError('The WeChat API base URL is not a valid URL.') from None
             except Exception as e:
                 await self.logger.error(f'QR code login failed: {e}')
                 raise
