@@ -512,12 +512,18 @@ const thTH = {
     cancelled: 'ยกเลิกแล้ว',
     ignored: 'ละเว้นแล้ว',
   },
+  survey: {
+    thanks: 'ขอบคุณสำหรับความคิดเห็น!',
+    collapse: 'ย่อแบบสอบถาม',
+    expand: 'เปิดแบบสอบถาม',
+    skip: 'ข้าม',
+    specify: 'โปรดระบุ',
+    error: 'ส่งคำตอบไม่สำเร็จ โปรดลองอีกครั้ง',
+  },
   githubStarPrompt: {
-    title: 'LangBot ประมวลผลให้คุณไปแล้ว {{total}} เหตุการณ์',
-    description:
-      'หาก LangBot มีประโยชน์กับคุณ กด Star บน GitHub เพื่อช่วยให้คนอื่นได้รู้จักมากขึ้น',
-    later: 'ไว้ทีหลัง',
-    star: 'ติดดาว',
+    title: 'ประมวลผลแล้ว {{total}} เหตุการณ์',
+    description: 'ให้ดาวบน GitHub เพื่อให้คนอื่นรู้จัก LangBot มากขึ้น',
+    star: 'GitHub Star',
     close: 'ปิด',
   },
   assistant: {
@@ -5358,6 +5364,7 @@ const thTH = {
     boxSessionLastUsed: 'ใช้ล่าสุด',
   },
   supportLangBot: {
+    moreSupport: 'วิธีสนับสนุนอื่น ๆ',
     about: 'เกี่ยวกับ LangBot',
     changelog: 'บันทึกการเปลี่ยนแปลง',
     title: 'สนับสนุน LangBot',

@@ -534,12 +534,18 @@ const jaJP = {
     cancelled: 'キャンセル済み',
     ignored: '無視',
   },
+  survey: {
+    thanks: 'ご回答ありがとうございます！',
+    collapse: 'アンケートを折りたたむ',
+    expand: 'アンケートを開く',
+    skip: 'スキップ',
+    specify: '具体的に入力してください',
+    error: '送信できませんでした。もう一度お試しください。',
+  },
   githubStarPrompt: {
-    title: 'LangBot はこれまでに {{total}} 件のイベントを処理しました',
-    description:
-      'LangBot がお役に立っているなら、GitHub で Star を付けていただくと、より多くの人に届きます。',
-    later: '後で',
-    star: 'Star',
+    title: '{{total}} 件のイベントを処理',
+    description: 'GitHub でスターを付けて LangBot を応援しませんか？',
+    star: 'GitHub Star',
     close: '閉じる',
   },
   assistant: {
@@ -5490,6 +5496,7 @@ const jaJP = {
     boxSessionLastUsed: '最終使用',
   },
   supportLangBot: {
+    moreSupport: 'ほかの支援方法',
     about: 'LangBot について',
     changelog: '変更履歴',
     title: 'LangBot を応援',

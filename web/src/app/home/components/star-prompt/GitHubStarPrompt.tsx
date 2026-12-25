@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Github, Star, X } from 'lucide-react';
+import { GitHubLogoIcon } from '@radix-ui/react-icons';
+import { Star, X } from 'lucide-react';
 
 import {
   backendClient,
@@ -9,22 +10,24 @@ import {
 } from '@/app/infra/http';
 import { Button } from '@/components/ui/button';
 import {
-  STAR_PROMPT_THRESHOLD,
+  CardAction,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card';
+import { PromptCard, MoreSupportButton } from '../SupportPrompt';
+import {
+  claimStarMilestone,
   formatStarCount,
-  readStarPromptState,
-  shouldOfferStarPrompt,
-  writeStarPromptState,
+  hasPendingMilestones,
 } from './star-prompt-state';
 
 const REPO_URL = 'https://github.com/langbot-app/LangBot';
 const FIRST_CHECK_DELAY_MS = 8_000;
 const RECHECK_INTERVAL_MS = 15 * 60_000;
-const SNOOZE_MS = 7 * 24 * 60 * 60_000;
 
-/**
- * Real (non-debug) executions handled by the current Workspace. Unrouted
- * platform events are excluded: LangBot received them but did no work.
- */
+// Only real, routed executions in the current Workspace count.
 async function countHandledExecutions(): Promise<number> {
   const [agent, pipeline] = await Promise.all([
     backendClient.getExecutionTotal({ source: 'agent', mode: 'real' }),
@@ -33,131 +36,129 @@ async function countHandledExecutions(): Promise<number> {
   return agent + pipeline;
 }
 
-/**
- * One-time milestone card asking for a GitHub Star once the Workspace has
- * handled enough executions. The count is Workspace-scoped (Cloud tenants and
- * single-tenant instances alike), while the answer is remembered per browser
- * so a member is not asked again in every Workspace they open.
- */
+function canShowPrompt() {
+  return (
+    !document.hidden &&
+    !document.querySelector(
+      '[data-survey-widget], [role="dialog"][data-state="open"]',
+    )
+  );
+}
+
 export default function GitHubStarPrompt() {
   const { t, i18n } = useTranslation();
   const [count, setCount] = useState<number | null>(null);
   const [starCount, setStarCount] = useState<number | null>(null);
 
   useEffect(() => {
-    if (isSupportAdminSession()) return;
-    if (!shouldOfferStarPrompt(readStarPromptState(), Date.now())) return;
-
+    if (count !== null || isSupportAdminSession() || !hasPendingMilestones())
+      return;
     let cancelled = false;
-    let interval: number | undefined;
+    let timer: number;
 
     const check = async () => {
-      // Never stack on top of an open survey in the same corner.
-      if (document.querySelector('[data-survey-widget]')) return;
-      if (!shouldOfferStarPrompt(readStarPromptState(), Date.now())) {
-        clearInterval(interval);
-        return;
+      if (!hasPendingMilestones()) return;
+      if (canShowPrompt()) {
+        try {
+          const total = await countHandledExecutions();
+          if (cancelled) return;
+          if (canShowPrompt() && claimStarMilestone(total)) {
+            setCount(total);
+            return;
+          }
+        } catch {
+          // Monitoring may be unavailable or restricted for this member.
+        }
       }
-      try {
-        const total = await countHandledExecutions();
-        if (cancelled || total < STAR_PROMPT_THRESHOLD) return;
-        clearInterval(interval);
-        const repo = await getCloudServiceClientSync()
-          .getGitHubRepoInfo()
-          .catch(() => null);
-        if (cancelled) return;
-        setStarCount(repo?.repo?.stargazers_count ?? null);
-        setCount(total);
-      } catch {
-        // Members without monitoring access or a briefly unavailable backend
-        // simply do not see the prompt.
-      }
+      if (!cancelled) timer = window.setTimeout(check, RECHECK_INTERVAL_MS);
     };
 
-    const timer = window.setTimeout(() => {
-      void check();
-      interval = window.setInterval(() => void check(), RECHECK_INTERVAL_MS);
-    }, FIRST_CHECK_DELAY_MS);
-
+    timer = window.setTimeout(check, FIRST_CHECK_DELAY_MS);
     return () => {
       cancelled = true;
       clearTimeout(timer);
-      clearInterval(interval);
     };
-  }, []);
+  }, [count]);
 
-  const close = useCallback(
-    (state: Parameters<typeof writeStarPromptState>[0]) => {
-      writeStarPromptState(state);
-      setCount(null);
-    },
-    [],
-  );
+  useEffect(() => {
+    if (count === null) return;
+    let active = true;
+    getCloudServiceClientSync()
+      .getGitHubRepoInfo()
+      .then((info) => {
+        if (active) setStarCount(info?.repo?.stargazers_count || null);
+      })
+      .catch(() => {
+        // A missing GitHub count should never delay the prompt.
+      });
+    return () => {
+      active = false;
+    };
+  }, [count]);
 
   if (count === null) return null;
+  const close = () => setCount(null);
 
   return (
-    <div
-      role="dialog"
+    <PromptCard
+      data-star-prompt
       aria-labelledby="github-star-prompt-title"
-      className="absolute bottom-4 right-4 z-50 w-[360px] max-w-[calc(100vw-2rem)] rounded-xl border bg-popover p-4 text-popover-foreground shadow-lg animate-in fade-in-0 slide-in-from-bottom-4 duration-300"
+      aria-describedby="github-star-prompt-description"
     >
-      <div className="flex items-start gap-3">
-        <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-500 dark:bg-amber-500/15 dark:text-amber-400">
-          <Star className="size-4 fill-current animate-twinkle" />
-        </div>
-        <div className="min-w-0 flex-1 pt-0.5">
-          <p
-            id="github-star-prompt-title"
-            className="pr-5 text-sm font-semibold leading-snug"
-          >
-            {t('githubStarPrompt.title', {
-              total: count.toLocaleString(i18n.language),
-            })}
-          </p>
-          <p className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground">
-            {t('githubStarPrompt.description')}
-          </p>
-        </div>
-        <button
-          type="button"
-          aria-label={t('githubStarPrompt.close')}
-          onClick={() => close({ state: 'dismissed' })}
-          className="-mr-1 -mt-1 rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+      <CardHeader className="gap-2 px-4">
+        <CardTitle
+          id="github-star-prompt-title"
+          className="flex items-center gap-2 text-base leading-snug text-balance"
         >
-          <X className="size-4" />
-        </button>
-      </div>
-
-      <div className="mt-4 flex items-center justify-end gap-2">
-        <Button
-          variant="ghost"
-          size="sm"
-          className="text-muted-foreground"
-          onClick={() =>
-            close({ state: 'snoozed', until: Date.now() + SNOOZE_MS })
-          }
-        >
-          {t('githubStarPrompt.later')}
-        </Button>
-        <a
-          href={REPO_URL}
-          target="_blank"
-          rel="noopener noreferrer"
-          onClick={() => close({ state: 'starred' })}
-          className="inline-flex h-8 items-center overflow-hidden rounded-md bg-foreground text-sm font-medium text-background shadow-xs transition-opacity hover:opacity-90"
-        >
-          <span className="flex items-center gap-1.5 px-3">
-            <Github className="size-4" />
-            {t('githubStarPrompt.star')}
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-amber-100 text-amber-500 dark:bg-amber-400/15 dark:text-amber-400">
+            <Star className="size-5 fill-current" />
           </span>
-          {starCount !== null && (
-            <span className="flex h-full items-center border-l border-background/20 px-2.5 tabular-nums">
-              {formatStarCount(starCount)}
-            </span>
-          )}
-        </a>
-      </div>
-    </div>
+          {t('githubStarPrompt.title', {
+            total: count.toLocaleString(i18n.language),
+          })}
+        </CardTitle>
+        <CardAction className="-mr-1.5 row-span-1">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="size-8 text-muted-foreground"
+            aria-label={t('githubStarPrompt.close')}
+            onClick={close}
+          >
+            <X />
+          </Button>
+        </CardAction>
+        <CardDescription
+          id="github-star-prompt-description"
+          className="col-span-full text-pretty leading-relaxed"
+        >
+          {t('githubStarPrompt.description')}
+        </CardDescription>
+      </CardHeader>
+      <CardFooter className="flex-wrap gap-2 px-4">
+        <Button
+          asChild
+          size="sm"
+          className="flex-auto bg-foreground text-background hover:bg-foreground/90"
+        >
+          <a
+            href={REPO_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={close}
+          >
+            <GitHubLogoIcon />
+            {t('githubStarPrompt.star')}
+            {starCount !== null && (
+              <span className="ml-1 border-l border-background/25 pl-2 tabular-nums">
+                {formatStarCount(starCount)}
+              </span>
+            )}
+          </a>
+        </Button>
+        <MoreSupportButton onClick={close} variant="ghost" />
+      </CardFooter>
+    </PromptCard>
   );
 }

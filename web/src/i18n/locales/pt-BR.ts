@@ -542,12 +542,19 @@ const ptBR = {
     cancelled: 'Cancelado',
     ignored: 'Ignorado',
   },
+  survey: {
+    thanks: 'Obrigado pelo feedback!',
+    collapse: 'Minimizar pesquisa',
+    expand: 'Abrir pesquisa',
+    skip: 'Pular',
+    specify: 'Especifique sua resposta',
+    error: 'Não foi possível enviar. Tente novamente.',
+  },
   githubStarPrompt: {
-    title: 'O LangBot já processou {{total}} eventos para você',
+    title: '{{total}} eventos processados',
     description:
-      'Se o LangBot tem sido útil, uma estrela no GitHub ajuda mais pessoas a descobri-lo.',
-    later: 'Talvez mais tarde',
-    star: 'Dar uma estrela',
+      'Dê uma estrela ao LangBot no GitHub e ajude mais pessoas a encontrá-lo.',
+    star: 'GitHub Star',
     close: 'Fechar',
   },
   assistant: {
@@ -5574,6 +5581,7 @@ const ptBR = {
     boxSessionLastUsed: 'Último uso',
   },
   supportLangBot: {
+    moreSupport: 'Outras formas de apoiar',
     about: 'Sobre o LangBot',
     changelog: 'Novidades',
     title: 'Apoie o LangBot',
