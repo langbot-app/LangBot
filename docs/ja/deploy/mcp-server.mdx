@@ -17,6 +17,16 @@ LangBot には専用の MCP サーバーがあります。外部の AI アシス
 
 Agent はインスタンス自体から始めることもできます。`http://<あなたの LangBot>:5300/llms.txt`（LangBot Cloud では `https://cloud.langbot.app/llms.txt`）は、そのインスタンスのバージョン、Service API と MCP のエンドポイント、キーの取得方法、このドキュメントへのリンクを示します。稼働中のインスタンスが生成するため、常にそのバージョンと一致します。
 
+### 社内ネットワークのインスタンス
+
+MCP クライアントから上記の URL にアクセスできる必要があります。Claude や ChatGPT の Web 版コネクタはインターネット側から接続するため、社内ネットワークの LangBot には届きません。Claude Code、Codex、Cursor など、同じネットワーク内のパソコンで動くクライアントを使ってください。Claude Code の例：
+
+```bash
+claude mcp add --transport http langbot http://192.168.1.10:5300/mcp --header "X-API-Key: <key>"
+```
+
+ローカルの AI アシスタントから [`lbctl`](/ja/deploy/lbctl) を呼び出すこともできます。
+
 ## ツール
 
 ツールは WebUI と同じ操作・権限・検証を使い、返すデータの秘密情報は隠されます。
