@@ -21,7 +21,7 @@ lbctl はシステムの言語に合わせて英語または中国語で出力�
 | 環境のトラブルシューティング | Docker、ポート、ディスク、ネットワークを手動で確認 | `lbctl doctor` |
 | 起動時の自動実行 | systemd / launchd / タスクスケジューラを手動で設定 | インストール時に自動設定、`lbctl autostart status/enable/disable` |
 | SeekDB、Milvus、Valkey などのオプション依存 | `uv sync --extra ...`、またはイメージタグを手動で変更 | `lbctl install --extra seekdb`（または `milvus`、`valkey`） |
-| 中国本土向けミラー | PyPI や Docker レジストリの設定を手動で変更 | 地域を自動判定して利用可能なソースを選択、または `--region cn` |
+| 中国本土向けミラー | PyPI や Docker レジストリの設定を手動で変更 | 速度を自動測定して利用可能なソースを選択、または `--pypi-index`、`--python-mirror` で指定 |
 | 複数インスタンスの運用 | ディレクトリをコピーしてポートを手動で変更 | `lbctl install --name <インスタンス名> --port <ポート>`、`lbctl list` |
 | アンインストール | コンテナとディレクトリを手動で削除 | `lbctl uninstall`（デフォルトでデータは保持） |
 | lbctl 自体の更新 | 再ダウンロード | `lbctl update` |
@@ -115,7 +115,6 @@ lbctl install --driver docker        # Docker Compose デプロイ
 lbctl install --port 5300            # HTTP ポート
 lbctl install --extra seekdb         # オプション依存：seekdb、milvus、valkey
 lbctl install --version v4.11.8      # 指定したバージョン
-lbctl install --region cn            # ネットワーク地域：auto、cn、global
 lbctl install --dry-run              # 前提条件の確認とインストール計画の表示のみ
 ```
 
@@ -161,12 +160,32 @@ lbctl knowledge-base list
 - キーはインスタンスディレクトリにのみ保存され（権限 0600）、lbctl の設定ファイル、`-o json` の出力、ログには表示されません。MCP クライアントなどに設定する場合は `lbctl auth show-key --yes` で確認できます。
 - ローカルに複数のインスタンスがある場合は、`lbctl context list` で接続先を確認し、`--context <名前>` で対象を指定します。
 
-リモートのインスタンスや LangBot Cloud に接続する場合は、WebUI で API キーを作成してから接続先を追加します。
+### 別のマシンのインスタンスや LangBot Cloud に接続する
+
+WebUI の **API統合** で API キーを作成し、接続先を一度保存します。
 
 ```bash
 export LANGBOT_API_KEY=<あなたの API キー>
 lbctl context add remote --endpoint https://your-langbot.example.com --api-key-env LANGBOT_API_KEY
-lbctl --context remote whoami
+lbctl context use remote
+lbctl bot list
 ```
+
+セルフホストのインスタンスでは、アカウントでログインすることもできます。ログイン時にアドレスが保存され、API キーは不要です。
+
+```bash
+lbctl auth login --endpoint http://192.168.1.10:5300 --email you@example.com
+lbctl bot list
+```
+
+- **Workspace の入力は不要**：初めてリソースを作成または変更するとき、API キーまたはアカウントが属する Workspace が自動で選択され、保存されます。複数の Workspace に属するアカウントだけ、`lbctl workspace list` で確認し、`lbctl context update <名前> --expect-workspace <uuid>` を一度実行してください。
+- **一度だけ使う場合は保存不要**：`LANGBOT_API_KEY` を設定し、コマンドに `--endpoint <アドレス>` を付けると、参照、作成、変更ができます。
+- **接続先を指定しない場合**：現在の接続先を使います。なければ、保存済みの唯一の接続先、または lbctl でインストールか引き継ぎをした唯一のローカルインスタンスを使います。
+- **キーを変更した場合**：新しいキーが別の Workspace のものなら、lbctl は `target_mismatch` を表示して停止します。意図して切り替える場合は `lbctl context update <名前> --clear-binding` を実行してください。
+- LangBot Cloud では lbctl のパスワードログインを利用できません。API キーを使ってください。
+
+<Info>
+Workspace の自動選択、ログイン時のアドレス保存、`--endpoint` によるリソースの変更には lbctl v0.6.18 以降が必要です。`lbctl version` で確認し、`lbctl update` で更新できます。
+</Info>
 
 すべてのコマンドは `lbctl help` または [lbctl リポジトリ](https://github.com/langbot-app/langbot-cli)を参照してください。

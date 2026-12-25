@@ -21,7 +21,7 @@ lbctl 默认按系统语言输出中文或英文，可用 `--lang zh-Hans` / `--
 | 排查环境问题 | 手动检查 Docker、端口、磁盘、网络 | `lbctl doctor` |
 | 开机自启 | 手写 systemd / launchd / 计划任务 | 安装时自动配置；`lbctl autostart status/enable/disable` |
 | SeekDB、Milvus、Valkey 等可选依赖 | `uv sync --extra ...`，或手动换镜像标签 | `lbctl install --extra seekdb`（或 `milvus`、`valkey`） |
-| 国内镜像源 | 手动修改 PyPI 源或 Docker 镜像地址 | 自动检测地区并选择可用源；也可用 `--region cn` |
+| 国内镜像源 | 手动修改 PyPI 源或 Docker 镜像地址 | 自动测速并选择可用源；也可用 `--pypi-index`、`--python-mirror` 指定 |
 | 运行多个实例 | 复制目录、手动改端口 | `lbctl install --name <实例名> --port <端口>`、`lbctl list` |
 | 卸载 | 手动删除容器和目录 | `lbctl uninstall`（默认保留数据） |
 | 升级 lbctl 本身 | 重新下载 | `lbctl update` |
@@ -115,7 +115,6 @@ lbctl install --driver docker        # Docker Compose 部署
 lbctl install --port 5300            # 指定 HTTP 端口
 lbctl install --extra seekdb         # 安装可选依赖：seekdb、milvus、valkey
 lbctl install --version v4.11.8      # 安装指定版本
-lbctl install --region cn            # 指定网络地区：auto、cn、global
 lbctl install --dry-run              # 只检查环境并显示安装计划
 ```
 
@@ -161,12 +160,32 @@ lbctl knowledge-base list
 - Key 只保存在实例目录中（权限 0600），不会出现在 lbctl 的配置文件、`-o json` 输出或日志里。需要把它配给 MCP 客户端等工具时，用 `lbctl auth show-key --yes` 查看。
 - 本机有多个实例时，用 `lbctl context list` 查看各实例的连接，用 `--context <名称>` 指定要操作的实例。
 
-连接远程实例或 LangBot Cloud 时，先在 WebUI 中创建 API Key，再添加连接：
+### 连接其他机器上的实例或 LangBot Cloud
+
+在 WebUI 的 **API 集成** 中创建 API Key，然后保存一次连接：
 
 ```bash
 export LANGBOT_API_KEY=<你的 API Key>
 lbctl context add remote --endpoint https://your-langbot.example.com --api-key-env LANGBOT_API_KEY
-lbctl --context remote whoami
+lbctl context use remote
+lbctl bot list
 ```
+
+自部署实例也可以用账号密码登录，登录时会保存地址，不需要 API Key：
+
+```bash
+lbctl auth login --endpoint http://192.168.1.10:5300 --email you@example.com
+lbctl bot list
+```
+
+- **不需要填写 Workspace**：第一次创建或修改资源时，lbctl 会自动选中 API Key 或账号所属的 Workspace 并记住。只有登录账号属于多个 Workspace 时，才需要用 `lbctl workspace list` 查看，再执行一次 `lbctl context update <名称> --expect-workspace <uuid>`。
+- **只用一次时不必保存**：设置 `LANGBOT_API_KEY` 后，直接在命令里加 `--endpoint <地址>`，查询、创建和修改都可以。
+- **没有指定连接时**：使用当前连接；没有当前连接时，使用唯一保存过的连接，或本机唯一一个由 lbctl 安装或接管的实例。
+- **换了 Key**：如果新 Key 属于另一个 Workspace，lbctl 会报 `target_mismatch` 并停止，避免改错。确实要切换时，执行 `lbctl context update <名称> --clear-binding`。
+- LangBot Cloud 不支持在 lbctl 中用密码登录，请使用 API Key。
+
+<Info>
+自动选中 Workspace、登录时保存地址、用 `--endpoint` 直接修改资源，需要 lbctl v0.6.18 及以上版本。用 `lbctl version` 查看，用 `lbctl update` 更新。
+</Info>
 
 完整命令见 `lbctl help` 或 [lbctl 仓库](https://github.com/langbot-app/langbot-cli)。
