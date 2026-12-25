@@ -3493,16 +3493,19 @@ export class BackendClient extends BaseHttpClient {
     return this.get('/api/v1/survey/pending');
   }
 
-  public submitSurveyResponse(
+  public async submitSurveyResponse(
     surveyId: string,
     answers: Record<string, unknown>,
     completed: boolean = true,
-  ): Promise<object> {
-    return this.post('/api/v1/survey/respond', {
+  ): Promise<void> {
+    // The survey endpoint can return a nonzero application code with HTTP 200.
+    const { data } = await this.instance.post('/api/v1/survey/respond', {
       survey_id: surveyId,
       answers,
       completed,
     });
+    if (data.code !== 0)
+      throw new Error(data.msg || 'Survey submission failed');
   }
 
   public dismissSurvey(surveyId: string): Promise<object> {

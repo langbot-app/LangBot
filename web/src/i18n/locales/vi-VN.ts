@@ -525,12 +525,18 @@ const viVN = {
     cancelled: 'Đã hủy',
     ignored: 'Đã bỏ qua',
   },
+  survey: {
+    thanks: 'Cảm ơn bạn đã phản hồi!',
+    collapse: 'Thu gọn khảo sát',
+    expand: 'Mở khảo sát',
+    skip: 'Bỏ qua',
+    specify: 'Vui lòng ghi rõ',
+    error: 'Không thể gửi câu trả lời. Vui lòng thử lại.',
+  },
   githubStarPrompt: {
-    title: 'LangBot đã xử lý {{total}} sự kiện cho bạn',
-    description:
-      'Nếu LangBot hữu ích với bạn, hãy tặng một Star trên GitHub để nhiều người biết đến hơn.',
-    later: 'Để sau',
-    star: 'Gắn sao',
+    title: 'Đã xử lý {{total}} sự kiện',
+    description: 'Tặng sao trên GitHub để nhiều người biết đến LangBot hơn.',
+    star: 'GitHub Star',
     close: 'Đóng',
   },
   assistant: {
@@ -5446,6 +5452,7 @@ const viVN = {
     boxSessionLastUsed: 'Lần cuối sử dụng',
   },
   supportLangBot: {
+    moreSupport: 'Cách ủng hộ khác',
     about: 'Về LangBot',
     changelog: 'Nhật ký thay đổi',
     title: 'Ủng hộ LangBot',

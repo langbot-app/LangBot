@@ -20,54 +20,49 @@ function loadTs(relativePath) {
   return m.exports;
 }
 
-const {
-  STAR_PROMPT_THRESHOLD,
-  shouldOfferStarPrompt,
-  readStarPromptState,
-  writeStarPromptState,
-  formatStarCount,
-} = loadTs('../../src/app/home/components/star-prompt/star-prompt-state.ts');
-
-test('threshold is 100 handled executions', () => {
-  assert.equal(STAR_PROMPT_THRESHOLD, 100);
-});
-
-test('starred and dismissed are final, snoozes expire', () => {
-  const now = 1_000_000;
-  assert.equal(shouldOfferStarPrompt(null, now), true);
-  assert.equal(shouldOfferStarPrompt({ state: 'starred' }, now), false);
-  assert.equal(shouldOfferStarPrompt({ state: 'dismissed' }, now), false);
-  assert.equal(
-    shouldOfferStarPrompt({ state: 'snoozed', until: now + 1 }, now),
-    false,
+function loadPrompt() {
+  return loadTs(
+    '../../src/app/home/components/star-prompt/star-prompt-state.ts',
   );
-  assert.equal(
-    shouldOfferStarPrompt({ state: 'snoozed', until: now - 1 }, now),
-    true,
-  );
-  assert.equal(shouldOfferStarPrompt({ state: 'snoozed' }, now), true);
-});
+}
 
-test('state round-trips through localStorage and tolerates junk', () => {
-  const store = new Map();
+test('a milestone is shown once, including across page reloads', () => {
+  const store = new Map([
+    ['langbot_github_star_prompt', '{"state":"dismissed"}'],
+  ]);
   globalThis.window = {
     localStorage: {
-      getItem: (k) => (store.has(k) ? store.get(k) : null),
-      setItem: (k, v) => store.set(k, String(v)),
+      getItem: (key) => store.get(key) ?? null,
+      setItem: (key, value) => store.set(key, value),
     },
   };
   try {
-    assert.equal(readStarPromptState(), null);
-    writeStarPromptState({ state: 'snoozed', until: 42 });
-    assert.deepEqual(readStarPromptState(), { state: 'snoozed', until: 42 });
-    store.set('langbot_github_star_prompt', '{not json');
-    assert.equal(readStarPromptState(), null);
+    const first = loadPrompt();
+    assert.equal(first.claimStarMilestone(100), undefined);
+    assert.equal(first.claimStarMilestone(499), undefined);
+    assert.equal(first.claimStarMilestone(500), 500);
+    assert.equal(first.claimStarMilestone(500), undefined);
+    const next = loadPrompt();
+    assert.equal(next.hasPendingMilestones(), true);
+    assert.equal(next.claimStarMilestone(999), undefined);
+    assert.equal(next.claimStarMilestone(1000), 1000);
+    assert.equal(first.hasPendingMilestones(), false);
+    assert.equal(loadPrompt().claimStarMilestone(1200), undefined);
   } finally {
     delete globalThis.window;
   }
 });
 
-test('star counts use the sidebar compact format', () => {
+test('a late first visit shows just the highest milestone without storage', () => {
+  const { claimStarMilestone, hasPendingMilestones } = loadPrompt();
+  assert.equal(claimStarMilestone(1234), 1000);
+  assert.equal(claimStarMilestone(1234), undefined);
+  assert.equal(claimStarMilestone(510), undefined);
+  assert.equal(hasPendingMilestones(), false);
+});
+
+test('star counts use the compact format', () => {
+  const { formatStarCount } = loadPrompt();
   assert.equal(formatStarCount(987), '987');
   assert.equal(formatStarCount(56321), '56.3k');
 });
@@ -84,11 +79,13 @@ test('every locale has the prompt copy with the total placeholder', () => {
     'th-TH',
     'vi-VN',
   ]) {
-    const copy = loadTs(`../../src/i18n/locales/${locale}.ts`).default
-      .githubStarPrompt;
+    const messages = loadTs(`../../src/i18n/locales/${locale}.ts`).default;
+    const copy = messages.githubStarPrompt;
+    assert.ok(messages.supportLangBot.moreSupport?.trim(), locale);
+    assert.ok(messages.survey.thanks?.trim(), locale);
     assert.ok(copy, locale);
     assert.match(copy.title, /\{\{total\}\}/, locale);
-    for (const key of ['description', 'later', 'star', 'close']) {
+    for (const key of ['description', 'star', 'close']) {
       assert.ok(copy[key]?.trim(), `${locale}.${key}`);
     }
   }

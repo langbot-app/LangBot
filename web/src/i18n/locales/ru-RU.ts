@@ -528,12 +528,19 @@ const ruRU = {
     cancelled: 'Отменено',
     ignored: 'Пропущено',
   },
+  survey: {
+    thanks: 'Спасибо за отзыв!',
+    collapse: 'Свернуть опрос',
+    expand: 'Открыть опрос',
+    skip: 'Пропустить',
+    specify: 'Уточните ответ',
+    error: 'Не удалось отправить ответы. Попробуйте ещё раз.',
+  },
   githubStarPrompt: {
-    title: 'LangBot уже обработал для вас событий: {{total}}',
+    title: 'Обработано событий — {{total}}',
     description:
-      'Если LangBot вам полезен, поставьте ему звезду на GitHub — так о нём узнает больше людей.',
-    later: 'Позже',
-    star: 'Поставить звезду',
+      'Поставьте звезду на GitHub, чтобы больше людей узнали о LangBot.',
+    star: 'GitHub Star',
     close: 'Закрыть',
   },
   assistant: {
@@ -5504,6 +5511,7 @@ const ruRU = {
     boxSessionLastUsed: 'Последнее использование',
   },
   supportLangBot: {
+    moreSupport: 'Как ещё поддержать',
     about: 'О LangBot',
     changelog: 'Что нового',
     title: 'Помочь LangBot',

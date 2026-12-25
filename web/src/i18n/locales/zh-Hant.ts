@@ -487,12 +487,18 @@ const zhHant = {
     cancelled: '已取消',
     ignored: '已忽略',
   },
+  survey: {
+    thanks: '感謝你的回饋！',
+    collapse: '收合問卷',
+    expand: '展開問卷',
+    skip: '略過',
+    specify: '請填寫其他選項',
+    error: '提交失敗，請重試。',
+  },
   githubStarPrompt: {
-    title: 'LangBot 已為你處理了 {{total}} 個事件',
-    description:
-      '如果 LangBot 幫上了忙，在 GitHub 上點個 Star，能讓更多人發現它。',
-    later: '以後再說',
-    star: 'Star',
+    title: '已處理 {{total}} 個事件',
+    description: '按個 Star，讓更多人發現 LangBot。',
+    star: 'GitHub Star',
     close: '關閉',
   },
   assistant: {
@@ -5142,6 +5148,7 @@ const zhHant = {
     boxSessionLastUsed: '最後使用',
   },
   supportLangBot: {
+    moreSupport: '更多支持方式',
     about: '關於 LangBot',
     changelog: '更新日誌',
     title: '支持 LangBot',
