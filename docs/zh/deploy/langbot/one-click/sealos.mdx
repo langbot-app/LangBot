@@ -22,8 +22,11 @@ description: "通过 Sealos 应用商店部署 LangBot 及其 Plugin Runtime，�
 
 ![Sealos 应用商店 LangBot 页面](/images/zh/deploy/langbot/one-click/sealos_install_01.png)
 
-2. 点击页面上的 `下载 Sealos` 安装客户端；已安装客户端时直接点击 `已安装？直接打开 Sealos`（通过 `sealos://template/deploy?name=langbot` 唤起模板），或点击右上角 `网页登录` 进入控制台操作。
-3. 核对自动生成的应用名称和 HTTPS 域名。该模板无需额外必填参数，确认后启动部署。
+2. 点击页面上的 `下载 Sealos` 下载并安装 macOS 或 Windows 版 Sealos 客户端，打开客户端并完成登录；已安装客户端时直接点击 `已安装？直接打开 Sealos`（通过 `sealos://template/deploy?name=langbot` 唤起模板）。
+3. 在 Sealos 客户端的「应用模板」卡片中确认服务信息（该模板无需额外必填参数），点击 `部署` 启动部署。
+
+![Sealos 客户端中的 LangBot 应用模板](/images/zh/deploy/langbot/one-click/sealos_install_02.png)
+
 4. 等待约 2–3 分钟，直到主容器与 Plugin Runtime 容器均进入 `2/2 Ready` 状态且 Ingress TLS 证书就绪。
 5. 打开生成的 HTTPS 地址进入 LangBot 首次设置页面，使用邮箱和强密码创建初始管理员账号（模板无预置密码）。
 
@@ -44,7 +47,7 @@ description: "通过 Sealos 应用商店部署 LangBot 及其 Plugin Runtime，�
 
 ## 环境变量与密钥
 
-所有密钥均在部署时自动生成或通过控制台注入，无需写入代码仓库。主要环境变量见模板 [`index.yaml`](https://github.com/labring-actions/templates/blob/kb-0.9/template/langbot/index.yaml)：
+所有密钥均在部署时自动生成或通过 Sealos 客户端注入，无需写入代码仓库。主要环境变量见模板 [`index.yaml`](https://github.com/labring-actions/templates/blob/kb-0.9/template/langbot/index.yaml)：
 
 | 变量名 | 默认值 / 来源 | 说明 |
 | --- | --- | --- |
@@ -74,7 +77,7 @@ description: "通过 Sealos 应用商店部署 LangBot 及其 Plugin Runtime，�
 
 ## 升级方式
 
-升级到新版本时，可关注模板仓库更新，或在控制台同时将主容器与 `plugin-runtime` 容器的镜像标签调整为目标版本（升级前建议先备份 `/app/data` 卷）。
+升级到新版本时，可关注模板仓库更新，或在 Sealos 客户端同时将主容器与 `plugin-runtime` 容器的镜像标签调整为目标版本（升级前建议先备份 `/app/data` 卷）。
 
 ## 验证与排查
 
