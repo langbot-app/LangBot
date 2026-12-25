@@ -8,7 +8,7 @@ description: "通过 Sealos 应用商店部署 LangBot 及其 Plugin Runtime，�
 [![Deploy on Sealos](https://cdn.jsdelivr.net/gh/labring-actions/templates@main/Deploy-on-Sealos.svg)](https://sealos.cn/products/app-store/langbot?utm_source=partner-langbot&utm_medium=docs&utm_campaign=202612-langbot-template&utm_content=docs-deploy-guide)
 
 <Info>
-  该模板由社区在 [`labring-actions/templates`](https://github.com/labring-actions/templates/tree/kb-0.9/template/langbot) 仓库独立维护，当前固定镜像版本为 `rockchin/langbot:v4.11.9`。升级版本和模板问题请前往模板仓库反馈。
+  该模板由社区在 [`labring-actions/templates`](https://github.com/labring-actions/templates/tree/kb-0.9/template/langbot) 仓库独立维护，镜像版本以模板仓库当前配置为准。升级版本和模板问题请前往模板仓库反馈。
 </Info>
 
 ## 前置条件
@@ -74,7 +74,7 @@ description: "通过 Sealos 应用商店部署 LangBot 及其 Plugin Runtime，�
 
 ## 升级方式
 
-模板固定使用 `rockchin/langbot:v4.11.9` 镜像标签。升级到新版本时，可关注模板仓库更新，或在控制台同时将主容器与 `plugin-runtime` 容器的镜像标签调整为目标版本（升级前建议先备份 `/app/data` 卷）。
+升级到新版本时，可关注模板仓库更新，或在控制台同时将主容器与 `plugin-runtime` 容器的镜像标签调整为目标版本（升级前建议先备份 `/app/data` 卷）。
 
 ## 验证与排查
 
