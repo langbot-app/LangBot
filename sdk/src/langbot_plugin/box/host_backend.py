@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import datetime as dt
+import json
 import logging
 import os
 import posixpath
@@ -113,23 +114,31 @@ class HostProcessBackend(BaseSandboxBackend):
     def _select_shell() -> tuple[str | None, str]:
         if not _WINDOWS:
             return shutil.which("sh"), "sh"
+
+        def _is_usable_unix_shell(path: str | None) -> bool:
+            if not path:
+                return False
+            normalized = path.replace("\\", "/").lower()
+            return (
+                "/windows/system32/" not in normalized
+                and "/microsoft/windowsapps/" not in normalized
+            )
+
         for name in ("bash.exe", "sh.exe"):
             executable = shutil.which(name)
-            if (
-                executable
-                and "/windows/system32/" not in executable.replace("\\", "/").lower()
-            ):
+            if _is_usable_unix_shell(executable):
+                assert executable is not None
                 return executable, "git-bash"
-        for variable, suffix in (
-            ("ProgramFiles", "Git"),
-            ("LOCALAPPDATA", "Programs/Git"),
-        ):
-            root = os.environ.get(variable)
-            if root:
-                for name in ("bash.exe", "sh.exe"):
-                    executable = os.path.join(root, suffix, "bin", name)
-                    if os.path.isfile(executable):
-                        return executable, "git-bash"
+            for variable, suffix in (
+                ("ProgramFiles", ("Git",)),
+                ("LOCALAPPDATA", ("Programs", "Git")),
+            ):
+                root = os.environ.get(variable)
+                if root:
+                    for rel in (("bin", name), ("usr", "bin", name)):
+                        candidate = os.path.join(root, *suffix, *rel)
+                        if os.path.isfile(candidate):
+                            return candidate, "git-bash"
         return shutil.which("powershell.exe"), "powershell"
 
     @staticmethod
@@ -279,7 +288,11 @@ class HostProcessBackend(BaseSandboxBackend):
         self, session: BoxSessionInfo, request: FileRequest, spec: BoxSpec
     ) -> BoxExecutionResult:
         from . import _file_guest
-        from .file_operations import FILE_MUTATIONS, worker_input
+        from .file_operations import (
+            FILE_MUTATIONS,
+            GREP_REGEX_TIMEOUT_SECONDS,
+            worker_input,
+        )
 
         state = self._execution_state(session, spec)
         # Use the most specific execution-scoped mount, just like exec, but
@@ -306,13 +319,31 @@ class HostProcessBackend(BaseSandboxBackend):
         # An isolated interpreter avoids the guest shell, its startup files,
         # PATH resolution and command-line limits for large file contents.
         start = dt.datetime.now(_UTC)
+        timeout_sec: int | float = spec.timeout_sec
+        bounded_win_grep = _WINDOWS and request.op == "grep"
+        if bounded_win_grep:
+            timeout_sec = min(
+                float(spec.timeout_sec),
+                max(2.0, GREP_REGEX_TIMEOUT_SECONDS + 1.75),
+            )
         result = await self._run_process(
             [sys.executable, "-I", "-S", os.path.abspath(_file_guest.__file__)],
             cwd=state.root_path,
             env=self._build_env(state, {}),
-            timeout_sec=spec.timeout_sec,
+            timeout_sec=timeout_sec,
             input_data=worker_input(request, mount=mount),
         )
+        if bounded_win_grep and result.timed_out:
+            duration_ms = int((dt.datetime.now(_UTC) - start).total_seconds() * 1000)
+            return BoxExecutionResult(
+                session_id=session.session_id,
+                backend_name=self.name,
+                status=BoxExecutionStatus.COMPLETED,
+                exit_code=0,
+                stdout=json.dumps({"ok": False, "error": "Regex search timed out"}),
+                stderr="",
+                duration_ms=duration_ms,
+            )
         return self._execution_result(session, spec, result, start)
 
     async def exec(self, session: BoxSessionInfo, spec: BoxSpec) -> BoxExecutionResult:
@@ -551,7 +582,7 @@ class HostProcessBackend(BaseSandboxBackend):
         arguments: list[str],
         cwd: str,
         env: dict[str, str],
-        timeout_sec: int,
+        timeout_sec: int | float,
         *,
         input_data: bytes | None = None,
     ) -> _CommandResult:

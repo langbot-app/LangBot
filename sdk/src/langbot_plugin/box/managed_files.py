@@ -166,8 +166,12 @@ class ManagedFiles:
             size = None
             for row in rows:
                 if row["session"] == "assistant":
-                    stat = os.statvfs(self._slot(row["slot"]))
-                    size = (stat.f_blocks - stat.f_bfree) * stat.f_frsize
+                    slot = self._slot(row["slot"])
+                    if hasattr(os, "statvfs"):
+                        stat = os.statvfs(slot)
+                        size = (stat.f_blocks - stat.f_bfree) * stat.f_frsize
+                    else:
+                        size = shutil.disk_usage(slot).used
             return {
                 "exists": size is not None,
                 "size_bytes": size or 0,

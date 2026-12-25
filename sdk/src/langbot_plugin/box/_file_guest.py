@@ -14,7 +14,33 @@ import signal
 import stat
 import sys
 import time
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+
+
+def _is_link_or_reparse(path):
+    if path.is_symlink():
+        return True
+    if os.name == "nt":
+        try:
+            info = os.lstat(path)
+        except OSError:
+            return False
+        reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+        return bool(reparse and (getattr(info, "st_file_attributes", 0) & reparse))
+    return False
+
+
+def _entry_is_link_or_reparse(entry):
+    if entry.is_symlink():
+        return True
+    if os.name == "nt":
+        try:
+            info = entry.stat(follow_symlinks=False)
+        except OSError:
+            return True
+        reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+        return bool(reparse and (getattr(info, "st_file_attributes", 0) & reparse))
+    return False
 
 
 def _directory(path, req, max_entries, budget):
@@ -204,7 +230,7 @@ def _walk(root, pattern, max_entries):
                 if seen > max_entries:
                     yield None
                     return
-                if item.name in _SKIP_DIRS or item.is_symlink():
+                if item.name in _SKIP_DIRS or _entry_is_link_or_reparse(item):
                     continue
                 path = Path(item.path)
                 if item.is_dir(follow_symlinks=False):
@@ -267,6 +293,8 @@ def _grep(path, req, max_entries, timeout, budget):
     deadline = time.monotonic() + timeout
 
     def search(line):
+        if time.monotonic() >= deadline:
+            raise TimeoutError
         if not has_timer:
             return regex.search(line)
         remaining = deadline - time.monotonic()
@@ -341,8 +369,14 @@ def operate(req, root, max_entries, timeout, edit_limit, budget):
     relative = req["path"][len(req["allowed_root"]) :].lstrip("/")
     path = Path(root)
     for part in relative.split("/") if relative else ():
+        if os.name == "nt" and (
+            part.endswith((".", " "))
+            or any(c in part for c in '\\:<>"|?*')
+            or PureWindowsPath(part).is_reserved()
+        ):
+            raise ValueError("Invalid Windows file path")
         path = path / part
-        if path.is_symlink():
+        if _is_link_or_reparse(path):
             raise ValueError("Box file operations require a non-symlink path")
     op = req["op"]
     if op == "stat":
