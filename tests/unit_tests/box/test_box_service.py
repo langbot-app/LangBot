@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 import asyncio
 import os
 import pathlib
@@ -37,6 +38,7 @@ from langbot_plugin.box.security import (
     BOX_PLACEMENT_GENERATION_HEADER,
     BOX_WORKSPACE_HEADER,
 )
+from langbot.pkg.box.binding import run_context
 from langbot.pkg.box.service import BoxService
 from langbot.pkg.entity.shared_sandbox import SharedSandbox
 
@@ -1687,7 +1689,7 @@ class TestAttachmentHelpers:
 
     @pytest.mark.asyncio
     async def test_component_to_bytes_rejects_oversized_base64(self, monkeypatch):
-        monkeypatch.setattr(BoxService, '_ATTACHMENT_MAX_BYTES', 4)
+        monkeypatch.setattr(BoxService, 'ATTACHMENT_MAX_BYTES', 4)
         component = SimpleNamespace(
             base64='data:application/octet-stream;base64,' + ('A' * 12),
             url=None,
@@ -1909,22 +1911,22 @@ async def test_timeout_recovery_reacquires_fresh_generation_while_external_delet
     try:
         box_info = await runner.acquire(_CONTEXT, {'reuse_key': 'timeout-recovery'})
         query = make_query(1)
-        object.__setattr__(query, '_box_binding', None)
+        run_context(query).binding = None
         await runner.bind(_CONTEXT, query, 'run-timeout', box_info['id'])
-        first_gen = query._box_binding.session_generation
+        first_gen = run_context(query).binding.session_generation
         assert first_gen
 
         timed_out = await service.execute_tool({'command': 'sleep 3', 'timeout_sec': 1}, query)
         assert timed_out['status'] == 'timed_out'
-        assert query._box_binding.timed_out_reset is True
-        assert query._box_binding.session_generation == first_gen
+        assert run_context(query).binding.timed_out_reset is True
+        assert run_context(query).binding.session_generation == first_gen
         # Runtime dropped the timed-out session; cleanup on the retired generation stays a safe no-op.
         assert runtime.get_sessions() == []
 
         recovered = await service.execute_tool({'command': 'echo RECOVERED'}, query)
         assert recovered['ok'] is True
-        assert query._box_binding.timed_out_reset is False
-        second_gen = query._box_binding.session_generation
+        assert run_context(query).binding.timed_out_reset is False
+        second_gen = run_context(query).binding.session_generation
         assert second_gen and second_gen != first_gen
 
         # External deletion without timeout must still be fenced by generation.
@@ -1994,9 +1996,9 @@ async def test_delayed_retirement_on_same_binding(tmp_path, after_recovery):
         sibling, query = make_query(1), make_query(2)
         for current in (sibling, query):
             box = await runner.acquire(_CONTEXT, {'reuse_key': 'shared'})
-            object.__setattr__(current, '_box_binding', None)
+            run_context(current).binding = None
             await runner.bind(_CONTEXT, current, str(current.query_id), box['id'])
-        binding = query._box_binding
+        binding = run_context(query).binding
         first = binding.session_generation
         assert (await service.execute_tool({'command': 'slow'}, sibling))['status'] == 'timed_out'
         starts = len(backend.start_calls)
@@ -2062,8 +2064,17 @@ async def test_workflow_cleanup_never_removes_an_unowned_session():
     with pytest.raises(BoxValidationError, match='another Workspace'):
         await service.release_workflow_sandbox('other', shared)
     client.get_session.assert_not_awaited()
-    client.get_session.return_value = {'session_generation': 'replacement'}
+    # Legacy peers cannot make this atomic. Leave it to the normal reaper.
     await service.release_workflow_sandbox(_CONTEXT, shared)
+    client.get_session.assert_not_awaited()
+    client.delete_session_generation.assert_not_awaited()
+    client.delete_session.assert_not_awaited()
+    client.capabilities = frozenset({'conditional_session_delete'})
+    client.delete_session_generation.side_effect = BoxSessionNotFoundError('replaced')
+    await service.release_workflow_sandbox(_CONTEXT, shared)
+    client.delete_session_generation.assert_awaited_once_with(
+        shared.receipt[0], 'original', action_context=_ACTION_CONTEXT
+    )
     client.delete_session.assert_not_awaited()
 
 
@@ -2080,14 +2091,18 @@ async def test_workflow_cleanup_finishes_before_propagating_cancellation():
         await resume.wait()
         return {'session_generation': 'original'}
 
-    client.get_session.side_effect = get_session
+    client.capabilities = frozenset({'conditional_session_delete'})
+    client.delete_session_generation.side_effect = get_session
     task = asyncio.create_task(service.release_workflow_sandbox(_CONTEXT, shared))
     await asyncio.wait_for(entered.wait(), timeout=5)
     task.cancel()
     resume.set()
     with pytest.raises(asyncio.CancelledError):
         await task
-    client.delete_session.assert_awaited_once_with(shared.receipt[0], action_context=_ACTION_CONTEXT)
+    client.delete_session_generation.assert_awaited_once_with(
+        shared.receipt[0], 'original', action_context=_ACTION_CONTEXT
+    )
+    client.delete_session.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -2116,9 +2131,9 @@ async def test_shared_runner_cannot_rebuild_empty_session_after_timeout():
     service = BoxService(make_app(Mock()), client=Mock())
     query = make_query()
     shared = SharedSandbox.for_workflow(_CONTEXT.workspace_uuid, 'run')
-    object.__setattr__(query, '_sandbox_scope', shared)
-    query._box_binding.timed_out_reset = True
-    query._box_binding.session_generation = 'expired'
+    run_context(query).shared = shared
+    run_context(query).binding.timed_out_reset = True
+    run_context(query).binding.handle = replace(run_context(query).binding.handle, generation='expired')
     with pytest.raises(BoxSessionNotFoundError, match='expired'):
         await service.execute_tool({'command': 'true'}, query)
     service.client.create_session.assert_not_called()
@@ -2129,8 +2144,8 @@ async def test_shared_runner_cannot_rebuild_empty_session_after_timeout():
 async def test_timeout_recovery_rejects_unrelated_generation():
     service = BoxService(make_app(Mock()), client=Mock())
     query = make_query()
-    binding = query._box_binding
-    binding.session_generation = 'unrelated'
+    binding = run_context(query).binding
+    binding.handle = replace(binding.handle, generation='unrelated')
     binding.recovered_generations.update({'g1': 'g2', 'g2': 'g1'})
     with pytest.raises(BoxValidationError, match='does not match'):
         await service._recover_timed_out_binding(query, binding, retired_generation='g1')
@@ -2141,11 +2156,11 @@ async def test_timeout_recovery_rejects_unrelated_generation():
 async def test_timeout_recovery_rechecks_waiting_caller(change):
     service = BoxService(make_app(Mock()), client=Mock())
     query = make_query()
-    binding = query._box_binding
-    binding.session_generation = 'g2'
+    binding = run_context(query).binding
+    binding.handle = replace(binding.handle, generation='g2')
     binding.recovered_generations['g1'] = 'g2'
     turn = SimpleNamespace(run_id=binding.run_id, closed=False)
-    object.__setattr__(query, '_agent_box_turn', turn)
+    run_context(query).agent_turn = turn
     async with binding.recovery_lock:
         pending = asyncio.create_task(service._recover_timed_out_binding(query, binding, retired_generation='g1'))
         await asyncio.sleep(0)
@@ -2157,7 +2172,7 @@ async def test_timeout_recovery_rechecks_waiting_caller(change):
         elif change == 'turn':
             turn.closed = True
         elif change == 'generation':
-            binding.session_generation = 'unrelated'
+            binding.handle = replace(binding.handle, generation='unrelated')
         else:
             service.ap.workspace_service.get_execution_binding = AsyncMock(
                 side_effect=BoxValidationError('stale placement')
@@ -2451,3 +2466,20 @@ def test_runtime_ops_summary_aggregates_errors_without_tenant_data(monkeypatch: 
 
     connector.uses_websocket.return_value = False
     assert service.runtime_readiness_url() is None
+
+
+@pytest.mark.asyncio
+async def test_explicit_node_limit_remains_fixed_on_workspace_change():
+    app = make_app(Mock())
+    config = app.instance_config.data['box']
+    config.update(limits={'max_sessions': 8}, allow_workspace_capacity_expansion=False)
+    client = Mock(spec=BoxRuntimeClient)
+    client.init = AsyncMock()
+    box = BoxService(app, client=client)
+    box._available = True
+    await box._sync_runtime_max_sessions(128)
+    client.init.assert_not_awaited()
+    assert box.workspace_limit_caps()['max_sessions'] == 8
+    assert box.build_spec({'session_id': 'fixed', 'workspace_max_sessions': 99}).workspace_max_sessions == 8
+    config['workspace_limit_caps'] = {'max_sessions': 3}
+    assert box.workspace_limit_caps()['max_sessions'] == 3

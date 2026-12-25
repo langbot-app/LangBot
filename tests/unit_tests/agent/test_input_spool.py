@@ -11,6 +11,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from langbot.pkg.box.binding import BoxRunContext, run_context
+from langbot.pkg.api.context import ExecutionContext
 from langbot.pkg.agent.runner import input_spool
 from langbot_plugin.api.entities.builtin.platform import message as platform_message
 from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
@@ -52,7 +54,7 @@ def make(monkeypatch):
 
     queries = []
 
-    def build(adapter=None, component=None, error=None):
+    def build(adapter=None, component=None, error=None, *, render=False, service=None):
         component = component or platform_message.File(id='remote', name='clip.mp4')
         query = SimpleNamespace(message_chain=platform_message.MessageChain([component]), adapter=adapter)
         queries.append(query)
@@ -61,8 +63,13 @@ def make(monkeypatch):
         )
         monkeypatch.setattr(plugin_handler, '_resolve_action_query', lambda *args: query)
         handler = _Handler()
+        handler.ap.artifact_service = service
         input_attachment_actions.register(handler)
-        action = handler.actions[PluginToRuntimeAction.READ_INPUT_ATTACHMENT]
+        action = handler.actions[
+            PluginToRuntimeAction.READ_INPUT_ATTACHMENT_CONTENT
+            if render
+            else PluginToRuntimeAction.READ_INPUT_ATTACHMENT
+        ]
         return (lambda **data: action({'run_id': 'run-1', 'ref': 'att-1', **data})), query
 
     yield build
@@ -108,7 +115,7 @@ async def test_inline_attachment_supports_the_same_protocol(make):
 async def test_invalid_ranges_are_rejected(make, args):
     read, query = make(_Adapter(3))
     assert (await read(**args)).code != 0
-    assert not hasattr(query, '_input_spool')
+    assert run_context(query).inputs.spool is None
 
 
 @pytest.mark.asyncio
@@ -173,7 +180,7 @@ async def test_run_end_stops_a_download_and_closes_files(make):
     if before is not None:
         assert len(os.listdir('/proc/self/fd')) < before
     assert 'expired' in (await read(offset=0)).message
-    query._run_files_closing = True
+    run_context(query).close()
     assert 'expired' in (await read(offset=0)).message
 
 
@@ -225,3 +232,129 @@ async def test_follow_up_with_files_gets_its_own_run(monkeypatch, attachments, w
     monkeypatch.setattr(module, 'build_mcp_resource_context_addition', AsyncMock(return_value=None))
     assert await module.AgentRunOrchestrator.try_claim_steering_from_query(host, object()) is claimed
     assert host._enqueue_steering.await_count == int(claimed)
+
+
+_CONTEXT = ExecutionContext('instance', 'workspace', 1)
+
+
+@pytest.mark.asyncio
+async def test_reused_query_starts_each_run_with_an_open_spool(make):
+    adapter = _Adapter(5)
+    read, query = make(adapter)
+    for run_id in ('first', 'second'):
+        run = BoxRunContext.start(query, None, _CONTEXT, {})
+        run.activate(run_id)
+        result = await read(run_id=run_id, offset=0)
+        assert result.code == 0, result.message
+        assert result.data['size'] == 5
+        run.close()
+        input_spool.release(query)
+        run.release()
+        assert not input_spool._instance_bytes
+    assert adapter.opened == 2
+
+
+@pytest.mark.asyncio
+async def test_reused_query_starts_each_run_with_a_fresh_budget(make, monkeypatch):
+    from langbot.pkg.agent.runner import input_media
+
+    monkeypatch.setattr(input_media, 'MAX_RUN_READ_BYTES', 5)
+    read, query = make(component=platform_message.File(name='a.txt', base64='aGVsbG8='))
+    for run_id in ('first', 'second'):
+        run = BoxRunContext.start(query, run_id, _CONTEXT, {})
+        assert (await read(run_id=run_id)).code == 0
+        assert 'budget' in (await read(run_id=run_id)).message
+        run.release()
+
+
+@pytest.mark.asyncio
+async def test_reused_query_ref_never_reads_the_previous_run_artifact(make, monkeypatch):
+    from langbot.pkg.plugin import input_attachment_actions
+
+    monkeypatch.setattr(input_attachment_actions, 'read_artifact_content', AsyncMock(return_value=[]))
+    create = AsyncMock(side_effect=[{'id': 'old'}, {'id': 'new'}])
+    service = SimpleNamespace(
+        create_run_input=create, read_run_input=AsyncMock(side_effect=AssertionError('stale ref'))
+    )
+    render, query = make(component=platform_message.File(name='a.txt', base64='aGVsbG8='), render=True, service=service)
+    for run_id in ('first', 'second'):
+        run = BoxRunContext.start(query, run_id, _CONTEXT, {})
+        assert (await render(run_id=run_id)).code == 0
+        run.release()
+    assert [call.args[0].trigger_principal.run_id for call in create.await_args_list] == ['first', 'second']
+
+
+@pytest.mark.asyncio
+async def test_late_read_does_not_charge_a_new_run_or_return_old_content(make, monkeypatch):
+    from langbot.pkg.agent.runner import input_media
+
+    arrived = asyncio.Event()
+    resume = asyncio.Event()
+
+    async def delayed(*args, **kwargs):
+        arrived.set()
+        await resume.wait()
+        return b'hello', 'text/plain'
+
+    monkeypatch.setattr(input_media, 'read_component_bytes', delayed)
+    monkeypatch.setattr(input_media, 'MAX_RUN_READ_BYTES', 5)
+    read, query = make()
+    first = BoxRunContext.start(query, 'first', _CONTEXT, {})
+    pending = asyncio.create_task(read(run_id='first'))
+    await asyncio.wait_for(arrived.wait(), 3)
+    first.release()
+    second = BoxRunContext.start(query, None, _CONTEXT, {})
+    resume.set()
+    assert 'expired' in (await pending).message
+    assert 'expired' in (await read(run_id='first')).message
+    second.activate('second')
+    assert (await read(run_id='second')).code == 0
+    second.release()
+
+
+@pytest.mark.asyncio
+async def test_reused_query_prepare_does_not_inherit_an_old_envelope_ref(make):
+    from langbot_plugin.api.entities.builtin.runner.input import AgentInput, InputAttachment
+    from langbot.pkg.box.runner import prepare_input_files
+
+    read, query = make()
+    for run_id, payload in [('first', b'old'), ('second', b'new')]:
+        state = BoxRunContext.start(query, None, _CONTEXT, {})
+        attachment = InputAttachment(ref='doc', type='file', content=base64.b64encode(payload).decode())
+        prepare_input_files(query, AgentInput(text='read', attachments=[attachment]))
+        assert 'expired' in (await read(run_id=run_id, ref='doc')).message
+        state.activate(run_id)
+        result = await read(run_id=run_id, ref='doc')
+        assert base64.b64decode(result.data['content']) == payload
+        state.release()
+
+
+@pytest.mark.asyncio
+async def test_late_asset_receipt_cannot_populate_the_next_run(make, monkeypatch):
+    from langbot.pkg.plugin import input_attachment_actions
+
+    arrived, resume = asyncio.Event(), asyncio.Event()
+
+    async def create(*args, **kwargs):
+        arrived.set()
+        await resume.wait()
+        return {'id': 'first-run-asset'}
+
+    render_content = AsyncMock(return_value=[])
+    monkeypatch.setattr(input_attachment_actions, 'read_artifact_content', render_content)
+    render, query = make(
+        component=platform_message.File(name='a.txt', base64='aGVsbG8='),
+        render=True,
+        service=SimpleNamespace(create_run_input=create),
+    )
+    first = BoxRunContext.start(query, 'first', _CONTEXT, {})
+    task = asyncio.create_task(render(run_id='first'))
+    await asyncio.wait_for(arrived.wait(), 3)
+    first.release()
+    second = BoxRunContext.start(query, 'second', _CONTEXT, {})
+    resume.set()
+    assert 'expired' in (await task).message
+    assert not first.inputs.artifact_refs and not second.inputs.artifact_refs
+    assert second.inputs.read_bytes == 0
+    render_content.assert_not_awaited()
+    second.release()

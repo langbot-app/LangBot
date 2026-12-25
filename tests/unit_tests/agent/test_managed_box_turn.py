@@ -11,6 +11,9 @@ from langbot_plugin.box.errors import BoxValidationError
 from langbot.pkg.agent.runner.errors import RunnerExecutionError
 from langbot.pkg.agent.runner.orchestrator import AgentRunOrchestrator
 from langbot.pkg.agent.runner.session_registry import get_session_registry
+from langbot.pkg.box.binding import BoxRunContext, BoxRunGuard, run_context
+from langbot.pkg.box.transfers import BoxTransferCoordinator
+from tests.utils.box import make_binding
 from langbot.pkg.box.managed_turn import ManagedBoxTurn
 from langbot.pkg.box.runner import RunnerBoxService
 from langbot.pkg.i18n import language_scope
@@ -53,6 +56,9 @@ class ManagedRuntime:
             return {**self.item, 'managed_turn_tracked': True}
         return dict(self.item)
 
+    async def get_session(self, session_id, *, action_context):
+        return dict(self.item) if self.item['session_id'] == session_id else None
+
     async def get_sessions(self, action_context):
         return [dict(self.item)]
 
@@ -70,8 +76,8 @@ class ManagedRuntime:
         return not self.holders
 
     async def clean_files(self, query):
-        assert query._run_files_closing and query._box_binding.closing
-        self.calls.append(('clean', query._box_binding.run_id))
+        assert run_context(query).closing and run_context(query).binding.closing
+        self.calls.append(('clean', run_context(query).binding.run_id))
 
 
 def application_with_box(connector, db, runtime):
@@ -83,7 +89,7 @@ def application_with_box(connector, db, runtime):
         enabled=True,
         managed_admission_required=True,
         allows_workspace_e2b=True,
-        _action_context=lambda ctx: ctx,
+        action_context=lambda ctx: ctx,
         resolve_workspace_selection=AsyncMock(return_value={'backend': 'e2b', 'e2b': {}}),
         require_workspace_sandbox=AsyncMock(side_effect=lambda ctx: ctx),
         cleanup_run_files=runtime.clean_files,
@@ -128,7 +134,7 @@ async def test_managed_hold_follows_the_actual_runner_and_terminal_cleanup(clean
             await consume()
     else:
         await consume()
-    assert not hasattr(query, '_managed_box_turn') and not runtime.holders
+    assert run_context(query).managed_turn is None and not runtime.holders
     actions = [name for name, _ in runtime.calls]
     if mode == 'text':
         assert not actions
@@ -198,9 +204,9 @@ async def test_unmanaged_caller_never_registers_a_holder(mode):
         managed_admission_required=True,
         allows_workspace_e2b=True,
         create_session=runtime.acquire,
-        _action_context=lambda ctx: ctx,
+        action_context=lambda ctx: ctx,
     )
-    query = None if mode == 'without_query' else SimpleNamespace(_sandbox_backend='e2b')
+    query = None if mode == 'without_query' else SimpleNamespace(_box_run=BoxRunContext(backend='e2b'))
     if mode == 'old_client':
         box.client = SimpleNamespace()
         assert ManagedBoxTurn.for_run(box, query, 'run-id', 'ctx') is None
@@ -211,10 +217,10 @@ async def test_unmanaged_caller_never_registers_a_holder(mode):
 
 @pytest.mark.parametrize('backend, required', [('e2b', False), ('e2b', None), ('docker', True)])
 def test_turn_requires_both_e2b_and_explicit_managed_admission(backend, required):
-    box = SimpleNamespace(client=ManagedRuntime(), _action_context=lambda ctx: ctx)
+    box = SimpleNamespace(client=ManagedRuntime(), action_context=lambda ctx: ctx)
     if required is not None:
         box.managed_admission_required = required
-    assert ManagedBoxTurn.for_run(box, SimpleNamespace(_sandbox_backend=backend), 'run', 'ctx') is None
+    assert ManagedBoxTurn.for_run(box, SimpleNamespace(_box_run=BoxRunContext(backend=backend)), 'run', 'ctx') is None
 
 
 async def test_wrong_run_and_finished_turn_cannot_take_holds():
@@ -330,12 +336,11 @@ async def test_finalization_serializes_with_a_bind_in_flight():
 
 
 async def test_command_timeout_reacquires_for_the_same_run_and_only_releases_the_replacement():
-    from langbot.pkg.box.runner import RunBoxBinding
     from langbot.pkg.box.service import BoxService
 
     turn = ManagedBoxTurn('run', 'ctx')
     turn.track('global', 'g1')
-    binding = RunBoxBinding(
+    binding = make_binding(
         'run',
         'global',
         {'backend': 'e2b'},
@@ -344,7 +349,7 @@ async def test_command_timeout_reacquires_for_the_same_run_and_only_releases_the
         timed_out_reset=True,
         timeout_recovery_supported=True,
     )
-    query = SimpleNamespace(_box_binding=binding, _managed_box_turn=turn)
+    query = SimpleNamespace(_box_run=BoxRunContext(binding=binding, managed_turn=turn))
     acquired = {'session_id': 'global', 'session_generation': 'g2', 'managed_turn_tracked': True}
     box = SimpleNamespace(
         _query_execution_context=lambda q: 'ctx',
@@ -366,7 +371,7 @@ async def test_concurrent_runs_keep_independent_holds_when_one_finishes():
         managed_admission_required=True,
         allows_workspace_e2b=True,
         client=runtime,
-        _action_context=lambda c: c,
+        action_context=lambda c: c,
         require_workspace_sandbox=AsyncMock(return_value='ctx'),
         create_session=runtime.acquire,
     )
@@ -374,7 +379,7 @@ async def test_concurrent_runs_keep_independent_holds_when_one_finishes():
     turns = [ManagedBoxTurn(run, 'ctx') for run in ('first', 'second')]
 
     async def open_session(turn):
-        q = SimpleNamespace(_sandbox_backend='e2b', _output_run_id=turn.run_id, _managed_box_turn=turn)
+        q = SimpleNamespace(_box_run=BoxRunContext(backend='e2b', run_id=turn.run_id, managed_turn=turn))
         await api.acquire('ctx', {'reuse_key': 'global'}, q)
         await api.bind('ctx', q, turn.run_id, 'global')
 
@@ -492,20 +497,22 @@ async def test_only_a_passive_managed_binding_can_skip_run_file_cleanup(activity
         allows_workspace_e2b=True,
         require_workspace_sandbox=AsyncMock(return_value='ctx'),
         _query_execution_context=lambda q: 'ctx',
-        _action_context=lambda c: c,
-        _ATTACHMENT_MAX_FILES=5,
-        _ATTACHMENT_MAX_BYTES=1024,
-        _ATTACHMENT_MAX_TOTAL_BYTES=1024,
+        action_context=lambda c: c,
+        ATTACHMENT_MAX_FILES=5,
+        ATTACHMENT_MAX_BYTES=1024,
+        ATTACHMENT_MAX_TOTAL_BYTES=1024,
         _cleanup_network_script=AsyncMock(),
     )
     turn = ManagedBoxTurn('run', 'ctx')
-    query = SimpleNamespace(_sandbox_backend='e2b', _output_run_id='run', _managed_box_turn=turn)
+    query = SimpleNamespace(_box_run=BoxRunContext(backend='e2b', run_id='run', managed_turn=turn))
     await RunnerBoxService(box).bind('ctx', query, 'run', 'global')
     if activity == 'upload_timeout':
         with pytest.raises(asyncio.TimeoutError):
-            await BoxService._write_files_network(box, query, '/workspace/inbox/run', [('in.txt', b'x')])
+            await BoxTransferCoordinator(box).write_files_network(
+                BoxRunGuard(query), '/workspace/inbox/run', [('in.txt', b'x')]
+            )
     if activity == 'import':
-        query._box_binding.import_scopes.add('run-import')
+        run_context(query).binding.import_scopes.add('run-import')
     await BoxService.cleanup_run_files(box, query)
     assert [call.args[1] for call in runtime.cleanup_run_files.await_args_list] == {
         'bind_only': [],
@@ -532,7 +539,7 @@ async def test_managed_late_receipt(cancel, finish_first):
         return result
 
     box = SimpleNamespace(client=client, create_session=create)
-    query = SimpleNamespace(_managed_box_turn=turn)
+    query = SimpleNamespace(_box_run=BoxRunContext(managed_turn=turn))
     task = asyncio.create_task(acquire_run_session(box, None, query, {}, 'e2b'))
     await registered.wait()
     if cancel:
@@ -551,3 +558,113 @@ async def test_managed_late_receipt(cancel, finish_first):
         await turn.finish(client)
     assert not client.holders and not turn.receipts
     assert client.calls == [('acquire', turn.id), ('finish', turn.id)]
+
+
+async def test_renewal_tracks_only_live_receipts_and_stops_before_release(monkeypatch):
+    from langbot.pkg.box import managed_turn
+
+    monkeypatch.setattr(managed_turn, '_LEASE_SEC', 1)
+    renewed = asyncio.Event()
+    client = ManagedRuntime()
+    client.capabilities = frozenset({'managed_turn_lease'})
+    renewals = []
+
+    async def renew(session, generation, token, ctx, *, managed_turn_lease_sec):
+        assert (session, generation, managed_turn_lease_sec) == ('global', 'g1', 1)
+        assert token in client.holders
+        renewals.append(token)
+        renewed.set()
+        return True
+
+    async def retain(session, generation, token, ctx, *, managed_turn_lease_sec):
+        assert managed_turn_lease_sec == 1
+        client.holders.add(token)
+        return True
+
+    client.renew_managed_turn = renew
+    client.retain_managed_turn = retain
+    turn = ManagedBoxTurn('run', None)
+    try:
+        await turn.bind(client, 'run', 'global', 'g1')
+        original = turn.id
+        await asyncio.wait_for(renewed.wait(), timeout=2)
+        assert renewals[0] == original
+        async with turn.waiting(client):
+            assert not client.holders
+            renewed.clear()
+            assert not turn._renewals._holds
+        await asyncio.wait_for(renewed.wait(), timeout=2)
+        assert renewals[-1] == turn.id != original
+    finally:
+        await turn.finish(client)
+    assert not client.holders
+    assert turn._renewals._task.done()
+
+
+async def test_renewal_is_opt_in_even_when_peer_advertises_support_to_old_sdk():
+    client = ManagedRuntime()
+    client.capabilities = frozenset({'managed_turn_lease'})
+    turn = ManagedBoxTurn('run', None)
+    await turn.bind(client, 'run', 'global', 'g1')
+    assert turn._renewals._task is None
+    await turn.finish(client)
+    assert not client.holders
+
+
+async def test_wait_restores_every_acquired_session_including_late_receipt():
+    turn = ManagedBoxTurn('run', 'ctx')
+    held = set()
+
+    async def retain(session, generation, token, _ctx):
+        held.add((session, generation, token))
+        return True
+
+    async def release(session, generation, token, _ctx):
+        held.remove((session, generation, token))
+        return True
+
+    client = SimpleNamespace(retain_managed_turn=retain, finish_managed_turn=release)
+    started, deliver = asyncio.Event(), asyncio.Event()
+
+    async def create(token):
+        started.set()
+        await deliver.wait()
+        await retain('c', 'g3', token, 'ctx')
+        return dict(managed_turn_tracked=True, session_id='c', session_generation='g3')
+
+    await turn.bind(client, 'run', 'a', 'g1')
+    await turn.bind(client, 'run', 'b', 'g2')
+    pending = asyncio.create_task(turn.acquire(client, create))
+    await asyncio.wait_for(started.wait(), 2)
+    async with turn.waiting(client):
+        deliver.set()
+        await asyncio.wait_for(pending, 2)
+        assert not held
+    try:
+        expected = {('a', 'g1', turn.id), ('b', 'g2', turn.id), ('c', 'g3', turn.id)}
+        assert turn.receipts == held == expected
+    finally:
+        await turn.finish(client)
+    assert not held
+
+
+async def test_renewal_rejection_does_not_leave_a_phantom_hold():
+    client = SimpleNamespace(
+        capabilities=frozenset({'managed_turn_lease'}),
+        retain_managed_turn=AsyncMock(return_value=True),
+        renew_managed_turn=AsyncMock(return_value=False),
+        finish_managed_turn=AsyncMock(return_value=True),
+    )
+    turn = ManagedBoxTurn('run', 'ctx')
+    try:
+        await turn.bind(client, 'run', 'a', 'g1')
+        receipt = ('a', 'g1', turn.id)
+        await turn._renewals._renew(receipt, client, turn.context)
+        # A negative renewal response must not silently turn the next explicit
+        # bind into a success using the stale local receipt.
+        client.retain_managed_turn.return_value = False
+        with pytest.raises(BoxValidationError):
+            await turn.bind(client, 'run', 'a', 'g1')
+        assert client.retain_managed_turn.await_count == 2
+    finally:
+        await turn.finish(client)

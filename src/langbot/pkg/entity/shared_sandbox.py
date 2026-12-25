@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 
 from langbot_plugin.box.errors import BoxSessionNotFoundError, BoxValidationError
 
+from .box_session_id import matches_logical_id
+
 
 @dataclass(slots=True)
 class SharedSandbox:
@@ -35,9 +37,7 @@ class SharedSandbox:
     def pin(self, session: dict) -> tuple[str, str]:
         # Box applies backend and workspace-limit suffixes to logical IDs.
         actual = session.get('session_id')
-        if not isinstance(actual, str) or (
-            actual != self.scope and not actual.startswith((self.scope + '-backend-', self.scope + '-limits-'))
-        ):
+        if not isinstance(actual, str) or not matches_logical_id(actual, self.scope):
             raise BoxValidationError('Shared sandbox scope was not preserved')
         generation = session.get('session_generation')
         if not isinstance(generation, str) or not generation:

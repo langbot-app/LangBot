@@ -1,5 +1,4 @@
 from __future__ import annotations
-from langbot.pkg.box.runner import RunBoxBinding
 
 import asyncio
 import base64
@@ -12,8 +11,12 @@ import pytest
 
 import langbot_plugin.api.entities.builtin.resource.tool as resource_tool
 
+from langbot.pkg.box.binding import BoxRunContext, run_context
+from tests.utils.box import make_binding
 from langbot.pkg.provider.tools.loaders.native import NativeToolLoader
-from langbot.pkg.provider.tools.loaders import native as native_loader
+from langbot_plugin.box import file_operations
+from langbot_plugin.box.file_rpc import operation_result
+from langbot_plugin.box.models import BoxExecutionResult, BoxExecutionStatus
 from langbot.pkg.provider.tools.toolmgr import ToolManager
 from langbot.pkg.api.http.context import ExecutionContext
 
@@ -247,7 +250,7 @@ async def test_native_tool_loader_rechecks_admission_at_the_final_invoke_boundar
         query_uuid=None,
     )
 
-    query._box_binding = RunBoxBinding('run', 'box', {}, 'run')
+    run_context(query).binding = make_binding('run', 'box', {}, 'run')
     with pytest.raises(RuntimeError, match='entitlement expired'):
         await loader.invoke_tool('read', {'path': '/workspace/private.txt'}, query)
 
@@ -261,34 +264,31 @@ def _make_loader_with_workspace(tmpdir: str) -> tuple[NativeToolLoader, Mock]:
     logger = Mock()
     assert '/workspace' not in tmpdir
 
-    async def execute_tool(payload: dict, query):
-        command = str(payload['command']).replace('/workspace', tmpdir)
+    async def execute_file_operation(request, query):
+        command = file_operations.build_command(request).replace('/workspace', tmpdir)
         process = await asyncio.create_subprocess_exec(
-            '/bin/sh',
-            '-c',
-            command,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+            '/bin/sh', '-c', command, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
         )
         stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=10)
-        return {
-            'ok': process.returncode == 0,
-            'exit_code': process.returncode,
-            'stdout': stdout.decode('utf-8', errors='replace').replace(tmpdir, '/workspace'),
-            'stderr': stderr.decode('utf-8', errors='replace').replace(tmpdir, '/workspace'),
-        }
+        assert process.returncode == 0, stderr
+        result = BoxExecutionResult(
+            session_id='box',
+            backend_name='test',
+            status=BoxExecutionStatus.COMPLETED,
+            exit_code=process.returncode,
+            stdout=stdout.decode(),
+            stderr=stderr.decode(),
+            duration_ms=1,
+        )
+        return operation_result(request, result).file_result
 
-    box_service = SimpleNamespace(
-        available=True,
-        execute_tool=execute_tool,
-    )
+    box_service = SimpleNamespace(available=True, execute_file_operation=execute_file_operation)
     ap = SimpleNamespace(box_service=box_service, logger=logger)
     return NativeToolLoader(ap), logger
 
 
 def _make_query() -> SimpleNamespace:
     return SimpleNamespace(
-        _box_binding=RunBoxBinding('run', 'box', {}, 'run'),
         query_id='test-query-1',
         query_uuid='test-query-1',
         instance_uuid=_CONTEXT.instance_uuid,
@@ -297,6 +297,7 @@ def _make_query() -> SimpleNamespace:
         bot_uuid=None,
         pipeline_uuid=None,
         variables={},
+        _box_run=BoxRunContext(binding=make_binding('run', 'box', {}, 'run')),
     )
 
 
@@ -498,7 +499,7 @@ async def test_edit_rejects_oversized_host_file(monkeypatch):
         loader, _ = _make_loader_with_workspace(tmpdir)
         with open(os.path.join(tmpdir, 'large.txt'), 'wb') as f:
             f.write(b'12345')
-        monkeypatch.setattr(native_loader, '_MAX_HOST_EDIT_FILE_BYTES', 4)
+        monkeypatch.setattr(file_operations, 'EDIT_MAX_BYTES', 4)
 
         result = await loader.invoke_tool(
             'edit',
@@ -522,12 +523,22 @@ async def test_path_escape_blocked():
 @pytest.mark.asyncio
 @pytest.mark.parametrize('status, code', [('timed_out', None), ('completed', 7)])
 async def test_workspace_file_tools_keep_box_failure_details(status, code):
-    failure = {'ok': False, 'status': status, 'exit_code': code, 'stderr': 'diagnostic'}
-    box_service = SimpleNamespace(available=True, execute_tool=AsyncMock(return_value=failure))
-    loader = NativeToolLoader(SimpleNamespace(box_service=box_service, logger=Mock()))
+    from langbot.pkg.box.service import BoxService
+    from tests.utils.box import make_app
 
-    result = await loader.invoke_tool('read', {'path': '/workspace/file.txt'}, _make_query())
-
+    box = BoxService(make_app(Mock()))
+    box._execute_spec_payload_result = AsyncMock(
+        return_value=BoxExecutionResult(
+            session_id='box',
+            backend_name='test',
+            status=BoxExecutionStatus(status),
+            exit_code=code,
+            stderr='diagnostic',
+            duration_ms=1,
+        )
+    )
+    loader = NativeToolLoader(SimpleNamespace(box_service=box, logger=Mock()))
+    result = await loader._read_workspace_via_box('/workspace/file.txt', {}, _make_query())
     assert result == {'ok': False, 'error': 'diagnostic', 'status': status, 'exit_code': code}
 
 
@@ -535,56 +546,34 @@ async def test_workspace_file_tools_keep_box_failure_details(status, code):
 async def test_workspace_file_operations_always_execute_via_box():
     box_service = SimpleNamespace(
         available=True,
-        execute_tool=AsyncMock(
-            return_value={
-                'ok': True,
-                'stdout': '{"ok": true, "content": "box-owned", "truncated": false}',
-                'stderr': '',
-            }
-        ),
+        execute_file_operation=AsyncMock(return_value={'ok': True, 'content': 'box-owned', 'truncated': False}),
+        execute_tool=AsyncMock(),
     )
     loader = NativeToolLoader(SimpleNamespace(box_service=box_service, logger=Mock()))
-
-    result = await loader.invoke_tool(
-        'read',
-        {'path': '/workspace/file.txt'},
-        _make_query(),
-    )
-
-    assert result['ok'] is True
-    assert result['content'] == 'box-owned'
-    command = box_service.execute_tool.await_args.args[0]['command']
-    assert 'path = "/workspace/file.txt"' in command
+    result = await loader.invoke_tool('read', {'path': '/workspace/file.txt'}, _make_query())
+    assert result['ok'] is True and result['content'] == 'box-owned'
+    request = box_service.execute_file_operation.await_args.args[0]
+    assert request.op == 'read' and request.path == '/workspace/file.txt'
+    assert 'cmd' not in request.model_dump()
+    box_service.execute_tool.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_box_workspace_edit_script_bounds_file_read_and_replacement():
-    box_service = SimpleNamespace(
-        available=True,
-        execute_tool=AsyncMock(
-            return_value={
-                'ok': True,
-                'stdout': '{"ok": false, "error": "File exceeds limit"}',
-                'stderr': '',
-            }
-        ),
-    )
-    loader = NativeToolLoader(SimpleNamespace(box_service=box_service, logger=Mock()))
-
-    await loader.invoke_tool(
+async def test_box_workspace_edit_bounds_replacement_before_overwriting(tmp_path, monkeypatch):
+    loader, _ = _make_loader_with_workspace(str(tmp_path))
+    (tmp_path / 'file.txt').write_text('old')
+    monkeypatch.setattr(file_operations, 'EDIT_MAX_BYTES', 4)
+    result = await loader.invoke_tool(
         'edit',
         {
             'path': '/workspace/file.txt',
             'old_string': 'old',
-            'new_string': 'new',
+            'new_string': '世界',
         },
         _make_query(),
     )
-
-    command = box_service.execute_tool.await_args.args[0]['command']
-    assert f'os.path.getsize(path) > {native_loader._MAX_HOST_EDIT_FILE_BYTES}' in command
-    assert f'f.read({native_loader._MAX_HOST_EDIT_FILE_BYTES + 1})' in command
-    assert f"len(new_content.encode('utf-8')) > {native_loader._MAX_HOST_EDIT_FILE_BYTES}" in command
+    assert not result['ok'] and 'limit' in result['error']
+    assert (tmp_path / 'file.txt').read_text() == 'old'
 
 
 @pytest.mark.asyncio
@@ -629,7 +618,7 @@ async def test_read_file_supports_offset_limit_and_truncation_metadata():
             'end_line': 3,
             'next_offset': 4,
             'max_lines': 2,
-            'max_bytes': native_loader._BOX_FILE_SCRIPT_MAX_BYTES,
+            'max_bytes': file_operations.READ_MAX_BYTES,
         }
 
 
@@ -702,7 +691,7 @@ async def test_glob_caps_match_count_and_returns_preview():
 
 @pytest.mark.asyncio
 async def test_glob_caps_directory_walk_in_box(monkeypatch):
-    monkeypatch.setattr(native_loader, '_FILE_WALK_MAX_ENTRIES', 10)
+    monkeypatch.setattr(file_operations, 'FILE_WALK_MAX_ENTRIES', 10)
 
     with tempfile.TemporaryDirectory() as tmpdir:
         loader, _ = _make_loader_with_workspace(tmpdir)
@@ -739,7 +728,7 @@ async def test_grep_reports_invalid_regex_and_truncates_long_matching_lines():
 
 @pytest.mark.asyncio
 async def test_grep_interrupts_catastrophic_regex(monkeypatch):
-    monkeypatch.setattr(native_loader, '_GREP_REGEX_TIMEOUT_SECONDS', 0.001)
+    monkeypatch.setattr(file_operations, 'GREP_REGEX_TIMEOUT_SECONDS', 0.001)
 
     with tempfile.TemporaryDirectory() as tmpdir:
         loader, _ = _make_loader_with_workspace(tmpdir)
@@ -782,25 +771,15 @@ async def test_standalone_box_files_do_not_require_core_host_workspace(monkeypat
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('include', [None, '*.txt', 'quote"\n*.md'])
-async def test_box_grep_script_serializes_optional_include_as_python(monkeypatch, include):
-    import ast
-
-    loader = NativeToolLoader(SimpleNamespace(logger=Mock()))
+async def test_box_grep_preserves_optional_include(include):
     captured = AsyncMock(return_value={'ok': True})
-    monkeypatch.setattr(loader, '_run_workspace_file_script', captured)
+    box = SimpleNamespace(execute_file_operation=captured)
+    loader = NativeToolLoader(SimpleNamespace(logger=Mock(), box_service=box))
     await loader._grep_workspace_via_box('/workspace', 'probe', include, _make_query())
-    script = captured.call_args.args[0]
-    tree = ast.parse(script)
-    values = {}
-    for statement in tree.body:
-        if (
-            isinstance(statement, ast.Assign)
-            and isinstance(statement.targets[0], ast.Name)
-            and statement.targets[0].id in ('path', 'include')
-        ):
-            values[statement.targets[0].id] = ast.literal_eval(statement.value)
-    assert values['include'] == include
-    assert values['path'] == '/workspace'
+    request = captured.await_args.args[0]
+    assert request.include == include
+    assert request.path == '/workspace'
+    assert request.op == 'grep'
 
 
 @pytest.mark.asyncio
@@ -817,11 +796,12 @@ async def test_host_executes_box_grep(tmp_path, monkeypatch):
     loader = NativeToolLoader(SimpleNamespace(logger=Mock()))
     (tmp_path / 'note.txt').write_text('find this line')
 
-    async def execute(payload, query):
-        result = await backend.exec(session, spec.model_copy(update={'cmd': payload['command']}))
-        return {'ok': result.exit_code == 0, 'stdout': result.stdout, 'stderr': result.stderr}
+    async def execute(request, query):
+        result = await backend.execute_file_operation(session, request, spec.model_copy(update={'cmd': ''}))
+        assert result.ok, result.stderr
+        return operation_result(request, result).file_result
 
-    loader.ap.box_service = SimpleNamespace(execute_tool=execute)
+    loader.ap.box_service = SimpleNamespace(execute_file_operation=execute)
     try:
         result = await loader._grep_workspace_via_box('/workspace', 'this', '*.txt', _make_query())
         assert result['ok'], json.dumps(result)
@@ -865,34 +845,91 @@ async def test_host_executes_windows_outbox_export(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_workspace_file_script_resolves_the_sandbox_interpreter():
-    """Native file tools must use python3 and never fall back to python2."""
-
-    captured: dict = {}
-
-    async def execute_tool(payload, query):
-        captured.update(payload)
-        return {'ok': True, 'stdout': '{"ok": true}'}
-
-    box_service = SimpleNamespace(
-        available=True,
-        execute_tool=execute_tool,
-        require_workspace_sandbox=AsyncMock(),
-    )
-    loader = NativeToolLoader(SimpleNamespace(box_service=box_service, logger=Mock()))
-    query = SimpleNamespace(
-        _execution_context=_CONTEXT,
-        bot_uuid=None,
-        pipeline_uuid=None,
-        query_uuid=None,
-    )
-    query._box_binding = RunBoxBinding('run', 'box', {}, 'run')
-
-    result = await loader._run_workspace_file_script('print("x")', query)
-
-    assert result == {'ok': True}
-    command = captured['command']
+async def test_default_box_file_adapter_requires_python3():
+    read = file_operations.parse_request({'op': 'read', 'path': '/workspace/file.txt'})
+    command = file_operations.build_command(read)
     assert 'command -v python3 || true' in command
     assert 'python3 required for native file tools' in command
-    assert command.endswith(' - <<\'PY\'\nprint("x")\nPY')
     assert '|| command -v python)' not in command
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('content', ['a' * 2040, '中' * 680, '😀' * 510], ids=['ascii', 'chinese', 'emoji'])
+async def test_native_read_not_truncated_by_exec_preview(tmp_path, content):
+    from langbot.pkg.box.service import BoxService
+    from tests.utils.box import make_app
+
+    (tmp_path / 'text.txt').write_text(content, encoding='utf-8')
+    loader, logger = _make_loader_with_workspace(str(tmp_path))
+    perform = loader.ap.box_service.execute_file_operation
+    service = BoxService(make_app(logger))
+    loader.ap.box_service = service
+
+    async def execute(payload, query, *, file_request):
+        from langbot_plugin.box.models import BoxFileOperationResult
+
+        assert 'cmd' not in payload
+        return BoxFileOperationResult(
+            session_id='box',
+            backend_name='host',
+            status=BoxExecutionStatus.COMPLETED,
+            exit_code=0,
+            file_result=await perform(file_request, query),
+            duration_ms=1,
+        )
+
+    service._execute_spec_payload_result = execute
+    data = await loader._read_workspace_via_box('/workspace/text.txt', {}, _make_query())
+    assert data['ok'] and data['content'] == content
+    assert not data['truncated']
+    # The end-user exec tool must still limit previews.
+    assert service._truncate('a' * 4096)[1]
+
+
+@pytest.mark.asyncio
+async def test_workspace_admission_cannot_forward_tool_to_reused_query():
+    from langbot_plugin.box.errors import BoxValidationError
+
+    query = _make_query()
+
+    async def change_run(context):
+        object.__setattr__(query, '_box_run', run_context(_make_query()))
+
+    service = SimpleNamespace(require_workspace_sandbox=change_run, execute_file_operation=AsyncMock())
+    loader = NativeToolLoader(SimpleNamespace(box_service=service, logger=Mock()))
+    with pytest.raises(BoxValidationError):
+        await loader.invoke_tool('read', {'path': '/workspace/private.txt'}, query)
+    service.execute_file_operation.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ('op', 'params'),
+    [
+        ('write', {'content': 'replacement'}),
+        ('write', {'mode': 'append', 'content': 'tail'}),
+        ('edit', {'old_string': 'old', 'new_string': 'new'}),
+    ],
+)
+async def test_file_mutation_never_reinterprets_directory_path_as_a_file(tmp_path, op, params):
+    loader, _ = _make_loader_with_workspace(str(tmp_path))
+    original = tmp_path / 'note.txt'
+    original.write_bytes(b'old')
+    result = await loader.invoke_tool(op, {'path': '/workspace/note.txt/', **params}, _make_query())
+    assert original.read_bytes() == b'old'
+    assert not result['ok']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('invalid_option', [{'mode': 'add'}, {'encoding': 'binary'}])
+async def test_invalid_file_write_options_never_replace_existing_data(tmp_path, invalid_option):
+    from langbot_plugin.box.errors import BoxValidationError
+
+    loader, _ = _make_loader_with_workspace(str(tmp_path))
+    original = tmp_path / 'note.txt'
+    original.write_bytes(b'old')
+    with pytest.raises(BoxValidationError, match='Invalid Box file request'):
+        await loader.invoke_tool(
+            'write', {'path': '/workspace/note.txt', 'content': 'new', **invalid_option}, _make_query()
+        )
+    assert original.read_bytes() == b'old'

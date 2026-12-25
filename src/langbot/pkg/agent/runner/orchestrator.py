@@ -32,7 +32,6 @@ from .binding_resolver import AgentBindingResolver
 from .concurrency import AgentConcurrency
 from .context_builder import RunnerContextBuilder, RunnerContextPayload
 from .descriptor import RunnerDescriptor
-from . import input_spool
 from .errors import RunnerExecutionError
 from .config_schema import extract_knowledge_base_uuids, extract_prompt_config
 from .execution_context import (
@@ -258,8 +257,35 @@ class AgentRunOrchestrator:
                 messages=[provider_message.Message(**item) for item in copy.deepcopy(prompt_config)],
             )
             project_mcp_resource_config(execution_query, binding.runner_config)
+
+        from ...box.binding import BoxRunContext
+
+        # Claim the Query before changing its trusted identity or awaiting
+        # publication, input preparation or model resources.
+        box_run = BoxRunContext.start(execution_query, None, execution_context, adapter_context or {})
+        try:
+            async with contextlib.aclosing(
+                self._run_with_query(
+                    event,
+                    binding,
+                    adapter_context,
+                    execution_context,
+                    execution_query,
+                    descriptor,
+                    box_run,
+                    prepared_at,
+                )
+            ) as stream:
+                async for item in stream:
+                    yield item
+        finally:
+            # Also covers failures before a run ID or journal exists.
+            box_run.release()
+
+    async def _run_with_query(
+        self, event, binding, adapter_context, execution_context, execution_query, descriptor, box_run, prepared_at
+    ):
         object.__setattr__(execution_query, '_execution_context', execution_context)
-        object.__setattr__(execution_query, '_run_files_closing', False)
         object.__setattr__(execution_query, '_activity_notices_allowed', binding.processor_type == 'pipeline')
         publication_service = getattr(self.ap, 'artifact_publication_service', None)
         publication = (
@@ -272,14 +298,6 @@ class AgentRunOrchestrator:
             else None
         )
         object.__setattr__(execution_query, '_output_publication', publication)
-        object.__setattr__(execution_query, '_sandbox_scope', adapter_context.get('_sandbox_scope'))
-        # A live message can reuse its Query. Each Runner still needs its own acquisition.
-        object.__setattr__(execution_query, '_scheduled_box_receipt', None)
-        object.__setattr__(execution_query, '_sandbox_backend', adapter_context.get('_sandbox_backend'))
-        object.__setattr__(execution_query, '_sandbox_e2b_config', adapter_context.get('_sandbox_e2b_config', {}))
-        object.__setattr__(execution_query, '_sandbox_limits', adapter_context.get('_sandbox_limits', {}))
-        object.__setattr__(execution_query, '_sandbox_mcp_sessions', adapter_context.get('_sandbox_mcp_sessions'))
-
         from ...box.agent_workspace import AgentWorkspaceTurn
         from ...box.managed_turn import ManagedBoxTurn
         from ...box.runner import prepare_input_files
@@ -404,7 +422,6 @@ class AgentRunOrchestrator:
 
         state_context = build_state_context(event, binding, descriptor)
         run_id = context['run_id']
-        object.__setattr__(execution_query, '_output_run_id', run_id)
 
         # Monitoring attributes every call to the processor that ran it and to the
         # record that owns it; a Runner has to claim both itself, since no
@@ -420,12 +437,11 @@ class AgentRunOrchestrator:
             runner_id=binding.runner_id,
             execution_record_id=run_id,
         )
-        if hasattr(PluginToRuntimeAction, 'REGISTER_RUN_OUTPUT'):
-            from .output_files import can_register_outputs
+        from .output_files import can_register_outputs
 
-            context['context']['available_apis']['run_outputs'] = can_register_outputs(
-                context.get('delivery') or {}, resources.get('tools', []), publication
-            )
+        context['context']['available_apis']['run_outputs'] = can_register_outputs(
+            context.get('delivery') or {}, resources.get('tools', []), publication
+        )
         context['context']['available_apis']['reply_stream'] = hasattr(PluginToRuntimeAction, 'REPLY_STREAM') and any(
             tool.get('tool_name') == 'event_reply' and tool.get('tool_type') == 'platform'
             for tool in resources.get('tools', [])
@@ -507,6 +523,7 @@ class AgentRunOrchestrator:
                 return persistence_write_deadline(time.monotonic() + _TERMINAL_WRITE_SECONDS, override=True)
             return persistence_write_deadline(runtime_deadline)
 
+        box_run.activate(run_id)
         try:
             trace_binding = bind_execution_trace(self.ap, run_id)
             run_token = trace_mod.set_run(run_id)
@@ -543,9 +560,8 @@ class AgentRunOrchestrator:
             turn = ManagedBoxTurn.for_run(
                 getattr(self.ap, 'box_service', None), execution_query, run_id, execution_context
             )
-            if turn:
-                object.__setattr__(execution_query, '_managed_box_turn', turn)
-            if box_allowed and execution_query._sandbox_scope is None:
+            box_run.managed_turn = turn
+            if box_allowed and box_run.shared is None:
                 agent_turn = AgentWorkspaceTurn.for_run(
                     self.ap,
                     execution_query,
@@ -557,8 +573,7 @@ class AgentRunOrchestrator:
                     installation,
                     state_context,
                 )
-                if agent_turn is not None:
-                    object.__setattr__(execution_query, '_agent_box_turn', agent_turn)
+                box_run.agent_turn = agent_turn
             await self._session_registry.register(
                 run_id=run_id,
                 runner_id=descriptor.id,
@@ -1079,19 +1094,15 @@ class AgentRunOrchestrator:
                 close_execution_trace(self.ap, trace_binding.state, 'completed')
             cleanup_original_error = sys.exception()
             cleanup_cancellation = None
-            object.__setattr__(execution_query, '_run_files_closing', True)
-            binding_box = getattr(execution_query, '_box_binding', None)
-            outputs = getattr(execution_query, '_run_outputs', None) or getattr(binding_box, 'outputs', None)
-            if outputs is not None and outputs.run_id == run_id:
-                outputs.closed = True
+            box_run.close()
+            binding_box = box_run.binding
+            outputs = box_run.outputs or getattr(binding_box, 'outputs', None)
             if binding_box is not None and binding_box.run_id == run_id:
-                # Fence callers before waiting: an authorized request may already be queued on the lock.
-                binding_box.closing = True
                 cleanup = getattr(getattr(self.ap, 'box_service', None), 'cleanup_run_files', None)
                 if callable(cleanup):
 
                     async def clean_box_files():
-                        async with binding_box.lock:
+                        async with binding_box.lock, binding_box.recovery_lock:
                             await cleanup(execution_query)
 
                     cleanup_cancellation = await _await_run_cleanup(
@@ -1099,8 +1110,7 @@ class AgentRunOrchestrator:
                         self.ap.logger,
                         f'Failed to clean transient Box files for run {run_id}',
                     )
-            for attribute in ('_managed_box_turn', '_agent_box_turn'):
-                turn = getattr(execution_query, attribute, None)
+            for turn in (box_run.managed_turn, box_run.agent_turn):
                 if turn is not None and turn.run_id == run_id:
                     turn_cancellation = await _await_run_cleanup(
                         lambda turn=turn: turn.finish(self.ap.box_service.client),
@@ -1108,7 +1118,6 @@ class AgentRunOrchestrator:
                         f'Failed to release Box turn for run {run_id}',
                     )
                     cleanup_cancellation = cleanup_cancellation or turn_cancellation
-                    object.__delattr__(execution_query, attribute)
             if outputs is not None and outputs.run_id == run_id:
 
                 async def expire_output_files():
@@ -1121,20 +1130,11 @@ class AgentRunOrchestrator:
                     f'Failed to expire transient output assets for run {run_id}',
                 )
                 cleanup_cancellation = cleanup_cancellation or expiry_cancellation
-                if getattr(execution_query, '_run_outputs', None) is outputs:
-                    object.__delattr__(execution_query, '_run_outputs')
-            if binding_box is not None and binding_box.run_id == run_id:
-                object.__delattr__(execution_query, '_box_binding')
-            input_spool.release(execution_query)
             if artifact_input_ids:
 
                 async def release_input_files():
-                    lock = getattr(execution_query, '_input_attachment_lock', None)
-                    if lock is None:
+                    async with box_run.inputs.lock:
                         await self.ap.artifact_service.release_run_inputs(artifact_run_context)
-                    else:
-                        async with lock:
-                            await self.ap.artifact_service.release_run_inputs(artifact_run_context)
 
                 input_cancellation = await _await_run_cleanup(
                     release_input_files,

@@ -223,6 +223,7 @@
   "The Box binding changed during timeout recovery": "逾時復原期間，沙箱綁定已變更。",
   "The Box generation changed during timeout recovery": "逾時復原期間，沙箱工作階段已被替換。",
   "The Box generation changed during attachment import": "匯入附件期間，沙箱工作階段已被替換。",
+  "The Box input could not be restored. Start a new run.": "無法還原沙箱輸入檔案，請重新執行。",
   "Timeout recovery did not return a matching Box successor": "逾時復原未傳回相符的新沙箱工作階段。",
   "Box Runtime did not confirm the Agent workspace turn": "Box Runtime 未確認本輪對 Agent 工作目錄的使用權。",
   "The Agent workspace session has been replaced": "Agent 工作目錄對應的沙箱工作階段已被替換。",

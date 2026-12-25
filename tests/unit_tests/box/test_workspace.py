@@ -140,3 +140,100 @@ def test_workspace_session_build_session_payload_keeps_generic_workspace_shape()
         'memory_mb': 512,
         'pids_limit': 128,
     }
+
+
+@pytest.mark.asyncio
+async def test_workspace_pins_negotiated_generation_through_relay_and_cleanup():
+    client = SimpleNamespace(
+        capabilities={'conditional_session_delete'},
+        delete_session_generation=AsyncMock(),
+        delete_session=AsyncMock(),
+    )
+    service = SimpleNamespace(
+        supports_managed_process_generation=True,
+        create_session=AsyncMock(
+            return_value={'session_id': 'resolved', 'session_generation': 'g1', 'backend_name': 'docker'}
+        ),
+        start_managed_process=AsyncMock(),
+        get_managed_process=AsyncMock(),
+        stop_managed_process=AsyncMock(),
+        get_managed_process_websocket_connection=AsyncMock(),
+        action_context=lambda ctx: ctx,
+        client=client,
+    )
+    handle = BoxWorkspaceSession(service, _CONTEXT, 'mcp-shared', selected_backend='docker', selected_limits={})
+    await handle.create_session()
+    await handle.start_managed_process('daemon', process_id='mcp')
+    await handle.get_managed_process('mcp')
+    await handle.get_managed_process_websocket_connection('mcp')
+    # After a reconnect an acquired handle must never silently drop its fence.
+    service.supports_managed_process_generation = False
+    client.capabilities.clear()
+    await handle.stop_managed_process('mcp')
+    for method in (
+        service.start_managed_process,
+        service.get_managed_process,
+        service.get_managed_process_websocket_connection,
+        service.stop_managed_process,
+    ):
+        assert method.await_args.args[:2] == (_CONTEXT, 'resolved')
+        assert method.await_args.kwargs == {'expected_session_generation': 'g1'}
+    await handle.cleanup()
+    client.delete_session_generation.assert_awaited_once_with('resolved', 'g1', action_context=_CONTEXT)
+    client.delete_session.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_workspace_generation_required_only_after_negotiation():
+    service = SimpleNamespace(
+        supports_managed_process_generation=True,
+        create_session=AsyncMock(return_value={'session_id': 'resolved', 'backend_name': 'docker'}),
+        get_managed_process=AsyncMock(),
+    )
+    handle = BoxWorkspaceSession(service, _CONTEXT, 'mcp-shared', selected_backend='docker', selected_limits={})
+    with pytest.raises(ValueError, match='session generation'):
+        await handle.create_session()
+    service.supports_managed_process_generation = False
+    await handle.create_session()
+    await handle.get_managed_process()
+    service.get_managed_process.assert_awaited_once_with(_CONTEXT, 'resolved', 'default')
+
+
+@pytest.mark.asyncio
+async def test_delayed_stop_does_not_follow_a_reused_process_name():
+    """Same Box and ID, different process. An old receipt must protect its successor."""
+    from langbot_plugin.box.errors import BoxManagedProcessNotFoundError
+
+    live = {'mcp': 'p1'}
+
+    async def stop(_context, _session, key, *, expected_session_generation, expected_process_generation=None):
+        assert expected_session_generation == 'g1'
+        if expected_process_generation is not None and live[key] != expected_process_generation:
+            raise BoxManagedProcessNotFoundError('replaced')
+        del live[key]
+
+    service = SimpleNamespace(
+        supports_managed_process_generation=True,
+        supports_managed_process_receipt=True,
+        create_session=AsyncMock(
+            return_value={'session_id': 'box', 'session_generation': 'g1', 'backend_name': 'docker'}
+        ),
+        start_managed_process=AsyncMock(return_value={'process_generation': 'p1'}),
+        stop_managed_process=stop,
+        get_managed_process_websocket_connection=AsyncMock(),
+    )
+    handle = BoxWorkspaceSession(service, _CONTEXT, 'box', selected_backend='docker', selected_limits={})
+    await handle.create_session()
+    await handle.start_managed_process('server', process_id='mcp')
+    live['mcp'] = 'p2'
+    try:
+        await handle.stop_managed_process('mcp')
+    except BoxManagedProcessNotFoundError:
+        pass
+    assert live == {'mcp': 'p2'}
+    assert service.start_managed_process.await_args.kwargs['require_process_absent'] is True
+    await handle.get_managed_process_websocket_connection('mcp')
+    assert service.get_managed_process_websocket_connection.await_args.kwargs == {
+        'expected_session_generation': 'g1',
+        'expected_process_generation': 'p1',
+    }

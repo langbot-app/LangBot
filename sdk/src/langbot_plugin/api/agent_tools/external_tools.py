@@ -777,7 +777,7 @@ class AgentRunExternalTools:
         args_model=ExportBoxArgs,
     )
     async def export_box_files(self, args: ExportBoxArgs):
-        return await self.api.export_box_files(args.paths)
+        return await self.api.export_selected_box_files(args.paths)
 
     @agent_tool(
         name="langbot_reply_files",

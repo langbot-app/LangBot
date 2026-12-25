@@ -13,6 +13,7 @@ from quart import Quart
 from langbot_plugin.box.models import BoxSpec
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from langbot.pkg.box.binding import BoxRunContext, run_context
 from langbot.pkg.api.http.controller.groups.workspaces import (
     InvitationsRouterGroup,
     WorkspacesRouterGroup,
@@ -1442,24 +1443,28 @@ async def test_workspace_sandbox_setting_routes_new_boxes_and_preserves_old(work
         initial = await client.get('/api/v1/workspaces/current/sandbox?refresh=true', headers=headers)
         assert initial.status_code == 200
         assert (await initial.get_json())['data']['effective_backend'] == 'docker'
-        old_query = SimpleNamespace(variables={}, _sandbox_backend=await box.resolve_workspace_backend(context))
+        old_query = SimpleNamespace(
+            variables={}, _box_run=BoxRunContext(backend=await box.resolve_workspace_backend(context))
+        )
         old = await runner.acquire(context, {'reuse_key': 'shared'}, old_query)
         await runner.bind(context, old_query, 'old-run', old['id'])
 
         saved = await client.put('/api/v1/workspaces/current/sandbox', headers=headers, json={'backend': 'e2b'})
         assert saved.status_code == 200
         assert await get_backend(SimpleNamespace(persistence_mgr=application.persistence_mgr), workspace_uuid) == 'e2b'
-        new_query = SimpleNamespace(variables={}, _sandbox_backend=await box.resolve_workspace_backend(context))
+        new_query = SimpleNamespace(
+            variables={}, _box_run=BoxRunContext(backend=await box.resolve_workspace_backend(context))
+        )
         new = await runner.acquire(context, {'reuse_key': 'shared'}, new_query)
         await runner.bind(context, new_query, 'new-run', new['id'])
         assert old['id'] != new['id']
         assert docker.start_specs[0].host_path is not None
         assert e2b.start_specs[0].host_path is None
         assert e2b.start_specs[0].host_path_mode == BoxHostMountMode.NONE
-        assert old_query._box_binding.spec['backend'] == 'docker'
-        assert new_query._box_binding.spec['backend'] == 'e2b'
+        assert run_context(old_query).binding.spec['backend'] == 'docker'
+        assert run_context(new_query).binding.spec['backend'] == 'e2b'
         for query, expected in [(old_query, 'docker'), (new_query, 'e2b')]:
-            info = runtime.get_session(query._box_binding.session_id)
+            info = runtime.get_session(run_context(query).binding.session_id)
             spec = BoxSpec.model_validate(
                 {
                     **{key: value for key, value in info.items() if key in BoxSpec.model_fields},
@@ -1467,7 +1472,7 @@ async def test_workspace_sandbox_setting_routes_new_boxes_and_preserves_old(work
                     'cmd': 'still-running',
                 }
             )
-            assert (await runtime.execute(spec, action_context=box._action_context(context))).backend_name == expected
+            assert (await runtime.execute(spec, action_context=box.action_context(context))).backend_name == expected
         assert (await box.get_status(context))['backend']['name'] == 'e2b'
 
         unavailable = await client.put(
@@ -1482,8 +1487,8 @@ async def test_workspace_sandbox_setting_routes_new_boxes_and_preserves_old(work
         visible = await client.get('/api/v1/workspaces/current/sandbox', headers=headers)
         assert (await visible.get_json())['data']['effective_backend'] == 'docker'
         assert await get_backend(application, workspace_uuid) is None
-        assert new_query._box_binding.spec['backend'] == 'e2b'
-        assert runtime.get_session(new_query._box_binding.session_id) is not None
+        assert run_context(new_query).binding.spec['backend'] == 'e2b'
+        assert runtime.get_session(run_context(new_query).binding.session_id) is not None
         async with engine.begin() as connection:
             await connection.execute(
                 sqlalchemy.update(WorkspaceMembership)
@@ -1677,7 +1682,7 @@ async def test_workspace_limits_and_explicit_test_run_are_separate(workspace_api
     )
     old = await box.resolve_workspace_selection(context)
     payload = {'session_id': 'snapshot', 'timeout_sec': 90}
-    before = box._workspace_backend_payload(payload, old)
+    before = box.workspace_backend_payload(payload, old)
     assert before['timeout_sec'] == 2 and before['workspace_max_sessions'] == 2
     assert before['cpus'] == 0.5 and before['idle_ttl_sec'] == 60
     response = await http.put(
@@ -1686,15 +1691,15 @@ async def test_workspace_limits_and_explicit_test_run_are_separate(workspace_api
         json={'backend': 'docker', 'limits': {'timeout_sec': 1, 'max_sessions': 1}},
     )
     assert response.status_code == 200
-    again = box._workspace_backend_payload(payload, old)
-    after = box._workspace_backend_payload(payload, await box.resolve_workspace_selection(context))
+    again = box.workspace_backend_payload(payload, old)
+    after = box.workspace_backend_payload(payload, await box.resolve_workspace_selection(context))
     assert before == again and after['session_id'] != before['session_id']
     assert after['timeout_sec'] == 1 and after['workspace_max_sessions'] == 1
-    rpc.get_sessions = AsyncMock(return_value=[{'session_id': before['session_id'], 'backend_name': 'docker'}])
+    rpc.get_session = AsyncMock(return_value={'session_id': before['session_id'], 'backend_name': 'docker'})
     query = SimpleNamespace(
-        _sandbox_backend='docker',
-        _sandbox_e2b_config={},
-        _sandbox_limits=(await box.resolve_workspace_selection(context))['limits'],
+        _box_run=BoxRunContext(
+            backend='docker', e2b_config={}, limits=(await box.resolve_workspace_selection(context))['limits']
+        )
     )
     with pytest.raises(Exception, match='workspace limits'):
         await RunnerBoxService(box).bind(context, query, 'new-run', before['session_id'])
@@ -1715,19 +1720,19 @@ async def test_workspace_limits_and_explicit_test_run_are_separate(workspace_api
     assert await get_settings(ap, ws) != stored  # Only the confirmed limits update changed metadata.
 
 
-async def test_workspace_sandbox_requires_supported_sdk_without_exposing_draft(workspace_api, monkeypatch):
+async def test_workspace_sandbox_rejects_invalid_draft_without_exposing_it(workspace_api):
     from langbot.pkg.box.service import BoxService
-    from langbot.pkg.box import service
 
     ap, http, _, token = workspace_api
     ap.box_service = BoxService(ap, client=_network_stub_client())
-    monkeypatch.setattr(service, 'BoxSpec', SimpleNamespace(model_fields={}))
     response = await http.post(
-        '/api/v1/workspaces/current/sandbox/check', headers=_auth(token), json={'e2b': {'api_key': 'private-draft-key'}}
+        '/api/v1/workspaces/current/sandbox/check',
+        headers=_auth(token),
+        json={'e2b': {'api_key': 'private-draft-key', 'unknown': 'bad'}},
     )
     assert response.status_code == 400
     text = await response.get_data(as_text=True)
-    assert 'upgraded Box SDK' in text and 'private-draft-key' not in text
+    assert 'private-draft-key' not in text
     current = (await (await http.get('/api/v1/workspaces/current', headers=_auth(token))).get_json())['data']
     from langbot.pkg.api.http.context import ExecutionContext
 

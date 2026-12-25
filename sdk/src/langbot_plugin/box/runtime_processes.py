@@ -7,10 +7,10 @@ import datetime as dt
 from langbot_plugin.entities.io.context import ActionContext
 
 from . import runtime
-from .async_utils import await_shielded_bounded_cleanup
+from .async_utils import await_shielded_bounded_cleanup, await_shielded_deferred_cancel
 from .errors import (
     BoxAdmissionError,
-    BoxCapacityExceededError,
+    BoxManagedProcessConflictError,
     BoxManagedProcessNotFoundError,
     BoxSessionNotFoundError,
 )
@@ -26,11 +26,29 @@ class RuntimeProcesses:
     def __init__(self, owner: runtime.BoxRuntime) -> None:
         self._runtime = owner
 
+    def _process_session(
+        self, session_id: str, expected_session_generation: str | None
+    ) -> runtime._RuntimeSession:
+        session = self._runtime._sessions.get(session_id)
+        if (
+            session is None
+            or session.closing
+            or (
+                expected_session_generation is not None
+                and session.info.session_generation != expected_session_generation
+            )
+        ):
+            raise BoxSessionNotFoundError(f"session {session_id} not found")
+        return session
+
     async def start_managed_process(
         self,
         session_id: str,
         spec: BoxManagedProcessSpec,
         action_context: ActionContext | None = None,
+        *,
+        expected_session_generation: str | None = None,
+        require_process_absent: bool = False,
     ) -> dict:
         if self._runtime.admission_required:
             if action_context is None:
@@ -51,11 +69,18 @@ class RuntimeProcesses:
             if self._runtime.admission_required:
                 assert action_context is not None
                 grant = self._runtime._require_admission_locked(action_context)
-            runtime_session = self._runtime._sessions.get(session_id)
+            # A process slot limits total starts, but only a session lease prevents
+            # idle expiry while the backend starts a process or awaits the guest lock.
+            runtime_session = self._runtime._registry.lease(
+                session_id, expected_session_generation
+            )
             if runtime_session is None:
                 raise BoxSessionNotFoundError(f"session {session_id} not found")
 
-        async with runtime_session.lock:
+        async with (
+            self._runtime._session_lease(runtime_session),
+            runtime_session.lock,
+        ):
             await self._runtime._mount_usage(runtime_session)
             if self._runtime.admission_required:
                 active_processes = sum(
@@ -77,25 +102,18 @@ class RuntimeProcesses:
                     raise BoxSessionNotFoundError(
                         f"session {session_id} is being deleted"
                     )
-                running = sum(
-                    1
-                    for session_id in self._runtime._managed_process_session_ids
-                    if (session := self._runtime._sessions.get(session_id)) is not None
-                    for managed_id, managed in session.managed_processes.items()
-                    if managed.is_running
-                    and not (session is runtime_session and managed_id == process_id)
-                )
-                if (
-                    running + self._runtime._managed_starting_count
-                    >= self._runtime.max_managed_processes
-                ):
-                    raise BoxCapacityExceededError(
-                        "Box managed process capacity reached "
-                        f"({self._runtime.max_managed_processes})"
-                    )
-                self._runtime._managed_starting_count += 1
-            try:
                 existing = runtime_session.managed_processes.get(process_id)
+                if (
+                    require_process_absent
+                    and existing is not None
+                    and existing.is_running
+                ):
+                    raise BoxManagedProcessConflictError(
+                        f"managed process {process_id} is already running"
+                    )
+                self._runtime._capacity.reserve_process(runtime_session, process_id)
+            managed_process = None
+            try:
                 if existing is not None and existing.is_running:
                     # A reconnect may legitimately replace the old generation.
                     self._runtime.logger.info(
@@ -103,7 +121,7 @@ class RuntimeProcesses:
                         f"session_id={session_id} process_id={process_id}"
                     )
                     await self._terminate_managed_process(existing)
-                    del runtime_session.managed_processes[process_id]
+                    runtime_session.managed_processes.pop(process_id, None)
                     self._sync_managed_process_session_index(
                         session_id,
                         runtime_session,
@@ -113,18 +131,38 @@ class RuntimeProcesses:
                 process = await backend.start_managed_process(
                     runtime_session.info, spec
                 )
+                managed_process = runtime._ManagedProcess(
+                    spec=spec,
+                    process=process,
+                    started_at=dt.datetime.now(runtime._UTC),
+                    attach_lock=asyncio.Lock(),
+                    stderr_chunks=collections.deque(),
+                )
             finally:
-                async with self._runtime._lock:
-                    self._runtime._managed_starting_count -= 1
-            managed_process = runtime._ManagedProcess(
-                spec=spec,
-                process=process,
-                started_at=dt.datetime.now(runtime._UTC),
-                attach_lock=asyncio.Lock(),
-                stderr_chunks=collections.deque(),
+                # After spawn, a cancelled caller may reconnect. Publish the process
+                # and release its start slot together, even under lock contention.
+                await await_shielded_deferred_cancel(
+                    self._finish_process_start(
+                        runtime_session, process_id, managed_process
+                    )
+                )
+            return self._managed_process_to_dict(
+                runtime_session.info.session_id, process_id, managed_process
             )
+
+    async def _finish_process_start(
+        self,
+        runtime_session: runtime._RuntimeSession,
+        process_id: str,
+        managed_process: runtime._ManagedProcess | None,
+    ) -> None:
+        async with self._runtime._lock:
+            self._runtime._capacity.finish_process_start()
+            if managed_process is None:
+                return
+            session_id = runtime_session.info.session_id
             runtime_session.managed_processes[process_id] = managed_process
-            self._runtime._managed_process_session_ids.add(session_id)
+            self._runtime._registry.sync_processes(session_id, runtime_session)
             runtime_session.info.last_used_at = dt.datetime.now(runtime._UTC)
             self._runtime._track_background_task(
                 asyncio.create_task(
@@ -140,35 +178,66 @@ class RuntimeProcesses:
                     )
                 )
             )
-            return self._managed_process_to_dict(
-                runtime_session.info.session_id, process_id, managed_process
-            )
 
-    def get_managed_process(self, session_id: str, process_id: str = "default") -> dict:
-        runtime_session = self._runtime._sessions.get(session_id)
-        if runtime_session is None:
-            raise BoxSessionNotFoundError(f"session {session_id} not found")
+    def get_managed_process(
+        self,
+        session_id: str,
+        process_id: str = "default",
+        *,
+        expected_session_generation: str | None = None,
+        expected_process_generation: str | None = None,
+    ) -> dict:
+        runtime_session = self._process_session(session_id, expected_session_generation)
         managed_process = runtime_session.managed_processes.get(process_id)
-        if managed_process is None:
+        if managed_process is None or (
+            expected_process_generation is not None
+            and managed_process.process_generation != expected_process_generation
+        ):
             raise BoxManagedProcessNotFoundError(
                 f"session {session_id} has no managed process with process_id={process_id}"
             )
         return self._managed_process_to_dict(session_id, process_id, managed_process)
 
     async def stop_managed_process(
-        self, session_id: str, process_id: str = "default"
+        self,
+        session_id: str,
+        process_id: str = "default",
+        *,
+        expected_session_generation: str | None = None,
+        expected_process_generation: str | None = None,
     ) -> None:
-        runtime_session = self._runtime._sessions.get(session_id)
-        if runtime_session is None:
-            raise BoxSessionNotFoundError(f"session {session_id} not found")
+        runtime_session = self._process_session(session_id, expected_session_generation)
 
+        # A reconnect may replace the process while this stop waits for the
+        # same session lock. A queued stop for an old process must not kill its successor.
+        observed = runtime_session.managed_processes.get(process_id)
         async with runtime_session.lock:
-            managed_process = runtime_session.managed_processes.pop(process_id, None)
-            if managed_process is None:
+            if (
+                self._process_session(session_id, expected_session_generation)
+                is not runtime_session
+            ):
+                raise BoxSessionNotFoundError(f"session {session_id} not found")
+            current = runtime_session.managed_processes.get(process_id)
+            if (
+                expected_session_generation is not None and current is not observed
+            ) or (
+                expected_process_generation is not None
+                and (
+                    current is None
+                    or current.process_generation != expected_process_generation
+                )
+            ):
+                raise BoxManagedProcessNotFoundError(
+                    f"managed process {process_id} has been replaced"
+                )
+            if current is None:
                 raise BoxManagedProcessNotFoundError(
                     f"session {session_id} has no managed process with process_id={process_id}"
                 )
-            await self._terminate_managed_process(managed_process)
+            # A failed signal or a cancelled wait is not confirmation of exit.
+            # Keep the process discoverable and charged until it actually stops.
+            await self._terminate_managed_process(current)
+            runtime_session.managed_processes.pop(process_id, None)
             self._sync_managed_process_session_index(
                 session_id,
                 runtime_session,
@@ -192,7 +261,7 @@ class RuntimeProcesses:
         for session_id in tuple(self._runtime._managed_process_session_ids):
             session = self._runtime._sessions.get(session_id)
             if session is None:
-                self._runtime._managed_process_session_ids.discard(session_id)
+                self._runtime._registry.sync_processes(session_id, None)
                 continue
             for process_id, managed_process in list(session.managed_processes.items()):
                 if managed_process.is_running or managed_process.exited_at is None:
@@ -233,10 +302,7 @@ class RuntimeProcesses:
         session_id: str,
         runtime_session: runtime._RuntimeSession,
     ) -> None:
-        if runtime_session.managed_processes:
-            self._runtime._managed_process_session_ids.add(session_id)
-        else:
-            self._runtime._managed_process_session_ids.discard(session_id)
+        self._runtime._registry.sync_processes(session_id, runtime_session)
 
     async def _drain_managed_process_stderr(
         self, session_id: str, process_id: str, managed_process: runtime._ManagedProcess
@@ -313,8 +379,12 @@ class RuntimeProcesses:
         managed_process.exit_code = return_code
         managed_process.exited_at = dt.datetime.now(runtime._UTC)
         runtime_session = self._runtime._sessions.get(session_id)
-        if runtime_session is not None:
+        if (
+            runtime_session is not None
+            and runtime_session.managed_processes.get(process_id) is managed_process
+        ):
             runtime_session.info.last_used_at = managed_process.exited_at
+            self._runtime._schedule_managed_pause(runtime_session)
         self._runtime.logger.info(
             f"LangBot Box managed process exited: session_id={session_id} process_id={process_id} return_code={return_code}"
         )
@@ -357,8 +427,9 @@ class RuntimeProcesses:
                     )
             await process.wait()
         finally:
-            managed_process.exit_code = process.returncode
-            managed_process.exited_at = dt.datetime.now(runtime._UTC)
+            if process.returncode is not None:
+                managed_process.exit_code = process.returncode
+                managed_process.exited_at = dt.datetime.now(runtime._UTC)
 
     def _managed_process_to_dict(
         self, session_id: str, process_id: str, managed_process: runtime._ManagedProcess
@@ -371,6 +442,7 @@ class RuntimeProcesses:
         )
         return BoxManagedProcessInfo(
             session_id=session_id,
+            process_generation=managed_process.process_generation,
             process_id=process_id,
             status=status,
             command=managed_process.spec.command,

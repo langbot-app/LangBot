@@ -783,6 +783,10 @@ class BoxManagedProcessSpec(pydantic.BaseModel):
 
 
 class BoxManagedProcessInfo(pydantic.BaseModel):
+    # Older Runtimes report only a reusable process_id.
+    process_generation: str | None = pydantic.Field(
+        default=None, min_length=1, exclude_if=lambda value: value is None
+    )
     session_id: str
     process_id: str = "default"
     status: BoxManagedProcessStatus
@@ -809,6 +813,12 @@ class BoxExecutionResult(pydantic.BaseModel):
     @property
     def ok(self) -> bool:
         return self.status == BoxExecutionStatus.COMPLETED and self.exit_code == 0
+
+
+class BoxFileOperationResult(BoxExecutionResult):
+    """The guest's response is separate from display-only stdout and stderr."""
+
+    file_result: dict | None = None
 
 
 class BoxCheckpointRequest(pydantic.BaseModel):

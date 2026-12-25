@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
-from langbot_plugin.box import runtime, timeout_retirement
+from langbot_plugin.box import admission_queue, capacity, runtime, timeout_retirement
 from langbot_plugin.box.errors import (
     BoxCapacityExceededError,
     BoxError,
@@ -23,6 +23,7 @@ from langbot_plugin.box.start_recovery import StartProbeResult as Probe
 from langbot_plugin.box.tenancy import namespace_session_id
 
 from langbot.pkg.box import service
+from langbot.pkg.box.binding import run_context
 from langbot.pkg.box.managed_turn import ManagedBoxTurn
 from langbot.pkg.box.runner import RunnerBoxService
 from sdk.tests.box.lifecycle_model import (
@@ -85,7 +86,8 @@ class LifecycleDriver:
         async with AsyncExitStack() as stack:
             root = Path(stack.enter_context(TemporaryDirectory()))
             stack.enter_context(inline_io(asyncio.get_running_loop()))
-            for module in (runtime, timeout_retirement):
+            # Admission deadlines and provider start checks must share the virtual clock.
+            for module in (admission_queue, capacity, runtime, timeout_retirement):
                 stack.enter_context(patch.object(module, 'time', self.clock))
             self.rt = runtime.BoxRuntime(self.backend.logger, backends=[self.backend], data_dir=root / 'local')
             self.rt.start_background_reaper = lambda: None
@@ -209,15 +211,15 @@ class LifecycleDriver:
         runner = RunnerBoxService(self.service)
         queries = fixtures.make_query(1), fixtures.make_query(2)
         for query in queries:
-            item = await runner.acquire(fixtures.BOX_CONTEXT, {'reuse_key': 'shared'})
-            object.__setattr__(query, '_box_binding', None)
-            await runner.bind(fixtures.BOX_CONTEXT, query, str(query.query_id), item['id'])
+            run_context(query).binding = None
+            await runner.open(fixtures.BOX_CONTEXT, query, str(query.query_id), {'reuse_key': 'shared'})
         return queries
 
     async def sibling_timeout(self, close=False, duplicate=False):
         a, b = await self.bindings()
-        old = a._box_binding.session_generation
-        sid = a._box_binding.session_id
+        first, second = run_context(a), run_context(b)
+        old = first.binding.session_generation
+        sid = first.binding.session_id
         execute = self.service.execute_tool
         assert (await execute({'command': 'slow'}, a))['status'] == 'timed_out'
         starts = len(self.backend.start_calls)
@@ -230,10 +232,10 @@ class LifecycleDriver:
             with self.scheduler.hold('start_session') as entered:
                 task = asyncio.create_task(recover(0, a))
                 await entered.wait()
-                a._box_binding.outputs.closed = True
+                first.close()
             with pytest.raises(BoxValidationError):
                 await task
-            assert a._box_binding.session_generation == old
+            assert first.binding.session_generation == old
             assert self.backend.exec_calls[-1][1] == 'slow'
         elif duplicate:
             client = self.service.client
@@ -254,11 +256,11 @@ class LifecycleDriver:
                     assert (await recover(1, b))['ok']
                 assert (await pending)['ok']
             assert (await recover(0, a))['ok']
-            assert a._box_binding.session_generation == b._box_binding.session_generation != old
+            assert first.binding.session_generation == second.binding.session_generation != old
         else:
             results = await asyncio.gather(recover(0, a), recover(1, b))
             assert all(row['ok'] for row in results)
-            assert a._box_binding.session_generation == b._box_binding.session_generation != old
+            assert first.binding.session_generation == second.binding.session_generation != old
         assert len(self.backend.start_calls) == starts + 1
         await self.service.client.delete_session(sid, action_context=CTX)
         before = len(self.backend.exec_calls)
@@ -268,6 +270,7 @@ class LifecycleDriver:
 
     async def cleanup(self):
         a, _ = await self.bindings()
+        sid = run_context(a).binding.session_id
         start = len(self.scheduler.trace)
         with self.scheduler.hold('cleanup_run_files') as entered:
             task = asyncio.create_task(self.service.cleanup_run_files(a))
@@ -278,7 +281,7 @@ class LifecycleDriver:
         with pytest.raises(asyncio.CancelledError):
             await task
         assert 'cleanup.complete' in self.scheduler.trace[start:]
-        await self.service.client.delete_session(a._box_binding.session_id, action_context=CTX)
+        await self.service.client.delete_session(sid, action_context=CTX)
 
     async def reconnect(self, stage):
         connector = Mock(reconnect=AsyncMock())

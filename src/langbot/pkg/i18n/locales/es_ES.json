@@ -223,6 +223,7 @@
   "The Box binding changed during timeout recovery": "El vínculo del entorno aislado cambió durante la recuperación tras agotarse el tiempo de espera.",
   "The Box generation changed during timeout recovery": "La sesión del entorno aislado cambió durante la recuperación tras agotarse el tiempo de espera.",
   "The Box generation changed during attachment import": "La sesión del entorno aislado cambió durante la importación de archivos adjuntos.",
+  "The Box input could not be restored. Start a new run.": "No se pudo restaurar el archivo de entrada del entorno aislado. Inicia una nueva ejecución.",
   "Timeout recovery did not return a matching Box successor": "La recuperación tras agotarse el tiempo de espera no devolvió una sesión de reemplazo compatible para el entorno aislado.",
   "Box Runtime did not confirm the Agent workspace turn": "Box Runtime no confirmó el uso del directorio de trabajo del agente para este turno.",
   "The Agent workspace session has been replaced": "Se ha reemplazado la sesión del directorio de trabajo del agente.",

@@ -53,7 +53,7 @@ def setup_loop(streaming, *, budget=10, automatic=True):
     )
     ctx = context()
     ctx.delivery.automatic_reply = automatic
-    ctx.export_box_files = AsyncMock(
+    ctx.export_selected_box_files = AsyncMock(
         side_effect=[RuntimeError("file missing: /out/a"), [BoxFile(id="file", name="a", type="File", size=1)]]
     )
     box = LocalAgentBox(ctx, box_api())
@@ -84,10 +84,10 @@ async def test_export_retry_uses_paired_tool_messages_and_original_usage(streami
     assert api.histories[1][-1].tool_call_id == "first"
     assert "file missing" in api.histories[1][-1].content
     assert api.histories[2][-1].tool_call_id == "retry"
-    assert box.file_ids == ["file"] and ctx.export_box_files.await_count == 2
+    assert box.file_ids == ["file"] and ctx.export_selected_box_files.await_count == 2
     box.api.get_box_status.assert_awaited_once()
-    box.api.acquire_box.assert_awaited_once_with("group_room")
-    ctx.bind_box.assert_awaited_once_with("box")
+    ctx.open_box.assert_awaited_once_with("group_room")
+    ctx.bind_box.assert_not_awaited()
     ctx.import_box_attachments.assert_not_awaited()
     if streaming:
         deltas = [e.chunk.content for e in events if e.type == AgentLoopEventType.MESSAGE_UPDATE]
@@ -99,7 +99,7 @@ async def test_export_retry_uses_paired_tool_messages_and_original_usage(streami
 async def test_export_retry_cannot_reset_tool_budget(streaming):
     loop, api, box, ctx = setup_loop(streaming, budget=1)
     events = [event async for event in loop.run()]
-    ctx.export_box_files.assert_awaited_once()
+    ctx.export_selected_box_files.assert_awaited_once()
     assert box.file_ids == [] and len(api.histories) == 2
     assert "limit" in events[-1].messages[-1].content.lower()
 
@@ -110,8 +110,9 @@ async def test_no_tool_call_means_no_implicit_export():
     api.turns = iter([Message(role="assistant", content="Created a file, not exported.")])
     events = [event async for event in loop.run()]
     assert events[-1].type == AgentLoopEventType.AGENT_END
-    ctx.export_box_files.assert_not_called()
+    ctx.export_selected_box_files.assert_not_called()
     box.api.get_box_status.assert_not_awaited()
+    ctx.open_box.assert_not_awaited()
     box.api.acquire_box.assert_not_awaited()
     ctx.bind_box.assert_not_awaited()
     assert box.file_ids == []
@@ -138,15 +139,15 @@ async def test_lazy_sandbox_instructions_reach_followup_model(streaming, result)
     assert "/out/run-1/" in followup.content
     assert "explicitly call export_box_files" in followup.content
     assert "no automatic export occurs" in followup.content
-    box.api.acquire_box.assert_awaited_once()
-    ctx.export_box_files.assert_not_awaited()
+    ctx.open_box.assert_awaited_once()
+    ctx.export_selected_box_files.assert_not_awaited()
 
 
 @pytest.mark.asyncio
 async def test_platform_failure_stops_loop_without_regeneration_or_completion():
     loop, api, box, ctx = setup_loop(False, automatic=False)
-    ctx.export_box_files.side_effect = None
-    ctx.export_box_files.return_value = [BoxFile(id="file", name="a", type="File", size=1)]
+    ctx.export_selected_box_files.side_effect = None
+    ctx.export_selected_box_files.return_value = [BoxFile(id="file", name="a", type="File", size=1)]
     ctx.reply_files.side_effect = RuntimeError("platform down")
     events = [event async for event in loop.run()]
     assert events[-1].type == AgentLoopEventType.RUN_FAILED
@@ -167,7 +168,7 @@ async def test_original_run_controls_interrupt_export_tool(control):
         finally:
             cancelled.set()
 
-    ctx.export_box_files.side_effect = export
+    ctx.export_selected_box_files.side_effect = export
     checker = RunInterruptChecker(None, make_context())
     deadline = RunDeadline(0.1) if control == "timeout" else None
     events = []
@@ -182,5 +183,5 @@ async def test_original_run_controls_interrupt_export_tool(control):
         task.cancel()
     with pytest.raises(asyncio.TimeoutError if control == "timeout" else asyncio.CancelledError):
         await task
-    assert cancelled.is_set() and ctx.export_box_files.await_count == 1
+    assert cancelled.is_set() and ctx.export_selected_box_files.await_count == 1
     assert not any(e.type == AgentLoopEventType.AGENT_END for e in events)

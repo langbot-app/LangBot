@@ -90,7 +90,7 @@ class LocalAgentBox:
                 raise self._delivery_failure
             await self.prepare()
             try:
-                files = await self.ctx.export_box_files(paths)
+                files = await self.ctx.export_selected_box_files(paths)
             except PermissionError as exc:
                 raise NonRetryableToolError(str(exc)) from exc
             except Exception as exc:
@@ -176,8 +176,7 @@ class LocalAgentBox:
                 "Local Box mounts ('box-local-mounts') are no longer supported; "
                 "remove them from the runner configuration."
             )
-        box = await self.api.acquire_box(key)
-        self.binding = await self.ctx.bind_box(box.id)
+        self.binding = await self.ctx.open_box(key)
         files = []
         import_failure = None
         if self.ctx.input.attachments:

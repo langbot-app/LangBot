@@ -216,3 +216,106 @@ async def test_register_output_uses_run_authorization_independently_of_box():
             upload_id="large",
         )
     handler.call_action.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_open_box_uses_one_authorized_run_action():
+    ctx = create_mock_context()
+    handler = MagicMock()
+    handler.call_action = AsyncMock(
+        return_value={"box_id": "box", "outbox": "/out/run"}
+    )
+    ctx._api = RunnerAPIProxy(ctx=ctx, plugin_runtime_handler=handler)
+    with pytest.raises(PermissionDeniedError):
+        await ctx.open_box("key")
+    with pytest.raises(PermissionDeniedError):
+        await ctx.export_selected_box_files(["/workspace/file"])
+    handler.call_action.assert_not_awaited()
+    ctx.context.available_apis.box = True
+    binding = await ctx.open_box("key", options={"image": "custom"})
+    assert binding.box_id == "box" and binding.outbox == "/out/run"
+    handler.call_action.assert_awaited_once()
+    assert handler.call_action.await_args.args[:2] == (
+        Action.OPEN_BOX,
+        {"run_id": ctx.run_id, "reuse_key": "key", "options": {"image": "custom"}},
+    )
+
+
+@pytest.mark.asyncio
+async def test_open_failure_is_never_retried_as_independent_acquire_and_bind():
+    ctx = create_mock_context()
+    ctx.context.available_apis.box = True
+    handler = MagicMock()
+    handler.call_action = AsyncMock(side_effect=TimeoutError("lost open result"))
+    ctx._api = RunnerAPIProxy(ctx=ctx, plugin_runtime_handler=handler)
+    with pytest.raises(TimeoutError):
+        await ctx.open_box("key")
+    handler.call_action.assert_awaited_once()
+    assert handler.call_action.await_args.args[0] == Action.OPEN_BOX
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("via_mcp", [False, True])
+@pytest.mark.parametrize("selected", [[], ["second", "first"]])
+async def test_selection_order_warning_and_pending_compatibility(via_mcp, selected):
+    from langbot_plugin.api.agent_tools import AgentRunExternalTools
+
+    ctx = create_mock_context()
+    ctx.context.available_apis.box = True
+    paths = ["/workspace/dir/a", "/workspace/other/a"]
+    items = [
+        {"id": key, "name": "a", "type": "File", "size": 1}
+        for key in ["unrelated", "first", "second"]
+    ]
+    response = {"items": items, "selected_ids": selected, "warning": "retained"}
+    handler = MagicMock()
+    handler.call_action = AsyncMock(side_effect=[response, response])
+    ctx._api = RunnerAPIProxy(ctx=ctx, plugin_runtime_handler=handler)
+    if via_mcp:
+        result = await AgentRunExternalTools(ctx.api, ctx).call_tool(
+            "langbot_export_box_files", {"paths": paths}
+        )
+        files = [BoxFile.model_validate(item) for item in result]
+    else:
+        files = await ctx.export_selected_box_files(paths)
+    assert [item.id for item in files] == selected
+    assert all(item.warning == "retained" for item in files)
+    handler.call_action.assert_awaited_once()
+    call = handler.call_action.await_args
+    assert call.args[:2] == (
+        Action.EXPORT_BOX_FILES,
+        {"run_id": ctx.run_id, "paths": paths},
+    )
+    assert call.kwargs["cancel_peer_on_cancel"] is True
+    legacy = await ctx.export_box_files(paths)
+    assert [item.id for item in legacy] == ["unrelated", "first", "second"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "selection",
+    [
+        {},
+        {"selected_ids": None},
+        {"selected_ids": "x"},
+        {"selected_ids": ["missing"]},
+        {"selected_ids": ["x", "x"]},
+        {"selected_ids": ["x"], "items": [{"id": "x"}]},
+    ],
+)
+async def test_malformed_selection_is_terminal_and_never_resent(selection):
+    ctx = create_mock_context()
+    ctx.context.available_apis.box = True
+    item = {"id": "x", "name": "a", "type": "File", "size": 1}
+    handler = MagicMock()
+    handler.call_action = AsyncMock(
+        side_effect=[
+            {"items": [item], **selection},
+        ]
+    )
+    ctx._api = RunnerAPIProxy(ctx=ctx, plugin_runtime_handler=handler)
+    with pytest.raises(AgentAPIException) as error:
+        await ctx.export_selected_box_files(["/workspace/a", "/workspace/b"])
+    assert error.value.error.code == "box.export.invalid_response"
+    assert not error.value.error.retryable
+    handler.call_action.assert_awaited_once()

@@ -150,6 +150,18 @@ def classify(paths):
             'web/pnpm-lock.yaml',
         }:
             lanes.add('production_image')
+        # The lightweight tools job lacks the Runtime dependencies for Box simulations.
+        if under(
+            path,
+            'tools/capabilities/box/',
+            'tools/cases/box/',
+            'tools/base/deterministic_clock.py',
+            'tools/base/deterministic_scheduler.py',
+            'tools/runners/box_dst.py',
+            'tools/tests/test_box_dst.py',
+            'tests/manual/sqlite_write_admission.py',
+        ):
+            lanes.add('box')
         if path in STANDALONE_WORKFLOWS:
             lanes.add('workflows')
         elif path in UNTESTED_ROOT_FILES or under(path, *UNTESTED_PREFIXES):

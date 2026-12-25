@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from langbot.pkg.box.binding import run_context
 from langbot.pkg.box.runner import RunnerBoxService, binding_for, exported_message
 from langbot_plugin.api.entities.builtin.platform.message import File, MessageChain
 from tests.utils.box import BOX_CONTEXT as _CONTEXT, docker_box, make_app, make_query
@@ -33,7 +34,7 @@ async def test_root_owned_output_exports_from_reused_box_without_cross_run_leaks
             assert acquired['id'] == first_box['id']
             query = make_query(index)
             object.__setattr__(query, '_execution_context', _CONTEXT)
-            object.__setattr__(query, '_box_binding', None)
+            run_context(query).binding = None
             await api.bind(_CONTEXT, query, f'export-run-{index}', acquired['id'])
             await seed_run(app, _CONTEXT, f'export-run-{index}')
             payload = f'exact input for run {index}'.encode()

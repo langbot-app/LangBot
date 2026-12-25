@@ -9,6 +9,8 @@ Box settings are owned by the LangBot main process; Box Runtime performs the act
 All `box.*` settings on this page live in `data/config.yaml`. See [System Environment Settings](../../deploy/settings) for the file's location and how it's loaded.
 </Note>
 
+Upgrade Core, the SDK, both Runtimes and LocalAgent together. Docker images need Python 3 for the built-in file tools. Host and Docker pass file data over standard input. Providers that only accept commands require Python 3 and limit the encoded command to 120 KiB. Use attachment import and explicit export for larger files.
+
 ## Recommended Configuration
 
 ```yaml
@@ -30,6 +32,10 @@ box:
 <Note>
 Core owns Skill management, activation and read-only resources without Box; scripts and sandbox draft publication require Box. Core and Box transfer files over authenticated network RPC with no shared Skill or workspace directories. See [Skills](../skills/readme) for persistence and upgrades.
 </Note>
+
+## Session capacity
+
+On new self-hosted installations, `box.allow_workspace_capacity_expansion` is `false`. `box.limits.max_sessions` caps concurrent sessions on the node. A smaller Workspace limit still applies. Older configuration files without the key keep their previous behavior, allowing a larger Workspace setting to increase the Runtime limit. To adopt the fixed limit, set the key to `false`, check the configured node budget and restart Core and Box. Checking status never increases capacity. Zero remaining slots still allows reuse of a compatible running session.
 
 ## Check execution environments
 

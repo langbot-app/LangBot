@@ -223,6 +223,7 @@
   "The Box binding changed during timeout recovery": "O vínculo do Box mudou durante a recuperação após o tempo limite.",
   "The Box generation changed during timeout recovery": "A sessão do Box foi substituída durante a recuperação após o tempo limite.",
   "The Box generation changed during attachment import": "A sessão do Box foi substituída durante a importação dos anexos.",
+  "The Box input could not be restored. Start a new run.": "Não foi possível restaurar o arquivo de entrada do Box. Inicie uma nova execução.",
   "Timeout recovery did not return a matching Box successor": "A recuperação após o tempo limite não retornou uma sessão substituta compatível do Box.",
   "Box Runtime did not confirm the Agent workspace turn": "O Box Runtime não confirmou a rodada do espaço de trabalho do Agente",
   "The Agent workspace session has been replaced": "A sessão do espaço de trabalho do Agente foi substituída",

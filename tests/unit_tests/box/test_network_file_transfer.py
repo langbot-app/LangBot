@@ -33,6 +33,7 @@ from langbot_plugin.box.tenancy import namespace_session_id
 from langbot_plugin.runtime.io.connections.ws import WebSocketConnection
 from langbot_plugin.runtime.io.handler import Handler
 from langbot_plugin.runtime.security import PLUGIN_FILE_STORAGE_DIR_ENV
+from langbot.pkg.box.binding import run_context
 from langbot.pkg.box.runner import RunnerBoxService, exported_message, run_artifact_context
 from langbot.pkg.box.service import BoxService
 from tests.utils.box import BOX_ACTION_CONTEXT as _ACTION_CONTEXT, BOX_CONTEXT as _CONTEXT, make_app, make_query
@@ -218,17 +219,15 @@ async def network_files(tmp_path, monkeypatch, artifact_store):
             query = make_query()
             object.__setattr__(query, 'instance_uuid', instance_uuid)
             object.__setattr__(query, '_execution_context', context)
-            object.__setattr__(query, '_box_binding', None)
-            object.__setattr__(query, '_sandbox_backend', backend_name)
-            object.__setattr__(
-                query,
-                '_sandbox_e2b_config',
-                {'revision': 'fixture', 'config': e2b_connection.model_dump()} if e2b_connection is not None else {},
+            run_context(query).binding = None
+            run_context(query).backend = backend_name
+            run_context(query).e2b_config = (
+                {'revision': 'fixture', 'config': e2b_connection.model_dump()} if e2b_connection is not None else {}
             )
             limits = {'timeout_sec': 5, 'max_sessions': 1, 'idle_ttl_sec': 60}
             if backend_name in {'docker', 'nsjail'}:
                 limits.update(cpus=0.25, memory_mb=128, pids_limit=32)
-            object.__setattr__(query, '_sandbox_limits', {'revision': 'fixture', 'config': limits})
+            run_context(query).limits = {'revision': 'fixture', 'config': limits}
             image = 'python:3.12-alpine' if backend_name == 'docker' else 'rockchin/langbot-sandbox:latest'
             if e2b_connection is not None:
                 image = e2b_connection.template
@@ -260,13 +259,19 @@ async def network_files(tmp_path, monkeypatch, artifact_store):
                 if backend_name == 'nsjail':
                     Path(session.info.host_path).chmod(0o777)
                 await box.runner.bind(context, query, 'run-' + uuid.uuid4().hex, acquired_session)
-                await seed_run(ap, context, query._box_binding.run_id)
-                assert query._box_binding.session_id == acquired_session
+                await seed_run(ap, context, run_context(query).binding.run_id)
+                assert run_context(query).binding.session_id == acquired_session
                 assert len(runtime._sessions) == 1
                 await _command(box, 'mkdir -p -- ' + shlex.quote(output_root))
                 if backend_name == 'e2b':
-                    session = runtime._sessions[namespace_session_id(action_context, query._box_binding.session_id)]
-                    assert runtime._backend is backend and session.info.backend_name == 'e2b'
+                    session = runtime._sessions[
+                        namespace_session_id(action_context, run_context(query).binding.session_id)
+                    ]
+                    # INIT invalidates the default cache. A scoped connection must
+                    # leave default resolution and the shared E2B provider intact.
+                    assert await runtime._get_backend() is backend
+                    assert session.info.backend_name == 'e2b'
+                    assert session.backend is not runtime._providers.registered('e2b')
                     assert session.backend.connection_config == e2b_connection
                     assert session.info.host_path is None, 'Network mode must disable the writable E2B host mirror'
                     assert len(created_e2b) == 1
@@ -308,30 +313,35 @@ async def test_network_import_preserves_same_name_files_from_separate_refs(netwo
     asset = await artifacts.create(manager, 'same.bin', second, 'application/octet-stream')
     await artifacts.bind_run_inputs(manager, run_artifact_context(query), [asset['id']])
     object.__setattr__(query, '_input_artifact_ids', frozenset({asset['id']}))
-    object.__setattr__(
-        query,
-        '_input_components',
-        {
-            'att-a': File(name='same.bin', base64=base64.b64encode(_CONTENT).decode()),
-            asset['id']: File(name='same.bin'),
-        },
-    )
+    run_context(query).inputs.components = {
+        'att-a': File(name='same.bin', base64=base64.b64encode(_CONTENT).decode()),
+        asset['id']: File(name='same.bin'),
+    }
     first_import = await box.runner.import_attachments(query, ['att-a'])
     second_import = await box.runner.import_attachments(query, [asset['id']])
     first = first_import['items'][0]
     last = second_import['items'][0]
     assert first['path'] != last['path']
     assert first['size'] == len(_CONTENT)
-    assert await box.client.download_file(query._box_binding.session_id, first['path'], box.action_context) == _CONTENT
-    assert await box.client.download_file(query._box_binding.session_id, last['path'], box.action_context) == second
+    assert (
+        await box.client.download_file(run_context(query).binding.session_id, first['path'], box.action_context)
+        == _CONTENT
+    )
+    assert (
+        await box.client.download_file(run_context(query).binding.session_id, last['path'], box.action_context)
+        == second
+    )
     assert await box.runner.import_attachments(query, ['att-a']) == first_import
-    assert await box.client.download_file(query._box_binding.session_id, first['path'], box.action_context) == _CONTENT
+    assert (
+        await box.client.download_file(run_context(query).binding.session_id, first['path'], box.action_context)
+        == _CONTENT
+    )
 
 
 @pytest.mark.asyncio
 async def test_network_selected_export_preserves_large_private_output_and_unselected_files(network_files):
     box = network_files
-    session = box.query._box_binding.session_id
+    session = run_context(box.query).binding.session_id
     selected = box.output_root + '/private-output.bin'
     unselected = box.output_root + '/unselected.bin'
     await box.client.upload_file(session, '/workspace/input.bin', _CONTENT, box.action_context)
@@ -419,17 +429,22 @@ async def test_real_rpc_cache_recovery_executes_once_and_never_replays_backend_e
     box.service.ap.skill_repository = SimpleNamespace(get_skill_package=get_package)
     register_activated_skill(box.query, {'name': 'pinned', 'revision': revision})
     counter = '/workspace/preflight-counter'
-    command = "printf 'run\\n' >> " + counter + '; cat /opt/langbot-artifacts/' + revision[7:] + '/README.md'
-    assert await _command(box, command) == body.decode().rstrip('\n')
+    # Keep the artifact's trailing newline inside stdout even on backends that trim command output.
+    command = f"printf 'run\\n' >> {counter}; cat /opt/langbot-artifacts/{revision[7:]}/README.md && printf END"
+    assert await _command(box, command) == body.decode() + 'END'
     assert reads == [False]
-    assert await box.client.download_file(box.query._box_binding.session_id, counter, box.action_context) == b'run\n'
-    assert await _command(box, command) == body.decode().rstrip('\n')
+    assert (
+        await box.client.download_file(run_context(box.query).binding.session_id, counter, box.action_context)
+        == b'run\n'
+    )
+    assert await _command(box, command) == body.decode() + 'END'
     assert reads == [False], 'Warm execution must not read publication metadata or bytes'
     assert (
-        await box.client.download_file(box.query._box_binding.session_id, counter, box.action_context) == b'run\nrun\n'
+        await box.client.download_file(run_context(box.query).binding.session_id, counter, box.action_context)
+        == b'run\nrun\n'
     )
 
-    session = box.runtime._sessions[namespace_session_id(box.action_context, box.query._box_binding.session_id)]
+    session = box.runtime._sessions[namespace_session_id(box.action_context, run_context(box.query).binding.session_id)]
     original_exec = session.backend.exec
     executed = []
 
@@ -449,10 +464,10 @@ async def test_real_rpc_cache_recovery_executes_once_and_never_replays_backend_e
 @pytest.mark.parametrize('failed_import', [False, True])
 async def test_run_cleanup_removes_exact_import_scopes_and_keeps_other_runs(network_files, monkeypatch, failed_import):
     box = network_files
-    binding = box.query._box_binding
+    binding = run_context(box.query).binding
     source = File(name='cleanup.bin', base64=base64.b64encode(b'current input').decode())
     reference = '../' + 'x' * 600
-    object.__setattr__(box.query, '_input_components', {reference: source})
+    run_context(box.query).inputs.components = {reference: source}
     await _command(
         box,
         'mkdir -p /workspace/draft /workspace/inbox/other-run && '
@@ -460,12 +475,13 @@ async def test_run_cleanup_removes_exact_import_scopes_and_keeps_other_runs(netw
     )
     if failed_import:
 
-        async def incomplete_materialization(query):
-            imported = '/workspace/inbox/' + query._box_binding.io_scope + '/cleanup.bin'
+        async def incomplete_materialization(run, target_dir, files):
+            assert run.query is box.query and files == [('cleanup.bin', b'current input')]
+            imported = target_dir + '/cleanup.bin'
             await box.client.upload_file(binding.session_id, imported, b'partial', box.action_context)
             raise BoxError('incomplete input materialization')
 
-        monkeypatch.setattr(box.service, 'materialize_inbound_attachments', incomplete_materialization)
+        monkeypatch.setattr(box.service._transfers, 'write_files_network', incomplete_materialization)
         with pytest.raises(BoxError, match='incomplete input'):
             await box.runner.import_attachments(box.query, [reference])
         assert not binding.imported
@@ -500,8 +516,8 @@ async def test_network_failed_batch_download_accepts_nothing_and_keeps_sources(n
     monkeypatch.setattr(box.client, 'download_file', fail_second_download)
     with pytest.raises(BoxError):
         await box.runner.export_files(box.query, [first_path, second_path])
-    assert not box.query._box_binding.exported
-    assert not box.query._box_binding.exported_fingerprints
+    assert not run_context(box.query).binding.exported
+    assert not run_context(box.query).binding.exported_fingerprints
     assert await _command(box, f'cat {shlex.quote(first_path)} && cat {shlex.quote(second_path)}') == 'firstsecond'
     assert await _command(box, "find /workspace/.langbot-snapshots -name '.langbot-export-*'") == ''
     monkeypatch.setattr(box.client, 'download_file', download_file)
@@ -526,7 +542,7 @@ async def test_network_cleanup_warning_keeps_accepted_handles_and_changed_source
     assert result['warning']
     assert len(result['items']) == 1
     item = result['items'][0]
-    assert item['id'] in box.query._box_binding.exported
+    assert item['id'] in run_context(box.query).binding.exported
     assert _decode((await exported_message(box.service.ap, box.query, [item['id']]))[0].base64) == b'original'
     assert await _command(box, f'cat {shlex.quote(path)}') == 'changed'
     assert await _command(box, "find /workspace/.langbot-snapshots -name '.langbot-export-*'") == ''
@@ -537,7 +553,7 @@ async def test_network_import_cancelled_after_publication_removes_unconfirmed_fi
     box = network_files
     content = b'input remains available after a cancelled publication'
     source = File(name='cancelled.bin', base64=base64.b64encode(content).decode())
-    object.__setattr__(box.query, '_input_components', {'att-cancelled': source})
+    run_context(box.query).inputs.components = {'att-cancelled': source}
     upload_file = box.client.upload_file
     published_paths = []
 
@@ -550,15 +566,17 @@ async def test_network_import_cancelled_after_publication_removes_unconfirmed_fi
     with pytest.raises(asyncio.CancelledError):
         await box.runner.import_attachments(box.query, ['att-cancelled'])
     assert len(published_paths) == 1
-    assert not box.query._box_binding.imported
-    assert box.query._input_components['att-cancelled'] is source
+    assert not run_context(box.query).binding.imported
+    assert run_context(box.query).inputs.components['att-cancelled'] is source
     assert await _command(box, 'test ! -e ' + shlex.quote(published_paths[0])) == ''
     monkeypatch.setattr(box.client, 'upload_file', upload_file)
     result = await box.runner.import_attachments(box.query, ['att-cancelled'])
     assert len(result['items']) == 1
     assert result['items'][0]['path'] == published_paths[0]
     assert (
-        await box.client.download_file(box.query._box_binding.session_id, published_paths[0], box.action_context)
+        await box.client.download_file(
+            run_context(box.query).binding.session_id, published_paths[0], box.action_context
+        )
         == content
     )
 
@@ -597,7 +615,84 @@ async def test_network_export_repeated_cancel_waits_for_preparation_and_cleans_s
             export.cancel()
         with pytest.raises(asyncio.CancelledError):
             await export
-    assert not box.query._box_binding.exported
-    assert not box.query._box_binding.exported_fingerprints
+    assert not run_context(box.query).binding.exported
+    assert not run_context(box.query).binding.exported_fingerprints
     assert await _command(box, 'cat ' + shlex.quote(path)) == 'preserved'
     assert await _command(box, "find /workspace/.langbot-snapshots -name '.langbot-export-*'") == ''
+
+
+@pytest.mark.asyncio
+async def test_native_file_rpc_preserves_data_across_preview_limits(network_files):
+    from langbot.pkg.provider.tools.loaders.native import NativeToolLoader
+
+    box = network_files
+    box.service.ap.box_service = box.service
+    loader = NativeToolLoader(box.service.ap)
+    path = '/workspace/测试😀.txt'
+    assert 'typed_file_operations' in box.client.capabilities
+    for text in ['中' * 680, '😀' * 510]:
+        write = await loader._write_workspace_via_box(path, text, {}, box.query)
+        assert write['ok'], write
+        read = await loader._read_workspace_via_box(path, {}, box.query)
+        assert read['ok'] and read['content'] == text, read
+        assert not read['truncated']
+    edited = await loader._edit_workspace_via_box(path, text, '🌲', box.query)
+    assert edited['ok'], edited
+    assert (await loader._read_workspace_via_box(path, {}, box.query))['content'] == '🌲'
+    from langbot_plugin.box.file_operations import parse_request
+
+    async def operation(op, target, **params):
+        request = parse_request({'op': op, 'path': target, **params})
+        return await box.service.execute_file_operation(request, box.query)
+
+    info = await operation('stat', path)
+    assert info['kind'] == 'file' and info['size_bytes'] == len('🌲'.encode())
+    failure = await operation('stat', '/workspace/missing')
+    assert not failure['ok'] and failure['error']
+    for name in ('b.txt', 'a.txt', '猫.txt'):
+        assert (await operation('write', '/workspace/pages/' + name, content=name))['ok']
+    first = await operation('list', '/workspace/pages', limit=2)
+    assert first['entries'] == ['a.txt', 'b.txt'] and first['has_more']
+    second = await operation('list', '/workspace/pages', limit=2, offset=first['next_offset'])
+    assert second['entries'] == ['猫.txt'] and second['next_offset'] is None
+    matches = await operation('glob', '/workspace/pages', pattern='*.txt')
+    assert matches['ok'] and len(matches['matches']) == 3
+    hits = await operation('grep', '/workspace/pages', pattern='猫')
+    assert hits['ok'] and [hit['content'] for hit in hits['matches']] == ['猫.txt']
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(
+    os.environ.get('LANGBOT_CORE_NETWORK_BACKEND', 'host') not in {'docker', 'host'},
+    reason='requires a file worker with a dedicated stdin transport',
+)
+async def test_native_file_rpc_streams_payload_above_argument_limit(network_files):
+    import hashlib
+
+    from langbot_plugin.box.file_operations import parse_request
+
+    box = network_files
+    path = '/workspace/large-input.txt'
+    content = '🌲/workspace/测试\n' * 16384
+    assert len(content.encode()) > 131072
+    request = parse_request({'op': 'write', 'path': path, 'content': content})
+    assert await box.service.execute_file_operation(request, box.query) == {'ok': True, 'path': path}
+    # Compare independently from the typed reader, in the same bound guest.
+    digest = await _command(
+        box, f"""python3 -c 'import hashlib; print(hashlib.sha256(open("{path}", "rb").read()).hexdigest())'"""
+    )
+    assert digest.strip() == hashlib.sha256(content.encode()).hexdigest()
+
+
+@pytest.mark.asyncio
+async def test_configured_command_env_does_not_block_typed_files(network_files):
+    from langbot_plugin.box.client import parse_file_request
+
+    box = network_files
+    box.service.default_env = {'BOX_TEST_INPUT': 'per-command'}
+    path = '/workspace/command-env.txt'
+    request = parse_file_request({'op': 'write', 'path': path, 'content': 'stored'})
+    assert (await box.service.execute_file_operation(request, box.query))['ok']
+    assert (await _command(box, 'printf "%s" "$BOX_TEST_INPUT"')) == 'per-command'
+    reply = await box.service.execute_file_operation(parse_file_request({'op': 'read', 'path': path}), box.query)
+    assert reply['content'] == 'stored'

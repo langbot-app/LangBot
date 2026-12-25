@@ -5,6 +5,7 @@ import asyncio
 import logging
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Literal, get_args, get_origin
 from unittest.mock import Mock
 
 import pytest
@@ -15,17 +16,27 @@ from langbot_plugin.box.backend import (
     DockerBackend,
 )
 from langbot_plugin.box.e2b_backend import E2BSandboxBackend
+from langbot_plugin.box.errors import BoxSessionNotFoundError
 from langbot_plugin.box.host_backend import HostProcessBackend
+from langbot_plugin.box.models import BoxSpec
 from langbot_plugin.box.nsjail_backend import NsjailBackend
 from langbot_plugin.box.opensandbox_backend import OpenSandboxBackend
-from langbot_plugin.box.runtime import BoxRuntime
+from langbot_plugin.box.provider_registry import ProviderRegistry
+from langbot_plugin.box.runtime import BoxRuntime, _RuntimeSession
+from langbot_plugin.box.session_registry import SessionRegistry
 
 BOX = Path(__file__).parents[2] / "src/langbot_plugin/box"
 RUNTIME_MODULES = (
+    "capacity.py",
     "runtime_admission.py",
     "durable_workspaces.py",
     "managed_e2b_lifecycle.py",
+    "managed_recovery.py",
+    "usage.py",
     "usage_checkpoint.py",
+    "workspace_binding.py",
+    "session_registry.py",
+    "turn_holds.py",
     "session_acquisition.py",
     "runtime_files.py",
     "runtime_processes.py",
@@ -40,7 +51,12 @@ CONCRETE = {
     "E2BSandboxBackend",
     "OpenSandboxBackend",
 }
-BACKEND_NAMES = {"docker", "nsjail", "host", "e2b"}
+BACKEND_NAMES = {
+    name
+    for variant in get_args(BoxSpec.model_fields["backend"].annotation)
+    if get_origin(variant) is Literal
+    for name in get_args(variant)
+}
 
 
 def _symbol(node):
@@ -52,10 +68,9 @@ def _symbol(node):
 
 
 def _backend_name(node):
-    return (
-        isinstance(node, ast.Attribute)
-        and node.attr == "name"
-        and _symbol(node.value).endswith("backend")
+    return isinstance(node, ast.Attribute) and (
+        node.attr == "backend_name"
+        or (node.attr == "name" and _symbol(node.value).endswith("backend"))
     )
 
 
@@ -108,6 +123,15 @@ def _violations(source):
 @pytest.mark.parametrize("module", RUNTIME_MODULES)
 def test_runtime_uses_backend_capabilities(module):
     assert list(_violations((BOX / module).read_text(encoding="utf-8"))) == []
+
+
+def test_all_wire_backend_names_guard_dispatch():
+    assert {"e2b", "opensandbox", "docker", "nsjail", "host"} <= BACKEND_NAMES
+    for name in BACKEND_NAMES:
+        for target in ("resume.info.backend_name", "existing.backend.name"):
+            assert list(_violations(f"{target} == {name!r}")) == [
+                (1, "backend name dispatch")
+            ]
 
 
 @pytest.mark.parametrize("backend", sorted(CONCRETE))
@@ -215,17 +239,26 @@ async def test_minimal_backend_defaults():
         await backend.inspect_template()
 
 
+def _lease_session():
+    return _RuntimeSession(
+        info=SimpleNamespace(session_id="id", last_used_at=None),
+        lock=asyncio.Lock(),
+        backend=MinimalBackend(logging.getLogger(__name__)),
+    )
+
+
 @pytest.mark.parametrize("touch, pause", [(True, True), (False, True), (False, False)])
 async def test_session_lease_releases_on_cancellation(touch, pause):
-    session = SimpleNamespace(lease_count=1, info=SimpleNamespace(last_used_at=None))
-    runtime = SimpleNamespace(
-        _lock=asyncio.Lock(), _sessions={"id": session}, _schedule_managed_pause=Mock()
-    )
+    session = _lease_session()
+    registry = SessionRegistry()
+    registry.live["id"] = session
+    assert registry.lease("id") is session
+    runtime = SimpleNamespace(_registry=registry, _schedule_managed_pause=Mock())
     with pytest.raises(asyncio.CancelledError):
         async with BoxRuntime._session_lease(
-            runtime, session, "id", touch=touch, schedule_pause=pause
+            runtime, session, touch=touch, schedule_pause=pause
         ):
-            assert not runtime._lock.locked()
+            assert not registry.lock.locked()
             raise asyncio.CancelledError
     assert session.lease_count == 0
     assert (session.info.last_used_at is not None) is touch
@@ -233,19 +266,32 @@ async def test_session_lease_releases_on_cancellation(touch, pause):
 
 
 async def test_session_lease_ignores_replaced_session():
-    old = SimpleNamespace(lease_count=1)
-    new = SimpleNamespace(lease_count=1)
-    runtime = SimpleNamespace(_lock=asyncio.Lock(), _sessions={"id": old})
-    async with BoxRuntime._session_lease(runtime, old, "id", touch=True):
-        runtime._sessions["id"] = new
+    old = _lease_session()
+    new = _lease_session()
+    registry = SessionRegistry()
+    registry.live["id"] = old
+    runtime = SimpleNamespace(_registry=registry)
+    assert registry.lease("id") is old
+    registry.claim_execution(old)
+    async with BoxRuntime._session_lease(runtime, old, touch=True):
+        registry.live["id"] = new
+        assert registry.lease("id") is new
+        registry.claim_execution(new)
+        with pytest.raises(BoxSessionNotFoundError):
+            registry.claim_execution(old)
+        assert not registry.finish_execution(old)
     assert old.lease_count == new.lease_count == 1
+    assert old.active_exec_count == new.active_exec_count == 1
 
 
 @pytest.mark.parametrize("factory", [SimpleNamespace, Mock])
 async def test_unbound_runtime_delegates(factory):
     runtime = factory(
-        admission_required=False, _backend=MinimalBackend(logging.getLogger(__name__))
+        admission_required=False,
+        _box_config={},
+        _backend=MinimalBackend(logging.getLogger(__name__)),
     )
+    runtime._providers = ProviderRegistry(runtime, [runtime._backend], 60)
     assert await BoxRuntime.get_backend_info(runtime) == {
         "name": "minimal",
         "available": False,

@@ -278,9 +278,11 @@ Box 是否启用、何时创建以及如何复用，由运行器决定。获取�
 
 | 方法 | 返回值 | 说明 |
 | --- | --- | --- |
-| `await ctx.bind_box(box_id)` | `BoxBinding` | 绑定当前工作区中的 Box，返回 `box_id`、`outbox`；同次运行不能切换 Box |
+| `await ctx.open_box(reuse_key, options=None)` | `BoxBinding` | 通过一次 Host 调用申请并绑定 Box。运行结束时由 Host 解除绑定，工具仍需单独授权 |
+| `await ctx.bind_box(box_id)` | `BoxBinding` | 绑定当前工作区中的 Box，返回 `box_id`、`outbox`。同次运行不能切换 Box |
 | `await ctx.import_box_attachments(attachment_ids=None)` | `list[BoxFile]` | 导入 `ctx.input.attachments` 的 `ref`，省略参数则导入全部；返回各文件的沙箱 `path` |
-| `await ctx.export_box_files(paths)` | `list[BoxFile]` | 将选定的沙箱绝对路径登记为临时 Artifact，不发送消息 |
+| `await ctx.export_selected_box_files(paths)` | `list[BoxFile]` | 按路径顺序只返回本批尚未投递的文件 |
+| `await ctx.export_box_files(paths)` | `list[BoxFile]` | 登记选定的沙箱绝对路径，返回本次运行中全部待投递的文件，包含先前批次 |
 | `await ctx.register_run_output(filename, content, mime_type=..., upload_id=...)` | `BoxFile` | 将选定的文件内容登记为本次运行的临时输出 |
 | `await ctx.read_run_file(file_id, **options)` | `list[dict]` | 将已导出文件读取为有界文本或结构化图片、PDF 内容 |
 | `await ctx.commit_run_files(file_ids)` | `list[BoxFile]` | 将已导出文件发布给执行器策略中具名授权的接收人 |
@@ -298,7 +300,9 @@ Runner 可以从自己的执行目录回传文件，无需申请 Box。先检查
 
 必须整批登记成功后才清理沙箱源文件。登记失败保留源文件；登记后删除源文件失败，则返回的 ID 仍已被接受，并附带 warning，应保留这些 ID，避免重复投递。平台文件回复读取已登记的 Artifact 字节，本阶段没有通用 run 文件 HTTP 入口。
 
-先绑定 Box，再使用原生执行、文件工具和附件方法。复用同一 Box 时，各次运行的附件目录仍独立。`ctx.variables` 提供公开的请求变量，运行器可据此计算复用键。
+先从 `await ctx.api.get_box_status()` 取得状态。如果 Host 指定了 `required_reuse_key`，请将其传给 `ctx.open_box()`。否则可根据 `ctx.variables` 计算复用键。复用同一 Box 时，各次运行的附件目录仍独立。
+
+两种导出方法都不会发送消息。按批投递用 `export_selected_box_files`，查看本轮所有待投递文件用 `export_box_files`。空列表表示本批没有待投递文件。超时或回执异常时不要自动重新导出。
 
 通过聊天运行时，`ctx.delivery.automatic_reply` 为 `True`，可以在 `RunnerResult.message_completed(ctx.run_id, message, file_ids=[...])` 返回附件；Agent 和插件处理器使用 `ctx.reply_files()` 显式发送。
 

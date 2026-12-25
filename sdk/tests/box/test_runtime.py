@@ -708,7 +708,7 @@ async def test_reuse_recreates_when_backend_session_dead(logger):
     assert backend.stopped_sessions == 1
 
 
-# ── _assert_session_compatible across _COMPAT_FIELDS ────────────────────
+# ── Backend environment compatibility on reuse ───────────────────────
 
 
 @pytest.mark.anyio
@@ -723,7 +723,7 @@ async def test_reuse_recreates_when_backend_session_dead(logger):
     ],
 )
 async def test_incompatible_reuse_raises_conflict(logger, field, changed):
-    """Reusing a session_id with a differing _COMPAT_FIELD raises conflict."""
+    """Reusing an ID with a different immutable environment raises a conflict."""
     backend = FakeBackend(logger)
     with mock.patch("os.getenv", return_value=""):
         runtime = BoxRuntime(logger, backends=[backend])
@@ -941,7 +941,7 @@ async def test_persistent_cloud_sessions_do_not_trigger_global_reaper_scan(
         await runtime.create_session(
             _make_spec("first", persistent=True), action_context=_CTX
         )
-        runtime._sessions = NoGlobalIterationDict(runtime._sessions)
+        runtime._registry.live = NoGlobalIterationDict(runtime._sessions)
 
         second = await runtime.create_session(
             _make_spec("second", persistent=True), action_context=_CTX
@@ -1530,7 +1530,7 @@ async def test_optional_backend_routes_each_probe_without_local_fallback(
             return {"network_off": self is alternate}
 
     monkeypatch.setattr(
-        "langbot_plugin.box.runtime._OPTIONAL_BACKENDS", (RoutedBackend,)
+        "langbot_plugin.box.provider_registry.OPTIONAL_BACKENDS", (RoutedBackend,)
     )
     primary = RoutedBackend(logger, name="routed")
     alternate = RoutedBackend(logger, name="routed")
@@ -1646,7 +1646,7 @@ async def test_workspace_session_index_avoids_global_scan_and_cleans_up(logger):
             _make_spec("session-b"),
             action_context=workspace_b,
         )
-        runtime._sessions = NoGlobalIterationDict(runtime._sessions)
+        runtime._registry.live = NoGlobalIterationDict(runtime._sessions)
 
         sessions_a = runtime.get_sessions_for_workspace(workspace_a)
         assert [session["session_id"] for session in sessions_a] == ["session-a"]
@@ -2284,13 +2284,15 @@ async def test_idle_ttl_snapshot_expires_persistent_but_never_active_sessions(lo
     )
     for session in runtime._sessions.values():
         session.info.last_used_at -= dt.timedelta(seconds=3)
-    runtime._sessions["active"].active_exec_count = 1
     async with runtime._lock:
+        runtime._registry.claim_execution(runtime._sessions["active"])
         cleanup = await runtime._reap_expired_sessions_locked()
     await runtime._wait_for_session_cleanups(cleanup)
     assert set(runtime._sessions) == {"active", "legacy"}
-    runtime._sessions["active"].active_exec_count = 0
     async with runtime._lock:
+        active = runtime._sessions["active"]
+        runtime._registry.finish_execution(active)
+        active.info.last_used_at -= dt.timedelta(seconds=3)
         cleanup = await runtime._reap_expired_sessions_locked()
     await runtime._wait_for_session_cleanups(cleanup)
     assert set(runtime._sessions) == {"legacy"}

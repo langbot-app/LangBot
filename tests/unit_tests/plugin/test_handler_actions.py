@@ -14,6 +14,8 @@ from langbot_plugin.api.entities.builtin.provider import message as provider_mes
 from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction, RuntimeToLangBotAction
 from langbot_plugin.entities.io.context import ActionContext, InstallationBinding
 
+from langbot.pkg.box.binding import run_context
+from tests.utils.box import make_binding
 from langbot.pkg.api.http.context import ExecutionContext
 from langbot.pkg.entity.persistence.bstorage import BinaryStorage
 from langbot.pkg.persistence.mgr import PersistenceManager, PersistenceMode
@@ -2277,9 +2279,8 @@ class TestAgentRunProxyActions:
         app.tool_mgr = tool_mgr
 
         run_id = 'run_pure_event_native_exec'
-        from langbot.pkg.box.runner import RunBoxBinding
 
-        object.__setattr__(query, '_box_binding', RunBoxBinding(run_id, 'box', {}, run_id))
+        run_context(query).binding = make_binding(run_id, 'box', {}, run_id)
         registry = get_session_registry()
         await registry.unregister(run_id)
         await registry.register(

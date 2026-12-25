@@ -926,6 +926,12 @@ class PluginConnectionHandler(handler.Handler):
                 PluginToRuntimeAction.ACQUIRE_BOX, data, LONG_RUNNING_OPERATION_TIMEOUT
             )
 
+        @self.action(PluginToRuntimeAction.OPEN_BOX)
+        async def open_box(data: dict[str, Any]) -> handler.ActionResponse:
+            return await forward_agent_action(
+                PluginToRuntimeAction.OPEN_BOX, data, LONG_RUNNING_OPERATION_TIMEOUT
+            )
+
         @self.action(PluginToRuntimeAction.BIND_BOX)
         async def bind_box(data: dict[str, Any]) -> handler.ActionResponse:
             return await forward_agent_action(

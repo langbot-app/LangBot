@@ -14,6 +14,7 @@ from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction as Ac
 
 from langbot.pkg.agent.runner import output_files
 from langbot.pkg.agent.runner.session_registry import AgentRunSessionRegistry
+from langbot.pkg.box.binding import run_context
 from langbot.pkg.box.runner import exported_message
 from langbot.pkg.entity.persistence.agent_run import AgentRun
 from langbot.pkg.plugin import agent_run_support, box_actions
@@ -146,10 +147,10 @@ async def test_upload_limits_and_run_finalization(invoke_output, monkeypatch):
     monkeypatch.setattr(case.a.app.artifact_service, 'create_run_output', delayed)
     incoming = asyncio.create_task(late.invoke())
     await asyncio.wait_for(written.wait(), 5)
-    late.query._run_files_closing = True
+    run_context(late.query).close()
     resume.set()
     assert (await incoming).code != 0
-    assert not late.query._run_outputs.exported
+    assert not run_context(late.query).outputs.exported
     assert (await late.invoke()).code != 0
 
 
@@ -179,7 +180,10 @@ async def test_cancelled_upload_response_can_retry_without_duplicate_asset(invok
     assert [row['id'] for row in rows] == [recovered.data['file']['artifact_id']]
 
 
-@pytest.mark.parametrize('delivery', ['pipeline', 'explicit', 'adapter_lookup', 'source_lookup', 'reply_policy'])
+@pytest.mark.parametrize(
+    'delivery',
+    ['pipeline', 'explicit', 'adapter_lookup', 'source_lookup', 'reply_policy', 'delivery_reuse', 'sent_reuse'],
+)
 async def test_persisted_cancellation_fences_buffered_output_before_delivery(invoke_output, monkeypatch, delivery):
     from unittest.mock import AsyncMock, Mock
     from langbot.pkg.plugin import handler as handler_module
@@ -206,6 +210,13 @@ async def test_persisted_cancellation_fences_buffered_output_before_delivery(inv
     adapter = SimpleNamespace(
         get_supported_apis=lambda: ['send_message'], send_message=AsyncMock(), reply_message=AsyncMock()
     )
+    if delivery == 'sent_reuse':
+
+        async def delayed_response(*args, **kwargs):
+            await hold()
+            return {'ok': True}
+
+        adapter.send_message.side_effect = delayed_response
     if delivery == 'source_lookup':
         adapter.get_supported_apis = lambda: ['get_message', 'reply_message']
 
@@ -255,7 +266,7 @@ async def test_persisted_cancellation_fences_buffered_output_before_delivery(inv
             )
 
         async def get_bot(*args):
-            if delivery == 'adapter_lookup':
+            if delivery in {'adapter_lookup', 'delivery_reuse'}:
                 await hold()
             return SimpleNamespace(adapter=adapter)
 
@@ -277,6 +288,26 @@ async def test_persisted_cancellation_fences_buffered_output_before_delivery(inv
         )
     try:
         await asyncio.wait_for(ready.wait(), 5)
+        if delivery in {'delivery_reuse', 'sent_reuse'}:
+            other = await start()
+            assert (await other.invoke()).code == 0
+            previous = run_context(run.query)
+            original_outputs = previous.outputs
+            previous.release()
+            run.query._box_run = run_context(other.query)
+            resume.set()
+            if delivery == 'sent_reuse':
+                assert (await asyncio.wait_for(outgoing, 5)).code == 0
+                adapter.send_message.assert_awaited_once()
+                assert original_outputs.submitted == {file_id}
+            else:
+                with pytest.raises(BoxValidationError):
+                    await asyncio.wait_for(outgoing, 5)
+                adapter.send_message.assert_not_awaited()
+                assert not original_outputs.submitted
+            adapter.reply_message.assert_not_awaited()
+            assert not run_context(other.query).outputs.submitted
+            return
         async with case.a.app.persistence_mgr.tenant_uow(run.context.workspace_uuid) as uow:
             await uow.execute(
                 sa.update(AgentRun)
@@ -288,7 +319,7 @@ async def test_persisted_cancellation_fences_buffered_output_before_delivery(inv
             await asyncio.wait_for(outgoing, 5)
         adapter.send_message.assert_not_awaited()
         adapter.reply_message.assert_not_awaited()
-        assert file_id not in run.query._run_outputs.submitted
+        assert file_id not in run_context(run.query).outputs.submitted
     finally:
         resume.set()
         await asyncio.gather(outgoing, return_exceptions=True)

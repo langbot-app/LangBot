@@ -9,6 +9,8 @@ Box 由 LangBot 主进程配置，Box Runtime 负责实际执行。常规部署�
 本页所有 `box.*` 配置都写在 `data/config.yaml` 中。配置文件的位置和加载机制详见[系统环境设置](../../deploy/settings)。
 </Note>
 
+请同步升级 Core、SDK、Plugin Runtime、Box Runtime 和 LocalAgent。Docker 镜像需要 Python 3 才能运行内置文件工具。Host 和 Docker 通过标准输入传递文件数据。只支持命令的后端需要 Python 3，编码后的整条命令上限为 120 KiB。较大文件请使用附件导入和显式文件导出。
+
 ## 推荐配置
 
 ```yaml
@@ -30,6 +32,10 @@ box:
 <Note>
 Skill 管理、激活和只读资源由 Core 提供，不要求 Box；执行脚本和沙箱草稿发布需要 Box。Core 与 Box 始终通过认证网络 RPC 传输文件，不共享 Skill 或工作目录；升级与数据库存储见[Skills](../skills/readme)。
 </Note>
+
+## 会话容量
+
+新建的自托管配置默认使用 `box.allow_workspace_capacity_expansion: false`，节点会话上限由 `box.limits.max_sessions` 决定。工作区设置的更低上限仍然生效。旧配置缺少这个开关时，仍允许较大的工作区限额提高 Runtime 上限。切换到固定上限前，请核对节点预算，将开关设为 `false` 并重启 Core 和 Box。查询状态不会提高上限。剩余名额为零时，仍可复用符合条件的运行中会话。
 
 ## 检查执行环境
 

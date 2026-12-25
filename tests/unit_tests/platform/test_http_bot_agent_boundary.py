@@ -26,8 +26,9 @@ from langbot.pkg.agent.runner.platform_tools import (
     resolve_agent_platform_tool_names,
     resolve_platform_api_call,
 )
+from langbot.pkg.box.binding import BoxRunContext, run_context
+from tests.utils.box import make_binding
 from langbot.pkg.box.runner import (
-    RunBoxBinding,
     RunnerBoxService,
     exported_message,
     mark_exported_files,
@@ -114,14 +115,14 @@ async def test_signed_http_file_reaches_box_and_authorized_agent_reply_reaches_s
     box = BoxService(app, client=Mock(spec=BoxRuntimeClient))
     box._available = True
 
-    async def write_files(query, subdir, target_dir, pending):
+    async def write_files(run, target_dir, pending):
         for name, content in pending:
             destination = tmp_path / target_dir.lstrip('/') / name
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(content)
         return [f'{target_dir}/{name}' for name, content in pending]
 
-    box._write_files_into_sandbox = AsyncMock(side_effect=write_files)
+    box._transfers.write_files_network = AsyncMock(side_effect=write_files)
     runner_box = RunnerBoxService(box)
     received = []
     listener_errors = []
@@ -141,7 +142,7 @@ async def test_signed_http_file_reaches_box_and_authorized_agent_reply_reaches_s
             ),
         )
         prepare_input_files(query, event.input)
-        object.__setattr__(query, '_box_binding', RunBoxBinding('run-test', 'box-test', {}, 'run-test'))
+        run_context(query).binding = make_binding('run-test', 'box-test', {}, 'run-test')
         imported = await runner_box.import_attachments(query, None)
         assert len(imported['items']) == (2 if mixed else 1)
         imported_file = next(item for item in imported['items'] if item['name'] == 'proof.txt')
@@ -340,13 +341,13 @@ async def test_sync_waits_for_authorized_exported_file_after_final_text(
             }
         }
         query = SimpleNamespace(
-            _box_binding=RunBoxBinding('generated-run', 'box', {}, 'generated-run'),
             _execution_context=context,
+            _box_run=BoxRunContext(binding=make_binding('generated-run', 'box', {}, 'generated-run')),
         )
         box = SimpleNamespace(
             ap=app,
-            _ATTACHMENT_MAX_FILES=10,
-            _ATTACHMENT_MAX_TOTAL_BYTES=1000000,
+            ATTACHMENT_MAX_FILES=10,
+            ATTACHMENT_MAX_TOTAL_BYTES=1000000,
             collect_selected_files=AsyncMock(
                 return_value=[
                     {

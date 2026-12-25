@@ -276,9 +276,11 @@ Box の有効化、取得、再利用方針は Runner が決めます。リソ�
 
 | メソッド | 戻り値 | 説明 |
 | --- | --- | --- |
+| `await ctx.open_box(reuse_key, options=None)` | `BoxBinding` | 1 回の Host 呼び出しで Box を取得してバインドする。実行終了時に Host が解除する。各ツールの権限は引き続き必要 |
 | `await ctx.bind_box(box_id)` | `BoxBinding` | Box を現在の実行にバインドし、`box_id`、`outbox` を返す。同じ実行内では変更不可 |
 | `await ctx.import_box_attachments(attachment_ids=None)` | `list[BoxFile]` | 入力の `ref` を指定してインポート。省略時は全件。サンドボックスの `path` を返す |
-| `await ctx.export_box_files(paths)` | `list[BoxFile]` | 指定したサンドボックスの絶対パスを一時 Artifact として登録。メッセージは送信しない |
+| `await ctx.export_selected_box_files(paths)` | `list[BoxFile]` | 今回指定した未送信ファイルだけをパス順に返す |
+| `await ctx.export_box_files(paths)` | `list[BoxFile]` | 指定したサンドボックスの絶対パスを登録し、以前の分も含めて今回の実行の未送信ファイルをすべて返す |
 | `await ctx.register_run_output(filename, content, mime_type=..., upload_id=...)` | `BoxFile` | 選択したファイルの内容を現在の実行の一時出力として登録する |
 | `await ctx.read_run_file(file_id, **options)` | `list[dict]` | 出力ファイルを制限付きテキストまたは構造化画像・PDF として読み取る |
 | `await ctx.commit_run_files(file_ids)` | `list[BoxFile]` | 実行対象のポリシーで許可された受取人へ出力を公開する |
@@ -296,7 +298,9 @@ Runner は自身の実行ディレクトリで生成したファイルを、Box 
 
 元ファイルの削除は一括登録が完了してから行います。登録失敗時はサンドボックスの元ファイルを保持します。登録後の削除失敗では、返された ID は受理済みのままで warning が付きます。その ID を保持し、重複送信しないでください。プラットフォームへのファイル返信は登録済み Artifact のバイト列を読み取ります。汎用の run ファイル用 HTTP API はありません。
 
-ネイティブツールやファイル操作の前に Box をバインドします。Box を共有しても添付ディレクトリは実行ごとに分かれます。`ctx.variables` の公開リクエスト変数で再利用キーを計算できます。
+まず `await ctx.api.get_box_status()` で状態を確認します。Host が `required_reuse_key` を指定した場合は、その値を `ctx.open_box()` に渡してください。指定がなければ `ctx.variables` から再利用キーを計算できます。Box を共有しても添付ディレクトリは実行ごとに分かれます。
+
+どちらの方法もメッセージを送信しません。今回の対象だけを取得する場合は `export_selected_box_files`、実行中の未送信ファイルすべてを取得する場合は `export_box_files` を使います。空のリストは今回の対象に未送信ファイルがないことを示します。タイムアウトや不正な応答の後は自動で再試行しないでください。
 
 チャットでは `ctx.delivery.automatic_reply` が `True` になり、`RunnerResult.message_completed(ctx.run_id, message, file_ids=[...])` で添付を返せます。Agent とプラグインプロセッサーは `ctx.reply_files()` で明示的に送信します。
 

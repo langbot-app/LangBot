@@ -7,9 +7,10 @@ import pytest
 from langbot_plugin.box.client import ActionRPCBoxClient, BoxRuntimeClient
 from langbot_plugin.box.errors import BoxAdmissionError, BoxValidationError
 from langbot_plugin.box.models import BoxExecutionResult, BoxExecutionStatus, BoxHostMountMode
-from langbot.pkg.box.runner import RunBoxBinding
+
+from langbot.pkg.box.binding import run_context
 from langbot.pkg.box.service import BoxService
-from tests.utils.box import BOX_CONTEXT as _CONTEXT, make_app, make_query
+from tests.utils.box import make_binding, BOX_CONTEXT as _CONTEXT, make_app, make_query
 
 pytestmark = pytest.mark.skipif(
     any(not callable(getattr(ActionRPCBoxClient, name, None)) for name in ('prepare_artifact', 'cleanup_run_files')),
@@ -42,11 +43,7 @@ async def test_network_e2b_create_and_bound_execution_disable_only_writable_mirr
     )
     initial = client.create_session.await_args.args[0]
     query = make_query()
-    object.__setattr__(
-        query,
-        '_box_binding',
-        RunBoxBinding('network-run', created['session_id'], {'backend': 'e2b'}, 'network-run'),
-    )
+    run_context(query).binding = make_binding('network-run', created['session_id'], {'backend': 'e2b'}, 'network-run')
     client.execute = AsyncMock(
         return_value=BoxExecutionResult(
             session_id=created['session_id'],
@@ -114,9 +111,9 @@ async def test_network_export_rejects_readonly_workspace_before_transfer(tmp_pat
         service.ap.instance_config.data['box']['local']['profile'] = 'offline_readonly'
         service.profile = service._load_profile()
     else:
-        query._box_binding.spec['host_path_mode'] = 'ro'
+        run_context(query).binding.spec['host_path_mode'] = 'ro'
     with pytest.raises(BoxValidationError, match='requires a writable workspace'):
         await service.collect_selected_files(query, ['/tmp/private-output.bin'])
     client.execute.assert_not_called()
     client.download_file.assert_not_called()
-    assert not query._box_binding.exported
+    assert not run_context(query).binding.exported

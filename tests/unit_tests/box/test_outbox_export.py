@@ -1,5 +1,6 @@
 """Explicit file export diagnostics, run limits, and path validation."""
 
+from dataclasses import replace
 import asyncio
 import hashlib
 import json
@@ -8,6 +9,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from langbot.pkg.box.binding import BoxRunGuard, run_context
 from langbot.pkg.box.export_errors import BoxExportError, script_export_error
 from langbot.pkg.box.runner import RunnerBoxService, binding_for
 from langbot.pkg.box.service import BoxService
@@ -31,7 +33,7 @@ async def env(tmp_path, artifact_store):
     box._available = True
     workspace = tmp_path / 'sandbox-root'
     query = make_query()
-    await seed_run(app, _CONTEXT, query._box_binding.run_id)
+    await seed_run(app, _CONTEXT, run_context(query).binding.run_id)
     object.__setattr__(query, '_execution_context', _CONTEXT)
     outbox = workspace / 'outbox' / query.query_uuid
     outbox.mkdir(parents=True)
@@ -108,7 +110,7 @@ async def test_run_limit_failure_preserves_files_and_export_references_for_retry
     if limit == 'files':
         binding.exported.update({f'existing-{i}': {'size': 1} for i in range(99)})
     else:
-        monkeypatch.setattr(box, '_ATTACHMENT_MAX_TOTAL_BYTES', 5)
+        monkeypatch.setattr(box, 'ATTACHMENT_MAX_TOTAL_BYTES', 5)
         binding.exported['existing'] = {'size': 2}
     before = dict(binding.exported)
     with pytest.raises(BoxValidationError):
@@ -140,7 +142,8 @@ async def test_unavailable_box_does_not_turn_runner_export_into_empty_cleanup(en
 async def test_export_cleanup_never_follows_a_timeout_successor(env, state):
     service, query, outbox, sandbox_path = env
     binding = binding_for(query)
-    original = binding.session_generation = 'g1'
+    original = 'g1'
+    binding.handle = replace(binding.handle, generation=original)
     source = outbox / 'a.txt'
     source.write_bytes(b'a')
     items = await service.collect_selected_files(query, [sandbox_path(source)])
@@ -149,7 +152,7 @@ async def test_export_cleanup_never_follows_a_timeout_successor(env, state):
     assert [call.args[0].expected_session_generation for call in service.client.execute.await_args_list] == ['g1', 'g1']
     if state == 'recovered':
         binding.recovered_generations[original] = 'g2'
-        binding.session_generation = 'g2'
+        binding.handle = replace(binding.handle, generation='g2')
     elif state == 'pending':
         binding.timed_out_reset = True
     elif state == 'mixed':
@@ -184,7 +187,7 @@ async def test_selected_file_quota_reports_absolute_sandbox_path_and_retains_bat
     box, query, outbox, sandbox_path = env
     (outbox / 'answer.txt').write_bytes(b'1234')
     (outbox / 'keep.txt').write_bytes(b'unselected')
-    monkeypatch.setattr(box, '_ATTACHMENT_MAX_BYTES', 3)
+    monkeypatch.setattr(box, 'ATTACHMENT_MAX_BYTES', 3)
     path = sandbox_path(outbox / 'answer.txt')
     with pytest.raises(BoxExportError) as caught:
         await box.collect_selected_files(query, [path])
@@ -267,3 +270,123 @@ async def test_selected_export_rejects_invalid_network_snapshot_metadata(env, mu
     box.client.download_file = AsyncMock(return_value=b'a')
     with pytest.raises(BoxExportError):
         await box.collect_selected_files(query, paths)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('operation', ['draft', 'snapshot', 'upload'])
+async def test_transfer_rejects_query_rebound_during_placement(operation):
+    box = BoxService(make_app(Mock()), client=Mock(spec=BoxRuntimeClient))
+    box._available = True
+    query = make_query()
+
+    async def rebind(context):
+        run_context(query).binding = run_context(make_query(43)).binding
+        return context
+
+    box.require_workspace_sandbox = rebind
+    box.client.download_file = AsyncMock(return_value=b'old content')
+    box.client.upload_file = AsyncMock()
+    box._file_metadata = AsyncMock(return_value=[])
+    box._cleanup_network_script = AsyncMock()
+    with pytest.raises(BoxValidationError):
+        if operation == 'draft':
+            await box.export_skill_draft(query, '/workspace/draft')
+        elif operation == 'snapshot':
+            await box._read_selected_files_network(query, ['/workspace/report'])
+        else:
+            await box._transfers.write_files_network(BoxRunGuard(query), '/workspace/inbox/r', [('a', b'a')])
+    box.client.download_file.assert_not_awaited()
+    box.client.upload_file.assert_not_awaited()
+    box._file_metadata.assert_not_awaited()
+    box._cleanup_network_script.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_upload_stops_after_run_closes_between_files():
+    box = BoxService(make_app(Mock()), client=Mock(spec=BoxRuntimeClient))
+    box._available = True
+    query = make_query()
+
+    async def close(*args, **kwargs):
+        run_context(query).binding.outputs.closed = True
+
+    box.client.upload_file = AsyncMock(side_effect=close)
+    box._cleanup_network_script = AsyncMock()
+    with pytest.raises(BoxValidationError):
+        await box._transfers.write_files_network(BoxRunGuard(query), '/workspace/inbox/r', [('a', b'a'), ('b', b'b')])
+    box.client.upload_file.assert_awaited_once()
+    box._cleanup_network_script.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_inbound_media_does_not_follow_query_to_a_new_run():
+    from langbot_plugin.api.entities.builtin.platform import message
+
+    box = BoxService(make_app(Mock()), client=Mock(spec=BoxRuntimeClient))
+    box._available = True
+    query = make_query()
+    query.message_chain = message.MessageChain([message.Image(base64='aW1n')])
+
+    async def read(*args):
+        run_context(query).binding = run_context(make_query(43)).binding
+        return b'old content', 'image/png'
+
+    box._component_to_bytes = read
+    box.client.upload_file = AsyncMock()
+    with pytest.raises(BoxValidationError):
+        await box.materialize_inbound_attachments(query)
+    box.client.upload_file.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('change', ['binding', 'generation'])
+async def test_runner_import_stops_if_target_changes_during_media_read(change):
+    from langbot_plugin.api.entities.builtin.platform.message import File
+
+    box = BoxService(make_app(Mock()), client=Mock(spec=BoxRuntimeClient))
+    box._available = True
+    query = make_query()
+    state = run_context(query)
+    binding = state.binding
+    state.inputs.components = {'ref': File(name='before.txt')}
+    original_chain = query.message_chain = []
+
+    async def switch_target(*_):
+        if change == 'binding':
+            state.binding = run_context(make_query(43)).binding
+        else:
+            binding.handle = replace(binding.handle, generation='unexpected')
+        return b'old content', 'text/plain'
+
+    box._component_to_bytes = switch_target
+    box.client.upload_file = AsyncMock()
+    with pytest.raises(BoxValidationError if change == 'binding' else BoxSessionNotFoundError):
+        await RunnerBoxService(box).import_attachments(query, ['ref'])
+    box.client.upload_file.assert_not_awaited()
+    assert not binding.imported and not binding.input_digests
+    assert query.message_chain is original_chain
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('when', ['placement', 'download'])
+async def test_skill_draft_cannot_follow_a_replacement_generation(when):
+    box = BoxService(make_app(Mock()), client=Mock(spec=BoxRuntimeClient))
+    query = make_query()
+    binding = binding_for(query)
+    binding.handle = replace(binding.handle, generation='g1')
+
+    async def placement(context):
+        if when == 'placement':
+            binding.handle = replace(binding.handle, generation='g2')
+        return context
+
+    async def download(*args, expected_session_generation, **kwargs):
+        assert expected_session_generation == 'g1'
+        binding.handle = replace(binding.handle, generation='g2')
+        return b'stale draft'
+
+    box.require_workspace_sandbox = placement
+    box.client.download_file = AsyncMock(side_effect=download)
+    with pytest.raises(BoxSessionNotFoundError):
+        await box.export_skill_draft(query, '/workspace/draft')
+    assert box.client.download_file.await_count == int(when == 'download')

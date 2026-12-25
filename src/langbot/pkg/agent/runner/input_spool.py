@@ -13,6 +13,7 @@ import dataclasses
 import tempfile
 import typing
 
+from ...box.binding import BoxRunPhase, run_context
 from . import input_media
 
 # Feishu serves message resources up to 100 MiB; keep one shared ceiling.
@@ -65,6 +66,7 @@ class RunSpool:
             data = await asyncio.to_thread(_read_at, spooled.file, offset, length)
         except ValueError as exc:
             raise SpoolError('The current execution context has expired') from exc
+        self._ensure_open()
         self._returned += len(data)
         return spooled, data
 
@@ -150,15 +152,16 @@ def _read_at(file: typing.BinaryIO, offset: int, length: int) -> bytes:
 
 
 def spool_for(query: typing.Any) -> RunSpool:
-    spool = getattr(query, '_input_spool', None)
-    if spool is None:
-        spool = RunSpool()
-        object.__setattr__(query, '_input_spool', spool)
-    return spool
+    state = run_context(query)
+    if state.phase is not BoxRunPhase.ACTIVE:
+        raise SpoolError('The current execution context has expired')
+    if state.inputs.spool is None:
+        state.inputs.spool = RunSpool()
+    return state.inputs.spool
 
 
 def release(query: typing.Any) -> None:
     """Drop a run's spooled files; a download in progress stops at its next chunk."""
-    spool = getattr(query, '_input_spool', None)
+    spool = run_context(query).inputs.spool
     if spool is not None:
         spool.close()

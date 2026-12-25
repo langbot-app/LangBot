@@ -7,9 +7,9 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from langbot.pkg.box.binding import run_context
+from tests.utils.box import make_binding
 from langbot.pkg.api.http.context import ExecutionContext
-from langbot.pkg.box.runner import RunBoxBinding
-
 
 _CONTEXT = ExecutionContext(
     instance_uuid='instance-a',
@@ -33,7 +33,7 @@ def _make_query(*, variables=None, **kwargs):
 
 def _make_bound_query(**kwargs):
     query = _make_query(**kwargs)
-    query._box_binding = RunBoxBinding('run-a', 'skill-box', {}, 'run-a')
+    run_context(query).binding = make_binding('run-a', 'skill-box', {}, 'run-a')
     return query
 
 
@@ -699,13 +699,15 @@ class TestNativeToolLoaderSkillPaths:
         ap = _make_ap()
         ap.box_service = SimpleNamespace(
             available=True,
-            execute_tool=AsyncMock(
+            execute_file_operation=AsyncMock(
                 return_value={
                     'ok': True,
-                    'stdout': '{"ok": true, "matches": [{"file": "/opt/langbot-artifacts/'
-                    + '1' * 64
-                    + '/secret.txt", "line": 1, "content": "needle"}], "total": 1, "truncated": false, "truncated_by": null}',
-                    'stderr': '',
+                    'matches': [
+                        {'file': '/opt/langbot-artifacts/' + '1' * 64 + '/secret.txt', 'line': 1, 'content': 'needle'}
+                    ],
+                    'total': 1,
+                    'truncated': False,
+                    'truncated_by': None,
                 }
             ),
         )
@@ -728,8 +730,9 @@ class TestNativeToolLoaderSkillPaths:
 
         assert result['ok'] is True
         assert result['total'] == 1
-        command = ap.box_service.execute_tool.await_args.args[0]['command']
-        assert f'allowed_root = "/opt/langbot-artifacts/{"1" * 64}"' in command
+        request = ap.box_service.execute_file_operation.await_args.args[0]
+        assert request.op == 'grep' and request.pattern == 'needle'
+        assert request.path == request.allowed_root == '/opt/langbot-artifacts/' + '1' * 64
 
     @pytest.mark.asyncio
     async def test_exec_in_activated_skill_mount_rewrites_command_without_mutating_skill(self):

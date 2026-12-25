@@ -68,11 +68,11 @@ class BoxArtifactCoordinator:
         if initial_content is not None:
             archive_bytes = len(initial_content)
             transfer_started = time.perf_counter()
-            receipt = await prepare(descriptor, initial_content, action_context=box._action_context(execution_context))
+            receipt = await prepare(descriptor, initial_content, action_context=box.action_context(execution_context))
             transfer_rpc_ms = (time.perf_counter() - transfer_started) * 1000
         else:
             probe_started = time.perf_counter()
-            receipt = await prepare(descriptor, None, action_context=box._action_context(execution_context))
+            receipt = await prepare(descriptor, None, action_context=box.action_context(execution_context))
             probe_rpc_ms = (time.perf_counter() - probe_started) * 1000
             if receipt.get('ready') is True:
                 cache_hit = True
@@ -85,7 +85,7 @@ class BoxArtifactCoordinator:
                 archive_bytes = len(content_package['content'])
                 transfer_started = time.perf_counter()
                 receipt = await prepare(
-                    descriptor, content_package['content'], action_context=box._action_context(execution_context)
+                    descriptor, content_package['content'], action_context=box.action_context(execution_context)
                 )
                 transfer_rpc_ms = (time.perf_counter() - transfer_started) * 1000
         post_started = time.perf_counter()
@@ -152,7 +152,7 @@ class BoxArtifactCoordinator:
                 await box.client.cleanup_run_files(
                     binding.session_id,
                     scope,
-                    action_context=box._action_context(context),
+                    action_context=box.action_context(context),
                     expected_session_generation=binding.session_generation,
                 )
 

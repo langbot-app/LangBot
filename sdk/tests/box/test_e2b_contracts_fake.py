@@ -71,12 +71,14 @@ async def provider(monkeypatch):
 async def managed(provider, tmp_path, monkeypatch):
     fake, spec = provider
     runtime = await _start(tmp_path)
-    monkeypatch.setattr(runtime, "_allows_workspace_e2b", lambda _cfg: True)
+    monkeypatch.setattr(
+        runtime._providers, "allows_workspace_connection", lambda _profile, _cfg: True
+    )
     try:
         await runtime.upsert_sandbox_admission_grant(_grant(_CTX))
         created = await runtime.create_session(spec, _CTX)
         session = runtime._sessions[created["session_id"]]
-        session.managed_turns = set()
+        session.turns.managed = set()
         yield runtime, session, fake.rows[session.info.backend_session_id]
     finally:
         fake.errors.clear()
@@ -124,7 +126,9 @@ async def test_byok_timeout_requires_confirmed_delete(
 ):
     fake, spec = provider
     runtime = BoxRuntime(Mock(), data_dir=tmp_path)
-    monkeypatch.setattr(runtime, "_allows_workspace_e2b", lambda _cfg: True)
+    monkeypatch.setattr(
+        runtime._providers, "allows_workspace_connection", lambda _profile, _cfg: True
+    )
     runtime.init({"backend": "e2b"})
     await runtime.initialize()
     try:
@@ -138,7 +142,7 @@ async def test_byok_timeout_requires_confirmed_delete(
         vm = fake.rows[info.backend_session_id]
         fake.errors["kill"] = status
         async with runtime._lock:
-            session.timed_out = True
+            runtime._registry.fence(session, timed_out=True)
             cleanup = runtime._drop_session_locked(sid)
         with pytest.raises(BoxError, match=message):
             await cleanup
@@ -174,7 +178,9 @@ async def test_byok_timeout_requires_confirmed_delete(
 async def byok_runtime(provider, tmp_path, monkeypatch):
     _, spec = provider
     runtime = BoxRuntime(Mock(), data_dir=tmp_path)
-    monkeypatch.setattr(runtime, "_allows_workspace_e2b", lambda _cfg: True)
+    monkeypatch.setattr(
+        runtime._providers, "allows_workspace_connection", lambda _profile, _cfg: True
+    )
     runtime.init({"backend": "e2b"})
     await runtime.initialize()
     try:
@@ -424,7 +430,9 @@ async def test_byok_exec_timeout_with_failed_cleanup_is_not_retryable(
 ):
     fake, spec = provider
     runtime = BoxRuntime(Mock(), data_dir=tmp_path)
-    monkeypatch.setattr(runtime, "_allows_workspace_e2b", lambda _cfg: True)
+    monkeypatch.setattr(
+        runtime._providers, "allows_workspace_connection", lambda _profile, _cfg: True
+    )
     runtime.init({"backend": "e2b"})
     await runtime.initialize()
     try:
@@ -471,7 +479,9 @@ async def test_byok_timeout_requires_stop_without_retirement(
 ):
     fake, spec = provider
     runtime = BoxRuntime(Mock(), data_dir=tmp_path)
-    monkeypatch.setattr(runtime, "_allows_workspace_e2b", lambda _cfg: True)
+    monkeypatch.setattr(
+        runtime._providers, "allows_workspace_connection", lambda _profile, _cfg: True
+    )
     runtime.init({"backend": "e2b"})
     await runtime.initialize()
     try:
@@ -574,7 +584,9 @@ async def test_lost_ack_restart_rechecks_paginated_listing(
 ):
     fake, spec = provider
     first = await _start(tmp_path)
-    monkeypatch.setattr(first, "_allows_workspace_e2b", lambda _cfg: True)
+    monkeypatch.setattr(
+        first._providers, "allows_workspace_connection", lambda _profile, _cfg: True
+    )
     try:
         await first.upsert_sandbox_admission_grant(_grant(_CTX))
         # Simulate a crash before the online worker can consume the receipt.
@@ -601,7 +613,9 @@ async def test_lost_ack_restart_rechecks_paginated_listing(
     fake.lost_ack.clear()
     fake.listings.extend([stale, stale])
     second = await _start(tmp_path)
-    monkeypatch.setattr(second, "_allows_workspace_e2b", lambda _cfg: True)
+    monkeypatch.setattr(
+        second._providers, "allows_workspace_connection", lambda _profile, _cfg: True
+    )
     try:
         recovery = second._managed_recovery
         await asyncio.wait_for(recovery._worker, timeout=5)

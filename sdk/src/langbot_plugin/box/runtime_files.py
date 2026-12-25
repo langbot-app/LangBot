@@ -18,9 +18,8 @@ from langbot_plugin.storage import collect_storage_directories, storage_total_by
 
 from .artifact_cache import ArtifactCache
 from .async_utils import await_shielded_deferred_cancel
-from .backend import MeteredSandboxBackend
+from .execution import ExecutionRequest
 from .errors import (
-    BoxAdmissionError,
     BoxError,
     BoxExecutionInterruptedError,
     BoxReadinessError,
@@ -38,6 +37,7 @@ from .models import (
     BoxSpec,
 )
 from .tenancy import box_namespace, box_runtime_namespace, namespace_session_id
+from .session_registry import PauseState
 from .workspace_storage import MountedWorkspace
 
 if TYPE_CHECKING:
@@ -53,34 +53,7 @@ class RuntimeFiles:
     def _validate_network_spec(
         self, spec: BoxSpec, context: ActionContext | None
     ) -> None:
-        provider = next(
-            (
-                b
-                for b in self._runtime.backends
-                if b is not None and b.name == spec.backend
-            ),
-            None,
-        )
-        if (
-            isinstance(provider, MeteredSandboxBackend)
-            and provider.requires_platform_account
-        ):
-            if self._runtime.admission_required != (
-                spec.credential_source == "platform"
-            ):
-                raise BoxAdmissionError(
-                    "Platform sandbox requires a versioned, ephemeral metered connection"
-                )
-        if spec.credential_source == "platform":
-            if (
-                not isinstance(provider, MeteredSandboxBackend)
-                or spec.sandbox_config_revision is None
-                or spec.durable_workspace is not None
-            ):
-                raise BoxAdmissionError(
-                    "Platform usage requires a versioned, ephemeral metered connection"
-                )
-            provider.validate_platform_connection(spec)
+        self._runtime._providers.validate_funding(spec)
         if spec.durable_workspace and (
             self._runtime.admission_required or context is None
         ):
@@ -253,13 +226,16 @@ done
                 }
             )
         async with runtime_session.lock:
-            if runtime_session.pause_state != "active":
+            if runtime_session.pause_state != PauseState.ACTIVE:
                 return {}  # Storage diagnostics must never wake a sandbox.
             if runtime_session.closing:
                 raise BoxSessionNotFoundError(
                     f"session {runtime_session.info.session_id} is being deleted"
                 )
-            result = await runtime_session.backend.exec(runtime_session.info, spec)
+            environment, request = ExecutionRequest.split(spec)
+            result = await runtime_session.backend.execute(
+                runtime_session.info, request, environment
+            )
         if not result.ok:
             raise BoxError(result.stderr or "Sandbox storage probe failed")
 
@@ -605,7 +581,8 @@ done
                     )
                 },
             )
-            result = await session.backend.exec(session.info, spec)
+            environment, request = ExecutionRequest.split(spec)
+            result = await session.backend.execute(session.info, request, environment)
         except (BoxError, ValueError):
             return None
         return result if result.ok else None
@@ -649,20 +626,14 @@ done
         if self._runtime.admission_required:
             await self._runtime.require_sandbox_admission(action_context)
         async with self._runtime._lock:
-            session = self._runtime._sessions.get(session_id)
-            if (
-                session is None
-                or session.closing
-                or (
-                    expected_session_generation is not None
-                    and session.info.session_generation != expected_session_generation
-                )
-            ):
+            session = self._runtime._registry.lease(
+                session_id, expected_session_generation
+            )
+            if session is None:
                 if expected_session_generation is not None:
                     return  # The old incarnation is gone; never clean its replacement.
                 raise BoxSessionNotFoundError(f"session {session_id} not found")
-            session.lease_count += 1
-        async with self._runtime._session_lease(session, session_id):
+        async with self._runtime._session_lease(session):
             async with session.lock:
                 if (
                     session.closing
@@ -731,7 +702,10 @@ done
                         f"session {session_id} is being deleted"
                     )
                 try:
-                    result = await session.backend.exec(session.info, spec)
+                    environment, request = ExecutionRequest.split(spec)
+                    result = await session.backend.execute(
+                        session.info, request, environment
+                    )
                 except (BoxExecutionInterruptedError, asyncio.CancelledError):
                     await self._retire_interrupted_cleanup(session)
                     raise
@@ -747,7 +721,7 @@ done
         # The command may still be mutating the workspace. Fence queued callers
         # before releasing session.lock. Only wait for stop registration here,
         # since the stop task itself needs the same lock.
-        session.closing = True
+        self._runtime._registry.fence(session)
         # Require confirmation without granting timeout recovery for a user command.
         session.info._require_confirmed_stop = True
         await await_shielded_deferred_cancel(
@@ -758,7 +732,7 @@ done
         if (
             self._runtime._managed_files
             and session.recovery_owner
-            and session.info.backend_name == "opensandbox"
+            and session.backend.managed_lifecycle.uses_file_pool
         ):
             await run_blocking_with_backpressure(
                 self._runtime._managed_files.touch, session.recovery_owner
@@ -784,18 +758,12 @@ done
         if self._runtime.admission_required:
             await self._runtime.require_sandbox_admission(action_context)
         async with self._runtime._lock:
-            session = self._runtime._sessions.get(session_id)
-            if (
-                session is None
-                or session.closing
-                or (
-                    expected_session_generation is not None
-                    and session.info.session_generation != expected_session_generation
-                )
-            ):
+            session = self._runtime._registry.lease(
+                session_id, expected_session_generation
+            )
+            if session is None:
                 raise BoxSessionNotFoundError(f"session {session_id} not found")
-            session.lease_count += 1
-        async with self._runtime._session_lease(session, session_id, touch=True):
+        async with self._runtime._session_lease(session, touch=True):
             try:
                 async with session.lock:
                     if (
@@ -858,7 +826,7 @@ done
         await self._runtime.require_sandbox_admission(context)
         if (
             not self._runtime._managed_files
-            or not self._runtime._managed_opensandbox
+            or not self._runtime._managed_policy.uses_file_pool
             or not self._runtime._can_cleanup_orphans
         ):
             raise BoxValidationError("managed_workspace_unavailable")

@@ -8,6 +8,10 @@ from langbot_plugin.api.entities.builtin.runner.box import (
     BoxBinding,
     BoxFile,
 )
+from langbot_plugin.api.entities.builtin.runner.errors import (
+    AgentAPIError,
+    AgentAPIException,
+)
 from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction as Action
 
 
@@ -54,6 +58,15 @@ class RunnerBoxAPIMixin:
             await self._box_call(Action.BIND_BOX, box_id=box_id)
         )
 
+    async def open_box(self, reuse_key: str, options: dict | None = None) -> BoxBinding:
+        """Ask the Host to acquire and bind under one run-scoped operation."""
+        self._require_context_api("box")
+        return BoxBinding.model_validate(
+            await self._box_call(
+                Action.OPEN_BOX, reuse_key=reuse_key, options=options or {}
+            )
+        )
+
     async def import_box_attachments(
         self, attachment_ids: list[str] | None = None
     ) -> list[BoxFile]:
@@ -63,12 +76,44 @@ class RunnerBoxAPIMixin:
         return [BoxFile.model_validate(item) for item in result["items"]]
 
     async def export_box_files(self, paths: list[str]) -> list[BoxFile]:
-        """Export selected absolute sandbox paths; does not send any message."""
+        """Register selected paths and return every pending output, including earlier batches."""
         result = await self._box_call(Action.EXPORT_BOX_FILES, paths=paths)
         return [
             BoxFile.model_validate({**item, "warning": result.get("warning")})
             for item in result["items"]
         ]
+
+    async def export_selected_box_files(self, paths: list[str]) -> list[BoxFile]:
+        """Return just the pending handles from this selection, in path order."""
+        self._require_context_api("box")
+        # An export may consume the source files. Never retry or infer a batch
+        # from names, list order, or a diff of prior responses.
+        result = await self._box_call(Action.EXPORT_BOX_FILES, paths=paths)
+        try:
+            selected, items = result["selected_ids"], result["items"]
+            if not isinstance(selected, list) or not isinstance(items, list):
+                raise ValueError
+            if (
+                len(selected) > len(paths)
+                or not all(isinstance(key, str) and key for key in selected)
+                or len(set(selected)) != len(selected)
+            ):
+                raise ValueError
+            by_id = {item["id"]: item for item in items}
+            if len(by_id) != len(items):
+                raise ValueError
+            return [
+                BoxFile.model_validate({**by_id[key], "warning": result.get("warning")})
+                for key in selected
+            ]
+        except (KeyError, TypeError, ValueError) as exc:
+            raise AgentAPIException(
+                AgentAPIError(
+                    code="box.export.invalid_response",
+                    message="Box export returned an invalid selection. Do not repeat delivery.",
+                    retryable=False,
+                )
+            ) from exc
 
     async def register_run_output(
         self, filename: str, content: bytes, *, mime_type: str, upload_id: str

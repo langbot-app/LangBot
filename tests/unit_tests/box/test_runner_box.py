@@ -1,5 +1,6 @@
+from dataclasses import replace
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 import asyncio
 import base64
 import json
@@ -10,17 +11,22 @@ from langbot_plugin.api.entities.builtin.platform.message import File, MessageCh
 from langbot_plugin.box.errors import BoxSessionNotFoundError, BoxValidationError
 from langbot.pkg.agent.runner import output_files
 from langbot.pkg.storage.artifact_reader import read_artifact_content
-from langbot.pkg.box.runner import RunnerBoxService, RunBoxBinding, exported_message
+from langbot.pkg.box.binding import BoxRunContext, run_context
+from langbot.pkg.box.service import BoxService
+from langbot.pkg.box.runner import RunnerBoxService, exported_message
 from langbot.pkg.entity.shared_sandbox import SharedSandbox
 from tests.utils.artifact_store import seed_run, _artifact_store  # noqa: F401 -- fixture
-from tests.utils.box import BOX_CONTEXT as _CONTEXT
+from tests.utils.box import make_app, make_binding, BOX_CONTEXT as _CONTEXT
 
 
 def service():
     sessions = {}
 
     async def create(context, spec, **kwargs):
-        sessions.setdefault(spec['session_id'], {**spec, 'session_generation': f'gen-{spec["session_id"]}'})
+        sessions.setdefault(
+            spec['session_id'],
+            {**spec, 'session_generation': f'gen-{spec["session_id"]}', 'backend_name': kwargs.get('selected_backend')},
+        )
         return sessions[spec['session_id']]
 
     box = SimpleNamespace(
@@ -28,13 +34,16 @@ def service():
         resolve_workspace_selection=AsyncMock(return_value={'backend': None, 'e2b': {}}),
         enabled=True,
         managed_admission_required=False,
-        _ATTACHMENT_MAX_TOTAL_BYTES=1000000,
+        ATTACHMENT_MAX_TOTAL_BYTES=1000000,
         clear_selected_files=AsyncMock(return_value=None),
-        _ATTACHMENT_MAX_FILES=100,
+        ATTACHMENT_MAX_FILES=100,
         create_session=AsyncMock(side_effect=create),
         require_workspace_sandbox=AsyncMock(side_effect=lambda context: context),
-        _action_context=lambda context: context,
-        client=SimpleNamespace(get_sessions=AsyncMock(side_effect=lambda **kw: list(sessions.values()))),
+        action_context=lambda context: context,
+        client=SimpleNamespace(
+            get_sessions=AsyncMock(side_effect=lambda **kw: list(sessions.values())),
+            get_session=AsyncMock(side_effect=lambda sid, **kw: sessions.get(sid)),
+        ),
     )
     return RunnerBoxService(box)
 
@@ -57,6 +66,50 @@ async def test_acquire_reuses_key_and_bind_is_explicit_and_run_scoped():
         await api.bind('workspace', q1, 'run-a', different['id'])
     with pytest.raises(BoxValidationError, match='not found'):
         await api.bind('workspace', SimpleNamespace(), 'run-c', 'foreign-box')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('change', ['session_generation', 'backend_name', 'sandbox_config_revision', 'workspace'])
+async def test_bind_checks_run_receipt_with_point_lookup_and_keeps_legacy_wire_shape(change):
+    api = service()
+    query = SimpleNamespace()
+    item = {'session_id': 'runner-current', 'session_generation': 'g1', 'backend_name': 'docker'}
+    api.box.create_session.side_effect = None
+    api.box.create_session.return_value = dict(item)
+    acquired = await api.acquire('ws', {'reuse_key': 'example'}, query)
+    assert acquired == {'id': 'runner-current', 'status': 'idle'}
+    if change != 'workspace':
+        item[change] = 2 if change == 'sandbox_config_revision' else 'replacement'
+    api.box.client.get_session = AsyncMock(return_value=item)
+    with pytest.raises(BoxValidationError, match='no longer available'):
+        await api.bind('other' if change == 'workspace' else 'ws', query, 'run', acquired['id'])
+    assert run_context(query).binding is None
+    api.box.client.get_sessions.assert_not_awaited()
+    api.box.client.get_session.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_stale_acquire_reply_cannot_repopulate_a_reused_query():
+    api = service()
+    query = SimpleNamespace()
+
+    async def create(*args, **kwargs):
+        query._box_run = BoxRunContext()
+        return {'session_id': 'runner-current', 'session_generation': 'g1'}
+
+    api.box.create_session.side_effect = create
+    with pytest.raises(BoxValidationError, match='ended'):
+        await api.acquire('workspace', {'reuse_key': 'example'}, query)
+    assert not run_context(query).receipts
+
+
+@pytest.mark.asyncio
+async def test_bind_propagates_point_lookup_failure_without_falling_back_to_listing():
+    api = service()
+    api.box.client.get_session = AsyncMock(side_effect=ConnectionError('offline'))
+    with pytest.raises(ConnectionError, match='offline'):
+        await api.bind('workspace', SimpleNamespace(), 'run', 'box')
+    api.box.client.get_sessions.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -93,18 +146,15 @@ async def test_selective_import_is_idempotent_and_separates_duplicate_names():
                 File(name='same.txt', base64=base64.b64encode(b'b').decode()),
             ]
         ),
-        _box_binding=RunBoxBinding('run', 'box', {}, 'run'),
+        _box_run=BoxRunContext(binding=make_binding('run', 'box', {}, 'run')),
     )
 
-    async def materialize(query):
-        return [
-            {
-                'name': 'same.txt',
-                'type': 'File',
-                'size': 1,
-                'path': f'/workspace/inbox/{query._box_binding.io_scope}/same.txt',
-            }
-        ]
+    async def materialize(query, *, attachment):
+        key, component = attachment
+        assert query is q
+        assert component is q.message_chain[int(key[-1]) - 1]
+        scope = run_context(query).binding.input_scope(key)
+        return [{'name': component.name, 'type': 'File', 'size': 1, 'path': f'/workspace/inbox/{scope}/same.txt'}]
 
     api.box.materialize_inbound_attachments = AsyncMock(side_effect=materialize)
     a = await api.import_attachments(q, ['att-2'])
@@ -121,7 +171,9 @@ async def test_export_does_not_send_and_references_cannot_cross_runs_or_repeat(a
     api = service()
     await artifact_store(api.box.ap, _CONTEXT)
     await seed_run(api.box.ap, _CONTEXT, 'run')
-    q = SimpleNamespace(_box_binding=RunBoxBinding('run', 'box', {}, 'run'), _execution_context=_CONTEXT)
+    q = SimpleNamespace(
+        _execution_context=_CONTEXT, _box_run=BoxRunContext(binding=make_binding('run', 'box', {}, 'run'))
+    )
     api.box.collect_selected_files = AsyncMock(
         return_value=[
             {'name': 'answer.txt', 'type': 'File', 'base64': base64.b64encode(b'answer').decode()},
@@ -130,7 +182,7 @@ async def test_export_does_not_send_and_references_cannot_cross_runs_or_repeat(a
     result = await api.export_files(q, ['/workspace/a'])
     file = result['items'][0]
     assert 'base64' not in file and file['size'] == 6
-    other = SimpleNamespace(_box_binding=RunBoxBinding('other-run', 'box', {}, 'other-run'))
+    other = SimpleNamespace(_box_run=BoxRunContext(binding=make_binding('other-run', 'box', {}, 'other-run')))
     with pytest.raises(BoxValidationError):
         await exported_message(api.box.ap, other, [file['id']])
     chain = await exported_message(api.box.ap, q, [file['id']], consume=True)
@@ -244,7 +296,9 @@ async def test_image_export_accepts_data_url_and_enforces_total_bytes(artifact_s
     api = service()
     await artifact_store(api.box.ap, _CONTEXT)
     await seed_run(api.box.ap, _CONTEXT, 'run')
-    q = SimpleNamespace(_box_binding=RunBoxBinding('run', 'box', {}, 'run'), _execution_context=_CONTEXT)
+    q = SimpleNamespace(
+        _execution_context=_CONTEXT, _box_run=BoxRunContext(binding=make_binding('run', 'box', {}, 'run'))
+    )
     api.box.collect_selected_files = AsyncMock(
         return_value=[{'name': 'a.png', 'type': 'Image', 'base64': 'data:image/png;base64,YQ=='}]
     )
@@ -253,7 +307,7 @@ async def test_image_export_accepts_data_url_and_enforces_total_bytes(artifact_s
     # Retrying unchanged content reuses the accepted ID; new content consumes budget.
     assert await api.export_files(q, ['/workspace/a']) == result
     api.box.collect_selected_files.return_value[0]['base64'] = 'data:image/png;base64,Yg=='
-    api.box._ATTACHMENT_MAX_TOTAL_BYTES = 1
+    api.box.ATTACHMENT_MAX_TOTAL_BYTES = 1
     with pytest.raises(BoxValidationError, match='byte limit'):
         await api.export_files(q, ['/workspace/a'])
 
@@ -263,7 +317,9 @@ async def test_cleanup_retry_preserves_ids_and_never_redelivers_consumed_files(a
     api = service()
     await artifact_store(api.box.ap, _CONTEXT)
     await seed_run(api.box.ap, _CONTEXT, 'run')
-    q = SimpleNamespace(_box_binding=RunBoxBinding('run', 'box', {}, 'run'), _execution_context=_CONTEXT)
+    q = SimpleNamespace(
+        _execution_context=_CONTEXT, _box_run=BoxRunContext(binding=make_binding('run', 'box', {}, 'run'))
+    )
     # A best-effort cleanup can leave the same files in the outbox.
     api.box.collect_selected_files = AsyncMock(
         return_value=[
@@ -276,9 +332,14 @@ async def test_cleanup_retry_preserves_ids_and_never_redelivers_consumed_files(a
     assert len(first['items']) == 3
     assert all('_outbox_path' not in item for item in first['items'])
     assert await api.export_files(q, ['/workspace/a']) == first
+    api.box.collect_selected_files.return_value.reverse()
+    reordered = await api.export_files(q, ['/workspace/a'])
+    assert reordered['items'] == first['items']
+    assert reordered['selected_ids'] == [item['id'] for item in reversed(first['items'])]
+    api.box.collect_selected_files.return_value.reverse()
     await exported_message(api.box.ap, q, [item['id'] for item in first['items']], consume=True)
-    assert await api.export_files(q, ['/workspace/a']) == {'items': [], 'warning': None}
-    assert len(q._box_binding.exported) == 3
+    assert await api.export_files(q, ['/workspace/a']) == {'items': [], 'selected_ids': [], 'warning': None}
+    assert len(run_context(q).binding.exported) == 3
     api.box.collect_selected_files.return_value[0]['base64'] = 'Yg=='
     changed = await api.export_files(q, ['/workspace/a'])
     assert len(changed['items']) == 1
@@ -292,8 +353,10 @@ async def test_run_quota_failure_is_atomic_and_reports_remaining_budget(artifact
     api = service()
     await artifact_store(api.box.ap, _CONTEXT)
     await seed_run(api.box.ap, _CONTEXT, 'run')
-    api.box._ATTACHMENT_MAX_TOTAL_BYTES = 2
-    q = SimpleNamespace(_box_binding=RunBoxBinding('run', 'box', {}, 'run'), _execution_context=_CONTEXT)
+    api.box.ATTACHMENT_MAX_TOTAL_BYTES = 2
+    q = SimpleNamespace(
+        _execution_context=_CONTEXT, _box_run=BoxRunContext(binding=make_binding('run', 'box', {}, 'run'))
+    )
     api.box.collect_selected_files = AsyncMock(
         return_value=[
             {'name': 'a.txt', 'type': 'File', 'base64': 'YQ=='},
@@ -309,7 +372,7 @@ async def test_run_quota_failure_is_atomic_and_reports_remaining_budget(artifact
     assert caught.value.error.details['limit'] == 2
     assert caught.value.error.details['actual'] == 3
     assert caught.value.error.details['remaining'] == 1
-    assert len(q._box_binding.exported) == len(q._box_binding.exported_fingerprints) == 1
+    assert len(run_context(q).binding.exported) == len(run_context(q).binding.exported_fingerprints) == 1
     api.box.clear_selected_files.assert_awaited_once()
 
 
@@ -326,13 +389,13 @@ async def test_new_task_cannot_bind_a_box_from_an_old_e2b_configuration():
         'revision': 'old',
     }
     new_config = {'config': {**old_config['config'], 'api_key': 'new-private'}, 'revision': 'new'}
-    api.box.client.get_sessions = AsyncMock(
-        return_value=[{'session_id': 'runner-backend-e2b-old', 'backend_name': 'e2b', 'session_generation': 'gen-e2b'}]
+    api.box.client.get_session = AsyncMock(
+        return_value={'session_id': 'runner-backend-e2b-old', 'backend_name': 'e2b', 'session_generation': 'gen-e2b'}
     )
-    previous = SimpleNamespace(variables={}, _sandbox_backend='e2b', _sandbox_e2b_config=old_config)
-    current = SimpleNamespace(variables={}, _sandbox_backend='e2b', _sandbox_e2b_config=new_config)
+    previous = SimpleNamespace(variables={}, _box_run=BoxRunContext(backend='e2b', e2b_config=old_config))
+    current = SimpleNamespace(variables={}, _box_run=BoxRunContext(backend='e2b', e2b_config=new_config))
     await api.bind('workspace', previous, 'old-run', 'runner-backend-e2b-old')
-    assert previous._box_binding.spec['e2b_config']['api_key'] == 'old-private'
+    assert run_context(previous).binding.spec['e2b_config']['api_key'] == 'old-private'
     with pytest.raises(BoxValidationError, match='task E2B configuration'):
         await api.bind('workspace', current, 'new-run', 'runner-backend-e2b-old')
 
@@ -347,7 +410,9 @@ async def test_output_asset_batch_failure_preserves_all_sources_and_registry(art
     api = service()
     await artifact_store(api.box.ap, _CONTEXT)
     await seed_run(api.box.ap, _CONTEXT, 'run')
-    q = SimpleNamespace(_box_binding=RunBoxBinding('run', 'box', {}, 'run'), _execution_context=_CONTEXT)
+    q = SimpleNamespace(
+        _execution_context=_CONTEXT, _box_run=BoxRunContext(binding=make_binding('run', 'box', {}, 'run'))
+    )
     api.box.collect_selected_files = AsyncMock(
         return_value=[
             {'name': 'one.txt', 'type': 'File', 'base64': 'YQ=='},
@@ -378,7 +443,7 @@ async def test_output_asset_batch_failure_preserves_all_sources_and_registry(art
     else:
         with pytest.raises(RuntimeError, match='second asset unavailable'):
             await operation
-    assert not q._box_binding.exported and not q._box_binding.exported_fingerprints
+    assert not run_context(q).binding.exported and not run_context(q).binding.exported_fingerprints
     api.box.clear_selected_files.assert_not_awaited()
     async with api.box.ap.persistence_mgr.tenant_uow(_CONTEXT.workspace_uuid) as uow:
         assert (await uow.execute(sa.select(sa.func.count()).select_from(Artifact))).scalar_one() == 0
@@ -392,7 +457,9 @@ async def test_submitted_file_can_be_read_and_committed_without_redelivery(artif
     api = service()
     await artifact_store(api.box.ap, _CONTEXT)
     await seed_run(api.box.ap, _CONTEXT, 'run')
-    q = SimpleNamespace(_box_binding=RunBoxBinding('run', 'box', {}, 'run'), _execution_context=_CONTEXT)
+    q = SimpleNamespace(
+        _execution_context=_CONTEXT, _box_run=BoxRunContext(binding=make_binding('run', 'box', {}, 'run'))
+    )
     import uuid
     import sqlalchemy as sa
     from langbot.pkg.api.context import PrincipalContext, PrincipalType, RequestContext, WorkspaceContext
@@ -437,7 +504,7 @@ async def test_submitted_file_can_be_read_and_committed_without_redelivery(artif
     )
     item = (await api.export_files(q, ['/workspace/answer.txt']))['items'][0]
     assert item['artifact_id'].startswith('art_') and item['id'] != item['artifact_id']
-    assert 'base64' not in q._box_binding.exported[item['id']]
+    assert 'base64' not in run_context(q).binding.exported[item['id']]
     message = await exported_message(api.box.ap, q, [item['id']], consume=True)
     assert base64.b64decode(message[0].base64) == b'answer'
     content = await api.read_file(q, item['id'])
@@ -458,8 +525,10 @@ async def test_repeated_run_file_reads_share_a_cumulative_content_budget(artifac
     api = service()
     await artifact_store(api.box.ap, _CONTEXT)
     await seed_run(api.box.ap, _CONTEXT, 'run')
-    api.box._ATTACHMENT_MAX_TOTAL_BYTES = 1024
-    q = SimpleNamespace(_box_binding=RunBoxBinding('run', 'box', {}, 'run'), _execution_context=_CONTEXT)
+    api.box.ATTACHMENT_MAX_TOTAL_BYTES = 1024
+    q = SimpleNamespace(
+        _execution_context=_CONTEXT, _box_run=BoxRunContext(binding=make_binding('run', 'box', {}, 'run'))
+    )
     api.box.collect_selected_files = AsyncMock(
         return_value=[
             {'name': 'answer.txt', 'type': 'File', 'base64': base64.b64encode(b'answer').decode()},
@@ -489,8 +558,8 @@ async def test_export_commit_return_after_finalization_expires_without_accepting
     api = service()
     await artifact_store(api.box.ap, _CONTEXT)
     await seed_run(api.box.ap, _CONTEXT, 'run')
-    binding = RunBoxBinding('run', 'box', {}, 'run')
-    query = SimpleNamespace(_box_binding=binding, _execution_context=_CONTEXT)
+    binding = make_binding('run', 'box', {}, 'run')
+    query = SimpleNamespace(_execution_context=_CONTEXT, _box_run=BoxRunContext(binding=binding))
     context = run_artifact_context(query)
     api.box.collect_selected_files = AsyncMock(return_value=[{'name': 'late.txt', 'type': 'File', 'base64': 'YQ=='}])
     manager = api.box.ap.persistence_mgr
@@ -508,8 +577,8 @@ async def test_export_commit_return_after_finalization_expires_without_accepting
                 has_output = (await probe.execute(sa.select(Artifact.id))).first() is not None
             if has_output:
                 closed = binding.closing = True
-                object.__setattr__(query, '_run_files_closing', True)
-                object.__delattr__(query, '_box_binding')
+                run_context(query).close()
+                run_context(query).binding = None
 
     monkeypatch.setattr(manager, 'tenant_uow', close_after_commit)
     with pytest.raises(BoxValidationError, match='access has ended'):
@@ -531,8 +600,8 @@ async def test_export_finishing_source_cleanup_after_run_close_expires_accepted_
     api = service()
     await artifact_store(api.box.ap, _CONTEXT)
     await seed_run(api.box.ap, _CONTEXT, 'run')
-    binding = RunBoxBinding('run', 'box', {}, 'run')
-    query = SimpleNamespace(_box_binding=binding, _execution_context=_CONTEXT)
+    binding = make_binding('run', 'box', {}, 'run')
+    query = SimpleNamespace(_execution_context=_CONTEXT, _box_run=BoxRunContext(binding=binding))
     context = run_artifact_context(query)
     api.box.collect_selected_files = AsyncMock(
         return_value=[{'name': 'accepted.txt', 'type': 'File', 'base64': 'YQ=='}]
@@ -540,8 +609,8 @@ async def test_export_finishing_source_cleanup_after_run_close_expires_accepted_
 
     async def close_during_cleanup(*args):
         binding.closing = True
-        object.__setattr__(query, '_run_files_closing', True)
-        object.__delattr__(query, '_box_binding')
+        run_context(query).close()
+        run_context(query).binding = None
 
     api.box.clear_selected_files = AsyncMock(side_effect=close_during_cleanup)
     with pytest.raises(BoxValidationError, match='access has ended'):
@@ -559,47 +628,45 @@ async def test_bound_upload_import_uses_authorized_bytes_and_preserves_initial_d
     from langbot.pkg.box.runner import run_artifact_context
     from tests.utils.artifact_store import named_key_context
 
-    api = service()
+    box = BoxService(make_app(Mock()), client=Mock())
+    box._available = True
+    box.client.upload_file = AsyncMock()
+    api = RunnerBoxService(box)
     await artifact_store(api.box.ap, _CONTEXT)
     await seed_run(api.box.ap, _CONTEXT, 'run')
     manager = await named_key_context(api.box.ap, _CONTEXT)
     asset = await api.box.ap.artifact_service.create(manager, 'uploaded.txt', b'bound upload', 'text/plain')
     original = File(name='uploaded.txt')
     query = SimpleNamespace(
-        _box_binding=RunBoxBinding('run', 'box', {}, 'run'),
         _execution_context=_CONTEXT,
         _input_artifact_ids=frozenset({asset['id']}),
-        _input_components={asset['id']: original},
+        _box_run=BoxRunContext(binding=make_binding('run', 'box', {}, 'run')),
     )
-    api.box._ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024
+    run_context(query).inputs.components = {asset['id']: original}
+    api.box.ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024
     await api.box.ap.artifact_service.bind_run_inputs(manager, run_artifact_context(query), [asset['id']])
 
-    async def materialize(transfer, *, resolved=None):
-        component, content = resolved
-        assert component is original and content == b'bound upload'
-        assert not hasattr(transfer, 'message_chain')
-        return [{'name': component.name, 'type': 'File', 'size': 12, 'path': '/workspace/inbox/bound/uploaded.txt'}]
-
-    api.box.materialize_inbound_attachments = AsyncMock(side_effect=materialize)
     first = await api.import_attachments(query, [asset['id']])
     assert await api.import_attachments(query, [asset['id']]) == first
-    api.box.materialize_inbound_attachments.assert_awaited_once()
+    box.client.upload_file.assert_awaited_once()
+    assert box.client.upload_file.await_args.args == ('box', first['items'][0]['path'], b'bound upload')
+    assert not hasattr(query, 'message_chain')
     assert not original.base64 and not original.url and not original.path
     await seed_run(api.box.ap, _CONTEXT, 'foreign-run')
     foreign = SimpleNamespace(
-        _box_binding=RunBoxBinding('foreign-run', 'box', {}, 'foreign-run'),
         _execution_context=_CONTEXT,
         _input_artifact_ids=query._input_artifact_ids,
-        _input_components=query._input_components,
+        _box_run=BoxRunContext(binding=make_binding('foreign-run', 'box', {}, 'foreign-run')),
     )
+    run_context(foreign).inputs.components = dict(run_context(query).inputs.components)
     with pytest.raises(FileNotFoundError):
         await api.import_attachments(foreign, [asset['id']])
     other_asset = await api.box.ap.artifact_service.create(manager, 'unbound.txt', b'unbound', 'text/plain')
     query._input_artifact_ids = frozenset({asset['id'], other_asset['id']})
-    query._input_components[other_asset['id']] = File(name='unbound.txt')
+    run_context(query).inputs.components[other_asset['id']] = File(name='unbound.txt')
     with pytest.raises(FileNotFoundError):
         await api.import_attachments(query, [other_asset['id']])
-    api.box.materialize_inbound_attachments.assert_awaited_once()
+    box.client.upload_file.assert_awaited_once()
 
 
 @pytest.mark.parametrize('local_first', [False, True])
@@ -626,9 +693,11 @@ async def test_box_and_runner_outputs_share_handles_lock_and_budget(artifact_sto
     api.box.collect_selected_files = AsyncMock(return_value=[{'name': 'box.txt', 'type': 'File', 'base64': 'Yg=='}])
     result = await api.export_files(query, ['/workspace/box.txt'])
     box_file = next(row for row in result['items'] if row['name'] == 'box.txt')
-    assert query._box_binding.lock is query._run_outputs.lock
-    assert remote['id'] in query._box_binding.exported
-    assert box_file['id'] in query._run_outputs.exported
+    assert result['selected_ids'] == [box_file['id']]
+    assert [item['id'] for item in result['items']] == [remote['id'], box_file['id']]
+    assert run_context(query).binding.lock is run_context(query).outputs.lock
+    assert remote['id'] in run_context(query).binding.exported
+    assert box_file['id'] in run_context(query).outputs.exported
     chain = await exported_message(api.box.ap, query, [box_file['id'], remote['id']], consume=True)
     assert [item.name for item in chain] == ['box.txt', 'remote.txt']
     monkeypatch.setattr(output_files, 'MAX_RUN_OUTPUT_BYTES', 2)
@@ -679,20 +748,20 @@ def test_boxless_output_registry_must_match_the_active_run_without_an_explicit_i
     from langbot.pkg.agent.runner.output_files import RunOutputs, outputs_for
 
     stale = RunOutputs('old-run')
-    query = SimpleNamespace(_output_run_id='current-run', _run_outputs=stale)
+    query = SimpleNamespace(_box_run=BoxRunContext(run_id='current-run', outputs=stale))
     with pytest.raises(BoxValidationError, match='does not belong'):
         outputs_for(query)
-    assert query._run_outputs is stale
+    assert run_context(query).outputs is stale
 
 
 def test_bound_run_refuses_two_output_registries_even_for_the_same_run_id():
     from langbot.pkg.agent.runner.output_files import RunOutputs, outputs_for
 
-    binding = RunBoxBinding('run', 'box', {}, 'run')
-    query = SimpleNamespace(_box_binding=binding, _run_outputs=RunOutputs('run'))
+    binding = make_binding('run', 'box', {}, 'run')
+    query = SimpleNamespace(_box_run=BoxRunContext(binding=binding, outputs=RunOutputs('run')))
     with pytest.raises(BoxValidationError, match='does not belong'):
         outputs_for(query, run_id='run', allow_closed=True)
-    assert query._run_outputs is not binding.outputs
+    assert run_context(query).outputs is not binding.outputs
 
 
 @pytest.mark.asyncio
@@ -700,9 +769,9 @@ async def test_scheduled_box_requires_its_own_acquisition_and_generation():
     api = service()
     api.box.get_status = AsyncMock(return_value={'available': True})
     task = 'scheduled-' + 'a' * 64
-    first = SimpleNamespace(_sandbox_scope=task)
-    second = SimpleNamespace(_sandbox_scope=task)
-    other = SimpleNamespace(_sandbox_scope='scheduled-' + 'b' * 64)
+    first = SimpleNamespace(_box_run=BoxRunContext(shared=task))
+    second = SimpleNamespace(_box_run=BoxRunContext(shared=task))
+    other = SimpleNamespace(_box_run=BoxRunContext(shared='scheduled-' + 'b' * 64))
     ordinary = await api.acquire('ws', {'reuse_key': task})
     assert (await api.status('ws', first))['required_reuse_key'] == task
     with pytest.raises(BoxValidationError):
@@ -719,7 +788,8 @@ async def test_scheduled_box_requires_its_own_acquisition_and_generation():
     a = await api.bind('ws', first, 'order', box['id'])
     b = await api.bind('ws', second, 'finance', box['id'])
     assert a['box_id'] == b['box_id'] and a['outbox'] != b['outbox']
-    stale = SimpleNamespace(_sandbox_scope=task, _scheduled_box_receipt=(box['id'], 'expired'))
+    stale = SimpleNamespace(_box_run=BoxRunContext(shared=task))
+    run_context(stale).receipts[box['id']] = replace(run_context(first).binding.handle, generation='expired')
     with pytest.raises(BoxValidationError, match='not found'):
         await api.bind('ws', stale, 'stale', box['id'])
 
@@ -731,11 +801,12 @@ async def test_global_only_policy_never_merges_scoped_tasks():
     api.box.get_status = AsyncMock(return_value={'available': True})
     api.box.custom_session_scope = AsyncMock(return_value=False)
     assert (await api.status('ws'))['required_reuse_key'] == 'global'
-    query = SimpleNamespace(_sandbox_scope='scheduled-' + 'c' * 64)
+    scope = 'scheduled-' + 'c' * 64
+    query = SimpleNamespace(_box_run=BoxRunContext(shared=scope))
     with pytest.raises(BoxValidationError, match='Isolated'):
         await api.status('ws', query)
     with pytest.raises(BoxValidationError, match='Isolated'):
-        await api.acquire('ws', {'reuse_key': query._sandbox_scope}, query)
+        await api.acquire('ws', {'reuse_key': scope}, query)
     api.box.create_session.assert_not_called()
 
 
@@ -744,8 +815,8 @@ async def test_shared_workflow_box_pins_generation_and_requires_each_runner_to_a
     api = service()
     api.box.get_status = AsyncMock(return_value={'available': True})
     shared = SharedSandbox.for_workflow('ws', 'run')
-    first = SimpleNamespace(_sandbox_scope=shared)
-    second = SimpleNamespace(_sandbox_scope=shared)
+    first = SimpleNamespace(_box_run=BoxRunContext(shared=shared))
+    second = SimpleNamespace(_box_run=BoxRunContext(shared=shared))
     key = (await api.status('ws', first))['required_reuse_key']
     assert key == shared.scope
     with pytest.raises(BoxValidationError, match='own sandbox scope'):
@@ -761,7 +832,7 @@ async def test_shared_workflow_box_pins_generation_and_requires_each_runner_to_a
     await api.bind('ws', second, 'two', handle['id'])
     # An incompatible Runtime must not silently swap a session even if its logical ID matches.
     api.box.create_session = AsyncMock(return_value={'session_id': handle['id'], 'session_generation': 'new'})
-    third = SimpleNamespace(_sandbox_scope=shared)
+    third = SimpleNamespace(_box_run=BoxRunContext(shared=shared))
     with pytest.raises(BoxSessionNotFoundError, match='expired'):
         await api.acquire('ws', {'reuse_key': key}, third)
     assert not await api.sessions('ws', third)
@@ -773,10 +844,10 @@ async def test_shared_workflow_box_rejects_invalid_or_conflicting_scopes_before_
     api = service()
     shared = SharedSandbox.for_workflow('ws', 'run')
     for query in (
-        SimpleNamespace(_sandbox_scope=SharedSandbox.for_workflow('other', 'run')),
-        SimpleNamespace(_sandbox_scope=shared, _agent_box_turn=object()),
-        SimpleNamespace(_sandbox_scope=shared.scope),
-        SimpleNamespace(_sandbox_scope='scheduled-unsafe'),
+        SimpleNamespace(_box_run=BoxRunContext(shared=SharedSandbox.for_workflow('other', 'run'))),
+        SimpleNamespace(_box_run=BoxRunContext(shared=shared, agent_turn=object())),
+        SimpleNamespace(_box_run=BoxRunContext(shared=shared.scope)),
+        SimpleNamespace(_box_run=BoxRunContext(shared='scheduled-unsafe')),
     ):
         with pytest.raises(BoxValidationError):
             await api.acquire('ws', {'reuse_key': shared.scope}, query)
@@ -829,7 +900,7 @@ async def test_large_output_yields_to_event_loop(operation, monkeypatch):
     meta = {'name': '猫".png', 'mime_type': 'image/png', 'size': len(data)}
     url = 'data:image/png;base64,' + base64.b64encode(data).decode('ascii')
     outputs = output_files.RunOutputs('run', exported={'item': {**meta, 'type': 'Image', 'artifact_id': 'x'}})
-    query = SimpleNamespace(_run_outputs=outputs, _execution_context=_CONTEXT)
+    query = SimpleNamespace(_execution_context=_CONTEXT, _box_run=BoxRunContext(outputs=outputs))
     source = AsyncMock(return_value={'content': data, 'metadata': meta})
     ap = SimpleNamespace(artifact_service=SimpleNamespace(read_run_output=source))
 
@@ -860,3 +931,275 @@ async def test_large_output_yields_to_event_loop(operation, monkeypatch):
         assert result == {'contents': expected}
         assert outputs.read_content_bytes == size
     assert heartbeat.is_set()
+
+
+@pytest.mark.asyncio
+async def test_stale_selection_cannot_change_new_run_or_allocate_resources():
+    api = service()
+    query = SimpleNamespace()
+
+    async def replace_run(context):
+        query._box_run = BoxRunContext()
+        run_context(query).backend = 'docker'
+        run_context(query).limits = {'revision': 'new'}
+        run_context(query).e2b_config = {}
+        return {'backend': 'e2b', 'limits': {'revision': 'old'}, 'e2b': {'revision': 'old'}}
+
+    api.box.resolve_workspace_selection.side_effect = replace_run
+    with pytest.raises(BoxValidationError, match='ended'):
+        await api.acquire('ws', {'reuse_key': 'demo'}, query)
+    assert run_context(query).limits == {'revision': 'new'}
+    assert run_context(query).e2b_config == {}
+    api.box.create_session.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_acquisition_already_closed_does_not_reinstall_empty_receipts():
+    api = service()
+    query = SimpleNamespace()
+    run_context(query).close()
+    receipts = run_context(query).receipts
+    with pytest.raises(BoxValidationError, match='ended'):
+        await api.acquire('ws', {'reuse_key': 'demo'}, query)
+    assert run_context(query).receipts is receipts and not receipts
+    api.box.resolve_workspace_selection.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_queued_acquire_uses_the_confirmed_managed_generation():
+    from langbot.pkg.box.managed_turn import ManagedBoxTurn
+
+    api = service()
+    api.box.managed_admission_required = True
+    query = SimpleNamespace(_box_run=BoxRunContext(managed_turn=ManagedBoxTurn('run', _CONTEXT)))
+    started, proceed = asyncio.Event(), asyncio.Event()
+    create = api.box.create_session.side_effect
+
+    async def delayed(context, spec, **kwargs):
+        started.set()
+        await proceed.wait()
+        return await create(context, spec, **kwargs)
+
+    api.box.create_session.side_effect = delayed
+
+    async def acquire():
+        return await api.acquire('ws', {'reuse_key': 'global'}, query)
+
+    first = asyncio.create_task(acquire())
+    await asyncio.wait_for(started.wait(), 2)
+    second = asyncio.create_task(acquire())
+    await asyncio.sleep(0)
+    proceed.set()
+    assert await first == await second
+    assert api.box.create_session.await_args.args[1].get('expected_session_generation') == 'gen-global'
+    await run_context(query).managed_turn.finish(api.box.client)
+
+
+@pytest.mark.asyncio
+async def test_open_serializes_binding_and_rejects_a_losing_key_before_allocation():
+    api = service()
+    query = SimpleNamespace()
+    state = BoxRunContext.start(query, 'run', _CONTEXT, {'_sandbox_backend': 'docker'})
+    entered, proceed = asyncio.Event(), asyncio.Event()
+    create = api.box.create_session.side_effect
+
+    async def delayed(*args, **kwargs):
+        entered.set()
+        await proceed.wait()
+        return await create(*args, **kwargs)
+
+    api.box.create_session.side_effect = delayed
+    first = asyncio.create_task(api.open(_CONTEXT, query, 'run', {'reuse_key': 'first'}))
+    await asyncio.wait_for(entered.wait(), timeout=3)
+    second = asyncio.create_task(api.open(_CONTEXT, query, 'run', {'reuse_key': 'second'}))
+    explicit = asyncio.create_task(api.bind(_CONTEXT, query, 'run', 'somewhere-else'))
+    await asyncio.sleep(0)
+    assert not second.done() and not explicit.done()
+    proceed.set()
+    result = await first
+    for losing in (second, explicit):
+        with pytest.raises(BoxValidationError, match='cannot change'):
+            await losing
+    assert await api.open(_CONTEXT, query, 'run', {'reuse_key': 'first'}) == result
+    assert state.receipts[result['box_id']] is state.binding.handle
+    assert state.outputs is state.binding.outputs
+    api.box.create_session.assert_awaited_once()
+    api.box.client.get_session.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_closed_open_cannot_obtain_the_reused_query_binding():
+    api = service()
+    query = SimpleNamespace()
+    old = BoxRunContext.start(query, 'old', _CONTEXT, {})
+    pending = asyncio.Event()
+    release = asyncio.Event()
+    get_session = api.box.client.get_session.side_effect
+
+    async def delayed(sid, **kwargs):
+        pending.set()
+        await release.wait()
+        return get_session(sid, **kwargs)
+
+    api.box.client.get_session.side_effect = delayed
+    task = asyncio.create_task(api.open(_CONTEXT, query, 'old', {'reuse_key': 'key'}))
+    await asyncio.wait_for(pending.wait(), timeout=3)
+    old.close()
+    with pytest.raises(BoxValidationError, match='active'):
+        BoxRunContext.start(query, 'new', _CONTEXT, {})
+    old.release()
+    new = BoxRunContext.start(query, 'new', _CONTEXT, {})
+    release.set()
+    with pytest.raises(BoxValidationError, match='ended'):
+        await task
+    assert new.binding is None and not new.receipts and new.outputs is None
+    assert old.binding is None and not old.receipts
+    with pytest.raises(BoxValidationError, match='ended'):
+        await api.open(_CONTEXT, query, 'old', {'reuse_key': 'key'})
+    api.box.create_session.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_open_rejects_replaced_session_between_creation_and_binding():
+    api = service()
+    query = SimpleNamespace()
+    state = BoxRunContext.start(query, 'run', _CONTEXT, {})
+    api.box.client.get_session.side_effect = lambda sid, **kw: {'session_id': sid, 'session_generation': 'replaced'}
+    with pytest.raises(BoxValidationError, match='no longer available'):
+        await api.open(_CONTEXT, query, 'run', {'reuse_key': 'key'})
+    assert state.binding is None and state.outputs is None
+    assert len(state.receipts) == 1
+
+
+@pytest.mark.asyncio
+async def test_run_context_owns_selection_receipts_and_outputs_until_close():
+    import copy
+    from langbot.pkg.box.runner import binding_for
+
+    api = service()
+    query = SimpleNamespace(_execution_context=_CONTEXT)
+    state = BoxRunContext.start(query, 'first', _CONTEXT, {'_sandbox_backend': 'docker'})
+    await api.open(_CONTEXT, query, 'first', {'reuse_key': 'shared'})
+    child = copy.copy(query)
+    assert run_context(child) is state and binding_for(child) is state.binding
+    assert set(vars(query)) == {'_execution_context', '_box_run'}
+    with pytest.raises(BoxValidationError, match='active'):
+        BoxRunContext.start(query, 'second', _CONTEXT, {})
+    state.close()
+    assert state.outputs.closed and state.binding.closing
+    with pytest.raises(BoxValidationError, match='ended'):
+        binding_for(child)
+    state.release()
+    next_run = BoxRunContext.start(query, 'second', _CONTEXT, {})
+    assert run_context(child) is state and run_context(query) is next_run
+    assert not state.receipts and not next_run.receipts
+    assert state.outputs is None and state.binding is None and state.e2b_config is None
+    assert next_run.binding is None and next_run.backend is None and not next_run.closing
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('request_name', ['sessions', 'status'])
+async def test_discovery_cannot_follow_reusable_query(request_name):
+    api = service()
+    query = SimpleNamespace(_execution_context=_CONTEXT)
+    original = BoxRunContext.start(query, 'old', _CONTEXT, {'_sandbox_scope': 'scheduled-' + 'a' * 64})
+
+    async def replace_query(*args, **kwargs):
+        original.release()
+        BoxRunContext.start(query, 'new', _CONTEXT, {})
+        if request_name == 'status':
+            return {'available': True}
+        return [{'session_id': 'runner-unrelated', 'session_generation': 'g2'}]
+
+    api.box.client.get_sessions = AsyncMock(side_effect=replace_query)
+    api.box.get_status = AsyncMock(side_effect=replace_query)
+    with pytest.raises(BoxValidationError):
+        await getattr(api, request_name)(_CONTEXT, query)
+    assert run_context(query).run_id == 'new'
+
+
+@pytest.mark.asyncio
+async def test_queued_export_cannot_follow_reusable_query():
+    api = service()
+    query = SimpleNamespace(_execution_context=_CONTEXT)
+    previous = BoxRunContext.start(query, 'old', _CONTEXT, {})
+    previous.binding = make_binding('old', 'box-a', {}, 'old')
+    api.box.collect_selected_files = AsyncMock(side_effect=BoxValidationError('should not be called'))
+    async with previous.binding.lock:
+        task = asyncio.create_task(api.export_files(query, ['/workspace/report']))
+        await asyncio.sleep(0)
+        previous.release()
+        current = BoxRunContext.start(query, 'new', _CONTEXT, {})
+        current.binding = make_binding('new', 'box-b', {}, 'new')
+    with pytest.raises(BoxValidationError):
+        await task
+    api.box.collect_selected_files.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('operation', ['read', 'message'])
+async def test_late_old_output_is_not_returned_after_close(operation):
+    api = service()
+    query = SimpleNamespace(_execution_context=_CONTEXT)
+    previous = BoxRunContext.start(query, 'old', _CONTEXT, {})
+    files = output_files.outputs_for(query, run_id='old', create=True)
+    files.exported['out'] = {'artifact_id': 'asset', 'name': 'report.txt', 'type': 'File'}
+
+    async def delayed(context, key):
+        assert context.trigger_principal.run_id == 'old'
+        previous.release()
+        BoxRunContext.start(query, 'new', _CONTEXT, {})
+        return {'content': b'old output', 'metadata': {'name': 'report.txt', 'mime_type': 'text/plain'}}
+
+    api.box.ap.artifact_service = SimpleNamespace(read_run_output=delayed)
+    with pytest.raises(BoxValidationError):
+        if operation == 'read':
+            await api.read_file(query, 'out')
+        else:
+            await exported_message(api.box.ap, query, ['out'])
+    assert not files.read_content_bytes
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('operation', ['read', 'commit'])
+async def test_queued_old_output_does_not_operate_on_the_next_run(operation):
+    api = service()
+    storage = api.box.ap.artifact_service = SimpleNamespace(
+        read_run_output=AsyncMock(side_effect=BoxValidationError('unexpected read')),
+        commit_run_outputs=AsyncMock(side_effect=BoxValidationError('unexpected commit')),
+    )
+    query = SimpleNamespace(_execution_context=_CONTEXT)
+    previous = BoxRunContext.start(query, 'old', _CONTEXT, {})
+    outputs = output_files.outputs_for(query, run_id='old', create=True)
+    # A queued action must not be allowed to use a future registry's file IDs.
+    async with outputs.lock:
+        request = api.read_file(query, 'future') if operation == 'read' else api.commit_files(query, ['future'])
+        pending = asyncio.create_task(request)
+        await asyncio.sleep(0)
+        previous.release()
+        BoxRunContext.start(query, 'new', _CONTEXT, {})
+        replacement = output_files.outputs_for(query, run_id='new', create=True)
+        replacement.exported['future'] = {'artifact_id': 'new-artifact'}
+    with pytest.raises(BoxValidationError):
+        await pending
+    storage.read_run_output.assert_not_awaited()
+    storage.commit_run_outputs.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('network', ['off', 'on'])
+async def test_managed_box_discovery_only_lists_sessions_the_runner_can_bind(network):
+    api = service()
+    api.box.managed_admission_required = True
+    sessions = [
+        {'session_id': name, 'backend_name': 'opensandbox', 'network': mode, 'session_generation': 'one'}
+        for name, mode in (('assistant', network), ('runner-public', 'on'), ('global', 'off'))
+    ]
+    api.box.client.get_sessions = AsyncMock(return_value=sessions)
+    api.box.client.get_session.side_effect = lambda sid, **kw: next(s for s in sessions if s['session_id'] == sid)
+    query = SimpleNamespace(_execution_context=_CONTEXT)
+    for sid in ('assistant', 'runner-public'):
+        with pytest.raises(BoxValidationError, match='Box not found'):
+            await api.bind(_CONTEXT, query, 'run', sid)
+    assert [item['session_id'] for item in await api.sessions(_CONTEXT, query)] == ['global']
+    assert [item['session_id'] for item in await api.sessions(_CONTEXT)] == ['global']

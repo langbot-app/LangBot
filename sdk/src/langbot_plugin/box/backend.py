@@ -16,7 +16,7 @@ import shlex
 import shutil
 import uuid
 import tempfile
-from typing import Generic, TypeVar
+from typing import TYPE_CHECKING, Generic, TypeVar
 
 from ..artifact import materialize_tree
 from ..runtime import bounded_executor
@@ -26,6 +26,7 @@ from .async_utils import (
     await_shielded_background_detach,
 )
 from .errors import BoxError, BoxValidationError
+from .execution import EnvironmentSpec, ExecutionRequest
 from .models import (
     ARTIFACT_MOUNT_ROOT,
     BoxExecutionResult,
@@ -34,10 +35,15 @@ from .models import (
     BoxNetworkMode,
     BoxSessionInfo,
     BoxSpec,
+    E2BConnectionConfig,
 )
 from .security import validate_sandbox_security
 from .start_recovery import FailedStartAttempt, StartProbeResult
 from .workspace_storage import DurableWorkspace
+
+if TYPE_CHECKING:
+    from .file_operations import FileRequest
+    from .usage import SessionMeter
 
 # Hard cap on raw subprocess output to prevent unbounded memory usage.
 # Container timeout already bounds duration, but fast commands can still
@@ -56,6 +62,37 @@ class _CommandResult:
     timed_out: bool = False
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class ManagedLifecycle:
+    """Provider semantics only. The Runtime owns transitions and reservations."""
+
+    retains_units: bool = False
+    uses_file_pool: bool = False
+    retire_on_uncertain: bool = False
+    replace_on_network_change: bool = False
+    require_running_before_pause: bool = False
+    supports_public_assistant: bool = False
+
+    def reserved_units(self, spec: BoxSpec) -> int:
+        from .admission_queue import platform_units
+
+        return platform_units(spec) if self.retains_units else 0
+
+    async def pause(self, backend, session: BoxSessionInfo, *, retain_sec: int) -> None:
+        # BYO providers own their lease and do not accept a retention override.
+        if self.retains_units:
+            await backend.pause_managed_session(session, retain_sec=retain_sec)
+        else:
+            await backend.pause_managed_session(session)
+
+
+def managed_lifecycle_for(name: str | None) -> ManagedLifecycle:
+    """Admission may run before the selected backend is available."""
+    from .provider_registry import profile_for
+
+    return profile_for(name).lifecycle
+
+
 class BaseSandboxBackend(abc.ABC):
     name: str
     instance_id: str = ""
@@ -66,6 +103,7 @@ class BaseSandboxBackend(abc.ABC):
     scoped = False
     check_quota_after_timeout = True
     supports_artifact_cache_mount: bool = False
+    artifact_cache_parent: str | None = None
     handles_workspace_quota_natively: bool = False
     uses_host_windows_cleanup: bool = False
     reports_host_shell: bool = False
@@ -76,7 +114,7 @@ class BaseSandboxBackend(abc.ABC):
     requires_connection_config_match_on_reuse: bool = False
     supports_platform_allocation: bool = False
     uses_remote_workspace: bool = False
-    supports_hard_resource_limits: bool = False
+    connection_config: E2BConnectionConfig | None = None
 
     # A backend must declare the checks it can attest before accepting grants.
     strict_readiness_checks: tuple[str, ...] = ()
@@ -85,11 +123,22 @@ class BaseSandboxBackend(abc.ABC):
     def __init__(self, logger: logging.Logger):
         self.logger = logger
 
+    def validate_config(self, config: dict) -> None:
+        """Reject invalid settings before any provider applies an INIT update."""
+
     def configure(self, config: dict) -> None:
         """Apply backend-specific settings, if any."""
 
     def durable_owner_namespace(self) -> str:
         return self.name
+
+    @property
+    def managed_lifecycle(self) -> ManagedLifecycle:
+        return managed_lifecycle_for(self.name)
+
+    def durable_owner_account(self) -> tuple[str | None, str | None]:
+        """Service and account disambiguate remote volumes sharing a namespace."""
+        return None, None
 
     @property
     def supports_managed_processes(self) -> bool:
@@ -121,6 +170,10 @@ class BaseSandboxBackend(abc.ABC):
         return self
 
     @property
+    def supports_hard_resource_limits(self) -> bool:
+        return False
+
+    @property
     def resource_limits(self) -> dict[str, bool]:
         """Report only controls this backend can enforce on the execution host."""
         return {}
@@ -136,6 +189,40 @@ class BaseSandboxBackend(abc.ABC):
     def session_spec(self, spec: BoxSpec) -> BoxSpec:
         """Normalize the requested mounts consistently for startup and reuse."""
         return spec
+
+    def reuse_environment(
+        self, spec: BoxSpec, session: BoxSessionInfo
+    ) -> EnvironmentSpec:
+        """Use the provider's resolved image and the Runtime-owned directory."""
+        return EnvironmentSpec.from_spec(
+            self.session_spec(spec), session=session, image=self.resolve_image(spec)
+        )
+
+    def connection_matches(self, spec: BoxSpec) -> bool:
+        return self.connection_config == spec.e2b_config
+
+    def connection_fingerprint(self) -> str | None:
+        if self.connection_config is None:
+            return None
+        return hashlib.sha256(
+            json.dumps(
+                self.connection_config.model_dump(mode="json"), sort_keys=True
+            ).encode()
+        ).hexdigest()
+
+    def allocation_changed(
+        self, spec: BoxSpec, session: BoxSessionInfo, meter: SessionMeter | None
+    ) -> bool:
+        """A managed connection or priced allocation cannot change in place."""
+        if not self.requires_connection_config_match_on_reuse and not isinstance(
+            self, MeteredSandboxBackend
+        ):
+            return False
+        return (
+            not self.connection_matches(spec)
+            or session.credential_source != spec.credential_source
+            or (meter is not None and not meter.matches(spec))
+        )
 
     def prepare_session(
         self, spec: BoxSpec, *, default_idle_sec: int, managed_grace_sec: int | None
@@ -162,6 +249,24 @@ class BaseSandboxBackend(abc.ABC):
     @abc.abstractmethod
     async def start_session(self, spec: BoxSpec) -> BoxSessionInfo:
         pass
+
+    async def execute(
+        self, session: BoxSessionInfo, request: ExecutionRequest, spec: BoxSpec
+    ) -> BoxExecutionResult:
+        """Adapt one command to the backend's legacy launch format at the boundary."""
+        return await self.exec(session, request.for_backend(spec, session))
+
+    async def execute_file_operation(
+        self, session: BoxSessionInfo, request: FileRequest, spec: BoxSpec
+    ) -> BoxExecutionResult:
+        """Dispatch typed operations inside the guest unless the provider overrides this."""
+        from .file_operations import build_command
+
+        return await self.execute(
+            session,
+            ExecutionRequest.from_spec(spec, command=build_command(request)),
+            spec,
+        )
 
     @abc.abstractmethod
     async def exec(self, session: BoxSessionInfo, spec: BoxSpec) -> BoxExecutionResult:
@@ -366,7 +471,6 @@ class CLISandboxBackend(BaseSandboxBackend):
         self.command = command
         self.name = backend_name
         self.cpu_limit_enabled = True
-        self.artifact_cache_parent: str | None = None
         self._artifact_roots: dict[str, str] = {}
         self._availability_task: asyncio.Task[bool] | None = None
         self._availability_waiters: dict[asyncio.Task[bool], int] = {}
@@ -1216,8 +1320,9 @@ class CLISandboxBackend(BaseSandboxBackend):
         stdout_task = asyncio.create_task(self._read_stream(process.stdout))
         stderr_task = asyncio.create_task(self._read_stream(process.stderr))
 
-        async def feed_and_wait():
+        async def feed_and_wait() -> int:
             if input_data is not None:
+                assert process.stdin is not None  # Created with PIPE for input_data.
                 try:
                     process.stdin.write(input_data)
                     await process.stdin.drain()
@@ -1225,7 +1330,7 @@ class CLISandboxBackend(BaseSandboxBackend):
                     pass
                 finally:
                     process.stdin.close()
-            await process.wait()
+            return await process.wait()
 
         cleanup_errors: list[str] = []
 
@@ -1269,7 +1374,9 @@ class CLISandboxBackend(BaseSandboxBackend):
         timed_out = False
         try:
             try:
-                await asyncio.wait_for(feed_and_wait(), timeout=timeout_sec)
+                return_code = await asyncio.wait_for(
+                    feed_and_wait(), timeout=timeout_sec
+                )
             except asyncio.TimeoutError:
                 timed_out = True
                 await abort(cancelled=False)
@@ -1319,13 +1426,13 @@ class CLISandboxBackend(BaseSandboxBackend):
         stdout = self._clip_captured_bytes(stdout_bytes, stdout_total)
         stderr = self._clip_captured_bytes(stderr_bytes, stderr_total)
 
-        if check and process.returncode != 0:
+        if check and return_code != 0:
             raise BoxError(
                 self._format_cli_error(stderr or stdout or "unknown backend error")
             )
 
         return _CommandResult(
-            return_code=process.returncode,
+            return_code=return_code,
             stdout=stdout,
             stderr=stderr,
             timed_out=False,
@@ -1357,6 +1464,61 @@ class DockerBackend(CLISandboxBackend):
 
     def __init__(self, logger: logging.Logger):
         super().__init__(logger=logger, command="docker", backend_name="docker")
+
+    async def execute_file_operation(
+        self, session: BoxSessionInfo, request: FileRequest, spec: BoxSpec
+    ) -> BoxExecutionResult:
+        from .file_operations import guest_source, worker_input
+
+        await self._prepare_artifacts(session.backend_session_id, spec)
+        start = dt.datetime.now(dt.timezone.utc)
+        # Use a fixed worker. Sending the request over stdin avoids a second
+        # argv limit inside the container and keeps file contents out of argv.
+        result = await self._run_command(
+            [
+                self.command,
+                "exec",
+                "-i",
+                session.backend_session_id,
+                "python3",
+                "-I",
+                "-S",
+                "-c",
+                guest_source(),
+            ],
+            timeout_sec=spec.timeout_sec,
+            check=False,
+            input_data=worker_input(request),
+            timeout_session=session,
+        )
+        stderr = result.stderr
+        if result.timed_out:
+            stderr = (
+                stderr or f"File operation timed out after {spec.timeout_sec} seconds."
+            )
+        elif (
+            result.return_code
+            and "python3" in (stderr or result.stdout)
+            and (
+                "not found" in (stderr or result.stdout)
+                or "no such file" in (stderr or result.stdout).lower()
+            )
+        ):
+            reason = "Python 3 interpreter not found in Box (python3 required for native file tools)"
+            stderr = f"{reason}\n{stderr}" if stderr else reason
+        return BoxExecutionResult(
+            session_id=session.session_id,
+            backend_name=self.name,
+            status=BoxExecutionStatus.TIMED_OUT
+            if result.timed_out
+            else BoxExecutionStatus.COMPLETED,
+            exit_code=None if result.timed_out else result.return_code,
+            stdout=result.stdout,
+            stderr=stderr,
+            duration_ms=int(
+                (dt.datetime.now(dt.timezone.utc) - start).total_seconds() * 1000
+            ),
+        )
 
     async def _probe_availability(self) -> bool:
         # Docker info starts installed CLI plugins to collect their metadata.

@@ -28,16 +28,18 @@ def read_writer(stamp: Path) -> str:
         pass
     # Publish a complete identity in one step. An interrupted first request
     # must never leave an empty owner marker that prevents every future retry.
-    with tempfile.NamedTemporaryFile(
-        mode="w", dir=stamp.parent, prefix=".checkpoint-id-"
-    ) as tmp:
-        tmp.write(uuid.uuid4().hex)
-        tmp.flush()
-        os.fsync(tmp.fileno())
+    fd, tmp_name = tempfile.mkstemp(dir=stamp.parent, prefix=".checkpoint-id-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as tmp:
+            tmp.write(uuid.uuid4().hex)
+            tmp.flush()
+            os.fsync(tmp.fileno())
         try:
-            os.link(tmp.name, stamp)
+            os.link(tmp_name, stamp)
         except FileExistsError:
             pass
+    finally:
+        Path(tmp_name).unlink(missing_ok=True)
     return stamp.read_text()
 
 

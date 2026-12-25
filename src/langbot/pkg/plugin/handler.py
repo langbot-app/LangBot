@@ -1530,7 +1530,11 @@ class RuntimeConnectionHandler(handler.Handler):
             return handler.ActionResponse.success(
                 data={
                     'version': constants.semantic_version,
-                    'api_features': ['llm.reasoning_level', 'llm.count_tokens_with_suffix', 'llm.history_budget'],
+                    'api_features': [
+                        'llm.reasoning_level',
+                        'llm.count_tokens_with_suffix',
+                        'llm.history_budget',
+                    ],
                 },
             )
 
@@ -1586,14 +1590,16 @@ class RuntimeConnectionHandler(handler.Handler):
             try:
                 if data.get('file_ids') is not None:
                     from ..agent.runner.output_files import authorize_output_delivery
-                    from ..box.runner import exported_message, outputs_for, mark_exported_files
+                    from ..box.runner import exported_message, outputs_for
 
                     query = _resolve_action_query({}, session, self.ap, action_context)
-                    output_lock = outputs_for(query, run_id=data['run_id']).lock
+                    outputs = outputs_for(query, run_id=data['run_id'])
+                    output_lock = outputs.lock
                     await output_lock.acquire()
                     output_lock_acquired = True
+                    outputs.require_current(query)
                     files = await exported_message(self.ap, query, data['file_ids'])
-                    before_delivery = partial(authorize_output_delivery, self.ap, query)
+                    before_delivery = partial(authorize_output_delivery, self.ap, query, outputs)
                     data = {**data, 'params': {**(data.get('params') or {}), 'message': files.model_dump(mode='json')}}
                 tool_name, parameters, message = resolve_platform_api_call(
                     session, data.get('bot_uuid'), data['action'], data.get('params') or {}, data.get('context_tool')
@@ -1616,7 +1622,9 @@ class RuntimeConnectionHandler(handler.Handler):
                     **({'before_delivery': before_delivery} if before_delivery is not None else {}),
                 )
                 if data.get('file_ids') is not None:
-                    mark_exported_files(query, data['file_ids'])
+                    # Delivery already succeeded. Record it on the registry that supplied the bytes,
+                    # even if finalization stopped waiting for this action during the send.
+                    outputs.submitted.update(data['file_ids'])
                 return handler.ActionResponse.success(data={'result': _serialize_plugin_api_result(result)})
             except (ValueError, KeyError, TypeError) as exc:
                 return handler.ActionResponse.error(message=str(exc))

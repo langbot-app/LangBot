@@ -32,6 +32,85 @@ def test_shell_selection(monkeypatch, tmp_path):
     assert select() == (str(bash), "git-bash")
 
 
+def test_shell_selection_skips_windowsapps_wsl_stub(monkeypatch, tmp_path):
+    monkeypatch.setattr(host_backend, "_WINDOWS", True)
+    monkeypatch.setenv("ProgramFiles", str(tmp_path))
+    monkeypatch.delenv("LOCALAPPDATA", raising=False)
+    windowsapps_bash = r"C:\Users\demo\AppData\Local\Microsoft\WindowsApps\bash.exe"
+    monkeypatch.setattr(
+        shutil,
+        "which",
+        lambda name: windowsapps_bash
+        if name == "bash.exe"
+        else ("powershell.exe" if name == "powershell.exe" else None),
+    )
+    select = host_backend.HostProcessBackend._select_shell
+    assert select() == ("powershell.exe", "powershell")
+    bash = tmp_path / "Git/bin/bash.exe"
+    bash.parent.mkdir(parents=True)
+    bash.touch()
+    assert select() == (str(bash), "git-bash")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="requires Windows host and junctions")
+@pytest.mark.asyncio
+async def test_windows_file_ops_junction_reserved_and_grep_timeout(tmp_path):
+    from langbot_plugin.box.file_operations import parse_request
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    target_dir = ws / "target_dir"
+    target_dir.mkdir()
+    (target_dir / "inner.txt").write_text("secret", encoding="utf-8")
+    junction = ws / "junc_internal"
+    subprocess.run(
+        ["cmd", "/c", "mklink", "/J", str(junction), str(target_dir)], check=True
+    )
+    (ws / "evil.txt").write_text("a" * 32 + "!", encoding="utf-8")
+
+    backend = host_backend.HostProcessBackend(logging.getLogger(__name__))
+    spec = BoxSpec(
+        session_id="win-fop-guards",
+        host_path=str(ws),
+        cmd="",
+        timeout_sec=30,
+        read_only_rootfs=False,
+    )
+    session = await backend.start_session(spec)
+    try:
+        j_res = await backend.execute_file_operation(
+            session,
+            parse_request({"op": "read", "path": "/workspace/junc_internal/inner.txt"}),
+            spec,
+        )
+        assert j_res.exit_code == 0
+        assert json.loads(j_res.stdout)["ok"] is False
+
+        n_res = await backend.execute_file_operation(
+            session,
+            parse_request({"op": "stat", "path": "/workspace/NUL"}),
+            spec,
+        )
+        assert n_res.exit_code == 0
+        assert json.loads(n_res.stdout)["ok"] is False
+
+        g_res = await backend.execute_file_operation(
+            session,
+            parse_request(
+                {"op": "grep", "path": "/workspace/evil.txt", "pattern": "(a+)+$"}
+            ),
+            spec,
+        )
+        assert g_res.exit_code == 0
+        assert json.loads(g_res.stdout) == {
+            "ok": False,
+            "error": "Regex search timed out",
+        }
+    finally:
+        junction.rmdir()
+        await backend.stop_session(session)
+
+
 @pytest.mark.asyncio
 async def test_runtime_host_shell_and_legacy_retention(tmp_path):
     backend = host_backend.HostProcessBackend(logging.getLogger(__name__))

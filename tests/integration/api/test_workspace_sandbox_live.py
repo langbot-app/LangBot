@@ -18,6 +18,7 @@ import pytest
 from . import test_workspaces
 from tests.unit_tests.box.test_box_service import _make_queue_connection_pair
 from langbot.pkg.api.http.context import ExecutionContext
+from langbot.pkg.box.binding import BoxRunContext, run_context
 from langbot.pkg.box.runner import RunnerBoxService
 from langbot.pkg.box.service import BoxService
 from langbot_plugin.box.backend import DockerBackend
@@ -41,7 +42,7 @@ requires_full_stack = pytest.mark.skipif(not FULL_STACK, reason='requires three 
 
 def _local_workspace(runtime, query) -> Path:
     """Observe only the test generation's local mount. File RPCs serialize behind exec."""
-    binding = query._box_binding
+    binding = run_context(query).binding
     (session,) = [
         item for item in runtime._sessions.values() if item.info.session_generation == binding.session_generation
     ]
@@ -134,9 +135,9 @@ async def test_live_workspace_switch_preserves_running_task(live_workspace_api, 
             query_uuid=run_id,
             variables={},
             _execution_context=context,
-            _sandbox_backend=await box.resolve_workspace_backend(context),
+            _box_run=BoxRunContext(backend=await box.resolve_workspace_backend(context)),
         )
-        image = 'base' if query._sandbox_backend == 'e2b' else DOCKER_IMAGE
+        image = 'base' if run_context(query).backend == 'e2b' else DOCKER_IMAGE
         acquired = await runner.acquire(context, {'reuse_key': 'shared', 'options': {'image': image}}, query)
         await runner.bind(context, query, run_id, acquired['id'])
         return query
@@ -169,8 +170,8 @@ async def test_live_workspace_switch_preserves_running_task(live_workspace_api, 
             )
         )
         if before == 'e2b':
-            sessions = await client.get_sessions(action_context=box._action_context(context))
-            info = next(item for item in sessions if item['session_id'] == old._box_binding.session_id)
+            sessions = await client.get_sessions(action_context=box.action_context(context))
+            info = next(item for item in sessions if item['session_id'] == run_context(old).binding.session_id)
             sandbox = await AsyncSandbox.connect(
                 info['backend_session_id'],
                 headers={'E2b-Sandbox-Id': info['backend_session_id'], 'E2b-Sandbox-Port': '49983'},
@@ -206,10 +207,10 @@ async def test_live_workspace_switch_preserves_running_task(live_workspace_api, 
         await select(after)
         assert not pending.done(), 'Saving the sandbox revision interrupted the old task'
         new = await acquire(f'new-{nonce}')
-        assert old._box_binding.session_id != new._box_binding.session_id
+        assert run_context(old).binding.session_id != run_context(new).binding.session_id
         if before == after == 'e2b':
-            sessions = await client.get_sessions(action_context=box._action_context(context))
-            session_ids = {old._box_binding.session_id, new._box_binding.session_id}
+            sessions = await client.get_sessions(action_context=box.action_context(context))
+            session_ids = {run_context(old).binding.session_id, run_context(new).binding.session_id}
             backend_ids = {item['backend_session_id'] for item in sessions if item['session_id'] in session_ids}
             assert len(backend_ids) == 2, sessions
             active = await AsyncSandbox.list().next_items()
@@ -314,18 +315,16 @@ async def test_live_e2b_concurrent_boxes_create_execute_isolate_and_cleanup(sand
             query_uuid=run_id,
             variables={},
             _execution_context=context,
-            _sandbox_backend=selected['backend'],
-            _sandbox_e2b_config=selected['e2b'],
-            _sandbox_limits=selected['limits'],
+            _box_run=BoxRunContext(backend=selected['backend'], e2b_config=selected['e2b'], limits=selected['limits']),
         )
         acquired = await runner.acquire(context, {'reuse_key': run_id, 'options': {'image': 'base'}}, query)
         await runner.bind(context, query, run_id, acquired['id'])
         return query
 
     queries = await asyncio.gather(*(acquire(str(index)) for index in range(box_count)))
-    session_ids = {query._box_binding.session_id for query in queries}
+    session_ids = {run_context(query).binding.session_id for query in queries}
     assert len(session_ids) == box_count
-    sessions = await client.get_sessions(action_context=box._action_context(context))
+    sessions = await client.get_sessions(action_context=box.action_context(context))
     backend_by_session = {
         item['session_id']: item['backend_session_id'] for item in sessions if item['session_id'] in session_ids
     }
@@ -336,7 +335,7 @@ async def test_live_e2b_concurrent_boxes_create_execute_isolate_and_cleanup(sand
     print('LIVE_E2B_CONCURRENT_CREATED', json.dumps({'count': box_count, 'ids': sorted(backend_ids)}), flush=True)
 
     async def connect(query):
-        sandbox_id = backend_by_session[query._box_binding.session_id]
+        sandbox_id = backend_by_session[run_context(query).binding.session_id]
         return await AsyncSandbox.connect(
             sandbox_id, headers={'E2b-Sandbox-Id': sandbox_id, 'E2b-Sandbox-Port': '49983'}
         )
@@ -390,12 +389,12 @@ print(json.dumps(dict(own={own!r},start=start,end=time.time())))
                 task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
     assert min(item['end'] for item in results) > max(item['start'] for item in results), results
-    await client.delete_session(queries[0]._box_binding.session_id, action_context=box._action_context(context))
+    await client.delete_session(run_context(queries[0]).binding.session_id, action_context=box.action_context(context))
     result = await box.execute_tool({'command': f'cat /tmp/langbot-{nonce}/same-name'}, queries[-1])
     assert result['ok'] and result['stdout'] == str(box_count - 1), result
     for query in queries[1:]:
-        await client.delete_session(query._box_binding.session_id, action_context=box._action_context(context))
-    sessions = await client.get_sessions(action_context=box._action_context(context))
+        await client.delete_session(run_context(query).binding.session_id, action_context=box.action_context(context))
+    sessions = await client.get_sessions(action_context=box.action_context(context))
     assert not session_ids & {item['session_id'] for item in sessions}
     active = await AsyncSandbox.list().next_items()
     assert not backend_ids & {item.sandbox_id for item in active}
@@ -498,9 +497,7 @@ async def test_live_workspace_limits_snapshot_capacity_timeout_and_kernel(sandbo
             query_uuid=name,
             variables={},
             _execution_context=context,
-            _sandbox_backend=selected['backend'],
-            _sandbox_e2b_config=selected['e2b'],
-            _sandbox_limits=selected['limits'],
+            _box_run=BoxRunContext(backend=selected['backend'], e2b_config=selected['e2b'], limits=selected['limits']),
         )
         acquired = await runner.acquire(context, {'reuse_key': name, 'options': {'image': DOCKER_IMAGE}}, query)
         await runner.bind(context, query, name, acquired['id'])
@@ -544,8 +541,8 @@ async def test_live_workspace_limits_snapshot_capacity_timeout_and_kernel(sandbo
         else:
             info = next(
                 item
-                for item in await client.get_sessions(action_context=box._action_context(context))
-                if item['session_id'] == old._box_binding.session_id
+                for item in await client.get_sessions(action_context=box.action_context(context))
+                if item['session_id'] == run_context(old).binding.session_id
             )
             proc = await asyncio.create_subprocess_exec(
                 'docker',
@@ -572,7 +569,7 @@ async def test_live_workspace_limits_snapshot_capacity_timeout_and_kernel(sandbo
         # The old task remains reusable under its original limits until explicitly released.
         again = await box.execute_tool({'command': 'printf old-snapshot'}, old)
         assert again['ok'] and again['stdout'] == 'old-snapshot'
-        await client.delete_session(old._box_binding.session_id, action_context=box._action_context(context))
+        await client.delete_session(run_context(old).binding.session_id, action_context=box.action_context(context))
         fresh = await acquire('new-limits')
         timed = await box.execute_tool({'command': 'sleep 8', 'timeout_sec': 10}, fresh)
         assert timed['status'] == 'timed_out' and timed['duration_ms'] < 6500, timed

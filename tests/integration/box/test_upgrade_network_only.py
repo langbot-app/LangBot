@@ -18,6 +18,7 @@ import shlex
 
 import pytest
 
+from langbot.pkg.box.binding import run_context
 from langbot.pkg.box.runner import RunnerBoxService, binding_for, exported_message
 from langbot.pkg.box.service import BoxService
 from langbot_plugin.api.entities.builtin.platform.message import File, MessageChain
@@ -100,7 +101,7 @@ async def test_upgrade_legacy_config_and_workspace_is_non_destructive_with_timeo
         acquired = await runner.acquire(_CONTEXT, {'reuse_key': 'upgrade-smoke'})
         query = make_query(1)
         object.__setattr__(query, '_execution_context', _CONTEXT)
-        object.__setattr__(query, '_box_binding', None)
+        run_context(query).binding = None
         await runner.bind(_CONTEXT, query, 'upgrade-run-1', acquired['id'])
         await seed_run(app, _CONTEXT, 'upgrade-run-1')
 

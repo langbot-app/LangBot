@@ -26,7 +26,9 @@ from langbot.pkg.agent.runner.platform_tools import (
     resolve_platform_api_call,
 )
 from langbot.pkg.api.http.context import ExecutionContext
-from langbot.pkg.box.runner import RunBoxBinding, exported_message, mark_exported_files, prepare_input_files
+from langbot.pkg.box.binding import BoxRunContext, run_context
+from tests.utils.box import make_binding
+from langbot.pkg.box.runner import exported_message, mark_exported_files, prepare_input_files
 from langbot.pkg.platform.botmgr import RuntimeBot
 from langbot.pkg.platform.sources import http_bot_signing as signing
 from tests.unit_tests.box import test_network_file_transfer as network_tests
@@ -71,13 +73,14 @@ async def test_signed_http_network_file_roundtrip_and_handle_ownership(network_f
             query = build_execution_query(event, [], context)
             object.__setattr__(query, '_execution_context', context)
             prepare_input_files(query, event.input)
-            for field in ('_sandbox_backend', '_sandbox_e2b_config', '_sandbox_limits'):
-                object.__setattr__(query, field, getattr(box.query, field))
+            source_run = run_context(box.query)
+            state = run_context(query)
+            state.backend, state.e2b_config, state.limits = source_run.backend, source_run.e2b_config, source_run.limits
             acquired = await box.runner.acquire(context, box.acquire_request, query)
-            assert acquired['id'] == box.query._box_binding.session_id
+            assert acquired['id'] == run_context(box.query).binding.session_id
             await box.runner.bind(context, query, 'http-delivery-run', acquired['id'])
             await seed_run(box.service.ap, context, 'http-delivery-run')
-            binding = query._box_binding
+            binding = run_context(query).binding
             imported = await box.runner.import_attachments(query, None)
             assert len(imported['items']) == 1
             source = imported['items'][0]
@@ -107,7 +110,7 @@ async def test_signed_http_network_file_roundtrip_and_handle_ownership(network_f
                 async def _box_call(self, rpc_action, **data):
                     # Bridge dispatch only: use production handle and platform authorization.
                     assert rpc_action == PluginToRuntimeAction.CALL_PLATFORM_API
-                    current = self.query._box_binding
+                    current = run_context(self.query).binding
                     async with current.lock:
                         files = await exported_message(box.service.ap, self.query, data['file_ids'])
                         tool, params, rich = resolve_platform_api_call(
@@ -122,8 +125,8 @@ async def test_signed_http_network_file_roundtrip_and_handle_ownership(network_f
                         return {'result': reply}
 
             other_query = copy.copy(query)
-            other_binding = RunBoxBinding('another-run', binding.session_id, binding.spec, 'another-run')
-            object.__setattr__(other_query, '_box_binding', other_binding)
+            other_binding = make_binding('another-run', binding.session_id, binding.spec, 'another-run')
+            object.__setattr__(other_query, '_box_run', BoxRunContext(run_id='another-run', binding=other_binding))
             with pytest.raises(BoxValidationError, match='does not belong'):
                 await FileReplyAPI(other_query).reply_files(file_ids)
             assert not other_binding.submitted and not binding.submitted

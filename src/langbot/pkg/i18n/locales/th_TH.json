@@ -223,6 +223,7 @@
   "The Box binding changed during timeout recovery": "การผูกแซนด์บ็อกซ์เปลี่ยนไประหว่างการกู้คืนหลังหมดเวลา",
   "The Box generation changed during timeout recovery": "เซสชันแซนด์บ็อกซ์ถูกแทนที่ระหว่างการกู้คืนหลังหมดเวลา",
   "The Box generation changed during attachment import": "เซสชันแซนด์บ็อกซ์ถูกแทนที่ระหว่างการนำเข้าไฟล์แนบ",
+  "The Box input could not be restored. Start a new run.": "ไม่สามารถกู้คืนไฟล์อินพุตของแซนด์บ็อกซ์ได้ โปรดเริ่มการทำงานใหม่",
   "Timeout recovery did not return a matching Box successor": "การกู้คืนหลังหมดเวลาไม่ได้ส่งคืนเซสชันแซนด์บ็อกซ์ใหม่ที่ตรงกับเซสชันเดิม",
   "Box Runtime did not confirm the Agent workspace turn": "Box Runtime ไม่ได้ยืนยันสิทธิ์ใช้ไดเรกทอรีทำงานของเอเจนต์ในรอบนี้",
   "The Agent workspace session has been replaced": "เซสชันของไดเรกทอรีทำงานของเอเจนต์ถูกแทนที่แล้ว",

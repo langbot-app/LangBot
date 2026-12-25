@@ -470,3 +470,44 @@ async def test_orphan_cleanup_preserves_own_containers(box_server):
     assert any(s['session_id'] == 'mcp-int-orphan' for s in sessions)
 
     await client.delete_session('mcp-int-orphan')
+
+
+@requires_container
+@requires_socket
+@pytest.mark.asyncio
+async def test_late_stop_and_relay_cannot_reach_restarted_process(box_server):
+    """The Box generation stays the same while an MCP process ID is reused."""
+    from langbot_plugin.box.security import BOX_PROCESS_GENERATION_HEADER, BOX_SESSION_GENERATION_HEADER
+
+    relay, client = box_server
+    await client.init({'backend': 'docker'})
+    name = 'mcp-int-receipt'
+    session = await client.create_session(BoxSpec(session_id=name, image=_TEST_IMAGE))
+    generation = session['session_generation']
+    proc = BoxManagedProcessSpec(command='cat', cwd='/tmp')
+    first = await client.start_managed_process(name, proc, expected_session_generation=generation)
+    second = await client.start_managed_process(name, proc, expected_session_generation=generation)
+    assert first.process_generation and second.process_generation
+    assert first.process_generation != second.process_generation
+    with pytest.raises(BoxManagedProcessNotFoundError):
+        await client.stop_managed_process(
+            name,
+            expected_session_generation=generation,
+            expected_process_generation=first.process_generation,
+        )
+    url = client.get_managed_process_websocket_url(name, relay, action_context=_ACTION_CONTEXT)
+    headers = {**_RELAY_HEADERS, BOX_SESSION_GENERATION_HEADER: generation}
+    async with aiohttp.ClientSession() as http:
+        async with http.get(url, headers={**headers, BOX_PROCESS_GENERATION_HEADER: first.process_generation}) as resp:
+            assert resp.status == 400
+            assert (await resp.json())['error']['code'] == 'BoxManagedProcessNotFoundError'
+        async with http.ws_connect(
+            url, headers={**headers, BOX_PROCESS_GENERATION_HEADER: second.process_generation}
+        ) as ws:
+            await ws.send_str('survivor')
+            assert (await asyncio.wait_for(ws.receive_str(), timeout=5)).strip() == 'survivor'
+    await client.stop_managed_process(
+        name,
+        expected_session_generation=generation,
+        expected_process_generation=second.process_generation,
+    )
