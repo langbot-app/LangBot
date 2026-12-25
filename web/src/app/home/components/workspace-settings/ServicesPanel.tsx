@@ -167,7 +167,7 @@ function SearchServiceGroup({
     <SettingsGroup
       data-testid="workspace-services-search"
       title={t('workspaceServices.search.title')}
-      description={t('workspaceServices.search.description')}
+      hint={t('workspaceServices.search.description')}
     >
       <SettingRow
         labelId="workspace-search-provider-label"
@@ -320,7 +320,7 @@ function RenderServiceGroup({
     <SettingsGroup
       data-testid="workspace-services-render"
       title={t('workspaceServices.render.title')}
-      description={t('workspaceServices.render.description')}
+      hint={t('workspaceServices.render.description')}
     >
       <SettingRow
         labelId="workspace-render-provider-label"

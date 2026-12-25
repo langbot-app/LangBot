@@ -759,6 +759,18 @@ const viVN = {
     close: 'Đóng',
     welcome:
       'Hãy cho tôi biết bạn muốn xây dựng gì. Tôi có thể xem không gian làm việc này, đề xuất cấu hình cho bot, Agent, cơ sở tri thức, Chat và các tài nguyên khác, rồi áp dụng sau khi bạn xác nhận.',
+    externalAgent: {
+      title: 'Dùng Agent khác để quản lý LangBot',
+      hint: 'Dán lời nhắc này vào một Agent có thể truy cập phiên bản đang chạy, như Codex hoặc Claude Code.',
+      intro:
+        'Hãy kết nối với LangBot hiện có của tôi, không triển khai lại. Đọc khóa từ biến môi trường LANGBOT_API_KEY. Không yêu cầu hoặc hiển thị khóa trong cuộc trò chuyện.',
+      mcp: 'Ưu tiên MCP (Streamable HTTP) tại {{mcpEndpoint}}. Gửi khóa qua tiêu đề X-API-Key và gọi get_system_info để kiểm tra kết nối.',
+      cli: 'Nếu không hỗ trợ MCP, hãy xác minh danh tính bằng CLI:',
+      confirm:
+        'Nếu thiếu khóa hoặc không thể kết nối, hãy hướng dẫn tôi thiết lập quyền truy cập. Kiểm tra không gian làm việc và quyền hiện có. Hỏi tôi muốn làm gì và đợi tôi xác nhận trước khi thay đổi.',
+      copy: 'Sao chép lời nhắc',
+      copied: 'Đã sao chép',
+    },
     discover: 'Có những mô hình, cơ sở tri thức và Chat nào khả dụng?',
     build: 'Giúp tôi tạo ứng dụng hỏi đáp dựa trên cơ sở tri thức.',
     toolResult: 'Kết quả thao tác',
@@ -4846,7 +4858,7 @@ const viVN = {
       'Không gian làm việc này được LangBot Cloud lưu trữ.',
     loadFailed: 'Không thể tải thông tin không gian làm việc',
     members: 'Thành viên',
-    you: 'You',
+    you: 'Bạn',
     inviteMember: 'Mời thành viên',
     inviteDescription:
       'Tạo liên kết dùng một lần để thêm người dùng khác vào không gian làm việc này.',
@@ -5433,7 +5445,35 @@ const viVN = {
     boxSessionCreated: 'Đã tạo',
     boxSessionLastUsed: 'Lần cuối sử dụng',
   },
+  supportLangBot: {
+    about: 'Về LangBot',
+    changelog: 'Nhật ký thay đổi',
+    title: 'Ủng hộ LangBot',
+    description:
+      'Cảm ơn bạn đã dùng LangBot. Hãy chọn cách bạn muốn để giúp dự án phát triển.',
+    sponsor: 'Tài trợ cho LangBot',
+    sponsorHint:
+      'Khoản tài trợ giúp chúng tôi có thêm thời gian sửa lỗi, cải thiện tài liệu và phát triển tính năng mới.',
+    afdian: 'Afdian',
+    follow: 'Theo dõi chúng tôi',
+    douyin: 'Douyin',
+    bilibili: 'Bilibili',
+    star: 'Tặng sao trên GitHub',
+    creditsHint: 'Mua tín dụng để gọi các mô hình AI trong LangBot.',
+    buy: 'Mua tín dụng',
+    share: 'Giới thiệu LangBot trên mạng xã hội',
+    post: 'Muốn có trợ lý AI trong nhóm trò chuyện? Hãy thử LangBot. Dự án có mã nguồn mở, dùng được với Discord và Slack, lại có thể tự triển khai.',
+    copy: 'Sao chép bài viết',
+    copied: 'Đã sao chép',
+    copyFailed:
+      'Không thể sao chép. Hãy chọn và sao chép thủ công đoạn văn trên.',
+  },
   settingsDialog: {
+    modelsAndServices: 'Mô hình và dịch vụ',
+    operations: 'Vận hành',
+    selfHosted: 'Tự lưu trữ',
+    defaultTimezone: 'Mặc định UTC',
+    details: 'Chi tiết',
     title: 'Cài đặt',
     nav: {
       services: 'Dịch vụ',

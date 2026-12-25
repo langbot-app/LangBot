@@ -769,6 +769,18 @@ const jaJP = {
     close: '閉じる',
     welcome:
       '作りたいアプリを教えてください。現在のワークスペースを確認し、ボット、Agent、ナレッジベース、チャットなどの設定を提案し、承認後に適用します。',
+    externalAgent: {
+      title: '他のエージェントから LangBot を操作',
+      hint: 'このインスタンスに接続できる Codex や Claude Code などにプロンプトを貼り付けます。',
+      intro:
+        '既存の LangBot に接続してください。再デプロイは不要です。環境変数 LANGBOT_API_KEY からキーを読み取り、チャットでキーを求めたり表示したりしないでください。',
+      mcp: 'まず MCP（Streamable HTTP）で {{mcpEndpoint}} に接続し、X-API-Key ヘッダーにキーを設定して get_system_info で接続を確認してください。',
+      cli: 'MCP に未対応の場合は CLI で認証を確認してください。',
+      confirm:
+        '接続できない場合やキーがない場合は、設定方法を教えてください。接続後にワークスペースと権限を確認し、私の希望を聞いて、承認を得てから変更してください。',
+      copy: 'プロンプトをコピー',
+      copied: 'コピーしました',
+    },
     discover: '利用できるモデル、ナレッジベース、チャットは？',
     build: 'ナレッジベースを使う質問応答アプリを作りたい。',
     toolResult: '操作結果',
@@ -5477,7 +5489,35 @@ const jaJP = {
     boxSessionCreated: '作成日時',
     boxSessionLastUsed: '最終使用',
   },
+  supportLangBot: {
+    about: 'LangBot について',
+    changelog: '変更履歴',
+    title: 'LangBot を応援',
+    description:
+      'LangBot をご利用いただきありがとうございます。お好きな方法で応援してください。',
+    sponsor: '開発を支援する',
+    sponsorHint:
+      'ご支援のおかげで、不具合の修正やドキュメントの改善、新機能の開発により多くの時間を使えます。',
+    afdian: 'Afdian',
+    follow: '公式アカウントをフォロー',
+    douyin: 'Douyin',
+    bilibili: 'Bilibili',
+    star: 'リポジトリにスターを付ける',
+    creditsHint: 'クレジットを購入して LangBot で AI モデルを利用できます。',
+    buy: 'クレジット購入',
+    share: 'SNS で紹介する',
+    post: 'グループチャットに AI アシスタントを加えるなら、オープンソースの LangBot。Discord や Slack に対応し、セルフホストもできます。',
+    copy: '投稿文をコピー',
+    copied: 'コピーしました',
+    copyFailed:
+      'コピーできませんでした。上の文章を選択してコピーしてください。',
+  },
   settingsDialog: {
+    modelsAndServices: 'モデルとサービス',
+    operations: '運用管理',
+    selfHosted: 'セルフホスト',
+    defaultTimezone: '既定は UTC',
+    details: '詳細',
     title: '設定',
     nav: {
       services: 'サービス',

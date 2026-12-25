@@ -22,3 +22,19 @@ export function getBackendBaseUrl(): string {
     window.location.origin,
   );
 }
+
+// Keep the assistant's connection prompt in sync with API Integration.
+export function getIntegrationEndpoints() {
+  const origin =
+    typeof window === 'undefined'
+      ? 'http://localhost:5300'
+      : window.location.origin;
+  const base = new URL(
+    typeof window === 'undefined' ? origin : getBackendBaseUrl(),
+  );
+  // Omit credentials, query parameters and fragments from copyable URLs.
+  return {
+    cliEndpoint: base.origin + base.pathname.replace(/\/+$/, ''),
+    mcpEndpoint: origin + '/mcp',
+  };
+}

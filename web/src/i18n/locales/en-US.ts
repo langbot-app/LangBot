@@ -760,6 +760,18 @@ const enUS = {
     close: 'Close',
     welcome:
       'Tell me what you want to build. I can inspect this Workspace and propose configurations for bots, Agents, knowledge bases, Chats and more, then apply them after your confirmation.',
+    externalAgent: {
+      title: 'Let another agent manage LangBot',
+      hint: 'Paste this prompt into an agent that can reach this instance, such as Codex or Claude Code.',
+      intro:
+        'Connect to my existing LangBot instance without redeploying it. Read the key from the LANGBOT_API_KEY environment variable. Never request or display it in chat.',
+      mcp: 'Prefer MCP (Streamable HTTP) at {{mcpEndpoint}}. Send the key in the X-API-Key header and call get_system_info to verify the connection.',
+      cli: 'If MCP is unsupported, verify your identity with the CLI:',
+      confirm:
+        'If the key is missing or the instance is unreachable, explain how to set up access. Once connected, verify the workspace and permissions. Ask what I want to do and wait for my confirmation before making changes.',
+      copy: 'Copy prompt',
+      copied: 'Copied',
+    },
     discover: 'What models, knowledge bases and Chats are available?',
     build: 'Help me create a knowledge-base question-answering application.',
     toolResult: 'Operation result',
@@ -5450,7 +5462,34 @@ const enUS = {
     boxSessionCreated: 'Created',
     boxSessionLastUsed: 'Last used',
   },
+  supportLangBot: {
+    about: 'About LangBot',
+    changelog: 'Changelog',
+    title: 'Support LangBot',
+    description:
+      'Thanks for using LangBot. Here are a few ways you can help the project grow.',
+    sponsor: 'Sponsor LangBot',
+    sponsorHint:
+      'Your sponsorship gives us more time to fix bugs, improve the docs and build new features.',
+    afdian: 'Afdian',
+    follow: 'Follow us',
+    douyin: 'Douyin',
+    bilibili: 'Bilibili',
+    star: 'Star the repository',
+    creditsHint: 'Buy credits to call AI models in LangBot.',
+    buy: 'Buy credits',
+    share: 'Give us a shout-out on social media',
+    post: 'Want an AI assistant in your group chat? Try LangBot. It’s open source, works with Discord and Slack, and you can host it yourself.',
+    copy: 'Copy post',
+    copied: 'Copied',
+    copyFailed: 'Couldn’t copy. Select the text above and copy it manually.',
+  },
   settingsDialog: {
+    modelsAndServices: 'Models & services',
+    operations: 'Operations',
+    selfHosted: 'Self-hosted',
+    defaultTimezone: 'Default UTC',
+    details: 'Details',
     title: 'Settings',
     nav: {
       services: 'Services',

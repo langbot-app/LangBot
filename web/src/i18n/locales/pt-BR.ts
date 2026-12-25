@@ -783,6 +783,18 @@ const ptBR = {
     close: 'Fechar',
     welcome:
       'Diga o que você quer criar. Posso inspecionar este espaço de trabalho e propor configurações para bots, Agentes, bases de conhecimento, Chats e muito mais, e aplicá-las após sua confirmação.',
+    externalAgent: {
+      title: 'Gerenciar o LangBot com outro agente',
+      hint: 'Cole este prompt em um agente com acesso a esta instância, como o Codex ou o Claude Code.',
+      intro:
+        'Conecte-se à minha instância existente do LangBot sem fazer uma nova implantação. Leia a chave da variável de ambiente LANGBOT_API_KEY. Não peça nem exiba a chave no chat.',
+      mcp: 'Prefira MCP (Streamable HTTP) em {{mcpEndpoint}}. Envie a chave no cabeçalho X-API-Key e verifique a conexão com get_system_info.',
+      cli: 'Se não houver suporte a MCP, verifique a identidade pela CLI:',
+      confirm:
+        'Se faltar a chave ou a conexão falhar, explique como configurar o acesso. Confirme o espaço de trabalho e as permissões. Pergunte o que quero fazer e aguarde minha confirmação antes de alterar algo.',
+      copy: 'Copiar prompt',
+      copied: 'Copiado',
+    },
     discover: 'Quais modelos, bases de conhecimento e Chats estão disponíveis?',
     build:
       'Ajude-me a criar um aplicativo de perguntas e respostas com base de conhecimento.',
@@ -5561,7 +5573,35 @@ const ptBR = {
     boxSessionCreated: 'Criada',
     boxSessionLastUsed: 'Último uso',
   },
+  supportLangBot: {
+    about: 'Sobre o LangBot',
+    changelog: 'Novidades',
+    title: 'Apoie o LangBot',
+    description:
+      'Obrigado por usar o LangBot. Escolha como quer apoiar o projeto.',
+    sponsor: 'Patrocine o LangBot',
+    sponsorHint:
+      'Seu apoio nos dá mais tempo para corrigir erros, melhorar a documentação e desenvolver novos recursos.',
+    afdian: 'Afdian',
+    follow: 'Siga a gente',
+    douyin: 'Douyin',
+    bilibili: 'Bilibili',
+    star: 'Dê uma estrela no GitHub',
+    creditsHint: 'Compre créditos para usar modelos de IA no LangBot.',
+    buy: 'Comprar créditos',
+    share: 'Indique o LangBot nas redes sociais',
+    post: 'Quer um assistente de IA no seu grupo? Experimente o LangBot. Ele é de código aberto, funciona com Discord e Slack e pode rodar no seu servidor.',
+    copy: 'Copiar texto',
+    copied: 'Copiado',
+    copyFailed:
+      'Não foi possível copiar. Selecione o texto acima e copie manualmente.',
+  },
   settingsDialog: {
+    modelsAndServices: 'Modelos e serviços',
+    operations: 'Operações',
+    selfHosted: 'Auto-hospedado',
+    defaultTimezone: 'UTC por padrão',
+    details: 'Detalhes',
     title: 'Configurações',
     nav: {
       services: 'Serviços',
