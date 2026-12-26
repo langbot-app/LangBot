@@ -44,6 +44,7 @@ import {
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import CopyableId from '@/components/CopyableId';
+import SessionComposer from './SessionComposer';
 import { toast } from 'sonner';
 import BotAdminsDialog, {
   useBotAdmins,
@@ -137,6 +138,7 @@ export interface BotSessionMonitorHandle {
 }
 
 interface BotSessionMonitorProps {
+  adapter?: string;
   botId: string;
 }
 
@@ -162,7 +164,7 @@ const localDateBoundaryToISOString = (
 const BotSessionMonitor = forwardRef<
   BotSessionMonitorHandle,
   BotSessionMonitorProps
->(function BotSessionMonitor({ botId }, ref) {
+>(function BotSessionMonitor({ botId, adapter }, ref) {
   const { t } = useTranslation();
   const workspace = useCurrentWorkspace();
   const canReset = workspace?.permissions.includes('resource.manage') ?? false;
@@ -1488,6 +1490,18 @@ const BotSessionMonitor = forwardRef<
                   </button>
                 </div>
               )}
+              {workspace?.permissions.includes('runtime.operate') &&
+                selectedSession && (
+                  <SessionComposer
+                    key={JSON.stringify([botId, selectedSession.session_id])}
+                    botId={botId}
+                    adapter={adapter}
+                    sessionId={selectedSession.session_id}
+                    onSent={() =>
+                      loadMessages(selectedSession.session_id, messagePage)
+                    }
+                  />
+                )}
             </>
           )}
         </div>

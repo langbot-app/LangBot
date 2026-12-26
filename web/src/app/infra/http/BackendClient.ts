@@ -1267,6 +1267,18 @@ export class BackendClient extends BaseHttpClient {
     );
   }
 
+  public sendSessionMessage(
+    botId: string,
+    sessionId: string,
+    text: string,
+  ): Promise<{ sent: boolean }> {
+    return this.post('/api/v1/monitoring/sessions/send-message', {
+      bot_id: botId,
+      session_id: sessionId,
+      text,
+    });
+  }
+
   public resetSessionContext(
     botId: string,
     sessionId: string,

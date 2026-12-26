@@ -2805,6 +2805,10 @@ const enUS = {
     routeDraftAddedPerson:
       'Added a rule for user {{id}} at the top. Choose its pipeline, then save.',
     sessionMonitor: {
+      sendTo: 'Send to {{target}}',
+      sendText: 'Send',
+      sent: 'Sent to {{target}}',
+      sendError: 'Could not send to {{target}}',
       resetContext: 'Reset context',
       resetDescription:
         'New messages will start with an empty context. Monitoring history is kept; files and long-term memory are unchanged. Wait for active tasks to finish before resetting.',

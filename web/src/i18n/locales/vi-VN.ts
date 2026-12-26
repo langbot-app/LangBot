@@ -2797,6 +2797,10 @@ const viVN = {
     routeDraftAddedPerson:
       'Đã thêm quy tắc cho người dùng {{id}} ở đầu danh sách. Chọn pipeline rồi lưu.',
     sessionMonitor: {
+      sendTo: 'Gửi đến {{target}}',
+      sendText: 'Gửi',
+      sent: 'Đã gửi đến {{target}}',
+      sendError: 'Không thể gửi đến {{target}}',
       resetContext: 'Đặt lại ngữ cảnh',
       resetDescription:
         'Tin nhắn mới sẽ bắt đầu với ngữ cảnh trống. Lịch sử giám sát, tệp và bộ nhớ dài hạn được giữ lại. Hãy đợi các tác vụ đang chạy hoàn tất.',

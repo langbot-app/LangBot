@@ -2,11 +2,13 @@ import contextlib
 import datetime
 import json
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from langbot.pkg.api.http.service.bot import BotService
 from langbot.pkg.api.http.service.monitoring import MonitoringService
 from langbot.pkg.agent.runner.context_reset import get_reset_generation
 from langbot.pkg.agent.runner.transcript_store import TranscriptStore
@@ -353,3 +355,34 @@ async def test_reset_conversation_handles_missing_query_session(context_service)
     assert session.using_conversation is None
     assert session._command_model_uuid is None
     assert await get_reset_generation(engine, 'w', 'b', 'person_u2')
+
+
+@pytest.mark.parametrize(
+    ('session_id', 'kind', 'target'),
+    [('person_u', 'person', 'u'), ('GROUP_g_1', 'group', 'g_1'), ('groupmember_3_g_1_u', 'group', 'g_1')],
+)
+async def test_send_session_message(context_service, session_id, kind, target):
+    service, engine = context_service
+    async with engine.begin() as conn:
+        await conn.execute(sa.update(MonitoringSession).values(session_id=session_id))
+    adapter = AsyncMock()
+    service.ap.platform_mgr = SimpleNamespace(get_bot_by_uuid=AsyncMock(return_value=SimpleNamespace(adapter=adapter)))
+    service.ap.bot_service = BotService(service.ap)
+    service.ap.bot_service.get_bot = AsyncMock(return_value={})
+    await service.send_session_message('w', 'b', session_id, 'hello')
+    adapter.send_message.assert_awaited_once()
+    actual_kind, actual_id, chain = adapter.send_message.await_args.args
+    assert (actual_kind, actual_id) == (kind, target)
+    assert len(chain.root) == 1 and chain.root[0].text == 'hello'
+
+
+async def test_send_session_message_rejects_invalid_or_unrelated_sessions(context_service):
+    service, _ = context_service
+    service.ap.bot_service = AsyncMock()
+    for workspace, bot in [('other', 'b'), ('w', 'other')]:
+        with pytest.raises(LookupError):
+            await service.send_session_message(workspace, bot, 'person_u', 'hi')
+    for session_id, text in [('person_u', '  '), ('groupmember_bad', 'hi'), ('unknown_u', 'hi'), ('group_', 'hi')]:
+        with pytest.raises(ValueError):
+            await service.send_session_message('w', 'b', session_id, text)
+    service.ap.bot_service.send_message.assert_not_awaited()

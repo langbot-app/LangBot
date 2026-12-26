@@ -593,6 +593,26 @@ class MonitoringRouterGroup(group.RouterGroup):
             )
 
         @self.route(
+            '/sessions/send-message',
+            methods=['POST'],
+            auth_type=group.AuthType.USER_TOKEN,
+            permission=Permission.RUNTIME_OPERATE,
+        )
+        async def send_session_message(request_context: RequestContext):
+            body = await quart.request.get_json()
+            if not isinstance(body, dict):
+                return self.http_status(400, 'invalid_request', 'Expected a JSON object')
+            try:
+                await self.ap.monitoring_service.send_session_message(
+                    request_context, body.get('bot_id'), body.get('session_id'), body.get('text')
+                )
+            except ValueError as exc:
+                return self.http_status(400, 'invalid_request', str(exc))
+            except LookupError as exc:
+                return self.http_status(404, 'resource_not_found', str(exc))
+            return self.success(data={'sent': True})
+
+        @self.route(
             '/sessions/reset-context',
             methods=['POST'],
             auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,

@@ -2863,6 +2863,10 @@ const ptBR = {
     routeDraftAddedPerson:
       'Uma regra para o usuário {{id}} foi adicionada no topo. Escolha o pipeline dela e salve.',
     sessionMonitor: {
+      sendTo: 'Enviar para {{target}}',
+      sendText: 'Enviar',
+      sent: 'Enviado para {{target}}',
+      sendError: 'Falha ao enviar para {{target}}',
       resetContext: 'Redefinir contexto',
       resetDescription:
         'As novas mensagens começarão com um contexto vazio. O histórico de monitoramento é mantido; arquivos e memória de longo prazo não são alterados. Aguarde as tarefas ativas terminarem antes de redefinir.',

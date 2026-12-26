@@ -2664,17 +2664,26 @@ class MonitoringService(ExecutionDetailsMixin):
             total,
         )
 
-    @_workspace_transaction
-    async def reset_session_context(self, context: TenantContext, bot_id: str, session_id: str) -> dict:
-        """Reset model context without deleting monitoring history or other sessions."""
-        from ....agent.runner.context_reset import reset_runner_context
-
-        if not isinstance(bot_id, str) or not bot_id or not isinstance(session_id, str) or not session_id:
-            raise ValueError('bot_id and session_id are required')
+    async def send_session_message(self, context: TenantContext, bot_id: str, session_id: str, text: str) -> None:
+        if not all(isinstance(value, str) and value.strip() for value in (bot_id, session_id, text)):
+            raise ValueError('bot_id, session_id and text are required')
         member = parse_group_member_id(session_id)
-        if session_id.startswith('groupmember_') and member is None:
-            raise ValueError('Invalid group member session ID')
+        if member:
+            target_type, target_id = 'group', member[0]
+        else:
+            prefix, _, target_id = session_id.partition('_')
+            target_type = prefix.lower()
+        if target_type not in ('person', 'group') or not target_id or target_id != target_id.strip():
+            raise ValueError('Invalid session target')
         workspace = require_workspace_uuid(context)
+        async with self.ap.persistence_mgr.tenant_uow(workspace):
+            if not await self._has_session(workspace, bot_id, session_id):
+                raise LookupError('Session not found')
+        await self.ap.bot_service.send_message(
+            context, bot_id, target_type, target_id, [{'type': 'Plain', 'text': text}]
+        )
+
+    async def _has_session(self, workspace: str, bot_id: str, session_id: str) -> bool:
         execute = self.ap.persistence_mgr.execute_async
         source = self._conversation_message_source(workspace, [bot_id])
         exists = (
@@ -2699,6 +2708,21 @@ class MonitoringService(ExecutionDetailsMixin):
                     .limit(1)
                 )
             ).first()
+        return exists is not None
+
+    @_workspace_transaction
+    async def reset_session_context(self, context: TenantContext, bot_id: str, session_id: str) -> dict:
+        """Reset model context without deleting monitoring history or other sessions."""
+        from ....agent.runner.context_reset import reset_runner_context
+
+        if not isinstance(bot_id, str) or not bot_id or not isinstance(session_id, str) or not session_id:
+            raise ValueError('bot_id and session_id are required')
+        member = parse_group_member_id(session_id)
+        if session_id.startswith('groupmember_') and member is None:
+            raise ValueError('Invalid group member session ID')
+        workspace = require_workspace_uuid(context)
+        execute = self.ap.persistence_mgr.execute_async
+        exists = await self._has_session(workspace, bot_id, session_id)
         # Legacy sessions use uppercase PERSON/GROUP; envelope IDs use lowercase.
         conversation = re.sub(r'^(PERSON|GROUP)_', lambda match: match[1].lower() + '_', session_id)
         # A whole-group ID resets the shared conversation and every member's own
@@ -2720,9 +2744,9 @@ class MonitoringService(ExecutionDetailsMixin):
                 ).all()
                 if (parse_group_member_id(row[0]) or ('',))[0] == group_id
             ]
-            if exists is None and member_conversations:
+            if not exists and member_conversations:
                 exists = True
-        if exists is None:
+        if not exists:
             raise LookupError('Session not found')
         group_conversation = conversation
         if member:
