@@ -253,7 +253,8 @@ class PersistenceManager:
             install(engine.sync_engine)
             return
 
-        await self._initialize_managed_schema()
+        async with self._oss_startup_migration_lock():
+            await self._initialize_managed_schema()
         await self._database_manager().checkpoint_after_migration()
         await self._enable_sqlite_foreign_keys_after_migration()
         from .resource_urls import install
@@ -284,6 +285,45 @@ class PersistenceManager:
             return resource_stats()
         except Exception:
             return {}
+
+    @contextlib.asynccontextmanager
+    async def _oss_startup_migration_lock(self, *, wait_seconds: float = 30.0) -> typing.AsyncIterator[None]:
+        """Serialize PostgreSQL schema initialization across concurrently booting replicas."""
+
+        engine = self.get_db_engine()
+        if getattr(getattr(engine, 'dialect', None), 'name', None) != 'postgresql':
+            yield
+            return
+
+        import asyncio
+        import time
+
+        deadline = time.monotonic() + max(0.0, wait_seconds)
+        async with engine.connect() as lock_connection:
+            acquired = False
+            while True:
+                acquired = (
+                    await lock_connection.scalar(
+                        sqlalchemy.text('SELECT pg_try_advisory_lock(:lock_id)'),
+                        {'lock_id': _RELEASE_MIGRATION_ADVISORY_LOCK_ID},
+                    )
+                    is True
+                )
+                if acquired:
+                    break
+                if time.monotonic() >= deadline:
+                    raise RuntimeError('Timed out waiting for PostgreSQL startup migration advisory lock')
+                await asyncio.sleep(0.25)
+            self.ap.logger.info('Acquired the PostgreSQL startup migration advisory lock.')
+            try:
+                yield
+            finally:
+                unlocked = await lock_connection.scalar(
+                    sqlalchemy.text('SELECT pg_advisory_unlock(:lock_id)'),
+                    {'lock_id': _RELEASE_MIGRATION_ADVISORY_LOCK_ID},
+                )
+                if unlocked is not True:
+                    self.ap.logger.warning('PostgreSQL startup migration advisory lock was already released')
 
     @contextlib.asynccontextmanager
     async def _release_migration_lock(self) -> typing.AsyncIterator[None]:

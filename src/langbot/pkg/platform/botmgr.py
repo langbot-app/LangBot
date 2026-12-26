@@ -34,6 +34,11 @@ from ..discover import engine
 
 from ..entity.persistence import bot as persistence_bot
 from ..entity.errors import platform as platform_errors
+from ..persistence.replica_coordination import (
+    LEASE_KIND_SESSION_TURN,
+    LEASE_KIND_STATEFUL_BOT,
+    build_session_lease_key,
+)
 from ..agent.runner.config_resolver import RunnerConfigResolver
 from ..command import runner_sessions
 from ..agent.runner.host_models import (
@@ -2403,7 +2408,8 @@ class RuntimeBot:
                     reply_type, reply_id = (None, None)
                     if isinstance(event, platform_events.MessageReceivedEvent):
                         reply_type, reply_id, _ = self._infer_reply_target(event)
-                    async with processing_indicator(adapter, reply_type, reply_id):
+
+                    async def _run_agent_stream() -> None:
                         async for _ in self.ap.agent_run_orchestrator.run(
                             envelope,
                             binding,
@@ -2421,6 +2427,44 @@ class RuntimeBot:
                         ):
                             # Results are journaled by the orchestrator; platform sends require explicit actions.
                             pass
+
+                    coordinator = getattr(self.ap, 'replica_coordinator', None)
+                    if coordinator is not None and coordinator.enabled and target_type == 'agent':
+                        legacy_identity = getattr(envelope, 'legacy_identity', None)
+                        session_scope = (legacy_identity.session_id if legacy_identity else None) or getattr(
+                            envelope, 'conversation_id', None
+                        )
+                        if session_scope:
+                            session_key = build_session_lease_key(
+                                self.workspace_uuid,
+                                self.bot_entity.uuid,
+                                session_scope,
+                                envelope.thread_id,
+                            )
+                            current_task = asyncio.current_task()
+                            async with coordinator.hold_lease(
+                                LEASE_KIND_SESSION_TURN,
+                                session_key,
+                                on_lost=(current_task.cancel if current_task is not None else None),
+                            ) as held:
+                                async with processing_indicator(adapter, reply_type, reply_id):
+                                    try:
+                                        await _run_agent_stream()
+                                    except asyncio.CancelledError:
+                                        if held.lost:
+                                            self.logger.warning(
+                                                f'Fenced direct Agent turn for session {session_scope} '
+                                                f'after losing replica lease {held.resource_key} '
+                                                f'(token={held.fencing_token})'
+                                            )
+                                        else:
+                                            raise
+                        else:
+                            async with processing_indicator(adapter, reply_type, reply_id):
+                                await _run_agent_stream()
+                    else:
+                        async with processing_indicator(adapter, reply_type, reply_id):
+                            await _run_agent_stream()
             except Exception as exc:
                 from ..telemetry.execution import describe_exception
 
@@ -3559,6 +3603,59 @@ class RuntimeBot:
                 await asyncio.wait_for(self.adapter.kill(), timeout=15)
             self._shutdown_complete = True
 
+    async def pause_for_lease_loss(self):
+        """Stop an active stateful adapter without permanently shutting down this bot."""
+
+        async with self._shutdown_lock:
+            wrapper = self.task_wrapper
+            self.task_wrapper = None
+            self.adapter_status = 'standby'
+            for task in tuple(self._waiting_events):
+                task.cancel()
+            try:
+                if wrapper is not None:
+                    self.ap.task_mgr.cancel_task(wrapper.id)
+                    if wrapper.task is not asyncio.current_task():
+                        with contextlib.suppress(asyncio.CancelledError, asyncio.TimeoutError):
+                            await asyncio.wait_for(wrapper.task, timeout=5)
+            finally:
+                await asyncio.wait_for(self.adapter.kill(), timeout=15)
+
+
+_STATELESS_WEBHOOK_ADAPTERS = frozenset(
+    {
+        'http_bot',
+        'web_page_bot',
+        'officialaccount',
+        'wecom',
+        'wecomcs',
+        'line',
+        'whatsapp',
+    }
+)
+
+
+def is_stateless_webhook_adapter(adapter_name: str, adapter_config: dict | None = None) -> bool:
+    """Return whether an adapter runs purely over inbound HTTP webhooks.
+
+    Stateless webhook adapters can accept traffic on every Core replica behind
+    a load balancer. Stateful adapters (polling, WebSocket, gateway clients)
+    default to exclusive single-owner leases; unknown adapters fail closed to
+    exclusive ownership so new adapters never double-connect accidentally.
+    """
+
+    canonical = canonical_adapter_name(adapter_name)
+    cfg = adapter_config if isinstance(adapter_config, dict) else {}
+    if canonical in _STATELESS_WEBHOOK_ADAPTERS:
+        return True
+    if canonical in ('lark', 'qqofficial', 'wecombot'):
+        return bool(cfg.get('enable-webhook', False))
+    if canonical == 'slack':
+        return not bool(cfg.get('socket_mode', False))
+    if canonical == 'zalo':
+        return cfg.get('connection_mode') == 'webhook'
+    return False
+
 
 # 控制QQ消息输入输出的类
 class PlatformManager:
@@ -3592,6 +3689,8 @@ class PlatformManager:
         self._import_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix='langbot-adapter')
         self._adapter_import: tuple[str, asyncio.Task[None]] | None = None
         self._stopping = False
+        self._stateful_bot_supervisors: dict[tuple[str, str, str], asyncio.Task[None]] = {}
+        self._public_bot_miss_until: dict[str, float] = {}
 
     @staticmethod
     def _runtime_bot_key(bot: RuntimeBot) -> tuple[str, str, str]:
@@ -3771,8 +3870,12 @@ class PlatformManager:
             task.exception()  # Collected here, because everyone who waited may have left.
 
     async def initialize(self):
-        # delete all bot log images
-        await self.ap.storage_mgr.storage_provider.delete_dir_recursive('bot_log_images')
+        coordinator = getattr(self.ap, 'replica_coordinator', None)
+        if not (coordinator is not None and coordinator.enabled):
+            # Delete all bot log images on single-replica startup; in multi-replica
+            # mode deleting shared storage on a new replica's boot would wipe
+            # images still referenced by live peers.
+            await self.ap.storage_mgr.storage_provider.delete_dir_recursive('bot_log_images')
 
         disabled_adapters = {
             canonical_adapter_name(name)
@@ -4171,6 +4274,60 @@ class PlatformManager:
         await require_workspace_platform(self.ap, execution_context.workspace_uuid, bot.bot_entity.adapter)
         return bot if self._bots_by_key.get(key) is bot else None
 
+    async def _ensure_public_bot_loaded(self, bot_uuid: str) -> RuntimeBot | None:
+        """Load a bot created on another replica on demand when multi-replica mode is enabled."""
+
+        now = time.monotonic()
+        if self._public_bot_miss_until.get(bot_uuid, 0.0) > now:
+            return None
+        persistence_mgr = getattr(self.ap, 'persistence_mgr', None)
+        if persistence_mgr is None:
+            return None
+        try:
+            result = await persistence_mgr.execute_async(
+                sqlalchemy.select(persistence_bot.Bot).where(
+                    persistence_bot.Bot.uuid == bot_uuid,
+                    persistence_bot.Bot.enable.is_(True),
+                )
+            )
+            rows = result.all()
+        except Exception as exc:
+            self.ap.logger.warning(f'On-demand replica bot lookup failed for {bot_uuid}: {exc}')
+            return None
+
+        for row in rows:
+            bot_entity = row[0] if isinstance(row, sqlalchemy.Row) else row
+            key = (constants.instance_id, bot_entity.workspace_uuid, bot_entity.uuid)
+            existing = self._bots_by_key.get(key)
+            if existing is not None:
+                return existing
+            try:
+                loaded = await self.load_bot(
+                    ExecutionContext(
+                        instance_uuid=constants.instance_id,
+                        workspace_uuid=bot_entity.workspace_uuid,
+                        bot_uuid=bot_entity.uuid,
+                        trigger_principal=PrincipalContext(PrincipalType.SYSTEM),
+                    ),
+                    bot_entity,
+                )
+            except Exception as exc:
+                self.ap.logger.warning(f'Failed to load peer replica bot {bot_uuid}: {type(exc).__name__}: {exc}')
+                continue
+            if loaded is not None:
+                if is_stateless_webhook_adapter(bot_entity.adapter, bot_entity.adapter_config):
+                    await loaded.run()
+                else:
+                    self._start_stateful_bot_supervisor(loaded)
+                return loaded
+
+        self._public_bot_miss_until[bot_uuid] = now + 2.0
+        if len(self._public_bot_miss_until) > 1024:
+            expired = [k for k, deadline in self._public_bot_miss_until.items() if deadline <= now]
+            for k in expired:
+                self._public_bot_miss_until.pop(k, None)
+        return None
+
     async def resolve_public_bot(self, route_key: str) -> RuntimeBot | None:
         """Resolve an opaque public bot UUID without consulting request headers."""
 
@@ -4179,10 +4336,11 @@ class PlatformManager:
         except (ValueError, AttributeError, TypeError):
             return None
         keys = tuple(self._bot_keys_by_uuid.get(normalized, ()))
-        if len(keys) != 1:
-            return None
-        key = keys[0]
-        bot = self._bots_by_key.get(key)
+        bot = self._bots_by_key.get(keys[0]) if len(keys) == 1 else None
+        if bot is None:
+            coordinator = getattr(self.ap, 'replica_coordinator', None)
+            if coordinator is not None and coordinator.enabled:
+                bot = await self._ensure_public_bot_loaded(normalized)
         if bot is None:
             return None
         try:
@@ -4192,6 +4350,7 @@ class PlatformManager:
             )
         except Exception:
             return None
+        key = self._runtime_bot_key(bot)
         if self._bots_by_key.get(key) is bot and not bot._shutdown_started:
             return bot
         return None
@@ -4232,6 +4391,8 @@ class PlatformManager:
             adapter.ap = self.ap
         if hasattr(adapter, 'set_bot_uuid'):
             adapter.set_bot_uuid(bot_entity.uuid)
+        if hasattr(adapter, 'set_workspace_uuid') and getattr(bot_entity, 'workspace_uuid', None):
+            adapter.set_workspace_uuid(bot_entity.workspace_uuid)
         return adapter
 
     def _require_adapter_component(self, name: str) -> engine.Component:
@@ -4298,18 +4459,97 @@ class PlatformManager:
                 return component
         return None
 
+    def _start_stateful_bot_supervisor(self, bot: RuntimeBot) -> None:
+        key = self._runtime_bot_key(bot)
+        existing = self._stateful_bot_supervisors.get(key)
+        if existing is not None and not existing.done():
+            return
+        task = asyncio.create_task(
+            self._supervise_stateful_bot(bot, key),
+            name=f'replica-bot-lease-{bot.bot_entity.uuid}',
+        )
+        self._stateful_bot_supervisors[key] = task
+
+    async def _supervise_stateful_bot(self, bot: RuntimeBot, key: tuple[str, str, str]) -> None:
+        coordinator = getattr(self.ap, 'replica_coordinator', None)
+        if coordinator is None or not coordinator.enabled:
+            await bot.run()
+            return
+        lease_key = f'{bot.workspace_uuid}:{bot.bot_entity.uuid}'
+        poll = coordinator.config.renew_interval_seconds
+        while bot.enable and not self._stopping and not bot._shutdown_started:
+            if self._bots_by_key.get(key) is not bot:
+                return
+            lease = await coordinator.try_acquire_lease(
+                LEASE_KIND_STATEFUL_BOT,
+                lease_key,
+                metadata={'bot_uuid': bot.bot_entity.uuid, 'adapter': bot.bot_entity.adapter},
+            )
+            if lease is None:
+                bot.adapter_status = 'standby'
+                await asyncio.sleep(poll * random.uniform(0.85, 1.15))
+                continue
+
+            lease_lost = asyncio.Event()
+            try:
+                async with coordinator.maintain_lease(lease, on_lost=lease_lost.set):
+                    await bot.run()
+                    wrapper = bot.task_wrapper
+                    if wrapper is not None and not wrapper.task.done():
+                        lost_waiter = asyncio.create_task(lease_lost.wait())
+                        try:
+                            done, _ = await asyncio.wait(
+                                {wrapper.task, lost_waiter},
+                                return_when=asyncio.FIRST_COMPLETED,
+                            )
+                        finally:
+                            if not lost_waiter.done():
+                                lost_waiter.cancel()
+                                with contextlib.suppress(asyncio.CancelledError):
+                                    await lost_waiter
+                        if lease_lost.is_set() and not wrapper.task.done():
+                            self.ap.logger.warning(
+                                f'Pausing stateful bot {bot.bot_entity.uuid} after losing replica lease {lease_key}'
+                            )
+                            await bot.pause_for_lease_loss()
+            except asyncio.CancelledError:
+                if bot.task_wrapper is not None and not bot.task_wrapper.done():
+                    await bot.pause_for_lease_loss()
+                raise
+            if not bot.enable or self._stopping or bot._shutdown_started:
+                return
+            await asyncio.sleep(poll * random.uniform(0.85, 1.15))
+
     async def run(self):
         # This method will only be called when the application launching
         for proxy_bot in self.websocket_proxy_bots.values():
             await proxy_bot.run()
 
-        for bot in self.bots:
-            if bot.enable:
+        coordinator = getattr(self.ap, 'replica_coordinator', None)
+        if coordinator is None or not coordinator.enabled:
+            for bot in self.bots:
+                if bot.enable:
+                    await bot.run()
+            return
+
+        for bot in list(self.bots):
+            if not bot.enable:
+                continue
+            if is_stateless_webhook_adapter(bot.bot_entity.adapter, bot.bot_entity.adapter_config):
                 await bot.run()
+            else:
+                self._start_stateful_bot_supervisor(bot)
 
     async def shutdown(self):
         # Set before waiting for the lock: a load that gets it later must not start its Bot.
         self._stopping = True
+        supervisors = list(self._stateful_bot_supervisors.values())
+        self._stateful_bot_supervisors.clear()
+        for task in supervisors:
+            if not task.done():
+                task.cancel()
+        if supervisors:
+            await asyncio.gather(*supervisors, return_exceptions=True)
         if self._adapter_import is not None:
             # Stop waiting without joining a thread in the middle of an import.
             self._adapter_import[1].cancel()
