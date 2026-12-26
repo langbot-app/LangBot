@@ -138,15 +138,15 @@ def main():
     tiktoken_cache.ensure_offline_tiktoken_cache(paths.get_data_path('tiktoken_cache'))
 
     args = _build_parser().parse_args()
-    loop = asyncio.new_event_loop() if args.command == 'migrate' else _new_event_loop()
-
+    loop_factory = asyncio.new_event_loop if args.command == 'migrate' else _new_event_loop
+    # ASGI connections can leave WebSocket handlers and their child tasks
+    # pending. Let them unwind in their own contexts before closing the loop.
     try:
-        loop.run_until_complete(main_entry(loop, args))
+        with asyncio.Runner(loop_factory=loop_factory) as runner:
+            runner.run(main_entry(runner.get_loop(), args))
     except KeyboardInterrupt:
         print('\n正在退出...')
         print('Exiting...')
-    finally:
-        loop.close()
 
 
 if __name__ == '__main__':

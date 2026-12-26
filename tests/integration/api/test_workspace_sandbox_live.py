@@ -29,6 +29,7 @@ from langbot_plugin.box.runtime import BoxRuntime
 from langbot_plugin.box.server import BoxServerHandler
 from langbot_plugin.runtime.io.handler import Handler
 
+new_workspace_api = test_workspaces.new_workspace_api
 live_workspace_api = test_workspaces.workspace_api
 _auth = test_workspaces._auth
 
