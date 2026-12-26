@@ -4314,6 +4314,7 @@ const ruRU = {
       connectionError: 'Ошибка подключения WebSocket',
       connectionFailed: 'Ошибка подключения WebSocket',
       notConnected: 'WebSocket не подключён, повторите попытку позже',
+      voiceUploadFailed: 'Ошибка загрузки голосового сообщения',
       imageUploadFailed: 'Ошибка загрузки изображения',
       reply: 'Ответить',
       replyTo: 'Ответ на',

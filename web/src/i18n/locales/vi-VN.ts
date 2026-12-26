@@ -4261,6 +4261,7 @@ const viVN = {
       connectionError: 'Lỗi kết nối WebSocket',
       connectionFailed: 'Kết nối WebSocket thất bại',
       notConnected: 'WebSocket chưa kết nối, vui lòng thử lại sau',
+      voiceUploadFailed: 'Tải âm thanh lên thất bại',
       imageUploadFailed: 'Tải hình ảnh lên thất bại',
       reply: 'Trả lời',
       replyTo: 'Trả lời cho',

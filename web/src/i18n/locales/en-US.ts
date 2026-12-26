@@ -4278,6 +4278,7 @@ const enUS = {
       connectionError: 'WebSocket connection error',
       connectionFailed: 'WebSocket connection failed',
       notConnected: 'WebSocket not connected, please try again later',
+      voiceUploadFailed: 'Voice upload failed',
       imageUploadFailed: 'Image upload failed',
       reply: 'Reply',
       replyTo: 'Reply to',

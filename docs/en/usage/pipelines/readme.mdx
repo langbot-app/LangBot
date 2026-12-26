@@ -107,6 +107,10 @@ If a Chat's Runner plugin is still starting, LangBot waits up to 30 seconds for 
 
 Please refer to the descriptions in the configuration form.
 
+## Attachments in Debug Chat
+
+When you send several attachments, Debug Chat identifies each failed upload by filename. Your text and any successfully uploaded attachments still go through. If you send only attachments and every upload fails, no empty message is sent. If a file exceeds the size limit, reduce its size or split the document, then select and send just the failed files again.
+
 ## Deleting a Chat
 
 A Chat that a bot's event binding still points to cannot be deleted; the error lists the bots that use it. Point those bindings at another Chat or Agent first, then delete it. The same applies to Agents.

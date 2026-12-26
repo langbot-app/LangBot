@@ -4297,6 +4297,7 @@ const jaJP = {
       connectionFailed: 'WebSocket接続に失敗しました',
       notConnected:
         'WebSocketに接続されていません。しばらくしてからやり直してください',
+      voiceUploadFailed: '音声のアップロードに失敗しました',
       imageUploadFailed: '画像のアップロードに失敗しました',
       reply: '返信',
       replyTo: '返信先',
