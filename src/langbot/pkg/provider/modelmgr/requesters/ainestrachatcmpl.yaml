@@ -1,0 +1,32 @@
+apiVersion: v1
+kind: LLMAPIRequester
+metadata:
+  name: ainestra-chat-completions
+  label:
+    en_US: Ainestra Cloud
+    zh_Hans: Ainestra Cloud
+    ja_JP: Ainestra Cloud
+  icon: ainestra.svg
+spec:
+  litellm_provider: openai
+  config:
+  - name: base_url
+    label:
+      en_US: Base URL
+      zh_Hans: 基础 URL
+      ja_JP: ベース URL
+    type: string
+    required: true
+    default: https://api.ainestracloud.com/v1
+  - name: timeout
+    label:
+      en_US: Timeout
+      zh_Hans: 超时时间
+      ja_JP: タイムアウト
+    type: integer
+    required: true
+    default: 120
+  alias: "ainestra Ainestra Cloud ainestracloud claude gpt gemini deepseek glm kimi qwen minimax openai-compatible gateway 聚合 中转"
+  support_type:
+  - llm
+  provider_category: maas
