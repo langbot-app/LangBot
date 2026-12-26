@@ -172,7 +172,7 @@ class SlackEventConverter(abstract_platform_adapter.AbstractEventConverter):
             adapter_name=ADAPTER_NAME,
             message_id=event.message_id or event.get('event', {}).get('event_ts') or '',
             thread_id=str(thread_id) if thread_id not in (None, '') else None,
-            message_chain=await SlackMessageConverter.target2yiri(event, self.bot_token),
+            message_chain=await SlackMessageConverter.target2yiri(event, self.bot_token, self.bot_user_id),
             sender=sender,
             chat_type=chat_type,
             chat_id=chat_id or '',

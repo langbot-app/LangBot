@@ -42,7 +42,9 @@ class SlackMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
         return '\n'.join(part for part in parts if part)
 
     @staticmethod
-    async def target2yiri(event: SlackEvent, bot_token: str = '') -> platform_message.MessageChain:
+    async def target2yiri(
+        event: SlackEvent, bot_token: str = '', bot_user_id: str = ''
+    ) -> platform_message.MessageChain:
         message_id = event.message_id or event.get('event', {}).get('event_ts') or ''
         components: list[platform_message.MessageComponent] = [
             platform_message.Source(
@@ -52,8 +54,14 @@ class SlackMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
         ]
 
         raw = event.get('event', {})
+        text = event.text
         if event.type == 'channel' and (raw.get('type') == 'app_mention' or raw.get('mentioned')):
-            components.append(platform_message.At(target='SlackBot'))
+            # Group rules and route filters compare this with bot_account_id: the bot's user ID, or the
+            # fixed name in the legacy adapter, which shares this converter and passes no ID.
+            components.append(platform_message.At(target=bot_user_id or 'SlackBot'))
+            if bot_user_id:
+                # Left in the text, the mention would hide a command that follows it.
+                text = text.replace(f'<@{bot_user_id}>', '').strip()
 
         for file in event.get('event', {}).get('files', []):
             url = file.get('url_private_download') or file.get('url_private')
@@ -75,7 +83,8 @@ class SlackMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
                 )
 
         if event.text:
-            components.append(platform_message.Plain(text=event.text))
+            # Empty after a bare mention, which is still a text message and not an unsupported event.
+            components.append(platform_message.Plain(text=text))
 
         if len(components) == 1 or (len(components) == 2 and isinstance(components[1], platform_message.At)):
             components.append(platform_message.Unknown(text=f'[unsupported slack event: {event.type or "unknown"}]'))
