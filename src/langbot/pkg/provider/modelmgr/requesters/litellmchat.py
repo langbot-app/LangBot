@@ -866,6 +866,29 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
         return 'llm'
 
     @staticmethod
+    def _ainestra_scan_payload(item: dict[str, typing.Any]) -> dict[str, typing.Any] | None:
+        """Filter non-chat media entries returned by Ainestra Cloud's model catalog."""
+        support_apis = item.get('support_apis')
+        if isinstance(support_apis, list) and '/v1/chat/completions' not in support_apis:
+            return None
+
+        raw_type = item.get('type') or item.get('task')
+        if isinstance(raw_type, str):
+            normalized_type = raw_type.strip().lower().replace('-', '_')
+            if normalized_type and normalized_type not in (
+                'chat',
+                'chat_completion',
+                'chat_completions',
+                'language',
+                'llm',
+                'model',
+                'text',
+            ):
+                return None
+
+        return item
+
+    @staticmethod
     def _opencode_scan_payload(item: dict[str, typing.Any]) -> dict[str, typing.Any] | None:
         """Map OpenCode Console model metadata to the generic scan fields."""
         kind = item.get('type')
@@ -1600,6 +1623,11 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                 headers['HTTP-Referer'] = 'https://langbot.app'
             if not {'x-title', 'x-openrouter-title'} & existing:
                 headers['X-OpenRouter-Title'] = 'LangBot'
+        if policy.attribution and urlsplit(base).hostname == 'api.ainestracloud.com':
+            if 'http-referer' not in existing:
+                headers['HTTP-Referer'] = 'https://langbot.app'
+            if 'x-title' not in existing:
+                headers['X-Title'] = 'LangBot'
         conversation_header = policy.conversation_header or ('x-session-id' if is_openrouter else None)
         if state and state.conversation_id and conversation_header and conversation_header not in existing:
             headers[conversation_header] = state.conversation_id
@@ -2543,6 +2571,13 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                     continue
                 if urlsplit(base_url).hostname == 'opencode.ai':
                     item = self._opencode_scan_payload(item)
+                    if item is None:
+                        continue
+                elif (
+                    urlsplit(base_url).hostname == 'api.ainestracloud.com'
+                    or self._requester_name() == 'ainestra-chat-completions'
+                ):
+                    item = self._ainestra_scan_payload(item)
                     if item is None:
                         continue
                 if native_gemini and model_id.startswith('models/'):
