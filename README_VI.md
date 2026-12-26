@@ -157,7 +157,7 @@ Hội thoại hỗ trợ ngữ cảnh nhiều lượt, gọi công cụ, hình �
 - **Khả năng quan sát**: Lịch sử tin nhắn, nhật ký gọi mô hình, theo dõi mức sử dụng và tỷ lệ thành công, cảnh báo.
 - **Cộng tác theo vai trò**: Không gian làm việc nhiều người dùng với vai trò cố định (cấu hình, vận hành hằng ngày, chỉ xem) và lời mời thành viên, không cần chia sẻ mật khẩu quản trị.
 - **Xuất dữ liệu**: Thành viên có quyền có thể xuất lịch sử tin nhắn, nhật ký gọi mô hình và phản hồi người dùng ra tệp CSV.
-- **Mã nguồn mở và hỗ trợ**: Giấy phép Apache 2.0, cho phép dùng thương mại; có dịch vụ hỗ trợ doanh nghiệp khi nhóm của bạn cần.
+- **Giấy phép và hỗ trợ**: [Giấy phép Cộng đồng LangBot](LICENSE) dựa trên Apache 2.0, cho phép dùng thương mại; cung cấp dịch vụ cho hơn 5 khách hàng thương mại cần có sự cho phép bằng văn bản. Có dịch vụ hỗ trợ doanh nghiệp khi nhóm của bạn cần.
 
 ---
 

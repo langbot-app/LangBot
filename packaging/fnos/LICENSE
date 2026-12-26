@@ -12,7 +12,7 @@
 
 一、软件性质
 
-1.1 LangBot 是一款基于 LLM 的多平台智能对话机器人开源软件。主程序源代码按照 Apache License, Version 2.0 公开，您可在遵守开源协议的前提下自由使用、修改与再分发。
+1.1 LangBot 是一款基于 LLM 的多平台智能对话机器人开源软件。主程序源代码按照 LangBot 社区许可证（基于 Apache License 2.0 并附加条件）公开，您可在遵守该许可证的前提下自由使用、修改与再分发。
 
 1.2 本发行版系 LangBot 社区为飞牛 fnOS 平台打包构建的自托管移植版本，与飞牛官方、飞牛硬件厂商不存在从属或关联关系。飞牛应用中心提供的分发渠道不构成对软件功能、可用性的任何担保。
 
@@ -136,8 +136,8 @@
 
 ---
 
-附录：开源许可证声明
-LangBot 主程序代码依照 Apache License 2.0 发布。详细条款见：
+附录：源代码许可证声明
+LangBot 主程序代码依照 LangBot 社区许可证发布。详细条款见：
 https://github.com/langbot-app/LangBot/blob/master/LICENSE
 或 LangBot 源码包内的 LICENSE 文件。
 

@@ -1,3 +1,91 @@
+LangBot Community License
+
+Copyright (c) 2022-present Beijing Langbo Intelligent Technology Co., Ltd.
+(北京浪波智能科技有限公司) and LangBot contributors
+
+LangBot is licensed under the Apache License, Version 2.0 (reproduced in full
+below), with the following additional conditions. If the additional conditions
+conflict with the Apache License 2.0, the additional conditions prevail.
+
+1. Commercial use. You may use LangBot commercially, including inside your own
+   organization and to serve your own customers through bots you operate for
+   your own business.
+
+2. When written authorization is required. You must obtain prior written
+   authorization from Beijing Langbo Intelligent Technology Co., Ltd. (the
+   "Producer") if, within any rolling 12-month period, you and your affiliates
+   use LangBot or a modified version of it to provide paid deployment, hosting,
+   operation, maintenance or customization services to more than five (5)
+   third-party commercial customers.
+
+3. How customers are counted. A commercial customer is a separate business
+   entity that receives those services; entities in the same corporate group
+   count as one. Customers are counted across all LangBot instances, whoever
+   deployed them and wherever they run. Your own customers, and people who only
+   talk to a bot, are not counted when you run LangBot for your own business.
+
+4. LOGO and copyright information. You may not remove or modify the LOGO or
+   copyright information in the LangBot frontend without prior written
+   authorization from the Producer. The "frontend" means the components in the
+   `web/` directory, the embeddable chat widget in
+   `src/langbot/templates/embed/`, and their built or packaged forms. This
+   condition does not apply to uses of LangBot that do not involve the
+   frontend.
+
+5. Redistribution. If you distribute LangBot or a modified version of it, you
+   must include this license, and these additional conditions apply to every
+   recipient.
+
+6. Conversion to Apache License 2.0. Two years after a version of LangBot is
+   first published, that version becomes available under the Apache License 2.0
+   alone, and the additional conditions no longer apply to it.
+
+7. Scope. This license applies only to versions of LangBot that contain it.
+   Versions published earlier remain under the license they were published
+   with. Directories that contain their own LICENSE file, including `sdk/` and
+   `plugins/`, and third-party components remain under their own licenses.
+
+To request authorization, contact hello@langbot.app.
+
+The English text above is the governing text. The Chinese translation below is
+provided for reference only.
+
+--------------------------------------------------------------------------------
+
+LangBot 社区许可证（中文参考译文，以英文版为准）
+
+LangBot 按 Apache License 2.0（全文见下）授权，并附加以下条件。附加条件与
+Apache License 2.0 不一致时，以附加条件为准。
+
+1. 商业使用。你可以将 LangBot 用于商业用途，包括在组织内部使用，以及通过你为
+   自身业务运营的机器人服务你自己的顾客。
+
+2. 需要书面授权的情形。你及你的关联方在任意连续 12 个月内，使用 LangBot 或其
+   修改版向超过 5 家第三方商业客户提供有偿的部署、托管、运维或定制服务的，须事先
+   取得北京浪波智能科技有限公司（下称"出品方"）的书面授权。
+
+3. 客户的计算方式。商业客户指接受上述服务的独立经营主体，同一集团算一家。所有
+   LangBot 实例合并计算，无论由谁部署、运行在哪里。你为自身业务运行 LangBot 时，
+   你自己的顾客以及只与机器人对话的人不计入。
+
+4. LOGO 与版权信息。未经出品方事先书面授权，不得移除或修改 LangBot 前端中的
+   LOGO 或版权信息。"前端"指 `web/` 目录中的组件、`src/langbot/templates/embed/`
+   中的网页聊天组件，以及它们构建或打包后的形式。不涉及前端的使用不受本条限制。
+
+5. 再分发。分发 LangBot 或其修改版时，须附上本许可证，附加条件对每个接收者同样
+   适用。
+
+6. 转为 Apache License 2.0。LangBot 的每个版本自首次发布满两年起，该版本改为仅按
+   Apache License 2.0 授权，附加条件不再适用。
+
+7. 适用范围。本许可证仅适用于包含本许可证的 LangBot 版本。此前发布的版本仍适用其
+   发布时的许可证。自带 LICENSE 文件的目录（包括 `sdk/` 和 `plugins/`）以及第三方
+   组件适用各自的许可证。
+
+申请授权请联系 hello@langbot.app。
+
+--------------------------------------------------------------------------------
+
                                  Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/

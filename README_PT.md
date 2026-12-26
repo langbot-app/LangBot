@@ -157,7 +157,7 @@ As conversas têm contexto de vários turnos, chamadas de ferramentas, imagens e
 - **Observabilidade**: Histórico de mensagens, logs de chamadas de modelos, monitoramento de uso e de taxa de sucesso, e alertas.
 - **Colaboração por funções**: Espaços de trabalho multiusuário com funções fixas (configuração, operação diária, somente leitura) e convites de membros, sem ninguém precisar compartilhar a senha de administrador.
 - **Exportação de dados**: Membros autorizados podem exportar para CSV os registros de mensagens, os logs de chamadas de modelos e o feedback dos usuários.
-- **Código aberto e suporte**: Licença Apache 2.0, com uso comercial permitido, e suporte empresarial disponível quando a sua equipe precisar.
+- **Licença e suporte**: [Licença Comunitária do LangBot](LICENSE), baseada na Apache 2.0, com uso comercial permitido; prestar serviços a mais de 5 clientes comerciais exige autorização por escrito. Suporte empresarial disponível quando a sua equipe precisar.
 
 ---
 

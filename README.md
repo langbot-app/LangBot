@@ -156,7 +156,7 @@ Conversations support multi-turn context, tool calling, images and files, stream
 - **Observability**: Message history, model call logs, usage and success-rate monitoring, and alerts.
 - **Role-based collaboration**: Multi-user workspaces with fixed roles (configuration, daily operations, read-only) and member invitations, so nobody has to share an admin password.
 - **Data export**: Authorized members can export message records, model call logs and user feedback to CSV.
-- **Open source and support**: Licensed under Apache 2.0 for commercial use, with enterprise support available when your team needs direct backing.
+- **License and support**: Source code is available under the [LangBot Community License](LICENSE), based on Apache 2.0. Commercial use is allowed; serving more than 5 commercial customers requires written authorization. Enterprise support is available when your team needs direct backing.
 
 ---
 

@@ -3,7 +3,7 @@ name = "langbot-desktop"
 version = "0.1.0-beta.3"
 description = "LangBot Desktop"
 authors = ["LangBot"]
-license = "Apache-2.0"
+license-file = "../../LICENSE"
 edition = "2021"
 
 [lib]
