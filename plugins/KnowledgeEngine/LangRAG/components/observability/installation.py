@@ -1,7 +1,5 @@
 """Installation-scoped diagnostics with bounded, redacted retrieval batches."""
-import asyncio
 from collections import deque
-from contextvars import copy_context
 import json
 import logging
 import time
@@ -15,7 +13,7 @@ KEY = 'langrag.telemetry.v1'
 MAX_BYTES = 192 * 1024
 MAX_EVENTS = 100
 FLUSH_INTERVAL = 1.0
-SHARED_BATCH_SIZE = 16
+BATCH_SIZE = 16
 
 
 def _restore_search_stages(event):
@@ -57,22 +55,10 @@ class InstallationTelemetry:
         self._pending = {}
         self._batch_in_request = supports_revocation
         self._flushing = set()
-        self._dedicated_context = None
-        self._writer = None
 
     async def _transaction(self, operation):
         # Telemetry is installation-scoped, not knowledge-base-scoped.
         return await self._state.run(self.plugin, None, operation)
-
-    async def initialize(self):
-        # Only a dedicated worker has a permanent connection binding. Use its
-        # initialization context, never an escaped retrieval or Runner scope.
-        handler = getattr(self.plugin, 'plugin_runtime_handler', None)
-        bound = getattr(handler, 'bound_action_context', None)
-        if bound is not None:
-            self._batch_in_request = False
-            if bound == self._binding():
-                self._dedicated_context = copy_context()
 
     def _binding(self):
         getter = getattr(self.plugin, 'get_installation_binding', None)
@@ -142,26 +128,6 @@ class InstallationTelemetry:
                 await self._merge(binding, event)
         await self._transaction(record)
 
-    async def _drain(self, binding):
-        try:
-            while binding in self._pending:
-                await asyncio.sleep(FLUSH_INTERVAL)
-                await self._flush(binding)
-        except Exception:
-            logger.warning('Could not flush LangRAG retrieval diagnostics', exc_info=True)
-        finally:
-            self._writer = None
-
-    def _can_write_in_background(self, binding):
-        if self._dedicated_context is None:
-            return False
-        try:
-            return self._dedicated_context.run(self._binding) == binding
-        except RuntimeError:
-            # Pre-0.7.30 SDKs revoke even dedicated initialize() calls.
-            self._dedicated_context = None
-            return False
-
     async def _record(self, method, kwargs):
         # Buffer only the compact event, never the request object or raw kwargs.
         store = LangRAGTelemetry(max_history_events=1)
@@ -170,21 +136,17 @@ class InstallationTelemetry:
             return
         event = store._events[0]
         binding = self._binding()
-        if method != 'record_retrieval' or binding is None:
+        if method != 'record_retrieval' or binding is None or not self._batch_in_request:
             return await self._flush(binding, event)
 
-        background = self._can_write_in_background(binding)
-        if not background and not self._batch_in_request:
-            return await self._flush(binding, event)
+        # The Host may disconnect as soon as retrieve returns. Only flush
+        # in a live invocation, including for dedicated workers.
         batch = self._pending.setdefault(binding, deque(maxlen=MAX_EVENTS))
         batch.append(event)
-        if background:
-            if self._writer is None:
-                self._writer = self._dedicated_context.run(asyncio.create_task, self._drain(binding))
-        elif binding not in self._flushing and (
-            len(batch) >= SHARED_BATCH_SIZE or time.time() - batch[0]['recorded_at_unix'] >= FLUSH_INTERVAL
+        if binding not in self._flushing and (
+            len(batch) >= BATCH_SIZE or time.time() - batch[0]['recorded_at_unix'] >= FLUSH_INTERVAL
         ):
-            # Only one live invocation per shared slot waits for Host storage.
+            # Only one invocation per installation waits for Host storage.
             self._flushing.add(binding)
             try:
                 await self._flush(binding)

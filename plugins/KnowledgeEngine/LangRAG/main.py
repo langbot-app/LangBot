@@ -13,9 +13,6 @@ class LangRAG(BasePlugin):
         self.offload = BoundedOffload()
         self.telemetry = InstallationTelemetry(self, supports_revocation=hasattr(BasePlugin, 'on_installation_revoked'))
 
-    async def initialize(self) -> None:
-        await self.telemetry.initialize()
-
     async def on_installation_revoked(self, binding) -> None:
         """Release process-local state keyed by one revoked installation.
 

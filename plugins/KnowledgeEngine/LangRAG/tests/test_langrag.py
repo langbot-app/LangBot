@@ -2,7 +2,7 @@ import asyncio
 import io
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from docx import Document
 from PyPDF2 import PdfWriter
@@ -100,7 +100,6 @@ def ingest_context(text="external parser text"):
 async def bound_engine(plugin):
     engine = LangRAG()
     engine.plugin = plugin
-    await plugin.telemetry.initialize()
     return engine
 
 
@@ -269,6 +268,22 @@ class LangRAGTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("full_text_search", response.metadata["stage_durations_ms"])
         self.assertNotIn("vector_search", response.metadata["stage_durations_ms"])
         self.assertNotIn("query_embedding", response.metadata["stage_durations_ms"])
+
+    async def test_diagnostic_failure_preserves_retrieval_and_original_error(self):
+        plugin = ControllableStoragePlugin()
+        plugin.get_installation_binding = lambda: "a"
+        plugin.telemetry = InstallationTelemetry(plugin, supports_revocation=True)
+        plugin.vector_search = AsyncMock(return_value=[])
+        plugin.reads_offline = True
+        engine = await bound_engine(plugin)
+        context = RetrievalContext(query="train", knowledge_base_id="kb1")
+        with patch("components.observability.installation.BATCH_SIZE", 1):
+            with self.assertLogs("components.knowledge_engine.langrag", "WARNING") as logs:
+                self.assertEqual((await engine.retrieve(context)).results, [])
+                plugin.vector_search.side_effect = ValueError("search failed")
+                with self.assertRaisesRegex(ValueError, "search failed"):
+                    await engine.retrieve(context)
+        self.assertEqual(sum("fixture fence store offline" in line for line in logs.output), 2)
 
     async def test_text_only_rewrite_never_embeds(self):
         plugin = ControllableStoragePlugin()

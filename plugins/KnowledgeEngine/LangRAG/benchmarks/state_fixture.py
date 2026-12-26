@@ -16,5 +16,4 @@ async def attach_installation_state(plugin):
     plugin.set_plugin_storage = set_value
     plugin.offload = BoundedOffload()
     plugin.telemetry = InstallationTelemetry(plugin)
-    await plugin.telemetry.initialize()
     return plugin

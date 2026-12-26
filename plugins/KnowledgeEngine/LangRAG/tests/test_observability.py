@@ -186,43 +186,47 @@ class TelemetryTests(unittest.TestCase):
 
 
 class RetrievalBatchTests(unittest.IsolatedAsyncioTestCase):
-    async def test_dedicated_batches_without_waiting_for_storage_or_retaining_queries(self):
-        scope = ContextVar("scope", default="initialize")
-        writes = []
-        started, release = asyncio.Event(), asyncio.Event()
+    async def test_dedicated_shutdown_never_leaves_a_scheduled_storage_call(self):
         plugin = await attach_installation_state(SimpleNamespace())
         plugin.plugin_runtime_handler = SimpleNamespace(bound_action_context="a")
         plugin.get_installation_binding = lambda: "a"
-        store = plugin.telemetry
-        await store.initialize()
-        save = plugin.set_plugin_storage
+        plugin.get_plugin_storage_keys = AsyncMock(return_value=[])
+        store = InstallationTelemetry(plugin, supports_revocation=True)
+        tasks = asyncio.all_tasks()
+        await store.record_retrieval(query="private query", collection_id="kb", status="completed", duration_ms=5)
+        # The runtime can drop the Host connection as soon as retrieve returns.
+        plugin.get_plugin_storage_keys.side_effect = RuntimeError("Host disconnected")
+        self.assertEqual(asyncio.all_tasks(), tasks)
+        plugin.get_plugin_storage_keys.assert_not_awaited()
+        self.assertNotIn("private query", str(store._pending))
 
-        async def blocked(key, raw):
-            writes.append((scope.get(), json.loads(raw)))
-            started.set()
-            await release.wait()
-            await save(key, raw)
+    async def test_dedicated_batches_by_size_next_request_and_snapshot(self):
+        plugin = await attach_installation_state(SimpleNamespace())
+        plugin.plugin_runtime_handler = SimpleNamespace(bound_action_context="a")
+        plugin.get_installation_binding = lambda: "a"
+        plugin.get_plugin_storage_keys = AsyncMock(wraps=plugin.get_plugin_storage_keys)
+        plugin.set_plugin_storage = AsyncMock(wraps=plugin.set_plugin_storage)
+        store = InstallationTelemetry(plugin, supports_revocation=True)
 
-        plugin.set_plugin_storage = blocked
-        scope.set("retrieval")
-        with patch("components.observability.installation.FLUSH_INTERVAL", 0):
-            for i in range(3):
-                await store.record_retrieval(
-                    query="private query", collection_id="kb", status="completed", duration_ms=i,
-                )
-            self.assertNotIn("private query", str(store._pending))
-            await asyncio.wait_for(started.wait(), 1)
-            self.assertEqual(len(writes), 1)
-            self.assertEqual(writes[0][0], "initialize")
-            self.assertEqual([row["duration_ms"] for row in writes[0][1]], [0, 1, 2])
-            for i in range(MAX_EVENTS + 2):
-                await store.record_retrieval(query="q", collection_id="kb", status="completed", duration_ms=i)
-            self.assertEqual(len(store._pending["a"]), MAX_EVENTS)
-            release.set()
-            await asyncio.wait_for(store._writer, 1)
-        self.assertEqual(len(writes), 2)
-        self.assertEqual([row["duration_ms"] for row in writes[1][1]], list(range(2, MAX_EVENTS + 2)))
-        self.assertIsNone(store._writer)
+        async def record(i):
+            await store.record_retrieval(query="q", collection_id="kb", status="completed", duration_ms=i)
+
+        with patch("components.observability.installation.time.time", return_value=100):
+            for i in range(15):
+                await record(i)
+            plugin.get_plugin_storage_keys.assert_not_awaited()
+            plugin.set_plugin_storage.assert_not_awaited()
+            await record(15)
+            plugin.set_plugin_storage.assert_awaited_once()
+            await record(16)
+        with patch("components.observability.installation.time.time", return_value=101):
+            await record(17)
+            self.assertEqual(plugin.set_plugin_storage.await_count, 2)
+            await record(18)
+            self.assertEqual((await store.snapshot())["counters"]["retrieval.total"], 19)
+            self.assertEqual(plugin.set_plugin_storage.await_count, 3)
+        events = json.loads(await plugin.get_plugin_storage(KEY))
+        self.assertEqual([e["duration_ms"] for e in events], list(range(19)))
 
     async def test_shared_flush_uses_current_binding_and_clear_cannot_resurrect_a_batch(self):
         binding = ContextVar("binding")
@@ -242,16 +246,14 @@ class RetrievalBatchTests(unittest.IsolatedAsyncioTestCase):
             get_plugin_storage=get, set_plugin_storage=save,
         )
         store = InstallationTelemetry(plugin, supports_revocation=True)
-        await store.initialize()
 
         async def record(owner):
             binding.set(owner)
             await store.record_retrieval(query="q", collection_id=owner, status="completed", duration_ms=1)
 
-        with patch("components.observability.installation.SHARED_BATCH_SIZE", 2):
+        with patch("components.observability.installation.BATCH_SIZE", 2):
             for owner in ("a", "b", "removed"):
                 await record(owner)
-            self.assertIsNone(store._writer)
             self.assertEqual(data, {})
             store.release_binding("removed")
             self.assertNotIn("removed", store._pending)
@@ -265,7 +267,7 @@ class RetrievalBatchTests(unittest.IsolatedAsyncioTestCase):
             binding.set("b")
             self.assertEqual((await store.snapshot())["counters"]["retrieval.total"], 2)
 
-    async def test_shared_retrieval_does_not_queue_behind_an_inflight_batch(self):
+    async def test_concurrent_retrievals_do_not_queue_or_grow_unbounded_during_a_write(self):
         plugin = await attach_installation_state(SimpleNamespace())
         plugin.get_installation_binding = lambda: "a"
         store = InstallationTelemetry(plugin, supports_revocation=True)
@@ -282,33 +284,23 @@ class RetrievalBatchTests(unittest.IsolatedAsyncioTestCase):
         async def record():
             await store.record_retrieval(query="q", collection_id="kb", status="completed", duration_ms=1)
 
-        with patch("components.observability.installation.SHARED_BATCH_SIZE", 1):
+        with patch("components.observability.installation.BATCH_SIZE", 1):
             first = asyncio.create_task(record())
             try:
                 await asyncio.wait_for(started.wait(), 1)
-                await asyncio.wait_for(record(), 1)
+                for _ in range(MAX_EVENTS + 2):
+                    await asyncio.wait_for(record(), 1)
+                self.assertEqual(len(store._pending["a"]), MAX_EVENTS)
             finally:
                 release.set()
                 await first
-        self.assertEqual((await store.snapshot())["counters"]["retrieval.total"], 2)
+        self.assertEqual((await store.snapshot())["counters"]["retrieval.total"], MAX_EVENTS)
 
-    async def test_revoked_dedicated_initialize_scope_keeps_synchronous_writes(self):
-        active = ContextVar("active", default=False)
-
-        def current_binding():
-            if not active.get():
-                raise RuntimeError("Plugin invocation has ended")
-            return "a"
-
+    async def test_legacy_sdk_without_revocation_keeps_synchronous_writes(self):
         plugin = await attach_installation_state(SimpleNamespace())
-        plugin.plugin_runtime_handler = SimpleNamespace(bound_action_context="a")
-        plugin.get_installation_binding = current_binding
-        active.set(True)
-        await plugin.telemetry.initialize()
-        plugin.telemetry._dedicated_context.run(active.set, False)
+        plugin.get_installation_binding = lambda: "a"
         await plugin.telemetry.record_retrieval(query="q", collection_id="kb", status="completed", duration_ms=1)
         self.assertEqual(len(json.loads(await plugin.get_plugin_storage(KEY))), 1)
-        self.assertIsNone(plugin.telemetry._writer)
 
 
 class ObservabilityPageTests(unittest.IsolatedAsyncioTestCase):

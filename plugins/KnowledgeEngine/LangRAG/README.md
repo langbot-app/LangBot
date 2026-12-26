@@ -151,11 +151,12 @@ The zero-result rate counts only completed searches. Once at least five searches
 have completed in the last five minutes, a zero-result rate of 20% triggers a
 warning and 50% triggers a critical alert. Failed searches count toward the error rate.
 
-LangRAG saves diagnostics in the SDK's installation-scoped storage. It batches
-retrieval events on supported runtimes. Opening the diagnostics page flushes
-pending entries. Restarting or disabling a plugin can lose the last unsaved
-batch. History is limited to 100 events and 192 KiB and is intended for
-diagnostics only.
+LangRAG saves diagnostics in the SDK's installation-scoped storage. On
+supported runtimes, a retrieval flushes pending events when the batch reaches
+16 events or the oldest event is at least one second old. There is no timer.
+Opening the diagnostics page also flushes pending entries. Restarting or
+disabling the plugin can lose the last unsaved batch. History is limited to
+100 events and 192 KiB and is intended for diagnostics only.
 This version does not load the old local JSONL history or honor
 `LANGRAG_OBSERVABILITY_DIR`. Knowledge documents and vectors are unaffected.
 
