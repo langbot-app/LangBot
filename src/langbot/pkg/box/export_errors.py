@@ -5,11 +5,11 @@ from __future__ import annotations
 import json
 import re
 
+from langbot_plugin.api.entities.builtin.runner.box import box_export_frame
 from langbot_plugin.api.entities.builtin.runner.errors import AgentAPIError
 from langbot_plugin.box.errors import BoxValidationError
 
 
-EXPORT_ERROR_PREFIX = 'LANGBOT_EXPORT_V1:'
 SCRIPT_ERROR_PREFIX = 'LANGBOT_OUTBOX_LIMIT:'
 SCRIPT_ERROR_EXIT_CODE = 73
 LIMIT_LABELS = {
@@ -27,7 +27,7 @@ LIMIT_LABELS = {
 class BoxExportError(BoxValidationError):
     def __init__(self, error: AgentAPIError):
         self.error = error
-        super().__init__(EXPORT_ERROR_PREFIX + error.model_dump_json())
+        super().__init__(box_export_frame(error))
 
 
 def export_error(

@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 from langbot_plugin.api.entities.builtin.platform import message as platform_message
 from langbot_plugin.box.errors import BoxError, BoxSessionNotFoundError, BoxValidationError
 from langbot_plugin.box.models import BoxHostMountMode
+from langbot_plugin.entities import box as box_limits
 
 from ..i18n import t
 from .binding import BoxRunGuard, run_context
@@ -25,9 +26,9 @@ if TYPE_CHECKING:
     from .service import BoxService
 
 _MIB = 1024 * 1024
-ATTACHMENT_MAX_BYTES = 10 * _MIB
-ATTACHMENT_MAX_FILES = 20
-ATTACHMENT_MAX_TOTAL_BYTES = 50 * _MIB
+ATTACHMENT_MAX_BYTES = box_limits.MAX_BATCH_FILE_BYTES
+ATTACHMENT_MAX_FILES = box_limits.MAX_BATCH_FILES
+ATTACHMENT_MAX_TOTAL_BYTES = box_limits.MAX_BATCH_BYTES
 
 
 def _validate_filename_component(value: str) -> str:
