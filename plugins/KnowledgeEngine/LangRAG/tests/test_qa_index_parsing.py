@@ -24,6 +24,21 @@ class QAIndexParsingTests(unittest.TestCase):
             with self.subTest(response=response):
                 self.assertEqual(_parse_qa_pairs(response), expected)
 
+    def test_ignore_reasoning_before_json_and_text_fallback(self):
+        install_stubs()
+        from components.knowledge_engine.strategies.qa import _parse_qa_pairs
+
+        draft = '<think>\n[{"q":"draft","a":"red"}]\n</think>\n'
+        final = 'Use <think>examples</think> or <think> literally.'
+        for response, expected in (
+            (draft + json.dumps([{'q': 'Tags?', 'a': final}]), [('Tags?', final)]),
+            (draft + '<think>second draft</think>\nQ: Color?\nA: Blue.', [('Color?', 'Blue.')]),
+            ('<think>\nQ: Draft?\nA: Red.\n</think>', []),
+            ('<think>\n[{"q":"draft","a":"red"}]', []),
+        ):
+            with self.subTest(response=response):
+                self.assertEqual(_parse_qa_pairs(response), expected)
+
     def test_invalid_json_items_do_not_discard_valid_text_pairs(self):
         install_stubs()
         from components.knowledge_engine.strategies.qa import _parse_qa_pairs
@@ -61,7 +76,8 @@ class QAIndexIngestionTests(unittest.IsolatedAsyncioTestCase):
         from components.knowledge_engine.strategies.qa import QAStrategy
 
         source = '[name] and [value] are supported. Use [required].'
-        model = AsyncMock(return_value=SimpleNamespace(content=json.dumps(PAIRS)))
+        draft = '<think>\n[{"q":"draft","a":"unverified"}]\n</think>\n'
+        model = AsyncMock(return_value=SimpleNamespace(content=draft + json.dumps(PAIRS)))
         plugin = SimpleNamespace(invoke_llm=model)
         batches = [
             batch
