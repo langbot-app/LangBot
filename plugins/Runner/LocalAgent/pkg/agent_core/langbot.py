@@ -469,6 +469,9 @@ class LangBotContextHooks(AgentLoopHooks):
         self.steering_puller = steering_puller
         self.fallback_context = fallback_context
         self._usage_anchor: ContextUsageAnchor | None = None
+        self._has_tool_media = False
+        self._tool_chain_batches = 0
+        self._protected_tool_batches = 0
         self._content_policy_retries = 0
 
     def on_fallback(self, model_id: str) -> None:
@@ -494,7 +497,9 @@ class LangBotContextHooks(AgentLoopHooks):
         ):
             usage_anchor = None
         self.compactor.usage_anchor = usage_anchor
-        assembly = await self.compactor.compact_messages_async(messages, retain_frame=False)
+        assembly = await self.compactor.compact_messages_async(
+            messages, retain_frame=False, protected_tool_batches=self._protected_tool_batches
+        )
         return assembly.messages
 
     async def after_model_turn(self, result: ModelTurnResult, messages: list[Message]) -> list[Message]:
@@ -511,17 +516,35 @@ class LangBotContextHooks(AgentLoopHooks):
             return messages
         return await self._with_steering(messages, result, 0)
 
+    async def after_tool_call(self, outcome: ToolExecutionOutcome) -> ToolExecutionOutcome:
+        if outcome.model_only_messages:
+            self._has_tool_media = True
+        return outcome
+
     async def prepare_next_turn(
         self,
         messages: list[Message],
         result: ModelTurnResult,
         tool_results: list[Message],
     ) -> list[Message]:
-        # Defer budgeting until the request includes all model-only media.
         return await self._with_steering(messages, result, len(tool_results))
 
     async def _with_steering(self, messages: list[Message], result: ModelTurnResult, tool_count: int) -> list[Message]:
         follow_up = await self.steering_puller.pull_messages() if self.steering_puller else []
+        # A text-only batch can separate steering from the first media result.
+        # Keep counting the chain even while its earlier text may be compacted.
+        if tool_count:
+            self._tool_chain_batches += 1
+        elif not self._has_tool_media:
+            self._tool_chain_batches = 0
+        if self._has_tool_media:
+            # History compaction keeps a suffix. Protect the surviving batches
+            # of this chain, never tools from an earlier request.
+            retained = sum(1 for message in messages if message.role == "assistant" and message.tool_calls)
+            self._protected_tool_batches = min(self._tool_chain_batches, retained)
+        else:
+            # Steering alone expires once consumed.
+            self._protected_tool_batches = 1 if tool_count and follow_up else 0
         self._usage_anchor = self._usage_anchor_from_result(result, len(messages) - tool_count)
         return messages + follow_up if follow_up else messages
 
@@ -530,11 +553,18 @@ class LangBotContextHooks(AgentLoopHooks):
         if not is_overflow or not self.compactor.budget.enabled:
             return None
 
-        assembly = await ContextCompactor(
+        compactor = ContextCompactor(
             self._overflow_retry_budget(),
             summarizer=self.compactor.summarizer,
             token_counter=self.compactor.token_counter,
-        ).compact_messages_async(messages, retain_frame=False)
+        )
+        try:
+            assembly = await compactor.compact_messages_async(
+                messages, retain_frame=False, protected_tool_batches=self._protected_tool_batches
+            )
+        except ContextTokenCounterRequiredError:
+            # No safe retry request could be assembled. Report the original overflow.
+            return None
         if not assembly.compacted or assembly.tokens_after >= assembly.tokens_before:
             return None
         return assembly.messages
