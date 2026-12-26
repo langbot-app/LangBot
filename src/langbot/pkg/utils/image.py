@@ -1,12 +1,14 @@
 import base64
 import typing
 import io
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import urlparse, parse_qs, urljoin
 import ssl
 
 import aiohttp
 
 from langbot.pkg.utils import httpclient
+from langbot.pkg.utils.outbound_url import assert_safe_outbound_url
+from langbot.pkg.utils.web_page import MAX_REDIRECTS, _PublicResolver
 import PIL.Image
 
 import asyncio
@@ -221,13 +223,21 @@ async def get_qq_official_image_base64(pic_url: str, content_type: str) -> tuple
     下载QQ官方图片，
     并且转换为base64格式
     """
-    session = httpclient.get_session()
-    async with session.get(pic_url) as response:
-        response.raise_for_status()
-        image_data = await httpclient.read_limited(response)
-        base64_data = await encode_base64(image_data)
+    # The URL comes from the inbound event: check every hop and the addresses actually connected to.
+    connector = aiohttp.TCPConnector(resolver=_PublicResolver(), ssl=httpclient.client_ssl_context())
+    async with aiohttp.ClientSession(connector=connector, cookie_jar=aiohttp.DummyCookieJar()) as session:
+        for _ in range(MAX_REDIRECTS + 1):
+            await asyncio.to_thread(assert_safe_outbound_url, pic_url)
+            async with session.get(pic_url, allow_redirects=False) as response:
+                if response.status in (301, 302, 303, 307, 308) and response.headers.get('Location'):
+                    pic_url = urljoin(pic_url, response.headers['Location'])
+                    continue
+                response.raise_for_status()
+                image_data = await httpclient.read_limited(response)
+                base64_data = await encode_base64(image_data)
 
-        return f'data:{content_type};base64,{base64_data}'
+                return f'data:{content_type};base64,{base64_data}'
+    raise ValueError('QQ official image download exceeded the redirect limit')
 
 
 def get_qq_image_downloadable_url(image_url: str) -> tuple[str, dict]:
