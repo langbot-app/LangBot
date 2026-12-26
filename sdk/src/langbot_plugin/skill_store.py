@@ -24,6 +24,18 @@ from .artifact import build_tree_manifest, load_tree_manifest, validate_tree_man
 from .workspace import workspace_namespace
 
 
+def _win_long_path(path: str) -> str:
+    """Prefix absolute Windows paths with ``\\\\?\\`` to avoid the 260-char MAX_PATH limit."""
+    if os.name != "nt":
+        return path
+    text = os.path.abspath(path)
+    if text.startswith("\\\\?\\"):
+        return text
+    if text.startswith("\\\\"):
+        return "\\\\?\\UNC\\" + text[2:]
+    return "\\\\?\\" + text
+
+
 _PUBLIC_SKILL_FIELDS = (
     "name",
     "display_name",
@@ -1224,7 +1236,9 @@ class SkillStore:
     @staticmethod
     def _require_safe_import_tree(root: str) -> None:
         scanned_entries = 0
-        for current_root, dir_names, file_names in os.walk(root, followlinks=False):
+        for current_root, dir_names, file_names in os.walk(
+            _win_long_path(root), followlinks=False
+        ):
             dir_names[:] = [
                 name for name in dir_names if name not in _REVISION_SKIP_DIRS
             ]
@@ -1403,7 +1417,12 @@ class SkillStore:
         def ignore(_path: str, names: list[str]) -> set[str]:
             return {name for name in names if name in _REVISION_SKIP_DIRS}
 
-        shutil.copytree(source_root, target_root, symlinks=False, ignore=ignore)
+        shutil.copytree(
+            _win_long_path(source_root),
+            _win_long_path(target_root),
+            symlinks=False,
+            ignore=ignore,
+        )
 
     def _publish_from_source_locked(
         self,
@@ -1573,7 +1592,7 @@ class SkillStore:
 
     @staticmethod
     def _make_tree_writable(root: str) -> None:
-        for current_root, dir_names, file_names in os.walk(root):
+        for current_root, dir_names, file_names in os.walk(_win_long_path(root)):
             os.chmod(current_root, 0o755)
             for directory_name in dir_names:
                 os.chmod(os.path.join(current_root, directory_name), 0o755)
@@ -1583,12 +1602,13 @@ class SkillStore:
                 os.chmod(path, 0o755 if mode & 0o111 else 0o644)
 
     def _remove_staging_tree(self, root: str) -> None:
-        if not os.path.exists(root):
+        target = _win_long_path(root)
+        if not os.path.exists(target):
             return
         try:
-            self._make_tree_writable(root)
+            self._make_tree_writable(target)
         finally:
-            shutil.rmtree(root, ignore_errors=True)
+            shutil.rmtree(target, ignore_errors=True)
 
     @staticmethod
     def _require_matching_revision_manifest(
@@ -1726,7 +1746,7 @@ class SkillStore:
             "package_root": package_root,
             "entry_file": entry_file,
             "python_project": any(
-                os.path.isfile(os.path.join(package_root, filename))
+                os.path.isfile(_win_long_path(os.path.join(package_root, filename)))
                 for filename in (
                     "requirements.txt",
                     "pyproject.toml",

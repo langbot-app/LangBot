@@ -307,12 +307,16 @@ REMINDER_RULE = (
 
 
 def _zone(name: str | None):
+    from datetime import timezone
     from zoneinfo import ZoneInfo
 
     try:
         return ZoneInfo(name or "UTC"), name or "UTC"
     except Exception:
-        return ZoneInfo("UTC"), "UTC"
+        try:
+            return ZoneInfo("UTC"), "UTC"
+        except Exception:
+            return timezone.utc, "UTC"
 
 
 def runtime_timezone(ctx: typing.Any) -> str:
