@@ -342,7 +342,7 @@ Values are `provider_default`, `disabled`, `enabled`, `minimal`, `low`, `medium`
 - `provider_default`: adds no explicit reasoning level.
 - Other levels: apply to this call only. Do not also supply provider-specific reasoning parameters through `extra_args`.
 
-Runners read their own configuration and explicitly pass the appropriate level for each call, including fallback models and tool follow-ups. LangBot does not extract reasoning levels from Runner configuration. Existing plugins require no changes; when an explicit option is used with an unsupported Host, the SDK requests an upgrade before invoking the model.
+Runners read their own configuration and explicitly pass the appropriate level for each call, including fallback models and tool follow-ups. LangBot does not apply levels from Runner configuration to calls. When a Chat or Agent is saved, it checks the `reasoning` map of the `model` field and rejects levels that the selected models do not support. Existing plugins require no changes; when an explicit option is used with an unsupported Host, the SDK requests an upgrade before invoking the model.
 
 ### Model streaming and usage
 

@@ -22,6 +22,7 @@ from ....agent.runner.errors import (
     RunnerNotFoundError,
     RunnerNotAuthorizedError,
 )
+from ....provider.modelmgr import reasoning as model_reasoning
 from ....utils import runner as runner_utils
 import langbot_plugin.api.entities.builtin.provider.session as provider_session
 import langbot_plugin.api.entities.builtin.pipeline.query as pipeline_query
@@ -320,7 +321,10 @@ class ChatMessageHandler(handler.MessageHandler):
                         'Rephrase it and try again, or start a new conversation with /new.'
                     )
                 elif isinstance(e, RunnerExecutionError):
-                    if e.retryable:
+                    if level_error := await self._get_reasoning_level_error(query, e.runner_id):
+                        # LocalAgent reports a rejected level as retryable, but no retry can fix it.
+                        user_notice = level_error
+                    elif e.retryable:
                         user_notice = pipeline_notice(
                             query, 'runner-unavailable-hint', 'Agent runner temporarily unavailable. Please try again.'
                         )
@@ -489,3 +493,20 @@ class ChatMessageHandler(handler.MessageHandler):
         except Exception as e:
             self.ap.logger.debug(f'Unable to load Runner descriptor for {runner_id}: {e}')
             return None
+
+    async def _get_reasoning_level_error(self, query: pipeline_query.Query, runner_id: str) -> str | None:
+        """Explain a stored reasoning level that the Runner's models cannot honor, if any.
+
+        A failed run does not say that a level caused it, so repeat the save-time check.
+        """
+        try:
+            context = get_query_execution_context(query)
+            runner_config = RunnerConfigResolver.resolve_runner_config(query.pipeline_config, runner_id)
+            try:
+                await model_reasoning.validate_runner_reasoning_levels(self.ap, context, runner_config)
+            except ValueError as level_error:
+                return str(level_error)
+        except Exception as e:
+            # The run has already failed, so a failed check must not change how that is reported.
+            self.ap.logger.warning(f'Unable to check reasoning levels for Runner {runner_id}: {e}')
+        return None
