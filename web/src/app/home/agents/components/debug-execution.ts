@@ -43,7 +43,7 @@ function splitMessage(
 /** Preserve execution order while replacing streamed messages with their final snapshot. */
 export function executionSteps(events: DebugExecutionEvent[]): ExecutionStep[] {
   const steps: ExecutionStep[] = [];
-  const tools = new Map<string, number>();
+  const pendingTools = new Map<string, number>();
   let active: number | null = null;
   let content = '';
   let reasoning = '';
@@ -60,7 +60,7 @@ export function executionSteps(events: DebugExecutionEvent[]): ExecutionStep[] {
       const id = String(
         data.tool_call_id ?? `${event.sequence}:${steps.length}`,
       );
-      const index = tools.get(id);
+      const index = pendingTools.get(id);
       const old = index === undefined ? undefined : steps[index];
       const step: ExecutionStep = {
         kind: 'tool',
@@ -82,10 +82,11 @@ export function executionSteps(events: DebugExecutionEvent[]): ExecutionStep[] {
               ? 'failed'
               : 'completed',
       };
-      if (index === undefined) {
-        tools.set(id, steps.length);
-        steps.push(step);
-      } else steps[index] = step;
+      // Providers can reuse a call ID in a later model turn.
+      if (event.type === 'tool.call.completed') pendingTools.delete(id);
+      else if (index === undefined) pendingTools.set(id, steps.length);
+      if (index === undefined) steps.push(step);
+      else steps[index] = step;
       continue;
     }
     if (
