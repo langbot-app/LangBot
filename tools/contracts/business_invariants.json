@@ -2,7 +2,7 @@
   "LA-01": {
     "owner": "LocalAgent",
     "rule": "Pair each tool result with its call in the next model request.",
-    "also_check": "Blank, repeated and late IDs, progress before arguments are complete, reverse completion.",
+    "also_check": "SDK objects and dictionaries, blank, repeated and late IDs, progress before arguments are complete, reverse completion.",
     "paths": [
       "plugins/Runner/LocalAgent/pkg/agent_core/",
       "plugins/Runner/LocalAgent/pkg/model_calling.py",
@@ -10,6 +10,7 @@
       "sdk/src/langbot_plugin/api/entities/builtin/provider/message.py"
     ],
     "tests": [
+      "plugins/Runner/LocalAgent/tests/test_agent_core.py::test_single_call_normalization_assigns_distinct_ids_for_empty_provider_ids",
       "plugins/Runner/LocalAgent/tests/test_agent_core.py::test_non_streaming_tool_results_keep_their_call_ids",
       "plugins/Runner/LocalAgent/tests/test_localagent_state_machine_and_fuzz.py::test_stream_adopts_late_id_on_next_turn"
     ]
@@ -111,8 +112,8 @@
   },
   "RAG-04": {
     "owner": "LangRAG",
-    "rule": "Rank valid candidates once and fill a partial ranking in retrieval order.",
-    "also_check": "Repeated and missing indices, malformed rankings, numbers in reasoning.",
+    "rule": "Rank candidates once and fill partial rankings in retrieval order. Keep synthetic distances nonnegative and ordered.",
+    "also_check": "Repeated and missing indices, malformed rankings, numbers in reasoning, merged top-k across knowledge bases.",
     "paths": [
       "plugins/KnowledgeEngine/LangRAG/components/knowledge_engine/rerank.py",
       "plugins/KnowledgeEngine/LangRAG/components/knowledge_engine/langrag.py",
@@ -120,6 +121,7 @@
       "sdk/src/langbot_plugin/api/entities/builtin/provider/message.py"
     ],
     "tests": [
+      "plugins/KnowledgeEngine/LangRAG/tests/test_langrag.py::LangRAGTests::test_synthetic_rerank_distances_are_nonnegative_and_ordered",
       "plugins/KnowledgeEngine/LangRAG/tests/test_llm_rerank.py::LLMRerankTests::test_repeated_and_partial_rankings_preserve_unique_passages",
       "tests/daily/test_rag_quality.py::test_rerank_revised_policy"
     ]
@@ -285,7 +287,8 @@
     ],
     "tests": [
       "tests/unit_tests/platform/test_dingtalk_eba_adapter.py::test_dingtalk_final_chunk_without_text_finishes_the_card",
-      "tests/unit_tests/platform/test_native_stream_completion.py::test_native_stream_receives_one_terminal_snapshot"
+      "tests/unit_tests/platform/test_native_stream_completion.py::test_native_stream_receives_one_terminal_snapshot",
+      "tests/unit_tests/platform/test_telegram_eba_adapter.py::test_telegram_stream_keeps_visible_updates_on_empty_completion"
     ]
   },
   "MSG-05": {
