@@ -9,7 +9,7 @@ import sys
 import tempfile
 import unittest
 
-from tools.capabilities.mutation import generate_mutants, run_mutation_audit
+from tools.capabilities.mutation import _pytest_status, generate_mutants, run_mutation_audit
 from tools.runners.mutation_audit import main
 
 
@@ -94,6 +94,37 @@ class MutationAuditTests(unittest.TestCase):
                     workers=1,
                     python_executable=sys.executable,
                 )
+
+    def test_never_claim_full_detection_when_requested_ids_are_missing(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            target, _ = self._make_mini_repo(root)
+            for ids in (set(), {'M001', 'S07'}, {'M999'}):
+                with self.subTest(ids), self.assertRaises(ValueError):
+                    run_mutation_audit(root, target, 'pytest', only_ids=ids, dry_run=True)
+
+    def test_pytest_requires_evidence_even_on_zero_or_one_exit(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            target = root / 'impl.py'
+
+            def status(code, outcome, **kwargs):
+                data = dict(
+                    modules=['impl'], tests=['case'], executed=['case'], sha256='ok', source=str(target), incomplete=[]
+                )
+                (root / 'loaded.json').write_text(json.dumps({**data, **kwargs}))
+                (root / 'pytest.xml').write_text(f'<testsuite><testcase name="case">{outcome}</testcase></testsuite>')
+                return _pytest_status(root, target, 'ok', code)
+
+            failed = '<failure message="AssertionError: missing result"/>'
+            self.assertEqual(status(0, ''), 'SURVIVED')
+            self.assertEqual(status(1, failed), 'KILLED')
+            self.assertEqual(status(1, '<failure message="KeyError"/>'), 'TEST_FAILURE')
+            for outcome in ('<error/>', '<skipped/>', ''):
+                self.assertEqual(status(1, outcome), 'INCOMPLETE')
+            for bad in (dict(modules=[]), dict(sha256='original'), dict(executed=[]), dict(incomplete=['case'])):
+                self.assertEqual(status(1, failed, **bad), 'INCOMPLETE')
+            self.assertEqual(status(0, '', tests=['case', 'missing']), 'INCOMPLETE')
 
     def test_cli_dry_run_only_and_repeat(self):
         with tempfile.TemporaryDirectory() as td:
