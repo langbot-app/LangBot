@@ -469,6 +469,7 @@ class LangBotContextHooks(AgentLoopHooks):
         self.steering_puller = steering_puller
         self.fallback_context = fallback_context
         self._usage_anchor: ContextUsageAnchor | None = None
+        self._pending_tool_results = False
         self._content_policy_retries = 0
 
     def on_fallback(self, model_id: str) -> None:
@@ -494,10 +495,13 @@ class LangBotContextHooks(AgentLoopHooks):
         ):
             usage_anchor = None
         self.compactor.usage_anchor = usage_anchor
-        assembly = await self.compactor.compact_messages_async(messages, retain_frame=False)
+        assembly = await self.compactor.compact_messages_async(
+            messages, retain_frame=False, pending_tool_results=self._pending_tool_results
+        )
         return assembly.messages
 
     async def after_model_turn(self, result: ModelTurnResult, messages: list[Message]) -> list[Message]:
+        self._pending_tool_results = False
         if self._initial is not None:
             if self.store_checkpoint:
                 await self.store_checkpoint(self._initial)
@@ -518,6 +522,7 @@ class LangBotContextHooks(AgentLoopHooks):
         tool_results: list[Message],
     ) -> list[Message]:
         # Defer budgeting until the request includes all model-only media.
+        self._pending_tool_results = bool(tool_results)
         return await self._with_steering(messages, result, len(tool_results))
 
     async def _with_steering(self, messages: list[Message], result: ModelTurnResult, tool_count: int) -> list[Message]:
@@ -530,11 +535,18 @@ class LangBotContextHooks(AgentLoopHooks):
         if not is_overflow or not self.compactor.budget.enabled:
             return None
 
-        assembly = await ContextCompactor(
+        compactor = ContextCompactor(
             self._overflow_retry_budget(),
             summarizer=self.compactor.summarizer,
             token_counter=self.compactor.token_counter,
-        ).compact_messages_async(messages, retain_frame=False)
+        )
+        try:
+            assembly = await compactor.compact_messages_async(
+                messages, retain_frame=False, pending_tool_results=self._pending_tool_results
+            )
+        except ContextTokenCounterRequiredError:
+            # No safe retry request could be assembled. Report the original overflow.
+            return None
         if not assembly.compacted or assembly.tokens_after >= assembly.tokens_before:
             return None
         return assembly.messages

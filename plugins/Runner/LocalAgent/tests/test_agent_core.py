@@ -103,6 +103,111 @@ async def test_multimodal_tool_content_reaches_model_without_entering_history(st
         assert payload not in json.dumps(event.result)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize(
+    "window, overflow, fits", [(13, False, False), (14, False, True), (18, True, False), (20, True, True)]
+)
+async def test_multimodal_tool_batch_stays_with_its_request_during_compaction(streaming, window, overflow, fits):
+    payload = "data:image/png;base64,aW1hZ2U="
+    names = ("save_note", "read_input_attachment_content")
+    calls = []
+
+    class Counter:
+        async def count(self, messages):
+            # The instruction, assistant and two receipts cost one each. The image costs ten.
+            return sum(10 if isinstance(m.content, list) else 1 for m in messages)
+
+    async def call_tool(tool_name, parameters):
+        if tool_name == "save_note":
+            return "done"
+        return [{"type": "text", "text": "inspection"}, {"type": "image_base64", "image_base64": payload}]
+
+    async def invoke(*, messages, **kwargs):
+        calls.append(messages)
+        if len(calls) == 1:
+            return Message(
+                role="assistant",
+                content="",
+                tool_calls=[
+                    ToolCall(id=key, type="function", function=FunctionCall(name=name, arguments="{}"))
+                    for key, name in zip(("a", "b"), names, strict=True)
+                ],
+            )
+        if overflow and len(calls) == 2:
+            raise ModelCallError("context length exceeded", code="context_overflow")
+        return Message(role="assistant", content="OK")
+
+    async def stream(**kwargs):
+        reply = await invoke(**kwargs)
+        yield MessageChunk(role="assistant", content=reply.content, tool_calls=reply.tool_calls, is_final=True)
+
+    api = SimpleNamespace(
+        invoke_llm_with_usage=invoke, invoke_llm_stream_events=stream, call_tool=AsyncMock(side_effect=call_tool)
+    )
+    budget = ContextBudget(window_tokens=window, reserve_tokens=0, summary_tokens=0)
+    loop = AgentLoop(
+        model_adapter=LangBotModelAdapter(api),
+        tool_executor=LangBotToolExecutor(api, set(names)),
+        model_ids=["model-1"],
+        messages=[
+            Message(role="user", content="old"),
+            Message(role="assistant", content="previous reply"),
+            Message(role="user", content="save and inspect"),
+        ],
+        tools=[],
+        streaming=streaming,
+        max_tool_iterations=2,
+        hooks=LangBotContextHooks(ContextCompactor(budget, token_counter=Counter())),
+    )
+
+    events = await _collect_events(loop)
+
+    assert api.call_tool.await_count == 2
+    assert events[-1].type == (AgentLoopEventType.AGENT_END if fits else AgentLoopEventType.RUN_FAILED)
+    assert len(calls) == 1 + int(overflow) + int(fits)
+    if not fits:
+        assert ("context length exceeded" if overflow else "cannot fit the complete tool follow-up") in events[-1].error
+    for request in calls[1:]:
+        user, assistant, save, read, media = request[-5:]
+        assert user.content == "save and inspect"
+        assert [call.id for call in assistant.tool_calls] == ["a", "b"]
+        assert (save.tool_call_id, save.content) == ("a", "done")
+        assert read.tool_call_id == "b" and "inspection" in read.content
+        assert media.content[0].image_base64 == payload
+    assert payload not in json.dumps([m.model_dump() for m in loop.messages])
+
+
+@pytest.mark.asyncio
+async def test_pending_media_keeps_consecutive_tool_batches_but_not_a_previous_turn():
+    from pkg.context_pipeline import ContextTokenCounterRequiredError
+
+    class Counter:
+        async def count(self, messages):
+            return len(messages)
+
+    current = [Message(role="user", content="save and inspect")]
+    for key, name in (("a", "save_note"), ("b", "read_input_attachment_content")):
+        call = ToolCall(id=key, type="function", function=FunctionCall(name=name, arguments="{}"))
+        current.append(Message(role="assistant", content="", tool_calls=[call]))
+        current.append(Message(role="tool", tool_call_id=key, content="done"))
+    current.append(Message(role="user", content="check the date too"))
+    current.append(Message(role="user", content=[ContentElement.from_image_base64("aW1hZ2U=")]))
+    messages = [Message(role="assistant", content="previous reply"), *current]
+
+    def compactor(window):
+        budget = ContextBudget(window_tokens=window, reserve_tokens=0, summary_tokens=0)
+        return ContextCompactor(budget, token_counter=Counter())
+
+    fitted = await compactor(7).compact_messages_async(messages, pending_tool_results=True)
+    assert fitted.messages == current
+    with pytest.raises(ContextTokenCounterRequiredError, match="tool"):
+        await compactor(4).compact_messages_async(messages, pending_tool_results=True)
+    # A new image from a user can follow an already completed exchange in history.
+    fresh = await compactor(1).compact_messages_async(messages)
+    assert fresh.messages == [current[-1]]
+
+
 async def _collect_events(loop: AgentLoop):
     return [event async for event in loop.run()]
 
