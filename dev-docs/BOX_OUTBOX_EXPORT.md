@@ -36,14 +36,25 @@ two-attempt completion recovery loop. Streaming text already sent cannot be
 retracted. Retention lasts only within the existing Box/run lifetime; expiry and
 startup cleanup remain in effect.
 
+## Runner contract
+
+LocalAgent and the external Runner tools derive their `paths` schema from the
+SDK's `ExportBoxArgs`. The schema advertises 1–20 paths. Core still checks
+limits, normalized paths, duplicates, authorization and the current binding.
+LocalAgent disallows extra tool arguments. The external adapter retains its
+existing extra-field behavior. Neither tool chooses the other's reuse key.
+
+Both SDK export calls normalize structured and bounded legacy Host diagnostics
+at the Box proxy. Tool adapters can read `AgentAPIException.error` directly.
+An explicit `box.export.invalid_response` is terminal even if optional
+diagnostics were lost. A warning after acceptance is still a successful export.
+Do not infer accepted files by name or replay the call.
+
 ## Coordinated dependency
 
-This API requires the matching Core, LocalAgent and SDK implementation. The current
-Core and LocalAgent uv locks pin SDK commit
-`b300830b0e5339e7989be237efa811bedf761d55` from SDK PR #180. Published SDK 0.7.4 and
-0.7.13 do not include the paths argument. LocalAgent rejects an older Runtime SDK
-before preparing its file tool. Maintainers must coordinate the SDK release and
-Runtime upgrade before release deployment.
+Use the matching Core, SDK and LocalAgent together. Publish a matching SDK
+before distributing these plugins. A previous SDK package with the same
+version string may lack `RunnerContext.open_box` and `AgentInput.apply_box_imports`.
 
 The internal directory-collection helpers retain their strict bounded reads and
 host-permission fallback; they do not define the explicit Runner export API.

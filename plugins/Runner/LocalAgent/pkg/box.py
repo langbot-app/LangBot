@@ -1,9 +1,7 @@
 """LocalAgent's sandbox policy and explicit file preparation/delivery."""
 
 import asyncio
-import json
 import logging
-import re
 from string import Formatter
 
 from langbot_plugin.api.entities.builtin.provider.message import ContentElement
@@ -61,6 +59,7 @@ class LocalAgentBox:
         self._prepared = False
 
     def install_tool(self, tools, executor):
+        from langbot_plugin.api.agent_tools.external_tools import ExportBoxArgs
         from langbot_plugin.api.entities.builtin.resource.tool import LLMTool
 
         description = "Export selected absolute sandbox file paths. Validates all files, accepts attachments, then cleans up selected files. Required for file delivery."
@@ -69,14 +68,7 @@ class LocalAgentBox:
                 name="export_box_files",
                 human_desc=description,
                 description=description,
-                parameters={
-                    "type": "object",
-                    "properties": {
-                        "paths": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 20}
-                    },
-                    "required": ["paths"],
-                    "additionalProperties": False,
-                },
+                parameters={**ExportBoxArgs.model_json_schema(), "additionalProperties": False},
                 func=self.export_files,
             )
         )
@@ -93,26 +85,9 @@ class LocalAgentBox:
                 files = await self.ctx.export_selected_box_files(paths)
             except PermissionError as exc:
                 raise NonRetryableToolError(str(exc)) from exc
-            except Exception as exc:
-                error = exc.error.model_dump() if isinstance(exc, AgentAPIException) else {}
-                # A remote Box can relay the versioned frame in message text.
-                frame = re.fullmatch(
-                    r"(?:(?:ActionCallError|BoxExportError|BoxValidationError): )*LANGBOT_EXPORT_V1:(\{.*\})",
-                    str(exc)[:16384],
-                    re.DOTALL,
-                )
-                if frame:
-                    try:
-                        error = json.loads(frame[1])
-                    except ValueError:
-                        pass
-                if isinstance(error, dict) and error.get("code") == "box.export.invalid_response":
-                    raise NonRetryableToolError(str(error.get("message", exc))) from exc
-                if isinstance(error, dict) and str(error.get("code", "")).startswith("box.export.") and not frame:
-                    # The Host can also deliver the export diagnostics as a structured
-                    # error; restore the versioned frame so the model still sees
-                    # the limits and retained files it needs to repair the export.
-                    raise RuntimeError("LANGBOT_EXPORT_V1:" + json.dumps(error, ensure_ascii=False)) from exc
+            except AgentAPIException as exc:
+                if exc.error.code == "box.export.invalid_response":
+                    raise NonRetryableToolError(exc.error.message) from exc
                 raise
             ids = [item.id for item in files if item.id not in self._delivered]
             if self.ctx.delivery.automatic_reply:
@@ -189,12 +164,8 @@ class LocalAgentBox:
                 # sandbox path.
                 logger.warning("Input attachments were not imported into the sandbox: %s", exc)
                 import_failure = str(exc)[:300] or type(exc).__name__
-        by_ref = {item.id: item for item in files}
-        for attachment in self.ctx.input.attachments:
-            if attachment.ref in by_ref:
-                item = by_ref[attachment.ref]
-                attachment.path, attachment.size = item.path, item.size
         if files:
+            self.ctx.input.apply_box_imports(files)
             self.ctx.input.contents = [c for c in self.ctx.input.contents if c.type not in {"file_url", "file_base64"}]
         self.ctx.input.contents.append(ContentElement.from_text(self._instructions()))
         if import_failure:
