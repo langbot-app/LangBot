@@ -2,6 +2,12 @@
 
 A Workspace can select `runtime:<node>/<harness>` for an Agent or a Chat pipeline. The orchestrator owns the run ledger, resource snapshot, delivery, cancellation and timeout. The invoker sends this source to a connected lbctl process. Plugin Runners still use the Plugin Runtime. Core continues to use the shared Python entities internally. The execution machine needs lbctl and an approved local program.
 
+## Native All-in-One
+
+The native lbctl supervisor owns an optional in-process edge client under the existing instance lock. It starts idle. Local discovery only looks up built-in ACP programs in the interactive owner's PATH. Approval pins the resolved executable and canonical launch digest in a private per-instance file. The service never discovers new executables from its own PATH. It reconciles approvals and the local API credential every two seconds, cancels and joins the old client on change, and stops it when Core exits. No credentials or grants are stored in the Core catalog. A failed or empty local runtime leaves Core and Plugin Runtime running.
+
+The client registers as `local` at the instance's loopback port. It uses the existing single-Workspace local API key check and the same gateway, execution policy and run credentials as a standalone lbctl runtime. Separate machines, custom and signed profiles still use explicit policies. Existing Runner bindings are never changed automatically.
+
 ## Control channel
 
 Use a single WebSocket on the existing Core origin at `/api/v1/runtimes/ws`. The daemon authenticates with a Workspace bearer API key that has `runtime.operate`. An optional `X-Workspace-Id` must match. Cookies do not register a machine. The first message lists the node and supported harness IDs.

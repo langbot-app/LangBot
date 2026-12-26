@@ -11,6 +11,24 @@ lbctl 默认按系统语言输出中文或英文，可用 `--lang zh-Hans` / `--
 
 ## 用 lbctl 接入本机 Coding Agent
 
+### 本机一体化部署（All-in-One）
+
+Core 和 Coding Agent 在同一台机器上时，用 `lbctl install --driver native` 安装的实例会自动托管名为 `local` 的 Runtime。安装对应的 ACP 程序即可，无需安装 LangBot Runner 插件。使用支持此功能的 Core 和 lbctl，切换到实例所属的系统账户，依次执行以下命令。
+
+```sh
+lbctl runtime local -o json
+lbctl runtime trust opencode
+lbctl runtime trust opencode --yes
+```
+
+第一条命令只在当前 PATH 中查找五种内置程序，不会启动它们。核对第二条命令显示的程序路径和参数后，用第三条命令批准。实例记录解析后的程序路径和启动规格摘要，只上报已授权且仍可用的程序。在 Agent 或聊天流水线中选择 `runtime:local/opencode`。有多个实例时可用 `--name` 或 `--dir` 指定目标。
+
+托管进程使用实例已有的本地 API Key 连接本机回环端口，随 Core 启停。无需单独启动守护进程或手动输入密钥。Agent 使用服务账户运行，独立的主目录为实例目录下的 `runtime-home`。需要时在此配置模型服务。请保护好该账户和目录。LangBot 只向子进程传递短期运行凭证。
+
+用 `lbctl runtime revoke opencode --yes` 撤销授权。改变授权集合会重连本地节点并中断其运行中的任务，请先等待任务结束。升级 CLI 后，已运行的实例可能需要重启一次以加载新功能。签名清单、自定义规格、Docker 或异机执行请按下文显式配置。
+
+### 异机接入或显式配置
+
 在执行机安装支持 `lbctl runtime` 的 CLI 和对应 ACP 程序，Core 也需要支持运行时网关。以 OpenCode 为例，先创建专用工作目录，将以下 `policy.json` 保存在工作目录外，换成本机的绝对路径。先核对第一条命令显示的程序和参数，再用第二条命令批准该规格。第三条命令从仅本人可读的文件读取具有 `runtime.operate` 权限的工作区 API Key。
 
 ```json

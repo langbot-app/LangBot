@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 import uuid
 
 import httpx
@@ -100,6 +101,78 @@ def _data(response):
     return response.json()['data']
 
 
+def _verify_two_turns(client, headers, runner, credential, root):
+    _data(
+        client.post(
+            '/api/v1/skills',
+            headers=headers,
+            json={'name': 'edge-doc', 'instructions': 'skill-3915', 'description': 'fixture'},
+        )
+    )
+    cfg = {
+        'runner': {'id': runner},
+        'runner_config': {
+            runner: {
+                'mcp-servers-json': json.dumps(
+                    [{'type': 'http', 'name': 'docs', 'url': 'https://mcp.example.invalid/v1'}]
+                ),
+                'timeout': 30,
+                'session-prompt': [{'role': 'system', 'content': 'business-rule'}],
+            }
+        },
+        'allowed_platform_tools': ['event_reply'],
+        'allowed_tools': [],
+        'allowed_skills': ['edge-doc'],
+    }
+    identifier = _data(
+        client.post(
+            '/api/v1/agents',
+            headers=headers,
+            json={
+                'name': 'Local test',
+                'kind': 'agent',
+                'supported_event_patterns': ['message.*'],
+                'config': cfg,
+            },
+        )
+    )['uuid']
+    _data(
+        client.put(
+            f'/api/v1/artifacts/producers/agent/{identifier}/publication',
+            headers=headers,
+            json={'enabled': True},
+        )
+    )
+    file = _data(
+        client.post(
+            '/api/v1/artifacts',
+            headers=headers,
+            files={'file': ('input.bin', bytes(range(256)) * 5000, 'application/octet-stream')},
+        )
+    )
+    for ids, expected in [
+        (
+            [file['id']],
+            'prompt|isolated|resources|history|cancelled|mcp|skill|denied|input|output|reply|no-duplicate',
+        ),
+        ([], 'prompt|isolated|resources|history|cancelled|mcp|skill|denied|resume'),
+    ]:
+        result = _data(
+            client.post(
+                f'/api/v1/agents/{identifier}/debug',
+                headers=headers,
+                json={'text': 'case-3915', 'conversation_id': 'edge-3915', 'artifact_ids': ids},
+            )
+        )
+        assert result['final_text'] == expected
+        assert credential not in json.dumps(result)
+        assert 'lbr_' not in json.dumps(result)
+        assert any(e['type'] == 'message.delta' for e in result['execution_events'])
+    assert not list(root.rglob('.lbctl-inbox-*'))
+    assert not list(root.rglob('SKILL.md'))
+    assert next(root.rglob('report.bin')).read_bytes() == (bytes(range(256)) * 5000)[::-1]
+
+
 @pytest.mark.parametrize('signed', [False, True], ids=['local-trust', 'signed-catalog'])
 def test_runtime_without_plugins(tmp_path, signed):
     binary = Path(os.environ['LANGBOT_TEST_LBCTL']).resolve(strict=True)
@@ -169,76 +242,8 @@ def test_runtime_without_plugins(tmp_path, signed):
             proc.stdin.write((credential + '\n').encode())
             proc.stdin.close()
             assert RUNNER in wait_for_runner(client, token, timeout=12, runner_id=RUNNER)
-            _data(
-                client.post(
-                    '/api/v1/skills',
-                    headers=headers,
-                    json={'name': 'edge-doc', 'instructions': 'skill-3915', 'description': 'fixture'},
-                )
-            )
-            cfg = {
-                'runner': {'id': RUNNER},
-                'runner_config': {
-                    RUNNER: {
-                        'mcp-servers-json': json.dumps(
-                            [{'type': 'http', 'name': 'docs', 'url': 'https://mcp.example.invalid/v1'}]
-                        ),
-                        'timeout': 30,
-                        'session-prompt': [{'role': 'system', 'content': 'business-rule'}],
-                    }
-                },
-                'allowed_platform_tools': ['event_reply'],
-                'allowed_tools': [],
-                'allowed_skills': ['edge-doc'],
-            }
-            identifier = _data(
-                client.post(
-                    '/api/v1/agents',
-                    headers=headers,
-                    json={
-                        'name': 'Local test',
-                        'kind': 'agent',
-                        'supported_event_patterns': ['message.*'],
-                        'config': cfg,
-                    },
-                )
-            )['uuid']
-            _data(
-                client.put(
-                    f'/api/v1/artifacts/producers/agent/{identifier}/publication',
-                    headers=headers,
-                    json={'enabled': True},
-                )
-            )
-            file = _data(
-                client.post(
-                    '/api/v1/artifacts',
-                    headers=headers,
-                    files={'file': ('input.bin', bytes(range(256)) * 5000, 'application/octet-stream')},
-                )
-            )
-            for ids, expected in [
-                (
-                    [file['id']],
-                    'prompt|isolated|resources|history|cancelled|mcp|skill|denied|input|output|reply|no-duplicate',
-                ),
-                ([], 'prompt|isolated|resources|history|cancelled|mcp|skill|denied|resume'),
-            ]:
-                result = _data(
-                    client.post(
-                        f'/api/v1/agents/{identifier}/debug',
-                        headers=headers,
-                        json={'text': 'case-3915', 'conversation_id': 'edge-3915', 'artifact_ids': ids},
-                    )
-                )
-                assert result['final_text'] == expected
-                assert credential not in json.dumps(result)
-                assert 'lbr_' not in json.dumps(result)
-                assert any(e['type'] == 'message.delta' for e in result['execution_events'])
+            _verify_two_turns(client, headers, RUNNER, credential, root)
             assert proc.poll() is None
-            assert not list(root.rglob('.lbctl-inbox-*'))
-            assert not list(root.rglob('SKILL.md'))
-            assert next(root.rglob('report.bin')).read_bytes() == (bytes(range(256)) * 5000)[::-1]
     finally:
         if proc is not None:
             proc.terminate()
@@ -291,3 +296,108 @@ def test_all_reviewed_specs_match_cli_and_reject_unsigned_replacements(tmp_path)
         assert plain['digest'] == signed['digest']
         assert signed['harness']['signature']['key_id'] == 'qa'
         assert name not in (json.loads(policy.read_text()).get('trusted') or {})
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='native venv symlink and executable fixture use POSIX')
+def test_native_runtime_lifecycle(tmp_path):
+    """Exercise the actual lbctl supervisor with the same Core environment used by the paired suite."""
+    binary = Path(os.environ['LANGBOT_TEST_LBCTL']).resolve(strict=True)
+    instance = tmp_path / 'instance'
+    port = free_port()
+    config_path = create_minimal_config(instance, port=port)
+    create_test_directories(instance)
+    config = yaml.safe_load(config_path.read_text())
+    credential = 'lbg_' + uuid.uuid4().hex
+    config['api'].update(host='127.0.0.1', global_api_key=credential)
+    config['system']['jwt']['secret'] = uuid.uuid4().hex
+    config['plugin'].update(enable=False, enable_marketplace=False)
+    config['box']['enabled'] = False
+    config_path.write_text(yaml.safe_dump(config))
+    (instance / '.lbctl-managed').write_text('lbctl-managed')
+    key = instance / '.api-key'
+    key.write_text(credential)
+    key.chmod(0o600)
+    record = {
+        'schema_version': 1,
+        'managed_by': 'lbctl-managed',
+        'driver': 'native',
+        'core_version': 'v4.11.7',
+        'port': port,
+        'native_debug_port': free_port(),
+        'endpoint': 'https://unused.invalid',
+        'data_dir': str(instance / 'data'),
+    }
+    (instance / 'deployment.yaml').write_text(yaml.safe_dump(record))
+    venv = instance / 'venvs' / record['core_version']
+    venv.parent.mkdir()
+    venv.symlink_to(sys.prefix, target_is_directory=True)
+    catalog = tmp_path / 'catalog'
+    catalog.mkdir()
+    agent = tmp_path / 'opencode'
+    agent.write_text('#!' + sys.executable + '\n' + PEER)
+    agent.chmod(0o700)
+    runner = 'runtime:local/opencode'
+    env = dict(
+        os.environ,
+        PATH=str(tmp_path) + os.pathsep + os.environ['PATH'],
+        LANGBOT_HARNESS_DIR=str(catalog),
+        LBCTL_NO_UPDATE_CHECK='1',
+        LEAK_SENTINEL='do-not-inherit',
+    )
+
+    def local(*args):
+        result = subprocess.run(
+            [binary, 'runtime', *args, '--dir', instance, '-o', 'json'],
+            check=True,
+            capture_output=True,
+            timeout=15,
+            env=env,
+        )
+        assert credential.encode() not in result.stdout + result.stderr
+        return json.loads(result.stdout)['data']
+
+    for restart in (False, True):
+        proc = subprocess.Popen([binary, '_native-run', instance], env=env)
+        try:
+            with httpx.Client(base_url=f'http://127.0.0.1:{port}', timeout=30, trust_env=False) as client:
+                deadline = time.monotonic() + 90
+                while time.monotonic() < deadline:
+                    assert proc.poll() is None, 'Native supervisor stopped before Core was ready'
+                    try:
+                        if client.get('/api/v1/system/info').status_code == 200:
+                            break
+                    except httpx.ConnectError:
+                        pass
+                    time.sleep(0.25)
+                else:
+                    pytest.fail('Native Core did not start')
+                token = init_and_auth(client)
+                rows = local('local')['harnesses']
+                program = next(row for row in rows if row['id'] == 'opencode')
+                assert Path(program['detected']).samefile(agent)
+                assert program['approved'] is restart
+                if not restart:
+                    assert not local('trust', 'opencode')['saved']
+                    assert runner not in wait_for_runner(client, token, timeout=1, runner_id=runner)
+                    assert local('trust', 'opencode', '--yes')['saved']
+                assert runner in wait_for_runner(client, token, timeout=35, runner_id=runner)
+                if not restart:
+                    _verify_two_turns(
+                        client, {'Authorization': 'Bearer ' + token}, runner, credential, instance / 'runtime-work'
+                    )
+                else:
+                    assert local('revoke', 'opencode', '--yes')['saved']
+                    deadline = time.monotonic() + 10
+                    while runner in wait_for_runner(client, token, timeout=0.2, runner_id='missing'):
+                        assert time.monotonic() < deadline, 'Revocation did not detach the local runtime'
+                    assert proc.poll() is None
+        finally:
+            (instance / 'native.stop').touch()
+            try:
+                proc.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                proc.terminate()
+                proc.wait(timeout=10)
+        assert proc.returncode == 0
+        assert not (instance / 'native.pid').exists()
+    assert credential not in (instance / 'logs' / 'langbot.log').read_text(errors='replace')
