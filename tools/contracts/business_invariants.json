@@ -2,7 +2,7 @@
   "LA-01": {
     "owner": "LocalAgent",
     "rule": "Pair each tool result with its call in the next model request.",
-    "also_check": "Blank, repeated and late IDs, fragmented arguments, reverse completion.",
+    "also_check": "Blank, repeated and late IDs, progress before arguments are complete, reverse completion.",
     "paths": [
       "plugins/Runner/LocalAgent/pkg/agent_core/",
       "plugins/Runner/LocalAgent/pkg/model_calling.py",
@@ -136,7 +136,8 @@
     ],
     "tests": [
       "plugins/KnowledgeEngine/certification-tests/test_langrag_mutations.py::test_cancelled_ingest_cannot_commit_after_delete",
-      "tests/daily/test_rag_quality.py::test_rerank_revised_policy"
+      "tests/daily/test_rag_quality.py::test_rerank_revised_policy",
+      "tests/integration/persistence/test_rag_document_identity.py::test_revision_visibility_and_failed_rebuild"
     ]
   },
   "SCH-01": {

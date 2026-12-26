@@ -18,7 +18,7 @@
     "function": "_process_chunk",
     "original": "self._tool_calls_map[key][\"id\"] = tc_id",
     "fault": "pass",
-    "test": "plugins/Runner/LocalAgent/tests/test_localagent_state_machine_and_fuzz.py::test_stream_adopts_late_id_on_next_turn",
+    "test": "plugins/Runner/LocalAgent/tests/test_localagent_state_machine_and_fuzz.py::test_stream_adopts_late_id_on_next_turn[with-progress]",
     "symptom": "final tool call lost the provider ID"
   },
   {
