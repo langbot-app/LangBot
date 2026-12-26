@@ -66,11 +66,15 @@ def build_assistant_message(content: str, tool_calls: list[ToolCallRequest]) -> 
 
 
 def _context_message_for_tool_follow_up(message: Message, tool_calls: list[ToolCallRequest]) -> Message:
-    if not tool_calls or not isinstance(message.content, str):
+    if not tool_calls:
         return message
 
     copied = message.model_copy(deep=True)
-    copied.content = _strip_thinking_blocks(message.content)
+    if isinstance(message.content, str):
+        copied.content = _strip_thinking_blocks(message.content)
+    # The next model request must use the same IDs as the tool results.
+    for call, request in zip(copied.tool_calls, tool_calls, strict=True):
+        call.id = request.id
     return copied
 
 
