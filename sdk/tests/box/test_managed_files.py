@@ -128,3 +128,26 @@ def test_reset_fences_only_owned_assistant_and_retries(volumes):
     assert not (files._slot(0) / first[1]).exists()
     assert (files._slot(1) / global_volume[1]).exists()
     assert (files._slot(2) / other[1]).exists()
+
+
+def test_failed_cleanup_is_reported_and_retried(volumes, monkeypatch, caplog):
+    start, owners, now = volumes
+    files = start()
+    mount = files.acquire("tenant", "global", "agent", 60, 40960, 65536)
+    now[0] += 61
+    import shutil
+
+    real = shutil.rmtree
+
+    def denied(path, *args, **kwargs):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(shutil, "rmtree", denied)
+    with caplog.at_level("WARNING"):
+        files.reap(60)
+    assert "managed_workspace_cleanup_failed slot=0 errno=13" in caplog.text
+    assert (files._slot(0) / mount[1]).exists()
+    monkeypatch.setattr(shutil, "rmtree", real)
+    files.reap(60)
+    assert not (files._slot(0) / mount[1]).exists()
+    assert not files.describe("tenant", 40960)["workspace_disk_reserved_bytes"]

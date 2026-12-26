@@ -1,6 +1,7 @@
 """Managed OpenSandbox file leases on dedicated, operator-mounted ext4 slots."""
 
 from contextlib import closing
+import logging
 import os
 from pathlib import Path
 import shutil
@@ -11,6 +12,8 @@ import uuid
 
 from .errors import BoxAdmissionError, BoxSessionConflictError
 
+
+logger = logging.getLogger(__name__)
 
 QUOTA_MB = 4096
 MIB = 1024 * 1024
@@ -55,7 +58,13 @@ class ManagedFiles:
             except FileNotFoundError:
                 if path.exists():
                     continue
-            except OSError:
+            except OSError as exc:
+                # Sandbox files are owned by another uid; Box needs CAP_DAC_OVERRIDE.
+                logger.warning(
+                    "managed_workspace_cleanup_failed slot=%s errno=%s",
+                    row["slot"],
+                    exc.errno,
+                )
                 continue
             db.execute("DELETE FROM leases WHERE slot=?", (row["slot"],))
             db.commit()
@@ -86,8 +95,13 @@ class ManagedFiles:
             except FileNotFoundError:
                 if path.exists():
                     return False
-            except OSError:
+            except OSError as exc:
                 # Keep the fenced reservation; the reaper retries the removal.
+                logger.warning(
+                    "managed_workspace_eviction_failed slot=%s errno=%s",
+                    row["slot"],
+                    exc.errno,
+                )
                 return False
             db.execute("DELETE FROM leases WHERE slot=?", (row["slot"],))
             db.commit()

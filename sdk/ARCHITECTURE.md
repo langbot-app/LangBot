@@ -805,7 +805,10 @@ lease journal with it across restarts.
    `docker volume inspect --format '{{.Mountpoint}}'` directory. Bind-mount
    that filesystem into Box at `$LANGBOT_MANAGED_WORKSPACE_POOL/langbot-slot-<index>`.
    Persist the mounts and order them before Box startup. Only Box sees the
-   pool; it needs neither Docker access nor mount privileges. Do not put the
+   pool; it needs neither Docker access nor mount privileges, but it does need
+   `CAP_DAC_OVERRIDE`: sandbox files are owned by another uid with mode 0700,
+   so a Box container that drops all capabilities cannot expire or evict them
+   (logged as `managed_workspace_cleanup_failed`). Do not put the
    journal or any administrative files on a slot filesystem.
 3. Box requests a PVC with `create_if_not_exists=false` and a fresh lease
    subdirectory as `sub_path`; Docker mounts only that directory at `/workspace`.
