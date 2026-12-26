@@ -471,6 +471,23 @@ The Claude Code and Codex Runners call the `claude` / `codex` command-line tools
 - Install and sign in to the CLI in the environment that runs the plugin, or set `command` in the Runner's advanced settings to the command's absolute path.
 - If you cannot install it there, switch the Runner location to SSH or daemon mode and connect to a machine that has the CLI installed.
 
+### The Runner has no API key (api-key is required)
+
+**Error**
+
+```text
+Agent runner plugin:langbot-team/DifyAgent/default execution failed: api-key is required
+```
+
+**Cause**
+
+The Chat uses a Runner for an external platform such as Dify, Coze or Langflow, but the API Key field in the Runner settings is empty. The plugin name in the error (for example `DifyAgent` or `CozeAgent`) is the Runner in use.
+
+**Fix**
+
+- Open the Chat's AI settings, fill in **API Key** and save. Get the key from that platform, for example from the Dify app's API Access page. See [Dify](/en/usage/pipelines/dify), [Coze](/en/usage/pipelines/coze) and [Langflow](/en/usage/pipelines/langflow).
+- If you do not want to connect an external platform, switch the Runner to the built-in Agent and select an available model.
+
 ### Dify: All connection attempts failed / Access token is invalid
 
 **Error**
