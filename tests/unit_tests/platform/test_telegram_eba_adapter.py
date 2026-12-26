@@ -1196,3 +1196,26 @@ async def test_telegram_stream_keeps_visible_updates_on_empty_completion(visible
         bot.edit_message_text.assert_not_awaited()
         bot.delete_message.assert_awaited_once_with(chat_id=123, message_id=900)
     assert 'stream' not in adapter.msg_stream_id
+
+
+@pytest.mark.asyncio
+async def test_telegram_failed_placeholder_does_not_resend_on_late_chunk():
+    bot = SimpleNamespace(
+        send_message=AsyncMock(side_effect=telegram.error.BadRequest('Chat not found')),
+        edit_message_text=AsyncMock(),
+    )
+    adapter = TelegramAdapter.model_construct(bot=bot, config={'enable-stream-reply': True}, msg_stream_id={})
+    source = platform_events.MessageReceivedEvent(
+        message_id=88, source_platform_object=make_update({'message': base_message_payload(message_id=88)})
+    )
+
+    with pytest.raises(telegram.error.BadRequest, match='Chat not found'):
+        await adapter.create_message_card('stream', source)
+    assert 'stream' not in adapter.msg_stream_id
+
+    final = SimpleNamespace(resp_message_id='stream', msg_sequence=1, tool_calls=None)
+    chain = platform_message.MessageChain([platform_message.Plain(text='answer')])
+    await adapter.reply_message_chunk(source, final, chain, is_final=True)
+
+    bot.send_message.assert_awaited_once_with(chat_id=123, text='Thinking...')
+    bot.edit_message_text.assert_not_awaited()
