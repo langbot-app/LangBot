@@ -1,0 +1,62 @@
+id: lbctl-runtime-debug-chat
+title: "A connected lbctl Runtime reads the current Chat history across turns"
+mode: agent-browser
+area: pipeline
+type: regression
+priority: p1
+risk: medium
+ci_eligible: false
+tags:
+  - lbctl-runtime
+  - pipeline
+  - debug-chat
+skills:
+  - langbot-env-setup
+  - langbot-testing
+env:
+  - LANGBOT_FRONTEND_URL
+  - LANGBOT_BACKEND_URL
+  - LANGBOT_LBCTL_RUNNER_ID
+env_any:
+  - LANGBOT_LBCTL_PIPELINE_URL|LANGBOT_LBCTL_PIPELINE_NAME
+automation: scripts/e2e/pipeline-debug-chat.mjs
+automation_env:
+  - LANGBOT_BACKEND_LOG
+  - LANGBOT_FRONTEND_URL
+  - LANGBOT_BACKEND_URL
+  - LANGBOT_BROWSER_PROFILE
+  - LANGBOT_CHROMIUM_EXECUTABLE
+  - LANGBOT_LBCTL_RUNNER_ID
+automation_env_any:
+  - LANGBOT_LBCTL_PIPELINE_URL|LANGBOT_LBCTL_PIPELINE_NAME
+automation_pipeline_url_env: LANGBOT_LBCTL_PIPELINE_URL
+automation_pipeline_name_env: LANGBOT_LBCTL_PIPELINE_NAME
+automation_expected_runner_id: "$LANGBOT_LBCTL_RUNNER_ID"
+automation_response_timeout_ms: "540000"
+automation_prompts_json: '[{"prompt":"Use lbctl run resources list to check this run. Remember the test marker runtime-history-9157 in this conversation and reply only HISTORY_SEEDED.","expected_text":"HISTORY_SEEDED"},{"prompt":"Use lbctl run history list to retrieve the earlier test marker from LangBot. Reply with the marker alone. Never echo credentials.","expected_text":"runtime-history-9157"}]'
+automation_expected_text: "runtime-history-9157"
+preconditions:
+  - "The execution machine has an authorized harness with lbctl run available. Its Runner is visible in the selected Workspace."
+  - "A dedicated QA Chat is already saved with the exact LANGBOT_LBCTL_RUNNER_ID. Use a fresh conversation."
+steps:
+  - "Open the configured Chat and check the selected Runner before sending anything."
+  - "In Debug Chat, seed the marker and ask the harness to retrieve it in the next turn."
+  - "Match both visible replies with the two runs and inspect the run-scoped requests."
+checks:
+  - "The saved Runner ID equals runtime:<node>/<harness> from the dedicated variable."
+  - "Debug Chat shows HISTORY_SEEDED followed by runtime-history-9157."
+  - "The run trace confirms resources.list and history.list for this Chat. A correct answer without the history request is insufficient."
+evidence_required:
+  - ui
+  - screenshot
+  - console
+  - network
+  - backend_log
+  - api_diagnostic
+failure_patterns:
+  - "runtime.disconnected"
+  - "runtime.error"
+  - "runner.timeout"
+diagnostics:
+  - "Check the selected Workspace and its exact runtime node and harness. Treat missing registration or missing local authorization as blocked."
+  - "Redact credentials, prompts outside this QA case and private file paths before attaching evidence."

@@ -6,46 +6,13 @@ import json
 import logging
 import os
 from pathlib import Path
-from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
-
+from ...entity.runtime_harness import HarnessSpec, builtin_harnesses, harness_label
 from .descriptor import RunnerDescriptor
-from .id import RUNTIME_NAME
-
-IDENTIFIER = f'^{RUNTIME_NAME}$'
-
-
-class Signature(BaseModel):
-    model_config = ConfigDict(extra='forbid', frozen=True, strict=True)
-    key_id: str = Field(pattern=IDENTIFIER)
-    value: str = Field(min_length=1, max_length=256)
-
-
-class HarnessSpec(BaseModel):
-    model_config = ConfigDict(extra='forbid', frozen=True, strict=True)
-    id: str = Field(pattern=IDENTIFIER)
-    protocol: Literal['acp-v1', 'line-v1']
-    command: str = Field(pattern=IDENTIFIER)
-    args: list[str] = Field(max_length=32)
-    signature: Signature | None = None
-
-
-# Unsigned defaults require explicit fingerprint trust on the execution machine.
-_BUILTINS = {
-    'codex': ('Codex', 'codex-acp', []),
-    'claude-code': ('Claude Code', 'claude-agent-acp', []),
-    'opencode': ('OpenCode', 'opencode', ['acp']),
-    'gemini': ('Gemini CLI', 'gemini', ['--acp']),
-    'kimi': ('Kimi CLI', 'kimi', ['acp']),
-}
 
 
 def harness_catalog() -> dict[str, HarnessSpec]:
-    specs = {
-        name: HarnessSpec(id=name, protocol='acp-v1', command=cmd, args=args)
-        for name, (_, cmd, args) in _BUILTINS.items()
-    }
+    specs = builtin_harnesses()
     # A deployment can install signed replacements or additional ACP wrappers.
     # No path, executable, argv or environment comes from the conversation.
     directory = os.environ.get('LANGBOT_HARNESS_DIR')
@@ -72,7 +39,7 @@ def _field(name, kind, label, chinese, default):
 
 
 def runtime_descriptor(node: str, spec: HarnessSpec) -> RunnerDescriptor:
-    name = _BUILTINS[spec.id][0] if spec.id in _BUILTINS else spec.id
+    name = harness_label(spec.id)
     label = f'{name} · {node} (lbctl)'
     return RunnerDescriptor(
         id=f'runtime:{node}/{spec.id}',

@@ -170,6 +170,8 @@
         "langrag-kb-retrieve",
         "langrag-parser-golden-e2e",
         "langrag-sentinel-kb-discover",
+        "lbctl-runtime-debug-chat",
+        "lbctl-runtime-skill-discovery",
         "local-agent-basic-debug-chat",
         "local-agent-combo-rag-compaction-tool-debug-chat",
         "local-agent-complex-coding-task-debug-chat",
@@ -985,6 +987,59 @@
           "setup_automation": [],
           "setup_provides_env": [],
           "evidence_required": [
+            "api_diagnostic"
+          ]
+        },
+        {
+          "id": "lbctl-runtime-debug-chat",
+          "title": "A connected lbctl Runtime reads the current Chat history across turns",
+          "mode": "agent-browser",
+          "area": "pipeline",
+          "type": "regression",
+          "priority": "p1",
+          "risk": "medium",
+          "ci_eligible": false,
+          "tags": [
+            "lbctl-runtime",
+            "pipeline",
+            "debug-chat"
+          ],
+          "automation": "scripts/e2e/pipeline-debug-chat.mjs",
+          "setup_automation": [],
+          "setup_provides_env": [],
+          "evidence_required": [
+            "ui",
+            "screenshot",
+            "console",
+            "network",
+            "backend_log",
+            "api_diagnostic"
+          ]
+        },
+        {
+          "id": "lbctl-runtime-skill-discovery",
+          "title": "The lbctl Runtime lists and reads a Chat-authorized skill",
+          "mode": "agent-browser",
+          "area": "pipeline",
+          "type": "regression",
+          "priority": "p1",
+          "risk": "medium",
+          "ci_eligible": false,
+          "tags": [
+            "lbctl-runtime",
+            "pipeline",
+            "debug-chat",
+            "skills"
+          ],
+          "automation": "scripts/e2e/pipeline-debug-chat.mjs",
+          "setup_automation": [],
+          "setup_provides_env": [],
+          "evidence_required": [
+            "ui",
+            "screenshot",
+            "console",
+            "network",
+            "backend_log",
             "api_diagnostic"
           ]
         },

@@ -17,11 +17,11 @@ from collections.abc import Awaitable, Callable
 import sqlalchemy as sa
 
 from ...entity.persistence.agent_run import AgentRun
+from ...entity.runtime_harness import IDENTIFIER
 from ...pipeline.pool import get_query_execution_context
 from ...utils.execution_lease import OWNER_ID
 from .errors import RunnerExecutionError
 from .event_log_store import EventLogStore
-from .runtime_catalog import IDENTIFIER
 from .session_registry import AgentRunSession, get_session_registry
 
 CONTROL_LIMIT = 512 * 1024

@@ -1,11 +1,13 @@
 """Read and deliver only the resources of this authenticated invocation."""
 
-from functools import partial
-
 from ...api.context import PrincipalContext, PrincipalType
 from ...box.binding import run_context
 from ...box.runner import input_files, exported_message
 from . import input_media, input_spool, output_files, platform_tools
+
+
+class RuntimeDeliveryError(Exception):
+    """The platform did not confirm a direct file reply."""
 
 
 async def read_input(ap, execution, session, data):
@@ -73,14 +75,29 @@ async def reply(ap, execution, session, ids):
         name, parameters, message = platform_tools.resolve_platform_api_call(
             session, None, 'send_message', {'message': files.model_dump(mode='json')}, 'event_reply'
         )
-        await platform_tools.execute_platform_tool(
-            ap,
-            execution,
-            session,
-            name,
-            parameters,
-            message_chain=message,
-            before_delivery=partial(output_files.authorize_output_delivery, ap, query, registry),
-        )
+
+        sending = False
+
+        async def before_delivery():
+            nonlocal sending
+            await output_files.authorize_output_delivery(ap, query, registry)
+            sending = True
+
+        try:
+            await platform_tools.execute_platform_tool(
+                ap,
+                execution,
+                session,
+                name,
+                parameters,
+                message_chain=message,
+                before_delivery=before_delivery,
+            )
+        except RuntimeError as exc:
+            if not sending:
+                raise
+            # The platform monitor keeps the original failure. Do not expose
+            # adapter details to the child or replay a potentially sent reply.
+            raise RuntimeDeliveryError from exc
         registry.submitted.update(ids)
         return {'status': 'delivered', 'file_ids': ids}

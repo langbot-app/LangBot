@@ -27,6 +27,12 @@ Keep the daemon running and select `runtime:desk/opencode` in the Agent or Chat 
 
 The child gets a short-lived run credential and can discover its commands with `lbctl run --help`. Choose a trusted machine and a dedicated OS account. The local program retains that account's filesystem access and receives any configured remote MCP settings. Disconnecting revokes the current run credentials. Existing Python Runners remain available.
 
+### Signed catalogs and migration
+
+The Python Codex, Claude Code and ACP Runners and their existing bindings remain available during the transition. Test a new Agent with `runtime:desk/codex`, `runtime:desk/claude-code` or the corresponding ACP program. Verify permissions, file transfers, knowledge access and session reuse before switching message bindings. Existing sessions and SSH settings do not migrate automatically.
+
+For signed deployments, the administrator verifies the release and mounts its directory read-only at `LANGBOT_HARNESS_DIR` on Core. Verify publisher keys independently on the execution machine. Set `public_keys` in the policy to map key IDs to Base64 public keys and restrict local executables in `executables`. Signed programs need no unsigned approval. For a private CA on Linux, set `SSL_CERT_FILE` or `SSL_CERT_DIR` to an absolute path containing only public certificates. Use the system trust store on macOS and Windows.
+
 ## What lbctl replaces
 
 | Task | Previously | With lbctl |

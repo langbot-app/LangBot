@@ -27,6 +27,12 @@ lbctl runtime --runtime-id desk --policy policy.json --endpoint https://core.exa
 
 子プロセスには短期の実行用トークンが渡されます。`lbctl run --help` でコマンドを確認できます。信頼できるマシンと専用の OS アカウントを使用してください。ローカルプログラムはそのアカウントのファイル権限を持ち、設定されたリモート MCP の情報を受け取ります。切断すると実行用トークンは無効になります。既存の Python Runner も引き続き利用できます。
 
+### 署名付きカタログと移行
+
+移行期間中は Python 版の Codex、Claude Code、ACP Runner と既存の設定を引き続き利用できます。新しいテスト用 Agent で `runtime:desk/codex`、`runtime:desk/claude-code` または対応する ACP プログラムを選択し、権限、ファイル転送、ナレッジベース、セッションの再開を確認してからメッセージの割り当てを切り替えてください。既存のセッションや SSH 設定は自動移行されません。
+
+署名付きの配布物を管理者が検証し、Core の `LANGBOT_HARNESS_DIR` に読み取り専用でマウントします。実行マシンで発行元の公開鍵を別途確認し、ポリシーの `public_keys` に鍵 ID と Base64 公開鍵の組を設定して、`executables` で実行ファイルを制限します。署名が有効なら未署名テンプレートの承認は不要です。Linux でプライベート CA を使う場合、`SSL_CERT_FILE` または `SSL_CERT_DIR` に公開証明書だけを含む絶対パスを設定します。macOS と Windows ではシステムの証明書ストアを使用してください。
+
 ## lbctl で置き換えられる作業
 
 | 作業 | 従来の方法 | lbctl では |

@@ -126,7 +126,17 @@ RECEIVER_INPUTS = (
 RUNTIME_OPERATION_TEST = 'tests/unit_tests/agent/test_runtime_operations.py'
 RUNTIME_GATEWAY_TEST = 'tests/integration/api/test_runtime_gateway.py'
 RUNTIME_E2E_TEST = 'tests/e2e/test_lbctl_runtime.py'
+HARNESS_RELEASE_TEST = 'tests/unit_tests/agent/test_harness_release.py'
+RUNTIME_KNOWLEDGE_TEST = 'tests/e2e/test_lbctl_knowledge.py'
+RUNTIME_FILE_TEST = 'tests/e2e/test_runtime_file_delivery.py'
 LBCTL_RUNTIME_PATHS = (
+    'scripts/build/sign_runtime_harnesses.py',
+    'src/langbot/pkg/entity/runtime_harness.py',
+    HARNESS_RELEASE_TEST,
+    RUNTIME_KNOWLEDGE_TEST,
+    RUNTIME_FILE_TEST,
+    'tests/e2e/utils/file_acp_peer.py',
+    'tests/e2e/utils/codex_order_app_server.py',
     'src/langbot/pkg/agent/runner/runtime_',
     'src/langbot/pkg/api/application/runtime_operations.py',
     'src/langbot/pkg/api/http/controller/runtime_assets.py',
@@ -189,7 +199,7 @@ def select_core_tests(paths, full, root):
         name = path.as_posix()
         if name.startswith(LBCTL_RUNTIME_PATHS):
             # The control connection and its HTTP operations share one run grant.
-            unit.add(RUNTIME_OPERATION_TEST)
+            unit.update((RUNTIME_OPERATION_TEST, HARNESS_RELEASE_TEST))
             integration.add(RUNTIME_GATEWAY_TEST)
         if name in {'tools/base/observations.py', 'scripts/probes/cloud_runtime_soak.py'}:
             unit.add('tests/unit_tests/utils/test_cloud_runtime_soak.py')
@@ -378,9 +388,19 @@ def suggest(paths):
             focused.add(target)
     services = {path for path in focused if path.startswith(('tests/e2e/', 'tests/integration/'))}
     if touches(*LBCTL_RUNTIME_PATHS):
-        focused.difference_update((RUNTIME_OPERATION_TEST, RUNTIME_GATEWAY_TEST, RUNTIME_E2E_TEST))
+        focused.difference_update(
+            (
+                RUNTIME_OPERATION_TEST,
+                RUNTIME_GATEWAY_TEST,
+                HARNESS_RELEASE_TEST,
+                RUNTIME_E2E_TEST,
+                RUNTIME_KNOWLEDGE_TEST,
+                RUNTIME_FILE_TEST,
+            )
+        )
         pytest(
             'Check Workspace registration, control events, run grants and binary callbacks.',
+            HARNESS_RELEASE_TEST,
             RUNTIME_OPERATION_TEST,
             RUNTIME_GATEWAY_TEST,
         )
@@ -388,7 +408,12 @@ def suggest(paths):
             'Opt in by setting LANGBOT_TEST_LBCTL to the absolute path of a paired runtime-capable lbctl binary.',
             RUNTIME_E2E_TEST,
         )
-        services.difference_update((RUNTIME_GATEWAY_TEST, RUNTIME_E2E_TEST))
+        pytest(
+            'Use LANGBOT_TEST_LBCTL and a prefetched LANGBOT_PLUGIN_WHEELHOUSE for LangRAG, HTTP Bot and Feishu files.',
+            RUNTIME_KNOWLEDGE_TEST,
+            RUNTIME_FILE_TEST,
+        )
+        services.difference_update((RUNTIME_GATEWAY_TEST, RUNTIME_E2E_TEST, RUNTIME_KNOWLEDGE_TEST, RUNTIME_FILE_TEST))
     if focused - services:
         pytest('Changed tests and same-name unit tests.', *sorted(focused - services))
     if touches(

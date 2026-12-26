@@ -6,6 +6,7 @@ import json
 
 import quart
 from ....agent.runner.runtime_gateway import gateway_for
+from ....agent.runner.runtime_files import RuntimeDeliveryError
 from langbot_plugin.box.errors import BoxValidationError
 from werkzeug.exceptions import RequestEntityTooLarge
 
@@ -52,6 +53,8 @@ async def dispatch(ap, run_id: str, operation: str, session: dict):
         response = quart.jsonify(result)
         response.headers['Cache-Control'] = 'no-store'
         return response
+    except RuntimeDeliveryError:
+        return {'error': 'file_delivery_unconfirmed'}, 502
     except ArtifactError as exc:
         return {'error': exc.error_code}, exc.status_code
     except ApplicationAPIException as exc:

@@ -52,7 +52,7 @@ class AgentResourceBuilder:
 
     async def installations_for_run(self, execution_context: ExecutionContext, descriptor: RunnerDescriptor):
         """Resolve the current installation once, outside the cached Runner descriptor."""
-        if descriptor.source == 'runtime':
+        if getattr(descriptor, 'source', None) == 'runtime':
             return None, ()
         connector = self.ap.plugin_connector
         lookup = getattr(connector, 'runner_installations', None)
@@ -268,7 +268,7 @@ class AgentResourceBuilder:
         selected = binding.resource_policy.allowed_workspace_operations or []
         if not selected:
             return []
-        if descriptor.source == 'runtime':
+        if getattr(descriptor, 'source', None) == 'runtime':
             from ...api.application.processor_context import build_processor_request_context
 
             context = await build_processor_request_context(

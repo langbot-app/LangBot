@@ -66,6 +66,9 @@ class SuggestTests(unittest.TestCase):
         gateway = 'tests/integration/api/test_runtime_gateway.py'
         operations = 'tests/unit_tests/agent/test_runtime_operations.py'
         paired = 'tests/e2e/test_lbctl_runtime.py'
+        knowledge = 'tests/e2e/test_lbctl_knowledge.py'
+        files = 'tests/e2e/test_runtime_file_delivery.py'
+        release = 'tests/unit_tests/agent/test_harness_release.py'
         for path in (
             'src/langbot/pkg/agent/runner/runtime_gateway.py',
             'src/langbot/pkg/api/http/controller/groups/runtimes.py',
@@ -73,6 +76,13 @@ class SuggestTests(unittest.TestCase):
             gateway,
             operations,
             paired,
+            knowledge,
+            files,
+            'tests/e2e/utils/file_acp_peer.py',
+            'tests/e2e/utils/codex_order_app_server.py',
+            release,
+            'scripts/build/sign_runtime_harnesses.py',
+            'src/langbot/pkg/entity/runtime_harness.py',
         ):
             with self.subTest(path=path):
                 result = suggest([path])
@@ -81,6 +91,15 @@ class SuggestTests(unittest.TestCase):
                 self.assertTrue(any(Path(operations).is_relative_to(root) for root in unit))
                 self.assertTrue(any(Path(gateway).is_relative_to(root) for root in integration))
                 self.assertNotIn(paired, unit + integration)
+                self.assertNotIn(knowledge, unit + integration)
+                self.assertNotIn(files, unit + integration)
+                self.assertTrue(any(Path(release).is_relative_to(root) for root in unit))
+                self.assertTrue(
+                    any(
+                        knowledge in c['command'] and files in c['command'] and 'WHEELHOUSE' in c['reason']
+                        for c in result['commands']
+                    )
+                )
                 commands = [c for c in result['commands'] if paired in c['command']]
                 self.assertEqual(len(commands), 1)
                 self.assertIn('LANGBOT_TEST_LBCTL', commands[0]['reason'])

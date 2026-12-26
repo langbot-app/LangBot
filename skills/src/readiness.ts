@@ -219,7 +219,8 @@ export function caseAutomationReadiness(item: StructuredItem, env: EnvSource): A
   const aliasMissing = automationPipelineEnvRequired(item) && !aliasConfigured
     ? [aliases.map((alias) => alias.source).join("|")]
     : [];
-  const missing = [...readiness.missing, ...aliasMissing].filter(Boolean);
+  // An explicit one-of group may also be the pair of case-specific pipeline aliases.
+  const missing = [...new Set([...readiness.missing, ...aliasMissing].filter(Boolean))];
   const configured = [
     ...readiness.configured,
     ...aliases.filter((alias) => alias.configured).map((alias) => alias.source),

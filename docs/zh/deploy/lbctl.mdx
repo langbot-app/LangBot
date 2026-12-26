@@ -27,6 +27,12 @@ lbctl runtime --runtime-id desk --policy policy.json --endpoint https://core.exa
 
 子进程通过 `lbctl run --help` 查看本次任务可用的命令。系统只传递短期运行凭证。选择可信设备，使用专用系统账户，注意本地程序仍拥有该账户的文件权限。配置的远程 MCP 信息会传给这台设备。断连后原任务凭证失效。已有 Python Runner 可继续使用。
 
+### 签名清单与旧 Runner 迁移
+
+迁移期间，Codex、Claude Code 和 ACP 的 Python Runner 与现有绑定都可以继续使用。请先新建测试 Agent，分别选择 `runtime:desk/codex`、`runtime:desk/claude-code` 或对应的 ACP 程序。验证权限、文件收发、知识库和会话续接后，再切换消息绑定。旧会话和 SSH 配置不会自动迁移。
+
+签名部署需要管理员验证发布包并将清单目录只读挂载到 Core，设置 `LANGBOT_HARNESS_DIR`。执行机单独核实发行方公钥，在策略的 `public_keys` 中按密钥 ID 填入 Base64 公钥，并在 `executables` 中限定本机可执行文件。签名通过即可运行，无需再批准未签名模板。Linux 使用私有 CA 时，请将 `SSL_CERT_FILE` 或 `SSL_CERT_DIR` 设为仅含公有证书的绝对路径。macOS 和 Windows 请配置系统证书库。
+
 ## lbctl 可以替代的旧做法
 
 | 要做的事 | 以前的做法 | 现在用 lbctl |

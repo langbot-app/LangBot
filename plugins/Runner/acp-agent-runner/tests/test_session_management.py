@@ -5,8 +5,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 from components.commands.session_commands import DeleteSession, ListSessions, NewSession, StopRun, SwitchSession
-from components.runner.default import DefaultRunner
+from components.runner.default import ACP_SESSION_STATE_KEY, DefaultRunner
 from daemon import RunnerDaemon
+from langbot_plugin.api.entities.builtin.runner import ContextAccess
 from langbot_plugin.api.entities.builtin.runner.event import ConversationContext
 from pkg.session_management import (
     conversation_id_from_command,
@@ -70,12 +71,13 @@ def test_runner_and_command_share_reset_stable_session_identity():
     )
     command_context = types.SimpleNamespace(session=session)
     runner_context = types.SimpleNamespace(
+        context=ContextAccess(),
         conversation=types.SimpleNamespace(
             conversation_id="conversation-uuid-123",
             session_id=None,
             launcher_type="person",
             launcher_id="user-1",
-        )
+        ),
     )
 
     assert conversation_id_from_command(command_context) == "person_user-1"
@@ -85,15 +87,30 @@ def test_runner_and_command_share_reset_stable_session_identity():
 
 def test_event_first_context_preserves_reset_stable_session_identity():
     context = types.SimpleNamespace(
+        context=ContextAccess(),
         conversation=ConversationContext(
             conversation_id="conversation-uuid-123",
             session_id=None,
             launcher_type="person",
             launcher_id="user-1",
-        )
+        ),
     )
 
     assert DefaultRunner()._conversation_id(context) == "person_user-1"
+
+
+def test_turn_references_prevent_reusing_command_session_after_host_reset():
+    context = types.SimpleNamespace(
+        context=ContextAccess(turn_references=["turn-1"]),
+        conversation=ConversationContext(launcher_type="person", launcher_id="user-1", session_id="person_user-1"),
+        state=types.SimpleNamespace(conversation={ACP_SESSION_STATE_KEY: "previous-session"}),
+    )
+
+    assert runner_session_identity(context) == "person_user-1"
+    assert DefaultRunner()._conversation_id(context) == ""
+    assert DefaultRunner()._stored_session_id(context) == ""
+    context.context = ContextAccess()
+    assert DefaultRunner()._stored_session_id(context) == "previous-session"
 
 
 def test_storage_missing_accepts_nested_action_call_error():
@@ -313,10 +330,11 @@ async def test_switch_survives_host_conversation_reset(monkeypatch):
     runner = DefaultRunner()
     runner.plugin = plugin
     first_runner_context = types.SimpleNamespace(
+        context=ContextAccess(),
         conversation=types.SimpleNamespace(
             conversation_id="conversation-before-reset",
             session_id="person_user-1",
-        )
+        ),
     )
     config = {
         "provider": "opencode",
@@ -366,12 +384,13 @@ async def test_switch_survives_host_conversation_reset(monkeypatch):
     assert "ses_selected" in results[0].text
     context.create_new_conversation.assert_awaited_once()
     next_runner_context = types.SimpleNamespace(
+        context=ContextAccess(),
         conversation=types.SimpleNamespace(
             conversation_id="conversation-after-reset",
             session_id=None,
             launcher_type="person",
             launcher_id="user-1",
-        )
+        ),
     )
     assert await runner._managed_session_id(next_runner_context, config) == "ses_selected"
 

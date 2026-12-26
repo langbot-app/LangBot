@@ -343,7 +343,17 @@ class CoverageWorkflowTests(unittest.TestCase):
         self.assertIn('xfail_strict=true', command)
         self.assertIn('not test_historical_sdk_proxy_and_message_entities', command)
 
+        paired = yaml.safe_load((ROOT / '.github/workflows/remote-runner-files.yml').read_text())
+        steps = paired['jobs']['file-exchange']['steps']
+        paired_step = next(s for s in steps if 'LANGBOT_TEST_LBCTL' in s.get('env', {}))
+        self.assertIn('tests/e2e/test_lbctl_{runtime,knowledge}.py', paired_step['run'])
+        self.assertIn('tests/e2e/test_runtime_file_delivery.py', paired_step['run'])
+        self.assertIn('verify_junit.py', paired_step['run'])
+        self.assertIn('log_scan', paired_step['run'])
         for module in (
+            'test_lbctl_runtime.py',
+            'test_lbctl_knowledge.py',
+            'test_runtime_file_delivery.py',
             'test_artifact_mixed_acceptance.py',
             'test_artifact_lifecycle_soak.py',
             'test_artifact_persistence.py',

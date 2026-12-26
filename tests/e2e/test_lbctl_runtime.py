@@ -128,10 +128,10 @@ def test_runtime_without_plugins(tmp_path, signed):
 
         signer = Ed25519PrivateKey.generate()
         local['public_keys'] = {'integration': base64.b64encode(signer.public_key().public_bytes_raw()).decode()}
-        spec = {'id': 'opencode', 'protocol': 'acp-v1', 'command': 'opencode', 'args': ['acp']}
-        signature = signer.sign(json.dumps(spec, separators=(',', ':')).encode())
-        spec['signature'] = {'key_id': 'integration', 'value': base64.b64encode(signature).decode()}
-        (catalog / 'opencode.json').write_text(json.dumps(spec))
+        from scripts.build.sign_runtime_harnesses import build
+
+        catalog = tmp_path / 'release'
+        build(catalog, 'integration', signer, signer.public_key())
     policy.write_text(json.dumps(local))
     if not signed:
         subprocess.run(
@@ -248,3 +248,46 @@ def test_runtime_without_plugins(tmp_path, signed):
                 proc.kill()
                 proc.wait()
         assert core.stop(timeout=30 if coverage_config else 5)
+
+
+def test_all_reviewed_specs_match_cli_and_reject_unsigned_replacements(tmp_path):
+    """Exercise the real Go verifier without launching any of the advertised programs."""
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from scripts.build.sign_runtime_harnesses import build
+    from langbot.pkg.entity.runtime_harness import builtin_harnesses
+
+    binary = Path(os.environ['LANGBOT_TEST_LBCTL']).resolve(strict=True)
+    release = tmp_path / 'catalog'
+    signer = Ed25519PrivateKey.generate()
+    build(release, 'qa', signer, signer.public_key())
+    policy = tmp_path / 'policy.json'
+    specs = builtin_harnesses()
+    root = tmp_path / 'work'
+    root.mkdir()
+    policy.write_text(
+        json.dumps(
+            {
+                'root': str(root),
+                'executables': {s.command: str(binary) for s in specs.values()},
+                'public_keys': {'qa': base64.b64encode(signer.public_key().public_bytes_raw()).decode()},
+            }
+        )
+    )
+    env = {**os.environ, 'LBCTL_NO_UPDATE_CHECK': '1', 'LANGBOT_TELEMETRY': '0'}
+
+    def review(name, *args):
+        result = subprocess.run(
+            [binary, 'runtime', 'trust', name, '--policy', policy, '-o', 'json', *args],
+            capture_output=True,
+            timeout=15,
+            env=env,
+        )
+        assert result.returncode == 0
+        return json.loads(result.stdout)['data']
+
+    for name in specs:
+        plain = review(name)
+        signed = review(name, '--spec', release / (name + '.json'), '--yes')
+        assert plain['digest'] == signed['digest']
+        assert signed['harness']['signature']['key_id'] == 'qa'
+        assert name not in (json.loads(policy.read_text()).get('trusted') or {})

@@ -5,7 +5,7 @@ from __future__ import annotations
 import dataclasses
 import re
 
-RUNTIME_NAME = r'[a-zA-Z0-9][a-zA-Z0-9._-]{0,62}'
+from ...entity.runtime_harness import RUNTIME_NAME
 
 
 @dataclasses.dataclass(frozen=True)

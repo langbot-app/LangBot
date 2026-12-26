@@ -351,7 +351,9 @@ export async function visibleDebugChatMessages(page) {
         && rect.height > 0;
     };
     const classText = (element) => String(element.getAttribute("class") || "");
-    return Array.from(document.querySelectorAll("div.max-w-3xl"))
+    return Array.from(document.querySelectorAll(
+      "div.justify-end > div.user-message-bubble, div.justify-start > div.bg-muted.rounded-bl-none",
+    ))
       .filter((element) => isVisible(element))
       .map((element) => {
         const row = element.parentElement;
@@ -418,15 +420,21 @@ export async function waitForDebugChatTextStable(page, { timeoutMs = 5_000, quie
   }
 }
 
-async function fetchDebugChatHistory(page, { backendUrl, pipelineId, sessionType }) {
+// Keep history and reset scoped to the tab that opened DebugDialog.
+export async function debugChatSessionQuery(page) {
+  const id = await page.evaluate(() => sessionStorage.getItem("langbot_debug_chat_session"));
+  return id ? `?session_id=${encodeURIComponent(id)}` : "";
+}
+
+async function fetchDebugChatHistory(page, { backendUrl, pipelineId, sessionType, sessionQuery }) {
   if (!backendUrl || !pipelineId || !sessionType) {
     return { status: "not_required", messages: [] };
   }
-  return await page.evaluate(async ({ backendUrl, pipelineId, sessionType }) => {
+  return await page.evaluate(async ({ backendUrl, pipelineId, sessionType, sessionQuery }) => {
     const token = localStorage.getItem("token") || "";
     try {
       const response = await fetch(
-        `${backendUrl.replace(/\/$/, "")}/api/v1/pipelines/${encodeURIComponent(pipelineId)}/ws/messages/${encodeURIComponent(sessionType)}`,
+        `${backendUrl.replace(/\/$/, "")}/api/v1/pipelines/${encodeURIComponent(pipelineId)}/ws/messages/${encodeURIComponent(sessionType)}${sessionQuery}`,
         {
           headers: token
             ? {
@@ -451,13 +459,14 @@ async function fetchDebugChatHistory(page, { backendUrl, pipelineId, sessionType
         reason: `Debug Chat history request failed: ${error instanceof Error ? error.message : String(error)}`,
       };
     }
-  }, { backendUrl, pipelineId, sessionType });
+  }, { backendUrl, pipelineId, sessionType, sessionQuery });
 }
 
 async function waitForFinalDebugChatAssistant(page, {
   backendUrl,
   pipelineId,
   sessionType,
+  sessionQuery,
   beforeAssistantCount,
   timeoutMs,
 }) {
@@ -467,7 +476,7 @@ async function waitForFinalDebugChatAssistant(page, {
   const deadline = Date.now() + Math.max(1, timeoutMs);
   let lastHistory = null;
   while (Date.now() < deadline) {
-    lastHistory = await fetchDebugChatHistory(page, { backendUrl, pipelineId, sessionType });
+    lastHistory = await fetchDebugChatHistory(page, { backendUrl, pipelineId, sessionType, sessionQuery });
     if (lastHistory.status === "fail") return lastHistory;
     if (lastHistory.status === "retryable") {
       await page.waitForTimeout(Math.min(250, Math.max(1, deadline - Date.now())));
@@ -557,7 +566,8 @@ export async function runDebugChatPrompt(page, {
 }) {
   const beforeText = await bodyText(page);
   const beforeMessages = await visibleDebugChatMessages(page);
-  const beforeHistory = await fetchDebugChatHistory(page, { backendUrl, pipelineId, sessionType });
+  const sessionQuery = backendUrl && pipelineId && sessionType ? await debugChatSessionQuery(page) : "";
+  const beforeHistory = await fetchDebugChatHistory(page, { backendUrl, pipelineId, sessionType, sessionQuery });
   const beforeHistoryAssistantCount = beforeHistory.messages.filter((message) => message.role === "assistant").length;
   const requiredExpectedTexts = [...new Set(
     (Array.isArray(expectedTexts) && expectedTexts.length > 0 ? expectedTexts : [expectedText])
@@ -589,6 +599,7 @@ export async function runDebugChatPrompt(page, {
     backendUrl,
     pipelineId,
     sessionType,
+    sessionQuery,
     beforeAssistantCount: beforeHistoryAssistantCount,
     timeoutMs: Math.max(1, responseTimeoutMs - (Date.now() - responseStartedAt)),
   });

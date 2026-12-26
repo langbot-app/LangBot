@@ -399,3 +399,35 @@ async def test_workspace_discovery_uses_processor_grants_without_plugin_installa
     ]
     assert lookup.call_args.args[1].allowed_operation_ids == frozenset({'x.y'})
     assert lookup.call_args.kwargs == {'consumer': 'processor', 'granted': ['x.y']}
+
+
+@pytest.mark.asyncio
+async def test_direct_file_reply_distinguishes_authorization_and_delivery_failure(live, monkeypatch):
+    from langbot_plugin.box.errors import BoxValidationError
+    from langbot.pkg.agent.runner import output_files, runtime_files
+
+    app, session, execution = live
+    query = session['execution_query']
+    registry = output_files.outputs_for(query, run_id=session['run_id'], create=True)
+    registry.exported['file'] = {}
+    authorize = AsyncMock(side_effect=BoxValidationError('run closed'))
+    monkeypatch.setattr(output_files, 'authorize_output_delivery', authorize)
+    monkeypatch.setattr(runtime_files, 'exported_message', AsyncMock(return_value=Mock()))
+    monkeypatch.setattr(
+        runtime_files.platform_tools, 'resolve_platform_api_call', Mock(return_value=('send', {}, None))
+    )
+
+    async def refuse(*args, before_delivery, **kwargs):
+        await before_delivery()
+        raise RuntimeError('private channel error')
+
+    send = AsyncMock(side_effect=refuse)
+    monkeypatch.setattr(runtime_files.platform_tools, 'execute_platform_tool', send)
+    with pytest.raises(BoxValidationError, match='run closed'):
+        await runtime_files.reply(app, execution, session, ['file'])
+    authorize.side_effect = None
+    with pytest.raises(runtime_files.RuntimeDeliveryError) as error:
+        await runtime_files.reply(app, execution, session, ['file'])
+    assert str(error.value.__cause__) == 'private channel error'
+    assert send.await_count == 2
+    assert not registry.submitted

@@ -14,6 +14,8 @@ Core replies with `runtime.ready` and version 1. Only the intersection of the de
 
 A `run.start` frame carries the ID, short-lived bearer, expiry, harness spec, authorized resource descriptions, opaque session ID, selected MCP servers, prompt and attachment descriptors. No file bytes travel in the control frames. The peer streams `run.event` messages and sends one terminal result. Core constructs assistant messages and progress from the accepted fields. Arbitrary actions, replacement execution contexts and peer-supplied file handles are excluded. The gateway bounds frames, buffered results and run lifetime. A disconnected peer loses access to all its outstanding runs. There is no transparent replay.
 
+The daemon accepts eight outstanding runs per connection, including waiters. Turns in the same session run in arrival order. Queueing preserves the deadline and cancellation. Different sessions can execute concurrently.
+
 The gateway forwards `run.cancel`. For steering, Core claims a persisted queue item, supplies a delivery ID, and expects `run.steer.ack` after the additional ACP turn. An unfinished delivery remains subject to Host recovery. The CLI keeps ACP session checkpoints on the execution machine. Session identity includes the originating Core, Workspace, processor, Runner, conversation and actor. Local execution is subject to the operating-system permissions of the daemon user. Use a dedicated account for untrusted conversations.
 
 ## Trust and deployment
@@ -24,7 +26,28 @@ The catalog includes Codex, Claude Code, OpenCode, Gemini and Kimi launch descri
 {"id":"example","protocol":"acp-v1","command":"example-acp","args":[]}
 ```
 
-A deployment may add a `signature` with `key_id` and Base64 `value`. Ed25519 verification uses an execution-machine public key and compact UTF-8 JSON of the four fields in the order above. Only the execution machine maps a command to an executable. An unsigned spec needs explicit local approval of that exact digest. A bad signature cannot downgrade to the local digest path. Neither Core nor the conversation controls the local root, system environment or executable path. No publisher keys or production signatures ship in this implementation.
+A deployment may add a `signature` with `key_id` and Base64 `value`. Ed25519 verification uses an execution-machine public key and compact UTF-8 JSON of the four fields in the order above. Only the execution machine maps a command to an executable. An unsigned spec needs explicit local approval of that exact digest. A bad signature cannot downgrade to the local digest path. Neither Core nor the conversation controls the local root, system environment or executable path. Publisher keys and production signatures are distributed separately from the source tree.
+
+## Release and migration
+
+Run the release tool from the Core checkout. It signs only the reviewed built-in templates. It ignores `LANGBOT_HARNESS_DIR` while building, and verifies every file against the expected catalog and a separately supplied public key before publishing the local directory. The destination must be new. Inject a dedicated Ed25519 PKCS#8 PEM through stdin in the signing job. Keep that job separate from Core and the execution machine.
+
+```sh
+python -m scripts.build.sign_runtime_harnesses build ./harness-release --key-id release-1 --public-key publisher.b64 < /run/secrets/harness-signing.pem
+python -m scripts.build.sign_runtime_harnesses verify ./harness-release --key-id release-1 --public-key publisher.b64
+```
+
+The public key file contains the Base64 encoding of the 32 raw public bytes. Verify the release before mounting the directory read-only as `LANGBOT_HARNESS_DIR`. Distribute the key through a trusted channel. Configure the execution machine's `public_keys` with the same key ID and value. For key rotation, provision the new public key first and remove the previous one after rollout. A signed review with `lbctl runtime trust ID --spec ID.json --policy policy.json --yes` removes an earlier unsigned pin for this ID.
+
+| Harness ID | Executable and arguments | Adapter |
+| --- | --- | --- |
+| codex | `codex-acp` | `@agentclientprotocol/codex-acp` |
+| claude-code | `claude-agent-acp` | `@agentclientprotocol/claude-agent-acp` |
+| opencode | `opencode acp` | OpenCode |
+| gemini | `gemini --acp` | Gemini CLI |
+| kimi | `kimi acp` | Kimi CLI |
+
+The existing Python Runners, their bindings, and the SDK transports stay available during migration. Start a parallel test Agent on an approved node. Verify permissions, file replies, knowledge access and follow-up prompts before switching bindings. Sessions and SSH settings do not migrate automatically. Keep the existing binding available for rollback. Removing the plugins is a separate follow-up.
 
 ## Run operations
 
@@ -48,8 +71,10 @@ An MCP launch command can only come from local policy. Explicit remote HTTP/SSE 
 Build the paired CLI on Linux. Set `LANGBOT_TEST_LBCTL` to its absolute path. Run the following tests from the Core checkout.
 
 ```sh
-uv run --no-sync pytest tests/unit_tests/agent/test_runtime_operations.py tests/integration/api/test_runtime_gateway.py
+uv run --no-sync pytest tests/unit_tests/agent/test_harness_release.py tests/unit_tests/agent/test_runtime_operations.py tests/integration/api/test_runtime_gateway.py
 uv run --no-sync pytest tests/e2e/test_lbctl_runtime.py
 ```
 
-The cross-repository test starts a loopback Core with the Plugin Runtime and Box disabled, a real lbctl process and a deterministic ACP peer. Test signatures come from an ephemeral key. The test covers the local transport contract. Validate each installed vendor adapter and the deployment gateway separately before migrating an existing Runner. Keep existing Python Runner installations available during rollout.
+For the HTTP Bot test, also set `LANGBOT_PLUGIN_WHEELHOUSE` to a directory of prefetched Runner dependency wheels as in the external Runner protocol workflow. Run `uv run --no-sync pytest tests/e2e/test_lbctl_knowledge.py tests/e2e/test_runtime_file_delivery.py`. This installs LangRAG as the knowledge engine and checks read-only access, stale versions, persisted edits and retrieval after reindexing.
+
+The cross-repository runtime test starts a loopback Core with the Plugin Runtime and Box disabled, a real lbctl process and a deterministic ACP peer. Test signatures come from an ephemeral key. The test covers the local transport contract. Validate each installed vendor adapter and the deployment gateway separately before migrating an existing Runner.
