@@ -226,8 +226,29 @@ def classify(paths):
             'scripts/build/stamp_build_revision.py',
         }:
             lanes |= {'compatibility', 'packaging', 'core_full', 'core', 'sdk', 'box', 'persistence'}
+        elif path == 'scripts/build/sign_runtime_harnesses.py':
+            lanes |= {'core', 'permissions', 'persistence', 'frontend', 'box'}
         elif under(path, 'src/langbot/', 'tests/'):
             lanes.add('core')
+            # Runtime discovery feeds the WebUI and run grants use the persistent ledger.
+            # The paired lbctl binary is opt-in, independent of the released CLI checks.
+            if under(
+                path,
+                'src/langbot/pkg/agent/runner/runtime_',
+                'src/langbot/pkg/entity/runtime_harness.py',
+                'src/langbot/pkg/api/application/runtime_operations.py',
+                'src/langbot/pkg/api/http/controller/runtime_assets.py',
+                'src/langbot/pkg/api/http/controller/groups/runtimes.py',
+                'tests/unit_tests/agent/test_runtime_operations.py',
+                'tests/integration/api/test_runtime_gateway.py',
+                'tests/e2e/test_lbctl_runtime.py',
+                'tests/e2e/test_lbctl_knowledge.py',
+                'tests/e2e/test_runtime_file_delivery.py',
+                'tests/e2e/utils/file_acp_peer.py',
+                'tests/e2e/utils/order_workbooks.py',
+                'tests/unit_tests/agent/test_harness_release.py',
+            ):
+                lanes |= {'permissions', 'persistence', 'frontend', 'box'}
             if path in {
                 'src/langbot/pkg/command/runner_sessions.py',
                 'src/langbot/pkg/agent/runner/session_controls.py',

@@ -108,13 +108,27 @@ def _decode_upload(encoded):
 
 
 async def register_run_output(ap, query, run_id, filename, encoded, mime_type, upload_id):
+    return await _register_output(ap, query, run_id, filename, encoded, mime_type, upload_id, raw=False)
+
+
+async def register_output_bytes(ap, query, run_id, filename, content, mime_type, upload_id):
+    if not isinstance(content, bytes) or len(content) > MAX_ARTIFACT_BYTES:
+        raise BoxValidationError('Output exceeds the single-file limit')
+    return await _register_output(ap, query, run_id, filename, content, mime_type, upload_id, raw=True)
+
+
+async def _register_output(ap, query, run_id, filename, encoded, mime_type, upload_id, *, raw):
     if not isinstance(upload_id, str) or not re.fullmatch(r'[A-Za-z0-9_.-]{1,128}', upload_id):
         raise BoxValidationError('Invalid upload_id')
     outputs = outputs_for(query, run_id=run_id, create=True)
     async with outputs.lock:
         outputs.require_current(query)
         context = run_artifact_context(query)
-        content, digest = await asyncio.to_thread(_decode_upload, encoded)
+        if raw:
+            content = encoded
+            digest = (await asyncio.to_thread(hashlib.sha256, content)).hexdigest()
+        else:
+            content, digest = await asyncio.to_thread(_decode_upload, encoded)
         outputs.require_current(query)
         previous = outputs.uploads.get(upload_id)
         if previous is not None:

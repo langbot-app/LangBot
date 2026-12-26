@@ -20,6 +20,7 @@ Use these results to narrow a browser failure. A WebUI pass still requires the s
 - **Dify Runner**: read `references/dify-agent-runner.md`.
 - **Model provider setup or test button**: read `references/model-provider-testing.md`.
 - **Plugin install/runtime/tool/page smoke**: read `references/plugin-e2e-smoke.md`.
+- For an lbctl Runtime, plan `lbctl-runtime-debug-chat` and see [skill discovery](references/skill-all-tool-acceptance.md).
 - **Local Runner**: read `references/local-agent-runner.md`.
 - **Local Runner path coverage**: read `references/local-agent-runner-coverage.md`.
 - **Diff-aware Runner QA after code changes**: read `references/agent-runner-qa-workflow.md`.

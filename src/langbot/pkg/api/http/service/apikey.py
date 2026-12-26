@@ -262,6 +262,50 @@ class ApiKeyService:
             permissions=permissions,
         )
 
+    async def authenticate_runtime(self, secret: str):
+        """Return a Workspace binding and a read-only revocation check for a long-lived socket."""
+        identity = await self.authenticate_api_key(secret)
+        if identity is None or Permission.RUNTIME_OPERATE.value not in identity.permissions:
+            raise PermissionError('Runtime access denied')
+        fingerprint = self._hash_secret(secret)
+
+        async def validate() -> bool:
+            # Retain only the fingerprint. Rechecking must not update last_used_at on every frame.
+            workspace = identity.workspace_uuid
+            if identity.api_key_uuid == 'global-oss-api-key':
+                current = self.ap.instance_config.data.get('api', {}).get('global_api_key', '')
+                if self.ap.workspace_service.policy.multi_workspace_enabled or not current:
+                    return False
+                if not secrets.compare_digest(self._hash_secret(current), fingerprint):
+                    return False
+            else:
+                async with self.ap.persistence_mgr.tenant_uow(workspace) as uow:
+                    key = apikey.ApiKey
+                    row = (
+                        await uow.execute(
+                            sqlalchemy.select(key.expires_at, key.scopes).where(
+                                key.workspace_uuid == workspace,
+                                key.uuid == identity.api_key_uuid,
+                                key.key_hash == fingerprint,
+                                key.status == apikey.ApiKeyStatus.ACTIVE.value,
+                            )
+                        )
+                    ).first()
+                if row is None or (row.expires_at is not None and row.expires_at <= self._utcnow()):
+                    return False
+                if '*' not in row.scopes and Permission.RUNTIME_OPERATE.value not in row.scopes:
+                    return False
+            binding = await self.ap.workspace_service.get_execution_binding(
+                workspace, expected_generation=identity.placement_generation
+            )
+            return (
+                binding.instance_uuid == identity.instance_uuid
+                and binding.workspace_uuid == workspace
+                and binding.placement_generation == identity.placement_generation
+            )
+
+        return identity, validate
+
     async def verify_api_key(self, secret: str) -> bool:
         try:
             return await self.authenticate_api_key(secret) is not None

@@ -67,3 +67,56 @@ for (const [name, ai] of Object.entries({
     assert.equal(isCurrentPipelineConfig({ ai }), false);
   });
 }
+
+const runtimeId = 'runtime:developer.laptop-01/codex';
+test('connected and offline runtime bindings keep their literal configuration key', () => {
+  const config = {
+    ai: {
+      runner: { id: runtimeId, 'expire-time': 0, 'group-context': 'group' },
+      runner_config: {
+        [runtimeId]: { 'reuse-session': false, timeout: 90 },
+        [plugin]: { 'enable-all-tools': false },
+      },
+    },
+  };
+  assert.equal(context.exports.isRuntimeRunnerId(runtimeId), true);
+  assert.equal(isCurrentPipelineConfig(config), true);
+  assert.equal(context.exports.isRuntimeRunnerId(plugin), false);
+  for (const invalid of [
+    'runtime:/codex',
+    'runtime:node/',
+    'runtime:node/codex/extra',
+    'runtime:../codex',
+    'runtime:node/-invalid',
+    'runtime:node/codex ',
+    'runtime:node/' + 'x'.repeat(64),
+  ]) {
+    assert.equal(
+      isCurrentPipelineConfig({
+        ai: { runner: { id: invalid }, runner_config: { [invalid]: {} } },
+      }),
+      false,
+      invalid,
+    );
+  }
+});
+
+test('a runtime selection cannot hydrate a missing binding or launch fields in the selector', () => {
+  for (const runner_config of [{}, { [runtimeId]: [] }, { [plugin]: {} }]) {
+    assert.equal(
+      isCurrentPipelineConfig({
+        ai: { runner: { id: runtimeId }, runner_config },
+      }),
+      false,
+    );
+  }
+  assert.equal(
+    isCurrentPipelineConfig({
+      ai: {
+        runner: { id: runtimeId, command: 'other' },
+        runner_config: { [runtimeId]: {} },
+      },
+    }),
+    false,
+  );
+});

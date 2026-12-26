@@ -11,9 +11,6 @@ import re
 from coverage import Coverage, CoverageData
 
 RUNNERS = (
-    'acp-agent-runner',
-    'claude-code-agent',
-    'codex-agent',
     'coze-agent',
     'deerflow-agent',
     'dify-agent',

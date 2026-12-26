@@ -126,15 +126,3 @@ def test_n8n_payload_describes_attachments_by_ref():
         {"ref": "att-3", "type": "image", "source": "quote"},
     ]
     assert "[attachment att-2: file report.pdf]" in payload["chatInput"]
-
-
-def test_acp_hydrates_attachment_content_from_host():
-    with load_runner("acp-agent-runner") as (m, _):
-        context = host_context()
-        asyncio.run(m._hydrate_input_attachments(context))
-
-    image, report, quoted = context.input.attachments
-    assert image.content == "data:image/png;base64," + base64.b64encode(IMAGE).decode()
-    assert report.content == "data:application/pdf;base64," + base64.b64encode(REPORT).decode()
-    assert report.mime_type == "application/pdf"
-    assert quoted.content is None

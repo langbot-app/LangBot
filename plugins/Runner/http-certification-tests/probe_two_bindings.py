@@ -3,7 +3,7 @@
 Not a certificate: runs source directories, injects an observer/controlled vendor
 transport via sitecustomize, has no Cloud placement or live upstream acceptance.
 The artifact_digest in both synthetic bindings is a protocol fixture, not a
-hash of a built archive. Keep native coding runners dedicated-only.
+hash of a built archive.
 """
 
 import asyncio

@@ -1,3 +1,4 @@
+import { isRuntimeRunnerId } from '@/app/home/pipelines/pipeline-config-safety';
 import { spaceLink } from '@/lib/space-link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -754,6 +755,11 @@ export default function RunnerSelect({
           )}
         </SelectContent>
       </Select>
+      {isRuntimeRunnerId(value) && !selectedOption && (
+        <p role="alert" className="text-xs text-amber-700 dark:text-amber-400">
+          {t('agents.selectedRunnerUnavailable')}
+        </p>
+      )}
       {!diagnosing && runnerProblem && (
         <div
           role="alert"

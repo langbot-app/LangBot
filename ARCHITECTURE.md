@@ -171,6 +171,10 @@ Agent orchestration lives under `pkg/agent/`; model providers and tools live und
 
 Do not confuse LangBot's MCP client side with LangBot's own MCP server at `/mcp`; they are different surfaces.
 
+### Connected Coding Agents
+
+Runners named `runtime:<node>/<harness>` use the [lbctl runtime gateway](dev-docs/architecture/lbctl-runtime.md). A live Workspace connection supplies execution capacity. The same orchestrator owns the grants, interaction state, run ledger and result stream. HTTP run callbacks pass through ExecutionAPI. No Python Runner installation is required on this path.
+
 ## Plugin System
 
 The plugin system crosses the repo boundary.

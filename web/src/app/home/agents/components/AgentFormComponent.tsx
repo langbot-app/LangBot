@@ -1,3 +1,4 @@
+import { isRuntimeRunnerId } from '@/app/home/pipelines/pipeline-config-safety';
 import { spaceLink } from '@/lib/space-link';
 import { useSnapshotDirty } from '@/app/infra/hooks/useSnapshotDirty';
 import EntityLoadState from '@/components/EntityLoadState';
@@ -530,15 +531,18 @@ function AgentFormComponent(
     }
   }, []);
 
-  useEffect(() => {
-    void loadPluginSystemStatus();
-  }, [loadPluginSystemStatus]);
-
   const currentRunner = useWatch({
     control: form.control,
     name: 'runner',
     compute: (runner) => runner?.id,
   });
+  // Runtime presence comes from the Workspace's Runner metadata. A
+  // disconnected plugin worker does not affect an lbctl connection.
+  const runtimeRunner = isRuntimeRunnerId(currentRunner);
+  useEffect(() => {
+    if (initialDataLoaded && !runtimeRunner) void loadPluginSystemStatus();
+  }, [initialDataLoaded, runtimeRunner, loadPluginSystemStatus]);
+
   const selectedBases = useWatch({
     control: form.control,
     compute: (values) =>
@@ -628,51 +632,55 @@ function AgentFormComponent(
     .join(', ');
   const runnerStatus = useMemo<RunnerStatus>(() => {
     if (loadFailed) return { label: t('common.loadFailed'), tone: 'error' };
-    if (!initialDataLoaded || pluginStatusLoading) {
+    if (!initialDataLoaded || (!runtimeRunner && pluginStatusLoading)) {
       return {
         label: t('agents.runnerStatusLoading'),
         tone: 'neutral',
       };
     }
 
-    if (pluginStatusError || !pluginSystemStatus) {
-      return {
-        label: t('agents.runnerStatusCheckFailed'),
-        description: t('agents.runnerStatusCheckFailedDescription'),
-        tone: 'error',
-      };
-    }
+    if (!runtimeRunner) {
+      if (pluginStatusError || !pluginSystemStatus) {
+        return {
+          label: t('agents.runnerStatusCheckFailed'),
+          description: t('agents.runnerStatusCheckFailedDescription'),
+          tone: 'error',
+        };
+      }
 
-    if (!pluginSystemStatus.is_enable) {
-      return {
-        label: t('plugins.systemDisabled'),
-        description: t('plugins.systemDisabledDesc'),
-        tone: 'error',
-      };
-    }
+      if (!pluginSystemStatus.is_enable) {
+        return {
+          label: t('plugins.systemDisabled'),
+          description: t('plugins.systemDisabledDesc'),
+          tone: 'error',
+        };
+      }
 
-    if (!pluginSystemStatus.is_connected) {
-      return {
-        label: t('plugins.connectionError'),
-        description: t('plugins.connectionErrorDesc'),
-        tone: 'error',
-      };
-    }
+      if (!pluginSystemStatus.is_connected) {
+        return {
+          label: t('plugins.connectionError'),
+          description: t('plugins.connectionErrorDesc'),
+          tone: 'error',
+        };
+      }
 
-    if (runnerOptions.length === 0) {
-      return {
-        label: t('agents.noRunnersAvailable'),
-        description: t('agents.noRunnersAvailableDescription'),
-        tone: 'error',
-      };
+      if (runnerOptions.length === 0) {
+        return {
+          label: t('agents.noRunnersAvailable'),
+          description: t('agents.noRunnersAvailableDescription'),
+          tone: 'error',
+        };
+      }
     }
 
     if (!currentRunner || !selectedRunnerOption) {
       return {
         label: t('agents.selectedRunnerUnavailable'),
-        description: t('agents.selectedRunnerUnavailableDescription', {
-          runner: currentRunner || t('agents.noRunnerSelected'),
-        }),
+        description: runtimeRunner
+          ? currentRunner
+          : t('agents.selectedRunnerUnavailableDescription', {
+              runner: currentRunner || t('agents.noRunnerSelected'),
+            }),
         tone: 'warning',
       };
     }
@@ -689,15 +697,18 @@ function AgentFormComponent(
 
     return {
       label: t('agents.runnerReady'),
-      description: t('agents.runnerReadyDescription', {
-        runner: extractI18nObject(selectedRunnerOption.label),
-      }),
+      description: runtimeRunner
+        ? extractI18nObject(selectedRunnerOption.label)
+        : t('agents.runnerReadyDescription', {
+            runner: extractI18nObject(selectedRunnerOption.label),
+          }),
       tone: 'success',
     };
   }, [
     initialDataLoaded,
     loadFailed,
     currentRunner,
+    runtimeRunner,
     pluginStatusError,
     pluginStatusLoading,
     pluginSystemStatus,
@@ -790,6 +801,11 @@ function AgentFormComponent(
   const writeRunner = (next: Record<string, unknown>) => {
     if (next.id !== readRunner().id) {
       form.setValue('editable_knowledge_base_uuids', [], { shouldDirty: true });
+      if (isRuntimeRunnerId(next.id) || isRuntimeRunnerId(readRunner().id)) {
+        form.setValue('allowed_workspace_operations', [], {
+          shouldDirty: true,
+        });
+      }
     }
     form.setValue('runner', next, { shouldDirty: true });
     const id = next.id;
@@ -956,14 +972,15 @@ function AgentFormComponent(
 
   const confirmAndSave = useCallback(
     (values: FormValues): Promise<boolean> => {
-      const ungrantableOps = values.allowed_workspace_operations.filter(
-        (opId) => {
-          const op = selectableWorkspaceOperations.find(
-            (item) => item.id === opId,
-          );
-          return op && op.grantable === false;
-        },
-      );
+      // A member can retain a saved Runtime grant even when unable to grant it anew.
+      const ungrantableOps = isRuntimeRunnerId(values.runner.id)
+        ? []
+        : values.allowed_workspace_operations.filter((opId) => {
+            const op = selectableWorkspaceOperations.find(
+              (item) => item.id === opId,
+            );
+            return op && op.grantable === false;
+          });
 
       let effectiveValues = values;
       if (ungrantableOps.length > 0) {
@@ -1593,6 +1610,7 @@ function AgentFormComponent(
                               render={({ field: opsField }) => (
                                 <FormItem>
                                   <WorkspaceOperationsPicker
+                                    runtimeRunner={runtimeRunner}
                                     operations={selectableWorkspaceOperations}
                                     domains={domains}
                                     value={opsField.value}

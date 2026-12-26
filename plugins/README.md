@@ -16,9 +16,6 @@ publication. Plugins are not included in Core release artifacts.
 
 ## Runner
 
-- [ACPAgentRunner](Runner/acp-agent-runner/README.md)
-- [ClaudeCodeAgent](Runner/claude-code-agent/README.md)
-- [CodexAgent](Runner/codex-agent/README.md)
 - [CozeAgent](Runner/coze-agent/README.md)
 - [DashScopeAgent](Runner/dashscope-agent/README.md)
 - [DeerFlowAgent](Runner/deerflow-agent/README.md)
@@ -90,12 +87,6 @@ configuration and credentials are resolved per invocation, tenant state in a pro
 installation binding and released in `on_installation_revoked()`, components must be re-entrant, and blocking work
 must stay off the shared event loop. Adding the manifest fields alone is not sufficient — source review and
 concurrency tests must prove the implementation.
-
-37 of the 40 plugins here declare shared placement. `Runner/acp-agent-runner`, `Runner/claude-code-agent` and
-`Runner/codex-agent` stay dedicated: each launches a process-global daemon hub, symlinks worker-`HOME` credentials
-into every run home and shares one workspace root, so serving two installations from one process needs the
-Host/SDK broker and duplex-process API first (see `Runner/acp-agent-runner/docs/SHARED_RUNTIME_BLOCKERS.md`); shared
-adaptation is deliberately not planned for them, and their dedicated manifests are the supported configuration.
 
 Every plugin that declares shared placement ships a `SHARED_RUNTIME.md` stating what is per invocation, what is
 binding-keyed and released on revocation, and its known limits, plus a test that drives two installation bindings

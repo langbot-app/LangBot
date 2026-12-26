@@ -1,5 +1,6 @@
+import { isRuntimeRunnerId } from '@/app/home/pipelines/pipeline-config-safety';
 import { useNavigate } from 'react-router-dom';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { presetGraph } from '@/app/home/workflows/lib/presets';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -185,7 +186,10 @@ export default function AgentCreateContent({
     );
     const parameters = runnerStage ? getDefaultValues(runnerStage.config) : {};
 
-    const defaultWorkspaceOps = runner.startsWith('plugin:') ? [] : undefined;
+    const defaultWorkspaceOps =
+      runner.startsWith('plugin:') || isRuntimeRunnerId(runner)
+        ? []
+        : undefined;
 
     const config: Record<string, unknown> = {
       runner: { id: runner },

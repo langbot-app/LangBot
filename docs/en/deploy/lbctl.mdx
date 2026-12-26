@@ -9,6 +9,64 @@ description: "Install, upgrade, start/stop, read logs, diagnose, configure autos
 lbctl prints English or Chinese based on your system language; override it with `--lang en` / `--lang zh-Hans`. Every command accepts `-o json` for machine-readable output, which is useful for scripts and AI agents.
 </Info>
 
+## Connect a local Coding Agent
+
+### Native All-in-One
+
+When Core and your Coding Agent run on the same machine, an instance installed with `lbctl install --driver native` supervises its own `local` Runtime. Install the ACP program locally. You do not need a LangBot Runner plugin. With a compatible Core and lbctl, run these commands as the owner of the instance.
+
+```sh
+lbctl runtime local -o json
+lbctl runtime trust opencode
+lbctl runtime trust opencode --yes
+```
+
+The first command looks for the five built-in programs on your PATH without starting them. Check the path and arguments in the preview before approving. The instance remembers the resolved executable and the exact launch spec. Only approved programs that are still available are advertised. Select `runtime:local/opencode` in the Agent or Chat pipeline. Use `--name` or `--dir` to target another native instance.
+
+The supervisor connects to the instance's loopback port with its existing local API key and stops with Core. No separate daemon or key entry is needed. The Agent runs under the service account and gets a separate home at `runtime-home` in the instance directory. Configure the provider there if needed. Keep that account and directory private. The child receives only a short-lived run credential from LangBot.
+
+Use `lbctl runtime revoke opencode --yes` to remove access. Changing the approved set reconnects the local node and interrupts its active runs. Finish pending work first. A CLI upgrade may require one instance restart to load the new supervisor. For a signed catalog, custom spec, Docker or a separate execution machine, follow the explicit policy steps below.
+
+### Separate execution machine or explicit policy
+
+Core and the Coding Agent can run on different machines. For example, run Core on a server and start lbctl on the developer laptop where the agent is installed. The laptop initiates the connection. For Kimi, install [Kimi Code CLI](https://www.kimi.com/code/docs/en/kimi-code-cli/reference/kimi-acp) with support for `kimi acp`. The archived Python package `kimi-cli` 1.52.0 prints a migration notice instead of starting ACP.
+
+Install a CLI with `lbctl runtime` and the ACP program on the execution machine. Core must support the runtime gateway. For OpenCode, create a private work directory and save this `policy.json` outside it. Replace the paths with existing absolute paths. Review the executable and arguments printed by the first command before approving the exact spec with the second. The third reads a Workspace API key with `runtime.operate` from a private file.
+
+```json
+{"root":"/srv/langbot-projects","executables":{"opencode":"/opt/bin/opencode"}}
+```
+
+```sh
+lbctl runtime trust opencode --policy policy.json -o json
+lbctl runtime trust opencode --policy policy.json --yes
+lbctl runtime --runtime-id desk --policy policy.json --endpoint https://core.example --api-key-stdin < /private/workspace.key
+```
+
+Keep the daemon running and select `runtime:desk/opencode` in the Agent or Chat pipeline. The execution machine opens an outbound connection to Core. Use HTTPS outside loopback. A reverse proxy must support WebSocket upgrades at `/api/v1/runtimes/ws` and HTTP under `/api/v1/runtimes/runs/`.
+
+The child gets a short-lived run credential and can discover its commands with `lbctl run --help`. Choose a trusted machine and a dedicated OS account. The local program retains that account's filesystem access and receives any configured remote MCP settings. Disconnecting revokes the current run credentials.
+
+### Migrate from the retired Python Runners
+
+CodexAgent, ClaudeCodeAgent and ACPAgentRunner have been retired and removed in this release. Core does not rewrite old Runner IDs or select a machine automatically. Before upgrading, back up configuration and working files. Record routes and grants. In the original Workspace, use `lbctl agent list` and `lbctl pipeline list`, then inspect bindings with `lbctl agent get <agent_uuid>` or `lbctl pipeline get <id>`. Keep the output private because it may include sensitive settings.
+
+| Former plugin | Executable on the machine | Runner on node `desk` |
+| --- | --- | --- |
+| CodexAgent | `codex-acp` | `runtime:desk/codex` |
+| ClaudeCodeAgent | `claude-agent-acp` | `runtime:desk/claude-code` |
+| ACPAgentRunner (OpenCode) | `opencode` | `runtime:desk/opencode` |
+| ACPAgentRunner (Gemini CLI) | `gemini` | `runtime:desk/gemini` |
+| ACPAgentRunner (Kimi) | `kimi` | `runtime:desk/kimi` |
+
+1. Map each executable to its local path as above. In the trust commands, replace `opencode` with the final segment of the selected Runner ID. Review each program and its arguments. Use the appropriate manifest for other ACP programs.
+2. Connect the matching Core and lbctl builds in a test Workspace. Create a test Agent or Chat pipeline and explicitly select its tools, knowledge bases and Skills. Verify two turns in one session, attachment download and a file reply.
+3. Let active turns finish. Switch one Agent or Chat pipeline at a time and verify message routes and schedules. Desktop threads, SSH settings and daemon credentials are not imported. Once verified, stop the old daemon and revoke its dedicated credentials. To roll back, restore the matching Core, SDK and plugin versions together with the configuration backup.
+
+### Signed catalogs
+
+For signed deployments, the administrator verifies the release and mounts its directory read-only at `LANGBOT_HARNESS_DIR` on Core. Verify publisher keys independently on the execution machine. Set `public_keys` in the policy to map key IDs to Base64 public keys and restrict local executables in `executables`. Signed programs need no unsigned approval. For a private CA on Linux, set `SSL_CERT_FILE` or `SSL_CERT_DIR` to an absolute path containing only public certificates. Use the system trust store on macOS and Windows.
+
 ## What lbctl replaces
 
 | Task | Previously | With lbctl |

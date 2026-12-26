@@ -13,6 +13,7 @@ from ...core import app
 from ...api.http.context import ExecutionContext
 from ...api.http.service.tenant import TenantContext
 from .descriptor import RunnerDescriptor
+from .runtime_catalog import connected_runners
 from .id import parse_runner_id, format_runner_id
 from .errors import RunnerNotFoundError
 
@@ -165,32 +166,24 @@ class RunnerRegistry:
         Returns:
             List of runner descriptors
         """
+        connector = self.ap.plugin_connector
+        if getattr(connector, 'runtime_online', True) is False:
+            # An unavailable Plugin Runtime cannot supply cached grants. Workspace
+            # placement still has to be checked before exposing connected peers.
+            execution_context = await connector.validate_workspace_context(context)
+            return connected_runners(self.ap, execution_context) if usage in (None, 'agent') else []
         execution_context = await self._resolve_context(context)
         cache_key = self._cache_key(execution_context)
-        cached = self._cache.get(cache_key)
-        if use_cache and cached:
-            # Filter from cache. Do not treat an empty cache as final because the
-            # plugin runtime may still be launching installed plugins when the
-            # first metadata request arrives.
-            return [
-                r
-                for r in self._filter_runners_by_bound_plugins(cached, bound_plugins)
-                if usage is None or usage in r.usages
-            ]
-
-        # Discover fresh (always full list)
-        runners = await self._discover_runners()
-
-        # Update cache (full list, unfiltered)
-        async with self._cache_lock:
-            self._cache[cache_key] = runners
-
-        # Filter locally
-        return [
-            r
-            for r in self._filter_runners_by_bound_plugins(runners, bound_plugins)
-            if usage is None or usage in r.usages
-        ]
+        runners = self._cache.get(cache_key)
+        if not use_cache or not runners:
+            runners = await self._discover_runners()
+            async with self._cache_lock:
+                self._cache[cache_key] = runners
+        # Presence and placement may change independently of plugin discovery.
+        result = self._filter_runners_by_bound_plugins(runners, bound_plugins)
+        if usage is None or usage == 'agent':
+            result = [*result, *connected_runners(self.ap, execution_context)]
+        return [r for r in result if usage is None or usage in r.usages]
 
     def _filter_runners_by_bound_plugins(
         self,
@@ -242,6 +235,13 @@ class RunnerRegistry:
             parsed = parse_runner_id(runner_id)
         except ValueError as e:
             raise RunnerNotFoundError(runner_id) from e
+
+        if parsed.source == 'runtime':
+            execution = await self.ap.plugin_connector.validate_workspace_context(context)
+            for descriptor in connected_runners(self.ap, execution):
+                if descriptor.id == runner_id:
+                    return descriptor
+            raise RunnerNotFoundError(runner_id, 'The selected lbctl runtime or harness is offline')
 
         runners = await self.list_runners(context, bound_plugins=None, usage=None)
         descriptor = next((item for item in runners if item.id == runner_id), None)

@@ -1,3 +1,4 @@
+import { isRuntimeRunnerId } from '@/app/home/pipelines/pipeline-config-safety';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -371,7 +372,7 @@ export default function UsePromptPage() {
       config: {
         runner: { id: newRunner },
         runner_config: { [newRunner]: params },
-        ...(newRunner.startsWith('plugin:')
+        ...(newRunner.startsWith('plugin:') || isRuntimeRunnerId(newRunner)
           ? { allowed_workspace_operations: [] }
           : {}),
       },

@@ -1,4 +1,4 @@
-"""Plugin-runtime invocation for Runner executions."""
+"""Runner invocation over plugin and direct runtime transports."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from .errors import RunnerExecutionError
 
 
 class RunnerInvoker:
-    """Invoke an Runner through the plugin runtime.
+    """Invoke a Runner through the transport selected by its descriptor.
 
     This keeps runtime transport, deadline enforcement, and transport error
     mapping out of the orchestration state machine.
@@ -33,7 +33,8 @@ class RunnerInvoker:
         context: RunnerContextPayload,
     ) -> typing.AsyncGenerator[dict[str, typing.Any], None]:
         """Invoke the runner and yield raw result dictionaries."""
-        if not self.ap.plugin_connector.is_enable_plugin:
+        external = getattr(descriptor, 'source', None) == 'runtime'
+        if not external and not self.ap.plugin_connector.is_enable_plugin:
             raise RunnerExecutionError(
                 descriptor.id,
                 'Plugin system is disabled',
@@ -41,12 +42,17 @@ class RunnerInvoker:
             )
 
         try:
-            gen = self.ap.plugin_connector.run_runner(
-                plugin_author=descriptor.plugin_author,
-                plugin_name=descriptor.plugin_name,
-                runner_name=descriptor.runner_name,
-                context=context,
-            )
+            if external:
+                from .runtime_invocation import invoke_runtime
+
+                gen = invoke_runtime(self.ap, descriptor, context)
+            else:
+                gen = self.ap.plugin_connector.run_runner(
+                    plugin_author=descriptor.plugin_author,
+                    plugin_name=descriptor.plugin_name,
+                    runner_name=descriptor.runner_name,
+                    context=context,
+                )
 
             next_result = None
             try:

@@ -14,9 +14,6 @@ from packaging.version import Version
     "name",
     [
         "LocalAgent",
-        "codex-agent",
-        "claude-code-agent",
-        "acp-agent-runner",
         "coze-agent",
         "dashscope-agent",
         "deerflow-agent",

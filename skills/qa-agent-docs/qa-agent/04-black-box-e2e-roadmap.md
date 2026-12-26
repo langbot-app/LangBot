@@ -217,8 +217,7 @@ evidence:
 `bin/lbs suite report <suite-id> --evidence-dir <dir>` 会聚合各 case 的 `result.json`，并且
 不会把缺少 required evidence 的 `pass` 当作 suite 通过。
 Runner 专用 Debug Chat case 通过 `automation_pipeline_url_env` 和
-`automation_pipeline_name_env` 绑定专用 pipeline 变量，避免 local-agent、Codex 或
-Claude Code case 误用通用 `LANGBOT_PIPELINE_URL` 后产生假阳性。
+`automation_pipeline_name_env` 绑定专用 pipeline 变量，避免 LocalAgent 和 lbctl Runtime 的调试场景 误用通用 `LANGBOT_PIPELINE_URL` 后产生假阳性。
 Debug Chat case 还可以通过 `automation_stream_output` 固定流式或非流式发送路径。
 多模态 Debug Chat case 可以通过 `automation_image_base64_fixture` 复用 deterministic 图片 fixture。
 `test plan` 和 `suite plan` 会输出 readiness，让 agent 在执行浏览器前就看到缺失的 env、

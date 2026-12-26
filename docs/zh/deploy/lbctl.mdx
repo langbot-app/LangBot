@@ -9,6 +9,64 @@ description: "用 lbctl 完成 LangBot 的安装、升级、启停、日志、�
 lbctl 默认按系统语言输出中文或英文，可用 `--lang zh-Hans` / `--lang en` 指定。所有命令都可以加 `-o json` 输出机器可读结果，方便脚本和 AI Agent 调用。
 </Info>
 
+## 用 lbctl 接入本机 Coding Agent
+
+### 本机一体化部署（All-in-One）
+
+Core 和 Coding Agent 在同一台机器上时，用 `lbctl install --driver native` 安装的实例会自动托管名为 `local` 的 Runtime。安装对应的 ACP 程序即可，无需安装 LangBot Runner 插件。使用支持此功能的 Core 和 lbctl，切换到实例所属的系统账户，依次执行以下命令。
+
+```sh
+lbctl runtime local -o json
+lbctl runtime trust opencode
+lbctl runtime trust opencode --yes
+```
+
+第一条命令只在当前 PATH 中查找五种内置程序，不会启动它们。核对第二条命令显示的程序路径和参数后，用第三条命令批准。实例记录解析后的程序路径和启动规格摘要，只上报已授权且仍可用的程序。在 Agent 或聊天流水线中选择 `runtime:local/opencode`。有多个实例时可用 `--name` 或 `--dir` 指定目标。
+
+托管进程使用实例已有的本地 API Key 连接本机回环端口，随 Core 启停。无需单独启动守护进程或手动输入密钥。Agent 使用服务账户运行，独立的主目录为实例目录下的 `runtime-home`。需要时在此配置模型服务。请保护好该账户和目录。LangBot 只向子进程传递短期运行凭证。
+
+用 `lbctl runtime revoke opencode --yes` 撤销授权。改变授权集合会重连本地节点并中断其运行中的任务，请先等待任务结束。升级 CLI 后，已运行的实例可能需要重启一次以加载新功能。签名清单、自定义规格、Docker 或异机执行请按下文显式配置。
+
+### 异机接入或显式配置
+
+Core 和 Coding Agent 可以分开部署。例如，Core 部署在服务器上，开发者在装有 Agent 的笔记本上启动 lbctl，由笔记本主动连接服务器。接入 Kimi 时，请安装支持 `kimi acp` 的 [Kimi Code CLI](https://www.kimi.com/code/docs/en/kimi-code-cli/reference/kimi-acp)。已归档的 Python 包 `kimi-cli` 1.52.0 只会输出迁移提示，无法启动 ACP。
+
+在执行机安装支持 `lbctl runtime` 的 CLI 和对应 ACP 程序，Core 也需要支持运行时网关。以 OpenCode 为例，先创建专用工作目录，将以下 `policy.json` 保存在工作目录外，换成本机的绝对路径。先核对第一条命令显示的程序和参数，再用第二条命令批准该规格。第三条命令从仅本人可读的文件读取具有 `runtime.operate` 权限的工作区 API Key。
+
+```json
+{"root":"/srv/langbot-projects","executables":{"opencode":"/opt/bin/opencode"}}
+```
+
+```sh
+lbctl runtime trust opencode --policy policy.json -o json
+lbctl runtime trust opencode --policy policy.json --yes
+lbctl runtime --runtime-id desk --policy policy.json --endpoint https://core.example --api-key-stdin < /private/workspace.key
+```
+
+保持进程运行，在 Agent 或聊天流水线中选择 `runtime:desk/opencode`。执行机主动连接 Core，无需接受外部入站连接。回环以外使用 HTTPS，反向代理须支持 `/api/v1/runtimes/ws` 的 WebSocket 升级和 `/api/v1/runtimes/runs/` 下的 HTTP 请求。
+
+子进程通过 `lbctl run --help` 查看本次任务可用的命令。系统只传递短期运行凭证。选择可信设备，使用专用系统账户，注意本地程序仍拥有该账户的文件权限。配置的远程 MCP 信息会传给这台设备。断连后原任务凭证失效。
+
+### 从已移除的 Python Runner 迁移
+
+CodexAgent、ClaudeCodeAgent 和 ACPAgentRunner 已停止维护并从本版本移除。Core 不会重写旧 Runner ID 或自动选择执行机。升级前请备份配置和工作目录，记录原有 Agent、聊天流水线、消息路由和授权。可在原工作区用 `lbctl agent list` 和 `lbctl pipeline list` 清点，再用 `lbctl agent get <agent_uuid>` 或 `lbctl pipeline get <id>` 查看具体绑定。配置可能含敏感信息，请勿公开。
+
+| 旧插件 | 执行机上的程序 | 新运行器（节点名为 `desk`） |
+| --- | --- | --- |
+| CodexAgent | `codex-acp` | `runtime:desk/codex` |
+| ClaudeCodeAgent | `claude-agent-acp` | `runtime:desk/claude-code` |
+| ACPAgentRunner (OpenCode) | `opencode` | `runtime:desk/opencode` |
+| ACPAgentRunner (Gemini CLI) | `gemini` | `runtime:desk/gemini` |
+| ACPAgentRunner (Kimi) | `kimi` | `runtime:desk/kimi` |
+
+1. 按上方示例在执行机配置程序路径。将命令中的 `opencode` 换为目标运行器 ID 的最后一段，逐个核对并授权启动参数。其他 ACP 程序使用对应的清单。
+2. 在测试工作区连接配套的 Core 和 lbctl。新建测试 Agent 或聊天流水线，重新选择所需的工具、知识库和 Skill。用两轮对话验证会话复用，并测试附件下载和文件回复。
+3. 等旧任务结束，再逐个切换原 Agent 或聊天流水线，检查路由和定时任务。旧桌面线程、SSH 设置和守护进程凭据不会迁移。切换验证后停用旧守护进程并撤销专用凭据。如需回滚，请一起恢复匹配的 Core、SDK、插件版本和配置备份。
+
+### 签名清单
+
+签名部署需要管理员验证发布包并将清单目录只读挂载到 Core，设置 `LANGBOT_HARNESS_DIR`。执行机单独核实发行方公钥，在策略的 `public_keys` 中按密钥 ID 填入 Base64 公钥，并在 `executables` 中限定本机可执行文件。签名通过即可运行，无需再批准未签名模板。Linux 使用私有 CA 时，请将 `SSL_CERT_FILE` 或 `SSL_CERT_DIR` 设为仅含公有证书的绝对路径。macOS 和 Windows 请配置系统证书库。
+
 ## lbctl 可以替代的旧做法
 
 | 要做的事 | 以前的做法 | 现在用 lbctl |

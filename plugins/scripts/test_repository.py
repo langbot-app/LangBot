@@ -172,11 +172,17 @@ class RepositoryTests(unittest.TestCase):
         manifest = yaml.safe_load((ROOT / entry['path'] / 'manifest.yaml').read_text())
         self.assertEqual(set(manifest['spec']['components']), {'EventListener', 'Runner'})
 
-    def test_original_identities_are_preserved(self):
+    def test_original_identities_are_preserved_except_retired_runners(self):
         imported = json.loads((ROOT / 'SOURCE.json').read_text())
         current = {entry['id']: entry['path'] for entry in check_catalog()}
+        # SOURCE.json records the original import, including three retired coding Runners.
+        retired = {'langbot-team/ACPAgentRunner', 'langbot-team/ClaudeCodeAgent', 'langbot-team/CodexAgent'}
+        self.assertEqual(imported['plugins'].keys() - current.keys(), retired)
         for identity, relative in imported['plugins'].items():
-            self.assertEqual(current[identity], relative)
+            if identity in retired:
+                self.assertFalse((ROOT / relative).exists(), relative)
+            else:
+                self.assertEqual(current[identity], relative)
 
     def test_plugin_workflows_do_not_release_core_or_checkout_old_repo(self):
         for path in (CORE / '.github/workflows').glob('plugins-*.yml'):

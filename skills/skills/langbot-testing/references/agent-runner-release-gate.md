@@ -12,9 +12,16 @@ Treat the release gate as five layers:
 | Environment preflight | Prove the selected live instance is configured for the full gate before expensive browser cases start. | `agent-runner-live-install`, `agent-runner-qa-debug-chat`, `agent-runner-release-preflight`. |
 | Fixture gate | Prove deterministic plugin, RAG, multimodal, and MCP fixtures are installed and registered. | `plugin-e2e-smoke`, `langrag-kb-retrieve`, `mcp-stdio-register`. |
 | Local-agent capability gate | Prove normal user-facing local-agent paths through WebUI Debug Chat. | `local-agent-gate` cases. |
-| External harness gate | Prove ACP can execute an external coding agent through the WebUI Debug Chat path. | `acp-agent-runner-debug-chat`. |
+| External harness gate | Prove the connected lbctl Runtime can read the current Chat history through the run API. | `lbctl-runtime-debug-chat`. |
 
-Run the full release gate with:
+Configure a separate QA Chat using the [lbctl setup guide](../../../../docs/en/deploy/lbctl.mdx).
+Set `LANGBOT_LBCTL_RUNNER_ID` to its exact Runner ID and set
+`LANGBOT_LBCTL_PIPELINE_URL` or `LANGBOT_LBCTL_PIPELINE_NAME`. No setup script
+installs a plugin, selects a machine, or changes a pipeline for this case.
+Repeat the Debug Chat case for each approved harness in scope.
+Keep the LocalAgent and generic MCP fixtures for the plugin paths.
+
+Plan the full release gate before starting it.
 
 ```bash
 rtk bin/lbs suite run agent-runner-release-gate --dry-run --json
@@ -110,7 +117,7 @@ Each probe writes `automation-result.json` and probe logs under
 | Generic Pipeline Debug Chat | `pipeline-debug-chat` | The WebUI Debug Chat path itself works before runner-specific failures are diagnosed. |
 | Deterministic QA runner install | `agent-runner-live-install` | A local `.lbpkg` Runner package can install and register a runner. |
 | Deterministic QA runner Debug Chat | `agent-runner-qa-debug-chat` | The installed QA runner executes through WebUI Debug Chat without a model provider. |
-| Required runner plugins | `agent-runner-release-preflight` | `langbot-team/LocalAgent` and `langbot-team/ACPRunner` are visible to the host. |
+| Runner availability | `agent-runner-release-preflight` | `langbot-team/LocalAgent` is installed. The exact `runtime:<node>/<harness>` is advertised in the Workspace Runner catalog and selected by the dedicated Runtime Chat. |
 | Required QA plugin tools | `plugin-e2e-smoke`, `agent-runner-release-preflight`, `qa-plugin-smoke-live-install` | The deterministic `qa_plugin_echo` and `qa_plugin_fail` tools are exposed before tool-loop and tool-error cases start. |
 | Knowledge base fixture | `langrag-kb-retrieve`, `local-agent-rag-debug-chat` | LangRAG data is queryable and the runner inserts retrieved context. |
 | Effective prompt bridge | `local-agent-effective-prompt-debug-chat` | Host prompt preprocessing reaches the runner. |
@@ -124,7 +131,7 @@ Each probe writes `automation-result.json` and probe logs under
 | MCP tool loop | `mcp-stdio-tool-call` | Local-agent can call the registered MCP tool through the same tool loop using the deterministic QA fake provider. |
 | Multimodal input | `local-agent-multimodal-debug-chat` | Image upload and structured input reach the runner. |
 | Multimodal plus RAG | `local-agent-rag-multimodal-debug-chat` | RAG still works when structured image input is present. |
-| ACP external harness execution | `acp-agent-runner-debug-chat` | ACP executes the configured coding agent and returns visible Debug Chat output. |
+| lbctl Runtime execution | `lbctl-runtime-debug-chat` | The configured harness replies in Debug Chat and reads this conversation through `lbctl run history list`. |
 
 ## Status Taxonomy
 
@@ -132,7 +139,7 @@ Use the same final result categories for every case:
 
 - `pass`: the visible UI behavior and required evidence match the case checks.
 - `fail`: the configured product path is reachable, but LangBot or the runner behaves incorrectly.
-- `blocked`: the test instance is not configured for this gate, for example missing pipeline, wrong runner id, missing required plugin, or unreachable ACP agent runtime.
+- `blocked`: the test instance is not configured for this gate, for example missing pipeline, wrong runner id, missing required plugin, or unavailable lbctl Runtime.
 - `env_issue`: the runtime dependency is unhealthy, for example backend down, plugin runtime down, Box down, provider route unavailable, invalid API key, or missing model ability in the selected route.
 - `flaky`: the path can pass but the run hit a transient network, marketplace, upstream provider, or timing problem that needs a rerun and evidence.
 
@@ -143,8 +150,8 @@ Do not count `blocked` or `env_issue` as product pass. They are useful release s
 Before a browser release run, also keep the code-level gate green in the repos touched by the branch:
 
 ```bash
-# langbot-agent-runner
-rtk uv run pytest -q
+# From the LangBot repository
+(cd plugins/Runner && rtk uv run pytest -q)
 
 # LangBot/sdk (plugin SDK)
 (cd sdk && rtk uv run pytest -q)

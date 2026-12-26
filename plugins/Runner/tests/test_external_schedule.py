@@ -5,8 +5,8 @@ import json
 import httpx
 import pytest
 from langbot_plugin.api.entities.builtin.provider.message import ContentElement
+from langbot_plugin.api.entities.builtin.runner import ActorContext, AgentEventContext, AgentTrigger
 
-from tests.test_coding_schedule_input import scheduled
 from tests.test_native_parity_external import contents, ctx, kind, load_runner
 from tests.test_self_hosted_file_exchange import AGENT, CONFIG, REPLY, SESSION, Vendor
 
@@ -23,11 +23,25 @@ CLIENTS = {
 
 
 def conversation_task(tmp_path, scope="group"):
-    context = scheduled(tmp_path)
     # Core constructs AgentInput() with no text. An explicit empty string hides pinned contents.
-    context.input.text = None
-    context.event.data.pop("task_mode")
-    context.event.data.update(instruction=INSTRUCTION, instruction_author="member")
+    context = ctx({"workspace": str(tmp_path), "langbot-assets-enabled": False}, text=None)
+    context.trigger = AgentTrigger(type="schedule.triggered", source="scheduler")
+    context.actor = ActorContext(actor_type="system", actor_id="scheduler")
+    context.event = AgentEventContext(
+        event_id="schedule:job",
+        event_type="schedule.triggered",
+        source="scheduler",
+        source_event_type="schedule.triggered",
+        data={
+            "schedule": {"task_uuid": "private-task-id", "run_uuid": "job"},
+            "instruction": INSTRUCTION,
+            "instruction_author": "member",
+            "allow_skip": False,
+            "trigger": {"scheduled_for": "2026-08-11T08:00:00+00:00", "other": "private-value"},
+            "extra": "private-value",
+        },
+    )
+    context.delivery.surface = "scheduler"
     context.delivery.reply_target = {"target_type": scope, "target_id": "42"}
     context.delivery.supports_streaming = False
     context.delivery.automatic_reply = False

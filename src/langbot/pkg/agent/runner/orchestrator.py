@@ -1450,6 +1450,10 @@ class AgentRunOrchestrator:
             if steering.get('recovery_run_id') or steering.get('status') in ('claimed', 'acknowledged', 'injected'):
                 return True
             raise RuntimeError(f'Cannot release steering event {event.event_id} after its run ended')
+        if runner_id.startswith('runtime:'):
+            from .runtime_gateway import gateway_for
+
+            gateway_for(self.ap).wake_steering(target_run_id)
         try:
             await self.journal.write_user_transcript(event, event_log_id)
         except Exception as exc:

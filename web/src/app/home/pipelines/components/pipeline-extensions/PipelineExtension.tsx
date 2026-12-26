@@ -95,9 +95,11 @@ function InfoTooltip({ label }: { label: string }) {
 
 export default function PipelineExtension({
   pipelineId,
+  runtimeRunner,
   onSensitiveToolsChange,
 }: {
   pipelineId: string;
+  runtimeRunner?: boolean;
   onSensitiveToolsChange?: (tools: string[]) => void;
 }) {
   const { t } = useTranslation();
@@ -889,6 +891,7 @@ export default function PipelineExtension({
                   {t('workspaceOperations.scopeHint')}
                 </p>
                 <WorkspaceOperationsPicker
+                  runtimeRunner={runtimeRunner}
                   operations={availableWorkspaceOperations}
                   domains={domains}
                   value={workspaceOperations}

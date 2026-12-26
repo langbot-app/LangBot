@@ -535,6 +535,11 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
             raise PluginRuntimeNotConnectedError('Plugin runtime is not connected')
         return runtime_handler
 
+    @property
+    def runtime_online(self) -> bool:
+        """Whether optional discovery can consult the Plugin Runtime without waiting for reconnect."""
+        return self.is_enable_plugin and self._runtime_available()
+
     def _runtime_available(self) -> bool:
         runtime_handler = getattr(self, 'handler', None)
         if runtime_handler is None:

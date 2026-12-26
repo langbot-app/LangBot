@@ -9,6 +9,64 @@ description: "lbctl で LangBot のインストール、アップグレード、
 lbctl はシステムの言語に合わせて英語または中国語で出力します。`--lang en` / `--lang zh-Hans` で指定できます。すべてのコマンドで `-o json` を付けると機械可読な出力になり、スクリプトや AI エージェントから扱いやすくなります。
 </Info>
 
+## ローカルの Coding Agent を接続する
+
+### ネイティブの一体型構成（All-in-One）
+
+Core と Coding Agent が同じマシンにある場合、`lbctl install --driver native` でインストールしたインスタンスが `local` Runtime を自動管理します。対応する ACP プログラムをマシンにインストールしてください。LangBot の Runner プラグインは不要です。対応する Core と lbctl を使い、インスタンスの所有者として次のコマンドを実行します。
+
+```sh
+lbctl runtime local -o json
+lbctl runtime trust opencode
+lbctl runtime trust opencode --yes
+```
+
+最初のコマンドは PATH から組み込みの 5 種類のプログラムを検索します。起動はしません。プレビューで実行ファイルのパスと引数を確認してから承認します。インスタンスは解決済みのパスと起動仕様のダイジェストを保存し、承認済みで利用可能なプログラムだけを通知します。Agent またはチャットパイプラインで `runtime:local/opencode` を選択してください。複数のインスタンスがある場合は `--name` または `--dir` で指定します。
+
+管理プロセスは既存のローカル API キーでループバックポートに接続し、Core とともに起動、停止します。デーモンの個別起動やキー入力は不要です。Agent はサービスアカウントで動作し、インスタンス内の `runtime-home` をホームとして使用します。必要に応じてそこでモデルを設定し、アカウントとディレクトリを保護してください。LangBot が子プロセスに渡すのは短期の実行用認証情報だけです。
+
+承認の取り消しには `lbctl runtime revoke opencode --yes` を使います。承認一覧の変更時は再接続で実行中のタスクが中断されるため、完了を待ってください。CLI の更新後はインスタンスの再起動が必要な場合があります。署名付きカタログ、カスタム仕様、Docker、別マシンで実行する場合は次の手順を使います。
+
+### 別マシンでの実行または明示的なポリシー
+
+Core と Coding Agent は別のマシンでも動作します。たとえば、サーバーで Core を動かし、Agent をインストールしたノート PC で lbctl を起動します。接続はノート PC から開始します。Kimi には `kimi acp` に対応した [Kimi Code CLI](https://www.kimi.com/code/docs/en/kimi-code-cli/reference/kimi-acp) を使用してください。アーカイブされた Python パッケージ `kimi-cli` 1.52.0 は移行案内を表示するだけで、ACP を開始できません。
+
+実行マシンに `lbctl runtime` をサポートする CLI と ACP プログラムをインストールします。Core 側もランタイムゲートウェイに対応している必要があります。OpenCode の場合は専用の作業ディレクトリを作成し、その外に `policy.json` を保存します。パスは実在する絶対パスに置き換えてください。最初のコマンドでプログラムと引数を確認してから、次のコマンドで承認します。最後のコマンドは本人だけが読めるファイルから `runtime.operate` 権限を持つワークスペース API キーを読み取ります。
+
+```json
+{"root":"/srv/langbot-projects","executables":{"opencode":"/opt/bin/opencode"}}
+```
+
+```sh
+lbctl runtime trust opencode --policy policy.json -o json
+lbctl runtime trust opencode --policy policy.json --yes
+lbctl runtime --runtime-id desk --policy policy.json --endpoint https://core.example --api-key-stdin < /private/workspace.key
+```
+
+プロセスを起動したまま、Agent またはチャットパイプラインで `runtime:desk/opencode` を選択します。実行マシンから Core へ接続します。ループバック以外では HTTPS を使用してください。リバースプロキシで `/api/v1/runtimes/ws` の WebSocket アップグレードと `/api/v1/runtimes/runs/` の HTTP リクエストを許可します。
+
+子プロセスには短期の実行用トークンが渡されます。`lbctl run --help` でコマンドを確認できます。信頼できるマシンと専用の OS アカウントを使用してください。ローカルプログラムはそのアカウントのファイル権限を持ち、設定されたリモート MCP の情報を受け取ります。切断すると実行用トークンは無効になります。
+
+### 廃止された Python Runner からの移行
+
+CodexAgent、ClaudeCodeAgent、ACPAgentRunner はこのバージョンで廃止され、削除されました。Core は旧 ID の変換や実行マシンの自動選択を行いません。更新前に設定と作業ファイルをバックアップし、ルートと権限を記録します。元のワークスペースで `lbctl agent list` と `lbctl pipeline list` を実行し、`lbctl agent get <agent_uuid>` または `lbctl pipeline get <id>` で割り当てを確認します。機密情報を含む場合があるため出力は公開しないでください。
+
+| 旧プラグイン | 実行マシンのプログラム | ノード `desk` のランナー |
+| --- | --- | --- |
+| CodexAgent | `codex-acp` | `runtime:desk/codex` |
+| ClaudeCodeAgent | `claude-agent-acp` | `runtime:desk/claude-code` |
+| ACPAgentRunner (OpenCode) | `opencode` | `runtime:desk/opencode` |
+| ACPAgentRunner (Gemini CLI) | `gemini` | `runtime:desk/gemini` |
+| ACPAgentRunner (Kimi) | `kimi` | `runtime:desk/kimi` |
+
+1. 上の例に従ってプログラムのパスを設定します。承認コマンドの `opencode` をランナー ID の最後の部分に置き換え、プログラムと引数を個別に確認してください。他の ACP プログラムには対応するマニフェストを使います。
+2. テスト用ワークスペースで対応する Core と lbctl を接続し、テスト用 Agent またはチャットパイプラインを作成します。ツール、ナレッジベース、スキルを選び直し、会話の継続、添付ファイルの受信と返信を検証します。
+3. 実行中の処理が終わってから一つずつ切り替え、ルーティングとスケジュールを確認します。既存のスレッド、SSH 設定、デーモンの認証情報は引き継がれません。確認後に旧デーモンを停止し、専用の認証情報を失効させます。ロールバック時は対応する Core、SDK、プラグインと設定を一緒に復元します。
+
+### 署名付きカタログ
+
+署名付きの配布物を管理者が検証し、Core の `LANGBOT_HARNESS_DIR` に読み取り専用でマウントします。実行マシンで発行元の公開鍵を別途確認し、ポリシーの `public_keys` に鍵 ID と Base64 公開鍵の組を設定して、`executables` で実行ファイルを制限します。署名が有効なら未署名テンプレートの承認は不要です。Linux でプライベート CA を使う場合、`SSL_CERT_FILE` または `SSL_CERT_DIR` に公開証明書だけを含む絶対パスを設定します。macOS と Windows ではシステムの証明書ストアを使用してください。
+
 ## lbctl で置き換えられる作業
 
 | 作業 | 従来の方法 | lbctl では |

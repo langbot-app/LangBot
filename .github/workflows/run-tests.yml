@@ -564,6 +564,9 @@ jobs:
           uv run --no-sync python -m tools.ci_startup "$LANE" tests/e2e -m "not local_agent and not p0_image" \
             --ignore=tests/e2e/test_external_runners_protocol_e2e.py \
             --ignore=tests/e2e/test_remote_runner_file_delivery.py \
+            --ignore=tests/e2e/test_lbctl_knowledge.py \
+            --ignore=tests/e2e/test_lbctl_runtime.py \
+            --ignore=tests/e2e/test_runtime_file_delivery.py \
             --ignore=tests/e2e/test_artifact_mixed_acceptance.py \
             --ignore=tests/e2e/test_artifact_lifecycle_soak.py \
             --ignore=tests/e2e/test_scheduled_tasks_e2e.py \

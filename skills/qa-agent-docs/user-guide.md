@@ -346,10 +346,9 @@ npx playwright install chromium
 脚本会尝试通过 `LANGBOT_PIPELINE_NAME` 从 Pipelines 页面进入目标 pipeline。两者都没有时，
 该自动化会返回 `blocked`，不会伪造通过。
 
-Runner 专用 case 不应复用通用 pipeline 变量。Local Agent、Codex Runner 和
-Claude Code Runner 这类 case 会通过 `automation_pipeline_url_env` /
+Runner 专用 case 不应复用通用 pipeline 变量。Local Agent 和 lbctl Runtime 的调试场景通过 `automation_pipeline_url_env` /
 `automation_pipeline_name_env` 映射到 case-specific env，例如
-`LANGBOT_LOCAL_AGENT_PIPELINE_URL`。这些 case 如果缺少专用变量，会返回 `blocked`，
+`LANGBOT_LOCAL_AGENT_PIPELINE_URL`。lbctl 还需设置 `LANGBOT_LBCTL_RUNNER_ID` 和专用的 `LANGBOT_LBCTL_PIPELINE_URL` 或 `LANGBOT_LBCTL_PIPELINE_NAME`。这些 case 如果缺少专用变量，会返回 `blocked`，
 不会退回到 `LANGBOT_PIPELINE_URL`，避免跑错 pipeline 后产生假阳性。
 如果 case 声明了 `setup_automation`，只有 `bin/lbs test run <case-id>` 的真实执行路径会先运行这些 setup；
 `test plan`、`suite plan`、`case list` 和 `--dry-run` 只展示它们，不会修改本地环境。

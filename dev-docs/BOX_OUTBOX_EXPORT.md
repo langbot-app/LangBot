@@ -68,12 +68,8 @@ The opt-in `test_live_explicit_export.py` additionally needs dedicated
 `BOX_LIVE_API_KEY` and `BOX_LIVE_MODEL` configuration. Its absence is a skip,
 not evidence of a live-model acceptance run.
 
-## ACP relay and reply identity
+## File delivery and reply identity
 
-The ACP relay creates its WebSocket listener in an empty Context and captures `copy_context()` when each job registers its tool surface. MCP requests enter that job context only after socket ownership and job lookup succeed, and are dispatched concurrently so a slow tool call does not block pings or other jobs on the same daemon socket. Existing tool revocation and SDK invocation checks remain intact; no Core audit bypass is required. MCP descriptors sent to ACP always use `[{name, value}]` arrays for HTTP `headers` and stdio `env`, including when empty.
-
-The daemon returns static discovery and Box delivery guidance in MCP `initialize.instructions`. Available tools are resolved for the current job on `tools/list`, and each call is authorized in the owning run's context.
-
-The runner or host daemon checks the ACP agent's `agentInfo` from its `initialize` response before omitting the user-message fallback. Stable OpenCode v1.17.10 and later receive the original user message when bridge support for server instructions is confirmed. With `append-run-scope-prompt` enabled, the first prompt of a LangBot run carries brief discovery and Box guidance when the bridge omits server instructions or support is unconfirmed. Remote SSH stdio bridges keep this fallback because they load the SDK on the remote host. The host daemon script and the ACPAgentRunner plugin must both be updated for the daemon to apply this check.
+[Connected runtimes](architecture/lbctl-runtime.md) register output bytes and select file IDs in separate, authorized calls. Core verifies the live run on both requests. A plugin using the SDK may still export files from a Box and select their handles. Both paths use the same run output registry.
 
 Pipeline delivery prefers the original inbound event's Source ID over the rewritten working chain, falls back to the working Source when needed, and normalizes the missing-source sentinel to `None`. This keeps exported file replies bound to the platform callback cached by the adapter.

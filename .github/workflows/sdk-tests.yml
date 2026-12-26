@@ -6,10 +6,6 @@ on:
   pull_request:
     paths:
       - 'sdk/**'
-      - 'plugins/Runner/codex-agent/**'
-      - 'plugins/Runner/acp-agent-runner/**'
-      - 'plugins/Runner/claude-code-agent/**'
-      - 'plugins/Runner/tests/test_*_local_outputs.py'
       - 'pyproject.toml'
       - 'uv.lock'
       - 'scripts/build/generate_plugin_workspace_api.py'
@@ -49,12 +45,6 @@ jobs:
       - if: needs.scope.outputs.sdk_suite == 'true'
         run: uv run --python 3.12 pytest -qs tests/box/test_windows_host_backend.py
         working-directory: sdk
-      - name: Test local coding Runner file delivery on Windows
-        # Use the in-tree SDK environment and resolve the Runner suite's own tests package.
-        working-directory: plugins/Runner
-        run: >-
-          uv run --project ../../sdk --python 3.12 python -m pytest -q
-          tests/test_codex_local_outputs.py tests/test_acp_local_outputs.py tests/test_claude_local_outputs.py
       - if: needs.scope.outputs.sdk_suite == 'true'
         run: uv run --python 3.12 pytest -q tests/unit_tests/provider/test_tool_manager_native.py -k host_executes --junitxml=windows-host.xml
       - uses: actions/upload-artifact@v4

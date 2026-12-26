@@ -4,15 +4,14 @@ from __future__ import annotations
 
 import dataclasses
 import typing
-import urllib.parse
 
 
 @dataclasses.dataclass(frozen=True)
 class AgentMCPServerConfig:
     """Neutral MCP server config used by runner plugins.
 
-    Runner integrations can adapt this model to ACP, Claude Code, Codex, or any
-    other runtime-specific MCP config shape without depending on SDK internals.
+    Plugins can adapt this model to a client's MCP configuration without
+    depending on SDK internals.
     """
 
     name: str
@@ -93,56 +92,3 @@ class AgentMCPServerConfig:
         if self.env:
             data["env"] = dict(self.env)
         return data
-
-
-@dataclasses.dataclass(frozen=True)
-class AgentMCPReverseTunnel:
-    """SSH reverse tunnel that exposes a local MCP endpoint on a remote host."""
-
-    remote_host: str
-    remote_port: int
-    local_host: str
-    local_port: int
-
-    @property
-    def spec(self) -> str:
-        return (
-            f"{self.remote_host}:{self.remote_port}:{self.local_host}:{self.local_port}"
-        )
-
-    def ssh_args(self) -> list[str]:
-        return ["-R", self.spec]
-
-
-def reverse_tunnel_for_endpoint(
-    endpoint: str,
-    *,
-    remote_host: str = "127.0.0.1",
-    local_host: str = "127.0.0.1",
-) -> AgentMCPReverseTunnel:
-    """Create an SSH reverse tunnel for an HTTP MCP endpoint."""
-
-    parsed = urllib.parse.urlparse(str(endpoint))
-    if not parsed.port:
-        raise ValueError("MCP endpoint did not include a port")
-    return AgentMCPReverseTunnel(
-        remote_host=remote_host,
-        remote_port=parsed.port,
-        local_host=local_host,
-        local_port=parsed.port,
-    )
-
-
-def reverse_tunnel_for_mcp_server(
-    server: AgentMCPServerConfig,
-    *,
-    remote_host: str = "127.0.0.1",
-    local_host: str = "127.0.0.1",
-) -> AgentMCPReverseTunnel:
-    if not server.url:
-        raise ValueError("MCP server config did not include a URL")
-    return reverse_tunnel_for_endpoint(
-        server.url,
-        remote_host=remote_host,
-        local_host=local_host,
-    )

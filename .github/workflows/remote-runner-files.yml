@@ -10,10 +10,20 @@ on:
       - 'src/langbot/pkg/plugin/**'
       - 'src/langbot/pkg/storage/artifacts.py'
       - 'tests/e2e/test_remote_runner_file_delivery.py'
-      - 'tests/e2e/test_codex_video_delivery.py'
+      - 'tests/e2e/test_runtime_file_delivery.py'
+      - 'tests/e2e/test_lbctl_runtime.py'
+      - 'tests/e2e/test_lbctl_knowledge.py'
+      - 'src/langbot/pkg/api/http/controller/runtime_assets.py'
+      - 'src/langbot/pkg/api/application/runtime_operations.py'
+      - 'tests/e2e/utils/order_workbooks.py'
+      - 'tests/e2e/utils/file_acp_peer.py'
       - 'tests/e2e/test_external_runners_protocol_e2e.py'
       - '.github/workflows/remote-runner-files.yml'
   workflow_dispatch:
+    inputs:
+      lbctl_ref:
+        description: 'Runtime-capable langbot-app/langbot-cli ref, preferably a commit SHA'
+        type: string
 
 permissions:
   contents: read
@@ -24,7 +34,7 @@ concurrency:
 jobs:
   file-exchange:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     env:
       LANGBOT_PLUGIN_WHEELHOUSE: ${{ github.workspace }}/.qa/external-runner-wheels
       SPACE__DISABLE_TELEMETRY: 'true'
@@ -45,6 +55,26 @@ jobs:
           uv pip list --format freeze | grep -E '^[A-Za-z0-9_.-]+==' > "$RUNNER_TEMP/runner-file-constraints.txt"
           uv run --no-sync python -m pip download --only-binary=:all: --constraint "$RUNNER_TEMP/runner-file-constraints.txt" --dest "$LANGBOT_PLUGIN_WHEELHOUSE" httpx pydantic PyJWT
           mkdir -p .qa/remote-files
+      # Keep the paired protocol contract reproducible while the two releases roll out.
+      - uses: ./.github/actions/build-lbctl
+        id: lbctl
+        with:
+          ref: ${{ inputs.lbctl_ref || '976029987e4984456614f6fb058d76486a9c47e7' }}
+      - name: Check connected runtimes, LangRAG and Feishu files
+        env:
+          LANGBOT_TEST_LBCTL: ${{ steps.lbctl.outputs.binary }}
+          LANGBOT_KEEP_RUNNER_E2E: '1'
+        run: |
+          grep -v '^langbot-plugin' plugins/KnowledgeEngine/LangRAG/requirements.txt > "$RUNNER_TEMP/langrag.txt"
+          uv run --no-sync python -m pip download --only-binary=:all: --constraint "$RUNNER_TEMP/runner-file-constraints.txt" --dest "$LANGBOT_PLUGIN_WHEELHOUSE" -r "$RUNNER_TEMP/langrag.txt"
+          uv run --no-sync pytest tests/e2e/test_lbctl_{runtime,knowledge}.py tests/e2e/test_runtime_file_delivery.py \
+            -o xfail_strict=true -q --tb=short --junitxml=.qa/remote-files/paired.xml
+          python tools/verify_junit.py .qa/remote-files/paired.xml
+          work=(.qa/lang54/runner-runtime-*)
+          test "${#work[@]}" -eq 1 && test -s "$work/expected-errors.jsonl" || exit 1
+          uv run --no-sync python -m tools.runners.log_scan --input "$work"/*.log \
+            --expected-anomalies "$work/expected-errors.jsonl" --allowlist tools/log_scan_allowlist.yaml \
+            --output .qa/remote-files/log-scan
       - name: Test Dify and n8n workbook delivery through Core and Plugin Runtime
         run: |
           uv run --no-sync pytest tests/e2e/test_remote_runner_file_delivery.py --tb=short -q --junitxml=.qa/remote-files/e2e.xml

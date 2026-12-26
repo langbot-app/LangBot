@@ -13,7 +13,7 @@ LangBot 需要负责的是保护 **LangBot 自己持有的资源**，包括模�
 这意味着：
 
 - 不要求 LangBot 在应用层实现完整 OS sandbox、VM、cgroup、seccomp、CPU / memory / network quota。
-- 不要求为 ACP runner 做复杂审批流；用户选择 ACP runner 即表示显式 opt-in。
+- 执行机管理员核对并授权程序。选择运行器不会自动授权新的可执行文件。
 - 不要求在非 Docker 进程部署里做强监管；只要文档明确风险归属即可。
 - Docker / K8s 可以提供部署级隔离，但不是 LangBot agent-runner 协议发布的前置条件。
 - 不能宣传 LangBot 已经提供 managed sandbox；除非未来真的提供受管执行环境。
@@ -55,7 +55,7 @@ Claude Code、Codex、OpenCode、Kimi Code、Gemini CLI 等外部工具继续使
 | --- | --- | --- |
 | 普通进程部署 | 文档提示 operator-owned execution；Host 只保护 LangBot 资源。 | 阻止外部 CLI 读取同一 OS 用户可访问的文件、进程、HOME、全局 CLI 配置。 |
 | Docker / K8s 部署 | 继续使用相同 Host 资源边界；容器隔离由部署环境提供。 | 应用层重复实现容器/VM/cgroup/seccomp/network quota。 |
-| ACP runner | 用户显式选择 runner 和 workspace；LangBot 注入 scoped MCP / run token。 | ACP CLI native tools、workspace 写入、provider 登录态和外部 MCP 行为。 |
+| lbctl 运行时 | 执行机批准程序，Core 校验工作区和本轮资源授权。 | ACP 程序的本地工具、工作目录写入、登录状态和外部 MCP 行为。 |
 | 外部 SaaS runner，例如 Dify | LangBot 通过 run token / gateway 限制 LangBot 资产访问。 | SaaS 平台内部 agent 执行策略、模型工具消息格式、平台侧日志。 |
 | 未来 managed runner | 只有当 LangBot 明确提供受管执行环境时，才需要单独定义强隔离 SLA。 | 当前协议闭环不承诺 managed sandbox。 |
 
@@ -99,7 +99,7 @@ LangBot 只需要约束自己管理的路径：
 - Attachment/file metadata 不应暴露 Host-only storage key / host path。
 - Context 文件、sandbox/workspace 文件如由 LangBot 创建，应放在可清理的位置。
 
-用户配置给 ACP runner 的 workspace 不属于 LangBot 的强监管范围。Docker/K8s 下依赖 volume 挂载边界；普通进程部署下依赖 OS 用户权限和用户自担风险。
+执行机工作目录由本地策略指定，文件访问受系统账户或容器的权限约束。请使用专用账户。
 
 ### Secret Handling
 
@@ -178,8 +178,8 @@ LangBot 需要提供基本可控性：
 - Sandbox file path `realpath` + root containment。
 - Persistent state scope 隔离和 JSON size limit。
 - SDK-owned MCP bridge 和 long-lived asset gateway。
-- Dify / ACP runner 对 LangBot asset gateway 的接入。
-- Runner timeout、Dify HTTP timeout、ACP startup / initialize / request timeout。
+- Dify 通过 SDK 访问授权资源，lbctl 直接调用 Core 的运行时接口。
+- Runner 执行超时、Dify HTTP 超时与 lbctl 运行截止时间。
 
 仍可继续优化但不阻塞当前发布的事项：
 
@@ -187,7 +187,7 @@ LangBot 需要提供基本可控性：
 - 常见 secret 字段 redaction 收敛成统一 helper。
 - Context/sandbox file TTL cleanup 调度。
 - 更完整的 MCP 调用 audit。
-- 更好的文档提示：ACP runner 是 operator-owned execution。
+- 向部署者说明执行机的本地权限与隔离责任。
 
 ## 非目标
 

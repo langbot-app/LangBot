@@ -260,7 +260,13 @@ class PipelineService:
             prefs = pipeline_data['extensions_preferences']
             if isinstance(prefs, dict) and 'workspace_operations' in prefs:
                 new_ops = prefs['workspace_operations']
-                prefs['workspace_operations'] = validate_operation_preferences(self.ap, context, [], new_ops)
+                prefs['workspace_operations'] = validate_operation_preferences(
+                    self.ap,
+                    context,
+                    [],
+                    new_ops,
+                    runner_id=RunnerConfigResolver.resolve_runner_id(pipeline_data['config']),
+                )
             if isinstance(prefs, dict) and 'allowed_platform_tools' not in prefs:
                 prefs['allowed_platform_tools'] = default_pipeline_platform_tools()
 
@@ -379,22 +385,28 @@ class PipelineService:
                 current_config if current_config is not None else {},
             )
             RunnerConfigResolver.validate_pipeline_config(pipeline_data['config'])
-        if 'extensions_preferences' in pipeline_data:
-            current_pipeline = await self.get_pipeline(context, pipeline_uuid, include_secret=True)
-            if current_pipeline is None:
-                raise WorkspaceNotFoundError('Pipeline not found')
-            old_prefs = current_pipeline.get('extensions_preferences', {}) if isinstance(current_pipeline, dict) else {}
+        old_config = current_pipeline.get('config', {})
+        previous_runner_id = RunnerConfigResolver.resolve_runner_id(old_config)
+        runner_id = RunnerConfigResolver.resolve_runner_id(pipeline_data.get('config', old_config))
+        switching_runtime = runner_id and runner_id.startswith('runtime:') and runner_id != previous_runner_id
+        if 'extensions_preferences' in pipeline_data or switching_runtime:
+            old_prefs = current_pipeline.get('extensions_preferences', {})
             old_ops = old_prefs.get('workspace_operations', []) if isinstance(old_prefs, dict) else []
-            new_prefs = pipeline_data['extensions_preferences']
+            new_prefs = pipeline_data.get('extensions_preferences', {})
             if isinstance(new_prefs, dict):
-                if 'workspace_operations' in new_prefs:
-                    new_ops = new_prefs['workspace_operations']
+                if 'workspace_operations' in new_prefs or switching_runtime:
                     new_prefs['workspace_operations'] = validate_operation_preferences(
-                        self.ap, context, old_ops, new_ops
+                        self.ap,
+                        context,
+                        old_ops,
+                        new_prefs.get('workspace_operations', old_ops),
+                        runner_id=runner_id,
+                        previous_runner_id=previous_runner_id,
                     )
                 else:
                     new_prefs['workspace_operations'] = old_ops
-            self._validate_extension_preferences(pipeline_data['extensions_preferences'])
+            if 'extensions_preferences' in pipeline_data:
+                self._validate_extension_preferences(new_prefs)
 
         candidate_data = copy.deepcopy(current_pipeline)
         candidate_data.update(copy.deepcopy(pipeline_data))
@@ -473,7 +485,13 @@ class PipelineService:
         new_uuid = str(uuid.uuid4())
         new_prefs = normalize_extension_preferences(original_pipeline.extensions_preferences)
         original_ops = new_prefs.get('workspace_operations', [])
-        new_prefs['workspace_operations'] = validate_operation_preferences(self.ap, context, [], original_ops)
+        new_prefs['workspace_operations'] = validate_operation_preferences(
+            self.ap,
+            context,
+            [],
+            original_ops,
+            runner_id=RunnerConfigResolver.resolve_runner_id(original_pipeline.config),
+        )
         new_pipeline_data = {
             'uuid': new_uuid,
             'workspace_uuid': workspace_uuid,
@@ -501,15 +519,22 @@ class PipelineService:
         pipeline = await self.get_pipeline(context, pipeline_uuid)
         if pipeline is None:
             raise WorkspaceNotFoundError('Pipeline not found')
-        if self.ap.plugin_connector.is_enable_plugin:
-            await self.ap.plugin_connector.require_workspace_context(context)
-        plugins = await self.ap.plugin_connector.list_plugins(component_kinds=['Command', 'EventListener', 'Tool'])
+        connector = self.ap.plugin_connector
+        if getattr(connector, 'runtime_online', True) is False:
+            await connector.validate_workspace_context(context)
+            plugins = []
+        else:
+            if connector.is_enable_plugin:
+                await connector.require_workspace_context(context)
+            plugins = await connector.list_plugins(component_kinds=['Command', 'EventListener', 'Tool'])
         catalog = get_workspace_operations_catalog(self.ap, context)
-        grants = await workspace_operation_grants(self.ap, context)
         runner = RunnerConfigResolver.resolve_runner_id(pipeline.get('config', {})) or ''
-        plugin_id = runner.removeprefix('plugin:').rsplit('/', 1)[0]
-        for operation in catalog['workspace_operations']:
-            operation['grantable'] = operation['id'] in grants.get(plugin_id, [])
+        # A direct Runtime receives processor grants without an installation.
+        if not runner.startswith('runtime:'):
+            grants = await workspace_operation_grants(self.ap, context)
+            plugin_id = runner.removeprefix('plugin:').rsplit('/', 1)[0]
+            for operation in catalog['workspace_operations']:
+                operation['grantable'] = operation['id'] in grants.get(plugin_id, [])
         prefs = normalize_extension_preferences(pipeline.get('extensions_preferences'))
         try:
             skills = await self.ap.skill_service.list_skills(context)
@@ -621,8 +646,9 @@ class PipelineService:
         if allow_reminders is not None:
             extensions_preferences['allow_reminders'] = allow_reminders is True
         if workspace_operations is not None:
+            runner_id = RunnerConfigResolver.resolve_runner_id(getattr(pipeline, 'config', {}))
             extensions_preferences['workspace_operations'] = validate_operation_preferences(
-                self.ap, context, old_ops, workspace_operations
+                self.ap, context, old_ops, workspace_operations, runner_id=runner_id, previous_runner_id=runner_id
             )
         else:
             extensions_preferences['workspace_operations'] = old_ops

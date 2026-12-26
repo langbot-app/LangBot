@@ -30,7 +30,9 @@ Including setup, the CLI recorded at least 203,285 and 216,423 tokens respective
 3. In the independent random-name acceptance test, both arms passed four cards each. The new reader saw ABSENT for the writer's file but returned the random name after tool use. A second project returned UNKNOWN. With automatic recall enabled each reader received the fact once and returned the exact name without a tool call. The per-plugin automatic context budget is 1,200 UTF-8 bytes including its wrapper. The eight-card deterministic suite per backend also covers the reverse combination, revocation and private cards.
 4. Both initial sample writers interpreted a blanket prohibition on exec as excluding the CLI's own MCP invocation wrapper. Neither saved a record. Both attempts were discarded before any questions. The prompt now permits the tool wrapper and forbids shell commands. The table includes only the new clean paired run. These setup failures are distinct from scored answers.
 
-## Reproduction
+## Reproduction at the recorded revision
+
+The live commands below used the former Python Codex Runner and its matching SDK. Use the historical checkout for that experiment. The current offline suite is `tests/manual/agent_team_memory.py`.
 
 Use a private test account and an isolated Linux checkout. The live test invokes a metered model. Provide Docker with a cached `python:3.12-alpine` image, the coordinated Core and SDK development environment, the cached Chroma ONNX weights, and a dedicated, authenticated Codex CLI. Use a disposable PowerContext data directory. The fixture checks installed HTTPX compatibility and omits that dependency from the offline test archive only. The production manifest is unchanged by this staging step.
 

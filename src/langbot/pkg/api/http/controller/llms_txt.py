@@ -53,6 +53,18 @@ AGENT_ENDPOINTS: tuple[AgentEndpoint, ...] = (
         'API key',
         'Run one operation with a JSON body matching its input schema.',
     ),
+    AgentEndpoint(
+        'WS',
+        '/api/v1/runtimes/ws',
+        'Workspace API key with runtime.operate',
+        'Register an lbctl runtime using the v1 handshake.',
+    ),
+    AgentEndpoint(
+        'POST',
+        '/api/v1/runtimes/runs/{run_id}/{operation}',
+        'live Run Token only',
+        'Use lbctl run to access the current task grants.',
+    ),
 )
 
 MCP_PATH = '/mcp'
@@ -131,7 +143,10 @@ def render(*, version: str, edition: str, cloud: bool, origin: str) -> str:
         '',
     ]
     for endpoint in AGENT_ENDPOINTS:
-        lines.append(f'- `{endpoint.method} {base}{endpoint.path}` ({endpoint.auth}): {endpoint.summary}')
+        endpoint_base = (
+            base.replace('https://', 'wss://', 1).replace('http://', 'ws://', 1) if endpoint.method == 'WS' else base
+        )
+        lines.append(f'- `{endpoint.method} {endpoint_base}{endpoint.path}` ({endpoint.auth}): {endpoint.summary}')
     lines.append(f'- `{base}{MCP_PATH}` (API key): LangBot MCP server for bots, processors, workflows and monitoring.')
     lines += [
         '',

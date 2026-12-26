@@ -1,6 +1,5 @@
 """Requires isolated Core and offline Docker with python:3.12-alpine cached."""
 
-import json
 import os
 import shutil
 import time
@@ -15,9 +14,6 @@ from tests.integration.api.test_plugin_permission_lifecycle import ROOT, package
 TEAM = 'huanghuoguoguo/AgentTeam'
 LTM = 'langbot-team/LongTermMemory'
 PC = 'langbot-team/PowerContext'
-
-
-CODEX = 'langbot-team/CodexAgent'
 
 
 def install_probe(instance, tmp_path, install):
@@ -50,53 +46,7 @@ def install_probe(instance, tmp_path, install):
     assert instance.change('team-memory', [], confirm=True, capabilities=caps).status_code == 200
 
 
-def codex_config(tmp_path, name, kb):
-    workspace = tmp_path / ('isolated-' + name)
-    workspace.mkdir(mode=0o700)
-    return {
-        'workspace': str(workspace),
-        'model': 'gpt-6.3-astra',
-        'location': 'local',
-        'command': shutil.which('codex'),
-        'reasoning-effort': 'low',
-        'sandbox-mode': 'read-only',
-        'approval-policy': 'never',
-        'langbot-assets-enabled': True,
-        'mcp-bridge-transport': 'stdio',
-        'local-output-files-enabled': False,
-        'advanced-settings': True,
-        'reuse-session': False,
-        'timeout': 145,
-        'streaming': False,
-        'env-json': json.dumps({'CODEX_HOME': str(Path.home() / '.codex')}),
-        'args-json': json.dumps(
-            [
-                '--disable',
-                'apps',
-                '--disable',
-                'hooks',
-                '--disable',
-                'shell_tool',
-                '-c',
-                'memories.use_memories=false',
-                '-c',
-                'memories.generate_memories=false',
-                '-c',
-                'mcp_servers.langbot_agent.tools.langbot_acquire_box.approval_mode="approve"',
-                '-c',
-                'mcp_servers.langbot_agent.tools.langbot_bind_box.approval_mode="approve"',
-                '-c',
-                'mcp_servers.langbot_agent.tools.langbot_call_tool.approval_mode="approve"',
-            ]
-        ),
-        'knowledge-bases': [kb] if kb else [],
-    }
-
-
 def prepare_board(instance, backend, tmp_path, *, mock_llm):
-    live = mock_llm is None
-    if live and os.getenv('LANGBOT_TEAM_LIVE') != '1':
-        raise RuntimeError('Real CLI use requires LANGBOT_TEAM_LIVE=1')
     pc = backend == PC
     memory_plugin = 'misc/PowerContext' if pc else 'KnowledgeEngine/LongTermMemory'
     write_tool, read_tool = ('powercontext_remember', 'powercontext_recall') if pc else ('remember', 'recall_memory')
@@ -131,22 +81,14 @@ def prepare_board(instance, backend, tmp_path, *, mock_llm):
         pytest.fail('installation timed out')
 
     packages = [(backend, memory_plugin), (TEAM, 'misc/AgentTeam')]
-    if live:
-        packages.insert(0, (CODEX, 'Runner/codex-agent'))
-    else:
-        install_probe(instance, tmp_path, install)
+    install_probe(instance, tmp_path, install)
     permissions = {}
     configs = {}
     for identity, folder in packages:
         source = ROOT / 'plugins' / folder
         spec = yaml.safe_load((source / 'manifest.yaml').read_text())['spec']
         permissions[identity] = {k: spec['permissions'][k] for k in ['capabilities', 'workspace_operations']}
-        if identity == CODEX:
-            permissions[identity] = dict(
-                workspace_operations=[], capabilities=['sandbox', 'plugin_tools', 'knowledge.read', 'mcp']
-            )
-        else:
-            configs[identity] = {f['name']: f['default'] for f in spec['config'] if 'default' in f}
+        configs[identity] = {f['name']: f['default'] for f in spec['config'] if 'default' in f}
         dest = tmp_path / source.name
         shutil.copytree(source, dest, ignore=shutil.ignore_patterns('tests', '__pycache__', '.venv*', '.*cache*'))
         if identity == PC:
@@ -169,7 +111,7 @@ def prepare_board(instance, backend, tmp_path, *, mock_llm):
 
         url = os.environ['POWERCONTEXT_TEST_SERVER_URL']
         assert urlsplit(url).hostname == '127.0.0.1'
-        configs[PC].update(server_url=url, capture_user_messages=False, capture_project_writes=not live)
+        configs[PC].update(server_url=url, capture_user_messages=False, capture_project_writes=True)
     for identity, values in configs.items():
         for _ in range(60):
             if instance.request('ready', 'GET', f'/api/v1/plugins/{identity}/config', record=False).status_code == 200:
@@ -180,12 +122,7 @@ def prepare_board(instance, backend, tmp_path, *, mock_llm):
         api(f'plugins/{identity}/config', 'PUT', json=values)
     for _ in range(60):
         meta = api('operations/agent.metadata', json={})
-        # Codex is an Agent Runner, so it is intentionally absent from event_processors.
-        runner_id = (
-            f'plugin:{CODEX}/default'
-            if live
-            else next((r['id'] for r in meta['event_processors'] if 'team-memory' in r['id']), None)
-        )
+        runner_id = next((r['id'] for r in meta['event_processors'] if 'team-memory' in r['id']), None)
         tools = {t['name'] for t in meta['host_tools']}
         if runner_id and {write_tool, read_tool, 'exec', 'agent_team_comment_task'} <= tools:
             break
@@ -194,12 +131,8 @@ def prepare_board(instance, backend, tmp_path, *, mock_llm):
         pytest.fail(str((runner_id, tools)))
     kb = None
     if not pc:
-        if live:
-            model = 'all-MiniLM-L6-v2'
-            base_url = 'http://127.0.0.1:15989/ltm/v1'
-        else:
-            model = 'memory-test-embedding'
-            base_url = mock_llm({model: {'kind': 'embedding', 'vector': [0.1, 0.2, 0.3]}}).base_url
+        model = 'memory-test-embedding'
+        base_url = mock_llm({model: {'kind': 'embedding', 'vector': [0.1, 0.2, 0.3]}}).base_url
         provider_id = api(
             'provider/providers',
             json={
@@ -234,9 +167,7 @@ def prepare_board(instance, backend, tmp_path, *, mock_llm):
                     'config': {
                         'runner': {'id': runner_id},
                         'runner_config': {
-                            runner_id: codex_config(tmp_path, name, kb)
-                            if live
-                            else {
+                            runner_id: {
                                 'knowledge-bases': [kb] if kb else [],
                                 'read_tool': read_tool,
                                 'write_tool': write_tool,

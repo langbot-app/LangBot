@@ -459,23 +459,11 @@ Agent runner plugin:langbot-team/LocalAgent/default execution failed: ActionCall
 
 「プラグイン」ページでエラーに出ているプラグインを開き、「プラグイン権限」の「確認」をクリックし、必要な能力を選んで「許可」をクリックします。許可できるのはワークスペースメンバーのアカウントだけで、API キーは既存の許可を取り消すことしかできません。各能力の意味は[プラグイン権限](/ja/plugin/dev/permissions)を参照してください。
 
-### Claude Code / Codex のコマンドが見つかりません（command not found: claude / codex）
+### Claude Code または Codex ランナーが見つからない
 
-**エラー**
+[実行マシンの lbctl](/ja/deploy/lbctl) が `runtime.operate` 権限を持つキーで対象のワークスペースに接続していることを確認します。`policy.json` の `executables` に実行可能な `claude-agent-acp` や `codex-acp` のパスを指定してください。`lbctl runtime trust` でコマンドと引数を確認してから承認し、再接続します。
 
-```text
-Claude Code command not found: claude
-Codex command not found: codex
-```
-
-**原因**
-
-Claude Code と Codex の Runner は `claude` / `codex` コマンドラインを呼び出します。`local` モードでは、プラグインを実行する環境にコマンドがインストールされていないか、`PATH` にありません。Docker デプロイではプラグインは `langbot_plugin_runtime` コンテナ内で動くため、ホストにインストールしたコマンドは見えません。
-
-**解決方法**
-
-- プラグインを実行する環境に CLI をインストールしてログインするか、Runner の詳細設定で `command` にコマンドの絶対パスを指定します。
-- そこにインストールできない場合は、Runner の実行場所を SSH または daemon モードに変え、CLI をインストール済みのマシンに接続します。
+旧プラグインが指定されている場合は、設定をバックアップし、新しいランナーの動作を確認してから手動で切り替えてください。
 
 ### Dify: All connection attempts failed / Access token is invalid
 

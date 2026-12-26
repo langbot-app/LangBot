@@ -96,6 +96,7 @@ class AgentRunSession(typing.TypedDict):
     workspace_id: typing.NotRequired[str | None]
     workspace_operations: typing.NotRequired[list[dict[str, typing.Any]]]
     runtime_context: dict[str, typing.Any] | None
+    runtime_reply_files: typing.NotRequired[list[str]]
     prompt_extensions: typing.NotRequired[list[dict[str, typing.Any]]]
     task: asyncio.Task[typing.Any] | None
 
@@ -483,6 +484,7 @@ class AgentRunSessionRegistry:
         mode: str = 'all',
         limit: int | None = None,
         claim: bool = False,
+        in_flight: frozenset[str] = frozenset(),
     ) -> list[SteeringQueueItem]:
         """Pull pending steering items, optionally claiming them for acknowledgement.
 
@@ -515,6 +517,10 @@ class AgentRunSessionRegistry:
             for index, item in enumerate(queue):
                 if item.get('_steering_pending'):
                     break
+                # A connected peer may be processing a previous turn beyond
+                # the recovery lease. Never issue its pending delivery twice.
+                if item.get('_steering_delivery_id') in in_flight:
+                    continue
                 lease_expires_at = item.get('_steering_lease_expires_at')
                 if isinstance(lease_expires_at, int):
                     if lease_expires_at > now:

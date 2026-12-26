@@ -453,23 +453,11 @@ A capability the plugin needs (for example `models.invoke` to call models, or `k
 
 Open the plugin named in the error on the **Plugins** page, click **Review** under **Plugin permissions**, select the capabilities it needs and click **Grant**. Only workspace member accounts can grant; API keys can only revoke existing grants. See [Plugin permissions](/en/plugin/dev/permissions) for what each capability allows.
 
-### Claude Code / Codex command not found
+### Claude Code or Codex Runner is missing
 
-**Error**
+Check that [lbctl on the execution machine](/en/deploy/lbctl) is connected to the right Workspace using a key with `runtime.operate`. In `policy.json`, check that `executables` points to an executable `claude-agent-acp` or `codex-acp`. Inspect the command and arguments with `lbctl runtime trust` before approving the program and reconnecting.
 
-```text
-Claude Code command not found: claude
-Codex command not found: codex
-```
-
-**Cause**
-
-The Claude Code and Codex Runners call the `claude` / `codex` command-line tools. In `local` mode the command is not installed where the plugin runs, or it is not on `PATH`. In a Docker deployment plugins run inside the `langbot_plugin_runtime` container, so commands installed on the host are not visible there.
-
-**Fix**
-
-- Install and sign in to the CLI in the environment that runs the plugin, or set `command` in the Runner's advanced settings to the command's absolute path.
-- If you cannot install it there, switch the Runner location to SSH or daemon mode and connect to a machine that has the CLI installed.
+If the binding still points to an old plugin, back up your configuration and test the new Runner before switching it manually.
 
 ### Dify: All connection attempts failed / Access token is invalid
 

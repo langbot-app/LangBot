@@ -42,6 +42,8 @@ async def test_served_as_plain_text_instead_of_spa(client, monkeypatch):
     assert constants.semantic_version in body
     assert 'Base URL: https://bot.example.com' in body
     assert '`GET https://bot.example.com/api/v1/system/info`' in body
+    assert 'WS wss://bot.example.com/api/v1/runtimes/ws' in body
+    assert 'POST https://bot.example.com/api/v1/runtimes/runs/{run_id}/{operation}' in body
     assert 'evil.example' not in body
     assert 'self-hosted' in body and 'global_api_key' in body
 
@@ -75,13 +77,12 @@ async def test_listed_endpoints_are_registered_routes(client):
     """Fail when an endpoint advertised to agents stops existing."""
     app = await client(MagicMock())
     rules = {
-        (method, re.sub(r'<(?:[^:>]+:)?([^>]+)>', r'{\1}', rule.rule))
+        ('WS' if rule.websocket else method, re.sub(r'<(?:[^:>]+:)?([^>]+)>', r'{\1}', rule.rule))
         for rule in app.url_map.iter_rules()
         for method in rule.methods
     }
     for endpoint in llms_txt.AGENT_ENDPOINTS:
-        normalized = re.sub(r'\{[^}]+\}', '{operation_id}', endpoint.path)
-        assert (endpoint.method, normalized) in rules, endpoint
+        assert (endpoint.method, endpoint.path) in rules, endpoint
     from langbot.pkg.api.mcp.mount import MCPMount
 
     assert MCPMount.MCP_PATH_PREFIX == llms_txt.MCP_PATH

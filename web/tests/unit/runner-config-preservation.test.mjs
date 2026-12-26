@@ -126,3 +126,59 @@ test('successive form edits preserve prior saves and hidden nested values', () =
     retries: null,
   });
 });
+
+test('runtime parameters round-trip by Runner ID and metadata alone', () => {
+  const { preserveRunnerConfig } = load(helper);
+  const { normalizeDynamicFormValuesForSave } = load(
+    '../../src/app/home/components/dynamic-form/DynamicFormSaveValues.ts',
+  );
+  const { withNewChatRunnerDefaults } = load(
+    '../../src/app/home/pipelines/new-chat-runner-defaults.ts',
+  );
+  const runtime = 'runtime:dev.mac/opencode';
+  const plugin = 'plugin:team/Runner/default';
+  const schema = [
+    { name: 'session-prompt', type: 'prompt-editor', default: [] },
+    {
+      name: 'knowledge-bases',
+      type: 'knowledge-base-multi-selector',
+      default: [],
+    },
+    { name: 'timeout', type: 'integer', default: 600 },
+    { name: 'reuse-session', type: 'boolean', default: true },
+    { name: 'mcp-servers-json', type: 'string', default: '[]' },
+  ];
+  const initial = withNewChatRunnerDefaults(
+    normalizeDynamicFormValuesForSave(schema, {}),
+    schema,
+  );
+  const edits = {
+    'session-prompt': [{ role: 'system', content: 'Keep the context' }],
+    'knowledge-bases': ['docs'],
+    'reuse-session': 'false',
+    timeout: '90',
+    'mcp-servers-json':
+      '[{"name":"docs","type":"http","url":"https://example.test/mcp"}]',
+  };
+  const saved = normalizeDynamicFormValuesForSave(schema, {
+    ...edits,
+    command: 'ignored',
+    args: ['ignored'],
+  });
+  const configs = {
+    [plugin]: { 'enable-all-tools': false },
+    [runtime]: preserveRunnerConfig(initial, initial, saved),
+  };
+  const restored = JSON.parse(JSON.stringify(configs));
+  assert.deepEqual(restored[runtime], {
+    ...edits,
+    'reuse-session': false,
+    timeout: 90,
+  });
+  assert.deepEqual(restored[plugin], { 'enable-all-tools': false });
+  assert.equal(Object.hasOwn(restored[runtime], 'remove-think'), false);
+  assert.deepEqual(
+    preserveRunnerConfig(restored[runtime], undefined, initial),
+    restored[runtime],
+  );
+});
