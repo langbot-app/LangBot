@@ -1120,7 +1120,15 @@ async def test_stream_edit_flood_control(monkeypatch, delay, final, calls):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('with_file', [False, True])
-async def test_stream_preserves_text_parts_in_order(with_file):
+@pytest.mark.parametrize(
+    'texts, tool_calls',
+    [
+        pytest.param(['alpha', 'beta'], None, id='pair'),
+        pytest.param(['alpha', 'beta', 'gamma'], None, id='triple'),
+        pytest.param(['alpha', 'beta', 'gamma'], [], id='empty-tools'),
+    ],
+)
+async def test_stream_preserves_text_parts_in_order(with_file, texts, tool_calls):
     bot = SimpleNamespace(
         send_message=AsyncMock(return_value=SimpleNamespace(message_id=900)),
         edit_message_text=AsyncMock(),
@@ -1130,24 +1138,25 @@ async def test_stream_preserves_text_parts_in_order(with_file):
     source = platform_events.MessageReceivedEvent(
         message_id=88, source_platform_object=make_update({'message': base_message_payload(message_id=88)})
     )
-    parts = [platform_message.Plain(text='alpha'), platform_message.Plain(text='beta')]
+    parts = [platform_message.Plain(text=text) for text in texts]
     if with_file:
         parts.insert(1, platform_message.File(name='report.txt', base64='b2s='))
     chain = platform_message.MessageChain(parts)
     await adapter.reply_message(source, chain)
     expected = [call.kwargs['text'] for call in bot.send_message.await_args_list]
-    assert expected == ['alpha', 'beta']
+    assert expected == texts
 
     await adapter.create_message_card('stream', source)
     bot.send_message.reset_mock()
     bot.send_document.reset_mock()
-    chunk = SimpleNamespace(resp_message_id='stream', msg_sequence=1, tool_calls=None)
+    chunk = SimpleNamespace(resp_message_id='stream', msg_sequence=1, tool_calls=tool_calls)
     await adapter.reply_message_chunk(source, chunk, chain, is_final=False)
     bot.send_message.assert_not_awaited()
+    bot.send_document.assert_not_awaited()
     await adapter.reply_message_chunk(source, chunk, chain, quote_origin=True, is_final=True)
 
     following = [call.kwargs['text'] for call in bot.send_message.await_args_list]
-    assert [bot.edit_message_text.await_args.kwargs['text'], *following] == expected
-    assert bot.send_message.await_args.kwargs['reply_to_message_id'] == 88
+    assert [bot.edit_message_text.await_args.kwargs['text'], *following] == expected, 'stream changed the text sequence'
+    assert all(call.kwargs['reply_to_message_id'] == 88 for call in bot.send_message.await_args_list)
     assert bot.send_document.await_count == int(with_file)
     assert 'stream' not in adapter.msg_stream_id

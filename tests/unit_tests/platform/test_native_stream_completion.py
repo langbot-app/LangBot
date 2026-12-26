@@ -15,7 +15,8 @@ from langbot.pkg.pipeline.process.stream_results import coalesce_stream_results
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('platform', ['lark', 'dingtalk', 'telegram', 'discord', 'qqofficial', 'wecombot'])
-async def test_native_stream_receives_one_terminal_snapshot(platform):
+@pytest.mark.parametrize('tool_calls', [None, []], ids=['missing', 'empty'])
+async def test_native_stream_receives_one_terminal_snapshot(platform, tool_calls):
     module = __import__(f'tests.unit_tests.platform.test_{platform}_eba_adapter', fromlist=['make_adapter'])
     adapter = module.make_adapter()
     object.__setattr__(adapter, 'reply_message', AsyncMock())
@@ -55,12 +56,18 @@ async def test_native_stream_receives_one_terminal_snapshot(platform):
         source = await module.WecomBotEventConverter().target2yiri(module.wecombot_event())
 
     async def runner():
-        yield MessageChunk(role='assistant', content='hello', all_content='hello', is_final=True)
-        yield Message(role='assistant', content='hello')
+        yield MessageChunk(role='assistant', content='hello', all_content='hello', is_final=True, tool_calls=tool_calls)
+        yield Message(role='assistant', content='hello', tool_calls=tool_calls)
 
     count = 0
     async for result in coalesce_stream_results(runner()):
-        chunk = MessageChunk(role='assistant', content=result.content, resp_message_id='response', is_final=True)
+        chunk = MessageChunk(
+            role='assistant',
+            content=result.content,
+            resp_message_id='response',
+            is_final=True,
+            tool_calls=result.tool_calls,
+        )
         await adapter.reply_message_chunk(source, chunk, MessageChain([Plain(text=result.content)]), is_final=True)
         count += 1
     assert count == 1

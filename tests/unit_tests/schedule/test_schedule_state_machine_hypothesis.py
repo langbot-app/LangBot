@@ -14,6 +14,8 @@ from hypothesis import example, given, strategies as st
 from tests.utils.hypothesis_profiles import scaled_settings
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from langbot_plugin.api.entities.builtin.provider.message import MessageChunk
+from langbot.pkg.platform.schedule_conversation import _final_text
 from langbot.pkg.api.http.service.schedule_reminder import ReminderScope, ReminderService
 from langbot.pkg.entity.persistence.base import Base
 from langbot.pkg.entity.persistence.workspace import Workspace
@@ -210,3 +212,13 @@ async def test_paused_task_with_cancelled_claim_stops_delivery(cancel_queued):
         release.set()
         await scheduler.shutdown()
         await engine.dispose()
+
+
+@given(st.lists(st.text(min_size=1, max_size=12), min_size=2, max_size=8))
+def test_stream_partition_does_not_change_scheduled_answer(parts):
+    chunks = [MessageChunk(role='assistant', content=part) for part in parts]
+    assert _final_text(chunks) == ''
+    answer = ''.join(parts)
+    chunks[-1].is_final = True
+    chunks[-1].all_content = answer
+    assert _final_text(chunks) == answer

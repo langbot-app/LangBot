@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import datetime as dt
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from langbot_plugin.api.entities.builtin.provider import message as provider_message
 
 from langbot.pkg.agent.runner import transcript_store
+from langbot.pkg.agent.runner.platform_tools import execute_platform_tool
 from langbot.pkg.agent.runner.result_normalizer import AgentResultNormalizer
 from langbot.pkg.agent.schedule_event import build_schedule_event
 from langbot.pkg.agent.schedule_executor import AgentScheduledExecutor
@@ -362,6 +364,36 @@ async def test_streamed_answer_without_completed_message_is_delivered(results, t
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'results',
+    [
+        pytest.param(
+            [
+                _chunk('Good'),
+                provider_message.MessageChunk(
+                    role='assistant', content=' morning!', all_content='Good morning!', is_final=True
+                ),
+            ],
+            id='delta',
+        ),
+        pytest.param(
+            [provider_message.Message(role='assistant', content=text) for text in ('draft', 'Good morning!')],
+            id='completed',
+        ),
+    ],
+)
+async def test_last_complete_answer_reaches_chat_and_history(transcripts, results):
+    ap = make_ap(bindings=[route('agent', 'agent-1')], results=results)
+    result = await ConversationScheduledExecutor(ap).execute(context(action()))
+
+    assert result.status == 'completed'
+    expected = [{'type': 'Plain', 'text': 'Good morning!'}]
+    assert ap.sent == [('bot-1', 'group', 'g1', expected)], 'wrong final scheduled answer'
+    assert [row['content'] for row in transcripts] == ['Good morning!']
+    assert [row['message_content'] for row in ap.monitoring] == [expected]
+
+
+@pytest.mark.asyncio
 async def test_completed_message_still_wins_over_streamed_chunks(transcripts):
     results = [_chunk('draft', is_final=True), provider_message.Message(role='assistant', content='Good morning!')]
     ap = make_ap(bindings=[route('agent', 'agent-1')], results=results)
@@ -562,3 +594,65 @@ async def test_only_successful_send_to_scheduled_chat_suppresses_delivery(
     assert result.status == 'completed'
     assert (result.status_reason == 'agent_sent') == suppress
     assert len(ap.sent) == (0 if suppress else 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'completions, expected, auto',
+    [
+        pytest.param([('progress', True)], ['working', 'done'], True, id='progress'),
+        pytest.param([('final', True), ('progress', False)], ['done'], False, id='reverse'),
+        pytest.param([('final', False), ('progress', True)], ['working', 'done'], True, id='failed-final'),
+    ],
+)
+async def test_tool_and_scheduler_deliver_final_answer_once(transcripts, completions, expected, auto):
+    # Trace original arguments, execute the real tool and observe the adapter handoff.
+    ap = make_ap(bindings=[route('agent', 'agent-1')])
+    delivered = []
+
+    async def send(target_type, target_id, message):
+        delivered.append((target_type, target_id, str(message)))
+
+    bot = SimpleNamespace(adapter=SimpleNamespace(get_supported_apis=lambda: ['send_message'], send_message=send))
+    tools = SimpleNamespace(platform_mgr=SimpleNamespace(get_bot_by_uuid=AsyncMock(return_value=bot)))
+
+    async def run(event, binding, bound_plugins=None, adapter_context=None):
+        observe = adapter_context['_result_observer']
+        session = {'authorization': {'bot_id': event.bot_id}}
+        started = {name for name, _ in completions}
+        requests = {}
+        # Start in request order even when completion order is reversed.
+        for call_id, text in [('progress', 'working'), ('final', 'done')]:
+            if call_id not in started:
+                continue
+            params = {'target_type': 'group', 'target_id': ' g1 ', 'text': text}
+            data = {'tool_name': 'platform_send_message', 'tool_call_id': call_id, 'parameters': params}
+            requests[call_id] = data
+            await observe({'type': 'tool.call.started', 'data': data})
+        for call_id, success in completions:
+            data = requests[call_id]
+            if success:
+                await execute_platform_tool(
+                    tools, adapter_context['_execution_context'], session, data['tool_name'], data['parameters']
+                )
+            await observe(
+                {
+                    'type': 'tool.call.completed',
+                    'data': {
+                        'tool_name': data['tool_name'],
+                        'tool_call_id': call_id,
+                        'error': None if success else 'failed',
+                    },
+                }
+            )
+        yield provider_message.Message(role='assistant', content='done')
+
+    ap.agent_run_orchestrator.run = run
+    result = await ConversationScheduledExecutor(ap).execute(context(action()))
+    delivered.extend((kind, dest, chain[0]['text']) for _, kind, dest, chain in ap.sent)
+    assert delivered == [('group', 'g1', text) for text in expected], 'incorrect scheduled delivery sequence'
+    assert result.status == 'completed'
+    assert len(ap.sent) == int(auto)
+    assert (result.status_reason == 'agent_sent') == (not auto)
+    assert [row['content'] for row in transcripts] == (['done'] if auto else [])
+    assert len(ap.monitoring) == len(transcripts)

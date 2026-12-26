@@ -5,6 +5,8 @@ import copy
 from hypothesis import given, strategies as st
 import pytest
 
+from langbot_plugin.api.entities.builtin.platform.message import MessageChain, Plain, Quote
+
 from langbot.pkg.message_policy import schema
 from langbot.pkg.message_policy.runtime import MessagePolicyRuntime
 from langbot.pkg.pipeline.resprule.rules.prefix import PrefixRule
@@ -83,3 +85,18 @@ def test_malformed_stored_values_survive_repeated_normalization(value):
 def test_validate_delay_requires_finite_duration(number):
     with pytest.raises(ValueError, match='finite'):
         schema.validate_policy({'output': {'force-delay': {'max': number}}})
+
+
+@pytest.mark.asyncio
+@given(st.lists(st.text(alphabet='ab!?雪 ', min_size=1, max_size=4), min_size=2, max_size=6), st.booleans())
+async def test_fragmentation_does_not_change_prefix_removal(parts, quoted):
+    prefix = ''.join(parts)
+    tail = 'query ' + prefix
+    chain = [Plain(text=part) for part in parts] + [Plain(text=tail)]
+    if quoted:
+        chain.insert(0, Quote(id=1, origin=MessageChain([Plain(text=prefix)])))
+    incoming = MessageChain(chain)
+    result = await PrefixRule(None).match(str(incoming), incoming, {'prefix': [prefix]}, None)
+    assert result.matching and str(result.replacement) == tail
+    if quoted:
+        assert str(result.replacement[0].origin) == prefix
