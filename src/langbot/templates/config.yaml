@@ -159,6 +159,11 @@ system:
         # objects that later become cyclic garbage, so it is off by default.
         freeze_after_seconds: 0
         collect_interval_seconds: 1800
+        # Allocations before a young collection. 0 keeps Python's default (700).
+        # A large, busy instance can raise it (for example 10000) so that request
+        # objects are freed young instead of triggering frequent full collections,
+        # which pause the whole process.
+        gen0_threshold: 0
     task_retention:
         # Keep at most this many completed async task records in memory
         completed_limit: 200
