@@ -42,9 +42,6 @@ ignore = ["E501"]
 only-include = [
     "LocalAgent",
     "RunnerDemo",
-    "acp-agent-runner",
-    "claude-code-agent",
-    "codex-agent",
     "coze-agent",
     "dashscope-agent",
     "deerflow-agent",

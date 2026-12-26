@@ -18,13 +18,6 @@ from langbot_plugin.api.agent_tools import (
     agent_tool,
 )
 from langbot_plugin.api.agent_tools.asset_gateway import AgentAssetGateway
-from langbot_plugin.api.agent_tools.daemon import (
-    AgentRuntimeDaemonClient,
-    AgentRuntimeDaemonHub,
-    agent_runtime_daemon_config_from_plugin_config,
-    handle_agent_runtime_mcp_payload,
-)
-from langbot_plugin.api.agent_tools.mcp_config import reverse_tunnel_for_endpoint
 from langbot_plugin.api.proxies.runner import RunnerAPIProxy
 from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
 from langbot_plugin.api.entities.builtin.runner import (
@@ -868,7 +861,7 @@ def test_mcp_http_endpoint_round_trips_langbot_actions() -> None:
     ]
 
 
-def test_neutral_mcp_config_and_reverse_tunnel_helpers() -> None:
+def test_neutral_mcp_config_round_trip() -> None:
     config = AgentMCPServerConfig.http(
         name="langbot_agent",
         url="http://127.0.0.1:8765/mcp",
@@ -884,36 +877,68 @@ def test_neutral_mcp_config_and_reverse_tunnel_helpers() -> None:
     assert config.to_dict(include_type=True)["type"] == "http"
     assert AgentMCPServerConfig.from_dict(config.to_dict()).url == config.url
 
-    tunnel = reverse_tunnel_for_endpoint(config.url)
 
-    assert tunnel.spec == "127.0.0.1:8765:127.0.0.1:8765"
-    assert tunnel.ssh_args() == ["-R", "127.0.0.1:8765:127.0.0.1:8765"]
+@pytest.mark.parametrize("mode", ["gateway", "ephemeral"])
+def test_remote_ssh_is_rejected_before_opening_an_endpoint(mode, monkeypatch):
+    from langbot_plugin.api.agent_tools import mcp_access
 
+    def unexpected(*args, **kwargs):
+        pytest.fail("unexpected listener")
 
-def test_agent_run_mcp_access_returns_remote_http_config_and_tunnel() -> None:
-    async def run_probe() -> None:
-        api = FakeRunAPI()
-        access = AgentRunMCPAccess(
-            api,
-            _authorized_ctx(),
-            location="remote-ssh",
-            transport="auto",
-        )
+    monkeypatch.setattr(AgentRunMCPBridge, "start", unexpected)
+    monkeypatch.setattr(mcp_access, "get_default_agent_asset_gateway", unexpected)
+    access = AgentRunMCPAccess(
+        FakeRunAPI(), _authorized_ctx(), location="remote-ssh", mode=mode
+    )
+    with pytest.raises(ValueError, match="remote-ssh"):
         access.start()
-        try:
-            server = access.server_config
-            tunnel = access.reverse_tunnel
+    assert access.server_config is None
+    assert access.handle is None
 
-            assert server is not None
-            assert server.transport == "http"
-            assert server.url.endswith("/mcp/http")
-            assert tunnel is not None
-            assert tunnel.ssh_args()[0] == "-R"
-            assert tunnel.local_port == tunnel.remote_port
-        finally:
-            access.stop()
 
-    asyncio.run(run_probe())
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["gateway", "ephemeral"])
+async def test_mcp_access_revokes_registration_or_stops_listener_if_setup_fails(
+    mode, monkeypatch
+):
+    from langbot_plugin.api.agent_tools.asset_gateway import (
+        AgentAssetGatewayRegistration,
+    )
+
+    handles = []
+
+    def fail_config(self, **kwargs):
+        handles.append(self)
+        raise ValueError("invalid endpoint")
+
+    monkeypatch.setattr(
+        AgentAssetGatewayRegistration if mode == "gateway" else AgentRunMCPBridge,
+        "mcp_server",
+        fail_config,
+    )
+    access = AgentRunMCPAccess(FakeRunAPI(), _authorized_ctx(), mode=mode)
+    with pytest.raises(ValueError, match="invalid endpoint"):
+        access.start()
+    access.stop()
+    assert access.handle is None and access.server_config is None
+    (handle,) = handles
+    if mode == "gateway":
+        assert not handle.gateway.has_active_registrations()
+    else:
+        assert handle._server is None and handle._thread is None
+
+
+@pytest.mark.asyncio
+async def test_agent_run_mcp_access_explicit_http_config():
+    endpoint = "https://mcp.example.test/run"
+    access = AgentRunMCPAccess(
+        FakeRunAPI(), _authorized_ctx(), transport="http", bridge_public_url=endpoint
+    )
+    with access:
+        assert access.server_config.transport == "http"
+        assert access.server_config.url == endpoint
+        assert access.server_config.headers["Authorization"].startswith("Bearer ")
+    assert access.handle is None and access.server_config is None
 
 
 def test_agent_run_mcp_access_uses_custom_external_tools() -> None:
@@ -995,7 +1020,6 @@ def test_agent_run_mcp_access_disabled_and_gateway_mode() -> None:
             assert server.transport == "http"
             assert server.url.endswith("/mcp")
             assert server.headers["Authorization"].startswith("Bearer ")
-            assert access.reverse_tunnel is None
         finally:
             access.stop()
 
@@ -1288,119 +1312,21 @@ def test_asset_gateway_http_rejects_oversized_and_times_out_slow_requests() -> N
     asyncio.run(run_probe())
 
 
-def test_daemon_config_and_mcp_payload_edges(monkeypatch) -> None:
-    monkeypatch.setenv("LANGBOT_AGENT_RUNTIME_DAEMON_ENABLED", "true")
-    monkeypatch.setenv("LANGBOT_AGENT_RUNTIME_DAEMON_HOST", "0.0.0.0")
-    monkeypatch.setenv("LANGBOT_AGENT_RUNTIME_DAEMON_PORT", "9001")
-    monkeypatch.setenv("LANGBOT_AGENT_RUNTIME_DAEMON_TOKEN", "env-token")
-
-    config = agent_runtime_daemon_config_from_plugin_config(
-        {"daemon-port": "9100", "daemon-token": "plugin-token"}
-    )
-
-    assert config == {
-        "enabled": True,
-        "host": "0.0.0.0",
-        "port": 9100,
-        "token": "plugin-token",
+@pytest.mark.asyncio
+async def test_mcp_payload_edges():
+    handle = AgentRunMCPBridge.from_run_api(
+        FakeRunAPI(), _authorized_ctx()
+    ).handle_http_mcp_request
+    assert await handle([]) == {
+        "jsonrpc": "2.0",
+        "id": None,
+        "error": {"code": -32600, "message": "Invalid request"},
     }
-
-    async def run_probe() -> None:
-        tools = AgentRunExternalTools(FakeRunAPI(), _authorized_ctx())
-        assert await handle_agent_runtime_mcp_payload(tools, []) == {
-            "jsonrpc": "2.0",
-            "id": None,
-            "error": {"code": -32600, "message": "Invalid request"},
-        }
-        assert (
-            await handle_agent_runtime_mcp_payload(
-                tools,
-                {"jsonrpc": "2.0", "method": "notifications/initialized"},
-            )
-            is None
-        )
-        missing = await handle_agent_runtime_mcp_payload(
-            tools,
-            {
-                "jsonrpc": "2.0",
-                "id": 7,
-                "method": "missing/method",
-            },
-        )
-        assert missing["error"]["code"] == -32601
-
-    asyncio.run(run_probe())
-
-
-def test_agent_runtime_daemon_relay_round_trips_mcp_tools() -> None:
-    class ProbeDaemon(AgentRuntimeDaemonClient):
-        async def run_job(self, job_id: str, payload: dict) -> None:
-            proxy = self.create_mcp_proxy(job_id, request_timeout=5)
-            proxy.start()
-            try:
-                config = proxy.mcp_server()
-
-                def call(message: dict) -> dict:
-                    request = urllib.request.Request(
-                        config.url,
-                        data=json.dumps(message).encode("utf-8"),
-                        method="POST",
-                        headers={
-                            "Content-Type": "application/json",
-                            **config.headers,
-                        },
-                    )
-                    with urllib.request.urlopen(request, timeout=10) as response:
-                        return json.loads(response.read().decode("utf-8"))
-
-                tools = await asyncio.to_thread(
-                    call,
-                    {
-                        "jsonrpc": "2.0",
-                        "id": 1,
-                        "method": "tools/list",
-                        "params": {},
-                    },
-                )
-                await self.emit_event(job_id, {"type": "probe.tools", "data": tools})
-            finally:
-                proxy.stop()
-
-    async def run_probe() -> FakeRunAPI:
-        api = FakeRunAPI()
-        hub = AgentRuntimeDaemonHub()
-        await hub.start(host="127.0.0.1", port=0)
-        daemon = ProbeDaemon(
-            url=hub.endpoint,
-            daemon_id="probe",
-            reconnect_delay=0.1,
-        )
-        daemon_task = asyncio.create_task(daemon.run_forever())
-        try:
-            await hub.wait_for_daemon("probe", timeout=5)
-            events = []
-            async for event in hub.run_job(
-                daemon_id="probe",
-                payload={},
-                tools=AgentRunExternalTools(api, _authorized_ctx()),
-                timeout=10,
-            ):
-                events.append(event)
-
-            assert events
-            listed_tools = {
-                tool["name"] for tool in events[0]["data"]["result"]["tools"]
-            }
-            assert "langbot_history_page" in listed_tools
-            assert "langbot_call_tool" in listed_tools
-            return api
-        finally:
-            daemon_task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await daemon_task
-            await hub.stop()
-
-    asyncio.run(run_probe())
+    assert (
+        await handle({"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
+    )
+    missing = await handle({"jsonrpc": "2.0", "id": 7, "method": "missing/method"})
+    assert missing["error"]["code"] == -32601
 
 
 @pytest.mark.asyncio
@@ -1450,10 +1376,6 @@ def test_mcp_initialize_version_negotiation_instructions_and_validation() -> Non
 
             bridge_supported = await bridge.handle_http_mcp_request(init_supported)
             bridge_unknown = await bridge.handle_http_mcp_request(init_unknown)
-            daemon_supported = await handle_agent_runtime_mcp_payload(
-                tools, init_supported
-            )
-            daemon_unknown = await handle_agent_runtime_mcp_payload(tools, init_unknown)
             gateway_supported = gateway.handle_http_mcp_request(init_supported)
             gateway_unknown = gateway.handle_http_mcp_request(init_unknown)
             stdio_supported = mcp_stdio.handle_message(
@@ -1465,7 +1387,6 @@ def test_mcp_initialize_version_negotiation_instructions_and_validation() -> Non
 
             for resp in (
                 bridge_supported,
-                daemon_supported,
                 gateway_supported,
                 stdio_supported,
             ):
@@ -1473,7 +1394,6 @@ def test_mcp_initialize_version_negotiation_instructions_and_validation() -> Non
 
             for resp in (
                 bridge_unknown,
-                daemon_unknown,
                 gateway_unknown,
                 stdio_unknown,
             ):
@@ -1488,10 +1408,6 @@ def test_mcp_initialize_version_negotiation_instructions_and_validation() -> Non
             assert "run outbox returned by binding" in instructions
             assert "langbot_export_box_files" in instructions
             assert "langbot_reply_files" in instructions
-            assert (
-                daemon_supported["result"]["instructions"]
-                == DEFAULT_LANGBOT_MCP_INSTRUCTIONS
-            )
             assert (
                 stdio_supported["result"]["instructions"]
                 == DEFAULT_LANGBOT_MCP_INSTRUCTIONS
@@ -1731,20 +1647,10 @@ def test_http_mcp_surfaces_enforce_bounds_chunked_batch_and_response_limits() ->
         gateway = AgentAssetGateway(max_response_bytes=256)
         reg = gateway.register_run(api, _authorized_ctx(), token="gw-tok")
 
-        class DummyDaemon(AgentRuntimeDaemonClient):
-            async def run_job(self, job_id: str, payload: dict) -> None:
-                return None
-
-        daemon = DummyDaemon(url="ws://127.0.0.1:1", daemon_id="d1")
-        daemon.loop = asyncio.get_running_loop()
-        proxy = daemon.create_mcp_proxy("job-1", request_timeout=2)
-        proxy.max_response_bytes = 256
         bridge.start()
-        proxy.start()
         try:
             assert bridge._server is not None
             assert gateway._server is not None
-            assert proxy._server is not None
             surfaces = [
                 (
                     "bridge",
@@ -1757,12 +1663,6 @@ def test_http_mcp_surfaces_enforce_bounds_chunked_batch_and_response_limits() ->
                     gateway._server.server_address[1],
                     "/mcp",
                     {"Authorization": "Bearer gw-tok"},
-                ),
-                (
-                    "proxy",
-                    proxy._server.server_address[1],
-                    "/mcp",
-                    {"Authorization": f"Bearer {proxy.token}"},
                 ),
             ]
 
@@ -1823,14 +1723,14 @@ def test_http_mcp_surfaces_enforce_bounds_chunked_batch_and_response_limits() ->
                 err = json.loads(raw.decode("utf-8"))
                 assert isinstance(err["error"], dict) and err["error"]["code"] == -32700
 
-            # LocalMCPProxy rejects unauthenticated POST with 401.
+            # A run-scoped bridge rejects unauthenticated requests.
             ping_bytes = json.dumps(
                 {"jsonrpc": "2.0", "id": 1, "method": "ping"}
             ).encode("utf-8")
             status, raw = await asyncio.to_thread(
                 raw_post,
-                proxy._server.server_address[1],
-                "/mcp",
+                bridge._server.server_address[1],
+                "/mcp/http",
                 headers={
                     "Content-Type": "application/json",
                     "Content-Length": str(len(ping_bytes)),
@@ -1838,7 +1738,7 @@ def test_http_mcp_surfaces_enforce_bounds_chunked_batch_and_response_limits() ->
                 body=ping_bytes,
             )
             assert status == 401
-            assert json.loads(raw.decode("utf-8"))["error"]["code"] == -32000
+            assert json.loads(raw.decode("utf-8"))["error"] == "unauthorized"
 
             # Oversized batch (> MAX_MCP_BATCH_SIZE) -> -32600.
             oversized_batch = [
@@ -1854,7 +1754,7 @@ def test_http_mcp_surfaces_enforce_bounds_chunked_batch_and_response_limits() ->
             list_bytes = json.dumps(
                 {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
             ).encode("utf-8")
-            for _name, port, path, auth in surfaces[:2]:
+            for _name, port, path, auth in surfaces:
                 status, raw = await asyncio.to_thread(
                     raw_post,
                     port,
@@ -1869,7 +1769,6 @@ def test_http_mcp_surfaces_enforce_bounds_chunked_batch_and_response_limits() ->
                 assert status == 413
                 assert "response body too large" in raw.decode("utf-8")
         finally:
-            proxy.stop()
             reg.stop()
             gateway.stop()
             bridge.stop()
@@ -1877,7 +1776,7 @@ def test_http_mcp_surfaces_enforce_bounds_chunked_batch_and_response_limits() ->
     asyncio.run(run_probe())
 
 
-def test_http_timeout_cancels_underlying_tasks_and_cleans_pending_mcp() -> None:
+def test_http_timeout_cancels_underlying_tasks() -> None:
     async def run_probe() -> None:
         bridge_cancelled = asyncio.Event()
         gateway_cancelled = asyncio.Event()
@@ -1945,19 +1844,6 @@ def test_http_timeout_cancels_underlying_tasks_and_cleans_pending_mcp() -> None:
             assert gw_status == 200
             await asyncio.wait_for(gateway_cancelled.wait(), timeout=2)
 
-            # Daemon client request_mcp timeout cleans up _pending_mcp without leaking.
-            class StallingDaemon(AgentRuntimeDaemonClient):
-                async def _send(self, message: dict) -> None:
-                    return None
-
-            daemon = StallingDaemon(url="ws://127.0.0.1:1", daemon_id="stall")
-            daemon.loop = asyncio.get_running_loop()
-            with pytest.raises((TimeoutError, asyncio.TimeoutError)):
-                await asyncio.to_thread(
-                    daemon.request_mcp, "job-1", {"jsonrpc": "2.0", "id": 1}, 0.05
-                )
-            await asyncio.sleep(0.05)
-            assert daemon._pending_mcp == {}
         finally:
             reg.stop()
             gateway.stop()

@@ -6,11 +6,8 @@ import asyncio
 import importlib.metadata
 import json
 import logging
-import runpy
-import shlex
 import socket
 import sys
-import tempfile
 from pathlib import Path
 
 import langbot_plugin
@@ -38,7 +35,6 @@ from langbot_plugin.entities.io.req import ActionRequest
 from langbot_plugin.runtime.io.connections.ws import WebSocketConnection
 from langbot_plugin.utils.discover.engine import ComponentDiscoveryEngine
 
-ROOT = Path(__file__).resolve().parents[2]
 # Extracted artifacts live under their digest, without a plugin directory name.
 PLUGIN = sys.argv[2] if len(sys.argv) > 2 else Path.cwd().name
 sys.path.insert(0, str(Path.cwd()))
@@ -131,66 +127,11 @@ async def rpc(conn, action, data, seq, *, stream=False):
     return responses
 
 
-async def desktop_roundtrip(conn, work):
-    """Exercise the pipeline identity and conversation state across separate runtime calls."""
-    thread = "00000000-0000-4000-8000-000000000001"
-    row = {
-        "id": thread,
-        "cwd": work,
-        "source": "cli",
-        "name": "Sample project",
-        "model": "alpha",
-        "reasoningEffort": "high",
-        "serviceTier": "default",
-    }
-    (Path(work) / "fixture.json").write_text(json.dumps({thread: row}))
-    config = {
-        "workspace": work,
-        "command": shlex.join([sys.executable, str(ROOT / "tests/fixtures/desktop_app_server.py")]),
-        "env-json": json.dumps({"CODEX_HOME": work}),
-        "approval-policy": "inherit",
-        "sandbox-mode": "inherit",
-        "langbot-assets-enabled": False,
-        "desktop-owners-json": '{"fixture-bot":"fixture-sender"}',
-        "streaming": False,
-    }
-    state = {}
-    replies = []
-    for seq, text in enumerate(("/sessions Sample", "/resume 1", "/codex fast on", "continue"), 5):
-        context = ctx(f"desktop-{seq}", config)
-        context["event"]["source"] = "host_adapter"
-        context["conversation"] = {
-            "bot_id": "fixture-bot",
-            "sender_id": "fixture-sender",
-            "session_id": "person_fixture-sender",
-            "conversation_id": "conversation",
-        }
-        context["input"]["text"] = text
-        context["state"]["conversation"] = dict(state)
-        results = await rpc(
-            conn, RuntimeToPluginAction.RUN_RUNNER, {"runner_name": "default", "context": context}, seq, stream=True
-        )
-        assert results[-1]["type"] == "run.completed", results
-        for result in results:
-            RunnerResult.model_validate(result)
-            if result["type"] == "state.updated":
-                data = result["data"]
-                assert data["scope"] == "conversation"
-                state[data["key"]] = data["value"]
-            if result["type"] == "message.completed":
-                replies.append(result["data"]["message"]["content"])
-    assert state["external.codex_session_id"] == thread
-    assert len(replies) == 4 and "Sample project" in replies[0] and thread in replies[1]
-    assert "Fast: on" in replies[2] and replies[3] == "direct reply"
-    return replies
-
-
 async def probe(destination):
     discovery = ComponentDiscoveryEngine()
     manifest = discovery.load_component_manifest("manifest.yaml")
     assert manifest is not None
-    expected_kinds = {"Runner", "Command"} if PLUGIN == "acp-agent-runner" else {"Runner"}
-    assert set(manifest.spec["components"]) == expected_kinds
+    assert set(manifest.spec["components"]) == {"Runner"}
     components = discover_plugin_components(manifest, discovery)
     runner_components = [item for item in components if item.kind == "Runner"]
     assert len(runner_components) == 1
@@ -246,7 +187,6 @@ async def probe(destination):
                 "timeout": 10,
             }
         )
-    invalid = {"location": "invalid"} if PLUGIN in {"acp-agent-runner", "claude-code-agent", "codex-agent"} else {}
     try:
         async with websockets.serve(runtime_peer, "127.0.0.1", 0) as server:
             port = server.sockets[0].getsockname()[1]
@@ -255,7 +195,6 @@ async def probe(destination):
                 plugin_config = {
                     item["name"]: item["default"] for item in manifest.spec.get("config", []) if "default" in item
                 }
-                plugin_config["daemon-enabled"] = False
                 await rpc(
                     conn,
                     RuntimeToPluginAction.INITIALIZE_PLUGIN,
@@ -275,47 +214,17 @@ async def probe(destination):
                 invalid_results = await rpc(
                     conn,
                     RuntimeToPluginAction.RUN_RUNNER,
-                    {"runner_name": "default", "context": ctx("invalid-run", invalid)},
+                    {"runner_name": "default", "context": ctx("invalid-run", {})},
                     3,
                     stream=True,
                 )
-                with tempfile.TemporaryDirectory(prefix="runner-cli-fixture-") as work:
-                    if PLUGIN in {"claude-code-agent", "codex-agent"}:
-                        helpers = runpy.run_path(str(ROOT / "tests/test_plugin_layout.py"))
-                        cli = Path(work) / "fixture_cli.py"
-                        writer = (
-                            "_write_fake_native_cli"
-                            if PLUGIN == "claude-code-agent"
-                            else "_write_fake_codex_app_server"
-                        )
-                        helpers[writer](cli)
-                        config.update(
-                            {"location": "local", "command": sys.executable, "args-json": [str(cli)], "workspace": work}
-                        )
-                        if PLUGIN == "codex-agent":
-                            config["command"] = f"{sys.executable} {cli}"
-                            config["args-json"] = []
-                        CALLS.append({"boundary": "local subprocess vendor CLI fixture", "writer": writer})
-                    elif PLUGIN == "acp-agent-runner":
-                        cli = ROOT / "tests/fixtures/fake_acp_runtime.py"
-                        config.update(
-                            {
-                                "provider": "custom",
-                                "command": sys.executable,
-                                "args": [str(cli)],
-                                "workspace": work,
-                                "append-run-scope-prompt": False,
-                            }
-                        )
-                        CALLS.append({"boundary": "local subprocess ACP JSON-RPC fixture", "script": str(cli)})
-                    fixture_results = await rpc(
-                        conn,
-                        RuntimeToPluginAction.RUN_RUNNER,
-                        {"runner_name": "default", "context": ctx("fixture-run", config)},
-                        4,
-                        stream=True,
-                    )
-                    desktop_replies = await desktop_roundtrip(conn, work) if PLUGIN == "codex-agent" else []
+                fixture_results = await rpc(
+                    conn,
+                    RuntimeToPluginAction.RUN_RUNNER,
+                    {"runner_name": "default", "context": ctx("fixture-run", config)},
+                    4,
+                    stream=True,
+                )
                 for result in invalid_results + fixture_results:
                     RunnerResult.model_validate(result)
                 evidence = {
@@ -331,7 +240,6 @@ async def probe(destination):
                     "invalid_results": invalid_results,
                     "fixture_results": fixture_results,
                     "fixture_calls": CALLS,
-                    "desktop_replies": desktop_replies,
                     "external_live_connectivity_tested": False,
                     "rpc_transcript": TRANSCRIPT,
                 }

@@ -885,19 +885,17 @@ function buildRecommendations(
       "Tool-loop changes need browser evidence.",
     );
   }
-  if (has(/(^|\/)(acp|claude|codex)(\/|-)|langbot-agent-runner\//i)) {
-    addRecommendation(
-      recommendations,
-      existing,
-      "acp-agent-runner-debug-chat",
-      "External Runner path may be affected.",
-    );
-  }
   if (
     has(/(^|\/)internal\/(edge\/|harness\/|command\/runtime.*\.go$)/i) ||
     has(/(^|\/)agent\/runner\/runtime_(?:gateway|catalog|invocation|files)\.py$/i) ||
     has(/(^|\/)(?:test_|sign_)?(?:runtime_(?:gateway|harness|operations|assets)|lbctl[-_]|runtimes\.py$)/i)
   ) {
+    addRecommendation(
+      recommendations,
+      existing,
+      "agent-runner-release-preflight",
+      "Confirm the Workspace advertises the selected lbctl Runtime.",
+    );
     addRecommendation(
       recommendations,
       existing,

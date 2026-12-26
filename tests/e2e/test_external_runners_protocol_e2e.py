@@ -8,7 +8,6 @@ import contextlib
 import hashlib
 import json
 import os
-import shlex
 import shutil
 import signal
 import sqlite3
@@ -43,9 +42,6 @@ SERVICE_LOGS = ('langbot.stdout.log', 'langbot.stderr.log', 'runtime.log')
 FAILURE_HINT = 'Protocol fixture upstream failure'
 
 PLUGINS = {
-    'acp': ('acp-agent-runner', 'external.acp_session_id', 'ACP_SIM_OK'),
-    'claude': ('claude-code-agent', 'external.claude_code_session_id', 'CLAUDE_SIM_OK'),
-    'codex': ('codex-agent', 'external.codex_session_id', 'CODEX_SIM_OK'),
     'coze': ('coze-agent', 'external.conversation_id', 'COZE_SIM_OK'),
     'deerflow': ('deerflow-agent', 'external.thread_id', 'DEERFLOW_SIM_OK'),
     'dify': ('dify-agent', 'external.conversation_ids', 'DIFY_SIM_OK'),
@@ -100,7 +96,7 @@ def coverage_config(directory, sources):
 
 
 @contextlib.contextmanager
-def preserve_diagnostics(work, destination, *, cli=None, vendor=None):
+def preserve_diagnostics(work, destination, *, vendor=None):
     offset = len(vendor.snapshot()) if vendor is not None else 0
     try:
         yield
@@ -109,8 +105,6 @@ def preserve_diagnostics(work, destination, *, cli=None, vendor=None):
         for name in SERVICE_LOGS:
             if (work / name).is_file():
                 shutil.copyfile(work / name, destination / name)
-        if cli is not None and cli.is_file():
-            shutil.copyfile(cli, destination / 'cli.jsonl')
         if vendor is not None:
             (destination / 'vendor.json').write_text(json.dumps(vendor.snapshot()[offset:], indent=2))
 
@@ -210,7 +204,7 @@ def deployment():
         yield root, work, client, token, env, vendor_url, vendor, core, runtime, diagnostics
 
 
-def runner_config(mode, work, base, log):
+def runner_config(mode, base):
     if mode == 'dify':
         return {'base-url': base + '/dify/v1', 'api-key': 'fixture', 'langbot-assets-enabled': False}
     if mode == 'deerflow':
@@ -243,22 +237,7 @@ def runner_config(mode, work, base, log):
             'timeout': 15,
             'progress-mode': 'off',
         }
-    command = shlex.join([sys.executable, simulators.__file__, mode, str(log)])
-    config = {'location': 'local', 'workspace': str(work), 'langbot-assets-enabled': True, 'timeout': 30}
-    if mode == 'acp':
-        config.update(
-            {
-                'provider': 'custom',
-                'acp-command': command,
-                'mcp-bridge-transport': 'http',
-                'append-run-scope-prompt': False,
-            }
-        )
-    else:
-        config['command'] = command
-        if mode == 'codex':
-            config['env-json'] = json.dumps({'CODEX_HOME': str(work / 'codex-home')})
-    return config
+    raise ValueError(f'Unexpected HTTP Runner: {mode}')
 
 
 def api(response):
@@ -372,33 +351,6 @@ def saved_session(db, runner, bot, key):
         time.sleep(0.05)
 
 
-def check_cli(mode, log, session, transport, *, daemon=False):
-    events = [json.loads(line) for line in log.read_text().splitlines()]
-    cli_events = [e for e in events if 'transport' not in e]
-    assert all(e.get('daemon') is daemon for e in cli_events), cli_events
-    methods = [e['method'] for e in cli_events]
-    if mode == 'claude':
-        assert methods == ['--session-id', '--resume']
-        assert all(e['session'] == session for e in events if 'session' in e)
-    else:
-        start, resume, prompt = (
-            ('session/new', 'session/load', 'session/prompt')
-            if mode == 'acp'
-            else ('thread/start', 'thread/resume', 'turn/start')
-        )
-        init = ['initialize'] if mode == 'acp' else ['initialize', 'initialized']
-        assert methods == [*init, start, prompt, *init, resume, prompt]
-        assert next(e for e in events if e['method'] == resume)['incoming'] == session
-        if mode == 'acp':
-            assert all(e['bearer'] and e['url'].startswith('http://127.0.0.1:') for e in events if 'url' in e)
-    assert [e['method'] for e in events if e.get('transport') == transport] == [
-        'initialize',
-        'notifications/initialized',
-        'tools/list',
-        'tools/call',
-    ]
-
-
 def check_vendor(mode, events, session):
     if mode == 'dify':
         first, second = [e for e in events if e['path'] == '/dify/v1/chat-messages']
@@ -474,10 +426,6 @@ def test_external_runner_protocol(deployment, mode):
     run_protocol_case(deployment, mode)
 
 
-def test_codex_http_mcp_bridge(deployment):
-    run_protocol_case(deployment, 'codex', codex_http=True)
-
-
 def write_log_slices(prefix, offsets):
     if destination := os.environ.get('LANGBOT_PROTOCOL_LOGS'):
         Path(destination).mkdir(parents=True, exist_ok=True)
@@ -500,19 +448,15 @@ def wait_for_pipeline_status(db, bot, ingress, expected):
     )
 
 
-def run_protocol_case(deployment, mode, *, codex_http=False):
+def run_protocol_case(deployment, mode):
     root, work, client, token, env, base, vendor, core, runtime, diagnostics = deployment
     plugin, key, marker = PLUGINS[mode]
-    case = 'codex-http' if codex_http else mode
-    directory = work / case
-    log = directory / 'cli.jsonl'
-    with preserve_diagnostics(work, diagnostics / case, cli=log, vendor=vendor):
+    directory = work / mode
+    with preserve_diagnostics(work, diagnostics / mode, vendor=vendor):
         directory.mkdir()
         runner = ensure_plugin_installed(root, directory, client, token, env, plugin)
-        config = runner_config(mode, directory, base, log)
-        if codex_http:
-            config['mcp-bridge-transport'] = 'http'
-        bot = create_route(client, case, runner, config)
+        config = runner_config(mode, base)
+        bot = create_route(client, mode, runner, config)
         logs = [work / name for name in SERVICE_LOGS]
         offsets = {path: path.stat().st_size for path in logs}
         start = len(vendor.snapshot())
@@ -521,42 +465,30 @@ def run_protocol_case(deployment, mode, *, codex_http=False):
         with contextlib.closing(sqlite3.connect(work / 'data/langbot.db')) as db:
             conversation = terminal_conversation(db, bot, runner, ingress, 'completed')
             session = saved_session(db, runner, bot, key)
-        if mode in ('acp', 'codex', 'claude'):
-            reply, followup_ingress = chat(client, bot, 'MCP_PROBE')
-            assert marker in reply and 'langbot_history_page:history-seed' in reply, reply
-            check_cli(mode, log, session, 'http' if mode == 'acp' or codex_http else 'stdio')
-            failures = ['SIM_FAIL']
-        else:
-            followup = 'SIM_NDJSON' if mode == 'n8n' else 'follow-up'
-            expected = 'N8N_STREAM_OK' if mode == 'n8n' else marker
-            reply, followup_ingress = chat(client, bot, followup)
-            assert expected in reply, reply
-            check_vendor(mode, vendor.snapshot()[start:], session)
-            failures = ['SIM_HTTP_500']
-            if mode == 'multica':
-                failures.append('SIM_TASK_FAIL')
-            if mode in ('dify', 'coze', 'weknora', 'deerflow'):
-                failures.append('SIM_SSE_ERROR')
+        followup = 'SIM_NDJSON' if mode == 'n8n' else 'follow-up'
+        expected = 'N8N_STREAM_OK' if mode == 'n8n' else marker
+        reply, followup_ingress = chat(client, bot, followup)
+        assert expected in reply, reply
+        check_vendor(mode, vendor.snapshot()[start:], session)
+        failures = ['SIM_HTTP_500']
+        if mode == 'multica':
+            failures.append('SIM_TASK_FAIL')
+        if mode in ('dify', 'coze', 'weknora', 'deerflow'):
+            failures.append('SIM_SSE_ERROR')
         with contextlib.closing(sqlite3.connect(work / 'data/langbot.db')) as db:
             wait_for_pipeline_status(db, bot, followup_ingress, 'success')
-            write_log_slices(case, offsets)
+            write_log_slices(mode, offsets)
             for failure in failures:
                 vendor_offset = len(vendor.snapshot())
-                cli_offset = log.stat().st_size if log.exists() else 0
                 reply, ingress = chat(client, bot, failure)
                 assert terminal_conversation(db, bot, runner, ingress, 'failed') == conversation
                 expected_hint = FAILURE_HINT
                 if mode == 'multica' and failure == 'SIM_HTTP_500':
                     expected_hint = 'Agent runner temporarily unavailable. Please try again.'
                 assert expected_hint in reply, reply
-                if mode in ('acp', 'codex', 'claude'):
-                    with log.open('rb') as stream:
-                        stream.seek(cli_offset)
-                        requests = stream.read().decode()
-                else:
-                    events = vendor.snapshot()[vendor_offset:]
-                    assert all(e.get('auth_ok', True) and e.get('workspace_ok', True) for e in events), events
-                    requests = json.dumps(events)
+                events = vendor.snapshot()[vendor_offset:]
+                assert all(e.get('auth_ok', True) and e.get('workspace_ok', True) for e in events), events
+                requests = json.dumps(events)
                 assert failure in requests, requests
                 wait_for_pipeline_status(db, bot, ingress, 'error')
             assert runtime.poll() is None and core.is_running()
@@ -565,7 +497,7 @@ def run_protocol_case(deployment, mode, *, codex_http=False):
             assert terminal_conversation(db, bot, runner, ingress, 'completed') == conversation
             assert marker in reply, reply
             wait_for_pipeline_status(db, bot, ingress, 'success')
-            write_log_slices(f'{case}-recovery', recovery_offsets)
+            write_log_slices(f'{mode}-recovery', recovery_offsets)
 
 
 @contextlib.contextmanager
@@ -575,10 +507,9 @@ def protocol_route(
     root, work, client, token, env, base, vendor, _, _, diagnostics = deployment
     directory = work / case
     directory.mkdir()
-    log = directory / 'cli.jsonl'
-    with preserve_diagnostics(work, diagnostics / case, cli=log, vendor=vendor):
+    with preserve_diagnostics(work, diagnostics / case, vendor=vendor):
         runner = ensure_plugin_installed(root, directory, client, token, env, PLUGINS[mode][0])
-        config = runner_config(mode, directory, base, log)
+        config = runner_config(mode, base)
         config.update(overrides or {})
         if isinstance(command_settings, dict):
             author_name = runner.removeprefix('plugin:').rsplit('/', 1)[0]
@@ -624,110 +555,6 @@ def callback(vendor, case, bot, marker):
             return data
 
 
-def test_direct_agent_assets(deployment):
-    case = 'direct-agent-assets'
-    agent = {
-        'allowed_skills': ['visible'],
-        'allowed_tools': ['activate'],
-        'allowed_workspace_operations': ['bot.list', 'skill.create'],
-    }
-    with protocol_route(deployment, case, 'codex', agent_config=agent) as (client, bot, runner, db, _):
-        with contextlib.ExitStack() as cleanup:
-            for name in ('visible', 'hidden'):
-                body = {'name': name, 'instructions': f'fixture-instructions-{name}'}
-                skill = api(client.post('/api/v1/skills', json=body))['skill']
-                cleanup.callback(client.delete, f'/api/v1/skills/{name}')
-                if name == 'visible':
-                    revision = skill['revision']
-            cleanup.callback(client.delete, '/api/v1/skills/runner-created')
-            first = send_message(client, bot, 'WORKSPACE_MCP_PROBE', sync=False)['accepted_message_id']
-            callback(deployment[6], case, bot, 'WORKSPACE_OK')
-            terminal_conversation(db, bot, runner, f'platform:{bot}:{first}', 'completed')
-            (data,) = db.execute('SELECT metadata_json FROM agent_run WHERE bot_id=?', (bot,)).fetchone()
-            metadata = json.loads(data)
-            assert metadata['activated_skills'] == {'visible': revision}
-            diagnostics = metadata['runner_diagnostics']
-            created = api(client.get('/api/v1/skills/runner-created'))['skill']
-            assert created['instructions'].strip() == 'Saved by the external Runner'
-            assert diagnostics['granted']['workspace_operations'] == 2
-            assert diagnostics['granted']['skills'] == 1
-            assert diagnostics['skill_activation'] is True
-            assert diagnostics['steering'] == 'turn_boundary'
-
-
-@pytest.mark.parametrize(
-    'mode, direct',
-    [
-        pytest.param('acp', False, id='acp'),
-        pytest.param('codex', False, id='codex'),
-        pytest.param('claude', False, id='claude'),
-        pytest.param('codex', True, id='direct-agent'),
-    ],
-)
-def test_steering(deployment, mode, direct):
-    case = 'direct-agent-steering' if direct else mode + '-steering'
-    agent = {} if direct else None
-    followup = 'STEER_FOLLOWUP'
-    with protocol_route(deployment, case, mode, agent_config=agent) as (client, bot, runner, db, directory):
-        first = send_message(client, bot, 'STEER_HOLD', sync=False)['accepted_message_id']
-        wait_for((directory / 'steer-ready').exists, 'native prompt did not start')
-        send_message(client, bot, followup, sync=False)
-        query = (
-            "SELECT json_extract(metadata_json, '$.steering.status'), json_extract(metadata_json, '$.steering.delivery_id') "
-            'FROM event_log WHERE bot_id=? AND input_summary=? ORDER BY id DESC LIMIT 1'
-        )
-
-        def state():
-            return db.execute(query, (bot, followup)).fetchone()
-
-        try:
-            wait_for(lambda: state() and state()[0] == 'queued', 'follow-up did not enter steering queue')
-        finally:
-            (directory / 'steer-release').touch()
-        callback(deployment[6], case, bot, 'STEERED_OK')
-        terminal_conversation(db, bot, runner, f'platform:{bot}:{first}', 'completed')
-        assert db.execute('SELECT status FROM agent_run WHERE bot_id=?', (bot,)).fetchall() == [('completed',)]
-        assert state()[0] == 'acknowledged' and state()[1]
-        session = saved_session(db, runner, bot, PLUGINS[mode][1])
-        events = [json.loads(line) for line in (directory / 'cli.jsonl').read_text().splitlines()]
-        resume = {'acp': 'session/load', 'codex': 'thread/resume', 'claude': '--resume'}[mode]
-        assert any(e['method'] == resume and e.get('incoming', e.get('session')) == session for e in events)
-
-
-@pytest.mark.parametrize(
-    'mode,probe,prompt,answer,marker',
-    [
-        ('codex', 'APPROVAL_PROBE', 'Reply 1 to approve once or 2 to reject.', '1', 'CODEX_APPROVAL_OK'),
-        (
-            'codex',
-            'FILE_CHANGE_REJECT_PROBE',
-            'Reply 1 to approve once or 2 to reject.',
-            '2',
-            'CODEX_FILE_CHANGE_REJECTED',
-        ),
-        ('codex', 'QUESTION_PROBE', 'Choose fixture color', 'violet', 'CODEX_QUESTION_OK'),
-        ('claude', 'QUESTION_PROBE', 'Choose fixture color', 'violet', 'CLAUDE_QUESTION_OK'),
-    ],
-)
-def test_interaction(deployment, mode, probe, prompt, answer, marker):
-    case = mode + '-' + probe.lower()
-    config = {'approval-policy': 'on-request'} if mode == 'codex' else {}
-    with protocol_route(deployment, case, mode, config) as (client, bot, runner, db, _):
-        first = send_message(client, bot, probe, sync=False)['accepted_message_id']
-        callback(deployment[6], case, bot, prompt)
-        send_message(client, bot, answer, sync=False)
-        callback(deployment[6], case, bot, marker)
-        terminal_conversation(db, bot, runner, f'platform:{bot}:{first}', 'completed')
-
-
-def test_acp_permission(deployment):
-    config = {'permission-decision': 'allow_once'}
-    with protocol_route(deployment, 'acp-permission', 'acp', config) as (client, bot, runner, db, _):
-        reply, ingress = chat(client, bot, 'PERMISSION_PROBE')
-        assert 'ACP_PERMISSION_OK' in reply
-        terminal_conversation(db, bot, runner, ingress, 'completed')
-
-
 @pytest.mark.parametrize('mode', ['dify', 'n8n', 'langflow', 'coze'])
 def test_asset_gateway(deployment, mode):
     port = free_port()
@@ -754,7 +581,7 @@ def test_asset_gateway(deployment, mode):
         terminal_conversation(db, bot, runner, ingress, 'completed')
 
 
-@pytest.mark.parametrize('mode', ['dify', 'codex', 'acp', 'coze'])
+@pytest.mark.parametrize('mode', ['dify', 'coze'])
 def test_inbound_attachment(deployment, mode):
     with protocol_route(deployment, mode + '-attachment', mode) as (client, bot, runner, db, _):
         reply, ingress = chat(client, bot, 'ATTACHMENT_PROBE', image=deployment[5] + '/assets/probe.png')
@@ -908,173 +735,6 @@ def test_n8n_auth(deployment, auth, credentials):
         terminal_conversation(db, bot, runner, ingress, 'completed')
 
 
-@contextlib.contextmanager
-def daemon_worker(deployment, mode, case, *, command_settings=None, overrides=None):
-    root, _, _, token, env, _, _, *_ = deployment
-    plugin = PLUGINS[mode][0]
-    with protocol_route(
-        deployment,
-        case,
-        mode,
-        {'location': 'daemon', 'daemon-id': case, **(overrides or {})},
-        command_settings=command_settings,
-    ) as (
-        client,
-        bot,
-        runner,
-        db,
-        directory,
-    ):
-        port = free_port()
-        author_name = runner.removeprefix('plugin:').rsplit('/', 1)[0]
-        path = f'/api/v1/plugins/{author_name}/config'
-        original = api(client.get(path))['config']
-        daemon_config = {
-            'daemon-enabled': True,
-            'daemon-host': '127.0.0.1',
-            'daemon-port': port,
-            'daemon-token': 'fixture-daemon-token',
-        }
-
-        def wait_for_worker():
-            assert runner in wait_for_runner(client, token, runner_id=runner), f'{runner} did not re-register'
-
-        def restore_config():
-            wait_for_worker()
-            api(client.put(path, json=original))
-            wait_for_worker()
-
-        with contextlib.ExitStack() as stack:
-            api(client.put(path, json={**original, **daemon_config}))
-            stack.callback(restore_config)
-            wait_for_worker()
-            args = [sys.executable]
-            if coverage_dir := env.get('LANGBOT_PROTOCOL_COVERAGE_DIR'):
-                args.extend(['-m', 'coverage', 'run', '--rcfile=' + str(Path(coverage_dir) / 'runners/.coveragerc')])
-            args.extend(
-                [
-                    str(root / 'plugins/Runner' / plugin / 'daemon.py'),
-                    '--url',
-                    f'ws://127.0.0.1:{port}',
-                    '--daemon-id',
-                    case,
-                    '--token',
-                    daemon_config['daemon-token'],
-                    '--reconnect-delay',
-                    '0.25',
-                ]
-            )
-            daemon_log = deployment[-1] / case / 'daemon.log'
-            daemon_log.parent.mkdir(parents=True, exist_ok=True)
-            output = stack.enter_context(daemon_log.open('wb'))
-            daemon = stack.enter_context(
-                subprocess.Popen(
-                    args,
-                    cwd=directory,
-                    env={**env, 'LANGBOT_FIXTURE_DAEMON': '1', 'PYTHONUNBUFFERED': '1'},
-                    stdout=output,
-                    stderr=subprocess.STDOUT,
-                    start_new_session=True,
-                )
-            )
-
-            def stop():
-                with contextlib.suppress(ProcessLookupError):
-                    os.killpg(daemon.pid, signal.SIGTERM)
-                try:
-                    daemon.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    os.killpg(daemon.pid, signal.SIGKILL)
-                    daemon.wait()
-
-            stack.callback(stop)
-
-            def registered():
-                assert daemon.poll() is None, f'Daemon exited with {daemon.returncode}; see {daemon_log}'
-                return f'Connected to daemon hub as {case}' in daemon_log.read_text(errors='replace')
-
-            yield (
-                client,
-                bot,
-                runner,
-                db,
-                directory,
-                lambda: wait_for(registered, f'Daemon registration timed out; see {daemon_log}'),
-            )
-
-
-@pytest.mark.parametrize('mode', ['acp', 'codex', 'claude'])
-def test_daemon(deployment, mode):
-    vendor = deployment[6]
-    case = mode + '-daemon'
-    _, key, marker = PLUGINS[mode]
-    with daemon_worker(deployment, mode, case) as (client, bot, runner, db, directory, wait_registered):
-        # The first daemon-mode invocation starts the worker's hub.
-        first = send_message(client, bot, 'history-seed', sync=False)['accepted_message_id']
-        wait_registered()
-        callback(vendor, case, bot, marker)
-        conversation = terminal_conversation(db, bot, runner, f'platform:{bot}:{first}', 'completed')
-        session = saved_session(db, runner, bot, key)
-        reply, ingress = chat(client, bot, 'MCP_PROBE')
-        assert marker in reply and 'langbot_history_page:history-seed' in reply
-        assert terminal_conversation(db, bot, runner, ingress, 'completed') == conversation
-        check_cli(mode, directory / 'cli.jsonl', session, 'http', daemon=True)
-
-
-def test_acp_session_commands(deployment):
-    vendor = deployment[6]
-    case = 'acp-session-cmds'
-    key, marker = PLUGINS['acp'][1:]
-    commands = {'enabled': True, 'prefixes': ['/'], 'builtin': {'new': {'enabled': False}}}
-    with daemon_worker(deployment, 'acp', case, command_settings=commands) as (
-        client,
-        bot,
-        runner,
-        db,
-        directory,
-        wait_registered,
-    ):
-        first = send_message(client, bot, 'history-seed', sync=False)['accepted_message_id']
-        wait_registered()
-        callback(vendor, case, bot, marker)
-        terminal_conversation(db, bot, runner, f'platform:{bot}:{first}', 'completed')
-        s1 = saved_session(db, runner, bot, key)
-
-        listing, _ = chat(client, bot, '/list')
-        assert 'Fixture ACP 1' in listing, listing
-
-        created, _ = chat(client, bot, '/new')
-        assert 'ACP' in created, created
-
-        second, ingress2 = chat(client, bot, 'second session turn')
-        assert marker in second, second
-        terminal_conversation(db, bot, runner, ingress2, 'completed')
-        wait_for(lambda: saved_session(db, runner, bot, key) != s1, 'second ACP session was not persisted')
-        s2 = saved_session(db, runner, bot, key)
-        assert s2 != s1
-
-        listing2, _ = chat(client, bot, '/list')
-        assert 'Fixture ACP 2' in listing2 and 'Fixture ACP 1' in listing2, listing2
-
-        switched, _ = chat(client, bot, '/switch 2')
-        assert s1 in switched, switched
-
-        resumed, ingress3 = chat(client, bot, 'switched back turn')
-        assert f'{marker} {s1}' in resumed, resumed
-        terminal_conversation(db, bot, runner, ingress3, 'completed')
-
-        deleted, _ = chat(client, bot, '/delete')
-        assert s1 in deleted, deleted
-
-        events = [
-            json.loads(line) for line in (directory / 'cli.jsonl').read_text().splitlines() if 'transport' not in line
-        ]
-        assert all(e.get('daemon') is True for e in events), events
-        assert sum(e['method'] == 'session/list' for e in events) >= 2
-        assert any(e['method'] == 'session/load' and e['incoming'] == s1 for e in events)
-        assert any(e['method'] == 'session/delete' and e['session'] == s1 for e in events)
-
-
 def test_dify_agent_and_stale_recovery(deployment):
     vendor = deployment[6]
     case = 'dify-agent-stale'
@@ -1172,37 +832,3 @@ def test_multica_issues_and_commands(deployment):
         terminal_conversation(db, bot, runner, f'platform:{bot}:{second}', 'completed')
         assert sum(e['path'] == '/multica/api/chat/sessions' for e in vendor.snapshot()[start2:]) == 1
         assert saved_session(db, runner, bot, key) != s1
-
-
-@pytest.mark.parametrize('mode', ['codex', 'claude'])
-def test_coding_non_streaming(deployment, mode):
-    vendor = deployment[6]
-    case = f'{mode}-non-streaming'
-    _, key, marker = PLUGINS[mode]
-    with protocol_route(deployment, case, mode, {'streaming': False}) as (
-        client,
-        bot,
-        runner,
-        db,
-        _,
-    ):
-        first = send_message(client, bot, 'NON_STREAM_PROBE', sync=False)['accepted_message_id']
-        deadline = time.monotonic() + 30
-        callbacks = []
-        while True:
-            path, data = vendor.callbacks.get(timeout=max(0, deadline - time.monotonic()))
-            if path != '/callback/' + case:
-                continue
-            callbacks.append(data)
-            if data['is_final']:
-                break
-        assert len(callbacks) == 1 and callbacks[0]['is_final'] is True, callbacks
-        reply1 = ''.join(part.get('text', '') for part in callbacks[0]['message'] if part.get('type') == 'Plain')
-        assert marker in reply1, reply1
-        conversation = terminal_conversation(db, bot, runner, f'platform:{bot}:{first}', 'completed')
-        session = saved_session(db, runner, bot, key)
-
-        reply2, ingress2 = chat(client, bot, 'follow-up')
-        assert marker in reply2, reply2
-        assert terminal_conversation(db, bot, runner, ingress2, 'completed') == conversation
-        assert saved_session(db, runner, bot, key) == session

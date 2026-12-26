@@ -81,15 +81,18 @@ Plugins extend LangBot through six component types, scaffolded with
 ## Runner Runtime
 
 The SDK provides Runner component definitions, protocol entities, runtime
-dispatch, run-scoped Host API helpers, and low-level daemon relay primitives
-used by runner/plugin packages that need an outbound user-side runtime process.
-This includes run-scoped pull APIs on `RunnerAPIProxy` (history, events, state,
-run ledger) and `steering_pull` for absorbing follow-up user input into an
-active run when the runner declares `capabilities.steering` in its manifest.
-The SDK does not provide a managed, generic remote Runner product: external
-harness execution policy, process launch details, authentication, workspace
-selection, and provider-specific behavior belong to the runner/plugin package or
-a deployment-owned remote daemon or managed agent platform.
+dispatch and run-scoped Host APIs. Use `RunnerAPIProxy` to read history,
+events, state and the run ledger. Runners declaring `capabilities.steering`
+can receive follow-up input with `steering_pull`.
+
+For external coding agents, migrate to the [lbctl Runtime](https://langbot.app/docs/en/deploy/lbctl).
+The retired Python Runners' `agent_tools.coding_relay`, `daemon`,
+`runtime_support`, `local_inputs` and `local_outputs` modules have been removed.
+The SDK no longer provides SSH tunnel configuration. Existing Runner plugins
+can keep using `AgentRunMCPAccess` with local stdio or HTTP, including gateway
+mode. Replace `location="remote-ssh"` with an explicit HTTP transport and a
+reachable `bridge_public_url` or `gateway_public_url`. Keep credentials scoped
+to the current run.
 
 Runner delivery remains backward compatible: `steering_pull()` consumes inputs
 by default; `claim=True` opts into leased delivery and requires `steering_ack()`.

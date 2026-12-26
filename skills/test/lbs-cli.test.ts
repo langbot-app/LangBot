@@ -1,5 +1,5 @@
-import { checkRuntimeCallbacks } from "../scripts/e2e/lib/lbctl-target.mjs";
 import { toolsPython } from "../src/python-tools.mjs";
+import { lbctlTarget, checkRuntimeAvailability, checkRuntimeCallbacks } from "../scripts/e2e/lib/lbctl-target.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
@@ -4262,50 +4262,6 @@ test("Runner QA Debug Chat setup automation removes manual readiness", () => {
   );
 });
 
-test("ACP Runner Debug Chat case setups the ACP pipeline env", () => {
-  const result = capture(() =>
-    commandTestRun(
-      ctx([
-        "test",
-        "run",
-        "acp-agent-runner-debug-chat",
-        "--dry-run",
-        "--json",
-      ]),
-    ),
-  );
-  assert.equal(result.code, 0);
-  const run = JSON.parse(result.output);
-  assert.deepEqual(
-    run.setup_automation.map((item: { entry: string }) => item.entry),
-    ["node:scripts/e2e/ensure-acp-agent-runner-pipeline.mjs --write-env"],
-  );
-  assert.ok(
-    run.automation.env_aliases.some(
-      (alias: { target: string; source: string }) =>
-        alias.target === "LANGBOT_E2E_PIPELINE_URL" &&
-        alias.source === "LANGBOT_ACP_RUNNER_PIPELINE_URL",
-    ),
-  );
-
-  const planResult = capture(() =>
-    commandTestPlan(
-      ctx(["test", "plan", "acp-agent-runner-debug-chat", "--json"]),
-    ),
-  );
-  assert.equal(planResult.code, 0);
-  const plan = JSON.parse(planResult.output);
-  assert.deepEqual(plan.setup_provides_env, [
-    "LANGBOT_ACP_RUNNER_PIPELINE_URL",
-    "LANGBOT_ACP_RUNNER_PIPELINE_NAME",
-  ]);
-  assert.ok(
-    !plan.preconditions.some((item: string) =>
-      item.includes("pipeline AI runner"),
-    ),
-  );
-});
-
 test("Debug Chat history follows the active browser tab", async () => {
   assert.equal(await debugChatSessionQuery({ evaluate: async () => "tab-A" }), "?session_id=tab-A");
   assert.equal(await debugChatSessionQuery({ evaluate: async () => null }), "");
@@ -4382,6 +4338,23 @@ test("lbctl Runtime cases require a dedicated Chat and exact Runner ID", () => {
       assert.equal(plan.automation_readiness.missing.filter((key: string) => key === target).length, 1);
     });
   }
+});
+
+test("lbctl release preflight checks the exact online Runner", () => {
+  const runner = "runtime:qa.laptop/claude-code";
+  const config = { LANGBOT_LBCTL_RUNNER_ID: runner, LANGBOT_LBCTL_PIPELINE_URL: "https://qa.example.test/home/pipelines?id=demo" };
+  const target = lbctlTarget(config);
+  assert.equal(target.expected_runner_id, runner);
+  assert.equal(checkRuntimeAvailability(target, { status: 200, options: [runner] }).status, "pass");
+  for (const other of ["runtime:other/claude-code", "runtime:qa.laptop/codex", "plugin:qa/runner/default"]) {
+    assert.equal(checkRuntimeAvailability(target, { status: 200, options: [other] }).status, "blocked");
+  }
+  for (const invalid of ["", "runtime:node", "runtime:node/../other", "plugin:qa/runner/default"]) {
+    assert.ok(lbctlTarget({ ...config, LANGBOT_LBCTL_RUNNER_ID: invalid }).reason);
+  }
+  assert.ok(lbctlTarget({ LANGBOT_LBCTL_RUNNER_ID: runner, LANGBOT_PIPELINE_NAME: "other" }).reason);
+  assert.equal(checkRuntimeAvailability(target, {status: 503, options:[runner]}).status, "env_issue");
+  assert.equal(checkRuntimeAvailability(target, {status: 200, code: -1}).status, "env_issue");
 });
 
 test("runtime gateway and CLI changes recommend both lbctl browser cases", () => {

@@ -141,7 +141,6 @@
         "references/workspace-release-testing.md"
       ],
       "cases": [
-        "acp-agent-runner-debug-chat",
         "agent-run-ledger-audit",
         "agent-runner-async-db-readiness",
         "agent-runner-behavior-matrix",
@@ -157,8 +156,6 @@
         "agent-runner-runtime-chaos",
         "bot-event-routing-product-flow",
         "box-mcp-heartbeat-recovery",
-        "claude-code-agent-debug-chat",
-        "codex-agent-debug-chat",
         "dify-agent-debug-chat",
         "langbot-fake-provider-debug-chat-cross-pipeline-isolation",
         "langbot-fake-provider-debug-chat-fault-recovery",
@@ -198,7 +195,6 @@
         "qa-plugin-smoke-live-install",
         "sandbox-skill-authoring-e2e",
         "sandbox-skill-authoring-edit-existing-e2e",
-        "skill-discovery-via-mcp-gateway",
         "webui-login-state",
         "wizard-onebot-agent-runtime",
         "wizard-runner-marketplace-catalog",
@@ -208,36 +204,6 @@
         "workspace-repository-contracts"
       ],
       "case_summaries": [
-        {
-          "id": "acp-agent-runner-debug-chat",
-          "title": "ACP Runner can answer through Debug Chat using real remote Claude",
-          "mode": "agent-browser",
-          "area": "pipeline",
-          "type": "regression",
-          "priority": "p2",
-          "risk": "high",
-          "ci_eligible": false,
-          "tags": [
-            "agent-runner",
-            "acp",
-            "claude",
-            "external-runner",
-            "pipeline"
-          ],
-          "automation": "scripts/e2e/pipeline-debug-chat.mjs",
-          "setup_automation": [
-            "node:scripts/e2e/ensure-acp-agent-runner-pipeline.mjs --write-env"
-          ],
-          "setup_provides_env": [
-            "LANGBOT_ACP_RUNNER_PIPELINE_URL",
-            "LANGBOT_ACP_RUNNER_PIPELINE_NAME"
-          ],
-          "evidence_required": [
-            "ui",
-            "console",
-            "backend_log"
-          ]
-        },
         {
           "id": "agent-run-ledger-audit",
           "title": "Persisted Runner run ledger passes end-to-end invariants",
@@ -601,58 +567,6 @@
             "api_diagnostic",
             "resource_log",
             "filesystem"
-          ]
-        },
-        {
-          "id": "claude-code-agent-debug-chat",
-          "title": "Claude Code Agent can retrieve LangBot history through MCP",
-          "mode": "agent-browser",
-          "area": "pipeline",
-          "type": "regression",
-          "priority": "p2",
-          "risk": "high",
-          "ci_eligible": false,
-          "tags": [
-            "agent-runner",
-            "claude-code",
-            "external-runner",
-            "mcp",
-            "pipeline"
-          ],
-          "automation": "scripts/e2e/pipeline-debug-chat.mjs",
-          "setup_automation": [],
-          "setup_provides_env": [],
-          "evidence_required": [
-            "ui",
-            "screenshot",
-            "console",
-            "backend_log"
-          ]
-        },
-        {
-          "id": "codex-agent-debug-chat",
-          "title": "Codex Agent can retrieve LangBot history through MCP",
-          "mode": "agent-browser",
-          "area": "pipeline",
-          "type": "regression",
-          "priority": "p2",
-          "risk": "high",
-          "ci_eligible": false,
-          "tags": [
-            "agent-runner",
-            "codex",
-            "external-runner",
-            "mcp",
-            "pipeline"
-          ],
-          "automation": "scripts/e2e/pipeline-debug-chat.mjs",
-          "setup_automation": [],
-          "setup_provides_env": [],
-          "evidence_required": [
-            "ui",
-            "screenshot",
-            "console",
-            "backend_log"
           ]
         },
         {
@@ -1835,31 +1749,6 @@
           ]
         },
         {
-          "id": "skill-discovery-via-mcp-gateway",
-          "title": "External harness discovers LangBot skills via langbot_list_assets (all-tool model)",
-          "mode": "agent-browser",
-          "area": "sandbox",
-          "type": "regression",
-          "priority": "p2",
-          "risk": "medium",
-          "ci_eligible": false,
-          "tags": [
-            "skills",
-            "mcp-gateway",
-            "acp-agent-runner",
-            "all-tool-model",
-            "tools"
-          ],
-          "automation": "scripts/e2e/pipeline-debug-chat.mjs",
-          "setup_automation": [],
-          "setup_provides_env": [],
-          "evidence_required": [
-            "ui",
-            "screenshot",
-            "backend_log"
-          ]
-        },
-        {
           "id": "webui-login-state",
           "title": "Configured frontend opens with authenticated LangBot WebUI state",
           "mode": "agent-browser",
@@ -2047,7 +1936,7 @@
         {
           "id": "agent-runner-release-gate",
           "title": "Agent runner externalization release gate",
-          "description": "Release gate for runner externalization: pytest probes, environment preflight, fixture registration, local-agent capability paths, and ACP external harness execution.",
+          "description": "Release gate for runner externalization: pytest probes, environment preflight, fixture registration, local-agent capability paths, and lbctl Runtime execution.",
           "type": "release_gate",
           "priority": "p0",
           "tags": [
@@ -2088,7 +1977,7 @@
             "local-agent-nonstreaming-debug-chat",
             "local-agent-multimodal-debug-chat",
             "local-agent-rag-multimodal-debug-chat",
-            "acp-agent-runner-debug-chat"
+            "lbctl-runtime-debug-chat"
           ]
         },
         {

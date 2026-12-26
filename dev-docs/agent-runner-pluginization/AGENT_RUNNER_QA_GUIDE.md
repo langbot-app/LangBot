@@ -17,7 +17,7 @@ event -> binding -> runner.run(ctx) -> result stream
 - Host 能通过当前 Query entry adapter 进入 event-first `run(event, binding)` 主链路。
 - Runner 来自插件 registry，而不是旧内置 runner 分支。
 - `local-agent` 能消费 Host 模型、工具、知识库、history、state、sandbox 文件等基础设施。
-- 外部 harness runner（ACP / Claude Code / Codex 等直接 runner 插件）能消费 event-first context，并把外部 session 指针写回 host-owned state。
+- 编程助手通过 lbctl 接入 Core，验证本轮授权、会话隔离和结果投递。
 - 错误、权限裁剪、无输出、timeout 等路径不会破坏主聊天流程。
 
 本指南不验证：
@@ -161,28 +161,15 @@ Rerank、remove-think、文件输入等场景只在本次改动直接涉及时�
 
 ## 7. Code-agent Harness Smoke
 
-这些测试用于验证 ACP、Claude Code、Codex 这类自管 runtime 能走同一条 Host 协议路径。若目标 harness 没有 CLI/daemon、登录态、代理配置或远端 workspace，标记 BLOCKED，不要伪造 PASS。
+### 7.1 lbctl 外部运行时
 
-Smoke 前应优先保留一层轻量单测或 fixture 测试：session 创建/复用、消息发送、结果解析、`run_id` 注入和 LangBot MCP gateway 必须有稳定测试覆盖。WebUI smoke 证明真实链路可用，但不能替代转换层和错误映射测试。
+1. 使用配套的 Core 和 lbctl。按[运行时验证步骤](../architecture/lbctl-runtime.md#verification)运行协议、授权、附件和知识库测试。
+2. 在专用执行机核对 ACP 程序和启动参数。使用测试工作区的 `runtime.operate` 凭据连接，在 Agent 或聊天流水线中选择在线的运行器。
+3. 发送两轮消息，核对原始回复和会话复用。在另一个工作区检查该运行器不可见。
+4. 用 `lbctl run resources list` 核对授权。验证越权读取被拒绝，文件上传后只在显式回复时投递，重复回复被拒绝。
+5. 确认同一会话按顺序执行，其他会话仍可并行。覆盖排队取消、截止时间和断连后的凭据失效。
 
-### 7.1 外部 harness runner
-
-步骤：
-
-1. 确认目标 harness（例如 ACP daemon、Claude Code 或 Codex）在对应机器上可执行且已登录。
-2. 绑定目标 runner，例如 `plugin:langbot-team/ACPRunner/default`、`plugin:langbot-team/ClaudeCodeAgent/default` 或 `plugin:langbot-team/CodexAgent/default`。
-3. 配置 runner 必要字段，例如 remote target、workspace、provider、startup timeout、reuse session 等。
-4. 在 Debug Chat 执行一次确定性真实 smoke。
-5. 检查 LangBot MCP gateway、`run_id` 回填和 host-owned state。
-
-通过条件：
-
-- WebUI 可见回复包含预期 sentinel。
-- 发送给 harness 的消息包含当前 LangBot `run_id` 和可访问资源摘要。
-- Harness 通过 gateway 调用 `langbot_history_page`、`langbot_retrieve_knowledge` 或 `langbot_call_tool` 时必须携带正确 `run_id`；错误 run id 被拒绝。
-- `external.session_id` 写入 host-owned state。
-- 外部 harness 错误、timeout、empty output 都转成受控 `run.failed`。
-- resume 到同一 external session 时，全局锁边界符合 PROTOCOL_V1 §13。
+区分真实客户端、模型服务和协议模拟器。缺少程序、工作区或授权时记录阻塞项。
 
 ### 7.2 API 型外部 runner
 

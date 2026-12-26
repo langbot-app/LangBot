@@ -1,13 +1,13 @@
 # Can I use Claude Code or Codex inside chat apps?
 
-> Yes. Official Claude Code, Codex, and ACP runner plugins in the Marketplace let you connect coding agents to WeChat, Lark, DingTalk, Telegram, and other chat apps for remote collaboration.
+> Connect Claude Code, Codex or OpenCode to a chat app through lbctl.
 
-Yes. The LangBot Plugin Marketplace provides official **Claude Code**, **Codex**, and **ACP** runner plugins so you can bring terminal coding agents into your chat apps.
+Yes. Connect lbctl on a trusted machine. Core manages messages and grants. The connected machine launches the coding agent.
 
 ## How to Use Coding Agents in Chat Apps
-- **Install the runner plugin**: Install the `Claude Code` or `Codex` runner from the Marketplace and select it in your Chat runner settings (the corresponding `claude` / `codex` CLI must be installed and configured in the environment where the plugin runs).
-- **Private desktop threads & session resume**: On a dedicated personal self-hosted machine, the Codex Agent runner supports private desktop mode, letting you search threads with `/sessions` and resume local project sessions with `/resume 1` (make sure to enable a private-chat allowlist).
-- **File delivery**: With matching SDK and Core versions, files generated in the sandbox or working directory can be sent back directly to the chat window.
+1. Set up the coding agent and its ACP program. Use `codex-acp` for Codex or `claude-agent-acp` for Claude Code. Review the local executable before approving it.
+2. Select the online Runner in your Agent or Chat pipeline, for example `runtime:desk/codex` or `runtime:desk/claude-code`. Verify permissions and session reuse in a test conversation.
+3. Restrict chat access to trusted users. With file replies authorized, the agent can upload a file with `lbctl run output upload` and send it with `lbctl run reply files`.
 
 ## Related Docs
 - Chat & Runners Overview

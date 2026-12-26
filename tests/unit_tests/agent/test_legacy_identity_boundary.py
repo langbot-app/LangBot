@@ -66,7 +66,7 @@ async def test_event_first_context_exposes_reset_stable_entry_session_identity(m
     mock_query.session.launcher_id = 'session-008'
     event = AgentEventEnvelope.model_validate_json(QueryEntryAdapter.query_to_event(mock_query).model_dump_json())
 
-    context, _ = await build(event, 'ACPAgentRunner', 'sender')
+    context, _ = await build(event, 'RunnerDemo', 'sender')
 
     assert context['conversation']['conversation_id'] == 'conv-uuid-123'
     assert context['conversation']['session_id'] == 'person_session-008'
@@ -81,7 +81,7 @@ async def test_entry_session_identity_falls_back_to_query_launcher(mock_query):
     mock_query.session.launcher_id = None
     event = AgentEventEnvelope.model_validate_json(QueryEntryAdapter.query_to_event(mock_query).model_dump_json())
 
-    context, _ = await build(event, 'ACPAgentRunner', 'sender')
+    context, _ = await build(event, 'RunnerDemo', 'sender')
 
     assert context['conversation']['session_id'] == 'groupmember_9_event-007_sender-123'
 

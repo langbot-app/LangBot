@@ -56,27 +56,6 @@
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/RunnerDemo"
   },
   {
-    "id": "langbot-team/ACPAgentRunner",
-    "version": "0.1.24",
-    "category": "Runner",
-    "path": "Runner/acp-agent-runner",
-    "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/acp-agent-runner"
-  },
-  {
-    "id": "langbot-team/ClaudeCodeAgent",
-    "version": "0.1.17",
-    "category": "Runner",
-    "path": "Runner/claude-code-agent",
-    "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/claude-code-agent"
-  },
-  {
-    "id": "langbot-team/CodexAgent",
-    "version": "0.1.25",
-    "category": "Runner",
-    "path": "Runner/codex-agent",
-    "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/codex-agent"
-  },
-  {
     "id": "langbot-team/CozeAgent",
     "version": "0.2.8",
     "category": "Runner",

@@ -245,7 +245,7 @@ def classify(paths):
                 'tests/e2e/test_lbctl_knowledge.py',
                 'tests/e2e/test_runtime_file_delivery.py',
                 'tests/e2e/utils/file_acp_peer.py',
-                'tests/e2e/utils/codex_order_app_server.py',
+                'tests/e2e/utils/order_workbooks.py',
                 'tests/unit_tests/agent/test_harness_release.py',
             ):
                 lanes |= {'permissions', 'persistence', 'frontend', 'box'}

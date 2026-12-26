@@ -145,6 +145,33 @@ def read_json_line(
     )
 
 
+def test_installed_runner_api_keeps_mcp_without_retired_coding_modules(
+    installed_wheel: InstalledWheel,
+) -> None:
+    result = subprocess.run(
+        [
+            str(installed_wheel.python),
+            "-I",
+            "-c",
+            """
+from importlib.util import find_spec
+from langbot_plugin.api.agent_tools import (
+    AgentMCPServerConfig, AgentRunMCPAccess, AgentRunMCPBridge,
+    LANGBOT_AGENT_MCP_SERVER_NAME, merge_mcp_server_config,
+    AgentRunExternalTools, async_asset_gateway, remote_outputs, steering,
+)
+for module in ("coding_relay", "daemon", "local_inputs", "local_outputs", "runtime_support"):
+    assert find_spec("langbot_plugin.api.agent_tools." + module) is None, module
+""",
+        ],
+        cwd=installed_wheel.root,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+
+
 def test_installed_wheel_exposes_cli_and_packaged_templates(
     installed_wheel: InstalledWheel,
 ) -> None:

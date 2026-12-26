@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { env } from "node:process";
+import { checkRuntimeAvailability, lbctlTarget } from "./lib/lbctl-target.mjs";
 import {
   createBrowser,
   ensureBrowserWorkspace,
@@ -75,6 +76,7 @@ const requireVision = boolFromEnv(env.LANGBOT_PREFLIGHT_REQUIRE_VISION, true);
 const diagnosticPath = resolve(paths.evidenceDir, "api-diagnostic.json");
 const startedAt = new Date();
 
+const runtime = lbctlTarget(env);
 const targets = [
   {
     id: "local-agent",
@@ -83,22 +85,8 @@ const targets = [
     pipeline_name: firstEnv("LANGBOT_LOCAL_AGENT_PIPELINE_NAME"),
     require_func_call_model: true,
     require_vision_model: requireVision,
-    require_langbot_mcp: false,
   },
-  {
-    id: "acp-agent-runner",
-    expected_runner_id: "plugin:langbot-team/ACPRunner/default",
-    pipeline_url: firstEnv(
-      "LANGBOT_ACP_RUNNER_PIPELINE_URL",
-      "LANGBOT_RUNNER_PIPELINE_URL",
-    ),
-    pipeline_name: firstEnv(
-      "LANGBOT_ACP_RUNNER_PIPELINE_NAME",
-      "LANGBOT_RUNNER_PIPELINE_NAME",
-    ),
-    require_func_call_model: false,
-    require_vision_model: false,
-  },
+  runtime,
 ];
 
 let browser;
@@ -134,6 +122,12 @@ const result = {
 };
 
 async function run() {
+  if (runtime.reason) {
+    result.status = "blocked";
+    result.reason = runtime.reason;
+    result.evidence_collected = [];
+    return;
+  }
   if (!backendUrl || !frontendUrl) {
     result.status = "env_issue";
     result.reason =
@@ -287,7 +281,6 @@ async function run() {
         .filter(Boolean);
       const requiredPlugins = [
         "langbot-team/LocalAgent",
-        "langbot-team/ACPRunner",
         "qa/plugin-smoke",
       ];
       const pluginPresence = Object.fromEntries(
@@ -346,6 +339,11 @@ async function run() {
       );
       const modelById = new Map(models.map((model) => [model.uuid, model]));
 
+      const metadata = await getJson("/api/v1/pipelines/_/metadata");
+      const options = metadata.json.data?.configs
+        ?.find((tab) => tab.name === "ai")?.stages
+        ?.find((stage) => stage.name === "runner")?.config
+        ?.find((field) => field.name === "id")?.options;
       const pipelineList = await getJson("/api/v1/pipelines");
       const pipelines = pipelineList.json.data?.pipelines || [];
       addCheck(
@@ -550,6 +548,11 @@ async function run() {
         warnings,
         checks,
         resolved_pipelines: resolvedPipelines,
+        runtime_metadata: {
+          status: metadata.status,
+          code: metadata.json.code,
+          options: Array.isArray(options) ? options.map((option) => option.name) : null,
+        },
         tools: {
           required: ["qa_plugin_echo"],
           optional_before_register: ["qa_mcp_echo"],
@@ -563,6 +566,13 @@ async function run() {
     { backendUrl, targets, testModels },
   );
 
+  if (diagnostic.authenticated) {
+    const available = checkRuntimeAvailability(runtime, diagnostic.runtime_metadata);
+    delete diagnostic.runtime_metadata;
+    diagnostic.checks.push(available);
+    if (available.status === "blocked") diagnostic.blockers.push(available);
+    if (available.status === "env_issue") diagnostic.env_issues.push(available);
+  }
   diagnostic.blockers = (diagnostic.blockers || []).map((item) => ({
     ...item,
     reason: redactMessage(item.reason || ""),
@@ -589,7 +599,7 @@ async function run() {
   } else {
     result.status = "pass";
     result.reason =
-      "Release gate preflight passed: auth, plugin runtime, required pipelines, runner ids, tools, and local-agent model checks are ready.";
+      "Release gate preflight passed: auth, plugin runtime, lbctl Runtime, required pipelines, runner ids, tools, and local-agent model checks are ready.";
   }
   result.check_count = Array.isArray(diagnostic.checks)
     ? diagnostic.checks.length

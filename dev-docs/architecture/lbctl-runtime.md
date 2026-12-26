@@ -47,7 +47,7 @@ The public key file contains the Base64 encoding of the 32 raw public bytes. Ver
 | gemini | `gemini --acp` | Gemini CLI |
 | kimi | `kimi acp` | Kimi CLI |
 
-The existing Python Runners, their bindings, and the SDK transports stay available during migration. Start a parallel test Agent on an approved node. Verify permissions, file replies, knowledge access and follow-up prompts before switching bindings. Sessions and SSH settings do not migrate automatically. Keep the existing binding available for rollback. Removing the plugins is a separate follow-up.
+The Python Codex, Claude Code and ACP Runners and their private SDK transport have been removed. Core does not alias old plugin IDs to runtime IDs. See the [migration table](../../docs/en/deploy/lbctl.mdx#migrate-from-the-retired-python-runners) for executable names and target IDs. Before upgrading, back up the old configuration and test a parallel Agent on an approved node. Review grants, MCP servers and working-directory assumptions. Check file replies, versioned knowledge access and follow-up prompts before changing message bindings. Old bindings, vendor session IDs and SSH settings do not migrate automatically. Restore the matching plugin and SDK versions together if rolling back.
 
 ## Run operations
 

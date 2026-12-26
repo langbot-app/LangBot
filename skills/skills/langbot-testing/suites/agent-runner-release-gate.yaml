@@ -1,6 +1,6 @@
 id: agent-runner-release-gate
 title: "Agent runner externalization release gate"
-description: "Release gate for runner externalization: pytest probes, environment preflight, fixture registration, local-agent capability paths, and ACP external harness execution."
+description: "Release gate for runner externalization: pytest probes, environment preflight, fixture registration, local-agent capability paths, and lbctl Runtime execution."
 type: release_gate
 priority: p0
 tags:
@@ -40,4 +40,4 @@ cases:
   - local-agent-nonstreaming-debug-chat
   - local-agent-multimodal-debug-chat
   - local-agent-rag-multimodal-debug-chat
-  - acp-agent-runner-debug-chat
+  - lbctl-runtime-debug-chat

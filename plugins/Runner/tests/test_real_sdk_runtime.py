@@ -16,19 +16,11 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-CODING_PLUGINS = {"acp-agent-runner", "claude-code-agent", "codex-agent"}
 PLUGINS = {
-    "acp-agent-runner": "ACPAgentRunner",  # Published identity survives the Runner component-kind rename.
-    "claude-code-agent": "ClaudeCodeAgent",
-    "codex-agent": "CodexAgent",
     "dify-agent": "DifyAgent",
     "multica-agent": "MulticaAgent",
     "n8n-agent": "N8nAgent",
 }
-
-
-def plugin_python(plugin):
-    return os.environ.get("CODING_RUNNER_TEST_PYTHON", sys.executable) if plugin in CODING_PLUGINS else sys.executable
 
 
 @pytest.fixture(scope="module", params=sorted(PLUGINS))
@@ -44,7 +36,7 @@ def runtime_evidence(request, tmp_path_factory):
             env.pop(key)
     env["NO_PROXY"] = "127.0.0.1,localhost"
     result = subprocess.run(
-        [plugin_python(plugin), str(ROOT / "tests/fixtures/real_sdk_runtime_probe.py"), str(destination)],
+        [sys.executable, str(ROOT / "tests/fixtures/real_sdk_runtime_probe.py"), str(destination)],
         cwd=ROOT / plugin,
         env=env,
         text=True,
@@ -106,7 +98,7 @@ for line in Path("requirements.txt").read_text().splitlines():
     assert version in requirement.specifier, f"{requirement.name}=={version} violates {line}"
 """
     result = subprocess.run(
-        [plugin_python(plugin), "-c", code],
+        [sys.executable, "-c", code],
         cwd=ROOT / plugin,
         text=True,
         capture_output=True,

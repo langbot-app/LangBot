@@ -1,15 +1,15 @@
 ---
 title: "能在微信、飞书、Telegram 里用 Claude Code / Codex 吗？"
-description: "可以。通过插件市场的 Claude Code、Codex、ACP 官方运行器插件，你可以把编程助手接入微信、飞书、钉钉、Telegram 等聊天软件远程协作。"
+description: "通过 lbctl 将执行机上的 Claude Code、Codex 或 OpenCode 接入聊天应用。"
 ---
 
-可以。LangBot 插件市场提供了 **Claude Code**、**Codex** 和 **ACP** 等官方运行器（Runner）插件，可以把终端里的编程助手接到聊天软件里使用。
+可以。请先在可信执行机上[连接 lbctl](/zh/deploy/lbctl)。Core 管理消息和授权，执行机启动编程助手。
 
 ## 如何在聊天软件里用编程助手
 
-- **安装运行器插件**：在插件市场安装 `Claude Code` 或 `Codex` 运行器，并在聊天的运行器设置中选用它（需在运行插件的环境中已安装并配置好对应的 `claude` / `codex` 命令行工具）。
-- **桌面私聊与会话恢复**：在个人独享的自部署机器上，Codex Agent 运行器支持开启桌面私聊模式，用 `/sessions` 搜索、`/resume 1` 恢复本机项目会话（请务必配合私聊白名单使用）。
-- **文件回传**：在配套版本下，支持将沙箱或工作目录中生成的结果文件直接回传到聊天窗口。
+1. 安装已配置好的编程助手及对应的 ACP 程序。Codex 使用 `codex-acp`，Claude Code 使用 `claude-agent-acp`。在本机授权要运行的程序。
+2. 在 Agent 或聊天流水线中选择在线的运行器，例如 `runtime:desk/codex` 或 `runtime:desk/claude-code`。先在测试对话里验证权限和会话复用。
+3. 仅向可信用户开放消息入口。授予文件回复权限后，助手可用 `lbctl run output upload` 上传本轮文件，再用 `lbctl run reply files` 发送。
 
 ## 相关文档
 

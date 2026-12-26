@@ -79,7 +79,7 @@ class SuggestTests(unittest.TestCase):
             knowledge,
             files,
             'tests/e2e/utils/file_acp_peer.py',
-            'tests/e2e/utils/codex_order_app_server.py',
+            'tests/e2e/utils/order_workbooks.py',
             release,
             'scripts/build/sign_runtime_harnesses.py',
             'src/langbot/pkg/entity/runtime_harness.py',

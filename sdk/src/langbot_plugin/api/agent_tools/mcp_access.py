@@ -10,11 +10,7 @@ from langbot_plugin.api.agent_tools.asset_gateway import (
 )
 from langbot_plugin.api.agent_tools.mcp_bridge import AgentRunMCPBridge
 from langbot_plugin.api.agent_tools.external_tools import AgentRunExternalTools
-from langbot_plugin.api.agent_tools.mcp_config import (
-    AgentMCPReverseTunnel,
-    AgentMCPServerConfig,
-    reverse_tunnel_for_mcp_server,
-)
+from langbot_plugin.api.agent_tools.mcp_config import AgentMCPServerConfig
 from langbot_plugin.api.entities.builtin.runner.context import RunnerContext
 from langbot_plugin.api.proxies.runner import RunnerAPIProxy
 
@@ -60,7 +56,6 @@ class AgentRunMCPAccess:
         self.tools = tools
         self._handle: AgentRunMCPBridge | AgentAssetGatewayRegistration | None = None
         self._server_config: AgentMCPServerConfig | None = None
-        self._reverse_tunnel: AgentMCPReverseTunnel | None = None
 
     @property
     def handle(self) -> AgentRunMCPBridge | AgentAssetGatewayRegistration | None:
@@ -70,13 +65,14 @@ class AgentRunMCPAccess:
     def server_config(self) -> AgentMCPServerConfig | None:
         return self._server_config
 
-    @property
-    def reverse_tunnel(self) -> AgentMCPReverseTunnel | None:
-        return self._reverse_tunnel
-
     def start(self) -> None:
         if not self.enabled or self._server_config is not None:
             return
+
+        if self.location == "remote-ssh":
+            raise ValueError(
+                "The remote-ssh Runner transport was removed. Use an explicit HTTP endpoint."
+            )
 
         if self.mode == "gateway":
             gateway = get_default_agent_asset_gateway(
@@ -90,17 +86,19 @@ class AgentRunMCPAccess:
                 ttl_seconds=self.gateway_token_ttl,
                 tools=self.tools,
             )
-            external_public_url = self.gateway_public_url
-            public_url = external_public_url
-            if not public_url and self.location == "remote-ssh":
-                public_url = registration.http_mcp_endpoint
             self._handle = registration
-            self._server_config = registration.mcp_server(
-                public_url=public_url or None,
-            )
-            self._reverse_tunnel = self._remote_reverse_tunnel(external_public_url)
+            try:
+                self._server_config = registration.mcp_server(
+                    public_url=self.gateway_public_url or None,
+                )
+            except BaseException:
+                self.stop()
+                raise
             return
 
+        transport = "stdio" if self.transport == "auto" else self.transport
+        if transport not in {"stdio", "http"}:
+            raise ValueError("MCP transport must be auto, stdio, or http")
         bridge = (
             AgentRunMCPBridge(
                 self.tools,
@@ -118,38 +116,22 @@ class AgentRunMCPAccess:
             )
         )
         bridge.start()
-
-        transport = self.transport
-        if transport == "auto":
-            transport = "http" if self.location == "remote-ssh" else "stdio"
-        if transport not in {"stdio", "http"}:
-            raise ValueError("MCP transport must be auto, stdio, or http")
-
-        external_public_url = self.bridge_public_url
-        public_url = external_public_url
-        if not public_url and self.location == "remote-ssh" and transport == "http":
-            public_url = bridge.http_mcp_endpoint
         self._handle = bridge
-        self._server_config = bridge.mcp_server(
-            transport=transport,
-            public_url=public_url or None,
-        )
-        self._reverse_tunnel = self._remote_reverse_tunnel(external_public_url)
+        try:
+            self._server_config = bridge.mcp_server(
+                transport=transport,
+                public_url=self.bridge_public_url or None,
+            )
+        except BaseException:
+            self.stop()
+            raise
 
     def stop(self) -> None:
         handle = self._handle
         self._handle = None
         self._server_config = None
-        self._reverse_tunnel = None
         if handle is not None:
             handle.stop()
-
-    def _remote_reverse_tunnel(self, public_url: str) -> AgentMCPReverseTunnel | None:
-        if self.location != "remote-ssh" or public_url:
-            return None
-        if self._server_config is None or self._server_config.transport != "http":
-            return None
-        return reverse_tunnel_for_mcp_server(self._server_config)
 
     def __enter__(self) -> "AgentRunMCPAccess":
         self.start()

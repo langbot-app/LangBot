@@ -3,38 +3,161 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import email.parser
+import email.policy
 import hashlib
+import http.server
 import json
 import os
 import re
-import shutil
-import sqlite3
 import subprocess
+import sqlite3
+import uuid
+import shutil
 import sys
 import threading
 import time
-import uuid
+from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
+from xml.etree import ElementTree
+from zipfile import ZipFile
 
 import pytest
 
-from tests.e2e.test_codex_video_delivery import (
-    VIDEO_BYTES,
-    _assert_workbook,
-    _create_runner_bot,
-    _data,
-    _peak_rss,
-    _tree_peaks,
-    _wait,
-    _webhook_payload,
-    feishu,  # noqa: F401
-)
 from tests.e2e.utils.runner_runtime import init_and_auth, wait_for_runner
 
-pytestmark = [
-    pytest.mark.e2e,
-    pytest.mark.skipif(not os.environ.get('LANGBOT_TEST_LBCTL'), reason='requires the paired lbctl binary'),
-]
+pytestmark = pytest.mark.e2e
+
+VIDEO_BYTES = 60 * 1024 * 1024 + 11
+
+
+class _Feishu:
+    """Just enough of the open platform, over real HTTP."""
+
+    def __init__(self):
+        self.block = bytes(range(256)) * 4096
+        self.resource_requests: list[str] = []
+        self.sent: list[dict] = []
+        self.fail = False
+        self.workbooks = {}
+        self.uploads = {}
+        self.file_replies = []
+        self.reject_replies = set()
+        outer = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = 'HTTP/1.1'
+
+            def log_message(self, *args):
+                pass
+
+            def _json(self, payload, status=200):
+                body = json.dumps(payload).encode()
+                self.send_response(status)
+                self.send_header('Content-Type', 'application/json; charset=utf-8')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):
+                if '/resources/' in self.path:
+                    outer.resource_requests.append(self.path)
+                    if self.headers.get('Authorization') != 'Bearer t-qa':
+                        return self._json({'code': 99991663, 'msg': 'token'}, 400)
+                    if outer.fail:
+                        return self._json({'code': 234037, 'msg': 'too large'}, 400)
+                    if self.path in outer.workbooks:
+                        content = outer.workbooks[self.path]
+                        self.send_response(200)
+                        self.send_header('Content-Type', 'application/octet-stream')
+                        self.send_header('Content-Length', str(len(content)))
+                        self.end_headers()
+                        self.wfile.write(content)
+                        return
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'video/mp4')
+                    self.send_header('Content-Disposition', 'attachment')
+                    self.send_header('Content-Length', str(VIDEO_BYTES))
+                    self.end_headers()
+                    for chunk in outer.chunks():
+                        self.wfile.write(chunk)
+                    return
+                if self.path.startswith('/open-apis/bot/v3/info'):
+                    return self._json({'code': 0, 'msg': 'ok', 'bot': {'open_id': 'ou_bot'}})
+                match = re.match(r'/open-apis/im/v1/messages/(om_\w+)', self.path)
+                if match:
+                    item = {
+                        'message_id': match[1],
+                        'msg_type': 'media',
+                        'create_time': '1700000000000',
+                        'chat_id': 'oc_1',
+                        'body': {'content': json.dumps(outer.video())},
+                    }
+                    return self._json({'code': 0, 'msg': 'ok', 'data': {'items': [item]}})
+                return self._json({'code': 0, 'msg': 'ok', 'data': {}})
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers.get('Content-Length') or 0))
+                if 'tenant_access_token' in self.path or 'app_access_token' in self.path:
+                    return self._json(
+                        {
+                            'code': 0,
+                            'msg': 'ok',
+                            'tenant_access_token': 't-qa',
+                            'app_access_token': 'a-qa',
+                            'expire': 7200,
+                        }
+                    )
+                if self.path.split('?', 1)[0] == '/open-apis/im/v1/files':
+                    head = f'Content-Type: {self.headers["Content-Type"]}\r\n\r\n'.encode()
+                    upload = email.parser.BytesParser(policy=email.policy.default).parsebytes(head + body)
+                    fields = {
+                        part.get_param('name', header='content-disposition'): part.get_payload(decode=True)
+                        for part in upload.iter_parts()
+                    }
+                    key = 'file_' + hashlib.sha256(fields['file']).hexdigest()
+                    outer.uploads[key] = (fields['file_name'].decode(), fields['file'])
+                    return self._json({'code': 0, 'msg': 'ok', 'data': {'file_key': key}})
+                if '/reply' in self.path or self.path.startswith('/open-apis/im/v1/messages'):
+                    item = json.loads(body)
+                    if item.get('msg_type') == 'file':
+                        target = self.path.split('/')[-2] if '/reply' in self.path else item['receive_id']
+                        key = json.loads(item['content'])['file_key']
+                        outer.file_replies.append((target, key))
+                        if target in outer.reject_replies:
+                            return self._json({'code': 230001, 'msg': f'QA channel refused delivery to {target}'}, 400)
+                    outer.sent.append(item)
+                self._json({'code': 0, 'msg': 'ok', 'data': {'message_id': 'om_sent'}})
+
+        self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f'http://127.0.0.1:{self.server.server_port}'
+
+    @staticmethod
+    def video():
+        return {'file_key': 'file_v3_qa', 'image_key': 'img_v3_qa', 'file_name': 'clip.mp4', 'duration': 136000}
+
+    def chunks(self):
+        left = VIDEO_BYTES
+        while left:
+            chunk = self.block[: min(left, len(self.block))]
+            left -= len(chunk)
+            yield chunk
+
+    def digest(self):
+        digest = hashlib.sha256()
+        for chunk in self.chunks():
+            digest.update(chunk)
+        return digest.hexdigest()
+
+
+@pytest.fixture(scope='module')
+def feishu():
+    platform = _Feishu()
+    yield platform
+    platform.server.shutdown()
+    platform.server.server_close()
 
 
 def _expected_failures(directory, case, started, reason, *patterns):
@@ -52,9 +175,85 @@ def _expected_failures(directory, case, started, reason, *patterns):
             print(json.dumps(record), file=log)
 
 
+def _data(response):
+    body = response.json()
+    assert body['code'] == 0, body
+    return body['data']
+
+
+def _peak_rss(pid):
+    status = Path(f'/proc/{pid}/status').read_text()
+    for line in status.splitlines():
+        if line.startswith('VmHWM'):
+            return int(line.split()[1]) * 1024
+    if re.search(r'^State:\s+[ZXx]\b', status, re.MULTILINE):
+        raise ProcessLookupError(f'Process {pid} exited during RSS sampling')
+    raise AssertionError(f'VmHWM is unavailable for process {pid}')
+
+
+def _tree(pid):
+    yield pid
+    for task in Path(f'/proc/{pid}/task').glob('*/children'):
+        for child in task.read_text().split():
+            yield from _tree(int(child))
+
+
+def _tree_peaks(pid):
+    # Short-lived commands can exit between reading children and status.
+    # Retry the whole snapshot so no partial measurement can pass the gate.
+    for attempt in range(11):
+        try:
+            return {child: _peak_rss(child) for child in _tree(pid)}
+        except (FileNotFoundError, ProcessLookupError):
+            if attempt == 10:
+                raise
+            time.sleep(0.1)
+
+
+@pytest.mark.parametrize('condition', ['exiting', 'gone', 'persistent', 'live'])
+def test_video_memory_snapshot_requires_a_complete_tree(tmp_path, monkeypatch, condition):
+    root = tmp_path / 'proc' / '1'
+    children = root / 'task' / '1' / 'children'
+    children.parent.mkdir(parents=True)
+    children.write_text('2')
+    (root / 'status').write_text('VmHWM:\t42 kB\n')
+    if condition != 'gone':
+        (tmp_path / 'proc' / '2').mkdir()
+        state = 'S (sleeping)' if condition == 'live' else 'Z (zombie)'
+        (tmp_path / 'proc' / '2' / 'status').write_text(f'State:\t{state}\n')
+    monkeypatch.setattr(sys.modules[__name__], 'Path', lambda path: tmp_path / path.lstrip('/'))
+
+    def on_retry(_delay):
+        if condition != 'persistent':
+            children.write_text('')
+
+    monkeypatch.setattr(sys.modules[__name__], 'time', SimpleNamespace(sleep=on_retry))
+    if condition == 'live':
+        with pytest.raises(AssertionError, match='VmHWM'):
+            _tree_peaks(1)
+    elif condition == 'persistent':
+        with pytest.raises(ProcessLookupError):
+            _tree_peaks(1)
+    else:
+        assert _tree_peaks(1) == {1: 42 * 1024}
+        assert not children.read_text()
+
+
+def _wait(predicate, timeout=90):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        value = predicate()
+        if value:
+            return value
+        time.sleep(0.2)
+    raise AssertionError('timed out')
+
+
 @pytest.fixture
 def runtime_node(runner_client, runner_e2e_tmpdir, request):
     binary = os.environ.get('LANGBOT_TEST_LBCTL')
+    if not binary:
+        pytest.skip('requires a paired lbctl binary')
     root = runner_e2e_tmpdir / uuid.uuid4().hex
     workspace = root / 'workspace'
     workspace.mkdir(parents=True)
@@ -69,7 +268,7 @@ def runtime_node(runner_client, runner_e2e_tmpdir, request):
     source = Path(__file__).parent / 'utils'
     peer.write_text(f'#!{sys.executable}\n' + (source / 'file_acp_peer.py').read_text())
     peer.chmod(0o700)
-    shutil.copyfile(source / 'codex_order_app_server.py', root / 'codex_order_app_server.py')
+    shutil.copyfile(source / 'order_workbooks.py', root / 'order_workbooks.py')
     policy = root / 'policy.json'
     policy.write_text(json.dumps({'root': str(workspace), 'executables': {command: str(peer)}}))
     env = {**os.environ, 'LBCTL_NO_UPDATE_CHECK': '1', 'LANGBOT_TELEMETRY': '0'}
@@ -113,6 +312,88 @@ def runtime_node(runner_client, runner_e2e_tmpdir, request):
                 proc.wait()
 
 
+def _create_runner_bot(client, headers, runner_config, feishu, adapter, target, name, *, runner_id):
+    if target == 'pipeline':
+        uuid = _data(client.post('/api/v1/pipelines', headers=headers, json={'name': f'{name} {adapter}'}))['uuid']
+        config = _data(client.get(f'/api/v1/pipelines/{uuid}', headers=headers))['pipeline']['config']
+        config['ai']['runner'] = {'id': runner_id, 'expire-time': 0}
+        config['ai']['runner_config'] = {runner_id: runner_config}
+        _data(client.put(f'/api/v1/pipelines/{uuid}', headers=headers, json={'config': config}))
+    else:
+        uuid = _data(
+            client.post(
+                '/api/v1/agents',
+                headers=headers,
+                json={
+                    'kind': 'agent',
+                    'name': name,
+                    'supported_event_patterns': ['message.*'],
+                    'config': {'runner': {'id': runner_id}, 'runner_config': {runner_id: runner_config}},
+                },
+            )
+        )['uuid']
+    bot = _data(
+        client.post(
+            '/api/v1/platform/bots',
+            headers=headers,
+            json={
+                'adapter': adapter,
+                'name': f'{name} {adapter} {target}',
+                'enable': True,
+                'adapter_config': {
+                    'app_id': f'cli_{adapter}_{target}',
+                    'app_secret': 'qa',
+                    'bot_name': 'qa',
+                    'domain': 'custom',
+                    'custom_domain': feishu.url,
+                    'enable-webhook': True,
+                    'verification-token': 'verify',
+                    'encrypt-key': '',
+                    'enable-stream-reply': False,
+                    'app_type': 'self',
+                },
+                'event_bindings': [{'event_pattern': 'message.received', 'target_type': target, 'target_uuid': uuid}],
+                'message_policy': {
+                    'trigger': {
+                        'group-respond-rules': {'enabled': False},
+                        'misc': {'combine-quote-message': True},
+                    }
+                },
+            },
+        )
+    )['uuid']
+
+    return bot
+
+
+def _webhook_payload(identity, chat_id, chat_type, message_type, content, parent=None):
+    message = {
+        'message_id': identity,
+        'chat_id': chat_id,
+        'chat_type': chat_type,
+        'message_type': message_type,
+        'content': json.dumps(content),
+        'create_time': str(int(time.time() * 1000)),
+    }
+    if parent:
+        message['parent_id'] = message['root_id'] = parent
+    payload = {
+        'schema': '2.0',
+        'header': {
+            'event_id': identity,
+            'event_type': 'im.message.receive_v1',
+            'token': 'verify',
+            'tenant_key': 'tenant1',
+            'app_id': 'x',
+        },
+        'event': {
+            'sender': {'sender_id': {'open_id': 'ou_user', 'union_id': 'on_user'}, 'sender_type': 'user'},
+            'message': message,
+        },
+    }
+    return payload
+
+
 @pytest.mark.parametrize('runtime_node', [('codex', 'codex-acp')], indirect=True)
 @pytest.mark.skipif(not sys.platform.startswith('linux'), reason='reads /proc')
 # The legacy adapter only routes messages to pipelines.
@@ -123,7 +404,7 @@ def test_feishu_video_reaches_the_runtime_workspace(
     runner_client,
     runner_e2e_tmpdir,
     runner_langbot_process,
-    feishu,  # noqa: F811
+    feishu,
     runtime_node,
     adapter,
     target,
@@ -254,10 +535,10 @@ def test_feishu_video_reaches_the_runtime_workspace(
     ],
     indirect=['runtime_node'],
 )
-def test_workbooks_return_to_their_groups_without_box(runner_client, runner_e2e_tmpdir, feishu, runtime_node, target):  # noqa: F811
+def test_workbooks_return_to_their_groups_without_box(runner_client, runner_e2e_tmpdir, feishu, runtime_node, target):
     from contextlib import closing
     from concurrent.futures import ThreadPoolExecutor
-    from tests.e2e.utils import codex_order_app_server as orders
+    from tests.e2e.utils import order_workbooks as orders
 
     root, headers, runner_id, _ = runtime_node
     qs = {
@@ -379,3 +660,13 @@ def test_workbooks_return_to_their_groups_without_box(runner_client, runner_e2e_
         ]
     _expected_failures(runner_e2e_tmpdir, source_id('refused'), started, 'Feishu rejected summary.xlsx.', *patterns)
     assert all(name != 'private.txt' for name, _ in feishu.uploads.values())
+
+
+def _assert_workbook(source, returned, expected):
+    with ZipFile(BytesIO(returned)) as output, ZipFile(BytesIO(source)) as original:
+        assert output.testzip() is None
+        assert output.read('xl/worksheets/sheet1.xml') == original.read('xl/worksheets/sheet1.xml')
+        book = ElementTree.fromstring(output.read('xl/workbook.xml'))
+        assert [entry.attrib['name'] for entry in book.findall('.//{*}sheet')] == ['Orders', 'Summary']
+        summary = ElementTree.fromstring(output.read('xl/worksheets/sheet2.xml'))
+        assert [int(v.text) for v in summary.findall('.//{*}v')] == [expected]

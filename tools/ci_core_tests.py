@@ -136,7 +136,7 @@ LBCTL_RUNTIME_PATHS = (
     RUNTIME_KNOWLEDGE_TEST,
     RUNTIME_FILE_TEST,
     'tests/e2e/utils/file_acp_peer.py',
-    'tests/e2e/utils/codex_order_app_server.py',
+    'tests/e2e/utils/order_workbooks.py',
     'src/langbot/pkg/agent/runner/runtime_',
     'src/langbot/pkg/api/application/runtime_operations.py',
     'src/langbot/pkg/api/http/controller/runtime_assets.py',

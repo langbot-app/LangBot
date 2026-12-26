@@ -13,9 +13,9 @@ from io import BytesIO
 
 import pytest
 
-from tests.e2e.test_codex_video_delivery import _assert_workbook, _create_runner_bot, _wait, _webhook_payload, feishu  # noqa: F401
+from tests.e2e.test_runtime_file_delivery import _assert_workbook, _create_runner_bot, _wait, _webhook_payload, feishu  # noqa: F401
 from tests.e2e.test_external_runners_protocol_e2e import deployment, ensure_plugin_installed  # noqa: F401
-from tests.e2e.utils import codex_order_app_server as workbooks
+from tests.e2e.utils import order_workbooks as workbooks
 
 pytestmark = pytest.mark.e2e
 XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'

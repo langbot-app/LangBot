@@ -1,21 +1,14 @@
-"""From bot ingress to the desktop app-server protocol, without live accounts."""
+"""Exercise private session commands and the following turn through the Host."""
 
 import asyncio
 import contextlib
-import importlib
-import json
-from pathlib import Path
-import shlex
-import sys
 from unittest.mock import Mock
-from uuid import UUID
 
 import pytest
-import yaml
-
 from langbot_plugin.api.definition.abstract.platform.adapter import AbstractMessagePlatformAdapter
-from langbot_plugin.api.entities.builtin.runner.context import RunnerContext
-from langbot_plugin.api.entities.builtin.runner import SessionControls
+from langbot_plugin.api.definition.components.runner import Runner, RunnerContext
+from langbot_plugin.api.entities.builtin.provider.message import Message
+from langbot_plugin.api.entities.builtin.runner import RunnerResult, SessionControls, SessionReply, SessionSetting
 
 from langbot.pkg.agent.runner.orchestrator import AgentRunOrchestrator
 from langbot.pkg.agent.runner.session_controls import busy_text
@@ -28,36 +21,46 @@ clean_agent_state = harness.clean_agent_state
 pytestmark = [pytest.mark.integration, pytest.mark.sdk_core, pytest.mark.contract('execution_routing')]
 
 
-async def test_scoped_commands_and_next_turn_reach_one_desktop_thread(clean_agent_state, tmp_path, monkeypatch):
-    runners = Path(__file__).resolve().parents[3] / 'plugins/Runner'
-    plugin = runners / 'codex-agent'
-    monkeypatch.syspath_prepend(str(plugin))
-    monkeypatch.delenv('LANGBOT_PLUGIN_RUNTIME_PROFILE', raising=False)
-    for name in list(sys.modules):
-        if name == 'pkg' or name.startswith('pkg.'):
-            monkeypatch.delitem(sys.modules, name)
-    try:
-        runner = importlib.import_module('pkg.native_cli').NativeCodexRunner()
-    finally:
-        for name in list(sys.modules):
-            if name == 'pkg' or name.startswith('pkg.'):
-                sys.modules.pop(name)
+class SessionRunner(Runner):
+    def __init__(self):
+        super().__init__()
+        self.effort = {'first': 'medium', 'second': 'medium'}
+        self.commands = []
+        self.turns = []
+
+    async def manage_session(self, ctx, request):
+        state = ctx.state.conversation
+        selected = state.get('selected', 'first')
+        self.commands.append((ctx.actor.actor_id, request.operation, request.argument))
+        if request.operation == 'sessions':
+            return SessionReply(text='1. First\n2. Second', changes={'page': list(self.effort)})
+        if request.operation == 'resume':
+            target = state['page'][int(request.argument) - 1]
+            return SessionReply(text=target, changes={'selected': target})
+        if request.operation == 'current':
+            return SessionReply(text=selected)
+        if request.operation == 'describe':
+            return SessionReply(
+                settings={
+                    'effort': SessionSetting(
+                        current=self.effort[selected], allowed=['medium', 'high'], scope='session', writable=True
+                    ),
+                    'fast': SessionSetting(current='off', allowed=['off', 'on'], scope='session', writable=True),
+                }
+            )
+        assert request.operation == 'effort'
+        self.effort[selected] = request.argument
+        return SessionReply(text=request.argument)
+
+    async def run(self, ctx):
+        selected = ctx.state.conversation['selected']
+        self.turns.append((ctx.input.to_text(), selected, self.effort[selected]))
+        yield RunnerResult.message_completed(ctx.run_id, Message(role='assistant', content='direct reply'))
+
+
+async def test_scoped_commands_and_next_turn_reach_selected_session(clean_agent_state):
+    runner = SessionRunner()
     runner.bind_runtime(plugin_runtime_handler=Mock())
-    ids = [str(UUID(int=i)) for i in (1, 2)]
-    rows = {
-        sid: dict(
-            id=sid,
-            name=f'Project {i}',
-            source='vscode',
-            cwd=str(tmp_path),
-            model='alpha',
-            reasoningEffort='medium',
-            serviceTier='default',
-        )
-        for i, sid in enumerate(ids)
-    }
-    db = tmp_path / 'fixture.json'
-    db.write_text(json.dumps(rows))
     bot, policy = session_bot()
     ap = bot.ap
     host = harness.FakeApplication(ap.plugin_connector, clean_agent_state)
@@ -65,31 +68,12 @@ async def test_scoped_commands_and_next_turn_reach_one_desktop_thread(clean_agen
     ap.plugin_connector.is_enable_plugin = True
     ap.agent_run_orchestrator = AgentRunOrchestrator(host, ap.runner_registry)
     descriptor = ap.runner_registry.get.return_value
-    descriptor.id = 'plugin:langbot-team/CodexAgent/default'
-    descriptor.plugin_author = 'langbot-team'
-    descriptor.plugin_name = 'CodexAgent'
     descriptor.capabilities.steering = True
-    manifest = yaml.safe_load((plugin / 'components/runner/default.yaml').read_text())
-    controls = SessionControls.model_validate(manifest['spec']['session_controls'])
-    descriptor.raw_manifest['metadata']['session_controls'] = controls.model_dump()
+    descriptor.raw_manifest['metadata']['session_controls'] = SessionControls(
+        owners_config='owners',
+        commands={name: {'en_US': name} for name in ('sessions', 'resume', 'current', 'effort', 'fast')},
+    ).model_dump()
     config = ap.pipeline_mgr.get_pipeline_by_uuid.return_value.pipeline_entity.config
-    config['ai'] = dict(
-        runner={'id': descriptor.id},
-        runner_config={
-            descriptor.id: {
-                'workspace': str(tmp_path),
-                'desktop-owners-json': '{"bot-123":"1001"}',
-                'command': shlex.join([sys.executable, str(runners / 'tests/fixtures/desktop_app_server.py')]),
-                'env-json': {'CODEX_HOME': str(tmp_path)},
-                'approval-policy': 'inherit',
-                'sandbox-mode': 'inherit',
-                'langbot-assets-enabled': False,
-                'streaming': False,
-                'timeout': 10,
-            }
-        },
-    )
-
     entered, release = asyncio.Event(), asyncio.Event()
 
     async def transport(*, context, **kwargs):
@@ -103,13 +87,15 @@ async def test_scoped_commands_and_next_turn_reach_one_desktop_thread(clean_agen
     ap.plugin_connector.run_runner = transport
     adapter = Mock(spec=AbstractMessagePlatformAdapter)
 
-    async def send(text):
-        event = make_message_event(text)
+    async def send(text, chat_id='1001'):
+        event = make_message_event(text, chat_id=chat_id)
         query, _ = await bot._begin_message(event, adapter)
         try:
             if text.startswith('/'):
                 policy.send_command_reply.reset_mock()
-                assert await bot._try_handle_plugin_command(event, adapter)
+                if not await bot._try_handle_plugin_command(event, adapter):
+                    policy.send_command_reply.assert_not_awaited()
+                    return None
                 return str(policy.send_command_reply.await_args.args[1])
             await ap.message_policy_mgr.bind_query(query, config)
             query.session = await ap.sess_mgr.get_session(query)
@@ -120,8 +106,10 @@ async def test_scoped_commands_and_next_turn_reach_one_desktop_thread(clean_agen
         finally:
             await ap.query_pool.remove_query(query)
 
-    assert 'Project 1' in await send('/sessions')
-    assert ids[1] in await send('/resume 2')
+    assert await send('/sessions', chat_id='stranger') is None
+    assert not runner.commands
+    assert '2. Second' in await send('/sessions')
+    assert 'second' in await send('/resume 2')
     assert '/fast' in await send('/help')
     assert 'high' in await send('/effort high')
     reset_persistent_state_store()
@@ -134,9 +122,13 @@ async def test_scoped_commands_and_next_turn_reach_one_desktop_thread(clean_agen
         release.set()
         reply = await asyncio.wait_for(pending, timeout=10)
     assert reply == ['direct reply']
-    assert ids[1] in await send('/current')
-    assert json.loads(db.read_text())[ids[0]] == rows[ids[0]]
-    rpc = [json.loads(line) for line in (tmp_path / 'rpc.log').read_text().splitlines()]
-    assert [args['threadId'] for op, args in rpc if op == 'turn/start'] == [ids[1]]
-    assert [args for op, args in rpc if op == 'thread/settings/update'] == [{'threadId': ids[1], 'effort': 'high'}]
-    assert not any(op == 'thread/start' for op, _ in rpc)
+    assert 'second' in await send('/current')
+    assert runner.turns == [('continue', 'second', 'high')]
+    assert runner.effort == {'first': 'medium', 'second': 'high'}
+    assert {actor for actor, _, _ in runner.commands} == {'1001'}
+    assert [(op, arg) for _, op, arg in runner.commands if op != 'describe'] == [
+        ('sessions', ''),
+        ('resume', '2'),
+        ('effort', 'high'),
+        ('current', ''),
+    ]

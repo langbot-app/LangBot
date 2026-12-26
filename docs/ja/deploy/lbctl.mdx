@@ -25,11 +25,25 @@ lbctl runtime --runtime-id desk --policy policy.json --endpoint https://core.exa
 
 プロセスを起動したまま、Agent またはチャットパイプラインで `runtime:desk/opencode` を選択します。実行マシンから Core へ接続します。ループバック以外では HTTPS を使用してください。リバースプロキシで `/api/v1/runtimes/ws` の WebSocket アップグレードと `/api/v1/runtimes/runs/` の HTTP リクエストを許可します。
 
-子プロセスには短期の実行用トークンが渡されます。`lbctl run --help` でコマンドを確認できます。信頼できるマシンと専用の OS アカウントを使用してください。ローカルプログラムはそのアカウントのファイル権限を持ち、設定されたリモート MCP の情報を受け取ります。切断すると実行用トークンは無効になります。既存の Python Runner も引き続き利用できます。
+子プロセスには短期の実行用トークンが渡されます。`lbctl run --help` でコマンドを確認できます。信頼できるマシンと専用の OS アカウントを使用してください。ローカルプログラムはそのアカウントのファイル権限を持ち、設定されたリモート MCP の情報を受け取ります。切断すると実行用トークンは無効になります。
 
-### 署名付きカタログと移行
+### 廃止された Python Runner からの移行
 
-移行期間中は Python 版の Codex、Claude Code、ACP Runner と既存の設定を引き続き利用できます。新しいテスト用 Agent で `runtime:desk/codex`、`runtime:desk/claude-code` または対応する ACP プログラムを選択し、権限、ファイル転送、ナレッジベース、セッションの再開を確認してからメッセージの割り当てを切り替えてください。既存のセッションや SSH 設定は自動移行されません。
+CodexAgent、ClaudeCodeAgent、ACPAgentRunner はこのバージョンで廃止され、削除されました。Core は旧 ID の変換や実行マシンの自動選択を行いません。更新前に設定と作業ファイルをバックアップし、ルートと権限を記録します。元のワークスペースで `lbctl agent list` と `lbctl pipeline list` を実行し、`lbctl agent get <agent_uuid>` または `lbctl pipeline get <id>` で割り当てを確認します。機密情報を含む場合があるため出力は公開しないでください。
+
+| 旧プラグイン | 実行マシンのプログラム | ノード `desk` のランナー |
+| --- | --- | --- |
+| CodexAgent | `codex-acp` | `runtime:desk/codex` |
+| ClaudeCodeAgent | `claude-agent-acp` | `runtime:desk/claude-code` |
+| ACPAgentRunner (OpenCode) | `opencode` | `runtime:desk/opencode` |
+| ACPAgentRunner (Gemini CLI) | `gemini` | `runtime:desk/gemini` |
+| ACPAgentRunner (Kimi) | `kimi` | `runtime:desk/kimi` |
+
+1. 上の例に従ってプログラムのパスを設定します。承認コマンドの `opencode` をランナー ID の最後の部分に置き換え、プログラムと引数を個別に確認してください。他の ACP プログラムには対応するマニフェストを使います。
+2. テスト用ワークスペースで対応する Core と lbctl を接続し、テスト用 Agent またはチャットパイプラインを作成します。ツール、ナレッジベース、スキルを選び直し、会話の継続、添付ファイルの受信と返信を検証します。
+3. 実行中の処理が終わってから一つずつ切り替え、ルーティングとスケジュールを確認します。既存のスレッド、SSH 設定、デーモンの認証情報は引き継がれません。確認後に旧デーモンを停止し、専用の認証情報を失効させます。ロールバック時は対応する Core、SDK、プラグインと設定を一緒に復元します。
+
+### 署名付きカタログ
 
 署名付きの配布物を管理者が検証し、Core の `LANGBOT_HARNESS_DIR` に読み取り専用でマウントします。実行マシンで発行元の公開鍵を別途確認し、ポリシーの `public_keys` に鍵 ID と Base64 公開鍵の組を設定して、`executables` で実行ファイルを制限します。署名が有効なら未署名テンプレートの承認は不要です。Linux でプライベート CA を使う場合、`SSL_CERT_FILE` または `SSL_CERT_DIR` に公開証明書だけを含む絶対パスを設定します。macOS と Windows ではシステムの証明書ストアを使用してください。
 

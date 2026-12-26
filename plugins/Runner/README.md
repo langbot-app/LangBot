@@ -1,14 +1,16 @@
 # LangBot 官方运行器插件
 
+> 要接入执行机上的编码智能体，请使用 [lbctl runtime](../../docs/zh/deploy/lbctl.mdx)。迁移时先用新的 Agent 验证授权、会话和文件收发，再切换原消息绑定。
+
 本目录包含 LangBot 官方维护的外部服务运行器插件。每个插件负责把第三方智能体、工作流或应用平台接入 LangBot 运行器协议 v1。
 
 这些插件是协议消费者。LangBot 宿主端负责运行封套、资源授权、事实存储、拉取接口、结果归一化和投递生命周期；插件只负责对应服务的请求/响应映射和状态交接。
 
 ## SDK 兼容性
 
-本工作树的 LocalAgent、Codex、Claude Code 和 ACP 要求 `langbot-plugin>=0.7.37,<0.8`。请配套使用同一工作树的 Core、插件运行时和开发版 SDK。运行时在加载插件前检查依赖。插件不满足版本要求时，普通聊天和调度都无法启动。
+LocalAgent 和本目录的外部服务运行器要求 `langbot-plugin>=0.7.37,<0.8`。RunnerDemo 的依赖见 [requirements.txt](RunnerDemo/requirements.txt)。运行时在加载插件前检查依赖。
 
-这四个 Runner 使用仓内 SDK 做集成测试。CI 在独立环境中使用已发布的 SDK 0.7.36，检查这四个插件是否按预期被拒绝，同时验证仍然兼容的 Dify、Multica 和 n8n。其他 Runner 的要求以各自的 `requirements.txt` 为准。
+集成测试使用仓内 SDK。CI 还会在独立环境中用已发布的 SDK 0.7.36 验证依赖检查会拒绝需要更新版本的插件。
 
 ## 仓库边界
 
@@ -37,14 +39,13 @@ LangBot 默认不会内联完整历史。如果运行器需要更多上下文，
 
 - 知识库由处理器选择。Dify、Coze、Langflow、n8n 和 DashScope 需要启用 LangBot 资产并配置回调地址。
 - 用 `langbot_activate_skill` 读取选中的 Skill，还要授权宿主的 `activate` 工具。独立 Agent 的 `allowed_skills` 缺省或为 `null` 时沿用全部可见 Skill，空列表表示禁用。
-- 上述五个工作流和三个编码 Runner 都通过 `workspace_operations: ['*']` 提供 Core 公开给插件的全部工作区操作。在「插件权限」勾选允许该安装使用的操作，再在 Agent 或聊天中选取模型可用的子集。自动安装不新增工作区授权，升级保留有效选择。模型通过 `langbot_call_workspace_operation` 调用，自建桥使用 `ctx.api.workspace.call_selected`。旧版 Core 无法识别这个声明，请先升级 Core。
+- 上述五个工作流都通过 `workspace_operations: ['*']` 提供 Core 公开给插件的全部工作区操作。在「插件权限」勾选允许该安装使用的操作，再在 Agent 或聊天中选取模型可用的子集。自动安装不新增工作区授权，升级保留有效选择。模型通过 `langbot_call_workspace_operation` 调用，自建桥使用 `ctx.api.workspace.call_selected`。旧版 Core 无法识别这个声明，请先升级 Core。
 - 在 Agent 监控里展开运行详情，查看 `runner_diagnostics` 中的实际能力、已授权数量和所选资源中不可用的数量。`skill_activation` 表示本轮同时具备可见技能和激活工具。实际调用次数请查看工具事件。
 
 ### 复用 SDK 组件
 
 从 `langbot_plugin.api.agent_tools` 按需导入。以下组件从 SDK 0.7.35 起提供。
 
-- 编码类 Runner 使用 `coding_relay` 对接用户端 daemon，`runtime_support` 管理工作目录和子进程，`steering.run_with_steering` 处理追问和会话续接。示例见 [Codex](codex-agent/pkg/native_cli.py)。
 - 需要让外部工作流回调的 Runner 使用 `async_asset_gateway.register_assets`。监听器归当前组件所有，每次运行结束时释放自己的注册。示例见 [Dify](dify-agent/components/runner/default.py)。
 - 同步厂商 SDK 可由 `vendor_process.vendor_stream` 在子进程执行。插件传入自己的 worker 路径并负责协议转换，`reasoning` 提供流式思考标签过滤和输出限制。示例见 [DashScope](dashscope-agent/pkg/dashscope_client.py)。
 
@@ -52,9 +53,6 @@ LangBot 默认不会内联完整历史。如果运行器需要更多上下文，
 
 | 插件 | 运行器标识 | 替代对象 | 说明 |
 | --- | --- | --- | --- |
-| `acp-agent-runner` | `plugin:langbot-team/ACPAgentRunner/default` | - | Agent Client Protocol 统一编码智能体集成 |
-| `claude-code-agent` | `plugin:langbot-team/ClaudeCodeAgent/default` | - | Claude Code CLI 专属集成 |
-| `codex-agent` | `plugin:langbot-team/CodexAgent/default` | - | Codex CLI 专属集成 |
 | `deerflow-agent` | `plugin:langbot-team/DeerFlowAgent/default` | `deerflow-api` | DeerFlow LangGraph 集成 |
 | `dify-agent` | `plugin:langbot-team/DifyAgent/default` | `dify-service-api` | Dify 应用集成 |
 | `multica-agent` | `plugin:langbot-team/MulticaAgent/default` | - | 与选定的 Multica 智能体直接对话 |
@@ -71,7 +69,7 @@ LangBot 默认不会内联完整历史。如果运行器需要更多上下文，
 
 外部服务运行器通常把 LangBot 输入映射为远端平台调用：
 
-- 从 `ctx.input` 读取原始输入和附件。调度任务的原始文本可能为空。Codex、Claude Code 和 ACP 先处理控制命令和附件，再用 `ctx.get_turn_input()` 组装一次本轮任务与参考资料。LocalAgent 通过 `ctx.get_scheduled_task()` 和 `await ctx.get_prompt()` 读取结构化任务与提示。按接口选择一种方式，避免重复注入。
+- 从 `ctx.input` 读取原始输入和附件。调度任务的原始文本可能为空。外部服务运行器可以用 `ctx.get_turn_input()` 组装一次本轮任务与参考资料。LocalAgent 通过 `ctx.get_scheduled_task()` 和 `await ctx.get_prompt()` 读取结构化任务与提示。按接口选择一种方式，避免重复注入。
 - 当目标平台需要时，从 `ctx.event`、`ctx.actor` 和 `ctx.subject` 读取事件、操作者和对象元数据。
 - 从 `ctx.delivery` 和 `ctx.runtime` 读取投递和运行时决策。
 - 从 `ctx.config` 读取静态运行器绑定配置。
@@ -107,11 +105,10 @@ Pipeline 适配字段只用于适配层：
 声明 `spec.capabilities.steering: true` 后，直连 Agent 和 Chat 会把普通追问送给同一工作区、机器人、处理器、Runner、会话和线程中的活跃运行。等待交互的运行优先。带新附件的普通消息走独立运行，以便为附件建立新的访问引用。
 
 - Runner 应在所有传输路径上处理追问。没有 `ctx.context.available_apis.steering_pull` 时按单轮执行。
-- ACP、Claude Code 和 Codex 复用 `steering.run_with_steering`，每轮结束后续接原生会话。支持 `steering_ack` 时，每次只领取一条，完成对应轮次后确认。未确认的普通追问可以在下一次匹配的运行中重投，交互回答仅限原运行。外部动作完成后、确认前中断可能造成重复执行。旧宿主保留拉取即消费语义。
+- 支持 `steering_ack` 时，每次只领取一条，完成对应轮次后确认。未确认的普通追问可以在下一次匹配的运行中重投，交互回答仅限原运行。外部动作完成后、确认前中断可能造成重复执行。旧宿主保留拉取即消费语义。
 - `run_retry()` 用当前配置和授权重新执行。对宿主执行的任务会创建新的 Run。外部队列继续使用原有重新入队逻辑。
-- `run_resume()` 从最新的已提交检查点继续运行。LocalAgent 恢复工具调用和结果，三个编码 Runner 续接原生会话。检查点缺失、工具结果未确认、输入无法还原或原生会话不可恢复时会明确失败。重复请求同一来源的恢复会复用进行中或已完成的恢复任务。
+- `run_resume()` 从最新的已提交检查点继续运行。LocalAgent 恢复工具调用和结果。检查点缺失、工具结果未确认或输入无法还原时会明确失败。重复请求同一来源的恢复会复用进行中或已完成的恢复任务。
 - 声明 `spec.resume: true` 的 Runner 能够在不依赖消息增量、进度和日志的情况下恢复时，可加上 `spec.resume_checkpoint: committed_events`。宿主保留原事件游标，省略这些临时帧。
-- Codex 和 Claude Code 还声明了 `spec.resume_questions: true`。显式恢复时，宿主可向原提问对象重新发出因运行中断而取消的单个文本问题。新请求有独立 ID 和期限。旧按钮失效，审批和多字段表单不会重发。
 
 ## 开发
 
@@ -122,7 +119,7 @@ Pipeline 适配字段只用于适配层：
 
 ### 安装依赖
 
-本目录的 `uv sync` 使用仓内 SDK。独立部署时，先将 Plugin Runtime 和用户端 daemon 环境中的 `langbot-plugin` 升到插件 `requirements.txt` 要求的版本，再更新插件。Runtime 不会为每个插件另装 SDK。
+本目录的 `uv sync` 使用仓内 SDK。独立部署时，先将 Plugin Runtime 环境中的 `langbot-plugin` 升到插件 `requirements.txt` 要求的版本，再更新插件。Runtime 不会为每个插件另装 SDK。
 
 ```bash
 cd plugins/Runner  # from the repository root

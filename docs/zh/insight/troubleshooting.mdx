@@ -459,23 +459,11 @@ Agent runner plugin:langbot-team/LocalAgent/default execution failed: ActionCall
 
 到「插件」页面打开报错中提到的插件，在「插件权限」里点击「审阅」，勾选需要的能力后点击「授权」。只有工作区成员账号可以授权，API Key 只能撤销已有授权。各项能力的含义见[插件权限](/zh/plugin/dev/permissions)。
 
-### 找不到 Claude Code / Codex 命令（command not found: claude / codex）
+### 找不到 Claude Code 或 Codex 运行器
 
-**报错信息**
+先确认[执行机上的 lbctl](/zh/deploy/lbctl) 正在运行，已连接到当前工作区，并使用具有 `runtime.operate` 权限的密钥。检查 `policy.json` 中的 `executables` 是否指向可执行的 `claude-agent-acp` 或 `codex-acp`。使用 `lbctl runtime trust` 核对程序和参数，确认无误后再授权并重新连接。
 
-```text
-Claude Code command not found: claude
-Codex command not found: codex
-```
-
-**原因**
-
-Claude Code 和 Codex Runner 会调用本机的 `claude` / `codex` 命令行。使用本地模式（`local`）时，运行插件的环境里没有安装这个命令，或者命令不在 `PATH` 中。Docker 部署时，插件运行在 `langbot_plugin_runtime` 容器里，宿主机上装的命令在容器内找不到。
-
-**处理方式**
-
-- 在运行插件的环境中安装对应命令行并完成登录，或在 Runner 配置的高级设置里把 `command` 改成命令的绝对路径。
-- 不方便在插件运行环境安装时，把 Runner 的位置改为 SSH 或 daemon 模式，连接到已经装好命令行的机器。
+如果配置仍指向旧插件，请先备份配置，验证新运行器后再手动切换绑定。
 
 ### Dify 连接失败或鉴权失败（All connection attempts failed / Access token is invalid）
 

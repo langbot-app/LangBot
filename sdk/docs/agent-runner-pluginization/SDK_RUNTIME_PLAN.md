@@ -14,7 +14,7 @@ schema；协议字段、结果类型、permissions 字面量和 Host API 语义�
 - component manifest 的 `spec.capabilities` / `spec.permissions` / `spec.config` 读取。
 - runner 组件模板和 CLI 生成入口。
 - run-scoped Host API helper，包括工具、知识库、历史等资源访问的权限边界。
-- SDK 不内置 Claude Code、Codex、Kimi Code、Pi Agent 等具体 adapter；只保留 runner/plugin 可复用的低层 daemon relay primitives，不提供托管式通用远端 Runner 产品。外部 harness 执行策略应由 runner/plugin 包负责，优先复用 ACP 这类轻量 runtime 协议。
+- 第三方 Runner 可复用 AgentRunMCPAccess、MCP 协议和运行级资产网关。外部编码 Agent 的启动和会话管理由 [lbctl Runtime](https://langbot.app/docs/zh/deploy/lbctl) 负责。
 - SDK 侧单测和模板示例，保证 runner 作者只看到当前协议字段。
 
 ## 当前分支同步状态

@@ -16,10 +16,6 @@ services:
       - ./data/plugin-runtime:/app/data/plugin-runtime
     ports:
       - 5401:5401
-      # ACP Agent Runner daemon hub. With `daemon-enabled = true` in the plugin
-      # config, a user-side runner daemon behind NAT connects outward to
-      # ws://<langbot-public-host>:8766. Harmless when the hub is disabled.
-      - 8766:8766
     restart: on-failure
     environment:
       - TZ=Asia/Shanghai

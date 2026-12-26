@@ -72,6 +72,15 @@ lbp --help
 - **Parser** —— 自定义消息 / 内容解析
 - **Page** —— 嵌入 LangBot 管理面板的自定义网页
 
+## Runner 迁移
+
+外部编码 Agent 请迁移到 [lbctl Runtime](https://langbot.app/docs/zh/deploy/lbctl)。
+旧 Python Runner 专用的 `agent_tools.coding_relay`、`daemon`、`runtime_support`、
+`local_inputs`、`local_outputs` 和 SSH 隧道配置已移除。第三方 Runner 仍可通过
+`AgentRunMCPAccess` 使用本地 stdio、HTTP 或共享网关。此前使用
+`location="remote-ssh"` 的插件需要改用 HTTP，并显式配置客户端可达的
+`bridge_public_url` 或 `gateway_public_url`。访问凭据只供当前运行使用。
+
 ## ExecutionAPI 操作一览与作用域说明
 
 LangBot Core 通过统一的 `ExecutionAPI` facade 暴露 69 项核心业务能力。插件与 Agent Runner 统一经由该 facade 与 SDK 入口访问。

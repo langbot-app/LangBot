@@ -25,11 +25,25 @@ lbctl runtime --runtime-id desk --policy policy.json --endpoint https://core.exa
 
 保持进程运行，在 Agent 或聊天流水线中选择 `runtime:desk/opencode`。执行机主动连接 Core，无需接受外部入站连接。回环以外使用 HTTPS，反向代理须支持 `/api/v1/runtimes/ws` 的 WebSocket 升级和 `/api/v1/runtimes/runs/` 下的 HTTP 请求。
 
-子进程通过 `lbctl run --help` 查看本次任务可用的命令。系统只传递短期运行凭证。选择可信设备，使用专用系统账户，注意本地程序仍拥有该账户的文件权限。配置的远程 MCP 信息会传给这台设备。断连后原任务凭证失效。已有 Python Runner 可继续使用。
+子进程通过 `lbctl run --help` 查看本次任务可用的命令。系统只传递短期运行凭证。选择可信设备，使用专用系统账户，注意本地程序仍拥有该账户的文件权限。配置的远程 MCP 信息会传给这台设备。断连后原任务凭证失效。
 
-### 签名清单与旧 Runner 迁移
+### 从已移除的 Python Runner 迁移
 
-迁移期间，Codex、Claude Code 和 ACP 的 Python Runner 与现有绑定都可以继续使用。请先新建测试 Agent，分别选择 `runtime:desk/codex`、`runtime:desk/claude-code` 或对应的 ACP 程序。验证权限、文件收发、知识库和会话续接后，再切换消息绑定。旧会话和 SSH 配置不会自动迁移。
+CodexAgent、ClaudeCodeAgent 和 ACPAgentRunner 已停止维护并从本版本移除。Core 不会重写旧 Runner ID 或自动选择执行机。升级前请备份配置和工作目录，记录原有 Agent、聊天流水线、消息路由和授权。可在原工作区用 `lbctl agent list` 和 `lbctl pipeline list` 清点，再用 `lbctl agent get <agent_uuid>` 或 `lbctl pipeline get <id>` 查看具体绑定。配置可能含敏感信息，请勿公开。
+
+| 旧插件 | 执行机上的程序 | 新运行器（节点名为 `desk`） |
+| --- | --- | --- |
+| CodexAgent | `codex-acp` | `runtime:desk/codex` |
+| ClaudeCodeAgent | `claude-agent-acp` | `runtime:desk/claude-code` |
+| ACPAgentRunner (OpenCode) | `opencode` | `runtime:desk/opencode` |
+| ACPAgentRunner (Gemini CLI) | `gemini` | `runtime:desk/gemini` |
+| ACPAgentRunner (Kimi) | `kimi` | `runtime:desk/kimi` |
+
+1. 按上方示例在执行机配置程序路径。将命令中的 `opencode` 换为目标运行器 ID 的最后一段，逐个核对并授权启动参数。其他 ACP 程序使用对应的清单。
+2. 在测试工作区连接配套的 Core 和 lbctl。新建测试 Agent 或聊天流水线，重新选择所需的工具、知识库和 Skill。用两轮对话验证会话复用，并测试附件下载和文件回复。
+3. 等旧任务结束，再逐个切换原 Agent 或聊天流水线，检查路由和定时任务。旧桌面线程、SSH 设置和守护进程凭据不会迁移。切换验证后停用旧守护进程并撤销专用凭据。如需回滚，请一起恢复匹配的 Core、SDK、插件版本和配置备份。
+
+### 签名清单
 
 签名部署需要管理员验证发布包并将清单目录只读挂载到 Core，设置 `LANGBOT_HARNESS_DIR`。执行机单独核实发行方公钥，在策略的 `public_keys` 中按密钥 ID 填入 Base64 公钥，并在 `executables` 中限定本机可执行文件。签名通过即可运行，无需再批准未签名模板。Linux 使用私有 CA 时，请将 `SSL_CERT_FILE` 或 `SSL_CERT_DIR` 设为仅含公有证书的绝对路径。macOS 和 Windows 请配置系统证书库。
 

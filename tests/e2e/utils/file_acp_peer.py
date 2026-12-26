@@ -8,7 +8,7 @@ import subprocess
 import sys
 import time
 
-from codex_order_app_server import summarize
+from order_workbooks import summarize
 
 ROOT = Path(__file__).parent
 

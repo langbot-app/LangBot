@@ -16,6 +16,17 @@ export function lbctlTarget(env) {
   return target;
 }
 
+export function checkRuntimeAvailability(target, metadata) {
+  const name = "lbctl-runtime:available";
+  if (target.reason) return { name, status: "blocked", reason: target.reason };
+  if (!metadata || metadata.status >= 400 || (metadata.code ?? 0) !== 0 || !Array.isArray(metadata.options)) {
+    return { name, status: "env_issue", reason: "Could not read the Workspace Runner catalog." };
+  }
+  return metadata.options.includes(target.expected_runner_id)
+    ? { name, status: "pass" }
+    : { name, status: "blocked", reason: "Selected Runtime is absent from the Workspace Runner catalog." };
+}
+
 // Correlate the Core access log with the selected runner's completed turns.
 // A marker in the response alone could come from the model's own history.
 export function checkRuntimeCallbacks(caseId, runner, log) {
