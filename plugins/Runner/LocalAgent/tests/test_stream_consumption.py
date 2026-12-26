@@ -3,7 +3,7 @@ import time
 from types import SimpleNamespace
 
 import pytest
-from langbot_plugin.api.entities.builtin.provider.message import FunctionCall, MessageChunk, ToolCall
+from langbot_plugin.api.entities.builtin.provider.message import ContentElement, FunctionCall, MessageChunk, ToolCall
 from langbot_plugin.api.entities.builtin.runner.resources import AgentResources, ModelResource
 from langbot_plugin.api.proxies.runner import RunnerAPIProxy
 from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
@@ -133,23 +133,28 @@ async def test_close_after_first_snapshot_closes_underlying_provider():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("primary", ["success", "raises", "ends"])
-async def test_stream_preserves_winning_leading_whitespace_without_committing_early(primary):
+@pytest.mark.parametrize("blocks", [False, True])
+async def test_stream_preserves_winning_leading_whitespace_without_committing_early(primary, blocks):
     calls = []
+
+    def chunk(text):
+        content = [ContentElement.from_text(char) for char in text] if blocks else text
+        return MessageChunk(role="assistant", content=content)
 
     async def provider(**kwargs):
         model = kwargs["llm_model_uuid"]
         calls.append(model)
         if model == "primary" and primary != "success":
-            yield MessageChunk(role="assistant", content="\t")
+            yield chunk("\t")
             if primary == "raises":
                 raise RuntimeError("candidate unavailable")
             yield MessageChunk(role="assistant", content="", is_final=True)
             return
 
-        yield MessageChunk(role="assistant", content="\n")
+        yield chunk("\n")
         yield MessageChunk(role="assistant", content="")  # transport frame
-        yield MessageChunk(role="assistant", content="    ")
-        yield MessageChunk(role="assistant", content="def run():")
+        yield chunk("    ")
+        yield chunk("def run():")
         yield MessageChunk(role="assistant", content="\n        pass", is_final=True)
         yield {"usage": {"total_tokens": 17}}
 
