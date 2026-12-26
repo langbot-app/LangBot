@@ -3,6 +3,9 @@ from __future__ import annotations
 import pathlib
 from unittest.mock import AsyncMock, patch
 
+import base64
+from contextlib import asynccontextmanager
+
 import pytest
 import yaml
 
@@ -49,6 +52,7 @@ class DummyWecomClient(WecomClient):
         self.send_voice = AsyncMock()
         self.send_file = AsyncMock()
         self.get_user_info = AsyncMock(return_value={'userid': 'user-1', 'name': 'Alice', 'alias': 'alice'})
+        self.get_media_data_uri = AsyncMock(return_value='data:application/pdf;base64,ZmFrZQ==')
         self.check_access_token = AsyncMock(return_value=True)
         self.get_access_token = AsyncMock(return_value='access-token')
         self.send_to_all = AsyncMock()
@@ -102,6 +106,10 @@ def wecom_event(**overrides) -> WecomEvent:
     if payload['MsgType'] == 'image':
         payload['MediaId'] = overrides.get('media_id', 'media-id')
         payload['PicUrl'] = overrides.get('picurl', 'https://example.test/a.png')
+    if payload['MsgType'] == 'file':
+        payload['MediaId'] = overrides.get('media_id', 'file-media-id')
+        payload['FileName'] = overrides.get('file_name', 'report.pdf')
+        payload['FileSize'] = overrides.get('file_size', 42)
     return WecomEvent.from_payload(payload)
 
 
@@ -195,6 +203,58 @@ async def test_wecom_event_converter_maps_image_message_to_eba():
 
 
 @pytest.mark.asyncio
+async def test_wecom_event_converter_maps_file_message_to_eba_with_metadata():
+    adapter = make_adapter()
+
+    event = await WecomEventConverter.target2yiri(
+        wecom_event(msg_type='file'),
+        adapter.bot,
+    )
+
+    assert isinstance(event, platform_events.MessageReceivedEvent)
+    assert isinstance(event.message_chain[1], platform_message.File)
+    assert event.message_chain[1].id == 'file-media-id'
+    assert event.message_chain[1].name == 'report.pdf'
+    assert event.message_chain[1].size == 42
+
+
+@pytest.mark.asyncio
+async def test_wecom_client_parses_file_metadata_from_callback_xml():
+    client = WecomClient.__new__(WecomClient)
+
+    event = await client.get_message(
+        '<xml><ToUserName>corp</ToUserName><FromUserName>user</FromUserName>'
+        '<CreateTime>1714000000</CreateTime><MsgType>file</MsgType><MsgId>7</MsgId>'
+        '<AgentID>1000002</AgentID><MediaId>media-7</MediaId><FileName>report.pdf</FileName>'
+        '<FileSize>42</FileSize></xml>'
+    )
+
+    assert event['MediaId'] == 'media-7'
+    assert event['FileName'] == 'report.pdf'
+    assert event['FileSize'] == 42
+
+
+@pytest.mark.asyncio
+async def test_wecom_file_message_tolerates_missing_metadata():
+    event = await WecomEventConverter.target2yiri(
+        WecomEvent(
+            {
+                'MsgType': 'file',
+                'FromUserName': 'user-1',
+                'AgentID': 1000002,
+                'CreateTime': 1,
+                'MsgId': 1,
+            }
+        ),
+        make_adapter().bot,
+    )
+
+    assert isinstance(event.message_chain[1], platform_message.File)
+    assert event.message_chain[1].id == ''
+    assert event.message_chain[1].size == 0
+
+
+@pytest.mark.asyncio
 async def test_wecom_adapter_dispatches_and_caches_message_event():
     adapter = make_adapter()
     calls: list[platform_events.Event] = []
@@ -233,3 +293,51 @@ async def test_wecom_send_reply_and_platform_api_use_underlying_client():
     assert token_status == {'valid': True}
     assert user_info['name'] == 'Alice'
     assert sent_all == {'ok': True}
+
+
+@pytest.mark.asyncio
+async def test_wecom_file_url_resolution_returns_bounded_data_uri():
+    adapter = make_adapter()
+
+    resolved = await adapter.get_file_url('media-1')
+
+    assert resolved == 'data:application/pdf;base64,ZmFrZQ=='
+    adapter.bot.get_media_data_uri.assert_awaited_once_with('media-1')
+
+
+@pytest.mark.asyncio
+async def test_wecom_media_data_uri_downloads_bytes_without_exposing_token():
+    class FakeResponse:
+        headers = {'Content-Type': 'application/pdf'}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def aiter_bytes(self):
+            yield b'pdf-bytes'
+
+    class FakeHttpClient:
+        def stream(self, method, url):
+            assert method == 'GET'
+            assert 'access_token=token' in url
+            assert 'media_id=media%2F1' in url
+            return FakeResponse()
+
+    client = WecomClient.__new__(WecomClient)
+    client.access_token = 'token'
+    client.secret = 'secret'
+    client.base_url = 'https://wecom.example.test'
+
+    @asynccontextmanager
+    async def fake_http_client_context(**_kwargs):
+        yield FakeHttpClient()
+
+    client._http_client_context = fake_http_client_context
+
+    result = await client.get_media_data_uri('media/1')
+
+    assert result == f'data:application/pdf;base64,{base64.b64encode(b"pdf-bytes").decode()}'
+    assert 'token' not in result

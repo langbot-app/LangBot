@@ -163,28 +163,20 @@ class OpenClawWeixinMessageConverter(abstract_platform_adapter.AbstractMessageCo
                     components.append(platform_message.Unknown(text='[Voice]'))
 
             elif item.type == MessageItem.FILE and item.file_item:
-                components.append(platform_message.Unknown(text=f'[File: {item.file_item.file_name or ""}]'))
-
-            # TODO: enable after full testing
-            # elif item.type == MessageItem.FILE and item.file_item:
-            #     file_name = item.file_item.file_name or ''
-            #     file_size = int(item.file_item.len) if item.file_item.len else 0
-            #     if hasattr(item.file_item, '_downloaded_bytes') and item.file_item._downloaded_bytes:
-            #         b64 = base64.b64encode(item.file_item._downloaded_bytes).decode('utf-8')
-            #         components.append(
-            #             platform_message.File(
-            #                 name=file_name,
-            #                 size=file_size,
-            #                 base64=b64,
-            #             )
-            #         )
-            #     else:
-            #         components.append(
-            #             platform_message.File(
-            #                 name=file_name,
-            #                 size=file_size,
-            #             )
-            #         )
+                file_item = item.file_item
+                try:
+                    file_size = int(file_item.len or 0)
+                except (TypeError, ValueError):
+                    file_size = 0
+                file_bytes = getattr(file_item, '_downloaded_bytes', None)
+                file_base64 = base64.b64encode(file_bytes).decode('ascii') if file_bytes else None
+                components.append(
+                    platform_message.File(
+                        name=file_item.file_name or '',
+                        size=file_size,
+                        base64=file_base64,
+                    )
+                )
 
             elif item.type == MessageItem.VIDEO and item.video_item:
                 components.append(platform_message.Unknown(text='[Video]'))

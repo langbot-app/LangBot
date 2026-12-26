@@ -97,6 +97,7 @@ class WecomCSAdapter(WecomCSAPIMixin, abstract_platform_adapter.AbstractPlatform
             'get_message',
             'get_user_info',
             'get_friend_list',
+            'get_file_url',
             'call_platform_api',
         ]
 
