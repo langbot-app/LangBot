@@ -1,3 +1,5 @@
+import { spaceLink } from '@/lib/space-link';
+
 export interface IPluginMarketCardVO {
   pluginId: string;
   author: string;
@@ -36,6 +38,13 @@ export class PluginMarketCardVO implements IPluginMarketCardVO {
   type?: 'plugin' | 'mcp' | 'skill';
   installed?: boolean;
   hasUpdate?: boolean;
+
+  get detailUrl() {
+    return spaceLink(
+      `https://space.langbot.app/market/${this.author}/${this.pluginName}`,
+      'plugin_card',
+    );
+  }
 
   constructor(prop: IPluginMarketCardVO) {
     this.description = prop.description;

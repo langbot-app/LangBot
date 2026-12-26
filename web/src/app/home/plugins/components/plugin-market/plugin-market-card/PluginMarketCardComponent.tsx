@@ -1,4 +1,3 @@
-import { spaceLink } from '@/lib/space-link';
 import { CertifiedPluginBadge } from '@/components/market/CertifiedPluginBadge';
 import { PluginMarketCardVO } from './PluginMarketCardVO';
 import { useRef, useState, useEffect } from 'react';
@@ -32,13 +31,13 @@ import {
 import { uiLocale } from '@/i18n/locale';
 export default function PluginMarketCardComponent({
   cardVO,
-  onInstall,
+  onPreview,
   tagNames = {},
   installDisabled = false,
   installDisabledTooltip,
 }: {
   cardVO: PluginMarketCardVO;
-  onInstall?: (cardVO: PluginMarketCardVO) => void;
+  onPreview?: (cardVO: PluginMarketCardVO) => void;
   tagNames?: Record<string, string>;
   installDisabled?: boolean;
   installDisabledTooltip?: string;
@@ -50,11 +49,6 @@ export default function PluginMarketCardComponent({
   const [liked, setLiked] = useState(false);
   const [likeCount, setLikeCount] = useState(cardVO.likeCount);
   const [isLiking, setIsLiking] = useState(false);
-
-  const pluginDetailUrl = spaceLink(
-    `https://space.langbot.app/market/${cardVO.author}/${cardVO.pluginName}`,
-    'plugin_card',
-  );
 
   const isDeprecated = (() => {
     if (!cardVO.components) return false;
@@ -147,9 +141,9 @@ export default function PluginMarketCardComponent({
   }, [cardVO.tags]);
 
   const remainingTags = cardVO.tags ? cardVO.tags.length - visibleTags : 0;
-  const handleInstallClick = () => {
+  const handlePreview = () => {
     if (installDisabled) return;
-    onInstall?.(cardVO);
+    onPreview?.(cardVO);
   };
 
   const handleLikeClick = async (
@@ -197,24 +191,27 @@ export default function PluginMarketCardComponent({
       role={installDisabled ? 'group' : 'button'}
       tabIndex={0}
       aria-disabled={installDisabled}
+      aria-haspopup={installDisabled ? undefined : 'dialog'}
       aria-label={
         isInstalled
           ? t('market.installedCard', { name: cardVO.label })
-          : t('market.installCard', { name: cardVO.label })
+          : installDisabled
+            ? t('market.installCard', { name: cardVO.label })
+            : `${t('market.viewDetails')}: ${cardVO.label}`
       }
       className={`w-[100%] h-[10rem] bg-white rounded-[10px] border border-border shadow-[0px_1px_2px_0_rgba(0,0,0,0.06)] p-3 sm:p-[1rem] transition-shadow duration-200 outline-none dark:bg-[#1f1f22] dark:shadow-[0px_1px_2px_0_rgba(255,255,255,0.04)] relative ${
         installDisabled
           ? 'cursor-not-allowed opacity-60'
           : 'cursor-pointer hover:shadow-[0px_2px_5px_0_rgba(0,0,0,0.08)] focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:hover:shadow-[0px_2px_5px_0_rgba(255,255,255,0.07)]'
       }`}
-      onClick={handleInstallClick}
+      onClick={handlePreview}
       onKeyDown={(event) => {
         if (
           event.target === event.currentTarget &&
           (event.key === 'Enter' || event.key === ' ')
         ) {
           event.preventDefault();
-          handleInstallClick();
+          handlePreview();
         }
       }}
     >
@@ -319,12 +316,12 @@ export default function PluginMarketCardComponent({
               type="button"
               variant="ghost"
               size="icon"
-              title={t('market.viewDetails')}
-              aria-label={t('market.viewDetails')}
+              title="LangBot Space"
+              aria-label="LangBot Space"
               className="h-7 w-7 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
               onClick={(e) => {
                 e.stopPropagation();
-                window.open(pluginDetailUrl, '_blank');
+                window.open(cardVO.detailUrl, '_blank', 'noopener,noreferrer');
               }}
             >
               <ExternalLink className="h-4 w-4" />

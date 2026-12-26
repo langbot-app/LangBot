@@ -285,15 +285,105 @@ for (const source of ['local', 'cloud_projection'] as const) {
     ).toBeEnabled();
     for (const name of cards) {
       const card = page.getByRole('button', {
-        name: `Install ${name}`,
+        name: `View Details: ${name}`,
         exact: true,
       });
       await expect(card).toHaveAttribute('aria-disabled', 'false');
       await card.click();
-      await expect(page.getByRole('dialog')).toBeVisible();
-      await page.keyboard.press('Escape');
+      const preview = page.getByRole('dialog', { name, exact: true });
+      await expect(preview).toContainText(`${name} description`);
+      await preview
+        .getByRole('button', { name: 'Install', exact: true })
+        .click();
+      const confirmation = page.getByRole('dialog', { name: /^Install / });
+      await confirmation.getByRole('button', { name: 'Cancel' }).click();
       await expect(page.getByRole('dialog')).toHaveCount(0);
     }
     expect(installationPosts).toEqual([]);
   });
 }
+
+test('marketplace skill requires explicit confirmation after preview', async ({
+  page,
+}) => {
+  const { installationPosts } = await installQuotaFixtures(
+    page,
+    'local',
+    unlimited,
+  );
+  const installs: unknown[] = [];
+  await page.route('**/api/v1/plugins/install/marketplace', (route) => {
+    installs.push(route.request().postDataJSON());
+    return route.fulfill({ json: { code: 0, data: { task_id: 42 } } });
+  });
+  await page.goto('/home/add-extension');
+  await page.getByText('Grid skill', { exact: true }).click();
+  const preview = page.getByRole('dialog', { name: 'Grid skill', exact: true });
+  await expect(preview).toContainText('quota-qa/grid-skill');
+  await expect(preview).toContainText('1.0.0');
+  const source = preview.getByRole('link', { name: 'LangBot Space' });
+  const url = new URL(
+    await source.evaluate((link: HTMLAnchorElement) => link.href),
+  );
+  expect(url.origin + url.pathname).toBe(
+    'https://space.langbot.app/market/quota-qa/grid-skill',
+  );
+  expect(url.searchParams.get('utm_content')).toBe('plugin_card');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const card = page.getByRole('button', { name: 'View Details: Grid skill' });
+  await expect(card).toBeFocused();
+  await page.keyboard.press('Space');
+  await preview.getByRole('button', { name: 'Install', exact: true }).click();
+  const confirm = page.getByRole('button', { name: 'Confirm', exact: true });
+  await expect(confirm).toBeVisible();
+  expect(installationPosts).toEqual([]);
+  await confirm.click();
+  await expect
+    .poll(() => installs)
+    .toEqual([
+      {
+        plugin_author: 'quota-qa',
+        plugin_name: 'grid-skill',
+        plugin_version: '1.0.0',
+      },
+    ]);
+});
+
+test('a recommendation keeps keyboard focus across a full preview cycle', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 700 });
+  await page.clock.install();
+  await installQuotaFixtures(page, 'local', unlimited);
+  await page.route('**/api/v1/marketplace/recommendation-lists**', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          lists: [
+            {
+              uuid: 'rotating',
+              label: { en_US: 'Picks' },
+              plugins: ['First', 'Second'].map((name) =>
+                marketplaceEntry(name, 'skill'),
+              ),
+            },
+          ],
+        },
+      },
+    }),
+  );
+  await page.goto('/home/add-extension');
+  const card = page.getByRole('button', { name: 'View Details: First' });
+  await expect(page.getByText('1 / 2', { exact: true })).toBeVisible();
+  await card.press('Enter');
+  await expect(page.getByRole('dialog', { name: 'First' })).toBeVisible();
+  await page.clock.fastForward(11000);
+  await page.keyboard.press('Escape');
+  await expect(card).toBeFocused();
+  await page.clock.fastForward(11000);
+  await expect(
+    page.getByRole('button', { name: 'View Details: Second' }),
+  ).toBeVisible();
+});

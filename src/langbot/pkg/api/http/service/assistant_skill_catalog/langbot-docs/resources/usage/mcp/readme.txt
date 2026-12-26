@@ -17,7 +17,7 @@ MCP tools require the Chat to use the **built-in Agent**, with a model that has 
 ## Installing an MCP Server
 
 ### From LangBot Space (Preferred)
-LangBot Space (https://space.langbot.app) is the official LangBot marketplace, with a curated list of ready-to-use MCP servers. In the WebUI, browse and install them with one click under `Plugin Management` → `MCP Management` — URL, command, and mode are filled in by the listing, so nothing has to be configured by hand.
+LangBot Space (https://space.langbot.app) is the official LangBot marketplace, with a curated list of ready-to-use MCP servers. In **Add Extension**, open an MCP server card to review its details. Choose **Install**, then **Confirm**. The listing supplies the URL, command and mode.
 This covers most cases. For services that aren't listed, use the manual flow below.
 
 ### Adding Manually
