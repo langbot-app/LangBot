@@ -31,7 +31,14 @@ from .file_operations import (
     parse_request as parse_file_request,
     READ_MAX_BYTES as FILE_READ_MAX_BYTES,
 )
-from .file_rpc import checked_record, encode_request
+from .file_batches import (
+    Batch,
+    DeleteMatchingFiles,
+    DiscardSnapshot,
+    SnapshotFiles,
+    guest_spec,
+)
+from .file_rpc import checked_record, encode_request, operation_result
 from .protocol import (
     BOX_PROTOCOL_VERSION,
     CAP_FILE_CHUNK_256K,
@@ -41,6 +48,7 @@ from .protocol import (
     CAP_MANAGED_PROCESS_GENERATION,
     CAP_MANAGED_PROCESS_RECEIPT,
     CAP_CONDITIONAL_DELETE,
+    CAP_FILE_BATCH,
     CAP_FILE_OPERATION,
     MIN_BOX_PROTOCOL_VERSION,
     NETWORK_WORKSPACE_REQUIREMENTS,
@@ -74,6 +82,10 @@ __all__ = [
     "ActionRPCBoxClient",
     "BoxRuntimeClient",
     "FileRequest",
+    "Batch",
+    "DeleteMatchingFiles",
+    "DiscardSnapshot",
+    "SnapshotFiles",
     "FILE_MUTATIONS",
     "FILE_READ_MAX_BYTES",
     "parse_file_request",
@@ -100,7 +112,11 @@ class BoxRuntimeClient(abc.ABC):
 
     @abc.abstractmethod
     async def execute_file_operation(
-        self, spec: BoxSpec, request: FileRequest, *, action_context: ActionContext
+        self,
+        spec: BoxSpec,
+        request: FileRequest | Batch,
+        *,
+        action_context: ActionContext,
     ) -> BoxFileOperationResult: ...
 
     @abc.abstractmethod
@@ -397,13 +413,27 @@ class ActionRPCBoxClient(BoxRuntimeClient):
         )
 
     async def execute_file_operation(
-        self, spec: BoxSpec, request: FileRequest, *, action_context: ActionContext
+        self,
+        spec: BoxSpec,
+        request: FileRequest | Batch,
+        *,
+        action_context: ActionContext,
     ) -> BoxFileOperationResult:
+        payload = encode_request(spec, request)
+        if isinstance(request, Batch) and CAP_FILE_BATCH not in self.capabilities:
+            # Select legacy EXEC before dispatch only. Never replay a failed
+            # batch against an older protocol or a replacement generation.
+            result = await self.execute(
+                guest_spec(spec, request), action_context=action_context
+            )
+            if result.session_id != spec.session_id:
+                raise BoxExecutionOutcomeUnknownError("Wrong Box file batch session")
+            return operation_result(request, result)
         if CAP_FILE_OPERATION not in self.capabilities:
             raise BoxRuntimeCompatibilityError("Typed file operations are unavailable")
         data = await self._call(
             LangBotToBoxAction.FILE_OPERATION,
-            encode_request(spec, request),
+            payload,
             timeout=_exec_rpc_timeout(spec, None),
             action_context=action_context,
         )

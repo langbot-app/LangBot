@@ -817,7 +817,7 @@ async def test_host_executes_windows_outbox_export(tmp_path):
     import logging
     from langbot_plugin.box.host_backend import HostProcessBackend
     from langbot_plugin.box.models import BoxSpec
-    from langbot.pkg.box.selected_files import selected_files_script, selected_files_cleanup_script
+    from langbot_plugin.box.selected_files import selected_files_script, selected_files_cleanup_script
 
     backend = HostProcessBackend(logging.getLogger(__name__))
     spec = BoxSpec(session_id='export', host_path=str(tmp_path / 'with spaces'), cmd='true', read_only_rootfs=False)

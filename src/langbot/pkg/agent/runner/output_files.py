@@ -14,7 +14,8 @@ from dataclasses import dataclass, field, replace
 from langbot_plugin.box.errors import BoxValidationError
 
 from ...api.context import ExecutionContext, PrincipalContext, PrincipalType
-from ...box.binding import run_context
+from ...box.binding import BoxRunGuard, run_context
+from ...box.export_errors import export_error
 from ...i18n import t
 from ...storage.artifacts import MAX_ARTIFACT_BYTES
 
@@ -23,13 +24,32 @@ MAX_RUN_OUTPUT_BYTES = 50 * 1024 * 1024
 MAX_RUN_OUTPUT_FILES = 100
 
 
+@dataclass(frozen=True, slots=True)
+class OutputFile:
+    """Bytes from an authorized source, never retained in the run receipt."""
+
+    name: str
+    content: bytes = field(repr=False)
+    mime_type: str
+    kind: str
+    digest: str
+    upload_id: str | None = None
+    source_path: str | None = None
+
+    @property
+    def key(self) -> str | tuple[str, str, str]:
+        if self.upload_id is not None:
+            return self.upload_id
+        return self.source_path or self.name, self.kind, self.digest
+
+
 @dataclass
 class RunOutputs:
     run_id: str
     exported: dict = field(default_factory=dict)
     submitted: set = field(default_factory=set)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-    uploads: dict = field(default_factory=dict)
+    receipts: dict[str | tuple[str, str, str], str] = field(default_factory=dict)
     read_content_bytes: int = 0
     closed: bool = False
 
@@ -37,6 +57,83 @@ class RunOutputs:
         """Keep a queued action or delayed callback bound to the registry it locked."""
         if outputs_for(query, run_id=self.run_id) is not self:
             raise BoxValidationError(t('Run file access has ended.'))
+
+    def _check_quota(self, new: list[OutputFile], byte_limit: int) -> None:
+        if not new:
+            return
+        counts = (
+            ('run_files', MAX_RUN_OUTPUT_FILES, len(self.exported), len(new)),
+            ('run_bytes', byte_limit, sum(x['size'] for x in self.exported.values()), sum(len(x.content) for x in new)),
+        )
+        for kind, limit, used, added in counts:
+            if used + added <= limit:
+                continue
+            if new[0].upload_id is not None:
+                raise BoxValidationError('Output exceeds the run file count or byte limit')
+            raise export_error(
+                kind,
+                limit=limit,
+                actual=used + added,
+                remaining=max(0, limit - used),
+                path=new[0].source_path or new[0].name,
+                absolute_path=True,
+            )
+
+    async def check_committed(self, ap, query, context, guard: BoxRunGuard | None = None):
+        """Finalization may have timed out during commit or best-effort cleanup."""
+        try:
+            self.require_current(query)
+            if guard is not None:
+                guard.check()
+        except BoxValidationError:
+            try:
+                await ap.artifact_service.expire_run_outputs(context)
+            except Exception as exc:
+                ap.logger.warning(f'Failed to expire outputs from a closed run: {exc}')
+            raise BoxValidationError(t('Run file access has ended.')) from None
+
+    async def register_batch(
+        self, ap, query, files: list[OutputFile], *, guard: BoxRunGuard | None = None, byte_limit: int | None = None
+    ) -> list[str]:
+        """Called under the run lock, from source selection through receipt publication."""
+        self.require_current(query)
+        if not files or len({file.key for file in files}) != len(files):
+            raise BoxValidationError('Expected a non-empty batch of distinct output files')
+        context = run_artifact_context(query)
+        new = [file for file in files if file.key not in self.receipts]
+        self._check_quota(new, MAX_RUN_OUTPUT_BYTES if byte_limit is None else min(byte_limit, MAX_RUN_OUTPUT_BYTES))
+        pending = {}
+        receipts = {}
+        async with ap.persistence_mgr.tenant_uow(context.workspace_uuid):
+            # An accepted receipt does not outlive the grant. Check all replays before writing.
+            retries = [
+                self.exported[self.receipts[file.key]]['artifact_id'] for file in files if file.key in self.receipts
+            ]
+            if retries:
+                await ap.artifact_service.authorize_run_outputs(context, retries)
+                self.require_current(query)
+            for file in files:
+                previous = self.receipts.get(file.key)
+                if previous is not None:
+                    item = self.exported[previous]
+                    if (item['name'], item['mime_type'], item['digest']) != (file.name, file.mime_type, file.digest):
+                        if file.upload_id is None:
+                            raise BoxValidationError('The selected file no longer matches its receipt')
+                        raise BoxValidationError('upload_id was already used for different output')
+            for file in new:
+                metadata = await ap.artifact_service.create_run_output(context, file.name, file.content, file.mime_type)
+                if metadata['digest'] != file.digest or metadata['size'] != len(file.content):
+                    raise BoxValidationError('Output does not match the selected file')
+                key = str(uuid.uuid4())
+                pending[key] = {**metadata, 'artifact_id': metadata['id'], 'id': key, 'type': file.kind}
+                receipts[file.key] = key
+            self.require_current(query)
+            if guard is not None:
+                guard.check()
+        await self.check_committed(ap, query, context, guard)
+        self.exported.update(pending)
+        self.receipts.update(receipts)
+        return [self.receipts[file.key] for file in files]
 
 
 def can_register_outputs(delivery, tools, publication):
@@ -113,44 +210,18 @@ async def register_run_output(ap, query, run_id, filename, encoded, mime_type, u
     outputs = outputs_for(query, run_id=run_id, create=True)
     async with outputs.lock:
         outputs.require_current(query)
-        context = run_artifact_context(query)
         content, digest = await asyncio.to_thread(_decode_upload, encoded)
         outputs.require_current(query)
-        previous = outputs.uploads.get(upload_id)
-        if previous is not None:
-            item = outputs.exported[previous]
-            await ap.artifact_service.get_run_output_metadata(context, item['artifact_id'])
-            outputs.require_current(query)
-            if (item['name'], item['mime_type'], item['digest']) != (filename, mime_type, digest):
-                raise BoxValidationError('upload_id was already used for different output')
-            return {'file': dict(item)}
-        if (
-            len(outputs.exported) >= MAX_RUN_OUTPUT_FILES
-            or sum(item['size'] for item in outputs.exported.values()) + len(content) > MAX_RUN_OUTPUT_BYTES
-        ):
-            raise BoxValidationError('Output exceeds the run file count or byte limit')
-
-        async def store():
-            async with ap.persistence_mgr.tenant_uow(context.workspace_uuid):
-                metadata = await ap.artifact_service.create_run_output(context, filename, content, mime_type)
-                if outputs.closed or run_context(query).closing:
-                    raise BoxValidationError(t('Run file access has ended.'))
-            if outputs.closed or run_context(query).closing:
-                # Finalization may have timed out waiting for the storage write.
-                await ap.artifact_service.expire_run_outputs(context)
-                raise BoxValidationError(t('Run file access has ended.'))
-            key = str(uuid.uuid4())
-            kind = {'image': 'Image', 'audio': 'Voice'}.get(mime_type.split('/', 1)[0].lower(), 'File')
-            item = {**metadata, 'artifact_id': metadata['id'], 'id': key, 'type': kind}
-            outputs.exported[key] = item
-            outputs.uploads[upload_id] = key
-            return item
+        if not isinstance(mime_type, str):
+            raise BoxValidationError('Invalid artifact MIME type')
+        kind = {'image': 'Image', 'audio': 'Voice'}.get(mime_type.split('/', 1)[0].lower(), 'File')
+        file = OutputFile(filename, content, mime_type, kind, digest, upload_id=upload_id)
 
         # Finish recording a possibly committed Artifact before a cancelled RPC
         # releases the lock to a retry or to run finalization.
-        task = asyncio.create_task(store())
+        task = asyncio.create_task(outputs.register_batch(ap, query, [file]))
         try:
-            item = await asyncio.shield(task)
+            (key,) = await asyncio.shield(task)
         except asyncio.CancelledError:
             while not task.done():
                 try:
@@ -163,7 +234,7 @@ async def register_run_output(ap, query, run_id, filename, encoded, mime_type, u
                 task.exception()
             raise
         outputs.require_current(query)
-        return {'file': dict(item)}
+        return {'file': dict(outputs.exported[key])}
 
 
 def validate_exported_files(query, file_ids: list[str], *, allow_submitted=False, allow_closed=False):

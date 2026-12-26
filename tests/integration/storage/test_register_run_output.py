@@ -323,3 +323,65 @@ async def test_persisted_cancellation_fences_buffered_output_before_delivery(inv
     finally:
         resume.set()
         await asyncio.gather(outgoing, return_exceptions=True)
+
+
+async def test_batch_retry_preserves_selected_order_and_rechecks_lease(invoke_output):
+    """Exercise both sources on one real ledger and store."""
+    import hashlib
+    from unittest.mock import AsyncMock
+
+    from langbot.pkg.box.runner import RunnerBoxService
+    from tests.utils.box import make_binding
+
+    case, start = invoke_output
+    run = await start()
+    run_id = run.context.trigger_principal.run_id
+    state = run_context(run.query)
+    state.binding = make_binding(run_id, 'box', {}, run_id)
+
+    def snapshot(name, content):
+        return dict(
+            name=name,
+            content=content,
+            type='File',
+            digest=hashlib.sha256(content).hexdigest(),
+            mime_type='text/plain',
+            _outbox_path='/workspace/' + name,
+        )
+
+    first, second = snapshot('output.txt', b'abc'), snapshot('report.txt', b'report')
+    paths = [first['_outbox_path'], second['_outbox_path']]
+    box = SimpleNamespace(
+        ap=case.a.app,
+        ATTACHMENT_MAX_FILES=20,
+        ATTACHMENT_MAX_TOTAL_BYTES=50 * 1024 * 1024,
+        collect_selected_files=AsyncMock(return_value=[first, {**second, 'digest': '0' * 64}]),
+        clear_selected_files=AsyncMock(side_effect=OSError('unavailable')),
+    )
+    api = RunnerBoxService(box)
+    with pytest.raises(BoxValidationError, match='does not match'):
+        await api.export_files(run.query, paths)
+    assert not await _output_rows(case, run.context)
+    assert not state.binding.outputs.receipts and not state.binding.exported
+    box.clear_selected_files.assert_not_awaited()
+
+    box.collect_selected_files.return_value = [first, second]
+    accepted = await api.export_files(run.query, paths)
+    assert accepted['warning'] and len(accepted['selected_ids']) == 2
+    box.collect_selected_files.return_value = [second, first]
+    retry = await api.export_files(run.query, paths[::-1])
+    assert retry['selected_ids'] == accepted['selected_ids'][::-1]
+    # A local path and an upload ID identify distinct deliveries, even with identical bytes.
+    uploaded = (await run.invoke()).data['file']
+    assert uploaded['id'] not in accepted['selected_ids']
+    chain = await exported_message(case.a.app, run.query, accepted['selected_ids'], consume=True)
+    assert [base64.b64decode(item.base64) for item in chain] == [b'abc', b'report']
+    again = await api.export_files(run.query, paths[::-1])
+    assert not again['selected_ids'] and again['items'] == [uploaded]
+    assert len(await _output_rows(case, run.context)) == 3
+    await _end_run(case, run.context)
+    from langbot.pkg.storage.artifacts import ArtifactError
+
+    with pytest.raises(ArtifactError, match='active run lease'):
+        await api.export_files(run.query, paths[::-1])
+    assert box.clear_selected_files.await_count == 3

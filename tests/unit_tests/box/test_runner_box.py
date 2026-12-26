@@ -372,7 +372,7 @@ async def test_run_quota_failure_is_atomic_and_reports_remaining_budget(artifact
     assert caught.value.error.details['limit'] == 2
     assert caught.value.error.details['actual'] == 3
     assert caught.value.error.details['remaining'] == 1
-    assert len(run_context(q).binding.exported) == len(run_context(q).binding.exported_fingerprints) == 1
+    assert len(run_context(q).binding.exported) == len(run_context(q).binding.outputs.receipts) == 1
     api.box.clear_selected_files.assert_awaited_once()
 
 
@@ -443,7 +443,7 @@ async def test_output_asset_batch_failure_preserves_all_sources_and_registry(art
     else:
         with pytest.raises(RuntimeError, match='second asset unavailable'):
             await operation
-    assert not run_context(q).binding.exported and not run_context(q).binding.exported_fingerprints
+    assert not run_context(q).binding.exported and not run_context(q).binding.outputs.receipts
     api.box.clear_selected_files.assert_not_awaited()
     async with api.box.ap.persistence_mgr.tenant_uow(_CONTEXT.workspace_uuid) as uow:
         assert (await uow.execute(sa.select(sa.func.count()).select_from(Artifact))).scalar_one() == 0
@@ -583,7 +583,7 @@ async def test_export_commit_return_after_finalization_expires_without_accepting
     monkeypatch.setattr(manager, 'tenant_uow', close_after_commit)
     with pytest.raises(BoxValidationError, match='access has ended'):
         await api.export_files(query, ['/workspace/late.txt'])
-    assert not binding.exported and not binding.exported_fingerprints
+    assert not binding.exported and not binding.outputs.receipts
     api.box.clear_selected_files.assert_not_awaited()
     async with actual_uow(context.workspace_uuid) as uow:
         expires_at = (await uow.execute(sa.select(Artifact.expires_at))).scalar_one()

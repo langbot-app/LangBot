@@ -508,7 +508,7 @@ class AgentRunOrchestrator:
         run_token: typing.Any = None
         # Workflow step node for this run; '' until the step scope is opened.
         node = ''
-        artifact_input_ids = getattr(execution_query, '_input_artifact_ids', frozenset())
+        inputs_bound = False
         artifact_run_context = dataclasses.replace(
             execution_context,
             trigger_principal=PrincipalContext(PrincipalType.PROCESSOR, run_id=run_id),
@@ -604,12 +604,9 @@ class AgentRunOrchestrator:
                 runtime_context=context.get('runtime'),
                 prompt_extensions=prompt_extensions,
             )
-            if artifact_input_ids:
-                await self.ap.artifact_service.bind_run_inputs(
-                    execution_query._input_artifact_context,
-                    artifact_run_context,
-                    list(artifact_input_ids),
-                )
+            from .dashboard_inputs import bind_run_inputs
+
+            inputs_bound = await bind_run_inputs(self.ap, execution_query, artifact_run_context)
             with journal_deadline():
                 recovered_steering = await self._load_recoverable_steering(
                     event=event,
@@ -1130,10 +1127,11 @@ class AgentRunOrchestrator:
                     f'Failed to expire transient output assets for run {run_id}',
                 )
                 cleanup_cancellation = cleanup_cancellation or expiry_cancellation
-            if artifact_input_ids:
+            if not box_run.inputs.drained.is_set() or inputs_bound:
 
                 async def release_input_files():
-                    async with box_run.inputs.lock:
+                    await box_run.inputs.drained.wait()
+                    if inputs_bound:
                         await self.ap.artifact_service.release_run_inputs(artifact_run_context)
 
                 input_cancellation = await _await_run_cleanup(

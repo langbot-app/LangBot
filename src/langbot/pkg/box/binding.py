@@ -17,7 +17,7 @@ from ..i18n import t
 from ..api.http.service.tenant import require_workspace_uuid
 
 if TYPE_CHECKING:
-    from ..agent.runner.input_spool import RunSpool
+    from ..agent.runner.input_spool import RunInputs
     from ..agent.runner.output_files import RunOutputs
     from .agent_workspace import AgentWorkspaceTurn
     from .managed_turn import ManagedBoxTurn
@@ -99,24 +99,11 @@ class SessionHandle:
         return cls(scope, item['session_id'], generation, item.get('backend_name'), item.get('sandbox_config_revision'))
 
 
-@dataclass(slots=True, repr=False)
-class RunInputs:
-    """Per-invocation attachment grants, caches and budgets, even without a Box."""
+def _new_inputs() -> RunInputs:
+    # The Runner package imports Box services during initialization.
+    from ..agent.runner.input_spool import RunInputs
 
-    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-    components: dict | None = None
-    spool: RunSpool | None = None
-    artifact_refs: dict[str, str] = field(default_factory=dict)
-    materialized_refs: set[str] = field(default_factory=set)
-    read_bytes: int = 0
-    content_read_bytes: int = 0
-
-    def close(self):
-        if self.spool is not None:
-            self.spool.close()
-        self.artifact_refs.clear()
-        self.materialized_refs.clear()
-        self.components = None
+    return RunInputs()
 
 
 class BoxRunPhase(Enum):
@@ -147,7 +134,7 @@ class BoxRunContext:
     managed_turn: ManagedBoxTurn | None = field(default=None, repr=False)
     receipts: dict[str, SessionHandle] = field(default_factory=dict, repr=False)
     binding: RunBoxBinding | None = field(default=None, repr=False)
-    inputs: RunInputs = field(default_factory=RunInputs, repr=False)
+    inputs: RunInputs = field(default_factory=_new_inputs, repr=False)
     outputs: RunOutputs | None = field(default=None, repr=False)
     binding_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
     phase: BoxRunPhase = field(default=BoxRunPhase.ACTIVE, init=False)

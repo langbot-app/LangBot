@@ -12,6 +12,7 @@ import shutil
 import shlex
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 from tests.utils.artifact_store import named_key_context, seed_run, _artifact_store  # noqa: F401 -- fixture
 import uuid
@@ -339,7 +340,10 @@ async def test_network_import_preserves_same_name_files_from_separate_refs(netwo
 
 
 @pytest.mark.asyncio
-async def test_network_selected_export_preserves_large_private_output_and_unselected_files(network_files):
+@pytest.mark.parametrize('typed', [True, False], ids=['typed', 'legacy'])
+async def test_network_selected_export_preserves_large_private_output_and_unselected_files(
+    network_files, monkeypatch, typed
+):
     box = network_files
     session = run_context(box.query).binding.session_id
     selected = box.output_root + '/private-output.bin'
@@ -348,7 +352,15 @@ async def test_network_selected_export_preserves_large_private_output_and_unsele
     await _command(
         box, f'cp /workspace/input.bin {shlex.quote(selected)} && printf retained > {shlex.quote(unselected)}'
     )
-    result = await box.runner.export_files(box.query, [selected])
+    assert 'typed_file_batches' in box.client.capabilities
+    with monkeypatch.context() as patch:
+        if not typed:
+            patch.setattr(box.client, 'capabilities', box.client.capabilities - {'typed_file_batches'})
+        execute = AsyncMock(wraps=box.client.execute)
+        patch.setattr(box.client, 'execute', execute)
+        result = await box.runner.export_files(box.query, [selected])
+        # The legacy peer stages, discards, and deletes by digest via EXEC.
+        assert execute.await_count == (0 if typed else 3)
     assert result['warning'] is None
     assert len(result['items']) == 1
     item = result['items'][0]
@@ -517,7 +529,7 @@ async def test_network_failed_batch_download_accepts_nothing_and_keeps_sources(n
     with pytest.raises(BoxError):
         await box.runner.export_files(box.query, [first_path, second_path])
     assert not run_context(box.query).binding.exported
-    assert not run_context(box.query).binding.exported_fingerprints
+    assert not run_context(box.query).binding.outputs.receipts
     assert await _command(box, f'cat {shlex.quote(first_path)} && cat {shlex.quote(second_path)}') == 'firstsecond'
     assert await _command(box, "find /workspace/.langbot-snapshots -name '.langbot-export-*'") == ''
     monkeypatch.setattr(box.client, 'download_file', download_file)
@@ -586,17 +598,17 @@ async def test_network_export_repeated_cancel_waits_for_preparation_and_cleans_s
     box = network_files
     path = box.output_root + '/cancelled-export.bin'
     await _command(box, f'printf preserved > {shlex.quote(path)}')
-    file_metadata = box.service._file_metadata
+    file_metadata = box.service._transfers.file_metadata
     prepared = asyncio.Event()
     release_preparation = asyncio.Event()
 
-    async def pause_after_real_preparation(query, script, paths=None, **kwargs):
-        metadata = await file_metadata(query, script, paths, **kwargs)
+    async def pause_after_real_preparation(query, request, **kwargs):
+        metadata = await file_metadata(query, request, **kwargs)
         prepared.set()
         await release_preparation.wait()
         return metadata
 
-    monkeypatch.setattr(box.service, '_file_metadata', pause_after_real_preparation)
+    monkeypatch.setattr(box.service._transfers, 'file_metadata', pause_after_real_preparation)
     export = asyncio.create_task(box.runner.export_files(box.query, [path]))
     try:
         await asyncio.wait_for(prepared.wait(), timeout=5)
@@ -616,7 +628,7 @@ async def test_network_export_repeated_cancel_waits_for_preparation_and_cleans_s
         with pytest.raises(asyncio.CancelledError):
             await export
     assert not run_context(box.query).binding.exported
-    assert not run_context(box.query).binding.exported_fingerprints
+    assert not run_context(box.query).binding.outputs.receipts
     assert await _command(box, 'cat ' + shlex.quote(path)) == 'preserved'
     assert await _command(box, "find /workspace/.langbot-snapshots -name '.langbot-export-*'") == ''
 

@@ -358,3 +358,167 @@ async def test_late_asset_receipt_cannot_populate_the_next_run(make, monkeypatch
     assert second.inputs.read_bytes == 0
     render_content.assert_not_awaited()
     second.release()
+
+
+@pytest.mark.asyncio
+async def test_whole_then_chunk_uses_one_snapshot_even_when_memory_spills(make, monkeypatch):
+    start = input_spool._memory_bytes
+    monkeypatch.setattr(input_spool, 'MAX_INSTANCE_MEMORY_BYTES', start + 4)
+    first, a = make(_Adapter(4))
+    assert (await first()).code == 0
+    second, b = make(_Adapter(8, chunk=4))
+    assert (await second()).code == 0
+    assert input_spool._memory_bytes == start + 4
+    assert input_spool._instance_bytes == 8
+    assert base64.b64decode((await second(offset=3, length=3)).data['content']) == b'\x00\x01\x01'
+    assert b.adapter.opened == 1
+    for q in (a, b):
+        input_spool.release(q)
+        input_spool.release(q)
+    assert input_spool._memory_bytes == start and input_spool._instance_bytes == 0
+
+
+@pytest.mark.asyncio
+async def test_cancelled_first_reader_leaves_one_acquisition_for_next_reader(make):
+    gate = asyncio.Event()
+    adapter = _Adapter(8, chunk=4, gate=gate)
+    read, q = make(adapter)
+    first = asyncio.create_task(read(offset=0))
+    async with asyncio.timeout(3):
+        while input_spool._instance_bytes != 4:
+            await asyncio.sleep(0.001)
+        other = asyncio.create_task(read())
+        await asyncio.sleep(0)
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        gate.set()
+        assert (await other).code == 0
+    assert adapter.opened == 1 and run_context(q).inputs.read_bytes == 8
+
+
+@pytest.mark.asyncio
+async def test_chunk_keeps_stream_limit_after_cancelled_narrow_read(make, monkeypatch):
+    gate = asyncio.Event()
+    monkeypatch.setattr(input_spool.input_media, 'MAX_ATTACHMENT_BYTES', 4)
+    adapter = _Adapter(8, chunk=4, gate=gate)
+    read, _ = make(adapter)
+    first = asyncio.create_task(read())
+    async with asyncio.timeout(3):
+        while not adapter.opened:
+            await asyncio.sleep(0)
+        other = asyncio.create_task(read(offset=4))
+        await asyncio.sleep(0)
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        gate.set()
+        assert base64.b64decode((await other).data['content']) == b'\x01' * 4
+        assert 'size limit' in (await read()).message
+    assert adapter.opened == 2
+
+
+@pytest.mark.asyncio
+async def test_non_stream_lookup_still_has_spool_timeout(make, monkeypatch):
+    async def blocked(_):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(input_spool, '_SPOOL_TIMEOUT_SECONDS', 0.05)
+    read, _ = make(SimpleNamespace(get_file_url=blocked))
+    assert 'timed out' in (await asyncio.wait_for(read(offset=0), 2)).message
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('io', ['read', 'write'])
+async def test_repeated_cancellation_does_not_close_file_under_worker(make, monkeypatch, io):
+    import threading
+
+    started, resume = threading.Event(), threading.Event()
+    real = input_spool.tempfile.TemporaryFile
+    files = []
+
+    def opened(*args, **kwargs):
+        f = real(*args, **kwargs)
+        files.append(f)
+        op = getattr(f, io)
+
+        def slow(*args):
+            started.set()
+            assert resume.wait(5)
+            return op(*args)
+
+        setattr(f, io, slow)
+        return f
+
+    monkeypatch.setattr(input_spool.tempfile, 'TemporaryFile', opened)
+    read, q = make(_Adapter(8))
+    task = asyncio.create_task(read(offset=0))
+    try:
+        assert await asyncio.to_thread(started.wait, 3)
+        task.cancel()
+        await asyncio.sleep(0)
+        input_spool.release(q)
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not run_context(q).inputs.drained.is_set()
+        assert not files[0].closed and input_spool._instance_bytes == 8
+    finally:
+        resume.set()
+        await asyncio.gather(task, return_exceptions=True)
+    await asyncio.wait_for(run_context(q).inputs.drained.wait(), 3)
+    assert files[0].closed and input_spool._instance_bytes == 0
+    assert (await read(offset=0)).code != 0
+
+
+@pytest.mark.asyncio
+async def test_offset_contention_serializes_the_file_cursor_and_final_chunk_budget(make, monkeypatch):
+    adapter = _Adapter(64, chunk=4)
+    read, query = make(adapter)
+    offsets = [5, 46, 12, 1, 30, 50, 33, 15, 17, 31, 56, 27]
+    monkeypatch.setattr(input_spool, 'MAX_RUN_CHUNK_BYTES', len(offsets) * 7)
+    answers = await asyncio.gather(*(read(offset=i, length=7) for i in offsets))
+    for i, answer in zip(offsets, answers, strict=True):
+        assert answer.code == 0
+        assert base64.b64decode(answer.data['content']) == bytes(n // 4 for n in range(i, i + 7))
+    assert 'budget' in (await read(offset=0, length=1)).message
+    assert (await read()).code == 0
+    assert run_context(query).inputs.read_bytes == 64 and adapter.opened == 1
+
+
+@pytest.mark.asyncio
+async def test_same_query_cannot_reuse_snapshot_after_context_changes(make):
+    read, query = make(_Adapter(5))
+    query._execution_context = _CONTEXT
+    assert (await read()).code == 0
+    from langbot_plugin.box.errors import BoxValidationError
+
+    try:
+        query._execution_context = ExecutionContext('instance', 'other', 1)
+        with pytest.raises(BoxValidationError, match='active execution context'):
+            await read()
+    finally:
+        query._execution_context = _CONTEXT
+    assert query.adapter.opened == 1
+
+
+@pytest.mark.asyncio
+async def test_stream_fails_before_open_without_exposing_adapter_details(make):
+    def fail(_):
+        raise RuntimeError('private data')
+
+    read, _ = make(SimpleNamespace(open_file_stream=fail))
+    message = (await read(offset=0)).message
+    assert 'RuntimeError' in message and 'private data' not in message
+
+
+@pytest.mark.asyncio
+async def test_disk_exhaustion_never_publishes_failed_spill(make, monkeypatch):
+    read, query = make(_Adapter(8))
+    monkeypatch.setattr(input_spool, 'MAX_RUN_MEMORY_BYTES', 0)
+    monkeypatch.setattr(input_spool, 'MAX_INSTANCE_SPOOL_BYTES', 7)
+    assert 'storage' in (await read()).message.lower()
+    assert input_spool._instance_bytes == 0 and not run_context(query).inputs.read_bytes
+    monkeypatch.setattr(input_spool, 'MAX_INSTANCE_SPOOL_BYTES', 8)
+    assert (await read()).code == 0
+    assert (await read(offset=0)).code == 0
+    assert query.adapter.opened == 2

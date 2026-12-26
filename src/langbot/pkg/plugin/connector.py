@@ -28,6 +28,7 @@ from ..core import app
 from ..telemetry import usage
 from . import handler
 from . import runtime_ops
+from .dashboard_media import DashboardMedia
 from langbot import __version__
 from .compatibility import compatibility, incompatible_package, compatible_release
 from .errors import (
@@ -175,7 +176,7 @@ def _inline_media_fingerprint(node: dict, key: str) -> str:
 
 
 def _shed_oversized_inline_media(
-    payload: Any, budget: int = _EVENT_INLINE_MEDIA_BUDGET_BYTES
+    payload: Any, budget: int = _EVENT_INLINE_MEDIA_BUDGET_BYTES, *, deferred=None
 ) -> dict[tuple[str, str], list[str]]:
     """Clear inline media from an event payload that would not fit one Runtime frame.
 
@@ -185,30 +186,44 @@ def _shed_oversized_inline_media(
     payloads are cleared first until the rest fits; components keep their
     url/name/size so plugins can still tell what was sent.
 
+    Deferred Host uploads share this budget. Remove their IDs from the
+    per-dispatch admission map before any content is fetched.
     Returns the cleared payloads, in payload order, keyed by component
     fingerprint so ``_restore_inline_media`` can put them back on the returned
     event. Components that look alike but carry different bytes (two photos with
     no id or url) stay separate entries.
     """
-    # Copies of one component (the chain appears twice) are cleared together,
-    # so every view of the event agrees on what was shed.
-    groups: dict[tuple[str, str, str], list[tuple[int, dict]]] = {}
+    # A deferred dashboard file participates before reading bytes. Each
+    # serialized view costs space, even when it points to the same upload.
+    deferred = {} if deferred is None else deferred
+    groups = {}
+    sizes = {}
     total = 0
     for position, (node, key) in enumerate(_iter_inline_media(payload)):
-        if node[key]:
-            groups.setdefault((key, _inline_media_fingerprint(node, key), node[key]), []).append((position, node))
-            total += len(node[key])
+        value = deferred.get(id(node)) if key == 'base64' else None
+        if value is None:
+            value = node[key]
+            if not value:
+                continue
+            size = len(value)
+        else:
+            size = len(f'data:{value.mime_type};base64,') + 4 * ((value.size + 2) // 3)
+        group = key, _inline_media_fingerprint(node, key), value
+        groups.setdefault(group, []).append((position, node))
+        sizes[group] = sizes.get(group, 0) + size
+        total += size
 
-    def group_size(item: tuple[tuple[str, str, str], list[tuple[int, dict]]]) -> int:
-        (_, _, value), nodes = item
-        return len(value) * len(nodes)
-
-    shed: list[tuple[int, tuple[str, str], str]] = []
-    for (key, fingerprint, value), nodes in sorted(groups.items(), key=group_size, reverse=True):
+    shed = []
+    for group in sorted(groups, key=sizes.get, reverse=True):
         if total <= budget:
             break
-        total -= len(value) * len(nodes)
-        for position, node in nodes:
+        total -= sizes[group]
+        key, fingerprint, value = group
+        for position, node in groups[group]:
+            if key == 'base64' and deferred.pop(id(node), None) is not None:
+                # Dashboard grants use a separate exact position check.
+                # Preserve an empty slot in the ordinary byte restore queue.
+                value = ''
             shed.append((position, (key, fingerprint), value))
             node[key] = ''
     cleared: dict[tuple[str, str], list[str]] = {}
@@ -3862,13 +3877,22 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
             bindings if len(bindings) > 1 and getattr(runtime_handler, 'supports_event_batch', False) is True else None
         )
         batch_args = {'installation_bindings': batch} if batch is not None else {}
+        media = (
+            DashboardMedia(self.ap, _execution_context)
+            if query is not None and hasattr(event, 'message_chain')
+            else None
+        )
         for binding in bindings:
             event_payload = event_ctx.model_dump(serialize_as_any=False)
-            cleared = _shed_oversized_inline_media(event_payload)
+            views = media.event_views(event_ctx.event, event_payload['event']) if media else ()
+            deferred = {id(node): upload for entries in views for _, _, node, upload in entries}
+            cleared = _shed_oversized_inline_media(event_payload, _EVENT_INLINE_MEDIA_BUDGET_BYTES, deferred=deferred)
+            if media:
+                originals = await media.materialize(views, deferred)
             if cleared:
                 self.ap.logger.warning(
                     f'Event {event_ctx.event_name} carried more inline media than one Runtime message allows; '
-                    f'cleared {len(cleared)} inline payload(s) before dispatch to plugins'
+                    f'cleared {sum(map(len, cleared.values()))} inline payload(s) before dispatch to plugins'
                 )
             if query is not None:
                 # Opt in to ``origin_query_uuid`` on plugin actions issued while
@@ -3884,6 +3908,8 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
             if cleared:
                 _restore_inline_media(result['event_context'], cleared)
             event_ctx = context.EventContext.model_validate(result['event_context'])
+            if media is not None:
+                media.restore(event_ctx.event, result['event_context']['event'], originals)
             emitted_plugins.extend(result.get('emitted_plugins', []))
             response_sources.extend(result.get('response_sources', []))
             if batch is not None or event_ctx.is_prevented_postorder():

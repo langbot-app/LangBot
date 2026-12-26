@@ -38,6 +38,7 @@ from .models import (
 )
 from .tenancy import box_namespace, box_runtime_namespace, namespace_session_id
 from .session_registry import PauseState
+from .workspace_binding import SessionWorkspace
 from .workspace_storage import MountedWorkspace
 
 if TYPE_CHECKING:
@@ -131,6 +132,8 @@ class RuntimeFiles:
                 self._runtime._sessions[session_id]
                 for session_id in self._runtime._workspace_session_ids_locked(context)
                 if session_id in self._runtime._sessions
+                and self._runtime._sessions[session_id].placement_generation
+                == context.placement_generation
             ]
             managed_processes = sum(
                 len(session.managed_processes) for session in sessions
@@ -143,7 +146,8 @@ class RuntimeFiles:
             ]
         remote = [s for s in sessions if isinstance(s.volume, MountedWorkspace)]
         local = [s for s in sessions if not isinstance(s.volume, MountedWorkspace)]
-        owners = [s.owned_workspace for s in local if s.owned_workspace is not None]
+        hosted = [s for s in local if s.owned_workspace is not None]
+        owners = [s.owned_workspace for s in hosted]
         for index, owner in enumerate([*owners, *failed_workspaces]):
             host_roots.append((f"workspace-{index}", Path(owner[0]), "root", None))
 
@@ -151,6 +155,13 @@ class RuntimeFiles:
         for directory in directories:
             directory["scope"] = "runtime_host"
 
+        # Reuse the measured roots. Never count a host-mounted directory a
+        # second time through /workspace, or attribute failed starts to a session.
+        measurements = {
+            s.info.session_id: row["size_bytes"]
+            for s, row in zip(hosted, directories)
+            if row["exists"] and not row["error_count"]
+        }
         for index, session in enumerate(remote):
             async with session.lock:
                 if session.closing:
@@ -158,6 +169,7 @@ class RuntimeFiles:
                 measured = await self._runtime._mount_usage(session)
                 assert measured is not None
                 used, entries = measured
+                measurements[session.info.session_id] = used
                 directories.append(
                     {
                         "key": f"{self._runtime.workspace_storage}-{index}",
@@ -175,8 +187,14 @@ class RuntimeFiles:
             return_exceptions=True,
         )
         directories.extend(self._aggregate_sandbox_storage(local, sandbox_reports))
+        for session, report in zip(local, sandbox_reports, strict=True):
+            if session.info.host_path is None and isinstance(report, dict):
+                workspace = report.get("session_workspaces")
+                if workspace and workspace.get("exists"):
+                    measurements[session.info.session_id] = workspace["size_bytes"]
         return {
             "size_bytes": storage_total_bytes(directories),
+            "workspace_usage": self._workspace_usage(sessions, measurements),
             "directories": directories,
             "active_sessions": sum(
                 s.info.session_id not in self._runtime._paused_session_ids
@@ -184,6 +202,40 @@ class RuntimeFiles:
             ),
             "managed_processes": managed_processes,
         }
+
+    def _workspace_usage(
+        self, sessions: list[runtime._RuntimeSession], measurements: dict[str, int]
+    ) -> dict[str, dict[str, int]]:
+        """Group attached directories by lifetime, independently of compute TTL."""
+        usage = {}
+        for session in sessions:
+            info = session.info
+            if info.durable_workspace:
+                kind = "durable"
+            elif SessionWorkspace.has_file_lease(self._runtime, session):
+                kind = "managed_pool"
+            else:
+                kind = "temporary"
+            row = usage.setdefault(
+                kind,
+                {
+                    "sessions": 0,
+                    "unmeasured_sessions": 0,
+                    "measured_bytes": 0,
+                    "configured_quota_bytes": 0,
+                    "sessions_without_quota": 0,
+                },
+            )
+            row["sessions"] += 1
+            if info.session_id in measurements:
+                row["measured_bytes"] += measurements[info.session_id]
+            else:
+                row["unmeasured_sessions"] += 1
+            if info.workspace_quota_mb:
+                row["configured_quota_bytes"] += info.workspace_quota_mb * 1024**2
+            else:
+                row["sessions_without_quota"] += 1
+        return usage
 
     async def _sandbox_session_storage(
         self,
@@ -729,11 +781,7 @@ done
         )
 
     async def _touch_managed_files(self, session):
-        if (
-            self._runtime._managed_files
-            and session.recovery_owner
-            and session.backend.managed_lifecycle.uses_file_pool
-        ):
+        if SessionWorkspace.has_file_lease(self._runtime, session):
             await run_blocking_with_backpressure(
                 self._runtime._managed_files.touch, session.recovery_owner
             )

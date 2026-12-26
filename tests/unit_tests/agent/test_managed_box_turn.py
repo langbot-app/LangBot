@@ -501,7 +501,7 @@ async def test_only_a_passive_managed_binding_can_skip_run_file_cleanup(activity
         ATTACHMENT_MAX_FILES=5,
         ATTACHMENT_MAX_BYTES=1024,
         ATTACHMENT_MAX_TOTAL_BYTES=1024,
-        _cleanup_network_script=AsyncMock(),
+        _cleanup_file_batch=AsyncMock(),
     )
     turn = ManagedBoxTurn('run', 'ctx')
     query = SimpleNamespace(_box_run=BoxRunContext(backend='e2b', run_id='run', managed_turn=turn))

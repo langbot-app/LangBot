@@ -11,7 +11,7 @@ from langbot_plugin.api.entities.builtin.platform import message as platform_mes
 from langbot_plugin.api.entities.builtin.runner.input import AgentInput, InputAttachment
 from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
 
-from langbot.pkg.agent.runner import input_media
+from langbot.pkg.agent.runner import input_media, input_spool
 from langbot.pkg.box.binding import run_context
 from langbot.pkg.box.runner import input_files, prepare_input_files
 
@@ -245,7 +245,8 @@ def read_action(monkeypatch):
     monkeypatch.setattr(plugin_handler, '_resolve_action_query', lambda *args: query)
     h = _Handler()
     input_attachment_actions.register(h)
-    return h.actions[PluginToRuntimeAction.READ_INPUT_ATTACHMENT], query, authorized
+    yield h.actions[PluginToRuntimeAction.READ_INPUT_ATTACHMENT], query, authorized
+    input_spool.release(query)
 
 
 @pytest.mark.asyncio

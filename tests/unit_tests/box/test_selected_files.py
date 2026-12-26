@@ -5,7 +5,7 @@ import sys
 import uuid
 
 import pytest
-from langbot.pkg.box.selected_files import selected_files_cleanup_script, selected_files_script
+from langbot_plugin.box.selected_files import selected_files_cleanup_script, selected_files_script
 
 
 def run(paths, cleanup=None, limit=100, snapshot_root=None):

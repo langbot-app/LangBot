@@ -88,3 +88,43 @@ def test_box_storage_analysis_aggregates_ephemeral_managed_process_sessions():
     assert by_key["session_caches"]["scope"] == "sandbox_sessions"
     assert by_key["managed_process_workspaces"]["size_bytes"] == 12_000
     assert by_key["managed_process_workspaces"]["kind"] == "detail"
+
+
+async def test_storage_analysis_keeps_quotas_and_measurements_scoped_to_placement(
+    tmp_path, monkeypatch
+):
+    from . import test_durable_workspace as durable
+
+    rt = await durable.start(tmp_path, monkeypatch)
+    ctx = durable.context()
+    try:
+        kept = await durable.directory(rt, ctx, workspace_quota_mb=4)
+        (kept / "private-file").write_bytes(b"kept")
+        work = await durable.directory(rt, ctx, name="new", durable_workspace=None)
+        (work / "input").write_bytes(b"input")
+        foreign = await durable.directory(rt, durable.context("workspace-b"))
+        (foreign / "other").write_bytes(b"other")
+
+        stats = await rt.get_storage_analysis(ctx)
+        assert stats["size_bytes"] == 9
+        assert stats["workspace_usage"] == {
+            "durable": {
+                "sessions": 1,
+                "measured_bytes": 4,
+                "configured_quota_bytes": 4 * 1024**2,
+                "sessions_without_quota": 0,
+                "unmeasured_sessions": 0,
+            },
+            "temporary": {
+                "sessions": 1,
+                "measured_bytes": 5,
+                "configured_quota_bytes": 0,
+                "sessions_without_quota": 1,
+                "unmeasured_sessions": 0,
+            },
+        }
+        assert (await rt.get_storage_analysis(durable.context(generation=2)))[
+            "workspace_usage"
+        ] == {}
+    finally:
+        await durable.stop(rt)

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import base64
 from contextlib import asynccontextmanager
 
 import quart
@@ -10,7 +9,8 @@ import asyncio
 
 import quart.datastructures
 
-from .....storage.artifacts import ArtifactError
+from .....utils.image import encode_base64
+from .....storage.artifacts import ArtifactError, MAX_ARTIFACT_BYTES
 from ...authz import Permission, require_permission
 from ...context import RequestContext
 from .. import group
@@ -46,6 +46,14 @@ def _storage_owner(context: RequestContext) -> str:
     return f'principal:{context.principal.principal_type.value}'
 
 
+class DashboardDocuments(dict):
+    """The scheduled listener may start only after the alias transaction commits."""
+
+    def __init__(self):
+        super().__init__()
+        self.accepted = asyncio.get_running_loop().create_future()
+
+
 @asynccontextmanager
 async def dashboard_document_uploads(ap, context: RequestContext, chain: list[dict]):
     """Resolve dashboard File and Voice uploads under the revalidated sender.
@@ -67,18 +75,54 @@ async def dashboard_document_uploads(ap, context: RequestContext, chain: list[di
         )
         documents.setdefault(key, []).append(part)
 
+    uploads = {}
+    if documents and ap.storage_mgr.persistent_content:
+        keys = [key for key, parts in documents.items() if any(part['type'] == 'File' for part in parts)]
+        if keys:
+            from .....agent.runner.dashboard_inputs import DashboardUpload
+
+            require_permission(context, Permission.RESOURCE_VIEW)
+            handoff = 'dashboard:' + uuid.uuid4().hex
+            for key, item in (await ap.artifact_service.document_uploads(context, keys)).items():
+                if item['size'] > min(ap.storage_mgr._object_read_limit(), MAX_ARTIFACT_BYTES):
+                    raise ArtifactError('artifact_too_large', 'Artifact exceeds the size limit.', 413)
+                uploads[key] = DashboardUpload(
+                    context, item['id'], item['name'], item['mime_type'], item['size'], item['digest'], handoff
+                )
+
+    # Keep the trusted links out of the wire format, including browser history.
+    resolved = DashboardDocuments()
+    for index, part in enumerate(chain):
+        upload = uploads.get(part.get('path')) if part.get('type') == 'File' else None
+        if upload is not None:
+            resolved[index] = upload
+            part.clear()
+            part.update(type='File', name=upload.name, size=upload.size, path='')
+
     for key, parts in documents.items():
+        parts = [part for part in parts if part.get('path')]
+        if not parts:
+            continue
         content = await ap.storage_mgr.load_scoped_object_key(context, key, expected_owner_type='upload_document')
-        encoded = (await asyncio.to_thread(base64.b64encode, content)).decode('ascii')
+        encoded = await encode_base64(content)
         for part in parts:
             fallback = 'audio/wav' if part['type'] == 'Voice' else 'application/octet-stream'
             mime = mimetypes.guess_type(key)[0] or fallback
             part.update(path='', base64=f'data:{mime};base64,{encoded}')
 
     # A failed read or rejected message must leave the upload available for retry.
-    yield
-    for key in documents:
-        await ap.artifact_service.consume_document_upload(context, key, owner)
+    try:
+        yield resolved
+        if documents:
+            async with ap.persistence_mgr.tenant_uow(context.workspace_uuid):
+                if uploads:
+                    await ap.storage_mgr.content_store.delete_aliases(context, list(uploads), handoff=uploads)
+                for key in documents.keys() - uploads.keys():
+                    await ap.artifact_service.consume_document_upload(context, key, owner)
+        resolved.accepted.set_result(True)
+    finally:
+        if not resolved.accepted.done():
+            resolved.accepted.set_result(False)
 
 
 @group.group_class('files', '/api/v1/files')

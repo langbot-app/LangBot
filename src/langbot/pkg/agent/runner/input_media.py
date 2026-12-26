@@ -228,6 +228,16 @@ def remember_media(query: typing.Any, media: list[InputMedia]) -> None:
     object.__setattr__(query, '_input_media', list(media))
 
 
+def file_stream(component, adapter):
+    """Resolve a platform File stream only when no inline source takes precedence."""
+    if not isinstance(component, platform_message.File) or not component.id:
+        return None
+    if any(getattr(component, field, None) for field in ('base64', 'url', 'path')):
+        return None
+    opener = getattr(adapter, 'open_file_stream', None)
+    return opener(component.id) if callable(opener) else None
+
+
 async def read_component_bytes(
     component: typing.Any,
     *,
@@ -272,18 +282,18 @@ async def read_component_bytes(
     file_id = (
         getattr(component, 'id', None) or getattr(component, 'image_id', None) or getattr(component, 'voice_id', None)
     )
-    open_file_stream = getattr(adapter, 'open_file_stream', None)
-    if isinstance(component, platform_message.File) and component.id and callable(open_file_stream):
-        body = bytearray()
-        try:
-            async with contextlib.aclosing(open_file_stream(component.id)) as stream:
-                async for chunk in stream:
+    try:
+        source = file_stream(component, adapter)
+        if source is not None:
+            body = bytearray()
+            async with contextlib.aclosing(source):
+                async for chunk in source:
                     body.extend(chunk)
                     if len(body) > max_bytes:
                         return None
             return bytes(body), 'application/octet-stream'
-        except Exception:
-            return None
+    except Exception:
+        return None
     get_file_url = getattr(adapter, 'get_file_url', None)
     if file_id and callable(get_file_url):
         try:

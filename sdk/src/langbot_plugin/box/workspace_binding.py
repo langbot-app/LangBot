@@ -24,6 +24,17 @@ class SessionWorkspace:
     volume: DurableWorkspace | None = None
     owned_workspace: tuple[str, int, int] | None = None
 
+    @staticmethod
+    def has_file_lease(runtime: BoxRuntime, session: _RuntimeSession | None) -> bool:
+        """A managed backend alone does not imply that this session owns a pool slot."""
+        return bool(
+            session
+            and session.recovery_owner
+            and runtime._managed_files
+            and session.backend
+            and session.backend.managed_lifecycle.uses_file_pool
+        )
+
     async def prepare(
         self,
         runtime: BoxRuntime,

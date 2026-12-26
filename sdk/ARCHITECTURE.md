@@ -610,6 +610,30 @@ providers can implement `execute_file_operation` directly. Both ends check
 the result against the original request. An invalid mutation receipt has an
 unknown outcome and cannot be replayed automatically.
 
+### Run file batches
+
+A Runtime advertising `typed_file_batches` accepts three additional requests on
+`FILE_OPERATION`. These are internal to transfers and stay outside the native
+file tools. Each request carries one validated IO scope and requires the bound
+session generation. The client and server validate receipts independently.
+
+| Operation | Request and effect |
+| --- | --- |
+| `snapshot` | Copy one ordered selection into a temporary directory derived from the IO scope and a fresh snapshot ID. Return indices, opaque filenames, sizes and SHA-256 digests. Core downloads the files through the existing authenticated transfer channel. |
+| `discard_snapshot` | Remove only the temporary directory for this scope and ID after checking its recovery journal. Retain unexpected or replaced entries. |
+| `delete_matching` | Compare the accepted digests and current file identities before removing sources. Also used to roll back an incomplete inbox upload. |
+
+The [batch contract](src/langbot_plugin/box/file_batches.py) bounds a selection
+to 20 files, 10 MiB each and 50 MiB in total. Core can request smaller limits.
+The Runtime runs its own [guest worker](src/langbot_plugin/box/selected_files.py)
+under the normal execution lock, admission, quota and timeout policies. Backends
+still need Python 3 in the guest. The worker command has a 120 KiB limit.
+
+For a peer without the new capability, the SDK client selects the same worker
+over the existing generation-bound `EXEC` protocol before sending anything.
+It never switches protocols or replays a mutation after dispatch. Core keeps
+accepted handles on cleanup failure. See [Box file export](../dev-docs/BOX_OUTBOX_EXPORT.md).
+
 ### Skills and file transfer
 
 The Skill store keeps an authoritative registry in an `(instance, workspace)`

@@ -78,6 +78,7 @@ from .capacity import CapacityManager
 from .facts import BoundedCounter
 
 if TYPE_CHECKING:
+    from .file_batches import Batch
     from .file_operations import FileRequest
     from .managed_e2b_lifecycle import ManagedLifecycleCoordinator
     from .runtime_diagnostics import RuntimeDiagnostics
@@ -1144,9 +1145,10 @@ class BoxRuntime:
     async def execute_file_operation(
         self,
         spec: BoxSpec,
-        request: FileRequest,
+        request: FileRequest | Batch,
         action_context: ActionContext | None = None,
     ) -> BoxExecutionResult:
+        from .file_batches import Batch, guest_spec
         from .file_operations import validate_mounts
 
         if spec.cmd or spec.env:
@@ -1156,6 +1158,10 @@ class BoxRuntime:
         if not spec.expected_session_generation:
             raise BoxValidationError(
                 "File operations require a bound session generation"
+            )
+        if isinstance(request, Batch):
+            return await self._execute_operation(
+                guest_spec(spec, request), action_context
             )
         validate_mounts(request, spec.artifact_mounts)
         return await self._execute_operation(spec, action_context, file_request=request)
@@ -2382,14 +2388,7 @@ class BoxRuntime:
         # Retained storage may contain edits made since the original import.
         # Core must never blindly re-materialize an input over those edits.
         result["retains_workspace_on_timeout"] = bool(
-            info.durable_workspace
-            or (
-                session
-                and session.recovery_owner
-                and self._managed_files
-                and session.backend
-                and session.backend.managed_lifecycle.uses_file_pool
-            )
+            info.durable_workspace or SessionWorkspace.has_file_lease(self, session)
         )
         if session and session.sandbox_config_revision is not None:
             result["sandbox_config_revision"] = session.sandbox_config_revision

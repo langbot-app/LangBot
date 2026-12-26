@@ -44,7 +44,11 @@ async def siblings():
             return result
 
         backend.exec = timeout
-        yield service, backend, runtime, a, b
+        try:
+            yield service, backend, runtime, a, b
+        finally:
+            run_context(a).release()
+            run_context(b).release()
     finally:
         await service.shutdown()
 
@@ -187,14 +191,15 @@ async def test_incomplete_input_restore_retries_only_missing_ref_on_existing_gen
     assert [cmd for _, cmd in backend.exec_calls] == ['slow', 'next', 'slow', 'again']
 
 
-async def test_input_restore_rejects_changed_source_before_upload_or_execution(siblings):
+async def test_input_restore_rejects_snapshot_digest_mismatch_before_upload_or_execution(siblings):
     service, backend, _, query, _ = siblings
     component = File(name='a.txt', base64='YQ==')
     run_context(query).inputs.components = {'a': component}
     upload = service.client.upload_file = AsyncMock()
     await RunnerBoxService(service).import_attachments(query, ['a'])
     await service.execute_tool({'command': 'slow'}, query)
-    component.base64 = 'Yg=='
+    binding = run_context(query).binding
+    binding.input_digests[binding.input_scope('a')] = '0' * 64
     with pytest.raises(BoxValidationError, match='could not be restored'):
         await service.execute_tool({'command': 'must-not-run'}, query)
     assert upload.await_count == 1

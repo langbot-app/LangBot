@@ -53,6 +53,7 @@ def _create_mock_result(scalar_value=None):
     """Create mock result object for persistence queries."""
     result = Mock()
     result.scalar = Mock(return_value=scalar_value)
+    result.all = Mock(return_value=[])
     return result
 
 
@@ -400,6 +401,7 @@ class TestMaintenanceServiceGetStorageAnalysis:
                     ],
                     'active_sessions': 1,
                     'managed_processes': 2,
+                    'workspace_usage': {'durable': {'sessions': 1}},
                 }
             ),
         )
@@ -432,6 +434,9 @@ class TestMaintenanceServiceGetStorageAnalysis:
         assert result['processes'][1]['directories'][0]['key'] == 'artifacts'
         assert result['processes'][2]['directories'][1]['key'] == 'mcp'
         assert result['processes'][2]['managed_processes'] == 2
+        assert result['processes'][2]['workspace_usage'] == {'durable': {'sessions': 1}}
+        assert result['file_resources']['inputs']['max_instance_memory_bytes'] > 0
+        assert result['file_resources']['limits']['max_run_output_files'] > 0
         plugin_handler.get_storage_analysis.assert_awaited_once_with()
         box_service.get_storage_analysis.assert_awaited_once_with(TEST_CONTEXT)
         ap.skill_repository.storage_root.assert_called_once_with(TEST_CONTEXT)
@@ -1185,6 +1190,87 @@ async def test_binary_storage_stats_are_workspace_scoped(tenant_maintenance_serv
     stats_b = await tenant_maintenance_service._binary_storage_stats(_tenant_context(ISOLATION_WORKSPACE_B))
     assert stats_a == {'count': 1, 'size_bytes': 3}
     assert stats_b == {'count': 1, 'size_bytes': 5}
+
+
+async def test_file_resources_separate_holds_objects_and_process_reservations(tenant_maintenance_service):
+    from langbot.pkg.agent.runner import input_spool
+    from langbot.pkg.entity.persistence.artifact import Artifact, ArtifactReference
+    from langbot.pkg.entity.persistence.content import ContentObject
+
+    service = tenant_maintenance_service
+    workspace = ISOLATION_WORKSPACE_A
+    private = 'private-value'
+    engine = service.ap.persistence_mgr.engine
+    async with engine.begin() as conn:
+        for ref, scope, size, kind in [
+            ('input', workspace, 23, 'artifact'),
+            ('image', workspace, 7, 'public_media'),
+            ('checkpoint', workspace, 13, 'workspace_checkpoint'),
+            ('other', ISOLATION_WORKSPACE_B, 999, 'artifact'),
+        ]:
+            await conn.execute(
+                sqlalchemy.insert(ContentObject).values(
+                    workspace_uuid=scope,
+                    ref=ref,
+                    size=size,
+                    owner_type=kind,
+                    owner=private,
+                    public_media=kind == 'public_media',
+                    key=private,
+                    digest=private,
+                    backend='database',
+                )
+            )
+        await conn.execute(
+            sqlalchemy.insert(Artifact).values(
+                workspace_uuid=workspace,
+                id=private,
+                owner_type='account',
+                owner_id=private,
+                name=private,
+                mime_type='text/plain',
+                size=23,
+                digest=private,
+                content_ref='input',
+            )
+        )
+        for holder in ('principal', 'run_input', 'knowledge_file', 'read_lease'):
+            await conn.execute(
+                sqlalchemy.insert(ArtifactReference).values(
+                    workspace_uuid=workspace,
+                    artifact_id=private,
+                    holder_type=holder,
+                    holder_id=private,
+                    expires_at=datetime.datetime(2020, 1, 1) if holder == 'read_lease' else None,
+                )
+            )
+    ctx = _tenant_context(workspace)
+    spool = input_spool.RunSpool()
+    before = input_spool.resource_stats(include_instance=True)
+    try:
+        await spool.read_upload(private, AsyncMock(return_value={'content': b'hold'}))
+        spool._reserve(0, 23)
+        stats = await service._file_resources(ctx, include_instance=True)
+        assert stats['inputs']['memory_reserved_bytes'] == before['memory_reserved_bytes'] + 4
+        assert stats['inputs']['spool_reserved_bytes'] == before['spool_reserved_bytes'] + 23
+        assert stats['artifacts'] == {'no_expiry': {'count': 1, 'size_bytes': 23}}
+        assert stats['content_objects'] == {
+            'artifact': {'count': 1, 'size_bytes': 23},
+            'public_media': {'count': 1, 'size_bytes': 7},
+            'workspace_checkpoint': {'count': 1, 'size_bytes': 13},
+        }
+        assert stats['references'] == {
+            role: {'count': 1} for role in ('principal', 'run_input', 'business', 'expired_lease')
+        }
+        assert private not in str(stats)
+        other = await service._file_resources(_tenant_context(ISOLATION_WORKSPACE_B), include_instance=False)
+        assert other['content_objects'] == {'artifact': {'count': 1, 'size_bytes': 999}}
+        assert other['references'] == other['artifacts'] == {}
+        assert 'spool_reserved_bytes' not in other['inputs']
+        assert 'memory_reserved_bytes' not in other['inputs']
+    finally:
+        spool.close()
+    assert input_spool.resource_stats(include_instance=True) == before
 
 
 async def test_path_helpers_handle_missing_paths(tenant_maintenance_service, tmp_path):

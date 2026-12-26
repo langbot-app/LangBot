@@ -418,6 +418,9 @@ async def test_managed_timeout_retention_distinguishes_an_actual_file_pool(
     with monkeypatch.context() as patch:
         patch.setattr(rt, "_managed_files", object())
         assert rt.get_session(row["session_id"])["retains_workspace_on_timeout"] is True
+        usage = (await rt.get_storage_analysis(cloud.contexts[0]))["workspace_usage"]
+        assert set(usage) == {"managed_pool"}
+        assert usage["managed_pool"]["sessions"] == 1
 
 
 async def test_managed_process_rpc_negotiates_and_enforces_generation(

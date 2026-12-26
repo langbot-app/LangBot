@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Literal
 import pydantic
 
 from langbot_plugin.box.async_utils import await_shielded_deferred_cancel
-from langbot_plugin.box.client import BoxRuntimeClient, FileRequest
+from langbot_plugin.box.client import Batch, BoxRuntimeClient, FileRequest
 from langbot_plugin.entities.io.context import ActionContext
 from .admission import SandboxAdmissionController
 from .backend_policy import BackendPolicy
@@ -410,7 +410,7 @@ class BoxService:
         prepare_artifacts: bool = True,
         allow_timeout_recovery: bool = True,
         expected_session_generation: str | None = None,
-        file_request: FileRequest | None = None,
+        file_request: FileRequest | Batch | None = None,
     ) -> BoxExecutionResult | BoxFileOperationResult:
         """Execute within the bound Workspace and preserve the raw result for file transfers."""
         timing_started = time.perf_counter()
@@ -835,43 +835,9 @@ class BoxService:
     async def _component_to_bytes(cls, component, adapter=None) -> tuple[bytes, str] | None:
         return await BoxTransferCoordinator.component_to_bytes(component, adapter, max_bytes=cls.ATTACHMENT_MAX_BYTES)
 
-    async def _execute_file_script(
-        self,
-        query,
-        script,
-        *,
-        prepare_artifacts: bool = True,
-        allow_timeout_recovery: bool = True,
-        expected_session_generation: str | None = None,
-    ):
-        return await _transfers_for(self).execute_file_script(
-            query,
-            script,
-            prepare_artifacts=prepare_artifacts,
-            allow_timeout_recovery=allow_timeout_recovery,
-            expected_session_generation=expected_session_generation,
-        )
-
-    async def _cleanup_network_script(self, query, script, subject, *, expected_session_generation: str | None = None):
-        return await _transfers_for(self).cleanup_network_script(
-            query, script, subject, expected_session_generation=expected_session_generation
-        )
-
-    async def _file_metadata(
-        self,
-        query,
-        script,
-        paths=None,
-        *,
-        allow_timeout_recovery: bool = True,
-        expected_session_generation: str | None = None,
-    ):
-        return await _transfers_for(self).file_metadata(
-            query,
-            script,
-            paths,
-            allow_timeout_recovery=allow_timeout_recovery,
-            expected_session_generation=expected_session_generation,
+    async def _cleanup_file_batch(self, query, request, subject, *, expected_session_generation: str | None):
+        return await _transfers_for(self).cleanup_file_batch(
+            query, request, subject, expected_session_generation=expected_session_generation
         )
 
     async def _read_selected_files_network(self, query, paths):

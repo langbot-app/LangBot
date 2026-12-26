@@ -77,16 +77,21 @@ async def test_mixed_batch_consumes_distinct_uploads_only_after_acceptance(app, 
     async def exists(key):
         return await storage.exists_scoped_object_key(CONTEXT, key, expected_owner_type='upload_document')
 
-    async with dashboard_document_uploads(app, CONTEXT, chain):
-        assert chain[0]['base64'] == chain[2]['base64'] == 'data:text/plain;base64,aGVsbG8='
+    async with dashboard_document_uploads(app, CONTEXT, chain) as documents:
+        if persistent:
+            assert documents[0] is documents[2]
+            assert not chain[0].get('base64') and not chain[2].get('base64')
+            assert chain[2]['name'] == 'brief.txt'
+        else:
+            assert chain[0]['base64'] == chain[2]['base64'] == 'data:text/plain;base64,aGVsbG8='
+            assert chain[2]['name'] == 'copy.txt'
         assert chain[1]['base64'] == 'data:audio/wav;base64,AP8='
         assert [part['path'] for part in chain[:3]] == ['', '', '']
-        assert chain[2]['name'] == 'copy.txt'
         assert chain[3:] == untouched
         consume.assert_not_awaited()
         for key in keys:
             assert await exists(key)
-    assert consume.await_count == 2
+    assert consume.await_count == (1 if persistent else 2)
     await storage.content_store.shutdown()  # Drain raw storage's after-commit deletions.
     for key in keys:
         assert not await exists(key)

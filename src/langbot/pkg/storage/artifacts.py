@@ -35,6 +35,7 @@ DEFAULT_TTL_SECONDS = 86400
 MAX_TTL_SECONDS = 7 * DEFAULT_TTL_SECONDS
 READ_LEASE_SECONDS = 120
 READ_TIMEOUT_SECONDS = 60
+_LOCK_BATCH_SIZE = 500
 
 
 class ArtifactError(Exception):
@@ -189,6 +190,29 @@ class ArtifactService:
             )
         )
 
+    @staticmethod
+    def _owner_condition(owner, public):
+        owned = sa.and_(Artifact.owner_type == owner[0], Artifact.owner_id == owner[1])
+        if not public:
+            return owned
+        return sa.or_(
+            owned,
+            sa.and_(
+                Artifact.owner_type == 'run_output', Artifact.manager_type == owner[0], Artifact.manager_id == owner[1]
+            ),
+        )
+
+    @staticmethod
+    def _input_pin(workspace, run_id):
+        return sa.exists(
+            sa.select(ArtifactReference.artifact_id).where(
+                ArtifactReference.workspace_uuid == workspace,
+                ArtifactReference.artifact_id == Artifact.id,
+                ArtifactReference.holder_type == 'run_input',
+                ArtifactReference.holder_id == run_id,
+            )
+        )
+
     async def _row(
         self,
         uow,
@@ -202,33 +226,15 @@ class ArtifactService:
         run_read=False,
         bound_run=None,
         business_holder=None,
+        input_limit=None,
     ):
         conditions = self._scope(context, artifact_id)
         if owner is not None:
-            if public:
-                conditions += (
-                    sa.or_(
-                        sa.and_(Artifact.owner_type == owner[0], Artifact.owner_id == owner[1]),
-                        sa.and_(
-                            Artifact.owner_type == 'run_output',
-                            Artifact.manager_type == owner[0],
-                            Artifact.manager_id == owner[1],
-                        ),
-                    ),
-                )
-            else:
-                conditions += (Artifact.owner_type == owner[0], Artifact.owner_id == owner[1])
+            conditions += (self._owner_condition(owner, public),)
         if bound_run is not None:
             conditions += (
-                sa.exists(
-                    sa.select(ArtifactReference.artifact_id).where(
-                        ArtifactReference.workspace_uuid == context.workspace_uuid,
-                        ArtifactReference.artifact_id == artifact_id,
-                        ArtifactReference.holder_type == 'run_input',
-                        ArtifactReference.holder_id == bound_run,
-                        self._live_run(context.workspace_uuid, bound_run),
-                    )
-                ),
+                self._input_pin(context.workspace_uuid, bound_run),
+                self._live_run(context.workspace_uuid, bound_run),
             )
         if business_holder is not None:
             holder_type, holder_id = business_holder
@@ -245,10 +251,41 @@ class ArtifactService:
             )
         if lock:
             await lock_rows_for_write(uow, Artifact, *conditions)
-        row = (await uow.execute(sa.select(Artifact.__table__).where(*conditions))).mappings().first()
-        if row is None or (live and row['deleted_at'] is not None):
+        statement = sa.select(Artifact.__table__).where(*conditions)
+        if input_limit is not None:
+            # One statement authorizes the input and selects its immutable
+            # content. A missing/mismatched object is never a fallback source.
+            allowed = sa.and_(
+                Artifact.size <= input_limit,
+                Artifact.deleted_at.is_(None),
+                Artifact.source_version_id.is_(None),
+                ContentObject.backend == 'database',
+            )
+            statement = statement.join(
+                ContentObject,
+                sa.and_(
+                    ContentObject.workspace_uuid == Artifact.workspace_uuid,
+                    ContentObject.ref == Artifact.content_ref,
+                    ContentObject.digest == Artifact.digest,
+                    ContentObject.size == Artifact.size,
+                ),
+            ).add_columns(
+                ContentObject.backend, ContentObject.locator, sa.case((allowed, ContentObject.value)).label('value')
+            )
+            # A cold external read will publish a short lease before leaving this transaction.
+            statement = statement.with_for_update(of=Artifact)
+        row = (await uow.execute(statement)).mappings().first()
+        if row is None:
             raise FileNotFoundError('Resource not found')
-        if live and row['owner_type'] == 'run_skill':
+        if live:
+            await self._check_live(uow, context, row, run_read, bound=bound_run is not None)
+        return row
+
+    async def _check_live(self, uow, context, row, run_read, *, bound=False, origin_active=None):
+        """Apply the same lifecycle checks to single and batch authorization."""
+        if row['deleted_at'] is not None:
+            raise FileNotFoundError('Resource not found')
+        if row['owner_type'] == 'run_skill':
             version = (
                 await uow.execute(
                     sa.select(SkillVersion.name).where(
@@ -260,18 +297,13 @@ class ArtifactService:
             if version is None:
                 raise FileNotFoundError('Resource not found')
             await self._require_skill_run(uow, context, version.name, row['source_revision'])
-        run_active = run_read and await self._origin_is_active(uow, row)
-        if live and run_read and not run_active:
-            raise ArtifactError('artifact_run_not_active', 'Artifact access requires an active run lease', 403)
-        if (
-            live
-            and row['expires_at'] is not None
-            and row['expires_at'] <= _now()
-            and bound_run is None
-            and not run_active
-        ):
+        if run_read:
+            if origin_active is None:
+                origin_active = await self._origin_is_active(uow, row)
+            if not origin_active:
+                raise ArtifactError('artifact_run_not_active', 'Artifact access requires an active run lease', 403)
+        if not (bound or run_read) and row['expires_at'] is not None and row['expires_at'] <= _now():
             raise ArtifactError('artifact_expired', 'Artifact has expired', 410)
-        return row
 
     async def _lock_artifacts(self, uow, *conditions):
         """Acquire deterministic write locks across SQLite and PostgreSQL.
@@ -301,6 +333,7 @@ class ArtifactService:
         live=True,
         public=False,
         run_read=False,
+        binding_run=None,
     ):
         """Load and authorize a batch with one locked query.
 
@@ -315,25 +348,17 @@ class ArtifactService:
             self._scope(context, artifact_id)
         conditions = [Artifact.workspace_uuid == context.workspace_uuid, Artifact.id.in_(artifact_ids)]
         if owner is not None:
-            if public:
-                conditions.append(
-                    sa.or_(
-                        sa.and_(Artifact.owner_type == owner[0], Artifact.owner_id == owner[1]),
-                        sa.and_(
-                            Artifact.owner_type == 'run_output',
-                            Artifact.manager_type == owner[0],
-                            Artifact.manager_id == owner[1],
-                        ),
-                    )
-                )
-            else:
-                conditions.extend((Artifact.owner_type == owner[0], Artifact.owner_id == owner[1]))
+            conditions.append(self._owner_condition(owner, public))
         if lock:
             await self._lock_artifacts(uow, *conditions)
-        rows = {
-            row['id']: row
-            for row in (await uow.execute(sa.select(Artifact.__table__).where(*conditions))).mappings().all()
-        }
+        statement = sa.select(Artifact.__table__).where(*conditions)
+        if binding_run is not None:
+            # Read both checks under the same asset locks, including on retries.
+            statement = statement.add_columns(
+                self._live_run(context.workspace_uuid, binding_run).label('run_live'),
+                self._input_pin(context.workspace_uuid, binding_run).label('already_bound'),
+            )
+        rows = {row['id']: row for row in (await uow.execute(statement)).mappings().all()}
         if len(rows) != len(artifact_ids):
             raise FileNotFoundError('Resource not found')
         batch_run_active = None
@@ -344,31 +369,11 @@ class ArtifactService:
             batch_run_active = bool(
                 await uow.session.scalar(sa.select(self._live_run(context.workspace_uuid, owner[1])))
             )
-        for artifact_id in artifact_ids:
-            row = rows[artifact_id]
-            if live and row['deleted_at'] is not None:
-                raise FileNotFoundError('Resource not found')
-            if live and row['owner_type'] == 'run_skill':
-                version = (
-                    await uow.execute(
-                        sa.select(SkillVersion.name).where(
-                            SkillVersion.uuid == row['source_version_id'],
-                            SkillVersion.workspace_uuid == context.workspace_uuid,
-                        )
-                    )
-                ).first()
-                if version is None:
-                    raise FileNotFoundError('Resource not found')
-                await self._require_skill_run(uow, context, version.name, row['source_revision'])
-            run_active = (
-                batch_run_active
-                if batch_run_active is not None and row['owner_type'] == 'run_output' and row['owner_id'] == owner[1]
-                else run_read and await self._origin_is_active(uow, row)
-            )
-            if live and run_read and not run_active:
-                raise ArtifactError('artifact_run_not_active', 'Artifact access requires an active run lease', 403)
-            if live and row['expires_at'] is not None and row['expires_at'] <= _now() and not run_active:
-                raise ArtifactError('artifact_expired', 'Artifact has expired', 410)
+        if live:
+            for artifact_id in artifact_ids:
+                row = rows[artifact_id]
+                origin = batch_run_active if (row['owner_type'], row['owner_id']) == owner else None
+                await self._check_live(uow, context, row, run_read, origin_active=origin)
         return rows
 
     @staticmethod
@@ -476,7 +481,7 @@ class ArtifactService:
         file_key = storage.scoped_object_key(context, owner_type=owner_type, owner=owner, key=key)
         if len(file_key) > 255:
             raise ValueError('Invalid artifact reference')
-        async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
+        async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid):
             metadata = await self._create_owned(
                 context,
                 principal,
@@ -484,43 +489,77 @@ class ArtifactService:
                 value,
                 mime_type,
                 DEFAULT_TTL_SECONDS,
+                legacy_alias=file_key,
             )
-            row = await self._row(uow, context, metadata['id'], principal, lock=True)
-            await uow.execute(
-                sa.insert(ContentAlias).values(
-                    workspace_uuid=context.workspace_uuid,
-                    key=file_key,
-                    content_ref=row['content_ref'],
+            return {'artifact': metadata, 'file_key': file_key}
+
+    async def document_uploads(self, context: RequestContext, keys: list[str]) -> dict[str, dict]:
+        """Resolve scoped document handles for dashboard and knowledge admission.
+
+        Only an old document object without an asset pin may fall back to a
+        direct byte read. Reject dangling, replaced or unauthorized targets.
+        """
+        if not keys:
+            return {}
+        if len(keys) > 20:
+            raise ValueError('Input binding requires at most 20 unique uploads')
+        workspace = context.workspace_uuid
+        async with self.ap.persistence_mgr.tenant_uow(workspace) as uow:
+            owner = await self._authorize(context, write=True)
+            statement = (
+                sa.select(
+                    ContentAlias.key,
+                    ContentObject.owner_type.label('kind'),
+                    ArtifactReference.artifact_id,
+                    Artifact.__table__,
                 )
-            )
-            await uow.execute(
-                sa.insert(ArtifactReference).values(
-                    workspace_uuid=context.workspace_uuid,
-                    artifact_id=row['id'],
-                    holder_type='legacy_alias',
-                    holder_id=file_key,
+                .select_from(ContentAlias)
+                .join(
+                    ContentObject,
+                    sa.and_(ContentObject.workspace_uuid == workspace, ContentObject.ref == ContentAlias.content_ref),
                 )
+                .outerjoin(
+                    ArtifactReference,
+                    sa.and_(
+                        ArtifactReference.workspace_uuid == workspace,
+                        ArtifactReference.holder_type == 'legacy_alias',
+                        ArtifactReference.holder_id == ContentAlias.key,
+                    ),
+                )
+                .outerjoin(
+                    Artifact,
+                    sa.and_(
+                        Artifact.workspace_uuid == workspace,
+                        Artifact.id == ArtifactReference.artifact_id,
+                        Artifact.content_ref == ContentAlias.content_ref,
+                        self._owner_condition(owner, public=False),
+                        Artifact.source_version_id.is_(None),
+                        Artifact.deleted_at.is_(None),
+                        Artifact.expires_at.is_(None),
+                        ArtifactReference.expires_at.is_(None),
+                    ),
+                )
+                .where(ContentAlias.workspace_uuid == workspace, ContentAlias.key.in_(keys))
             )
-            await uow.execute(sa.update(Artifact).where(*self._scope(context, row['id'])).values(expires_at=None))
-            return {'artifact': self._public(await self._row(uow, context, row['id'], principal)), 'file_key': file_key}
+            rows = (await uow.execute(statement)).mappings().all()
+        if len(rows) != len(keys) or {r['key'] for r in rows} != set(keys):
+            raise FileNotFoundError('Resource not found')
+        result = {}
+        for row in rows:
+            if row['artifact_id'] is None and row['kind'] == 'upload_document':
+                continue
+            if not row['id'] or row['kind'] != 'artifact':
+                raise FileNotFoundError('Resource not found')
+            result[row['key']] = self._public(row)
+        return result
 
     async def artifact_for_document_upload(self, context: RequestContext, file_key: str, owner: str) -> dict:
-        """Resolve an already owner-checked upload for the knowledge file admission path."""
+        """Knowledge admission needs manage permission without a dashboard read grant."""
         storage = self.ap.storage_mgr
         if storage.persistent_content:
-            async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
-                artifact_id = (
-                    await uow.execute(
-                        sa.select(ArtifactReference.artifact_id).where(
-                            ArtifactReference.workspace_uuid == context.workspace_uuid,
-                            ArtifactReference.holder_type == 'legacy_alias',
-                            ArtifactReference.holder_id == file_key,
-                        )
-                    )
-                ).scalar_one_or_none()
-                if artifact_id is not None:
-                    principal = await self._authorize(context, write=True)
-                    return self._public(await self._row(uow, context, artifact_id, principal, public=True))
+            uploads = await self.document_uploads(context, [file_key])
+            if file_key in uploads:
+                return uploads[file_key]
         filename = posixpath.basename(file_key)
         if not storage.persistent_content:
             name_key = storage.scoped_object_key(
@@ -679,13 +718,14 @@ class ArtifactService:
         await self.content._validate(context)
         return await self._create_owned(context, owner, filename, content, mime_type, DEFAULT_TTL_SECONDS)
 
-    async def read_run_input(self, context, artifact_id, *, max_bytes=MAX_ARTIFACT_BYTES):
+    async def read_run_input(self, context, artifact_id, *, max_bytes=MAX_ARTIFACT_BYTES, cached_content=None):
         owner = self._run_owner(context)
         await self.content._validate(context)
-        return await self._read_owned(context, owner, artifact_id, max_bytes)
+        return await self._read_owned(context, owner, artifact_id, max_bytes, cached_content=cached_content)
 
-    async def bind_run_inputs(self, request_context: RequestContext, run_context: ExecutionContext, artifact_ids):
-        principal = await self._authorize(request_context)
+    async def bind_run_inputs(
+        self, request_context: RequestContext, run_context: ExecutionContext, artifact_ids, *, handoffs=()
+    ):
         run_id = self._run_owner(run_context)[1]
         if (request_context.instance_uuid, request_context.workspace_uuid, request_context.placement_generation) != (
             run_context.instance_uuid,
@@ -701,6 +741,11 @@ class ArtifactService:
         ):
             raise ValueError('Input binding requires at most 20 unique asset IDs')
         async with self.ap.persistence_mgr.tenant_uow(run_context.workspace_uuid) as uow:
+            principal = await self._authorize(request_context)
+            if not artifact_ids:
+                if not (await uow.execute(sa.select(self._live_run(run_context.workspace_uuid, run_id)))).scalar_one():
+                    raise PermissionError('Input binding requires an active run lease')
+                return
             rows_by_id = await self._rows(
                 uow,
                 request_context,
@@ -708,74 +753,62 @@ class ArtifactService:
                 principal,
                 lock=True,
                 public=True,
+                binding_run=run_id,
             )
-            if not (await uow.execute(sa.select(self._live_run(run_context.workspace_uuid, run_id)))).scalar_one():
+            if not all(row['run_live'] for row in rows_by_id.values()):
                 raise PermissionError('Input binding requires an active run lease')
-            existing = set(
-                (
-                    await uow.execute(
-                        sa.select(ArtifactReference.artifact_id).where(
-                            ArtifactReference.workspace_uuid == run_context.workspace_uuid,
-                            ArtifactReference.artifact_id.in_(artifact_ids),
-                            ArtifactReference.holder_type == 'run_input',
-                            ArtifactReference.holder_id == run_id,
-                        )
-                    )
-                )
-                .scalars()
-                .all()
-            )
-            rows = [rows_by_id[asset_id] for asset_id in sorted(artifact_ids)]
-            for row in rows:
-                if row['source_version_id'] is not None:
-                    raise PermissionDeniedError('Permission denied')
-                pin = dict(
+            if any(row['source_version_id'] is not None for row in rows_by_id.values()):
+                raise PermissionDeniedError('Permission denied')
+            pins = [
+                dict(
                     workspace_uuid=run_context.workspace_uuid,
-                    artifact_id=row['id'],
+                    artifact_id=asset_id,
                     holder_type='run_input',
                     holder_id=run_id,
                 )
-                if row['id'] not in existing:
-                    await uow.execute(sa.insert(ArtifactReference).values(**pin))
+                for asset_id in sorted(artifact_ids)
+                if not rows_by_id[asset_id]['already_bound']
+            ]
+            if pins:
+                await uow.execute(sa.insert(ArtifactReference).values(pins))
+            if handoffs:
+                # Only drop this dispatch's temporary pins after binding. Other
+                # dispatches and in-flight object reads own independent leases.
+                await uow.execute(
+                    sa.delete(ArtifactReference).where(
+                        ArtifactReference.workspace_uuid == run_context.workspace_uuid,
+                        ArtifactReference.artifact_id.in_(artifact_ids),
+                        ArtifactReference.holder_type == 'read_lease',
+                        ArtifactReference.holder_id.in_([key for key in handoffs if key.startswith('dashboard:')]),
+                    )
+                )
 
-    async def read_bound_run_input(self, context, artifact_id, *, max_bytes=MAX_ARTIFACT_BYTES):
-        run_id = self._run_owner(context)[1]
-        await self.content._validate(context)
-        return await self._read_owned(context, None, artifact_id, max_bytes, bound_run=run_id)
+    async def read_bound_run_input(
+        self, context, artifact_id, *, max_bytes=MAX_ARTIFACT_BYTES, cached_content: bytes | None = None
+    ):
+        return await self._read_owned(
+            context, None, artifact_id, max_bytes, bound_run=self._run_owner(context)[1], cached_content=cached_content
+        )
+
+    async def read_dashboard_upload(self, upload, *, cached_content=None):
+        return await self._read_owned(
+            upload.context, None, upload.artifact_id, MAX_ARTIFACT_BYTES, dashboard=True, cached_content=cached_content
+        )
 
     async def release_run_inputs(self, context):
         run_id = self._run_owner(context)[1]
-        await self.content._validate(context)
-        async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
-            ids = (
-                (
-                    await uow.execute(
-                        sa.select(ArtifactReference.artifact_id)
-                        .where(
-                            ArtifactReference.workspace_uuid == context.workspace_uuid,
-                            ArtifactReference.holder_type == 'run_input',
-                            ArtifactReference.holder_id == run_id,
-                        )
-                        .order_by(ArtifactReference.artifact_id)
-                    )
-                )
-                .scalars()
-                .all()
-            )
-        async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
-            for artifact_id in ids:
-                try:
-                    await self._row(uow, context, artifact_id, lock=True, live=False)
-                except FileNotFoundError:
-                    continue
-                await uow.execute(
-                    sa.delete(ArtifactReference).where(
-                        ArtifactReference.workspace_uuid == context.workspace_uuid,
-                        ArtifactReference.artifact_id == artifact_id,
-                        ArtifactReference.holder_type == 'run_input',
-                        ArtifactReference.holder_id == run_id,
-                    )
-                )
+        workspace = context.workspace_uuid
+        pins = (
+            ArtifactReference.workspace_uuid == workspace,
+            ArtifactReference.holder_type == 'run_input',
+            ArtifactReference.holder_id == run_id,
+        )
+        async with self.ap.persistence_mgr.tenant_uow(workspace) as uow:
+            await self.content._validate(context)
+            ids = await self.content.lock_referenced_artifacts(uow, workspace, pins)
+            for offset in range(0, len(ids), _LOCK_BATCH_SIZE):
+                batch = ids[offset : offset + _LOCK_BATCH_SIZE]
+                await uow.execute(sa.delete(ArtifactReference).where(*pins, ArtifactReference.artifact_id.in_(batch)))
 
     async def create_run_output(self, context, filename, content, mime_type):
         owner = 'run_output', await self._authorize_run(context, output=True)
@@ -784,11 +817,11 @@ class ArtifactService:
     async def authorize_output_delivery(self, context):
         await self._authorize_run(context, output=True)
 
-    async def get_run_output_metadata(self, context, artifact_id):
-        """Revalidate the original output on an upload retry without loading its bytes."""
+    async def authorize_run_outputs(self, context, artifact_ids: list[str]) -> None:
+        """Revalidate a whole retry under one lease without fetching file bodies."""
         owner = 'run_output', await self._authorize_run(context, output=True)
         async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
-            return self._public(await self._row(uow, context, artifact_id, owner, run_read=True))
+            await self._rows(uow, context, artifact_ids, owner, run_read=True)
 
     async def read_run_output(self, context, artifact_id, *, max_bytes=MAX_ARTIFACT_BYTES):
         owner = 'run_output', await self._authorize_run(context, output=True)
@@ -910,9 +943,8 @@ class ArtifactService:
             # expirations stay within parameter limits and keep a deterministic
             # PostgreSQL lock order.
             expired = 0
-            batch_size = 500
-            for offset in range(0, len(ids), batch_size):
-                batch = ids[offset : offset + batch_size]
+            for offset in range(0, len(ids), _LOCK_BATCH_SIZE):
+                batch = ids[offset : offset + _LOCK_BATCH_SIZE]
                 conditions = [
                     Artifact.workspace_uuid == context.workspace_uuid,
                     Artifact.id.in_(batch),
@@ -928,7 +960,7 @@ class ArtifactService:
                 expired += int(result.rowcount or 0)
             return expired
 
-    async def _create_owned(self, context, owner, filename, content, mime_type, ttl_seconds):
+    async def _create_owned(self, context, owner, filename, content, mime_type, ttl_seconds, *, legacy_alias=None):
         if (
             not isinstance(filename, str)
             or not filename
@@ -965,8 +997,9 @@ class ArtifactService:
             digest = (
                 content.digest if isinstance(content, PreparedArtifactUpload) else hashlib.sha256(content).hexdigest()
             )
-            await uow.execute(
-                sa.insert(Artifact).values(
+            inserted = await uow.execute(
+                sa.insert(Artifact)
+                .values(
                     id=artifact_id,
                     workspace_uuid=context.workspace_uuid,
                     owner_type=owner[0],
@@ -976,10 +1009,26 @@ class ArtifactService:
                     size=len(content),
                     digest=digest,
                     content_ref=content_ref,
-                    expires_at=_now() + dt.timedelta(seconds=ttl_seconds),
+                    expires_at=None if legacy_alias is not None else _now() + dt.timedelta(seconds=ttl_seconds),
                 )
+                .returning(*Artifact.__table__.c)
             )
-            return self._public(await self._row(uow, context, artifact_id, owner))
+            if legacy_alias is not None:
+                # The new asset and its first durable holder are invisible until the same commit.
+                await uow.execute(
+                    sa.insert(ContentAlias).values(
+                        workspace_uuid=context.workspace_uuid, key=legacy_alias, content_ref=content_ref
+                    )
+                )
+                await uow.execute(
+                    sa.insert(ArtifactReference).values(
+                        workspace_uuid=context.workspace_uuid,
+                        artifact_id=artifact_id,
+                        holder_type='legacy_alias',
+                        holder_id=legacy_alias,
+                    )
+                )
+            return self._public(inserted.mappings().one())
 
     async def get(self, context, artifact_id: str) -> dict:
         owner = await self._authorize(context, operation='artifact.get')
@@ -1006,6 +1055,8 @@ class ArtifactService:
         run_read=False,
         bound_run=None,
         business_holder=None,
+        dashboard=False,
+        cached_content=None,
     ):
         from .content import ContentIntegrityError
 
@@ -1014,14 +1065,20 @@ class ArtifactService:
         if self.ap.persistence_mgr.current_session() is not None:
             raise RuntimeError('Artifact reads must not run inside a transaction')
         deadline = asyncio.get_running_loop().time() + READ_TIMEOUT_SECONDS
+        is_input = dashboard or bound_run is not None or cached_content is not None
         lease_id = uuid.uuid4().hex
         async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
+            if dashboard:
+                owner = await self._authorize(context, operation='artifact.read')
+            elif bound_run is not None:
+                await self.content._validate(context)
             row = await self._row(
                 uow,
                 context,
                 artifact_id,
                 owner,
-                lock=True,
+                lock=not is_input,
+                input_limit=max_bytes if is_input and cached_content is None else None,
                 public=public,
                 run_read=run_read,
                 bound_run=bound_run,
@@ -1031,7 +1088,17 @@ class ArtifactService:
                 await self._require_business_file(uow, context, artifact_id, business_holder[1], business_holder[0])
             if row['size'] > max_bytes:
                 raise ArtifactError('artifact_too_large', 'Artifact exceeds the read size limit', 413)
-            content_row = await self.content._row(uow, context.workspace_uuid, row['content_ref'])
+            if is_input:
+                if cached_content is not None or row['backend'] == 'database':
+                    data = cached_content if cached_content is not None else row['value']
+                    return self._verified_read(row, data)
+                if resolve_dialect_name(uow) == 'sqlite':
+                    # SQLite ignores FOR UPDATE. Recheck under writer serialization
+                    # before publishing an external read lease.
+                    await self._row(uow, context, artifact_id, owner, lock=True, bound_run=bound_run)
+                content_row = row
+            else:
+                content_row = await self.content._row(uow, context.workspace_uuid, row['content_ref'])
             await uow.execute(
                 sa.insert(ArtifactReference).values(
                     workspace_uuid=context.workspace_uuid,
@@ -1052,9 +1119,7 @@ class ArtifactService:
                     )
                 else:
                     value = await self.content._read(content_row, max_bytes)
-            if len(value) != row['size'] or hashlib.sha256(value).hexdigest() != row['digest']:
-                raise ArtifactError('artifact_integrity_failed', 'Artifact content failed integrity verification', 422)
-            return {'metadata': self._public(row), 'content': value}
+            return self._verified_read(row, value)
         except TimeoutError as exc:
             raise ArtifactError('artifact_read_timeout', 'Artifact read timed out', 504) from exc
         except ContentIntegrityError as exc:
@@ -1064,7 +1129,8 @@ class ArtifactService:
         finally:
             try:
                 async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
-                    await self._row(uow, context, artifact_id, lock=True, live=False)
+                    # This exact read has finished. Removing its private lease
+                    # cannot change retention or remove another reader's pin.
                     await uow.execute(
                         sa.delete(ArtifactReference).where(
                             ArtifactReference.workspace_uuid == context.workspace_uuid,
@@ -1075,6 +1141,15 @@ class ArtifactService:
                     )
             except Exception:
                 self.ap.logger.exception('Artifact read lease cleanup failed; the lease will expire')
+
+    def _verified_read(self, row, value):
+        if (
+            not isinstance(value, bytes)
+            or len(value) != row['size']
+            or hashlib.sha256(value).hexdigest() != row['digest']
+        ):
+            raise ArtifactError('artifact_integrity_failed', 'Artifact content failed integrity verification', 422)
+        return {'metadata': self._public(row), 'content': value}
 
     async def read_content(self, context, artifact_id, **options):
         from .artifact_reader import read_artifact_content
@@ -1470,7 +1545,22 @@ class ArtifactService:
             if row['deleted_at'] is None:
                 if row['expires_at'] is None or row['expires_at'] > _now():
                     return False
-            content = await self.content._row(uow, context.workspace_uuid, row['content_ref'])
+            # GC needs ownership and backend only. Do not load a large BLOB under the writer lock.
+            self.content._validate_ref(row['content_ref'])
+            content = (
+                (
+                    await uow.execute(
+                        sa.select(ContentObject.owner_type, ContentObject.owner, ContentObject.backend).where(
+                            ContentObject.workspace_uuid == context.workspace_uuid,
+                            ContentObject.ref == row['content_ref'],
+                        )
+                    )
+                )
+                .mappings()
+                .first()
+            )
+            if content is None:
+                raise FileNotFoundError('Unknown content reference')
             if row['source_version_id'] is not None:
                 # The package belongs to SkillVersion. Dropping our FK pin must never delete it.
                 await uow.execute(sa.delete(Artifact).where(*self._scope(context, artifact_id)))

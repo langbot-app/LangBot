@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 
 from langbot_plugin.api.entities.builtin.runner.errors import AgentAPIError
 from langbot_plugin.box.errors import BoxValidationError
@@ -109,15 +108,3 @@ def script_export_error(
         )
     except (ValueError, TypeError, KeyError):
         return None
-
-
-def transport_export_error(stdout: str) -> BoxExportError | None:
-    clipped = re.search(r'\n\.\.\. \[raw output clipped at (\d+) bytes, (\d+) bytes discarded\]$', stdout)
-    if clipped:
-        limit, discarded = map(int, clipped.groups())
-        if limit > 0 and discarded > 0:
-            return export_error('transport_bytes', limit=limit, actual=limit + discarded)
-    clipped = re.search(r'\n\.\.\. \[output clipped at (\d+) bytes\]$', stdout)
-    if clipped and int(clipped[1]) > 0:
-        return export_error('transport_bytes', limit=int(clipped[1]))
-    return None

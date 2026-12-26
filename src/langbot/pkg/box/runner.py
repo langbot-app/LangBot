@@ -6,16 +6,14 @@ import asyncio
 import base64
 import hashlib
 import mimetypes
-import uuid
 from dataclasses import dataclass, field
 
 from langbot_plugin.api.entities.builtin.platform import message as pm
 from langbot_plugin.api.entities.builtin.runner.box import BoxAcquireRequest
 from langbot_plugin.box.errors import BoxSessionNotFoundError, BoxValidationError
 from .binding import BoxRunGuard, BoxScope, SessionHandle, run_context
-from .export_errors import export_error
 from ..agent.runner.output_files import (
-    MAX_RUN_OUTPUT_FILES,
+    OutputFile,
     RunOutputs,
     authorize_output_delivery,
     commit_run_files,
@@ -38,7 +36,6 @@ class RunBoxBinding:
     io_scope: str
     imported: dict = field(default_factory=dict)
     outputs: RunOutputs | None = None
-    exported_fingerprints: dict = field(default_factory=dict)
     import_scopes: set[str] = field(default_factory=set)
     closing: bool = False
     timed_out_reset: bool = False
@@ -99,6 +96,22 @@ class RunBoxBinding:
     @property
     def lock(self):
         return self.outputs.lock
+
+
+def _box_output(item: dict) -> OutputFile:
+    """Keep Box source identity private and preserve the legacy data URL boundary."""
+    if 'content' in item:
+        data, mime_type, digest = item['content'], item['mime_type'], item['digest']
+    else:
+        prefix, separator, payload = item['base64'].partition(';base64,')
+        mime_type = (
+            prefix.removeprefix('data:')
+            if separator
+            else (mimetypes.guess_type(item['name'])[0] or 'application/octet-stream')
+        )
+        data = base64.b64decode(payload if separator else prefix, validate=True)
+        digest = hashlib.sha256(data).hexdigest()
+    return OutputFile(item['name'], data, mime_type, item['type'], digest, source_path=item.get('_outbox_path'))
 
 
 def prepare_input_files(query, agent_input):
@@ -700,97 +713,21 @@ class RunnerBoxService:
             guard.check()
             items = await self.box.collect_selected_files(query, paths)
             guard.check()
-            unseen = {}
-            selected = []
-            for item in items:
-                if 'content' in item:
-                    data, mime_type, digest = item['content'], item['mime_type'], item['digest']
-                else:
-                    prefix, separator, payload = item['base64'].partition(';base64,')
-                    mime_type = (
-                        prefix.removeprefix('data:')
-                        if separator
-                        else (mimetypes.guess_type(item['name'])[0] or 'application/octet-stream')
-                    )
-                    data = base64.b64decode(payload if separator else prefix, validate=True)
-                    digest = hashlib.sha256(data).hexdigest()
-                fingerprint = (item.get('_outbox_path', item['name']), item['type'], digest)
-                selected.append(fingerprint)
-                if fingerprint not in binding.exported_fingerprints:
-                    unseen[fingerprint] = (item, data, mime_type)
-            if len(binding.exported) + len(unseen) > MAX_RUN_OUTPUT_FILES:
-                first = next(iter(unseen.values()))[0]
-                raise export_error(
-                    'run_files',
-                    limit=MAX_RUN_OUTPUT_FILES,
-                    actual=len(binding.exported) + len(unseen),
-                    remaining=max(0, MAX_RUN_OUTPUT_FILES - len(binding.exported)),
-                    path=first.get('_outbox_path', first['name']),
-                    absolute_path=True,
-                )
-            total_bytes = sum(x['size'] for x in binding.exported.values())
-            batch_bytes = sum(len(data) for _, data, _ in unseen.values())
-            if unseen and total_bytes + batch_bytes > self.box.ATTACHMENT_MAX_TOTAL_BYTES:
-                first = next(iter(unseen.values()))[0]
-                raise export_error(
-                    'run_bytes',
-                    limit=self.box.ATTACHMENT_MAX_TOTAL_BYTES,
-                    actual=total_bytes + batch_bytes,
-                    remaining=max(0, self.box.ATTACHMENT_MAX_TOTAL_BYTES - total_bytes),
-                    path=first.get('_outbox_path', first['name']),
-                    absolute_path=True,
-                )
-            pending = {}
-            fingerprints = {}
             context = run_artifact_context(query)
-            # Register the complete batch before accepting handles or removing any source file.
-            async with self.box.ap.persistence_mgr.tenant_uow(context.workspace_uuid):
-                for fingerprint, (item, data, mime_type) in unseen.items():
-                    metadata = await self.box.ap.artifact_service.create_run_output(
-                        context,
-                        item['name'],
-                        data,
-                        mime_type,
-                    )
-                    key = str(uuid.uuid4())
-                    pending[key] = {
-                        **metadata,
-                        'id': key,
-                        'artifact_id': metadata['id'],
-                        'name': item['name'],
-                        'type': item['type'],
-                        'size': len(data),
-                        'mime_type': metadata['mime_type'],
-                        'digest': metadata['digest'],
-                    }
-                    fingerprints[fingerprint] = key
-                guard.check()
-            # Commit may have awaited across finalization after the last transaction check.
-            await self._reject_closed_export(guard, context)
-            binding.exported.update(pending)
-            binding.exported_fingerprints.update(fingerprints)
+            files = [_box_output(item) for item in items]
+            selected = await binding.outputs.register_batch(
+                self.box.ap, query, files, guard=guard, byte_limit=self.box.ATTACHMENT_MAX_TOTAL_BYTES
+            )
             try:
                 warning = await self.box.clear_selected_files(query, items)
             except Exception:
                 warning = 'Files accepted, but cleanup failed; do not repeat delivery.'
-            await self._reject_closed_export(guard, context)
+            await binding.outputs.check_committed(self.box.ap, query, context, guard)
             return {
                 'warning': warning,
-                'selected_ids': [
-                    binding.exported_fingerprints[key]
-                    for key in selected
-                    if binding.exported_fingerprints[key] not in binding.submitted
-                ],
+                'selected_ids': [key for key in selected if key not in binding.submitted],
                 'items': [dict(item) for key, item in binding.exported.items() if key not in binding.submitted],
             }
-
-    async def _reject_closed_export(self, guard, context):
-        if not guard.can_cleanup():
-            try:
-                await self.box.ap.artifact_service.expire_run_outputs(context)
-            except Exception as exc:
-                self.box.ap.logger.warning(f'Failed to expire outputs from a closed run: {exc}')
-            raise BoxValidationError(t('Run file access has ended.'))
 
     async def read_file(self, query, file_id, **options):
         return await read_run_file(

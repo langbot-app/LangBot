@@ -11,6 +11,8 @@ from typing import Any
 import sqlalchemy
 
 from ....storage.media import DEFAULT_MAX_SIZE_MB
+from ....entity.persistence.artifact import Artifact, ArtifactReference
+from ....entity.persistence.content import ContentObject
 
 from ....core import app
 from ....entity.persistence import bstorage as persistence_bstorage
@@ -188,6 +190,7 @@ class MaintenanceService:
             },
             'sections': sections,
             'processes': runtime_processes,
+            'file_resources': await self._file_resources(context, include_instance=is_oss_singleton),
             'total_size_bytes': sum(
                 int(process.get('size_bytes') or 0)
                 for process in runtime_processes
@@ -290,6 +293,11 @@ class MaintenanceService:
             'directories': directories,
             'active_sessions': payload.get('active_sessions'),
             'managed_processes': payload.get('managed_processes'),
+            **(
+                {'workspace_usage': payload['workspace_usage']}
+                if key == 'box_runtime' and 'workspace_usage' in payload
+                else {}
+            ),
         }
 
     @staticmethod
@@ -583,6 +591,73 @@ class MaintenanceService:
             )
             counts[key] = result.scalar() or 0
         return counts
+
+    async def _file_resources(self, context: TenantContext, *, include_instance: bool) -> dict:
+        """Keep logical assets, holds and backing bytes separate from process disk totals."""
+        from ....agent.runner import input_spool, output_files
+        from ....storage import artifacts
+
+        workspace = require_workspace_uuid(context)
+        now = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
+        # Fixed categories bound the result and keep holder IDs, object keys,
+        # provider names and file contents out of the diagnostic surface.
+        state = sqlalchemy.case(
+            (Artifact.deleted_at.is_not(None), 'deleted'),
+            (Artifact.expires_at.is_(None), 'no_expiry'),
+            (Artifact.expires_at <= now, 'expired'),
+            else_='expiring',
+        )
+        holder = sqlalchemy.case(
+            (ArtifactReference.expires_at <= now, 'expired_lease'),
+            (
+                ArtifactReference.holder_type.in_(('read_lease', 'legacy_alias', 'run_input', 'principal')),
+                ArtifactReference.holder_type,
+            ),
+            else_='business',
+        )
+        owner = sqlalchemy.case(
+            (ContentObject.public_media.is_(True), 'public_media'),
+            (ContentObject.owner_type.in_(('artifact', 'workspace_checkpoint')), ContentObject.owner_type),
+            else_='other',
+        )
+
+        def grouped(section, model, category, size=None):
+            return (
+                sqlalchemy.select(
+                    sqlalchemy.literal(section),
+                    category,
+                    sqlalchemy.func.count(),
+                    sqlalchemy.func.sum(size) if size is not None else sqlalchemy.null(),
+                )
+                .where(model.workspace_uuid == workspace)
+                .group_by(category)
+            )
+
+        # One tenant-scoped statement. A join would multiply bytes by the
+        # number of references and omit orphaned objects waiting for cleanup.
+        statement = sqlalchemy.union_all(
+            grouped('artifacts', Artifact, state, Artifact.size),
+            grouped('references', ArtifactReference, holder),
+            grouped('content_objects', ContentObject, owner, ContentObject.size),
+        )
+        result = await self.ap.persistence_mgr.execute_async(statement)
+        resources = {
+            'inputs': input_spool.resource_stats(include_instance=include_instance),
+            'limits': {
+                'max_artifact_bytes': artifacts.MAX_ARTIFACT_BYTES,
+                'max_plugin_artifact_bytes': artifacts.MAX_PLUGIN_ARTIFACT_BYTES,
+                'max_run_output_bytes': output_files.MAX_RUN_OUTPUT_BYTES,
+                'max_run_output_files': output_files.MAX_RUN_OUTPUT_FILES,
+            },
+            'artifacts': {},
+            'references': {},
+            'content_objects': {},
+        }
+        for section, category, count, size in result.all():
+            resources[section][category] = {'count': count}
+            if size is not None:
+                resources[section][category]['size_bytes'] = int(size)
+        return resources
 
     async def _binary_storage_stats(self, context: TenantContext) -> dict[str, Any]:
         workspace_uuid = require_workspace_uuid(context)
