@@ -1022,7 +1022,9 @@ async def test_rejected_photo_falls_back_without_resending_other_attachments(rep
 
 
 @pytest.mark.asyncio
-async def test_attachment_only_completion_removes_thinking_placeholder():
+@pytest.mark.parametrize('tool_calls', [None, []])
+@pytest.mark.parametrize('visible', [False, True])
+async def test_attachment_only_completion_closes_stream(tool_calls, visible):
     adapter = make_adapter()
     object.__setattr__(
         adapter,
@@ -1032,19 +1034,23 @@ async def test_attachment_only_completion_removes_thinking_placeholder():
             delete_message=AsyncMock(),
         ),
     )
-    adapter.msg_stream_id['stream'] = ('message', 999, False)
+    adapter.msg_stream_id['stream'] = ('message', 999, visible)
     source = platform_events.MessageReceivedEvent(
         message_id=88, source_platform_object=make_update({'message': base_message_payload(message_id=88)})
     )
     await adapter.reply_message_chunk(
         source,
-        SimpleNamespace(resp_message_id='stream', msg_sequence=1, tool_calls=None),
+        SimpleNamespace(resp_message_id='stream', msg_sequence=1, tool_calls=tool_calls),
         platform_message.MessageChain(
             [platform_message.File(name='result.txt', base64='data:text/plain;base64,cmVzdWx0')]
         ),
         is_final=True,
     )
-    adapter.bot.delete_message.assert_awaited_once_with(chat_id=123, message_id=999)
+    adapter.bot.send_document.assert_awaited_once()
+    if visible:
+        adapter.bot.delete_message.assert_not_awaited()
+    else:
+        adapter.bot.delete_message.assert_awaited_once_with(chat_id=123, message_id=999)
     assert 'stream' not in adapter.msg_stream_id
 
 
