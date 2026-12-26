@@ -501,6 +501,13 @@ async def parse_wecom_bot_message(
 
     max_inline_file_size = 5 * 1024 * 1024
 
+    def _declared_file_size(value: Any) -> int:
+        """Normalize provider size fields before applying the inline limit."""
+        try:
+            return max(int(value or 0), 0)
+        except (TypeError, ValueError):
+            return 0
+
     async def _safe_download(url: str, per_msg_aeskey: str = '') -> Tuple[Optional[bytes], Optional[str]]:
         """Download and decrypt a file, preferring per-message aeskey over platform key."""
         if not url:
@@ -601,17 +608,18 @@ async def parse_wecom_bot_message(
             'md5sum': file_info.get('md5sum') or file_info.get('md5'),
             'sdkfileid': file_info.get('sdkfileid') or file_info.get('fileid'),
             'download_url': download_url,
-            'extra': file_info,
+            'extra': {key: value for key, value in file_info.items() if key.lower() != 'aeskey'},
         }
-        # if (file_data.get('filesize') or 0) <= max_inline_file_size:
-        #     file_bytes, dl_filename = await _safe_download(download_url, per_msg_aeskey)
-        #     if file_bytes:
-        #         file_data['base64'] = _bytes_to_data_uri(file_bytes)
-        #         if dl_filename and not file_data.get('filename'):
-        #             file_data['filename'] = dl_filename
+        if _declared_file_size(file_data.get('filesize')) <= max_inline_file_size:
+            file_bytes, dl_filename = await _safe_download(download_url, per_msg_aeskey)
+            if file_bytes:
+                file_data['base64'] = await asyncio.to_thread(_bytes_to_data_uri, file_bytes)
+                if dl_filename and not file_data.get('filename'):
+                    file_data['filename'] = dl_filename
 
-        # 应为需要解密，但是目前暂时不能下载到内部进行解密，所以先将下载链接拼接aeskey返回给用户，由插件去处理该链接的下载和解密逻辑
-        file_data['download_url'] = download_url + f'?aeskey={per_msg_aeskey}'
+        # Keep the upstream URL only as metadata for oversized or failed downloads.
+        # The AES key is deliberately never appended or exposed to a Runner.
+        file_data['download_url'] = download_url
         message_data['file'] = file_data
     elif msg_type == 'link':
         message_data['link'] = msg_json.get('link', {})
@@ -648,9 +656,9 @@ async def parse_wecom_bot_message(
                     'md5sum': file_info.get('md5sum') or file_info.get('md5'),
                     'sdkfileid': file_info.get('sdkfileid') or file_info.get('fileid'),
                     'download_url': download_url,
-                    'extra': file_info,
+                    'extra': {key: value for key, value in file_info.items() if key.lower() != 'aeskey'},
                 }
-                if (file_data.get('filesize') or 0) <= max_inline_file_size:
+                if _declared_file_size(file_data.get('filesize')) <= max_inline_file_size:
                     file_bytes, dl_filename = await _safe_download(download_url, item_aeskey)
                     if file_bytes:
                         file_data['base64'] = await asyncio.to_thread(
