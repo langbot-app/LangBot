@@ -1,0 +1,168 @@
+[
+  {
+    "id": "L06",
+    "invariant": "LA-03",
+    "pr": true,
+    "source": "plugins/Runner/LocalAgent/pkg/model_calling.py",
+    "function": "_open_stream",
+    "original": "self._usage = None",
+    "fault": "pass",
+    "test": "plugins/Runner/LocalAgent/tests/test_stream_consumption.py::test_fallback_does_not_inherit_failed_candidate_usage",
+    "symptom": "usage leaked across candidates"
+  },
+  {
+    "id": "L07",
+    "invariant": "LA-01",
+    "pr": true,
+    "source": "plugins/Runner/LocalAgent/pkg/model_calling.py",
+    "function": "_process_chunk",
+    "original": "self._tool_calls_map[key][\"id\"] = tc_id",
+    "fault": "pass",
+    "test": "plugins/Runner/LocalAgent/tests/test_localagent_state_machine_and_fuzz.py::test_stream_adopts_late_id_on_next_turn[with-progress]",
+    "symptom": "final tool call lost the provider ID"
+  },
+  {
+    "id": "R02",
+    "invariant": "RAG-04",
+    "pr": true,
+    "source": "plugins/KnowledgeEngine/LangRAG/components/knowledge_engine/rerank.py",
+    "function": "_parse_ranking",
+    "original": "if 0 <= idx < n and idx not in seen:",
+    "fault": "if 0 <= idx < n and True:",
+    "test": "plugins/KnowledgeEngine/LangRAG/tests/test_llm_rerank.py::LLMRerankTests::test_repeated_and_partial_rankings_preserve_unique_passages",
+    "symptom": "lost or repeated a ranked passage"
+  },
+  {
+    "id": "R03",
+    "invariant": "RAG-04",
+    "pr": false,
+    "source": "plugins/KnowledgeEngine/LangRAG/components/knowledge_engine/rerank.py",
+    "function": "_apply_ranking",
+    "original": "ranking.extend(remaining)",
+    "fault": "pass",
+    "test": "plugins/KnowledgeEngine/LangRAG/tests/test_llm_rerank.py::LLMRerankTests::test_repeated_and_partial_rankings_preserve_unique_passages",
+    "symptom": "lost or repeated a ranked passage"
+  },
+  {
+    "id": "R09",
+    "invariant": "RAG-02",
+    "pr": false,
+    "source": "plugins/KnowledgeEngine/LangRAG/components/knowledge_engine/strategies/qa.py",
+    "function": "_parse_qa_pairs",
+    "original": "start = text.find(\"[\", end)",
+    "fault": "start = -1",
+    "test": "plugins/KnowledgeEngine/LangRAG/tests/test_qa_index_parsing.py::QAIndexIngestionTests::test_unrelated_array_and_multiple_questions_preserve_sources",
+    "symptom": "unrelated JSON array hid the QA pairs"
+  },
+  {
+    "id": "R10",
+    "invariant": "RAG-03",
+    "pr": true,
+    "source": "plugins/KnowledgeEngine/LangRAG/components/knowledge_engine/strategies/qa.py",
+    "function": "build_chunks_and_metadata",
+    "original": "\"chunk_index\": chunk_idx,",
+    "fault": "\"chunk_index\": qa_idx,",
+    "test": "plugins/KnowledgeEngine/LangRAG/tests/test_qa_index_parsing.py::QAIndexIngestionTests::test_unrelated_array_and_multiple_questions_preserve_sources",
+    "symptom": "wrong source chunk"
+  },
+  {
+    "id": "S01",
+    "invariant": "SCH-02",
+    "pr": true,
+    "source": "src/langbot/pkg/platform/schedule_conversation.py",
+    "function": "_final_text",
+    "original": "return final_chunk.all_content",
+    "fault": "return _content_text(final_chunk.content)",
+    "test": "tests/unit_tests/schedule/test_conversation_schedule.py::test_last_complete_answer_reaches_chat_and_history[delta]",
+    "symptom": "wrong final scheduled answer"
+  },
+  {
+    "id": "S02",
+    "invariant": "SCH-02",
+    "pr": false,
+    "source": "src/langbot/pkg/platform/schedule_conversation.py",
+    "function": "_final_text",
+    "original": "for item in reversed(items):",
+    "fault": "for item in items:",
+    "test": "tests/unit_tests/schedule/test_conversation_schedule.py::test_last_complete_answer_reaches_chat_and_history[completed]",
+    "symptom": "wrong final scheduled answer"
+  },
+  {
+    "id": "S04",
+    "invariant": "SCH-03",
+    "pr": false,
+    "source": "src/langbot/pkg/platform/schedule_conversation.py",
+    "function": "run",
+    "original": "if is_skip(text) or (sent and text in sent):",
+    "fault": "if is_skip(text) or sent:",
+    "test": "tests/unit_tests/schedule/test_conversation_schedule.py::test_tool_and_scheduler_deliver_final_answer_once[progress]",
+    "symptom": "incorrect scheduled delivery sequence",
+    "explore_from": "text = _visible(text)"
+  },
+  {
+    "id": "S07",
+    "invariant": "SCH-03",
+    "pr": true,
+    "source": "src/langbot/pkg/platform/schedule_conversation.py",
+    "function": "observe",
+    "original": "text = pending.pop(str(data.get('tool_call_id') or ''), None)",
+    "fault": "text = pending.pop(next(iter(pending), ''), None)",
+    "test": "tests/unit_tests/schedule/test_conversation_schedule.py::test_tool_and_scheduler_deliver_final_answer_once[reverse]",
+    "symptom": "incorrect scheduled delivery sequence"
+  },
+  {
+    "id": "P03",
+    "invariant": "MSG-04",
+    "pr": false,
+    "source": "src/langbot/pkg/platform/adapters/dingtalk/adapter.py",
+    "function": "reply_message_chunk",
+    "original": "last_texts.pop(message_id, None)",
+    "fault": "pass",
+    "test": "tests/unit_tests/platform/test_dingtalk_eba_adapter.py::test_dingtalk_final_chunk_without_text_finishes_the_card",
+    "symptom": "completed card retained its text"
+  },
+  {
+    "id": "P04",
+    "invariant": "MSG-02",
+    "pr": true,
+    "source": "src/langbot/pkg/platform/adapters/telegram/adapter.py",
+    "function": "reply_message_chunk",
+    "original": "remaining = platform_message.MessageChain([platform_message.Plain(text=text) for text in texts[1:]])",
+    "fault": "remaining = platform_message.MessageChain([platform_message.Plain(text=text) for text in texts[1:2]])",
+    "test": "tests/unit_tests/platform/test_telegram_eba_adapter.py::test_stream_preserves_text_parts_in_order[triple-True]",
+    "symptom": "stream changed the text sequence"
+  },
+  {
+    "id": "P06",
+    "invariant": "MSG-01",
+    "pr": false,
+    "source": "src/langbot/pkg/platform/adapters/telegram/adapter.py",
+    "function": "reply_message_chunk",
+    "original": "complete = is_final and not bot_message.tool_calls",
+    "fault": "complete = is_final and bot_message.tool_calls is None",
+    "test": "tests/unit_tests/platform/test_telegram_eba_adapter.py::test_stream_preserves_text_parts_in_order[empty-tools-True]",
+    "symptom": "stream changed the text sequence"
+  },
+  {
+    "id": "P08",
+    "invariant": "MSG-05",
+    "pr": true,
+    "source": "src/langbot/pkg/pipeline/resprule/rules/prefix.py",
+    "function": "match",
+    "original": "remaining -= cut",
+    "fault": "remaining = 0",
+    "test": "tests/unit_tests/pipeline/test_resprule.py::test_prefix_rule_removes_prefix_from_quote_reply[split]",
+    "symptom": "prefix crossed a text boundary"
+  },
+  {
+    "id": "P09",
+    "invariant": "MSG-01",
+    "pr": false,
+    "source": "src/langbot/pkg/pipeline/process/handler.py",
+    "function": "format_result_log",
+    "original": "if result.tool_calls:",
+    "fault": "if result.tool_calls is not None:",
+    "test": "tests/unit_tests/pipeline/test_chat_handler_logging.py::test_empty_tool_list_preserves_text_preview[Message]",
+    "symptom": "empty tools changed the reply preview"
+  }
+]

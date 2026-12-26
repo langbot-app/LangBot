@@ -181,3 +181,13 @@ async def test_fallback_does_not_inherit_failed_candidate_usage():
     assert [chunk.content async for chunk, _ in caller.stream()] == ["ok"]
     assert caller.get_committed_model_id() == "fallback"
     assert caller.get_usage() is None, "usage leaked across candidates"
+
+
+@pytest.mark.asyncio
+async def test_usage_on_the_first_and_only_visible_frame_is_preserved():
+    async def provider(**kwargs):
+        yield {"chunk": {"role": "assistant", "content": "done", "is_final": True}, "usage": {"total_tokens": 5}}
+
+    caller = StreamingModelCaller(SimpleNamespace(invoke_llm_stream_events=provider), ["model"], [])
+    assert [chunk.content async for chunk, _ in caller.stream()] == ["done"]
+    assert caller.get_usage() == {"total_tokens": 5}

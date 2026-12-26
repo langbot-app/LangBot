@@ -1,0 +1,307 @@
+{
+  "LA-01": {
+    "owner": "LocalAgent",
+    "rule": "Pair each tool result with its call in the next model request.",
+    "also_check": "Blank, repeated and late IDs, progress before arguments are complete, reverse completion.",
+    "paths": [
+      "plugins/Runner/LocalAgent/pkg/agent_core/",
+      "plugins/Runner/LocalAgent/pkg/model_calling.py",
+      "plugins/Runner/LocalAgent/pkg/context_pipeline.py",
+      "sdk/src/langbot_plugin/api/entities/builtin/provider/message.py"
+    ],
+    "tests": [
+      "plugins/Runner/LocalAgent/tests/test_agent_core.py::test_non_streaming_tool_results_keep_their_call_ids",
+      "plugins/Runner/LocalAgent/tests/test_localagent_state_machine_and_fuzz.py::test_stream_adopts_late_id_on_next_turn"
+    ]
+  },
+  "LA-02": {
+    "owner": "LocalAgent",
+    "rule": "Only usable output or an explicit provider stop commits a candidate.",
+    "also_check": "Whitespace as text or blocks, media, tool-only replies, pre-output disconnect.",
+    "paths": [
+      "plugins/Runner/LocalAgent/pkg/model_calling.py",
+      "plugins/Runner/LocalAgent/pkg/agent_core/",
+      "src/langbot/pkg/provider/modelmgr/",
+      "sdk/src/langbot_plugin/api/entities/builtin/provider/message.py"
+    ],
+    "tests": [
+      "plugins/Runner/LocalAgent/tests/test_stream_consumption.py::test_stream_preserves_winning_leading_whitespace_without_committing_early"
+    ]
+  },
+  "LA-03": {
+    "owner": "LocalAgent",
+    "rule": "Keep the winning stream free of usage, reasoning and text from failed attempts.",
+    "also_check": "Usage on the first visible frame, before it or absent from the winner, leading reasoning.",
+    "paths": [
+      "plugins/Runner/LocalAgent/pkg/model_calling.py",
+      "plugins/Runner/LocalAgent/pkg/agent_core/",
+      "sdk/src/langbot_plugin/api/entities/builtin/provider/message.py"
+    ],
+    "tests": [
+      "plugins/Runner/LocalAgent/tests/test_stream_consumption.py::test_fallback_does_not_inherit_failed_candidate_usage",
+      "plugins/Runner/LocalAgent/tests/test_master_parity.py::test_streaming_retains_reasoning_only_prefix_without_leaking_failed_candidate",
+      "plugins/Runner/LocalAgent/tests/test_stream_consumption.py::test_usage_on_the_first_and_only_visible_frame_is_preserved"
+    ]
+  },
+  "LA-04": {
+    "owner": "LocalAgent",
+    "rule": "Resume after the last summarized message without losing or repeating retained history.",
+    "also_check": "Filtered messages before the cursor, multiple pages, repeated compaction.",
+    "paths": [
+      "plugins/Runner/LocalAgent/pkg/context_pipeline.py",
+      "plugins/Runner/LocalAgent/pkg/messages.py",
+      "src/langbot/pkg/agent/runner/transcript_store.py"
+    ],
+    "tests": [
+      "plugins/Runner/LocalAgent/tests/test_runner.py::TestContextAssembler::test_checkpoint_resumes_after_last_summarized_message"
+    ]
+  },
+  "LA-05": {
+    "owner": "LocalAgent",
+    "rule": "Stop pending delivery on cancellation and never restart a committed stream.",
+    "also_check": "Interrupt during a tool, cancellation just before delivery, disconnect after output.",
+    "paths": [
+      "plugins/Runner/LocalAgent/components/runner/",
+      "plugins/Runner/LocalAgent/pkg/agent_core/",
+      "plugins/Runner/LocalAgent/pkg/model_calling.py",
+      "src/langbot/pkg/agent/runner/orchestrator.py"
+    ],
+    "tests": [
+      "plugins/Runner/LocalAgent/tests/test_behavior_replay.py::test_runner_behavior",
+      "plugins/Runner/LocalAgent/tests/test_localagent_state_machine_and_fuzz.py::test_committed_partial_stream_failure_discards_pending_calls"
+    ]
+  },
+  "RAG-01": {
+    "owner": "LangRAG",
+    "rule": "Preserve ordered source coverage and honor explicit zero overlap.",
+    "also_check": "Zero, blank and default overlap, exact size, sections vs flat input.",
+    "paths": [
+      "plugins/KnowledgeEngine/LangRAG/components/knowledge_engine/chunker.py",
+      "plugins/KnowledgeEngine/LangRAG/components/knowledge_engine/strategies/"
+    ],
+    "tests": [
+      "plugins/KnowledgeEngine/LangRAG/tests/test_index_overlap.py::IndexOverlapTests::test_strategies_respect_explicit_overlap_and_keep_default"
+    ]
+  },
+  "RAG-02": {
+    "owner": "LangRAG",
+    "rule": "Index final QA pairs without reasoning drafts or unrelated arrays.",
+    "also_check": "Multiple arrays, brackets inside strings, inline reasoning, text fallback.",
+    "paths": [
+      "plugins/KnowledgeEngine/LangRAG/components/knowledge_engine/strategies/qa.py",
+      "plugins/KnowledgeEngine/LangRAG/components/knowledge_engine/rerank.py",
+      "sdk/src/langbot_plugin/api/entities/builtin/provider/message.py"
+    ],
+    "tests": [
+      "plugins/KnowledgeEngine/LangRAG/tests/test_qa_index_parsing.py::QAIndexIngestionTests::test_unrelated_array_and_multiple_questions_preserve_sources"
+    ]
+  },
+  "RAG-03": {
+    "owner": "LangRAG",
+    "rule": "Retain document, chunk and question identity through ingestion.",
+    "also_check": "Multiple questions in one chunk, more than one chunk, section metadata.",
+    "paths": [
+      "plugins/KnowledgeEngine/LangRAG/components/knowledge_engine/strategies/",
+      "plugins/KnowledgeEngine/LangRAG/components/knowledge_engine/langrag.py",
+      "sdk/src/langbot_plugin/api/entities/builtin/rag/"
+    ],
+    "tests": [
+      "plugins/KnowledgeEngine/LangRAG/tests/test_qa_index_parsing.py::QAIndexIngestionTests::test_unrelated_array_and_multiple_questions_preserve_sources"
+    ]
+  },
+  "RAG-04": {
+    "owner": "LangRAG",
+    "rule": "Rank valid candidates once and fill a partial ranking in retrieval order.",
+    "also_check": "Repeated and missing indices, malformed rankings, numbers in reasoning.",
+    "paths": [
+      "plugins/KnowledgeEngine/LangRAG/components/knowledge_engine/rerank.py",
+      "plugins/KnowledgeEngine/LangRAG/components/knowledge_engine/langrag.py",
+      "src/langbot/pkg/rag/",
+      "sdk/src/langbot_plugin/api/entities/builtin/provider/message.py"
+    ],
+    "tests": [
+      "plugins/KnowledgeEngine/LangRAG/tests/test_llm_rerank.py::LLMRerankTests::test_repeated_and_partial_rankings_preserve_unique_passages",
+      "tests/daily/test_rag_quality.py::test_rerank_revised_policy"
+    ]
+  },
+  "RAG-05": {
+    "owner": "LangRAG",
+    "rule": "After successful revision or deletion only current evidence may reach the model.",
+    "also_check": "Concurrent ingest and delete, old vectors, new facts next to distractors.",
+    "paths": [
+      "plugins/KnowledgeEngine/LangRAG/components/knowledge_engine/langrag.py",
+      "plugins/KnowledgeEngine/LangRAG/components/shared_state.py",
+      "src/langbot/pkg/rag/",
+      "src/langbot/pkg/vector/"
+    ],
+    "tests": [
+      "plugins/KnowledgeEngine/certification-tests/test_langrag_mutations.py::test_cancelled_ingest_cannot_commit_after_delete",
+      "tests/daily/test_rag_quality.py::test_rerank_revised_policy",
+      "tests/integration/persistence/test_rag_document_identity.py::test_revision_visibility_and_failed_rebuild"
+    ]
+  },
+  "SCH-01": {
+    "owner": "Scheduled Tasks",
+    "rule": "Deliver the frozen assignment and its context to the intended provider session.",
+    "also_check": "Empty input, pinned context, private and group history, per-member isolation.",
+    "paths": [
+      "sdk/src/langbot_plugin/api/entities/builtin/runner/",
+      "src/langbot/pkg/agent/schedule_",
+      "src/langbot/pkg/agent/runner/context_builder.py",
+      "src/langbot/pkg/platform/schedule_conversation.py",
+      "plugins/Runner/dify-agent/",
+      "plugins/Runner/n8n-agent/",
+      "plugins/Runner/coze-agent/",
+      "plugins/Runner/LocalAgent/tests/test_schedule_event.py",
+      "plugins/Runner/LocalAgent/pkg/run_assembly.py",
+      "plugins/Runner/LocalAgent/pkg/messages.py",
+      "plugins/Runner/tests/test_external_schedule.py"
+    ],
+    "tests": [
+      "plugins/Runner/tests/test_external_schedule.py::test_provider_input",
+      "tests/e2e/test_external_runners_protocol_e2e.py::test_scheduled_conversation"
+    ]
+  },
+  "SCH-02": {
+    "owner": "Scheduled Tasks",
+    "rule": "Deliver the last completed assistant answer or the complete final snapshot.",
+    "also_check": "Cumulative content different from tail, multiple completions, non-final or tool-only chunks.",
+    "paths": [
+      "src/langbot/pkg/platform/schedule_conversation.py",
+      "src/langbot/pkg/agent/runner/result_normalizer.py",
+      "src/langbot/pkg/agent/runner/orchestrator.py",
+      "sdk/src/langbot_plugin/api/entities/builtin/runner/",
+      "sdk/src/langbot_plugin/api/entities/builtin/provider/message.py",
+      "plugins/Runner/dify-agent/",
+      "plugins/Runner/n8n-agent/",
+      "plugins/Runner/coze-agent/",
+      "plugins/Runner/LocalAgent/tests/test_schedule_event.py",
+      "plugins/Runner/LocalAgent/pkg/run_assembly.py",
+      "plugins/Runner/LocalAgent/pkg/messages.py",
+      "plugins/Runner/tests/test_external_schedule.py"
+    ],
+    "tests": [
+      "tests/unit_tests/schedule/test_conversation_schedule.py::test_last_complete_answer_reaches_chat_and_history"
+    ]
+  },
+  "SCH-03": {
+    "owner": "Scheduled Tasks",
+    "rule": "Suppress automatic delivery only for the same answer already sent successfully to the same chat.",
+    "also_check": "Progress vs final text, normalized targets, failed sends, reversed completions.",
+    "paths": [
+      "src/langbot/pkg/platform/schedule_conversation.py",
+      "src/langbot/pkg/agent/runner/platform_tools.py",
+      "src/langbot/pkg/platform/schedule_delivery.py",
+      "sdk/src/langbot_plugin/api/entities/builtin/runner/result.py"
+    ],
+    "tests": [
+      "tests/unit_tests/schedule/test_conversation_schedule.py::test_tool_and_scheduler_deliver_final_answer_once"
+    ]
+  },
+  "SCH-04": {
+    "owner": "Scheduled Tasks",
+    "rule": "Cancel without pending delivery or retry and preserve the run link.",
+    "also_check": "Both terminal cancellation forms, output before cancellation, completed tool side effects.",
+    "paths": [
+      "src/langbot/pkg/schedule/",
+      "src/langbot/pkg/agent/schedule_",
+      "src/langbot/pkg/platform/schedule_conversation.py",
+      "src/langbot/pkg/agent/runner/orchestrator.py"
+    ],
+    "tests": [
+      "tests/unit_tests/schedule/test_runner_cancellation.py::test_cancelled_attempt_preserves_ledger_link_without_retry"
+    ]
+  },
+  "SCH-05": {
+    "owner": "Scheduled Tasks",
+    "rule": "Match scheduled delivery with the task outcome, monitoring and conversation records.",
+    "also_check": "Matched route and adapter capabilities, skip, cancellation, filtered replies, failed handoff.",
+    "paths": [
+      "src/langbot/pkg/platform/schedule_",
+      "src/langbot/pkg/schedule/",
+      "src/langbot/pkg/agent/schedule_"
+    ],
+    "tests": [
+      "tests/unit_tests/schedule/test_conversation_schedule.py::test_route_to_agent_runs_agent_and_delivers",
+      "tests/unit_tests/schedule/test_conversation_schedule.py::test_no_reply_completes_without_delivery"
+    ]
+  },
+  "MSG-01": {
+    "owner": "Platform",
+    "rule": "An empty tool list must behave like no tool calls for text completion and previews.",
+    "also_check": "Missing vs empty lists, real tool turns, streaming vs non-streaming.",
+    "paths": [
+      "src/langbot/pkg/platform/adapters/",
+      "src/langbot/pkg/pipeline/process/",
+      "sdk/src/langbot_plugin/api/entities/builtin/provider/message.py",
+      "sdk/src/langbot_plugin/api/entities/builtin/platform/message.py"
+    ],
+    "tests": [
+      "tests/unit_tests/platform/test_native_stream_completion.py::test_native_stream_receives_one_terminal_snapshot",
+      "tests/unit_tests/pipeline/test_chat_handler_logging.py::test_empty_tool_list_preserves_text_preview",
+      "tests/unit_tests/platform/test_telegram_eba_adapter.py::test_stream_preserves_text_parts_in_order"
+    ]
+  },
+  "MSG-02": {
+    "owner": "Platform",
+    "rule": "Preserve every text block in order on the final reply.",
+    "also_check": "Two vs three blocks, interleaved files, plain-text edits, quoted and unquoted replies.",
+    "paths": [
+      "src/langbot/pkg/platform/adapters/",
+      "src/langbot/pkg/pipeline/process/stream_results.py",
+      "src/langbot/pkg/agent/runner/reply_stream.py",
+      "sdk/src/langbot_plugin/api/entities/builtin/provider/message.py",
+      "sdk/src/langbot_plugin/api/entities/builtin/platform/message.py"
+    ],
+    "tests": [
+      "tests/unit_tests/platform/test_telegram_eba_adapter.py::test_stream_preserves_text_parts_in_order"
+    ]
+  },
+  "MSG-03": {
+    "owner": "Platform",
+    "rule": "Deliver supported attachments exactly once to the intended recipient.",
+    "also_check": "Media only, mixed content, retry, group topics, empty tool lists.",
+    "paths": [
+      "src/langbot/pkg/platform/adapters/",
+      "src/langbot/pkg/pipeline/process/",
+      "src/langbot/pkg/agent/runner/reply_stream.py",
+      "sdk/src/langbot_plugin/api/entities/builtin/provider/message.py",
+      "sdk/src/langbot_plugin/api/entities/builtin/platform/message.py"
+    ],
+    "tests": [
+      "tests/unit_tests/platform/test_dingtalk_eba_adapter.py::test_stream_attachment_only_completion",
+      "tests/daily/test_platform_delivery.py::test_file_only_reply_replaces_placeholder_in_original_topic"
+    ]
+  },
+  "MSG-04": {
+    "owner": "Platform",
+    "rule": "Release stream state after completion and retain visible replies.",
+    "also_check": "Empty final snapshot, placeholder vs visible content, ongoing tool round.",
+    "paths": [
+      "src/langbot/pkg/platform/adapters/",
+      "src/langbot/pkg/agent/runner/reply_stream.py",
+      "src/langbot/pkg/pipeline/process/stream_results.py",
+      "sdk/src/langbot_plugin/api/entities/builtin/provider/message.py"
+    ],
+    "tests": [
+      "tests/unit_tests/platform/test_dingtalk_eba_adapter.py::test_dingtalk_final_chunk_without_text_finishes_the_card",
+      "tests/unit_tests/platform/test_native_stream_completion.py::test_native_stream_receives_one_terminal_snapshot"
+    ]
+  },
+  "MSG-05": {
+    "owner": "Platform",
+    "rule": "Strip only the matched prefix and preserve quote, target and topic.",
+    "also_check": "Prefix split across text elements, quoted text, forum vs ordinary replies.",
+    "paths": [
+      "src/langbot/pkg/pipeline/resprule/",
+      "src/langbot/pkg/message_policy/",
+      "src/langbot/pkg/platform/adapters/",
+      "src/langbot/pkg/platform/telegram_topics.py",
+      "sdk/src/langbot_plugin/api/entities/builtin/platform/message.py"
+    ],
+    "tests": [
+      "tests/unit_tests/pipeline/test_resprule.py::test_prefix_rule_removes_prefix_from_quote_reply",
+      "tests/daily/test_platform_delivery.py::test_group_quote_interleaved_with_topics"
+    ]
+  }
+}

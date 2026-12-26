@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 from pathlib import Path, PurePosixPath
 import runpy
 import shlex
@@ -325,6 +326,42 @@ def changed_paths(base, root=ROOT):
     return sorted(paths)
 
 
+def invariant_plan(paths=None):
+    """Map a complete diff to checks. None selects the whole Daily catalog."""
+    catalog = ROOT / 'tools/contracts'
+    rules = json.loads((catalog / 'business_invariants.json').read_text(encoding='utf-8'))
+    controls = json.loads((catalog / 'mutation_controls.json').read_text(encoding='utf-8'))
+    if not rules or not controls or len({c['id'] for c in controls}) != len(controls):
+        raise ValueError('Empty invariant catalog or missing/duplicate controls')
+    for control in controls:
+        if not re.fullmatch('[A-Z][0-9]{2}', control['id']) or type(control['pr']) is not bool:
+            raise ValueError('Invalid control ID or PR flag')
+        if control['invariant'] not in rules:
+            raise ValueError(f'Unknown invariant for {control["id"]}')
+    shared = (
+        'tools/contracts/business_invariants.json',
+        'tools/contracts/mutation_controls.json',
+        'tools/capabilities/mutation',
+        'tools/runners/mutation',
+        'tools/ci_core_tests.py',
+        'tools/tests/test_mutation',
+        '.github/workflows/test-effectiveness.yml',
+        'tests/conftest.py',
+    )
+    everything = paths is None or any(path.startswith(shared) for path in paths)
+    if not any(c['pr'] for c in controls):
+        raise ValueError('No PR controls configured')
+    affected = {}
+    for key, rule in rules.items():
+        tests = {test.split('::')[0] for test in rule['tests']}
+        linked = [c for c in controls if c['invariant'] == key]
+        tests.update(c['test'].split('::')[0] for c in linked)
+        if everything or any(path in tests or path.startswith(tuple(rule['paths'])) for path in paths):
+            affected[key] = {**rule, 'controls': [c['id'] for c in linked]}
+    selected = [c for c in controls if c['invariant'] in affected and (paths is None or c['pr'])]
+    return affected, selected
+
+
 def suggest(paths):
     """Suggest local checks without running them or changing the CI plan."""
     files = {PurePosixPath(path) for path in paths}
@@ -516,7 +553,16 @@ def suggest(paths):
         notes.append('No Core pytest command mapped. Check the affected component separately.')
     else:
         notes.append('No changes found.')
-    return {'paths': paths, 'lanes': sorted(lanes), 'commands': commands, 'notes': notes}
+    affected, selected = invariant_plan(paths)
+    if selected:
+        ids = ','.join(c['id'] for c in selected)
+        commands.append(
+            {
+                'command': f'uv run --no-sync python -m tools.runners.mutation_controls --only {ids} --output .qa/controls-$(date +%s)',
+                'reason': 'Observe affected known-bad controls. Inspect the target failing assertions and restored results.',
+            }
+        )
+    return {'paths': paths, 'lanes': sorted(lanes), 'commands': commands, 'notes': notes, 'invariants': affected}
 
 
 def main():
