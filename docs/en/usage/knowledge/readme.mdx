@@ -91,6 +91,8 @@ If a LangRAG document shows **Failed**, open its **…** menu, select **Delete**
 
 Current LangRAG knowledge bases publish documents only after indexing succeeds. Remove **Interrupted** entries before uploading again or changing the vector index. For interrupted uploads in legacy vector bases or problems with external engines, ask an administrator to check the upstream task first.
 
+In a current LangRAG knowledge base, a single hybrid search returns passages from only one revision of each document, even if an edit goes live during the search.
+
 ### How agents read illustrations
 
 Full-text search locates passages by text or caption. A vision model can then receive nearby local images. The agent shares the budget across matching documents, up to three images per request, each limited to 1,600 pixels on the longest edge and 512 KiB. Include keywords near each figure. Text inside the image is not indexed automatically.
