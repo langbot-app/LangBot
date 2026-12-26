@@ -6266,6 +6266,24 @@ const ptBR = {
     dismiss: 'Dispensar',
   },
   workflows: {
+    batchModels: {
+      skipped: 'Etapas ignoradas: {{count}}',
+      unsupported: 'Etapa sem modelo compatível',
+      unselected: 'Nenhum modelo selecionado',
+      configured: 'Já configurada',
+      unchanged: 'Já usa este modelo',
+      title: 'Unificar modelos do fluxo',
+      description:
+        'Selecione os modelos e confira as etapas afetadas antes de aplicar.',
+      scope: 'Escopo',
+      all: 'Todas as etapas',
+      empty: 'Somente não definidas',
+      affected: 'Etapas a alterar: {{count}}',
+      excluded:
+        'Agent, chamadas e transferências não são alterados; modelos não selecionados ou iguais são ignorados.',
+      cancel: 'Cancelar',
+      apply: 'Aplicar',
+    },
     market: {
       title: 'Loja de templates',
       hint: 'Fluxos de trabalho prontos compartilhados no LangBot Space — escolha um e use',

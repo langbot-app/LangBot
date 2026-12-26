@@ -6144,6 +6144,24 @@ const enUS = {
     dismiss: 'Dismiss',
   },
   workflows: {
+    batchModels: {
+      skipped: 'Skipped steps: {{count}}',
+      unsupported: 'Not a supported model step',
+      unselected: 'No replacement selected',
+      configured: 'Already configured',
+      unchanged: 'Already uses this model',
+      title: 'Set workflow models',
+      description:
+        'Choose replacement models and review the affected steps before applying.',
+      scope: 'Scope',
+      all: 'All steps',
+      empty: 'Only unset',
+      affected: 'Steps to change: {{count}}',
+      excluded:
+        'Agent, call and handoff steps are not changed; unselected or unchanged models are skipped.',
+      cancel: 'Cancel',
+      apply: 'Apply',
+    },
     market: {
       title: 'Template market',
       hint: 'Ready-made workflows shared on LangBot Space — pick one and use it',

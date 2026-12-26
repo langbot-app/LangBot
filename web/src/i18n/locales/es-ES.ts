@@ -6261,6 +6261,24 @@ const esES = {
     dismiss: 'Cerrar',
   },
   workflows: {
+    batchModels: {
+      skipped: 'Pasos omitidos: {{count}}',
+      unsupported: 'Paso sin modelo compatible',
+      unselected: 'Sin modelo seleccionado',
+      configured: 'Ya configurado',
+      unchanged: 'Ya usa este modelo',
+      title: 'Unificar modelos del flujo',
+      description:
+        'Selecciona los modelos y revisa los pasos afectados antes de aplicar.',
+      scope: 'Alcance',
+      all: 'Todos los pasos',
+      empty: 'Solo sin configurar',
+      affected: 'Pasos que cambiarán: {{count}}',
+      excluded:
+        'No se modifican Agent, llamadas ni transferencias; se omiten modelos no seleccionados o iguales.',
+      cancel: 'Cancelar',
+      apply: 'Aplicar',
+    },
     market: {
       title: 'Mercado de plantillas',
       hint: 'Flujos de trabajo listos compartidos en LangBot Space: elige uno y úsalo',

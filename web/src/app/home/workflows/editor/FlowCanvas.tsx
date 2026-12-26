@@ -74,6 +74,7 @@ import { useDefaultAgent } from './useDefaultAgent';
 import overlay from './assistant-overlay.module.css';
 import StartBar from './StartBar';
 import StepPicker from './StepPicker';
+import BatchModels from './BatchModels';
 
 const NODE_TYPES = { step: FlowNode };
 const EDGE_TYPES = { sequence: SequenceEdge, data: DataEdge };
@@ -963,6 +964,7 @@ function Canvas() {
               {!readOnly && (
                 <>
                   <Separator orientation="vertical" className="mx-1 !h-5" />
+                  <BatchModels />
                   <ToolButton
                     label={t('workflows.canvas.undo')}
                     disabled={!canUndo}
