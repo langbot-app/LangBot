@@ -42,6 +42,8 @@ def _parse_ranking(text: str, n: int) -> list[int] | None:
     Returns a deduplicated list of valid indices (0..n-1), or *None* if
     parsing fails entirely (no valid indices found).
     """
+    # Candidate numbers in model reasoning are not part of the final ranking.
+    text = re.sub(r"<think>.*?(?:</think>|\Z)", " ", text, flags=re.DOTALL)
     nums = re.findall(r"\d+", text)
     if not nums:
         return None
