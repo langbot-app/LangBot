@@ -249,7 +249,9 @@ async def test_route_to_agent_runs_agent_and_delivers(transcripts):
     assert ap.sent == [('bot-1', 'group', 'g1', [{'type': 'Plain', 'text': 'Good morning!'}])]
     # Outbound policy of the matched route ran.
     assert ap.message_policy_mgr.policy.prepared
-    assert ap.message_policy_mgr.calls[0] == ('bot-1', 'route-1', None)
+    # Both the initial route lookup and outbound delivery need the selected policy.
+    assert ap.message_policy_mgr.calls[0] == ap.message_policy_mgr.calls[-1] == ('bot-1', 'route-1', None)
+    assert event.delivery.platform_capabilities.get('supported_apis') == ['send_message']
     # Monitoring and transcript use the same conversation id real chats use.
     assert ap.monitoring[0]['session_id'] == 'group_g1'
     assert ap.monitoring[0]['pipeline_id'] == 'agent-1' and ap.monitoring[0]['handled_by'] == 'scheduler'

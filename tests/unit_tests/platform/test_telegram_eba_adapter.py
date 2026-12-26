@@ -1155,6 +1155,9 @@ async def test_stream_preserves_text_parts_in_order(with_file, texts, tool_calls
     bot.send_document.assert_not_awaited()
     await adapter.reply_message_chunk(source, chunk, chain, quote_origin=True, is_final=True)
 
+    # Plain-text mode must apply to edits as well as subsequent sends.
+    assert 'parse_mode' not in bot.edit_message_text.await_args.kwargs
+    assert all('parse_mode' not in call.kwargs for call in bot.send_message.await_args_list)
     following = [call.kwargs['text'] for call in bot.send_message.await_args_list]
     assert [bot.edit_message_text.await_args.kwargs['text'], *following] == expected, 'stream changed the text sequence'
     assert all(call.kwargs['reply_to_message_id'] == 88 for call in bot.send_message.await_args_list)
