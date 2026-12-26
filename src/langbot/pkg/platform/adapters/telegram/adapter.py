@@ -554,7 +554,7 @@ class TelegramAdapter(TelegramAPIMixin, abstract_platform_adapter.AbstractPlatfo
             if part['type'] == 'text' and not self._is_form_placeholder_chunk(part['text'])
         ]
         if not texts:
-            if is_final and bot_message.tool_calls is None:
+            if complete:
                 if not has_visible_content:
                     await self._delete_group_stream_message(chat_mode, chat_id, stream_id)
                 self.msg_stream_id.pop(message_id)
