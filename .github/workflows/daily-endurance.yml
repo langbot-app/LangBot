@@ -1176,9 +1176,39 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p .qa/baseline
-          gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/daily-endurance.yml/runs" \
+          # Retry only reads. A failed page or interrupted download must
+          # never contribute partial results to baseline selection.
+          read_github() {
+            local dest="$1" delay tmp rc
+            shift
+            for delay in 0 2 5; do
+              if (( delay )); then sleep "$delay"; fi
+              tmp=$(mktemp -d .qa/baseline/.read.XXXXXX) || return 1
+              rc=0
+              if [[ "$1" == api ]]; then
+                gh "$@" > "$tmp/result" 2> "$tmp/error" || rc=$?
+              else
+                mkdir "$tmp/result" || return 1
+                gh "$@" --dir "$tmp/result" 2> "$tmp/error" || rc=$?
+              fi
+              cat "$tmp/error" >&2
+              if (( rc == 0 )); then
+                mv -T "$tmp/result" ".qa/baseline/$dest" || return 1
+                rm -rf -- "$tmp"
+                return 0
+              fi
+              if ! grep -Eiq 'HTTP (429|5[0-9]{2})\b|connection reset by peer|i/o timeout|TLS handshake timeout|unexpected EOF' "$tmp/error"; then
+                rm -rf -- "$tmp"
+                return "$rc"
+              fi
+              rm -rf -- "$tmp"
+            done
+            echo "Endurance INCOMPLETE — GitHub read failed for $dest after 3 attempts." >> "$GITHUB_STEP_SUMMARY"
+            return "$rc"
+          }
+          read_github runs.tsv api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/daily-endurance.yml/runs" \
             -f branch="$DEFAULT_BRANCH" -f event=schedule -f status=completed -F per_page=50 \
-            --jq '.workflow_runs[] | [.id, .run_attempt, .head_sha, .conclusion] | @tsv' > .qa/baseline/runs.tsv
+            --jq '.workflow_runs[] | [.id, .run_attempt, .head_sha, .conclusion] | @tsv'
           baseline=''
           while read -r id attempt sha conclusion; do
             [[ "$id" =~ ^[0-9]+$ && "$attempt" =~ ^[0-9]+$ && "$sha" =~ ^[0-9a-f]{40}$ ]] || exit 1
@@ -1189,8 +1219,8 @@ jobs:
               # Unrelated failures (e.g. Core unit tests) need not discard
               # a good pair. Never roll forward from a failed performance gate.
               [[ "$conclusion" == failure ]] || continue
-              gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?per_page=100&filter=latest" \
-                --jq '.jobs[] | select(.conclusion == "success") | .name' > .qa/baseline/passed-jobs.txt
+              read_github passed-jobs.txt api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?per_page=100&filter=latest" \
+                --jq '.jobs[] | select(.conclusion == "success") | .name'
               passed=.qa/baseline/passed-jobs.txt
               grep -Fxq 'Daily mixed load, contracts, and fault drills' "$passed" || continue
               grep -Fxq 'Daily PostgreSQL mixed load and durable state' "$passed" || continue
@@ -1208,8 +1238,8 @@ jobs:
           fi
           echo "Baseline Daily $baseline (attempt $attempt) at $sha vs $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
           # A partial rerun does not recreate artifacts from successful jobs.
-          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$baseline/artifacts?per_page=100" \
-            --jq '.artifacts[] | select(.expired == false) | .name' > .qa/baseline/artifacts.txt
+          read_github artifacts.txt api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$baseline/artifacts?per_page=100" \
+            --jq '.artifacts[] | select(.expired == false) | .name'
           download_lane() {
             local lane="$1" prefix="$2-$baseline-" selected=0 artifact
             while read -r artifact; do
@@ -1223,7 +1253,7 @@ jobs:
               return 1
             fi
             echo "Using ${prefix}$selected" >> "$GITHUB_STEP_SUMMARY"
-            gh run download "$baseline" --name "${prefix}$selected" --dir ".qa/baseline/$lane"
+            read_github "$lane" run download "$baseline" --name "${prefix}$selected"
           }
           rc=0
           if [[ "${COMPARE_OPENSANDBOX:-false}" == true ]]; then
@@ -1261,7 +1291,7 @@ jobs:
             echo 'OpenSandbox did not pass. This Daily cannot supply a new baseline.' >> "$GITHUB_STEP_SUMMARY"
             status=1
           fi
-          if [[ "${COMPARE_OPENSANDBOX:-false}" == true ]] && grep -Eq '^opensandbox-(sqlite|postgresql)-' .qa/baseline/artifacts.txt; then
+          if [[ "${COMPARE_OPENSANDBOX:-false}" == true && -s .qa/baseline/artifacts.txt ]] && grep -Eq '^opensandbox-(sqlite|postgresql)-' .qa/baseline/artifacts.txt; then
             for db in sqlite postgresql; do
               python -m tools.runners.endurance_baseline ".qa/baseline/opensandbox-$db" \
                 ".qa/artifacts/opensandbox/opensandbox-$db-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \

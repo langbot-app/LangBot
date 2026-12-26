@@ -598,3 +598,76 @@ class DailyBaselineTests(unittest.TestCase):
                 self.assertIn(f'runs/{chosen}/artifacts', downloads[0])
                 self.assertIn(f'daily-pg-{chosen}-2', downloads[1])
                 self.assertIn(f'daily-{chosen}-1', downloads[2])
+
+    def test_workflow_retries_only_transient_reads_and_discards_partial_results(self):
+        step = next(s for s in WORKFLOW['coverage']['steps'] if s.get('name') == 'Download scheduled Daily baseline')
+        gh = self.temp / 'gh'
+        gh.write_text(
+            """#!/bin/bash
+set -eu
+case "$*" in
+  *'/jobs?'*) kind=jobs ;;
+  *'/artifacts?'*) kind=artifacts ;;
+  'api '*) kind=runs ;;
+  'run download '*) kind=download ;;
+  *) exit 99 ;;
+esac
+echo "$kind" >> calls
+if [[ "$MODE" != recover || ! -e "$kind.once" ]]; then
+  touch "$kind.once"
+  if [[ "$kind" == download ]]; then
+    echo partial > "${!#}/partial"
+  else
+    echo corrupt-page
+  fi
+  echo "gh: Server Error (HTTP $STATUS)" >&2
+  exit 1
+fi
+case "$kind" in
+  runs) printf '49\\t2\\t%040d\\tfailure\\n' 49 ;;
+  jobs) cat passed-jobs ;;
+  artifacts) printf 'daily-pg-49-1\\n' ;;
+  download) echo ok > "${!#}/complete" ;;
+esac
+"""
+        )
+        gh.chmod(0o700)
+        passed_jobs = '\n'.join(WORKFLOW[name]['name'] for name in ('endurance', 'postgres-endurance', 'coverage'))
+        for mode, status, attempts in [('deny', 403, 1), ('exhaust', 502, 3), ('recover', 502, 2)]:
+            with self.subTest(mode=mode):
+                root = self.temp / mode
+                root.mkdir()
+                (root / 'passed-jobs').write_text(passed_jobs)
+                env = dict(
+                    os.environ,
+                    PATH=f'{self.temp}{os.pathsep}{os.environ["PATH"]}',
+                    GITHUB_REPOSITORY='org/project',
+                    GITHUB_RUN_ID='50',
+                    GITHUB_SHA='a' * 40,
+                    DEFAULT_BRANCH='master',
+                    BASELINE_PIN='',
+                    WORKLOAD='pg',
+                    COMPARE_OPENSANDBOX='false',
+                    GITHUB_STEP_SUMMARY=str(root / 'summary.md'),
+                    MODE=mode,
+                    STATUS=str(status),
+                )
+                proc = subprocess.run(
+                    ['bash', '-c', 'sleep() { :; }\n' + step['run']], cwd=root, env=env, capture_output=True, text=True
+                )
+                calls = (root / 'calls').read_text().splitlines()
+                baseline = root / '.qa/baseline'
+                self.assertIn(f'HTTP {status}', proc.stderr)
+                if mode != 'recover':
+                    self.assertNotEqual(proc.returncode, 0)
+                    self.assertEqual(calls, ['runs'] * attempts)
+                    self.assertFalse((baseline / 'runs.tsv').exists())
+                    continue
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(
+                    calls, [kind for kind in ('runs', 'jobs', 'artifacts', 'download') for _ in range(attempts)]
+                )
+                self.assertEqual((baseline / 'pg/complete').read_text().strip(), 'ok')
+                self.assertFalse((baseline / 'pg/partial').exists())
+                for name in ('runs.tsv', 'passed-jobs.txt', 'artifacts.txt'):
+                    self.assertNotIn('corrupt-page', (baseline / name).read_text())
