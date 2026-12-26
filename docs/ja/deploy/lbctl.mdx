@@ -29,6 +29,8 @@ lbctl runtime trust opencode --yes
 
 ### 別マシンでの実行または明示的なポリシー
 
+Core と Coding Agent は別のマシンでも動作します。たとえば、サーバーで Core を動かし、Agent をインストールしたノート PC で lbctl を起動します。接続はノート PC から開始します。Kimi には `kimi acp` に対応した [Kimi Code CLI](https://www.kimi.com/code/docs/en/kimi-code-cli/reference/kimi-acp) を使用してください。アーカイブされた Python パッケージ `kimi-cli` 1.52.0 は移行案内を表示するだけで、ACP を開始できません。
+
 実行マシンに `lbctl runtime` をサポートする CLI と ACP プログラムをインストールします。Core 側もランタイムゲートウェイに対応している必要があります。OpenCode の場合は専用の作業ディレクトリを作成し、その外に `policy.json` を保存します。パスは実在する絶対パスに置き換えてください。最初のコマンドでプログラムと引数を確認してから、次のコマンドで承認します。最後のコマンドは本人だけが読めるファイルから `runtime.operate` 権限を持つワークスペース API キーを読み取ります。
 
 ```json

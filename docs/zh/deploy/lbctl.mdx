@@ -29,6 +29,8 @@ lbctl runtime trust opencode --yes
 
 ### 异机接入或显式配置
 
+Core 和 Coding Agent 可以分开部署。例如，Core 部署在服务器上，开发者在装有 Agent 的笔记本上启动 lbctl，由笔记本主动连接服务器。接入 Kimi 时，请安装支持 `kimi acp` 的 [Kimi Code CLI](https://www.kimi.com/code/docs/en/kimi-code-cli/reference/kimi-acp)。已归档的 Python 包 `kimi-cli` 1.52.0 只会输出迁移提示，无法启动 ACP。
+
 在执行机安装支持 `lbctl runtime` 的 CLI 和对应 ACP 程序，Core 也需要支持运行时网关。以 OpenCode 为例，先创建专用工作目录，将以下 `policy.json` 保存在工作目录外，换成本机的绝对路径。先核对第一条命令显示的程序和参数，再用第二条命令批准该规格。第三条命令从仅本人可读的文件读取具有 `runtime.operate` 权限的工作区 API Key。
 
 ```json

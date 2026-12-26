@@ -22,7 +22,7 @@ A `run.start` frame carries the ID, short-lived bearer, expiry, harness spec, au
 
 The daemon accepts eight outstanding runs per connection, including waiters. Turns in the same session run in arrival order. Queueing preserves the deadline and cancellation. Different sessions can execute concurrently.
 
-The gateway forwards `run.cancel`. For steering, Core claims a persisted queue item, supplies a delivery ID, and expects `run.steer.ack` after the additional ACP turn. An unfinished delivery remains subject to Host recovery. The CLI keeps ACP session checkpoints on the execution machine. Session identity includes the originating Core, Workspace, processor, Runner, conversation and actor. Local execution is subject to the operating-system permissions of the daemon user. Use a dedicated account for untrusted conversations.
+The gateway forwards `run.cancel`. For steering, Core claims a persisted queue item, supplies a delivery ID, and expects `run.steer.ack` after the additional ACP turn. An unfinished delivery remains subject to Host recovery. The CLI keeps ACP session checkpoints on the execution machine. After a successful final prompt it closes stdin, drains trailing frames without replaying them, and gives the client up to two seconds to persist state before reclaiming the process tree. Cancellation still interrupts shutdown. Session identity includes the originating Core, Workspace, processor, Runner, conversation and actor. Local execution is subject to the operating-system permissions of the daemon user. Use a dedicated account for untrusted conversations.
 
 ## Trust and deployment
 

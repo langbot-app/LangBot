@@ -29,6 +29,8 @@ Use `lbctl runtime revoke opencode --yes` to remove access. Changing the approve
 
 ### Separate execution machine or explicit policy
 
+Core and the Coding Agent can run on different machines. For example, run Core on a server and start lbctl on the developer laptop where the agent is installed. The laptop initiates the connection. For Kimi, install [Kimi Code CLI](https://www.kimi.com/code/docs/en/kimi-code-cli/reference/kimi-acp) with support for `kimi acp`. The archived Python package `kimi-cli` 1.52.0 prints a migration notice instead of starting ACP.
+
 Install a CLI with `lbctl runtime` and the ACP program on the execution machine. Core must support the runtime gateway. For OpenCode, create a private work directory and save this `policy.json` outside it. Replace the paths with existing absolute paths. Review the executable and arguments printed by the first command before approving the exact spec with the second. The third reads a Workspace API key with `runtime.operate` from a private file.
 
 ```json
