@@ -5,6 +5,8 @@ import asyncio
 import base64
 import io
 import json
+import uuid
+from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -12,7 +14,7 @@ from unittest.mock import AsyncMock
 import pytest
 from quart.datastructures import FileStorage
 import yaml
-from langbot_plugin.api.entities.builtin.platform import events
+from langbot_plugin.api.entities.builtin.platform import events, message
 
 from langbot.pkg.box.binding import run_context
 from langbot.pkg.api.http.controller.groups.pipelines.websocket_chat import WebSocketChatRouterGroup
@@ -34,13 +36,13 @@ PATH = '/api/v1/pipelines/test-dashboard/ws'
 BODY = b'websocket document\x00\xff'
 
 
-@pytest.mark.parametrize('kind', ['person', 'group'])
-async def test_http_upload_reaches_registered_adapter_and_runner(input_actions, kind):
-    x = input_actions
-    case = x.case
+@pytest.fixture
+async def dashboard(artifact_replicas):
+    case = artifact_replicas
     client, app = case.a.client, Application()
     vars(app).update(vars(case.a.app))
     app.pipeline_service = SimpleNamespace(get_pipeline=AsyncMock(return_value={'uuid': 'test-dashboard'}))
+    app.sess_mgr = SimpleNamespace(session_list=[])
     app.platform_mgr = PlatformManager(app)
     relative = 'pkg/platform/adapters/websocket/manifest.yaml'
     manifest = yaml.safe_load((Path(__file__).parents[3] / 'src/langbot' / relative).read_text())
@@ -52,7 +54,6 @@ async def test_http_upload_reaches_registered_adapter_and_runner(input_actions, 
         files={'file': FileStorage(io.BytesIO(BODY), filename='document.bin')},
     )
     uploaded = (await response.get_json())['data']
-    asset = uploaded['artifact_id']
     auth = dict(
         type='authenticate',
         workspace_uuid=case.context.workspace_uuid,
@@ -63,17 +64,31 @@ async def test_http_upload_reaches_registered_adapter_and_runner(input_actions, 
     async def listener(event, adapter):
         await incoming.put((event, adapter))
 
-    async with asyncio.timeout(15), client.websocket(f'{PATH}/connect?session_type={kind}') as socket:
-        await socket.send_json(auth)
-        assert (await socket.receive_json())['type'] == 'connected'
-        proxy = app.platform_mgr.websocket_proxy_bots[case.context.workspace_uuid]
-        assert type(proxy.adapter).__module__.endswith('adapters.websocket.adapter')
-        proxy.adapter.listeners[events.FriendMessage if kind == 'person' else events.GroupMessage] = listener
-        await socket.send_json(
-            dict(
-                type='message', stream=False, message=[dict(type='File', path=uploaded['file_id'], name='document.bin')]
-            )
-        )
+    @asynccontextmanager
+    async def connect(kind, dialog=''):
+        async with client.websocket(f'{PATH}/connect?session_type={kind}{dialog}') as socket:
+            await socket.send_json(auth)
+            assert (await socket.receive_json())['type'] == 'connected'
+            proxy = app.platform_mgr.websocket_proxy_bots[case.context.workspace_uuid]
+            assert type(proxy.adapter).__module__.endswith('adapters.websocket.adapter')
+            proxy.adapter.listeners[events.FriendMessage if kind == 'person' else events.GroupMessage] = listener
+            yield socket
+            await socket.send_json({'type': 'disconnect'})
+
+    document = dict(
+        type='message', stream=False, message=[dict(type='File', path=uploaded['file_id'], name='document.bin')]
+    )
+    return SimpleNamespace(app=app, case=case, connect=connect, incoming=incoming, uploaded=uploaded, document=document)
+
+
+@pytest.mark.parametrize('kind', ['person', 'group'])
+async def test_http_upload_reaches_registered_adapter_and_runner(input_actions, kind, dashboard):
+    x = input_actions
+    case = x.case
+    app, uploaded, incoming = dashboard.app, dashboard.uploaded, dashboard.incoming
+    asset = uploaded['artifact_id']
+    async with asyncio.timeout(15), dashboard.connect(kind) as socket:
+        await socket.send_json(dashboard.document)
         first = await socket.receive_json()
         assert first['type'] == 'user_message'
         event, turn = await incoming.get()
@@ -97,8 +112,7 @@ async def test_http_upload_reaches_registered_adapter_and_runner(input_actions, 
         assert next_turn.stream_enabled and not turn.stream_enabled
         await socket.send_json({'type': 'ping'})
         assert (await socket.receive_json())['type'] == 'pong'
-        await socket.send_json({'type': 'disconnect'})
-    response = await client.get(f'{PATH}/messages/{kind}', headers=case.headers)
+    response = await case.a.client.get(f'{PATH}/messages/{kind}', headers=case.headers)
     history = (await response.get_json())['data']['messages']
     assert len(history) == 2
     for marker in (asset, uploaded['file_id'], base64.b64encode(BODY).decode(), '_dashboard_upload'):
@@ -106,3 +120,44 @@ async def test_http_upload_reaches_registered_adapter_and_runner(input_actions, 
     assert not await _pins(case, asset)
     await _expire(case.a, case.context, asset)
     assert await case.b.app.artifact_service.collect_expired(_system(case)) == 1
+
+
+@pytest.mark.parametrize('reset', [False, True], ids=['parallel', 'reset'])
+async def test_history_numbers_follow_document_acceptance(dashboard, monkeypatch, reset):
+    case = dashboard.case
+    paused, resume = asyncio.Event(), asyncio.Event()
+    handoff = dashboard.app.artifact_service.handoff_document_uploads
+
+    async def delayed_handoff(*args, **kwargs):
+        paused.set()
+        await resume.wait()
+        return await handoff(*args, **kwargs)
+
+    monkeypatch.setattr(dashboard.app.artifact_service, 'handoff_document_uploads', delayed_handoff)
+    dialog = f'session_id={uuid.uuid4()}'
+    async with (
+        asyncio.timeout(15),
+        dashboard.connect('person', f'&{dialog}') as sender,
+        dashboard.connect('person', f'&{dialog}') as peer,
+    ):
+        await sender.send_json(dashboard.document)
+        try:
+            await paused.wait()
+            if reset:
+                response = await case.a.client.post(f'{PATH}/reset/person?{dialog}', headers=case.headers)
+                assert (await response.get_json())['code'] == 0
+            await peer.send_json(dict(type='message', message=[dict(type='Plain', text='during upload')]))
+            first, _ = await dashboard.incoming.get()
+            assert isinstance(first.message_chain[1], message.Plain)
+        finally:
+            resume.set()
+        second, _ = await dashboard.incoming.get()
+        assert isinstance(second.message_chain[1], message.File)
+        for socket in (sender, peer):
+            frames = [await socket.receive_json(), await socket.receive_json()]
+            assert all(frame['type'] == 'user_message' for frame in frames)
+            assert [frame['data']['id'] for frame in frames] == [1, 2]
+
+    response = await case.a.client.get(f'{PATH}/messages/person?{dialog}', headers=case.headers)
+    history = (await response.get_json())['data']['messages']
+    assert [item['id'] for item in history] == [1, 2]

@@ -9,7 +9,7 @@ import asyncio
 
 import quart.datastructures
 
-from .....platform.adapters.websocket.media import inline_upload
+from .....platform.adapters.websocket.media import DashboardDocuments, inline_upload
 from .....storage.artifacts import ArtifactError, MAX_ARTIFACT_BYTES
 from ...authz import Permission, require_permission
 from ...context import RequestContext
@@ -44,14 +44,6 @@ def _storage_owner(context: RequestContext) -> str:
     if context.principal.api_key_uuid:
         return f'api-key:{context.principal.api_key_uuid}'
     return f'principal:{context.principal.principal_type.value}'
-
-
-class DashboardDocuments:
-    """Every consumed upload needs acceptance, even when all bytes are inline."""
-
-    def __init__(self):
-        self.uploads = {}
-        self.accepted = asyncio.get_running_loop().create_future()
 
 
 @asynccontextmanager
@@ -109,17 +101,20 @@ async def dashboard_document_uploads(ap, context: RequestContext, chain: list[di
             await inline_upload(storage, context, key, inline, owner_type='upload_document')
 
     # Dispatch must reserve a listener first. Only a successful commit may wake it.
-    accepted = False
+    commit = None
     try:
         yield admission
+        admission.require_listener()
         async with ap.persistence_mgr.tenant_uow(context.workspace_uuid):
             if assets:
                 await ap.artifact_service.handoff_document_uploads(context, handoff, assets)
             for key in documents.keys() - assets.keys():
                 await ap.artifact_service.consume_document_upload(context, key, owner)
-        accepted = True
+            # Cancellation during storage I/O must roll the whole batch back.
+            admission.require_listener()
+            commit = ap.persistence_mgr.create_after_commit_gate()
     finally:
-        admission.accepted.set_result(accepted)
+        admission.finish(commit)
 
 
 @group.group_class('files', '/api/v1/files')

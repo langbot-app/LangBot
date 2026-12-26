@@ -159,6 +159,45 @@ async def test_failed_download_reports_a_safe_reason_and_can_be_retried(make):
 
 
 @pytest.mark.asyncio
+async def test_unrelated_exception_with_same_name_cannot_expose_details(make):
+    class LarkResourceError(Exception):
+        pass
+
+    read, _ = make(_Adapter(8, error=LarkResourceError('Bearer secret')))
+    response = await read(offset=0)
+    assert response.code != 0 and 'LarkResourceError' in response.message and 'secret' not in response.message
+
+
+@pytest.mark.asyncio
+async def test_spool_limit_survives_downloads_on_another_event_loop():
+    component = platform_message.File(id='remote', name='file')
+    release = asyncio.Event()
+    blocked = _Adapter(1, gate=release)
+
+    async def download(adapter):
+        spool = input_spool.RunSpool()
+        try:
+            await spool.acquire(component, adapter, limit=None)
+        finally:
+            spool.close()
+
+    tasks = [asyncio.create_task(download(blocked)) for _ in range(5)]
+    try:
+        await asyncio.sleep(0)
+        assert blocked.opened == 4
+        await asyncio.to_thread(asyncio.run, download(_Adapter(1)))
+        tasks.append(asyncio.create_task(download(blocked)))
+        await asyncio.sleep(0)
+        assert blocked.opened == 4
+    finally:
+        release.set()
+        await asyncio.gather(*tasks)
+    assert blocked.opened == 6
+    assert asyncio.get_running_loop() not in input_spool._instance_gates
+    assert input_spool._instance_bytes == 0
+
+
+@pytest.mark.asyncio
 async def test_timeout(make, monkeypatch):
     monkeypatch.setattr(input_spool, '_SPOOL_TIMEOUT_SECONDS', 0.05)
     read, _ = make(_Adapter(8, gate=asyncio.Event()))

@@ -10,6 +10,7 @@ import tempfile
 import typing
 import weakref
 
+from ...entity.errors.platform import SafeAttachmentError
 from . import input_media
 
 MAX_SPOOLED_ATTACHMENT_BYTES = 100 * 1024 * 1024
@@ -23,7 +24,8 @@ MAX_INSTANCE_MEMORY_BYTES = 64 * 1024 * 1024
 _SPOOL_TIMEOUT_SECONDS = 150
 _instance_bytes = 0
 _memory_bytes = 0
-_instance_gates: dict[asyncio.AbstractEventLoop, asyncio.Semaphore] = {}
+# Active downloads own the gate. A contended semaphore itself retains its loop.
+_instance_gates = weakref.WeakValueDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore]()
 
 
 def resource_stats(*, include_instance: bool) -> dict[str, int]:
@@ -198,10 +200,10 @@ class RunSpool:
         return resolved
 
     async def _spool(self, component, adapter, *, resolved=None):
-        gate = _instance_gates.get(asyncio.get_running_loop())
+        loop = asyncio.get_running_loop()
+        gate = _instance_gates.get(loop)
         if gate is None:
-            _instance_gates.clear()
-            gate = _instance_gates[asyncio.get_running_loop()] = asyncio.Semaphore(4)
+            gate = _instance_gates[loop] = asyncio.Semaphore(4)
         file = tempfile.TemporaryFile(prefix='langbot-input-')
         size = 0
         try:
@@ -231,7 +233,7 @@ class RunSpool:
                 raise
             if isinstance(exc, TimeoutError):
                 raise SpoolError('Downloading the file timed out') from exc
-            detail = str(exc) if type(exc).__name__ == 'LarkResourceError' else type(exc).__name__
+            detail = str(exc) if isinstance(exc, SafeAttachmentError) else type(exc).__name__
             raise SpoolError(f'The file could not be downloaded: {detail}') from exc
         return Snapshot(size, mime_type, file=self._files.enter_context(file))
 

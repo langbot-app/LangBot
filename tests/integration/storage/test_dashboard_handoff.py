@@ -475,6 +475,11 @@ async def test_batch_read_failure_never_publishes_a_prefix(artifact_replicas, mo
     service = case.a.app.artifact_service
     links = [(await _accepted(case))[1] for _ in range(2)]
     pins = [await _pins(case, link.artifact_id) for link in links]
+    for wrong in (replace(links[1], digest='0' * 64), replace(links[1], size=links[1].size + 1)):
+        window = [links[0], wrong]
+        with pytest.raises(ValueError, match='changed'):
+            await anext(inputs.read_dashboard_uploads(service, window))
+        assert all(link.pending.data is None and link.pending.timer is None for link in window)
     if case.minio:
         original = service.content._read
         started = asyncio.Event()
@@ -495,10 +500,6 @@ async def test_batch_read_failure_never_publishes_a_prefix(artifact_replicas, mo
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
-    else:
-        wrong = replace(links[1], digest='0' * 64)
-        with pytest.raises(ValueError, match='changed'):
-            await anext(inputs.read_dashboard_uploads(service, [links[0], wrong]))
     for link, before in zip(links, pins, strict=True):
         assert not link.pending.lock.locked() and link.pending.data is None
         assert await _pins(case, link.artifact_id) == before

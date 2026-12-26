@@ -13,7 +13,7 @@ import sqlalchemy as sa
 from langbot_plugin.api.entities.builtin.platform import events, message
 
 from langbot.pkg.box.binding import run_context
-from langbot.pkg.agent.runner import input_spool
+from langbot.pkg.agent.runner import input_media, input_spool
 from langbot.pkg.agent.runner.dashboard_inputs import dashboard_upload
 from langbot.pkg.api.authz import PermissionDeniedError, WorkspaceRequiredError
 from langbot.pkg.api.http.controller.groups.files import dashboard_document_uploads
@@ -119,16 +119,23 @@ async def test_reuse_across_refs_chunks_render_and_live_grant(input_actions, mon
         )
     assert await run_context(x.query).inputs.bind(case.a.app, x.query, run)
     assert [p['holder_type'] for p in await _pins(case, asset)] == ['run_input']
-    raw = await x.raw(x.arguments)
-    assert base64.b64decode(raw.data['content']) == BODY
-    chunk = await x.raw({**x.arguments, 'offset': 2, 'length': 3, 'ref': 'att-2'})
+    public = {'ref': 'att-1', 'name': 'original.txt', 'mime_type': 'text/plain', 'size': len(BODY)}
+    monkeypatch.setattr(input_spool, 'MAX_RUN_CHUNK_BYTES', 5)
+    with monkeypatch.context() as limits:
+        limits.setattr(input_media, 'MAX_RUN_READ_BYTES', len(BODY))
+        raw = await x.raw(x.arguments)
+        assert raw.data == {**public, 'content': base64.b64encode(BODY).decode()}
+        assert 'budget' in (await x.raw(x.arguments)).message
+        first = await x.raw(dict(x.arguments, offset=0, length=2))
+        assert first.data == {**public, 'offset': 0, 'content': base64.b64encode(BODY[:2]).decode()}
+    chunk = await x.raw(dict(x.arguments, ref='att-2', offset=2, length=3))
     assert base64.b64decode(chunk.data['content']) == BODY[2:5]
+    assert 'budget' in (await x.raw(dict(x.arguments, offset=5, length=1))).message
+    assert run_context(x.query).inputs.read_bytes == len(BODY)
     parsed = json.loads((await x.render(x.arguments)).data['contents'][0]['text'])
     assert parsed['artifact']['id'] == asset and parsed['text'] == BODY.decode() and await _count(case) == 1
     spool = run_context(x.query).inputs.get_spool()
     assert spool._memory == len(BODY) and spool._uploads == {asset: BODY}
-    monkeypatch.setattr(input_spool, 'MAX_RUN_CHUNK_BYTES', 3)
-    assert (await x.raw({**x.arguments, 'offset': 0, 'length': 1})).code != 0
     assert (await x.raw({**x.arguments, 'ref': asset})).code != 0
     with pytest.raises(ArtifactError, match='size limit'):
         await service.read_bound_run_inputs(run, [asset], max_bytes=1, cached={asset: BODY})
@@ -159,8 +166,16 @@ async def test_dispatch_failure_and_competing_acceptance(artifact_replicas):
     with pytest.raises(asyncio.CancelledError):
         async with dashboard_document_uploads(case.a.app, case.context, [_part(document)]):
             raise asyncio.CancelledError
-    # Both messages can pass preflight. Only the one committing the alias can reach a listener.
     adapter, conn, received = socket
+    for change in (
+        {'instance_uuid': 'other'},
+        {'workspace_uuid': 'other'},
+        {'placement_generation': conn.placement_generation + 1},
+    ):
+        with pytest.raises(PermissionError, match='execution scope'):
+            await _admit(case, (adapter, conn.model_copy(update=change), received), [_part(document)])
+    assert received.empty() and not adapter.get_websocket_messages('test', 'person')
+    # Both messages can pass preflight. Only the one committing the alias can reach a listener.
     parts = [_part(document)]
     with pytest.raises(FileNotFoundError):
         async with dashboard_document_uploads(case.a.app, case.context, parts) as loser:
