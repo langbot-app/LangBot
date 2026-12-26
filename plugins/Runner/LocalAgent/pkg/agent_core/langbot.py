@@ -469,7 +469,8 @@ class LangBotContextHooks(AgentLoopHooks):
         self.steering_puller = steering_puller
         self.fallback_context = fallback_context
         self._usage_anchor: ContextUsageAnchor | None = None
-        self._pending_tool_results = False
+        self._has_tool_media = False
+        self._protected_tool_batches = 0
         self._content_policy_retries = 0
 
     def on_fallback(self, model_id: str) -> None:
@@ -496,12 +497,11 @@ class LangBotContextHooks(AgentLoopHooks):
             usage_anchor = None
         self.compactor.usage_anchor = usage_anchor
         assembly = await self.compactor.compact_messages_async(
-            messages, retain_frame=False, pending_tool_results=self._pending_tool_results
+            messages, retain_frame=False, protected_tool_batches=self._protected_tool_batches
         )
         return assembly.messages
 
     async def after_model_turn(self, result: ModelTurnResult, messages: list[Message]) -> list[Message]:
-        self._pending_tool_results = False
         if self._initial is not None:
             if self.store_checkpoint:
                 await self.store_checkpoint(self._initial)
@@ -515,18 +515,30 @@ class LangBotContextHooks(AgentLoopHooks):
             return messages
         return await self._with_steering(messages, result, 0)
 
+    async def after_tool_call(self, outcome: ToolExecutionOutcome) -> ToolExecutionOutcome:
+        if outcome.model_only_messages:
+            self._has_tool_media = True
+        return outcome
+
     async def prepare_next_turn(
         self,
         messages: list[Message],
         result: ModelTurnResult,
         tool_results: list[Message],
     ) -> list[Message]:
-        # Defer budgeting until the request includes all model-only media.
-        self._pending_tool_results = bool(tool_results)
         return await self._with_steering(messages, result, len(tool_results))
 
     async def _with_steering(self, messages: list[Message], result: ModelTurnResult, tool_count: int) -> list[Message]:
         follow_up = await self.steering_puller.pull_messages() if self.steering_puller else []
+        # Steering can separate two batches of the same request. Count batches
+        # once at execution, never when preparing or retrying a model call.
+        if self._has_tool_media:
+            if tool_count:
+                self._protected_tool_batches += 1
+        else:
+            # Steering alone expires once consumed. Model-only media stays
+            # attached for the rest of the loop, even after a text reply.
+            self._protected_tool_batches = 1 if tool_count and follow_up else 0
         self._usage_anchor = self._usage_anchor_from_result(result, len(messages) - tool_count)
         return messages + follow_up if follow_up else messages
 
@@ -542,7 +554,7 @@ class LangBotContextHooks(AgentLoopHooks):
         )
         try:
             assembly = await compactor.compact_messages_async(
-                messages, retain_frame=False, pending_tool_results=self._pending_tool_results
+                messages, retain_frame=False, protected_tool_batches=self._protected_tool_batches
             )
         except ContextTokenCounterRequiredError:
             # No safe retry request could be assembled. Report the original overflow.

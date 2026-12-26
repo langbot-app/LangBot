@@ -179,6 +179,115 @@ async def test_multimodal_tool_batch_stays_with_its_request_during_compaction(st
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize(
+    "window, overflow, media_batch, fits",
+    [
+        (15, False, 1, False),
+        (17, False, 1, True),
+        (21, True, 1, False),
+        (23, True, 1, True),
+        (15, False, 2, False),
+        (17, False, 2, True),
+        (5, False, None, True),
+    ],
+)
+async def test_steering_between_tool_batches_keeps_the_media_source(streaming, window, overflow, media_batch, fits):
+    payload = "data:image/png;base64,aW1hZ2U="
+    requests = []
+
+    class Counter:
+        async def count(self, messages):
+            return sum(10 if isinstance(m.content, list) else 1 for m in messages)
+
+    def call(key, name):
+        return ToolCall(id=key, type="function", function=FunctionCall(name=name, arguments="{}"))
+
+    save_call = call("a", "save_note")
+    read_call = call("b", "read_input_attachment_content")
+    date_call = call("c", "get_date")
+    batches = [[save_call], [read_call, date_call]] if media_batch == 2 else [[save_call, read_call], [date_call]]
+
+    async def invoke(*, messages, **kwargs):
+        requests.append(messages)
+        if len(requests) <= 2:
+            return Message(role="assistant", content="", tool_calls=batches[len(requests) - 1])
+        if overflow and len(requests) == 3:
+            raise ModelCallError("context length exceeded", code="context_overflow")
+        return Message(role="assistant", content="OK")
+
+    async def stream(**kwargs):
+        reply = await invoke(**kwargs)
+        yield MessageChunk(role="assistant", content=reply.content, tool_calls=reply.tool_calls, is_final=True)
+
+    results = {
+        "save_note": "saved",
+        "read_input_attachment_content": "inspection",
+        "get_date": "Friday",
+    }
+    if media_batch:
+        results["read_input_attachment_content"] = [
+            {"type": "text", "text": "inspection"},
+            {"type": "image_base64", "image_base64": payload},
+        ]
+    steering = [{"items": [{"input": {"text": "check the date too"}}]}, {"items": []}, {"items": []}]
+    if media_batch is None:
+        steering[1] = {"items": [{"input": {"text": "answer briefly"}}]}
+    api = SimpleNamespace(
+        ctx=_steering_context(),
+        steering_pull=AsyncMock(side_effect=steering),
+        invoke_llm_with_usage=invoke,
+        invoke_llm_stream_events=stream,
+        call_tool=AsyncMock(side_effect=lambda tool_name, parameters: results[tool_name]),
+    )
+    budget = ContextBudget(window_tokens=window, reserve_tokens=0, summary_tokens=0)
+    loop = AgentLoop(
+        model_adapter=LangBotModelAdapter(api),
+        tool_executor=LangBotToolExecutor(api, set(results)),
+        model_ids=["model-1"],
+        messages=[
+            # A previous request may have ended with a terminating tool.
+            Message(role="user", content="old"),
+            Message(role="assistant", content="", tool_calls=[call("old", "get_date")]),
+            Message(role="tool", tool_call_id="old", content="Thursday"),
+            Message(role="user", content="inspect picture and save once"),
+        ],
+        tools=[],
+        streaming=streaming,
+        max_tool_iterations=2,
+        hooks=LangBotContextHooks(ContextCompactor(budget, token_counter=Counter()), LangBotSteeringPuller(api)),
+    )
+
+    events = await _collect_events(loop)
+
+    assert api.call_tool.await_count == 3
+    assert events[-1].type == (AgentLoopEventType.AGENT_END if fits else AgentLoopEventType.RUN_FAILED)
+    assert len(requests) == 2 + int(overflow) + int(fits)
+    if not fits:
+        assert ("context length exceeded" if overflow else "cannot fit all current tool results") in events[-1].error
+    elif media_batch is None:
+        # With no persistent media the first batch can become history.
+        steering, second, date, latest = requests[-1][-4:]
+        assert latest.content == "answer briefly"
+        assert steering.content == "check the date too"
+        assert [c.id for c in second.tool_calls] == ["c"]
+        assert (date.tool_call_id, date.content) == ("c", "Friday")
+    else:
+        if media_batch == 1:
+            user, first, save, read, steering, second, date, media = requests[-1]
+        else:
+            user, first, save, steering, second, read, date, media = requests[-1]
+        assert user.content == "inspect picture and save once"
+        assert [c.id for c in first.tool_calls] == (["a", "b"] if media_batch == 1 else ["a"])
+        assert (save.tool_call_id, save.content) == ("a", "saved")
+        assert read.tool_call_id == "b" and "inspection" in read.content
+        assert steering.content == "check the date too"
+        assert [c.id for c in second.tool_calls] == (["c"] if media_batch == 1 else ["b", "c"])
+        assert (date.tool_call_id, date.content) == ("c", "Friday")
+        assert media.content[0].image_base64 == payload
+
+
+@pytest.mark.asyncio
 async def test_pending_media_keeps_consecutive_tool_batches_but_not_a_previous_turn():
     from pkg.context_pipeline import ContextTokenCounterRequiredError
 
@@ -199,10 +308,15 @@ async def test_pending_media_keeps_consecutive_tool_batches_but_not_a_previous_t
         budget = ContextBudget(window_tokens=window, reserve_tokens=0, summary_tokens=0)
         return ContextCompactor(budget, token_counter=Counter())
 
-    fitted = await compactor(7).compact_messages_async(messages, pending_tool_results=True)
+    # The second call produced the image, with steering after its receipt.
+    fitted = await compactor(7).compact_messages_async(messages, protected_tool_batches=1)
+    assert fitted.messages == current
+    # An empty response before steering is removed by provider sanitization.
+    with_empty_reply = [*messages[:-2], Message(role="assistant", content=""), *messages[-2:]]
+    fitted = await compactor(7).compact_messages_async(with_empty_reply, protected_tool_batches=1)
     assert fitted.messages == current
     with pytest.raises(ContextTokenCounterRequiredError, match="tool"):
-        await compactor(4).compact_messages_async(messages, pending_tool_results=True)
+        await compactor(4).compact_messages_async(messages, protected_tool_batches=1)
     # A new image from a user can follow an already completed exchange in history.
     fresh = await compactor(1).compact_messages_async(messages)
     assert fresh.messages == [current[-1]]

@@ -891,13 +891,12 @@ class ContextCompactor:
         self.token_counter = token_counter
 
     async def compact_messages_async(
-        self, messages: list[Message], *, retain_frame: bool = True, pending_tool_results: bool = False
+        self, messages: list[Message], *, retain_frame: bool = True, protected_tool_batches: int = 0
     ) -> ContextAssembly:
-        frame = _runtime_frame(messages, pending_tool_results=pending_tool_results)
+        frame = _runtime_frame(messages, protected_tool_batches=protected_tool_batches)
         assembly = await self.compact_frame_async(frame, retain_frame=retain_frame)
-        if pending_tool_results and frame.current and frame.current[-1].role == "user":
-            if assembly.messages[-len(frame.current) :] != frame.current:
-                raise ContextTokenCounterRequiredError("Context budget cannot fit the complete tool follow-up")
+        if protected_tool_batches and assembly.messages[-len(frame.current) :] != frame.current:
+            raise ContextTokenCounterRequiredError("Context budget cannot fit the complete tool follow-up")
         return assembly
 
     async def compact_async(
@@ -1519,7 +1518,7 @@ def _base_frame(
     )
 
 
-def _runtime_frame(messages: list[Message], *, pending_tool_results: bool) -> ContextFrame:
+def _runtime_frame(messages: list[Message], *, protected_tool_batches: int) -> ContextFrame:
     # Sanitize once before slicing. This owns the messages and keeps tool calls paired with their results.
     messages = sanitize_provider_messages(messages)
     start = 0
@@ -1527,36 +1526,33 @@ def _runtime_frame(messages: list[Message], *, pending_tool_results: bool) -> Co
         start += 1
     prompt, summaries = _partition_summary_messages(messages[:start])
     runtime = messages[start:]
-    current_start = _current_turn_tail_start(runtime, pending_tool_results=pending_tool_results)
+    current_start = _current_turn_tail_start(runtime, protected_tool_batches=protected_tool_batches)
     return ContextFrame(prompt=prompt, history=summaries + runtime[:current_start], current=runtime[current_start:])
 
 
-def _current_turn_tail_start(messages: list[Message], *, pending_tool_results: bool) -> int:
-    if not messages:
-        return 0
-
-    # Model-only media and steering follow the tool receipts as user messages.
-    # Only look past them while the loop is waiting to deliver this batch.
-    end = len(messages)
-    if pending_tool_results:
-        while end and messages[end - 1].role == "user":
-            end -= 1
-    if end and messages[end - 1].role == "tool":
-        start = _tail_unit_start(messages, end)
-        if end < len(messages):
-            # Media can come from any consecutive tool batch for this request.
-            while start and messages[start - 1].role == "tool":
-                start = _tail_unit_start(messages, start)
-        while start and messages[start - 1].role == "user":
-            start -= 1
-        return start
-
-    last = messages[-1]
-    if last.role == "user":
+def _current_turn_tail_start(messages: list[Message], *, protected_tool_batches: int) -> int:
+    if protected_tool_batches:
+        # Count assistant calls after sanitization. Steering looks like a new
+        # user request, and an empty assistant reply may have been filtered out.
+        for start in range(len(messages) - 1, -1, -1):
+            if messages[start].role == "assistant" and messages[start].tool_calls:
+                protected_tool_batches -= 1
+                if not protected_tool_batches:
+                    break
+        else:
+            raise ContextTokenCounterRequiredError("Context is missing a pending tool batch")
+        while start and messages[start - 1].role == "tool":
+            start = _tail_unit_start(messages, start)
+    elif messages and messages[-1].role == "tool":
+        start = _tail_unit_start(messages, len(messages))
+    elif messages and (messages[-1].role == "user" or (messages[-1].role == "assistant" and messages[-1].tool_calls)):
         return len(messages) - 1
-    if last.role == "assistant" and last.tool_calls:
-        return len(messages) - 1
-    return len(messages)
+    else:
+        return len(messages)
+
+    while start and messages[start - 1].role == "user":
+        start -= 1
+    return start
 
 
 def _partition_summary_messages(messages: list[Message]) -> tuple[list[Message], list[Message]]:
