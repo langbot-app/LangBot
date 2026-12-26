@@ -115,6 +115,8 @@ Use `send_message` and `reply_message` with standard message components:
 - Include `Quote(id=message_id, origin=MessageChain([]))` in the outgoing chain to send text and files into that thread. The first Quote with a nonempty ID takes precedence, including over `reply_message`'s source thread or `quote_origin` selection. Its origin content is not sent. Without an explicit Quote ID, existing send/reply behavior is unchanged.
 - Incoming channel thread replies include `Quote(id=thread_ts, group_id=channel, target_id=channel, origin=MessageChain([]))`. The current message's ID remains in `Source.id`. Root messages and messages outside threads have no thread Quote. Plugins can read the parent ID directly from the chain without a separate context lookup.
 
+If Slack Connect sends a file reference instead of a download URL (`file_access: check_file_info`), LangBot asks Slack’s `files.info` API for the file using the installed bot’s `files:read` permission. If it is still unavailable, other attachments and the original text are kept; an availability note follows the content. A message containing only an inaccessible file does not trigger the bot, and edits do not add this note.
+
 ## Manual setup (Webhook)
 
 The screenshots below show basic messaging setup. Use the current lists in “Events, interactions and upgrading existing apps” above for complete permissions, subscriptions and interactivity settings.

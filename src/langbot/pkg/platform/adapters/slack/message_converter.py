@@ -2,6 +2,10 @@ from __future__ import annotations
 
 import datetime
 
+import aiohttp
+from slack_sdk.errors import SlackApiError
+from slack_sdk.web.async_client import AsyncWebClient
+
 from langbot.libs.slack_api.slackevent import SlackEvent
 from langbot.pkg.utils import image
 from langbot.libs.slack_api.media import download_media
@@ -42,7 +46,9 @@ class SlackMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
         return '\n'.join(part for part in parts if part)
 
     @staticmethod
-    async def target2yiri(event: SlackEvent, bot_token: str = '') -> platform_message.MessageChain:
+    async def target2yiri(
+        event: SlackEvent, bot_token: str = '', *, client: AsyncWebClient | None = None, edited: bool = False
+    ) -> platform_message.MessageChain:
         message_id = event.message_id or event.get('event', {}).get('event_ts') or ''
         components: list[platform_message.MessageComponent] = [
             platform_message.Source(
@@ -55,8 +61,22 @@ class SlackMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
         if event.type == 'channel' and (raw.get('type') == 'app_mention' or raw.get('mentioned')):
             components.append(platform_message.At(target='SlackBot'))
 
-        for file in event.get('event', {}).get('files', []):
+        unavailable = False
+        for file in raw.get('files', []):
             url = file.get('url_private_download') or file.get('url_private')
+            if not url and file.get('file_access') == 'check_file_info':
+                # Slack Connect sends a reference; resolve it with this installation's bot client.
+                if client is not None and file.get('id'):
+                    try:
+                        info = await client.files_info(file=file['id'])
+                    except (SlackApiError, aiohttp.ClientError, TimeoutError):
+                        info = {}
+                    if info.get('ok') and info.get('file'):
+                        file = info['file']
+                        url = file.get('url_private_download') or file.get('url_private')
+                if not url:
+                    unavailable = True
+                    continue
             if not url:
                 raise ValueError('Slack attachment is missing its download URL')
             data, mime = await download_media(url, bot_token)
@@ -74,10 +94,23 @@ class SlackMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
                     )
                 )
 
+        if (
+            unavailable
+            and not edited
+            and not (event.text or '').strip()
+            and not any(isinstance(part, (platform_message.Image, platform_message.File)) for part in components)
+        ):
+            return platform_message.MessageChain([])
+
         if event.text:
             components.append(platform_message.Plain(text=event.text))
 
-        if len(components) == 1 or (len(components) == 2 and isinstance(components[1], platform_message.At)):
+        if unavailable and not edited:
+            components.append(platform_message.Plain(text='\n[Slack Connect attachment unavailable]'))
+
+        if not unavailable and (
+            len(components) == 1 or (len(components) == 2 and isinstance(components[1], platform_message.At))
+        ):
             components.append(platform_message.Unknown(text=f'[unsupported slack event: {event.type or "unknown"}]'))
 
         thread_ts = raw.get('thread_ts')
