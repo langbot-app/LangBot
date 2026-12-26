@@ -14,7 +14,7 @@ import { netOf } from '../lib/nets';
 import type { DataLink } from '../lib/ports';
 import { roundedPath } from '../lib/route';
 import AddStepButton from './AddStepButton';
-import { useCanvas, useRoute } from './CanvasContext';
+import { useCanvas, useLineDisplay, useRoute } from './CanvasContext';
 import { useEditor } from './EditorContext';
 import { useStepTitle } from './summary';
 import { useOutputLabel } from './variables';
@@ -145,7 +145,8 @@ export function DataEdge({
 }: EdgeProps) {
   const { t } = useTranslation();
   const { graph, readOnly } = useEditor();
-  const { removeLink, netColor, focused, showAll, traced } = useCanvas();
+  const { removeLink, netColor, focused } = useCanvas();
+  const { showAll, traced } = useLineDisplay();
   const outputLabel = useOutputLabel();
   const title = useStepTitle();
   const { link, hovered } = data as unknown as {

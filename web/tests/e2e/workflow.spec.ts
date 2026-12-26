@@ -452,15 +452,24 @@ test('each variable has its own colour and can be traced', async ({ page }) => {
     all.map((path) => getComputedStyle(path).stroke),
   );
   expect(new Set(strokes).size).toBe(2);
-  // Pointing at an output leaves only its line.
+  // Switching ports on the same card must switch the highlighted variable.
+  const lineFor = (key: string) =>
+    page.locator(
+      `.react-flow__edge-data[data-id^="data:msg:${key}:answer:"] path.react-flow__edge-path`,
+    );
   await page.getByTestId('out-msg-text').hover();
-  await expect
-    .poll(() =>
-      paths.evaluateAll((all) =>
-        all.map((path) => getComputedStyle(path).opacity).sort(),
-      ),
-    )
-    .toEqual(['0.1', '1']);
+  await expect(lineFor('text')).toHaveCSS('opacity', '1');
+  await expect(lineFor('sender_name')).toHaveCSS('opacity', '0.1');
+  await page.getByTestId('out-msg-sender_name').hover();
+  await expect(lineFor('text')).toHaveCSS('opacity', '0.1');
+  await expect(lineFor('sender_name')).toHaveCSS('opacity', '1');
+  // Leaving the port and enabling all variable lines restores both.
+  const allLines = page.getByRole('button', { name: 'All variable lines' });
+  await allLines.click();
+  await expect(allLines).toHaveAttribute('aria-pressed', 'true');
+  await expect(lineFor('text')).toHaveCSS('opacity', '1');
+  await expect(lineFor('sender_name')).toHaveCSS('opacity', '1');
+  await allLines.click();
   // Pointing at a line names it.
   const spot = await paths.first().evaluate((node) => {
     const path = node as SVGPathElement;
