@@ -586,6 +586,20 @@ def test_tool_call_request_generates_uuid_ids_for_raw_calls_without_id():
     assert request.id != ToolCallRequest.from_raw({"function": {"name": "search", "arguments": "{}"}}).id
 
 
+@pytest.mark.parametrize("serialized", [False, True], ids=["sdk", "dict"])
+def test_single_call_normalization_assigns_distinct_ids_for_empty_provider_ids(serialized):
+    # Normalize one call at a time so batch deduplication cannot mask a missing ID.
+    calls = [
+        ToolCall(id="", type="function", function=FunctionCall(name=name, arguments="{}"))
+        for name in ("search", "lookup")
+    ]
+    requests = [ToolCallRequest.from_raw(call.model_dump() if serialized else call) for call in calls]
+    ids = [request.id for request in requests]
+    assert all(ids) and len(set(ids)) == len(calls), "single tool calls need distinct nonempty IDs"
+    assert [request.to_tool_call().id for request in requests] == ids
+    assert all(call.id == "" for call in calls)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("content", ["", [ContentElement.from_text("Checking")]])
 @pytest.mark.parametrize("ids", [("", "known", ""), ("  ", "known", "\t"), ("repeat", "known", "repeat")])

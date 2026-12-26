@@ -1163,3 +1163,36 @@ async def test_stream_preserves_text_parts_in_order(with_file, texts, tool_calls
     assert all(call.kwargs['reply_to_message_id'] == 88 for call in bot.send_message.await_args_list)
     assert bot.send_document.await_count == int(with_file)
     assert 'stream' not in adapter.msg_stream_id
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('visible', [False, True], ids=['placeholder', 'visible'])
+async def test_telegram_stream_keeps_visible_updates_on_empty_completion(visible):
+    bot = SimpleNamespace(
+        send_message=AsyncMock(return_value=SimpleNamespace(message_id=900)),
+        edit_message_text=AsyncMock(),
+        delete_message=AsyncMock(),
+    )
+    adapter = TelegramAdapter.model_construct(bot=bot, config={'enable-stream-reply': True}, msg_stream_id={})
+    source = platform_events.MessageReceivedEvent(
+        message_id=88, source_platform_object=make_update({'message': base_message_payload(message_id=88)})
+    )
+    await adapter.create_message_card('stream', source)
+    if visible:
+        update = SimpleNamespace(resp_message_id='stream', msg_sequence=1, tool_calls=None)
+        await adapter.reply_message_chunk(
+            source, update, platform_message.MessageChain([platform_message.Plain(text='answer')])
+        )
+        bot.edit_message_text.assert_awaited_once()
+
+    final = SimpleNamespace(resp_message_id='stream', msg_sequence=2, tool_calls=None)
+    await adapter.reply_message_chunk(source, final, platform_message.MessageChain([]), is_final=True)
+
+    bot.send_message.assert_awaited_once()
+    if visible:
+        bot.edit_message_text.assert_awaited_once_with(chat_id=123, message_id=900, text='answer')
+        bot.delete_message.assert_not_awaited()
+    else:
+        bot.edit_message_text.assert_not_awaited()
+        bot.delete_message.assert_awaited_once_with(chat_id=123, message_id=900)
+    assert 'stream' not in adapter.msg_stream_id
