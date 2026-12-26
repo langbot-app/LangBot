@@ -709,10 +709,14 @@ class ContextAssembler:
                 raise ValueError("Resume checkpoint contains an unfinished tool call")
 
         self._checkpoint = checkpoint
-        self._cursors = checkpoint_cursors + history_cursors
-        return _initial_frame(
-            prompt_messages, checkpoint_messages + history_messages, current_messages, rag_messages, rag_chunks
-        )
+        frame = _base_frame(prompt_messages, current_messages, rag_messages, rag_chunks)
+        # Compaction counts sanitized history. Prompt summaries have no transcript cursor.
+        self._cursors = [None] * len(frame.history)
+        cursors = checkpoint_cursors + history_cursors
+        for index, message in _sanitized_messages(checkpoint_messages + history_messages):
+            frame.history.append(message)
+            self._cursors.append(cursors[index])
+        return frame
 
     async def _get_prompt_config(self) -> list[dict[str, typing.Any]]:
         with perf.span("agent.prompt"):
@@ -898,7 +902,8 @@ class ContextCompactor:
         rag_messages: list[Message] | None = None,
         rag_chunks: list[RagChunk] | None = None,
     ) -> ContextAssembly:
-        frame = _initial_frame(prompt_messages, history_messages, current_messages, rag_messages, rag_chunks)
+        frame = _base_frame(prompt_messages, current_messages, rag_messages, rag_chunks)
+        frame.history.extend(sanitize_provider_messages(history_messages))
         return await self.compact_frame_async(frame)
 
     async def compact_frame_async(self, frame: ContextFrame, *, retain_frame: bool = True) -> ContextAssembly:
@@ -1255,20 +1260,22 @@ def sanitize_provider_messages(messages: list[Message]) -> list[Message]:
     assistant tool use that produced it. Host transcript history can contain
     partial old turns, so normalize that shape before every model call.
     """
-    cleaned = [_sanitize_message(message) for message in messages]
-    cleaned = [message for message in cleaned if message is not None]
+    return [message for _, message in _sanitized_messages(messages)]
 
-    normalized: list[Message] = []
+
+def _sanitized_messages(messages: list[Message]) -> typing.Iterator[tuple[int, Message]]:
+    """Yield retained messages with their original positions, including paired tool results."""
+    cleaned = [(i, clean) for i, message in enumerate(messages) if (clean := _sanitize_message(message)) is not None]
     index = 0
     while index < len(cleaned):
-        message = cleaned[index]
+        source_index, message = cleaned[index]
         if message.role == "tool":
             index += 1
             continue
 
         if message.role == "assistant" and message.tool_calls:
             next_index = index + 1
-            tool_result_messages: list[Message] = []
+            tool_result_messages: list[tuple[int, Message]] = []
             seen_result_ids: set[str] = set()
             valid_tool_call_ids = {
                 tool_call.id
@@ -1276,33 +1283,31 @@ def sanitize_provider_messages(messages: list[Message]) -> list[Message]:
                 if isinstance(getattr(tool_call, "id", None), str) and tool_call.id
             }
 
-            while next_index < len(cleaned) and cleaned[next_index].role == "tool":
-                tool_message = cleaned[next_index]
+            while next_index < len(cleaned) and cleaned[next_index][1].role == "tool":
+                tool_index, tool_message = cleaned[next_index]
                 tool_call_id = tool_message.tool_call_id
                 if (
                     isinstance(tool_call_id, str)
                     and tool_call_id in valid_tool_call_ids
                     and tool_call_id not in seen_result_ids
                 ):
-                    tool_result_messages.append(tool_message)
+                    tool_result_messages.append((tool_index, tool_message))
                     seen_result_ids.add(tool_call_id)
                 next_index += 1
 
             if tool_result_messages:
                 message.tool_calls = [tool_call for tool_call in message.tool_calls if tool_call.id in seen_result_ids]
-                normalized.append(message)
-                normalized.extend(tool_result_messages)
+                yield source_index, message
+                yield from tool_result_messages
             else:
                 message.tool_calls = None
                 if _message_has_model_content(message):
-                    normalized.append(message)
+                    yield source_index, message
             index = next_index
             continue
 
-        normalized.append(message)
+        yield source_index, message
         index += 1
-
-    return normalized
 
 
 def summarize_messages(messages: list[Message], max_tokens: int) -> str:
@@ -1491,9 +1496,8 @@ def _media_parts(messages: list[Message]) -> list[ContentElement]:
     ]
 
 
-def _initial_frame(
+def _base_frame(
     prompt_messages: list[Message],
-    history_messages: list[Message],
     current_messages: list[Message],
     rag_messages: list[Message] | None,
     rag_chunks: list[RagChunk] | None,
@@ -1501,7 +1505,7 @@ def _initial_frame(
     prompt, summaries = _partition_summary_messages(sanitize_provider_messages(prompt_messages))
     return ContextFrame(
         prompt=prompt,
-        history=summaries + sanitize_provider_messages(history_messages),
+        history=summaries,
         current=sanitize_provider_messages(current_messages),
         rag=sanitize_provider_messages(rag_messages or []),
         rag_chunks=list(rag_chunks or []),
