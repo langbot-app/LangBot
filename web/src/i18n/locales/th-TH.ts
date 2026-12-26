@@ -4188,6 +4188,7 @@ const thTH = {
       connectionError: 'ข้อผิดพลาดการเชื่อมต่อ WebSocket',
       connectionFailed: 'เชื่อมต่อ WebSocket ล้มเหลว',
       notConnected: 'ยังไม่ได้เชื่อมต่อ WebSocket กรุณาลองใหม่ภายหลัง',
+      voiceUploadFailed: 'อัปโหลดเสียงไม่สำเร็จ',
       imageUploadFailed: 'อัปโหลดรูปภาพล้มเหลว',
       reply: 'ตอบกลับ',
       replyTo: 'ตอบกลับถึง',

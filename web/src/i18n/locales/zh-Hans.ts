@@ -4027,6 +4027,7 @@ const zhHans = {
       connectionError: 'WebSocket连接错误',
       connectionFailed: 'WebSocket连接失败',
       notConnected: 'WebSocket未连接，请稍后重试',
+      voiceUploadFailed: '语音上传失败',
       imageUploadFailed: '图片上传失败',
       reply: '回复',
       replyTo: '回复给',

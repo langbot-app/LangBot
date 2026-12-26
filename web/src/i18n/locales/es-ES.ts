@@ -4347,6 +4347,7 @@ const esES = {
       connectionError: 'Error de conexión WebSocket',
       connectionFailed: 'Conexión WebSocket fallida',
       notConnected: 'WebSocket no conectado, por favor inténtalo más tarde',
+      voiceUploadFailed: 'Error al subir el audio',
       imageUploadFailed: 'Error al subir imagen',
       reply: 'Responder',
       replyTo: 'Responder a',

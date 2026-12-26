@@ -4358,6 +4358,7 @@ const ptBR = {
       connectionError: 'Erro de conexão WebSocket',
       connectionFailed: 'Falha na conexão WebSocket',
       notConnected: 'WebSocket não conectado. Tente novamente mais tarde',
+      voiceUploadFailed: 'Falha ao enviar o áudio',
       imageUploadFailed: 'Falha ao enviar a imagem',
       reply: 'Responder',
       replyTo: 'Responder a',

@@ -4025,6 +4025,7 @@ const zhHant = {
       connectionError: 'WebSocket連接錯誤',
       connectionFailed: 'WebSocket連接失敗',
       notConnected: 'WebSocket未連接，請稍後重試',
+      voiceUploadFailed: '語音上傳失敗',
       imageUploadFailed: '圖片上傳失敗',
       reply: '回覆',
       replyTo: '回覆給',

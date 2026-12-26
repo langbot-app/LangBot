@@ -18,6 +18,7 @@ import {
   File as FileComponent,
   Source,
 } from '@/app/infra/entities/message';
+import type { CustomApiError } from '@/app/infra/entities/common';
 import { toast } from 'sonner';
 import AtBadge from './AtBadge';
 import {
@@ -50,6 +51,12 @@ import {
   AlignLeft,
   RotateCcw,
 } from 'lucide-react';
+
+const uploadFailureKeys = {
+  image: 'pipelines.debugDialog.imageUploadFailed',
+  voice: 'pipelines.debugDialog.voiceUploadFailed',
+  file: 'plugins.fileUpload.failed',
+} as const;
 
 interface DebugDialogProps {
   open: boolean;
@@ -568,26 +575,31 @@ export default function DebugDialog({
               type: 'Image',
               path: result.file_key,
             });
-          } else if (attachment.kind === 'voice') {
-            // Voice / File go through the generic document upload endpoint,
-            // which returns a storage key the backend resolves into the
-            // sandbox inbox just like images.
-            const result = await httpClient.uploadDocumentFile(attachment.file);
-            messageChain.push({
-              type: 'Voice',
-              path: result.file_id,
-            });
           } else {
-            const result = await httpClient.uploadDocumentFile(attachment.file);
-            messageChain.push({
-              type: 'File',
-              path: result.file_id,
-              name: attachment.file.name,
-            });
+            const { file_id } = await httpClient.uploadDocumentFile(
+              attachment.file,
+            );
+            messageChain.push(
+              attachment.kind === 'voice'
+                ? { type: 'Voice', path: file_id }
+                : { type: 'File', path: file_id, name: attachment.file.name },
+            );
           }
         } catch (error) {
           console.error('Attachment upload failed:', error);
-          toast.error(t('pipelines.debugDialog.imageUploadFailed'));
+          const { code, msg } = (error ?? {}) as CustomApiError;
+          // Core localizes document validation errors, including the size limit.
+          const reason =
+            code === 413 || code === 'artifact_too_large'
+              ? t('assistant.attachmentTooLarge')
+              : code === 400 && typeof msg === 'string'
+                ? msg
+                : undefined;
+          toast.error(t(uploadFailureKeys[attachment.kind]), {
+            description: [attachment.file.name, reason]
+              .filter(Boolean)
+              .join(' · '),
+          });
         }
       }
 
@@ -602,7 +614,9 @@ export default function DebugDialog({
 
       // Send message via WebSocket
       // Do not add locally; wait for backend broadcast with correct ID
-      wsClientRef.current.sendMessage(messageChain, streamOutput);
+      if (messageChain.length) {
+        wsClientRef.current.sendMessage(messageChain, streamOutput);
+      }
     } catch (error) {
       console.error('Failed to send message:', error);
       toast.error(t('pipelines.debugDialog.sendFailed'));
