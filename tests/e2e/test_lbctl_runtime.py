@@ -1,0 +1,250 @@
+"""Real TCP Core + lbctl + deterministic ACP peer, with Plugin Runtime disabled."""
+
+import base64
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import uuid
+
+import httpx
+import pytest
+import yaml
+
+from tests.e2e.utils.config_factory import create_minimal_config, create_test_directories
+from tests.e2e.utils.process_manager import LangBotProcess, find_project_root
+from tests.e2e.utils.runner_runtime import free_port, init_and_auth, wait_for_runner
+
+pytestmark = [
+    pytest.mark.e2e,
+    pytest.mark.skipif(not os.environ.get('LANGBOT_TEST_LBCTL'), reason='requires the paired lbctl binary'),
+]
+RUNNER = 'runtime:desk/opencode'
+PEER = r"""
+import json, os, sys, subprocess
+from pathlib import Path
+
+def send(**payload):
+    print(json.dumps({'jsonrpc':'2.0',**payload}),flush=True)
+
+def cli(*args):
+    result=subprocess.run([os.environ['LBCTL_BIN'],'run',*args,'-o','json'],capture_output=True,timeout=15)
+    if result.returncode:
+        return 'failed-'+args[0]
+    return result.stdout.decode()
+
+for line in sys.stdin:
+    req=json.loads(line)
+    method=req['method']
+    params=req['params']
+    if method=='initialize':
+        result={'protocolVersion':1,'agentCapabilities':{'loadSession':True}}
+    elif method in ('session/new','session/load'):
+        resumed=method=='session/load'
+        remote = [s['name'] for s in params['mcpServers']]==['docs']
+        result={'sessionId':'isolated-acp'}
+    elif method=='session/prompt':
+        prompt=params['prompt'][0]['text']
+        check=[]
+        if 'case-3915' in prompt and 'business-rule' in prompt:
+            check.append('prompt')
+        if 'LEAK_SENTINEL' not in os.environ and Path(os.environ['LBCTL_RUN_SKILL']).exists():
+            check.append('isolated')
+        if 'knowledge_bases' in cli('resources','list'):
+            check.append('resources')
+        if 'items' in cli('history','list'):
+            check.append('history')
+        send(id='request',method='session/request_permission',params={
+            'sessionId':'isolated-acp','toolCall':{'title':'Synthetic approval'},
+            'options':[{'kind':'allow_once','name':'Allow','optionId':'allow'}]})
+        # A debug request has no live platform responder and cannot silently approve.
+        if json.loads(sys.stdin.readline())['result']['outcome']['outcome']=='cancelled':
+            check.append('cancelled')
+        if remote:
+            check.append('mcp')
+        asset=cli('skill','read','edge-doc')
+        if 'digest' in asset:
+            path=Path(json.loads(asset)['data']['path'])/'SKILL.md'
+            if 'skill-3915' in path.read_text() and not path.stat().st_mode & 0o222:
+                check.append('skill')
+        if cli('knowledge','read','--json','{"kb_id":"not-granted","document_id":"private"}').startswith('failed-'):
+            check.append('denied')
+        if resumed:
+            check.append('resume')
+        else:
+            data=next(Path('.').glob('.lbctl-inbox-*/01-*')).read_bytes()
+            if data==bytes(range(256))*5000:
+                check.append('input')
+            Path('report.bin').write_bytes(data[::-1])
+            res=cli('output','upload','report.bin','--upload-id','roundtrip')
+            if 'artifact_id' in res:
+                check.append('output')
+                f=json.loads(res)['data']['file']
+                if 'delivered' in cli('reply','files',f['id']):
+                    check.append('reply')
+                if 'failed-reply' in cli('reply','files',f['id']):
+                    check.append('no-duplicate')
+        text='|'.join(check)
+        send(method='session/update',params={'sessionId':'isolated-acp','update':{'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':text}}})
+        result={'stopReason':'end_turn'}
+    else:
+        raise ValueError(method)
+    send(id=req['id'],result=result)
+"""
+
+
+def _data(response):
+    if response.status_code != 200 or response.json()['code'] != 0:
+        pytest.fail(f'{response.request.method} {response.request.url.path} returned {response.status_code}')
+    return response.json()['data']
+
+
+@pytest.mark.parametrize('signed', [False, True], ids=['local-trust', 'signed-catalog'])
+def test_runtime_without_plugins(tmp_path, signed):
+    binary = Path(os.environ['LANGBOT_TEST_LBCTL']).resolve(strict=True)
+    port = free_port()
+    url = f'http://127.0.0.1:{port}'
+    core_dir = tmp_path / 'core'
+    config_path = create_minimal_config(core_dir, port=port)
+    create_test_directories(core_dir)
+    config = yaml.safe_load(config_path.read_text())
+    config['api']['host'] = '127.0.0.1'
+    config['system']['jwt']['secret'] = uuid.uuid4().hex
+    config['plugin'].update(enable=False, enable_marketplace=False)
+    config['box']['enabled'] = False
+    config_path.write_text(yaml.safe_dump(config))
+    root = tmp_path / 'work'
+    root.mkdir()
+    agent = tmp_path / 'opencode'
+    agent.write_text('#!' + sys.executable + '\n' + PEER)
+    agent.chmod(0o700)
+    policy = tmp_path / 'policy.json'
+    catalog = tmp_path / 'catalog'
+    catalog.mkdir()
+    local = {'root': str(root), 'executables': {'opencode': str(agent)}}
+    if signed:
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+        signer = Ed25519PrivateKey.generate()
+        local['public_keys'] = {'integration': base64.b64encode(signer.public_key().public_bytes_raw()).decode()}
+        spec = {'id': 'opencode', 'protocol': 'acp-v1', 'command': 'opencode', 'args': ['acp']}
+        signature = signer.sign(json.dumps(spec, separators=(',', ':')).encode())
+        spec['signature'] = {'key_id': 'integration', 'value': base64.b64encode(signature).decode()}
+        (catalog / 'opencode.json').write_text(json.dumps(spec))
+    policy.write_text(json.dumps(local))
+    if not signed:
+        subprocess.run(
+            [binary, 'runtime', 'trust', 'opencode', '--policy', policy, '--yes'],
+            check=True,
+            capture_output=True,
+            timeout=15,
+        )
+    coverage_config = os.environ.get('LANGBOT_TEST_LBCTL_COVERAGE_CONFIG')
+    core = LangBotProcess(
+        find_project_root(),
+        core_dir,
+        port=port,
+        timeout=60,
+        collect_coverage=bool(coverage_config),
+        coverage_config=Path(coverage_config).resolve() if coverage_config else None,
+        env_overrides={'LANGBOT_HARNESS_DIR': str(catalog)},
+    )
+    proc = None
+    try:
+        assert core.start()
+        with httpx.Client(base_url=url, timeout=40, trust_env=False) as client:
+            token = init_and_auth(client)
+            headers = {'Authorization': 'Bearer ' + token}
+            credential = _data(
+                client.post('/api/v1/apikeys', headers=headers, json={'name': 'fixture', 'scopes': ['runtime.operate']})
+            )['key']['key']
+            proc = subprocess.Popen(
+                [binary, 'runtime', '--endpoint', url, '--runtime-id', 'desk', '--policy', policy, '--api-key-stdin'],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                env={**os.environ, 'LEAK_SENTINEL': 'must-not-reach-child'},
+            )
+            proc.stdin.write((credential + '\n').encode())
+            proc.stdin.close()
+            assert RUNNER in wait_for_runner(client, token, timeout=12, runner_id=RUNNER)
+            _data(
+                client.post(
+                    '/api/v1/skills',
+                    headers=headers,
+                    json={'name': 'edge-doc', 'instructions': 'skill-3915', 'description': 'fixture'},
+                )
+            )
+            cfg = {
+                'runner': {'id': RUNNER},
+                'runner_config': {
+                    RUNNER: {
+                        'mcp-servers-json': json.dumps(
+                            [{'type': 'http', 'name': 'docs', 'url': 'https://mcp.example.invalid/v1'}]
+                        ),
+                        'timeout': 30,
+                        'session-prompt': [{'role': 'system', 'content': 'business-rule'}],
+                    }
+                },
+                'allowed_platform_tools': ['event_reply'],
+                'allowed_tools': [],
+                'allowed_skills': ['edge-doc'],
+            }
+            identifier = _data(
+                client.post(
+                    '/api/v1/agents',
+                    headers=headers,
+                    json={
+                        'name': 'Local test',
+                        'kind': 'agent',
+                        'supported_event_patterns': ['message.*'],
+                        'config': cfg,
+                    },
+                )
+            )['uuid']
+            _data(
+                client.put(
+                    f'/api/v1/artifacts/producers/agent/{identifier}/publication',
+                    headers=headers,
+                    json={'enabled': True},
+                )
+            )
+            file = _data(
+                client.post(
+                    '/api/v1/artifacts',
+                    headers=headers,
+                    files={'file': ('input.bin', bytes(range(256)) * 5000, 'application/octet-stream')},
+                )
+            )
+            for ids, expected in [
+                (
+                    [file['id']],
+                    'prompt|isolated|resources|history|cancelled|mcp|skill|denied|input|output|reply|no-duplicate',
+                ),
+                ([], 'prompt|isolated|resources|history|cancelled|mcp|skill|denied|resume'),
+            ]:
+                result = _data(
+                    client.post(
+                        f'/api/v1/agents/{identifier}/debug',
+                        headers=headers,
+                        json={'text': 'case-3915', 'conversation_id': 'edge-3915', 'artifact_ids': ids},
+                    )
+                )
+                assert result['final_text'] == expected
+                assert credential not in json.dumps(result)
+                assert 'lbr_' not in json.dumps(result)
+                assert any(e['type'] == 'message.delta' for e in result['execution_events'])
+            assert proc.poll() is None
+            assert not list(root.rglob('.lbctl-inbox-*'))
+            assert not list(root.rglob('SKILL.md'))
+            assert next(root.rglob('report.bin')).read_bytes() == (bytes(range(256)) * 5000)[::-1]
+    finally:
+        if proc is not None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        assert core.stop(timeout=30 if coverage_config else 5)

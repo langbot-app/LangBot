@@ -16,6 +16,7 @@ from langbot.pkg.api.application.tool_grants import (
 )
 from langbot.pkg.api.authz import Permission, permissions_for_role
 from langbot.pkg.api.context import PrincipalContext, PrincipalType, RequestContext, WorkspaceContext
+from langbot.pkg.api.http.service.agent import AgentService
 from langbot.pkg.api.http.service.pipeline import PipelineService
 from langbot.pkg.pipeline.extension_preferences import normalize_extension_preferences
 
@@ -306,3 +307,134 @@ async def test_processor_principal_cannot_add_grants(test_host):
 
     catalog = get_workspace_operations_catalog(test_host, processor_ctx)
     assert not any(op['grantable'] for op in catalog['workspace_operations'])
+
+
+RUNTIME_ID = 'runtime:dev.laptop/opencode'
+PLUGIN_ID = 'plugin:qa/runner/default'
+
+
+def _runner_config(runner_id):
+    return {'runner': {'id': runner_id}, 'runner_config': {runner_id: {}}}
+
+
+def test_runtime_grant_catalog_matches_authorized_principals(test_host):
+    from dataclasses import replace
+
+    admin = make_context('admin')
+    key = replace(admin, principal=PrincipalContext(principal_type=PrincipalType.API_KEY, api_key_uuid='key'))
+    assert not any(op['grantable'] for op in get_workspace_operations_catalog(test_host, key)['workspace_operations'])
+    with pytest.raises(ApplicationAPIException) as denied:
+        validate_operation_preferences(test_host, key, [], ['bot.list'], runner_id=RUNTIME_ID)
+    assert denied.value.error.status_code == 403
+    assert validate_operation_preferences(test_host, admin, [], ['bot.list'], runner_id=RUNTIME_ID) == ['bot.list']
+    with pytest.raises(ApplicationAPIException) as invalid:
+        validate_operation_preferences(test_host, admin, [], ['artifact.get'], runner_id=RUNTIME_ID)
+    assert invalid.value.error.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_runtime_agent_new_grants_checked_existing_grants_preserved(test_host):
+    service = AgentService(test_host)
+    test_host.runner_registry = SimpleNamespace(get=AsyncMock(return_value=SimpleNamespace(config_schema=[])))
+    test_host.llm_model_service = SimpleNamespace(apply_default_model=AsyncMock(return_value={}))
+    test_host.persistence_mgr.execute_async = AsyncMock()
+    service._validate_runner_for_agent = AsyncMock()
+    ctx = make_context('operator', frozenset({Permission.RESOURCE_VIEW.value, Permission.RESOURCE_MANAGE.value}))
+    config = {**_runner_config(RUNTIME_ID), 'allowed_workspace_operations': ['model.llm.create']}
+    with pytest.raises(ApplicationAPIException) as denied:
+        await service.create_agent(ctx, {'name': 'Direct', 'config': config})
+    assert denied.value.error.status_code == 403
+    test_host.persistence_mgr.execute_async.assert_not_awaited()
+
+    service._get_agent_row = AsyncMock(return_value=SimpleNamespace(kind='agent', config=config))
+    service._write_agent_update = AsyncMock()
+    await service.update_agent(ctx, 'agent', {'config': _runner_config(RUNTIME_ID)})
+    saved = service._write_agent_update.await_args.args[2]['config']
+    assert saved['allowed_workspace_operations'] == ['model.llm.create']
+    await service.update_agent(ctx, 'agent', {'config': {**config, 'allowed_workspace_operations': []}})
+    assert service._write_agent_update.await_args.args[2]['config']['allowed_workspace_operations'] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('old_id', [PLUGIN_ID, 'runtime:other/opencode', 'runtime:dev.laptop/codex'])
+@pytest.mark.parametrize('include_ops', [True, False])
+async def test_new_runtime_requires_new_grants_even_if_selection_omitted(test_host, old_id, include_ops):
+    ctx = make_context('operator', frozenset({Permission.RESOURCE_VIEW.value, Permission.RESOURCE_MANAGE.value}))
+    ops = ['model.llm.create']
+    agent = AgentService(test_host)
+    agent._validate_runner_for_agent = AsyncMock()
+    agent._get_agent_row = AsyncMock(
+        return_value=SimpleNamespace(
+            kind='agent', config={**_runner_config(old_id), 'allowed_workspace_operations': ops}
+        )
+    )
+    agent._write_agent_update = AsyncMock()
+    agent_config = _runner_config(RUNTIME_ID)
+    if include_ops:
+        agent_config['allowed_workspace_operations'] = ops
+    with pytest.raises(ApplicationAPIException) as denied:
+        await agent.update_agent(ctx, 'agent', {'config': agent_config})
+    assert denied.value.error.status_code == 403
+    agent._write_agent_update.assert_not_awaited()
+
+    pipeline = PipelineService(test_host)
+    pipeline.get_pipeline = AsyncMock(
+        return_value={
+            'config': {'ai': _runner_config(old_id)},
+            'extensions_preferences': {'workspace_operations': ops},
+        }
+    )
+    update = {'config': {'ai': _runner_config(RUNTIME_ID)}}
+    if include_ops:
+        update['extensions_preferences'] = {'workspace_operations': ops}
+    with pytest.raises(ApplicationAPIException) as denied:
+        await pipeline.update_pipeline(ctx, 'pipeline', update)
+    assert denied.value.error.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_runtime_pipeline_grants_checked_on_create_copy_and_extension_edit(test_host):
+    ctx = make_context('operator', frozenset({Permission.RESOURCE_VIEW.value, Permission.RESOURCE_MANAGE.value}))
+    config = {'ai': _runner_config(RUNTIME_ID)}
+    ops = ['model.llm.create']
+    test_host.instance_config = SimpleNamespace(data={})
+    test_host.ver_mgr = SimpleNamespace(get_current_version=Mock(return_value='1.0.0'))
+    source = SimpleNamespace(config=config, extensions_preferences={'workspace_operations': ops})
+    test_host.persistence_mgr.execute_async = AsyncMock(return_value=SimpleNamespace(first=Mock(return_value=source)))
+    pipeline = PipelineService(test_host)
+    with pytest.raises(ApplicationAPIException) as denied:
+        await pipeline.create_pipeline(
+            ctx,
+            {
+                'name': 'Direct',
+                'config': config,
+                'extensions_preferences': {'workspace_operations': ops},
+            },
+        )
+    assert denied.value.error.status_code == 403
+    test_host.persistence_mgr.execute_async.assert_not_awaited()
+    with pytest.raises(ApplicationAPIException) as denied:
+        await pipeline.copy_pipeline(ctx, 'source')
+    assert denied.value.error.status_code == 403
+    source.extensions_preferences = {}
+    with pytest.raises(ApplicationAPIException) as denied:
+        await pipeline.update_pipeline_extensions(ctx, 'source', [], workspace_operations=ops)
+    assert denied.value.error.status_code == 403
+    assert test_host.persistence_mgr.execute_async.await_count == 2  # Only the two SELECTs.
+
+
+@pytest.mark.asyncio
+async def test_runtime_pipeline_catalog_uses_editor_permissions_with_plugin_runtime_offline(test_host):
+    test_host.plugin_connector = SimpleNamespace(runtime_online=False, validate_workspace_context=AsyncMock())
+    test_host.skill_service = SimpleNamespace(list_skills=AsyncMock(return_value=[]))
+    test_host.mcp_service = SimpleNamespace(get_mcp_servers=AsyncMock(return_value=[]))
+    service = PipelineService(test_host)
+    service.get_pipeline = AsyncMock(return_value={'config': {'ai': _runner_config(RUNTIME_ID)}})
+    for role, expected in [('admin', True), ('viewer', False)]:
+        ctx = make_context(role)
+        data = await service.get_pipeline_extensions(ctx, 'pipeline')
+        test_host.plugin_connector.validate_workspace_context.assert_awaited_with(ctx)
+        catalog = {op['id']: op['grantable'] for op in data['available_workspace_operations']}
+        assert catalog['model.llm.create'] is expected
+        assert not catalog['artifact.get']
+        assert data['workspace_operations'] == []

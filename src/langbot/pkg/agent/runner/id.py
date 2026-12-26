@@ -3,19 +3,24 @@
 from __future__ import annotations
 
 import dataclasses
+import re
+
+RUNTIME_NAME = r'[a-zA-Z0-9][a-zA-Z0-9._-]{0,62}'
 
 
 @dataclasses.dataclass(frozen=True)
 class RunnerIdParts:
     """Parsed runner ID components."""
 
-    source: str  # 'plugin' (future: 'builtin')
+    source: str  # plugin or runtime
     plugin_author: str
     plugin_name: str
     runner_name: str
 
     def to_plugin_id(self) -> str:
         """Return plugin identifier as author/name."""
+        if self.source != 'plugin':
+            raise ValueError('A runtime is not an installed plugin')
         return f'{self.plugin_author}/{self.plugin_name}'
 
 
@@ -23,7 +28,7 @@ def parse_runner_id(runner_id: str) -> RunnerIdParts:
     """Parse runner ID string into components.
 
     Args:
-        runner_id: Runner ID in format 'plugin:author/plugin_name/runner_name'
+        runner_id: Runner ID in format 'plugin:author/plugin_name/runner_name' or 'runtime:node/harness'
 
     Returns:
         RunnerIdParts with parsed components
@@ -31,6 +36,11 @@ def parse_runner_id(runner_id: str) -> RunnerIdParts:
     Raises:
         ValueError: If runner_id format is invalid
     """
+    if runner_id.startswith('runtime:'):
+        match = re.fullmatch(rf'runtime:({RUNTIME_NAME})/({RUNTIME_NAME})', runner_id)
+        if not match:
+            raise ValueError('Expected runtime:<node>/<harness>')
+        return RunnerIdParts('runtime', 'runtime', *match.groups())
     if runner_id.startswith('plugin:'):
         source, value = runner_id.split(':', 1)
         parts = value.split('/')
@@ -50,8 +60,9 @@ def parse_runner_id(runner_id: str) -> RunnerIdParts:
             runner_name=runner_name,
         )
     else:
-        # Only plugin runner IDs are valid at the protocol boundary.
-        raise ValueError(f'Invalid runner ID format: {runner_id}. Expected: plugin:author/plugin_name/runner_name')
+        raise ValueError(
+            f'Invalid runner ID format: {runner_id}. Expected plugin:author/plugin_name/runner_name or runtime:node/harness'
+        )
 
 
 def format_runner_id(
@@ -63,7 +74,7 @@ def format_runner_id(
     """Format runner ID from components.
 
     Args:
-        source: Runner source ('plugin')
+        source: Runner source ('plugin' or 'runtime')
         plugin_author: Plugin author
         plugin_name: Plugin name
         runner_name: Runner component name
@@ -71,6 +82,10 @@ def format_runner_id(
     Returns:
         Runner ID string
     """
+    if source == 'runtime':
+        value = f'runtime:{plugin_name}/{runner_name}'
+        parse_runner_id(value)
+        return value
     if source == 'plugin':
         return f'{source}:{plugin_author}/{plugin_name}/{runner_name}'
     else:

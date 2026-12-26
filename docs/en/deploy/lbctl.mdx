@@ -9,6 +9,24 @@ description: "Install, upgrade, start/stop, read logs, diagnose, configure autos
 lbctl prints English or Chinese based on your system language; override it with `--lang en` / `--lang zh-Hans`. Every command accepts `-o json` for machine-readable output, which is useful for scripts and AI agents.
 </Info>
 
+## Connect a local Coding Agent
+
+Install a CLI with `lbctl runtime` and the ACP program on the execution machine. Core must support the runtime gateway. For OpenCode, create a private work directory and save this `policy.json` outside it. Replace the paths with existing absolute paths. Review the executable and arguments printed by the first command before approving the exact spec with the second. The third reads a Workspace API key with `runtime.operate` from a private file.
+
+```json
+{"root":"/srv/langbot-projects","executables":{"opencode":"/opt/bin/opencode"}}
+```
+
+```sh
+lbctl runtime trust opencode --policy policy.json -o json
+lbctl runtime trust opencode --policy policy.json --yes
+lbctl runtime --runtime-id desk --policy policy.json --endpoint https://core.example --api-key-stdin < /private/workspace.key
+```
+
+Keep the daemon running and select `runtime:desk/opencode` in the Agent or Chat pipeline. The execution machine opens an outbound connection to Core. Use HTTPS outside loopback. A reverse proxy must support WebSocket upgrades at `/api/v1/runtimes/ws` and HTTP under `/api/v1/runtimes/runs/`.
+
+The child gets a short-lived run credential and can discover its commands with `lbctl run --help`. Choose a trusted machine and a dedicated OS account. The local program retains that account's filesystem access and receives any configured remote MCP settings. Disconnecting revokes the current run credentials. Existing Python Runners remain available.
+
 ## What lbctl replaces
 
 | Task | Previously | With lbctl |

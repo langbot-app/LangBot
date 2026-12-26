@@ -543,7 +543,9 @@ class AgentService:
                 config['allowed_platform_tools'] = default_agent_platform_tools()
         if isinstance(config, dict) and 'allowed_workspace_operations' in config:
             new_ops = config['allowed_workspace_operations']
-            config['allowed_workspace_operations'] = validate_operation_preferences(self.ap, context, [], new_ops)
+            config['allowed_workspace_operations'] = validate_operation_preferences(
+                self.ap, context, [], new_ops, runner_id=runner_id
+            )
         if kind == AGENT_KIND_AGENT:
             await self._validate_knowledge_editors(context, config)
         new_uuid = str(uuid.uuid4())
@@ -614,10 +616,14 @@ class AgentService:
                         new_config[key] = old_config[key]
             if 'allowed_skills' not in new_config and 'allowed_skills' in old_config:
                 new_config['allowed_skills'] = old_config['allowed_skills']
-            if 'allowed_workspace_operations' in new_config:
-                new_ops = new_config['allowed_workspace_operations']
+            if 'allowed_workspace_operations' in new_config or (runner_id and runner_id.startswith('runtime:')):
                 new_config['allowed_workspace_operations'] = validate_operation_preferences(
-                    self.ap, context, old_ops, new_ops
+                    self.ap,
+                    context,
+                    old_ops,
+                    new_config.get('allowed_workspace_operations', old_ops),
+                    runner_id=runner_id,
+                    previous_runner_id=RunnerConfigResolver.resolve_agent_id(old_config),
                 )
             else:
                 new_config['allowed_workspace_operations'] = old_ops

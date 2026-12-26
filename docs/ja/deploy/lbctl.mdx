@@ -9,6 +9,24 @@ description: "lbctl で LangBot のインストール、アップグレード、
 lbctl はシステムの言語に合わせて英語または中国語で出力します。`--lang en` / `--lang zh-Hans` で指定できます。すべてのコマンドで `-o json` を付けると機械可読な出力になり、スクリプトや AI エージェントから扱いやすくなります。
 </Info>
 
+## ローカルの Coding Agent を接続する
+
+実行マシンに `lbctl runtime` をサポートする CLI と ACP プログラムをインストールします。Core 側もランタイムゲートウェイに対応している必要があります。OpenCode の場合は専用の作業ディレクトリを作成し、その外に `policy.json` を保存します。パスは実在する絶対パスに置き換えてください。最初のコマンドでプログラムと引数を確認してから、次のコマンドで承認します。最後のコマンドは本人だけが読めるファイルから `runtime.operate` 権限を持つワークスペース API キーを読み取ります。
+
+```json
+{"root":"/srv/langbot-projects","executables":{"opencode":"/opt/bin/opencode"}}
+```
+
+```sh
+lbctl runtime trust opencode --policy policy.json -o json
+lbctl runtime trust opencode --policy policy.json --yes
+lbctl runtime --runtime-id desk --policy policy.json --endpoint https://core.example --api-key-stdin < /private/workspace.key
+```
+
+プロセスを起動したまま、Agent またはチャットパイプラインで `runtime:desk/opencode` を選択します。実行マシンから Core へ接続します。ループバック以外では HTTPS を使用してください。リバースプロキシで `/api/v1/runtimes/ws` の WebSocket アップグレードと `/api/v1/runtimes/runs/` の HTTP リクエストを許可します。
+
+子プロセスには短期の実行用トークンが渡されます。`lbctl run --help` でコマンドを確認できます。信頼できるマシンと専用の OS アカウントを使用してください。ローカルプログラムはそのアカウントのファイル権限を持ち、設定されたリモート MCP の情報を受け取ります。切断すると実行用トークンは無効になります。既存の Python Runner も引き続き利用できます。
+
 ## lbctl で置き換えられる作業
 
 | 作業 | 従来の方法 | lbctl では |

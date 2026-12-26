@@ -1,0 +1,411 @@
+"""Real WebSocket admission, HTTP callbacks and revocation against disposable Core storage."""
+
+import asyncio
+from contextlib import aclosing, asynccontextmanager
+from dataclasses import replace
+import time
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import pytest
+from quart.testing.connections import WebsocketDisconnectError
+import sqlalchemy as sa
+
+from langbot_plugin.api.entities.builtin.platform.message import MessageChain, File
+from langbot.pkg.agent.runner.event_log_store import EventLogStore
+from langbot.pkg.box.binding import BoxRunContext
+from langbot.pkg.agent.runner.errors import RunnerExecutionError
+from langbot.pkg.agent.runner.runtime_gateway import gateway_for
+from langbot.pkg.agent.runner.session_registry import get_session_registry
+from langbot.pkg.api.context import ExecutionContext
+from langbot.pkg.api.http.controller.groups.runtimes import RuntimesRouterGroup
+from langbot.pkg.entity.persistence.agent_run import AgentRun
+from langbot.pkg.utils.execution_lease import host_execution_lease
+from tests.integration.api.test_workspaces import (
+    _auth,
+    new_workspace_api,  # noqa: F401
+    workspace_api,  # noqa: F401
+)
+
+
+pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
+_WS = '/api/v1/runtimes/ws'
+_HELLO = {'type': 'runtime.hello', 'version': 1, 'runtime_id': 'desk', 'harnesses': ['opencode']}
+_RUNNER = 'runtime:desk/opencode'
+
+
+@pytest.fixture
+async def runtime(workspace_api):  # noqa: F811
+    ap, client, engine, owner = workspace_api
+    await RuntimesRouterGroup(ap, client.app).initialize()
+    binding = await ap.workspace_service.get_execution_binding()
+    context = ExecutionContext(binding.instance_uuid, binding.workspace_uuid, binding.placement_generation)
+    key = await client.post(
+        '/api/v1/apikeys', headers=_auth(owner), json={'name': 'edge', 'scopes': ['runtime.operate']}
+    )
+    credential = (await key.get_json())['data']['key']
+    run_id = str(uuid4())
+    registry = get_session_registry()
+    query = SimpleNamespace(
+        _execution_context=context, message_chain=MessageChain([File(name='a.txt', base64='YWJjZA==')])
+    )
+    state = BoxRunContext.start(query, run_id, context, {})
+    await registry.register(
+        run_id,
+        _RUNNER,
+        None,
+        'runtime/desk',
+        {},
+        workspace_id=context.workspace_uuid,
+        execution_query=query,
+        conversation_id='room',
+        available_apis={'input_attachments': True, 'steering_pull': True, 'steering_ack': True},
+    )
+    async with engine.begin() as conn:
+        await conn.execute(
+            sa.insert(AgentRun).values(
+                workspace_id=context.workspace_uuid,
+                run_id=run_id,
+                runner_id=_RUNNER,
+                status='running',
+                **host_execution_lease(),
+            )
+        )
+    try:
+        yield SimpleNamespace(
+            ap=ap,
+            client=client,
+            engine=engine,
+            owner=owner,
+            credential=credential,
+            headers=_auth(credential['key']),
+            ctx=context,
+            run_id=run_id,
+            api=gateway_for(ap),
+            url=f'/api/v1/runtimes/runs/{run_id}/input.read',
+            state=state,
+            start={'run_id': run_id, 'harness': {'id': 'opencode'}, 'prompt': 'hello'},
+        )
+    finally:
+        state.release()
+        await registry.unregister(run_id)
+
+
+@asynccontextmanager
+async def _connect(r):
+    async with r.client.websocket(_WS, headers=r.headers) as socket:
+        await socket.send_json(_HELLO)
+        assert await socket.receive_json() == {'type': 'runtime.ready', 'version': 1}
+        yield socket
+
+
+@asynccontextmanager
+async def _started(r, socket, *, timeout=5):
+    async with aclosing(r.api.run(r.ctx, 'desk', r.start, timeout=timeout)) as stream:
+        first = asyncio.create_task(anext(stream))
+        try:
+            message = await asyncio.wait_for(socket.receive_json(), timeout=3)
+            assert message['type'] == 'run.start' and message['run_id'] == r.run_id
+            assert message['expires_at'] <= time.time() + timeout + 1
+            assert r.credential['key'] not in str(message)
+            yield first, stream, _auth(message['run_token'])
+        finally:
+            if not first.done():
+                first.cancel()
+            await asyncio.gather(first, return_exceptions=True)
+
+
+async def _rejected(r, headers, hello):
+    async with r.client.websocket(_WS, headers=headers) as socket:
+        await socket.send_json(hello)
+        with pytest.raises(WebsocketDisconnectError):
+            await socket.receive_json()
+
+
+async def test_runtime_key_and_workspace_registration(runtime):
+    r = runtime
+    readonly = await r.client.post(
+        '/api/v1/apikeys', headers=_auth(r.owner), json={'name': 'read', 'scopes': ['resource.view']}
+    )
+    await _rejected(r, _auth((await readonly.get_json())['data']['key']['key']), _HELLO)
+    await _rejected(r, {'Cookie': f'Authorization={r.owner}'}, _HELLO)
+    await _rejected(r, {**r.headers, 'X-Workspace-Id': 'other'}, _HELLO)
+    for extra in ({'runtime_id': 'x' * 64}, {'version': True}, {'harnesses': ['a/b']}, {'harnesses': ['a', 'a']}):
+        await _rejected(r, r.headers, {**_HELLO, **extra})
+    async with _connect(r) as socket:
+        await _rejected(r, r.headers, _HELLO)
+        assert r.api.available(r.ctx) == [('desk', 'opencode')]
+        for other in (replace(r.ctx, workspace_uuid='other'), replace(r.ctx, placement_generation=50)):
+            assert r.api.available(other) == []
+            with pytest.raises(RunnerExecutionError):
+                await anext(r.api.run(other, 'desk', r.start, timeout=1))
+        await socket.send_json({'type': 'runtime.ping'})
+        assert (await socket.receive_json())['type'] == 'runtime.pong'
+    assert not r.api.available(r.ctx)
+
+
+async def test_control_stream_and_run_scoped_http(runtime):
+    r = runtime
+    async with _connect(r) as socket, _started(r, socket) as (first, stream, headers):
+        assert await r.api.steer(r.run_id, 'adjust')
+        assert await socket.receive_json() == {'type': 'run.steer', 'run_id': r.run_id, 'text': 'adjust'}
+        for invalid in (r.headers, {}, {**headers, 'X-Workspace-Id': 'other'}):
+            assert (await r.client.post(r.url, headers=invalid)).status_code == 403
+        assert (await r.client.post(r.url.replace(r.run_id, 'other'), headers=headers)).status_code == 403
+        assert r.state.inputs.spool is None
+        res = await r.client.post(r.url, headers=headers, json={'ref': 'att-1', 'offset': 1, 'length': 2})
+        assert res.status_code == 200 and await res.get_data() == b'bc' and res.headers['X-File-Size'] == '4'
+        for typ, content in (('message.delta', 'ye'), ('message.delta', 's'), ('message.completed', 'yes')):
+            await socket.send_json(
+                {'type': 'run.event', 'run_id': r.run_id, 'event': {'type': typ, 'data': {'content': content}}}
+            )
+        await socket.send_json({'type': 'run.completed', 'run_id': r.run_id})
+        assert (await first)['data']['chunk']['all_content'] == 'ye'
+        assert (await anext(stream))['data']['chunk'] == {'role': 'assistant', 'content': 's', 'all_content': 'yes'}
+        assert (await anext(stream))['data']['message'] == {'role': 'assistant', 'content': 'yes'}
+        end = await anext(stream)
+        assert end['type'] == 'run.completed' and 'message' not in end['data']
+        assert (await r.client.post(r.url, headers=headers)).status_code == 403
+        assert r.state.inputs.spool is not None
+
+
+@pytest.mark.parametrize('reason', ['revoked', 'unregistered', 'cancelled', 'other-host'])
+async def test_callback_rechecks_original_grant(runtime, reason):
+    r = runtime
+    async with _connect(r) as socket, _started(r, socket) as (_, stream, headers):
+        assert (await r.client.post(r.url, headers=headers, json={'ref': 'att-1'})).status_code == 200
+        if reason == 'revoked':
+            reply = await r.client.delete(f'/api/v1/apikeys/{r.credential["id"]}', headers=_auth(r.owner))
+            assert reply.status_code == 200
+        elif reason == 'unregistered':
+            registry = get_session_registry()
+            await registry.unregister(r.run_id)
+            await registry.register(r.run_id, _RUNNER, None, 'runtime/desk', {}, workspace_id=r.ctx.workspace_uuid)
+        else:
+            fields = (
+                {'cancel_requested_at': sa.func.now()} if reason == 'cancelled' else {'execution_owner_id': 'other'}
+            )
+            async with r.engine.begin() as conn:
+                await conn.execute(sa.update(AgentRun).where(AgentRun.run_id == r.run_id).values(**fields))
+        assert (await r.client.post(r.url, headers=headers)).status_code == 403
+        assert r.state.inputs.spool is not None
+
+
+async def test_cancel_and_timeout_fence_late_results(runtime):
+    r = runtime
+    async with _connect(r) as socket:
+        async with _started(r, socket) as (first, stream, headers):
+            assert await r.api.cancel(r.run_id)
+            assert (await socket.receive_json())['type'] == 'run.cancel'
+            assert (await first)['type'] == 'run.cancelled'
+            assert not await r.api.cancel(r.run_id)
+            assert (await r.client.post(r.url, headers=headers)).status_code == 403
+        async with _started(r, socket, timeout=0.1) as (first, stream, headers):
+            with pytest.raises(TimeoutError):
+                await first
+            assert (await socket.receive_json())['type'] == 'run.cancel'
+            assert (await r.client.post(r.url, headers=headers)).status_code == 403
+
+
+async def test_disconnect_releases_registry_and_rejects_stale_grants(runtime):
+    r = runtime
+    async with _connect(r) as socket, _started(r, socket) as (first, stream, headers):
+        await socket.disconnect()
+        assert (await first)['type'] == 'run.failed'
+        assert (await r.client.post(r.url, headers=headers)).status_code == 403
+    async with _connect(r) as replacement:
+        assert (await r.client.post(r.url, headers=headers)).status_code == 403
+        await replacement.send_json({'type': 'runtime.ping'})
+        assert (await replacement.receive_json())['type'] == 'runtime.pong'
+
+
+async def test_steering_not_visible_before_commit_and_acknowledged_once(runtime):
+    r = runtime
+    registry = get_session_registry()
+    store = EventLogStore(r.engine)
+    async with _connect(r) as socket, _started(r, socket):
+        source = str(uuid4())
+        await registry.enqueue_steering(
+            r.run_id,
+            {
+                'event': {'event_id': source},
+                'input': {'text': 'continue'},
+                '_steering_pending': True,
+                'conversation': {'workspace_id': r.ctx.workspace_uuid, 'conversation_id': 'room'},
+            },
+        )
+        r.api.wake_steering(r.run_id)
+        await socket.send_json({'type': 'runtime.ping'})
+        assert (await socket.receive_json())['type'] == 'runtime.pong'
+        await store.append_event(
+            event_id=source,
+            event_type='message.received',
+            source='platform',
+            run_id=r.run_id,
+            runner_id=_RUNNER,
+            workspace_id=r.ctx.workspace_uuid,
+            conversation_id='room',
+            metadata={'steering': {'status': 'queued', 'scope': 'conversation'}},
+        )
+        assert await registry.complete_steering_enqueue(r.run_id, source, persisted=True)
+        r.api.wake_steering(r.run_id)
+        frame = await asyncio.wait_for(socket.receive_json(), 3)
+        assert frame['type'] == 'run.steer' and frame['text'] == 'continue'
+        assert (await store.get_event(source))['metadata']['steering']['status'] == 'claimed'
+        ack = {'type': 'run.steer.ack', 'run_id': r.run_id, 'delivery_id': frame['delivery_id']}
+        await socket.send_json({**ack, 'delivery_id': 'unknown'})
+        r.api.wake_steering(r.run_id)
+        await socket.send_json({'type': 'runtime.ping'})
+        assert (await socket.receive_json())['type'] == 'runtime.pong'
+        assert len((await registry.get(r.run_id))['steering_queue']) == 1
+        await socket.send_json(ack)
+        await socket.send_json(ack)
+        await socket.send_json({'type': 'runtime.ping'})
+        assert (await socket.receive_json())['type'] == 'runtime.pong'
+        assert not (await registry.get(r.run_id))['steering_queue']
+        assert (await store.get_event(source))['metadata']['steering']['status'] == 'acknowledged'
+
+
+async def test_live_control_and_binary_callbacks_share_one_listener(runtime):
+    import socket
+
+    import aiohttp
+    from hypercorn.asyncio import serve
+    from hypercorn.config import Config
+
+    r = runtime
+    listener = socket.socket()
+    listener.bind(('127.0.0.1', 0))
+    listener.listen()
+    port = listener.getsockname()[1]
+    config = Config()
+    config.bind = [f'fd://{listener.detach()}']
+    stop = asyncio.Event()
+    server = asyncio.create_task(serve(r.client.app, config, shutdown_trigger=stop.wait))
+    try:
+        async with asyncio.timeout(10), aiohttp.ClientSession() as client:
+            async with client.ws_connect(f'ws://127.0.0.1:{port}{_WS}', headers=r.headers) as ws:
+                await ws.send_json(_HELLO)
+                assert (await ws.receive_json())['type'] == 'runtime.ready'
+                async with _started(r, ws) as (first, stream, headers):
+                    async with client.post(
+                        f'http://127.0.0.1:{port}{r.url}', headers=headers, json={'ref': 'att-1'}
+                    ) as res:
+                        assert res.status == 200 and await res.read() == b'abcd'
+                    await ws.send_json({'type': 'run.completed', 'run_id': r.run_id})
+                    assert (await first)['type'] == 'run.completed'
+    finally:
+        stop.set()
+        await server
+
+
+async def test_metadata_works_while_plugin_runtime_offline(runtime):
+    from langbot.pkg.agent.runner.registry import RunnerRegistry
+    from langbot.pkg.api.http.service.agent import AgentService
+    from langbot.pkg.api.http.service.pipeline import PipelineService
+    from langbot.pkg.plugin.connector import PluginRuntimeConnector
+    from langbot.pkg.workspace.errors import WorkspaceGenerationMismatchError
+
+    r = runtime
+    ap = r.ap
+    connector = object.__new__(PluginRuntimeConnector)
+    connector.ap = ap
+    connector.is_enable_plugin = True
+    connector.require_workspace_context = AsyncMock(side_effect=AssertionError('Plugin transport cannot be required'))
+    ap.plugin_connector = connector
+    ap.runner_registry = RunnerRegistry(ap)
+    ap.pipeline_config_meta_ai = {'name': 'ai', 'stages': [{'name': 'runner', 'config': [{'name': 'id'}]}]}
+    ap.pipeline_config_meta_speech = {}
+    ap.pipeline_config_meta_output = {}
+    ap.pipeline_service = PipelineService(ap)
+    ap.mcp_service = SimpleNamespace(get_mcp_servers=AsyncMock(return_value=[]))
+    ap.skill_service = SimpleNamespace(list_skills=AsyncMock(return_value=[]))
+    ap.pipeline_service.get_pipeline = AsyncMock(return_value={'config': {'ai': {'runner': {'id': _RUNNER}}}})
+    async with _connect(r), ap.persistence_mgr.tenant_scope(r.ctx.workspace_uuid):
+        data = await AgentService(ap).get_agent_metadata(r.ctx)
+        options = data['runner_config']['stages'][0]['config'][0]['options']
+        assert [row['name'] for row in options] == [_RUNNER]
+        assert data['event_processors'] == []
+        assert (await ap.runner_registry.get(r.ctx, _RUNNER)).source == 'runtime'
+        assert not (await ap.pipeline_service.get_pipeline_extensions(r.ctx, 'pipeline'))['available_plugins']
+        with pytest.raises(WorkspaceGenerationMismatchError):
+            await ap.runner_registry.list_runners(replace(r.ctx, placement_generation=42))
+        connector.require_workspace_context.assert_not_awaited()
+
+
+async def test_revocation_during_http_body_stops_dispatch(runtime):
+    r = runtime
+    async with _connect(r) as socket, _started(r, socket) as (_, stream, headers):
+        async with r.client.request(r.url, method='POST', headers=headers) as request:
+            await request.send(b'{"ref":')
+            async with asyncio.timeout(3):
+                while not r.api._runs[r.run_id].callbacks:
+                    await asyncio.sleep(0.005)
+            result = await r.client.delete(f'/api/v1/apikeys/{r.credential["id"]}', headers=_auth(r.owner))
+            assert result.status_code == 200
+            await request.send(b'"att-1"}')
+            await request.send_complete()
+        assert (await request.as_response()).status_code == 403
+        assert r.state.inputs.spool is None
+
+
+async def test_invalid_event_fails_one_run_without_dispatching_host_actions(runtime):
+    r = runtime
+    async with _connect(r) as socket, _started(r, socket) as (first, stream, headers):
+        await socket.send_json(
+            {
+                'type': 'run.event',
+                'run_id': r.run_id,
+                'event': {'type': 'action.requested', 'data': {'action': 'event_reply'}},
+            }
+        )
+        assert (await first)['type'] == 'run.failed'
+        assert (await socket.receive_json())['type'] == 'run.cancel'
+        assert (await r.client.post(r.url, headers=headers)).status_code == 403
+        assert r.api.available(r.ctx) == [('desk', 'opencode')]
+
+
+async def test_a_slow_steering_turn_does_not_block_or_repeat_another(runtime):
+    r = runtime
+    registry = get_session_registry()
+    store = EventLogStore(r.engine)
+    async with _connect(r) as socket, _started(r, socket):
+        frames = []
+        for text in ['first', 'second']:
+            source = str(uuid4())
+            await store.append_event(
+                source,
+                'message.received',
+                'platform',
+                workspace_id=r.ctx.workspace_uuid,
+                conversation_id='room',
+                run_id=r.run_id,
+                runner_id=_RUNNER,
+                metadata={'steering': {'status': 'queued', 'scope': 'conversation'}},
+            )
+            await registry.enqueue_steering(r.run_id, {'event': {'event_id': source}, 'input': {'text': text}})
+            r.api.wake_steering(r.run_id)
+            frame = await asyncio.wait_for(socket.receive_json(), 3)
+            assert frame['type'] == 'run.steer' and frame['text'] == text
+            frames.append(frame)
+            # A long ACP turn may outlive the registry's fallback recovery lease.
+            (await registry.get(r.run_id))['steering_queue'][0]['_steering_lease_expires_at'] = 1
+        for frame in frames:
+            await socket.send_json({'type': 'run.steer.ack', 'run_id': r.run_id, 'delivery_id': frame['delivery_id']})
+        await socket.send_json({'type': 'runtime.ping'})
+        assert (await socket.receive_json())['type'] == 'runtime.pong'
+        assert not (await registry.get(r.run_id))['steering_queue']
+
+
+async def test_runtime_http_rejects_invalid_body_before_dispatch(runtime):
+    r = runtime
+    async with _connect(r) as socket, _started(r, socket) as (_, stream, headers):
+        for body in (b'[]', b'{'):
+            assert (await r.client.post(r.url, headers=headers, data=body)).status_code == 400
+        upload = r.url.replace('/input.read', '/output.upload')
+        assert (await r.client.post(upload, headers=headers, json={})).status_code == 400
+        response = await r.client.post(r.url, headers=headers, data=b' ' * (256 * 1024 + 1))
+        assert response.status_code == 413
+        assert r.state.inputs.spool is None
+        assert (await r.client.post(r.url, headers=headers, json={'ref': 'att-1'})).status_code == 200

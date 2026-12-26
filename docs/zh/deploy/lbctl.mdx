@@ -9,6 +9,24 @@ description: "用 lbctl 完成 LangBot 的安装、升级、启停、日志、�
 lbctl 默认按系统语言输出中文或英文，可用 `--lang zh-Hans` / `--lang en` 指定。所有命令都可以加 `-o json` 输出机器可读结果，方便脚本和 AI Agent 调用。
 </Info>
 
+## 用 lbctl 接入本机 Coding Agent
+
+在执行机安装支持 `lbctl runtime` 的 CLI 和对应 ACP 程序，Core 也需要支持运行时网关。以 OpenCode 为例，先创建专用工作目录，将以下 `policy.json` 保存在工作目录外，换成本机的绝对路径。先核对第一条命令显示的程序和参数，再用第二条命令批准该规格。第三条命令从仅本人可读的文件读取具有 `runtime.operate` 权限的工作区 API Key。
+
+```json
+{"root":"/srv/langbot-projects","executables":{"opencode":"/opt/bin/opencode"}}
+```
+
+```sh
+lbctl runtime trust opencode --policy policy.json -o json
+lbctl runtime trust opencode --policy policy.json --yes
+lbctl runtime --runtime-id desk --policy policy.json --endpoint https://core.example --api-key-stdin < /private/workspace.key
+```
+
+保持进程运行，在 Agent 或聊天流水线中选择 `runtime:desk/opencode`。执行机主动连接 Core，无需接受外部入站连接。回环以外使用 HTTPS，反向代理须支持 `/api/v1/runtimes/ws` 的 WebSocket 升级和 `/api/v1/runtimes/runs/` 下的 HTTP 请求。
+
+子进程通过 `lbctl run --help` 查看本次任务可用的命令。系统只传递短期运行凭证。选择可信设备，使用专用系统账户，注意本地程序仍拥有该账户的文件权限。配置的远程 MCP 信息会传给这台设备。断连后原任务凭证失效。已有 Python Runner 可继续使用。
+
 ## lbctl 可以替代的旧做法
 
 | 要做的事 | 以前的做法 | 现在用 lbctl |

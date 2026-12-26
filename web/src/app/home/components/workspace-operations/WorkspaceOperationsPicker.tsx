@@ -33,6 +33,7 @@ export interface WorkspaceOperationsPickerProps {
   value: string[];
   onChange: (value: string[]) => void;
   disabled?: boolean;
+  runtimeRunner?: boolean;
 }
 
 export default function WorkspaceOperationsPicker({
@@ -41,6 +42,7 @@ export default function WorkspaceOperationsPicker({
   value = [],
   onChange,
   disabled = false,
+  runtimeRunner = false,
 }: WorkspaceOperationsPickerProps) {
   const { t } = useTranslation();
   const [searchQuery, setSearchQuery] = useState('');
@@ -334,7 +336,14 @@ export default function WorkspaceOperationsPicker({
                   <div className="divide-y">
                     {domainOps.map((op) => {
                       const isChecked = selectedSet.has(op.id);
-                      const isGrantable = op.grantable;
+                      // Existing Runtime grants may be revoked even when the editor cannot add them.
+                      const isGrantable =
+                        op.grantable || (runtimeRunner && isChecked);
+                      const permissionHint = runtimeRunner
+                        ? t('workspaceOperations.requiresPermission', {
+                            permission: op.permission,
+                          })
+                        : t('pluginPermissions.grantInPlugin');
                       const hasBothLabels =
                         op.label?.zh_Hans &&
                         op.label?.en_US &&
@@ -401,7 +410,7 @@ export default function WorkspaceOperationsPicker({
                                 </span>
                               </TooltipTrigger>
                               <TooltipContent side="left">
-                                {t('pluginPermissions.grantInPlugin')}
+                                {permissionHint}
                               </TooltipContent>
                             </Tooltip>
                           )}
@@ -415,7 +424,7 @@ export default function WorkspaceOperationsPicker({
                               <div>{content}</div>
                             </TooltipTrigger>
                             <TooltipContent side="top">
-                              {t('pluginPermissions.grantInPlugin')}
+                              {permissionHint}
                             </TooltipContent>
                           </Tooltip>
                         );

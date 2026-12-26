@@ -228,6 +228,19 @@ def classify(paths):
             lanes |= {'compatibility', 'packaging', 'core_full', 'core', 'sdk', 'box', 'persistence'}
         elif under(path, 'src/langbot/', 'tests/'):
             lanes.add('core')
+            # Runtime discovery feeds the WebUI and run grants use the persistent ledger.
+            # The paired lbctl binary is opt-in, independent of the released CLI checks.
+            if under(
+                path,
+                'src/langbot/pkg/agent/runner/runtime_',
+                'src/langbot/pkg/api/application/runtime_operations.py',
+                'src/langbot/pkg/api/http/controller/runtime_assets.py',
+                'src/langbot/pkg/api/http/controller/groups/runtimes.py',
+                'tests/unit_tests/agent/test_runtime_operations.py',
+                'tests/integration/api/test_runtime_gateway.py',
+                'tests/e2e/test_lbctl_runtime.py',
+            ):
+                lanes |= {'permissions', 'persistence', 'frontend', 'box'}
             if path in {
                 'src/langbot/pkg/command/runner_sessions.py',
                 'src/langbot/pkg/agent/runner/session_controls.py',

@@ -165,3 +165,172 @@ for (const problem of ['missing', 'disabled', 'runtime'] as const) {
     expect(writes).toEqual([]);
   });
 }
+
+for (const surface of ['agents', 'pipelines'] as const) {
+  test(
+    surface +
+      ' can select and reopen an lbctl Runner while plugins are offline',
+    async ({ page }) => {
+      await installLangBotApiMocks(page, { authenticated: true });
+      const runtime = 'runtime:dev.laptop/opencode';
+      const label = {
+        en_US: 'OpenCode · dev.laptop (lbctl)',
+        zh_Hans: 'OpenCode · dev.laptop (lbctl)',
+      };
+      const id = surface === 'agents' ? 'agent-lbctl' : 'chat-lbctl';
+      let connected = true;
+      await page.route('**/api/v1/system/status/plugin-system', (route) =>
+        route.fulfill({
+          json: {
+            code: 0,
+            data: {
+              is_enable: false,
+              is_connected: false,
+              plugin_connector_error: '',
+            },
+          },
+        }),
+      );
+      await page.route('**/api/v1/' + surface + '/_/metadata', (route) => {
+        const tab = pipelineMetadata().configs[0];
+        const [selector, local] = tab.stages;
+        const runner = {
+          ...tab,
+          stages: connected
+            ? [
+                {
+                  ...selector,
+                  config: [
+                    {
+                      ...selector.config[0],
+                      options: [
+                        { name: local.name, label: local.label },
+                        { name: runtime, label },
+                      ],
+                    },
+                  ],
+                },
+                local,
+                {
+                  name: runtime,
+                  label,
+                  config: [
+                    {
+                      id: runtime + '.mcp-servers-json',
+                      name: 'mcp-servers-json',
+                      label: {
+                        en_US: 'Remote MCP servers',
+                        zh_Hans: '远程 MCP 服务',
+                      },
+                      type: 'string',
+                      default: '[]',
+                    },
+                  ],
+                },
+              ]
+            : tab.stages,
+        };
+        const data =
+          surface === 'agents'
+            ? {
+                runner_config: runner,
+                platform_tools: [],
+                host_tools: [],
+                workspace_operation_grants: {
+                  'langbot-team/LocalAgent': ['bot.update'],
+                },
+                workspace_operations: [
+                  {
+                    id: 'bot.list',
+                    domain: 'bot',
+                    label: { en_US: 'Read bots' },
+                    risk: 'read',
+                    permission: 'resource.view',
+                    grantable: true,
+                  },
+                  {
+                    id: 'bot.update',
+                    domain: 'bot',
+                    label: { en_US: 'Edit bots' },
+                    risk: 'write',
+                    permission: 'resource.manage',
+                    grantable: false,
+                  },
+                ],
+              }
+            : { configs: [runner] };
+        return route.fulfill({ json: { code: 0, data } });
+      });
+      await page.goto('/home/' + surface + '?id=' + id);
+      const picker = page.getByRole('combobox', {
+        name: 'Runner',
+        exact: true,
+      });
+      await picker.click();
+      await page.getByRole('option').filter({ hasText: label.en_US }).click();
+      await expect(picker).toContainText(label.en_US);
+      if (surface === 'agents')
+        await expect(
+          page.getByRole('status', { name: 'Runner ready' }),
+        ).toBeVisible();
+      const mcp = page
+        .getByRole('region', { name: 'Configuration', exact: true })
+        .getByRole('textbox');
+      const value =
+        '[{"name":"tools","type":"http","url":"https://example.test/mcp"}]';
+      await mcp.fill(value);
+      if (surface === 'agents') {
+        await page.getByTestId('agent-manage-tools').click();
+        await page
+          .getByRole('button', { name: /Workspace Operations/ })
+          .click();
+        await page.getByPlaceholder(/Search operation name/).fill('bot.');
+        await expect(
+          page.getByRole('checkbox', { name: /Edit bots/ }),
+        ).toBeDisabled();
+        await page.getByText('Edit bots', { exact: true }).hover();
+        await expect(
+          page
+            .getByRole('tooltip')
+            .getByText('Requires permission: resource.manage'),
+        ).toBeVisible();
+        await page.getByRole('checkbox', { name: /Read bots/ }).check();
+        await page
+          .getByRole('dialog')
+          .getByRole('button', { name: 'Close', exact: true })
+          .click();
+      }
+      const saving = page.waitForRequest(
+        (request) =>
+          request.method() === 'PUT' &&
+          request.url().endsWith('/' + surface + '/' + id),
+      );
+      await page.getByRole('button', { name: 'Save', exact: true }).click();
+      const request = await saving;
+      const body = request.postDataJSON();
+      const ai = surface === 'agents' ? body.config : body.config.ai;
+      expect(ai.runner.id).toEqual(runtime);
+      if (surface === 'agents')
+        expect(ai.allowed_workspace_operations).toEqual(['bot.list']);
+      expect(ai.runner_config[runtime]).toEqual({ 'mcp-servers-json': value });
+      expect(
+        ai.runner_config['plugin:langbot-team/LocalAgent/default'],
+      ).toHaveProperty('model');
+      await request.response();
+      await page.reload();
+      await expect(picker).toContainText(label.en_US);
+      await expect(mcp).toHaveValue(value);
+      connected = false;
+      await page.reload();
+      await expect(picker).toContainText(runtime);
+      await expect(
+        page
+          .getByRole('alert')
+          .filter({ hasText: 'Selected runner is unavailable' }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole('link', { name: 'Manage plugins and runtime' }),
+      ).toHaveCount(0);
+    },
+  );
+}

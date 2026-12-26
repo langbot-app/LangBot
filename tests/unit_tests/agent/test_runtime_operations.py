@@ -1,0 +1,401 @@
+"""Run grants and identity are supplied only by the live Host invocation."""
+
+from dataclasses import replace
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+from uuid import uuid4
+
+import pytest
+
+from langbot.pkg.agent.runner.id import format_runner_id, parse_runner_id
+from langbot.pkg.agent.runner.runtime_catalog import harness_catalog, runtime_descriptor
+from langbot.pkg.agent.runner.runtime_invocation import _start, remote_servers
+from langbot.pkg.agent.runner.session_registry import get_session_registry
+from langbot.pkg.api.application import runtime_operations as operations
+from langbot.pkg.api.application.execution import ExecutionAPI
+from langbot.pkg.api.context import ExecutionContext
+
+
+def test_declarative_catalog_does_not_trust_runner_config(monkeypatch, tmp_path):
+    spec = {
+        'id': 'sample',
+        'protocol': 'acp-v1',
+        'command': 'sample-acp',
+        'args': ['--safe'],
+        'signature': {'key_id': 'one', 'value': 'signed'},
+    }
+    (tmp_path / 'sample.json').write_text(json.dumps(spec))
+    monkeypatch.setenv('LANGBOT_HARNESS_DIR', str(tmp_path))
+    descriptor = runtime_descriptor('node', harness_catalog()['sample'])
+    parts = parse_runner_id(descriptor.id)
+    assert parts.source == 'runtime'
+    assert (
+        format_runner_id(parts.source, parts.plugin_author, parts.plugin_name, parts.runner_name)
+        == 'runtime:node/sample'
+    )
+    session = {
+        'run_id': 'turn',
+        'authorization': {
+            'workspace_id': 'a',
+            'conversation_id': 'c',
+            'resources': {},
+            'available_apis': {'input_attachments': True},
+        },
+    }
+    context = {
+        'config': {'command': 'other', 'args': ['override'], 'env-json': 'ignored', 'session-prompt': 'configured'},
+        'input': {
+            'text': 'hello',
+            'attachments': [
+                {'name': 'document.txt', 'ref': 'att-1', 'url': 'hidden', 'content': 'hidden', 'path': 'hidden'}
+            ],
+        },
+    }
+    first = _start(descriptor, context, session)
+    assert first['harness'] == spec
+    assert first['attachments'] == [{'name': 'document.txt', 'ref': 'att-1'}]
+    assert all(word not in json.dumps(first) for word in ('hidden', 'ignored', 'override'))
+    assert 'configured' in first['prompt'] and 'hello' in first['prompt']
+    session['run_id'] = 'later'
+    assert _start(descriptor, context, session)['session_id'] == first['session_id']
+    session['authorization']['workspace_id'] = 'b'
+    assert _start(descriptor, context, session)['session_id'] != first['session_id']
+    (tmp_path / 'sample.json').write_text(json.dumps({**spec, 'env': {'PATH': 'other'}}))
+    (tmp_path / 'codex.json').write_text('{')
+    catalog = harness_catalog()
+    assert 'codex' not in catalog and 'sample' not in catalog
+    assert 'gemini' in catalog
+
+
+@pytest.mark.parametrize(
+    'name', ['runtime:', 'runtime:desk', 'runtime:../codex', 'runtime:desk/a/b', 'runtime:desk/', 'runtime:/cli']
+)
+def test_runtime_names_must_be_unambiguous(name):
+    with pytest.raises(ValueError):
+        parse_runner_id(name)
+
+
+@pytest.mark.parametrize(
+    'config',
+    [
+        [{'name': 'a', 'command': 'remote'}],
+        [{'name': 'a', 'type': 'stdio', 'url': 'https://mcp.invalid'}],
+        [{'name': 'a', 'url': 'file:///local'}],
+        [{'name': 'a', 'url': 'https://mcp.invalid', 'headers': {'bad': 'x\ny'}}],
+    ],
+)
+def test_remote_mcp_cannot_launch_local_programs(config):
+    with pytest.raises(ValueError):
+        remote_servers(config)
+
+
+@pytest.fixture
+async def live():
+    registry = get_session_registry()
+    run_id = str(uuid4())
+    execution = ExecutionContext('instance', 'ws', 3)
+    query = SimpleNamespace(_execution_context=execution)
+    resources = {
+        'tools': [
+            {
+                'tool_name': 'lookup',
+                'tool_type': 'plugin',
+                'source': 'plugin',
+                'source_id': 'org/tool',
+                'operations': ['call'],
+            }
+        ],
+        'knowledge_bases': [{'kb_id': 'books', 'operations': ['retrieve']}],
+        'skills': [],
+        'workspace_operations': [{'id': 'x.y'}],
+    }
+    await registry.register(
+        run_id,
+        'runtime:desk/codex',
+        None,
+        'runtime:desk/codex',
+        resources,
+        workspace_id='ws',
+        bot_id='bot',
+        execution_query=query,
+        processor_type='agent',
+        processor_id='agent',
+        trigger_actor='member',
+        available_apis={'input_attachments': True},
+        interactions_enabled=True,
+        interactions_authorized=True,
+    )
+    app = SimpleNamespace(
+        rag_mgr=AsyncMock(),
+        tool_mgr=AsyncMock(),
+        agent_run_orchestrator=SimpleNamespace(interaction_manager=AsyncMock()),
+        platform_mgr=AsyncMock(),
+        workspace_service=AsyncMock(),
+        logger=Mock(),
+    )
+    session = await registry.get(run_id)
+    try:
+        yield app, session, execution
+    finally:
+        await registry.unregister(run_id)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ('op', 'args'),
+    [
+        ('input.read', {'ref': 'foreign'}),
+        ('output.upload', {}),
+        ('reply.files', {}),
+        ('history.list', {'conversation_id': 'other'}),
+        ('knowledge.search', {'kb_id': 'unlisted'}),
+        ('knowledge.edit', {'kb_id': 'books', 'arguments': {}}),
+        ('workspace.call', {'operation_id': 'arbitrary'}),
+        ('tool.call', {'name': 'unlisted'}),
+        ('skill.read', {'name': 'unknown'}),
+        ('plugin.install', {}),
+    ],
+)
+async def test_scope_precedes_side_effects(live, op, args):
+    app, session, _ = live
+    with pytest.raises(PermissionError):
+        await ExecutionAPI(app).invoke_runtime(op, session, args)
+    app.tool_mgr.execute_func_call.assert_not_awaited()
+    app.rag_mgr.get_knowledge_base_by_uuid.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_knowledge_and_frozen_tool_source(live):
+    app, session, execution = live
+    api = ExecutionAPI(app)
+    kb = AsyncMock()
+    app.rag_mgr.get_knowledge_base_by_uuid.return_value = kb
+    kb.read_passages.return_value = {'text': 'second page'}
+    kb.retrieve.return_value = []
+    assert await api.invoke_runtime(
+        'knowledge.read', session, {'kb_id': 'books', 'document_id': 'page', 'offset': 5}
+    ) == {'text': 'second page'}
+    kb.read_passages.assert_awaited_once_with(execution, document_id='page', offset=5)
+    assert await api.invoke_runtime('knowledge.search', session, {'kb_id': 'books', 'query': 'first'}) == {
+        'results': []
+    }
+    app.tool_mgr.execute_func_call.return_value = 'result'
+    assert await api.invoke_runtime(
+        'tool.call', session, {'name': 'lookup', 'source_id': 'other', 'arguments': {'k': 'x'}}
+    ) == {'result': 'result'}
+    assert app.tool_mgr.execute_func_call.await_args.kwargs['source_ref'] == {
+        'source': 'plugin',
+        'source_id': 'org/tool',
+    }
+
+
+@pytest.mark.asyncio
+async def test_interaction_cannot_choose_recipient_or_approve_on_timeout(live):
+    app, session, _ = live
+    api = ExecutionAPI(app)
+    manager = app.agent_run_orchestrator.interaction_manager
+    data = {
+        'question': 'Proceed?',
+        'options': [{'id': 'allow', 'label': 'Allow'}],
+        'responders': 'any',
+        'target_id': 'other',
+    }
+    manager.request_interaction.return_value = {'status': 'timeout'}
+    with pytest.raises(PermissionError):
+        await api.invoke_runtime('interaction.request', session, data)
+    manager.request_interaction.return_value = {'status': 'submitted', 'submission': {'action_id': 'allow'}}
+    assert await api.invoke_runtime('interaction.request', session, data) == {'option_id': 'allow'}
+    call = manager.request_interaction.await_args.kwargs
+    assert call['responders'] == 'actor' and 'target_id' not in call and call['session'] is session
+
+
+@pytest.mark.asyncio
+async def test_workspace_scope_and_replacement(live, monkeypatch):
+    app, session, execution = live
+    api = ExecutionAPI(app)
+    app.workspace_service.get_execution_binding.return_value = execution
+    invoke = AsyncMock(return_value={'ok': True})
+    monkeypatch.setattr(operations.granted_operations, 'call', invoke)
+    assert await api.invoke_runtime('workspace.call', session, {'operation_id': 'x.y'}) == {'ok': True}
+    assert invoke.await_args.args[1].allowed_operation_ids == frozenset({'x.y'})
+    app.workspace_service.get_execution_binding.return_value = replace(execution, placement_generation=4)
+    with pytest.raises(PermissionError):
+        await api.invoke_runtime('workspace.call', session, {'operation_id': 'x.y'})
+    await get_session_registry().unregister(session['run_id'])
+    with pytest.raises(PermissionError):
+        await api.invoke_runtime('resources.list', session, {})
+
+
+@pytest.mark.asyncio
+async def test_history_uses_frozen_thread_and_after_cursor_zero(live, monkeypatch):
+    app, session, _ = live
+    session['authorization']['available_apis']['history_page'] = True
+    session['authorization'].update(conversation_id='own', thread_id='own-thread')
+    app.persistence_mgr = Mock()
+    store = AsyncMock()
+    store.page_transcript.return_value = ([], None, None, False)
+    monkeypatch.setattr(operations, 'TranscriptStore', lambda _: store)
+    api = ExecutionAPI(app)
+    await api.invoke_runtime(
+        'history.list', session, {'after_cursor': 0, 'conversation_id': 'other', 'thread_id': 'other'}
+    )
+    values = store.page_transcript.await_args.kwargs
+    assert values['conversation_id'] == 'own' and values['thread_id'] == 'own-thread' and values['strict_thread']
+    assert values['direction'] == 'forward' and values['after_seq'] == 0
+    for invalid in [{'before_cursor': 1, 'after_cursor': 2}, {'before_cursor': -1}, {'after_cursor': True}]:
+        with pytest.raises(ValueError):
+            await api.invoke_runtime('history.list', session, invalid)
+
+
+@pytest.mark.asyncio
+async def test_asset_budget_counts_returned_bytes_and_requires_live_grant(live, monkeypatch):
+    from langbot.pkg.agent.runner import input_media
+
+    app, session, _ = live
+    query = session['execution_query']
+    query._input_artifact_ids = frozenset({'art_first'})
+    app.artifact_service = AsyncMock()
+    read = app.artifact_service.read_bound_run_input
+    read.return_value = {'content': b'abcd'}
+    monkeypatch.setattr(input_media, 'MAX_RUN_READ_BYTES', 4)
+    api = ExecutionAPI(app)
+    for offset in (0, 2):
+        content, size = await api.invoke_runtime(
+            'input.read', session, {'ref': 'art_first', 'offset': offset, 'length': 2}
+        )
+        assert size == 4 and content == b'abcd'[offset : offset + 2]
+    with pytest.raises(PermissionError):
+        await api.invoke_runtime('input.read', session, {'ref': 'art_first'})
+    assert read.await_count == 2
+
+
+@pytest.mark.parametrize(
+    'outcome', ['run.completed', 'message.completed', 'with-deltas', 'run.failed', 'run.cancelled']
+)
+async def test_queued_files_require_a_successful_message(live, monkeypatch, outcome):
+    from langbot.pkg.agent.runner import runtime_invocation
+
+    app, session, _ = live
+    session['authorization']['processor_type'] = 'pipeline'
+    session['runtime_reply_files'] = ['file']
+    descriptor = runtime_descriptor('desk', harness_catalog()['codex'])
+    message = {'role': 'assistant', 'content': 'summary'}
+
+    async def events(*args, **kwargs):
+        if outcome in ('run.failed', 'run.cancelled'):
+            yield {'type': outcome, 'data': {}}
+            return
+        if outcome == 'message.completed':
+            yield {'type': 'message.completed', 'data': {'message': message}}
+        yield {'type': 'run.completed', 'data': {'message': message} if outcome == 'with-deltas' else {}}
+
+    monkeypatch.setattr(runtime_invocation, 'gateway_for', lambda ap: SimpleNamespace(run=events))
+    result = [e async for e in runtime_invocation.invoke_runtime(app, descriptor, {'run_id': session['run_id']})]
+    if outcome in ('run.failed', 'run.cancelled'):
+        assert result == [{'type': outcome, 'data': {}}]
+        return
+    assert [e['type'] for e in result] == ['message.completed', 'run.completed']
+    assert result[0]['data']['file_ids'] == ['file']
+    assert result[0]['data']['message']['content'] == ('' if outcome == 'run.completed' else 'summary')
+    assert result[1]['data'] == {}
+    assert 'runtime_reply_files' not in session
+
+
+async def test_edit_uses_live_document_grant_and_forwards_expected_version(live):
+    app, session, execution = live
+    app.workspace_service.get_execution_binding.return_value = execution
+    app.agent_service = AsyncMock()
+    app.application_api = AsyncMock()
+    config = {
+        'runner': {'id': session['runner_id']},
+        'runner_config': {session['runner_id']: {'knowledge-bases': ['books']}},
+        'editable_knowledge_base_uuids': ['books'],
+    }
+    app.agent_service.get_agent.return_value = {'kind': 'agent', 'config': config}
+    auth = session['authorization']
+    auth['editable_knowledge_base_uuids'] = frozenset({'books'})
+    auth['resources']['tools'].append(
+        {
+            'tool_name': 'knowledge_document',
+            'source_id': 'knowledge_document',
+            'source': 'knowledge',
+            'operations': ['call'],
+        }
+    )
+    result = {'file_id': 'chapter', 'version': 3, 'created_at': '2026-01-01'}
+    app.application_api.execute.return_value = result
+    api = ExecutionAPI(app)
+    params = {
+        'file_id': 'chapter',
+        'expected_version': 2,
+        'old_text': 'before',
+        'new_text': 'after',
+    }
+    data = {'kb_id': 'books', 'arguments': {**params, 'action': 'create', 'kb_uuid': 'unselected'}}
+    assert await api.invoke_runtime('knowledge.edit', session, data) == result
+    operation, context, arguments = app.application_api.execute.await_args.args
+    assert operation == 'knowledge.document.edit'
+    assert context.allowed_operation_ids == frozenset({operation})
+    assert arguments == {**params, 'kb_uuid': 'books'}
+    config['editable_knowledge_base_uuids'] = []
+    with pytest.raises(PermissionError):
+        await api.invoke_runtime('knowledge.edit', session, data)
+    app.application_api.execute.assert_awaited_once()
+
+
+async def test_pipeline_validates_the_combined_reply_before_queuing(live, monkeypatch):
+    from langbot_plugin.box.errors import BoxValidationError
+    from langbot.pkg.agent.runner import output_files
+
+    app, session, _ = live
+    session['authorization']['processor_type'] = 'pipeline'
+    session['authorization']['available_apis']['run_outputs'] = True
+    query = session['execution_query']
+    registry = output_files.outputs_for(query, run_id=session['run_id'], create=True)
+    registry.exported.update({'first': {}, 'second': {}, 'third': {}})
+    authorize = AsyncMock()
+    monkeypatch.setattr(output_files, 'authorize_output_delivery', authorize)
+    api = ExecutionAPI(app)
+
+    async def queue(ids):
+        return await api.invoke_runtime('reply.files', session, {'file_ids': ids})
+
+    with pytest.raises(ValueError):
+        await queue([])
+    assert await queue(['first']) == {'status': 'queued', 'file_ids': ['first']}
+    with pytest.raises(BoxValidationError):
+        await queue(['first', 'second'])
+    with pytest.raises(BoxValidationError):
+        await queue(['unregistered'])
+    assert session['runtime_reply_files'] == ['first']
+    await queue(['second'])
+    assert session['runtime_reply_files'] == ['first', 'second']
+    authorize.side_effect = PermissionError
+    with pytest.raises(PermissionError):
+        await queue(['third'])
+    assert session['runtime_reply_files'] == ['first', 'second']
+    assert not registry.submitted
+
+
+async def test_workspace_discovery_uses_processor_grants_without_plugin_installation(live, monkeypatch):
+    from langbot.pkg.agent.runner.resource_builder import AgentResourceBuilder
+
+    app, session, execution = live
+    app.workspace_service.get_execution_binding.return_value = execution
+    descriptor = runtime_descriptor('desk', harness_catalog()['codex'])
+    event = SimpleNamespace(event_id='event')
+    binding = SimpleNamespace(
+        processor_id='agent',
+        processor_type='agent',
+        resource_policy=SimpleNamespace(allowed_workspace_operations=['x.y']),
+    )
+    approved = SimpleNamespace(as_dict=lambda: {'id': 'x.y'})
+    lookup = Mock(return_value=[approved])
+    monkeypatch.setattr(operations.granted_operations, 'list_granted', lookup)
+    builder = AgentResourceBuilder(app)
+    assert await builder._build_workspace_operations_from_binding(execution, event, binding, descriptor) == [
+        {'id': 'x.y'}
+    ]
+    assert lookup.call_args.args[1].allowed_operation_ids == frozenset({'x.y'})
+    assert lookup.call_args.kwargs == {'consumer': 'processor', 'granted': ['x.y']}

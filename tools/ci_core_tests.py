@@ -123,6 +123,19 @@ RECEIVER_INPUTS = (
     'tools/ci_startup.py',
     '.github/workflows/run-tests.yml',
 )
+RUNTIME_OPERATION_TEST = 'tests/unit_tests/agent/test_runtime_operations.py'
+RUNTIME_GATEWAY_TEST = 'tests/integration/api/test_runtime_gateway.py'
+RUNTIME_E2E_TEST = 'tests/e2e/test_lbctl_runtime.py'
+LBCTL_RUNTIME_PATHS = (
+    'src/langbot/pkg/agent/runner/runtime_',
+    'src/langbot/pkg/api/application/runtime_operations.py',
+    'src/langbot/pkg/api/http/controller/runtime_assets.py',
+    'src/langbot/pkg/api/http/controller/groups/runtimes.py',
+    'src/langbot/pkg/api/http/service/apikey.py',
+    RUNTIME_OPERATION_TEST,
+    RUNTIME_GATEWAY_TEST,
+    RUNTIME_E2E_TEST,
+)
 SCHEDULED_TASK_PATHS = (
     'src/langbot/pkg/schedule/',
     'src/langbot/pkg/persistence/repositories/schedule.py',
@@ -174,6 +187,10 @@ def select_core_tests(paths, full, root):
         if path.is_absolute() or '..' in path.parts:
             return FULL
         name = path.as_posix()
+        if name.startswith(LBCTL_RUNTIME_PATHS):
+            # The control connection and its HTTP operations share one run grant.
+            unit.add(RUNTIME_OPERATION_TEST)
+            integration.add(RUNTIME_GATEWAY_TEST)
         if name in {'tools/base/observations.py', 'scripts/probes/cloud_runtime_soak.py'}:
             unit.add('tests/unit_tests/utils/test_cloud_runtime_soak.py')
         elif name.startswith('src/langbot/'):
@@ -360,6 +377,18 @@ def suggest(paths):
         if (ROOT / target).is_file():
             focused.add(target)
     services = {path for path in focused if path.startswith(('tests/e2e/', 'tests/integration/'))}
+    if touches(*LBCTL_RUNTIME_PATHS):
+        focused.difference_update((RUNTIME_OPERATION_TEST, RUNTIME_GATEWAY_TEST, RUNTIME_E2E_TEST))
+        pytest(
+            'Check Workspace registration, control events, run grants and binary callbacks.',
+            RUNTIME_OPERATION_TEST,
+            RUNTIME_GATEWAY_TEST,
+        )
+        pytest(
+            'Opt in by setting LANGBOT_TEST_LBCTL to the absolute path of a paired runtime-capable lbctl binary.',
+            RUNTIME_E2E_TEST,
+        )
+        services.difference_update((RUNTIME_GATEWAY_TEST, RUNTIME_E2E_TEST))
     if focused - services:
         pytest('Changed tests and same-name unit tests.', *sorted(focused - services))
     if touches(

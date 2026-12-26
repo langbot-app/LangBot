@@ -1,0 +1,55 @@
+# External Coding Agent runtimes
+
+A Workspace can select `runtime:<node>/<harness>` for an Agent or a Chat pipeline. The orchestrator owns the run ledger, resource snapshot, delivery, cancellation and timeout. The invoker sends this source to a connected lbctl process. Plugin Runners still use the Plugin Runtime. Core continues to use the shared Python entities internally. The execution machine needs lbctl and an approved local program.
+
+## Control channel
+
+Use a single WebSocket on the existing Core origin at `/api/v1/runtimes/ws`. The daemon authenticates with a Workspace bearer API key that has `runtime.operate`. An optional `X-Workspace-Id` must match. Cookies do not register a machine. The first message lists the node and supported harness IDs.
+
+```json
+{"type":"runtime.hello","version":1,"runtime_id":"desk","harnesses":["opencode"]}
+```
+
+Core replies with `runtime.ready` and version 1. Only the intersection of the deployment catalog and the connected peer appears in the Runner selector. The lookup includes instance, Workspace and placement generation. It is independent of the installation list and retains no offline fallback. A second peer cannot replace a live registration. The daemon sends `runtime.ping` and Core responds with `runtime.pong`. Use a gateway that supports WebSocket upgrades and routes both control and run requests to the active Workspace instance.
+
+A `run.start` frame carries the ID, short-lived bearer, expiry, harness spec, authorized resource descriptions, opaque session ID, selected MCP servers, prompt and attachment descriptors. No file bytes travel in the control frames. The peer streams `run.event` messages and sends one terminal result. Core constructs assistant messages and progress from the accepted fields. Arbitrary actions, replacement execution contexts and peer-supplied file handles are excluded. The gateway bounds frames, buffered results and run lifetime. A disconnected peer loses access to all its outstanding runs. There is no transparent replay.
+
+The gateway forwards `run.cancel`. For steering, Core claims a persisted queue item, supplies a delivery ID, and expects `run.steer.ack` after the additional ACP turn. An unfinished delivery remains subject to Host recovery. The CLI keeps ACP session checkpoints on the execution machine. Session identity includes the originating Core, Workspace, processor, Runner, conversation and actor. Local execution is subject to the operating-system permissions of the daemon user. Use a dedicated account for untrusted conversations.
+
+## Trust and deployment
+
+The catalog includes Codex, Claude Code, OpenCode, Gemini and Kimi launch descriptions. To supply an additional static declaration, set `LANGBOT_HARNESS_DIR` to an administrator-managed directory and install one JSON file per ID. For example, `example.json` can contain the following declaration.
+
+```json
+{"id":"example","protocol":"acp-v1","command":"example-acp","args":[]}
+```
+
+A deployment may add a `signature` with `key_id` and Base64 `value`. Ed25519 verification uses an execution-machine public key and compact UTF-8 JSON of the four fields in the order above. Only the execution machine maps a command to an executable. An unsigned spec needs explicit local approval of that exact digest. A bad signature cannot downgrade to the local digest path. Neither Core nor the conversation controls the local root, system environment or executable path. No publisher keys or production signatures ship in this implementation.
+
+## Run operations
+
+The daemon supplies the child with the run credential and a short usage guide. The child uses `lbctl run` and POST requests under `/api/v1/runtimes/runs/{run_id}/{operation}`. The HTTP controller verifies the live connection and token, then repeats the authorization check after reading the bounded request. ExecutionAPI uses the same live Host session for all operations.
+
+| Operations | Authority and effect |
+| --- | --- |
+| `resources.list`, `knowledge.list`, `skill.list` | Project the frozen run resources without provider settings. |
+| `input.read` | Only the run's registered references. Read by offset and length. The HTTP binary response reports the total size in `X-File-Size`. |
+| `output.upload`, `reply.files` | Reuse the existing output registry, upload IDs, quota and explicit delivery checks. Chat queues accepted handles for the completed message. An Agent needs the event reply grant. |
+| `history.list` | Read only the original Workspace, bot, conversation and thread. |
+| `knowledge.search`, `knowledge.read`, `knowledge.edit` | Require a granted knowledge base. Editing also uses the existing document tool and its live version and permission checks. |
+| `tool.call`, `workspace.call` | Resolve the original tool source or invoke the selected operation through a processor context. Platform tools retain their event targeting. |
+| `interaction.request` | Request a decision from the triggering actor. A missing or expired response does not approve the operation. |
+| `skill.read` | Pin the revision in the run ledger and verify the immutable manifest before creating a per-run local projection. |
+
+An MCP launch command can only come from local policy. Explicit remote HTTP/SSE configuration is visible to the selected machine. Do not place management credentials in the prompt or MCP descriptors. Running a tool can still invoke a server-side plugin if the Workspace granted it.
+
+## Verification
+
+Build the paired CLI on Linux. Set `LANGBOT_TEST_LBCTL` to its absolute path. Run the following tests from the Core checkout.
+
+```sh
+uv run --no-sync pytest tests/unit_tests/agent/test_runtime_operations.py tests/integration/api/test_runtime_gateway.py
+uv run --no-sync pytest tests/e2e/test_lbctl_runtime.py
+```
+
+The cross-repository test starts a loopback Core with the Plugin Runtime and Box disabled, a real lbctl process and a deterministic ACP peer. Test signatures come from an ephemeral key. The test covers the local transport contract. Validate each installed vendor adapter and the deployment gateway separately before migrating an existing Runner. Keep existing Python Runner installations available during rollout.
