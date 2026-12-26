@@ -38,8 +38,11 @@ async def test_native_stream_receives_one_terminal_snapshot(platform, tool_calls
                 text='hi',
             ),
         )
-        adapter.bot = SimpleNamespace(send_message_draft=AsyncMock(), send_message=AsyncMock())
-        adapter.msg_stream_id['response'] = ('private', 1, False)
+        adapter.bot = SimpleNamespace(
+            send_message=AsyncMock(return_value=SimpleNamespace(message_id=901)),
+            edit_message_text=AsyncMock(),
+        )
+        await adapter.create_message_card('response', source)
     elif platform == 'discord':
         adapter._stream_buffer['response'] = {
             'channel': SimpleNamespace(send=AsyncMock(return_value=SimpleNamespace(content='hello', edit=AsyncMock()))),
@@ -79,7 +82,8 @@ async def test_native_stream_receives_one_terminal_snapshot(platform, tool_calls
         adapter.bot.send_card_message.assert_awaited_once_with('card', 'id', 'hello', True)
         assert not adapter.card_instance_id_dict
     elif platform == 'telegram':
-        adapter.bot.send_message.assert_awaited_once()
+        adapter.bot.send_message.assert_awaited_once_with(chat_id=1, text='Thinking...')
+        adapter.bot.edit_message_text.assert_awaited_once_with(chat_id=1, message_id=901, text='hello')
         assert not adapter.msg_stream_id
     elif platform == 'discord':
         channel.send.assert_awaited_once_with('hello')

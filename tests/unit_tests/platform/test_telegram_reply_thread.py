@@ -2,7 +2,7 @@
 
 import base64
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, call
 
 import pytest
 import telegram
@@ -22,6 +22,7 @@ CHANNEL = {'id': -100789, 'type': 'channel', 'title': 'Announcements'}
 def adapter(request):
     bot = SimpleNamespace(
         send_message=AsyncMock(return_value=SimpleNamespace(message_id=901)),
+        edit_message_text=AsyncMock(),
         send_photo=AsyncMock(return_value=SimpleNamespace(message_id=902)),
         send_document=AsyncMock(return_value=SimpleNamespace(message_id=903)),
     )
@@ -89,15 +90,22 @@ async def test_direct_channel_comment_keeps_thread_on_every_send_path(adapter, r
         assert send.await_args.kwargs['message_thread_id'] == 7
         assert 'reply_to_message_id' not in send.await_args.kwargs
 
-    await adapter.create_message_card('card', event)
-    adapter.msg_stream_id['stream'] = ('group', None, False)
-    chunk = SimpleNamespace(resp_message_id='stream', msg_sequence=1, tool_calls=None)
-    await adapter.reply_message_chunk(
-        event, chunk, platform_message.MessageChain([platform_message.Plain(text='text')])
+    adapter.bot.send_message.return_value = SimpleNamespace(message_id=904)
+    await adapter.create_message_card('stream', event)
+    for seq, text in enumerate(['first', 'partial', 'answer'], start=1):
+        chunk = SimpleNamespace(resp_message_id='stream', msg_sequence=seq, tool_calls=None)
+        chain = platform_message.MessageChain([platform_message.Plain(text=text)])
+        await adapter.reply_message_chunk(event, chunk, chain, is_final=seq == 3)
+
+    _, card = adapter.bot.send_message.await_args_list
+    assert card == call(chat_id=GROUP['id'], text='Thinking...', message_thread_id=7), (
+        'stream placeholder changed the channel thread'
     )
-    _, card, stream = adapter.bot.send_message.await_args_list
-    assert card.kwargs['text'] == 'Thinking...'
-    assert card.kwargs['message_thread_id'] == stream.kwargs['message_thread_id'] == 7
+    assert adapter.bot.edit_message_text.await_args_list == [
+        call(chat_id=GROUP['id'], message_id=904, text='first'),
+        call(chat_id=GROUP['id'], message_id=904, text='answer'),
+    ], 'expected only the first and final edits on the placeholder'
+    assert 'stream' not in adapter.msg_stream_id
 
     if isinstance(adapter, TelegramAdapter):
         query = SimpleNamespace(message=update.message, from_user=update.message.from_user)
@@ -112,12 +120,13 @@ async def test_reply_without_visible_channel_post_stays_on_group(adapter, sender
     event = await _received(adapter, _update(reply_to_message=parent))
     assert adapter.get_launcher_id(event) is None
 
-    adapter.msg_stream_id['stream'] = ('group', None, False)
+    await adapter.create_message_card('stream', event)
     chunk = SimpleNamespace(resp_message_id='stream', msg_sequence=1, tool_calls=None)
     text = platform_message.MessageChain([platform_message.Plain(text='answer')])
     await adapter.reply_message_chunk(event, chunk, text, is_final=True)
-    adapter.bot.send_message.assert_awaited_once()
-    assert 'message_thread_id' not in adapter.bot.send_message.await_args.kwargs
+    adapter.bot.send_message.assert_awaited_once_with(chat_id=GROUP['id'], text='Thinking...')
+    adapter.bot.edit_message_text.assert_awaited_once_with(chat_id=GROUP['id'], message_id=901, text='answer')
+    assert 'stream' not in adapter.msg_stream_id
 
 
 @pytest.mark.asyncio

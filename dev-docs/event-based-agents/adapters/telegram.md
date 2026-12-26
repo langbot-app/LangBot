@@ -25,6 +25,12 @@ The adapter is registered as `telegram-omni`.
 | `markdown_card` | No | `true` | Whether to render Markdown card style replies. |
 | `enable-stream-reply` | Yes | `false` | Whether to use Telegram streaming reply mode. |
 
+## Streaming replies
+
+With `enable-stream-reply` enabled, private chats and groups use the same lifecycle. The adapter sends one `Thinking...` message in the destination thread and tracks its Telegram message ID only after the send succeeds. Subsequent updates edit that message. The adapter ignores chunks without an active reply and clears its stream state on shutdown.
+
+Start streaming tests with `create_message_card` so they exercise the same path as the runner. See `test_native_stream_completion.py` and `test_telegram_reply_thread.py` for checks on the destination thread, edit target and send count.
+
 ## Events
 
 Telegram declares these EBA events:
