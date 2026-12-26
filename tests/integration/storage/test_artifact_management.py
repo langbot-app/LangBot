@@ -210,13 +210,15 @@ async def test_debug_input_binding_protects_live_run_without_sharing_to_other_ru
     await _end_run(case, producer)
     await case.a.app.artifact_service.bind_run_inputs(case.context, consumer, [asset['id']])
     with pytest.raises(FileNotFoundError):
-        await case.b.app.artifact_service.read_bound_run_input(other, asset['id'])
+        await case.b.app.artifact_service.read_bound_run_inputs(other, [asset['id']])
     await case.b.app.artifact_service.release(case.context, asset['id'])
     with pytest.raises(ArtifactError) as failure:
         await case.a.app.artifact_service.delete(case.context, asset['id'])
     assert failure.value.error_code == 'artifact_in_use'
     await _expire(case.b, case.context, asset['id'])
-    assert (await case.b.app.artifact_service.read_bound_run_input(consumer, asset['id']))['content'] == _BODY
+    assert (await case.b.app.artifact_service.read_bound_run_inputs(consumer, [asset['id']]))[asset['id']][
+        'content'
+    ] == _BODY
     assert await case.b.app.artifact_service.collect_expired(_system(case)) == 0
     await case.a.app.artifact_service.release_run_inputs(consumer)
     assert await case.b.app.artifact_service.collect_expired(_system(case)) == 1
@@ -238,7 +240,7 @@ async def test_crashed_input_consumer_does_not_leave_a_permanent_pin(artifact_re
             )
         )
     with pytest.raises(FileNotFoundError):
-        await case.b.app.artifact_service.read_bound_run_input(consumer, asset['id'])
+        await case.b.app.artifact_service.read_bound_run_inputs(consumer, [asset['id']])
     assert await case.b.app.artifact_service.collect_expired(_system(case)) == 1
 
 
@@ -292,8 +294,13 @@ async def test_late_upload_and_publication_cannot_outlive_run_lease(artifact_rep
 
     async def lease_expires_after_batch_lock(*args, **kwargs):
         result = await rows_fn(*args, **kwargs)
-        if kwargs.get('run_read') and kwargs.get('lock') and ids[-1] in result:
-            monkeypatch.setattr(artifact_module, '_now', lambda: late)
+        # Observe the actual locked output set, independent of internal read-mode flags.
+        assert kwargs.get('lock') and set(result) == set(ids)
+        assert all(
+            row['owner_type'] == 'run_output' and row['owner_id'] == run.trigger_principal.run_id
+            for row in result.values()
+        )
+        monkeypatch.setattr(artifact_module, '_now', lambda: late)
         return result
 
     monkeypatch.setattr(service, '_rows', lease_expires_after_batch_lock)

@@ -45,6 +45,9 @@ class ContextAPICapabilities(pydantic.BaseModel):
     input_attachments: bool = False
     """Whether input attachment bytes can be read by ref with read_input_attachment."""
 
+    input_attachment_batches: bool = False
+    """Whether a single read can request several authorized input refs in order."""
+
     input_attachment_chunks: bool = False
     """Whether attachments can be read in chunks, including files too large for one read."""
 

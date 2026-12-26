@@ -12,7 +12,7 @@ import pytest
 import langbot_plugin.api.entities.builtin.resource.tool as resource_tool
 
 from langbot.pkg.box.binding import BoxRunContext, run_context
-from tests.utils.box import make_binding
+from tests.utils.box import bind_run, make_binding
 from langbot.pkg.provider.tools.loaders.native import NativeToolLoader
 from langbot_plugin.box import file_operations
 from langbot_plugin.box.file_rpc import operation_result
@@ -250,7 +250,7 @@ async def test_native_tool_loader_rechecks_admission_at_the_final_invoke_boundar
         query_uuid=None,
     )
 
-    run_context(query).binding = make_binding('run', 'box', {}, 'run')
+    bind_run(run_context(query), make_binding('run', 'box', {}, 'run'))
     with pytest.raises(RuntimeError, match='entitlement expired'):
         await loader.invoke_tool('read', {'path': '/workspace/private.txt'}, query)
 
@@ -297,7 +297,7 @@ def _make_query() -> SimpleNamespace:
         bot_uuid=None,
         pipeline_uuid=None,
         variables={},
-        _box_run=BoxRunContext(binding=make_binding('run', 'box', {}, 'run')),
+        _box_run=bind_run(BoxRunContext(), make_binding('run', 'box', {}, 'run')),
     )
 
 

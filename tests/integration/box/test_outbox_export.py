@@ -10,8 +10,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from langbot.pkg.box.binding import run_context
-from langbot.pkg.box.runner import RunnerBoxService, binding_for, exported_message
+from langbot.pkg.agent.runner.output_files import exported_message
+from langbot.pkg.box.binding import binding_for
+from langbot.pkg.box.runner import RunnerBoxService
 from langbot_plugin.api.entities.builtin.platform.message import File, MessageChain
 from tests.utils.box import BOX_CONTEXT as _CONTEXT, docker_box, make_app, make_query
 from tests.utils.artifact_store import seed_run, _artifact_store  # noqa: F401 -- fixture
@@ -26,15 +27,14 @@ async def test_root_owned_output_exports_from_reused_box_without_cross_run_leaks
     await artifact_store(app, _CONTEXT)
     async with docker_box(app, tmp_path / 'runtime-data') as box:
         api = RunnerBoxService(box)
-        box._read_selected_files_network = AsyncMock(wraps=box._read_selected_files_network)
+        box._transfers.file_metadata = AsyncMock(wraps=box._transfers.file_metadata)
         first_box = await api.acquire(_CONTEXT, {'reuse_key': 'export-regression'})
         previous_file_id = None
         for index in range(2):
             acquired = await api.acquire(_CONTEXT, {'reuse_key': 'export-regression'})
             assert acquired['id'] == first_box['id']
-            query = make_query(index)
+            query = make_query(index, bound=False)
             object.__setattr__(query, '_execution_context', _CONTEXT)
-            run_context(query).binding = None
             await api.bind(_CONTEXT, query, f'export-run-{index}', acquired['id'])
             await seed_run(app, _CONTEXT, f'export-run-{index}')
             payload = f'exact input for run {index}'.encode()
@@ -82,4 +82,4 @@ async def test_root_owned_output_exports_from_reused_box_without_cross_run_leaks
             assert remaining['ok'], remaining
             assert remaining['stdout'].strip() == ''
             assert len(await api.sessions(_CONTEXT)) == 1
-        assert box._read_selected_files_network.await_count == 2
+        assert box._transfers.file_metadata.await_count == 2

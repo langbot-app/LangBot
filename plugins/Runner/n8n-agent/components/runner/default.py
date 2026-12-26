@@ -350,13 +350,16 @@ class DefaultRunner(Runner):
 
         try:
             if config["input_files_enabled"] and iter_remote_inputs is not None:
+                # This Webhook consumes all requested files before sending a single payload.
+                caps = getattr(getattr(ctx, "context", None), "available_apis", None)
+                options = {"batch": True} if getattr(caps, "input_attachment_batches", False) else {}
                 binary = {
                     item.ref: {
                         "data": base64.b64encode(item.content).decode("ascii"),
                         "fileName": item.name,
                         "mimeType": item.mime_type,
                     }
-                    async for item in iter_remote_inputs(ctx)
+                    async for item in iter_remote_inputs(ctx, **options)
                 }
                 if binary:
                     if "binary" in payload:

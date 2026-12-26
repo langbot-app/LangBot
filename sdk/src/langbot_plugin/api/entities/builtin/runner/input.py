@@ -8,6 +8,21 @@ from langbot_plugin.api.entities.builtin.runner.interaction import InteractionSu
 from langbot_plugin.api.entities.builtin.provider.message import ContentElement
 
 
+MAX_INPUT_BATCH_FILES = 20
+MAX_INPUT_BATCH_BYTES = 4 * 1024 * 1024
+
+
+def valid_input_batch(refs, fields=()) -> bool:
+    """Check one whole-file selection at either end of the existing read action."""
+    return (
+        isinstance(refs, list)
+        and 1 <= len(refs) <= MAX_INPUT_BATCH_FILES
+        and not any(key in fields for key in ("ref", "offset", "length"))
+        and all(isinstance(ref, str) and ref.strip() for ref in refs)
+        and len(set(refs)) == len(refs)
+    )
+
+
 class InputAttachment(pydantic.BaseModel):
     """Metadata for a current-event attachment.
 

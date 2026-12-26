@@ -452,7 +452,7 @@ class WebSocketChatRouterGroup(group.RouterGroup):
                         async with dashboard_document_uploads(
                             self.ap, request_context, data.get('message', [])
                         ) as documents:
-                            options = {'document_uploads': documents} if documents else {}
+                            options = {'document_uploads': documents} if documents is not None else {}
                             await websocket_adapter.handle_websocket_message(connection, data, **options)
                     elif message_type == 'disconnect':
                         break

@@ -430,10 +430,10 @@ async def test_run_closes_or_query_is_rebound_during_execution(tmp_path, stage):
         if stage == 'prepare':
             run_context(query).close()
         if stage == 'outputs':
-            binding.outputs.closed = True
+            run_context(query).outputs.closed = True
 
     async def prepare(*args, **kwargs):
-        binding.closing = True
+        run_context(query).close()
 
     async def execute(spec, *, action_context):
         if stage == 'artifact' and client.execute.await_count == 1:

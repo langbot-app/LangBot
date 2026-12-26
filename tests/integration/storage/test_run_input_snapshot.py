@@ -9,6 +9,7 @@ import uuid
 import pytest
 from langbot_plugin.api.entities.builtin.platform.message import File, MessageChain
 
+from langbot.pkg.box.binding import run_context
 from langbot.pkg.agent.runner import input_media, input_spool
 from tests.integration.storage.test_artifact_run_inputs import _run_context
 from tests.integration.storage.test_input_artifact_actions import (
@@ -52,7 +53,7 @@ async def actions(input_actions):  # noqa: F811
     try:
         yield x
     finally:
-        input_spool.release(x.query)
+        run_context(x.query).inputs.close()
         await x.registry.unregister(x.run_id)
 
 
@@ -156,13 +157,13 @@ async def test_bound_asset_rechecks_authorization_without_platform_fallback(acti
     x.query._input_artifact_ids = frozenset({ref})
     request = {**x.arguments, 'ref': ref, 'offset': 0, 'length': 1}
     cached = []
-    original = app.artifact_service.read_bound_run_input
+    original = app.artifact_service.read_bound_run_inputs
 
     async def read(*args, **kwargs):
-        cached.append(kwargs.get('cached_content'))
+        cached.append(kwargs['cached'].get(ref))
         return await original(*args, **kwargs)
 
-    monkeypatch.setattr(app.artifact_service, 'read_bound_run_input', read)
+    monkeypatch.setattr(app.artifact_service, 'read_bound_run_inputs', read)
     # Bound uploads are returned as a single complete chunk, unlike platform streams.
     assert await _read(x, 'chunk', ref=ref, length=1) == _BODY
     assert await _read(x, 'render', ref=ref) == _BODY

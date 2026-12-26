@@ -419,7 +419,6 @@ class ActionRPCBoxClient(BoxRuntimeClient):
         *,
         action_context: ActionContext,
     ) -> BoxFileOperationResult:
-        payload = encode_request(spec, request)
         if isinstance(request, Batch) and CAP_FILE_BATCH not in self.capabilities:
             # Select legacy EXEC before dispatch only. Never replay a failed
             # batch against an older protocol or a replacement generation.
@@ -429,6 +428,7 @@ class ActionRPCBoxClient(BoxRuntimeClient):
             if result.session_id != spec.session_id:
                 raise BoxExecutionOutcomeUnknownError("Wrong Box file batch session")
             return operation_result(request, result)
+        payload = encode_request(spec, request)
         if CAP_FILE_OPERATION not in self.capabilities:
             raise BoxRuntimeCompatibilityError("Typed file operations are unavailable")
         data = await self._call(

@@ -5,12 +5,15 @@ from dataclasses import replace
 from unittest.mock import AsyncMock
 
 import pytest
+from langbot_plugin.api.entities.builtin.platform import events
 
 from langbot.pkg.api.authz import PermissionDeniedError, WorkspaceRequiredError, permissions_for_role
 from langbot.pkg.api.context import PrincipalContext, PrincipalType, RequestContext, WorkspaceContext
 from langbot.pkg.api.http.controller.groups.files import dashboard_document_uploads
 from langbot.pkg.entity.persistence.artifact import Artifact, ArtifactReference
 from langbot.pkg.entity.persistence.skill import SkillVersion
+from langbot.pkg.platform.adapters.websocket.adapter import WebSocketAdapter
+from langbot.pkg.platform.sources.websocket_manager import WebSocketConnection
 from langbot.pkg.storage.artifacts import ArtifactService
 from langbot.pkg.storage.providers import localstorage
 from tests.unit_tests.storage.test_content_store import WORKSPACE, storage as content_storage
@@ -46,14 +49,18 @@ async def upload(ap, key, body):
     return result['file_key']
 
 
-@pytest.mark.parametrize('persistent', [False, True], ids=['local', 'alias'])
-async def test_mixed_batch_consumes_distinct_uploads_only_after_acceptance(app, persistent, monkeypatch):
-    storage = app.storage_mgr
+async def configure_storage(app, persistent):
     if persistent:
         app.instance_config.data['storage']['use'] = 'persistent'
         async with app.persistence_mgr.get_db_engine().begin() as conn:
             for table in (SkillVersion.__table__, Artifact.__table__, ArtifactReference.__table__):
                 await conn.run_sync(table.create)
+
+
+@pytest.mark.parametrize('persistent', [False, True], ids=['local', 'alias'])
+async def test_mixed_batch_consumes_distinct_uploads_only_after_acceptance(app, persistent, monkeypatch):
+    storage = app.storage_mgr
+    await configure_storage(app, persistent)
 
     document = await upload(app, 'brief.txt', b'hello')
     voice = await upload(app, 'recording', b'\x00\xff')
@@ -79,7 +86,7 @@ async def test_mixed_batch_consumes_distinct_uploads_only_after_acceptance(app, 
 
     async with dashboard_document_uploads(app, CONTEXT, chain) as documents:
         if persistent:
-            assert documents[0] is documents[2]
+            assert documents.uploads[0] is documents.uploads[2]
             assert not chain[0].get('base64') and not chain[2].get('base64')
             assert chain[2]['name'] == 'brief.txt'
         else:
@@ -126,3 +133,60 @@ async def test_rejected_batch_preserves_upload_for_retry(app, fault):
             raise asyncio.CancelledError
     await storage.content_store.shutdown()
     assert await storage.load_scoped_object_key(CONTEXT, key, expected_owner_type='upload_document') == b'keep'
+
+
+@pytest.mark.parametrize('persistent', [False, True], ids=['local', 'alias'])
+@pytest.mark.parametrize('kind', ['File', 'Voice'])
+@pytest.mark.parametrize('fault', ['missing', 'full', 'rollback'])
+async def test_document_needs_listener_and_committed_consumption(app, persistent, kind, fault, monkeypatch):
+    await configure_storage(app, persistent)
+    linked = persistent and kind == 'File'
+    key = await upload(app, 'brief.txt', b'hello')
+    adapter = WebSocketAdapter.model_construct(ap=app, logger=AsyncMock())
+    connection = WebSocketConnection(
+        instance_uuid=CONTEXT.instance_uuid,
+        workspace_uuid=WORKSPACE,
+        placement_generation=1,
+        pipeline_uuid='documents',
+        session_type='person',
+        websocket=None,
+    )
+    listener = AsyncMock()
+    if fault != 'missing':
+        adapter.listeners[events.FriendMessage] = listener
+    if fault == 'full':
+        adapter.inbound_listener_tasks.update(asyncio.get_running_loop().create_future() for _ in range(100))
+
+    async def dispatch():
+        chain = [{'type': kind, 'path': key}]
+        async with dashboard_document_uploads(app, CONTEXT, chain) as documents:
+            options = {'document_uploads': documents} if documents is not None else {}
+            await adapter.handle_websocket_message(connection, {'message': chain}, **options)
+            await asyncio.sleep(0)
+            listener.assert_not_awaited()
+
+    with monkeypatch.context() as patch:
+        if fault == 'rollback':
+            consume = 'handoff_document_uploads' if linked else 'consume_document_upload'
+            patch.setattr(app.artifact_service, consume, AsyncMock(side_effect=RuntimeError('rollback')))
+        with pytest.raises(RuntimeError, match='rollback' if fault == 'rollback' else 'listener'):
+            await dispatch()
+    if fault == 'full':
+        for pending in adapter.inbound_listener_tasks:
+            pending.cancel()
+    await asyncio.gather(*tuple(adapter.inbound_listener_tasks), return_exceptions=True)
+    listener.assert_not_awaited()
+    assert not adapter.get_websocket_messages('documents', 'person')
+    assert await app.storage_mgr.load_scoped_object_key(CONTEXT, key, expected_owner_type='upload_document') == b'hello'
+    adapter.listeners[events.FriendMessage] = listener
+    await dispatch()
+    await asyncio.gather(*tuple(adapter.inbound_listener_tasks))
+    listener.assert_awaited_once()
+    part = listener.await_args.args[0].message_chain[1]
+    if linked:
+        assert not part.base64 and part._dashboard_upload.name == 'brief.txt'
+    else:
+        assert part.base64.endswith('aGVsbG8=')
+    assert len(adapter.get_websocket_messages('documents', 'person')) == 1
+    await app.storage_mgr.content_store.shutdown()
+    assert not await app.storage_mgr.exists_scoped_object_key(CONTEXT, key, expected_owner_type='upload_document')

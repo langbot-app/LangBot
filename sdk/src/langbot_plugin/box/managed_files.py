@@ -43,12 +43,25 @@ class ManagedFiles:
             raise BoxAdmissionError("managed_workspace_invalid_mount")
         return path
 
-    def _reap(self, db, owners, ttl):
-        for row in db.execute(
-            "SELECT * FROM leases WHERE deleting OR used <= ?", (self.clock() - ttl,)
-        ).fetchall():
-            if row["owner"] in owners:
-                continue
+    @staticmethod
+    def _update_slots(db, statement, slots):
+        if slots:
+            with db:
+                db.execute(statement % ",".join("?" for _ in slots), slots)
+
+    def _remove_idle(self, db, rows):
+        """Fence the whole selection before touching disk, including TTL cleanup.
+
+        Called under the pool lock. A failed removal or interrupted sweep retains
+        its reservation until the reaper confirms that the directory is gone.
+        """
+        self._update_slots(
+            db,
+            "UPDATE leases SET deleting=1 WHERE slot IN (%s)",
+            [row["slot"] for row in rows if not row["deleting"]],
+        )
+        removed = []
+        for row in rows:
             path = self._slot(row["slot"]) / row["directory"]
             try:
                 shutil.rmtree(path)
@@ -57,42 +70,45 @@ class ManagedFiles:
                     continue
             except OSError:
                 continue
-            db.execute("DELETE FROM leases WHERE slot=?", (row["slot"],))
-            db.commit()
-
-    def _free_slot(self, db, node_mb):
-        occupied = {item[0] for item in db.execute("SELECT slot FROM leases")}
-        return next(
-            (index for index in range(node_mb // QUOTA_MB) if index not in occupied),
-            None,
+            removed.append(row["slot"])
+        self._update_slots(
+            db, "DELETE FROM leases WHERE deleting AND slot IN (%s)", removed
         )
+        return removed
 
-    def _evict(self, db, owners, scope=None):
-        # Retention is best effort: when the pool or a workspace is full, the
-        # least recently used idle lease gives way instead of failing compute.
-        query = "SELECT * FROM leases WHERE NOT deleting"
-        args = ()
-        if scope is not None:
-            query += " AND scope=?"
-            args = (scope,)
-        for row in db.execute(query + " ORDER BY used", args).fetchall():
-            if row["owner"] in owners:
+    def _reap(self, db, owners, ttl):
+        rows = db.execute(
+            "SELECT * FROM leases WHERE deleting OR used <= ?", (self.clock() - ttl,)
+        )
+        self._remove_idle(db, [row for row in rows if row["owner"] not in owners])
+
+    def _allocate_slot(self, db, owners, scope, workspace_mb, node_mb):
+        # One reservation scan covers both limits. Never evict for a new
+        # allocation if a reduced limit cannot be met by replacing one slot.
+        occupied = dict(db.execute("SELECT slot,scope FROM leases"))
+        slots = node_mb // QUOTA_MB
+        reserved = sum(value == scope for value in occupied.values())
+        quota = workspace_mb // QUOTA_MB
+        if reserved > quota:
+            raise BoxAdmissionError("managed_workspace_disk_quota")
+        if len(occupied) > slots:
+            raise BoxAdmissionError("managed_node_disk_quota")
+        free = next((n for n in range(slots) if n not in occupied), None)
+        if reserved < quota and len(occupied) < slots:
+            return free
+        # At a workspace limit only that scope may give up an idle lease.
+        rows = db.execute("SELECT * FROM leases WHERE NOT deleting ORDER BY used,slot")
+        for row in rows:
+            if row["owner"] in owners or (reserved == quota and row["scope"] != scope):
                 continue
-            path = self._slot(row["slot"]) / row["directory"]
-            db.execute("UPDATE leases SET deleting=1 WHERE slot=?", (row["slot"],))
-            db.commit()
-            try:
-                shutil.rmtree(path)
-            except FileNotFoundError:
-                if path.exists():
-                    return False
-            except OSError:
-                # Keep the fenced reservation; the reaper retries the removal.
-                return False
-            db.execute("DELETE FROM leases WHERE slot=?", (row["slot"],))
-            db.commit()
-            return True
-        return False
+            if not self._remove_idle(db, [row]):
+                break
+            return row["slot"] if row["slot"] < slots else free
+        raise BoxAdmissionError(
+            "managed_workspace_disk_quota"
+            if reserved == quota
+            else "managed_node_disk_quota"
+        )
 
     def reap(self, ttl):
         with self.lock, closing(self._connect()) as db:
@@ -120,18 +136,7 @@ class ManagedFiles:
                     (owner, self.clock(), slot),
                 )
             else:
-                reserved = db.execute(
-                    "SELECT COUNT(*) FROM leases WHERE scope=?", (scope,)
-                ).fetchone()[0]
-                if (reserved + 1) * QUOTA_MB > workspace_mb and not self._evict(
-                    db, owners, scope
-                ):
-                    raise BoxAdmissionError("managed_workspace_disk_quota")
-                slot = self._free_slot(db, node_mb)
-                if slot is None and self._evict(db, owners):
-                    slot = self._free_slot(db, node_mb)
-                if slot is None:
-                    raise BoxAdmissionError("managed_node_disk_quota")
+                slot = self._allocate_slot(db, owners, scope, workspace_mb, node_mb)
                 root = self._slot(slot)
                 if any(child.name != "lost+found" for child in root.iterdir()):
                     raise BoxSessionConflictError("managed_workspace_unclaimed_files")

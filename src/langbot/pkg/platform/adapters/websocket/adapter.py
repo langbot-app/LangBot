@@ -6,6 +6,7 @@ import uuid
 
 from langbot_plugin.api.entities.builtin.platform import entities, events, message
 from ....core import entities as core_entities
+from .media import inline_upload
 from ...sources.websocket_adapter import (
     WebSocketAdapter as WebSocketTransport,
     WebSocketMessage,
@@ -16,6 +17,33 @@ from ...sources.websocket_manager import ws_connection_manager
 
 
 class WebSocketAdapter(WebSocketTransport):
+    async def _process_image_components(
+        self,
+        connection,
+        message_chain_obj: list,
+    ):
+        """Resolve legacy upload_image keys. Keep image references for history."""
+        attachments = {}
+        for part in message_chain_obj:
+            if part.get('path') and part.get('type') in ('Image', 'Voice', 'File'):
+                attachments.setdefault(part['path'], []).append(part)
+        if not attachments:
+            return
+        storage = self.ap.storage_mgr
+        context = connection.execution_context
+        prefix = storage.scoped_prefix(context, owner_type='upload_image')
+        for key, parts in attachments.items():
+            if not key.startswith(prefix) or not storage.is_scoped_object_key(key, expected_owner_type='upload_image'):
+                await self.logger.warning('Rejected attachment outside the WebSocket connection scope')
+                raise ValueError('Attachment key does not belong to this WebSocket connection')
+            try:
+                await inline_upload(storage, context, key, parts, owner_type='upload_image')
+                if all(part['type'] != 'Image' for part in parts):
+                    await storage.delete_scoped_object_key(context, key, expected_owner_type='upload_image')
+            except Exception:
+                await self.logger.error('Failed to load a WebSocket attachment')
+                raise
+
     async def handle_websocket_message(self, connection, message_data, owner_bot=None, *, document_uploads=None):
         pipeline_uuid = connection.pipeline_uuid
         session_type = connection.session_type
@@ -32,17 +60,11 @@ class WebSocketAdapter(WebSocketTransport):
 
         message_chain = message.MessageChain.model_validate(message_chain_obj)
 
-        if document_uploads:
+        if document_uploads is not None:
             if len(message_chain) != len(message_chain_obj):
                 raise ValueError('Invalid dashboard message')
-            for index, upload in document_uploads.items():
-                scope = upload.context
-                if (connection.instance_uuid, connection.workspace_uuid, connection.placement_generation) != (
-                    scope.instance_uuid,
-                    scope.workspace_uuid,
-                    scope.placement_generation,
-                ):
-                    raise PermissionError('Dashboard document execution scope changed')
+            for index, upload in document_uploads.uploads.items():
+                upload.require_scope(connection)
                 component = message_chain[index]
                 if not isinstance(component, message.File):
                     raise ValueError('Invalid dashboard document')
@@ -109,25 +131,24 @@ class WebSocketAdapter(WebSocketTransport):
 
         target = owner_bot.adapter if owner_bot else self
         listener = (target.listeners or self.listeners).get(type(event))
-        if not document_uploads:
+        if document_uploads is None:
             await record_message()
         if owner_bot:
             target.set_ws_adapter(self)
-        if listener is None:
-            if document_uploads:
-                raise RuntimeError('No WebSocket inbound listener')
-            return
         listener_tasks = self.inbound_listener_tasks
         listener_tasks.difference_update([task for task in listener_tasks if task.done()])
-        if len(listener_tasks) >= 100:
-            if document_uploads:
-                raise RuntimeError('WebSocket inbound listener capacity reached')
-            await self.logger.warning('WebSocket inbound listener capacity reached; dropping message')
+        if listener is None or len(listener_tasks) >= 100:
+            reason = (
+                'No WebSocket inbound listener' if listener is None else 'WebSocket inbound listener capacity reached'
+            )
+            if document_uploads is not None:
+                raise RuntimeError(reason)
+            if listener is not None:
+                await self.logger.warning(f'{reason}; dropping message')
             return
 
         async def run_listener():
-            # Only the winner of the alias transaction may publish history or invoke a listener.
-            if document_uploads:
+            if document_uploads is not None:
                 if not await asyncio.shield(document_uploads.accepted):
                     return
                 await record_message()

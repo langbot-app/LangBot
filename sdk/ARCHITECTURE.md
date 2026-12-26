@@ -520,8 +520,8 @@ Important modules:
 
 - `box/server.py`: CLI entrypoint, aiohttp WebSocket routes, `BoxServerHandler` action registration.
 - `box/runtime.py` coordinates execution, idle expiry, cleanup and the Runtime identity lock.
-- `box/session_registry.py` owns the live, creating, closing and failed-start indexes. Its synchronous transitions run under the registry lock. The per-ID operation lock serializes creation and deletion. Provider I/O runs outside the registry lock.
-- `box/session_acquisition.py` checks reuse, generation and placement, then acquires resources and publishes the resulting session.
+- `box/session_registry.py` defines the session record and owns the live, creating, closing and failed-start indexes. Its synchronous transitions run under the registry lock. The per-ID operation lock serializes creation and deletion. Provider I/O runs outside the registry lock.
+- `box/session_acquisition.py` checks effective mounts, reuse, generation and placement, then acquires resources and publishes the resulting session. Acquisition uses the injected Runtime for provider and capacity operations. It imports session state directly from the registry.
 - `box/execution.py` separates the immutable `EnvironmentSpec` used for reuse from each `ExecutionRequest`. EXEC keeps one command's environment out of backend startup. `BoxSpec` remains the wire format.
 - `box/capacity.py` reserves slots, compute units and managed-process starts. `box/runtime_admission.py` verifies Workspace grants and normalizes managed requests.
 - `box/turn_holds.py` tracks individual turns. `box/managed_e2b_lifecycle.py` coordinates pause and resume for both managed remote providers.
@@ -628,6 +628,11 @@ to 20 files, 10 MiB each and 50 MiB in total. Core can request smaller limits.
 The Runtime runs its own [guest worker](src/langbot_plugin/box/selected_files.py)
 under the normal execution lock, admission, quota and timeout policies. Backends
 still need Python 3 in the guest. The worker command has a 120 KiB limit.
+
+The batch ceilings live in [the public protocol](src/langbot_plugin/box/protocol.py).
+The POSIX worker hashes in 256 KiB chunks while writing a temporary snapshot
+or checking a source before deletion. The selected-file response contains a
+manifest. File bytes travel through the authenticated transfer channel.
 
 For a peer without the new capability, the SDK client selects the same worker
 over the existing generation-bound `EXEC` protocol before sending anything.
@@ -781,6 +786,16 @@ metered; compute still passes through unit admission and provider recovery.
 Retention is best effort: when the workspace or node reservation is full, the
 least recently used lease without a live writer is fenced and deleted to make
 room; a failed deletion keeps its reservation for the reaper.
+
+Both idle eviction and expiration fence their selected leases in the journal
+before removing directories. Successful removals release their reservations
+in a second transaction. Even if the operator later increases the TTL, a
+partially removed directory stays fenced. If a reduced limit is already
+exceeded, the pool rejects new allocations until reservations fall within the
+limit. Active and unconfirmed owners keep their existing slots. Cancelling
+the reaper waits for the current pool write to finish. Before releasing the
+Runtime identity, shutdown drains pending pool cleanup and fences later writes
+from the old Runtime. A session-only shutdown keeps the identity.
 
 ### Recovery and rollback
 

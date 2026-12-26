@@ -14,8 +14,7 @@ from quart.datastructures import FileStorage
 import yaml
 from langbot_plugin.api.entities.builtin.platform import events
 
-from langbot.pkg.agent.runner import input_spool
-from langbot.pkg.agent.runner.dashboard_inputs import bind_run_inputs
+from langbot.pkg.box.binding import run_context
 from langbot.pkg.api.http.controller.groups.pipelines.websocket_chat import WebSocketChatRouterGroup
 from langbot.pkg.core.app import Application
 from langbot.pkg.discover.engine import Component
@@ -81,14 +80,14 @@ async def test_http_upload_reaches_registered_adapter_and_runner(input_actions, 
         assert not turn.stream_enabled
         x.query.message_chain = event.message_chain
         run = await _start_run(case, x.run_id)
-        assert await bind_run_inputs(app, x.query, run)
+        assert await run_context(x.query).inputs.bind(app, x.query, run)
         try:
             assert [p['holder_type'] for p in await _pins(case, asset)] == ['run_input']
             result = await x.raw(x.arguments)
             assert result.code == 0 and base64.b64decode(result.data['content']) == BODY
             assert await _count(case) == 1
         finally:
-            input_spool.release(x.query)
+            run_context(x.query).inputs.close()
             await app.artifact_service.release_run_inputs(run)
             await _end_run(case, run)
         await socket.send_json(dict(type='message', stream=True, message=[dict(type='Plain', text='next')]))

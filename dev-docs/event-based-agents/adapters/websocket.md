@@ -3,8 +3,19 @@
 `adapters/websocket/` and `adapters/web_page_bot/` retain the saved `websocket`
 and `web_page_bot` IDs and reuse the frozen browser transport. Discovery selects
 these manifests, while the existing Core legacy-to-EBA bridge remains responsible
-for inbound event conversion. This is an outbound progress change, not a claim
-of complete EBA migration.
+for inbound event conversion. The registered WebSocket adapter owns inbound dispatch. It copies
+stream and reply routing per turn and keeps the session history and listener
+capacity shared. Every Dashboard File or Voice using an upload_document key
+requires an available listener and a successful consumption transaction before
+recording history or dispatching the event. Rejected messages can retry with
+the same key. Persistent files exchange their aliases for read leases. Trusted
+upload references stay on Host objects. Legacy inline media are read once
+per key for each message, and an image preview keeps its original key.
+
+The registered route is exercised by
+`tests/integration/storage/test_dashboard_registered_websocket.py`.
+The attachment and session isolation tests in `tests/unit_tests/platform/`
+also cover repeated keys and per-turn embed routing.
 
 The Host-only optional `reply_progress` hook emits:
 

@@ -9,7 +9,7 @@ import asyncio
 
 import quart.datastructures
 
-from .....utils.image import encode_base64
+from .....platform.adapters.websocket.media import inline_upload
 from .....storage.artifacts import ArtifactError, MAX_ARTIFACT_BYTES
 from ...authz import Permission, require_permission
 from ...context import RequestContext
@@ -46,11 +46,11 @@ def _storage_owner(context: RequestContext) -> str:
     return f'principal:{context.principal.principal_type.value}'
 
 
-class DashboardDocuments(dict):
-    """The scheduled listener may start only after the alias transaction commits."""
+class DashboardDocuments:
+    """Every consumed upload needs acceptance, even when all bytes are inline."""
 
     def __init__(self):
-        super().__init__()
+        self.uploads = {}
         self.accepted = asyncio.get_running_loop().create_future()
 
 
@@ -61,68 +61,65 @@ async def dashboard_document_uploads(ap, context: RequestContext, chain: list[di
     Leave images and legacy upload_image components to the WebSocket transport.
     The adapter copies the chain into browser history without inline bytes.
     """
-    owner = _storage_owner(context)
-    documents: dict[str, list[dict]] = {}
-    for part in chain:
+    documents = {}
+    for index, part in enumerate(chain):
         key = part.get('path')
-        if part.get('type') not in ('File', 'Voice') or not key:
-            continue
-        if not ap.storage_mgr.is_scoped_object_key(key, expected_owner_type='upload_document'):
-            continue
-        require_permission(context, Permission.RESOURCE_MANAGE)
-        ap.storage_mgr.require_scoped_object_key(
-            context, key, expected_owner_type='upload_document', expected_owner=owner
-        )
-        documents.setdefault(key, []).append(part)
+        if (
+            part.get('type') in ('File', 'Voice')
+            and key
+            and ap.storage_mgr.is_scoped_object_key(key, expected_owner_type='upload_document')
+        ):
+            documents.setdefault(key, []).append((index, part))
 
-    uploads = {}
-    if documents and ap.storage_mgr.persistent_content:
-        keys = [key for key, parts in documents.items() if any(part['type'] == 'File' for part in parts)]
-        if keys:
-            from .....agent.runner.dashboard_inputs import DashboardUpload
+    if not documents:
+        yield None
+        return
 
-            require_permission(context, Permission.RESOURCE_VIEW)
-            handoff = 'dashboard:' + uuid.uuid4().hex
-            for key, item in (await ap.artifact_service.document_uploads(context, keys)).items():
-                if item['size'] > min(ap.storage_mgr._object_read_limit(), MAX_ARTIFACT_BYTES):
-                    raise ArtifactError('artifact_too_large', 'Artifact exceeds the size limit.', 413)
-                uploads[key] = DashboardUpload(
-                    context, item['id'], item['name'], item['mime_type'], item['size'], item['digest'], handoff
-                )
+    require_permission(context, Permission.RESOURCE_MANAGE)
+    owner = _storage_owner(context)
+    storage = ap.storage_mgr
+    for key in documents:
+        storage.require_scoped_object_key(context, key, expected_owner_type='upload_document', expected_owner=owner)
 
     # Keep the trusted links out of the wire format, including browser history.
-    resolved = DashboardDocuments()
-    for index, part in enumerate(chain):
-        upload = uploads.get(part.get('path')) if part.get('type') == 'File' else None
-        if upload is not None:
-            resolved[index] = upload
-            part.clear()
-            part.update(type='File', name=upload.name, size=upload.size, path='')
+    admission = DashboardDocuments()
+    assets = {}
+    keys = [key for key, parts in documents.items() if any(part['type'] == 'File' for _, part in parts)]
+    if keys and storage.persistent_content:
+        from .....agent.runner.dashboard_inputs import DashboardUpload
+
+        require_permission(context, Permission.RESOURCE_VIEW)
+        handoff = 'dashboard:' + uuid.uuid4().hex
+        for key, item in (await ap.artifact_service.document_uploads(context, keys)).items():
+            if item['size'] > min(storage._object_read_limit(), MAX_ARTIFACT_BYTES):
+                raise ArtifactError('artifact_too_large', 'Artifact exceeds the size limit.', 413)
+            upload = DashboardUpload(
+                context, item['id'], item['name'], item['mime_type'], item['size'], item['digest'], handoff
+            )
+            assets[key] = upload.artifact_id
+            for index, part in documents[key]:
+                if part['type'] == 'File':
+                    admission.uploads[index] = upload
+                    part.clear()
+                    part.update(type='File', name=upload.name, size=upload.size, path='')
 
     for key, parts in documents.items():
-        parts = [part for part in parts if part.get('path')]
-        if not parts:
-            continue
-        content = await ap.storage_mgr.load_scoped_object_key(context, key, expected_owner_type='upload_document')
-        encoded = await encode_base64(content)
-        for part in parts:
-            fallback = 'audio/wav' if part['type'] == 'Voice' else 'application/octet-stream'
-            mime = mimetypes.guess_type(key)[0] or fallback
-            part.update(path='', base64=f'data:{mime};base64,{encoded}')
+        inline = [part for index, part in parts if index not in admission.uploads]
+        if inline:
+            await inline_upload(storage, context, key, inline, owner_type='upload_document')
 
-    # A failed read or rejected message must leave the upload available for retry.
+    # Dispatch must reserve a listener first. Only a successful commit may wake it.
+    accepted = False
     try:
-        yield resolved
-        if documents:
-            async with ap.persistence_mgr.tenant_uow(context.workspace_uuid):
-                if uploads:
-                    await ap.storage_mgr.content_store.delete_aliases(context, list(uploads), handoff=uploads)
-                for key in documents.keys() - uploads.keys():
-                    await ap.artifact_service.consume_document_upload(context, key, owner)
-        resolved.accepted.set_result(True)
+        yield admission
+        async with ap.persistence_mgr.tenant_uow(context.workspace_uuid):
+            if assets:
+                await ap.artifact_service.handoff_document_uploads(context, handoff, assets)
+            for key in documents.keys() - assets.keys():
+                await ap.artifact_service.consume_document_upload(context, key, owner)
+        accepted = True
     finally:
-        if not resolved.accepted.done():
-            resolved.accepted.set_result(False)
+        admission.accepted.set_result(accepted)
 
 
 @group.group_class('files', '/api/v1/files')

@@ -2,266 +2,20 @@
 
 from __future__ import annotations
 
-import asyncio
-import base64
 import hashlib
-import mimetypes
-from dataclasses import dataclass, field
 
-from langbot_plugin.api.entities.builtin.platform import message as pm
 from langbot_plugin.api.entities.builtin.runner.box import BoxAcquireRequest
 from langbot_plugin.box.errors import BoxSessionNotFoundError, BoxValidationError
-from .binding import BoxRunGuard, BoxScope, SessionHandle, run_context
+from .binding import BoxRunGuard, BoxScope, RunBoxBinding, SessionHandle, binding_for, run_context
 from ..agent.runner.output_files import (
     OutputFile,
-    RunOutputs,
-    authorize_output_delivery,
-    commit_run_files,
     outputs_for,
-    read_run_file,
     run_artifact_context,
-    validate_exported_files,
 )
 from ..api.http.service.tenant import require_workspace_uuid
 from ..entity.box_session_id import backend_suffix, has_limits_revision
 from ..entity.shared_sandbox import SharedSandbox
 from ..i18n import t
-
-
-@dataclass
-class RunBoxBinding:
-    run_id: str
-    handle: SessionHandle
-    spec: dict = field(repr=False)
-    io_scope: str
-    imported: dict = field(default_factory=dict)
-    outputs: RunOutputs | None = None
-    import_scopes: set[str] = field(default_factory=set)
-    closing: bool = False
-    timed_out_reset: bool = False
-    recovery_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-    timeout_recovery_supported: bool = False
-    needs_file_cleanup: bool = True
-    recovered_generations: dict[str, str] = field(default_factory=dict)
-    imported_generation: str | None = None
-    pending_inputs: dict[str, dict] = field(default_factory=dict)
-    input_digests: dict[str, str] = field(default_factory=dict)
-    retains_workspace_on_timeout: bool | None = None
-
-    def __post_init__(self):
-        if self.outputs is None:
-            self.outputs = RunOutputs(self.run_id)
-
-    @property
-    def session_id(self):
-        return self.handle.session_id
-
-    @property
-    def session_generation(self):
-        return self.handle.generation
-
-    @property
-    def scope(self):
-        return self.handle.scope
-
-    @property
-    def backend_name(self):
-        return self.handle.backend
-
-    @property
-    def sandbox_config_revision(self):
-        return self.handle.config_revision
-
-    def input_scope(self, key: str) -> str:
-        return f'{self.io_scope}-{hashlib.sha256(key.encode()).hexdigest()}'
-
-    def is_timeout_recovery_ancestor(self, older: str, newer: str) -> bool:
-        """Follow only validated timeout successors recorded on this binding."""
-        seen = set()
-        while older in self.recovered_generations and older not in seen:
-            seen.add(older)
-            older = self.recovered_generations[older]
-            if older == newer:
-                return newer not in seen
-        return False
-
-    @property
-    def exported(self):
-        return self.outputs.exported
-
-    @property
-    def submitted(self):
-        return self.outputs.submitted
-
-    @property
-    def lock(self):
-        return self.outputs.lock
-
-
-def _box_output(item: dict) -> OutputFile:
-    """Keep Box source identity private and preserve the legacy data URL boundary."""
-    if 'content' in item:
-        data, mime_type, digest = item['content'], item['mime_type'], item['digest']
-    else:
-        prefix, separator, payload = item['base64'].partition(';base64,')
-        mime_type = (
-            prefix.removeprefix('data:')
-            if separator
-            else (mimetypes.guess_type(item['name'])[0] or 'application/octet-stream')
-        )
-        data = base64.b64decode(payload if separator else prefix, validate=True)
-        digest = hashlib.sha256(data).hexdigest()
-    return OutputFile(item['name'], data, mime_type, item['type'], digest, source_path=item.get('_outbox_path'))
-
-
-def prepare_input_files(query, agent_input):
-    """Register the media a Runner may read or import by ref, without any I/O.
-
-    Platform media keep the refs they were rendered with. Attachments supplied
-    by an event envelope are registered from their own payload under their ref,
-    or a fresh one. Descriptors never carry inline bytes to Runners.
-    Only platform-origin components may carry a Host-local path; a path in an
-    event envelope is metadata, never permission to read the Host filesystem.
-    """
-    from langbot_plugin.api.entities.builtin.runner.input import InputAttachment
-    from langbot_plugin.api.entities.builtin.provider.message import ContentElement
-    from ..agent.runner import input_media
-
-    media = input_media.media_by_ref(query)
-    components = {ref: item.component for ref, item in media.items()}
-    # Envelope attachments registered by an earlier preparation of this query.
-    previous = run_context(query).inputs.components
-    components.update(previous if isinstance(previous, dict) else {})
-    if not agent_input.attachments:
-        agent_input.attachments = [InputAttachment.model_validate(item.to_attachment()) for item in media.values()]
-
-    def source_key(item):
-        return item.type, item.url, item.content, item.name
-
-    by_source = {source_key(item): item for item in agent_input.attachments}
-    content_attachments = {}
-    for index, content in enumerate(agent_input.contents):
-        described = _attachments_from_contents([content])
-        if not described:
-            continue
-        candidate = described[0]
-        key = source_key(candidate)
-        attachment = by_source.get(key)
-        if attachment is None:
-            attachment = by_source[key] = candidate
-            agent_input.attachments.append(attachment)
-        content_attachments[index] = attachment
-
-    for attachment in agent_input.attachments:
-        attachment.path = None
-        if attachment.ref and attachment.ref in components:
-            attachment.content = None
-            attachment.url = None
-            continue
-        kind = (attachment.type or 'file').lower()
-        cls = {'image': pm.Image, 'voice': pm.Voice}.get(kind, pm.File)
-        fields = {'url': attachment.url or '', 'base64': attachment.content or ''}
-        if cls is pm.File:
-            fields.update(name=attachment.name or '', id=attachment.id or '')
-        elif cls is pm.Image:
-            fields.update(image_id=attachment.id or '')
-        else:
-            fields.update(voice_id=attachment.id or '')
-        ref = attachment.ref
-        if not ref:
-            index = len(components) + 1
-            while f'att-{index}' in components:
-                index += 1
-            ref = f'att-{index}'
-        components[ref] = cls(**fields)
-        attachment.ref, attachment.content, attachment.url = ref, None, None
-    run_context(query).inputs.components = components
-
-    normalized = []
-    for index, content in enumerate(agent_input.contents):
-        if content.type not in {'image_url', 'image_base64', 'file_url', 'file_base64'}:
-            normalized.append(content)
-            continue
-        attachment = content_attachments.get(index)
-        if attachment is not None:
-            label = f'{attachment.type} {attachment.name}' if attachment.name else attachment.type
-            normalized.append(ContentElement.from_text(f'[attachment {attachment.ref}: {label}]'))
-        else:
-            normalized.append(ContentElement.from_text('[attachment unavailable]'))
-    agent_input.contents = normalized
-
-
-def _attachments_from_contents(contents):
-    """Describe media that an event envelope carried only in its contents."""
-    from langbot_plugin.api.entities.builtin.runner.input import InputAttachment
-
-    attachments = []
-    for content in contents or []:
-        if content.type == 'image_url' and content.image_url and content.image_url.url:
-            attachments.append(InputAttachment(type='image', url=content.image_url.url))
-        elif content.type == 'image_base64' and content.image_base64:
-            attachments.append(InputAttachment(type='image', content=content.image_base64))
-        elif content.type == 'file_url' and content.file_url:
-            attachments.append(InputAttachment(type='file', url=content.file_url, name=content.file_name))
-        elif content.type == 'file_base64' and content.file_base64:
-            attachments.append(InputAttachment(type='file', content=content.file_base64, name=content.file_name))
-    return attachments
-
-
-def input_files(query) -> dict:
-    """Components addressable by attachment ref for this query."""
-    prepared = run_context(query).inputs.components
-    if isinstance(prepared, dict):
-        return prepared
-    from ..agent.runner import input_media
-
-    return {ref: item.component for ref, item in input_media.media_by_ref(query).items()}
-
-
-def binding_for(query, *, allow_closed=False) -> RunBoxBinding:
-    state = run_context(query)
-    binding = state.binding
-    if not allow_closed:
-        state.require_open(getattr(binding, 'run_id', None))
-    if not isinstance(binding, RunBoxBinding):
-        raise BoxValidationError('Runner must bind a Box before using sandbox tools or files')
-    if binding.closing and not allow_closed:
-        raise BoxValidationError(t('Run file access has ended.'))
-    return binding
-
-
-def mark_exported_files(query, file_ids: list[str]):
-    validate_exported_files(query, file_ids, allow_closed=True)
-    outputs_for(query, allow_closed=True).submitted.update(file_ids)
-
-
-def _encode_attachment(content: bytes, item: dict) -> str:
-    encoded = base64.b64encode(content).decode('ascii')
-    if item['type'] in {'Image', 'Voice'}:
-        return f'data:{item["mime_type"]};base64,{encoded}'
-    return encoded
-
-
-async def exported_message(ap, query, file_ids: list[str], *, consume: bool = False) -> pm.MessageChain:
-    outputs = outputs_for(query)
-    items = validate_exported_files(query, file_ids)
-    context = run_artifact_context(query)
-    components = []
-    for item in items:
-        result = await ap.artifact_service.read_run_output(context, item['artifact_id'])
-        outputs.require_current(query)
-        encoded = await asyncio.to_thread(_encode_attachment, result['content'], item)
-        outputs.require_current(query)
-        if item['type'] == 'Image':
-            components.append(pm.Image(base64=encoded))
-        elif item['type'] == 'Voice':
-            components.append(pm.Voice(base64=encoded))
-        else:
-            components.append(pm.File(name=item['name'], base64=encoded))
-    if consume:
-        await authorize_output_delivery(ap, query, outputs)
-        mark_exported_files(query, file_ids)
-    return pm.MessageChain(components)
 
 
 #: The durable workspace of the workspace assistant, see ``assistant.py``.
@@ -578,10 +332,9 @@ class RunnerBoxService:
             needs_file_cleanup=not managed,
             timeout_recovery_supported=item.get('timeout_recovery_supported') is True,
             retains_workspace_on_timeout=item.get('retains_workspace_on_timeout'),
-            outputs=outputs_for(query, run_id=run_id, create=True),
         )
+        outputs_for(query, run_id=run_id, create=True)
         state.binding = binding
-        state.run_id = run_id
         return self.binding_info(binding)
 
     @staticmethod
@@ -604,7 +357,7 @@ class RunnerBoxService:
             if binding.timed_out_reset:
                 raise BoxValidationError(t('The Box generation changed during attachment import'))
 
-        available = input_files(query)
+        available = guard.run.inputs.files(query)
         # A retained directory can contain user edits. On older managed OpenSandbox
         # peers the presence of a file pool is unknown, so only verify the file.
         retained = (
@@ -633,8 +386,8 @@ class RunnerBoxService:
                 if hashlib.sha256(content).hexdigest() != binding.input_digests.get(scope):
                     raise BoxValidationError(t('The Box input could not be restored. Start a new run.'))
             else:
-                items = await self.box.materialize_inbound_attachments(query, attachment=(key, available[key]))
-                if not items or items[0].get('path') != previous['path']:
+                item = await self.box.materialize_inbound_attachment(query, key, available[key])
+                if not item or item.get('path') != previous['path']:
                     raise BoxValidationError(t('The Box input could not be restored. Start a new run.'))
             check_target()
             binding.imported[key] = binding.pending_inputs.pop(key)
@@ -642,18 +395,18 @@ class RunnerBoxService:
     async def import_attachments(self, query, attachment_ids):
         guard = BoxRunGuard(query)
         binding = guard.binding
-        available = input_files(query)
+        available = guard.run.inputs.files(query)
         ids = list(available) if attachment_ids is None else attachment_ids
         if not isinstance(ids, list) or any(type(key) is not str or key not in available for key in ids):
             raise BoxValidationError('Unknown input attachment reference')
         if len(ids) != len(set(ids)):
             raise BoxValidationError('Duplicate input attachment reference')
         for _ in range(2):
-            if (binding.timed_out_reset or binding.pending_inputs) and binding.session_generation is not None:
+            if binding.needs_recovery:
                 await self.box._recover_timed_out_binding(query, binding)
             async with binding.recovery_lock:
                 guard.check()
-                if (binding.timed_out_reset or binding.pending_inputs) and binding.session_generation is not None:
+                if binding.needs_recovery:
                     continue
                 generation = binding.session_generation
                 if binding.imported_generation != generation:
@@ -669,7 +422,7 @@ class RunnerBoxService:
                         results[key] = binding.imported[key]
                         continue
                     try:
-                        items = await self.box.materialize_inbound_attachments(query, attachment=(key, available[key]))
+                        item = await self.box.materialize_inbound_attachment(query, key, available[key])
                     except BoxSessionNotFoundError:
                         migrated = (
                             generation is not None
@@ -684,9 +437,9 @@ class RunnerBoxService:
                         retry_generation = True
                         break
                     guard.check()
-                    if not items:
+                    if not item:
                         raise BoxValidationError(f'Failed to import input attachment {key}')
-                    entry = {'id': key, **items[0]}
+                    entry = {'id': key, **item}
                     binding.imported[key] = entry
                     results[key] = entry
                 if not retry_generation:
@@ -695,7 +448,6 @@ class RunnerBoxService:
 
     async def export_files(self, query, paths):
         guard = BoxRunGuard(query)
-        binding = guard.binding
         if not isinstance(paths, list) or not paths or len(paths) > self.box.ATTACHMENT_MAX_FILES:
             raise BoxValidationError(f'paths must contain 1 to {self.box.ATTACHMENT_MAX_FILES} file paths')
         if any(
@@ -709,30 +461,33 @@ class RunnerBoxService:
             raise BoxValidationError('paths must be normalized absolute sandbox file paths')
         if len(set(paths)) != len(paths):
             raise BoxValidationError('Duplicate export file paths')
-        async with binding.lock:
+        outputs = guard.outputs
+        async with outputs.lock:
             guard.check()
             items = await self.box.collect_selected_files(query, paths)
             guard.check()
             context = run_artifact_context(query)
-            files = [_box_output(item) for item in items]
-            selected = await binding.outputs.register_batch(
+            files = [
+                OutputFile(
+                    item['name'],
+                    item['content'],
+                    item['mime_type'],
+                    item['type'],
+                    item['digest'],
+                    source_path=item['_outbox_path'],
+                )
+                for item in items
+            ]
+            selected = await outputs.register_batch(
                 self.box.ap, query, files, guard=guard, byte_limit=self.box.ATTACHMENT_MAX_TOTAL_BYTES
             )
             try:
                 warning = await self.box.clear_selected_files(query, items)
             except Exception:
                 warning = 'Files accepted, but cleanup failed; do not repeat delivery.'
-            await binding.outputs.check_committed(self.box.ap, query, context, guard)
+            await outputs.check_committed(self.box.ap, query, context, guard)
             return {
                 'warning': warning,
-                'selected_ids': [key for key in selected if key not in binding.submitted],
-                'items': [dict(item) for key, item in binding.exported.items() if key not in binding.submitted],
+                'selected_ids': [key for key in selected if key not in outputs.submitted],
+                'items': [dict(item) for key, item in outputs.exported.items() if key not in outputs.submitted],
             }
-
-    async def read_file(self, query, file_id, **options):
-        return await read_run_file(
-            self.box.ap, query, file_id, max_total_bytes=self.box.ATTACHMENT_MAX_TOTAL_BYTES, **options
-        )
-
-    async def commit_files(self, query, file_ids):
-        return await commit_run_files(self.box.ap, query, file_ids)

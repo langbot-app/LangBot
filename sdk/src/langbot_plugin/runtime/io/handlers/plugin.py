@@ -175,6 +175,7 @@ class PluginConnectionHandler(handler.Handler):
                 in {
                     PluginToRuntimeAction.CALL_TOOL,
                     PluginToRuntimeAction.REQUEST_INTERACTION,
+                    PluginToRuntimeAction.READ_INPUT_ATTACHMENT,
                     PluginToRuntimeAction.READ_INPUT_ATTACHMENT_CONTENT,
                     PluginToRuntimeAction.EXPORT_BOX_FILES,
                     PluginToRuntimeAction.REGISTER_RUN_OUTPUT,

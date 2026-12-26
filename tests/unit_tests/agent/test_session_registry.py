@@ -230,7 +230,7 @@ class TestSessionRegistryBasic:
         from langbot_plugin.api.entities.builtin.pipeline.query import Query
         from langbot_plugin.entities.io.context import ActionContext
 
-        from langbot.pkg.plugin.handler import _resolve_action_query
+        from langbot.pkg.plugin.agent_run_support import _resolve_action_query
 
         registry = AgentRunSessionRegistry()
         query = Query.model_construct()

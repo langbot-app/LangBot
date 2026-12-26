@@ -268,6 +268,10 @@ if data is None:
 
 `await ctx.read_input_attachment_content(ref, mode="auto", offset=0, max_chars=8192, page_start=1, page_end=None)` returns bounded text or structured media with the same frozen run grant. See [Artifact reading](/en/develop/artifacts) for modes and limits. This new method requires coordinated Core, SDK and Runtime versions; upgrade them and the LocalAgent plugin together.
 
+When `ctx.context.available_apis` grants both `input_attachments` and `input_attachment_batches`, call `await ctx.api.read_input_attachments(refs)` to read bound attachments together. Pass 1 to 20 distinct refs from this run. The method returns a `list[InputAttachmentData]` in request order. The raw bytes must total at most 4 MiB. Different refs to the same asset each count toward the run budget. An invalid grant fails the whole request. Avoid automatically retrying a failed batch as individual reads.
+
+Check for older SDKs with `getattr(ctx.context.available_apis, "input_attachment_batches", False)`. Use single or chunked reads when batching is unavailable, you only need one file, or the selection exceeds the limit.
+
 `await ctx.api.read_input_attachment_chunk(ref, offset=0, length=4194304)` reads one part of an attachment, so a Runner can save files of up to 100 MiB without holding them in memory. Continue from `offset + len(chunk.data)` until `chunk.is_last`. Check `ctx.context.available_apis.input_attachment_chunks` first; on older Hosts fall back to `read_input_attachment`, which is limited to 10 MiB.
 
 ### Box and attachments

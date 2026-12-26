@@ -9,9 +9,7 @@ import dataclasses
 import tempfile
 import typing
 import weakref
-from collections import Counter
 
-from ...box.binding import BoxRunPhase, run_context
 from . import input_media
 
 MAX_SPOOLED_ATTACHMENT_BYTES = 100 * 1024 * 1024
@@ -97,24 +95,20 @@ class PendingUpload:
         self.timer: asyncio.TimerHandle | None = None
         self.transferred = False
 
-    async def read(self, upload, service, lifetime):
+    def remember(self, upload, value, lifetime):
         global _memory_bytes
-        async with self.lock:
-            result = await service.read_dashboard_upload(upload, cached_content=self.data)
-            value = result['content']
-            if (
-                not self.transferred
-                and self.data is None
-                and len(value) <= MAX_RUN_MEMORY_BYTES
-                and _memory_bytes + len(value) <= MAX_INSTANCE_MEMORY_BYTES
-            ):
-                self.data = value
-                _memory_bytes += len(value)
-                # Discarded events need no Run. The timer retains neither
-                # the owning upload nor the originating request context.
-                close = weakref.finalize(upload, self.clear)
-                self.timer = asyncio.get_running_loop().call_later(lifetime, close, context=contextvars.Context())
-            return result
+        if (
+            not self.transferred
+            and self.data is None
+            and len(value) <= MAX_RUN_MEMORY_BYTES
+            and _memory_bytes + len(value) <= MAX_INSTANCE_MEMORY_BYTES
+        ):
+            self.data = value
+            _memory_bytes += len(value)
+            # Discarded events need no Run. The timer retains neither
+            # the owning upload nor the originating request context.
+            close = weakref.finalize(upload, self.clear)
+            self.timer = asyncio.get_running_loop().call_later(lifetime, close, context=contextvars.Context())
 
     def clear(self):
         global _memory_bytes
@@ -136,13 +130,12 @@ class RunSpool:
     """One completed snapshot per ordinary ref, independent of the first reader."""
 
     def __init__(self):
-        self._files: dict[str, Snapshot] = {}
+        self._files = contextlib.ExitStack()
         self._bytes = 0
         self._memory = 0
         self._returned = 0
         self._uploads: dict[str, bytes] = {}
         self._closed = False
-        self._upload_lock = asyncio.Lock()
 
     def _reserve_memory(self, size: int) -> bool:
         global _memory_bytes
@@ -152,17 +145,20 @@ class RunSpool:
         _memory_bytes += size
         return True
 
-    async def read_upload(self, asset: str, read_authorized) -> dict:
-        async with self._upload_lock:
-            if self._closed:
-                raise SpoolError('The current execution context has expired')
-            cached = self._uploads.get(asset)
-            result = await read_authorized(cached_content=cached)
-            if self._closed:
-                raise SpoolError('The current execution context has expired')
-            if cached is None and self._reserve_memory(len(result['content'])):
-                self._uploads[asset] = result['content']
-            return result
+    async def read_uploads(self, assets, read_authorized):
+        """All bound consumers share one reservation under RunInputs.access."""
+        if self._closed:
+            raise SpoolError('The current execution context has expired')
+        cached = {key: self._uploads[key] for key in assets if key in self._uploads}
+        results = await read_authorized(assets, cached=cached)
+        if self._closed:
+            raise SpoolError('The current execution context has expired')
+        # Cache in selection order, independent of DB ordering or storage backend.
+        for key in assets:
+            payload = results[key]['content']
+            if key not in self._uploads and self._reserve_memory(len(payload)):
+                self._uploads[key] = payload
+        return results
 
     def adopt_upload(self, asset: str, data: bytes) -> bool:
         if self._closed or asset in self._uploads or self._memory + len(data) > MAX_RUN_MEMORY_BYTES:
@@ -171,7 +167,7 @@ class RunSpool:
         self._memory += len(data)
         return True
 
-    async def acquire(self, ref, component, adapter, limit: int | None) -> Snapshot:
+    async def acquire(self, component, adapter, limit: int | None) -> Snapshot:
         """A None limit selects a chunked request with the larger streaming ceiling."""
         if limit is None:
             item = await self._spool(component, adapter)
@@ -182,7 +178,6 @@ class RunSpool:
                 item = Snapshot(size, mime, data=payload)
             else:
                 item = await self._spool(component, adapter, resolved=(payload, mime))
-        self._files[ref] = item
         return item
 
     async def read(self, item: Snapshot, offset: int, length: int) -> bytes:
@@ -238,7 +233,7 @@ class RunSpool:
                 raise SpoolError('Downloading the file timed out') from exc
             detail = str(exc) if type(exc).__name__ == 'LarkResourceError' else type(exc).__name__
             raise SpoolError(f'The file could not be downloaded: {detail}') from exc
-        return Snapshot(size, mime_type, file=file)
+        return Snapshot(size, mime_type, file=self._files.enter_context(file))
 
     def _reserve(self, size, amount):
         global _instance_bytes
@@ -257,150 +252,8 @@ class RunSpool:
     def close(self):
         global _memory_bytes
         self._closed = True
-        for item in self._files.values():
-            if item.file is not None:
-                item.file.close()
-        self._files.clear()
+        self._files.close()
         self._uploads.clear()
         self._release(self._bytes)
         _memory_bytes -= self._memory
         self._memory = 0
-
-
-class RunInputs:
-    """One invocation owns its reads, quotas and any in-flight source work."""
-
-    def __init__(self):
-        self.components: dict | None = None
-        self.lock = asyncio.Lock()
-        self.spool: RunSpool | None = None
-        self.read_bytes = 0
-        self.content_read_bytes = 0
-        self.materialized_refs: set[str] = set()
-        self.artifact_refs: dict[str, str] = {}
-        self._readers: Counter[str] = Counter()
-        self._pending: dict[str, asyncio.Task] = {}
-        self.closing = False
-        self.drained = asyncio.Event()
-
-    def check(self, query, run_id):
-        state = run_context(query)
-        if (
-            self.closing
-            or state.inputs is not self
-            or state.phase is not BoxRunPhase.ACTIVE
-            or state.run_id not in (None, run_id)
-        ):
-            raise SpoolError('The current execution context has expired')
-        if state.run_id is None:
-            # A directly registered session can precede Box acquisition.
-            state.run_id = run_id
-
-    @contextlib.asynccontextmanager
-    async def access(self, query, run_id, ref):
-        self.check(query, run_id)
-        self._readers[ref] += 1
-        try:
-            # Serialize charging and materialization as before. A queued reader can
-            # inherit the original acquisition if the first caller is cancelled.
-            async with self.lock:
-                self.check(query, run_id)
-                yield
-                self.check(query, run_id)
-        finally:
-            self._readers[ref] -= 1
-            if not self._readers[ref]:
-                del self._readers[ref]
-                task = self._pending.get(ref)
-                if task is not None:
-                    self._cancel(task)
-                    # The completion callback owns cleanup even on repeated cancellation.
-                    await asyncio.shield(asyncio.gather(task, return_exceptions=True))
-            self._finish_close()
-
-    @staticmethod
-    def _cancel(task):
-        if not task.cancelling():
-            task.cancel()
-
-    def _finished(self, ref, task):
-        if not task.cancelled():
-            task.exception()
-        self._pending.pop(ref, None)
-        self._finish_close()
-
-    def _finish_close(self):
-        if self.closing and not self._readers and not self._pending and not self.drained.is_set():
-            if self.spool is not None:
-                self.spool.close()
-            self.components = None
-            self.artifact_refs.clear()
-            self.materialized_refs.clear()
-            self.drained.set()
-
-    async def snapshot(self, ref: str, component, adapter, limit: int | None) -> Snapshot:
-        # Only a cancelled predecessor can leave an acquisition in progress:
-        # consumers normally hold the lock until the snapshot has been published.
-        previous = self._pending.get(ref)
-        if previous is not None:
-            await asyncio.shield(asyncio.gather(previous, return_exceptions=True))
-            if self.closing:
-                raise SpoolError('The current execution context has expired')
-        if self.spool is None:
-            self.spool = RunSpool()
-        item = self.spool._files.get(ref)
-        if item is None:
-            # A failed or interrupted narrow read must not limit a later stream.
-            task = asyncio.create_task(self.spool.acquire(ref, component, adapter, limit))
-            self._pending[ref] = task
-            task.add_done_callback(lambda done: self._finished(ref, done))
-            try:
-                item = await asyncio.shield(task)
-            except asyncio.CancelledError:
-                if self.closing and not asyncio.current_task().cancelling():
-                    raise SpoolError('The current execution context has expired') from None
-                raise
-        if self.closing:
-            raise SpoolError('The current execution context has expired')
-        if limit is not None and item.size > limit:
-            raise SpoolError('no payload is available or it exceeds the size limit')
-        return item
-
-    async def read_whole(self, query, run_id, ref, component, *, bound, ap, context, limit):
-        """Resolve a granted input under access(). Never cache a bound asset's authorization."""
-        if bound:
-            from .dashboard_inputs import read_bound_input
-
-            result = await read_bound_input(query, ap.artifact_service, context, bound, limit)
-            self.check(query, run_id)
-            return result['content'], result['metadata']
-        item = await self.snapshot(ref, component, getattr(query, 'adapter', None), limit)
-        payload = await item.read(0, item.size)
-        self.check(query, run_id)
-        return payload, {
-            'ref': ref,
-            'name': getattr(component, 'name', None) or None,
-            'mime_type': item.mime_type,
-            'size': item.size,
-        }
-
-    def close(self):
-        if self.closing:
-            return
-        self.closing = True
-        for task in self._pending.values():
-            self._cancel(task)
-        self._finish_close()
-
-
-def spool_for(query) -> RunSpool:
-    state = run_context(query)
-    if state.phase is not BoxRunPhase.ACTIVE or state.inputs.closing:
-        raise SpoolError('The current execution context has expired')
-    if state.inputs.spool is None:
-        state.inputs.spool = RunSpool()
-    return state.inputs.spool
-
-
-def release(query) -> None:
-    run_context(query).inputs.close()

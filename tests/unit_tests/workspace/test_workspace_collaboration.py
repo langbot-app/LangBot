@@ -230,33 +230,50 @@ async def test_workspace_selector_requires_membership(collaboration_context):
         await service.resolve_account_workspace(outsider.uuid, workspace.uuid)
 
 
-async def test_implicit_workspace_reads_membership_and_rechecks_execution(collaboration_context):
+@pytest.mark.parametrize('explicit', [False, True], ids=['implicit', 'explicit'])
+async def test_workspace_reads_membership_and_rechecks_execution(collaboration_context, explicit):
     service, _, session_factory, owner, workspace, membership = collaboration_context
-    reads = 0
+    selector = workspace.uuid if explicit else None
+    service.ap._telemetry_default_workspace = 'unchanged'
+    reads = []
 
     @sqlalchemy.event.listens_for(service.ap.persistence_mgr.get_db_engine().sync_engine, 'before_cursor_execute')
     def count_reads(conn, cursor, statement, parameters, context, executemany):
-        nonlocal reads
         if statement.lstrip().startswith('SELECT'):
-            reads += 1
+            reads.append(statement)
 
-    access = await service.resolve_account_workspace(owner.uuid, None)
-    assert reads == 2
+    access = await service.resolve_account_workspace(owner.uuid, selector)
+    assert len(reads) == 2
+    assert 'workspace_memberships' in reads[0]
+    assert 'workspace_execution_states' in reads[1]
     assert access.membership.uuid == membership.uuid
-    assert service.ap._telemetry_default_workspace == workspace.uuid
+    assert service.ap._telemetry_default_workspace == ('unchanged' if explicit else workspace.uuid)
 
     async with session_factory() as session:
         state = await session.get(WorkspaceExecutionState, workspace.uuid)
         state.write_fenced = True
         with session.no_autoflush, pytest.raises(WorkspaceExecutionUnavailableError):
-            await service.resolve_account_workspace(owner.uuid, None, session=session)
+            await service.resolve_account_workspace(owner.uuid, selector, session=session)
         assert state in session.dirty
 
     async with session_factory.begin() as session:
         member = await session.get(WorkspaceMembership, membership.uuid)
         member.status = 'disabled'
     with pytest.raises(WorkspaceNotFoundError, match='Workspace not found'):
-        await service.resolve_account_workspace(owner.uuid, None)
+        await service.resolve_account_workspace(owner.uuid, selector)
+
+
+@pytest.mark.parametrize(('field', 'value'), [('instance_uuid', 'another-instance'), ('status', 'suspended')])
+async def test_explicit_workspace_hides_foreign_or_inactive_selector(collaboration_context, field, value):
+    service, _, session_factory, owner, workspace, _ = collaboration_context
+    async with session_factory.begin() as session:
+        row = await session.get(Workspace, workspace.uuid)
+        setattr(row, field, value)
+        with session.no_autoflush, pytest.raises(WorkspaceNotFoundError, match='Workspace not found'):
+            await service.resolve_account_workspace(owner.uuid, workspace.uuid, session=session)
+        assert row in session.dirty
+    with pytest.raises(WorkspaceNotFoundError, match='Workspace not found'):
+        await service.resolve_account_workspace(owner.uuid, workspace.uuid)
 
 
 async def test_cloud_member_listing_opens_workspace_uow_when_request_scope_has_closed(

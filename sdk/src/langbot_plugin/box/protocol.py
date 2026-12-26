@@ -5,6 +5,10 @@ from .errors import BoxRuntimeCompatibilityError
 BOX_PROTOCOL_VERSION = 2
 MIN_BOX_PROTOCOL_VERSION = 1
 
+MAX_BATCH_FILES = 20
+MAX_BATCH_FILE_BYTES = 10 * 1024 * 1024
+MAX_BATCH_BYTES = 50 * 1024 * 1024
+
 CAP_NETWORK_WORKSPACE = "network_workspace"
 CAP_DIRECTORY_ARCHIVE = "directory_archive"
 CAP_ARTIFACT_CACHE_PREFLIGHT = "artifact_cache_preflight"

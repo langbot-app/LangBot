@@ -10,6 +10,8 @@ from typing import Any
 
 import sqlalchemy
 
+from langbot_plugin.storage import collect_storage_directories, storage_total_bytes
+
 from ....storage.media import DEFAULT_MAX_SIZE_MB
 from ....entity.persistence.artifact import Artifact, ArtifactReference
 from ....entity.persistence.content import ContentObject
@@ -69,11 +71,7 @@ class MaintenanceService:
         )
         return min(value, HARD_MAX_FILES_PER_RUN)
 
-    @_workspace_scope
-    async def cleanup_expired_files(self, context: ExecutionContext) -> dict[str, int]:
-        if not isinstance(context, ExecutionContext):
-            raise WorkspaceRequiredError('Storage cleanup requires an ExecutionContext')
-        require_workspace_uuid(context)
+    def _retention_days(self) -> tuple[int, int]:
         cleanup_cfg = self.ap.instance_config.data.get('storage', {}).get('cleanup', {})
         upload_retention_days = self._positive_int(
             cleanup_cfg.get('uploaded_file_retention_days'),
@@ -85,16 +83,25 @@ class MaintenanceService:
             DEFAULT_LOG_RETENTION_DAYS,
             'storage.cleanup.log_retention_days',
         )
+        return upload_retention_days, log_retention_days
+
+    @_workspace_scope
+    async def cleanup_expired_files(self, context: ExecutionContext) -> dict[str, int]:
+        if not isinstance(context, ExecutionContext):
+            raise WorkspaceRequiredError('Storage cleanup requires an ExecutionContext')
+        require_workspace_uuid(context)
+        upload_retention_days, log_retention_days = self._retention_days()
         media_cfg = self.ap.instance_config.data.get('storage', {}).get('media_cache', {})
         media_retention_days = self._positive_int(
             media_cfg.get('retention_days'),
             30,
             'storage.media_cache.retention_days',
         )
-        media_max_size_mb = self._non_negative_int(
+        media_max_size_mb = self._positive_int(
             media_cfg.get('max_size_mb'),
             DEFAULT_MAX_SIZE_MB,
             'storage.media_cache.max_size_mb',
+            allow_zero=True,
         )
         media_cache = getattr(getattr(self.ap, 'storage_mgr', None), 'media_cache', None)
         is_singleton = await self._is_oss_singleton(context)
@@ -129,17 +136,7 @@ class MaintenanceService:
 
     async def get_storage_analysis(self, context: TenantContext) -> dict[str, Any]:
         require_workspace_uuid(context)
-        cleanup_cfg = self.ap.instance_config.data.get('storage', {}).get('cleanup', {})
-        upload_retention_days = self._positive_int(
-            cleanup_cfg.get('uploaded_file_retention_days'),
-            DEFAULT_UPLOAD_FILE_RETENTION_DAYS,
-            'storage.cleanup.uploaded_file_retention_days',
-        )
-        log_retention_days = self._positive_int(
-            cleanup_cfg.get('log_retention_days'),
-            DEFAULT_LOG_RETENTION_DAYS,
-            'storage.cleanup.log_retention_days',
-        )
+        upload_retention_days, log_retention_days = self._retention_days()
 
         database_cfg = self.ap.instance_config.data.get('database', {})
         database_type = database_cfg.get('use', 'sqlite')
@@ -188,7 +185,9 @@ class MaintenanceService:
                 'uploaded_file_retention_days': upload_retention_days,
                 'log_retention_days': log_retention_days,
             },
-            'sections': sections,
+            'sections': [
+                {key: item[key] for key in ('key', 'path', 'exists', 'size_bytes', 'file_count')} for item in sections
+            ],
             'processes': runtime_processes,
             'file_resources': await self._file_resources(context, include_instance=is_oss_singleton),
             'total_size_bytes': sum(
@@ -219,15 +218,8 @@ class MaintenanceService:
             'key': 'langbot',
             'status': 'available',
             'source': 'local_process',
-            'size_bytes': sum(int(item.get('size_bytes') or 0) for item in core_sections),
-            'directories': [
-                {
-                    **item,
-                    'kind': 'root',
-                    'error_count': 0,
-                }
-                for item in core_sections
-            ],
+            'size_bytes': storage_total_bytes(core_sections),
+            'directories': core_sections,
         }
 
         plugin_task = self._plugin_runtime_storage_process(include_instance_storage)
@@ -311,22 +303,27 @@ class MaintenanceService:
             'error': error,
         }
 
-    def _collect_sections(
-        self,
-        roots: list[tuple[str, Path | None]],
-    ) -> list[dict[str, Any]]:
-        sections = []
-        for key, path in roots:
-            sections.append(
-                {
-                    'key': key,
-                    'path': str(path) if path else '',
-                    'exists': path.exists() if path else False,
-                    'size_bytes': self._path_size(path) if path else 0,
-                    'file_count': self._file_count(path) if path else 0,
-                }
-            )
-        return sections
+    @staticmethod
+    def _collect_sections(roots: list[tuple[str, Path | None]]) -> list[dict[str, Any]]:
+        """Use the runtime scanner once per root, without following symbolic links."""
+        measured = iter(
+            collect_storage_directories((key, path, 'root', None) for key, path in roots if path is not None)
+        )
+        # External databases have no local path. Keep their position in the legacy sections list.
+        return [
+            next(measured)
+            if path is not None
+            else {
+                'key': key,
+                'kind': 'root',
+                'path': '',
+                'exists': False,
+                'size_bytes': 0,
+                'file_count': 0,
+                'error_count': 0,
+            }
+            for key, path in roots
+        ]
 
     async def _is_oss_singleton(self, context: TenantContext) -> bool:
         try:
@@ -338,33 +335,16 @@ class MaintenanceService:
             return False
         return True
 
-    async def _cleanup_expired_uploaded_files(
-        self,
-        context: ExecutionContext,
-        retention_days: int,
-    ) -> int:
-        if getattr(self.ap.storage_mgr, 'persistent_content', False) is True:
-            # Persistent-content retention must not delete the old import source.
+    async def _cleanup_expired_uploaded_files(self, context: ExecutionContext, retention_days: int) -> int:
+        candidates = await self._expired_uploaded_candidates(context, retention_days, include_paths=True)
+        if not candidates:
             return 0
         provider = self.ap.storage_mgr.storage_provider
-        provider_name = provider.__class__.__name__
-        if provider_name == 'LocalStorageProvider':
-            candidates = await asyncio.to_thread(
-                self._expired_local_upload_candidates,
-                context,
-                retention_days,
-                True,
-            )
-            candidates = await self._exclude_ingestion_uploads(context, candidates)
-            return await asyncio.to_thread(
-                self._delete_local_candidates,
-                candidates,
-            )
-
-        if provider_name == 'S3StorageProvider':
-            return await self._cleanup_expired_s3_uploaded_files(context, retention_days)
-
-        return 0
+        if provider.__class__.__name__ == 'LocalStorageProvider':
+            return await asyncio.to_thread(self._delete_local_candidates, candidates)
+        for item in candidates:
+            await provider.delete(item['key'])
+        return len(candidates)
 
     async def _exclude_ingestion_uploads(
         self, context: TenantContext, candidates: list[dict[str, Any]]
@@ -383,34 +363,22 @@ class MaintenanceService:
         return [item for item in candidates if item['key'] not in protected]
 
     async def _expired_uploaded_candidates(
-        self,
-        context: TenantContext,
-        retention_days: int,
+        self, context: TenantContext, retention_days: int, *, include_paths: bool = False
     ) -> list[dict[str, Any]]:
-        provider_name = self.ap.storage_mgr.storage_provider.__class__.__name__
-        if provider_name == 'LocalStorageProvider':
-            return await asyncio.to_thread(
-                self._expired_local_upload_candidates,
-                context,
-                retention_days,
-            )
-        if provider_name == 'S3StorageProvider':
-            return await self._expired_s3_upload_candidates(context, retention_days)
-        return []
-
-    async def _cleanup_expired_s3_uploaded_files(
-        self,
-        context: ExecutionContext,
-        retention_days: int,
-    ) -> int:
+        """Apply the same retention and ingestion exclusions to preview and cleanup."""
+        if getattr(self.ap.storage_mgr, 'persistent_content', False) is True:
+            # Legacy import sources remain protected after switching to ContentStore.
+            return []
         provider = self.ap.storage_mgr.storage_provider
-        candidates = await self._expired_s3_upload_candidates(context, retention_days)
-        candidates = await self._exclude_ingestion_uploads(context, candidates)
-        deleted = 0
-        for item in candidates:
-            await provider.delete(item['key'])
-            deleted += 1
-        return deleted
+        if provider.__class__.__name__ == 'LocalStorageProvider':
+            candidates = await asyncio.to_thread(
+                self._expired_local_upload_candidates, context, retention_days, include_paths
+            )
+        elif provider.__class__.__name__ == 'S3StorageProvider':
+            candidates = await self._expired_s3_upload_candidates(context, retention_days)
+        else:
+            return []
+        return await self._exclude_ingestion_uploads(context, candidates)
 
     async def _expired_s3_upload_candidates(
         self,
@@ -452,7 +420,9 @@ class MaintenanceService:
                 for obj in page.get('Contents', []):
                     key = obj.get('Key', '')
                     last_modified = obj.get('LastModified')
-                    if not self._is_uploaded_file_key(context, key):
+                    if not key.startswith(prefix) or not self.ap.storage_mgr.is_scoped_object_key(
+                        key, expected_owner_type=owner_type
+                    ):
                         continue
                     if last_modified and last_modified < cutoff:
                         candidates.append(
@@ -476,20 +446,11 @@ class MaintenanceService:
             except FileNotFoundError:
                 pass
             except Exception as e:
-                self.ap.logger.warning(f'Failed to delete expired uploaded file {item["key"]}: {e}')
+                self.ap.logger.warning(f'Failed to delete expired file {item.get("key") or item.get("name")}: {e}')
         return deleted
 
     def _cleanup_expired_log_files(self, retention_days: int) -> int:
-        deleted = 0
-        for item in self._expired_log_candidates(retention_days, include_paths=True):
-            try:
-                os.remove(item['path'])
-                deleted += 1
-            except FileNotFoundError:
-                pass
-            except Exception as e:
-                self.ap.logger.warning(f'Failed to delete expired log file {item["name"]}: {e}')
-        return deleted
+        return self._delete_local_candidates(self._expired_log_candidates(retention_days, include_paths=True))
 
     def _expired_local_upload_candidates(
         self,
@@ -560,37 +521,27 @@ class MaintenanceService:
             candidates.append(item)
         return candidates
 
-    def _is_uploaded_file_key(self, context: TenantContext, key: str) -> bool:
-        return any(
-            key.startswith(self.ap.storage_mgr.scoped_prefix(context, owner_type=owner_type))
-            and self.ap.storage_mgr.is_scoped_object_key(key, expected_owner_type=owner_type)
-            for owner_type in UPLOAD_OWNER_TYPES
-        )
-
     async def _monitoring_counts(self, context: TenantContext) -> dict[str, int]:
         workspace_uuid = require_workspace_uuid(context)
         tables = {
-            'messages': (persistence_monitoring.MonitoringMessage, persistence_monitoring.MonitoringMessage.id),
-            'llm_calls': (persistence_monitoring.MonitoringLLMCall, persistence_monitoring.MonitoringLLMCall.id),
-            'tool_calls': (persistence_monitoring.MonitoringToolCall, persistence_monitoring.MonitoringToolCall.id),
-            'embedding_calls': (
-                persistence_monitoring.MonitoringEmbeddingCall,
-                persistence_monitoring.MonitoringEmbeddingCall.id,
-            ),
-            'errors': (persistence_monitoring.MonitoringError, persistence_monitoring.MonitoringError.id),
-            'sessions': (
-                persistence_monitoring.MonitoringSession,
-                persistence_monitoring.MonitoringSession.session_id,
-            ),
-            'feedback': (persistence_monitoring.MonitoringFeedback, persistence_monitoring.MonitoringFeedback.id),
+            'messages': persistence_monitoring.MonitoringMessage,
+            'llm_calls': persistence_monitoring.MonitoringLLMCall,
+            'tool_calls': persistence_monitoring.MonitoringToolCall,
+            'embedding_calls': persistence_monitoring.MonitoringEmbeddingCall,
+            'errors': persistence_monitoring.MonitoringError,
+            'sessions': persistence_monitoring.MonitoringSession,
+            'feedback': persistence_monitoring.MonitoringFeedback,
         }
-        counts: dict[str, int] = {}
-        for key, (model, column) in tables.items():
-            result = await self.ap.persistence_mgr.execute_async(
-                sqlalchemy.select(sqlalchemy.func.count(column)).where(model.workspace_uuid == workspace_uuid)
-            )
-            counts[key] = result.scalar() or 0
-        return counts
+        # Each subquery keeps its own workspace predicate and cardinality.
+        counts = [
+            sqlalchemy.select(sqlalchemy.func.count())
+            .where(model.workspace_uuid == workspace_uuid)
+            .scalar_subquery()
+            .label(key)
+            for key, model in tables.items()
+        ]
+        result = await self.ap.persistence_mgr.execute_async(sqlalchemy.select(*counts))
+        return dict(result.mappings().one())
 
     async def _file_resources(self, context: TenantContext, *, include_instance: bool) -> dict:
         """Keep logical assets, holds and backing bytes separate from process disk totals."""
@@ -660,79 +611,29 @@ class MaintenanceService:
         return resources
 
     async def _binary_storage_stats(self, context: TenantContext) -> dict[str, Any]:
-        workspace_uuid = require_workspace_uuid(context)
-        count_result = await self.ap.persistence_mgr.execute_async(
-            sqlalchemy.select(sqlalchemy.func.count(persistence_bstorage.BinaryStorage.unique_key)).where(
-                persistence_bstorage.BinaryStorage.workspace_uuid == workspace_uuid
-            )
+        table = persistence_bstorage.BinaryStorage
+        counts = sqlalchemy.select(sqlalchemy.func.count()).where(
+            table.workspace_uuid == require_workspace_uuid(context)
         )
-        size_bytes = None
         try:
-            size_result = await self.ap.persistence_mgr.execute_async(
-                sqlalchemy.select(
-                    sqlalchemy.func.sum(sqlalchemy.func.length(persistence_bstorage.BinaryStorage.value))
-                ).where(persistence_bstorage.BinaryStorage.workspace_uuid == workspace_uuid)
+            result = await self.ap.persistence_mgr.execute_async(
+                counts.add_columns(sqlalchemy.func.sum(sqlalchemy.func.length(table.value)))
             )
-            size_bytes = size_result.scalar() or 0
+            count, size = result.one()
+            return {'count': count, 'size_bytes': size or 0}
         except Exception as e:
             self.ap.logger.warning(f'Failed to estimate binary storage size: {e}')
+            result = await self.ap.persistence_mgr.execute_async(counts)
+            return {'count': result.scalar(), 'size_bytes': None}
 
-        return {
-            'count': count_result.scalar() or 0,
-            'size_bytes': size_bytes,
-        }
-
-    def _path_size(self, path: Path) -> int:
-        if not path.exists():
-            return 0
-        if path.is_file():
-            return path.stat().st_size
-        total = 0
-        for root, _, files in os.walk(path):
-            for file_name in files:
-                file_path = Path(root) / file_name
-                try:
-                    total += file_path.stat().st_size
-                except FileNotFoundError:
-                    pass
-        return total
-
-    def _file_count(self, path: Path) -> int:
-        if not path.exists():
-            return 0
-        if path.is_file():
-            return 1
-        count = 0
-        for _, _, files in os.walk(path):
-            count += len(files)
-        return count
-
-    def _non_negative_int(self, value: Any, default: int, name: str) -> int:
+    def _positive_int(self, value: Any, default: int, name: str, *, allow_zero: bool = False) -> int:
         if value is None:
-            # An empty YAML key means "use the default"; warning here would log
-            # once per Workspace on every maintenance pass.
             return default
         try:
             parsed = int(value)
+            if parsed > 0 or (allow_zero and parsed == 0):
+                return parsed
         except (TypeError, ValueError):
-            self.ap.logger.warning(f'Invalid {name}: {value!r}, using {default}')
-            return default
-        if parsed < 0:
-            self.ap.logger.warning(f'{name} must be non-negative: {value!r}, using {default}')
-            return default
-        return parsed
-
-    def _positive_int(self, value: Any, default: int, name: str) -> int:
-        if value is None:
-            # An empty YAML key means "use the default"; warning here would log
-            # once per Workspace on every maintenance pass.
-            return default
-        try:
-            parsed = int(value)
-        except (TypeError, ValueError):
-            self.ap.logger.warning(f'Invalid {name}: {value!r}, using {default}')
-            return default
-        if parsed < 1:
-            self.ap.logger.warning(f'Invalid {name}: {value!r}, using {default}')
-            return default
-        return parsed
+            pass
+        self.ap.logger.warning(f'Invalid {name}: {value!r}, using {default}')
+        return default

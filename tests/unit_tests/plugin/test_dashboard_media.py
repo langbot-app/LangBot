@@ -46,8 +46,8 @@ def sample():
     object.__setattr__(document, '_dashboard_upload', replace(_UPLOAD))
     query.message_chain[1] = document
     connector = create_mock_connector()
-    connector.ap.artifact_service.read_dashboard_upload = AsyncMock(
-        return_value={'metadata': {'digest': _UPLOAD.digest}, 'content': _BODY}
+    connector.ap.artifact_service.read_dashboard_uploads = AsyncMock(
+        return_value={_UPLOAD.artifact_id: {'metadata': {'digest': _UPLOAD.digest}, 'content': _BODY}}
     )
     handler = configure_handler(connector, Mock())
     handler.supports_event_batch = False
@@ -78,8 +78,8 @@ async def test_plugin_copy_binds_only_unchanged_original_position(sample, edit):
 
     connector.handler.emit_event = AsyncMock(side_effect=reply)
     result = await connector.emit_event(_event(query))
-    connector.ap.artifact_service.read_dashboard_upload.assert_awaited_once_with(
-        original._dashboard_upload, cached_content=None
+    connector.ap.artifact_service.read_dashboard_uploads.assert_awaited_once_with(
+        _OWNER, [_UPLOAD.artifact_id], cached={}
     )
     assert original.base64 == ''
     assert _UPLOAD.artifact_id not in json.dumps(sent) and _OWNER.account_uuid not in json.dumps(sent)
@@ -110,7 +110,7 @@ async def test_multiple_plugin_dispatches_restore_without_reading_shed_uploads(s
     result = await connector.emit_event(_event(query))
     assert connector.handler.emit_event.await_count == 2
     assert result.event.message_chain[1] is original
-    connector.ap.artifact_service.read_dashboard_upload.assert_not_awaited()
+    connector.ap.artifact_service.read_dashboard_uploads.assert_not_awaited()
 
 
 async def test_no_plugin_or_untrusted_file_never_loads_bytes(sample):
@@ -124,7 +124,7 @@ async def test_no_plugin_or_untrusted_file_never_loads_bytes(sample):
     connector.handler.emit_event = AsyncMock(side_effect=lambda payload, **kw: {'event_context': payload})
     result = await connector.emit_event(_event(query))
     assert result.event.message_chain[1].base64 == 'YWJj'
-    connector.ap.artifact_service.read_dashboard_upload.assert_not_awaited()
+    connector.ap.artifact_service.read_dashboard_uploads.assert_not_awaited()
 
 
 async def test_wrong_execution_scope_rejected_before_read_or_dispatch(sample):
@@ -133,7 +133,7 @@ async def test_wrong_execution_scope_rejected_before_read_or_dispatch(sample):
     object.__setattr__(original, '_dashboard_upload', replace(_UPLOAD, context=wrong))
     with pytest.raises(PermissionError):
         await connector.emit_event(_event(query))
-    connector.ap.artifact_service.read_dashboard_upload.assert_not_awaited()
+    connector.ap.artifact_service.read_dashboard_uploads.assert_not_awaited()
     connector.handler.emit_event.assert_not_called()
 
 
@@ -151,10 +151,10 @@ async def test_webhook_reads_only_after_admission_and_never_mutates_history(samp
     ap.webhook_service.get_enabled_webhooks.return_value = [{'url': 'https://example.invalid'}] * 2
     pusher._inflight_requests = pusher._max_inflight_requests()
     assert not await push(*args)
-    ap.artifact_service.read_dashboard_upload.assert_not_awaited()
+    ap.artifact_service.read_dashboard_uploads.assert_not_awaited()
     pusher._inflight_requests = 0
     assert await push(*args)
-    ap.artifact_service.read_dashboard_upload.assert_awaited_once_with(original._dashboard_upload, cached_content=None)
+    ap.artifact_service.read_dashboard_uploads.assert_awaited_once_with(_OWNER, [_UPLOAD.artifact_id], cached={})
     assert pusher._push_to_webhook.await_count == 2
     for call in pusher._push_to_webhook.await_args_list:
         assert call.args[1]['data']['message'][1]['base64'] == _URI
@@ -165,7 +165,7 @@ async def test_webhook_reads_only_after_admission_and_never_mutates_history(samp
 async def test_missing_upload_never_falls_back_or_leaks_admission(sample):
     connector, query, _ = sample
     ap = connector.ap
-    ap.artifact_service.read_dashboard_upload.side_effect = FileNotFoundError
+    ap.artifact_service.read_dashboard_uploads.side_effect = FileNotFoundError
     ap.webhook_service.get_enabled_webhooks = AsyncMock(return_value=[{'url': 'https://example.invalid'}])
     pusher = WebhookPusher(ap)
     pusher._push_to_webhook = AsyncMock()
@@ -194,7 +194,7 @@ async def test_double_view_oversize_skips_download_and_preserves_only_unchanged_
 
     connector.handler.emit_event = AsyncMock(side_effect=echo)
     result = await connector.emit_event(_event(query))
-    connector.ap.artifact_service.read_dashboard_upload.assert_not_awaited()
+    connector.ap.artifact_service.read_dashboard_uploads.assert_not_awaited()
     assert result.event.message_event.message_chain[1] is original
     if edit:
         assert not hasattr(result.event.message_chain[1], '_dashboard_upload')
@@ -210,8 +210,8 @@ async def test_aggregated_file_with_one_view_still_fits(sample):
     original.size = len(data)
     upload = replace(_UPLOAD, size=len(data), digest=hashlib.sha256(data).hexdigest())
     object.__setattr__(original, '_dashboard_upload', upload)
-    read = connector.ap.artifact_service.read_dashboard_upload
-    read.return_value = {'metadata': {'digest': upload.digest}, 'content': data}
+    read = connector.ap.artifact_service.read_dashboard_uploads
+    read.return_value = {upload.artifact_id: {'metadata': {'digest': upload.digest}, 'content': data}}
 
     async def echo(payload, **kwargs):
         uri = payload['event']['message_chain'][1]['base64']
@@ -221,7 +221,7 @@ async def test_aggregated_file_with_one_view_still_fits(sample):
     connector.handler.emit_event = AsyncMock(side_effect=echo)
     result = await connector.emit_event(_event(query))
     assert result.event.message_chain[1] is original
-    read.assert_awaited_once_with(upload, cached_content=None)
+    read.assert_awaited_once_with(upload.context, [upload.artifact_id], cached={})
 
 
 async def test_same_shape_distinct_uploads_keep_bytes_and_identity(sample, monkeypatch):
@@ -236,32 +236,27 @@ async def test_same_shape_distinct_uploads_keep_bytes_and_identity(sample, monke
     # Exercise the same-shape restore queue without allocating two huge files.
     monkeypatch.setattr(module, '_EVENT_INLINE_MEDIA_BUDGET_BYTES', 1)
 
-    async def load(document, *, cached_content):
-        data = body if document is upload else _BODY
-        return {'metadata': {'digest': document.digest}, 'content': data}
-
     async def echo(payload, **kwargs):
         assert not any(item.get('base64') for item in payload['event']['message_chain'])
         return {'event_context': json.loads(json.dumps(payload))}
 
-    connector.ap.artifact_service.read_dashboard_upload.side_effect = load
     connector.handler.emit_event = AsyncMock(side_effect=echo)
     result = await connector.emit_event(_event(query))
     assert result.event.message_chain[1] is original
     assert result.event.message_chain[-1] is other
-    connector.ap.artifact_service.read_dashboard_upload.assert_not_awaited()
+    connector.ap.artifact_service.read_dashboard_uploads.assert_not_awaited()
 
 
 async def test_separate_events_share_bytes_but_recheck_grants(sample):
     connector, query, original = sample
     connector.handler.emit_event = AsyncMock(side_effect=lambda payload, **kwargs: {'event_context': payload})
-    read = connector.ap.artifact_service.read_dashboard_upload
+    read = connector.ap.artifact_service.read_dashboard_uploads
     await connector.emit_event(_event(query))
-    read.assert_awaited_once_with(original._dashboard_upload, cached_content=None)
+    read.assert_awaited_once_with(_OWNER, [_UPLOAD.artifact_id], cached={})
     read.side_effect = FileNotFoundError
     with pytest.raises(FileNotFoundError):
         await connector.emit_event(_event(query))
-    read.assert_awaited_with(original._dashboard_upload, cached_content=_BODY)
+    read.assert_awaited_with(_OWNER, [_UPLOAD.artifact_id], cached={_UPLOAD.artifact_id: _BODY})
     connector.handler.emit_event.assert_awaited_once()
 
 
@@ -277,8 +272,8 @@ async def test_frame_uses_actual_views_and_reads_only_admitted_uploads(sample, m
     query.message_event.message_chain = MessageChain([original])
     query.message_chain = MessageChain([original, other])
     monkeypatch.setattr(module, '_EVENT_INLINE_MEDIA_BUDGET_BYTES', len(_URI))
-    read = connector.ap.artifact_service.read_dashboard_upload
-    read.return_value = {'metadata': {'digest': upload.digest}, 'content': body}
+    read = connector.ap.artifact_service.read_dashboard_uploads
+    read.return_value = {upload.artifact_id: {'metadata': {'digest': upload.digest}, 'content': body}}
 
     async def echo(payload, **kwargs):
         event = payload['event']
@@ -289,5 +284,33 @@ async def test_frame_uses_actual_views_and_reads_only_admitted_uploads(sample, m
 
     connector.handler.emit_event = AsyncMock(side_effect=echo)
     result = await connector.emit_event(_event(query))
-    read.assert_awaited_once_with(upload, cached_content=None)
+    read.assert_awaited_once_with(upload.context, [upload.artifact_id], cached={})
     assert result.event.message_chain[0] is original and result.event.message_chain[1] is other
+
+
+async def test_compat_batch_separates_senders_and_bounds_each_window(sample, monkeypatch):
+    from langbot.pkg.agent.runner import dashboard_inputs
+
+    connector, _, _ = sample
+    targets = [replace(_UPLOAD, artifact_id=f'key-{i}') for i in range(4)]
+    targets[1] = replace(targets[1], context=replace(_OWNER, request_id='another-request'))
+    targets[3] = replace(targets[3], context=replace(_OWNER, entitlement_revision=1))
+    read = connector.ap.artifact_service.read_dashboard_uploads
+    read.side_effect = lambda _, keys, *, cached: {
+        key: {'metadata': {'digest': _UPLOAD.digest}, 'content': _BODY} for key in keys
+    }
+    monkeypatch.setattr(dashboard_inputs, 'MAX_ARTIFACT_BYTES', 2 * len(_BODY))
+    try:
+        ordered = [targets[i] for i in (0, 1, 0, 2, 3)]
+        batches = [
+            chunk async for chunk, _ in dashboard_inputs.read_dashboard_uploads(connector.ap.artifact_service, ordered)
+        ]
+        assert batches == [targets[:2], targets[2:3], targets[3:]]
+        assert [(call.args[0].entitlement_revision, call.args[1]) for call in read.await_args_list] == [
+            (0, ['key-0', 'key-1']),
+            (0, ['key-2']),
+            (1, ['key-3']),
+        ]
+    finally:
+        for target in targets:
+            target.pending.clear()

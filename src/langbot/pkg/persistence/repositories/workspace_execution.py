@@ -31,3 +31,21 @@ async def read_execution_projection(
 ) -> sqlalchemy.RowMapping | None:
     result = await executor.execute(_EXECUTION_PROJECTION, {'workspace_uuid': workspace_uuid})
     return result.mappings().first()
+
+
+async def read_execution_metadata(session: AsyncSession, workspace_uuid: str, statement):
+    """Join a bounded, tenant-scoped metadata lookup to the existing execution projection.
+
+    Only for fresh input reads. Never authorize against a stale projection
+    in a caller-owned unit of work with pending directory changes.
+    """
+    if session.new or session.dirty or session.deleted:
+        raise RuntimeError('Execution metadata requires a clean session')
+    item = statement.subquery()
+    query = _EXECUTION_PROJECTION.outerjoin(item, item.c.workspace_uuid == _WORKSPACE_COLUMNS.uuid).add_columns(
+        *(column.label('item_' + column.key) for column in item.c)
+    )
+    rows = (await session.execute(query, {'workspace_uuid': workspace_uuid})).mappings().all()
+    return (rows[0] if rows else None), [
+        {key: row['item_' + key] for key in item.c.keys()} for row in rows if row['item_workspace_uuid'] is not None
+    ]

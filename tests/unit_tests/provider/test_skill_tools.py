@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from langbot.pkg.box.binding import run_context
-from tests.utils.box import make_binding
+from tests.utils.box import bind_run, make_binding
 from langbot.pkg.api.http.context import ExecutionContext
 
 _CONTEXT = ExecutionContext(
@@ -33,7 +33,7 @@ def _make_query(*, variables=None, **kwargs):
 
 def _make_bound_query(**kwargs):
     query = _make_query(**kwargs)
-    run_context(query).binding = make_binding('run-a', 'skill-box', {}, 'run-a')
+    bind_run(run_context(query), make_binding('run-a', 'skill-box', {}, 'run-a'))
     return query
 
 

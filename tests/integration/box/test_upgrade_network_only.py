@@ -18,8 +18,9 @@ import shlex
 
 import pytest
 
-from langbot.pkg.box.binding import run_context
-from langbot.pkg.box.runner import RunnerBoxService, binding_for, exported_message
+from langbot.pkg.agent.runner.output_files import exported_message
+from langbot.pkg.box.binding import binding_for
+from langbot.pkg.box.runner import RunnerBoxService
 from langbot.pkg.box.service import BoxService
 from langbot_plugin.api.entities.builtin.platform.message import File, MessageChain
 from langbot_plugin.box.errors import BoxValidationError
@@ -99,9 +100,8 @@ async def test_upgrade_legacy_config_and_workspace_is_non_destructive_with_timeo
 
         # 3. Real Docker run: acquire -> bind -> upload -> exec -> timeout -> same-run recovery -> export.
         acquired = await runner.acquire(_CONTEXT, {'reuse_key': 'upgrade-smoke'})
-        query = make_query(1)
+        query = make_query(1, bound=False)
         object.__setattr__(query, '_execution_context', _CONTEXT)
-        run_context(query).binding = None
         await runner.bind(_CONTEXT, query, 'upgrade-run-1', acquired['id'])
         await seed_run(app, _CONTEXT, 'upgrade-run-1')
 

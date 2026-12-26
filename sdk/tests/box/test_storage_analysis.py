@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 from langbot_plugin.box.models import BoxSpec
 from langbot_plugin.box.runtime import BoxRuntime
+from langbot_plugin.box.runtime_files import RuntimeFiles
 from langbot_plugin.entities.io.context import ActionContext
 from .test_runtime import FakeBackend
 
@@ -36,6 +37,11 @@ async def test_box_storage_analysis_reports_runtime_owned_workspaces_without_ski
 
         result = await runtime.get_storage_analysis(context)
 
+        # A bind mount has already been measured on the host.
+        command = backend.exec_calls[-1][1]
+        assert "session_workspaces|/workspace" not in command
+        assert "session_caches|/root/.cache" in command
+        assert "session_temp|/tmp" in command
         directories = {item["key"]: item for item in result["directories"]}
         assert directories["workspace-0"]["size_bytes"] == 8
         assert directories["workspace-0"]["file_count"] == 2
@@ -81,7 +87,7 @@ def test_box_storage_analysis_aggregates_ephemeral_managed_process_sessions():
         },
     }
 
-    directories = BoxRuntime._aggregate_sandbox_storage([session], [report])
+    directories = RuntimeFiles._aggregate_sandbox_storage([session], [report])
 
     by_key = {item["key"]: item for item in directories}
     assert by_key["session_workspaces"]["size_bytes"] == 12_000

@@ -7,7 +7,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from langbot_plugin.box import runtime
+from langbot_plugin.box import runtime, session_acquisition
 from langbot_plugin.box.errors import (
     BoxCapacityExceededError,
     BoxError,
@@ -37,6 +37,7 @@ async def test_cached_reuse_claims_execution_without_a_probe_lease(
     clock = Mock(wraps=time)
     clock.monotonic.return_value = 1000.0
     monkeypatch.setattr(runtime, "time", clock)
+    monkeypatch.setattr(session_acquisition, "time", clock)
     try:
         assert (await rt.execute(spec, ctx)).ok
         session = rt._sessions[spec.session_id]
@@ -57,14 +58,18 @@ async def test_cached_reuse_claims_execution_without_a_probe_lease(
         with pytest.raises(BoxSessionNotFoundError):
             await rt.execute(stale, ctx)
 
-        clock.monotonic.return_value += runtime._SESSION_LIVENESS_RECHECK_SEC - 0.01
+        clock.monotonic.return_value += (
+            session_acquisition._SESSION_LIVENESS_RECHECK_SEC - 0.01
+        )
         assert (await rt.execute(bound, ctx)).ok
         lease.assert_not_called()
         backend.is_session_alive.assert_not_awaited()
         assert not session.active_exec_count
 
         # A successful command refreshes the probe timestamp.
-        clock.monotonic.return_value += runtime._SESSION_LIVENESS_RECHECK_SEC
+        clock.monotonic.return_value += (
+            session_acquisition._SESSION_LIVENESS_RECHECK_SEC
+        )
         assert (await rt.execute(bound, ctx)).ok
         lease.assert_called_once_with(spec.session_id)
         backend.is_session_alive.assert_awaited_once()

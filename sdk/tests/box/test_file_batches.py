@@ -198,3 +198,19 @@ def test_only_explicit_transport_notices_report_clipping(notice, expected):
     reply = operation_result(_SNAPSHOT, result)
     assert not reply.stdout
     assert checked_record(_SNAPSHOT, reply.file_result) == expected
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"cmd": "true"},
+        {"env": {"K": "V"}},
+        {"recover_from_generation": "old"},
+        {"expected_session_generation": None},
+    ],
+)
+def test_batch_rpc_and_legacy_command_enforce_the_same_session(fields):
+    invalid = _SPEC.model_copy(update=fields)
+    for encode in (encode_request, guest_spec):
+        with pytest.raises(BoxValidationError):
+            encode(invalid, _SNAPSHOT)

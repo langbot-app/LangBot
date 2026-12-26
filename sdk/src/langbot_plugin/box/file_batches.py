@@ -10,16 +10,15 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 
 from .errors import BoxValidationError
 from .file_io import workspace_relative_path
+from .file_operations import validate_file_session
 from .models import (
     ARTIFACT_MOUNT_ROOT,
     BoxHostMountMode,
     BoxRunFilesCleanupRequest,
     BoxSpec,
 )
+from .protocol import MAX_BATCH_BYTES, MAX_BATCH_FILE_BYTES, MAX_BATCH_FILES
 
-_MAX_FILES = 20
-_MAX_SINGLE = 10 * 1024 * 1024
-_MAX_TOTAL = 50 * 1024 * 1024
 _Path = Annotated[str, Field(min_length=2, max_length=4096)]
 _Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 _SnapshotID = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
@@ -39,14 +38,14 @@ class FileBatch(BaseModel):
 
 
 class _Selection(FileBatch):
-    max_file_bytes: int = Field(gt=0, le=_MAX_SINGLE)
-    max_total_bytes: int = Field(gt=0, le=_MAX_TOTAL)
+    max_file_bytes: int = Field(gt=0, le=MAX_BATCH_FILE_BYTES)
+    max_total_bytes: int = Field(gt=0, le=MAX_BATCH_BYTES)
 
 
 class SnapshotFiles(_Selection):
     op: Literal["snapshot"] = "snapshot"
     snapshot_id: _SnapshotID
-    paths: list[_Path] = Field(min_length=1, max_length=_MAX_FILES)
+    paths: list[_Path] = Field(min_length=1, max_length=MAX_BATCH_FILES)
 
     @property
     def root(self) -> str:
@@ -60,7 +59,7 @@ class DiscardSnapshot(FileBatch):
 
 class DeleteMatchingFiles(_Selection):
     op: Literal["delete_matching"] = "delete_matching"
-    digests: dict[_Path, _Digest] = Field(min_length=1, max_length=_MAX_FILES)
+    digests: dict[_Path, _Digest] = Field(min_length=1, max_length=MAX_BATCH_FILES)
 
 
 def _root(scope: str, snapshot: str) -> str:
@@ -104,8 +103,7 @@ def guest_spec(spec: BoxSpec, request: Batch) -> BoxSpec:
 
     if spec.host_path_mode == BoxHostMountMode.READ_ONLY:
         raise BoxValidationError("Box file batches require a writable workspace")
-    if not spec.expected_session_generation:
-        raise BoxValidationError("File operations require a bound session generation")
+    validate_file_session(spec)
     # Also validate in-process callers and mutable list/dict fields.
     batch = parse_batch(request.model_dump(mode="json"))
     if isinstance(batch, DiscardSnapshot):
@@ -126,13 +124,15 @@ def guest_spec(spec: BoxSpec, request: Batch) -> BoxSpec:
 
 class _SnapshotEntry(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid", hide_input_in_errors=True)
-    index: int = Field(ge=0, lt=_MAX_FILES)
+    index: int = Field(ge=0, lt=MAX_BATCH_FILES)
     filename: str = Field(pattern=r"^[0-9a-f]{32}\.bin$")
-    size: int = Field(ge=0, le=_MAX_SINGLE)
+    size: int = Field(ge=0, le=MAX_BATCH_FILE_BYTES)
     sha256: _Digest
 
 
-_ENTRIES = TypeAdapter(Annotated[list[_SnapshotEntry], Field(max_length=_MAX_FILES)])
+_ENTRIES = TypeAdapter(
+    Annotated[list[_SnapshotEntry], Field(max_length=MAX_BATCH_FILES)]
+)
 
 
 def guest_record(batch: Batch, stdout: str) -> dict:
@@ -157,7 +157,7 @@ def guest_record(batch: Batch, stdout: str) -> dict:
         if isinstance(batch, DiscardSnapshot) and not stdout.strip()
         else json.loads(stdout)
     )
-    if not isinstance(entries, list) or len(entries) > _MAX_FILES:
+    if not isinstance(entries, list) or len(entries) > MAX_BATCH_FILES:
         raise ValueError
     files = []
     for item in entries:

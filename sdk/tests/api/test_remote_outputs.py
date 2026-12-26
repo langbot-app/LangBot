@@ -193,3 +193,93 @@ async def test_first_terminal_frame_ends_file_delivery(first):
     assert ctx.reply_files.await_count == (1 if first == "success" else 0)
     with pytest.raises(ValueError, match="ended"):
         await outputs.add("late.csv", b"17", mime_type="text/csv", source_id="late")
+
+
+def _inputs(sizes, *, batches=True):
+    ctx = context()
+    ctx.context.available_apis.input_attachment_batches = batches
+    ctx.input.attachments = [
+        InputAttachment(ref=ref, size=size, name="same.txt")
+        for ref, size in sizes.items()
+    ]
+
+    def read(ref):
+        return InputAttachmentData(ref=ref, data=b"x" * (sizes[ref] or 0))
+
+    ctx.api.read_input_attachments = AsyncMock(
+        side_effect=lambda refs: [read(ref) for ref in refs]
+    )
+    ctx.read_input_attachment.side_effect = lambda item: read(item.ref)
+    return ctx
+
+
+async def test_remote_batches_keep_host_order_and_split_on_size_and_unknowns(
+    monkeypatch,
+):
+    monkeypatch.setattr(remote_outputs, "MAX_INPUT_BATCH_BYTES", 4)
+    ctx = _inputs(
+        {"a": 1, "b": 3, "skip": 1, "c": 2, "d": 1, "e": None, "f": 0, "g": 5}
+    )
+    selected = [x for x in reversed(ctx.input.attachments) if x.ref != "skip"]
+    result = [
+        f
+        async for f in remote_outputs.iter_remote_inputs(
+            ctx, attachments=selected, batch=True
+        )
+    ]
+    assert [(f.ref, len(f.content)) for f in result] == [
+        ("a", 1),
+        ("b", 3),
+        ("c", 2),
+        ("d", 1),
+        ("e", 0),
+        ("f", 0),
+        ("g", 5),
+    ]
+    assert [c.args[0] for c in ctx.api.read_input_attachments.await_args_list] == [
+        ["a", "b"],
+        ["c", "d"],
+    ]
+    assert [c.args[0].ref for c in ctx.read_input_attachment.await_args_list] == [
+        "e",
+        "f",
+        "g",
+    ]
+
+
+@pytest.mark.parametrize("opt_in,enabled", [(False, True), (True, False)])
+async def test_single_reads_stay_lazy_unless_runner_and_host_opt_in(opt_in, enabled):
+    ctx = _inputs({"a": 1, "b": 1}, batches=enabled)
+    files = remote_outputs.iter_remote_inputs(ctx, batch=opt_in)
+    assert (await anext(files)).ref == "a"
+    await files.aclose()
+    ctx.api.read_input_attachments.assert_not_called()
+    ctx.read_input_attachment.assert_awaited_once_with(ctx.input.attachments[0])
+
+
+async def test_remote_batches_do_not_prefetch_or_replay_after_revocation(monkeypatch):
+    monkeypatch.setattr(remote_outputs, "MAX_INPUT_BATCH_BYTES", 2)
+    ctx = _inputs({"a": 1, "b": 1, "c": 1, "d": 1})
+    files = remote_outputs.iter_remote_inputs(ctx, batch=True)
+    assert (await anext(files)).ref == "a"
+    assert (await anext(files)).ref == "b"
+    ctx.api.read_input_attachments.assert_awaited_once_with(["a", "b"])
+    ctx.api.read_input_attachments.side_effect = PermissionError("revoked")
+    with pytest.raises(PermissionError, match="revoked"):
+        await anext(files)
+    assert ctx.api.read_input_attachments.await_count == 2
+    ctx.read_input_attachment.assert_not_called()
+
+
+async def test_remote_batches_stop_at_run_limit_before_next_rpc():
+    chunk = b"x" * (10 * 1024 * 1024)
+    ctx = _inputs({str(i): len(chunk) for i in range(5)} | {"a": 1, "b": 1})
+    ctx.read_input_attachment.side_effect = lambda item: InputAttachmentData(
+        ref=item.ref, data=chunk
+    )
+    files = remote_outputs.iter_remote_inputs(ctx, batch=True)
+    for i in range(5):
+        assert (await anext(files)).ref == str(i)
+    with pytest.raises(ValueError, match="run byte limit"):
+        await anext(files)
+    ctx.api.read_input_attachments.assert_not_called()

@@ -12,6 +12,13 @@ inside the existing Box with its original configuration and Workspace/generation
 fencing. It opens directories and files without following symlinks and uses
 nonblocking opens to avoid hanging on FIFOs.
 
+The nested directories under `/workspace/inbox` and `/workspace/outbox`
+are reserved for the current run's I/O scope. Supply the actual paths returned
+for that run. An earlier turn's private path cannot be exported just because
+the session still exists. Use an ordinary project directory for a file meant
+to survive across turns. These selection rules do not isolate shell access
+within a shared workspace.
+
 Each call accepts at most 20 files, 10 MiB per file and 50 MiB total.
 Each run accepts at most 100 files and 50 MiB across calls. Quota errors
 include the threshold, known actual value or lower bound, sandbox paths,

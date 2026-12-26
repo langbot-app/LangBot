@@ -27,8 +27,8 @@ from langbot.pkg.agent.runner.platform_tools import (
 )
 from langbot.pkg.api.http.context import ExecutionContext
 from langbot.pkg.box.binding import BoxRunContext, run_context
-from tests.utils.box import make_binding
-from langbot.pkg.box.runner import exported_message, mark_exported_files, prepare_input_files
+from tests.utils.box import bind_run, make_binding
+from langbot.pkg.agent.runner.output_files import exported_message, outputs_for
 from langbot.pkg.platform.botmgr import RuntimeBot
 from langbot.pkg.platform.sources import http_bot_signing as signing
 from tests.unit_tests.box import test_network_file_transfer as network_tests
@@ -72,7 +72,7 @@ async def test_signed_http_network_file_roundtrip_and_handle_ownership(network_f
             received.append(event)
             query = build_execution_query(event, [], context)
             object.__setattr__(query, '_execution_context', context)
-            prepare_input_files(query, event.input)
+            run_context(query).inputs.prepare(query, event.input)
             source_run = run_context(box.query)
             state = run_context(query)
             state.backend, state.e2b_config, state.limits = source_run.backend, source_run.e2b_config, source_run.limits
@@ -110,7 +110,7 @@ async def test_signed_http_network_file_roundtrip_and_handle_ownership(network_f
                 async def _box_call(self, rpc_action, **data):
                     # Bridge dispatch only: use production handle and platform authorization.
                     assert rpc_action == PluginToRuntimeAction.CALL_PLATFORM_API
-                    current = run_context(self.query).binding
+                    current = outputs_for(self.query)
                     async with current.lock:
                         files = await exported_message(box.service.ap, self.query, data['file_ids'])
                         tool, params, rich = resolve_platform_api_call(
@@ -121,21 +121,21 @@ async def test_signed_http_network_file_roundtrip_and_handle_ownership(network_f
                             data['context_tool'],
                         )
                         reply = await execute_platform_tool(app, context, session, tool, params, message_chain=rich)
-                        mark_exported_files(self.query, data['file_ids'])
+                        current.submitted.update(data['file_ids'])
                         return {'result': reply}
 
             other_query = copy.copy(query)
             other_binding = make_binding('another-run', binding.session_id, binding.spec, 'another-run')
-            object.__setattr__(other_query, '_box_run', BoxRunContext(run_id='another-run', binding=other_binding))
+            object.__setattr__(other_query, '_box_run', bind_run(BoxRunContext(run_id='another-run'), other_binding))
             with pytest.raises(BoxValidationError, match='does not belong'):
                 await FileReplyAPI(other_query).reply_files(file_ids)
-            assert not other_binding.submitted and not binding.submitted
+            assert not run_context(other_query).outputs.submitted and not run_context(query).outputs.submitted
             api = FileReplyAPI(query)
             await api.reply_files(file_ids)
-            assert binding.submitted == set(file_ids)
+            assert run_context(query).outputs.submitted == set(file_ids)
             with pytest.raises(BoxValidationError, match='already been submitted'):
                 await api.reply_files(file_ids)
-            assert binding.submitted == set(file_ids)
+            assert run_context(query).outputs.submitted == set(file_ids)
         except Exception as error:
             listener_errors.append(error)
             live_adapter.sync_waiters['delivery-session'].done.set()

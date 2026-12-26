@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 import asyncio
+import hashlib
 import os
 import pathlib
 from types import SimpleNamespace
@@ -40,6 +41,9 @@ from langbot_plugin.box.security import (
 )
 from langbot.pkg.box.binding import run_context
 from langbot.pkg.box.service import BoxService
+from langbot.pkg.box.transfers import BoxTransferCoordinator
+from langbot.pkg.box.runner import RunnerBoxService
+from langbot.pkg.agent.runner.input_media import read_component_bytes
 from langbot.pkg.entity.shared_sandbox import SharedSandbox
 
 from tests.utils.box import (
@@ -50,6 +54,7 @@ from tests.utils.box import (
     docker_box,
     make_app,
     make_query,
+    make_selected_file,
 )
 
 
@@ -1638,36 +1643,88 @@ def test_disconnect_callback_does_not_schedule_without_running_event_loop():
 
 class TestAttachmentHelpers:
     def test_sanitize_attachment_name_strips_traversal(self):
-        assert BoxService._sanitize_attachment_name('../../etc/passwd', 'fb') == 'passwd'
-        assert BoxService._sanitize_attachment_name('/a/b/c.png', 'fb') == 'c.png'
-        assert BoxService._sanitize_attachment_name('a b c.txt', 'fb') == 'a_b_c.txt'
-        assert BoxService._sanitize_attachment_name('', 'fallback.bin') == 'fallback.bin'
-        assert BoxService._sanitize_attachment_name('...', 'fb.bin') == 'fb.bin'
+        assert BoxTransferCoordinator.sanitize_attachment_name('../../etc/passwd', 'fb') == 'passwd'
+        assert BoxTransferCoordinator.sanitize_attachment_name('/a/b/c.png', 'fb') == 'c.png'
+        assert BoxTransferCoordinator.sanitize_attachment_name('a b c.txt', 'fb') == 'a_b_c.txt'
+        assert BoxTransferCoordinator.sanitize_attachment_name('', 'fallback.bin') == 'fallback.bin'
+        assert BoxTransferCoordinator.sanitize_attachment_name('...', 'fb.bin') == 'fb.bin'
         # weird unicode / shell chars dropped, but keeps a usable name
-        out = BoxService._sanitize_attachment_name('rm -rf $(x).png', 'fb')
+        out = BoxTransferCoordinator.sanitize_attachment_name('rm -rf $(x).png', 'fb')
         assert '/' not in out and '$' not in out and out.endswith('.png')
 
-    def test_classify_outbound_entries_by_extension(self):
-        entries = [
-            {'name': 'chart.png', 'b64': 'AAA'},
-            {'name': 'clip.mp3', 'b64': 'BBB'},
-            {'name': 'report.pdf', 'b64': 'CCC'},
-            {'name': 'sub/dir/photo.JPG', 'b64': 'DDD'},
-            {'name': 'noext', 'b64': 'EEE'},
-            {'name': 'empty.txt', 'b64': ''},  # valid zero-byte file
-        ]
-        out = BoxService._classify_outbound_entries(entries)
-        by_name = {a['name']: a for a in out}
-        assert by_name['chart.png']['type'] == 'Image'
-        assert by_name['chart.png']['base64'].startswith('data:image/png;base64,')
-        assert by_name['clip.mp3']['type'] == 'Voice'
-        assert by_name['clip.mp3']['base64'].startswith('data:audio/mp3;base64,')
-        assert by_name['report.pdf']['type'] == 'File'
-        assert by_name['report.pdf']['base64'] == 'CCC'  # raw b64, no data: prefix
-        # nested path collapses to basename, case-insensitive ext
-        assert by_name['photo.JPG']['type'] == 'Image'
-        assert by_name['noext']['type'] == 'File'
-        assert by_name['empty.txt']['base64'] == ''
+    @pytest.mark.parametrize(
+        'path,kind,mime',
+        [
+            ('chart.png', 'Image', 'image/png'),
+            ('clip.mp3', 'Voice', 'audio/mp3'),
+            ('report.pdf', 'File', 'application/pdf'),
+            ('sub/dir/photo.JPG', 'Image', 'image/jpeg'),
+            ('noext', 'File', 'application/octet-stream'),
+            ('empty.txt', 'File', 'text/plain'),
+        ],
+    )
+    def test_classify_verified_outbound_file(self, path, kind, mime):
+        content = b'' if path == 'empty.txt' else b'example'
+        item = make_selected_file(path, content)
+        assert item['type'] == kind and item['mime_type'] == mime
+        assert item['content'] is content and 'base64' not in item
+        assert item['name'] == path.rsplit('/', 1)[-1]
+        assert item['_outbox_path'] == '/workspace/' + path
+
+    def test_transfer_limits_fit_runtime_batch_contract(self):
+        from langbot_plugin.box.client import DeleteMatchingFiles, SnapshotFiles
+
+        limits = dict(
+            io_scope='run',
+            max_file_bytes=BoxService.ATTACHMENT_MAX_BYTES,
+            max_total_bytes=BoxService.ATTACHMENT_MAX_TOTAL_BYTES,
+        )
+        paths = [f'/workspace/outbox/run/{i}' for i in range(BoxService.ATTACHMENT_MAX_FILES)]
+        SnapshotFiles(paths=paths, snapshot_id='a' * 32, **limits)
+        DeleteMatchingFiles(digests=dict.fromkeys(paths, 'b' * 64), **limits)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize('cancel_during_cleanup', [False, True])
+    async def test_failed_upload_drains_cleanup_without_replacing_its_error(self, cancel_during_cleanup):
+        from langbot.pkg.box.binding import BoxRunGuard
+
+        logger = Mock()
+        box = BoxService(make_app(logger), client=Mock(spec=BoxRuntimeClient))
+        query = make_query()
+        box.require_workspace_sandbox = AsyncMock(return_value=_CONTEXT)
+        upload_error = OSError('original upload failure')
+        box.client.upload_file = AsyncMock(side_effect=upload_error)
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def fail_cleanup(*args, **kwargs):
+            started.set()
+            await release.wait()
+            raise RuntimeError('secondary cleanup failure')
+
+        box._execute_spec_payload_result = AsyncMock(side_effect=fail_cleanup)
+        transfer = asyncio.create_task(
+            box._transfers.write_input(
+                BoxRunGuard(query), '/workspace/inbox/query-42', 'a', b'a', hashlib.sha256(b'a').hexdigest()
+            )
+        )
+        try:
+            await asyncio.wait_for(started.wait(), timeout=5)
+            if cancel_during_cleanup:
+                for _ in range(2):
+                    transfer.cancel()
+                    await asyncio.sleep(0)
+                    assert not transfer.done()
+        finally:
+            release.set()
+        with pytest.raises(asyncio.CancelledError if cancel_during_cleanup else OSError) as error:
+            await asyncio.wait_for(transfer, timeout=5)
+        if not cancel_during_cleanup:
+            assert error.value is upload_error
+        box._execute_spec_payload_result.assert_awaited_once()
+        request = box._execute_spec_payload_result.await_args.kwargs['file_request']
+        assert request.digests == {'/workspace/inbox/query-42/a': hashlib.sha256(b'a').hexdigest()}
+        assert request.io_scope == run_context(query).binding.io_scope
+        logger.warning.assert_called_with('Failed to clean network incomplete attachment')
 
     @pytest.mark.asyncio
     async def test_component_to_bytes_from_data_uri(self):
@@ -1676,7 +1733,7 @@ class TestAttachmentHelpers:
         raw = b'hello-bytes'
         data_uri = 'data:text/plain;base64,' + base64.b64encode(raw).decode()
         component = SimpleNamespace(base64=data_uri, url=None, path=None)
-        result = await BoxService._component_to_bytes(component)
+        result = await read_component_bytes(component)
         assert result is not None
         data, mime = result
         assert data == raw
@@ -1685,18 +1742,17 @@ class TestAttachmentHelpers:
     @pytest.mark.asyncio
     async def test_component_to_bytes_returns_none_when_empty(self):
         component = SimpleNamespace(base64=None, url=None, path=None)
-        assert await BoxService._component_to_bytes(component) is None
+        assert await read_component_bytes(component) is None
 
     @pytest.mark.asyncio
-    async def test_component_to_bytes_rejects_oversized_base64(self, monkeypatch):
-        monkeypatch.setattr(BoxService, 'ATTACHMENT_MAX_BYTES', 4)
+    async def test_component_to_bytes_rejects_oversized_base64(self):
         component = SimpleNamespace(
             base64='data:application/octet-stream;base64,' + ('A' * 12),
             url=None,
             path=None,
         )
 
-        assert await BoxService._component_to_bytes(component) is None
+        assert await read_component_bytes(component, max_bytes=4) is None
 
 
 class TestInboundAttachmentNetworkTransfer:
@@ -1731,15 +1787,17 @@ class TestInboundAttachmentNetworkTransfer:
             ]
         )
 
-        descriptors = await service.materialize_inbound_attachments(query)
+        descriptors = (await RunnerBoxService(service).import_attachments(query, None))['items']
         assert len(descriptors) == 1
         d = descriptors[0]
         assert d['type'] == 'Image'
-        assert d['path'] == '/workspace/inbox/query-42/image_1.png'
+        scope = run_context(query).binding.input_scope('att-1')
+        assert d['path'] == f'/workspace/inbox/{scope}/image_1.png'
         assert d['size'] == len(img_bytes)
         assert len(uploaded) == 1
-        assert uploaded[0][1] == '/workspace/inbox/query-42/image_1.png'
+        assert uploaded[0][1] == d['path']
         assert uploaded[0][2] == img_bytes
+        run_context(query).release()
 
     @pytest.mark.asyncio
     async def test_materialize_inbound_noop_without_attachments(self):
@@ -1749,7 +1807,7 @@ class TestInboundAttachmentNetworkTransfer:
         query = make_query()
         query.message_chain = platform_message.MessageChain([platform_message.Plain(text='just text')])
         service.client.upload_file = AsyncMock()
-        assert await service.materialize_inbound_attachments(query) == []
+        assert await RunnerBoxService(service).import_attachments(query, None) == {'items': []}
         service.client.upload_file.assert_not_called()
 
     @pytest.mark.asyncio
@@ -1757,7 +1815,7 @@ class TestInboundAttachmentNetworkTransfer:
         service = BoxService(make_app(Mock()), client=Mock(spec=BoxRuntimeClient))
         service._available = False
         query = make_query()
-        assert await service.materialize_inbound_attachments(query) == []
+        assert await service.materialize_inbound_attachment(query, 'att-1', Mock()) is None
 
 
 @pytest.mark.asyncio
@@ -1910,8 +1968,7 @@ async def test_timeout_recovery_reacquires_fresh_generation_while_external_delet
     await service.initialize()
     try:
         box_info = await runner.acquire(_CONTEXT, {'reuse_key': 'timeout-recovery'})
-        query = make_query(1)
-        run_context(query).binding = None
+        query = make_query(1, bound=False)
         await runner.bind(_CONTEXT, query, 'run-timeout', box_info['id'])
         first_gen = run_context(query).binding.session_generation
         assert first_gen
@@ -1993,10 +2050,9 @@ async def test_delayed_retirement_on_same_binding(tmp_path, after_recovery):
     runner = RunnerBoxService(service)
     await service.initialize()
     try:
-        sibling, query = make_query(1), make_query(2)
+        sibling, query = make_query(1, bound=False), make_query(2, bound=False)
         for current in (sibling, query):
             box = await runner.acquire(_CONTEXT, {'reuse_key': 'shared'})
-            run_context(current).binding = None
             await runner.bind(_CONTEXT, current, str(current.query_id), box['id'])
         binding = run_context(query).binding
         first = binding.session_generation
@@ -2166,9 +2222,9 @@ async def test_timeout_recovery_rechecks_waiting_caller(change):
         await asyncio.sleep(0)
         assert not pending.done()
         if change == 'binding':
-            binding.closing = True
+            run_context(query).binding = None
         elif change == 'outputs':
-            binding.outputs.closed = True
+            run_context(query).outputs.closed = True
         elif change == 'turn':
             turn.closed = True
         elif change == 'generation':

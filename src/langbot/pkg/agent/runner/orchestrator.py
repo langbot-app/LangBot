@@ -25,7 +25,6 @@ from ...core import app
 from ...i18n import t
 from ...i18n.workspace import get_workspace_language
 from ...api.http.context import ExecutionContext
-from ...api.context import PrincipalContext, PrincipalType
 from ...persistence.dialect import PersistenceWriteTimeoutError, persistence_write_deadline
 from ...pipeline.pool import get_query_execution_context
 from .binding_resolver import AgentBindingResolver
@@ -300,10 +299,9 @@ class AgentRunOrchestrator:
         object.__setattr__(execution_query, '_output_publication', publication)
         from ...box.agent_workspace import AgentWorkspaceTurn
         from ...box.managed_turn import ManagedBoxTurn
-        from ...box.runner import prepare_input_files
 
         event = event.model_copy(deep=True)
-        prepare_input_files(execution_query, event.input)
+        box_run.inputs.prepare(execution_query, event.input)
         execution_event = event
         resource_addition = await build_mcp_resource_context_addition(self.ap, execution_query)
         if resource_addition:
@@ -439,6 +437,10 @@ class AgentRunOrchestrator:
         )
         from .output_files import can_register_outputs
 
+        refs = [item.ref for item in event.input.attachments]
+        if len(refs) > 1 and box_run.inputs.bound_assets(execution_query, refs):
+            context['context']['available_apis']['input_attachment_batches'] = True
+
         context['context']['available_apis']['run_outputs'] = can_register_outputs(
             context.get('delivery') or {}, resources.get('tools', []), publication
         )
@@ -509,10 +511,7 @@ class AgentRunOrchestrator:
         # Workflow step node for this run; '' until the step scope is opened.
         node = ''
         inputs_bound = False
-        artifact_run_context = dataclasses.replace(
-            execution_context,
-            trigger_principal=PrincipalContext(PrincipalType.PROCESSOR, run_id=run_id),
-        )
+        artifact_run_context = execution_context.for_run(run_id)
 
         def runtime_deadline():
             remaining = self._remaining_deadline_seconds(context)
@@ -604,9 +603,7 @@ class AgentRunOrchestrator:
                 runtime_context=context.get('runtime'),
                 prompt_extensions=prompt_extensions,
             )
-            from .dashboard_inputs import bind_run_inputs
-
-            inputs_bound = await bind_run_inputs(self.ap, execution_query, artifact_run_context)
+            inputs_bound = await box_run.inputs.bind(self.ap, execution_query, artifact_run_context)
             with journal_deadline():
                 recovered_steering = await self._load_recoverable_steering(
                     event=event,
@@ -855,9 +852,9 @@ class AgentRunOrchestrator:
                                 raise ValueError('Files must be attached to a completed message')
                             if binding.processor_type != 'pipeline':
                                 raise ValueError('Agent files must be sent explicitly through the reply API')
-                            from ...box.runner import exported_message, outputs_for
+                            from .output_files import exported_message, locked_outputs
 
-                            async with outputs_for(execution_query).lock:
+                            async with locked_outputs(execution_query, run_id=run_id):
                                 result.attachments = await exported_message(
                                     self.ap, execution_query, file_ids, consume=True
                                 )
@@ -1093,13 +1090,13 @@ class AgentRunOrchestrator:
             cleanup_cancellation = None
             box_run.close()
             binding_box = box_run.binding
-            outputs = box_run.outputs or getattr(binding_box, 'outputs', None)
+            outputs = box_run.outputs
             if binding_box is not None and binding_box.run_id == run_id:
                 cleanup = getattr(getattr(self.ap, 'box_service', None), 'cleanup_run_files', None)
                 if callable(cleanup):
 
                     async def clean_box_files():
-                        async with binding_box.lock, binding_box.recovery_lock:
+                        async with outputs.lock, binding_box.recovery_lock:
                             await cleanup(execution_query)
 
                     cleanup_cancellation = await _await_run_cleanup(

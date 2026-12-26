@@ -234,6 +234,16 @@ async def test_input_content_forwarding_uses_trusted_identity_scope_and_cancella
     "action,payload,response",
     [
         (
+            PluginToRuntimeAction.READ_INPUT_ATTACHMENT,
+            {"refs": ["att-1", "att-2"]},
+            {
+                "items": [
+                    {"ref": ref, "size": 1, "content": "QQ=="}
+                    for ref in ["att-1", "att-2"]
+                ]
+            },
+        ),
+        (
             PluginToRuntimeAction.EXPORT_BOX_FILES,
             {"paths": ["/out/report.txt"]},
             {"items": []},

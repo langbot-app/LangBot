@@ -11,9 +11,8 @@ from langbot_plugin.api.entities.builtin.platform import message as platform_mes
 from langbot_plugin.api.entities.builtin.runner.input import AgentInput, InputAttachment
 from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
 
-from langbot.pkg.agent.runner import input_media, input_spool
+from langbot.pkg.agent.runner import input_media
 from langbot.pkg.box.binding import run_context
-from langbot.pkg.box.runner import input_files, prepare_input_files
 
 IMAGE_URL = 'https://wework.qpic.cn/image.jpg'
 IMAGE_BASE64 = 'data:image/jpeg;base64,/9j/AAAA'
@@ -187,11 +186,11 @@ def test_event_first_input_hands_payloads_to_the_run_registry_only():
 
     # Event runs execute against a text-only chain; the envelope payload is registered by ref.
     query = SimpleNamespace(message_chain=_chain(platform_message.Plain(text=agent_input.text)))
-    prepare_input_files(query, agent_input)
+    run_context(query).inputs.prepare(query, agent_input)
 
     assert agent_input.attachments[0].ref == 'att-1'
     assert agent_input.attachments[0].content is None
-    assert input_files(query)['att-1'].base64 == IMAGE_BASE64
+    assert run_context(query).inputs.files(query)['att-1'].base64 == IMAGE_BASE64
 
 
 @pytest.mark.asyncio
@@ -231,7 +230,6 @@ class _Handler:
 
 @pytest.fixture
 def read_action(monkeypatch):
-    from langbot.pkg.plugin import handler as plugin_handler
     from langbot.pkg.plugin import input_attachment_actions
 
     query = SimpleNamespace(
@@ -242,11 +240,11 @@ def read_action(monkeypatch):
     )
     authorized = AsyncMock(return_value=({'run_id': 'run-1'}, None))
     monkeypatch.setattr(input_attachment_actions, '_validate_agent_run_session', authorized)
-    monkeypatch.setattr(plugin_handler, '_resolve_action_query', lambda *args: query)
+    monkeypatch.setattr(input_attachment_actions, '_resolve_action_query', lambda *args: query)
     h = _Handler()
     input_attachment_actions.register(h)
     yield h.actions[PluginToRuntimeAction.READ_INPUT_ATTACHMENT], query, authorized
-    input_spool.release(query)
+    run_context(query).inputs.close()
 
 
 @pytest.mark.asyncio

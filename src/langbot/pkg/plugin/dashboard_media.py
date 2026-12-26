@@ -27,29 +27,29 @@ class DashboardMedia:
         for index, component in enumerate(chain):
             if not isinstance(component, File) or (upload := dashboard_upload(component)) is None:
                 continue
-            owner = upload.context
-            if (self.scope.instance_uuid, self.scope.workspace_uuid, self.scope.placement_generation) != (
-                owner.instance_uuid,
-                owner.workspace_uuid,
-                owner.placement_generation,
-            ):
-                raise PermissionError('Dashboard document execution scope changed')
+            upload.require_scope(self.scope)
             yield index, component, payload[index], upload
 
-    async def encode(self, upload):
-        from ..agent.runner.dashboard_inputs import read_dashboard_upload
+    async def _encode(self, uploads):
+        from ..agent.runner.dashboard_inputs import read_dashboard_uploads
         from ..utils.image import encode_base64
 
-        if upload not in self._encoded:
-            result = await read_dashboard_upload(self.ap.artifact_service, upload)
-            if result['metadata']['digest'] != upload.digest or len(result['content']) != upload.size:
-                raise ValueError('Dashboard document changed')
-            self._encoded[upload] = f'data:{upload.mime_type};base64,{await encode_base64(result["content"])}'
-        return self._encoded[upload]
+        pending = [upload for upload in uploads if upload not in self._encoded]
+        if not pending:
+            return
+        async for window, results in read_dashboard_uploads(self.ap.artifact_service, pending):
+            encoded = {}
+            for upload in window:
+                key = upload.artifact_id
+                if key not in encoded:
+                    encoded[key] = await encode_base64(results[key]['content'])
+                self._encoded[upload] = f'data:{upload.mime_type};base64,{encoded[key]}'
 
     async def inline(self, chain, payload):
-        for _, _, node, upload in self.components(chain, payload):
-            node['base64'] = await self.encode(upload)
+        entries = list(self.components(chain, payload))
+        await self._encode(upload for _, _, _, upload in entries)
+        for _, _, node, upload in entries:
+            node['base64'] = self._encoded[upload]
 
     def event_views(self, event, payload):
         return [
@@ -61,11 +61,12 @@ class DashboardMedia:
         ]
 
     async def materialize(self, views, admitted):
+        await self._encode(upload for entries in views for _, _, node, upload in entries if id(node) in admitted)
         originals = []
         for entries in views:
             saved = {}
             for index, component, node, upload in entries:
-                node['base64'] = await self.encode(upload) if id(node) in admitted else ''
+                node['base64'] = self._encoded[upload] if id(node) in admitted else ''
                 saved[index] = component, node.copy()
             originals.append(saved)
         return originals

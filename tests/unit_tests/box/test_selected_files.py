@@ -26,13 +26,12 @@ def run(paths, cleanup=None, limit=100, snapshot_root=None):
     )
 
 
-def test_selected_read_and_cleanup(tmp_path):
+def test_inline_reads_are_unavailable_and_cleanup_requires_accepted_digest(tmp_path):
     a, b = tmp_path / 'a', tmp_path / 'b'
     a.write_bytes(b'hello')
     b.write_bytes(b'keep')
-    result = run([a])
-    assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout) == [{'name': str(a), 'b64': 'aGVsbG8='}]
+    with pytest.raises(ValueError, match='separate operations'):
+        run([a])
     assert a.exists() and b.exists()
     assert run([a], {str(a): hashlib.sha256(b'hello').hexdigest()}).returncode == 0
     assert not a.exists() and b.read_bytes() == b'keep'
@@ -52,8 +51,10 @@ def test_failed_batch_retains_all(tmp_path, bad):
         import os
 
         os.mkfifo(b)
-    result = run([a, b])
+    root = tmp_path / ('.langbot-export-' + uuid.uuid4().hex)
+    result = run([a, b], snapshot_root=root)
     assert result.returncode != 0
+    assert not root.exists()
     assert a.read_bytes() == b'hello'
 
 
@@ -102,19 +103,35 @@ def test_selected_snapshot_preserves_source_and_returns_metadata(tmp_path):
     assert source.read_bytes() == b'changed after snapshot'
 
 
-@pytest.mark.parametrize('bad', ['missing', 'symlink', 'size'])
-def test_failed_snapshot_batch_cleans_staging_and_retains_sources(tmp_path, bad):
-    source, other = tmp_path / 'source', tmp_path / 'other'
-    source.write_bytes(b'original')
-    if bad == 'symlink':
-        other.symlink_to(source)
-    elif bad == 'size':
-        other.write_bytes(b'x' * 101)
+def test_delete_rejects_mismatched_path_list(tmp_path):
+    a, b = tmp_path / 'a', tmp_path / 'b'
+    with pytest.raises(ValueError, match='Cleanup paths'):
+        run([a], {str(b): hashlib.sha256(b'').hexdigest()})
+
+
+def test_cleanup_checks_digest_beyond_first_chunk(tmp_path):
+    source = tmp_path / 'large.bin'
+    original = b'x' * (256 * 1024) + b'1'
+    modified = original[:-1] + b'2'
+    source.write_bytes(modified)
+    stale = run([source], {str(source): hashlib.sha256(original).hexdigest()}, limit=len(original))
+    assert stale.returncode != 0 and source.read_bytes() == modified
+    accepted = run([source], {str(source): hashlib.sha256(modified).hexdigest()}, limit=len(original))
+    assert accepted.returncode == 0 and not source.exists()
+
+
+def test_snapshot_stream_enforces_aggregate_limit_and_removes_partial_output(tmp_path):
+    a, b = tmp_path / 'a', tmp_path / 'b'
+    content = b'x' * (256 * 1024 + 1)
+    a.write_bytes(content)
+    b.write_bytes(content)
     root = tmp_path / ('.langbot-export-' + uuid.uuid4().hex)
-    result = run([source, other], snapshot_root=root)
-    assert result.returncode != 0
-    assert not root.exists()
-    assert source.read_bytes() == b'original'
+    limit = len(content) * 2 - 1
+    result = run([a, b], limit=limit, snapshot_root=root)
+    assert result.returncode == 73 and not root.exists()
+    error = json.loads(result.stderr.removeprefix('LANGBOT_OUTBOX_LIMIT:'))
+    assert error == {'kind': 'collection_bytes', 'actual': limit + 1, 'limit': limit, 'path': str(b)}
+    assert a.read_bytes() == b.read_bytes() == content
 
 
 def test_snapshot_cleanup_retains_unknown_files_and_known_snapshot(tmp_path):

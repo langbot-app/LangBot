@@ -11,9 +11,11 @@ from langbot_plugin.box.errors import BoxAdmissionError, BoxError, BoxValidation
 
 from langbot.pkg.api.context import ExecutionContext, PrincipalType
 from langbot.pkg.box.binding import BoxRunContext
-from langbot.pkg.box.runner import RunnerBoxService, binding_for, run_artifact_context
+from langbot.pkg.agent.runner.output_files import run_artifact_context
+from langbot.pkg.box.binding import binding_for
+from langbot.pkg.box.runner import RunnerBoxService
 from langbot.pkg.box.service import BoxService
-from tests.utils.box import make_binding, make_app
+from tests.utils.box import bind_run, make_binding, make_app
 
 
 _CONTEXT = ExecutionContext(instance_uuid='instance-a', workspace_uuid='workspace-a', placement_generation=1)
@@ -36,7 +38,7 @@ def test_runner_binding_and_artifact_context_fail_closed_without_trusted_state()
     with pytest.raises(BoxValidationError, match='bind a Box'):
         binding_for(SimpleNamespace())
 
-    query = SimpleNamespace(_box_run=BoxRunContext(binding=make_binding('run-a', 'box-a', {}, 'run-a')))
+    query = SimpleNamespace(_box_run=bind_run(BoxRunContext(), make_binding('run-a', 'box-a', {}, 'run-a')))
     with pytest.raises(BoxValidationError, match='trusted execution context'):
         run_artifact_context(query)
 
@@ -48,8 +50,9 @@ def test_runner_binding_and_artifact_context_fail_closed_without_trusted_state()
 
 
 def test_runner_binding_rejects_closed_run_and_allows_explicit_cleanup_access():
-    binding = make_binding('run-a', 'box-a', {}, 'run-a', closing=True)
-    query = SimpleNamespace(_box_run=BoxRunContext(binding=binding))
+    binding = make_binding('run-a', 'box-a', {}, 'run-a')
+    query = SimpleNamespace(_box_run=bind_run(BoxRunContext(), binding))
+    query._box_run.close()
     with pytest.raises(BoxValidationError, match='access has ended'):
         binding_for(query)
     assert binding_for(query, allow_closed=True) is binding

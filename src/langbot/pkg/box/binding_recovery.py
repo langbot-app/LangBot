@@ -27,7 +27,7 @@ class BoxBindingRecoveryCoordinator:
         session_id = binding.session_id
         initial = binding.session_generation
         if retired_generation is None:
-            if not initial or not (binding.timed_out_reset or binding.pending_inputs):
+            if not binding.needs_recovery:
                 return
             if run_context(query).shared is not None:
                 raise BoxSessionNotFoundError('The shared sandbox expired. Restart the task.')

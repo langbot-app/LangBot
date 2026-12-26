@@ -8,6 +8,8 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 from langbot_plugin.api.entities.builtin.runner import InputAttachment
+from langbot_plugin.api.proxies.runner import RunnerAPIProxy
+from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
 
 from tests.test_native_parity_external import ctx, kind, load_runner
 
@@ -526,3 +528,41 @@ async def test_dify_requires_confirmed_workflow_success_to_read_files(monkeypatc
         assert not selected(result)
         if module.RemoteOutputs is not None:
             assert kind(result[-1]) == "run.failed" and result[-1].data["code"] == "dify.output_incomplete"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("batch", [False, True])
+async def test_n8n_reads_all_requested_inputs_before_one_webhook(monkeypatch, batch):
+    with load_runner("n8n-agent") as (module, runner):
+        value = context({"webhook-url": "https://configured.test/webhook/qa"})
+        if module.iter_remote_inputs is None:
+            pytest.skip("SDK has no remote input API")
+        if batch and not hasattr(value.context.available_apis, "input_attachment_batches"):
+            pytest.skip("SDK predates batch reads")
+        if batch:
+            value.context.available_apis.input_attachment_batches = True
+        files = {"att-2": b"first", "att-1": b"second"}
+        value.input.attachments = [
+            InputAttachment(ref=ref, name="orders.xlsx", size=len(data), type="file") for ref, data in files.items()
+        ]
+        items = [
+            {"ref": ref, "size": len(data), "content": base64.b64encode(data).decode()} for ref, data in files.items()
+        ]
+        rpc = AsyncMock(side_effect=[{"items": items}] if batch else items)
+        value._api = RunnerAPIProxy(ctx=value, plugin_runtime_handler=SimpleNamespace(call_action=rpc))
+        requests = []
+
+        def endpoint(req):
+            requests.append(json.loads(req.content)["binary"])
+            return httpx.Response(200, json={"response": "done"})
+
+        transport(monkeypatch, endpoint)
+        events = [e async for e in runner.run(value)]
+        assert kind(events[-1]) == "run.completed", events
+        (binary,) = requests
+        assert list(binary) == list(files)
+        assert {ref: base64.b64decode(item["data"], validate=True) for ref, item in binary.items()} == files
+        expected = [{"refs": list(files)}] if batch else [{"ref": ref} for ref in files]
+        assert [call.args[:2] for call in rpc.await_args_list] == [
+            (PluginToRuntimeAction.READ_INPUT_ATTACHMENT, {"run_id": value.run_id, **body}) for body in expected
+        ]

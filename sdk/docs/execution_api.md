@@ -55,7 +55,8 @@ async for chunk in api.execution.stream(
 - `await api.bind_box(box_id: str) -> BoxBinding`: 绑定当前运行至指定 Box 沙箱。
 - `await api.import_box_attachments(attachment_ids: list[str] | None = None) -> list[BoxFile]`: 将附件导入至绑定的 Box 沙箱。
 - `await api.export_box_files(paths: list[str] | None = None) -> list[BoxFile]`: 从 Box 沙箱导出生成的文件。
-- `await api.read_input_attachment(ref: str) -> InputAttachmentData`: 按 ref 读取当前事件输入附件的字节，无需绑定 Box。Runner 中优先使用 `await ctx.read_input_attachment(attachment)`：Host 不支持时返回 `None`，便于回退到旧逻辑。
+- `await ctx.read_input_attachment(attachment)` 按引用读取单个附件，无需绑定 Box。
+- `await ctx.api.read_input_attachments(refs)` 按请求顺序返回 `list[InputAttachmentData]`。仅在当前运行同时开放 `input_attachments` 和 `input_attachment_batches` 时使用。一次选取 1 到 20 个不同引用，合计最多 4 MiB。每个位置均计入读取预算。整批失败时不自动改为逐件重试。
 
 ---
 
@@ -120,9 +121,10 @@ async for chunk in api.execution.stream(
 | `execution.get_box_status` | `plugin_or_run` | 否 | 否 | 获取 Box 沙箱服务运行状态 |
 | `execution.list_boxes` | `plugin_or_run` | 否 | 否 | 列出当前工作区中可用的 Box 沙箱 |
 | `execution.acquire_box` | `plugin_or_run` | 是 | 否 | 申请或复用 Box 沙箱实例 |
+| `execution.open_box` | `run` | 是 | 否 | 获取 Box 并绑定当前运行 |
 | `execution.bind_box` | `run` | 是 | 否 | 将特定 Box 实例与当前运行绑定 |
 | `execution.import_box_attachments` | `run` | 是 | 否 | 导入附件至绑定的 Box 沙箱 |
-| `execution.read_input_attachment` | `run` | 否 | 否 | 按 ref 读取当前事件输入附件的字节 |
+| `execution.read_input_attachment` | `run` | 否 | 否 | 按 ref 读取当前事件输入附件的字节。启用 input_attachment_batches 时可单独传 refs，按序返回 items，最多 20 个不同引用、合计 4 MiB |
 | `execution.read_input_attachment_content` | `run` | 否 | 否 | 按当前 Run 的冻结权限读取输入附件，返回有界文本或结构化媒体 |
 | `execution.export_box_files` | `run` | 是 | 否 | 导出 Box 沙箱生成的文件 |
 | `execution.register_run_output` | `run` | 是 | 否 | 将本次运行选定的文件内容登记为临时输出，返回可用于文件回复的句柄 |

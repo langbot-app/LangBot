@@ -15,7 +15,13 @@ from .file_batches import (
     parse_batch,
     validate_batch_result,
 )
-from .file_operations import FILE_MUTATIONS, FileRequest, parse_request, validate_result
+from .file_operations import (
+    FILE_MUTATIONS,
+    FileRequest,
+    parse_request,
+    validate_file_session,
+    validate_result,
+)
 
 # Session policy is composed by Core. The operation carries no shell fields,
 # creation recovery options or caller-selected command environment.
@@ -24,12 +30,7 @@ _SESSION_FIELDS = BoxSpec.model_fields.keys() - _OMIT
 
 
 def encode_request(spec: BoxSpec, request: FileRequest | Batch) -> dict:
-    if spec.cmd or spec.env or spec.recover_from_generation is not None:
-        raise BoxValidationError(
-            "Unexpected command or recovery fields in file operation"
-        )
-    if not spec.expected_session_generation:
-        raise BoxValidationError("File operations require a bound session generation")
+    validate_file_session(spec)
     return {
         "session": spec.model_dump(mode="json", exclude=_OMIT, exclude_none=True),
         "operation": request.model_dump(mode="json"),
@@ -43,8 +44,7 @@ def decode_request(data: dict) -> tuple[BoxSpec, FileRequest | Batch]:
     if not isinstance(session, dict) or session.keys() - _SESSION_FIELDS:
         raise BoxValidationError("Unexpected file session fields")
     spec = BoxSpec.model_validate(session)
-    if not spec.expected_session_generation:
-        raise BoxValidationError("File operations require a bound session generation")
+    validate_file_session(spec)
     operation = data["operation"]
     if (
         isinstance(operation, dict)

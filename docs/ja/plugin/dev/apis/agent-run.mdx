@@ -268,6 +268,10 @@ if data is None:
 
 `await ctx.read_input_attachment_content(ref, mode="auto", offset=0, max_chars=8192, page_start=1, page_end=None)` は同じrun権限で、制限付きテキストまたは構造化メディアを返します。モードと制限は [Artifactの読み取り](/ja/develop/artifacts) を参照してください。新メソッドには対応するCore、SDK、Runtimeが必要です。LocalAgentと一緒に更新してください。
 
+`ctx.context.available_apis` で `input_attachments` と `input_attachment_batches` の両方が許可されている場合、`await ctx.api.read_input_attachments(refs)` で実行に紐づく添付ファイルをまとめて読み取れます。現在の実行から重複のない参照を 1〜20 件指定すると、指定した順に `list[InputAttachmentData]` が返ります。1 回の合計は元データで 4 MiB までです。同じファイルを異なる参照で指定した場合も、参照ごとに実行の読み取り量に加算されます。権限が無効な参照があると全件が失敗します。失敗後に自動で個別の読み取りを再試行しないでください。
+
+旧 SDK との互換性のため、`getattr(ctx.context.available_apis, "input_attachment_batches", False)` で確認できます。一括読み取りが利用できない場合、1 件だけ必要な場合、合計が上限を超える場合は、個別またはチャンク単位の読み取りを使ってください。
+
 `await ctx.api.read_input_attachment_chunk(ref, offset=0, length=4194304)` は添付ファイルの一部を読み取ります。Runner は最大 100 MiB のファイルを、全体をメモリに保持せずに保存できます。`chunk.is_last` になるまで `offset + len(chunk.data)` から続けて読み取ります。先に `ctx.context.available_apis.input_attachment_chunks` を確認し、古い Host では 10 MiB までの `read_input_attachment` を使用してください。
 
 ### Box と添付ファイル

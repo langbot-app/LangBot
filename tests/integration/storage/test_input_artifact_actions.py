@@ -15,7 +15,7 @@ from langbot_plugin.api.entities.builtin.platform.message import File, MessageCh
 from langbot_plugin.api.entities.builtin.runner.resources import AgentResources
 from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction as Action
 
-from langbot.pkg.agent.runner import input_media, input_spool
+from langbot.pkg.agent.runner import input_media
 from langbot.pkg.box.binding import run_context
 from langbot.pkg.agent.runner.session_registry import AgentRunSessionRegistry
 from langbot.pkg.api.context import PrincipalContext, PrincipalType
@@ -85,7 +85,7 @@ async def input_actions(artifact_replicas, monkeypatch):
         raw=handler.actions[Action.READ_INPUT_ATTACHMENT],
         arguments={'run_id': run_id, 'ref': 'att-1', 'caller_plugin_identity': 'test/runner'},
     )
-    input_spool.release(query)
+    run_context(query).inputs.close()
 
 
 async def _count(case):
@@ -100,7 +100,7 @@ async def test_first_content_read_creates_one_run_asset_and_reuses_it(input_acti
     result = json.loads(response.data['contents'][0]['text'])
     assert result['text'] == '猫🙂' and result['next_offset'] == 3
     assert result['artifact']['source'] == 'input_attachment'
-    asset_id = run_context(x.query).inputs.artifact_refs['att-1']
+    asset_id = run_context(x.query).inputs.entries['att-1'].materialized
     assert await _count(x.case) == 1
     service = x.case.a.app.artifact_service
     original = service.read_run_input
@@ -118,7 +118,7 @@ async def test_first_content_read_creates_one_run_asset_and_reuses_it(input_acti
     await x.register(other_run)
     rejected = await x.render({**x.arguments, 'run_id': other_run})
     assert rejected.code != 0 and 'expired' in rejected.message
-    assert run_context(x.query).inputs.artifact_refs['att-1'] == asset_id
+    assert run_context(x.query).inputs.entries['att-1'].materialized == asset_id
     assert (await x.case.a.client.get('/api/v1/artifacts/' + asset_id, headers=x.case.headers)).status_code == 404
 
 

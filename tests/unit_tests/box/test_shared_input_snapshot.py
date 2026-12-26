@@ -43,14 +43,16 @@ class _Source:
 
 
 @pytest.fixture
-async def shared(siblings, monkeypatch):  # noqa: F811
+async def shared(siblings, monkeypatch, request):  # noqa: F811
     service, _, _, query, _ = siblings
     source = _Source()
     object.__setattr__(query, 'adapter', source)
     object.__setattr__(query, '_execution_context', BOX_CONTEXT)
     state = run_context(query)
     run_id = state.binding.run_id
-    state.inputs.components = {'att-1': File(name='input.txt', id='platform-id')}
+    if getattr(request, 'param', None) == 'asset':
+        object.__setattr__(query, '_input_artifact_ids', frozenset({'att-1'}))
+    state.inputs.register(query, {'att-1': File(name='input.txt', id='platform-id')})
     upload = service.client.upload_file = AsyncMock()
     runner = RunnerBoxService(service)
     registry = AgentRunSessionRegistry()
@@ -152,7 +154,7 @@ async def test_retry_fetch_failure_but_reuse_bytes_after_upload_failure(shared):
         await x.consume('box')
     x.upload.assert_not_awaited()
     x.source.data = _BODY
-    x.service._cleanup_file_batch = AsyncMock()
+    x.service._transfers.cleanup_file_batch = AsyncMock()
     x.upload.side_effect = OSError('upload rejected')
     with pytest.raises(OSError, match='upload rejected'):
         await x.consume('box')
@@ -188,16 +190,21 @@ async def test_runner_snapshot_does_not_bypass_box_transfer_limit(shared, monkey
     assert x.source.attempts == 1
 
 
+@pytest.mark.parametrize('shared', ['asset'], indirect=True)
 async def test_revoked_bound_input_cannot_be_imported_from_a_cached_runner_read(shared):
     x = shared
-    object.__setattr__(x.query, '_input_artifact_ids', frozenset({'att-1'}))
     read = AsyncMock(
         side_effect=[
-            {'content': _BODY, 'metadata': {'name': 'input.txt', 'mime_type': 'text/plain', 'size': len(_BODY)}},
+            {
+                'att-1': {
+                    'content': _BODY,
+                    'metadata': {'name': 'input.txt', 'mime_type': 'text/plain', 'size': len(_BODY)},
+                }
+            },
             FileNotFoundError('Input binding expired'),
         ]
     )
-    x.service.ap.artifact_service = SimpleNamespace(read_bound_run_input=read)
+    x.service.ap.artifact_service = SimpleNamespace(read_bound_run_inputs=read)
     assert await x.consume('whole') == _BODY
     with pytest.raises(FileNotFoundError):
         await x.consume('box')

@@ -256,6 +256,21 @@ class TestMaintenanceServiceCleanupExpiredFiles:
         assert persistence_mgr.active_workspace is None
 
 
+def _sections(roots, size, count):
+    return [
+        dict(
+            key=key,
+            kind='root',
+            path=str(path or ''),
+            exists=path is not None,
+            size_bytes=size if path else 0,
+            file_count=count if path else 0,
+            error_count=0,
+        )
+        for key, path in roots
+    ]
+
+
 class TestMaintenanceServiceGetStorageAnalysis:
     """Tests for get_storage_analysis method."""
 
@@ -278,8 +293,7 @@ class TestMaintenanceServiceGetStorageAnalysis:
         service = MaintenanceService(ap)
 
         # Mock file operations
-        service._path_size = Mock(return_value=1000)
-        service._file_count = Mock(return_value=5)
+        service._collect_sections = lambda roots: _sections(roots, 1000, 5)
         service._monitoring_counts = AsyncMock(return_value={'messages': 10, 'errors': 0})
         service._binary_storage_stats = AsyncMock(return_value={'count': 5, 'size_bytes': 500})
         service._expired_uploaded_candidates = AsyncMock(return_value=[])
@@ -329,8 +343,7 @@ class TestMaintenanceServiceGetStorageAnalysis:
 
         service = MaintenanceService(ap)
 
-        service._path_size = Mock(return_value=0)
-        service._file_count = Mock(return_value=0)
+        service._collect_sections = lambda roots: _sections(roots, 0, 0)
         service._monitoring_counts = AsyncMock(return_value={})
         service._binary_storage_stats = AsyncMock(return_value={'count': 0, 'size_bytes': 0})
         service._expired_uploaded_candidates = AsyncMock(return_value=[])
@@ -418,8 +431,7 @@ class TestMaintenanceServiceGetStorageAnalysis:
             skill_repository=SimpleNamespace(storage_root=Mock(return_value='/core/skills/tenants/test')),
         )
         service = MaintenanceService(ap)
-        service._path_size = Mock(return_value=10)
-        service._file_count = Mock(return_value=1)
+        service._collect_sections = lambda roots: _sections(roots, 10, 1)
         service._monitoring_counts = AsyncMock(return_value={})
         service._binary_storage_stats = AsyncMock(return_value={'count': 0, 'size_bytes': 0})
         service._expired_uploaded_candidates = AsyncMock(return_value=[])
@@ -457,8 +469,7 @@ class TestMaintenanceServiceGetStorageAnalysis:
 
         service = MaintenanceService(ap)
 
-        service._path_size = Mock(return_value=0)
-        service._file_count = Mock(return_value=0)
+        service._collect_sections = lambda roots: _sections(roots, 0, 0)
         service._monitoring_counts = AsyncMock(return_value={})
         service._binary_storage_stats = AsyncMock(return_value={'count': 0, 'size_bytes': None})
         service._expired_uploaded_candidates = AsyncMock(return_value=[])
@@ -486,8 +497,7 @@ class TestMaintenanceServiceGetStorageAnalysis:
 
         service = MaintenanceService(ap)
 
-        service._path_size = Mock(return_value=0)
-        service._file_count = Mock(return_value=0)
+        service._collect_sections = lambda roots: _sections(roots, 0, 0)
         service._monitoring_counts = AsyncMock(return_value={})
         service._binary_storage_stats = AsyncMock(return_value={'count': 0, 'size_bytes': 0})
         service._expired_uploaded_candidates = AsyncMock(return_value=[{'key': 'old_file', 'size_bytes': 100}])
@@ -505,229 +515,60 @@ class TestMaintenanceServiceGetStorageAnalysis:
         service._expired_log_candidates.assert_called_once_with(3)
 
 
-class TestMaintenanceServiceMonitoringCounts:
-    """Tests for _monitoring_counts method."""
-
-    async def test_monitoring_counts_returns_counts(self):
-        """Returns counts for all monitoring tables."""
-        # Setup
-        ap = SimpleNamespace()
-        ap.persistence_mgr = SimpleNamespace()
-
-        count_result = _create_mock_result(scalar_value=42)
-        ap.persistence_mgr.execute_async = AsyncMock(return_value=count_result)
-
-        service = MaintenanceService(ap)
-
-        # Execute
-        result = await service._monitoring_counts(TEST_CONTEXT)
-
-        # Verify - all table keys present
-        assert result == dict.fromkeys(
-            ['messages', 'llm_calls', 'tool_calls', 'embedding_calls', 'errors', 'sessions', 'feedback'], 42
-        )
-
-    async def test_monitoring_counts_zero_results(self):
-        """Returns zero counts when tables empty."""
-        # Setup
-        ap = SimpleNamespace()
-        ap.persistence_mgr = SimpleNamespace()
-
-        count_result = _create_mock_result(scalar_value=0)
-        ap.persistence_mgr.execute_async = AsyncMock(return_value=count_result)
-
-        service = MaintenanceService(ap)
-
-        # Execute
-        result = await service._monitoring_counts(TEST_CONTEXT)
-
-        # Verify - all zero
-        assert result == dict.fromkeys(
-            ['messages', 'llm_calls', 'tool_calls', 'embedding_calls', 'errors', 'sessions', 'feedback'], 0
-        )
+@pytest.mark.parametrize('value', [0, 42])
+async def test_monitoring_counts_use_one_scoped_statement(value):
+    categories = ['messages', 'llm_calls', 'tool_calls', 'embedding_calls', 'errors', 'sessions', 'feedback']
+    response = Mock()
+    response.mappings.return_value.one.return_value = dict.fromkeys(categories, value)
+    execute = AsyncMock(return_value=response)
+    service = MaintenanceService(SimpleNamespace(persistence_mgr=SimpleNamespace(execute_async=execute)))
+    assert await service._monitoring_counts(TEST_CONTEXT) == dict.fromkeys(categories, value)
+    execute.assert_awaited_once()
+    assert list(execute.await_args.args[0].selected_columns.keys()) == categories
 
 
-class TestMaintenanceServiceBinaryStorageStats:
-    """Tests for _binary_storage_stats method."""
-
-    async def test_binary_storage_stats_returns_stats(self):
-        """Returns count and size for binary storage."""
-        # Setup
-        ap = SimpleNamespace()
-        ap.persistence_mgr = SimpleNamespace()
-        ap.logger = SimpleNamespace()
-        ap.logger.warning = Mock()
-
-        # Mock count result
-        count_result = _create_mock_result(scalar_value=10)
-        # Mock size result
-        size_result = _create_mock_result(scalar_value=5000)
-
-        call_count = 0
-
-        async def mock_execute(query):
-            nonlocal call_count
-            call_count += 1
-            if call_count == 1:
-                return count_result
-            return size_result
-
-        ap.persistence_mgr.execute_async = AsyncMock(side_effect=mock_execute)
-
-        service = MaintenanceService(ap)
-
-        # Execute
-        result = await service._binary_storage_stats(TEST_CONTEXT)
-
-        # Verify
-        assert result['count'] == 10
-        assert result['size_bytes'] == 5000
-
-    async def test_binary_storage_stats_size_error(self):
-        """Handles error when calculating size."""
-        # Setup
-        ap = SimpleNamespace()
-        ap.persistence_mgr = SimpleNamespace()
-        ap.logger = SimpleNamespace()
-        ap.logger.warning = Mock()
-
-        count_result = _create_mock_result(scalar_value=5)
-
-        call_count = 0
-
-        async def mock_execute(query):
-            nonlocal call_count
-            call_count += 1
-            if call_count == 1:
-                return count_result
-            raise Exception('Size calculation error')
-
-        ap.persistence_mgr.execute_async = AsyncMock(side_effect=mock_execute)
-
-        service = MaintenanceService(ap)
-
-        # Execute
-        result = await service._binary_storage_stats(TEST_CONTEXT)
-
-        # Verify - warning logged, size_bytes None or 0
-        assert ap.logger.warning.called
-        assert result == {'count': 5, 'size_bytes': None}
+async def test_binary_storage_estimate_uses_one_statement_and_preserves_count_on_size_error():
+    stats = Mock()
+    stats.one.return_value = (10, 5000)
+    execute = AsyncMock(side_effect=[stats, RuntimeError('Size calculation error'), _create_mock_result(5)])
+    app = SimpleNamespace(persistence_mgr=SimpleNamespace(execute_async=execute), logger=Mock())
+    service = MaintenanceService(app)
+    assert await service._binary_storage_stats(TEST_CONTEXT) == {'count': 10, 'size_bytes': 5000}
+    execute.assert_awaited_once()
+    assert await service._binary_storage_stats(TEST_CONTEXT) == {'count': 5, 'size_bytes': None}
+    app.logger.warning.assert_called_once()
 
 
-class TestMaintenanceServicePathSize:
-    """Tests for _path_size method."""
-
-    def test_path_size_nonexistent_path(self):
-        """Returns 0 for nonexistent path."""
-        # Setup
-        ap = SimpleNamespace()
-        ap.logger = SimpleNamespace()
-
-        service = MaintenanceService(ap)
-
-        # Execute
-        result = service._path_size(Path('/nonexistent/path'))
-
-        # Verify
-        assert result == 0
-
-    def test_path_size_single_file(self):
-        """Returns size for single file."""
-        # Setup
-        ap = SimpleNamespace()
-        ap.logger = SimpleNamespace()
-
-        service = MaintenanceService(ap)
-
-        # Mock file
-        mock_stat = Mock()
-        mock_stat.st_size = 100
-
-        with patch.object(Path, 'exists', return_value=True):
-            with patch.object(Path, 'is_file', return_value=True):
-                with patch.object(Path, 'stat', return_value=mock_stat):
-                    result = service._path_size(Path('test.txt'))
-
-        # Verify
-        assert result == 100
-
-    def test_path_size_directory(self):
-        """Returns total size for directory."""
-        # Setup
-        ap = SimpleNamespace()
-        ap.logger = SimpleNamespace()
-
-        service = MaintenanceService(ap)
-
-        # Mock os.walk
-        with patch.object(Path, 'exists', return_value=True):
-            with patch.object(Path, 'is_file', return_value=False):
-                with patch('os.walk') as mock_walk:
-                    mock_walk.return_value = [
-                        ('/test_dir', [], ['file1.txt', 'file2.txt']),
-                    ]
-
-                    # Mock file stat
-                    mock_stat = Mock()
-                    mock_stat.st_size = 50
-
-                    with patch.object(Path, 'stat', return_value=mock_stat):
-                        result = service._path_size(Path('/test_dir'))
-
-        # Verify - 2 files * 50 bytes
-        assert result == 100
+async def test_storage_roots_share_one_scan_and_skip_link_targets(tmp_path):
+    directory = tmp_path / 'files'
+    nested = directory / 'nested'
+    nested.mkdir(parents=True)
+    (nested / 'one').write_bytes(b'abc')
+    other = tmp_path / 'other'
+    other.write_bytes(b'x' * 4096)
+    link = directory / 'link'
+    try:
+        link.symlink_to(other)
+    except OSError:
+        pytest.skip('This host does not permit creating symbolic links')
+    roots = [('files', directory), ('database', None), ('other', other), ('missing', tmp_path / 'missing')]
+    with patch('os.scandir', wraps=os.scandir) as scan:
+        sections = MaintenanceService._collect_sections(roots)
+    assert scan.call_count == 2
+    assert [(s['key'], s['exists'], s['file_count'], s['size_bytes']) for s in sections] == [
+        ('files', True, 2, 3 + link.lstat().st_size),
+        ('database', False, 0, 0),
+        ('other', True, 1, 4096),
+        ('missing', False, 0, 0),
+    ]
+    assert sections[1]['path'] == ''
 
 
-class TestMaintenanceServiceFileCount:
-    """Tests for _file_count method."""
-
-    def test_file_count_nonexistent_path(self):
-        """Returns 0 for nonexistent path."""
-        # Setup
-        ap = SimpleNamespace()
-        ap.logger = SimpleNamespace()
-
-        service = MaintenanceService(ap)
-
-        # Execute
-        result = service._file_count(Path('/nonexistent/path'))
-
-        # Verify
-        assert result == 0
-
-    def test_file_count_single_file(self):
-        """Returns 1 for single file."""
-        # Setup
-        ap = SimpleNamespace()
-        ap.logger = SimpleNamespace()
-
-        service = MaintenanceService(ap)
-
-        with patch.object(Path, 'exists', return_value=True):
-            with patch.object(Path, 'is_file', return_value=True):
-                result = service._file_count(Path('test.txt'))
-
-        # Verify
-        assert result == 1
-
-    def test_file_count_directory(self):
-        """Returns file count for directory."""
-        # Setup
-        ap = SimpleNamespace()
-        ap.logger = SimpleNamespace()
-
-        service = MaintenanceService(ap)
-
-        with patch.object(Path, 'exists', return_value=True):
-            with patch.object(Path, 'is_file', return_value=False):
-                with patch('os.walk') as mock_walk:
-                    mock_walk.return_value = [
-                        ('/test_dir', [], ['file1.txt', 'file2.txt', 'file3.txt']),
-                    ]
-                    result = service._file_count(Path('/test_dir'))
-
-        # Verify
-        assert result == 3
+async def test_persistent_uploads_are_never_listed_or_deleted_by_legacy_retention():
+    storage = SimpleNamespace(persistent_content=True)
+    service = MaintenanceService(SimpleNamespace(storage_mgr=storage))
+    assert await service._expired_uploaded_candidates(TEST_CONTEXT, 7) == []
+    assert await service._cleanup_expired_uploaded_files(TEST_CONTEXT, 7) == 0
 
 
 class TestMaintenanceServicePositiveInt:
@@ -814,57 +655,42 @@ class TestMaintenanceServicePositiveInt:
         assert ap.logger.warning.called
 
 
-class TestMaintenanceServiceIsUploadedFileKey:
-    """Tests for _is_uploaded_file_key helper method."""
-
-    def test_is_uploaded_file_key_valid(self):
-        """Returns True for valid upload file key."""
-        # Setup
-        ap = SimpleNamespace()
-        ap.storage_mgr = _scoped_storage_manager()
-
-        service = MaintenanceService(ap)
-
-        # Execute - simple filename without path
-        ap.storage_mgr.scoped_prefix = Mock(side_effect=lambda context, *, owner_type: f'scoped/{owner_type}/')
-        ap.storage_mgr.is_scoped_object_key = Mock(return_value=True)
-        key = 'scoped/upload/uploaded_file.txt'
-        result = service._is_uploaded_file_key(TEST_CONTEXT, key)
-
-        # Verify
-        assert result is True
-        assert ap.storage_mgr.scoped_prefix.call_args_list == [
-            call(TEST_CONTEXT, owner_type=owner) for owner in ('upload_image', 'upload_document', 'upload')
-        ]
-        ap.storage_mgr.is_scoped_object_key.assert_called_once_with(key, expected_owner_type='upload')
-
-    def test_is_uploaded_file_key_with_path(self):
-        """Returns False for key with path separator."""
-        # Setup
-        ap = SimpleNamespace()
-        ap.storage_mgr = _scoped_storage_manager()
-
-        service = MaintenanceService(ap)
-
-        # Execute - key with path
-        result = service._is_uploaded_file_key(TEST_CONTEXT, 'path/to/file.txt')
-
-        # Verify
-        assert result is False
-
-    def test_is_uploaded_file_key_plugin_config(self):
-        """Returns False for plugin config prefix."""
-        # Setup
-        ap = SimpleNamespace()
-        ap.storage_mgr = _scoped_storage_manager()
-
-        service = MaintenanceService(ap)
-
-        # Execute - plugin config file
-        result = service._is_uploaded_file_key(TEST_CONTEXT, 'plugin_config_some_plugin.json')
-
-        # Verify
-        assert result is False
+async def test_s3_preview_and_cleanup_share_scope_and_ingestion_exclusions():
+    storage = _scoped_storage_manager()
+    prefix = Mock(side_effect=lambda _context, *, owner_type: f'scoped/{owner_type}/')
+    storage.scoped_prefix = prefix
+    storage.is_scoped_object_key = Mock(
+        side_effect=lambda key, *, expected_owner_type: key.startswith(f'scoped/{expected_owner_type}/')
+        and key.endswith('.txt')
+    )
+    provider = type('S3StorageProvider', (), {})()
+    storage.storage_provider = provider
+    provider.delete = AsyncMock()
+    provider.bucket_name = 'test'
+    provider.s3_client = Mock()
+    valid = 'scoped/upload_document/valid.txt'
+    held = 'scoped/upload_document/held.txt'
+    old = datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=60)
+    objects = [
+        {'Key': key, 'LastModified': old}
+        for key in (valid, held, 'outside.txt', 'scoped/upload_document/invalid', 'plugin_config.json')
+    ]
+    pager = provider.s3_client.get_paginator.return_value
+    pager.paginate.side_effect = (
+        lambda **kw: [{'Contents': objects}] if kw['Prefix'] == 'scoped/upload_document/' else []
+    )
+    protected = Mock()
+    protected.scalars.return_value.all.return_value = [held]
+    app = SimpleNamespace(
+        storage_mgr=storage, persistence_mgr=SimpleNamespace(execute_async=AsyncMock(return_value=protected))
+    )
+    service = MaintenanceService(app)
+    preview = await service._expired_uploaded_candidates(TEST_CONTEXT, 7)
+    assert [item['key'] for item in preview] == [valid]
+    assert prefix.call_count == 3
+    assert await service._cleanup_expired_uploaded_files(TEST_CONTEXT, 7) == 1
+    provider.delete.assert_awaited_once_with(valid)
+    assert prefix.call_count == 6
 
 
 class TestMaintenanceServiceExpiredLogCandidates:
@@ -1248,7 +1074,7 @@ async def test_file_resources_separate_holds_objects_and_process_reservations(te
     spool = input_spool.RunSpool()
     before = input_spool.resource_stats(include_instance=True)
     try:
-        await spool.read_upload(private, AsyncMock(return_value={'content': b'hold'}))
+        await spool.read_uploads([private], AsyncMock(return_value={private: {'content': b'hold'}}))
         spool._reserve(0, 23)
         stats = await service._file_resources(ctx, include_instance=True)
         assert stats['inputs']['memory_reserved_bytes'] == before['memory_reserved_bytes'] + 4
@@ -1273,7 +1099,6 @@ async def test_file_resources_separate_holds_objects_and_process_reservations(te
     assert input_spool.resource_stats(include_instance=True) == before
 
 
-async def test_path_helpers_handle_missing_paths(tenant_maintenance_service, tmp_path):
-    missing = tmp_path / 'missing'
-    assert tenant_maintenance_service._path_size(missing) == 0
-    assert tenant_maintenance_service._file_count(missing) == 0
+async def test_storage_roots_report_missing_directory(tenant_maintenance_service, tmp_path):
+    (section,) = tenant_maintenance_service._collect_sections([('storage', tmp_path / 'missing')])
+    assert section['exists'] is False and section['file_count'] == section['size_bytes'] == 0

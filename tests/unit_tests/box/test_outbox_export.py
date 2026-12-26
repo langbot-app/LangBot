@@ -10,7 +10,8 @@ import pytest
 
 from langbot.pkg.box.binding import BoxRunGuard, run_context
 from langbot.pkg.box.export_errors import BoxExportError, script_export_error
-from langbot.pkg.box.runner import RunnerBoxService, binding_for
+from langbot.pkg.box.binding import binding_for
+from langbot.pkg.box.runner import RunnerBoxService
 from langbot.pkg.box.service import BoxService
 from langbot_plugin.box.client import BoxRuntimeClient
 from langbot_plugin.box.errors import (
@@ -112,25 +113,25 @@ def _snapshot_entries(names: list[str], snapshot_root: str, payload: bytes = b'a
 async def test_run_limit_failure_preserves_files_and_export_references_for_retry(env, monkeypatch, limit):
     box, query, outbox, sandbox_path = env
     api = RunnerBoxService(box)
-    binding = binding_for(query)
+    outputs = run_context(query).outputs
     (outbox / 'one').write_bytes(b'ab')
     (outbox / 'two').write_bytes(b'cd')
     if limit == 'files':
-        binding.exported.update({f'existing-{i}': {'size': 1} for i in range(99)})
+        outputs.exported.update({f'existing-{i}': {'size': 1} for i in range(99)})
     else:
         monkeypatch.setattr(box, 'ATTACHMENT_MAX_TOTAL_BYTES', 5)
-        binding.exported['existing'] = {'size': 2}
-    before = dict(binding.exported)
+        outputs.exported['existing'] = {'size': 2}
+    before = dict(outputs.exported)
     with pytest.raises(BoxValidationError):
         await api.export_files(query, [sandbox_path(p) for p in outbox.iterdir()])
-    assert binding.exported == before
+    assert outputs.exported == before
     assert (outbox / 'one').read_bytes() == b'ab'
     assert (outbox / 'two').read_bytes() == b'cd'
 
     # After the caller reduces its output, it can retry without duplicate IDs.
     (outbox / 'two').unlink()
     exported = await api.export_files(query, [sandbox_path(p) for p in outbox.iterdir()])
-    assert len(binding.exported) == len(before) + 1
+    assert len(outputs.exported) == len(before) + 1
     assert any(item['name'] == 'one' for item in exported['items'] if 'name' in item)
     assert list(outbox.iterdir()) == []
 
@@ -297,18 +298,20 @@ async def test_transfer_rejects_query_rebound_during_placement(operation):
     box.client.download_file = AsyncMock(return_value=b'old content')
     box.client.upload_file = AsyncMock()
     box._transfers.file_metadata = AsyncMock(return_value=[])
-    box._cleanup_file_batch = AsyncMock()
+    box._transfers.cleanup_file_batch = AsyncMock()
     with pytest.raises(BoxValidationError):
         if operation == 'draft':
             await box.export_skill_draft(query, '/workspace/draft')
         elif operation == 'snapshot':
-            await box._read_selected_files_network(query, ['/workspace/report'])
+            await box.collect_selected_files(query, ['/workspace/report'])
         else:
-            await box._transfers.write_files_network(BoxRunGuard(query), '/workspace/inbox/r', [('a', b'a')])
+            await box._transfers.write_input(
+                BoxRunGuard(query), '/workspace/inbox/r', 'a', b'a', hashlib.sha256(b'a').hexdigest()
+            )
     box.client.download_file.assert_not_awaited()
     box.client.upload_file.assert_not_awaited()
     box._transfers.file_metadata.assert_not_awaited()
-    box._cleanup_file_batch.assert_not_awaited()
+    box._transfers.cleanup_file_batch.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -318,34 +321,19 @@ async def test_upload_stops_after_run_closes_between_files():
     query = make_query()
 
     async def close(*args, **kwargs):
-        run_context(query).binding.outputs.closed = True
+        run_context(query).outputs.closed = True
 
+    from langbot_plugin.api.entities.builtin.platform.message import File
+
+    run_context(query).inputs.register(
+        query, {'one': File(name='a', base64='YQ=='), 'two': File(name='b', base64='Yg==')}
+    )
     box.client.upload_file = AsyncMock(side_effect=close)
-    box._cleanup_file_batch = AsyncMock()
+    box._transfers.cleanup_file_batch = AsyncMock()
     with pytest.raises(BoxValidationError):
-        await box._transfers.write_files_network(BoxRunGuard(query), '/workspace/inbox/r', [('a', b'a'), ('b', b'b')])
+        await RunnerBoxService(box).import_attachments(query, ['one', 'two'])
     box.client.upload_file.assert_awaited_once()
-    box._cleanup_file_batch.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_inbound_media_does_not_follow_query_to_a_new_run():
-    from langbot_plugin.api.entities.builtin.platform import message
-
-    box = BoxService(make_app(Mock()), client=Mock(spec=BoxRuntimeClient))
-    box._available = True
-    query = make_query()
-    query.message_chain = message.MessageChain([message.Image(base64='aW1n')])
-
-    async def read(*args):
-        run_context(query).binding = run_context(make_query(43)).binding
-        return b'old content', 'image/png'
-
-    box._component_to_bytes = read
-    box.client.upload_file = AsyncMock()
-    with pytest.raises(BoxValidationError):
-        await box.materialize_inbound_attachments(query)
-    box.client.upload_file.assert_not_awaited()
+    box._transfers.cleanup_file_batch.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -359,7 +347,7 @@ async def test_runner_import_stops_if_target_changes_during_media_read(change, m
     query = make_query()
     state = run_context(query)
     binding = state.binding
-    state.inputs.components = {'ref': File(name='before.txt')}
+    state.inputs.register(query, {'ref': File(name='before.txt')})
     original_chain = query.message_chain = []
 
     async def switch_target(*_, **kwargs):

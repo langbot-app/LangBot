@@ -125,8 +125,8 @@ class WorkspaceService:
 
         return await self._run(operation, session=session)
 
-    async def get_singleton_with_membership(
-        self, account_uuid: str, *, session: AsyncSession
+    async def get_workspace_with_membership(
+        self, account_uuid: str, workspace_uuid: str | None, *, session: AsyncSession
     ) -> tuple[Workspace, WorkspaceMembership | None]:
         # Keep every local workspace visible to the singleton check, even for nonmembers.
         statement = (
@@ -139,11 +139,22 @@ class WorkspaceService:
                     WorkspaceMembership.status == MembershipStatus.ACTIVE.value,
                 ),
             )
-            .where(Workspace.instance_uuid == self.instance_uuid, Workspace.source == WorkspaceSource.LOCAL.value)
+            .where(Workspace.instance_uuid == self.instance_uuid)
         )
-        rows = (await session.execute(statement)).all()
-        workspace = self._require_singleton([row[0] for row in rows])
-        return workspace, rows[0][1]
+        if workspace_uuid is None:
+            rows = (await session.execute(statement.where(Workspace.source == WorkspaceSource.LOCAL.value))).all()
+            workspace = self._require_singleton([row[0] for row in rows])
+            return workspace, rows[0][1]
+
+        selected = (await session.execute(statement.where(Workspace.uuid == workspace_uuid))).one_or_none()
+        # The caller may hold an unflushed Workspace in the identity map.
+        if (
+            selected is None
+            or selected[0].instance_uuid != self.instance_uuid
+            or selected[0].status != WorkspaceStatus.ACTIVE.value
+        ):
+            raise WorkspaceNotFoundError('Workspace not found')
+        return selected[0], selected[1]
 
     async def get_execution_state(
         self,
@@ -337,6 +348,17 @@ class WorkspaceService:
 
         binding = await self._run(operation, session=session)
         return self._revalidate_binding(binding)
+
+    async def read_execution_metadata(self, workspace_uuid: str, *, expected_generation: int, statement):
+        """Check placement and bounded metadata in the same fresh snapshot."""
+        from ..persistence.repositories.workspace_execution import read_execution_metadata
+
+        self._require_deployment_admission()
+        self._require_directory_projection()
+        async with self.ap.persistence_mgr.tenant_uow(workspace_uuid) as uow:
+            projection, rows = await read_execution_metadata(uow.session, workspace_uuid, statement)
+        binding = self._checked_binding(projection, workspace_uuid, expected_generation, False)
+        return self._revalidate_binding(binding), rows
 
     def _checked_binding(
         self,

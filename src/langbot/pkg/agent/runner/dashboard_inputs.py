@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+from contextlib import AsyncExitStack
 from dataclasses import dataclass, field, replace
-from functools import partial
 
 from ...api.context import RequestContext
-from ...storage.artifacts import READ_LEASE_SECONDS
+from ...storage.artifacts import MAX_ARTIFACT_BYTES, MAX_INPUT_FILES, READ_LEASE_SECONDS
 from . import input_spool
 
 
@@ -23,52 +23,58 @@ class DashboardUpload:
     handoff: str = ''
     pending: input_spool.PendingUpload = field(default_factory=input_spool.PendingUpload, init=False, repr=False)
 
+    def require_scope(self, target):
+        if (target.instance_uuid, target.workspace_uuid, target.placement_generation) != (
+            self.context.instance_uuid,
+            self.context.workspace_uuid,
+            self.context.placement_generation,
+        ):
+            raise PermissionError('Dashboard document execution scope changed')
+
     def __deepcopy__(self, memo):
         return self
 
 
-async def read_dashboard_upload(service, upload: DashboardUpload):
-    return await upload.pending.read(upload, service, READ_LEASE_SECONDS)
+def admission_scope(context: RequestContext):
+    """Aggregated messages may differ in request ID only."""
+    return replace(context, request_id='')
+
+
+async def read_dashboard_uploads(service, uploads):
+    """Group admitted positions by sender, then bound each live set of bytes."""
+    groups = {}
+    for upload in dict.fromkeys(uploads):
+        groups.setdefault(admission_scope(upload.context), []).append(upload)
+    for group in groups.values():
+        window, size = [], 0
+        for upload in group:
+            if window and (len(window) == MAX_INPUT_FILES or size + upload.size > MAX_ARTIFACT_BYTES):
+                yield window, await _read_window(service, window)
+                window, size = [], 0
+            window.append(upload)
+            size += upload.size
+        if window:
+            yield window, await _read_window(service, window)
+
+
+async def _read_window(service, window):
+    # Events may overlap and visit the same uploads in opposite order.
+    async with AsyncExitStack() as locks:
+        for upload in sorted(window, key=id):
+            await locks.enter_async_context(upload.pending.lock)
+        cached = {u.artifact_id: u.pending.data for u in window if u.pending.data is not None}
+        results = await service.read_dashboard_uploads(
+            window[0].context, [u.artifact_id for u in window], cached=cached
+        )
+        for upload in window:
+            result = results[upload.artifact_id]
+            if result['metadata']['digest'] != upload.digest or len(result['content']) != upload.size:
+                raise ValueError('Dashboard document changed')
+        for upload in window:
+            upload.pending.remember(upload, results[upload.artifact_id]['content'], READ_LEASE_SECONDS)
+        return results
 
 
 def dashboard_upload(component) -> DashboardUpload | None:
     link = getattr(component, '_dashboard_upload', None)
     return link if isinstance(link, DashboardUpload) else None
-
-
-def bound_input(query, ref: str, component) -> DashboardUpload | str | None:
-    """Dashboard refs are opaque. Only explicit Host bindings can use an asset ID as a ref."""
-    if ref in getattr(query, '_input_artifact_ids', ()):
-        return ref
-    return dashboard_upload(component)
-
-
-async def read_bound_input(query, service, context, source: DashboardUpload | str, limit: int):
-    asset = source if isinstance(source, str) else source.artifact_id
-    read = partial(service.read_bound_run_input, context, asset, max_bytes=limit)
-    return await input_spool.spool_for(query).read_upload(asset, read)
-
-
-async def bind_run_inputs(ap, query, run_context) -> bool:
-    """Bind one authorized union after the ledger starts. Never trust wire refs."""
-    from ...box.runner import input_files
-
-    ids = set(getattr(query, '_input_artifact_ids', ()))
-    uploads = {u for file in input_files(query).values() if (u := dashboard_upload(file))}
-    if not ids and not uploads:
-        return False
-    context = getattr(query, '_input_artifact_context', None) if ids else next(iter(uploads)).context
-    if not isinstance(context, RequestContext):
-        raise PermissionError('Input binding requires the original authenticated sender')
-    # Aggregated messages may have different request IDs. All other
-    # authority and placement fields must match the original sender.
-    if any(replace(u.context, request_id=context.request_id) != context for u in uploads):
-        raise PermissionError('Input binding requires the same sender and execution scope')
-    ids.update(u.artifact_id for u in uploads)
-    target = input_spool.spool_for(query) if uploads else None
-    options = {'handoffs': {u.handoff for u in uploads}} if uploads else {}
-    await ap.artifact_service.bind_run_inputs(context, run_context, sorted(ids), **options)
-    # A late grant can only transfer to the original run.
-    for upload in uploads:
-        upload.pending.transfer(target, upload.artifact_id)
-    return True
