@@ -499,6 +499,14 @@ Upgrade Core, Box Runtime, Plugin Runtime, SDK and LocalAgent together.
 `selected_ids` directly and never falls back to a second export.
 `message.completed.file_ids` attaches explicitly exported files to Pipeline output;
 Agents send them explicitly with `ctx.reply_files()`, subject to event reply permission.
+When a Runner wants Box paths, it calls
+`ctx.input.apply_box_imports(await ctx.import_box_attachments())`.
+The update matches input refs, leaves unmatched attachments and model content
+alone, and is optional. The Runner still chooses when to import and how to
+present files. Export tools share `ExportBoxArgs`. On export failure, inspect
+`AgentAPIException.error` for the code, retryability and details. The SDK
+preserves the versioned text diagnostic for text-only tools. An invalid
+selection receipt never authorizes another export.
 The Pipeline wrapper never scans a Box. Binding ends with the run. The reusable
 Box remains subject to Runtime idle expiry. Processes and container-local state
 end with the allocation. Keeping files does not resume an interrupted command.
@@ -629,7 +637,9 @@ The Runtime runs its own [guest worker](src/langbot_plugin/box/selected_files.py
 under the normal execution lock, admission, quota and timeout policies. Backends
 still need Python 3 in the guest. The worker command has a 120 KiB limit.
 
-The batch ceilings live in [the public protocol](src/langbot_plugin/box/protocol.py).
+[Box selection limits](src/langbot_plugin/entities/box.py) are shared by the
+Runner tool schema and Runtime. [The public protocol](src/langbot_plugin/box/protocol.py)
+continues to expose the same constants.
 The POSIX worker hashes in 256 KiB chunks while writing a temporary snapshot
 or checking a source before deletion. The selected-file response contains a
 manifest. File bytes travel through the authenticated transfer channel.

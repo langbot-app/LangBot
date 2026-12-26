@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import pydantic
 
+from langbot_plugin.api.entities.builtin.runner.box import BoxFile
+
 from langbot_plugin.api.entities.builtin.runner.interaction import InteractionSubmission
 from langbot_plugin.api.entities.builtin.provider.message import ContentElement
 
@@ -131,6 +133,13 @@ class AgentInput(pydantic.BaseModel):
 
     interaction: InteractionSubmission | None = None
     """Host-validated interaction submission for the current event."""
+
+    def apply_box_imports(self, files: list[BoxFile]) -> None:
+        """Apply Host import receipts by input ref, leaving model content untouched."""
+        by_ref = {file.id: file for file in files}
+        for attachment in self.attachments:
+            if attachment.ref is not None and (file := by_ref.get(attachment.ref)):
+                attachment.path, attachment.size = file.path, file.size
 
     def to_text(self) -> str:
         """Extract plain text from input.

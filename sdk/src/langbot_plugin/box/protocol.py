@@ -1,13 +1,15 @@
 """Box INIT negotiation shared by the RPC client and server."""
 
+from langbot_plugin.entities.box import (
+    MAX_BATCH_BYTES as MAX_BATCH_BYTES,
+    MAX_BATCH_FILE_BYTES as MAX_BATCH_FILE_BYTES,
+    MAX_BATCH_FILES as MAX_BATCH_FILES,
+)
+
 from .errors import BoxRuntimeCompatibilityError
 
 BOX_PROTOCOL_VERSION = 2
 MIN_BOX_PROTOCOL_VERSION = 1
-
-MAX_BATCH_FILES = 20
-MAX_BATCH_FILE_BYTES = 10 * 1024 * 1024
-MAX_BATCH_BYTES = 50 * 1024 * 1024
 
 CAP_NETWORK_WORKSPACE = "network_workspace"
 CAP_DIRECTORY_ARCHIVE = "directory_archive"

@@ -1,7 +1,56 @@
 """Box resource and invocation contracts. No runtime credentials or host paths."""
 
+import json
+import re
 from typing import Any
+
 import pydantic
+
+from .errors import AgentAPIError, AgentAPIException
+
+
+EXPORT_ERROR_PREFIX = "LANGBOT_EXPORT_V1:"
+_EXPORT_FRAME = re.compile(
+    r"(?:(?:ActionCallError|BoxExportError|BoxValidationError): )*"
+    + re.escape(EXPORT_ERROR_PREFIX)
+    + r"(\{.*\})",
+    re.DOTALL,
+)
+
+
+def invalid_box_selection() -> AgentAPIError:
+    return AgentAPIError(
+        code="box.export.invalid_response",
+        message="Box export returned an invalid selection. Do not repeat delivery.",
+    )
+
+
+def box_export_error(exc: Exception) -> AgentAPIError | None:
+    """Read structured Host diagnostics or one bounded, text-only relay frame."""
+    if isinstance(exc, AgentAPIException) and exc.error.code.startswith("box.export."):
+        return exc.error
+    text = str(exc)
+    if len(text) > 16384 or not (frame := _EXPORT_FRAME.fullmatch(text)):
+        return None
+    try:
+        data = json.loads(frame[1])
+    except (ValueError, RecursionError):
+        return None
+    try:
+        error = AgentAPIError.model_validate(data)
+    except ValueError:
+        # An explicit invalid receipt still forbids replay if its details were lost.
+        return (
+            invalid_box_selection()
+            if data.get("code") == "box.export.invalid_response"
+            else None
+        )
+    return error if error.code.startswith("box.export.") else None
+
+
+def box_export_frame(error: AgentAPIError) -> str:
+    """Keep limits and retained-file details across text-only tool boundaries."""
+    return EXPORT_ERROR_PREFIX + error.model_dump_json()
 
 
 class BoxStatus(pydantic.BaseModel):

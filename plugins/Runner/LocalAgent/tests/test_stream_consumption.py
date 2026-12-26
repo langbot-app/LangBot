@@ -167,3 +167,17 @@ async def test_stream_preserves_winning_leading_whitespace_without_committing_ea
     assert caller.get_accumulated_content() == snapshots[-1].content
     assert snapshots[-1].is_final
     assert caller.get_usage() == {"total_tokens": 17}
+
+
+@pytest.mark.asyncio
+async def test_fallback_does_not_inherit_failed_candidate_usage():
+    async def provider(**kwargs):
+        if kwargs["llm_model_uuid"] == "primary":
+            yield {"usage": {"total_tokens": 19}}
+            raise RuntimeError("no visible response")
+        yield MessageChunk(role="assistant", content="ok", is_final=True)
+
+    caller = StreamingModelCaller(SimpleNamespace(invoke_llm_stream_events=provider), ["primary", "fallback"], [])
+    assert [chunk.content async for chunk, _ in caller.stream()] == ["ok"]
+    assert caller.get_committed_model_id() == "fallback"
+    assert caller.get_usage() is None, "usage leaked across candidates"

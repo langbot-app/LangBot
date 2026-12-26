@@ -7,11 +7,11 @@ from langbot_plugin.api.entities.builtin.runner.box import (
     BoxSession,
     BoxBinding,
     BoxFile,
+    box_export_error,
+    box_export_frame,
+    invalid_box_selection,
 )
-from langbot_plugin.api.entities.builtin.runner.errors import (
-    AgentAPIError,
-    AgentAPIException,
-)
+from langbot_plugin.api.entities.builtin.runner.errors import AgentAPIException
 from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction as Action
 
 
@@ -75,9 +75,21 @@ class RunnerBoxAPIMixin:
         )
         return [BoxFile.model_validate(item) for item in result["items"]]
 
+    async def _export_files(self, paths: list[str]):
+        try:
+            return await self._box_call(Action.EXPORT_BOX_FILES, paths=paths)
+        except AgentAPIException as exc:
+            error = box_export_error(exc)
+            if error is None:
+                raise
+            # Keep the original text relay intact. Structured errors need the
+            # frame as well because MCP and other tool adapters only see str().
+            text = box_export_frame(error) if error is exc.error else str(exc)
+            raise AgentAPIException(error, display_message=text) from exc
+
     async def export_box_files(self, paths: list[str]) -> list[BoxFile]:
         """Register selected paths and return every pending output, including earlier batches."""
-        result = await self._box_call(Action.EXPORT_BOX_FILES, paths=paths)
+        result = await self._export_files(paths)
         return [
             BoxFile.model_validate({**item, "warning": result.get("warning")})
             for item in result["items"]
@@ -88,7 +100,7 @@ class RunnerBoxAPIMixin:
         self._require_context_api("box")
         # An export may consume the source files. Never retry or infer a batch
         # from names, list order, or a diff of prior responses.
-        result = await self._box_call(Action.EXPORT_BOX_FILES, paths=paths)
+        result = await self._export_files(paths)
         try:
             selected, items = result["selected_ids"], result["items"]
             if not isinstance(selected, list) or not isinstance(items, list):
@@ -107,13 +119,7 @@ class RunnerBoxAPIMixin:
                 for key in selected
             ]
         except (KeyError, TypeError, ValueError) as exc:
-            raise AgentAPIException(
-                AgentAPIError(
-                    code="box.export.invalid_response",
-                    message="Box export returned an invalid selection. Do not repeat delivery.",
-                    retryable=False,
-                )
-            ) from exc
+            raise AgentAPIException(invalid_box_selection()) from exc
 
     async def register_run_output(
         self, filename: str, content: bytes, *, mime_type: str, upload_id: str

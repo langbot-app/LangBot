@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from langbot_plugin.api.entities.builtin.runner.box import BoxFile
+from langbot_plugin.api.entities.builtin.runner.errors import AgentAPIError, AgentAPIException
 
 from pkg.agent_core.langbot import LangBotToolExecutor
 from pkg.agent_core.types import ToolCallRequest
@@ -92,8 +93,8 @@ async def test_invalid_host_response_is_not_a_generation_retry():
 
     ctx = SimpleNamespace(
         export_selected_box_files=AsyncMock(
-            side_effect=RuntimeError(
-                'ActionCallError: LANGBOT_EXPORT_V1:{"code":"box.export.invalid_response","message":"invalid attachment data","retryable":false}'
+            side_effect=AgentAPIException(
+                AgentAPIError(code="box.export.invalid_response", message="invalid attachment data")
             )
         )
     )
@@ -101,6 +102,7 @@ async def test_invalid_host_response_is_not_a_generation_retry():
     box.prepare = AsyncMock()
     with pytest.raises(NonRetryableToolError, match="invalid attachment data"):
         await box.export_files(["/out/a"])
+    ctx.export_selected_box_files.assert_awaited_once_with(["/out/a"])
 
 
 @pytest.mark.asyncio
