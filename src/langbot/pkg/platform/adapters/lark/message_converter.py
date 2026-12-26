@@ -11,12 +11,17 @@ from langbot.pkg.platform.sources.lark import (
     _MAX_LARK_MEDIA_BYTES,
 )
 import datetime
+import ipaddress
 import json
 import mimetypes
 import os
 import re
 import tempfile
+import urllib.parse
 
+import aiohttp
+import aiohttp.abc
+from aiohttp.resolver import DefaultResolver
 import lark_oapi
 from lark_oapi.api.im.v1 import (
     EventMessage,
@@ -27,18 +32,91 @@ from lark_oapi.api.im.v1 import (
 import langbot_plugin.api.definition.abstract.platform.adapter as abstract_platform_adapter
 from langbot.pkg.platform import lark_resource
 from langbot.pkg.utils import httpclient
+from langbot.pkg.utils.outbound_url import UnsafeOutboundUrlError, _reject_reason, assert_safe_outbound_url
 from langbot_plugin.api.entities.builtin.platform import message as platform_message
 
 _LARK_MARKDOWN_IMAGE_PATTERN = re.compile(r'!\[([^\]]*)\]\(([^)]+)\)')
 _LARK_PARAGRAPH_PATTERN = re.compile(r'\n\s*\n')
 _LARK_MULTIPLE_NEWLINES_PATTERN = re.compile(r'\n{3,}')
 _LARK_MENTION_PATTERN = re.compile(r'@_user_\d+|@_all(?![0-9A-Za-z_])')
+_LARK_MEDIA_MAX_REDIRECTS = 5
+_LARK_MEDIA_TIMEOUT_SECONDS = 30
+
+
+class _PublicResolver(aiohttp.abc.AbstractResolver):
+    """Re-check the addresses a connection really resolves to (DNS rebinding guard)."""
+
+    def __init__(self):
+        self._resolver = DefaultResolver()
+
+    async def resolve(self, host, port=0, family=0):
+        found = await self._resolver.resolve(host, port, family)
+        for item in found:
+            if reason := _reject_reason(ipaddress.ip_address(item['host'])):
+                raise UnsafeOutboundUrlError(f'refusing to fetch {host}: {reason}')
+        return found
+
+    async def close(self):
+        await self._resolver.close()
 
 
 class LarkMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
-    upload_image_to_lark = staticmethod(LegacyLarkMessageConverter.upload_image_to_lark)
-
     upload_file_to_lark = staticmethod(LegacyLarkMessageConverter.upload_file_to_lark)
+
+    @staticmethod
+    async def upload_image_to_lark(msg: platform_message.Image, api_client: lark_oapi.Client) -> str | None:
+        if getattr(msg, 'url', None):
+            return await LarkMessageConverter._upload_image_url_to_lark(str(msg.url), api_client)
+        return await LegacyLarkMessageConverter.upload_image_to_lark(msg, api_client)
+
+    @staticmethod
+    async def _fetch_url_limited(url: str) -> tuple[bytes, str] | None:
+        """Fetch an outbound media URL only when every hop is a public destination."""
+        connector: aiohttp.TCPConnector | None = None
+        resolver: _PublicResolver | None = None
+        try:
+            async with asyncio.timeout(_LARK_MEDIA_TIMEOUT_SECONDS):
+                # Defensive: the guard normally raises UnsafeOutboundUrlError,
+                # but treat any validation/parsing failure as unsafe.
+                current = await asyncio.to_thread(assert_safe_outbound_url, url)
+                resolver = _PublicResolver()
+                connector = aiohttp.TCPConnector(resolver=resolver, ssl=httpclient.client_ssl_context())
+                timeout = aiohttp.ClientTimeout(total=_LARK_MEDIA_TIMEOUT_SECONDS)
+                async with aiohttp.ClientSession(connector=connector, timeout=timeout) as session:
+                    for _ in range(_LARK_MEDIA_MAX_REDIRECTS + 1):
+                        async with session.get(current, allow_redirects=False) as response:
+                            if response.status in (301, 302, 303, 307, 308):
+                                location = response.headers.get('Location')
+                                if not location:
+                                    return None
+                                current = await asyncio.to_thread(
+                                    assert_safe_outbound_url, urllib.parse.urljoin(current, location)
+                                )
+                                continue
+                            if response.status != 200:
+                                return None
+                            data = await httpclient.read_limited(response, max_bytes=_MAX_LARK_MEDIA_BYTES)
+                            return data, response.headers.get('Content-Type', 'application/octet-stream')
+        except Exception:
+            return None
+        finally:
+            if connector is not None and not connector.closed:
+                await connector.close()
+            if resolver is not None:
+                await resolver.close()
+        return None
+
+    @staticmethod
+    async def _upload_image_url_to_lark(url: str, api_client: lark_oapi.Client) -> str | None:
+        fetched = await LarkMessageConverter._fetch_url_limited(url)
+        if not fetched:
+            return None
+        data, content_type = fetched
+        mime_type = (content_type or 'application/octet-stream').split(';', 1)[0].strip() or 'application/octet-stream'
+        encoded = (await asyncio.to_thread(base64.b64encode, data)).decode()
+        return await LegacyLarkMessageConverter.upload_image_to_lark(
+            platform_message.Image(base64=f'data:{mime_type};base64,{encoded}'), api_client
+        )
 
     @staticmethod
     async def _get_component_bytes(
@@ -53,15 +131,14 @@ class LarkMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
             except Exception:
                 return None
         if getattr(msg, 'url', None):
-            try:
-                if str(msg.url).startswith('file://'):
-                    return await asyncio.to_thread(_read_lark_path_limited, str(msg.url)[7:])
-                session = httpclient.get_session()
-                async with session.get(msg.url) as response:
-                    if response.status == 200:
-                        return await httpclient.read_limited(response, max_bytes=_MAX_LARK_MEDIA_BYTES)
-            except Exception:
-                return None
+            url = str(msg.url)
+            if url.startswith('file://'):
+                try:
+                    return await asyncio.to_thread(_read_lark_path_limited, url[7:])
+                except Exception:
+                    return None
+            fetched = await LarkMessageConverter._fetch_url_limited(url)
+            return fetched[0] if fetched else None
         if getattr(msg, 'path', None):
             try:
                 return await asyncio.to_thread(_read_lark_path_limited, str(msg.path))
