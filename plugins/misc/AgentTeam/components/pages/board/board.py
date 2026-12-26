@@ -7,11 +7,14 @@ def _public(value):
         return [_public(item) for item in value]
     if not isinstance(value, dict):
         return value
-    return {
+    public = {
         key: bool(item) if key == 'origin' else _public(item)
         for key, item in value.items()
         if not key.startswith('_') and key not in {'request_id', 'worker_ref'}
     }
+    if value.get('_room', {}).get('language'):
+        public['room_language'] = value['_room']['language']
+    return public
 
 
 class TeamBoard(Page):

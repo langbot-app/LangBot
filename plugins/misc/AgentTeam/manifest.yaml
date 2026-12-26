@@ -3,7 +3,7 @@ kind: Plugin
 metadata:
   author: huanghuoguoguo
   name: AgentTeam
-  version: 1.0.0
+  version: 1.1.0
   repository: https://github.com/langbot-app/LangBot/tree/master/plugins/misc/AgentTeam
   icon: assets/icon.svg
   label:
@@ -135,6 +135,7 @@ spec:
       - agent.context
       - schedule.sandbox
       - schedule.plugin_tools
+      - bot.read
       - bot.message.send
     workspace_operations:
       - agent.list

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 
+import group_chat
+
 ACTIVE = {'planning', 'working', 'checking', 'stopping'}
 MAX_STEPS = 4
 
@@ -318,6 +320,10 @@ def prompt(card, job):
         payload['roster'] = {slot: {'name': m['name'], 'role': m['role']} for slot, m in flow['roster'].items()}
     else:
         payload['position'] = 'member'
+    updates = group_chat.instructions(card, job['member']['id'], leader=payload['position'] == 'leader')
+    if updates:
+        names = {m['id']: m['name'] for m in [flow['planner']['member'], *flow['roster'].values()]}
+        payload['group_feedback'] = [{'to': names.get(n['member'], 'team'), 'text': n['text']} for n in updates]
     if job['key'] == 'plan':
         stage = 'PLAN'
         instruction = (

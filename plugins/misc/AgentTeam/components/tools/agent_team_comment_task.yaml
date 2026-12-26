@@ -18,6 +18,9 @@ spec:
       text:
         type: string
         description: Shared comment, up to 1500 characters.
+      member:
+        type: string
+        description: Optional exact member ID from agent_team_list_teams for a bound group. Omit when addressing a member bot directly.
       request_id:
         type: string
         description: Unique short ID per user request (max 80 characters). Reuse unchanged on retries.
@@ -26,7 +29,7 @@ spec:
     - text
     - request_id
     additionalProperties: false
-  llm_prompt: Post a shared comment. On teams with comment review enabled this can trigger leader review. A scheduled worker can only comment once on its own active task.
+  llm_prompt: Post a shared comment. For a group correction, use the requested member ID. Applies on a future turn, never interrupts running work. On teams with comment review enabled this can trigger leader review. A scheduled worker can only comment once on its own active task.
 execution:
   python:
     path: team.py
