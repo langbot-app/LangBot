@@ -995,6 +995,102 @@ async def test_staged_upload_and_interrupted_cleanup(runtime, database, tmp_path
             await ap.vector_db_mgr.shutdown()
 
 
+@pytest_asyncio.fixture
+async def hybrid_file(runtime, database):
+    from langbot.pkg.rag.knowledge.settings import LANGRAG_PLUGIN_ID
+    from langbot.pkg.rag.service.runtime import RAGRuntimeService
+    from langbot.pkg.rag.service.text_store import draft_document_id
+
+    await run_alembic_stamp(database, '0074_drop_workflow_is_enabled')
+    await run_alembic_upgrade(database, '0075_knowledge_full_text')
+    ap = runtime.ap
+    ap.rag_runtime_service = service = RAGRuntimeService(ap)
+    file = await seed(runtime, status='processing')
+    runtime.knowledge_base_entity.knowledge_engine_plugin_id = LANGRAG_PLUGIN_ID
+    runtime.knowledge_base_entity.retrieval_mode = 'hybrid'
+    await ap.persistence_mgr.execute_async(
+        sa.update(KnowledgeBase).where(KnowledgeBase.uuid == 'kb-a').values(retrieval_mode='hybrid')
+    )
+    return service, file, draft_document_id(file.uuid)
+
+
+@pytest.mark.asyncio
+async def test_hybrid_search_refills_vector_hits_independently_of_text_hits(runtime, hybrid_file):
+    service, file, _ = hybrid_file
+    ap = runtime.ap
+    await service.text_store.upsert(
+        CONTEXT,
+        'kb-a',
+        [f'text_{i}' for i in range(20)] + ['vector'],
+        ['ships'] * 20 + ['pickup'],
+        [{'file_id': file.uuid}] * 21,
+    )
+    await ap.persistence_mgr.execute_async(sa.update(File).values(status='completed'))
+
+    async def vector_hits(*, limit, **kwargs):
+        ids = [f'retired_{i}' for i in range(20)] + ['vector']
+        return [{'metadata': {'uuid': key}} for key in ids[:limit]]
+
+    ap.vector_db_mgr = SimpleNamespace(search=vector_hits)
+    hits = await service.vector_search(
+        CONTEXT, 'kb-a', [1.0, 0.0], 2, search_type='hybrid', query_text='ships', vector_weight=0.7
+    )
+    assert [hit['id'] for hit in hits] == ['vector', 'text_0']
+
+
+@pytest.mark.asyncio
+async def test_hybrid_search_sees_one_revision_across_publication(runtime, hybrid_file, monkeypatch):
+    from contextlib import asynccontextmanager
+
+    service, file, generation = hybrid_file
+    ap = runtime.ap
+    for doc, day in [(file.uuid, 'Friday'), (generation, 'Thursday')]:
+        await service.text_store.upsert(
+            CONTEXT,
+            'kb-a',
+            [f'{doc}_{i}' for i in range(3)],
+            [f'ships {day}', f'pickup {day}', 'ships elsewhere'],
+            [{'file_id': doc, 'chunk_index': i} for i in range(3)],
+        )
+    await ap.persistence_mgr.execute_async(sa.update(File).values(status='completed'))
+
+    read = ap.persistence_mgr.tenant_uow
+
+    @asynccontextmanager
+    async def publish_after_read(workspace):
+        monkeypatch.setattr(ap.persistence_mgr, 'tenant_uow', read)
+        async with read(workspace) as uow:
+            yield uow
+        async with ap.persistence_mgr.tenant_write_uow(workspace, operation='knowledge'):
+            await runtime.publish_markdown_index(CONTEXT, file, generation)
+
+    async def vector_hits(**kwargs):
+        # Commit immediately after the first SQL read following vector retrieval.
+        monkeypatch.setattr(ap.persistence_mgr, 'tenant_uow', publish_after_read)
+        return [{'metadata': {'uuid': f'{doc}_{i}'}} for doc in (file.uuid, generation) for i in (2, 1)]
+
+    ap.vector_db_mgr = SimpleNamespace(search=AsyncMock(side_effect=vector_hits))
+
+    async def search():
+        hits = await service.vector_search(
+            CONTEXT,
+            'kb-a',
+            [1.0, 0.0],
+            2,
+            filters={'chunk_index': {'$lt': 2}},
+            search_type='hybrid',
+            query_text='ships',
+            vector_weight=0.7,
+        )
+        return [hit['metadata']['text'] for hit in hits]
+
+    assert await search() == ['pickup Friday', 'ships Friday']
+    assert (await read_file_row(runtime))['index_generation'] == generation
+    ap.vector_db_mgr.search.side_effect = None
+    ap.vector_db_mgr.search.return_value = [{'metadata': {'uuid': f'{generation}_1'}}]
+    assert await search() == ['pickup Thursday', 'ships Thursday']
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize('mode', ['full_text', 'hybrid'])
 async def test_revision_visibility_and_failed_rebuild(runtime, database, tmp_path, mode):
