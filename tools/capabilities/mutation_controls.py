@@ -157,6 +157,7 @@ def _stage(work, target, test, symptom, output, stage, timeout):
     dest.mkdir()
     report, receipt = dest / 'pytest.xml', dest / 'loaded.json'
     digest = hashlib.sha256(target.read_bytes()).hexdigest()
+    runtime_log = dest / f'{output.name}-{stage}.log'
     command = [
         sys.executable,
         '-B',
@@ -172,7 +173,7 @@ def _stage(work, target, test, symptom, output, stage, timeout):
         '-o',
         'xfail_strict=true',
         f'--junitxml={report}',
-        f'--log-file={dest / "runtime.log"}',
+        f'--log-file={runtime_log}',
         '--log-file-level=INFO',
         '--log-file-format=[%(asctime)s] [%(process)d] [%(levelname)s] %(name)s %(message)s',
         '--log-file-date-format=%Y-%m-%d %H:%M:%S',

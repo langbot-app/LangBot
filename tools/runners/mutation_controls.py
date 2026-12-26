@@ -36,7 +36,23 @@ def select(args):
     return rules, controls
 
 
+def clean_log_rules(rows):
+    """Only this provider fixture deliberately raises before the successful retry."""
+    return [
+        {
+            'pattern': f'{row["id"]}-{stage}|||RuntimeError|RuntimeError: no visible response',
+            'max_count': 1,
+            'reason': 'The primary provider fails before its first visible output in the fallback usage test.',
+        }
+        for row in rows
+        if row['test']
+        == 'plugins/Runner/LocalAgent/tests/test_stream_consumption.py::test_fallback_does_not_inherit_failed_candidate_usage'
+        for stage in ('baseline', 'restored')
+    ]
+
+
 def report(directory, rows, *, sha, elapsed, seed):
+    (directory / 'log-rules.json').write_text(json.dumps(clean_log_rules(rows), indent=2) + '\n', encoding='utf-8')
     counts = dict(sorted(Counter(row['status'] for row in rows).items()))
     result = dict(sha=sha, elapsed_seconds=elapsed, seed=seed, summary=counts, results=rows)
     (directory / 'results.json').write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')

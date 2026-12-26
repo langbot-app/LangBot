@@ -31,7 +31,7 @@ uv run --no-sync python -m tools.runners.mutation_controls --explore SCH --seed 
 
 The [workflow](../.github/workflows/test-effectiveness.yml) lists affected rules even when no fixed control applies. PRs run the affected subset of eight fast controls. Scheduled and full Daily journeys and manual observation runs exercise all fifteen. Each runs baseline, fault and restoration in separate pytest processes in a private copy. The supervisor checks the executed node, loaded file, digest, JUnit and exit status. Only a passing baseline, the expected assertion on faulty code and a passing restoration earn `KILLED`. A failure in the supervisor still permits independent controls to run. The job reports its own findings without changing the existing merge or Daily requirements.
 
-Open the run summary and the `mutation-evidence-*` artifact (14 days). Use `plan.json`, `results.json`, the per-control patch and each stage's `pytest.log`, `runtime.log`, `pytest.xml` and `loaded.json`. The workflow verifies `supervisor.xml` and scans clean runtime logs. Fault logs intentionally contain failures. Missing stages after a timeout or setup failure remain unverified.
+Open the run summary and the `mutation-evidence-*` artifact (14 days). Use `plan.json`, `results.json`, the per-control patch and each stage's `pytest.log`, `<id>-<stage>.log`, `pytest.xml` and `loaded.json`. The workflow verifies `supervisor.xml` and scans clean runtime logs. Only the fallback usage fixture permits one exact primary-provider traceback per clean stage. Fault logs intentionally contain failures. Missing stages after a timeout or setup failure remain unverified.
 
 ## What to do with a surviving change
 

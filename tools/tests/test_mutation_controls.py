@@ -10,9 +10,10 @@ from unittest.mock import patch
 
 import yaml
 
+from tools.base.log_scan import blocking_anomalies, scan
 from tools.capabilities import mutation_controls as controls
 from tools.ci_core_tests import ROOT, invariant_plan, suggest
-from tools.runners.mutation_controls import main, report
+from tools.runners.mutation_controls import clean_log_rules, main, report
 from tools.verify_junit import verify_report
 
 
@@ -203,6 +204,24 @@ class EvidenceTests(unittest.TestCase):
             if len(stages) == 3:
                 self.assertIn('return False', observations[1])
                 self.assertEqual(observations[2], original)
+
+    def test_primary_provider_trace_is_bounded_to_one_per_clean_stage_and_test(self):
+        _, catalog = invariant_plan()
+        control = next(c for c in catalog if c['id'] == 'L06')
+        rules = clean_log_rules([control, dict(control, id='X-example'), self.control])
+        trace = 'Traceback (most recent call last):\nRuntimeError: no visible response\n'
+        log = self.root / 'test.log'
+
+        def blocking(label, content=trace):
+            log.write_text(content)
+            return blocking_anomalies(scan([(log, label)], rules, []))
+
+        for allowed in ('L06-baseline', 'L06-restored', 'X-example-baseline'):
+            self.assertFalse(blocking(allowed))
+            self.assertTrue(blocking(allowed, trace * 2))
+            self.assertTrue(blocking(allowed, trace.replace('no visible response', 'unexpected')))
+        self.assertTrue(blocking('S01-baseline'))
+        self.assertTrue(blocking('L06-fault'))
 
     def test_only_the_supervisor_is_green_on_a_confirmed_fault(self):
         with redirect_stdout(io.StringIO()):
