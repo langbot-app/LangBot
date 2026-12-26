@@ -55,6 +55,12 @@ def _parse_qa_pairs(text: str) -> list[tuple[str, str]]:
 
     Tries JSON first, falls back to ``Q:/A:`` text format.
     """
+    # Core can prepend reasoning containing draft JSON or Q:/A: pairs.
+    # Only consume leading blocks: the answer itself may quote these tags.
+    text = text.lstrip()
+    while text.startswith("<think>"):
+        text = text.partition("</think>")[2].lstrip()  # Empty if the block never closes.
+
     # Decode complete JSON arrays rather than stopping at a bracket in a
     # quoted question/answer. Try later arrays after prose or Markdown fences.
     decoder = json.JSONDecoder()

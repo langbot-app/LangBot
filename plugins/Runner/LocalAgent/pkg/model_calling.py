@@ -302,8 +302,8 @@ class StreamingModelCaller:
                 self._accumulated_content += "".join(leading_text)
                 return chunk
             if chunk is not None:
-                if isinstance(chunk.content, str) and chunk.content:
-                    leading_text.append(chunk.content)
+                if chunk.content:
+                    leading_text.append(_stream_chunk_text(chunk))
                 self._accumulate_provider_fields(chunk)
 
     async def stream(
@@ -380,16 +380,7 @@ class StreamingModelCaller:
 
     def _process_chunk(self, raw_chunk: MessageChunk) -> MessageChunk | None:
         """Accumulate every chunk and emit only display snapshots."""
-        # Accumulate content
-        if raw_chunk.content:
-            if isinstance(raw_chunk.content, str):
-                self._accumulated_content += raw_chunk.content
-            else:
-                # Handle list content
-                for ce in raw_chunk.content:
-                    if hasattr(ce, "type") and ce.type == "text" and ce.text:
-                        self._accumulated_content += ce.text
-
+        self._accumulated_content += _stream_chunk_text(raw_chunk)
         self._accumulate_provider_fields(raw_chunk)
 
         # Accumulate tool calls
@@ -698,13 +689,19 @@ def _normalize_stream_chunk(raw_chunk: typing.Any) -> tuple[MessageChunk | None,
     return MessageChunk.model_validate(raw_chunk), usage
 
 
+def _stream_chunk_text(chunk: MessageChunk) -> str:
+    if isinstance(chunk.content, str):
+        return chunk.content
+    return "".join(part.text for part in chunk.content or [] if part.type == "text" and part.text)
+
+
 def _stream_chunk_has_model_output(chunk: MessageChunk) -> bool:
-    """Reject transport/final sentinels that contain no model-visible output."""
+    """Only text with visible content, media or tool calls commit the candidate."""
     if chunk.tool_calls:
         return True
     if isinstance(chunk.content, str):
         return bool(chunk.content.strip())
-    return bool(chunk.content)
+    return any(part.type != "text" or (part.text or "").strip() for part in chunk.content or [])
 
 
 def _normalize_usage(usage: typing.Any) -> dict[str, typing.Any] | None:

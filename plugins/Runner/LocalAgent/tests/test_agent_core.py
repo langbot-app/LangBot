@@ -306,13 +306,14 @@ def test_tool_call_request_generates_uuid_ids_for_raw_calls_without_id():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("content", ["", [ContentElement.from_text("Checking")]])
-async def test_non_streaming_tool_results_keep_their_call_ids(content):
+@pytest.mark.parametrize("ids", [("", "known", ""), ("  ", "known", "\t"), ("repeat", "known", "repeat")])
+async def test_non_streaming_tool_results_keep_their_call_ids(content, ids):
     reply = Message(
         role="assistant",
         content=content,
         tool_calls=[
             ToolCall(id=call_id, type="function", function=FunctionCall(name=name, arguments="{}"))
-            for call_id, name in [("", "alpha"), ("known", "beta"), ("", "gamma")]
+            for call_id, name in zip(ids, ("alpha", "beta", "gamma"), strict=True)
         ],
     )
     api = SimpleNamespace(
@@ -340,7 +341,10 @@ async def test_non_streaming_tool_results_keep_their_call_ids(content):
     calls = next(message.tool_calls for message in follow_up if message.tool_calls)
     assert [call.function.name for call in calls] == ["alpha", "beta", "gamma"]
     assert calls[1].id == "known"
-    assert all(call.id for call in calls) and len({call.id for call in calls}) == 3
+    if ids[0].strip():
+        assert calls[0].id == ids[0]
+    assert all(call.id.strip() for call in calls) and len({call.id for call in calls}) == 3
+    assert [call.id for call in reply.tool_calls] == list(ids)
     assert [(m.tool_call_id, m.content) for m in follow_up if m.role == "tool"] == [
         (calls[0].id, "alpha-result"),
         ("known", "beta-result"),

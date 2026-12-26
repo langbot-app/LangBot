@@ -304,10 +304,12 @@ class ConversationScheduledExecutor:
             if result.get('type') == 'tool.call.started' and data.get('tool_name') in _SEND_TOOLS:
                 params = data.get('parameters') if isinstance(data.get('parameters'), dict) else {}
                 destination = event.delivery.reply_target or {}
-                if any(
-                    params.get(key, destination.get(key)) != destination.get(key)
-                    for key in ('target_type', 'target_id')
-                ):
+                target_type = params.get('target_type', destination.get('target_type'))
+                target_id = params.get('target_id', destination.get('target_id'))
+                # The trace keeps the original arguments, but execute_platform_tool trims the recipient ID.
+                if data.get('tool_name') == 'platform_send_message' and isinstance(target_id, str):
+                    target_id = target_id.strip()
+                if target_type != destination.get('target_type') or target_id != destination.get('target_id'):
                     return
                 pending[str(data.get('tool_call_id') or '')] = str(params.get('text') or '')
             elif result.get('type') == 'tool.call.completed' and not data.get('error'):

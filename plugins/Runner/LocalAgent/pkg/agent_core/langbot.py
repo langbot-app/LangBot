@@ -169,7 +169,7 @@ class LangBotModelAdapter:
             reasoning_levels=self.reasoning_levels,
         )
         response = call_result.message
-        tool_calls = [ToolCallRequest.from_raw(tool_call) for tool_call in response.tool_calls or []]
+        tool_calls = ToolCallRequest.from_batch(response.tool_calls or [])
         return ModelTurnResult(
             message=_context_message_for_tool_follow_up(response, tool_calls),
             tool_calls=tool_calls,

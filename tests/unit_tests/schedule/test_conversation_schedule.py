@@ -530,6 +530,9 @@ async def test_legacy_agent_task_without_delivery_has_a_trusted_context(transcri
     'name, kind, recipient, error, suppress',
     [
         ('platform_send_message', 'group', 'g1', None, True),
+        ('platform_send_message', 'group', ' g1 ', None, True),
+        ('platform_send_message', 'group', ' g2 ', None, False),
+        ('platform_send_message', 'person', ' g1 ', None, False),
         ('platform_send_message', 'group', 'g2', None, False),
         ('platform_send_message', 'person', 'g1', None, False),
         ('platform_send_message', 'group', 'g1', 'failed', False),
