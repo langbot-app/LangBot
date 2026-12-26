@@ -356,8 +356,31 @@ class ContentStore:
         if not isinstance(key, str) or not re.fullmatch(r'media_cache/[a-f0-9]{32,64}(?:\.[a-zA-Z0-9]{1,10})?', key):
             raise ValueError('Invalid public media key')
 
-    async def get_public_media(self, key, *, max_bytes=HARD_MAX_STORAGE_OBJECT_BYTES):
+    async def get_public_media(self, key, *, workspace_uuid=None, max_bytes=HARD_MAX_STORAGE_OBJECT_BYTES):
         self._media_key(key)
+        workspace = workspace_uuid
+        if workspace is None:
+            scope = self.ap.persistence_mgr.current_scope()
+            if scope is not None and scope.kind == PersistenceScopeKind.WORKSPACE:
+                workspace = dict(scope.settings)['langbot.workspace_uuid']
+        if workspace is not None:
+            async with self.ap.persistence_mgr.tenant_uow(workspace) as uow:
+                row = (
+                    (
+                        await uow.execute(
+                            sa.select(ContentObject.__table__)
+                            .where(
+                                ContentObject.workspace_uuid == workspace,
+                                ContentObject.public_media.is_(True),
+                                ContentObject.public_key == key,
+                            )
+                            .limit(1)
+                        )
+                    )
+                    .mappings()
+                    .first()
+                )
+                return None if row is None else await self._read(row, max_bytes)
         async with self.ap.persistence_mgr.public_media_uow(key) as uow:
             row = (
                 (
