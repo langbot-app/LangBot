@@ -72,6 +72,12 @@ def _as_int(value: Any, default: int) -> int:
     return default
 
 
+def _as_positive_int(value: Any, default: int) -> int:
+    """Return value as a positive int, or default when it is not one."""
+    parsed = _as_int(value, default)
+    return parsed if parsed >= 1 else default
+
+
 def _as_bool(value: Any, default: bool) -> bool:
     """Return ``value`` as a bool.
 
@@ -247,11 +253,11 @@ class GroupChatSummary(BasePlugin):
 
     def _get_max_messages(self) -> int:
         config = self.get_config()
-        return _as_int(config.get("max_messages", 500), 500)
+        return _as_positive_int(config.get("max_messages", 500), 500)
 
     def _get_default_summary_count(self) -> int:
         config = self.get_config()
-        return _as_int(config.get("default_summary_count", 100), 100)
+        return _as_positive_int(config.get("default_summary_count", 100), 100)
 
     def _auto_summary_enabled(self) -> bool:
         config = self.get_config()
@@ -259,7 +265,7 @@ class GroupChatSummary(BasePlugin):
 
     def _get_auto_summary_threshold(self) -> int:
         config = self.get_config()
-        return _as_int(config.get("auto_summary_threshold", 200), 200)
+        return _as_positive_int(config.get("auto_summary_threshold", 200), 200)
 
     async def record_message(
         self,
