@@ -731,3 +731,44 @@ def test_widget_sends_stable_session_id_to_all_conversation_endpoints():
     assert 'loadHistory(true)' in widget
     assert 'messageVersion !== state.messageVersion' in widget
     assert 'scheduleHistoryReload();' in widget
+
+
+@pytest.mark.asyncio
+async def test_registered_proxy_keeps_embed_owner_and_stream_scoped_to_each_turn(monkeypatch):
+    from langbot.pkg.platform.adapters.web_page_bot.adapter import WebPageBotAdapter
+    from langbot.pkg.platform.adapters.websocket import adapter as registered_adapter
+
+    manager = WebSocketConnectionManager()
+    monkeypatch.setattr(registered_adapter, 'ws_connection_manager', manager)
+    connection = await manager.add_connection(
+        websocket=Mock(),
+        scope=SCOPE_A,
+        pipeline_uuid='pipeline-1',
+        session_type='person',
+        session_id='31c0f2e9-b115-4ee6-8f15-3e624d6456b1',
+    )
+    proxy = WebSocketAdapter.model_construct(ap=Mock(), logger=_adapter_logger())
+    proxy.websocket_person_session = WebSocketSession(id='person')
+    owner = Mock()
+    owner.bot_entity.uuid = 'page-bot'
+    owner.adapter = WebPageBotAdapter.model_construct()
+    gate = asyncio.Event()
+    received = []
+
+    async def listener(event, adapter):
+        await gate.wait()
+        received.append((event._embed_origin, adapter._ws_adapter.stream_enabled))
+
+    owner.adapter.listeners = {platform_events.FriendMessage: listener}
+    for stream in (False, True):
+        await proxy.handle_websocket_message(
+            connection,
+            {'message': [{'type': 'Plain', 'text': 'hello'}], 'stream': stream},
+            owner_bot=owner,
+        )
+    gate.set()
+    await asyncio.gather(*tuple(proxy.inbound_listener_tasks))
+    assert len(received) == 2 and owner.adapter._ws_adapter is proxy
+    assert all(origin[0] == 'page-bot' for origin, _ in received)
+    assert len({origin[1] for origin, _ in received}) == 2
+    assert sorted(stream for _, stream in received) == [False, True]

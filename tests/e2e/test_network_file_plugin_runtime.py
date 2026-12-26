@@ -125,6 +125,7 @@ def _write_file_runner(plugin_root):
     runner_manifest.write_text(yaml.safe_dump(definition), encoding='utf-8')
     (plugin_root / 'components/runner/default.py').write_text(
         textwrap.dedent("""\
+        import hashlib
         import json
         import shlex
         from langbot_plugin.api.definition.components.runner.runner import Runner
@@ -193,7 +194,16 @@ def _write_file_runner(plugin_root):
                                 'timeout_sec': 10})
                             report['quota_result'] = result
                         else:
+                            # Exercise both first-reader orders through the installed Runner.
+                            attachment = ctx.input.attachments[0]
+                            whole = await ctx.read_input_attachment(attachment) if request.get('commit') else None
                             imported = await ctx.import_box_attachments()
+                            if not request.get('commit'):
+                                whole = await ctx.read_input_attachment(attachment)
+                            assert whole is not None
+                            chunk = await ctx.api.read_input_attachment_chunk(attachment.ref, offset=17, length=65536)
+                            assert chunk.data == whole.data[17:17 + 65536]
+                            report['runner_sha256'] = hashlib.sha256(whole.data).hexdigest()
                             assert len(imported) == 1, imported
                             source = imported[0]
                             output = '/tmp/network-plugin-' + ctx.run_id + '.bin'
@@ -656,10 +666,12 @@ def test_registered_runner_persistent_grants_and_tcp_file_delivery(
     )['uuid']
 
     def roundtrip(*, commit=False):
+        requests_before = len(source_requests)
         report, files = _turn(client, bot_id, {'operation': 'roundtrip', 'commit': commit}, url=source_url)
         assert 'error' not in report, report
+        assert source_requests[requests_before:] == ['/input.bin']
         assert report['size'] == len(content)
-        assert report['sha256'] == hashlib.sha256(content).hexdigest()
+        assert report['sha256'] == report['runner_sha256'] == hashlib.sha256(content).hexdigest()
         assert report['read_text'] == 'Run output 甲乙😀丁'
         assert report['artifact_id'].startswith('art_') and report['text_artifact_id'].startswith('art_')
         metadata = client.get('/api/v1/artifacts/' + report['artifact_id'], headers=headers)

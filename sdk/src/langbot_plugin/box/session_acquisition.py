@@ -4,13 +4,14 @@ import asyncio
 import contextlib
 import datetime as dt
 import re
+import time
+from typing import TYPE_CHECKING
 import uuid
 
 from langbot_plugin.entities.io.context import ActionContext
 from langbot_plugin.runtime.bounded_executor import run_blocking_with_backpressure
 
-from . import runtime
-from .session_registry import PauseState
+from .session_registry import PauseState, REAPER_INTERVAL_SEC, _RuntimeSession
 from .admission_queue import platform_units
 from .async_utils import wait_shielded_completion
 from .backend import BaseSandboxBackend, MeteredSandboxBackend
@@ -35,10 +36,49 @@ from .usage import SessionMeter
 from .workspace_binding import SessionWorkspace
 
 
+if TYPE_CHECKING:
+    from .runtime import BoxRuntime
+
+# shortcut: a 5-second freshness window can surface one stale exec failure, lower only with an explicit backend health protocol.
+_SESSION_LIVENESS_RECHECK_SEC = 5.0
+
+
+def _compute_extra_mounts_key(
+    spec: BoxSpec,
+    *,
+    content_addressed_mounts: bool = False,
+) -> frozenset[tuple[str, str, str, str, str]]:
+    """Signature of a spec's effective extra bind mounts.
+
+    Mirrors the backend's mount filtering (``mode == "none"`` mounts are not
+    bind-mounted; see ``DockerBackend.start_session``) so two specs that produce
+    the same set of ``-v`` flags compare equal. A bind mount cannot be added to
+    an already-running container, so this is used to detect when a reused
+    session would be missing newly-requested mounts and must reject reuse.
+    """
+    key: set[tuple[str, str, str, str, str]] = set()
+    for mount in spec.extra_mounts:
+        mode_val = mount.mode.value if hasattr(mount.mode, "value") else str(mount.mode)
+        if mode_val == "none" or (
+            content_addressed_mounts and mount.is_content_addressed
+        ):
+            continue
+        key.add(
+            (
+                mount.host_path,
+                mount.mount_path,
+                mode_val,
+                str(mount.content_digest or ""),
+                str(mount.manifest_path or ""),
+            )
+        )
+    return frozenset(key)
+
+
 class SessionAcquisitionCoordinator:
     """Serialize acquisition under optional owner lock, then operation lock."""
 
-    def __init__(self, owner: runtime.BoxRuntime) -> None:
+    def __init__(self, owner: BoxRuntime) -> None:
         self._runtime = owner
 
     async def _start_managed_provider(
@@ -50,14 +90,14 @@ class SessionAcquisitionCoordinator:
             if cancelled():
                 raise asyncio.CancelledError
             self._runtime._require_admission_locked(context)
-            remaining = deadline - runtime.time.monotonic()
+            remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise BoxQueueTimeoutError("Sandbox is busy; try again later")
             if uncertain and self._runtime._managed_recovery.pending_owner(uncertain):
                 self._runtime._managed_recovery.retry()
                 await asyncio.sleep(min(remaining, delay))
                 continue
-            cooldown = self._runtime._provider_open_until - runtime.time.monotonic()
+            cooldown = self._runtime._provider_open_until - time.monotonic()
             if cooldown > 0:
                 await asyncio.sleep(min(cooldown, remaining, 0.25))
                 continue
@@ -95,7 +135,7 @@ class SessionAcquisitionCoordinator:
                 self._runtime._provider_failures += 1
                 if self._runtime._provider_failures >= self._runtime.provider_threshold:
                     self._runtime._provider_open_until = (
-                        runtime.time.monotonic() + self._runtime.provider_cooldown
+                        time.monotonic() + self._runtime.provider_cooldown
                     )
                     self._runtime._provider_failures = 0
                 self._runtime._provider_retries += 1
@@ -113,7 +153,7 @@ class SessionAcquisitionCoordinator:
         register_turn: bool = False,
         managed_turn_lease_sec: int | None = None,
         action_context: ActionContext | None = None,
-    ) -> runtime._RuntimeSession:
+    ) -> _RuntimeSession:
         if action_context is None and spec.workspace_max_sessions is not None:
             raise BoxValidationError(
                 "Workspace session limits require a trusted Workspace context"
@@ -166,15 +206,15 @@ class SessionAcquisitionCoordinator:
 
     def _reuse_locked(
         self,
-        existing: runtime._RuntimeSession,
+        existing: _RuntimeSession,
         spec: BoxSpec,
         *,
         register_turn: bool,
         managed_turn_lease_sec: int | None,
         track_active_exec: bool,
-    ) -> runtime._RuntimeSession:
+    ) -> _RuntimeSession:
         """Register the turn or command under the lock that verified the session."""
-        existing.info.last_used_at = dt.datetime.now(runtime._UTC)
+        existing.info.last_used_at = dt.datetime.now(dt.timezone.utc)
         if register_turn or spec.expected_session_generation is None:
             existing.turns.register_durable(
                 spec.durable_turn_id if register_turn else None
@@ -203,7 +243,7 @@ class SessionAcquisitionCoordinator:
         register_turn: bool = False,
         managed_turn_lease_sec: int | None = None,
         action_context: ActionContext | None = None,
-    ) -> runtime._RuntimeSession:
+    ) -> _RuntimeSession:
         context = (
             ActionContext.model_validate(action_context).without_installation()
             if action_context is not None
@@ -236,7 +276,7 @@ class SessionAcquisitionCoordinator:
                 )
             while True:
                 cleanup_task: asyncio.Task[None] | None = None
-                existing: runtime._RuntimeSession | None = None
+                existing: _RuntimeSession | None = None
                 async with self._runtime._lock:
                     if self._runtime._shutdown_in_progress:
                         raise BoxRuntimeUnavailableError("Box runtime is shutting down")
@@ -402,7 +442,7 @@ class SessionAcquisitionCoordinator:
                             if (
                                 not backend.execution_scoped_mounts
                                 and existing.extra_mounts_key
-                                != runtime._compute_extra_mounts_key(
+                                != _compute_extra_mounts_key(
                                     spec,
                                     content_addressed_mounts=backend.content_addressed_mounts,
                                 )
@@ -417,9 +457,8 @@ class SessionAcquisitionCoordinator:
                             if (
                                 existing.pause_state == PauseState.ACTIVE
                                 and existing.liveness_checked_at is not None
-                                and runtime.time.monotonic()
-                                - existing.liveness_checked_at
-                                < runtime._SESSION_LIVENESS_RECHECK_SEC
+                                and time.monotonic() - existing.liveness_checked_at
+                                < _SESSION_LIVENESS_RECHECK_SEC
                             ):
                                 self._runtime.logger.info(
                                     "box_session_probe_timing "
@@ -441,7 +480,7 @@ class SessionAcquisitionCoordinator:
                     continue
 
                 if existing is not None:
-                    probe_started = runtime.time.perf_counter()
+                    probe_started = time.perf_counter()
                     leased = True
                     try:
                         if existing.pause_state != PauseState.ACTIVE:
@@ -473,7 +512,7 @@ class SessionAcquisitionCoordinator:
                                 if existing.meter is not None:
                                     async with existing.meter.lock:
                                         alive = await existing.meter.confirm(
-                                            runtime.time.time()
+                                            time.time()
                                         )
                                 else:
                                     alive = await existing.backend.is_session_alive(
@@ -491,9 +530,9 @@ class SessionAcquisitionCoordinator:
                                     f"session_id={spec.session_id} error={exc}"
                                 )
                             existing.liveness_checked_at = (
-                                runtime.time.monotonic() if alive else None
+                                time.monotonic() if alive else None
                             )
-                        probe_ms = (runtime.time.perf_counter() - probe_started) * 1000
+                        probe_ms = (time.perf_counter() - probe_started) * 1000
                         self._runtime.logger.info(
                             "box_session_probe_timing "
                             f"session_id={spec.session_id} probe_ms={probe_ms:.3f} "
@@ -568,7 +607,7 @@ class SessionAcquisitionCoordinator:
                         default_idle_sec=self._runtime.session_ttl_sec,
                         managed_grace_sec=(
                             self._runtime.admission_policy.max_timeout_sec
-                            + runtime._REAPER_INTERVAL_SEC
+                            + REAPER_INTERVAL_SEC
                             if self._runtime.admission_required
                             else None
                         ),
@@ -625,7 +664,7 @@ class SessionAcquisitionCoordinator:
                         info.credential_source = spec.credential_source
                         info._admission_required = self._runtime.admission_required
                         info._runtime_workspace_owner = workspace.owned_workspace
-                        runtime_session = runtime._RuntimeSession(
+                        runtime_session = _RuntimeSession(
                             info=info,
                             backend=backend,
                             lock=asyncio.Lock(),
@@ -642,11 +681,11 @@ class SessionAcquisitionCoordinator:
                                 if spec.durable_workspace and context is not None
                                 else None
                             ),
-                            extra_mounts_key=runtime._compute_extra_mounts_key(
+                            extra_mounts_key=_compute_extra_mounts_key(
                                 spec,
                                 content_addressed_mounts=backend.content_addressed_mounts,
                             ),
-                            liveness_checked_at=runtime.time.monotonic(),
+                            liveness_checked_at=time.monotonic(),
                             idle_ttl_sec=runtime_idle_ttl,
                             owned_workspace=workspace.owned_workspace,
                             volume=workspace.volume,
@@ -657,7 +696,7 @@ class SessionAcquisitionCoordinator:
                                     info,
                                     workspace_key[1],
                                     self._runtime._usage_outbox,
-                                    runtime.time.time(),
+                                    time.time(),
                                 )
                                 if spec.credential_source == "platform"
                                 else None
@@ -754,6 +793,7 @@ class SessionAcquisitionCoordinator:
                             backend_spec,
                             workspace_key,
                             exc,
+                            placement_generation=placement,
                         )
                     if cancelled:
                         raise asyncio.CancelledError from None

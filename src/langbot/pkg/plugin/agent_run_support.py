@@ -9,14 +9,98 @@ import time
 import sqlalchemy
 
 from langbot_plugin.runtime.io import handler
+from langbot_plugin.entities.io.context import ActionContext
 from langbot_plugin.entities.io.actions.enums import (
     PluginToRuntimeAction,
 )
 
 
 from ..core import app
+from ..api.context import ExecutionContext
 from ..agent.runner.session_registry import get_session_registry
 from ..agent.runner.result_normalizer import MAX_RESULT_SIZE_BYTES, STRICT_RESULT_PAYLOADS
+
+
+def _get_cached_query(
+    ap: app.Application,
+    workspace_uuid: str,
+    query_id: int | str | None,
+) -> Any | None:
+    """Return a cached Query for query-based runtime actions when available."""
+    if query_id is None:
+        return None
+
+    try:
+        if isinstance(query_id, str):
+            return ap.query_pool.cached_queries.get((workspace_uuid, query_id))
+        query_uuid = ap.query_pool.legacy_query_index.get((workspace_uuid, query_id))
+        if query_uuid is None:
+            return None
+        return ap.query_pool.cached_queries.get((workspace_uuid, query_uuid))
+    except Exception:
+        return None
+
+
+def _resolve_action_query(
+    data: dict[str, Any],
+    session: Any | None,
+    ap: app.Application,
+    action_context: ActionContext,
+) -> Any | None:
+    """Resolve the current Query from internal run state or query-based action payload."""
+    if session is not None:
+        execution_query = session.get('execution_query')
+        if execution_query is not None:
+            _bind_action_query_context(execution_query, action_context)
+            object.__setattr__(execution_query, '_agent_run_session', session)
+            return execution_query
+
+    query_id = None
+    if session:
+        query_id = session.get('query_id')
+    if query_id is None:
+        query_id = data.get('query_id')
+    query = _get_cached_query(ap, action_context.workspace_uuid, query_id)
+    if query is not None and session is not None:
+        object.__setattr__(query, '_agent_run_session', session)
+    if query is not None:
+        _bind_action_query_context(query, action_context)
+    return query
+
+
+def _bind_action_query_context(
+    query: Any,
+    action_context: ActionContext,
+) -> None:
+    """Bind a trusted Runtime scope without allowing a cached Query to switch tenants."""
+
+    attached = getattr(query, '_execution_context', None)
+    if isinstance(attached, ExecutionContext):
+        expected = (
+            action_context.instance_uuid,
+            action_context.workspace_uuid,
+            action_context.placement_generation,
+        )
+        actual = (
+            attached.instance_uuid,
+            attached.workspace_uuid,
+            attached.placement_generation,
+        )
+        if actual != expected:
+            raise ValueError('Runtime action Query does not belong to the trusted Workspace')
+        return
+
+    execution_context = ExecutionContext(
+        instance_uuid=action_context.instance_uuid,
+        workspace_uuid=action_context.workspace_uuid,
+        placement_generation=action_context.placement_generation,
+        bot_uuid=getattr(query, 'bot_uuid', None),
+        pipeline_uuid=getattr(query, 'pipeline_uuid', None),
+        query_uuid=getattr(query, 'query_uuid', None),
+    )
+    object.__setattr__(query, '_execution_context', execution_context)
+    for field_name in ('instance_uuid', 'workspace_uuid', 'placement_generation'):
+        object.__setattr__(query, field_name, getattr(execution_context, field_name))
 
 
 class _RuntimeActionName:

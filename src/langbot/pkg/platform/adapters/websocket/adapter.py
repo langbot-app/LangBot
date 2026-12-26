@@ -1,39 +1,188 @@
-"""Browser progress stays separate from reply content and history.
+"""Browser progress stays separate from reply content and history."""
 
-Reuse the frozen browser transport, placement checks and Core legacy-event bridge.
-"""
-
+import asyncio
+import logging
 from datetime import datetime
 import uuid
 
-from langbot_plugin.api.entities.builtin.platform import events
-from ...sources.websocket_adapter import WebSocketAdapter as WebSocketTransport
+from langbot_plugin.api.entities.builtin.platform import entities, events, message
+from ....core import entities as core_entities
+from ....core.task_boundary import create_detached_task
+from .media import DashboardDocuments, inline_upload
+from ...sources.websocket_adapter import (
+    WebSocketAdapter as WebSocketTransport,
+    WebSocketMessage,
+    WebSocketReplyContext,
+    _current_pipeline_uuid,
+)
 from ...sources.websocket_manager import ws_connection_manager
 
 
 class WebSocketAdapter(WebSocketTransport):
-    async def handle_websocket_message(self, connection, message_data, owner_bot=None):
-        # The transport writes stream_enabled before scheduling the listener.
-        # Give each turn its own setting while sharing history, queues and task limits.
+    async def _process_image_components(
+        self,
+        connection,
+        message_chain_obj: list,
+    ):
+        """Resolve legacy upload_image keys. Keep image references for history."""
+        attachments = {}
+        for part in message_chain_obj:
+            if part.get('path') and part.get('type') in ('Image', 'Voice', 'File'):
+                attachments.setdefault(part['path'], []).append(part)
+        if not attachments:
+            return
+        storage = self.ap.storage_mgr
+        context = connection.execution_context
+        prefix = storage.scoped_prefix(context, owner_type='upload_image')
+        for key, parts in attachments.items():
+            if not key.startswith(prefix) or not storage.is_scoped_object_key(key, expected_owner_type='upload_image'):
+                await self.logger.warning('Rejected attachment outside the WebSocket connection scope')
+                raise ValueError('Attachment key does not belong to this WebSocket connection')
+            try:
+                await inline_upload(storage, context, key, parts, owner_type='upload_image')
+                if all(part['type'] != 'Image' for part in parts):
+                    await storage.delete_scoped_object_key(context, key, expected_owner_type='upload_image')
+            except Exception:
+                await self.logger.error('Failed to load a WebSocket attachment')
+                raise
+
+    @staticmethod
+    def _inbound_event(connection, message_chain):
+        pipeline_uuid = connection.pipeline_uuid
+        session_type = connection.session_type
+        # History numbers restart in each dialog. Monitoring keys must not.
+        message_chain.insert(0, message.Source(id=uuid.uuid4().hex, time=datetime.now().timestamp()))
+
+        launcher_id = f'{pipeline_uuid}:{connection.session_id}' if connection.session_id else connection.connection_id
+        if session_type == 'person':
+            sender = entities.Friend(id=f'websocket_{launcher_id}', nickname='User', remark='User')
+            event = events.FriendMessage(sender=sender, message_chain=message_chain, time=datetime.now().timestamp())
+        else:
+            group = entities.Group(
+                id=f'websocketgroup_{launcher_id}' if connection.session_id else 'websocketgroup',
+                name='Group',
+                permission=entities.Permission.Member,
+            )
+            sender = entities.GroupMember(
+                id=f'websocket_{launcher_id}',
+                member_name='User',
+                group=group,
+                permission=entities.Permission.Member,
+            )
+            event = events.GroupMessage(sender=sender, message_chain=message_chain, time=datetime.now().timestamp())
+
+        object.__setattr__(
+            event,
+            '_websocket_reply_context',
+            WebSocketReplyContext(
+                scope=connection.scope,
+                pipeline_uuid=pipeline_uuid,
+                session_id=connection.session_id,
+            ),
+        )
+        object.__setattr__(event, '_langbot_pipeline_uuid', pipeline_uuid)
+        return event
+
+    async def _record_message(self, connection, chain, parts):
+        kind = connection.session_type
+        session = self.websocket_group_session if kind == 'group' else self.websocket_person_session
+        key = self._conversation_key(connection.pipeline_uuid, connection.session_id)
+        # Allocate only when publishing. A reset or another sender may have
+        # advanced the dialog while the document transaction was in flight.
+        item = WebSocketMessage(
+            id=session.next_message_id(key),
+            role='user',
+            content=str(chain),
+            message_chain=self._history_message_chain(parts),
+            timestamp=datetime.now().isoformat(),
+            connection_id=connection.connection_id,
+            is_final=True,
+        )
+        session.append_message(key, item)
+        await ws_connection_manager.broadcast_to_pipeline(
+            connection.pipeline_uuid,
+            {'type': 'user_message', 'session_type': kind, 'data': item.model_dump()},
+            scope=connection.scope,
+            session_type=kind,
+            session_id=connection.session_id,
+        )
+
+    def _start_listener(self, connection, listener_coro):
+        task_manager = getattr(self.ap, 'task_mgr', None)
+        if not callable(getattr(type(task_manager), 'create_task', None)):
+            listener_task = create_detached_task(listener_coro, workspace_uuid=connection.workspace_uuid)
+        else:
+            listener_task = task_manager.create_task(
+                listener_coro,
+                kind='websocket-message',
+                name=f'websocket-message-{connection.connection_id}',
+                scopes=[
+                    core_entities.LifecycleControlScope.APPLICATION,
+                    core_entities.LifecycleControlScope.PLATFORM,
+                ],
+                instance_uuid=connection.instance_uuid,
+                workspace_uuid=connection.workspace_uuid,
+                placement_generation=connection.placement_generation,
+            ).task
+        self.inbound_listener_tasks.add(listener_task)
+        listener_task.add_done_callback(self._listener_task_done)
+        return listener_task
+
+    async def handle_websocket_message(
+        self, connection, message_data, owner_bot=None, *, document_uploads: DashboardDocuments | None = None
+    ):
+        parts = message_data.get('message', [])
+        await self._process_image_components(connection, parts)
+        chain = message.MessageChain.model_validate(parts)
+        if document_uploads is not None:
+            document_uploads.attach(connection, chain, len(parts))
+        event = self._inbound_event(connection, chain)
+
+        # Stream and reply routing belong to this turn. Capacity and history
+        # belong to the shared adapter, including embedded page bots.
+        turn = self.model_copy(update={'stream_enabled': message_data.get('stream', True)})
         target = owner_bot.adapter if owner_bot else self
-        listeners = target.listeners or self.listeners
-        kind = events.GroupMessage if connection.session_type == 'group' else events.FriendMessage
-        listener = listeners.get(kind)
-
-        async def dispatch(event, transport):
-            # History numbers restart in every dialog. Monitoring keys must not.
-            event.message_chain.source.id = uuid.uuid4().hex
-            adapter = transport
-            if owner_bot:
-                adapter = target.model_copy()
-                adapter.set_ws_adapter(transport)
-                object.__setattr__(event, '_embed_origin', (owner_bot.bot_entity.uuid, event.message_chain.message_id))
-            await listener(event, adapter)
-
+        listener = (target.listeners or self.listeners).get(type(event))
+        if document_uploads is None:
+            await self._record_message(connection, chain, parts)
         if owner_bot:
             target.set_ws_adapter(self)
-        turn = self.model_copy(update={'listeners': {kind: dispatch} if listener else {}})
-        await WebSocketTransport.handle_websocket_message(turn, connection, message_data)
+        tasks = self.inbound_listener_tasks
+        tasks.difference_update([task for task in tasks if task.done()])
+        if listener is None or len(tasks) >= 100:
+            reason = (
+                'No WebSocket inbound listener' if listener is None else 'WebSocket inbound listener capacity reached'
+            )
+            if document_uploads is not None:
+                raise RuntimeError(reason)
+            if listener is not None:
+                await self.logger.warning(f'{reason}; dropping message')
+            return
+
+        async def run_listener():
+            if document_uploads is not None:
+                if not await asyncio.shield(document_uploads.accepted):
+                    return
+                try:
+                    await self._record_message(connection, chain, parts)
+                except Exception as exc:
+                    # The original key is gone. An optional browser update
+                    # must not prevent delivery of the accepted message.
+                    logging.getLogger(__name__).warning('Dashboard history update failed (%s)', type(exc).__name__)
+            callback_adapter = turn
+            if owner_bot:
+                callback_adapter = target.model_copy()
+                callback_adapter.set_ws_adapter(turn)
+                object.__setattr__(event, '_embed_origin', (owner_bot.bot_entity.uuid, event.message_chain.message_id))
+            token = _current_pipeline_uuid.set(connection.pipeline_uuid)
+            try:
+                await listener(event, callback_adapter)
+            finally:
+                _current_pipeline_uuid.reset(token)
+
+        task = self._start_listener(connection, run_listener())
+        if document_uploads is not None:
+            document_uploads.listener = task
 
     def feedback_target(self, pipeline_uuid, session_type, session_id, message_id):
         session = self.websocket_group_session if session_type == 'group' else self.websocket_person_session

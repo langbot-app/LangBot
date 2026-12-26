@@ -17,11 +17,10 @@ from ..i18n import t
 from ..api.http.service.tenant import require_workspace_uuid
 
 if TYPE_CHECKING:
-    from ..agent.runner.input_spool import RunSpool
+    from ..agent.runner.run_inputs import RunInputs
     from ..agent.runner.output_files import RunOutputs
     from .agent_workspace import AgentWorkspaceTurn
     from .managed_turn import ManagedBoxTurn
-    from .runner import RunBoxBinding
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,24 +98,87 @@ class SessionHandle:
         return cls(scope, item['session_id'], generation, item.get('backend_name'), item.get('sandbox_config_revision'))
 
 
-@dataclass(slots=True, repr=False)
-class RunInputs:
-    """Per-invocation attachment grants, caches and budgets, even without a Box."""
+@dataclass
+class RunBoxBinding:
+    run_id: str
+    handle: SessionHandle
+    spec: dict = field(repr=False)
+    io_scope: str
+    imported: dict = field(default_factory=dict)
+    import_scopes: set[str] = field(default_factory=set)
+    timed_out_reset: bool = False
+    recovery_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    timeout_recovery_supported: bool = False
+    needs_file_cleanup: bool = True
+    recovered_generations: dict[str, str] = field(default_factory=dict)
+    imported_generation: str | None = None
+    pending_inputs: dict[str, dict] = field(default_factory=dict)
+    input_digests: dict[str, str] = field(default_factory=dict)
+    retains_workspace_on_timeout: bool | None = None
 
-    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-    components: dict | None = None
-    spool: RunSpool | None = None
-    artifact_refs: dict[str, str] = field(default_factory=dict)
-    materialized_refs: set[str] = field(default_factory=set)
-    read_bytes: int = 0
-    content_read_bytes: int = 0
+    @property
+    def session_id(self):
+        return self.handle.session_id
 
-    def close(self):
-        if self.spool is not None:
-            self.spool.close()
-        self.artifact_refs.clear()
-        self.materialized_refs.clear()
-        self.components = None
+    @property
+    def session_generation(self):
+        return self.handle.generation
+
+    @property
+    def scope(self):
+        return self.handle.scope
+
+    @property
+    def backend_name(self):
+        return self.handle.backend
+
+    @property
+    def sandbox_config_revision(self):
+        return self.handle.config_revision
+
+    @property
+    def needs_recovery(self) -> bool:
+        return bool(self.session_generation and (self.timed_out_reset or self.pending_inputs))
+
+    def input_scope(self, key: str) -> str:
+        return f'{self.io_scope}-{hashlib.sha256(key.encode()).hexdigest()}'
+
+    def is_timeout_recovery_ancestor(self, older: str, newer: str) -> bool:
+        """Follow only validated timeout successors recorded on this binding."""
+        seen = set()
+        while older in self.recovered_generations and older not in seen:
+            seen.add(older)
+            older = self.recovered_generations[older]
+            if older == newer:
+                return newer not in seen
+        return False
+
+
+def binding_for(query, *, allow_closed=False) -> RunBoxBinding:
+    state = run_context(query)
+    binding = state.binding
+    if not allow_closed:
+        state.require_open(getattr(binding, 'run_id', None))
+    if not isinstance(binding, RunBoxBinding):
+        raise BoxValidationError('Runner must bind a Box before using sandbox tools or files')
+    return binding
+
+
+def _new_inputs() -> RunInputs:
+    # The Runner package imports Box services during initialization.
+    from ..agent.runner.run_inputs import RunInputs
+
+    return RunInputs(_owns_inputs)
+
+
+def _owns_inputs(inputs, query, run_id):
+    """A directly registered session may claim a run before Box acquisition."""
+    run = run_context(query)
+    if run.inputs is not inputs or run.phase is not BoxRunPhase.ACTIVE:
+        return False
+    if run.run_id is None:
+        run.run_id = run_id
+    return run.run_id == run_id
 
 
 class BoxRunPhase(Enum):
@@ -147,7 +209,7 @@ class BoxRunContext:
     managed_turn: ManagedBoxTurn | None = field(default=None, repr=False)
     receipts: dict[str, SessionHandle] = field(default_factory=dict, repr=False)
     binding: RunBoxBinding | None = field(default=None, repr=False)
-    inputs: RunInputs = field(default_factory=RunInputs, repr=False)
+    inputs: RunInputs = field(default_factory=_new_inputs, repr=False)
     outputs: RunOutputs | None = field(default=None, repr=False)
     binding_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
     phase: BoxRunPhase = field(default=BoxRunPhase.ACTIVE, init=False)
@@ -205,6 +267,18 @@ class BoxRunContext:
         ):
             raise BoxValidationError(t('Run file access has ended.'))
 
+    def require_outputs(self, run_id: str | None = None) -> RunOutputs:
+        """The invocation is the sole owner, including before and after Box binding."""
+        self.require_open()
+        outputs = self.outputs
+        if outputs is None:
+            raise BoxValidationError('No output files are registered for this run')
+        if outputs.closed:
+            raise BoxValidationError(t('Run file access has ended.'))
+        if any(owner is not None and owner != outputs.run_id for owner in (run_id, self.run_id)):
+            raise BoxValidationError('Output file does not belong to this run')
+        return outputs
+
     def close(self) -> None:
         """Fence all callers before waiting for command, output or recovery locks."""
         if self.closing:
@@ -212,9 +286,6 @@ class BoxRunContext:
         self.phase = BoxRunPhase.CLOSING
         self.receipts.clear()
         self.inputs.close()
-        if self.binding is not None:
-            self.binding.closing = True
-            self.binding.outputs.closed = True
         if self.outputs is not None:
             self.outputs.closed = True
 
@@ -271,16 +342,13 @@ class BoxRunGuard:
     """
 
     def __init__(self, query):
-        from ..agent.runner.output_files import outputs_for
-        from .runner import binding_for
-
         self.query = query
         self.run = run_context(query)
         self.binding = binding_for(query)
         self._run_id = self.binding.run_id
         self.handle = self.binding.handle
         self.context = execution_context_for(query)
-        self._outputs = outputs_for(query, run_id=self._run_id)
+        self.outputs = self.run.require_outputs(self._run_id)
         self._turn = self.run.turn
 
     @property
@@ -296,15 +364,12 @@ class BoxRunGuard:
             )
 
     def check(self):
-        from ..agent.runner.output_files import outputs_for
-        from .runner import binding_for
-
         if (
             run_context(self.query) is not self.run
             or binding_for(self.query) is not self.binding
             or self.binding.run_id != self._run_id
             or self.binding.session_id != self.session_id
-            or outputs_for(self.query, run_id=self._run_id) is not self._outputs
+            or self.run.require_outputs(self._run_id) is not self.outputs
             or self.run.turn is not self._turn
             or (self._turn is not None and (self._turn.closed or self._turn.run_id != self._run_id))
             or execution_context_for(self.query) != self.context

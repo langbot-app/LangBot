@@ -153,7 +153,7 @@ class JuiceFSWorkspace(MountedWorkspace):
         self._active: tuple[int, int] | None = None
         self.identity: tuple[str, int, int] | None = None
 
-    def _open_owner(self) -> int:
+    def _open_owner(self, *, lock: bool = False) -> int:
         device = _check_mount(self.root)
         _check_client(self.root)
         fd = os.open(
@@ -169,22 +169,23 @@ class JuiceFSWorkspace(MountedWorkspace):
                 not in (self.root.name.encode(), self.root.name.encode() + b"\n")
             ):
                 raise BoxValidationError("JuiceFS workspace owner mismatch")
+            if lock:
+                import fcntl
+
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError as exc:
+                    raise BoxSessionConflictError(
+                        "JuiceFS workspace already has an active writer"
+                    ) from exc
             return fd
         except BaseException:
             os.close(fd)
             raise
 
     def acquire(self, quota_mb: int, max_entries: int) -> tuple[str, int, int]:
-        import fcntl
-
         try:
-            self._lock_fd = self._open_owner()
-            try:
-                fcntl.flock(self._lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError as exc:
-                raise BoxSessionConflictError(
-                    "JuiceFS workspace already has an active writer"
-                ) from exc
+            self._lock_fd = self._open_owner(lock=True)
             _check_generation(self.root, self.generation, claim=False)
             self._check_limits(self.root, quota_mb, max_entries)
             # A daemon-owned container can outlive the process holding flock.
@@ -288,6 +289,17 @@ class JuiceFSWorkspace(MountedWorkspace):
                     raise BoxSessionConflictError("JuiceFS session marker was replaced")
                 marker.unlink()
                 self._active = None
+            if stopped and self._lock_fd is not None:
+                # FUSE can defer release after close. Complete the handoff before
+                # another mount attempts a nonblocking claim on this owner.
+                import fcntl
+
+                try:
+                    fcntl.flock(self._lock_fd, fcntl.LOCK_UN)
+                except OSError:
+                    raise BoxValidationError(
+                        "Could not release the JuiceFS workspace lock"
+                    ) from None
         except OSError:
             raise BoxValidationError(
                 "Could not retire the JuiceFS session marker"

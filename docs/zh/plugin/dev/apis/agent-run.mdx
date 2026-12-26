@@ -270,6 +270,10 @@ if data is None:
 
 `await ctx.read_input_attachment_content(ref, mode="auto", offset=0, max_chars=8192, page_start=1, page_end=None)` 使用同一冻结 run 权限，返回有界文本或结构化媒体。模式和限额见 [Artifact 读取](/zh/develop/artifacts)。该新方法要求匹配的 Core、SDK 和 Runtime，应与 LocalAgent 插件一同升级。
 
+当 `ctx.context.available_apis` 同时开放 `input_attachments` 和 `input_attachment_batches` 时，可调用 `await ctx.api.read_input_attachments(refs)` 一次读取多份已绑定的附件。传入 1 到 20 个互不重复的当前运行引用，按传入顺序得到 `list[InputAttachmentData]`。每批原始字节合计最多 4 MiB，同一资产的不同引用分别计入运行额度。任一文件失效都会使整批失败。不要在请求失败后自动逐件重试。
+
+旧版 SDK 可用 `getattr(ctx.context.available_apis, "input_attachment_batches", False)` 检查能力。未开放批读、只需一件或整批超限时，直接使用单件或分块接口。
+
 `await ctx.api.read_input_attachment_chunk(ref, offset=0, length=4194304)` 读取附件的一部分，Runner 可以保存最大 100 MiB 的文件而不必整份放进内存。从 `offset + len(chunk.data)` 继续读，直到 `chunk.is_last`。先检查 `ctx.context.available_apis.input_attachment_chunks`；旧版 Host 请退回到限 10 MiB 的 `read_input_attachment`。
 
 ### Box 与附件

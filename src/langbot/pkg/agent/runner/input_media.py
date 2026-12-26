@@ -22,6 +22,7 @@ import typing
 
 import langbot_plugin.api.entities.builtin.platform.message as platform_message
 from langbot_plugin.api.entities.builtin.provider import message as provider_message
+from langbot_plugin.api.entities.builtin.runner.input import InputAttachment
 
 from ...platform.face_text import face_to_model_text
 from ...utils import httpclient
@@ -217,6 +218,89 @@ def media_by_ref(query: typing.Any) -> dict[str, InputMedia]:
     return {item.ref: item for item in media}
 
 
+def prepare_input_files(query, agent_input, previous) -> dict:
+    """Register the media a Runner may read or import by ref, without any I/O.
+
+    Platform media keep the refs they were rendered with. Attachments supplied
+    by an event envelope are registered from their own payload under their ref,
+    or a fresh one. Descriptors never carry inline bytes to Runners.
+    Only platform-origin components may carry a Host-local path; a path in an
+    event envelope is metadata, never permission to read the Host filesystem.
+    """
+    media = media_by_ref(query)
+    components = {ref: item.component for ref, item in media.items()}
+    components.update(previous or {})
+    if not agent_input.attachments:
+        agent_input.attachments = [InputAttachment.model_validate(item.to_attachment()) for item in media.values()]
+
+    def source_key(item):
+        return item.type, item.url, item.content, item.name
+
+    by_source = {source_key(item): item for item in agent_input.attachments}
+    content_attachments = {}
+    for index, content in enumerate(agent_input.contents):
+        candidate = _content_attachment(content)
+        if candidate is None:
+            continue
+        key = source_key(candidate)
+        attachment = by_source.get(key)
+        if attachment is None:
+            attachment = by_source[key] = candidate
+            agent_input.attachments.append(attachment)
+        content_attachments[index] = attachment
+
+    for attachment in agent_input.attachments:
+        attachment.path = None
+        if attachment.ref and attachment.ref in components:
+            attachment.content = None
+            attachment.url = None
+            continue
+        kind = (attachment.type or 'file').lower()
+        cls = {'image': platform_message.Image, 'voice': platform_message.Voice}.get(kind, platform_message.File)
+        fields = {'url': attachment.url or '', 'base64': attachment.content or ''}
+        if cls is platform_message.File:
+            fields.update(name=attachment.name or '', id=attachment.id or '')
+        elif cls is platform_message.Image:
+            fields.update(image_id=attachment.id or '')
+        else:
+            fields.update(voice_id=attachment.id or '')
+        ref = attachment.ref
+        if not ref:
+            index = len(components) + 1
+            while f'att-{index}' in components:
+                index += 1
+            ref = f'att-{index}'
+        components[ref] = cls(**fields)
+        attachment.ref, attachment.content, attachment.url = ref, None, None
+
+    normalized = []
+    for index, content in enumerate(agent_input.contents):
+        if content.type not in {'image_url', 'image_base64', 'file_url', 'file_base64'}:
+            normalized.append(content)
+            continue
+        attachment = content_attachments.get(index)
+        if attachment is not None:
+            label = f'{attachment.type} {attachment.name}' if attachment.name else attachment.type
+            normalized.append(provider_message.ContentElement.from_text(f'[attachment {attachment.ref}: {label}]'))
+        else:
+            normalized.append(provider_message.ContentElement.from_text('[attachment unavailable]'))
+    agent_input.contents = normalized
+    return components
+
+
+def _content_attachment(content):
+    """Describe one item carried only in an event envelope."""
+    if content.type == 'image_url' and content.image_url and content.image_url.url:
+        return InputAttachment(type='image', url=content.image_url.url)
+    if content.type == 'image_base64' and content.image_base64:
+        return InputAttachment(type='image', content=content.image_base64)
+    if content.type == 'file_url' and content.file_url:
+        return InputAttachment(type='file', url=content.file_url, name=content.file_name)
+    if content.type == 'file_base64' and content.file_base64:
+        return InputAttachment(type='file', content=content.file_base64, name=content.file_name)
+    return None
+
+
 def remembered_media(query: typing.Any) -> list[InputMedia] | None:
     """Media list pinned by ``remember_media``, if any."""
     media = getattr(query, '_input_media', None)
@@ -226,6 +310,16 @@ def remembered_media(query: typing.Any) -> list[InputMedia] | None:
 def remember_media(query: typing.Any, media: list[InputMedia]) -> None:
     """Pin the media list the Runner input was rendered from to its query."""
     object.__setattr__(query, '_input_media', list(media))
+
+
+def file_stream(component, adapter):
+    """Resolve a platform File stream only when no inline source takes precedence."""
+    if not isinstance(component, platform_message.File) or not component.id:
+        return None
+    if any(getattr(component, field, None) for field in ('base64', 'url', 'path')):
+        return None
+    opener = getattr(adapter, 'open_file_stream', None)
+    return opener(component.id) if callable(opener) else None
 
 
 async def read_component_bytes(
@@ -272,18 +366,18 @@ async def read_component_bytes(
     file_id = (
         getattr(component, 'id', None) or getattr(component, 'image_id', None) or getattr(component, 'voice_id', None)
     )
-    open_file_stream = getattr(adapter, 'open_file_stream', None)
-    if isinstance(component, platform_message.File) and component.id and callable(open_file_stream):
-        body = bytearray()
-        try:
-            async with contextlib.aclosing(open_file_stream(component.id)) as stream:
-                async for chunk in stream:
+    try:
+        source = file_stream(component, adapter)
+        if source is not None:
+            body = bytearray()
+            async with contextlib.aclosing(source):
+                async for chunk in source:
                     body.extend(chunk)
                     if len(body) > max_bytes:
                         return None
             return bytes(body), 'application/octet-stream'
-        except Exception:
-            return None
+    except Exception:
+        return None
     get_file_url = getattr(adapter, 'get_file_url', None)
     if file_id and callable(get_file_url):
         try:

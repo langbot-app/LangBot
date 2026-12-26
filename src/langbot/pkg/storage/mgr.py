@@ -7,10 +7,11 @@ from pathlib import PurePath
 
 from ..core import app
 from ..utils import bounded_executor
-from ..api.http.authz import WorkspaceRequiredError
-from ..api.http.context import ExecutionContext, RequestContext
+from ..api.authz import WorkspaceRequiredError
+from ..api.context import ExecutionContext, RequestContext
 from . import provider
 from .providers import localstorage
+from .scope import execution_scope, require_active_scope
 
 
 _SAFE_OWNER_TYPE = re.compile(r'^[a-z][a-z0-9_-]{0,63}$')
@@ -46,10 +47,14 @@ class StorageMgr:
         config = getattr(getattr(self.ap, 'instance_config', None), 'data', {}) or {}
         return config.get('storage', {}).get('use') == 'persistent'
 
-    async def _load_content_alias(self, context, object_key):
+    async def _require_alias_ref(self, context, object_key):
         ref = await self.content_store.alias_ref(context, object_key)
         if ref is None:
             raise FileNotFoundError(object_key)
+        return ref
+
+    async def _load_content_alias(self, context, object_key):
+        ref = await self._require_alias_ref(context, object_key)
         return await self.content_store.get(context, ref, max_bytes=self._object_read_limit())
 
     def _object_read_limit(self) -> int:
@@ -82,46 +87,8 @@ class StorageMgr:
         return value
 
     @staticmethod
-    def _require_execution_scope(
-        context: ExecutionContext | RequestContext,
-    ) -> tuple[str, str, int]:
-        if not isinstance(context, (ExecutionContext, RequestContext)):
-            raise WorkspaceRequiredError('Storage operations require an explicit Workspace context')
-        instance_uuid = context.instance_uuid.strip()
-        workspace_uuid = context.workspace_uuid.strip()
-        generation = context.placement_generation
-        if not instance_uuid or not workspace_uuid:
-            raise WorkspaceRequiredError('Storage operations require an instance and Workspace')
-        if generation <= 0:
-            raise WorkspaceRequiredError('Storage operations require a positive placement generation')
-        return instance_uuid, workspace_uuid, generation
-
-    @staticmethod
     def _digest(value: str, length: int) -> str:
         return hashlib.sha256(value.encode('utf-8')).hexdigest()[:length]
-
-    async def _require_active_execution_scope(
-        self,
-        context: ExecutionContext | RequestContext,
-    ) -> None:
-        """Revalidate the captured generation before touching object storage."""
-        instance_uuid, workspace_uuid, generation = self._require_execution_scope(context)
-        workspace_service = getattr(self.ap, 'workspace_service', None)
-        if workspace_service is None:
-            raise WorkspaceRequiredError('Storage execution scope is unavailable')
-        try:
-            binding = await workspace_service.get_execution_binding(
-                workspace_uuid,
-                expected_generation=generation,
-            )
-        except Exception as exc:
-            raise WorkspaceRequiredError('Storage execution scope is unavailable') from exc
-        if (
-            getattr(binding, 'instance_uuid', None) != instance_uuid
-            or getattr(binding, 'workspace_uuid', None) != workspace_uuid
-            or getattr(binding, 'placement_generation', None) != generation
-        ):
-            raise WorkspaceRequiredError('Storage execution scope is unavailable')
 
     @classmethod
     def canonical_binary_storage_key(
@@ -134,7 +101,7 @@ class StorageMgr:
     ) -> str:
         """Return a bounded canonical key over every BinaryStorage owner dimension."""
 
-        instance_uuid, workspace_uuid, _ = cls._require_execution_scope(context)
+        instance_uuid, workspace_uuid, _ = execution_scope(context)
         if not _SAFE_OWNER_TYPE.fullmatch(owner_type):
             raise ValueError('Invalid storage owner_type')
         if not owner or not key:
@@ -158,7 +125,7 @@ class StorageMgr:
     ) -> str:
         """Build a non-enumerable object key with an explicit tenant boundary."""
 
-        instance_uuid, workspace_uuid, generation = cls._require_execution_scope(context)
+        instance_uuid, workspace_uuid, generation = execution_scope(context)
         if not _SAFE_OWNER_TYPE.fullmatch(owner_type):
             raise ValueError('Invalid storage owner_type')
         if not owner or not key:
@@ -178,7 +145,7 @@ class StorageMgr:
         *,
         owner_type: str | None = None,
     ) -> str:
-        instance_uuid, workspace_uuid, generation = cls._require_execution_scope(context)
+        instance_uuid, workspace_uuid, generation = execution_scope(context)
         prefix = f'v1/{cls._digest(instance_uuid, 24)}/{workspace_uuid}/{generation}/'
         if owner_type is not None:
             if not _SAFE_OWNER_TYPE.fullmatch(owner_type):
@@ -196,7 +163,7 @@ class StorageMgr:
         value: bytes,
         preserve_suffix: bool = True,
     ) -> str:
-        await self._require_active_execution_scope(context)
+        await require_active_scope(self.ap, context)
         max_bytes = self._object_read_limit()
         if len(value) > max_bytes:
             raise ValueError(f'Storage object exceeds the {max_bytes}-byte write limit')
@@ -222,7 +189,7 @@ class StorageMgr:
         key: str,
         preserve_suffix: bool = True,
     ) -> bytes:
-        await self._require_active_execution_scope(context)
+        await require_active_scope(self.ap, context)
         object_key = self.scoped_object_key(
             context,
             owner_type=owner_type,
@@ -243,7 +210,7 @@ class StorageMgr:
         key: str,
         preserve_suffix: bool = True,
     ) -> None:
-        await self._require_active_execution_scope(context)
+        await require_active_scope(self.ap, context)
         object_key = self.scoped_object_key(
             context,
             owner_type=owner_type,
@@ -304,7 +271,7 @@ class StorageMgr:
     ) -> None:
         """Validate an opaque object key against every captured scope field."""
 
-        instance_uuid, workspace_uuid, generation = cls._require_execution_scope(context)
+        instance_uuid, workspace_uuid, generation = execution_scope(context)
         match = _SCOPED_KEY.fullmatch(object_key)
         if (
             match is None
@@ -316,6 +283,10 @@ class StorageMgr:
         ):
             raise WorkspaceRequiredError('Object key does not belong to the execution scope')
 
+    async def _check_object_key(self, context, object_key, owner_type):
+        await require_active_scope(self.ap, context)
+        self.require_scoped_object_key(context, object_key, expected_owner_type=owner_type)
+
     async def exists_scoped_object_key(
         self,
         context: ExecutionContext | RequestContext,
@@ -323,12 +294,7 @@ class StorageMgr:
         *,
         expected_owner_type: str,
     ) -> bool:
-        await self._require_active_execution_scope(context)
-        self.require_scoped_object_key(
-            context,
-            object_key,
-            expected_owner_type=expected_owner_type,
-        )
+        await self._check_object_key(context, object_key, expected_owner_type)
         if self.persistent_content:
             return await self.content_store.alias_ref(context, object_key) is not None
         return await self.storage_provider.exists(object_key)
@@ -340,12 +306,7 @@ class StorageMgr:
         *,
         expected_owner_type: str,
     ) -> bytes:
-        await self._require_active_execution_scope(context)
-        self.require_scoped_object_key(
-            context,
-            object_key,
-            expected_owner_type=expected_owner_type,
-        )
+        await self._check_object_key(context, object_key, expected_owner_type)
         if self.persistent_content:
             return await self._load_content_alias(context, object_key)
         return await self._load_object_bounded(object_key)
@@ -357,16 +318,9 @@ class StorageMgr:
         *,
         expected_owner_type: str,
     ) -> int:
-        await self._require_active_execution_scope(context)
-        self.require_scoped_object_key(
-            context,
-            object_key,
-            expected_owner_type=expected_owner_type,
-        )
+        await self._check_object_key(context, object_key, expected_owner_type)
         if self.persistent_content:
-            ref = await self.content_store.alias_ref(context, object_key)
-            if ref is None:
-                raise FileNotFoundError(object_key)
+            ref = await self._require_alias_ref(context, object_key)
             return await self.content_store.size(context, ref)
         return await self.storage_provider.size(object_key)
 
@@ -379,12 +333,7 @@ class StorageMgr:
     ) -> None:
         """Delete a previously returned key only inside the captured scope."""
 
-        await self._require_active_execution_scope(context)
-        self.require_scoped_object_key(
-            context,
-            object_key,
-            expected_owner_type=expected_owner_type,
-        )
+        await self._check_object_key(context, object_key, expected_owner_type)
         if self.persistent_content:
             await self.content_store.delete_alias(context, object_key)
         elif await self.storage_provider.exists(object_key):

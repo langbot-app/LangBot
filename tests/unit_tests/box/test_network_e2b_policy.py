@@ -10,7 +10,7 @@ from langbot_plugin.box.models import BoxExecutionResult, BoxExecutionStatus, Bo
 
 from langbot.pkg.box.binding import run_context
 from langbot.pkg.box.service import BoxService
-from tests.utils.box import make_binding, BOX_CONTEXT as _CONTEXT, make_app, make_query
+from tests.utils.box import bind_run, make_binding, BOX_CONTEXT as _CONTEXT, make_app, make_query
 
 pytestmark = pytest.mark.skipif(
     any(not callable(getattr(ActionRPCBoxClient, name, None)) for name in ('prepare_artifact', 'cleanup_run_files')),
@@ -42,8 +42,8 @@ async def test_network_e2b_create_and_bound_execution_disable_only_writable_mirr
         selected_limits={},
     )
     initial = client.create_session.await_args.args[0]
-    query = make_query()
-    run_context(query).binding = make_binding('network-run', created['session_id'], {'backend': 'e2b'}, 'network-run')
+    query = make_query(bound=False)
+    bind_run(run_context(query), make_binding('network-run', created['session_id'], {'backend': 'e2b'}, 'network-run'))
     client.execute = AsyncMock(
         return_value=BoxExecutionResult(
             session_id=created['session_id'],
@@ -116,4 +116,4 @@ async def test_network_export_rejects_readonly_workspace_before_transfer(tmp_pat
         await service.collect_selected_files(query, ['/tmp/private-output.bin'])
     client.execute.assert_not_called()
     client.download_file.assert_not_called()
-    assert not run_context(query).binding.exported
+    assert not run_context(query).outputs.exported

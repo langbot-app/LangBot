@@ -46,7 +46,8 @@ from langbot_plugin.box.models import (
     BoxSpec,
 )
 from langbot_plugin.box.start_recovery import StartProbeResult
-from langbot_plugin.box.runtime import BoxRuntime, _compute_extra_mounts_key
+from langbot_plugin.box.runtime import BoxRuntime
+from langbot_plugin.box.session_acquisition import _compute_extra_mounts_key
 from langbot_plugin.box.workspace_storage import LocalWorkspace
 from langbot_plugin.entities.io.context import ActionContext
 from langbot_plugin.utils import perf

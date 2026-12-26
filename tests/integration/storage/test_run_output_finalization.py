@@ -2,7 +2,6 @@
 # ruff: noqa: F811
 
 import asyncio
-import base64
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -15,7 +14,7 @@ from langbot.pkg.agent.runner.output_files import register_run_output
 from langbot.pkg.agent.runner.orchestrator import AgentRunOrchestrator
 from langbot.pkg.agent.runner.session_registry import get_session_registry
 from langbot.pkg.box.binding import run_context
-from tests.utils.box import make_binding
+from tests.utils.box import bind_run, make_binding, make_selected_file
 from langbot.pkg.box.runner import RunnerBoxService
 from langbot.pkg.entity.persistence.artifact import Artifact
 from tests.integration.storage.test_artifacts import (
@@ -65,15 +64,7 @@ async def test_finalization_drains_export_and_rejects_queued_file_actions(
         ap=case.a.app,
         ATTACHMENT_MAX_FILES=20,
         ATTACHMENT_MAX_TOTAL_BYTES=50 * 1024 * 1024,
-        collect_selected_files=AsyncMock(
-            return_value=[
-                {
-                    'name': 'inflight.txt',
-                    'type': 'File',
-                    'base64': base64.b64encode(b'accepted before close').decode(),
-                }
-            ]
-        ),
+        collect_selected_files=AsyncMock(return_value=[make_selected_file('inflight.txt', b'accepted before close')]),
         clear_selected_files=AsyncMock(return_value=None),
     )
     api = RunnerBoxService(box)
@@ -93,7 +84,7 @@ async def test_finalization_drains_export_and_rejects_queued_file_actions(
             run_id = kwargs['context']['run_id']
             await seed_run(case.a.app, context, run_id)
             if source == 'box':
-                run_context(query).binding = make_binding(run_id, 'finalizing-box', {}, run_id)
+                bind_run(run_context(query), make_binding(run_id, 'finalizing-box', {}, run_id))
 
             async def submit(name):
                 if source == 'box':

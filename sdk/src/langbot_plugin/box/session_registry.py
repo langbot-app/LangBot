@@ -10,19 +10,25 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import datetime as dt
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING
 import weakref
 
 from .async_utils import wait_shielded_completion
 from .errors import BoxSessionNotFoundError
+from .turn_holds import TurnHolds
 from .timeout_retirement import TimeoutRetirement, TimeoutRetirementRegistry
 
 if TYPE_CHECKING:
-    from .runtime import _RuntimeSession
+    from .backend import BaseSandboxBackend
+    from .models import BoxSessionInfo
+    from .runtime import _ManagedProcess
+    from .usage import SessionMeter
+    from .workspace_storage import DurableWorkspace
     from .start_recovery import FailedStartAttempt
 
+REAPER_INTERVAL_SEC = 30
 WorkspaceKey = tuple[str, str]
 
 
@@ -41,6 +47,63 @@ class SessionOperations:
 
     active_exec_count: int = 0
     lease_count: int = 0
+
+
+@dataclass(slots=True)
+class _RuntimeSession:
+    info: BoxSessionInfo
+    lock: asyncio.Lock
+    backend: BaseSandboxBackend
+    workspace_key: tuple[str, str] | None = None
+    placement_generation: int | None = None
+    operations: SessionOperations = field(default_factory=SessionOperations)
+    timed_out: bool = False
+    managed_processes: dict[str, _ManagedProcess] = field(default_factory=dict)
+    # Signature of the extra bind mounts the container was created with. Used
+    # to detect when a reused session would be missing newly-requested mounts.
+    extra_mounts_key: frozenset[tuple[str, str, str, str, str]] = frozenset()
+    liveness_checked_at: float | None = None
+    closing: bool = False
+    idle_ttl_sec: int | None = None
+    owned_workspace: tuple[str, int, int] | None = None
+    volume: DurableWorkspace | None = None
+    # Status reads must not wait for a guest command, but must finish before detach.
+    volume_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    meter: SessionMeter | None = None
+    turns: TurnHolds = field(default_factory=TurnHolds)
+    durable_owner_fingerprint: str | None = None
+    recovery_owner: str | None = None
+    pause_timer: asyncio.TimerHandle | None = None
+    # OpenSandbox retains the allocation while paused. Wall-clock changes
+    # must not extend its retention deadline.
+    sandbox_config_revision: int | None = None
+    paused_at: float | None = None
+    pause_state: PauseState = PauseState.ACTIVE
+
+    @property
+    def needs_resume(self) -> bool:
+        return self.pause_state == PauseState.PAUSED
+
+    def cancel_pause(self) -> None:
+        if self.pause_timer is not None:
+            self.pause_timer.cancel()
+            self.pause_timer = None
+
+    @property
+    def lease_count(self) -> int:
+        return self.operations.lease_count
+
+    @property
+    def active_exec_count(self) -> int:
+        return self.operations.active_exec_count
+
+    @property
+    def managed_turns(self) -> set[str] | None:
+        return self.turns.managed
+
+    @property
+    def durable_turns(self) -> set[str] | None:
+        return self.turns.durable
 
 
 class SessionRegistry:
@@ -295,7 +358,9 @@ class SessionRegistry:
             raise BoxSessionNotFoundError("Bound Box generation is no longer available")
         session.operations.active_exec_count += 1
 
-    def lease(self, sid: str, generation: str | None = None) -> _RuntimeSession | None:
+    def current(
+        self, sid: str, generation: str | None = None
+    ) -> _RuntimeSession | None:
         session = self.live.get(sid)
         if (
             session is None
@@ -304,6 +369,12 @@ class SessionRegistry:
                 generation is not None and session.info.session_generation != generation
             )
         ):
+            return None
+        return session
+
+    def lease(self, sid: str, generation: str | None = None) -> _RuntimeSession | None:
+        session = self.current(sid, generation)
+        if session is None:
             return None
         session.operations.lease_count += 1
         return session

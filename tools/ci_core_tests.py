@@ -470,6 +470,36 @@ def suggest(paths):
         'src/langbot/pkg/box/', 'sdk/src/langbot_plugin/box/', 'tools/', 'tests/utils/box.py'
     ):
         pytest('Replay Box lifecycle interleavings with Core and SDK dependencies.', 'tools/tests/test_box_dst.py')
+    if touches(
+        'src/langbot/pkg/agent/runner/input_',
+        'src/langbot/pkg/agent/runner/dashboard_inputs.py',
+        'src/langbot/pkg/plugin/input_attachment_actions.py',
+        'src/langbot/pkg/platform/adapters/websocket/',
+        'src/langbot/pkg/plugin/dashboard_media.py',
+    ):
+        pytest(
+            'Check shared reads, dashboard admission, cancellation and revocation.',
+            'tests/integration/storage/test_run_input_snapshot.py',
+            'tests/integration/storage/test_dashboard_registered_websocket.py',
+            'tests/integration/storage/test_dashboard_handoff.py',
+            'tests/unit_tests/box/test_shared_input_snapshot.py',
+        )
+    if touches('src/langbot/pkg/box/', 'src/langbot/pkg/agent/runner/output_files.py', 'sdk/src/langbot_plugin/box/'):
+        pytest(
+            'Check output retries, rollback and finalization against the run ledger.',
+            'tests/integration/storage/test_register_run_output.py',
+            'tests/integration/storage/test_run_output_finalization.py',
+        )
+        pytest(
+            'Check the typed snapshot and conditional cleanup protocol with the in-tree SDK.',
+            'sdk/tests/box/test_file_batches.py',
+        )
+        pytest(
+            'Set LANGBOT_NETWORK_PLUGIN_E2E=1 and select the affected LANGBOT_CORE_NETWORK_BACKEND.',
+            'tests/e2e/test_network_file_plugin_runtime.py',
+            '--required-suite',
+            'network_plugin',
+        )
     if touches('src/langbot/pkg/box/', 'sdk/src/langbot_plugin/box/', 'tests/utils/box.py'):
         pytest(
             'Check Docker file ownership, explicit delivery and cleanup on a reused Box.',

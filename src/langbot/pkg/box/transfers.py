@@ -1,24 +1,22 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 import hashlib
-import json
 import mimetypes
 import os
 import posixpath
-import re
 import uuid
 from typing import TYPE_CHECKING
 
 from langbot_plugin.api.entities.builtin.platform import message as platform_message
+from langbot_plugin.box.async_utils import await_shielded_deferred_cancel, wait_shielded_completion
+from langbot_plugin.box.client import DeleteMatchingFiles, DiscardSnapshot, SnapshotFiles
 from langbot_plugin.box.errors import BoxError, BoxSessionNotFoundError, BoxValidationError
 from langbot_plugin.box.models import BoxHostMountMode
-from langbot_plugin.entities import box as box_limits
 
 from ..i18n import t
 from .binding import BoxRunGuard, run_context
-from .export_errors import export_error, script_export_error, transport_export_error
+from .export_errors import export_error, script_export_error
 
 if TYPE_CHECKING:
     import langbot_plugin.api.entities.builtin.pipeline.query as pipeline_query
@@ -26,9 +24,6 @@ if TYPE_CHECKING:
     from .service import BoxService
 
 _MIB = 1024 * 1024
-ATTACHMENT_MAX_BYTES = box_limits.MAX_BATCH_FILE_BYTES
-ATTACHMENT_MAX_FILES = box_limits.MAX_BATCH_FILES
-ATTACHMENT_MAX_TOTAL_BYTES = box_limits.MAX_BATCH_BYTES
 
 
 def _validate_filename_component(value: str) -> str:
@@ -63,131 +58,80 @@ class BoxTransferCoordinator:
         cleaned = cleaned.replace(' ', '_')
         return cleaned or fallback
 
-    @staticmethod
-    async def component_to_bytes(
-        component, adapter=None, *, max_bytes: int = ATTACHMENT_MAX_BYTES
-    ) -> tuple[bytes, str] | None:
-        """Best-effort extraction of (bytes, mime) from a platform component.
-
-        Handles base64, http(s) url and local path sources. Returns None when
-        no payload can be resolved.
-        """
-        from ..agent.runner.input_media import read_component_bytes
-
-        return await read_component_bytes(component, max_bytes=max_bytes, adapter=adapter)
-
-    async def write_files_network(self, run: BoxRunGuard, target_dir: str, files: list[tuple[str, bytes]]) -> None:
+    async def write_input(self, run: BoxRunGuard, target_dir: str, name: str, data: bytes, digest: str) -> None:
+        """Each ref has its own directory. A lost acknowledgement may still have written the file."""
         box = self._box
         binding = run.binding
         generation = run.handle.generation
-        if (
-            len(files) > box.ATTACHMENT_MAX_FILES
-            or sum(len(data) for _, data in files) > box.ATTACHMENT_MAX_TOTAL_BYTES
-        ):
+        if box.ATTACHMENT_MAX_FILES < 1 or len(data) > box.ATTACHMENT_MAX_TOTAL_BYTES:
             raise BoxValidationError('Input attachments exceed the file count or total size limit')
-        names = [_validate_filename_component(name) for name, _ in files]
-        if len(set(names)) != len(names):
-            raise BoxValidationError('Input attachment filenames must be unique within a batch')
-        if any(len(data) > box.ATTACHMENT_MAX_BYTES for _, data in files):
+        if len(data) > box.ATTACHMENT_MAX_BYTES:
             raise BoxValidationError('Input attachment exceeds the per-file size limit')
+        path = f'{target_dir}/{_validate_filename_component(name)}'
         context = await box.require_workspace_sandbox(run.context)
-        written = []
+        run.check_target()
+        binding.needs_file_cleanup = True
         try:
-            for name, data in files:
-                run.check_target()
-                path = f'{target_dir}/{name}'
-                written.append(path)
-                binding.needs_file_cleanup = True
-                await box.client.upload_file(
-                    binding.session_id,
-                    path,
-                    data,
-                    action_context=box.action_context(context),
-                    expected_session_generation=generation,
-                )
+            await box.client.upload_file(
+                binding.session_id,
+                path,
+                data,
+                action_context=box.action_context(context),
+                expected_session_generation=generation,
+            )
             await box._validated_execution_context(context)
             run.check_target()
         except BaseException:
-            if written and run.can_cleanup():
-                from .selected_files import selected_files_script
-
-                digests = {f'{target_dir}/{name}': hashlib.sha256(data).hexdigest() for name, data in files}
-                script = selected_files_script(
-                    written,
-                    max_file_bytes=box.ATTACHMENT_MAX_BYTES,
-                    max_total_bytes=box.ATTACHMENT_MAX_TOTAL_BYTES,
-                    cleanup=digests,
-                )
-                await box._cleanup_network_script(
-                    run.query, script, 'incomplete attachment batch', expected_session_generation=generation
+            if run.can_cleanup():
+                await self.cleanup_file_batch(
+                    run.query,
+                    self._delete_request(binding.io_scope, {path: digest}),
+                    'incomplete attachment',
+                    expected_session_generation=generation,
                 )
             raise
 
-    async def execute_file_script(
-        self,
-        query,
-        script,
-        *,
-        prepare_artifacts: bool = True,
-        allow_timeout_recovery: bool = True,
-        expected_session_generation: str | None = None,
-    ):
-        box = self._box
-        return await box._execute_spec_payload_result(
-            {
-                'cmd': f"python3 - <<'LBPY'\n{script}\nLBPY",
-                'timeout_sec': 30,
-                'session_id': box.resolve_box_session_id(query),
-            },
-            query,
-            prepare_artifacts=prepare_artifacts,
-            allow_timeout_recovery=allow_timeout_recovery,
-            expected_session_generation=expected_session_generation,
+    def _delete_request(self, scope, digests):
+        return DeleteMatchingFiles(
+            io_scope=scope,
+            digests=digests,
+            max_file_bytes=self._box.ATTACHMENT_MAX_BYTES,
+            max_total_bytes=self._box.ATTACHMENT_MAX_TOTAL_BYTES,
         )
 
-    async def cleanup_network_script(self, query, script, subject, *, expected_session_generation: str | None = None):
+    async def _execute_cleanup(self, query, request, generation, *, timeout):
+        return await self._box._execute_spec_payload_result(
+            {'timeout_sec': timeout},
+            query,
+            file_request=request,
+            prepare_artifacts=False,
+            allow_timeout_recovery=False,
+            expected_session_generation=generation,
+        )
+
+    async def cleanup_file_batch(self, query, request, subject, *, expected_session_generation: str | None):
         box = self._box
         run = BoxRunGuard(query)
 
         async def clean():
             # A reused Query can move to a different run before the child starts.
-            run.check()
-            return await box._execute_file_script(
-                query,
-                script,
-                prepare_artifacts=False,
-                allow_timeout_recovery=False,
-                expected_session_generation=expected_session_generation,
-            )
+            run.check_target()
+            return await self._execute_cleanup(query, request, expected_session_generation, timeout=30)
 
         cleanup = asyncio.create_task(clean())
-        interrupted = False
-        while not cleanup.done():
-            try:
-                await asyncio.shield(cleanup)
-            except asyncio.CancelledError:
-                interrupted = True
-            except Exception:
-                break
+        interrupted = await wait_shielded_completion(cleanup)
         if cleanup.cancelled() or cleanup.exception() is not None or not cleanup.result().ok:
             box.ap.logger.warning(f'Failed to clean network {subject}')
-        if interrupted:
-            raise asyncio.CancelledError
+        if interrupted is not None:
+            raise interrupted
 
-    async def file_metadata(
-        self,
-        query,
-        script,
-        paths=None,
-        *,
-        allow_timeout_recovery: bool = True,
-        expected_session_generation: str | None = None,
-    ):
+    async def file_metadata(self, query, request: SnapshotFiles, *, expected_session_generation: str):
         box = self._box
-        result = await box._execute_file_script(
+        result = await box._execute_spec_payload_result(
+            {'timeout_sec': 30},
             query,
-            script,
-            allow_timeout_recovery=allow_timeout_recovery,
+            file_request=request,
+            allow_timeout_recovery=False,
             expected_session_generation=expected_session_generation,
         )
         if not result.ok:
@@ -202,27 +146,25 @@ class BoxTransferCoordinator:
                     'entries': 512,
                     'directories': 64,
                 },
-                selected_paths=paths,
+                selected_paths=request.paths,
             )
             raise failure or BoxValidationError(
                 f'Failed to prepare sandbox files (exit code {result.exit_code}); no files were accepted by this attempt: '
                 f'{(result.stderr or "")[-4000:]}'
             )
-        failure = transport_export_error(result.stdout)
-        if failure is not None:
-            raise failure
-        try:
-            result = json.loads(result.stdout)
-            if not isinstance(result, list) or len(result) > box.ATTACHMENT_MAX_FILES:
-                raise ValueError('Invalid file list')
-            return result
-        except (TypeError, ValueError) as exc:
-            raise export_error('invalid_response') from exc
+        record = result.file_result
+        if record and 'clipped_at' in record:
+            limit = record['clipped_at']
+            discarded = record['discarded']
+            raise export_error('transport_bytes', limit=limit, actual=limit + discarded if discarded else None)
+        if not record or not record.get('ok'):
+            raise export_error('invalid_response')
+        return record['files']
 
-    async def read_selected_files_network(self, query, paths):
+    async def collect_selected_files(self, query, paths):
         box = self._box
-        from .selected_files import selected_files_script, selected_files_cleanup_script
-
+        if not box._available:
+            raise BoxError('Box runtime is not available')
         if not paths:
             return []
         run = BoxRunGuard(query)
@@ -237,81 +179,47 @@ class BoxTransferCoordinator:
             raise BoxValidationError(
                 'Network export requires a writable workspace for temporary snapshots; use a writable profile'
             )
-        root = f'/workspace/.langbot-snapshots/{binding.io_scope}/.langbot-export-{uuid.uuid4().hex}'
-        script = selected_files_script(
-            paths,
+        request = SnapshotFiles(
+            io_scope=binding.io_scope,
+            snapshot_id=uuid.uuid4().hex,
+            paths=paths,
             max_file_bytes=box.ATTACHMENT_MAX_BYTES,
             max_total_bytes=box.ATTACHMENT_MAX_TOTAL_BYTES,
-            snapshot_root=root,
         )
 
         async def prepare():
             run.check_target()
-            return await box._file_metadata(
-                query,
-                script,
-                paths,
-                allow_timeout_recovery=False,
-                expected_session_generation=generation,
-            )
+            return await self.file_metadata(query, request, expected_session_generation=generation)
 
         try:
-            preparation = asyncio.create_task(prepare())
-            try:
-                metadata = await asyncio.shield(preparation)
-            except asyncio.CancelledError:
-                while not preparation.done():
-                    try:
-                        await asyncio.shield(preparation)
-                    except asyncio.CancelledError:
-                        continue
-                    except Exception:
-                        break
-                if not preparation.cancelled():
-                    preparation.exception()
-                raise
+            metadata = await await_shielded_deferred_cancel(prepare())
             if len(metadata) != len(paths):
                 raise export_error('invalid_response')
             entries = []
-            total = 0
-            for index, (source_path, item) in enumerate(zip(paths, metadata, strict=True)):
-                if not isinstance(item, dict) or type(item.get('index')) is not int or item['index'] != index:
-                    raise export_error('invalid_response')
-                snapshot_path = item.get('snapshot_path')
-                if not isinstance(snapshot_path, str) or posixpath.basename(
-                    posixpath.dirname(snapshot_path)
-                ) != posixpath.basename(root):
-                    raise export_error('invalid_response')
-                filename = posixpath.basename(snapshot_path)
-                if not re.fullmatch(r'[0-9a-f]{32}[.]bin', filename):
-                    raise export_error('invalid_response')
-                size = item.get('size')
-                if type(size) is not int or size < 0 or size > box.ATTACHMENT_MAX_BYTES:
-                    raise export_error('invalid_response')
-                total += size
-                if total > box.ATTACHMENT_MAX_TOTAL_BYTES:
-                    raise export_error('invalid_response')
+            # The SDK validates the ordered receipt, file names and byte limits.
+            # Derive the source and snapshot root from our own request.
+            for source_path, item in zip(request.paths, metadata, strict=True):
                 run.check_target()
                 content = await box.client.download_file(
                     run.session_id,
-                    root + '/' + filename,
+                    request.root + '/' + item['filename'],
                     action_context=box.action_context(context),
                     expected_session_generation=generation,
                 )
                 digest = hashlib.sha256(content).hexdigest()
-                if len(content) != size or digest != item.get('sha256'):
+                if len(content) != item['size'] or digest != item['sha256']:
                     raise export_error('invalid_response')
-                entries.append(
-                    {'name': source_path, 'content': content, 'digest': digest, '_session_generation': generation}
-                )
+                entries.append(_outbound_entry(source_path, content, digest, generation, request.io_scope))
             await box._validated_execution_context(context)
             run.check_target()
+            if [entry['_outbox_path'] for entry in entries] != paths:
+                raise BoxValidationError('Incomplete selected file export; files were retained')
             return entries
         finally:
             if run.can_cleanup():
-                await box._cleanup_network_script(
+                await self.cleanup_file_batch(
                     query,
-                    selected_files_cleanup_script(root),
+                    DiscardSnapshot(io_scope=request.io_scope, snapshot_id=request.snapshot_id),
                     'export snapshot',
                     expected_session_generation=generation,
                 )
@@ -348,195 +256,100 @@ class BoxTransferCoordinator:
         run.check_target()
         return content
 
-    async def materialize_inbound_attachments(
-        self, query: pipeline_query.Query, *, attachment: tuple[str, object] | None = None
-    ) -> list[dict]:
-        """Persist message-chain attachments into the sandbox inbox.
+    async def materialize_inbound_attachment(self, query: pipeline_query.Query, ref: str, component) -> dict | None:
+        """Copy one authorized run snapshot into its generation-bound inbox."""
+        from ..agent.runner.input_spool import SpoolError
 
-        Returns a list of ``{path, name, type, size}`` describing what was
-        written, so the runner can tell the LLM the exact in-sandbox paths.
-        Returns ``[]`` when sandbox is unavailable or there are no attachments.
-        """
         box = self._box
         if not box._available:
-            return []
-
-        run = BoxRunGuard(query) if attachment is not None or run_context(query).binding is not None else None
+            return None
+        run = BoxRunGuard(query)
         if box._cloud_managed:
             await box.require_workspace_sandbox(box._query_execution_context(query))
-            if run is not None:
-                run.check_target()
+            run.check_target()
 
-        # The Runner selects a pre-authorized ref. Never rewrite the parent message chain.
-        key, component = attachment if attachment is not None else (None, None)
-        message_chain = (component,) if attachment is not None else getattr(query, 'message_chain', None)
-        if not message_chain:
-            return []
+        if isinstance(component, platform_message.Image):
+            kind, fallback = 'Image', 'image_1.png'
+        elif isinstance(component, platform_message.Voice):
+            kind, fallback = 'Voice', 'voice_1.wav'
+        elif isinstance(component, platform_message.File):
+            kind, fallback = 'File', 'file_1.bin'
+        else:
+            return None
 
-        type_map = [
-            (platform_message.Image, 'Image', 'image', 'png'),
-            (platform_message.Voice, 'Voice', 'voice', 'wav'),
-            (platform_message.File, 'File', 'file', 'bin'),
-        ]
-
-        pending: list[tuple[str, bytes]] = []
-        descriptors: list[dict] = []
-        index = 0
-        for component in message_chain:
-            matched = None
-            for cls, kind, prefix, default_ext in type_map:
-                if isinstance(component, cls):
-                    matched = (kind, prefix, default_ext)
-                    break
-            if matched is None:
-                continue
-            kind, prefix, default_ext = matched
-
-            if key is not None and key in getattr(query, '_input_artifact_ids', ()):
-                from ..agent.runner.output_files import run_artifact_context
-
-                authorized = await box.ap.artifact_service.read_bound_run_input(
-                    run_artifact_context(query), key, max_bytes=box.ATTACHMENT_MAX_BYTES
-                )
-                data = authorized['content']
-            else:
-                payload = await box._component_to_bytes(component, getattr(query, 'adapter', None))
-                if payload is None:
-                    continue
-                data, _mime = payload
-            if not data or len(data) > box.ATTACHMENT_MAX_BYTES:
-                continue
-
-            index += 1
-            raw_name = getattr(component, 'name', None) or f'{prefix}_{index}.{default_ext}'
-            safe_name = box._sanitize_attachment_name(raw_name, f'{prefix}_{index}.{default_ext}')
-            pending.append((safe_name, data))
-            descriptors.append(
-                {
-                    'name': safe_name,
-                    'type': kind,
-                    'size': len(data),
-                }
-            )
-
-        if not pending:
-            return []
-        if run is None:
-            raise BoxValidationError('Runner must bind a Box before importing files')
-        run.check_target()
+        inputs = run.run.inputs
         binding = run.binding
-        scope = binding.io_scope
-        # Each Runner ref keeps its own directory and content across timeout recovery.
-        if key is not None:
-            scope = binding.input_scope(key)
-            digest = hashlib.sha256(pending[0][1]).hexdigest()
-            if binding.input_digests.get(scope, digest) != digest:
-                raise BoxValidationError(t('The Box input could not be restored. Start a new run.'))
-            binding.import_scopes.add(scope)
+        try:
+            data = await inputs.read_for_import(
+                box.ap,
+                query,
+                binding.run_id,
+                run.run.execution_context,
+                ref,
+                limit=box.ATTACHMENT_MAX_BYTES,
+                check_target=run.check_target,
+            )
+        except SpoolError as exc:
+            run.check_target()
+            raise BoxValidationError(f'Failed to import input attachment {ref}: {exc}') from exc
+
+        # Release the input lock before writing to the Runtime.
+        run.check_target()
+        if not data or len(data) > box.ATTACHMENT_MAX_BYTES:
+            return None
+        name = self.sanitize_attachment_name(getattr(component, 'name', None) or fallback, fallback)
+        scope = binding.input_scope(ref)
+        digest = hashlib.sha256(data).hexdigest()
+        if binding.input_digests.get(scope, digest) != digest:
+            raise BoxValidationError(t('The Box input could not be restored. Start a new run.'))
+        binding.import_scopes.add(scope)
         target_dir = f'{box.INBOX_MOUNT_DIR}/{scope}'
-        await self.write_files_network(run, target_dir, pending)
-        if key is not None:
-            binding.input_digests[scope] = digest
-
-        for desc in descriptors:
-            desc['path'] = f'{target_dir}/{desc["name"]}'
-        box.ap.logger.info(
-            f'Materialized {len(descriptors)} inbound attachment(s) into sandbox: '
-            f'run_id={binding.run_id} dir={target_dir}'
-        )
-        return descriptors
-
-    async def collect_selected_files(self, query, paths):
-        box = self._box
-        if not box._available:
-            raise BoxError('Box runtime is not available')
-        entries = await box._read_selected_files_network(query, paths)
-        if len(entries) != len(paths) or {e['name'] for e in entries} != set(paths):
-            raise BoxValidationError('Incomplete selected file export; files were retained')
-        return box._classify_outbound_entries(entries, include_source_path=True)
+        await self.write_input(run, target_dir, name, data, digest)
+        binding.input_digests[scope] = digest
+        box.ap.logger.info(f'Materialized inbound attachment into sandbox: run_id={binding.run_id} dir={target_dir}')
+        return {'name': name, 'type': kind, 'size': len(data), 'path': f'{target_dir}/{name}'}
 
     async def clear_selected_files(self, query, items):
-        box = self._box
-        from .selected_files import selected_files_script
-
         warning = 'Files accepted, but cleanup failed; do not repeat delivery.'
-        generations = {item['_session_generation'] for item in items if item.get('_session_generation')}
-        if len(generations) > 1:
+        generations = {item.get('_session_generation') for item in items}
+        if len(generations) != 1 or None in generations:
             return warning
-        pinned = next(iter(generations), None)
+        pinned = generations.pop()
         binding = run_context(query).binding
-        if pinned and binding is not None and (binding.session_generation != pinned or binding.timed_out_reset):
+        if (
+            binding is None
+            or binding.session_generation != pinned
+            or binding.timed_out_reset
+            or any(item.get('_io_scope') != binding.io_scope for item in items)
+        ):
             return warning
-        digests = {
-            item['_outbox_path']: (
-                item['digest']
-                if 'content' in item
-                else hashlib.sha256(base64.b64decode(item['base64'].split(';base64,')[-1])).hexdigest()
-            )
-            for item in items
-        }
-        script = selected_files_script(
-            list(digests),
-            max_file_bytes=box.ATTACHMENT_MAX_BYTES,
-            max_total_bytes=box.ATTACHMENT_MAX_TOTAL_BYTES,
-            cleanup=digests,
-        )
+        digests = {item['_outbox_path']: item['digest'] for item in items}
         try:
-            result = await box._execute_spec_payload_result(
-                {
-                    'cmd': f"python3 - <<'LBPY'\n{script}\nLBPY",
-                    'timeout_sec': 120,
-                    'session_id': box.resolve_box_session_id(query),
-                },
-                query,
-                prepare_artifacts=False,
-                allow_timeout_recovery=False,
-                expected_session_generation=pinned,
+            result = await self._execute_cleanup(
+                query, self._delete_request(binding.io_scope, digests), pinned, timeout=120
             )
         except BoxSessionNotFoundError:
             return warning
         return None if result.ok else warning
 
-    @staticmethod
-    def classify_outbound_entries(entries: list[dict], *, include_source_path: bool = False) -> list[dict]:
-        """Classify outbox files into Image/Voice/File component descriptors."""
-        image_exts = {'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'}
-        voice_exts = {'wav', 'mp3', 'silk', 'amr', 'ogg', 'm4a', 'aac'}
-        mime_by_ext = {
-            'png': 'image/png',
-            'jpg': 'image/jpeg',
-            'jpeg': 'image/jpeg',
-            'gif': 'image/gif',
-            'webp': 'image/webp',
-            'bmp': 'image/bmp',
-        }
-        attachments: list[dict] = []
-        for entry in entries or []:
-            name = str(entry.get('name', '') or '')
-            b64 = entry.get('b64')
-            content = entry.get('content')
-            if not name or (not isinstance(b64, str) and not isinstance(content, bytes)):
-                continue
-            ext = name.rsplit('.', 1)[-1].lower() if '.' in name else ''
-            base_name = os.path.basename(name)
-            if ext in image_exts:
-                kind, mime = 'Image', mime_by_ext.get(ext, 'image/png')
-            elif ext in voice_exts:
-                kind, mime = 'Voice', f'audio/{ext}'
-            else:
-                kind, mime = 'File', None
-            item = {'type': kind, 'name': base_name}
-            if isinstance(content, bytes):
-                item.update(
-                    content=content,
-                    digest=entry['digest'],
-                    mime_type=mime or mimetypes.guess_type(base_name)[0] or 'application/octet-stream',
-                )
-            else:
-                item['base64'] = f'data:{mime};base64,{b64}' if mime else b64
-            if include_source_path:
-                item['_outbox_path'] = name
-                if '_session_generation' in entry:
-                    item['_session_generation'] = entry['_session_generation']
-            attachments.append(item)
-        return attachments
+
+def _outbound_entry(path: str, content: bytes, digest: str, generation: str, scope: str) -> dict:
+    """Describe one verified snapshot. Encode bytes only at platform delivery."""
+    name = posixpath.basename(path)
+    ext = name.rpartition('.')[2].lower() if '.' in name else ''
+    if ext in {'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'}:
+        kind, mime = 'Image', 'image/jpeg' if ext == 'jpg' else f'image/{ext}'
+    elif ext in {'wav', 'mp3', 'silk', 'amr', 'ogg', 'm4a', 'aac'}:
+        kind, mime = 'Voice', f'audio/{ext}'
+    else:
+        kind, mime = 'File', mimetypes.guess_type(name)[0] or 'application/octet-stream'
+    return {
+        'name': name,
+        'type': kind,
+        'mime_type': mime,
+        'content': content,
+        'digest': digest,
+        '_outbox_path': path,
+        '_session_generation': generation,
+        '_io_scope': scope,
+    }

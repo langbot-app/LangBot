@@ -13,7 +13,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from .errors import BoxValidationError
-from .models import ARTIFACT_MOUNT_ROOT, BoxArtifactMountSpec
+from .models import ARTIFACT_MOUNT_ROOT, BoxArtifactMountSpec, BoxSpec
 
 READ_MAX_BYTES = 2048
 EDIT_MAX_BYTES = 1024 * 1024
@@ -131,6 +131,16 @@ def _check_paths(request: FileRequest) -> str:
         ):
             raise BoxValidationError("A relative Box file pattern is required")
     return root
+
+
+def validate_file_session(spec: BoxSpec) -> None:
+    """Typed requests and the legacy batch adapter require a bound session."""
+    if spec.cmd or spec.env or spec.recover_from_generation is not None:
+        raise BoxValidationError(
+            "Unexpected command or recovery fields in file operation"
+        )
+    if not spec.expected_session_generation:
+        raise BoxValidationError("File operations require a bound session generation")
 
 
 def validate_mounts(request: FileRequest, mounts: list[BoxArtifactMountSpec]) -> None:

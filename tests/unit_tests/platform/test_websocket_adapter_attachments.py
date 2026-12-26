@@ -143,3 +143,20 @@ async def test_load_failure_is_logged_and_aborts_processing():
         await adapter._process_image_components(_make_connection(), chain)
     assert 'base64' not in chain[0]
     adapter.logger.error.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_legacy_media_loads_each_key_once_and_keeps_image_previews():
+    adapter, storage, _ = _make_adapter()
+    preview, document = _UPLOAD_PREFIX + 'picture.jpg', _UPLOAD_PREFIX + 'sample.dat'
+    parts = [
+        {'type': 'Image', 'path': preview},
+        {'type': 'File', 'path': preview},
+        {'type': 'Voice', 'path': document},
+        {'type': 'File', 'path': document},
+    ]
+    await adapter._process_image_components(_make_connection(), parts)
+    assert storage.load_scoped_object_key.await_count == 2
+    assert [part['path'] for part in parts] == [preview, '', '', '']
+    assert all(part['base64'].endswith('aGVsbG8=') for part in parts)
+    storage.delete_scoped_object_key.assert_awaited_once_with(_CONTEXT, document, expected_owner_type='upload_image')

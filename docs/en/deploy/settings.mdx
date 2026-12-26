@@ -13,6 +13,10 @@ Most self-hosted deployments only need to change public URLs, databases/vector s
 
 Open the profile menu at the bottom of the sidebar. **Workspace** contains language, time zone, assistant conversation records and members. **Models & services** includes execution environments. **Operations** groups alerts, the operation log and storage analysis. The available options depend on your permissions and deployment.
 
+With audit access, use `GET /api/v1/system/storage-analysis` to inspect file limits, logical assets, references and stored objects under `file_resources`. Only single-Workspace OSS deployments include process-wide input reservations. The Box entry in `processes` reports attached directories by lifetime under `workspace_usage` when the Runtime supports it. These figures can overlap. Keep them separate from the reported disk total.
+
+The cleanup preview excludes uploads needed for pending or interrupted knowledge base imports. With persistent content storage, automatic cleanup leaves legacy import sources in place. Directory usage counts symbolic links without following them. Reducing a managed file pool limit preserves existing reservations. When usage exceeds the new limit, new directories must wait until space becomes available.
+
 Choose **Support LangBot** below **Feedback** to open **About LangBot** and see the running version, release notes and ways to support the project.
 
 At 500 and 1,000 non-debug events handled by a Workspace, the same browser shows one GitHub star reminder per milestone. Choose **More ways to support** in the reminder or after submitting a survey to open **About LangBot**. If the first check finds 1,000 events or more, only the latest reminder appears.

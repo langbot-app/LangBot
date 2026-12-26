@@ -1,6 +1,7 @@
 """Managed E2B: exercise the real Runner entry point and its host-side Box lifecycle."""
 
 import asyncio
+import hashlib
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import UUID
@@ -13,7 +14,7 @@ from langbot.pkg.agent.runner.orchestrator import AgentRunOrchestrator
 from langbot.pkg.agent.runner.session_registry import get_session_registry
 from langbot.pkg.box.binding import BoxRunContext, BoxRunGuard, run_context
 from langbot.pkg.box.transfers import BoxTransferCoordinator
-from tests.utils.box import make_binding
+from tests.utils.box import bind_run, make_binding
 from langbot.pkg.box.managed_turn import ManagedBoxTurn
 from langbot.pkg.box.runner import RunnerBoxService
 from langbot.pkg.i18n import language_scope
@@ -76,7 +77,7 @@ class ManagedRuntime:
         return not self.holders
 
     async def clean_files(self, query):
-        assert run_context(query).closing and run_context(query).binding.closing
+        assert run_context(query).closing and run_context(query).outputs.closed
         self.calls.append(('clean', run_context(query).binding.run_id))
 
 
@@ -349,7 +350,7 @@ async def test_command_timeout_reacquires_for_the_same_run_and_only_releases_the
         timed_out_reset=True,
         timeout_recovery_supported=True,
     )
-    query = SimpleNamespace(_box_run=BoxRunContext(binding=binding, managed_turn=turn))
+    query = SimpleNamespace(_box_run=bind_run(BoxRunContext(managed_turn=turn), binding))
     acquired = {'session_id': 'global', 'session_generation': 'g2', 'managed_turn_tracked': True}
     box = SimpleNamespace(
         _query_execution_context=lambda q: 'ctx',
@@ -501,15 +502,15 @@ async def test_only_a_passive_managed_binding_can_skip_run_file_cleanup(activity
         ATTACHMENT_MAX_FILES=5,
         ATTACHMENT_MAX_BYTES=1024,
         ATTACHMENT_MAX_TOTAL_BYTES=1024,
-        _cleanup_network_script=AsyncMock(),
+        _execute_spec_payload_result=AsyncMock(return_value=SimpleNamespace(ok=True)),
     )
     turn = ManagedBoxTurn('run', 'ctx')
     query = SimpleNamespace(_box_run=BoxRunContext(backend='e2b', run_id='run', managed_turn=turn))
     await RunnerBoxService(box).bind('ctx', query, 'run', 'global')
     if activity == 'upload_timeout':
         with pytest.raises(asyncio.TimeoutError):
-            await BoxTransferCoordinator(box).write_files_network(
-                BoxRunGuard(query), '/workspace/inbox/run', [('in.txt', b'x')]
+            await BoxTransferCoordinator(box).write_input(
+                BoxRunGuard(query), '/workspace/inbox/run', 'in.txt', b'x', hashlib.sha256(b'x').hexdigest()
             )
     if activity == 'import':
         run_context(query).binding.import_scopes.add('run-import')

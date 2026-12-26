@@ -209,9 +209,8 @@ class LifecycleDriver:
 
     async def bindings(self):
         runner = RunnerBoxService(self.service)
-        queries = fixtures.make_query(1), fixtures.make_query(2)
+        queries = fixtures.make_query(1, bound=False), fixtures.make_query(2, bound=False)
         for query in queries:
-            run_context(query).binding = None
             await runner.open(fixtures.BOX_CONTEXT, query, str(query.query_id), {'reuse_key': 'shared'})
         return queries
 

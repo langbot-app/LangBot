@@ -20,10 +20,7 @@ from typing import TYPE_CHECKING, TypeVar
 
 from langbot_plugin.entities.io.context import ActionContext
 from langbot_plugin.runtime.event_loop_monitor import EventLoopLagMonitor
-from langbot_plugin.runtime.bounded_executor import (
-    run_blocking_cleanup,
-    run_blocking_with_backpressure,
-)
+from langbot_plugin.runtime.bounded_executor import run_blocking_cleanup
 from langbot_plugin.utils import perf
 
 from .durable_workspaces import DurableWorkspaceManager
@@ -45,8 +42,9 @@ from .workspace_storage import (
 from .managed_recovery import ManagedSandboxRecovery
 from .managed_files import ManagedFiles
 from .provider_registry import ProviderRegistry
-from .session_registry import PauseState, SessionOperations, SessionRegistry
-from .turn_holds import TurnHolds, validate_turn_lease
+from .session_registry import REAPER_INTERVAL_SEC, SessionRegistry, _RuntimeSession
+from .session_acquisition import SessionAcquisitionCoordinator
+from .turn_holds import validate_turn_lease
 from .workspace_binding import SessionWorkspace
 from .async_utils import (
     await_shielded_background_detach,
@@ -73,16 +71,16 @@ from .models import (
     SandboxAdmissionPolicy,
     SandboxAdmissionRevocation,
 )
-from .usage import SandboxUsageOutbox, SessionMeter
+from .usage import SandboxUsageOutbox
 from .capacity import CapacityManager
 from .facts import BoundedCounter
 
 if TYPE_CHECKING:
+    from .file_batches import Batch
     from .file_operations import FileRequest
     from .managed_e2b_lifecycle import ManagedLifecycleCoordinator
     from .runtime_diagnostics import RuntimeDiagnostics
     from .runtime_processes import RuntimeProcesses
-    from .session_acquisition import SessionAcquisitionCoordinator
     from .usage_checkpoint import UsageCheckpointCoordinator
 
 _UTC = dt.timezone.utc
@@ -91,10 +89,7 @@ _MANAGED_PROCESS_STDERR_READ_BYTES = 64 * 1024
 _MANAGED_PROCESS_STDERR_LOG_CHUNKS_PER_WINDOW = 4
 _MANAGED_PROCESS_STDERR_LOG_WINDOW_SEC = 1.0
 _MANAGED_PROCESS_STDERR_LOG_EXCERPT_CHARS = 512
-_REAPER_INTERVAL_SEC = 30
 _MAX_FAILED_START_PROBES = 4
-# shortcut: a 5-second freshness window can surface one stale exec failure, lower only with an explicit backend health protocol.
-_SESSION_LIVENESS_RECHECK_SEC = 5.0
 _UNSAFE_SOFT_STORAGE_LIMITS_ENV = "LANGBOT_BOX_ALLOW_UNSAFE_SOFT_STORAGE_LIMITS"
 MAX_RUNTIME_SESSIONS = 5_000
 MAX_RUNTIME_MANAGED_PROCESSES = 1_024
@@ -168,97 +163,6 @@ class _ManagedProcess:
         return self.exit_code is None and self.process.returncode is None
 
 
-@dataclasses.dataclass(slots=True)
-class _RuntimeSession:
-    info: BoxSessionInfo
-    lock: asyncio.Lock
-    backend: BaseSandboxBackend
-    workspace_key: tuple[str, str] | None = None
-    placement_generation: int | None = None
-    operations: SessionOperations = dataclasses.field(default_factory=SessionOperations)
-    timed_out: bool = False
-    managed_processes: dict[str, _ManagedProcess] = dataclasses.field(
-        default_factory=dict
-    )
-    # Signature of the extra bind mounts the container was created with. Used
-    # to detect when a reused session would be missing newly-requested mounts.
-    extra_mounts_key: frozenset[tuple[str, str, str, str, str]] = frozenset()
-    liveness_checked_at: float | None = None
-    closing: bool = False
-    idle_ttl_sec: int | None = None
-    owned_workspace: tuple[str, int, int] | None = None
-    volume: DurableWorkspace | None = None
-    # Status reads must not wait for a guest command, but must finish before detach.
-    volume_lock: asyncio.Lock = dataclasses.field(default_factory=asyncio.Lock)
-    meter: SessionMeter | None = None
-    turns: TurnHolds = dataclasses.field(default_factory=TurnHolds)
-    durable_owner_fingerprint: str | None = None
-    recovery_owner: str | None = None
-    pause_timer: asyncio.TimerHandle | None = None
-    # OpenSandbox retains the allocation while paused. Wall-clock changes
-    # must not extend its retention deadline.
-    sandbox_config_revision: int | None = None
-    paused_at: float | None = None
-    pause_state: PauseState = PauseState.ACTIVE
-
-    @property
-    def needs_resume(self) -> bool:
-        return self.pause_state == PauseState.PAUSED
-
-    def cancel_pause(self) -> None:
-        if self.pause_timer is not None:
-            self.pause_timer.cancel()
-            self.pause_timer = None
-
-    @property
-    def lease_count(self) -> int:
-        return self.operations.lease_count
-
-    @property
-    def active_exec_count(self) -> int:
-        return self.operations.active_exec_count
-
-    @property
-    def managed_turns(self) -> set[str] | None:
-        return self.turns.managed
-
-    @property
-    def durable_turns(self) -> set[str] | None:
-        return self.turns.durable
-
-
-def _compute_extra_mounts_key(
-    spec: BoxSpec,
-    *,
-    content_addressed_mounts: bool = False,
-) -> frozenset[tuple[str, str, str, str, str]]:
-    """Signature of a spec's effective extra bind mounts.
-
-    Mirrors the backend's mount filtering (``mode == "none"`` mounts are not
-    bind-mounted; see ``DockerBackend.start_session``) so two specs that produce
-    the same set of ``-v`` flags compare equal. A bind mount cannot be added to
-    an already-running container, so this is used to detect when a reused
-    session would be missing newly-requested mounts and must reject reuse.
-    """
-    key: set[tuple[str, str, str, str, str]] = set()
-    for mount in spec.extra_mounts:
-        mode_val = mount.mode.value if hasattr(mount.mode, "value") else str(mount.mode)
-        if mode_val == "none" or (
-            content_addressed_mounts and mount.is_content_addressed
-        ):
-            continue
-        key.add(
-            (
-                mount.host_path,
-                mount.mount_path,
-                mode_val,
-                str(mount.content_digest or ""),
-                str(mount.manifest_path or ""),
-            )
-        )
-    return frozenset(key)
-
-
 _T = TypeVar("_T")
 
 
@@ -292,8 +196,6 @@ def _usage(owner: BoxRuntime) -> UsageCheckpointCoordinator:
 
 
 def _acquisition(owner: BoxRuntime) -> SessionAcquisitionCoordinator:
-    from .session_acquisition import SessionAcquisitionCoordinator
-
     return _collaborator(owner, "_acquisition", SessionAcquisitionCoordinator)
 
 
@@ -421,7 +323,6 @@ class BoxRuntime:
         from .managed_e2b_lifecycle import ManagedLifecycleCoordinator
         from .runtime_diagnostics import RuntimeDiagnostics
         from .runtime_processes import RuntimeProcesses
-        from .session_acquisition import SessionAcquisitionCoordinator
         from .usage_checkpoint import UsageCheckpointCoordinator
 
         self._durable = DurableWorkspaceManager(self)
@@ -1029,19 +930,6 @@ class BoxRuntime:
     async def get_storage_analysis(self, action_context: ActionContext) -> dict:
         return await _files(self).get_storage_analysis(action_context)
 
-    async def _sandbox_session_storage(
-        self,
-        runtime_session: _RuntimeSession,
-    ) -> dict[str, dict[str, int | bool]]:
-        return await _files(self)._sandbox_session_storage(runtime_session)
-
-    @staticmethod
-    def _aggregate_sandbox_storage(
-        sessions: list[_RuntimeSession],
-        reports: list[dict[str, dict[str, int | bool]] | BaseException],
-    ) -> list[dict]:
-        return RuntimeFiles._aggregate_sandbox_storage(sessions, reports)
-
     def _public_assistant_scope(self, context, session_id, spec=None) -> bool:
         return _admission(self)._public_assistant_scope(context, session_id, spec)
 
@@ -1144,19 +1032,17 @@ class BoxRuntime:
     async def execute_file_operation(
         self,
         spec: BoxSpec,
-        request: FileRequest,
+        request: FileRequest | Batch,
         action_context: ActionContext | None = None,
     ) -> BoxExecutionResult:
-        from .file_operations import validate_mounts
+        from .file_batches import Batch, guest_spec
+        from .file_operations import validate_file_session, validate_mounts
 
-        if spec.cmd or spec.env:
-            raise BoxValidationError(
-                "File operations cannot supply a command or environment"
+        if isinstance(request, Batch):
+            return await self._execute_operation(
+                guest_spec(spec, request), action_context
             )
-        if not spec.expected_session_generation:
-            raise BoxValidationError(
-                "File operations require a bound session generation"
-            )
+        validate_file_session(spec)
         validate_mounts(request, spec.artifact_mounts)
         return await self._execute_operation(spec, action_context, file_request=request)
 
@@ -1600,7 +1486,7 @@ class BoxRuntime:
             )
         ):
             self._reaper_wakeup.clear()
-            intervals: list[float] = [_REAPER_INTERVAL_SEC]
+            intervals: list[float] = [REAPER_INTERVAL_SEC]
             if self._artifact_cache is not None:
                 intervals.append(self.artifact_cache_ttl_sec)
             if self.session_ttl_sec > 0:
@@ -1653,9 +1539,7 @@ class BoxRuntime:
                     and self._can_cleanup_orphans
                     and self._managed_policy.uses_file_pool
                 ):
-                    await run_blocking_with_backpressure(
-                        self._managed_files.reap, self.file_ttl
-                    )
+                    await _files(self).reap_managed_files()
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
@@ -1699,6 +1583,11 @@ class BoxRuntime:
         finally:
             if release_identity:
                 await self._managed_recovery.stop()
+                if self._managed_files and self._can_cleanup_orphans:
+                    # The reaper can outlive shutdown. Fence new pool work and
+                    # drain admitted writes before the next owner takes over.
+                    async with _files(self).pool_write_lock:
+                        self._can_cleanup_orphans = False
                 self._identity.release()
             self._shutdown_in_progress = False
 
@@ -2382,14 +2271,7 @@ class BoxRuntime:
         # Retained storage may contain edits made since the original import.
         # Core must never blindly re-materialize an input over those edits.
         result["retains_workspace_on_timeout"] = bool(
-            info.durable_workspace
-            or (
-                session
-                and session.recovery_owner
-                and self._managed_files
-                and session.backend
-                and session.backend.managed_lifecycle.uses_file_pool
-            )
+            info.durable_workspace or SessionWorkspace.has_file_lease(self, session)
         )
         if session and session.sandbox_config_revision is not None:
             result["sandbox_config_revision"] = session.sandbox_config_revision

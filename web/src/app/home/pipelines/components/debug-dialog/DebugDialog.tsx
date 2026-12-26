@@ -510,7 +510,8 @@ export default function DebugDialog({
       !quotedMessage
     )
       return;
-    if (!isConnected || !wsClientRef.current) {
+    const client = wsClientRef.current;
+    if (!isConnected || !client) {
       toast.error(t('pipelines.debugDialog.notConnected'));
       return;
     }
@@ -611,6 +612,12 @@ export default function DebugDialog({
         if (img.preview) URL.revokeObjectURL(img.preview);
       });
       setSelectedImages([]);
+
+      // A save or upload may outlive this dialog or its pipeline.
+      if (wsClientRef.current !== client) {
+        toast.error(t('pipelines.debugDialog.sendFailed'));
+        return;
+      }
 
       // Send message via WebSocket
       // Do not add locally; wait for backend broadcast with correct ID
@@ -939,6 +946,7 @@ export default function DebugDialog({
           variant="ghost"
           size="sm"
           aria-pressed={sessionType === 'person'}
+          disabled={isUploading}
           className={cn(
             'shadow-none',
             sessionType === 'person' &&
@@ -954,6 +962,7 @@ export default function DebugDialog({
           variant="ghost"
           size="sm"
           aria-pressed={sessionType === 'group'}
+          disabled={isUploading}
           className={cn(
             'shadow-none',
             sessionType === 'group' &&
@@ -1138,6 +1147,7 @@ export default function DebugDialog({
                   )}
                   <button
                     type="button"
+                    disabled={isUploading}
                     onClick={() => handleRemoveImage(index)}
                     className="absolute -top-2 -right-2 w-5 h-5 bg-destructive text-destructive-foreground rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
                   >
@@ -1187,6 +1197,7 @@ export default function DebugDialog({
               variant="ghost"
               size="sm"
               className="ml-auto text-muted-foreground"
+              disabled={isUploading}
               onClick={() => void resetConversation()}
             >
               <RotateCcw className="size-4" />

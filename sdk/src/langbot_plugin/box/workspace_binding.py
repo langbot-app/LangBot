@@ -24,6 +24,17 @@ class SessionWorkspace:
     volume: DurableWorkspace | None = None
     owned_workspace: tuple[str, int, int] | None = None
 
+    @staticmethod
+    def has_file_lease(runtime: BoxRuntime, session: _RuntimeSession | None) -> bool:
+        """A managed backend alone does not imply that this session owns a pool slot."""
+        return bool(
+            session
+            and session.recovery_owner
+            and runtime._managed_files
+            and session.backend
+            and session.backend.managed_lifecycle.uses_file_pool
+        )
+
     async def prepare(
         self,
         runtime: BoxRuntime,
@@ -87,6 +98,7 @@ class SessionWorkspace:
         backend_spec: BoxSpec | None,
         workspace_key: tuple[str, str] | None,
         exc: BaseException,
+        placement_generation: int | None,
     ) -> FailedStartAttempt | None:
         """Return evidence for the reaper while the session slot is still held."""
         pending = backend_spec is not None and backend_spec._workspace_start_pending
@@ -109,6 +121,7 @@ class SessionWorkspace:
             session_id=spec.session_id,
             backend=backend,
             workspace_key=workspace_key,
+            placement_generation=placement_generation,
             owned_workspace=self.owned_workspace,
             volume=local,
             backend_session_id=backend_spec._start_backend_session_id,

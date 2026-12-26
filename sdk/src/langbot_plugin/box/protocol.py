@@ -1,5 +1,11 @@
 """Box INIT negotiation shared by the RPC client and server."""
 
+from langbot_plugin.entities.box import (
+    MAX_BATCH_BYTES as MAX_BATCH_BYTES,
+    MAX_BATCH_FILE_BYTES as MAX_BATCH_FILE_BYTES,
+    MAX_BATCH_FILES as MAX_BATCH_FILES,
+)
+
 from .errors import BoxRuntimeCompatibilityError
 
 BOX_PROTOCOL_VERSION = 2
@@ -14,6 +20,7 @@ CAP_CONDITIONAL_DELETE = "conditional_session_delete"
 CAP_MANAGED_PROCESS_GENERATION = "managed_process_generation"
 CAP_MANAGED_PROCESS_RECEIPT = "managed_process_receipt"
 CAP_FILE_OPERATION = "typed_file_operations"
+CAP_FILE_BATCH = "typed_file_batches"
 CAP_FILE_CHUNK_256K = "file_chunk_256k"
 CAP_FILE_CHUNK_BINARY = "file_chunk_binary"
 CAP_STRUCTURED_BOX_ERROR = "structured_box_error"

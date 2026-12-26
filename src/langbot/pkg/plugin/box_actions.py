@@ -5,13 +5,11 @@ from langbot_plugin.runtime.io.handler import ActionResponse
 from ..agent.runner.output_files import commit_run_files, outputs_for, read_run_file, register_run_output
 from ..box.runner import RunnerBoxService
 from ..box.export_errors import BoxExportError
-from .agent_run_support import _get_run_authorization, _validate_agent_run_session
+from .agent_run_support import _get_run_authorization, _resolve_action_query, _validate_agent_run_session
 
 
 def register(h):
     async def dispatch(action, data):
-        from .handler import _resolve_action_query
-
         action_context, _ = await h._require_plugin_action_context()
         context = h._execution_context(action_context)
         query = None

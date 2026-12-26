@@ -934,7 +934,8 @@ def test_local_runner_owns_box_reuse_and_explicit_files(
 
     repair_export = scenario in {'repair', 'streaming', 'tool_limit', 'cancelled'}
     from langbot_plugin.api.entities.builtin.runner.input import InputAttachment
-    from langbot.pkg.box.runner import RunnerBoxService, binding_for
+    from langbot.pkg.box.binding import binding_for
+    from langbot.pkg.box.runner import RunnerBoxService
     from tests.utils.box import docker_box
 
     class ToolManager(FakeToolManager):
@@ -1141,8 +1142,8 @@ def test_local_runner_owns_box_reuse_and_explicit_files(
                     events.append(result)
                     if scenario == 'cleanup' and result['type'] == 'run.completed':
                         query = manager.queries[-1]
-                        assert len(run_context(query).binding.exported) == 1
-                        assert len(run_context(query).binding.submitted) == 1
+                        assert len(run_context(query).outputs.exported) == 1
+                        assert len(run_context(query).outputs.submitted) == 1
 
                 from langbot.pkg.agent.runner.errors import RunnerExecutionError
 

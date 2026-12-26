@@ -174,3 +174,76 @@ test('a cancelled native handshake cannot disable the replacement debug session'
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test('an attachment stays in the chat that started the upload', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  const sent: unknown[] = [];
+  await page.routeWebSocket('**/api/v1/pipelines/**/ws/connect**', (ws) => {
+    const session = new URL(ws.url()).searchParams.get('session_type');
+    ws.onMessage((raw) => {
+      const frame = JSON.parse(String(raw));
+      if (frame.type === 'authenticate') {
+        ws.send(JSON.stringify({ type: 'connected', session_type: session }));
+      } else if (frame.type === 'message') {
+        sent.push({ session, message: frame.message });
+      }
+    });
+  });
+
+  let finishUpload!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finishUpload = resolve;
+  });
+  await page.route('**/api/v1/files/documents', async (route) => {
+    await pending;
+    await route.fulfill({
+      json: { code: 0, data: { file_id: 'private-key' } },
+    });
+  });
+  await page.goto('/home/pipelines?id=pipeline-workbench');
+  const chat = page.getByRole('region', { name: 'Debug Chat' });
+  const group = chat.getByRole('button', { name: 'Group Chat' });
+  const text = chat.locator('textarea');
+  await expect(text).toBeEnabled({ timeout: 20000 });
+  await chat.locator('input[type=file]').setInputFiles({
+    name: 'private.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('personal notes'),
+  });
+  const upload = page.waitForRequest('**/api/v1/files/documents');
+  await text.fill('Private note');
+  await text.press('Enter');
+  await upload;
+  try {
+    await expect(group).toBeDisabled();
+    await expect(
+      chat.getByRole('button', { name: 'Reset Conversation' }),
+    ).toBeDisabled();
+  } finally {
+    finishUpload();
+  }
+  await expect
+    .poll(() => sent)
+    .toEqual([
+      {
+        session: 'person',
+        message: [
+          { type: 'Plain', text: 'Private note' },
+          { type: 'File', path: 'private-key', name: 'private.txt' },
+        ],
+      },
+    ]);
+  await group.click();
+  await expect(text).toBeEnabled();
+  await text.fill('Group follow-up');
+  await text.press('Enter');
+  await expect
+    .poll(() => sent[1])
+    .toEqual({
+      session: 'group',
+      message: [{ type: 'Plain', text: 'Group follow-up' }],
+    });
+  expect(sent).toHaveLength(2);
+});

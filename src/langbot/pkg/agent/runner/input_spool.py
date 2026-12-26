@@ -1,167 +1,261 @@
-"""Run-scoped spooling of input attachments for chunked reads.
-
-An attachment is copied once into an anonymous temporary file and served in
-bounded chunks, so a large file is never held in memory or sent as one message.
-The files have no path: the OS reclaims them when the run ends or Core stops.
-"""
+"""Run-scoped immutable input snapshots. Authorization stays with each caller."""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import dataclasses
 import tempfile
 import typing
+import weakref
 
-from ...box.binding import BoxRunPhase, run_context
+from ...entity.errors.platform import SafeAttachmentError
 from . import input_media
 
-# Feishu serves message resources up to 100 MiB; keep one shared ceiling.
 MAX_SPOOLED_ATTACHMENT_BYTES = 100 * 1024 * 1024
 MAX_RUN_SPOOL_BYTES = 300 * 1024 * 1024
 MAX_INSTANCE_SPOOL_BYTES = 2 * 1024 * 1024 * 1024
 MAX_CHUNK_BYTES = 4 * 1024 * 1024
-# Chunks may be re-read after a failure, but not without bound.
 MAX_RUN_CHUNK_BYTES = 2 * MAX_RUN_SPOOL_BYTES
+# Whole reads already hold bytes. Keep at most one ordinary file's worth per run.
+MAX_RUN_MEMORY_BYTES = input_media.MAX_ATTACHMENT_BYTES
+MAX_INSTANCE_MEMORY_BYTES = 64 * 1024 * 1024
 _SPOOL_TIMEOUT_SECONDS = 150
-_IO_BYTES = 256 * 1024
-
 _instance_bytes = 0
-_instance_gates: dict[asyncio.AbstractEventLoop, asyncio.Semaphore] = {}
+_memory_bytes = 0
+# Active downloads own the gate. A contended semaphore itself retains its loop.
+_instance_gates = weakref.WeakValueDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore]()
+
+
+def resource_stats(*, include_instance: bool) -> dict[str, int]:
+    """Sample existing reservations without visiting runs or opening files."""
+    limits = {
+        'max_spooled_attachment_bytes': MAX_SPOOLED_ATTACHMENT_BYTES,
+        'max_whole_attachment_bytes': input_media.MAX_ATTACHMENT_BYTES,
+        'max_run_read_bytes': input_media.MAX_RUN_READ_BYTES,
+        'max_run_spool_bytes': MAX_RUN_SPOOL_BYTES,
+        'max_run_memory_bytes': MAX_RUN_MEMORY_BYTES,
+        'max_run_chunk_bytes': MAX_RUN_CHUNK_BYTES,
+    }
+    if include_instance:
+        limits.update(
+            memory_reserved_bytes=_memory_bytes,
+            spool_reserved_bytes=_instance_bytes,
+            max_instance_memory_bytes=MAX_INSTANCE_MEMORY_BYTES,
+            max_instance_spool_bytes=MAX_INSTANCE_SPOOL_BYTES,
+        )
+    return limits
 
 
 class SpoolError(Exception):
     """A spool failure that is safe to show to the Runner."""
 
 
+async def _file_io(fn, *args):
+    """Keep the file alive and the cursor serialized through repeated cancellations."""
+    # Submit directly, preserving to_thread's context propagation without an extra task per block.
+    worker = asyncio.get_running_loop().run_in_executor(None, contextvars.copy_context().run, fn, *args)
+    try:
+        return await asyncio.shield(worker)
+    except asyncio.CancelledError:
+        drained = asyncio.gather(worker, return_exceptions=True)
+        while not drained.done():
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.shield(drained)
+        raise
+
+
 @dataclasses.dataclass
-class SpooledFile:
-    file: typing.BinaryIO
+class Snapshot:
     size: int
     mime_type: str
+    file: typing.BinaryIO | None = None
+    data: bytes | None = dataclasses.field(default=None, repr=False)
+
+    async def read(self, offset: int, length: int) -> bytes:
+        if self.data is not None:
+            return self.data[offset : offset + length]
+
+        # The run lock covers the entire seek/read, including cancelled callers.
+        file = self.file
+        assert file is not None
+
+        def read_at():
+            file.seek(offset)
+            return file.read(length)
+
+        return await _file_io(read_at)
+
+
+class PendingUpload:
+    """One short-lived reservation before a Run exists. Transfer without recharging."""
+
+    def __init__(self):
+        self.lock = asyncio.Lock()
+        self.data: bytes | None = None
+        self.timer: asyncio.TimerHandle | None = None
+        self.transferred = False
+
+    def remember(self, upload, value, lifetime):
+        global _memory_bytes
+        if (
+            not self.transferred
+            and self.data is None
+            and len(value) <= MAX_RUN_MEMORY_BYTES
+            and _memory_bytes + len(value) <= MAX_INSTANCE_MEMORY_BYTES
+        ):
+            self.data = value
+            _memory_bytes += len(value)
+            # Discarded events need no Run. The timer retains neither
+            # the owning upload nor the originating request context.
+            close = weakref.finalize(upload, self.clear)
+            self.timer = asyncio.get_running_loop().call_later(lifetime, close, context=contextvars.Context())
+
+    def clear(self):
+        global _memory_bytes
+        if self.timer is not None:
+            self.timer.cancel()
+            self.timer = None
+        if self.data is not None:
+            _memory_bytes -= len(self.data)
+            self.data = None
+
+    def transfer(self, target: RunSpool, asset: str):
+        self.transferred = True
+        if self.data is not None and target.adopt_upload(asset, self.data):
+            self.data = None
+        self.clear()
 
 
 class RunSpool:
-    """Spooled attachments of one run. Callers hold the run's attachment lock."""
+    """One completed snapshot per ordinary ref, independent of the first reader."""
 
-    def __init__(self) -> None:
-        self._files: dict[str, SpooledFile] = {}
+    def __init__(self):
+        self._files = contextlib.ExitStack()
         self._bytes = 0
+        self._memory = 0
         self._returned = 0
+        self._uploads: dict[str, bytes] = {}
         self._closed = False
 
-    async def read(
-        self, ref: str, component: typing.Any, adapter: typing.Any, offset: int, length: int
-    ) -> tuple[SpooledFile, bytes]:
-        self._ensure_open()
-        spooled = self._files.get(ref)
-        if spooled is None:
-            spooled = self._files[ref] = await self._spool(component, adapter)
-        if offset > spooled.size:
+    def _reserve_memory(self, size: int) -> bool:
+        global _memory_bytes
+        if self._memory + size > MAX_RUN_MEMORY_BYTES or _memory_bytes + size > MAX_INSTANCE_MEMORY_BYTES:
+            return False
+        self._memory += size
+        _memory_bytes += size
+        return True
+
+    async def read_uploads(self, assets, read_authorized):
+        """All bound consumers share one reservation under RunInputs.access."""
+        if self._closed:
+            raise SpoolError('The current execution context has expired')
+        cached = {key: self._uploads[key] for key in assets if key in self._uploads}
+        results = await read_authorized(assets, cached=cached)
+        if self._closed:
+            raise SpoolError('The current execution context has expired')
+        # Cache in selection order, independent of DB ordering or storage backend.
+        for key in assets:
+            payload = results[key]['content']
+            if key not in self._uploads and self._reserve_memory(len(payload)):
+                self._uploads[key] = payload
+        return results
+
+    def adopt_upload(self, asset: str, data: bytes) -> bool:
+        if self._closed or asset in self._uploads or self._memory + len(data) > MAX_RUN_MEMORY_BYTES:
+            return False
+        self._uploads[asset] = data
+        self._memory += len(data)
+        return True
+
+    async def acquire(self, component, adapter, limit: int | None) -> Snapshot:
+        """A None limit selects a chunked request with the larger streaming ceiling."""
+        if limit is None:
+            item = await self._spool(component, adapter)
+        else:
+            payload, mime = await self._whole(component, adapter, limit)
+            size = len(payload)
+            if self._reserve_memory(size):
+                item = Snapshot(size, mime, data=payload)
+            else:
+                item = await self._spool(component, adapter, resolved=(payload, mime))
+        return item
+
+    async def read(self, item: Snapshot, offset: int, length: int) -> bytes:
+        if offset > item.size:
             raise SpoolError('Attachment offset is past the end of the file')
-        length = min(length, spooled.size - offset)
+        length = min(length, item.size - offset, MAX_CHUNK_BYTES)
         if self._returned + length > MAX_RUN_CHUNK_BYTES:
             raise SpoolError('Input attachment read budget for this run is exhausted')
-        try:
-            data = await asyncio.to_thread(_read_at, spooled.file, offset, length)
-        except ValueError as exc:
-            raise SpoolError('The current execution context has expired') from exc
-        self._ensure_open()
+        data = await item.read(offset, length)
         self._returned += len(data)
-        return spooled, data
+        return data
 
-    async def _spool(self, component: typing.Any, adapter: typing.Any) -> SpooledFile:
-        gate = _instance_gates.get(asyncio.get_running_loop())
+    @staticmethod
+    async def _whole(component, adapter, limit):
+        resolved = await input_media.read_component_bytes(component, adapter=adapter, max_bytes=limit)
+        if resolved is None:
+            raise SpoolError('no payload is available or it exceeds the size limit')
+        return resolved
+
+    async def _spool(self, component, adapter, *, resolved=None):
+        loop = asyncio.get_running_loop()
+        gate = _instance_gates.get(loop)
         if gate is None:
-            _instance_gates.clear()
-            gate = _instance_gates[asyncio.get_running_loop()] = asyncio.Semaphore(4)
+            gate = _instance_gates[loop] = asyncio.Semaphore(4)
         file = tempfile.TemporaryFile(prefix='langbot-input-')
         size = 0
         try:
             async with asyncio.timeout(_SPOOL_TIMEOUT_SECONDS), gate:
-                source, mime_type = await self._open(component, adapter)
-                async with contextlib.aclosing(source):
-                    async for chunk in source:
-                        self._ensure_open()
-                        self._reserve(len(chunk))
-                        size += len(chunk)
-                        if size > MAX_SPOOLED_ATTACHMENT_BYTES:
-                            raise SpoolError(
-                                f'The file exceeds the {MAX_SPOOLED_ATTACHMENT_BYTES // (1024 * 1024)} MiB limit'
-                            )
-                        await asyncio.to_thread(file.write, chunk)
-                await asyncio.to_thread(file.flush)
-            self._ensure_open()
+                stream = input_media.file_stream(component, adapter) if resolved is None else None
+                if stream is not None:
+                    mime_type = 'application/octet-stream'
+                    async with contextlib.aclosing(stream):
+                        async for chunk in stream:
+                            self._reserve(size, len(chunk))
+                            size += len(chunk)
+                            await _file_io(file.write, chunk)
+                else:
+                    payload, mime_type = resolved or await self._whole(
+                        component, adapter, input_media.MAX_ATTACHMENT_BYTES
+                    )
+                    self._reserve(0, len(payload))
+                    size = len(payload)
+                    await _file_io(file.write, payload)
+                await _file_io(file.flush)
         except BaseException as exc:
-            file.close()
+            # A second flush failure on close must not mask the write failure or leak the quota.
+            with contextlib.suppress(OSError):
+                file.close()
             self._release(size)
-            if isinstance(exc, (SpoolError, asyncio.CancelledError)) or not isinstance(exc, Exception):
+            if isinstance(exc, SpoolError) or not isinstance(exc, Exception):
                 raise
             if isinstance(exc, TimeoutError):
                 raise SpoolError('Downloading the file timed out') from exc
-            detail = str(exc) if type(exc).__name__ == 'LarkResourceError' else type(exc).__name__
+            detail = str(exc) if isinstance(exc, SafeAttachmentError) else type(exc).__name__
             raise SpoolError(f'The file could not be downloaded: {detail}') from exc
-        return SpooledFile(file, size, mime_type)
+        return Snapshot(size, mime_type, file=self._files.enter_context(file))
 
-    @staticmethod
-    async def _open(component: typing.Any, adapter: typing.Any):
-        opener = getattr(adapter, 'open_file_stream', None)
-        file_id = getattr(component, 'id', None)
-        inline = any(getattr(component, name, None) for name in ('base64', 'url', 'path'))
-        if not inline and file_id and callable(opener):
-            return opener(str(file_id)), 'application/octet-stream'
-        resolved = await input_media.read_component_bytes(component, adapter=adapter)
-        if resolved is None:
-            raise SpoolError('No payload is available or it exceeds the size limit')
-        payload, mime_type = resolved
-
-        async def chunks():
-            for start in range(0, len(payload), _IO_BYTES):
-                yield payload[start : start + _IO_BYTES]
-
-        return chunks(), mime_type
-
-    def _ensure_open(self) -> None:
-        if self._closed:
-            raise SpoolError('The current execution context has expired')
-
-    def _reserve(self, amount: int) -> None:
+    def _reserve(self, size, amount):
         global _instance_bytes
+        if size + amount > MAX_SPOOLED_ATTACHMENT_BYTES:
+            raise SpoolError(f'The file exceeds the {MAX_SPOOLED_ATTACHMENT_BYTES // (1024 * 1024)} MiB limit')
+        if self._bytes + amount > MAX_RUN_SPOOL_BYTES or _instance_bytes + amount > MAX_INSTANCE_SPOOL_BYTES:
+            raise SpoolError('Attachment storage for this run is exhausted')
         self._bytes += amount
         _instance_bytes += amount
-        if self._bytes > MAX_RUN_SPOOL_BYTES or _instance_bytes > MAX_INSTANCE_SPOOL_BYTES:
-            self._release(amount)
-            raise SpoolError('Attachment storage for this run is exhausted')
 
-    def _release(self, amount: int) -> None:
+    def _release(self, amount):
         global _instance_bytes
         self._bytes -= amount
         _instance_bytes -= amount
 
-    def close(self) -> None:
+    def close(self):
+        global _memory_bytes
         self._closed = True
-        for spooled in self._files.values():
-            spooled.file.close()
-            self._release(spooled.size)
-        self._files.clear()
-
-
-def _read_at(file: typing.BinaryIO, offset: int, length: int) -> bytes:
-    file.seek(offset)
-    return file.read(length)
-
-
-def spool_for(query: typing.Any) -> RunSpool:
-    state = run_context(query)
-    if state.phase is not BoxRunPhase.ACTIVE:
-        raise SpoolError('The current execution context has expired')
-    if state.inputs.spool is None:
-        state.inputs.spool = RunSpool()
-    return state.inputs.spool
-
-
-def release(query: typing.Any) -> None:
-    """Drop a run's spooled files; a download in progress stops at its next chunk."""
-    spool = run_context(query).inputs.spool
-    if spool is not None:
-        spool.close()
+        self._files.close()
+        self._uploads.clear()
+        self._release(self._bytes)
+        _memory_bytes -= self._memory
+        self._memory = 0

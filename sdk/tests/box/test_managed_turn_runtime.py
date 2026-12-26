@@ -234,7 +234,8 @@ async def test_paused_inspection_and_retain_are_passive_file_access_resumes_once
     assert await _finish(cloud, generation)
     await _wait_paused(cloud)
     assert await _retain(cloud, generation)
-    await runtime.get_storage_analysis(ctx)
+    usage = (await runtime.get_storage_analysis(ctx))["workspace_usage"]
+    assert usage["temporary"]["unmeasured_sessions"] == 1
     await runtime.get_status()
     cloud.execute.assert_not_awaited()
     cloud.resume.assert_not_awaited()

@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 from langbot_plugin.entities.io.context import ActionContext
 from langbot_plugin.runtime.bounded_executor import (
     blocking_work_scope,
+    run_blocking_cleanup,
     run_blocking_with_backpressure,
 )
 from langbot_plugin.storage import collect_storage_directories, storage_total_bytes
@@ -38,6 +39,7 @@ from .models import (
 )
 from .tenancy import box_namespace, box_runtime_namespace, namespace_session_id
 from .session_registry import PauseState
+from .workspace_binding import SessionWorkspace
 from .workspace_storage import MountedWorkspace
 
 if TYPE_CHECKING:
@@ -45,10 +47,17 @@ if TYPE_CHECKING:
 
 MAX_ADMITTED_READ_ONLY_MOUNTS = 256
 
+_SANDBOX_ROOTS = {
+    "session_workspaces": DEFAULT_BOX_MOUNT_PATH,
+    "session_caches": "/root/.cache",
+    "session_temp": "/tmp",
+}
+
 
 class RuntimeFiles:
     def __init__(self, owner: runtime.BoxRuntime) -> None:
         self._runtime = owner
+        self.pool_write_lock = asyncio.Lock()
 
     def _validate_network_spec(
         self, spec: BoxSpec, context: ActionContext | None
@@ -131,6 +140,8 @@ class RuntimeFiles:
                 self._runtime._sessions[session_id]
                 for session_id in self._runtime._workspace_session_ids_locked(context)
                 if session_id in self._runtime._sessions
+                and self._runtime._sessions[session_id].placement_generation
+                == context.placement_generation
             ]
             managed_processes = sum(
                 len(session.managed_processes) for session in sessions
@@ -140,10 +151,12 @@ class RuntimeFiles:
                 for attempt in self._runtime._failed_start_workspaces.values()
                 if attempt.workspace_key
                 == (context.instance_uuid, context.workspace_uuid)
+                and attempt.placement_generation == context.placement_generation
             ]
         remote = [s for s in sessions if isinstance(s.volume, MountedWorkspace)]
         local = [s for s in sessions if not isinstance(s.volume, MountedWorkspace)]
-        owners = [s.owned_workspace for s in local if s.owned_workspace is not None]
+        hosted = [s for s in local if s.owned_workspace is not None]
+        owners = [s.owned_workspace for s in hosted]
         for index, owner in enumerate([*owners, *failed_workspaces]):
             host_roots.append((f"workspace-{index}", Path(owner[0]), "root", None))
 
@@ -151,6 +164,13 @@ class RuntimeFiles:
         for directory in directories:
             directory["scope"] = "runtime_host"
 
+        # Reuse the measured roots. Never count a host-mounted directory a
+        # second time through /workspace, or attribute failed starts to a session.
+        measurements = {
+            s.info.session_id: row["size_bytes"]
+            for s, row in zip(hosted, directories)
+            if row["exists"] and not row["error_count"]
+        }
         for index, session in enumerate(remote):
             async with session.lock:
                 if session.closing:
@@ -158,6 +178,7 @@ class RuntimeFiles:
                 measured = await self._runtime._mount_usage(session)
                 assert measured is not None
                 used, entries = measured
+                measurements[session.info.session_id] = used
                 directories.append(
                     {
                         "key": f"{self._runtime.workspace_storage}-{index}",
@@ -175,8 +196,14 @@ class RuntimeFiles:
             return_exceptions=True,
         )
         directories.extend(self._aggregate_sandbox_storage(local, sandbox_reports))
+        for session, report in zip(local, sandbox_reports, strict=True):
+            if session.info.host_path is None and isinstance(report, dict):
+                workspace = report.get("session_workspaces")
+                if workspace and workspace.get("exists"):
+                    measurements[session.info.session_id] = workspace["size_bytes"]
         return {
             "size_bytes": storage_total_bytes(directories),
+            "workspace_usage": self._workspace_usage(sessions, measurements),
             "directories": directories,
             "active_sessions": sum(
                 s.info.session_id not in self._runtime._paused_session_ids
@@ -185,12 +212,53 @@ class RuntimeFiles:
             "managed_processes": managed_processes,
         }
 
+    def _workspace_usage(
+        self, sessions: list[runtime._RuntimeSession], measurements: dict[str, int]
+    ) -> dict[str, dict[str, int]]:
+        """Group attached directories by lifetime, independently of compute TTL."""
+        usage = {}
+        for session in sessions:
+            info = session.info
+            if info.durable_workspace:
+                kind = "durable"
+            elif SessionWorkspace.has_file_lease(self._runtime, session):
+                kind = "managed_pool"
+            else:
+                kind = "temporary"
+            row = usage.setdefault(
+                kind,
+                {
+                    "sessions": 0,
+                    "unmeasured_sessions": 0,
+                    "measured_bytes": 0,
+                    "configured_quota_bytes": 0,
+                    "sessions_without_quota": 0,
+                },
+            )
+            row["sessions"] += 1
+            if info.session_id in measurements:
+                row["measured_bytes"] += measurements[info.session_id]
+            else:
+                row["unmeasured_sessions"] += 1
+            if info.workspace_quota_mb:
+                row["configured_quota_bytes"] += info.workspace_quota_mb * 1024**2
+            else:
+                row["sessions_without_quota"] += 1
+        return usage
+
     async def _sandbox_session_storage(
         self,
         runtime_session: runtime._RuntimeSession,
     ) -> dict[str, dict[str, int | bool]]:
+        # The host already measured bind mounts. Do not walk them again
+        # inside the guest, even when the host reported a partial result.
+        roots = " ".join(
+            f"'{key}|{path}'"
+            for key, path in _SANDBOX_ROOTS.items()
+            if key != "session_workspaces" or runtime_session.info.host_path is None
+        )
         command = """
-for item in 'session_workspaces|/workspace' 'session_caches|/root/.cache' 'session_temp|/tmp'; do
+for item in __ROOTS__; do
   key=${item%%|*}
   path=${item#*|}
   if [ -e "$path" ]; then
@@ -202,29 +270,7 @@ for item in 'session_workspaces|/workspace' 'session_caches|/root/.cache' 'sessi
     printf '%s\t0\t0\t0\n' "$key"
   fi
 done
-""".strip()
-        spec = BoxSpec(
-            session_id=runtime_session.info.session_id,
-            cmd=command,
-            workdir="/",
-            timeout_sec=15,
-        )
-        if runtime_session.owned_workspace is not None:
-            spec = spec.model_copy(
-                update={
-                    field: getattr(runtime_session.info, field)
-                    for field in (
-                        "host_path",
-                        "host_path_mode",
-                        "mount_path",
-                        "network",
-                        "cpus",
-                        "memory_mb",
-                        "pids_limit",
-                        "read_only_rootfs",
-                    )
-                }
-            )
+""".strip().replace("__ROOTS__", roots)
         async with runtime_session.lock:
             if runtime_session.pause_state != PauseState.ACTIVE:
                 return {}  # Storage diagnostics must never wake a sandbox.
@@ -232,21 +278,19 @@ done
                 raise BoxSessionNotFoundError(
                     f"session {runtime_session.info.session_id} is being deleted"
                 )
-            environment, request = ExecutionRequest.split(spec)
-            result = await runtime_session.backend.execute(
-                runtime_session.info, request, environment
+            result = await self._run_inside(
+                runtime_session,
+                command,
+                15,
+                workdir="/" if runtime_session.info.host_path is None else None,
             )
-        if not result.ok:
-            raise BoxError(result.stderr or "Sandbox storage probe failed")
+        if result is None:
+            raise BoxError("Sandbox storage probe failed")
 
         report: dict[str, dict[str, int | bool]] = {}
         for line in result.stdout.splitlines():
             fields = line.split("\t")
-            if len(fields) != 4 or fields[0] not in {
-                "session_workspaces",
-                "session_caches",
-                "session_temp",
-            }:
+            if len(fields) != 4 or fields[0] not in _SANDBOX_ROOTS:
                 continue
             try:
                 report[fields[0]] = {
@@ -263,9 +307,9 @@ done
         sessions: list[runtime._RuntimeSession],
         reports: list[dict[str, dict[str, int | bool]] | BaseException],
     ) -> list[dict]:
-        keys = ("session_workspaces", "session_caches", "session_temp")
         totals = {
-            key: {"exists": False, "size_bytes": 0, "file_count": 0} for key in keys
+            key: {"exists": False, "size_bytes": 0, "file_count": 0}
+            for key in _SANDBOX_ROOTS
         }
         managed_workspaces = {"exists": False, "size_bytes": 0, "file_count": 0}
         error_count = 0
@@ -278,7 +322,7 @@ done
             included_sessions += 1
             workspace_is_host_mounted = runtime_session.info.host_path is not None
             has_managed_process = bool(runtime_session.managed_processes)
-            for key in keys:
+            for key in _SANDBOX_ROOTS:
                 if key == "session_workspaces" and workspace_is_host_mounted:
                     continue
                 value = report.get(key) or {}
@@ -299,17 +343,12 @@ done
         if not sessions:
             return []
         directories = []
-        paths = {
-            "session_workspaces": "/workspace",
-            "session_caches": "/root/.cache",
-            "session_temp": "/tmp",
-        }
-        for key in keys:
+        for key, path in _SANDBOX_ROOTS.items():
             value = totals[key]
             directories.append(
                 {
                     "key": key,
-                    "path": f"{paths[key]} ({included_sessions} sandbox sessions)",
+                    "path": f"{path} ({included_sessions} sandbox sessions)",
                     "kind": "root",
                     "exists": value["exists"],
                     "size_bytes": value["size_bytes"],
@@ -558,14 +597,19 @@ done
             )
 
     async def _run_inside(
-        self, session: runtime._RuntimeSession, command: str, timeout_sec: int
+        self,
+        session: runtime._RuntimeSession,
+        command: str,
+        timeout_sec: int,
+        *,
+        workdir: str | None = None,
     ) -> BoxExecutionResult | None:
         """Run something of the Runtime's own in a session the caller holds."""
         try:
             spec = BoxSpec(
                 session_id=session.info.session_id,
                 cmd=command,
-                workdir=session.info.mount_path,
+                workdir=workdir or session.info.mount_path,
                 timeout_sec=timeout_sec,
                 **{
                     field: getattr(session.info, field)
@@ -607,6 +651,37 @@ done
             return None
         return kilobytes * 1024, entries - 1
 
+    @contextlib.asynccontextmanager
+    async def _file_lease(self, session_id, context, generation, *, cleanup=False):
+        """Pin one incarnation across preflight, managed resume and backend I/O."""
+        from .tenancy import session_belongs_to_placement
+
+        if not session_belongs_to_placement(context, session_id):
+            operation = "Run cleanup" if cleanup else "File transfer"
+            raise BoxValidationError(
+                f"{operation} session does not belong to this Workspace placement"
+            )
+        if self._runtime.admission_required:
+            await self._runtime.require_sandbox_admission(context)
+        async with self._runtime._lock:
+            session = self._runtime._registry.lease(session_id, generation)
+        if session is None:
+            if cleanup and generation is not None:
+                yield None  # Never clean a replacement for a retired generation.
+                return
+            raise BoxSessionNotFoundError(f"session {session_id} not found")
+        async with self._runtime._session_lease(session, touch=not cleanup):
+            yield session
+
+    def _require_file_session(self, session, session_id, generation):
+        if self._runtime._registry.current(session_id, generation) is not session:
+            raise BoxSessionNotFoundError(f"session {session_id} is being deleted")
+
+    async def _check_file_access(self, session, context):
+        await self._runtime._mount_usage(session)
+        if self._runtime.admission_required:
+            await self._runtime.require_sandbox_admission(context)
+
     async def cleanup_run_files(
         self,
         session_id: str,
@@ -616,42 +691,26 @@ done
         expected_session_generation: str | None = None,
     ) -> None:
         from .file_io import run_files_cleanup_script, run_files_present
-        from .tenancy import session_belongs_to_placement
 
         request = BoxRunFilesCleanupRequest(session_id=session_id, io_scope=io_scope)
-        if not session_belongs_to_placement(action_context, session_id):
-            raise BoxValidationError(
-                "Run cleanup session does not belong to this Workspace placement"
-            )
-        if self._runtime.admission_required:
-            await self._runtime.require_sandbox_admission(action_context)
-        async with self._runtime._lock:
-            session = self._runtime._registry.lease(
-                session_id, expected_session_generation
-            )
+        async with self._file_lease(
+            session_id, action_context, expected_session_generation, cleanup=True
+        ) as session:
             if session is None:
-                if expected_session_generation is not None:
-                    return  # The old incarnation is gone; never clean its replacement.
-                raise BoxSessionNotFoundError(f"session {session_id} not found")
-        async with self._runtime._session_lease(session):
+                return
             async with session.lock:
                 if (
-                    session.closing
-                    or self._runtime._sessions.get(session_id) is not session
-                    or (
-                        expected_session_generation is not None
-                        and session.info.session_generation
-                        != expected_session_generation
+                    self._runtime._registry.current(
+                        session_id, expected_session_generation
                     )
+                    is not session
                 ):
                     if expected_session_generation is not None:
                         return
                     raise BoxSessionNotFoundError(
                         f"session {session_id} is being deleted"
                     )
-                await self._runtime._mount_usage(session)
-                if self._runtime.admission_required:
-                    await self._runtime.require_sandbox_admission(action_context)
+                await self._check_file_access(session, action_context)
                 if session.info.host_path_mode == BoxHostMountMode.READ_ONLY:
                     raise BoxValidationError("Cannot clean a read-only workspace")
                 if (
@@ -697,10 +756,9 @@ done
                 )
             await self._runtime._resume_managed_session(session, action_context)
             async with session.lock:
-                if session.closing:
-                    raise BoxSessionNotFoundError(
-                        f"session {session_id} is being deleted"
-                    )
+                self._require_file_session(
+                    session, session_id, expected_session_generation
+                )
                 try:
                     environment, request = ExecutionRequest.split(spec)
                     result = await session.backend.execute(
@@ -728,13 +786,20 @@ done
             self._runtime._retire_unconfirmed_session(session)
         )
 
+    async def _pool_write(self, operation, *args):
+        async with self.pool_write_lock:
+            if not self._runtime._can_cleanup_orphans:
+                raise BoxValidationError("managed_workspace_unavailable")
+            await run_blocking_cleanup(operation, *args)
+
+    async def reap_managed_files(self):
+        await self._pool_write(
+            self._runtime._managed_files.reap, self._runtime.file_ttl
+        )
+
     async def _touch_managed_files(self, session):
-        if (
-            self._runtime._managed_files
-            and session.recovery_owner
-            and session.backend.managed_lifecycle.uses_file_pool
-        ):
-            await run_blocking_with_backpressure(
+        if SessionWorkspace.has_file_lease(self._runtime, session):
+            await self._pool_write(
                 self._runtime._managed_files.touch, session.recovery_owner
             )
 
@@ -749,38 +814,16 @@ done
         expected_session_generation: str | None = None,
     ):
         from .file_io import workspace_relative_path
-        from .tenancy import session_belongs_to_placement
 
-        if not session_belongs_to_placement(action_context, session_id):
-            raise BoxValidationError(
-                "File transfer session does not belong to this Workspace placement"
-            )
-        if self._runtime.admission_required:
-            await self._runtime.require_sandbox_admission(action_context)
-        async with self._runtime._lock:
-            session = self._runtime._registry.lease(
-                session_id, expected_session_generation
-            )
-            if session is None:
-                raise BoxSessionNotFoundError(f"session {session_id} not found")
-        async with self._runtime._session_lease(session, touch=True):
+        async with self._file_lease(
+            session_id, action_context, expected_session_generation
+        ) as session:
             try:
                 async with session.lock:
-                    if (
-                        session.closing
-                        or self._runtime._sessions.get(session_id) is not session
-                        or (
-                            expected_session_generation is not None
-                            and session.info.session_generation
-                            != expected_session_generation
-                        )
-                    ):
-                        raise BoxSessionNotFoundError(
-                            f"session {session_id} is being deleted"
-                        )
-                    await self._runtime._mount_usage(session)
-                    if self._runtime.admission_required:
-                        await self._runtime.require_sandbox_admission(action_context)
+                    self._require_file_session(
+                        session, session_id, expected_session_generation
+                    )
+                    await self._check_file_access(session, action_context)
                     if not (directory_archive and path == session.info.mount_path):
                         workspace_relative_path(session.info.mount_path, path)
                     for _, mount_path, _, _, _ in session.extra_mounts_key:
@@ -797,10 +840,9 @@ done
                             )
                 await self._runtime._resume_managed_session(session, action_context)
                 async with session.lock:
-                    if session.closing:
-                        raise BoxSessionNotFoundError(
-                            f"session {session_id} is being deleted"
-                        )
+                    self._require_file_session(
+                        session, session_id, expected_session_generation
+                    )
                     backend = session.backend
                     if directory_archive:
                         return await backend.download_directory(
@@ -834,17 +876,13 @@ done
         if reset:
 
             async def mark_reset():
-                await run_blocking_with_backpressure(
-                    self._runtime._managed_files.mark_reset, scope
-                )
+                await self._pool_write(self._runtime._managed_files.mark_reset, scope)
 
             with contextlib.suppress(BoxSessionNotFoundError):
                 await self._runtime.delete_session(
                     namespace_session_id(context, "assistant"), before_delete=mark_reset
                 )
-            await run_blocking_with_backpressure(
-                self._runtime._managed_files.reap, self._runtime.file_ttl
-            )
+            await self.reap_managed_files()
         state = await run_blocking_with_backpressure(
             self._runtime._managed_files.describe,
             scope,

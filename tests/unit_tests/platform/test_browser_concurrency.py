@@ -18,6 +18,8 @@ from tests.unit_tests.platform.test_websocket_session_isolation import SCOPE_A, 
 @pytest.mark.parametrize('embed', [True, False])
 async def test_browser_delivery(monkeypatch, embed):
     manager = WebSocketConnectionManager()
+    # The registered ingress and inherited reply transport share a connection manager.
+    monkeypatch.setattr('langbot.pkg.platform.adapters.websocket.adapter.ws_connection_manager', manager)
     monkeypatch.setattr(websocket_adapter, 'ws_connection_manager', manager)
     ws = WebSocketAdapter.model_construct(ap=Mock(), logger=_adapter_logger())
     page = WebPageBotAdapter.model_construct(logger=_adapter_logger())

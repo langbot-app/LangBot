@@ -14,8 +14,8 @@ import pytest
 import sqlalchemy as sa
 from langbot.pkg.agent.runner.run_ledger_store import RunLedgerStore
 from langbot.pkg.box.binding import BoxRunContext, run_context
-from tests.utils.box import make_binding
-from langbot.pkg.box.runner import RunnerBoxService
+from tests.utils.box import bind_run, make_binding
+from langbot.pkg.agent.runner.output_files import commit_run_files
 from langbot.pkg.persistence.databases.sqlite import SQLiteDatabaseManager
 from tests.integration.storage.test_artifact_publication_policy import (
     _producer,
@@ -68,7 +68,6 @@ async def test_queue(artifact_replicas):
             assert (await conn.exec_driver_sql('PRAGMA journal_mode')).scalar() == 'wal'
             assert (await conn.exec_driver_sql('PRAGMA busy_timeout')).scalar() == 30000
         pub = await app.artifact_publication_service.set(case.context, 'agent', await _producer(case), True)
-        service = RunnerBoxService(SimpleNamespace(ap=app))
         ledger = RunLedgerStore(engine)
         runs = [_run_context(case).trigger_principal.run_id for _ in range(12)]
         for rid in runs:
@@ -80,21 +79,17 @@ async def test_queue(artifact_replicas):
                     run = _run_context(case)
                     rid = run.trigger_principal.run_id
                     await seed_run(app, run, rid)
-                    binding = make_binding(rid, 'session', {}, 'private')
+                    state = bind_run(BoxRunContext(), make_binding(rid, 'session', {}, 'private'))
                     for i in range(size):
                         asset = await app.artifact_service.create_run_output(run, f'{i}.txt', b'test', 'text/plain')
-                        binding.exported[str(i)] = {'id': str(i), 'artifact_id': asset['id']}
-                    queries.append(
-                        SimpleNamespace(
-                            _execution_context=run, _output_publication=pub, _box_run=BoxRunContext(binding=binding)
-                        )
-                    )
+                        state.outputs.exported[str(i)] = {'id': str(i), 'artifact_id': asset['id']}
+                    queries.append(SimpleNamespace(_execution_context=run, _output_publication=pub, _box_run=state))
                 lat = {k: [] for k in ('publish', 'append', 'first_write', 'read', 'queue')}
 
                 async def publish(query):
                     start = perf_counter()
-                    ids = list(run_context(query).binding.exported)
-                    result = await service.commit_files(query, ids)
+                    ids = list(run_context(query).outputs.exported)
+                    result = await commit_run_files(app, query, ids)
                     lat['publish'].append(1000 * (perf_counter() - start))
                     assert [x['id'] for x in result['items']] == ids
                     assert all(x['lifecycle'] == 'persistent' for x in result['items'])

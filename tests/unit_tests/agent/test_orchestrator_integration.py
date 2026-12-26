@@ -14,7 +14,7 @@ from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncEngine
 
 from langbot.pkg.box.binding import run_context
-from tests.utils.box import make_binding
+from tests.utils.box import bind_run, make_binding
 from langbot.pkg.agent.runner.descriptor import RunnerDescriptor
 from langbot.pkg.agent.runner.errors import RunnerExecutionError
 from langbot.pkg.agent.runner.orchestrator import AgentRunOrchestrator
@@ -1413,7 +1413,7 @@ class TestQueryEntrySessionQueryId:
                 self.resolver._cloud_managed = False
                 self.materialize_session_id = None
 
-            async def materialize_inbound_attachments(self, query):
+            async def materialize_inbound_attachment(self, query, ref, component):
                 self.materialize_session_id = self.resolver.resolve_box_session_id(query)
                 return []
 
@@ -2479,7 +2479,7 @@ async def test_repeated_cancel_during_box_cleanup_expires_outputs_and_unregister
         async def run_runner(self, **kwargs):
             self.contexts.append(kwargs['context'])
             run_id = kwargs['context']['run_id']
-            run_context(query).binding = make_binding(run_id, 'cleanup-box', {}, run_id)
+            bind_run(run_context(query), make_binding(run_id, 'cleanup-box', {}, run_id))
             if runner_failure:
                 raise RuntimeError('original runner failure')
             yield {

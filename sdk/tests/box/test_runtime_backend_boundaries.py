@@ -22,7 +22,8 @@ from langbot_plugin.box.models import BoxSpec
 from langbot_plugin.box.nsjail_backend import NsjailBackend
 from langbot_plugin.box.opensandbox_backend import OpenSandboxBackend
 from langbot_plugin.box.provider_registry import ProviderRegistry
-from langbot_plugin.box.runtime import BoxRuntime, _RuntimeSession
+from langbot_plugin.box.runtime import BoxRuntime
+from langbot_plugin.box.session_registry import _RuntimeSession
 from langbot_plugin.box.session_registry import SessionRegistry
 
 BOX = Path(__file__).parents[2] / "src/langbot_plugin/box"

@@ -1,4 +1,4 @@
-"""Native Windows operations used by Core's sandbox export scripts."""
+"""Native Windows operations used by the sandbox export worker."""
 
 import base64
 import hashlib

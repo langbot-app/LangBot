@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from functools import partial
 from typing import Annotated, Any, Literal
 
+from langbot_plugin.api.entities.builtin.runner.input import MAX_INPUT_BATCH_FILES, valid_input_batch
 from langbot_plugin.entities.io.context import InstallationBinding
 from langbot_plugin.entities.io.resp import ActionResponse
 from pydantic import (
@@ -124,6 +125,31 @@ class ExecutionOperation:
 
 def _fail(code: str, message: str, status: int = 400) -> None:
     raise ApplicationAPIException(ApplicationAPIError(code, message, status))
+
+
+class ExecutionReadInputAttachmentInput(_HostInput):
+    ref: Text | None = None
+    refs: Annotated[list[Text], Field(min_length=1, max_length=MAX_INPUT_BATCH_FILES)] | None = None
+    offset: Nonnegative | None = None
+    length: Positive | None = None
+
+    @model_validator(mode='after')
+    def selection(self):
+        if 'refs' in self.model_fields_set:
+            if not valid_input_batch(self.refs, self.model_fields_set):
+                raise ValueError('A batch requires distinct whole input references')
+        elif not self.ref:
+            raise ValueError('An input reference is required')
+        return self
+
+
+class ExecutionInputAttachmentOutput(Output):
+    ref: str
+    name: str | None = None
+    mime_type: str | None = None
+    size: int
+    content: str
+    offset: int | None = None
 
 
 class ExecutionSetQueryVariableInput(_HostInput):
@@ -673,21 +699,9 @@ EXECUTION_OPERATIONS = (
     ),
     ExecutionOperation(
         'read_input_attachment',
-        _input(
-            'ExecutionReadInputAttachmentInput',
-            ref=(Text, ...),
-            offset=(Nonnegative | None, None),
-            length=(Positive | None, None),
-        ),
-        _output(
-            'ExecutionInputAttachmentOutput',
-            ref=(str, ...),
-            name=(str | None, None),
-            mime_type=(str | None, None),
-            size=(int, ...),
-            content=(str, ...),
-            offset=(int | None, None),
-        ),
+        ExecutionReadInputAttachmentInput,
+        ExecutionInputAttachmentOutput
+        | _output('ExecutionInputAttachmentsOutput', items=(list[ExecutionInputAttachmentOutput], ...)),
         'run',
     ),
     ExecutionOperation(

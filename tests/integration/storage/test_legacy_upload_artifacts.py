@@ -405,3 +405,38 @@ async def test_manage_only_api_key_imports_its_own_upload(artifact_replicas, tmp
     assert direct.status_code == 403
     original = await case.a.client.get(url + '/' + file.uuid + '/original', headers=headers)
     assert original.status_code == 403
+
+
+async def test_upload_handoff_checks_owner_and_exact_pairs_across_cores(artifact_replicas):
+    from langbot.pkg.api.authz import PermissionDeniedError
+    from tests.utils.artifact_store import named_key_context
+
+    case = artifact_replicas
+    service = case.a.app.artifact_service
+    caller = await named_key_context(case.a.app, case.context)
+    targets = {}
+    for name in ('first.txt', 'second.txt'):
+        item = await service.create_legacy_upload(
+            caller,
+            owner_type='upload_document',
+            owner='api-key:' + caller.principal.api_key_uuid,
+            key=name,
+            value=name.encode(),
+        )
+        targets[item['file_key']] = item['artifact']['id']
+    handoff = case.b.app.artifact_service.handoff_document_uploads
+    lease = 'dashboard:' + uuid.uuid4().hex
+    writer = replace(caller, workspace=replace(caller.workspace, permissions=frozenset({'resource.manage'})))
+    with pytest.raises(PermissionDeniedError):
+        await handoff(writer, lease, targets)
+    with pytest.raises(FileNotFoundError):
+        await handoff(case.context, lease, targets)
+    with pytest.raises(FileNotFoundError):
+        await handoff(caller, lease, dict(zip(targets, reversed(targets.values()), strict=True)))
+    # A lost compare-and-set must leave every original alias eligible for retry.
+    assert set(await service.document_uploads(caller, list(targets))) == set(targets)
+    await handoff(caller, lease, targets)
+    with pytest.raises(FileNotFoundError):
+        await service.handoff_document_uploads(caller, lease, targets)
+    for key in targets:
+        assert await case.a.app.storage_mgr.content_store.alias_ref(caller, key) is None

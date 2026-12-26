@@ -89,6 +89,10 @@ class ExecutionContext:
     trigger_principal: PrincipalContext | None = None
     entitlement_revision: int = 0
 
+    def for_run(self, run_id: str) -> ExecutionContext:
+        """Preserve placement and attribution for a Host-validated run."""
+        return dataclasses.replace(self, trigger_principal=PrincipalContext(PrincipalType.PROCESSOR, run_id=run_id))
+
     @classmethod
     def from_request(
         cls,

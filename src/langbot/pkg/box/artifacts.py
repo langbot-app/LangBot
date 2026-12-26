@@ -138,7 +138,7 @@ class BoxArtifactCoordinator:
     async def cleanup_run_files(self, query) -> None:
         """Release only the bound run's transient inbox/outbox/snapshot files."""
         box = self._box
-        from .runner import binding_for
+        from .binding import binding_for
 
         binding = binding_for(query, allow_closed=True)
         # Binding a paused VM alone creates no inbox, outbox or snapshot.
