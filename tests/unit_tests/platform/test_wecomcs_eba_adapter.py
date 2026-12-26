@@ -49,6 +49,7 @@ class DummyWecomCSClient(WecomCSClient):
         self.get_customer_info = AsyncMock(
             return_value={'external_userid': 'external-1', 'nickname': 'Alice', 'avatar': 'https://example.test/a.png'}
         )
+        self.get_pic_url = AsyncMock(return_value='data:application/pdf;base64,ZmFrZQ==')
         self.check_access_token = AsyncMock(return_value=True)
         self.get_access_token = AsyncMock(return_value='access-token')
         self.handle_unified_webhook = AsyncMock(return_value='success')
@@ -258,6 +259,16 @@ async def test_wecomcs_send_reply_and_platform_api_use_underlying_client():
 
     assert token_status == {'valid': True}
     assert customer_info['nickname'] == 'Alice'
+
+
+@pytest.mark.asyncio
+async def test_wecomcs_file_url_resolution_uses_media_bytes_without_token():
+    adapter = make_adapter()
+
+    resolved = await adapter.get_file_url('media-1')
+
+    assert resolved == 'data:application/pdf;base64,ZmFrZQ=='
+    adapter.bot.get_pic_url.assert_awaited_once_with('media-1')
 
 
 @pytest.mark.asyncio

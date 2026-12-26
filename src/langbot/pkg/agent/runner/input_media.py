@@ -290,6 +290,15 @@ async def read_component_bytes(
             resolved = await get_file_url(str(file_id))
         except Exception:
             return None
+        if isinstance(resolved, str) and resolved.startswith('data:'):
+            encoded = resolved.split(';base64,', 1)
+            if len(encoded) != 2 or len(encoded[1]) > 4 * ((max_bytes + 2) // 3):
+                return None
+            try:
+                body = base64.b64decode(encoded[1])
+            except Exception:
+                return None
+            return (body, _data_url_mime(resolved) or 'application/octet-stream') if len(body) <= max_bytes else None
         if isinstance(resolved, str) and resolved.startswith(('http://', 'https://')):
             return await _download(resolved, max_bytes)
     return None

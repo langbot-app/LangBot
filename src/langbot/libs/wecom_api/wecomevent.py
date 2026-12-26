@@ -128,6 +128,16 @@ class WecomEvent(dict):
         return self.get('MediaId')
 
     @property
+    def file_name(self) -> Optional[str]:
+        """Original filename for an inbound file message."""
+        return self.get('FileName')
+
+    @property
+    def file_size(self) -> Optional[int]:
+        """Declared size for an inbound file message, when supplied."""
+        return self.get('FileSize')
+
+    @property
     def timestamp(self) -> Optional[int]:
         """
         事件发生的时间戳。

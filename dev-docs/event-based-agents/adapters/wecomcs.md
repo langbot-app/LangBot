@@ -47,7 +47,8 @@ The adapter is registered as `wecomcs-omni`. It is separate from regular WeCom a
 | `call_platform_api` | Unit covered | See platform-specific APIs below. |
 | `edit_message` / `delete_message` | Not supported | WeCom Customer Service does not expose a general edit/delete endpoint for bot-sent messages in this adapter. |
 | Group/member/moderation APIs | Not supported | Customer Service conversations handled here are private customer sessions, not group chats. |
-| `upload_file` / `get_file_url` | Not supported | Media upload is used internally for outbound image; no portable file URL common API is exposed. |
+| `upload_file` | Not supported | Media upload is used internally for outbound image. |
+| `get_file_url` | Supported as a bounded data URI | The Customer Service media endpoint returns bytes rather than a stable URL; the adapter resolves an ID without exposing the access token. |
 
 ## Platform-Specific APIs
 
