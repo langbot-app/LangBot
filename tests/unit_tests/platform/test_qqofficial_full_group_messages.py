@@ -27,6 +27,16 @@ pytestmark = [
 PNG = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=')
 
 
+def sign_qq_callback(secret: str, body: bytes, content_type: str) -> dict:
+    """Headers QQ sends with a webhook push, signed with the bot secret seed."""
+    from cryptography.hazmat.primitives.asymmetric import ed25519
+
+    seed = (secret * (32 // len(secret) + 1))[:32].encode()
+    timestamp = str(int(time.time()))
+    signature = ed25519.Ed25519PrivateKey.from_private_bytes(seed).sign(timestamp.encode() + body)
+    return {'Content-Type': content_type, 'X-Signature-Timestamp': timestamp, 'X-Signature-Ed25519': signature.hex()}
+
+
 def group_payload(content='hello'):
     return {
         'id': 'message-one',
@@ -87,7 +97,10 @@ async def receive_message(monkeypatch, adapter_class, transport, event_type, pay
             async def callback():
                 return await adapter.handle_unified_webhook('fixture-bot', '', request)
 
-            response = await app.test_client().post('/qq', json={'op': 0, 't': event_type, 'd': payload})
+            body = json.dumps({'op': 0, 't': event_type, 'd': payload}).encode()
+            response = await app.test_client().post(
+                '/qq', data=body, headers=sign_qq_callback('fixture-secret', body, 'application/json')
+            )
             assert response.status_code == 200
             await asyncio.gather(*adapter.bot.webhook_tasks.pending)
     finally:

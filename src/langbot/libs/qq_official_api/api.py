@@ -282,6 +282,10 @@ class QQOfficialClient:
                 response = await self.verify(validation_data)
                 return response, 200
 
+            if not await self.verify_callback_signature(req.headers, body):
+                await self.logger.warning('Rejected QQ Official callback with a missing or invalid signature')
+                return {'error': 'invalid signature'}, 401
+
             if payload.get('op') == 0:
                 # INTERACTION_CREATE (button click) skips ``get_message`` —
                 # that helper only flattens message-event fields and would
@@ -953,6 +957,25 @@ class QQOfficialClient:
             'signature': signature,
         }
         return response
+
+    async def verify_callback_signature(self, headers, body: bytes) -> bool:
+        """Check QQ's Ed25519 signature over ``X-Signature-Timestamp + body``.
+
+        QQ signs every webhook push with the key derived from the bot secret
+        (the same seed ``verify`` uses to answer the op 13 URL validation).
+        """
+        signature_hex = headers.get('X-Signature-Ed25519', '')
+        timestamp = headers.get('X-Signature-Timestamp', '')
+        if not signature_hex or not timestamp:
+            return False
+        try:
+            signature = bytes.fromhex(signature_hex)
+            seed = await self.repeat_seed(self.secret)
+            public_key = ed25519.Ed25519PrivateKey.from_private_bytes(seed).public_key()
+            public_key.verify(signature, timestamp.encode() + body)
+        except Exception:
+            return False
+        return True
 
     # ---- WebSocket Gateway ----
     # Reference: https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/interface-framework/event-emit.html
