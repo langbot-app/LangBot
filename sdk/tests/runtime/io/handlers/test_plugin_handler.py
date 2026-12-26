@@ -854,6 +854,49 @@ async def test_plugin_handler_plugin_storage_actions_add_owner(action, expected_
     ]
 
 
+@pytest.mark.parametrize(
+    "action",
+    [
+        PluginToRuntimeAction.GET_PLUGIN_STORAGE_KEYS,
+        PluginToRuntimeAction.GET_PLUGIN_STORAGE,
+        PluginToRuntimeAction.SET_PLUGIN_STORAGE,
+        PluginToRuntimeAction.DELETE_PLUGIN_STORAGE,
+    ],
+)
+async def test_plugin_storage_rejects_requests_while_host_is_disconnected(
+    action, caplog
+):
+    handler, manager, control = _handler()
+    manager.plugins = [FakePluginContainer(runtime_handler=handler)]
+    handler.context.control_handler = None
+
+    async with ProtocolSession(handler) as session:
+        response = await session.request(action.value, {"key": "cache"})
+        assert response["code"] != 0
+        assert response["data"] == {"error_code": "plugin_storage_host_disconnected"}
+        assert "Runtime action" not in caplog.text
+
+        handler.context.control_handler = control
+        response = await session.request(action.value, {"key": "cache"})
+        assert response["code"] == 0
+        assert len(control.calls) == 1
+
+
+@pytest.mark.parametrize("runtime_closing", [True, False])
+async def test_plugin_storage_stops_forwarding_during_shutdown(runtime_closing):
+    handler, manager, control = _handler()
+    manager.plugins = [FakePluginContainer(runtime_handler=handler)]
+    handler.context.closing = runtime_closing
+    control._closed = not runtime_closing
+    async with ProtocolSession(handler) as session:
+        response = await session.request(
+            PluginToRuntimeAction.SET_PLUGIN_STORAGE.value, {}
+        )
+    assert response["code"] != 0
+    assert response["data"] == {"error_code": "plugin_storage_host_disconnected"}
+    assert not control.calls
+
+
 async def test_plugin_handler_workspace_storage_fails_without_runtime_binding():
     handler, _manager, control = _handler()
 

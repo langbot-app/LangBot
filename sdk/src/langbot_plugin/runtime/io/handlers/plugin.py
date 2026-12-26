@@ -660,10 +660,23 @@ class PluginConnectionHandler(handler.Handler):
             )
             return handler.ActionResponse.success(result)
 
-        @self.action(PluginToRuntimeAction.SET_PLUGIN_STORAGE)
-        async def set_plugin_storage(data: dict[str, Any]) -> handler.ActionResponse:
-            data["owner_type"] = "plugin"
+        async def forward_plugin_storage(
+            action: RuntimeToLangBotAction, data: dict[str, Any]
+        ) -> handler.ActionResponse:
+            # Dedicated plugin workers can outlive the Core control connection.
+            # Only a rejection before dispatch guarantees no write reached Core.
+            control = self.context.control_handler
+            if (
+                control is None
+                or getattr(control, "_closed", False)
+                or getattr(self.context, "closing", False)
+            ):
+                return handler.ActionResponse.error(
+                    "Plugin storage unavailable: Host disconnected",
+                    data={"error_code": "plugin_storage_host_disconnected"},
+                )
 
+            data["owner_type"] = "plugin"
             for plugin_container in scoped_plugins():
                 if plugin_container._runtime_plugin_handler == self:
                     data["owner"] = (
@@ -671,64 +684,34 @@ class PluginConnectionHandler(handler.Handler):
                     )
                     break
 
-            result = await call_host_action(
-                RuntimeToLangBotAction.SET_BINARY_STORAGE,
-                trusted_plugin_payload(data),
-            )
+            result = await call_host_action(action, trusted_plugin_payload(data))
             return handler.ActionResponse.success(result)
+
+        @self.action(PluginToRuntimeAction.SET_PLUGIN_STORAGE)
+        async def set_plugin_storage(data: dict[str, Any]) -> handler.ActionResponse:
+            return await forward_plugin_storage(
+                RuntimeToLangBotAction.SET_BINARY_STORAGE, data
+            )
 
         @self.action(PluginToRuntimeAction.GET_PLUGIN_STORAGE)
         async def get_plugin_storage(data: dict[str, Any]) -> handler.ActionResponse:
-            data["owner_type"] = "plugin"
-
-            for plugin_container in scoped_plugins():
-                if plugin_container._runtime_plugin_handler == self:
-                    data["owner"] = (
-                        f"{plugin_container.manifest.metadata.author}/{plugin_container.manifest.metadata.name}"
-                    )
-                    break
-
-            result = await call_host_action(
-                RuntimeToLangBotAction.GET_BINARY_STORAGE,
-                trusted_plugin_payload(data),
+            return await forward_plugin_storage(
+                RuntimeToLangBotAction.GET_BINARY_STORAGE, data
             )
-            return handler.ActionResponse.success(result)
 
         @self.action(PluginToRuntimeAction.GET_PLUGIN_STORAGE_KEYS)
         async def get_plugin_storage_keys(
             data: dict[str, Any],
         ) -> handler.ActionResponse:
-            data["owner_type"] = "plugin"
-
-            for plugin_container in scoped_plugins():
-                if plugin_container._runtime_plugin_handler == self:
-                    data["owner"] = (
-                        f"{plugin_container.manifest.metadata.author}/{plugin_container.manifest.metadata.name}"
-                    )
-                    break
-
-            result = await call_host_action(
-                RuntimeToLangBotAction.GET_BINARY_STORAGE_KEYS,
-                trusted_plugin_payload(data),
+            return await forward_plugin_storage(
+                RuntimeToLangBotAction.GET_BINARY_STORAGE_KEYS, data
             )
-            return handler.ActionResponse.success(result)
 
         @self.action(PluginToRuntimeAction.DELETE_PLUGIN_STORAGE)
         async def delete_plugin_storage(data: dict[str, Any]) -> handler.ActionResponse:
-            data["owner_type"] = "plugin"
-
-            for plugin_container in scoped_plugins():
-                if plugin_container._runtime_plugin_handler == self:
-                    data["owner"] = (
-                        f"{plugin_container.manifest.metadata.author}/{plugin_container.manifest.metadata.name}"
-                    )
-                    break
-
-            result = await call_host_action(
-                RuntimeToLangBotAction.DELETE_BINARY_STORAGE,
-                trusted_plugin_payload(data),
+            return await forward_plugin_storage(
+                RuntimeToLangBotAction.DELETE_BINARY_STORAGE, data
             )
-            return handler.ActionResponse.success(result)
 
         @self.action(PluginToRuntimeAction.SET_WORKSPACE_STORAGE)
         async def set_workspace_storage(data: dict[str, Any]) -> handler.ActionResponse:

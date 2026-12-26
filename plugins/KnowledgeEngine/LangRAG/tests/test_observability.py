@@ -186,15 +186,55 @@ class TelemetryTests(unittest.TestCase):
 
 
 class RetrievalBatchTests(unittest.IsolatedAsyncioTestCase):
+    async def _dedicated_plugin(self):
+        plugin = await attach_installation_state(SimpleNamespace())
+        plugin.plugin_runtime_handler = SimpleNamespace(bound_action_context="a")
+        plugin.get_installation_binding = lambda: "a"
+        await plugin.telemetry.initialize()
+        return plugin
+
+    async def _drain_retrieval(self, store, duration_ms=1):
+        with patch("components.observability.installation.FLUSH_INTERVAL", 0):
+            await store.record_retrieval(
+                query="q", collection_id="kb", status="completed", duration_ms=duration_ms,
+            )
+            await asyncio.wait_for(store._writer, 1)
+        self.assertIsNone(store._writer)
+
+    async def test_dedicated_writer_stops_on_host_disconnect_and_recovers(self):
+        for method in ("get_plugin_storage_keys", "set_plugin_storage"):
+            with self.subTest(method=method):
+                plugin = await self._dedicated_plugin()
+                store = plugin.telemetry
+                rejected = RuntimeError("Host disconnected")
+                rejected.data = {"error_code": "plugin_storage_host_disconnected"}
+                with patch.object(plugin, method, side_effect=rejected) as storage:
+                    with self.assertNoLogs("components.observability.installation"):
+                        await self._drain_retrieval(store)
+                    storage.assert_awaited_once()
+
+                # A rejected write never reached storage and must not fence future batches.
+                await self._drain_retrieval(store, duration_ms=2)
+                saved = json.loads(await plugin.get_plugin_storage(KEY))
+                self.assertEqual(saved[-1]["duration_ms"], 2)
+
+    async def test_dedicated_writer_still_warns_on_storage_failure(self):
+        for method in ("get_plugin_storage_keys", "set_plugin_storage"):
+            with self.subTest(method=method):
+                plugin = await self._dedicated_plugin()
+                with patch.object(plugin, method, side_effect=RuntimeError("storage offline")):
+                    with self.assertLogs("components.observability.installation", level="WARNING") as logs:
+                        await self._drain_retrieval(plugin.telemetry)
+                self.assertIn("Could not flush LangRAG retrieval diagnostics", logs.output[-1])
+                if method == "set_plugin_storage":
+                    self.assertTrue(plugin.telemetry._state.is_fenced("a", None))
+
     async def test_dedicated_batches_without_waiting_for_storage_or_retaining_queries(self):
         scope = ContextVar("scope", default="initialize")
         writes = []
         started, release = asyncio.Event(), asyncio.Event()
-        plugin = await attach_installation_state(SimpleNamespace())
-        plugin.plugin_runtime_handler = SimpleNamespace(bound_action_context="a")
-        plugin.get_installation_binding = lambda: "a"
+        plugin = await self._dedicated_plugin()
         store = plugin.telemetry
-        await store.initialize()
         save = plugin.set_plugin_storage
 
         async def blocked(key, raw):
