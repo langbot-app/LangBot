@@ -9,6 +9,7 @@ from unittest.mock import Mock
 
 import httpx
 import pytest
+from cryptography.hazmat.primitives.asymmetric import ed25519
 from quart import Quart, request
 
 import langbot.pkg.core.app  # noqa: F401 -- initialize legacy platform registration
@@ -87,7 +88,18 @@ async def receive_message(monkeypatch, adapter_class, transport, event_type, pay
             async def callback():
                 return await adapter.handle_unified_webhook('fixture-bot', '', request)
 
-            response = await app.test_client().post('/qq', json={'op': 0, 't': event_type, 'd': payload})
+            body = json.dumps({'op': 0, 't': event_type, 'd': payload}).encode()
+            seed = ('fixture-secret' * 3)[:32].encode()
+            signature = ed25519.Ed25519PrivateKey.from_private_bytes(seed).sign(b'1725442341' + body).hex()
+            response = await app.test_client().post(
+                '/qq',
+                data=body,
+                headers={
+                    'Content-Type': 'application/json',
+                    'X-Signature-Ed25519': signature,
+                    'X-Signature-Timestamp': '1725442341',
+                },
+            )
             assert response.status_code == 200
             await asyncio.gather(*adapter.bot.webhook_tasks.pending)
     finally:

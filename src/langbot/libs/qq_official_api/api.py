@@ -11,6 +11,7 @@ from .qqofficialevent import QQOfficialEvent
 import json
 import traceback
 from contextlib import asynccontextmanager
+from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric import ed25519
 from langbot.pkg.utils import httpclient
 
@@ -279,8 +280,17 @@ class QQOfficialClient:
                 validation_data = payload.get('d')
                 if not validation_data:
                     return {'error': "missing 'd' field"}, 400
+                # QQ does not sign op 13, so restrict its fields to keep the challenge from signing a forged event body.
+                if not re.fullmatch(r'[0-9]+', str(validation_data.get('event_ts', ''))) or not re.fullmatch(
+                    r'[0-9A-Za-z_-]+', str(validation_data.get('plain_token', ''))
+                ):
+                    return {'error': 'invalid validation payload'}, 400
                 response = await self.verify(validation_data)
                 return response, 200
+
+            if not await self._verify_callback_signature(req.headers, body):
+                await self.logger.warning('Rejected QQ callback with missing or invalid signature')
+                return {'error': 'invalid signature'}, 401
 
             if payload.get('op') == 0:
                 # INTERACTION_CREATE (button click) skips ``get_message`` —
@@ -936,6 +946,20 @@ class QQOfficialClient:
         target_size = max(int(target_size), 1)
         repeats = (target_size + len(bot_secret) - 1) // len(bot_secret)
         return (bot_secret * repeats)[:target_size].encode('utf-8')
+
+    async def _verify_callback_signature(self, headers, body: bytes) -> bool:
+        """Verify X-Signature-Ed25519 over timestamp + raw body, as documented by the QQ open platform."""
+        signature = headers.get('X-Signature-Ed25519', '')
+        timestamp = headers.get('X-Signature-Timestamp', '')
+        if not signature or not timestamp or not self.secret:
+            return False
+        try:
+            seed = await self.repeat_seed(self.secret)
+            public_key = ed25519.Ed25519PrivateKey.from_private_bytes(seed).public_key()
+            public_key.verify(bytes.fromhex(signature), timestamp.encode() + body)
+        except (ValueError, InvalidSignature):
+            return False
+        return True
 
     async def verify(self, validation_payload: dict):
         seed = await self.repeat_seed(self.secret)
