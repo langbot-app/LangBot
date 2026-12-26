@@ -470,6 +470,7 @@ class LangBotContextHooks(AgentLoopHooks):
         self.fallback_context = fallback_context
         self._usage_anchor: ContextUsageAnchor | None = None
         self._has_tool_media = False
+        self._tool_chain_batches = 0
         self._protected_tool_batches = 0
         self._content_policy_retries = 0
 
@@ -530,14 +531,19 @@ class LangBotContextHooks(AgentLoopHooks):
 
     async def _with_steering(self, messages: list[Message], result: ModelTurnResult, tool_count: int) -> list[Message]:
         follow_up = await self.steering_puller.pull_messages() if self.steering_puller else []
-        # Steering can separate two batches of the same request. Count batches
-        # once at execution, never when preparing or retrying a model call.
+        # A text-only batch can separate steering from the first media result.
+        # Keep counting the chain even while its earlier text may be compacted.
+        if tool_count:
+            self._tool_chain_batches += 1
+        elif not self._has_tool_media:
+            self._tool_chain_batches = 0
         if self._has_tool_media:
-            if tool_count:
-                self._protected_tool_batches += 1
+            # History compaction keeps a suffix. Protect the surviving batches
+            # of this chain, never tools from an earlier request.
+            retained = sum(1 for message in messages if message.role == "assistant" and message.tool_calls)
+            self._protected_tool_batches = min(self._tool_chain_batches, retained)
         else:
-            # Steering alone expires once consumed. Model-only media stays
-            # attached for the rest of the loop, even after a text reply.
+            # Steering alone expires once consumed.
             self._protected_tool_batches = 1 if tool_count and follow_up else 0
         self._usage_anchor = self._usage_anchor_from_result(result, len(messages) - tool_count)
         return messages + follow_up if follow_up else messages

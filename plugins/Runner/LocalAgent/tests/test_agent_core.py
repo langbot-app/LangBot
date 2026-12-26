@@ -178,27 +178,23 @@ async def test_multimodal_tool_batch_stays_with_its_request_during_compaction(st
     assert payload not in json.dumps([m.model_dump() for m in loop.messages])
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("streaming", [False, True])
-@pytest.mark.parametrize(
-    "window, overflow, media_batch, fits",
-    [
-        (15, False, 1, False),
-        (17, False, 1, True),
-        (21, True, 1, False),
-        (23, True, 1, True),
-        (15, False, 2, False),
-        (17, False, 2, True),
-        (5, False, None, True),
-    ],
-)
-async def test_steering_between_tool_batches_keeps_the_media_source(streaming, window, overflow, media_batch, fits):
+async def _run_steered_batches(
+    streaming,
+    window,
+    overflow,
+    media_batch,
+    *,
+    instruction="inspect picture and save once",
+    follow_up="check the date too",
+    save_tokens=1,
+):
     payload = "data:image/png;base64,aW1hZ2U="
     requests = []
 
     class Counter:
         async def count(self, messages):
-            return sum(10 if isinstance(m.content, list) else 1 for m in messages)
+            costs = {"saved": save_tokens}
+            return sum(10 if isinstance(m.content, list) else costs.get(m.content, 1) for m in messages)
 
     def call(key, name):
         return ToolCall(id=key, type="function", function=FunctionCall(name=name, arguments="{}"))
@@ -206,13 +202,18 @@ async def test_steering_between_tool_batches_keeps_the_media_source(streaming, w
     save_call = call("a", "save_note")
     read_call = call("b", "read_input_attachment_content")
     date_call = call("c", "get_date")
-    batches = [[save_call], [read_call, date_call]] if media_batch == 2 else [[save_call, read_call], [date_call]]
+    if media_batch == 3:
+        batches = [[save_call], [date_call], [read_call]]
+    elif media_batch == 2:
+        batches = [[save_call], [read_call, date_call]]
+    else:
+        batches = [[save_call, read_call], [date_call]]
 
     async def invoke(*, messages, **kwargs):
         requests.append(messages)
-        if len(requests) <= 2:
+        if len(requests) <= len(batches):
             return Message(role="assistant", content="", tool_calls=batches[len(requests) - 1])
-        if overflow and len(requests) == 3:
+        if overflow and len(requests) == len(batches) + 1:
             raise ModelCallError("context length exceeded", code="context_overflow")
         return Message(role="assistant", content="OK")
 
@@ -230,7 +231,7 @@ async def test_steering_between_tool_batches_keeps_the_media_source(streaming, w
             {"type": "text", "text": "inspection"},
             {"type": "image_base64", "image_base64": payload},
         ]
-    steering = [{"items": [{"input": {"text": "check the date too"}}]}, {"items": []}, {"items": []}]
+    steering = [{"items": [{"input": {"text": follow_up}}]}] + [{"items": []}] * len(batches)
     if media_batch is None:
         steering[1] = {"items": [{"input": {"text": "answer briefly"}}]}
     api = SimpleNamespace(
@@ -250,21 +251,58 @@ async def test_steering_between_tool_batches_keeps_the_media_source(streaming, w
             Message(role="user", content="old"),
             Message(role="assistant", content="", tool_calls=[call("old", "get_date")]),
             Message(role="tool", tool_call_id="old", content="Thursday"),
-            Message(role="user", content="inspect picture and save once"),
+            Message(role="user", content=instruction),
         ],
         tools=[],
         streaming=streaming,
-        max_tool_iterations=2,
+        max_tool_iterations=len(batches),
         hooks=LangBotContextHooks(ContextCompactor(budget, token_counter=Counter()), LangBotSteeringPuller(api)),
     )
 
     events = await _collect_events(loop)
 
     assert api.call_tool.await_count == 3
-    assert events[-1].type == (AgentLoopEventType.AGENT_END if fits else AgentLoopEventType.RUN_FAILED)
-    assert len(requests) == 2 + int(overflow) + int(fits)
+    return events[-1], requests
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize(
+    "window, overflow, media_batch, fits",
+    [
+        (15, False, 1, False),
+        (17, False, 1, True),
+        (21, True, 1, False),
+        (23, True, 1, True),
+        (15, False, 2, False),
+        (17, False, 2, True),
+        (15, False, 3, False),
+        (16, False, 3, False),
+        (17, False, 3, False),
+        (18, False, 3, True),
+        (23, True, 3, False),
+        (24, True, 3, True),
+        (5, False, None, True),
+    ],
+)
+async def test_steering_between_tool_batches_keeps_the_media_source(streaming, window, overflow, media_batch, fits):
+    end, requests = await _run_steered_batches(streaming, window, overflow, media_batch)
+    assert end.type == (AgentLoopEventType.AGENT_END if fits else AgentLoopEventType.RUN_FAILED)
+    assert len(requests) == (3 if media_batch == 3 else 2) + int(overflow) + int(fits)
+    if media_batch == 3:
+        # The plain-text date lookup still has the first batch before reading the image.
+        user, _, saved, steering, _, date = requests[2][-6:]
+        assert user.content == "inspect picture and save once"
+        assert saved.content == "saved"
+        assert steering.content == "check the date too"
+        assert date.content == "Friday"
     if not fits:
-        assert ("context length exceeded" if overflow else "cannot fit all current tool results") in events[-1].error
+        if overflow:
+            assert "context length exceeded" in end.error
+        elif media_batch == 3 and window == 17:
+            assert "cannot fit the complete tool follow-up" in end.error
+        else:
+            assert "cannot fit all current tool results" in end.error
     elif media_batch is None:
         # With no persistent media the first batch can become history.
         steering, second, date, latest = requests[-1][-4:]
@@ -273,7 +311,10 @@ async def test_steering_between_tool_batches_keeps_the_media_source(streaming, w
         assert [c.id for c in second.tool_calls] == ["c"]
         assert (date.tool_call_id, date.content) == ("c", "Friday")
     else:
-        if media_batch == 1:
+        if media_batch == 3:
+            user, first, save, steering, second, date, third, read, media = requests[-1]
+            assert [c.id for c in third.tool_calls] == ["b"]
+        elif media_batch == 1:
             user, first, save, read, steering, second, date, media = requests[-1]
         else:
             user, first, save, steering, second, read, date, media = requests[-1]
@@ -282,9 +323,31 @@ async def test_steering_between_tool_batches_keeps_the_media_source(streaming, w
         assert (save.tool_call_id, save.content) == ("a", "saved")
         assert read.tool_call_id == "b" and "inspection" in read.content
         assert steering.content == "check the date too"
-        assert [c.id for c in second.tool_calls] == (["c"] if media_batch == 1 else ["b", "c"])
+        assert [c.id for c in second.tool_calls] == (["b", "c"] if media_batch == 2 else ["c"])
         assert (date.tool_call_id, date.content) == ("c", "Friday")
-        assert media.content[0].image_base64 == payload
+        assert media.content[0].image_base64 == "data:image/png;base64,aW1hZ2U="
+
+
+@pytest.mark.asyncio
+async def test_first_media_after_text_compaction_only_protects_retained_batches():
+    # The large text receipt fits with the steering input, but the date lookup
+    # evicts the save batch before the first attachment is requested.
+    end, requests = await _run_steered_batches(
+        streaming=False,
+        window=15,
+        overflow=False,
+        media_batch=3,
+        instruction="save once",
+        follow_up="check the date and inspect the picture",
+        save_tokens=12,
+    )
+    assert end.type == AgentLoopEventType.AGENT_END
+    assert len(requests) == 4
+    assert requests[1][-2].content == "saved"
+    assert [m.content for m in requests[2]] == ["check the date and inspect the picture", "", "Friday"]
+    assert requests[3][:3] == requests[2]
+    assert requests[3][-2].tool_call_id == "b"
+    assert requests[3][-1].content[0].image_base64 == "data:image/png;base64,aW1hZ2U="
 
 
 @pytest.mark.asyncio
