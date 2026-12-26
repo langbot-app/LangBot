@@ -305,6 +305,50 @@ def test_tool_call_request_generates_uuid_ids_for_raw_calls_without_id():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("content", ["", [ContentElement.from_text("Checking")]])
+async def test_non_streaming_tool_results_keep_their_call_ids(content):
+    reply = Message(
+        role="assistant",
+        content=content,
+        tool_calls=[
+            ToolCall(id=call_id, type="function", function=FunctionCall(name=name, arguments="{}"))
+            for call_id, name in [("", "alpha"), ("known", "beta"), ("", "gamma")]
+        ],
+    )
+    api = SimpleNamespace(
+        invoke_llm_with_usage=AsyncMock(side_effect=[reply, Message(role="assistant", content="Done")]),
+        call_tool=AsyncMock(side_effect=lambda tool_name, parameters: f"{tool_name}-result"),
+    )
+    loop = AgentLoop(
+        model_adapter=LangBotModelAdapter(api),
+        tool_executor=LangBotToolExecutor(api, {"alpha", "beta", "gamma"}),
+        model_ids=["model-1"],
+        messages=[Message(role="user", content="Check all three")],
+        tools=[],
+        streaming=False,
+        max_tool_iterations=2,
+        hooks=LangBotContextHooks(
+            ContextCompactor(ContextBudget(window_tokens=4096), token_counter=_ZeroTokenCounter())
+        ),
+    )
+
+    events = await _collect_events(loop)
+
+    assert events[-1].type == AgentLoopEventType.AGENT_END
+    assert api.call_tool.await_count == 3
+    follow_up = api.invoke_llm_with_usage.await_args_list[1].kwargs["messages"]
+    calls = next(message.tool_calls for message in follow_up if message.tool_calls)
+    assert [call.function.name for call in calls] == ["alpha", "beta", "gamma"]
+    assert calls[1].id == "known"
+    assert all(call.id for call in calls) and len({call.id for call in calls}) == 3
+    assert [(m.tool_call_id, m.content) for m in follow_up if m.role == "tool"] == [
+        (calls[0].id, "alpha-result"),
+        ("known", "beta-result"),
+        (calls[2].id, "gamma-result"),
+    ]
+
+
+@pytest.mark.asyncio
 async def test_streaming_loop_emits_turn_message_and_tool_events():
     """The core loop exposes a Pi-style lifecycle independent from RunnerResult."""
 

@@ -57,7 +57,7 @@ class ToolCallRequest:
     def from_raw(cls, raw: typing.Any) -> "ToolCallRequest":
         if isinstance(raw, ToolCall):
             return cls(
-                id=raw.id,
+                id=raw.id or _new_tool_call_id(),
                 type=raw.type,
                 name=raw.function.name if raw.function else "",
                 arguments=raw.function.arguments if raw.function else "",
