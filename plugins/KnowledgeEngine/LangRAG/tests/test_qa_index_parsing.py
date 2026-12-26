@@ -97,3 +97,34 @@ class QAIndexIngestionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([row['answer'] for row in metadata], [pair['a'] for pair in PAIRS])
         self.assertEqual([row['text'] for row in metadata], [pair['a'] for pair in PAIRS])
         self.assertTrue(all(row['source_chunk'] == source for row in metadata))
+
+    async def test_unrelated_array_and_multiple_questions_preserve_sources(self):
+        install_stubs()
+        from components.knowledge_engine.strategies.qa import QAStrategy
+
+        chunks = ['abcd', 'efgh']
+        replies = [
+            SimpleNamespace(content='References: [17,21]\n' + json.dumps([
+                {'q': f'first {text}?', 'a': text[0]},
+                {'q': f'last {text}?', 'a': text[-1]},
+            ]))
+            for text in chunks
+        ]
+        plugin = SimpleNamespace(invoke_llm=AsyncMock(side_effect=replies))
+        batches = [
+            batch
+            async for batch in QAStrategy().build_chunks_and_metadata(
+                ''.join(chunks), 'doc', 'notes.txt',
+                {'qa_llm_model_uuid': 'stub', 'chunk_size': 4, 'overlap': 0, 'questions_per_chunk': 2},
+                plugin,
+            )
+        ]
+        self.assertEqual(len(batches), 2, 'unrelated JSON array hid the QA pairs')
+        for index, (questions, ids, rows) in enumerate(batches):
+            text = chunks[index]
+            self.assertEqual(questions, [f'first {text}?', f'last {text}?'])
+            self.assertEqual([row['chunk_index'] for row in rows], [index, index], 'wrong source chunk')
+            self.assertEqual([row['qa_index'] for row in rows], [0, 1])
+            self.assertEqual([row['text'] for row in rows], [text[0], text[-1]])
+            self.assertEqual([row['source_chunk'] for row in rows], [text, text])
+        self.assertEqual(len({key for _, ids, _ in batches for key in ids}), 4)
