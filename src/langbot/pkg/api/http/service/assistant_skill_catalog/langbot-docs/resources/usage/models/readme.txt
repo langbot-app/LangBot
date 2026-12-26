@@ -20,6 +20,21 @@ For model capabilities, enable the ones the underlying model actually supports:
 **Tool Use must be enabled on the model whenever you want to use tools from MCP servers, sandbox built-ins (`exec`/`read`/`write`/`edit`/`glob`/`grep`), or Skills.** Without it, even if the Chat binds those extensions, the Agent won't call any tools.
 The underlying model has to actually support function calling for this checkbox to take effect — check the model provider's docs if unsure.
 
+### Nebius Token Factory
+Select **Nebius Token Factory** as the model provider. The preset uses the
+OpenAI-compatible endpoint `https://api.tokenfactory.nebius.com/v1`; enter your
+own Token Factory API key in the provider form. See the
+Token Factory quickstart (https://docs.tokenfactory.nebius.com/quickstart) for
+account and key setup.
+Use **Scan models** or copy an exact model ID from your Token Factory account.
+Choose a chat model for a Chat and an embedding model for a knowledge base;
+these are separate model configurations. Enable **Tool Use** or **Vision** only
+when the selected model supports that capability. Catalog visibility alone does
+not guarantee that a model is currently available to your account.
+The base URL remains editable for an endpoint assigned to your deployment.
+Enter the API root ending in `/v1`, without `/chat/completions` or `/embeddings`.
+Do not put API keys in shared configuration files or screenshots.
+
 ### Embedding Model
 Embedding models are used to compute vector representations of messages. If you need to use knowledge bases, please configure this model.
 Enter these four parameters: `Model Name`, `Model Provider`, `Request URL`, and `API Key`, then submit. After that, please configure the knowledge base to use this model.

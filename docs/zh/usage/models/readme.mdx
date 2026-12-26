@@ -57,6 +57,22 @@ LangBot Models 是 LangBot 官方提供的模型服务。当您使用 LangBot Sp
 模型本身需要支持 function calling 才能勾选。不确定时请查阅模型供应商的文档。
 </Note>
 
+### Nebius Token Factory
+
+在模型供应商中选择 **Nebius Token Factory**。此预设使用兼容 OpenAI 的端点
+`https://api.tokenfactory.nebius.com/v1`；请在供应商表单中填写您自己的 Token Factory API Key。
+账号与密钥的配置步骤请参阅
+[Token Factory 快速入门](https://docs.tokenfactory.nebius.com/quickstart)。
+
+使用 **扫描模型** 或从您的 Token Factory 账号中复制完整的模型 ID。
+为对话选择聊天模型，为知识库选择嵌入模型；二者需要分别配置。
+只有所选模型支持对应功能时，才启用 **工具调用** 或 **视觉**。
+模型出现在列表中不代表您的账号当前一定可以使用它。
+
+基础 URL 可修改为分配给您部署的端点。填写以 `/v1` 结尾的 API 根地址，
+不要附加 `/chat/completions` 或 `/embeddings`。
+不要将 API Key 放入共享配置文件或截图中。
+
 ### 嵌入模型 (Embedding Model)
 
 嵌入模型将被用于计算消息的向量，若您需要使用知识库，请配置此模型。
