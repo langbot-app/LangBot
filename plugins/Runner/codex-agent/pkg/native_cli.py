@@ -14,6 +14,7 @@ import os
 import re
 import shlex
 import shutil
+import sys
 import tomllib
 import typing
 import uuid
@@ -321,11 +322,27 @@ def _per_run_home_name(home_key: str) -> str:
     return f"{_safe_home_name(home_key)}-{uuid.uuid4().hex[:12]}"
 
 
+def _user_home() -> Path:
+    try:
+        return Path.home()
+    except RuntimeError:
+        if sys.platform != "win32":
+            raise
+    # Plugin Runtimes up to SDK 0.7.38 start Windows workers without USERPROFILE,
+    # so ask Windows for the profile folder, as the Codex CLI itself does.
+    import ctypes
+
+    buffer = ctypes.create_unicode_buffer(260)
+    if ctypes.windll.shell32.SHGetFolderPathW(None, 0x28, None, 0, buffer) != 0 or not buffer.value:  # CSIDL_PROFILE
+        raise RuntimeError("Could not determine the Windows user folder. Set CODEX_HOME in the Runner's env-json.")
+    return Path(buffer.value)
+
+
 def _shared_codex_home(env: dict[str, str]) -> Path:
     configured = env.get("CODEX_HOME") or os.environ.get("CODEX_HOME")
     if configured:
         return Path(configured).expanduser()
-    return Path.home() / ".codex"
+    return _user_home() / ".codex"
 
 
 def _pending_session_tool_calls(shared_home: Path, session_id: str) -> set[str]:
@@ -1776,7 +1793,7 @@ def serialize_codex_session(function):
     @functools.wraps(function)
     async def wrapped(*args, **kwargs):
         env = kwargs.get("env") or {}
-        home = Path(env.get("CODEX_HOME") or os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+        home = Path(env.get("CODEX_HOME") or os.environ.get("CODEX_HOME") or _user_home() / ".codex")
         # Per-run homes link to the installation's common sessions directory.
         async with session_guard(str((home / "sessions").resolve()), kwargs.get("resume_session_id") or ""):
             async with contextlib.aclosing(function(*args, **kwargs)) as stream:

@@ -175,6 +175,24 @@ def test_windows_worker_environment_prints_unicode(monkeypatch):
     assert result.stdout.decode("utf-8").strip() == "✗ 😎 中文"
 
 
+def test_windows_worker_environment_keeps_the_user_folders(monkeypatch):
+    user_folders = {
+        "APPDATA": r"C:\Users\alice\AppData\Roaming",
+        "HOMEDRIVE": "C:",
+        "HOMEPATH": r"\Users\alice",
+        "LOCALAPPDATA": r"C:\Users\alice\AppData\Local",
+        "TEMP": r"C:\Users\alice\AppData\Local\Temp",
+        "TMP": r"C:\Users\alice\AppData\Local\Temp",
+        "USERPROFILE": r"C:\Users\alice",
+    }
+    for name, value in user_folders.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("LANGBOT_TEST_SECRET", "must not leak")
+    env = PluginWorkerLauncher(platform="win32")._windows_worker_environment()
+    assert user_folders.items() <= env.items()
+    assert "LANGBOT_TEST_SECRET" not in env
+
+
 async def test_websocket_worker_stdout_uses_stderr(capfd, tmp_path):
     controller = PluginWorkerProcessController(
         command=sys.executable,

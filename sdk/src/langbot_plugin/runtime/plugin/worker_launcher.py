@@ -81,12 +81,25 @@ _DEPENDENCY_INSTALL_LOG_TAIL_BYTES = 64 * 1024
 _DEPENDENCY_INSTALL_SUMMARY_LINES = 3
 _DEPENDENCY_INSTALL_SUMMARY_CHARS = 600
 _URL_USERINFO_PATTERN = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s@]+@")
+# Workers on other systems start through the MCP stdio client, which passes the
+# user's home on. Windows workers do not, so keep the same user variables here;
+# without them Path.home() raises and tempfile falls back to the plugin folder.
 _WINDOWS_WORKER_ENV_ALLOWLIST = frozenset(
     {
+        "APPDATA",
         "COMSPEC",
+        "HOMEDRIVE",
+        "HOMEPATH",
+        "LOCALAPPDATA",
         "PATH",
         "PATHEXT",
+        "PROCESSOR_ARCHITECTURE",
+        "SYSTEMDRIVE",
         "SYSTEMROOT",
+        "TEMP",
+        "TMP",
+        "USERNAME",
+        "USERPROFILE",
         "WINDIR",
     }
 )
