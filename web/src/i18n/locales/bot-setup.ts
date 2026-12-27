@@ -73,4 +73,13 @@ export default {
     incompatible:
       'O processador foi criado, mas não é compatível com este evento. Escolha um processador compatível.',
   },
+  'ko-KR': {
+    warning:
+      '활성화된 라우팅이 없습니다. 규칙을 추가하고 이벤트를 처리할 프로세서를 선택하세요.',
+    create: '새 프로세서 만들기',
+    createDescription:
+      '프로세서를 만들고 이 규칙에 선택합니다. 변경 사항을 적용하려면 봇을 저장하세요.',
+    incompatible:
+      '프로세서를 만들었지만 이 이벤트를 지원하지 않습니다. 호환되는 프로세서를 선택하세요.',
+  },
 };

@@ -135,6 +135,23 @@
       poweredBy:
         'Desenvolvido com <a href="https://langbot.app" target="_blank" rel="noopener noreferrer">LangBot</a>',
     },
+    ko_KR: {
+      welcomeMessage: "메시지를 보내 대화를 시작하세요",
+      inputPlaceholder: "메시지를 입력하세요...",
+      openChat: "채팅 열기",
+      resetConversation: "대화 초기화",
+      minimize: "최소화",
+      uploadFile: "파일 업로드",
+      send: "보내기",
+      failedToConnect: "연결하지 못했습니다",
+      imageTooLarge: "이미지는 5MB 미만이어야 합니다",
+      onlyImages: "이미지 파일만 지원합니다",
+      botVerificationFailed: "봇 확인에 실패했습니다",
+      botVerificationNetworkError: "봇 확인 중 네트워크 오류가 발생했습니다",
+      botVerificationError: "봇 확인 중 오류가 발생했습니다",
+      poweredBy:
+        '<a href="https://langbot.app" target="_blank" rel="noopener noreferrer">LangBot</a> 제공',
+    },
     th_TH: {
       welcomeMessage: "ส่งข้อความเพื่อเริ่มการสนทนา",
       inputPlaceholder: "พิมพ์ข้อความ...",

@@ -26,6 +26,8 @@ test('browser codes map to the bundled locale the UI renders', () => {
     en: 'en-US',
     'es-MX': 'es-ES',
     'pt-PT': 'pt-BR',
+    ko: 'ko-KR',
+    'ko-KR': 'ko-KR',
     ru: 'ru-RU',
     th: 'th-TH',
     'vi-VN': 'vi-VN',

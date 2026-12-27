@@ -12,6 +12,7 @@ import viVN from './locales/vi-VN';
 import esES from './locales/es-ES';
 import ruRU from './locales/ru-RU';
 import ptBR from './locales/pt-BR';
+import koKR from './locales/ko-KR';
 import { toSupportedLanguage } from './supported-language';
 
 i18n
@@ -45,6 +46,9 @@ i18n
       },
       'pt-BR': {
         translation: { ...ptBR, botSetup: botSetup['pt-BR'] },
+      },
+      'ko-KR': {
+        translation: { ...koKR, botSetup: botSetup['ko-KR'] },
       },
     },
     fallbackLng: 'zh-Hans',

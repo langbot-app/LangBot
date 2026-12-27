@@ -36,8 +36,13 @@ def test_i18n_string_to_dict_omits_missing_locales():
 
 
 def test_i18n_string_keeps_russian_and_brazilian_portuguese():
-    text = I18nString(en_US="Hello", ru_RU="Привет", pt_BR="Olá")
-    assert text.to_dict() == {"en_US": "Hello", "ru_RU": "Привет", "pt_BR": "Olá"}
+    text = I18nString(en_US="Hello", ru_RU="Привет", pt_BR="Olá", ko_KR="안녕하세요")
+    assert text.to_dict() == {
+        "en_US": "Hello",
+        "ru_RU": "Привет",
+        "pt_BR": "Olá",
+        "ko_KR": "안녕하세요",
+    }
 
 
 def test_metadata_fills_optional_description_and_icon_defaults():

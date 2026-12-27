@@ -805,6 +805,7 @@ async function handleBackendApi(route: Route, state: LangBotApiMockState) {
         'th_TH',
         'vi_VN',
         'pt_BR',
+        'ko_KR',
       ],
     });
   }

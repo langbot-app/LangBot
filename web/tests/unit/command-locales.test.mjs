@@ -13,6 +13,7 @@ test('command configuration and platform registration catalogs have matching key
     'es-ES',
     'ru-RU',
     'pt-BR',
+    'ko-KR',
     'th-TH',
     'vi-VN',
   ]) {

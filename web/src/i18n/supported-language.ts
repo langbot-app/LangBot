@@ -8,6 +8,7 @@ export const SUPPORTED_LANGUAGES = [
   'es-ES',
   'ru-RU',
   'pt-BR',
+  'ko-KR',
 ] as const;
 
 /**
@@ -31,6 +32,7 @@ export function toSupportedLanguage(code: string | undefined | null): string {
     ['es', 'es-ES'],
     ['ru', 'ru-RU'],
     ['pt', 'pt-BR'],
+    ['ko', 'ko-KR'],
   ];
   for (const [prefix, lng] of prefixes) {
     if (lower === prefix || lower.startsWith(`${prefix}-`)) return lng;
