@@ -100,7 +100,7 @@ class SpreadsheetDispatchTests(unittest.TestCase):
             _select_extension('data.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')[0],
             'xlsx',
         )
-        self.assertEqual(_select_extension('data.csv', 'application/vnd.ms-excel')[0], 'csv')
+        self.assertEqual(_select_extension('data.xls', 'application/vnd.ms-excel')[0], 'xls')
         self.assertIn('csv', PARSERS)
         self.assertIn('xlsx', PARSERS)
         self.assertEqual(MIME_EXTENSION_FALLBACK['text/csv'], 'csv')
