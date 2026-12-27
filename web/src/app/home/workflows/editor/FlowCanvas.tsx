@@ -65,7 +65,11 @@ import {
   type DataLink,
 } from '../lib/ports';
 import { fitCondition } from '../lib/types';
-import { CanvasContext, RoutesContext, type StepPreset } from './CanvasContext';
+import {
+  CanvasProvider,
+  RoutesContext,
+  type StepPreset,
+} from './CanvasContext';
 import { useEditor } from './EditorContext';
 import { DataEdge, SequenceEdge } from './FlowEdges';
 import FlowNode from './FlowNode';
@@ -479,7 +483,6 @@ function Canvas() {
     () => ({
       links,
       focused,
-      showAll,
       addAt: (slot: Slot, type: WorkflowStepType, preset?: StepPreset) =>
         addAt(slot, type, undefined, preset),
       removeEdge: (slot: Slot) =>
@@ -487,20 +490,9 @@ function Canvas() {
       removeLink,
       colorOf: (id: string) => colors.get(id) ?? '#8b5cf6',
       netColor: (net: string) => netColor.get(net),
-      traced,
       trace: setTracedPort,
     }),
-    [
-      links,
-      focused,
-      showAll,
-      addAt,
-      setGraph,
-      removeLink,
-      colors,
-      netColor,
-      traced,
-    ],
+    [links, focused, addAt, setGraph, removeLink, colors, netColor],
   );
 
   const isFlow = (handle?: string | null) =>
@@ -765,7 +757,7 @@ function Canvas() {
   };
 
   return (
-    <CanvasContext.Provider value={context}>
+    <CanvasProvider value={context} traced={traced} showAll={showAll}>
       <RoutesContext.Provider value={routes}>
         <div className="flex h-full min-h-0 flex-col">
           <div
@@ -1090,7 +1082,7 @@ function Canvas() {
           </div>
         </div>
       </RoutesContext.Provider>
-    </CanvasContext.Provider>
+    </CanvasProvider>
   );
 }
 
