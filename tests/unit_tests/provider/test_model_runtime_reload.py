@@ -343,6 +343,8 @@ async def test_catalog_retries_failed_workspace_query_without_losing_snapshot(cl
     db.llm_models['ws-a'] = [replacement]
     mgr.ap.model_mgr = mgr
     mgr.ap.workspace_service.list_active_execution_bindings.return_value = [_binding('ws-a')]
+    mgr.ap.workspace_service.list_active_execution_workspace_uuids = AsyncMock(return_value=['ws-a'])
+    mgr.ap.workspace_service.get_execution_binding = AsyncMock(return_value=_binding('ws-a'))
     snapshot = SimpleNamespace(
         instance_uuid=INSTANCE,
         base_url='https://example.com',

@@ -97,6 +97,25 @@ async def test_audio_catalog_create_update_delete_and_voice(tmp_path, category, 
         await engine.dispose()
 
 
+class _WorkspaceService:
+    """Active Workspaces, counting the tenant validations each caller pays for."""
+
+    def __init__(self, bindings) -> None:
+        self.bindings = bindings
+        self.validated: list[str] = []
+
+    async def list_active_execution_bindings(self):
+        self.validated.extend(binding.workspace_uuid for binding in self.bindings)
+        return list(self.bindings)
+
+    async def list_active_execution_workspace_uuids(self) -> list[str]:
+        return [binding.workspace_uuid for binding in self.bindings]
+
+    async def get_execution_binding(self, workspace_uuid: str):
+        self.validated.append(workspace_uuid)
+        return next(binding for binding in self.bindings if binding.workspace_uuid == workspace_uuid)
+
+
 class _CatalogProvider:
     def __init__(self, snapshot: CloudModelCatalogSnapshot) -> None:
         self.snapshot = snapshot
@@ -544,7 +563,7 @@ async def test_incremental_sync_only_reconciles_workspaces_whose_desired_state_c
         SimpleNamespace(workspace_uuid=WORKSPACE_B),
     ]
     app = SimpleNamespace(
-        workspace_service=SimpleNamespace(list_active_execution_bindings=lambda: _async_value(bindings)),
+        workspace_service=_WorkspaceService(bindings),
         model_mgr=SimpleNamespace(refresh_workspace_models=_AsyncCounter()),
         logger=logging.getLogger(__name__),
     )
@@ -645,7 +664,7 @@ async def test_boot_skips_workspaces_whose_persisted_catalog_marker_matches(tmp_
     ]
     app = SimpleNamespace(
         persistence_mgr=manager,
-        workspace_service=SimpleNamespace(list_active_execution_bindings=lambda: _async_value(bindings)),
+        workspace_service=_WorkspaceService(bindings),
         model_mgr=SimpleNamespace(refresh_workspace_models=_AsyncCounter()),
         logger=logging.getLogger(__name__),
     )
@@ -712,7 +731,7 @@ async def test_runtime_retry_only_refreshes_failed_workspace(caplog):
         return {'created': 0, 'updated': 1, 'deleted': 0}
 
     app = SimpleNamespace(
-        workspace_service=SimpleNamespace(list_active_execution_bindings=lambda: _async_value(bindings)),
+        workspace_service=_WorkspaceService(bindings),
         model_mgr=SimpleNamespace(refresh_workspace_models=refresh),
         logger=logging.getLogger(__name__),
     )
@@ -725,3 +744,100 @@ async def test_runtime_retry_only_refreshes_failed_workspace(caplog):
     assert refreshed == [WORKSPACE_A, WORKSPACE_B, WORKSPACE_A]
     assert 'synthetic-secret' not in caplog.text + str(error.value)
     assert caplog.text.count('Refreshed runtime models for 1 Workspaces in ') == 2
+
+
+async def test_incremental_sync_validates_only_the_workspaces_it_writes() -> None:
+    workspace_service = _WorkspaceService([SimpleNamespace(workspace_uuid=WORKSPACE_A)])
+    app = SimpleNamespace(
+        workspace_service=workspace_service,
+        model_mgr=SimpleNamespace(refresh_workspace_models=_AsyncCounter()),
+        logger=logging.getLogger(__name__),
+    )
+    service = CloudModelCatalogSyncService(app, _CatalogProvider(_snapshot()), INSTANCE_UUID)
+
+    async def sync_workspace(*_args, **_kwargs):
+        return {'created': 1, 'updated': 0, 'deleted': 0}
+
+    service._sync_workspace = sync_workspace  # type: ignore[method-assign]
+    await service.sync_once()
+
+    workspace_service.validated.clear()
+    workspace_service.bindings.append(SimpleNamespace(workspace_uuid=WORKSPACE_B))
+    await service.sync_once(incremental=True)
+
+    assert workspace_service.validated == [WORKSPACE_B]
+
+
+@pytest.mark.parametrize('incremental', [False, True])
+async def test_workspace_created_during_a_long_pass_is_provisioned_before_it_continues(incremental) -> None:
+    created = '00000000-0000-4000-8000-000000000003'
+    workspace_service = _WorkspaceService([SimpleNamespace(workspace_uuid=ws) for ws in (WORKSPACE_A, WORKSPACE_B)])
+    refreshed: list[str] = []
+
+    async def refresh(binding):
+        refreshed.append(binding.workspace_uuid)
+        return True
+
+    app = SimpleNamespace(
+        workspace_service=workspace_service,
+        model_mgr=SimpleNamespace(refresh_workspace_models=refresh),
+        logger=logging.getLogger(__name__),
+    )
+    provider = _CatalogProvider(_snapshot())
+    service = CloudModelCatalogSyncService(app, provider, INSTANCE_UUID)
+    synced: list[str] = []
+
+    async def sync_workspace(workspace_uuid, *_args, **_kwargs):
+        synced.append(workspace_uuid)
+        if workspace_uuid == WORKSPACE_A and created not in synced:
+            # The directory consumer commits a new Workspace and wakes the loop.
+            workspace_service.bindings.append(SimpleNamespace(workspace_uuid=created))
+            payload = provider.snapshot.model_dump()
+            payload['workspaces'] = [*payload['workspaces'], {'workspace_uuid': created, 'api_key': 'key-c'}]
+            provider.snapshot = CloudModelCatalogSnapshot.model_validate(payload)
+            service.request_sync()
+        return {'created': 1, 'updated': 0, 'deleted': 0}
+
+    service._sync_workspace = sync_workspace  # type: ignore[method-assign]
+    await service.sync_once(incremental=incremental)
+
+    assert synced == [WORKSPACE_A, created, WORKSPACE_B]
+    assert sorted(refreshed) == [WORKSPACE_A, WORKSPACE_B, created]
+    # The request may also carry changes to known Workspaces, so a pass follows,
+    # and it does not provision the new Workspace a second time.
+    assert service._sync_requested.is_set()
+    service._sync_requested.clear()
+    synced.clear()
+    await service.sync_once(incremental=True)
+    assert synced == []
+
+
+async def test_failed_provisioning_does_not_abort_the_pass_it_interrupts(caplog) -> None:
+    created = '00000000-0000-4000-8000-000000000003'
+    workspace_service = _WorkspaceService([SimpleNamespace(workspace_uuid=ws) for ws in (WORKSPACE_A, WORKSPACE_B)])
+    app = SimpleNamespace(
+        workspace_service=workspace_service,
+        model_mgr=SimpleNamespace(refresh_workspace_models=_AsyncCounter()),
+        logger=logging.getLogger(__name__),
+    )
+    provider = _CatalogProvider(_snapshot())
+    service = CloudModelCatalogSyncService(app, provider, INSTANCE_UUID)
+    synced: list[str] = []
+
+    async def fail_fetch(_instance_uuid):
+        raise RuntimeError('synthetic-secret')
+
+    async def sync_workspace(workspace_uuid, *_args, **_kwargs):
+        synced.append(workspace_uuid)
+        if workspace_uuid == WORKSPACE_A:
+            workspace_service.bindings.append(SimpleNamespace(workspace_uuid=created))
+            provider.fetch_model_catalog = fail_fetch
+            service.request_sync()
+        return {'created': 0, 'updated': 0, 'deleted': 0}
+
+    service._sync_workspace = sync_workspace  # type: ignore[method-assign]
+    await service.sync_once()
+
+    assert synced == [WORKSPACE_A, WORKSPACE_B]
+    assert service._sync_requested.is_set()
+    assert 'synthetic-secret' not in caplog.text

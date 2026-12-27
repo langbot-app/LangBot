@@ -5,7 +5,7 @@ import contextlib
 import threading
 import uuid
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 import sqlalchemy
@@ -703,3 +703,20 @@ async def test_startup_binding_snapshot_avoids_repeated_discovery():
     service.release_startup_execution_bindings()
     assert await service.list_active_execution_bindings() == [binding]
     assert service._discover_active_execution_bindings.await_count == 2
+
+
+async def test_active_workspace_uuids_are_listed_without_validating_each_tenant():
+    result = Mock()
+    result.scalars.return_value.all.return_value = ['ws-a', 'ws-b']
+    service = WorkspaceService(
+        SimpleNamespace(persistence_mgr=SimpleNamespace(execute_async=AsyncMock(return_value=result))),
+        policy=CloudWorkspacePolicy(),
+        instance_uuid='instance-service-test',
+    )
+    service._require_directory_projection = Mock()
+    service.get_execution_binding = AsyncMock()
+
+    assert await service.list_active_execution_workspace_uuids() == ['ws-a', 'ws-b']
+
+    service._require_directory_projection.assert_called_once()
+    service.get_execution_binding.assert_not_awaited()

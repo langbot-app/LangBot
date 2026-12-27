@@ -1478,10 +1478,10 @@ async def test_directory_does_not_adopt_local_membership_with_different_uuid_for
     assert membership.projection_revision == 0
 
 
-def test_directory_accepts_ten_thousand_workspaces_within_the_default_response_limit():
-    limits = DirectoryProjectionLimits(max_active_workspaces=10_000, max_snapshot_workspaces=10_000)
+def test_directory_accepts_twenty_thousand_workspaces_within_the_default_response_limit():
+    limits = DirectoryProjectionLimits(max_active_workspaces=20_000, max_snapshot_workspaces=20_000)
     with pytest.raises(ValueError):
-        DirectoryProjectionLimits(max_active_workspaces=10_001, max_snapshot_workspaces=10_001)
+        DirectoryProjectionLimits(max_active_workspaces=20_001, max_snapshot_workspaces=20_001)
 
     def workspace(index: int) -> DirectoryWorkspace:
         account_uuid = f'20000000-0000-0000-0000-{index:012d}'
