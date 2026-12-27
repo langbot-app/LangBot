@@ -184,6 +184,66 @@ async def test_completion_after_cancel_does_not_schedule_a_retry():
         await engine.dispose()
 
 
+@pytest.mark.parametrize('source', ['manual', 'retry'])
+async def test_cancelled_claim_does_not_dispatch_an_action(source):
+    engine, repository = await _repository()
+    registry = ExecutorRegistry()
+    calls = []
+    task_lookup_started, release_lookup = asyncio.Event(), asyncio.Event()
+
+    async def execute(context):
+        calls.append(context.run_uuid)
+        return ScheduledExecutionResult.failure(ErrorBucket.TEMPORARY_UNAVAILABLE)
+
+    registry.register('agent', execute)
+    scheduler = SchedulerEngine(repository, clock=FakeClock(dt.datetime(2026, 1, 1)), registry=registry)
+    try:
+        task = await _task(repository, retry_policy_json={'max_attempts': 3, 'backoff_seconds': 60})
+        if source == 'retry':
+            from langbot.pkg.schedule.engine import _RetryEntry
+
+            run = await repository.schedule_retry(
+                WORKSPACE, task.uuid, scheduled_for=scheduler.clock.utc_now(), attempt=2, occurrence_key='test:retry:2'
+            )
+            get_task = repository.get_task
+
+            async def delayed_lookup(*args, **kwargs):
+                task_lookup_started.set()
+                await release_lookup.wait()
+                return await get_task(*args, **kwargs)
+
+            repository.get_task = delayed_lookup
+            worker = asyncio.create_task(scheduler._execute_retry(_RetryEntry(WORKSPACE, task.uuid, run.uuid, run, task)))
+            await asyncio.wait_for(task_lookup_started.wait(), 5)
+        else:
+            run = await repository.trigger_task(WORKSPACE, task.uuid)
+            worker = None
+
+        row = await repository.cancel_run(WORKSPACE, task.uuid, run.uuid)
+        assert row is not None and row.status == 'cancelled'
+        assert scheduler.cancel_run(run.uuid) is False
+        if worker is None:
+            result = await scheduler.execute_run(run, task)
+        else:
+            release_lookup.set()
+            result = await asyncio.wait_for(worker, 5)
+
+        assert calls == []
+        assert result.status == 'cancelled' and result.status_reason == 'user_cancelled'
+        runs = await repository.list_runs(WORKSPACE, task.uuid)
+        assert [(item.uuid, item.status, item.finished_at) for item in runs] == [(row.uuid, 'cancelled', row.finished_at)]
+        assert (await repository.get_task(WORKSPACE, task.uuid)).consecutive_failures == 0
+        async with engine.connect() as connection:
+            count = (await connection.execute(sa.select(ScheduledWorkspaceCounter.running_count))).scalar_one()
+        assert count == 0
+    finally:
+        release_lookup.set()
+        if 'worker' in locals() and worker is not None:
+            await asyncio.gather(worker, return_exceptions=True)
+        await scheduler.shutdown()
+        await engine.dispose()
+
+
 def _service(repository, scheduler=None):
     app = SimpleNamespace(
         persistence_mgr=repository.engine,

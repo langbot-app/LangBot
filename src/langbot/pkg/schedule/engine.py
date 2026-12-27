@@ -397,6 +397,20 @@ class SchedulerEngine:
         # Entered inside the action's own task: a persistence scope belongs to the task that opened it.
         scope = getattr(self.repository, 'execution_scope', None)
         async with scope(context.workspace_uuid) if callable(scope) else contextlib.nullcontext():
+            # A claim can be cancelled before the local action is registered.
+            # Re-read after acquiring the slot, inside the cancellable action.
+            get_run = getattr(self.repository, 'get_run', None)
+            if callable(get_run) and context.run_uuid:
+                current = get_run(context.workspace_uuid, context.task_uuid, context.run_uuid)
+                if inspect.isawaitable(current):
+                    current = await current
+                status = self._value(current, 'status')
+                if status == 'cancelled':
+                    return ScheduledExecutionResult(
+                        status='cancelled', status_reason=self._value(current, 'status_reason')
+                    )
+                if status != 'running':
+                    return ScheduledExecutionResult(status='skipped', status_reason='claim_not_running')
             return await self.registry.execute(action_type, context)
 
     async def _execute_run(self, run: Any, task: Any, slots: contextlib.AsyncExitStack) -> ScheduledExecutionResult:
