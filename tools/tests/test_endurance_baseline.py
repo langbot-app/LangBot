@@ -233,6 +233,17 @@ class DailyBaselineTests(unittest.TestCase):
             self.assertEqual(result['metrics'][f'mixed-pressure/box/adjusted_{field}']['after'], 100)
         self.assertIn('concurrent children', ' '.join(result['warnings']))
 
+    def test_extra_children_at_exact_cost_limit_do_not_compound_with_throughput(self):
+        self.box_load(self.before, requests=120, children=2, root_rss=100)
+        self.box_load(self.after, requests=360, children=6, root_rss=100, child_rss=33)
+        result = self.compare()
+        self.assertTrue(result['passed'], result['regressions'])
+        for key in ('adjusted_peak_rss_bytes', 'adjusted_max_30s_rss_bytes'):
+            self.assertAlmostEqual(result['metrics'][f'mixed-pressure/box/{key}']['after'], 166)
+        self.box_load(self.after, requests=360, children=6, root_rss=100, child_rss=34)
+        result = self.compare()
+        self.assertEqual(result['metrics']['mixed-pressure/box/child_median_rss_bytes']['status'], 'REGRESSION')
+
     def test_higher_throughput_cannot_hide_root_child_cooldown_or_unexplained_growth(self):
         self.box_load(self.before)
         for changes, field in [

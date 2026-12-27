@@ -43,7 +43,11 @@ def _allowance(before, after, limit):
         return 0, 'Box throughput did not increase'
     if after['child_samples_per_request'] > before['child_samples_per_request'] * (1 + limit):
         return 0, 'child occupancy per Box request increased'
-    return min(before['child_median_rss_bytes'], after['child_median_rss_bytes']), 'higher Box throughput'
+    # The median itself has an independent gate. Charge extra children at
+    # their observed cost so a within-limit change does not compound with
+    # throughput. Never credit costs beyond the reference tolerance.
+    ceiling = before['child_median_rss_bytes'] * (1 + limit)
+    return min(ceiling, after['child_median_rss_bytes']), 'higher Box throughput'
 
 
 def _trees(rows):
