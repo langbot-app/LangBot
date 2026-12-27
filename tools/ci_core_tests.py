@@ -484,6 +484,29 @@ def suggest(paths):
             'tests/integration/storage/test_dashboard_handoff.py',
             'tests/unit_tests/box/test_shared_input_snapshot.py',
         )
+    if touches(
+        'src/langbot/pkg/storage/artifact_references.py',
+        'src/langbot/pkg/agent/runner/handoff.py',
+        'src/langbot/pkg/utils/execution_lease.py',
+        'src/langbot/pkg/workspace/service.py',
+        'tests/unit_tests/agent/test_handoff_',
+        'src/langbot/pkg/agent/runner/run_ledger_store.py',
+        'src/langbot/pkg/agent/runner/orchestrator.py',
+        'src/langbot/pkg/agent/runner/run_inputs.py',
+        'src/langbot/pkg/storage/artifacts.py',
+        'src/langbot/pkg/workflow/agents.py',
+        'src/langbot/pkg/api/http/service/agent.py',
+        'tests/integration/storage/test_event_',
+        'tests/integration/storage/test_eba_artifacts.py',
+    ):
+        pytest(
+            'Check durable event admission, lease takeover, file ownership and result recovery.',
+            'tests/unit_tests/agent/test_handoff_ledger.py',
+            'tests/unit_tests/agent/test_handoff_workers.py',
+            'tests/integration/storage/test_event_handoff.py',
+            'tests/integration/storage/test_event_sources.py',
+            'tests/integration/storage/test_eba_artifacts.py',
+        )
     if touches('src/langbot/pkg/box/', 'src/langbot/pkg/agent/runner/output_files.py', 'sdk/src/langbot_plugin/box/'):
         pytest(
             'Check output retries, rollback and finalization against the run ledger.',

@@ -15,6 +15,7 @@ from langbot_plugin.api.entities.builtin.platform.message import File, MessageCh
 from langbot_plugin.api.entities.builtin.runner.resources import AgentResources
 from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction as Action
 
+from langbot.pkg.agent.runner.run_inputs import InputGrant
 from langbot.pkg.agent.runner import input_media
 from langbot.pkg.box.binding import run_context
 from langbot.pkg.agent.runner.session_registry import AgentRunSessionRegistry
@@ -142,8 +143,8 @@ async def test_uploaded_debug_ids_require_an_authorized_live_run_binding(input_a
                 + dt.timedelta(minutes=5),
             )
         )
-    x.query._input_artifact_ids = frozenset({metadata['id']})
-    x.query._input_artifact_context = x.case.context
+    inputs = run_context(x.query).inputs
+    inputs.grant = InputGrant(x.case.context, frozenset({metadata['id']}))
     request = {**x.arguments, 'ref': metadata['id']}
     with pytest.raises(FileNotFoundError):
         await x.render(request)
@@ -159,7 +160,7 @@ async def test_uploaded_debug_ids_require_an_authorized_live_run_binding(input_a
     assert result['text'] == _BODY.decode() and result['artifact']['id'] == metadata['id']
     assert await _count(x.case) == 1
     # Frozen Host authorization is carried by the exact run reference, not a later actor value.
-    x.query._input_artifact_context = foreign_owner
+    inputs.grant = replace(inputs.grant, sender=foreign_owner)
     response = await x.render(request)
     assert response.code == 0
     await service.release_run_inputs(artifact_context)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager, nullcontext
 from dataclasses import replace
 import hashlib
 import json
@@ -16,7 +16,7 @@ import uuid
 import sqlalchemy as sa
 
 from ..api.authz import Permission, PermissionDeniedError, permissions_for_role, require_permission
-from ..api.context import ExecutionContext, PrincipalType, RequestContext
+from ..api.context import ExecutionContext, PrincipalContext, PrincipalType, RequestContext, WorkspaceContext
 from ..entity.persistence.artifact import Artifact, ArtifactReference
 from ..entity.persistence.content import ContentAlias, ContentObject
 from ..entity.persistence.skill import SkillVersion
@@ -28,10 +28,12 @@ from ..persistence.sqlite_artifact_blob import SQLITE_LARGE_UPLOAD_BYTES
 from ..utils.bounded_executor import run_blocking_atomic
 from .artifact_references import (
     DEFAULT_TTL_SECONDS,
+    InputHold,
     MAX_INPUT_FILES,
     READ_LEASE_SECONDS,
     consume_aliases,
     durable_references,
+    expire_unheld,
     lock_referenced_artifacts,
     utc_now as _now,
 )
@@ -54,10 +56,43 @@ class ArtifactError(Exception):
         self.status_code = status_code
 
 
+class InputBindingDenied(PermissionError):
+    """An explicit task input was refused during selection or binding."""
+
+
+@contextmanager
+def input_binding():
+    """Classify known input denials locally. Preserve unrelated storage failures."""
+    try:
+        yield
+    except (PermissionError, FileNotFoundError, PermissionDeniedError, ArtifactError) as exc:
+        if isinstance(exc, OSError) and exc.errno is not None:
+            raise
+        if isinstance(exc, ArtifactError) and exc.error_code not in {
+            'artifact_expired',
+            'artifact_principal_not_supported',
+            'artifact_publish_not_authorized',
+            'artifact_run_not_active',
+        }:
+            raise
+        raise InputBindingDenied('Task input unavailable') from exc
+
+
 def _asset_id(value):
     if not isinstance(value, str) or not re.fullmatch(r'art_[a-f0-9]{32}', value):
         raise FileNotFoundError('Resource not found')
     return value
+
+
+def _validate_input_ids(ids):
+    if (
+        not isinstance(ids, list)
+        or len(ids) > MAX_INPUT_FILES
+        or any(not isinstance(key, str) or not key for key in ids)
+        or len(set(ids)) != len(ids)
+    ):
+        raise ValueError(f'artifact_ids must contain at most {MAX_INPUT_FILES} unique Artifact IDs')
+    return tuple(ids)
 
 
 class ArtifactService:
@@ -105,6 +140,23 @@ class ArtifactService:
         owner = await self._principal(context, write=write, operation=operation)
         await self.content._validate(context)
         return owner
+
+    async def resolve_owner(self, execution, kind, identity):
+        """Rebuild only the identity. Current membership or API key scopes supply permissions."""
+        principal = PrincipalContext(
+            PrincipalType(kind),
+            account_uuid=identity if kind == 'account' else None,
+            api_key_uuid=identity if kind == 'api_key' else None,
+        )
+        request = RequestContext(
+            instance_uuid=execution.instance_uuid,
+            placement_generation=execution.placement_generation,
+            request_id=str(uuid.uuid4()),
+            auth_type='artifact_owner',
+            principal=principal,
+            workspace=WorkspaceContext(execution.workspace_uuid, None, None, frozenset()),
+        )
+        return await self.resolve_manager_context(execution, request)
 
     async def resolve_manager_context(self, execution_context, manager_context: RequestContext) -> RequestContext:
         if (
@@ -303,7 +355,7 @@ class ArtifactService:
         database-wide write reservation via ``lock_rows_for_write``.
         """
         try:
-            is_postgresql = resolve_dialect_name(uow) == 'postgresql'
+            is_postgresql = resolve_dialect_name(getattr(self.ap, 'persistence_mgr', uow)) == 'postgresql'
         except ValueError:
             is_postgresql = False
         if is_postgresql:
@@ -324,7 +376,7 @@ class ArtifactService:
         conditions = (
             Artifact.workspace_uuid == workspace,
             Artifact.id.in_(artifact_ids),
-            self._owner_condition(owner, public=binding_run is not None),
+            self._owner_condition(owner, public=owner[0] != 'run_output'),
         )
         if lock or binding_run is not None:
             await self._lock_artifacts(uow, *conditions)
@@ -342,6 +394,8 @@ class ArtifactService:
         if output:
             active = bool(await uow.session.scalar(sa.select(self._live_run(workspace, owner[1]))))
         for key in artifact_ids:
+            if rows[key]['source_version_id'] is not None:
+                raise PermissionDeniedError('Permission denied')
             await self._check_live(uow, context, rows[key], output, origin_active=active)
         return rows
 
@@ -704,8 +758,115 @@ class ArtifactService:
         await self.content._validate(context)
         return await self._read_owned(context, owner, artifact_id, max_bytes, cached_content=cached_content)
 
+    async def replace_input_holds(self, uow, context, hold: InputHold, ids: list[str]):
+        """Replace the holds in the transaction that owns the task or queue record."""
+        ids = _validate_input_ids(ids)
+        workspace = context.workspace_uuid
+        pins = hold.predicates(workspace)
+        previous = set((await uow.execute(sa.select(ArtifactReference.artifact_id).where(*pins))).scalars())
+        selected = set(ids)
+        if not (selected or previous):
+            return
+        await self._lock_artifacts(uow, Artifact.workspace_uuid == workspace, Artifact.id.in_(previous | selected))
+        if ids:
+            owner = await self._principal(await self.resolve_manager_context(context, context))
+            await self._rows(uow, context, ids, owner)
+        added = sorted(selected - previous)
+        if added:
+            await uow.execute(
+                sa.insert(ArtifactReference).values(
+                    [
+                        dict(workspace_uuid=workspace, artifact_id=key, holder_type=hold.kind, holder_id=hold.holder_id)
+                        for key in added
+                    ]
+                )
+            )
+            await uow.execute(
+                sa.update(Artifact)
+                .where(Artifact.workspace_uuid == workspace, Artifact.id.in_(added))
+                .values(expires_at=None)
+            )
+        removed = previous - selected
+        if removed:
+            await uow.execute(sa.delete(ArtifactReference).where(*pins, ArtifactReference.artifact_id.in_(removed)))
+            await expire_unheld(uow, workspace, removed)
+
+    async def _input_rows(self, uow, context, ids, hold, *, binding_run=None, operation=None):
+        """Verify the selection twice, before rendering and again under the binding locks."""
+        owner = await self._authorize(context, operation=operation)
+        rows = await self._rows(uow, context, ids, owner, binding_run=binding_run)
+        if hold:
+            held = await uow.execute(
+                sa.select(ArtifactReference.artifact_id).where(*hold.predicates(context.workspace_uuid))
+            )
+            if set(held.scalars()) != set(ids):
+                raise PermissionDeniedError('Task input selection changed')
+        return rows
+
+    async def input_metadata(self, context, ids, *, hold: InputHold | None = None):
+        """Order verified descriptors by the caller's selection, without loading content."""
+        ids = _validate_input_ids(ids)
+        async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
+            rows = await self._input_rows(uow, context, ids, hold, operation='artifact.get')
+            return [self._public(rows[key]) for key in ids]
+
+    async def published_outputs(self, context, run_ids):
+        """List only live outputs explicitly published to the requesting manager."""
+        if not isinstance(context, RequestContext) or context.principal.principal_type not in (
+            PrincipalType.ACCOUNT,
+            PrincipalType.API_KEY,
+        ):
+            return {}
+        kind, identity = await self._authorize(context, operation='artifact.get')
+        result = {}
+        async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
+            rows = await uow.execute(
+                sa.select(Artifact.owner_id, Artifact.id)
+                .where(
+                    Artifact.workspace_uuid == context.workspace_uuid,
+                    Artifact.owner_type == 'run_output',
+                    Artifact.owner_id.in_(run_ids),
+                    Artifact.manager_type == kind,
+                    Artifact.manager_id == identity,
+                    Artifact.deleted_at.is_(None),
+                    sa.or_(Artifact.expires_at.is_(None), Artifact.expires_at > _now()),
+                )
+                .order_by(Artifact.created_at, Artifact.id)
+            )
+            for run_id, key in rows:
+                result.setdefault(run_id, []).append(key)
+        return result
+
+    @asynccontextmanager
+    async def _binding_transaction(self, context, run_id, hold):
+        """Only a running queue owner may release its selection after a rejected bind."""
+        workspace = context.workspace_uuid
+        queued = hold is not None and hold.kind == 'queued_input'
+        if queued and hold.holder_id != run_id:
+            raise InputBindingDenied('Queue ownership does not match this run')
+        try:
+            with input_binding() if hold else nullcontext():
+                async with self.ap.persistence_mgr.tenant_uow(workspace) as uow:
+                    yield uow, queued
+        except InputBindingDenied:
+            if queued:
+                # The failed transaction rolled back. Do not touch a pending or replaced claim.
+                async with self.ap.persistence_mgr.tenant_uow(workspace) as uow:
+                    await self.content._validate(context)
+                    live = self._live_run(workspace, run_id).where(AgentRun.status == 'running')
+                    if await uow.session.scalar(sa.select(live)):
+                        await self.replace_input_holds(uow, context, hold, [])
+            raise
+
     async def bind_run_inputs(
-        self, request_context: RequestContext, run_context: ExecutionContext, artifact_ids, *, handoffs=()
+        self,
+        request_context: RequestContext,
+        run_context: ExecutionContext,
+        artifact_ids,
+        *,
+        handoffs=(),
+        hold: InputHold | None = None,
+        required_permission=None,
     ):
         run_id = self._run_owner(run_context)[1]
         if (request_context.instance_uuid, request_context.workspace_uuid, request_context.placement_generation) != (
@@ -714,30 +875,19 @@ class ArtifactService:
             run_context.placement_generation,
         ):
             raise PermissionError('Input binding requires the same execution scope')
-        if (
-            not isinstance(artifact_ids, list)
-            or len(artifact_ids) > MAX_INPUT_FILES
-            or any(not isinstance(value, str) for value in artifact_ids)
-            or len(set(artifact_ids)) != len(artifact_ids)
-        ):
-            raise ValueError(f'Input binding requires at most {MAX_INPUT_FILES} unique asset IDs')
-        async with self.ap.persistence_mgr.tenant_uow(run_context.workspace_uuid) as uow:
-            principal = await self._authorize(request_context)
+        artifact_ids = sorted(_validate_input_ids(artifact_ids))
+        async with self._binding_transaction(run_context, run_id, hold) as (uow, queued):
+            if hold:
+                request_context = await self.resolve_manager_context(run_context, request_context)
+                if required_permission is not None:
+                    require_permission(request_context, required_permission)
+            rows_by_id = await self._input_rows(uow, request_context, artifact_ids, hold, binding_run=run_id)
             if not artifact_ids:
                 if not (await uow.execute(sa.select(self._live_run(run_context.workspace_uuid, run_id)))).scalar_one():
                     raise PermissionError('Input binding requires an active run lease')
                 return
-            rows_by_id = await self._rows(
-                uow,
-                request_context,
-                sorted(artifact_ids),
-                principal,
-                binding_run=run_id,
-            )
             if not all(row['run_live'] for row in rows_by_id.values()):
                 raise PermissionError('Input binding requires an active run lease')
-            if any(row['source_version_id'] is not None for row in rows_by_id.values()):
-                raise PermissionDeniedError('Permission denied')
             pins = [
                 dict(
                     workspace_uuid=run_context.workspace_uuid,
@@ -745,11 +895,22 @@ class ArtifactService:
                     holder_type='run_input',
                     holder_id=run_id,
                 )
-                for asset_id in sorted(artifact_ids)
+                for asset_id in artifact_ids
                 if not rows_by_id[asset_id]['already_bound']
             ]
             if pins:
                 await uow.execute(sa.insert(ArtifactReference).values(pins))
+            if queued:
+                # Transfer the queue hold only after creating its live run lease.
+                live = self._live_run(run_context.workspace_uuid, run_id).where(
+                    AgentRun.status == 'running', AgentRun.cancel_requested_at.is_(None)
+                )
+                moved = await uow.execute(
+                    sa.delete(ArtifactReference).where(*hold.predicates(run_context.workspace_uuid), live)
+                )
+                if moved.rowcount != len(artifact_ids):
+                    raise PermissionError('Queue input handoff requires an active run')
+                await expire_unheld(uow, run_context.workspace_uuid, artifact_ids)
             if handoffs:
                 # Only drop this dispatch's temporary pins after binding. Other
                 # dispatches and in-flight object reads own independent leases.
@@ -1347,47 +1508,52 @@ class ArtifactService:
             await uow.execute(sa.update(Artifact).where(*self._scope(context, artifact_id)).values(deleted_at=_now()))
         return {'id': artifact_id, 'deleted': True}
 
-    async def _release_uninstalled_plugin_pins(self, uow, context, limit):
-        """Release only the removed installation's own pins, preserving the grace period."""
+    async def _release_orphan_pins(self, uow, context, limit):
+        """Reap only orphaned plugin pins and terminal queue holds, not scheduled selections."""
         workspace = context.workspace_uuid
-        uninstalled = sa.and_(
-            Artifact.workspace_uuid == workspace,
-            Artifact.owner_type == 'plugin',
-            ~sa.exists().where(
-                PluginSetting.workspace_uuid == workspace, PluginSetting.installation_uuid == Artifact.owner_id
+        ref = ArtifactReference
+        orphan = sa.or_(
+            sa.and_(
+                Artifact.owner_type == 'plugin',
+                ref.holder_type == 'principal',
+                ref.holder_id == sa.literal('plugin:') + Artifact.owner_id,
+                ~sa.exists()
+                .where(PluginSetting.workspace_uuid == workspace, PluginSetting.installation_uuid == Artifact.owner_id)
+                .correlate(Artifact),
+            ),
+            sa.and_(
+                ref.holder_type == 'queued_input',
+                sa.exists()
+                .where(
+                    AgentRun.workspace_id == workspace,
+                    AgentRun.run_id == ref.holder_id,
+                    AgentRun.status.in_(('completed', 'failed', 'cancelled', 'timeout')),
+                )
+                .correlate(ref),
             ),
         )
-        own_pin = sa.and_(
-            ArtifactReference.workspace_uuid == workspace,
-            ArtifactReference.artifact_id == Artifact.id,
-            ArtifactReference.holder_type == 'principal',
-            ArtifactReference.holder_id == sa.literal('plugin:') + Artifact.owner_id,
+        stale = sa.and_(ref.workspace_uuid == workspace, ref.artifact_id == Artifact.id, orphan)
+        candidates = (
+            sa.select(Artifact.id)
+            .where(Artifact.workspace_uuid == workspace, sa.exists().where(stale))
+            .order_by(Artifact.id)
         )
-        candidates = sa.select(Artifact.id).where(uninstalled, sa.exists().where(own_pin)).order_by(Artifact.id)
         ids = (await uow.execute(candidates.limit(limit))).scalars().all()
         if not ids:
             return
         await self._lock_artifacts(uow, Artifact.workspace_uuid == workspace, Artifact.id.in_(ids))
-        # Recheck installation and exact principal after waiting for the same locks as retain.
+        # Recheck the exact reference after waiting for the same locks as retain.
         remove = (
             sa.delete(ArtifactReference)
             .where(
                 ArtifactReference.workspace_uuid == workspace,
                 ArtifactReference.artifact_id.in_(ids),
-                sa.exists().where(uninstalled, own_pin).correlate(ArtifactReference),
+                sa.exists().where(Artifact.workspace_uuid == workspace, stale).correlate(ArtifactReference),
             )
             .returning(ArtifactReference.artifact_id)
         )
         removed = (await uow.execute(remove)).scalars().all()
-        await uow.execute(
-            sa.update(Artifact)
-            .where(
-                Artifact.workspace_uuid == workspace,
-                Artifact.id.in_(removed),
-                ~durable_references(workspace, Artifact.id).exists(),
-            )
-            .values(expires_at=_now() + dt.timedelta(seconds=DEFAULT_TTL_SECONDS))
-        )
+        await expire_unheld(uow, workspace, removed)
 
     def _collectible(self, context):
         """Use the same eligibility rule for discovery and the locked recheck."""
@@ -1417,7 +1583,7 @@ class ArtifactService:
         workspace = context.workspace_uuid
         async with self.ap.persistence_mgr.tenant_uow(workspace) as uow:
             await self.content._validate(context)
-            await self._release_uninstalled_plugin_pins(uow, context, limit)
+            await self._release_orphan_pins(uow, context, limit)
             orphans = sa.select(ContentObject.ref).where(self._orphaned_external_content(workspace))
             retries = (await uow.execute(orphans.order_by(ContentObject.ref).limit(limit))).scalars().all()
             candidates = sa.select(Artifact.id).where(self._collectible(context)).order_by(Artifact.id)

@@ -40,6 +40,28 @@ ORIGIN_MESSAGE = 'message'
 ORIGIN_QUOTE = 'quote'
 
 
+def _marker(ref, kind, name):
+    label = f'{kind} {name}' if name else kind
+    return f'[attachment {ref}: {label}]'
+
+
+def append_artifacts(agent_input, files):
+    """Render authorized metadata in caller order without embedding file content."""
+    for item in files:
+        attachment = InputAttachment(
+            ref=item['id'],
+            source='artifact',
+            name=item['name'],
+            size=item['size'],
+            mime_type=item['mime_type'],
+            type='image' if item['mime_type'].startswith('image/') else 'file',
+        )
+        agent_input.attachments.append(attachment)
+        agent_input.contents.append(
+            provider_message.ContentElement.from_text(_marker(attachment.ref, attachment.type, attachment.name))
+        )
+
+
 @dataclasses.dataclass(frozen=True)
 class InputMedia:
     """One media component of the current message, addressed by ``ref``."""
@@ -81,8 +103,7 @@ class InputMedia:
 
     def marker(self) -> str:
         """Text marker that places this media in the input text."""
-        label = f'{self.kind} {self.name}' if self.name else self.kind
-        return f'[attachment {self.ref}: {label}]'
+        return _marker(self.ref, self.kind, self.name)
 
     def to_attachment(self, *, include_content: bool = False) -> dict[str, typing.Any]:
         """``InputAttachment`` payload for this media.
@@ -280,8 +301,9 @@ def prepare_input_files(query, agent_input, previous) -> dict:
             continue
         attachment = content_attachments.get(index)
         if attachment is not None:
-            label = f'{attachment.type} {attachment.name}' if attachment.name else attachment.type
-            normalized.append(provider_message.ContentElement.from_text(f'[attachment {attachment.ref}: {label}]'))
+            normalized.append(
+                provider_message.ContentElement.from_text(_marker(attachment.ref, attachment.type, attachment.name))
+            )
         else:
             normalized.append(provider_message.ContentElement.from_text('[attachment unavailable]'))
     agent_input.contents = normalized

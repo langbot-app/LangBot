@@ -190,9 +190,9 @@ class WorkspaceService:
         of work.
         """
 
-        self._require_deployment_admission()
-        self._require_directory_projection()
         if self._startup_execution_bindings is not None:
+            self._require_deployment_admission()
+            self._require_directory_projection()
             return list(self._startup_execution_bindings)
         return await self._discover_active_execution_bindings()
 
@@ -208,20 +208,20 @@ class WorkspaceService:
         weakening request-time generation checks.
         """
 
-        self._require_deployment_admission()
-        self._require_directory_projection()
+        bindings = await self.list_active_execution_bindings()
         if self._startup_execution_bindings is None:
-            self._startup_execution_bindings = tuple(await self._discover_active_execution_bindings())
-        return list(self._startup_execution_bindings)
+            self._startup_execution_bindings = tuple(bindings)
+        return bindings
 
     def release_startup_execution_bindings(self) -> None:
         """Release the boot-only projection snapshot before background sync."""
 
         self._startup_execution_bindings = None
 
-    async def _discover_active_execution_bindings(
-        self,
-    ) -> list[WorkspaceExecutionBinding]:
+    async def list_active_workspace_ids(self) -> list[str]:
+        """Discover unfenced local IDs only. Validate the binding before execution."""
+        self._require_deployment_admission()
+        self._require_directory_projection()
         instance_discovery_uow = getattr(self.ap.persistence_mgr, 'instance_discovery_uow', None)
         statement = (
             sqlalchemy.select(WorkspaceExecutionState.workspace_uuid)
@@ -242,6 +242,12 @@ class WorkspaceService:
             result = await self.ap.persistence_mgr.execute_async(statement)
             workspace_uuids = list(result.scalars().all())
 
+        return workspace_uuids
+
+    async def _discover_active_execution_bindings(
+        self,
+    ) -> list[WorkspaceExecutionBinding]:
+        workspace_uuids = await self.list_active_workspace_ids()
         bindings: list[WorkspaceExecutionBinding] = []
         for workspace_uuid in workspace_uuids:
             try:

@@ -14,6 +14,7 @@ import pytest
 
 from langbot.pkg.box.binding import BoxRunContext, run_context
 from langbot.pkg.api.context import ExecutionContext
+from langbot.pkg.agent.runner.run_inputs import InputGrant
 from langbot.pkg.agent.runner import input_spool, run_inputs
 from langbot_plugin.api.entities.builtin.platform import message as platform_message
 from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
@@ -605,8 +606,9 @@ async def test_batch_drains_without_claiming_first_ref_or_charging_successor(mon
 
     service = SimpleNamespace()
     entered, resume = asyncio.Event(), asyncio.Event()
-    query = SimpleNamespace(message_chain=platform_message.MessageChain([]), _input_artifact_ids={'a', 'b'})
+    query = SimpleNamespace(message_chain=platform_message.MessageChain([]))
     run = BoxRunContext.start(query, 'old', _CONTEXT, {})
+    run.inputs.grant = InputGrant(None, frozenset({'a', 'b'}))
     session = {'authorization': {'available_apis': {'input_attachments': True, 'input_attachment_batches': True}}}
     monkeypatch.setattr(
         input_attachment_actions, '_validate_agent_run_session', AsyncMock(return_value=(session, None))

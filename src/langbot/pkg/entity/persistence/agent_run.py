@@ -10,6 +10,18 @@ from ...persistence.media import MediaReferenceText
 from .base import Base
 
 
+HANDOFF_ID_PREFIX = 'eba_'
+
+
+def is_handoff_run(run_id: str | None) -> bool:
+    return isinstance(run_id, str) and run_id.startswith(HANDOFF_ID_PREFIX)
+
+
+def non_handoff_id(column):
+    # Preserve historical rows without an associated run.
+    return sqlalchemy.or_(column.is_(None), ~column.startswith(HANDOFF_ID_PREFIX, autoescape=True))
+
+
 class AgentRun(Base):
     """AgentRun stores Host-owned execution lifecycle facts."""
 

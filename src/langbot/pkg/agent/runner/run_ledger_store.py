@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from ...persistence.datetime_utils import as_naive_utc
 from ...persistence.pending_reads import UNGROUPED, read_pending, workspace_lookup
 from ...utils import perf
-from ...persistence.dialect import PersistenceWriteTimeoutError, is_unique_violation, reserve_write_lock
+from ...persistence.dialect import PersistenceWriteTimeoutError, is_unique_violation, reserve_write_lock, upsert_insert
 from ...persistence.repositories import run_ledger
 from ...persistence.write_admission import run_write_transaction
 from ...storage.media import MediaCache
@@ -22,16 +22,30 @@ from ...utils.execution_lease import (
     INTERRUPTED_REASON,
     OWNER_ID as EXECUTION_OWNER_ID,
     host_execution_lease,
+    host_outcome_lock,
     register_execution_scope,
     terminal_run_outcome,
 )
 
-from ...entity.persistence.agent_run import AgentRun, AgentRunEvent, AgentRuntime
+from ...entity.persistence.agent_run import AgentRun, AgentRunEvent, AgentRuntime, is_handoff_run, non_handoff_id
 
 
 UTC = datetime.timezone.utc
+HANDOFF_QUEUE = '__host_eba__'
 RUN_STATUSES = {'created', 'queued', 'claimed', 'running', 'completed', 'failed', 'cancelled', 'timeout'}
 TERMINAL_STATUSES = {'completed', 'failed', 'cancelled', 'timeout'}
+
+
+class HandoffConflict(ValueError):
+    """The stable request key, target, or claim no longer matches."""
+
+
+def _handoff_identity(payload):
+    return {key: payload[key] for key in ('owner', 'fingerprint')}
+
+
+def _clear_claim(run):
+    run.claimed_by_runtime_id = run.claim_token = run.claim_lease_expires_at = None
 
 
 class TerminalWriteDeferred(PersistenceWriteTimeoutError):
@@ -114,7 +128,10 @@ def _claim_is_active(
     runtime_id: str | None,
     claim_token: str,
     now: datetime.datetime,
+    handoff: bool = False,
 ) -> bool:
+    if (run.queue_name == HANDOFF_QUEUE) != handoff:
+        return False
     if run.status != 'claimed' or run.claim_token != claim_token:
         return False
     if runtime_id is not None and run.claimed_by_runtime_id != runtime_id:
@@ -144,6 +161,137 @@ class RunLedgerStore:
             self.engine, operation, session_factory=self._session_factory, operation_name=f'ledger.{operation_name}'
         )
 
+    async def accept_handoff(
+        self, *, run_id, workspace_id, runner_id, agent_id, event_id, binding_id, payload, deadline_at, hold
+    ):
+        """Insert the private request and its input holds once, before acknowledging it."""
+        deadline = _epoch_to_datetime(deadline_at)
+        if (
+            not is_handoff_run(run_id)
+            or not workspace_id
+            or not deadline
+            or not payload.get('owner')
+            or not payload.get('fingerprint')
+        ):
+            raise ValueError('Incomplete handoff')
+        statement = (
+            upsert_insert(self.engine, AgentRun)
+            .values(
+                run_id=run_id,
+                workspace_id=workspace_id,
+                runner_id=runner_id,
+                agent_id=agent_id,
+                event_id=event_id,
+                binding_id=binding_id,
+                queue_name=HANDOFF_QUEUE,
+                status='queued',
+                deadline_at=deadline,
+                authorization_json=_json_dumps({'handoff': payload}),
+            )
+            .on_conflict_do_nothing(index_elements=[AgentRun.run_id])
+            .returning(AgentRun)
+        )
+
+        async def write(session):
+            # The first statement is a write, including on SQLite. Only the winner calls hold.
+            run = await session.scalar(statement)
+            if run is not None:
+                await hold(session)
+                return run, True
+            run = await self._get_run_row(session, run_id)
+            prior = _json_loads(run.authorization_json, {}).get('handoff') if run else None
+            if not prior or run.workspace_id != workspace_id or _handoff_identity(prior) != _handoff_identity(payload):
+                raise HandoffConflict('Request key is already in use')
+            return run, False
+
+        run, created = await self._run_write_tx(write, operation_name='accept_handoff')
+        if created:
+            inflight_hub.notify(workspace_id)
+        return self._run_to_dict(run), created
+
+    @staticmethod
+    def _claimable(now):
+        return sqlalchemy.or_(
+            AgentRun.status == 'queued',
+            sqlalchemy.and_(AgentRun.status == 'claimed', AgentRun.claim_lease_expires_at <= as_naive_utc(now)),
+        )
+
+    async def has_pending_handoffs(self, workspace_id: str) -> bool:
+        async with self._session_factory() as session:
+            return await session.scalar(
+                sqlalchemy.select(
+                    sqlalchemy.exists().where(
+                        AgentRun.workspace_id == workspace_id,
+                        AgentRun.queue_name == HANDOFF_QUEUE,
+                        self._claimable(_utc_now()),
+                    )
+                )
+            )
+
+    async def claim_handoff(self, *, workspace_id, lease_seconds=60, run_id=None):
+        """Only a Host can claim this queue and read its private dispatch payload."""
+        if not workspace_id:
+            raise ValueError('Workspace is required')
+        query = sqlalchemy.select(AgentRun).where(
+            AgentRun.workspace_id == workspace_id, AgentRun.queue_name == HANDOFF_QUEUE
+        )
+        if run_id is not None:
+            query = query.where(AgentRun.run_id == run_id)
+        run = await self._claim(query, EXECUTION_OWNER_ID, lease_seconds)
+        if run is None:
+            return None
+        claimed = self._run_to_dict(run, include_claim_token=True)
+        # The public ledger rounds timestamps to seconds. Dispatch must not truncate a short TTL.
+        claimed['deadline_at'] = _as_utc(run.deadline_at).timestamp()
+        claimed['handoff'] = _json_loads(run.authorization_json, {})['handoff']
+        return claimed
+
+    async def finish_handoff(
+        self,
+        *,
+        workspace_id,
+        run_id,
+        status,
+        status_reason,
+        release,
+        claim_token=None,
+    ):
+        """Cancel or reject a pending handoff and release its holds in the same transaction."""
+        if status not in ('failed', 'cancelled', 'timeout'):
+            raise ValueError('Invalid handoff outcome')
+
+        async def write(session):
+            run = await self._get_locked_run(session, run_id)
+            if (
+                not run
+                or run.workspace_id != workspace_id
+                or run.queue_name != HANDOFF_QUEUE
+                or run.status not in ('queued', 'claimed')
+            ):
+                return None
+            now = _utc_now()
+            if claim_token is not None:
+                if not _claim_is_active(
+                    run, runtime_id=EXECUTION_OWNER_ID, claim_token=claim_token, now=now, handoff=True
+                ):
+                    return None
+            elif status != 'cancelled' and not (status == 'timeout' and run.deadline_at <= as_naive_utc(now)):
+                return None
+            await release(session)
+            _clear_claim(run)
+            run.status, run.status_reason = status, status_reason
+            run.finished_at = run.updated_at = as_naive_utc(now)
+            run.authorization_json = _json_dumps(
+                {'handoff': _handoff_identity(_json_loads(run.authorization_json, {})['handoff'])}
+            )
+            return run
+
+        run = await self._run_write_tx(write, operation_name='finish_handoff')
+        if run is None:
+            return None
+        inflight_hub.notify(workspace_id)
+        return self._run_to_dict(run)
+
     async def create_run(
         self,
         *,
@@ -163,8 +311,11 @@ class RunLedgerStore:
         queue_name: str | None = None,
         priority: int = 0,
         requested_runtime_id: str | None = None,
+        handoff_token: str | None = None,
     ) -> dict[str, typing.Any]:
-        """Create a run if it does not already exist."""
+        """Create a run, or activate a Host claim without replacing its stable identity."""
+        if queue_name == HANDOFF_QUEUE or (is_handoff_run(run_id) and handoff_token is None):
+            raise HandoffConflict('Reserved Host handoff')
         status = _validate_run_status(status)
         now = _utc_now()
         leased = status == 'running' and queue_name is None
@@ -172,6 +323,35 @@ class RunLedgerStore:
             await register_execution_scope(self.engine, workspace_id)
 
         async def write(session):
+            if handoff_token is not None:
+                run = await self._get_locked_run(session, run_id)
+                current = _utc_now()
+                if (
+                    not leased
+                    or run is None
+                    or (run.workspace_id, run.agent_id, run.runner_id, run.binding_id, run.event_id)
+                    != (workspace_id, agent_id, runner_id, binding_id, event_id)
+                    or not _claim_is_active(
+                        run, runtime_id=EXECUTION_OWNER_ID, claim_token=handoff_token, now=current, handoff=True
+                    )
+                    or run.deadline_at <= as_naive_utc(current)
+                ):
+                    raise HandoffConflict('Handoff claim is unavailable')
+                auth = dict(authorization or {})
+                auth.pop('recovery_event', None)
+                auth['handoff'] = _handoff_identity(_json_loads(run.authorization_json, {})['handoff'])
+                run.authorization_json = _json_dumps(auth)
+                run.metadata_json = _json_dumps(
+                    {k: v for k, v in (metadata or {}).items() if k not in ('input', 'input_event', 'delivery')}
+                )
+                run.conversation_id, run.thread_id, run.bot_id = conversation_id, thread_id, bot_id
+                run.deadline_at = _epoch_to_datetime(deadline_at)
+                run.started_at = run.updated_at = as_naive_utc(current)
+                run.status, run.queue_name = 'running', None
+                _clear_claim(run)
+                for key, value in host_execution_lease().items():
+                    setattr(run, key, value)
+                return run, True
             existing = await self._get_run_row(session, run_id)
             if existing is not None:
                 return existing, False
@@ -229,34 +409,30 @@ class RunLedgerStore:
     ) -> dict[str, typing.Any] | None:
         """Claim the next queued or expired-leased run for a runtime."""
 
+        query = sqlalchemy.select(AgentRun).where(
+            AgentRun.queue_name.is_distinct_from(HANDOFF_QUEUE),
+            sqlalchemy.or_(AgentRun.requested_runtime_id.is_(None), AgentRun.requested_runtime_id == runtime_id),
+        )
+        if queue_name is not None:
+            query = query.where(AgentRun.queue_name == queue_name)
+        if runner_ids:
+            query = query.where(AgentRun.runner_id.in_(runner_ids))
+        if conversation_id is not None:
+            query = query.where(AgentRun.conversation_id == conversation_id)
+        query = self._apply_scope_filters(query, bot_id, workspace_id, thread_id, strict_thread)
+        run = await self._claim(query, runtime_id, lease_seconds)
+        return self._run_to_dict(run, include_claim_token=True) if run else None
+
+    async def _claim(self, candidates, runtime_id: str, lease_seconds: int) -> AgentRun | None:
         async def write(session):
             await reserve_write_lock(session, self.engine, AgentRun, sqlalchemy.false())
             now = _utc_now()
             lease_expires_at = now + datetime.timedelta(seconds=max(int(lease_seconds), 1))
-            query = sqlalchemy.select(AgentRun).where(
-                sqlalchemy.or_(
-                    AgentRun.status == 'queued',
-                    sqlalchemy.and_(
-                        AgentRun.status == 'claimed',
-                        AgentRun.claim_lease_expires_at.is_not(None),
-                        AgentRun.claim_lease_expires_at <= as_naive_utc(now),
-                    ),
-                ),
-                sqlalchemy.or_(
-                    AgentRun.requested_runtime_id.is_(None),
-                    AgentRun.requested_runtime_id == runtime_id,
-                ),
-            )
-            if queue_name is not None:
-                query = query.where(AgentRun.queue_name == queue_name)
-            if runner_ids:
-                query = query.where(AgentRun.runner_id.in_(runner_ids))
-            if conversation_id is not None:
-                query = query.where(AgentRun.conversation_id == conversation_id)
-            query = self._apply_scope_filters(query, bot_id, workspace_id, thread_id, strict_thread)
-
             query = (
-                query.order_by(AgentRun.priority.desc(), AgentRun.id.asc()).limit(1).with_for_update(skip_locked=True)
+                candidates.where(self._claimable(now))
+                .order_by(AgentRun.priority.desc(), AgentRun.id.asc())
+                .limit(1)
+                .with_for_update(skip_locked=True)
             )
             result = await session.execute(query)
             run = result.scalars().first()
@@ -273,10 +449,9 @@ class RunLedgerStore:
             return run
 
         run = await self._run_write_tx(write, operation_name='claim_next_run')
-        if run is None:
-            return None
-        inflight_hub.notify(run.workspace_id)
-        return self._run_to_dict(run, include_claim_token=True)
+        if run is not None:
+            inflight_hub.notify(run.workspace_id)
+        return run
 
     async def renew_claim(
         self,
@@ -324,9 +499,7 @@ class RunLedgerStore:
 
             run.status = status
             run.status_reason = status_reason
-            run.claimed_by_runtime_id = None
-            run.claim_token = None
-            run.claim_lease_expires_at = None
+            _clear_claim(run)
             run.updated_at = as_naive_utc(now)
             if status in TERMINAL_STATUSES:
                 run.finished_at = run.finished_at or as_naive_utc(now)
@@ -357,6 +530,7 @@ class RunLedgerStore:
                 sqlalchemy.select(AgentRun)
                 .where(
                     AgentRun.status == 'claimed',
+                    AgentRun.queue_name.is_distinct_from(HANDOFF_QUEUE),
                     AgentRun.claim_lease_expires_at.is_not(None),
                     AgentRun.claim_lease_expires_at <= current_time,
                 )
@@ -368,9 +542,7 @@ class RunLedgerStore:
             for run in runs:
                 run.status = status
                 run.status_reason = status_reason
-                run.claimed_by_runtime_id = None
-                run.claim_token = None
-                run.claim_lease_expires_at = None
+                _clear_claim(run)
                 run.updated_at = current_time
                 if status in TERMINAL_STATUSES:
                     run.finished_at = run.finished_at or current_time
@@ -398,7 +570,9 @@ class RunLedgerStore:
 
         async def write(session):
             # Explicit retries and Host sequence allocation must serialize on the same run.
-            parent_exists = await self._lock_run(session, run_id)
+            parent_exists = await self._lock_result(session, run_id)
+            if not parent_exists and is_handoff_run(run_id):
+                raise HandoffConflict('Handoff no longer owns an active execution lease')
             assigned_sequence = sequence
             if assigned_sequence is None:
                 if not parent_exists:
@@ -430,9 +604,7 @@ class RunLedgerStore:
                         # The reaper acquired the parent lock before this completion.
                         run.status, run.status_reason = terminal_run_outcome(event_type, data)
                         run.finished_at = run.updated_at = row.created_at
-                        run.claimed_by_runtime_id = None
-                        run.claim_token = None
-                        run.claim_lease_expires_at = None
+                        _clear_claim(run)
                     if isinstance(usage, dict):
                         # Keep the cumulative snapshot for cancellation or timeout recovery.
                         run.usage_json = _json_dumps(usage)
@@ -452,6 +624,15 @@ class RunLedgerStore:
             sqlalchemy.update(AgentRun).where(AgentRun.run_id == run_id).values(updated_at=AgentRun.updated_at)
         )
         return bool(locked.rowcount)
+
+    async def _lock_result(self, session: AsyncSession, run_id: str) -> bool:
+        if not is_handoff_run(run_id):
+            return await self._lock_run(session, run_id)
+        # Fence stale callbacks in the parent lock itself. Recheck time after waiting for a writer.
+        expires = await session.scalar(
+            host_outcome_lock(run_id, as_naive_utc(_utc_now())).returning(AgentRun.execution_lease_expires_at)
+        )
+        return expires is not None and expires > as_naive_utc(_utc_now())
 
     async def _get_locked_run(self, session: AsyncSession, run_id: str) -> AgentRun | None:
         if not await self._lock_run(session, run_id):
@@ -527,10 +708,15 @@ class RunLedgerStore:
         status = _validate_run_status(status)
 
         async def write(session):
-            run = await self._get_locked_run(session, run_id)
-            now = _utc_now()
-            if run is None:
+            writable = await self._lock_result(session, run_id)
+            run = await self._get_run_row(session, run_id)
+            if run is None or run.queue_name == HANDOFF_QUEUE:
                 return None
+            if not writable:
+                return run
+            if is_handoff_run(run_id) and status not in TERMINAL_STATUSES:
+                raise HandoffConflict('Invalid handoff transition')
+            now = _utc_now()
 
             # A Host whose lease lapsed (for example a stalled event loop) may still
             # finish the run it owns; its real outcome replaces the interruption.
@@ -554,9 +740,7 @@ class RunLedgerStore:
             run.updated_at = as_naive_utc(now)
             if status in TERMINAL_STATUSES:
                 run.finished_at = run.finished_at or as_naive_utc(now)
-                run.claimed_by_runtime_id = None
-                run.claim_token = None
-                run.claim_lease_expires_at = None
+                _clear_claim(run)
             if usage is not None:
                 run.usage_json = _json_dumps(usage)
             if cost is not None:
@@ -605,7 +789,7 @@ class RunLedgerStore:
         async def write(session):
             run = await self._get_locked_run(session, run_id)
             now = _utc_now()
-            if run is None or run.status in TERMINAL_STATUSES:
+            if run is None or run.status in TERMINAL_STATUSES or run.queue_name == HANDOFF_QUEUE:
                 return None
             run.cancel_requested_at = as_naive_utc(now)
             run.updated_at = as_naive_utc(now)
@@ -633,10 +817,12 @@ class RunLedgerStore:
         """
 
         async def write(session):
-            if not await self._lock_run(session, run_id):
+            run = await self._get_locked_run(session, run_id)
+            if run is None:
                 return None
             now = _utc_now()
-            run = await self._get_run_row(session, run_id)
+            if is_handoff_run(run_id):
+                raise HandoffConflict('Handoffs require a new request key')
             if run.status not in TERMINAL_STATUSES:
                 raise ValueError(f'Run {run_id} is not terminal and cannot be retried')
             metadata = MediaCache.redact_inline_images(_json_loads(run.metadata_json, {}))
@@ -657,9 +843,7 @@ class RunLedgerStore:
             run.started_at = None
             run.cancel_requested_at = None
             run.deadline_at = None
-            run.claimed_by_runtime_id = None
-            run.claim_token = None
-            run.claim_lease_expires_at = None
+            _clear_claim(run)
             run.metadata_json = _json_dumps(metadata)
             run.updated_at = as_naive_utc(now)
             return run
@@ -686,6 +870,8 @@ class RunLedgerStore:
                 raise ValueError('Only terminal runs can be retried or resumed')
             original = source.authorization_json
             source_authorization = _json_loads(original, {})
+            if 'handoff' in source_authorization:
+                raise HandoffConflict('Handoffs require a new request key')
             previous_id = source_authorization.get('recovery_run_id')
             previous = await self._get_run_row(session, previous_id) if previous_id else None
             resuming = metadata.get('recovery', {}).get('mode') == 'resume'
@@ -779,7 +965,7 @@ class RunLedgerStore:
 
         async def write(session):
             run = await self._get_locked_run(session, run_id)
-            if run is None or run.status != 'running':
+            if run is None or run.status != 'running' or is_handoff_run(run_id):
                 raise ValueError('Recovery run is no longer active')
             run.authorization_json = _json_dumps(authorization)
             run.deadline_at = _epoch_to_datetime(deadline_at)
@@ -801,9 +987,9 @@ class RunLedgerStore:
         cleanup_confirmed = bool(cleanup_confirmed)
 
         async def write(session):
-            if not await self._lock_run(session, run_id):
+            run = await self._get_locked_run(session, run_id)
+            if run is None or run.queue_name == HANDOFF_QUEUE:
                 return None, None
-            run = await self._get_run_row(session, run_id)
             metadata = MediaCache.redact_inline_images(_run_metadata(run))
             if not isinstance(metadata, dict):
                 metadata = {}
@@ -867,6 +1053,12 @@ class RunLedgerStore:
             inflight_hub.notify(run.workspace_id)
             inflight_hub.notify_run(run_id, event_type)
         return self._run_to_dict(run) if run is not None else None
+
+    async def get_public_run(self, run_id: str):
+        """Generic trace and control callers must still check their own scope."""
+        if is_handoff_run(run_id):
+            return None
+        return await self.get_run(run_id)
 
     async def get_run(
         self, run_id: str, *, manager=None, workspace_uuid: str | None = None
@@ -1111,24 +1303,7 @@ class RunLedgerStore:
             ),
         )
         async with self._session_factory() as session:
-            # First get total count
-            count_query = sqlalchemy.select(sqlalchemy.func.count(AgentRun.id))
-            if agent_id is not None:
-                count_query = count_query.where(agent_filter)
-            if conversation_id is not None:
-                count_query = count_query.where(AgentRun.conversation_id == conversation_id)
-            if statuses:
-                count_query = count_query.where(AgentRun.status.in_(statuses))
-            if runner_id is not None:
-                count_query = count_query.where(AgentRun.runner_id == runner_id)
-            if binding_id is not None:
-                count_query = count_query.where(AgentRun.binding_id == binding_id)
-            count_query = self._apply_scope_filters(count_query, bot_id, workspace_id, thread_id, strict_thread)
-            count_result = await session.execute(count_query)
-            total_count = count_result.scalar() or 0
-
-            # Then get items
-            query = sqlalchemy.select(AgentRun)
+            query = sqlalchemy.select(AgentRun).where(non_handoff_id(AgentRun.run_id))
             if agent_id is not None:
                 query = query.where(agent_filter)
             if conversation_id is not None:
@@ -1139,9 +1314,10 @@ class RunLedgerStore:
                 query = query.where(AgentRun.runner_id == runner_id)
             if binding_id is not None:
                 query = query.where(AgentRun.binding_id == binding_id)
+            query = self._apply_scope_filters(query, bot_id, workspace_id, thread_id, strict_thread)
+            total_count = await session.scalar(query.with_only_columns(sqlalchemy.func.count(AgentRun.id)))
             if before_id is not None:
                 query = query.where(AgentRun.id < before_id)
-            query = self._apply_scope_filters(query, bot_id, workspace_id, thread_id, strict_thread)
             query = query.order_by(AgentRun.id.desc()).limit(limit + 1)
 
             result = await session.execute(query)
@@ -1162,6 +1338,8 @@ class RunLedgerStore:
         direction: str = 'forward',
     ) -> tuple[list[dict[str, typing.Any]], int | None, int | None, bool]:
         """Page result events for one run."""
+        if is_handoff_run(run_id):
+            return [], None, None, False
         limit = min(max(int(limit), 1), 100)
         direction = direction if direction in {'forward', 'backward'} else 'forward'
         async with self._session_factory() as session:

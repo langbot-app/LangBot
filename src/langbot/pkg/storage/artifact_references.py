@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import datetime as dt
+from dataclasses import dataclass
+from typing import Literal
 
 import sqlalchemy as sa
 
@@ -13,6 +15,33 @@ from ..persistence.dialect import reserve_write_lock
 MAX_INPUT_FILES = 20
 DEFAULT_TTL_SECONDS = 86400
 READ_LEASE_SECONDS = 120
+
+
+@dataclass(frozen=True, slots=True)
+class InputHold:
+    """A trusted pre-run holder. The same ID may belong to independent lifetimes."""
+
+    kind: Literal['queued_input', 'task_input']
+    holder_id: str
+
+    def __post_init__(self):
+        if self.kind not in ('queued_input', 'task_input') or not isinstance(self.holder_id, str) or not self.holder_id:
+            raise ValueError('Expected a task or queue input holder')
+
+    @classmethod
+    def queued(cls, run_id: str) -> InputHold:
+        return cls('queued_input', run_id)
+
+    @classmethod
+    def task(cls, task_id: str) -> InputHold:
+        return cls('task_input', task_id)
+
+    def predicates(self, workspace):
+        return (
+            ArtifactReference.workspace_uuid == workspace,
+            ArtifactReference.holder_type == self.kind,
+            ArtifactReference.holder_id == self.holder_id,
+        )
 
 
 def utc_now():
@@ -26,6 +55,21 @@ def durable_references(workspace, artifact_id):
         ArtifactReference.artifact_id == artifact_id,
         ArtifactReference.holder_type.not_in(('read_lease', 'run_input')),
     )
+
+
+async def expire_unheld(uow, workspace, ids):
+    """Start one grace period after removing the last durable hold on locked assets."""
+    if ids:
+        await uow.execute(
+            sa.update(Artifact)
+            .where(
+                Artifact.workspace_uuid == workspace,
+                Artifact.id.in_(ids),
+                Artifact.expires_at.is_(None),
+                ~durable_references(workspace, Artifact.id).exists(),
+            )
+            .values(expires_at=utc_now() + dt.timedelta(seconds=DEFAULT_TTL_SECONDS))
+        )
 
 
 async def lock_referenced_artifacts(uow, manager, workspace, pins):
@@ -89,17 +133,7 @@ async def consume_aliases(manager, workspace, targets: dict[str, str | None], *,
             )
         elif ids:
             await uow.execute(sa.delete(ArtifactReference).where(*aliases, ArtifactReference.artifact_id.in_(ids)))
-        if ids:
-            await uow.execute(
-                sa.update(Artifact)
-                .where(
-                    Artifact.workspace_uuid == workspace,
-                    Artifact.id.in_(ids),
-                    Artifact.expires_at.is_(None),
-                    ~durable_references(workspace, Artifact.id).exists(),
-                )
-                .values(expires_at=utc_now() + dt.timedelta(seconds=DEFAULT_TTL_SECONDS))
-            )
+        await expire_unheld(uow, workspace, ids)
         deleted = await uow.execute(remove)
         if lease is not None and deleted.rowcount != len(keys):
             raise FileNotFoundError('Resource not found')

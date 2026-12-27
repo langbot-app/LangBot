@@ -63,6 +63,8 @@ class SuggestTests(unittest.TestCase):
     def test_run_files_exercise_storage_and_transport(self):
         for source, target in (
             ('input_spool.py', 'test_run_input_snapshot.py'),
+            ('handoff.py', 'test_event_handoff.py'),
+            ('run_ledger_store.py', 'test_handoff_ledger.py'),
             ('output_files.py', 'test_register_run_output.py'),
         ):
             checks = suggest(['src/langbot/pkg/agent/runner/' + source])

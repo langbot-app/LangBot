@@ -7,7 +7,7 @@ import uuid
 import sqlalchemy as sa
 
 from ..api.authz import Permission, PermissionDeniedError, require_permission
-from ..api.context import ExecutionContext, PrincipalContext, PrincipalType, RequestContext, WorkspaceContext
+from ..api.context import ExecutionContext, PrincipalType, RequestContext
 from ..entity.persistence.agent import Agent
 from ..entity.persistence.artifact_publication import ArtifactPublication
 from ..entity.persistence.pipeline import LegacyPipeline
@@ -175,20 +175,7 @@ class ArtifactPublicationService:
             ):
                 raise PermissionDeniedError('Permission denied')
             await self._producer(uow, context, producer_type, producer_id)
-            principal = PrincipalContext(
-                PrincipalType(row['manager_type']),
-                account_uuid=row['manager_id'] if row['manager_type'] == 'account' else None,
-                api_key_uuid=row['manager_id'] if row['manager_type'] == 'api_key' else None,
-            )
-            manager = RequestContext(
-                instance_uuid=context.instance_uuid,
-                placement_generation=context.placement_generation,
-                request_id=str(uuid.uuid4()),
-                auth_type='output_publication',
-                principal=principal,
-                workspace=WorkspaceContext(context.workspace_uuid, None, None, frozenset()),
-            )
-            return await self.ap.artifact_service.resolve_manager_context(context, manager)
+            return await self.ap.artifact_service.resolve_owner(context, row['manager_type'], row['manager_id'])
 
     async def remove_producer(self, context, producer_type, producer_id):
         async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:

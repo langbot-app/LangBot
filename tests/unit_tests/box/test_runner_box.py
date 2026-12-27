@@ -9,6 +9,7 @@ import threading
 import pytest
 from langbot_plugin.api.entities.builtin.platform.message import File, MessageChain
 from langbot_plugin.box.errors import BoxSessionNotFoundError, BoxValidationError
+from langbot.pkg.agent.runner.run_inputs import InputGrant
 from langbot.pkg.agent.runner import output_files
 from langbot.pkg.storage.artifact_reader import read_artifact_content
 from langbot.pkg.box.binding import BoxRunContext, run_context
@@ -621,9 +622,9 @@ async def test_bound_upload_import_uses_authorized_bytes_and_preserves_initial_d
     original = File(name='uploaded.txt')
     query = SimpleNamespace(
         _execution_context=_CONTEXT,
-        _input_artifact_ids=frozenset({asset['id']}),
         _box_run=bind_run(BoxRunContext(), make_binding('run', 'box', {}, 'run')),
     )
+    run_context(query).inputs.grant = InputGrant(manager, frozenset({asset['id']}))
     run_context(query).inputs.register(query, {asset['id']: original})
     api.box.ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024
     await api.box.ap.artifact_service.bind_run_inputs(manager, run_artifact_context(query), [asset['id']])
@@ -637,14 +638,14 @@ async def test_bound_upload_import_uses_authorized_bytes_and_preserves_initial_d
     await seed_run(api.box.ap, _CONTEXT, 'foreign-run')
     foreign = SimpleNamespace(
         _execution_context=_CONTEXT,
-        _input_artifact_ids=query._input_artifact_ids,
         _box_run=bind_run(BoxRunContext(), make_binding('foreign-run', 'box', {}, 'foreign-run')),
     )
+    run_context(foreign).inputs.grant = run_context(query).inputs.grant
     run_context(foreign).inputs.register(foreign, dict(run_context(query).inputs.files(query)))
     with pytest.raises(FileNotFoundError):
         await api.import_attachments(foreign, [asset['id']])
     other_asset = await api.box.ap.artifact_service.create(manager, 'unbound.txt', b'unbound', 'text/plain')
-    query._input_artifact_ids = frozenset({asset['id'], other_asset['id']})
+    run_context(query).inputs.grant = InputGrant(manager, frozenset({asset['id'], other_asset['id']}))
     run_context(query).inputs.register(query, {other_asset['id']: File(name='unbound.txt')})
     with pytest.raises(FileNotFoundError):
         await api.import_attachments(query, [other_asset['id']])

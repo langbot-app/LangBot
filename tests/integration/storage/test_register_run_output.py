@@ -12,6 +12,7 @@ from langbot_plugin.api.entities.builtin.runner.resources import AgentResources
 from langbot_plugin.box.errors import BoxValidationError
 from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction as Action
 
+from langbot.pkg.agent.runner.run_inputs import InputGrant
 from langbot.pkg.agent.runner import output_files
 from langbot.pkg.agent.runner.session_registry import AgentRunSessionRegistry
 from langbot.pkg.box.binding import run_context
@@ -490,8 +491,7 @@ async def test_boxless_reconciliation_job_uses_existing_input_and_output_apis(in
     query = job.query
     query.adapter = SalesFeed()
     query.message_chain = MessageChain([File(id='sales', name='sales.txt'), File(id='unused', name='private.txt')])
-    query._input_artifact_ids = frozenset([target['id']])
-    query._input_artifact_context = case.context
+    run_context(query).inputs.grant = InputGrant(case.context, frozenset([target['id']]))
     request = AgentInput(
         attachments=[
             InputAttachment(type='file', ref='att-1', name='sales.txt'),

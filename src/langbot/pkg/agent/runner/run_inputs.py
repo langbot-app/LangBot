@@ -14,9 +14,47 @@ from langbot_plugin.api.entities.builtin.runner.input import MAX_INPUT_BATCH_BYT
 from ...api.context import ExecutionContext, RequestContext
 from ...i18n import t
 from ...storage.artifact_reader import read_artifact_content
+from ...storage.artifact_references import InputHold
+from ...storage.artifacts import InputBindingDenied, input_binding
 from . import input_media
 from .dashboard_inputs import admission_scope, dashboard_upload
 from .input_spool import MAX_CHUNK_BYTES, RunSpool, Snapshot, SpoolError
+
+
+@dataclass(frozen=True, slots=True)
+class InputGrant:
+    """Trusted selection kept out of the event. The run ledger authorizes the actual read."""
+
+    sender: RequestContext
+    ids: frozenset[str]
+    hold: InputHold | None = None
+    required_permission: str | None = None
+
+    @classmethod
+    async def prepare(cls, service, sender, ids, agent_input, *, hold=None, required_permission=None):
+        files = await service.input_metadata(sender, ids, hold=hold)
+        input_media.append_artifacts(agent_input, files)
+        return cls(sender, frozenset(item['id'] for item in files), hold, required_permission)
+
+    @classmethod
+    async def for_task(
+        cls, service, execution, owner: RequestContext, ids, agent_input, *, hold, required_permission=None
+    ):
+        """Only the host supplies the original principal and execution identity."""
+        if not isinstance(hold, InputHold) or (
+            owner.instance_uuid,
+            owner.workspace_uuid,
+            owner.placement_generation,
+        ) != (
+            execution.instance_uuid,
+            execution.workspace_uuid,
+            execution.placement_generation,
+        ):
+            raise InputBindingDenied('Missing or mismatched task identity')
+        with input_binding():
+            return await cls.prepare(
+                service, owner, ids, agent_input, hold=hold, required_permission=required_permission
+            )
 
 
 @dataclass(slots=True)
@@ -50,6 +88,7 @@ class RunInputs:
     def __init__(self, is_current):
         self._is_current = is_current
         self.entries: dict[str, RunInput] = {}
+        self.grant: InputGrant | None = None
         self.lock = asyncio.Lock()
         self.spool: RunSpool | None = None
         self.read_bytes = 0
@@ -62,7 +101,7 @@ class RunInputs:
         """Only Host-provided bindings can designate a ref as an existing asset."""
         if self.closing:
             raise SpoolError('The current execution context has expired')
-        explicit = getattr(query, '_input_artifact_ids', ())
+        explicit = self.grant.ids if self.grant else ()
         for ref, component in components.items():
             # Explicit assets retain their display component and single-chunk protocol.
             asset = ref if ref in explicit else getattr(dashboard_upload(component), 'artifact_id', None)
@@ -93,21 +132,27 @@ class RunInputs:
 
     async def bind(self, ap, query, run_context) -> bool:
         """Bind one authorized union after the ledger starts. Never trust wire refs."""
-        ids = set(getattr(query, '_input_artifact_ids', ()))
         uploads = {u for entry in self._sources(query).values() if (u := dashboard_upload(entry.component))}
-        if not ids and not uploads:
+        if not self.grant and not uploads:
             return False
-        context = getattr(query, '_input_artifact_context', None) if ids else next(iter(uploads)).context
+        grant = self.grant or InputGrant(next(iter(uploads)).context, frozenset())
+        context = grant.sender
         if not isinstance(context, RequestContext):
             raise PermissionError('Input binding requires the original authenticated sender')
         scope = admission_scope(context)
         if any(admission_scope(u.context) != scope for u in uploads):
             raise PermissionError('Input binding requires the same sender and execution scope')
         self.check(query, getattr(run_context.trigger_principal, 'run_id', None))
-        ids.update(u.artifact_id for u in uploads)
+        ids = list(grant.ids.union(u.artifact_id for u in uploads))
         target = self.get_spool() if uploads else None
-        options = {'handoffs': {u.handoff for u in uploads}} if uploads else {}
-        await ap.artifact_service.bind_run_inputs(context, run_context, sorted(ids), **options)
+        await ap.artifact_service.bind_run_inputs(
+            context,
+            run_context,
+            ids,
+            handoffs={u.handoff for u in uploads},
+            hold=grant.hold,
+            required_permission=grant.required_permission,
+        )
         # A late grant can only transfer to the original run.
         for upload in uploads:
             upload.pending.transfer(target, upload.artifact_id)
@@ -165,6 +210,7 @@ class RunInputs:
         if self.closing and not self._readers and not any(e.pending for e in self.entries.values()):
             if self.spool is not None:
                 self.spool.close()
+            self.grant = None
             self.entries.clear()
             self.drained.set()
 
