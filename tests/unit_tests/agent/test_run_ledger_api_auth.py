@@ -1626,6 +1626,7 @@ async def test_handoff_only_allows_live_self_status_even_for_runner_admin(sessio
         handoff_token=claim['claim_token'],
         authorization={'plugin_identity': 'test/runner', 'available_apis': {'run_get': True}},
     )
+    await _create_run(db_engine, run_id='pvt_direct')
     await _create_run(db_engine, run_id='ebaXordinary')
     actions = _handler(
         db_engine,
@@ -1636,12 +1637,13 @@ async def test_handoff_only_allows_live_self_status_even_for_runner_admin(sessio
     assert page.code == 0
     assert page.data['total_count'] == 1
     assert [item['run_id'] for item in page.data['items']] == ['ebaXordinary']
-    details = {'target_run_id': private, **caller}
-    for action in ('run_get', 'run_events_page', 'run_cancel', 'run_finalize', 'run_retry', 'run_resume'):
-        denied = await actions[action](
-            dict(details, status='completed') if action == 'run_finalize' else details.copy()
-        )
-        assert denied.code != 0 and 'not found' in denied.message, action
+    for target_id in (private, 'pvt_direct'):
+        details = {'target_run_id': target_id, **caller}
+        for action in ('run_get', 'run_events_page', 'run_cancel', 'run_finalize', 'run_retry', 'run_resume'):
+            denied = await actions[action](
+                dict(details, status='completed') if action == 'run_finalize' else details.copy()
+            )
+            assert denied.code != 0 and 'not found' in denied.message, action
     current = {'run_id': private, **caller}
     assert (await actions['run_get'](current)).code != 0
     await _register_session(session_registry, run_id=private, available_apis={'run_get': True})

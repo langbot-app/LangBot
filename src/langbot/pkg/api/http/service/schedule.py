@@ -11,6 +11,7 @@ from typing import Any
 from ....schedule.parser import ScheduleSpec, parse_schedule
 from ....schedule.schemas import validate_action_spec
 from ....schedule.spi import ScheduledExecutionContext
+from ....storage.artifact_references import InputHold
 from ....persistence.repositories.schedule import SchedulerRepository
 from ....api.authz import AuthorizationError, Permission, permissions_for_role
 from ....api.context import PrincipalType, RequestContext
@@ -53,7 +54,7 @@ _PLUGIN_OWNER_FIELDS = frozenset({'owner_type', 'owner_ref', 'owner_key'})
 _GROUP_PERMISSIONS = frozenset({Permission.RESOURCE_MANAGE, Permission.RUNTIME_OPERATE})
 
 
-class _SandboxDenied(AuthorizationError, PermissionError):
+class _ScheduleDenied(AuthorizationError, PermissionError):
     """Preserve the service's PermissionError contract and map denials to 403 on all transports."""
 
     error_code = 'permission_denied'
@@ -81,13 +82,6 @@ def _stored(values: dict[str, Any], extra: frozenset[str] = frozenset()) -> dict
 
 def _value(row: Any, key: str, default: Any = None) -> Any:
     return row.get(key, default) if isinstance(row, dict) else getattr(row, key, default)
-
-
-def _set_value(row: Any, key: str, value: Any) -> None:
-    if isinstance(row, dict):
-        row[key] = value
-    else:
-        setattr(row, key, value)
 
 
 def _dump(row: Any) -> dict[str, Any]:
@@ -307,6 +301,35 @@ class ScheduleService:
         row = await self.repository.get_task(require_workspace_uuid(context), schedule_uuid)
         return self._schedule_view(context, row) if row is not None else None
 
+    def _file_change(self, context, *, retiring=False):
+        """Update independent file holds in the same transaction as the task."""
+
+        async def save(uow, task):
+            ids = task.action_spec_json.get('artifact_ids') or []
+            if ids or not retiring:
+                await self.ap.artifact_service.replace_input_holds(
+                    uow, context, InputHold.task(task.uuid), [] if retiring else ids
+                )
+
+        return save
+
+    async def archive_plugin_tasks(self, uow, context, installation_uuid: str) -> None:
+        from ....core.task_boundary import create_detached_task
+
+        notify = await self.repository.archive_plugin_tasks(
+            uow,
+            context.workspace_uuid,
+            installation_uuid,
+            creator=f'schedule:plugin:{installation_uuid}',
+            dependent=lambda task: bool(task.action_spec_json.get('artifact_ids')),
+            before_commit=self._file_change(context, retiring=True),
+        )
+        if notify:
+            # The plugin transaction may have joined a longer-lived caller transaction.
+            create_detached_task(
+                notify(), after_commit_manager=self.ap.persistence_mgr, workspace_uuid=context.workspace_uuid
+            )
+
     async def create_schedule(self, context: TenantContext, schedule_data: dict) -> dict:
         workspace_uuid = require_workspace_uuid(context)
         max_tasks = self.max_tasks
@@ -337,8 +360,10 @@ class ScheduleService:
         if values['action_type'] == 'agent' or action.get('sandbox_scope') or action.get('sandbox_group'):
             # Keep the trusted creator outside the client-controlled action.
             values['created_by'] = self._agent_creator(context)
-        self._check_sandbox_creator(context, action, values.get('created_by'))
-        row = await self.repository.create_task(workspace_uuid, values)
+        self._check_action_creator(context, action, values.get('created_by'))
+        row = await self.repository.create_task(
+            workspace_uuid, values, before_commit=self._file_change(context) if action.get('artifact_ids') else None
+        )
         await self._audit(workspace_uuid, 'create', _value(row, 'uuid'))
         schedule_usage.task_changed(self.ap, context, workspace_uuid, 'create', row)
         return self._schedule_view(context, row)
@@ -369,6 +394,10 @@ class ScheduleService:
     def _schedule_view(cls, context: TenantContext, row: Any) -> dict:
         data = _dump(row)
         action = data.get('action_spec') or {}
+        if action.get('artifact_ids') and not (
+            _value(row, 'created_by') and cls._agent_creator(context) == _value(row, 'created_by')
+        ):
+            data['action_spec'] = dict(action, artifact_ids=[])
         if action.get('type') == 'agent' or action.get('sandbox_group'):
             can_edit = cls._can_group(context, _value(row, 'created_by'))
             if can_edit or action.get('sandbox_group'):
@@ -376,17 +405,19 @@ class ScheduleService:
         return data
 
     @classmethod
-    def _check_sandbox_creator(cls, context: TenantContext, action: dict, creator: str | None) -> None:
+    def _check_action_creator(cls, context: TenantContext, action: dict, creator: str | None) -> None:
+        if action.get('artifact_ids') and (not creator or creator != cls._agent_creator(context)):
+            raise _ScheduleDenied('Only the task creator can select file inputs')
         if action.get('sandbox_scope') and not (creator or '').startswith('schedule:plugin:'):
-            raise _SandboxDenied('Only plugin-created isolated schedules can request a sandbox scope')
+            raise _ScheduleDenied('Only plugin-created isolated schedules can request a sandbox scope')
         if action.get('sandbox_group') and not cls._can_group(context, creator):
-            raise _SandboxDenied('Only the creating member with runtime permission can use this sandbox group')
+            raise _ScheduleDenied('Only the creating member with runtime permission can use this sandbox group')
 
     async def resolve_member_sandbox(self, context: ScheduledExecutionContext, group: str) -> str:
         """Recheck the creator at dispatch, including delayed and retried executions."""
         if not context.is_member_task or not context.workspace_uuid:
             raise PermissionError('A sandbox group requires a member schedule')
-        account_uuid = context.agent_creator.removeprefix('schedule:member:')
+        _, account_uuid = context.author
         account = await self.ap.user_service.get_user_by_uuid(account_uuid)
         if account is None or account.status != 'active':
             raise PermissionError('Scheduled sandbox member unavailable')
@@ -412,10 +443,18 @@ class ScheduleService:
         if not isinstance(context, RequestContext):
             return None
         caller = context.principal
+        if caller.support_session_id or caller.actor_account_uuid or caller.processor_uuid:
+            return None
         if caller.principal_type is PrincipalType.PLUGIN and caller.installation_uuid:
             return f'schedule:plugin:{caller.installation_uuid}'
-        if caller.run_id or caller.processor_uuid:
+        if caller.run_id:
             return None
+        if caller.principal_type is PrincipalType.API_KEY and caller.api_key_uuid:
+            try:
+                if str(uuid.UUID(caller.api_key_uuid)) == caller.api_key_uuid:
+                    return f'schedule:api_key:{caller.api_key_uuid}'
+            except ValueError:
+                return None
         if caller.principal_type is PrincipalType.ACCOUNT and caller.account_uuid:
             return f'schedule:member:{caller.account_uuid}'
         return None
@@ -490,8 +529,9 @@ class ScheduleService:
         existing = await self.repository.get_task(require_workspace_uuid(context), schedule_uuid)
         if existing is None:
             return None
-        self._guard_sandbox_task(context, existing, editing=True)
+        self._guard_task(context, existing, editing=True)
         values = _user_input(schedule_data)
+        replacing_action = 'action_spec' in values
         if any(key in values for key in _USER_FIELDS - {'name', 'description', 'enabled'}):
             merged = _dump(existing)
             merged['retry_policy'] = merged.pop('retry_policy_json', None) or {}
@@ -504,7 +544,11 @@ class ScheduleService:
         creator = _value(existing, 'created_by')
         if creator and creator.startswith('schedule:') and creator != self._agent_creator(context):
             values['created_by'] = None
-        self._check_sandbox_creator(context, values.get('action_spec_json') or {}, values.get('created_by', creator))
+        action = values.get('action_spec_json') or {}
+        self._check_action_creator(context, action, values.get('created_by', creator))
+        change_inputs = replacing_action and (
+            action.get('artifact_ids') or (_value(existing, 'action_spec_json') or {}).get('artifact_ids')
+        )
         if (
             any(
                 key in schedule_data
@@ -514,24 +558,29 @@ class ScheduleService:
         ):
             values['user_overridden_schedule'] = True
         workspace_uuid = require_workspace_uuid(context)
-        row = await self.repository.update_task(workspace_uuid, schedule_uuid, values)
+        row = await self.repository.update_task(
+            workspace_uuid,
+            schedule_uuid,
+            values,
+            expected_version=_value(existing, 'schedule_version'),
+            before_commit=self._file_change(context) if change_inputs else None,
+        )
         if row is not None:
             await self._audit(workspace_uuid, 'update', schedule_uuid)
             schedule_usage.task_changed(self.ap, context, workspace_uuid, 'update', row)
         return self._schedule_view(context, row) if row is not None else None
 
     @classmethod
-    def _guard_sandbox_task(cls, context: TenantContext, task: Any, *, editing: bool = False) -> None:
+    def _guard_task(cls, context: TenantContext, task: Any, *, editing: bool = False) -> None:
         # Even a metadata edit must not strip the trusted creator from a shared task.
         action = _value(task, 'action_spec_json') or {}
         creator = _value(task, 'created_by')
-        if action.get('sandbox_group'):
-            cls._check_sandbox_creator(context, action, creator)
+        cls._check_action_creator(context, action, creator)
         if action.get('sandbox_scope'):
             if not editing and cls._can_manage_sandbox(context):
                 return
             if not (creator or '').startswith('schedule:plugin:') or cls._agent_creator(context) != creator:
-                raise _SandboxDenied('Only the creating plugin can modify this sandbox task')
+                raise _ScheduleDenied('Only the creating plugin can modify this sandbox task')
 
     @staticmethod
     def _plugin_owner(context: TenantContext) -> tuple[str, str]:
@@ -693,7 +742,7 @@ class ScheduleService:
         existing = await self.repository.get_task(workspace_uuid, schedule_uuid)
         if existing is None:
             return None
-        self._guard_sandbox_task(context, existing)
+        self._guard_task(context, existing)
         if _value(existing, 'status') == 'archived':
             raise ValueError('archived schedules cannot be resumed')
         now = _utc_now()
@@ -719,7 +768,9 @@ class ScheduleService:
             if next_run_at is None:
                 raise ValueError('schedule has no future occurrence')
             kwargs = {'next_run_at': next_run_at}
-        row = await self.repository.resume_task(workspace_uuid, schedule_uuid, **kwargs)
+        row = await self.repository.resume_task(
+            workspace_uuid, schedule_uuid, expected_version=_value(existing, 'schedule_version'), **kwargs
+        )
         if row is not None:
             await self._audit(workspace_uuid, 'resume', schedule_uuid)
             schedule_usage.task_changed(self.ap, context, workspace_uuid, 'resume', row)
@@ -727,16 +778,23 @@ class ScheduleService:
 
     async def archive_schedule(self, context: TenantContext, schedule_uuid: str) -> dict | None:
         workspace_uuid = require_workspace_uuid(context)
-        row = await self.repository.archive_task(workspace_uuid, schedule_uuid, reason='user_archived')
+        row = await self.repository.archive_task(
+            workspace_uuid,
+            schedule_uuid,
+            reason='user_archived',
+            before_commit=self._file_change(context, retiring=True),
+        )
         if row is not None:
             await self._audit(workspace_uuid, 'archive', schedule_uuid)
             schedule_usage.task_changed(self.ap, context, workspace_uuid, 'archive', row)
-        return _dump(row) if row is not None else None
+        return self._schedule_view(context, row) if row is not None else None
 
     async def delete_schedule(self, context: TenantContext, schedule_uuid: str) -> bool:
         workspace_uuid = require_workspace_uuid(context)
         existing = await self.repository.get_task(workspace_uuid, schedule_uuid)
-        deleted = await self.repository.delete_task(workspace_uuid, schedule_uuid)
+        deleted = await self.repository.delete_task(
+            workspace_uuid, schedule_uuid, before_commit=self._file_change(context, retiring=True)
+        )
         if deleted:
             await self._audit(workspace_uuid, 'delete', schedule_uuid)
             schedule_usage.task_changed(self.ap, context, workspace_uuid, 'delete', existing)
@@ -766,69 +824,60 @@ class ScheduleService:
             'warning': spec.last_calculation_warning,
         }
 
-    async def trigger_schedule(self, context: TenantContext, schedule_uuid: str) -> dict:
+    async def trigger_schedule(
+        self, context: TenantContext, schedule_uuid: str, *, idempotency_key: str | None = None
+    ) -> dict:
         workspace_uuid = require_workspace_uuid(context)
         task = await self.repository.get_task(workspace_uuid, schedule_uuid)
         if task is None:
             return None
-        self._guard_sandbox_task(context, task)
-        if str(_value(task, 'created_by') or '').startswith('schedule:member:') and not (
-            self._agent_creator(context) or ''
-        ).startswith('schedule:member:'):
+        self._guard_task(context, task)
+        author = self._agent_creator(context)
+        if str(_value(task, 'created_by') or '').startswith('schedule:member:') and not (author or '').startswith(
+            'schedule:member:'
+        ):
             raise PermissionError('A member must trigger a member-authored Agent schedule')
-        occurrence_key = f'manual:{uuid.uuid4()}'
-        trigger = getattr(self.repository, 'trigger_task', None)
-        if callable(trigger):
-            run = trigger(workspace_uuid, schedule_uuid, occurrence_key=occurrence_key)
-            run = await run if inspect.isawaitable(run) else run
-        else:
-            run = await self.repository.claim_due(
-                workspace_uuid,
-                schedule_uuid,
-                int(_value(task, 'schedule_version', 1)),
-                _value(task, 'next_run_at') or dt.datetime.now(dt.timezone.utc).replace(tzinfo=None),
-                occurrence_key=occurrence_key,
-            )
+        occurrence_key = None
+        if idempotency_key is not None:
+            if not isinstance(idempotency_key, str) or not idempotency_key.strip() or len(idempotency_key) > 128:
+                raise ValueError('Expected an idempotency key of 1 to 128 characters')
+            if not author:
+                raise _ScheduleDenied('A stable caller identity is required for keyed triggers')
+            scope = f'{workspace_uuid}\0{schedule_uuid}\0{author}\0{idempotency_key}'
+            occurrence_key = 'manual:' + hashlib.sha256(scope.encode()).hexdigest()
+        run = await self.repository.trigger_task(
+            workspace_uuid,
+            schedule_uuid,
+            expected_version=_value(task, 'schedule_version'),
+            occurrence_key=occurrence_key,
+        )
+        if _value(run, '_replayed', False):
+            return _dump(run)
         if run is not None and _value(run, 'status') == 'running':
-            scheduler = getattr(self.ap, 'scheduler_mgr', None)
-            start = getattr(scheduler, 'start_run', None)
-            execute = getattr(scheduler, 'execute_run', None)
-            if callable(start):
-                # Runs may take minutes (agents, workflows); the request only
-                # starts it. Progress is read from the run list.
-                start(run, task)
-            elif callable(execute):
-                result = await execute(run, task)
+            scheduler = self.ap.scheduler_mgr
+            if callable(getattr(scheduler, 'start_run', None)):
+                # Manual triggers return immediately, progress is read from the run list.
+                scheduler.start_run(run, task)
+            else:
+                result = await scheduler.execute_run(run, task)
+                run = await self.repository.get_run(workspace_uuid, schedule_uuid, _value(run, 'uuid')) or run
                 if _value(run, 'status') == 'running' and result is not None:
-                    try:
-                        _set_value(run, 'status', _value(result, 'status', 'failed'))
-                    except AttributeError:
-                        pass
-                get_run = getattr(self.repository, 'get_run', None)
-                if callable(get_run) and _value(run, 'uuid'):
-                    refreshed = get_run(workspace_uuid, schedule_uuid, _value(run, 'uuid', ''))
-                    refreshed = await refreshed if inspect.isawaitable(refreshed) else refreshed
-                    if refreshed is not None:
-                        if _value(refreshed, 'status') == 'running' and result is not None:
-                            result_status = _value(result, 'status')
-                            if result_status in {'completed', 'failed', 'skipped', 'cancelled', 'interrupted'}:
-                                try:
-                                    _set_value(refreshed, 'status', result_status)
-                                except AttributeError:
-                                    pass
-                        run = refreshed
+                    run = dict(_dump(run), status=_value(result, 'status', 'failed'))
         if run is not None:
             await self._audit(workspace_uuid, 'trigger', schedule_uuid, detail={'run_uuid': _value(run, 'uuid')})
             schedule_usage.task_changed(self.ap, context, workspace_uuid, 'trigger', task)
         return _dump(run) if run is not None else None
 
     async def list_runs(self, context: TenantContext, schedule_uuid: str, limit: int = 50) -> list[dict]:
-        method = getattr(self.repository, 'list_runs', None)
-        if not callable(method):
-            return []
-        rows = method(require_workspace_uuid(context), schedule_uuid, limit=limit)
-        rows = await rows if inspect.isawaitable(rows) else rows
-        return [_dump(row) for row in rows or []]
+        rows = await self.repository.list_runs(require_workspace_uuid(context), schedule_uuid, limit=limit)
+        result = [_dump(row) for row in rows]
+        runs = {item['agent_run_id'] for item in result if item.get('agent_run_id')}
+        if runs:
+            outputs = await self.ap.artifact_service.published_outputs(context, runs)
+            for item in result:
+                if keys := outputs.get(item.get('agent_run_id')):
+                    item['output_artifact_ids'] = keys
+        return result
 
     async def cancel_run(self, context: TenantContext, schedule_uuid: str, run_uuid: str) -> dict | None:
         method = getattr(self.repository, 'cancel_run', None)

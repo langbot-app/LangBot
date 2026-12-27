@@ -10,7 +10,7 @@ from langbot_plugin.runtime.io import handler
 
 from ..api.http.context import ExecutionContext
 
-from ..agent.runner.run_ledger_store import TERMINAL_STATUSES, is_handoff_run
+from ..agent.runner.run_ledger_store import TERMINAL_STATUSES, is_private_run
 
 from .agent_run_support import (
     AGENT_RUN_ADMIN_PERMISSION,
@@ -66,7 +66,7 @@ def register(h):
         if not target_run_id:
             return handler.ActionResponse.error(message='target_run_id is required')
 
-        private = is_handoff_run(target_run_id)
+        private = is_private_run(target_run_id)
         stage_started = time.perf_counter()
         session, error = await _validate_agent_run_session(
             run_id,

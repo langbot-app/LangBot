@@ -3093,10 +3093,6 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         execution_context, setting = await self._setting_for_plugin(plugin_author, plugin_name)
         binding = self._binding_from_setting(execution_context, setting)
         self._invalidate_workspace_caches(execution_context.workspace_uuid)
-        schedule_repository = getattr(getattr(self.ap, 'scheduler_mgr', None), 'repository', None)
-        archive_plugin_tasks = getattr(schedule_repository, 'archive_plugin_tasks', None)
-        if callable(archive_plugin_tasks):
-            await archive_plugin_tasks(execution_context.workspace_uuid, binding.installation_uuid)
         is_legacy_oss = self.runtime_profile == 'oss_dev' and (
             not isinstance(setting.install_info, dict)
             or setting.install_info.get('_artifact_storage') != _PLUGIN_ARTIFACT_STORAGE_MARKER
@@ -3107,37 +3103,37 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
                 async for _ in runtime_handler.delete_plugin(plugin_author, plugin_name):
                     pass
 
-        async def delete(execute):
-            await execute(
-                sqlalchemy.delete(persistence_plugin.PluginSetting)
-                .where(persistence_plugin.PluginSetting.workspace_uuid == execution_context.workspace_uuid)
-                .where(persistence_plugin.PluginSetting.plugin_author == plugin_author)
-                .where(persistence_plugin.PluginSetting.plugin_name == plugin_name)
-            )
-            await self._delete_artifact_if_unreferenced(
-                execution_context,
-                setting.artifact_digest,
-                execute=execute,
-            )
-            if delete_data:
-                await execute(
-                    sqlalchemy.delete(persistence_bstorage.BinaryStorage)
-                    .where(persistence_bstorage.BinaryStorage.workspace_uuid == execution_context.workspace_uuid)
-                    .where(persistence_bstorage.BinaryStorage.owner_type == 'plugin')
-                    .where(persistence_bstorage.BinaryStorage.owner == f'{plugin_author}/{plugin_name}')
-                )
-
         async with self._state_lock:
             await runtime_handler.remove_plugin_installation(binding)
+            async with self.ap.persistence_mgr.tenant_uow(binding.workspace_uuid) as uow:
+                # Never let a slow removal delete a new installation with the same name.
+                model = persistence_plugin.PluginSetting
+                removed = await uow.execute(
+                    sqlalchemy.delete(model)
+                    .where(
+                        model.workspace_uuid == binding.workspace_uuid,
+                        model.plugin_author == plugin_author,
+                        model.plugin_name == plugin_name,
+                        model.installation_uuid == binding.installation_uuid,
+                        model.runtime_revision == binding.runtime_revision,
+                        model.artifact_digest == binding.artifact_digest,
+                    )
+                    .returning(model.installation_uuid)
+                )
+                if removed.scalar_one_or_none() is None:
+                    raise RuntimeError('Plugin installation changed during removal')
+                await self.ap.schedule_service.archive_plugin_tasks(uow, execution_context, binding.installation_uuid)
+                await self._delete_artifact_if_unreferenced(
+                    execution_context, binding.artifact_digest, execute=uow.execute
+                )
+                if delete_data:
+                    await uow.execute(
+                        sqlalchemy.delete(persistence_bstorage.BinaryStorage)
+                        .where(persistence_bstorage.BinaryStorage.workspace_uuid == execution_context.workspace_uuid)
+                        .where(persistence_bstorage.BinaryStorage.owner_type == 'plugin')
+                        .where(persistence_bstorage.BinaryStorage.owner == f'{plugin_author}/{plugin_name}')
+                    )
             runtime_handler.unregister_installation_binding(binding)
-
-            tenant_uow = getattr(self.ap.persistence_mgr, 'tenant_uow', None)
-            if callable(tenant_uow):
-                async with tenant_uow(execution_context.workspace_uuid) as uow:
-                    await delete(uow.execute)
-            else:
-                await delete(self.ap.persistence_mgr.execute_async)
-
             self._known_desired_states.pop(binding.installation_uuid, None)
             workspace_installations = self._workspace_installations.get(binding.workspace_uuid)
             if workspace_installations is not None:

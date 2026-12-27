@@ -295,3 +295,16 @@ async def test_workspace_language_get_calls_the_catalog_operation():
         {"operation_id": "workspace.language.get", "arguments": {}},
         timeout=180.0,
     )
+
+
+@pytest.mark.asyncio
+async def test_manual_trigger_passes_retry_identity():
+    workspace = WorkspaceOperationsProxy(None)
+    workspace.call = AsyncMock(return_value={"ok": True, "result": {"uuid": "attempt"}})
+    result = await workspace.schedule.trigger(
+        schedule_uuid="task", idempotency_key="request-1"
+    )
+    assert result["result"]["uuid"] == "attempt"
+    workspace.call.assert_awaited_once_with(
+        "schedule.trigger", schedule_uuid="task", idempotency_key="request-1"
+    )

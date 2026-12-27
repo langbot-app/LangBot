@@ -2,6 +2,7 @@
 
 import base64
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -20,7 +21,7 @@ def test_base64_runner_rejects_before_upload(monkeypatch, input_kind):
             calls.append("decode")
             return decode(*args, **kwargs)
 
-        monkeypatch.setattr(module.base64, "b64decode", tracked_decode)
+        monkeypatch.setattr(base64, "b64decode", tracked_decode)
         if input_kind in {"encoded", "data-uri"}:
             value = "A" * (4 * ((MEDIA_LIMIT + 2) // 3) + 8)
             if input_kind == "data-uri":
@@ -63,6 +64,11 @@ def test_base64_runner_rejects_before_upload(monkeypatch, input_kind):
         (bytearray(b"file"), b"file"),
     ],
 )
-def test_bounded_decoder_keeps_normal_inputs(value, expected):
-    with load_runner("dify-agent") as (module, _):
-        assert module._decode_content(value) == expected
+@pytest.mark.asyncio
+async def test_bounded_decoder_keeps_normal_inputs(value, expected):
+    with load_runner("dify-agent") as (_, runner):
+        context = ctx()
+        context.input.attachments = [SimpleNamespace(type="file", name="test.txt", content=value)]
+        client = SimpleNamespace(upload_file=AsyncMock(return_value={"id": "ok"}))
+        await runner._upload_input_files(context, client, "user")
+        client.upload_file.assert_awaited_once_with("test.txt", expected, "application/octet-stream", "user")

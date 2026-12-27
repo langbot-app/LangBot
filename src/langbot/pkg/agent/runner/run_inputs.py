@@ -29,16 +29,34 @@ class InputGrant:
     ids: frozenset[str]
     hold: InputHold | None = None
     required_permission: str | None = None
+    required: frozenset[str] = frozenset()
 
     @classmethod
-    async def prepare(cls, service, sender, ids, agent_input, *, hold=None, required_permission=None):
-        files = await service.input_metadata(sender, ids, hold=hold)
+    async def prepare(
+        cls, service, sender, ids, agent_input, *, hold=None, required_permission=None, required=frozenset()
+    ):
+        files = await service.input_metadata(sender, ids, hold=hold, required=required)
         input_media.append_artifacts(agent_input, files)
-        return cls(sender, frozenset(item['id'] for item in files), hold, required_permission)
+        return cls(
+            sender,
+            frozenset(item['id'] for item in files),
+            hold=hold,
+            required_permission=required_permission,
+            required=required,
+        )
 
     @classmethod
     async def for_task(
-        cls, service, execution, owner: RequestContext, ids, agent_input, *, hold, required_permission=None
+        cls,
+        service,
+        execution,
+        owner: RequestContext,
+        ids,
+        agent_input,
+        *,
+        hold,
+        required_permission=None,
+        required=frozenset(),
     ):
         """Only the host supplies the original principal and execution identity."""
         if not isinstance(hold, InputHold) or (
@@ -53,7 +71,13 @@ class InputGrant:
             raise InputBindingDenied('Missing or mismatched task identity')
         with input_binding():
             return await cls.prepare(
-                service, owner, ids, agent_input, hold=hold, required_permission=required_permission
+                service,
+                owner,
+                ids,
+                agent_input,
+                hold=hold,
+                required_permission=required_permission,
+                required=required,
             )
 
 
@@ -152,6 +176,7 @@ class RunInputs:
             handoffs={u.handoff for u in uploads},
             hold=grant.hold,
             required_permission=grant.required_permission,
+            required=grant.required,
         )
         # A late grant can only transfer to the original run.
         for upload in uploads:
@@ -170,7 +195,7 @@ class RunInputs:
             raise SpoolError('The current execution context has expired')
 
     @contextlib.asynccontextmanager
-    async def _access(self, query, run_id, ref=None):
+    async def _access(self, query, run_id, ref=None, *, chunked=False):
         """Track the operation through close. Only a single ref can own a pending platform fetch."""
         self.check(query, run_id)
         entry = self._sources(query).get(ref)
@@ -178,8 +203,13 @@ class RunInputs:
             raise InputReadError(f'Unknown input attachment reference: {ref}')
         self._readers[ref] += 1
         try:
-            # Serialize charging and materialization as before. A queued reader can
-            # inherit the original acquisition if the first caller is cancelled.
+            # Independent platform streams may download together. Publish only complete
+            # snapshots, then serialize cursor use, charging and asset materialization.
+            if entry and not entry.asset and chunked:
+                await self._snapshot(query, run_id, entry, None)
+            elif entry and entry.pending is not None:
+                # Waiting for a sibling stream must not hold up an unrelated reader.
+                await asyncio.shield(asyncio.gather(entry.pending, return_exceptions=True))
             async with self.lock:
                 self.check(query, run_id)
                 yield entry
@@ -214,12 +244,11 @@ class RunInputs:
             self.entries.clear()
             self.drained.set()
 
-    async def _snapshot(self, query, entry, limit: int | None) -> Snapshot:
-        # Only a cancelled predecessor can leave an acquisition in progress:
-        # consumers normally hold the lock until the snapshot has been published.
-        previous = entry.pending
-        if previous is not None:
-            await asyncio.shield(asyncio.gather(previous, return_exceptions=True))
+    async def _snapshot(self, query, run_id, entry, limit: int | None) -> Snapshot:
+        # Recheck after a failed attempt. Only one waiter may start the next fetch.
+        while entry.pending is not None:
+            await asyncio.shield(asyncio.gather(entry.pending, return_exceptions=True))
+        self.check(query, run_id)
         spool = self.get_spool()
         item = entry.snapshot
         if item is None:
@@ -269,7 +298,7 @@ class RunInputs:
             results = await self._read_bound(ap, query, run_id, context, [entry.asset], limit)
             result = results[entry.asset]
             return result['content'], result['metadata']
-        item = await self._snapshot(query, entry, limit)
+        item = await self._snapshot(query, run_id, entry, limit)
         payload = await item.read(0, item.size)
         self.check(query, run_id)
         return payload, entry.metadata(item)
@@ -305,7 +334,7 @@ class RunInputs:
         return payload, metadata
 
     async def read(self, ap, query, run_id, context, ref, *, offset=None, length=MAX_CHUNK_BYTES):
-        async with self._access(query, run_id, ref) as entry:
+        async with self._access(query, run_id, ref, chunked=offset is not None) as entry:
             if offset is None or entry.whole_only:
                 result = await self._runner_file(ap, query, run_id, context, entry, render=False)
                 if offset:
@@ -317,7 +346,8 @@ class RunInputs:
                 )
                 item = Snapshot(len(data), metadata['mime_type'], data=data)
             else:
-                item = await self._snapshot(query, entry, None)
+                item = entry.snapshot
+                assert item is not None
             payload = await self.get_spool().read(item, offset, length)
             return payload, entry.metadata(item)
 

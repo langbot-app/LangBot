@@ -167,6 +167,7 @@ class AgentRunJournal:
         descriptor: RunnerDescriptor,
         context: dict[str, typing.Any],
         authorization: dict[str, typing.Any],
+        link_run=None,
         handoff_token: str | None = None,
     ) -> dict[str, typing.Any]:
         """Create the Host-owned run ledger record."""
@@ -176,6 +177,7 @@ class AgentRunJournal:
         runtime = context.get('runtime') if isinstance(context, dict) else {}
         references = (context.get('context') or {}).get('turn_references') or []
         return await self._get_run_ledger_store().create_run(
+            link_run=link_run,
             handoff_token=handoff_token,
             run_id=context['run_id'],
             event_id=event.event_id,

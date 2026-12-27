@@ -27,6 +27,8 @@ Up to four dispatches can be active per Host, with at most two per Workspace. A 
 
 Artifact references distinguish a queued input from a long-lived selection and a live run input. Only the exact queued hold can transfer to its Run. A terminal or rejected dispatch cannot release another selection. The reserved dispatch identifier separates private runs from public lookup and control. It does not determine file lifetime.
 
+A direct Run with a held input selection uses the same private trace policy as a queued handoff. Only the Host marks these runs. Generic Agent history, monitoring, plugin control and recovery exclude them. The business receipt still exposes the actual status and authorized publications. A private trace alone cannot claim a queue entry or change lease semantics.
+
 For a handoff, event append, direct completion and deferred completion must respect the live owner and terminal state. A persisted terminal event can be recovered after lease loss. Late writes cannot undo cancellation or interruption. Ordinary runs retain their existing same-owner correction rule.
 
 ## Checks

@@ -69,9 +69,15 @@ class SchedulesRouterGroup(group.RouterGroup):
 
             async def action_route(schedule_uuid: str, request_context: RequestContext, _method=method, _action=action):
                 payload = await quart.request.get_json(silent=True) or {}
+                if _action == 'trigger':
+                    return await guarded(
+                        _method(
+                            request_context, schedule_uuid, idempotency_key=quart.request.headers.get('Idempotency-Key')
+                        )
+                    )
                 if _action == 'resume':
-                    return self.success(data=await _method(request_context, schedule_uuid, payload.get('run_at')))
-                return self.success(data=await _method(request_context, schedule_uuid))
+                    return await guarded(_method(request_context, schedule_uuid, payload.get('run_at')))
+                return await guarded(_method(request_context, schedule_uuid))
 
             self.route(
                 f'/<schedule_uuid>/{action}', methods=['POST'], auth_type=auth, permission=Permission.RESOURCE_MANAGE

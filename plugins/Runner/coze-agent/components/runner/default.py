@@ -5,17 +5,15 @@ Real Coze API integration supporting streaming responses with multimodal input.
 
 from __future__ import annotations
 
-import base64
 import json
 import logging
-import mimetypes
-import os
 import typing
 from contextlib import aclosing
 from urllib.parse import urlsplit
 
 from langbot_plugin.api.agent_tools.async_asset_gateway import output_delivery, register_assets
 from langbot_plugin.api.agent_tools.reasoning import ResponseBudget, ThinkingFilter, positive_timeout, strict_bool
+from langbot_plugin.api.agent_tools.upload_inputs import UploadInputError, upload_inputs
 from langbot_plugin.api.definition.components.runner.runner import Runner
 from langbot_plugin.api.entities.builtin.provider.message import MessageChunk
 from langbot_plugin.api.entities.builtin.runner import (
@@ -62,118 +60,6 @@ def _to_float(value: typing.Any, default: float) -> float:
         return float(value)
     except (TypeError, ValueError):
         return default
-
-
-def _attachment_get(attachment: typing.Any, key: str, default: typing.Any = None) -> typing.Any:
-    if isinstance(attachment, dict):
-        return attachment.get(key, default)
-    return getattr(attachment, key, default)
-
-
-def _content_get(content: typing.Any, key: str, default: typing.Any = None) -> typing.Any:
-    if isinstance(content, dict):
-        return content.get(key, default)
-    return getattr(content, key, default)
-
-
-def _content_type_from_base64(value: typing.Any, default: str) -> str:
-    if isinstance(value, str) and value.startswith("data:") and ";base64," in value:
-        return value[5 : value.find(";base64,")] or default
-    return default
-
-
-def _decode_content(value: typing.Any) -> bytes | None:
-    max_bytes = 10 * 1024 * 1024
-
-    def check_size(size: int) -> None:
-        if size > max_bytes:
-            raise CozeAPIError("Input attachment exceeds the 10 MiB size limit", code="coze.input_error")
-
-    if isinstance(value, (bytes, bytearray)):
-        check_size(len(value))
-        return bytes(value)
-    if isinstance(value, str):
-        start = value.find(",") + 1 if value.startswith("data:") else 0
-        # Check before slicing or decoding: decoding itself allocates memory.
-        if len(value) - start > 4 * ((max_bytes + 2) // 3) + 4:
-            check_size(max_bytes + 1)
-        payload = value[start:]
-        try:
-            decoded = base64.b64decode(payload, validate=True)
-        except (ValueError, base64.binascii.Error):
-            # Retain the existing plain-text attachment fallback, also bounded.
-            check_size(len(value))
-            decoded = value.encode("utf-8")
-        check_size(len(decoded))
-        return decoded
-    return None
-
-
-def _host_reads_attachments(ctx: typing.Any) -> bool:
-    """Whether the Host serves attachment bytes by ref (SDK and Host support both)."""
-    available_apis = getattr(getattr(ctx, "context", None), "available_apis", None)
-    return (
-        hasattr(ctx, "read_input_attachment")
-        and bool(getattr(available_apis, "input_attachments", False))
-        and any(_attachment_get(attachment, "ref") for attachment in ctx.input.attachments or [])
-    )
-
-
-async def _read_host_attachments(ctx: typing.Any) -> list[dict[str, typing.Any]]:
-    """Read every input attachment by ref; unreadable ones are skipped, not fatal."""
-    attachments: list[dict[str, typing.Any]] = []
-    for attachment in ctx.input.attachments or []:
-        ref = _attachment_get(attachment, "ref")
-        try:
-            data = await ctx.read_input_attachment(attachment)
-        except Exception as e:
-            logger.warning(f"Skipping input attachment {ref}: {e}")
-            continue
-        if data is None or not data.data:
-            continue
-        mime_type = data.mime_type or _attachment_get(attachment, "mime_type") or "application/octet-stream"
-        base = os.path.basename(data.name or _attachment_get(attachment, "name") or "") or (
-            _attachment_get(attachment, "type") or "file"
-        )
-        if not os.path.splitext(base)[1]:
-            base += mimetypes.guess_extension(mime_type) or ""
-        attachments.append(
-            {
-                "type": "image" if mime_type.startswith("image/") else "file",
-                # Keep the ref in the name so it matches [attachment att-N: ...] in the text.
-                "name": f"{ref}_{base}" if ref else base,
-                "content": data.data,
-                "content_type": mime_type,
-            }
-        )
-    return attachments
-
-
-def _attachments_from_contents(contents: list[typing.Any]) -> list[dict[str, typing.Any]]:
-    attachments: list[dict[str, typing.Any]] = []
-    for item in contents or []:
-        item_type = _content_get(item, "type")
-        if item_type == "image_base64":
-            content = _content_get(item, "image_base64")
-            attachments.append(
-                {
-                    "type": "image",
-                    "name": "image.png",
-                    "content": content,
-                    "content_type": _content_type_from_base64(content, "image/jpeg"),
-                }
-            )
-        elif item_type == "file_base64":
-            content = _content_get(item, "file_base64")
-            attachments.append(
-                {
-                    "type": "file",
-                    "name": _content_get(item, "file_name") or "file",
-                    "content": content,
-                    "content_type": _content_type_from_base64(content, "application/octet-stream"),
-                }
-            )
-    return attachments
 
 
 def _int_or_none(value: typing.Any) -> int | None:
@@ -393,79 +279,23 @@ class DefaultRunner(Runner):
         """
         content_parts: list[dict[str, typing.Any]] = []
 
-        # Process attachments first
-        if _host_reads_attachments(ctx):
-            attachments = await _read_host_attachments(ctx)
-        else:
-            # Older Hosts strip image payloads already inlined in contents and keep only the ref.
-            attachments = [
-                attachment
-                for attachment in ctx.input.attachments or []
-                if _attachment_get(attachment, "content") or _attachment_get(attachment, "url")
-            ]
-            payloads = [
-                _attachment_get(attachment, "content") or _attachment_get(attachment, "url")
-                for attachment in attachments
-            ]
-            attachments.extend(
-                attachment
-                for attachment in _attachments_from_contents(ctx.input.contents)
-                if (attachment.get("content") or attachment.get("url")) not in payloads
-            )
-
-        for attachment in attachments:
+        for item in await upload_inputs(ctx):
+            kind = "image" if item.kind == "image_base64" else item.kind
+            if kind not in ("image", "file"):
+                continue
+            name = item.name or ("image.png" if kind == "image" else "file")
             try:
-                attachment_type = _attachment_get(attachment, "type") or _attachment_get(attachment, "artifact_type")
-                content_type = (
-                    _attachment_get(attachment, "content_type")
-                    or _attachment_get(attachment, "mime_type")
-                    or "application/octet-stream"
-                )
-
-                if attachment_type == "image_base64" or (
-                    attachment_type == "image" and content_type.startswith("image/")
-                ):
-                    # Upload image to get file_id
-                    file_bytes = _decode_content(_attachment_get(attachment, "content"))
-
-                    if not file_bytes:
-                        raise CozeAPIError(
-                            f"Input image {_attachment_get(attachment, 'name', 'image.png')} has no uploadable content",
-                            code="coze.input_error",
-                        )
-
-                    file_id = await client.upload_file(file_bytes, _attachment_get(attachment, "name") or "image.png")
-                    content_parts.append({"type": "image", "file_id": file_id})
-
-                # Handle file type
-                elif attachment_type == "file":
-                    file_bytes = _decode_content(_attachment_get(attachment, "content"))
-                    if not file_bytes:
-                        raise CozeAPIError(
-                            f"Input file {_attachment_get(attachment, 'name', 'file')} has no uploadable content",
-                            code="coze.input_error",
-                        )
-                    file_id = await client.upload_file(file_bytes, _attachment_get(attachment, "name") or "file")
-                    content_parts.append({"type": "file", "file_id": file_id})
-
-                # Handle image type (direct bytes)
-                elif attachment_type == "image":
-                    file_bytes = _decode_content(_attachment_get(attachment, "content"))
-                    if not file_bytes:
-                        raise CozeAPIError(
-                            f"Input image {_attachment_get(attachment, 'name', 'image.png')} has no uploadable content",
-                            code="coze.input_error",
-                        )
-                    file_id = await client.upload_file(file_bytes, _attachment_get(attachment, "name") or "image.png")
-                    content_parts.append({"type": "image", "file_id": file_id})
-
+                content = item.decode()
+                if not content:
+                    raise CozeAPIError(f"Input {kind} {item.name} has no uploadable content", code="coze.input_error")
+                file_id = await client.upload_file(content, name)
+                content_parts.append({"type": kind, "file_id": file_id})
+            except UploadInputError as exc:
+                raise CozeAPIError(str(exc), code="coze.input_error") from None
             except CozeAPIError:
                 raise
             except Exception as e:
-                raise CozeAPIError(
-                    f"Failed to upload input attachment {_attachment_get(attachment, 'name', 'attachment')}: {e}",
-                    code="coze.input_error",
-                ) from None
+                raise CozeAPIError(f"Failed to upload input attachment {name}: {e}", code="coze.input_error") from None
 
         # Add text content
         text = ctx.get_provider_input().text

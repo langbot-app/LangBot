@@ -1068,6 +1068,7 @@ ScheduleRunsArguments = TypedDict('ScheduleRunsArguments', {
 })
 
 ScheduleTriggerArguments = TypedDict('ScheduleTriggerArguments', {
+    'idempotency_key': NotRequired[Union[str, None]],
     'schedule_uuid': str,
 })
 
@@ -2293,9 +2294,9 @@ class ScheduleDomain:
         arguments: ScheduleRunsArguments = {'limit': limit, 'schedule_uuid': schedule_uuid}
         return cast(OperationResult[builtins.list[dict[str, JSONValue]]], await self._workspace.call('schedule.runs', **arguments))
 
-    async def trigger(self, *, schedule_uuid: str) -> OperationResult[dict[str, JSONValue]]:
-        'schedule.trigger: Create a manual occurrence and execute it through the registered action executor. Prerequisites: Call schedule.list to obtain schedule_uuid. Side effect: May deliver external output.\nParameters (Python -> wire): schedule_uuid -> schedule_uuid.'
-        arguments: ScheduleTriggerArguments = {'schedule_uuid': schedule_uuid}
+    async def trigger(self, *, idempotency_key: Union[str, None] = None, schedule_uuid: str) -> OperationResult[dict[str, JSONValue]]:
+        'schedule.trigger: Trigger a manual occurrence. Reuse an optional idempotency_key (1–128 characters) for retries of the same request to recover the original receipt. Omit it for independent runs. Prerequisites: Call schedule.list to obtain schedule_uuid. Side effect: May deliver external output.\nParameters (Python -> wire): idempotency_key -> idempotency_key, schedule_uuid -> schedule_uuid.'
+        arguments: ScheduleTriggerArguments = {'idempotency_key': idempotency_key, 'schedule_uuid': schedule_uuid}
         return cast(OperationResult[dict[str, JSONValue]], await self._workspace.call('schedule.trigger', **arguments))
 
     async def update(self, *, schedule_data: dict[str, JSONValue], schedule_uuid: str) -> OperationResult[dict[str, JSONValue]]:

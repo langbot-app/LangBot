@@ -197,9 +197,10 @@ def test_event_first_input_hands_payloads_to_the_run_registry_only():
 async def test_id_only_media_resolve_through_the_adapter_file_url(monkeypatch):
     downloads = []
 
-    async def download(url, max_bytes):
+    async def download(url, max_bytes, emit):
         downloads.append(url)
-        return b'file', 'application/pdf'
+        await emit(b'file')
+        return 'application/pdf'
 
     monkeypatch.setattr(input_media, '_download', download)
     adapter = SimpleNamespace(get_file_url=AsyncMock(return_value='https://files.example/media-1'))
@@ -302,3 +303,20 @@ def test_steering_items_do_not_expose_refs_of_another_input():
 
     assert item['input']['attachments'][0]['ref'] is None
     assert item['input']['attachments'][0]['url'] == IMAGE_URL
+
+
+def test_artifact_markers_preserve_order_and_metadata_without_inline_content():
+    agent_input = AgentInput(text='compare')
+    input_media.append_artifacts(
+        agent_input,
+        [
+            {'id': 'img', 'mime_type': 'image/png', 'name': 'first.png', 'size': 7},
+            {'id': 'doc', 'mime_type': 'text/plain', 'name': 'second.txt', 'size': 11},
+        ],
+    )
+    assert _texts(agent_input.contents) == [
+        ('text', '[attachment img: image first.png]'),
+        ('text', '[attachment doc: file second.txt]'),
+    ]
+    assert [(a.ref, a.type, a.size) for a in agent_input.attachments] == [('img', 'image', 7), ('doc', 'file', 11)]
+    assert all(a.source == 'artifact' and not (a.url or a.path or a.content) for a in agent_input.attachments)

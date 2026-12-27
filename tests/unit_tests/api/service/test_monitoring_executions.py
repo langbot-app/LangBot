@@ -1948,12 +1948,13 @@ async def test_plugin_webhook_delivery_list_is_scoped_filtered_and_counted(engin
     assert (await service.list_plugin_webhook_deliveries(WORKSPACE, plugin='qa/Other'))['total'] == 0
 
 
-async def test_private_handoffs_stay_out_of_monitoring_and_related_history(engine, service):
+@pytest.mark.parametrize('private', ['eba_private', 'pvt_private'])
+async def test_private_runs_stay_out_of_monitoring_and_related_history(engine, service, private):
     from langbot.pkg.api.http.service.monitoring_execution_details import ExecutionNotFound
     from langbot.pkg.entity.persistence.event_log import EventLog
     from langbot.pkg.entity.persistence.transcript import Transcript
 
-    private, visible = 'eba_private', 'ebaxpublic'
+    visible = 'ebaxpublic'
     async with AsyncSession(engine) as session:
         for key in (private, visible):
             session.add(

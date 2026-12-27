@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+from functools import partial
 import hashlib
 import inspect
 from typing import Any
 
-from ..api.application.plugin_permissions import load_schedule_installation
+from ..api.application.plugin_permissions import installation_request, load_schedule_installation
+from ..storage.artifact_references import InputHold
+from ..storage.artifacts import InputBindingDenied, input_binding
+from .runner.run_inputs import InputGrant
 from .runner.config_resolver import RunnerConfigResolver
 from .runner.host_models import AgentBinding, AgentEventEnvelope, BindingScope, ResourcePolicy
 from .schedule_event import ScheduledRunObserver, build_schedule_event, is_skip
@@ -27,16 +31,17 @@ def _value(value: Any, key: str, default: Any = None) -> Any:
 
 async def resolve_schedule_plugin(ap, context: ScheduledExecutionContext, scope: str | None) -> SchedulePlugin:
     """Return the callback owner and optional host-only Box identity from one grant snapshot."""
-    creator = context.agent_creator or ''
-    installation = creator.removeprefix('schedule:plugin:')
-    if not installation or creator == installation or not context.workspace_uuid:
+    kind, installation = context.author
+    if kind != 'plugin' or not context.workspace_uuid:
         raise PermissionError('A plugin schedule requires a trusted installation')
     setting, grants = await load_schedule_installation(ap, context.workspace_uuid, installation)
     if not setting.enabled or setting.tombstoned_at or 'schedule.create' not in grants['workspace_operations']:
         raise PermissionError('Schedule permission unavailable')
     owner = f'{setting.plugin_author}/{setting.plugin_name}'
     if scope is None:
-        return SchedulePlugin(owner)
+        return SchedulePlugin(
+            owner, installation_uuid=installation, workspace_operations=frozenset(grants['workspace_operations'])
+        )
     if 'schedule.sandbox' not in grants['capabilities']:
         raise PermissionError('Scheduled sandbox permission unavailable')
     # The label is local to one installation. Never accept a Box ID from the caller.
@@ -56,6 +61,7 @@ class AgentScheduledExecutor:
         delivery_service: ScheduleDeliveryService | None = None,
         conversation_executor: Any | None = None,
         member_sandbox: MemberSandboxResolver | None = None,
+        bind_agent_run=None,
     ):
         self.ap = ap
         self.agent_service = agent_service or getattr(ap, 'agent_service', None)
@@ -65,6 +71,7 @@ class AgentScheduledExecutor:
         # Runs whose answer goes to a bot conversation use the conversation path.
         self.conversation_executor = conversation_executor
         self.member_sandbox = member_sandbox
+        self.bind_agent_run = bind_agent_run
 
     async def _agent(self, workspace_uuid: str, agent_uuid: str) -> Any:
         service = self.agent_service
@@ -117,7 +124,8 @@ class AgentScheduledExecutor:
         policy = binding.resource_policy
         requested = set(policy.allowed_tool_names or ())
         policy.allowed_tool_names = None
-        if not requested and scope is None:
+        needs_sender = context.action_spec.get('artifact_ids') and context.author[0] == 'plugin'
+        if not (requested or scope or needs_sender):
             return None
         try:
             creator = await resolve_schedule_plugin(self.ap, context, scope)
@@ -174,8 +182,35 @@ class AgentScheduledExecutor:
             trigger_depth=context.trigger_depth,
             extra={
                 'artifact_ids': list(spec.artifact_ids),
-                'task_mode': 'internal' if (context.agent_creator or '').startswith('schedule:plugin:') else 'isolated',
+                'task_mode': 'internal' if context.author[0] == 'plugin' else 'isolated',
             },
+        )
+
+    async def _input_grant(self, execution, context, event, plugin):
+        ids = context.action_spec.get('artifact_ids')
+        if not ids:
+            return None
+        if not context.task_uuid:
+            raise InputBindingDenied('Missing task identity')
+        kind, identity = context.author
+        if plugin and (kind, identity) == ('plugin', plugin.installation_uuid):
+            operations = {'workspace_operations': plugin.workspace_operations, 'capabilities': ()}
+            owner = installation_request(self.ap, execution, identity, operations)
+        elif kind in ('member', 'api_key'):
+            with input_binding():
+                owner = await self.ap.artifact_service.resolve_owner(
+                    execution, 'account' if kind == 'member' else kind, identity
+                )
+        else:
+            raise InputBindingDenied('Unknown task authority')
+        return await InputGrant.for_task(
+            self.ap.artifact_service,
+            execution,
+            owner,
+            ids,
+            event.input,
+            hold=InputHold.task(context.task_uuid),
+            required=frozenset({'schedule.create'}),
         )
 
     async def _invoke(
@@ -184,11 +219,13 @@ class AgentScheduledExecutor:
         binding: AgentBinding,
         context: ScheduledExecutionContext,
         run: ScheduledRunObserver,
-        sandbox_scope: str | None = None,
-        creator: SchedulePlugin | None = None,
+        sandbox_scope: str | None,
+        creator: SchedulePlugin | None,
     ) -> Any:
         callable_runner = self.runner
         if callable_runner is not None:
+            if context.action_spec.get('artifact_ids'):
+                raise InputBindingDenied('Task files require an authorized execution')
             result = callable_runner(event, binding, context)
         else:
             if self.orchestrator is None or not callable(getattr(self.orchestrator, 'run', None)):
@@ -196,11 +233,14 @@ class AgentScheduledExecutor:
             execution_context = await self.delivery._execution_context(context.workspace_uuid, '')
             if not hasattr(execution_context, 'workspace_uuid'):
                 raise RuntimeError('Workspace execution binding is unavailable')
+            grant = await self._input_grant(execution_context, context, event, creator)
             result = self.orchestrator.run(
                 event,
                 binding,
                 adapter_context={
                     '_execution_context': execution_context,
+                    '_input_grant': grant,
+                    '_link_run': partial(self.bind_agent_run, context) if self.bind_agent_run else None,
                     '_on_run_created': run.on_created,
                     '_result_observer': run.observe,
                     # Transport this out of band. No event payload or prompt can
@@ -365,16 +405,23 @@ class AgentScheduledExecutor:
                         exc.bucket, reason=str(exc), result_summary=text, agent_run_id=run.run_id
                     )
             return ScheduledExecutionResult.success(
-                text or None,
+                # Run summaries are workspace-visible. A file task publishes only explicit artifacts.
+                spec.history_text(text),
                 agent_run_id=run.run_id,
                 monitoring_message_id=message_id,
             )
+        except InputBindingDenied:
+            return ScheduledExecutionResult.failure(
+                ErrorBucket.PERMISSION_DENIED, reason='task_files_unavailable', agent_run_id=run.run_id
+            )
         except Exception as exc:
             await self._deliver_failure(context, spec, result)
+            # A private file run may already have published an asset. Preserve ordinary Agent retry policy.
+            uncertain = spec.artifact_ids and run.run_id
             return ScheduledExecutionResult.failure(
-                ErrorBucket.TEMPORARY_UNAVAILABLE,
+                ErrorBucket.DELIVERY_UNKNOWN if uncertain else ErrorBucket.TEMPORARY_UNAVAILABLE,
                 reason='agent_execution_failed',
-                error_message=str(exc),
+                error_message=spec.history_text(str(exc)),
                 agent_run_id=run.run_id,
             )
 

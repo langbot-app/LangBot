@@ -13,6 +13,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from langbot.pkg.api.application.contracts import ApplicationAPIException
 from langbot.pkg.api.authz import permissions_for_role
 from langbot.pkg.api.context import (
     ExecutionContext,
@@ -29,7 +30,7 @@ from langbot.pkg.entity.persistence.plugin import PluginSetting
 from langbot.pkg.entity.persistence.skill import SkillVersion
 from langbot.pkg.entity.persistence.workspace import Workspace
 from langbot.pkg.persistence.mgr import PersistenceManager, PersistenceMode
-from langbot.pkg.storage.artifacts import ArtifactService
+from langbot.pkg.storage.artifacts import ArtifactError, ArtifactService, input_binding
 from langbot.pkg.storage.content import ContentStore
 
 
@@ -274,3 +275,19 @@ async def test_artifact_collection_removes_an_explicitly_deleted_persistent_arti
     async with engine.connect() as connection:
         assert await connection.scalar(sa.select(sa.func.count()).select_from(Artifact)) == 0
         assert await connection.scalar(sa.select(sa.func.count()).select_from(ContentObject)) == 0
+
+
+@pytest.mark.parametrize(
+    'failure',
+    [
+        FileNotFoundError(2, 'disk'),
+        PermissionError(13, 'disk'),
+        TimeoutError(),
+        ArtifactError('artifact_integrity_failed', 'integrity', 422),
+        ApplicationAPIException('unexpected'),
+    ],
+)
+async def test_binding_does_not_mask_storage_failures(failure):
+    with pytest.raises(type(failure)) as caught, input_binding():
+        raise failure
+    assert caught.value is failure

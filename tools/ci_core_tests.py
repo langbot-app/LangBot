@@ -507,7 +507,31 @@ def suggest(paths):
             'tests/integration/storage/test_event_sources.py',
             'tests/integration/storage/test_eba_artifacts.py',
         )
-    if touches('src/langbot/pkg/box/', 'src/langbot/pkg/agent/runner/output_files.py', 'sdk/src/langbot_plugin/box/'):
+    task_files = touches(
+        'src/langbot/pkg/agent/runner/run_ledger_store.py',
+        'src/langbot/pkg/agent/runner/run_journal.py',
+        'src/langbot/pkg/agent/runner/orchestrator.py',
+        'src/langbot/pkg/persistence/repositories/schedule.py',
+        'src/langbot/pkg/schedule/engine.py',
+        'src/langbot/pkg/schedule/spi.py',
+        'src/langbot/pkg/agent/runner/run_inputs.py',
+        'src/langbot/pkg/agent/schedule_executor.py',
+        'src/langbot/pkg/api/http/service/schedule.py',
+        'src/langbot/pkg/schedule/schemas.py',
+        'src/langbot/pkg/storage/artifacts.py',
+        'tests/integration/storage/test_task_',
+    )
+    if task_files:
+        pytest(
+            'Check task holds, creator revalidation and output ownership.',
+            'tests/integration/storage/test_task_inputs.py',
+            'tests/integration/storage/test_task_lifecycle.py',
+            'tests/integration/storage/test_task_receipts.py',
+        )
+    box_files = touches(
+        'src/langbot/pkg/box/', 'src/langbot/pkg/agent/runner/output_files.py', 'sdk/src/langbot_plugin/box/'
+    )
+    if box_files:
         pytest(
             'Check output retries, rollback and finalization against the run ledger.',
             'tests/integration/storage/test_register_run_output.py',
@@ -517,6 +541,7 @@ def suggest(paths):
             'Check the typed snapshot and conditional cleanup protocol with the in-tree SDK.',
             'sdk/tests/box/test_file_batches.py',
         )
+    if task_files or box_files:
         pytest(
             'Set LANGBOT_NETWORK_PLUGIN_E2E=1 and select the affected LANGBOT_CORE_NETWORK_BACKEND.',
             'tests/e2e/test_network_file_plugin_runtime.py',

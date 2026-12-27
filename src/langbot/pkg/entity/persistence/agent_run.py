@@ -11,15 +11,25 @@ from .base import Base
 
 
 HANDOFF_ID_PREFIX = 'eba_'
+PRIVATE_ID_PREFIX = 'pvt_'
+_PRIVATE_PREFIXES = (HANDOFF_ID_PREFIX, PRIVATE_ID_PREFIX)
 
 
 def is_handoff_run(run_id: str | None) -> bool:
     return isinstance(run_id, str) and run_id.startswith(HANDOFF_ID_PREFIX)
 
 
-def non_handoff_id(column):
+def is_private_run(run_id: str | None) -> bool:
+    # Direct private runs share trace visibility with handoffs, not queue ownership.
+    return isinstance(run_id, str) and run_id.startswith(_PRIVATE_PREFIXES)
+
+
+def public_run_id(column):
     # Preserve historical rows without an associated run.
-    return sqlalchemy.or_(column.is_(None), ~column.startswith(HANDOFF_ID_PREFIX, autoescape=True))
+    return sqlalchemy.or_(
+        column.is_(None),
+        sqlalchemy.and_(*(~column.startswith(prefix, autoescape=True) for prefix in _PRIVATE_PREFIXES)),
+    )
 
 
 class AgentRun(Base):

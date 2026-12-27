@@ -276,6 +276,10 @@ if data is None:
 
 `await ctx.api.read_input_attachment_chunk(ref, offset=0, length=4194304)` 读取附件的一部分，Runner 可以保存最大 100 MiB 的文件而不必整份放进内存。从 `offset + len(chunk.data)` 继续读，直到 `chunk.is_last`。先检查 `ctx.context.available_apis.input_attachment_chunks`；旧版 Host 请退回到限 10 MiB 的 `read_input_attachment`。
 
+对于平台通过适配器流或 HTTP(S) 链接提供的文件，Host 分块写入临时文件。首次读取会等到完整快照写入成功，确保返回的总大小与后续读取一致。不同文件可以并发下载。整件读取和 Box 导入仍受单件 10 MiB 限制。
+
+如果服务商允许跳过单件不可读附件，可以从 SDK 0.7.38 的 `langbot_plugin.api.agent_tools.upload_inputs` 导入 `upload_inputs`。调用 `await upload_inputs(ctx)` 后逐件用 `item.decode()` 取得上传内容。Host 读取失败时不会改用内联副本。仅当服务商支持旧版文件链接组件时才传入 `include_file_urls=True`，SDK 不会自行下载链接。
+
 ### Box 与附件
 
 Box 是否启用、何时创建以及如何复用，由运行器决定。获取状态和申请 Box 使用 [LangBot API](/zh/plugin/dev/apis/common#box-沙箱)；当前运行的绑定和附件操作使用下列方法。

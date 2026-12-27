@@ -63,6 +63,9 @@ class SuggestTests(unittest.TestCase):
     def test_run_files_exercise_storage_and_transport(self):
         for source, target in (
             ('input_spool.py', 'test_run_input_snapshot.py'),
+            ('run_inputs.py', 'test_task_inputs.py'),
+            ('run_journal.py', 'test_task_receipts.py'),
+            ('run_ledger_store.py', 'test_task_lifecycle.py'),
             ('handoff.py', 'test_event_handoff.py'),
             ('run_ledger_store.py', 'test_handoff_ledger.py'),
             ('output_files.py', 'test_register_run_output.py'),

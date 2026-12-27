@@ -28,13 +28,15 @@ from packaging.version import Version
         "weknora-agent",
     ],
 )
-def test_turn_api_is_required_at_installation(name):
+def test_runner_sdk_floor_is_enforced_at_installation(name):
     root = Path(__file__).resolve().parents[1] / name
     meta = yaml.safe_load((root / "manifest.yaml").read_text())["metadata"]
     artifact = PluginArtifact("a" * 64, root, root, meta["author"], meta["name"], meta["version"])
     read = dependencies.PluginDependencyEnvironmentStore._read_requirements
-    if Version(version("langbot-plugin")) < Version("0.7.37"):
-        with pytest.raises(dependencies.DependencyEnvironmentPreparationError, match="0.7.37"):
+    # Box handoff and shared provider uploads both require the newer SDK.
+    minimum = "0.7.38" if name in {"LocalAgent", "coze-agent", "tbox-agent", "dify-agent"} else "0.7.37"
+    if Version(version("langbot-plugin")) < Version(minimum):
+        with pytest.raises(dependencies.DependencyEnvironmentPreparationError, match=minimum):
             read(artifact)
         return
     requirements, _ = read(artifact)
