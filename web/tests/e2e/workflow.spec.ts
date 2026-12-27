@@ -210,15 +210,32 @@ test('variables are lines that can be dragged, removed and undone', async ({
     .locator('[data-handleid="out:event.group.name"]');
   const drop = (id: string) =>
     page.getByTestId(`step-${id}`).locator('[data-handleid="in:text"]');
+  const inputNets = page
+    .getByTestId('in-welcome-text')
+    .locator('[title$=" connected data paths"]');
+  await expect(inputNets).toHaveCount(0);
   await dragTo(page, member, drop('welcome'));
   await expect(lines).toHaveCount(2);
+  await expect(inputNets).toHaveAttribute('title', '1 connected data paths');
   await page
     .getByTestId('variable-sources')
     .getByRole('button', { name: 'Remove this variable' })
     .click();
   await expect(lines).toHaveCount(1);
+  await expect(inputNets).toHaveCount(0);
   await page.getByRole('button', { name: 'Undo' }).click();
   await expect(lines).toHaveCount(2);
+  await expect(inputNets).toHaveAttribute('title', '1 connected data paths');
+  await page.getByTestId('step-join').hover({ position: { x: 25, y: 20 } });
+  await expect(page.getByTestId('step-welcome')).toHaveClass(/ring-violet-400/);
+  await expect(page.getByTestId('step-answer')).not.toHaveClass(
+    /ring-violet-400/,
+  );
+  await page.getByTestId('step-msg').hover({ position: { x: 25, y: 20 } });
+  await expect(page.getByTestId('step-answer')).toHaveClass(/ring-violet-400/);
+  await expect(page.getByTestId('step-welcome')).not.toHaveClass(
+    /ring-violet-400/,
+  );
   // A step of another flow cannot be used.
   await page.waitForTimeout(400);
   await dragTo(page, member, drop('answer'));
