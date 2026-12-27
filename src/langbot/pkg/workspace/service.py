@@ -208,9 +208,19 @@ class WorkspaceService:
 
         self._startup_execution_bindings = None
 
-    async def _discover_active_execution_bindings(
-        self,
-    ) -> list[WorkspaceExecutionBinding]:
+    async def list_active_execution_workspace_uuids(self) -> list[str]:
+        """Return active Workspace identifiers without validating each tenant.
+
+        Validation opens one tenant transaction per Workspace. Callers that act
+        on a few Workspaces use this and call ``get_execution_binding`` for
+        exactly those.
+        """
+
+        self._require_deployment_admission()
+        self._require_directory_projection()
+        return await self._discover_active_workspace_uuids()
+
+    async def _discover_active_workspace_uuids(self) -> list[str]:
         instance_discovery_uow = getattr(self.ap.persistence_mgr, 'instance_discovery_uow', None)
         statement = (
             sqlalchemy.select(WorkspaceExecutionState.workspace_uuid)
@@ -224,15 +234,17 @@ class WorkspaceService:
         if callable(instance_discovery_uow):
             async with instance_discovery_uow(self.instance_uuid) as uow:
                 result = await uow.session.execute(statement)
-                workspace_uuids = list(result.scalars().all())
-        else:
-            # Compatibility for lightweight test doubles. Production managers
-            # always expose the explicit discovery scope.
-            result = await self.ap.persistence_mgr.execute_async(statement)
-            workspace_uuids = list(result.scalars().all())
+                return list(result.scalars().all())
+        # Compatibility for lightweight test doubles. Production managers
+        # always expose the explicit discovery scope.
+        result = await self.ap.persistence_mgr.execute_async(statement)
+        return list(result.scalars().all())
 
+    async def _discover_active_execution_bindings(
+        self,
+    ) -> list[WorkspaceExecutionBinding]:
         bindings: list[WorkspaceExecutionBinding] = []
-        for workspace_uuid in workspace_uuids:
+        for workspace_uuid in await self._discover_active_workspace_uuids():
             try:
                 bindings.append(await self.get_execution_binding(workspace_uuid))
             except (
