@@ -407,8 +407,7 @@ def test_dify_sse_nonobject_or_invalid_json_is_safe(monkeypatch, payload, caplog
 def test_dify_eof_requires_a_run_terminal_event(monkeypatch, app_type, events, completed, finals, sentinel):
     with load_runner("dify-agent") as (_, runner):
         payload = b"".join(
-            b"data: " + json.dumps({"conversation_id": "provider-room", **event}).encode() + b"\n\n"
-            for event in events
+            b"data: " + json.dumps({"conversation_id": "provider-room", **event}).encode() + b"\n\n" for event in events
         )
         if sentinel:
             payload += b"data: [DONE]\n\n"
@@ -417,7 +416,9 @@ def test_dify_eof_requires_a_run_terminal_event(monkeypatch, app_type, events, c
         )
         results = collect(runner.run(ctx({"api-key": "fixture", "app-type": app_type})))
         assert len(requests) == 1
-        assert contents([r for r in results if kind(r) == "message.delta" and r.data["chunk"].get("is_final")]) == finals
+        assert (
+            contents([r for r in results if kind(r) == "message.delta" and r.data["chunk"].get("is_final")]) == finals
+        )
         if completed:
             assert kind(results[-1]) == "run.completed"
         else:
