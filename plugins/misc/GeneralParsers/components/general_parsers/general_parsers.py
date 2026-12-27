@@ -22,6 +22,8 @@ logger = logging.getLogger(__name__)
 PARSERS = {
     'pdf': '.parsers.pdf:parse_pdf',
     'docx': '.parsers.docx:parse_docx',
+    'csv': '.parsers.csv:parse_csv',
+    'xlsx': '.parsers.xlsx:parse_xlsx',
     'doc': None,  # not supported
     'txt': '.parsers.html_text:parse_txt',
     'md': '.parsers.html_text:parse_md',
@@ -55,6 +57,9 @@ VISION_AWARE_EXTENSIONS = {
 
 MIME_EXTENSION_FALLBACK = {
     'application/pdf': 'pdf',
+    'text/csv': 'csv',
+    'application/vnd.ms-excel': 'csv',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
     'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
     'text/plain': 'txt',
     'text/markdown': 'md',
@@ -194,7 +199,7 @@ def _load_parser(parser_ref: str):
 class GeneralParsers(Parser):
     """GeneralParsers component that extracts structured text from binary files.
 
-    Supports PDF, DOCX, Markdown, HTML, plain text, and direct image files.
+    Supports PDF, DOCX, XLSX, CSV, Markdown, HTML, plain text, and direct image files.
     Based on the parsing logic from LangRAG.
     """
 
