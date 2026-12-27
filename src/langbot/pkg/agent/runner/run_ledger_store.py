@@ -27,7 +27,14 @@ from ...utils.execution_lease import (
     terminal_run_outcome,
 )
 
-from ...entity.persistence.agent_run import AgentRun, AgentRunEvent, AgentRuntime, is_handoff_run, non_handoff_id
+from ...entity.persistence.agent_run import (
+    AgentRun,
+    AgentRunEvent,
+    AgentRuntime,
+    is_handoff_run,
+    is_private_run,
+    public_run_id,
+)
 
 
 UTC = datetime.timezone.utc
@@ -311,6 +318,7 @@ class RunLedgerStore:
         queue_name: str | None = None,
         priority: int = 0,
         requested_runtime_id: str | None = None,
+        link_run: typing.Callable[[AsyncSession, AgentRun], typing.Awaitable[None]] | None = None,
         handoff_token: str | None = None,
     ) -> dict[str, typing.Any]:
         """Create a run, or activate a Host claim without replacing its stable identity."""
@@ -352,8 +360,7 @@ class RunLedgerStore:
                 for key, value in host_execution_lease().items():
                     setattr(run, key, value)
                 return run, True
-            existing = await self._get_run_row(session, run_id)
-            if existing is not None:
+            if link_run is None and (existing := await self._get_run_row(session, run_id)) is not None:
                 return existing, False
 
             run = AgentRun(
@@ -379,12 +386,16 @@ class RunLedgerStore:
                 metadata_json=_json_dumps(metadata),
             )
             session.add(run)
+            if link_run is not None:
+                await link_run(session, run)
             return run, True
 
         try:
             run, created = await self._run_write_tx(write, operation_name='create_run')
         except sqlalchemy.exc.IntegrityError as exc:
-            if not is_unique_violation(exc, columns=('run_id',), constraints=('ix_agent_run_run_id',)):
+            if link_run is not None or not is_unique_violation(
+                exc, columns=('run_id',), constraints=('ix_agent_run_run_id',)
+            ):
                 raise
             existing = await self.get_run(run_id)
             if existing is None:
@@ -821,8 +832,8 @@ class RunLedgerStore:
             if run is None:
                 return None
             now = _utc_now()
-            if is_handoff_run(run_id):
-                raise HandoffConflict('Handoffs require a new request key')
+            if is_private_run(run_id):
+                raise HandoffConflict('Private runs require a new dispatch')
             if run.status not in TERMINAL_STATUSES:
                 raise ValueError(f'Run {run_id} is not terminal and cannot be retried')
             metadata = MediaCache.redact_inline_images(_json_loads(run.metadata_json, {}))
@@ -858,7 +869,7 @@ class RunLedgerStore:
         self, *, source_run_id: str, run_id: str, event_id: str, metadata: dict[str, typing.Any]
     ) -> tuple[dict[str, typing.Any], bool]:
         """Create one fresh Host execution without overwriting the source attempt."""
-        source = await self.get_run(source_run_id)
+        source = await self.get_public_run(source_run_id)
         if source is None or source['status'] not in TERMINAL_STATUSES:
             raise ValueError('Only terminal runs can be retried or resumed')
         await register_execution_scope(self.engine, source['workspace_id'])
@@ -870,8 +881,6 @@ class RunLedgerStore:
                 raise ValueError('Only terminal runs can be retried or resumed')
             original = source.authorization_json
             source_authorization = _json_loads(original, {})
-            if 'handoff' in source_authorization:
-                raise HandoffConflict('Handoffs require a new request key')
             previous_id = source_authorization.get('recovery_run_id')
             previous = await self._get_run_row(session, previous_id) if previous_id else None
             resuming = metadata.get('recovery', {}).get('mode') == 'resume'
@@ -965,7 +974,7 @@ class RunLedgerStore:
 
         async def write(session):
             run = await self._get_locked_run(session, run_id)
-            if run is None or run.status != 'running' or is_handoff_run(run_id):
+            if run is None or run.status != 'running' or is_private_run(run_id):
                 raise ValueError('Recovery run is no longer active')
             run.authorization_json = _json_dumps(authorization)
             run.deadline_at = _epoch_to_datetime(deadline_at)
@@ -1056,7 +1065,7 @@ class RunLedgerStore:
 
     async def get_public_run(self, run_id: str):
         """Generic trace and control callers must still check their own scope."""
-        if is_handoff_run(run_id):
+        if is_private_run(run_id):
             return None
         return await self.get_run(run_id)
 
@@ -1303,7 +1312,7 @@ class RunLedgerStore:
             ),
         )
         async with self._session_factory() as session:
-            query = sqlalchemy.select(AgentRun).where(non_handoff_id(AgentRun.run_id))
+            query = sqlalchemy.select(AgentRun).where(public_run_id(AgentRun.run_id))
             if agent_id is not None:
                 query = query.where(agent_filter)
             if conversation_id is not None:
@@ -1338,7 +1347,7 @@ class RunLedgerStore:
         direction: str = 'forward',
     ) -> tuple[list[dict[str, typing.Any]], int | None, int | None, bool]:
         """Page result events for one run."""
-        if is_handoff_run(run_id):
+        if is_private_run(run_id):
             return [], None, None, False
         limit = min(max(int(limit), 1), 100)
         direction = direction if direction in {'forward', 'backward'} else 'forward'

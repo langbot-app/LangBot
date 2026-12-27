@@ -313,6 +313,8 @@ if card["ok"]:
 
 ### 定时任务 (`schedule`)
 
+手动触发可在 HTTP 请求头传入 `Idempotency-Key`，或在 `workspace.schedule.trigger()` 传入 `idempotency_key`（1–128 个字符）。同一工作区、任务和调用身份下，重试时沿用原键可取回已有运行回执。要发起新执行，请使用新键或省略该参数。只有在运行记录保留期间才能去重。
+
 下表是管理工作区全部定时任务的操作。插件只管理自己的定时任务时，应改用 `schedule.self.*`，见[插件定时任务](/zh/plugin/dev/apis/common#插件定时任务)。
 
 | 操作 | ID 与方法 | 风险 | 授予者需要 |

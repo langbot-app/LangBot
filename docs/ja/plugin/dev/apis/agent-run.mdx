@@ -274,6 +274,10 @@ if data is None:
 
 `await ctx.api.read_input_attachment_chunk(ref, offset=0, length=4194304)` は添付ファイルの一部を読み取ります。Runner は最大 100 MiB のファイルを、全体をメモリに保持せずに保存できます。`chunk.is_last` になるまで `offset + len(chunk.data)` から続けて読み取ります。先に `ctx.context.available_apis.input_attachment_chunks` を確認し、古い Host では 10 MiB までの `read_input_attachment` を使用してください。
 
+アダプターのストリームまたは HTTP(S) URL で提供されるファイルは、Host が一時ファイルに分割して書き込みます。初回の読み取りはスナップショットの完成を待つため、返される合計サイズと後続の読み取り内容が一致します。異なるファイルは並行してダウンロードできます。一括読み取りと Box へのインポートは引き続き 1 ファイル 10 MiB が上限です。
+
+読み取れない添付ファイルを個別にスキップできる場合は、SDK 0.7.38 の `langbot_plugin.api.agent_tools.upload_inputs` から `upload_inputs` をインポートします。`await upload_inputs(ctx)` を呼び出し、各項目の `item.decode()` でアップロードするデータを取得します。Host の読み取りに失敗してもインラインのコピーは使用しません。プロバイダーが旧形式のファイル URL 要素を扱える場合に限り、`include_file_urls=True` を指定します。SDK は URL をダウンロードしません。
+
 ### Box と添付ファイル
 
 Box の有効化、取得、再利用方針は Runner が決めます。リソースの取得には [LangBot API](/ja/plugin/dev/apis/common#box-サンドボックス)、実行中の操作には以下を使います。

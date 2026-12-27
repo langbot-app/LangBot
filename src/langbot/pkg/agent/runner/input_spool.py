@@ -204,30 +204,31 @@ class RunSpool:
         gate = _instance_gates.get(loop)
         if gate is None:
             gate = _instance_gates[loop] = asyncio.Semaphore(4)
-        file = tempfile.TemporaryFile(prefix='langbot-input-')
+        file = None
         size = 0
+
+        async def write(block):
+            nonlocal size
+            self._reserve(size, len(block))
+            size += len(block)
+            await _file_io(file.write, block)
+
         try:
             async with asyncio.timeout(_SPOOL_TIMEOUT_SECONDS), gate:
-                stream = input_media.file_stream(component, adapter) if resolved is None else None
-                if stream is not None:
-                    mime_type = 'application/octet-stream'
-                    async with contextlib.aclosing(stream):
-                        async for chunk in stream:
-                            self._reserve(size, len(chunk))
-                            size += len(chunk)
-                            await _file_io(file.write, chunk)
-                else:
-                    payload, mime_type = resolved or await self._whole(
-                        component, adapter, input_media.MAX_ATTACHMENT_BYTES
+                file = tempfile.TemporaryFile(prefix='langbot-input-')
+                if resolved is None:
+                    mime_type = await input_media.copy_component(
+                        component, adapter, MAX_SPOOLED_ATTACHMENT_BYTES, write
                     )
-                    self._reserve(0, len(payload))
-                    size = len(payload)
-                    await _file_io(file.write, payload)
+                else:
+                    payload, mime_type = resolved
+                    await write(payload)
                 await _file_io(file.flush)
         except BaseException as exc:
             # A second flush failure on close must not mask the write failure or leak the quota.
-            with contextlib.suppress(OSError):
-                file.close()
+            if file is not None:
+                with contextlib.suppress(OSError):
+                    file.close()
             self._release(size)
             if isinstance(exc, SpoolError) or not isinstance(exc, Exception):
                 raise

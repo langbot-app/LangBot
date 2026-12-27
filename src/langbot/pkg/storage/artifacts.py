@@ -15,6 +15,7 @@ import uuid
 
 import sqlalchemy as sa
 
+from ..api.application.contracts import ApplicationAPIException
 from ..api.authz import Permission, PermissionDeniedError, permissions_for_role, require_permission
 from ..api.context import ExecutionContext, PrincipalContext, PrincipalType, RequestContext, WorkspaceContext
 from ..entity.persistence.artifact import Artifact, ArtifactReference
@@ -47,6 +48,7 @@ MAX_PLUGIN_CONTENT_RESPONSE_BYTES = 768 * 1024
 MAX_TTL_SECONDS = 7 * DEFAULT_TTL_SECONDS
 READ_TIMEOUT_SECONDS = 60
 _LOCK_BATCH_SIZE = 500
+_TASK_FILE_GRANTS = frozenset(('artifact.read', 'artifact.retain'))
 
 
 class ArtifactError(Exception):
@@ -65,7 +67,7 @@ def input_binding():
     """Classify known input denials locally. Preserve unrelated storage failures."""
     try:
         yield
-    except (PermissionError, FileNotFoundError, PermissionDeniedError, ArtifactError) as exc:
+    except (PermissionError, FileNotFoundError, PermissionDeniedError, ArtifactError, ApplicationAPIException) as exc:
         if isinstance(exc, OSError) and exc.errno is not None:
             raise
         if isinstance(exc, ArtifactError) and exc.error_code not in {
@@ -74,6 +76,8 @@ def input_binding():
             'artifact_publish_not_authorized',
             'artifact_run_not_active',
         }:
+            raise
+        if isinstance(exc, ApplicationAPIException) and exc.error.code not in {'permission_denied', 'not_found'}:
             raise
         raise InputBindingDenied('Task input unavailable') from exc
 
@@ -118,12 +122,14 @@ class ArtifactService:
             from ..api.application.plugin_permissions import load_installation, effective_grants
 
             owner_id = principal.installation_uuid
-            if not owner_id or not operation or operation not in (context.allowed_operation_ids or ()):
+            required = {operation} if isinstance(operation, str) else operation
+            if not owner_id or not required or not required.issubset(context.allowed_operation_ids or ()):
                 raise PermissionDeniedError('Permission denied')
             installation = await load_installation(self.ap, context.workspace_uuid, owner_id)
             if (
                 not installation.enabled
-                or operation not in effective_grants(self.ap, installation)['workspace_operations']
+                or installation.tombstoned_at
+                or not required.issubset(effective_grants(self.ap, installation)['workspace_operations'])
             ):
                 raise PermissionDeniedError('Permission denied')
         if not owner_id:
@@ -769,7 +775,11 @@ class ArtifactService:
             return
         await self._lock_artifacts(uow, Artifact.workspace_uuid == workspace, Artifact.id.in_(previous | selected))
         if ids:
-            owner = await self._principal(await self.resolve_manager_context(context, context))
+            if hold.kind == 'queued_input':
+                owner = await self._principal(await self.resolve_manager_context(context, context))
+            else:
+                owner = await self._authorize(context, write=True, operation=_TASK_FILE_GRANTS)
+                require_permission(context, Permission.RESOURCE_VIEW)
             await self._rows(uow, context, ids, owner)
         added = sorted(selected - previous)
         if added:
@@ -791,9 +801,9 @@ class ArtifactService:
             await uow.execute(sa.delete(ArtifactReference).where(*pins, ArtifactReference.artifact_id.in_(removed)))
             await expire_unheld(uow, workspace, removed)
 
-    async def _input_rows(self, uow, context, ids, hold, *, binding_run=None, operation=None):
+    async def _input_rows(self, uow, context, ids, hold, required, *, binding_run=None, operation=None):
         """Verify the selection twice, before rendering and again under the binding locks."""
-        owner = await self._authorize(context, operation=operation)
+        owner = await self._authorize(context, operation=_TASK_FILE_GRANTS | required if hold else operation)
         rows = await self._rows(uow, context, ids, owner, binding_run=binding_run)
         if hold:
             held = await uow.execute(
@@ -803,11 +813,11 @@ class ArtifactService:
                 raise PermissionDeniedError('Task input selection changed')
         return rows
 
-    async def input_metadata(self, context, ids, *, hold: InputHold | None = None):
+    async def input_metadata(self, context, ids, *, hold: InputHold | None = None, required=frozenset()):
         """Order verified descriptors by the caller's selection, without loading content."""
         ids = _validate_input_ids(ids)
         async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
-            rows = await self._input_rows(uow, context, ids, hold, operation='artifact.get')
+            rows = await self._input_rows(uow, context, ids, hold, required, operation='artifact.get')
             return [self._public(rows[key]) for key in ids]
 
     async def published_outputs(self, context, run_ids):
@@ -867,6 +877,7 @@ class ArtifactService:
         handoffs=(),
         hold: InputHold | None = None,
         required_permission=None,
+        required=frozenset(),
     ):
         run_id = self._run_owner(run_context)[1]
         if (request_context.instance_uuid, request_context.workspace_uuid, request_context.placement_generation) != (
@@ -877,11 +888,11 @@ class ArtifactService:
             raise PermissionError('Input binding requires the same execution scope')
         artifact_ids = sorted(_validate_input_ids(artifact_ids))
         async with self._binding_transaction(run_context, run_id, hold) as (uow, queued):
-            if hold:
+            if hold and (queued or request_context.principal.principal_type != PrincipalType.PLUGIN):
                 request_context = await self.resolve_manager_context(run_context, request_context)
-                if required_permission is not None:
-                    require_permission(request_context, required_permission)
-            rows_by_id = await self._input_rows(uow, request_context, artifact_ids, hold, binding_run=run_id)
+            if required_permission is not None:
+                require_permission(request_context, required_permission)
+            rows_by_id = await self._input_rows(uow, request_context, artifact_ids, hold, required, binding_run=run_id)
             if not artifact_ids:
                 if not (await uow.execute(sa.select(self._live_run(run_context.workspace_uuid, run_id)))).scalar_one():
                     raise PermissionError('Input binding requires an active run lease')
@@ -1509,14 +1520,16 @@ class ArtifactService:
         return {'id': artifact_id, 'deleted': True}
 
     async def _release_orphan_pins(self, uow, context, limit):
-        """Reap only orphaned plugin pins and terminal queue holds, not scheduled selections."""
+        """Reap uninstalled plugins' own pins and terminal queue holds under the artifact lock."""
         workspace = context.workspace_uuid
         ref = ArtifactReference
         orphan = sa.or_(
             sa.and_(
                 Artifact.owner_type == 'plugin',
-                ref.holder_type == 'principal',
-                ref.holder_id == sa.literal('plugin:') + Artifact.owner_id,
+                sa.or_(
+                    ref.holder_type == 'task_input',
+                    sa.and_(ref.holder_type == 'principal', ref.holder_id == sa.literal('plugin:') + Artifact.owner_id),
+                ),
                 ~sa.exists()
                 .where(PluginSetting.workspace_uuid == workspace, PluginSetting.installation_uuid == Artifact.owner_id)
                 .correlate(Artifact),

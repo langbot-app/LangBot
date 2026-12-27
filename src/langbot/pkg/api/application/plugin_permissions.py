@@ -189,7 +189,10 @@ async def installation_context(ap, binding, *, run_id: str | None = None) -> Req
         fail('permission_denied', 'Plugin installation is not enabled')
     if setting.runtime_revision != binding.runtime_revision or setting.artifact_digest != binding.artifact_digest:
         fail('permission_denied', 'Plugin installation binding is stale')
-    grants = effective_grants(ap, setting)
+    return installation_request(ap, binding, binding.installation_uuid, effective_grants(ap, setting), run_id=run_id)
+
+
+def installation_request(ap, binding, installation_uuid, grants, *, run_id=None):
     permissions = {ap.application_api._operations[name].permission for name in grants['workspace_operations']}
     for capability in grants['capabilities']:
         permissions.update(CAPABILITY_PERMISSIONS[capability])
@@ -200,7 +203,7 @@ async def installation_context(ap, binding, *, run_id: str | None = None) -> Req
         auth_type='plugin',
         principal=PrincipalContext(
             principal_type=PrincipalType.PLUGIN,
-            installation_uuid=binding.installation_uuid,
+            installation_uuid=installation_uuid,
             run_id=run_id,
         ),
         workspace=WorkspaceContext(binding.workspace_uuid, None, None, frozenset(permissions)),

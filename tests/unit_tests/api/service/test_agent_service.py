@@ -235,7 +235,9 @@ class TestAgentServiceDebug:
                 'actor': {'actor_type': 'user', 'actor_id': 'spoofed-owner'},
             },
         )
-        app.artifact_service.input_metadata.assert_awaited_once_with(context, [artifact_id], hold=None)
+        app.artifact_service.input_metadata.assert_awaited_once_with(
+            context, [artifact_id], hold=None, required=frozenset()
+        )
         app.artifact_service.read.assert_not_awaited()
 
     @pytest.mark.parametrize('artifact_ids', [None, '', {}, 'art_bad', ['same', 'same'], [None], ['x'] * 21])

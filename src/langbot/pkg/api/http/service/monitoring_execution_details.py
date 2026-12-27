@@ -11,7 +11,7 @@ from langbot_plugin.api.entities.builtin.platform.events import event_summary
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ....entity.persistence.agent_run import AgentRun, AgentRunEvent, is_handoff_run, non_handoff_id
+from ....entity.persistence.agent_run import AgentRun, AgentRunEvent, is_private_run, public_run_id
 from ....entity.persistence.event_log import EventLog
 from ....entity.persistence.transcript import Transcript
 from ....entity.persistence.workflow import WorkflowExecution, WorkflowExecutionStep
@@ -803,7 +803,7 @@ class ExecutionDetailsMixin:
                 sa.select(message)
                 .select_from(page)
                 .join(message, message.id == page.c.id)
-                .where(message.workspace_uuid == workspace, non_handoff_id(message.run_id)),
+                .where(message.workspace_uuid == workspace, public_run_id(message.run_id)),
             )
             records = {row.id: row for row in rows}
         return {
@@ -816,8 +816,8 @@ class ExecutionDetailsMixin:
         # Absorbed steering events belong to an existing run, too.
         conditions = [
             EventLog.workspace_id == workspace,
-            non_handoff_id(EventLog.event_id),
-            non_handoff_id(EventLog.run_id),
+            public_run_id(EventLog.event_id),
+            public_run_id(EventLog.run_id),
             # The primary route is first; plugin subscriptions follow it.
             # Delivered pipeline ingress is not an unhandled execution, including
             # older queued/aggregated messages whose trace identity was lost.
@@ -1011,8 +1011,8 @@ class ExecutionDetailsMixin:
             self._execution_statement(EventLog, summary_only=summary_only).where(
                 EventLog.workspace_id == workspace,
                 EventLog.event_id.in_(ids),
-                non_handoff_id(EventLog.event_id),
-                non_handoff_id(EventLog.run_id),
+                public_run_id(EventLog.event_id),
+                public_run_id(EventLog.run_id),
             ),
             summary_only=summary_only,
         )
@@ -1057,7 +1057,7 @@ class ExecutionDetailsMixin:
             else ({'inputs', 'outputs', 'deliveries', 'errors'} if section == 'overview' else {section})
         )
 
-        if is_handoff_run(execution_id):
+        if is_private_run(execution_id):
             raise ExecutionNotFound('Execution not found')
         run = message = event = None
         if source in {'agent', 'auto'}:
@@ -1075,7 +1075,7 @@ class ExecutionDetailsMixin:
                 sa.select(models.MonitoringMessage).where(
                     models.MonitoringMessage.workspace_uuid == workspace,
                     models.MonitoringMessage.id == execution_id,
-                    non_handoff_id(models.MonitoringMessage.run_id),
+                    public_run_id(models.MonitoringMessage.run_id),
                 ),
             )
             message = rows[0] if rows else None
@@ -1089,7 +1089,7 @@ class ExecutionDetailsMixin:
                 sa.select(EventLog).where(
                     EventLog.workspace_id == workspace,
                     EventLog.event_id == execution_id,
-                    non_handoff_id(EventLog.run_id),
+                    public_run_id(EventLog.run_id),
                 ),
             )
             event = rows[0] if rows else None
@@ -1150,8 +1150,8 @@ class ExecutionDetailsMixin:
         ingress_id = parsed(ledger.metadata_json, {}).get('ingress_event_id') if ledger else None
         event_conditions = [
             EventLog.workspace_id == workspace,
-            non_handoff_id(EventLog.event_id),
-            non_handoff_id(EventLog.run_id),
+            public_run_id(EventLog.event_id),
+            public_run_id(EventLog.run_id),
             sa.or_(
                 EventLog.event_id == ingress_id if ingress_id else sa.false(),
                 EventLog.event_id == ledger.event_id if ledger else sa.false(),
@@ -1164,7 +1164,7 @@ class ExecutionDetailsMixin:
         # for the visibly separate conversation history section.
         message_scope = [
             models.MonitoringMessage.workspace_uuid == workspace,
-            non_handoff_id(models.MonitoringMessage.run_id),
+            public_run_id(models.MonitoringMessage.run_id),
         ]
         related_message = sa.or_(
             models.MonitoringMessage.id == message.id if message else sa.false(),
@@ -1178,8 +1178,8 @@ class ExecutionDetailsMixin:
         transcript_scope = [
             Transcript.workspace_id == workspace,
             Transcript.bot_id == bot,
-            non_handoff_id(Transcript.run_id),
-            non_handoff_id(Transcript.event_id),
+            public_run_id(Transcript.run_id),
+            public_run_id(Transcript.event_id),
         ]
         transcripts = sa.select(Transcript).where(
             *transcript_scope,
@@ -1239,7 +1239,7 @@ class ExecutionDetailsMixin:
                     sa.exists().where(
                         candidate.c.id == models.MonitoringMessage.id,
                         candidate.c.workspace_uuid == workspace,
-                        non_handoff_id(candidate.c.run_id),
+                        public_run_id(candidate.c.run_id),
                     ),
                     models.MonitoringMessage.bot_id == bot,
                     models.MonitoringMessage.session_id == conversation,
@@ -1351,7 +1351,7 @@ class ExecutionDetailsMixin:
                     self._execution_json_text(AgentRun.metadata_json, 'ingress_event_id').in_(event_ids),
                 ),
                 AgentRun.run_id != (run_id or ''),
-                non_handoff_id(AgentRun.run_id),
+                public_run_id(AgentRun.run_id),
                 ~sa.exists().where(
                     models.MonitoringMessage.workspace_uuid == workspace,
                     models.MonitoringMessage.run_id == AgentRun.run_id,

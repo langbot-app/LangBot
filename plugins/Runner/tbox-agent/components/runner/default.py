@@ -6,15 +6,14 @@ Real Tbox (蚂蚁百宝箱) API integration supporting chat with multimodal inpu
 from __future__ import annotations
 
 import asyncio
-import base64
 import json
 import logging
-import mimetypes
-import os
 import typing
 from contextlib import aclosing
 
 from langbot_plugin.api.agent_tools.reasoning import ResponseBudget, ThinkingFilter, positive_timeout, strict_bool
+from langbot_plugin.api.agent_tools.remote_outputs import RemoteOutputs
+from langbot_plugin.api.agent_tools.upload_inputs import UploadInputError, upload_inputs
 from langbot_plugin.api.definition.components.runner.runner import Runner
 from langbot_plugin.api.entities.builtin.provider.message import MessageChunk
 from langbot_plugin.api.entities.builtin.runner import (
@@ -30,118 +29,6 @@ from pkg.tbox_client import (
 )
 
 logger = logging.getLogger(__name__)
-
-
-def _attachment_get(attachment: typing.Any, key: str, default: typing.Any = None) -> typing.Any:
-    if isinstance(attachment, dict):
-        return attachment.get(key, default)
-    return getattr(attachment, key, default)
-
-
-def _content_get(content: typing.Any, key: str, default: typing.Any = None) -> typing.Any:
-    if isinstance(content, dict):
-        return content.get(key, default)
-    return getattr(content, key, default)
-
-
-def _content_type_from_base64(value: typing.Any, default: str) -> str:
-    if isinstance(value, str) and value.startswith("data:") and ";base64," in value:
-        return value[5 : value.find(";base64,")] or default
-    return default
-
-
-def _decode_content(value: typing.Any) -> bytes | None:
-    max_bytes = 10 * 1024 * 1024
-
-    def check_size(size: int) -> None:
-        if size > max_bytes:
-            raise TboxAPIError("Input attachment exceeds the 10 MiB size limit", code="tbox.input_error")
-
-    if isinstance(value, (bytes, bytearray)):
-        check_size(len(value))
-        return bytes(value)
-    if isinstance(value, str):
-        start = value.find(",") + 1 if value.startswith("data:") else 0
-        # Check before slicing or decoding: decoding itself allocates memory.
-        if len(value) - start > 4 * ((max_bytes + 2) // 3) + 4:
-            check_size(max_bytes + 1)
-        payload = value[start:]
-        try:
-            decoded = base64.b64decode(payload, validate=True)
-        except (ValueError, base64.binascii.Error):
-            # Retain the existing plain-text attachment fallback, also bounded.
-            check_size(len(value))
-            decoded = value.encode("utf-8")
-        check_size(len(decoded))
-        return decoded
-    return None
-
-
-def _host_reads_attachments(ctx: typing.Any) -> bool:
-    """Whether the Host serves attachment bytes by ref (SDK and Host support both)."""
-    available_apis = getattr(getattr(ctx, "context", None), "available_apis", None)
-    return (
-        hasattr(ctx, "read_input_attachment")
-        and bool(getattr(available_apis, "input_attachments", False))
-        and any(_attachment_get(attachment, "ref") for attachment in ctx.input.attachments or [])
-    )
-
-
-async def _read_host_attachments(ctx: typing.Any) -> list[dict[str, typing.Any]]:
-    """Read every input attachment by ref; unreadable ones are skipped, not fatal."""
-    attachments: list[dict[str, typing.Any]] = []
-    for attachment in ctx.input.attachments or []:
-        ref = _attachment_get(attachment, "ref")
-        try:
-            data = await ctx.read_input_attachment(attachment)
-        except Exception as e:
-            logger.warning(f"Skipping input attachment {ref}: {e}")
-            continue
-        if data is None or not data.data:
-            continue
-        mime_type = data.mime_type or _attachment_get(attachment, "mime_type") or "application/octet-stream"
-        base = os.path.basename(data.name or _attachment_get(attachment, "name") or "") or (
-            _attachment_get(attachment, "type") or "file"
-        )
-        if not os.path.splitext(base)[1]:
-            base += mimetypes.guess_extension(mime_type) or ""
-        attachments.append(
-            {
-                "type": "image" if mime_type.startswith("image/") else "file",
-                # Keep the ref in the name so it matches [attachment att-N: ...] in the text.
-                "name": f"{ref}_{base}" if ref else base,
-                "content": data.data,
-                "content_type": mime_type,
-            }
-        )
-    return attachments
-
-
-def _attachments_from_contents(contents: list[typing.Any]) -> list[dict[str, typing.Any]]:
-    attachments: list[dict[str, typing.Any]] = []
-    for item in contents or []:
-        item_type = _content_get(item, "type")
-        if item_type == "image_base64":
-            content = _content_get(item, "image_base64")
-            attachments.append(
-                {
-                    "type": "image",
-                    "name": "image.png",
-                    "content": content,
-                    "content_type": _content_type_from_base64(content, "image/jpeg"),
-                }
-            )
-        elif item_type == "file_base64":
-            content = _content_get(item, "file_base64")
-            attachments.append(
-                {
-                    "type": "file",
-                    "name": _content_get(item, "file_name") or "file",
-                    "content": content,
-                    "content_type": _content_type_from_base64(content, "application/octet-stream"),
-                }
-            )
-    return attachments
 
 
 def _int_or_none(value: typing.Any) -> int | None:
@@ -306,41 +193,16 @@ class DefaultRunner(Runner):
         """
         uploaded_files: list[dict[str, typing.Any]] = []
 
-        if _host_reads_attachments(ctx):
-            attachments = await _read_host_attachments(ctx)
-        else:
-            # Older Hosts strip image payloads already inlined in contents and keep only the ref.
-            attachments = [
-                attachment
-                for attachment in ctx.input.attachments or []
-                if _attachment_get(attachment, "content") or _attachment_get(attachment, "url")
-            ]
-            payloads = [
-                _attachment_get(attachment, "content") or _attachment_get(attachment, "url")
-                for attachment in attachments
-            ]
-            attachments.extend(
-                attachment
-                for attachment in _attachments_from_contents(ctx.input.contents)
-                if (attachment.get("content") or attachment.get("url")) not in payloads
-            )
-
-        for attachment in attachments:
+        for item in await upload_inputs(ctx):
+            file_name = item.name or ("image.png" if item.kind == "image_base64" else "file")
             try:
-                file_bytes = _decode_content(_attachment_get(attachment, "content"))
+                file_bytes = item.decode()
                 if not file_bytes:
                     raise TboxAPIError(
-                        f"Input attachment {_attachment_get(attachment, 'name', 'file')} has no uploadable content",
+                        f"Input attachment {item.name} has no uploadable content",
                         code="tbox.input_error",
                     )
-
-                file_name = _attachment_get(attachment, "name") or "file"
-                content_type = (
-                    _attachment_get(attachment, "content_type")
-                    or _attachment_get(attachment, "mime_type")
-                    or "application/octet-stream"
-                )
-
+                content_type = item.mime_type or "application/octet-stream"
                 media_type = content_type.split("/", 1)[0].lower()
                 file_type = media_type if media_type in {"image", "audio", "video"} else "file"
                 file_id = await client.upload_file(file_bytes, file_name)
@@ -350,16 +212,18 @@ class DefaultRunner(Runner):
                         code="tbox.input_error",
                     )
                 uploaded_files.append({"file_id": file_id, "type": file_type})
+            except UploadInputError as exc:
+                raise TboxAPIError(str(exc), code="tbox.input_error") from None
             except TboxAPIError as e:
                 if e.code in {"tbox.input_error", "tbox.timeout"}:
                     raise
                 raise TboxAPIError(
-                    f"Failed to upload input attachment {_attachment_get(attachment, 'name', 'file')}: {e.message}",
+                    f"Failed to upload input attachment {file_name}: {e.message}",
                     code="tbox.input_error",
                 ) from None
             except Exception as e:
                 raise TboxAPIError(
-                    f"Failed to upload input attachment {_attachment_get(attachment, 'name', 'file')}: {e}",
+                    f"Failed to upload input attachment {file_name}: {e}",
                     code="tbox.input_error",
                 ) from None
 
@@ -407,14 +271,8 @@ class DefaultRunner(Runner):
             files = await self._upload_input_files(ctx, client)
             images = None
             if is_stream and ctx.config.get("output-files-enabled", True) is True:
-                try:
-                    from langbot_plugin.api.agent_tools.remote_outputs import RemoteOutputs
-                except ModuleNotFoundError as exc:
-                    if exc.name != "langbot_plugin.api.agent_tools.remote_outputs":
-                        raise
-                else:
-                    if outputs := RemoteOutputs.for_run(ctx):
-                        images = TboxImages(outputs)
+                if outputs := RemoteOutputs.for_run(ctx):
+                    images = TboxImages(outputs)
 
             # Own every delegated generator through downstream backpressure/close.
             async with aclosing(

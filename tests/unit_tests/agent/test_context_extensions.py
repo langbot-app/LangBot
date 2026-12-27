@@ -12,6 +12,7 @@ from langbot.pkg.agent import schedule_executor
 from langbot.pkg.agent.runner import context_extensions as extension
 from langbot.pkg.agent.schedule_executor import AgentScheduledExecutor
 from langbot.pkg.schedule.schemas import AgentActionSpec
+from langbot.pkg.storage.artifact_references import InputHold
 from langbot.pkg.schedule.spi import ScheduledExecutionContext
 
 pytestmark = pytest.mark.asyncio
@@ -512,3 +513,93 @@ async def test_scoped_sandbox_is_local_to_workspace_and_installation(monkeypatch
     assert scope != await schedule_executor.resolve_schedule_plugin(host, task, 'task:2')
     for changed in (replace(task, workspace_uuid='other'), replace(task, agent_creator='schedule:plugin:two')):
         assert scope != await schedule_executor.resolve_schedule_plugin(host, changed, 'task:1')
+
+
+async def test_file_task_shares_dispatch_authority(monkeypatch):
+    """One plugin lookup for tools and files, refreshed for each attempt."""
+    owner = Box(plugin_author='example', plugin_name='board', enabled=True, tombstoned_at=None)
+    grants = {'workspace_operations': ['schedule.create', 'artifact.read', 'artifact.retain'], 'capabilities': []}
+    load = AsyncMock(return_value=(owner, grants))
+    monkeypatch.setattr(schedule_executor, 'load_schedule_installation', load)
+    sender = Box(workspace_uuid='own', instance_uuid='app', placement_generation=1)
+    monkeypatch.setattr(schedule_executor, 'installation_request', lambda *args: sender)
+    agent = {'runner_id': 'test', 'config': {'allowed_tools': ['comment']}}
+    catalog = [dict(name='comment', source='plugin', source_id='example/board')]
+    inputs = AsyncMock(return_value=[dict(id='art_one', name='in.txt', size=7, mime_type='text/plain')])
+    host = Box(
+        tool_mgr=Box(get_resolved_tool_catalog=AsyncMock(return_value=catalog)),
+        artifact_service=Box(input_metadata=inputs),
+    )
+
+    async def invoke(event, binding, *, adapter_context):
+        assert binding.resource_policy.allowed_tool_names == ['comment']
+        grant = adapter_context['_input_grant']
+        assert grant.sender is sender and grant.hold == InputHold.task(task.task_uuid)
+        assert grant.required == {'schedule.create'} and grant.required_permission is None
+        assert adapter_context['_sandbox_scope'] is None
+        yield 'private text'
+
+    executor = AgentScheduledExecutor(
+        host,
+        agent_service=Box(get_agent=AsyncMock(return_value=agent)),
+        orchestrator=Box(run=invoke),
+        delivery_service=Box(
+            _execution_context=AsyncMock(
+                return_value=Box(workspace_uuid='own', instance_uuid='app', placement_generation=1)
+            )
+        ),
+    )
+    task = scheduled_task()
+    action = dict(task.action_spec, artifact_ids=['art_one'], requested_tools=['comment'])
+    for attempt in (1, 2):
+        result = await executor.execute(
+            replace(task, agent_creator='schedule:plugin:one', action_spec=action, attempt=attempt)
+        )
+        assert result.status == 'completed' and result.result_summary is None
+        assert load.await_count == attempt
+        inputs.assert_awaited_with(
+            sender, ['art_one'], hold=InputHold.task(task.task_uuid), required=frozenset({'schedule.create'})
+        )
+
+
+@pytest.mark.parametrize('created', [False, True])
+async def test_file_task_runner_failure_is_not_an_input_denial(created):
+    host = Box(
+        artifact_service=Box(
+            resolve_owner=AsyncMock(
+                return_value=Box(workspace_uuid='own', instance_uuid='app', placement_generation=1)
+            ),
+            input_metadata=AsyncMock(return_value=[]),
+        ),
+    )
+
+    async def invoke(event, binding, *, adapter_context):
+        if created:
+            adapter_context['_on_run_created']('ledger')
+        raise FileNotFoundError('internal runner path')
+
+    executor = AgentScheduledExecutor(
+        host,
+        agent_service=Box(get_agent=AsyncMock(return_value={'runner_id': 'test'})),
+        orchestrator=Box(run=invoke),
+        delivery_service=Box(
+            _execution_context=AsyncMock(
+                return_value=Box(workspace_uuid='own', instance_uuid='app', placement_generation=1)
+            )
+        ),
+    )
+    task = scheduled_task()
+    plain = await executor.execute(task)
+    assert plain.status_reason == 'agent_execution_failed'
+    assert plain.error_message == 'internal runner path'
+    assert plain.error_bucket.value == 'temporary_unavailable'
+    host.artifact_service.input_metadata.assert_not_called()
+    task = replace(task, action_spec=dict(task.action_spec, artifact_ids=['art_one']))
+    result = await executor.execute(task)
+    assert result.status_reason == 'agent_execution_failed' and result.error_message is None
+    assert result.error_bucket.value == ('delivery_unknown' if created else 'temporary_unavailable')
+    assert result.agent_run_id == ('ledger' if created else None)
+    host.artifact_service.input_metadata.side_effect = FileNotFoundError('private asset')
+    denied = await executor.execute(task)
+    assert denied.status_reason == 'task_files_unavailable' and denied.error_message is None
+    assert denied.error_bucket.value == 'permission_denied'

@@ -454,7 +454,12 @@ class BuildAppStage(stage.BootingStage):
         ap.scheduler_mgr.registry.replace('conversation', conversation_executor)
         ap.scheduler_mgr.registry.replace(
             'agent',
-            AgentScheduledExecutor(ap, conversation_executor=conversation_executor, member_sandbox=member_sandbox),
+            AgentScheduledExecutor(
+                ap,
+                conversation_executor=conversation_executor,
+                member_sandbox=member_sandbox,
+                bind_agent_run=schedule_repository.bind_agent_run,
+            ),
         )
         ap.scheduler_mgr.registry.replace(
             'box_script', BoxScriptScheduledExecutor(ap, delivery_service=ScheduleDeliveryService(ap))

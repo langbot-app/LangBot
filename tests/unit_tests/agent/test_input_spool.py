@@ -12,9 +12,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from langbot.pkg.agent.runner.run_inputs import InputGrant
 from langbot.pkg.box.binding import BoxRunContext, run_context
 from langbot.pkg.api.context import ExecutionContext
-from langbot.pkg.agent.runner.run_inputs import InputGrant
 from langbot.pkg.agent.runner import input_spool, run_inputs
 from langbot_plugin.api.entities.builtin.platform import message as platform_message
 from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
@@ -170,7 +170,15 @@ async def test_unrelated_exception_with_same_name_cannot_expose_details(make):
 
 
 @pytest.mark.asyncio
-async def test_spool_limit_survives_downloads_on_another_event_loop():
+async def test_spool_limit_survives_downloads_on_another_event_loop(monkeypatch):
+    create = input_spool.tempfile.TemporaryFile
+    files = []
+
+    def opened(*args, **kwargs):
+        files.append(create(*args, **kwargs))
+        return files[-1]
+
+    monkeypatch.setattr(input_spool.tempfile, 'TemporaryFile', opened)
     component = platform_message.File(id='remote', name='file')
     release = asyncio.Event()
     blocked = _Adapter(1, gate=release)
@@ -185,15 +193,15 @@ async def test_spool_limit_survives_downloads_on_another_event_loop():
     tasks = [asyncio.create_task(download(blocked)) for _ in range(5)]
     try:
         await asyncio.sleep(0)
-        assert blocked.opened == 4
+        assert blocked.opened == 4 and sum(not f.closed for f in files) == 4
         await asyncio.to_thread(asyncio.run, download(_Adapter(1)))
         tasks.append(asyncio.create_task(download(blocked)))
         await asyncio.sleep(0)
-        assert blocked.opened == 4
+        assert blocked.opened == 4 and sum(not f.closed for f in files) == 4
     finally:
         release.set()
         await asyncio.gather(*tasks)
-    assert blocked.opened == 6
+    assert blocked.opened == 6 and all(f.closed for f in files)
     assert asyncio.get_running_loop() not in input_spool._instance_gates
     assert input_spool._instance_bytes == 0
 
@@ -694,3 +702,196 @@ async def test_standalone_input_can_render_without_an_action_or_box():
         assert service.create_run_input.await_args.args[0] == _CONTEXT.for_run('live')
     finally:
         inputs.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('resolve', [False, True])
+async def test_http_file_streams_to_one_spool_without_whole_read(make, monkeypatch, resolve):
+    import httpx
+
+    requests = []
+    closed = []
+    block = b'a' * 65536
+    chunks = 161
+
+    class Body(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            for _ in range(chunks):
+                yield block
+            yield b'end'
+
+        async def aclose(self):
+            closed.append(True)
+
+    def respond(request):
+        requests.append(request.url)
+        return httpx.Response(200, stream=Body(), headers={'Content-Type': 'text/csv'})
+
+    client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, 'AsyncClient', lambda **kw: client(transport=httpx.MockTransport(respond), **kw))
+    url = 'https://files.example/input'
+    component = platform_message.File(id='remote', name='file.csv', url='' if resolve else url)
+    adapter = SimpleNamespace(get_file_url=AsyncMock(return_value=url))
+    read, query = make(adapter, component)
+    total = len(block) * chunks + 3
+    first, last = await asyncio.gather(read(offset=0, length=3), read(offset=total - 3))
+    assert first.code == last.code == 0, last.message
+    assert first.data['size'] == total and first.data['mime_type'] == 'text/csv'
+    assert base64.b64decode(first.data['content']) == b'aaa'
+    assert base64.b64decode(last.data['content']) == b'end'
+    assert 'size limit' in (await read()).message
+    assert requests == [httpx.URL(url)] and closed == [True]
+    assert adapter.get_file_url.await_count == int(resolve)
+    assert input_spool._instance_bytes == total and run_context(query).inputs.read_bytes == 0
+
+
+@pytest.mark.asyncio
+async def test_distinct_streams_progress_with_shared_quota_and_cancel(make, monkeypatch):
+    started, release = asyncio.Event(), asyncio.Event()
+    opened = []
+
+    async def source(key):
+        opened.append(key)
+        yield key.encode()
+        if key == 'slow':
+            started.set()
+            await release.wait()
+
+    monkeypatch.setattr(input_spool, 'MAX_RUN_SPOOL_BYTES', 8)
+    read, query = make(SimpleNamespace(open_file_stream=source), platform_message.File(id='slow'))
+    query.message_chain.append(platform_message.File(id='fast'))
+    stalled = asyncio.create_task(read(offset=0))
+    waiting = []
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        waiting.append(asyncio.create_task(read()))
+        await asyncio.sleep(0)
+        fast = await asyncio.wait_for(read(ref='att-2', offset=0), 2)
+        assert base64.b64decode(fast.data['content']) == b'fast'
+        assert input_spool._instance_bytes == 8
+    finally:
+        for task in [stalled, *waiting]:
+            task.cancel()
+        await asyncio.gather(stalled, *waiting, return_exceptions=True)
+    assert input_spool._instance_bytes == 4
+    assert (await read(ref='att-2', offset=0)).code == 0
+    assert opened == ['slow', 'fast']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('failure', ['declared', 'actual', 'decoded', 'cancel'])
+async def test_http_chunk_failures_leave_no_snapshot_or_reservation(make, monkeypatch, failure):
+    import gzip
+
+    import httpx
+
+    limit = 65536
+    monkeypatch.setattr(input_spool, 'MAX_SPOOLED_ATTACHMENT_BYTES', limit)
+    pending = asyncio.Event()
+    closed = []
+    requests = []
+
+    class Body(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            if failure == 'decoded':
+                yield gzip.compress(b'a' * (limit + 1))
+                return
+            yield b'b' * limit
+            if failure == 'cancel':
+                pending.set()
+                await asyncio.Event().wait()
+            yield b'!'
+
+        async def aclose(self):
+            closed.append(True)
+
+    def respond(request):
+        requests.append(request.url)
+        if len(requests) > 1:
+            return httpx.Response(200, content=b'retried')
+        headers = {'Content-Length': str(limit + 1)} if failure == 'declared' else {}
+        if failure == 'decoded':
+            headers['Content-Encoding'] = 'gzip'
+        return httpx.Response(200, stream=Body(), headers=headers)
+
+    client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, 'AsyncClient', lambda **kw: client(transport=httpx.MockTransport(respond), **kw))
+    read, query = make(component=platform_message.File(url='https://files.example/doc?private=test'))
+    task = asyncio.create_task(read(offset=0, length=1))
+    if failure == 'cancel':
+        await asyncio.wait_for(pending.wait(), 3)
+        assert not task.done() and input_spool._instance_bytes == limit
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    else:
+        response = await task
+        assert response.code != 0 and 'private' not in response.message
+    assert closed and input_spool._instance_bytes == 0
+    assert run_context(query).inputs.entries['att-1'].snapshot is None
+    result = await read(offset=0)
+    assert base64.b64decode(result.data['content']) == b'retried' and len(requests) == 2
+
+
+@pytest.mark.asyncio
+async def test_local_chunk_retains_original_ceiling_and_copies_bounded_blocks(make, tmp_path, monkeypatch):
+    source = tmp_path / 'data.bin'
+    source.write_bytes(b'x' * 65536 + b'tail')
+    read, _ = make(component=platform_message.File(path=str(source)))
+    writes = []
+    reserve = input_spool.RunSpool._reserve
+
+    def record(self, size, amount):
+        writes.append(amount)
+        reserve(self, size, amount)
+
+    monkeypatch.setattr(input_spool.RunSpool, '_reserve', record)
+    monkeypatch.setattr(input_spool.input_media, 'MAX_ATTACHMENT_BYTES', 65536)
+    assert (await read(offset=0)).code != 0
+    assert writes == []
+    monkeypatch.setattr(input_spool.input_media, 'MAX_ATTACHMENT_BYTES', 65540)
+    result = await read(offset=65536)
+    assert base64.b64decode(result.data['content']) == b'tail'
+    assert writes == [65536, 4]
+    source.unlink()
+    assert (await read()).data['size'] == 65540
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('expire', [True, False])
+async def test_pending_chunk_retry_rechecks_owner_and_has_only_one_producer(expire):
+    live = True
+    release = asyncio.Event()
+    attempts = []
+
+    async def stream(key):
+        attempts.append(key)
+        if len(attempts) == 1:
+            yield b'partial'
+            await release.wait()
+            raise OSError('interrupted')
+        yield b'complete'
+
+    query = SimpleNamespace(adapter=SimpleNamespace(open_file_stream=stream))
+    inputs = run_inputs.RunInputs(lambda *_: live)
+    inputs.register(query, {'ref': platform_message.File(id='file')})
+    tasks = [asyncio.create_task(inputs.read(None, query, 'run', None, 'ref', offset=0)) for _ in range(3)]
+    try:
+        async with asyncio.timeout(3):
+            while inputs._readers['ref'] != 3 or input_spool._instance_bytes != 7:
+                await asyncio.sleep(0.001)
+            live = not expire
+            release.set()
+            first, *followers = await asyncio.gather(*tasks, return_exceptions=True)
+        assert isinstance(first, input_spool.SpoolError)
+        if expire:
+            assert all(isinstance(item, input_spool.SpoolError) and 'expired' in str(item) for item in followers)
+            assert attempts == ['file']
+        else:
+            assert [item[0] for item in followers] == [b'complete', b'complete']
+            assert attempts == ['file', 'file']
+    finally:
+        inputs.close()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        await asyncio.wait_for(inputs.drained.wait(), 3)
+    assert input_spool._instance_bytes == 0

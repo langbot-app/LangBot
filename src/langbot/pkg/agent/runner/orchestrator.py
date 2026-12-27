@@ -22,6 +22,7 @@ from .reply_stream import ReplyStreamRequest, ReplyStreamSession
 from .context_extensions import prepare_run_context, snapshot_turn_context
 from ...utils import perf
 from ...core import app
+from ...entity.persistence.agent_run import PRIVATE_ID_PREFIX
 from ...i18n import t
 from ...i18n.workspace import get_workspace_language
 from ...api.http.context import ExecutionContext
@@ -377,8 +378,12 @@ class AgentRunOrchestrator:
             allowed = {kb['kb_id'] for kb in resources['knowledge_bases'] if 'retrieve' in kb['operations']}
             context['context']['selected_knowledge_base_ids'] = [key for key in configured if key in allowed]
         handoff = adapter_context.get('_handoff')
-        if handoff:
-            context['run_id'] = context['runtime']['trace_id'] = handoff[0]
+        grant = box_run.inputs.grant
+        private = bool(handoff or (grant and grant.hold))
+        if private:
+            context['run_id'] = context['runtime']['trace_id'] = (
+                handoff[0] if handoff else PRIVATE_ID_PREFIX + uuid4().hex
+            )
         recovery = (adapter_context or {}).get('_recovery')
         if recovery:
             context['run_id'] = recovery['run_id']
@@ -536,11 +541,12 @@ class AgentRunOrchestrator:
                     descriptor=descriptor,
                     context=context,
                     authorization=run_authorization,
+                    link_run=adapter_context.get('_link_run'),
                     handoff_token=handoff[1] if handoff else None,
                 )
 
         # A losing claimant must never enter finalization or remove another invocation's resources.
-        box_run.activate(run_id, private_workspace=bool(handoff))
+        box_run.activate(run_id, private_workspace=private)
         if handoff:
             await create_ledger()
         try:

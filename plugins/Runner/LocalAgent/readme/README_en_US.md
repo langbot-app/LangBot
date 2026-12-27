@@ -9,7 +9,7 @@ tool loop, RAG orchestration, and optional context compaction.
 
 ## Compatibility
 
-This build requires `langbot-plugin>=0.7.37,<0.8`. Use Core, the Plugin Runtime and the SDK from this checkout. The Runtime rejects incompatible packages before loading the Runner. CI installs the in-tree SDK with `uv sync --locked --extra dev` and checks its API contract.
+This build requires `langbot-plugin>=0.7.38,<0.8`. Use Core, the Plugin Runtime and the SDK from this checkout. The Runtime rejects incompatible packages before loading the Runner. CI installs the in-tree SDK with `uv sync --locked --extra dev` and checks its API contract.
 
 LocalAgent reads validated assignments from `ctx.get_scheduled_task()` and retrieves turn references through `await ctx.get_prompt()`. Tool calls reuse that context.
 
