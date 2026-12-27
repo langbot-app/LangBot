@@ -14,7 +14,6 @@ spec:
     - application/vnd.openxmlformats-officedocument.wordprocessingml.document
     - application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
     - text/csv
-    - application/vnd.ms-excel
     - text/plain
     - text/markdown
     - text/html
