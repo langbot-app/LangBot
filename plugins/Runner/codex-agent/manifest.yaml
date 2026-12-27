@@ -3,7 +3,7 @@ kind: Plugin
 metadata:
   author: langbot-team
   name: CodexAgent
-  version: 0.1.25
+  version: 0.1.26
   compatibility:
     langbot:
       min: "4.12.3"
