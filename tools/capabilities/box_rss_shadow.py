@@ -1,13 +1,11 @@
-"""Compare sustained Docker Box RSS without changing the Daily gate."""
+"""Validate Box observations once for the raw shadow report and the Daily gate."""
 
 import json
 import math
 from pathlib import Path
 
-from tools.capabilities.baseline_compare import _comparison, _read_jsonl
-
-
-WINDOW = 30
+from tools.capabilities.baseline_compare import _comparison, _read_jsonl, _record_metric
+from tools.capabilities.box_rss_gate import WINDOW, apply_load_gate, windows
 
 
 class InvalidSample(ValueError):
@@ -27,6 +25,10 @@ def _identity(row):
 
 def measure_box_rss(directory: Path):
     """Measure one phase even if no comparable earlier Daily is available."""
+    return _load_samples(directory)[0]
+
+
+def _load_samples(directory):
     samples = _read_jsonl(directory / 'box-rss.jsonl')
     # The observer surrounds the traffic subprocess. Use its actual load
     # clock, including drain, to exclude startup and cooldown samples.
@@ -65,7 +67,9 @@ def measure_box_rss(directory: Path):
             type(sample[k]) is int and 0 < sample[k] < 2**63 for k in ('rss_bytes', 'root_rss_bytes', 'processes')
         ):
             raise InvalidSample('invalid Box sample')
-        if sample['root_rss_bytes'] > sample['rss_bytes']:
+        if sample['root_rss_bytes'] > sample['rss_bytes'] or (sample['processes'] == 1) != (
+            sample['root_rss_bytes'] == sample['rss_bytes']
+        ):
             raise InvalidSample('invalid Box process tree')
         if i and not 0.5 <= sample['time'] - load[i - 1]['time'] <= 1.5:
             raise InvalidSample('gap or duplicate in one-second samples')
@@ -73,29 +77,33 @@ def measure_box_rss(directory: Path):
             raise InvalidSample('inconsistent 30-second window')
 
     # A window advances by one sample. Never bridge gaps or impute missing RSS.
-    values = [s['rss_bytes'] for s in load]
-    total = best = sum(values[:WINDOW])
-    end = WINDOW - 1
-    for i in range(WINDOW, len(load)):
-        total += values[i] - values[i - WINDOW]
-        if total > best:
-            best, end = total, i
+    series = windows([(s['rss_bytes'], s['processes'] - 1) for s in load])
+    end, (best, _) = max(enumerate(series, WINDOW - 1), key=lambda row: row[1][0])
     peak = max(load, key=lambda s: s['rss_bytes'])
-    return {
+    summary = {
         'samples': len(load),
         'legacy_peak_rss_bytes': coarse_peak,
-        'max_30s_mean_bytes': best / WINDOW,
+        'max_30s_mean_bytes': best,
         'window_end_seconds': load[end]['time'] - start,
         'peak_rss_bytes': peak['rss_bytes'],
         'peak_elapsed_seconds': peak['time'] - start,
         'peak_root_rss_bytes': peak['root_rss_bytes'],
         'peak_processes': peak['processes'],
     }
+    return summary, (load, [row['targets']['box'] for row in reference if row['phase'] == 'load'])
 
 
-def compare_box_rss(roots, phases, metrics, limit):
+def has_box_samples(root, phases):
+    return any((root / 'gate/suite' / p['name'] / 'box-rss.jsonl').exists() for p in phases)
+
+
+def compare_box_rss(roots, phases, result, traffic, limit):
     """Reuse the verified legacy peak and cooldown. Only the load rule changes."""
+    metrics = result['metrics']
     results = {}
+    paired = set()
+    legacy = not has_box_samples(roots[0], phases)
+    unobserved = legacy and not has_box_samples(roots[1], phases)
     for phase in phases:
         name = phase['name']
         item = results[name] = {'status': 'INCOMPLETE'}
@@ -105,12 +113,15 @@ def compare_box_rss(roots, phases, metrics, limit):
         try:
             old, new = (root / 'gate/suite' / name for root in roots)
             source = 'candidate'
-            item['candidate'] = measure_box_rss(new)
-            source = 'baseline'
-            if not (old / 'box-rss.jsonl').exists():
+            if unobserved:
                 item['status'] = 'NO_BASELINE'
                 continue
-            item['baseline'] = measure_box_rss(old)
+            item['candidate'], candidate = _load_samples(new)
+            source = 'baseline'
+            if legacy:
+                item['status'] = 'NO_BASELINE'
+                continue
+            item['baseline'], baseline = _load_samples(old)
             for key, metric in [('sustained', 'max_30s_mean_bytes'), ('sampled_peak', 'peak_rss_bytes')]:
                 change = _comparison(item['baseline'][metric], item['candidate'][metric])
                 item[f'{key}_change_ratio'] = change['change_ratio']
@@ -124,6 +135,19 @@ def compare_box_rss(roots, phases, metrics, limit):
             item['reason'] = f'{source} {exc}'
         except (OSError, ValueError, KeyError, TypeError, IndexError, OverflowError, RecursionError):
             item['reason'] = f'{source} missing or malformed RSS evidence'
+        else:
+            apply_load_gate(result, name, (baseline, candidate), traffic[name], limit)
+            paired.add(name)
+    for name, item in results.items():
+        if name in paired:
+            continue
+        key = f'{name}/box/peak_rss_bytes'
+        peak = metrics[key]
+        _record_metric(result, key, peak['before'], peak['after'], threshold=limit)
+        if item['status'] == 'INCOMPLETE':
+            result['missing'].append(f'{name}/box: {item["reason"]}')
+        else:
+            result['warnings'].append(f'{name}/box: no one-second baseline. Using the unadjusted peak.')
     statuses = {r['status'] for r in results.values()}
     if 'NO_BASELINE' in statuses and len(statuses) > 1:
         statuses.add('INCOMPLETE')
