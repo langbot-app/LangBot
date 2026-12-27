@@ -162,6 +162,85 @@ async def test_herd_has_bounded_workers_and_execution_concurrency():
         await scheduler.shutdown()
 
 
+async def test_dispatch_limits_repository_work_separately_from_actions():
+    clock = FakeClock(NOW)
+    registry = ExecutorRegistry()
+    actions = asyncio.Barrier(4)
+    busy = peak = 0
+    finished = []
+
+    async def access(result):
+        nonlocal busy, peak
+        busy += 1
+        peak = max(peak, busy)
+        try:
+            await asyncio.sleep(0)
+            return result
+        finally:
+            busy -= 1
+
+    async def get_task(*_):
+        task = await access({'action_type': 'test', 'schedule_type': 'once', 'run_at': NOW})
+        clock.advance(1)
+        return task
+
+    async def claim(workspace, key, *_args, now, **_kwargs):
+        assert now == clock.utc_now()
+        return await access({'workspace_uuid': workspace, 'task_uuid': key, 'uuid': key, 'status': 'running'})
+
+    async def execute(_context):
+        # Four actions can make progress even with only one database slot.
+        await actions.wait()
+        return ScheduledExecutionResult.success()
+
+    async def complete(_workspace, run_uuid, status, **kwargs):
+        await access(None)
+        finished.append((run_uuid, status))
+
+    registry.register('test', execute)
+    repository = SimpleNamespace(get_task=get_task, claim_due=claim, complete_run=complete)
+    engine = SchedulerEngine(
+        repository, clock=clock, registry=registry, max_concurrent_claims=1, max_concurrent_executions=4
+    )
+    try:
+        for i in range(12):
+            await engine.on_task_changed({'uuid': str(i), 'workspace_uuid': 'ws', 'next_run_at': NOW})
+        clock.advance(1)
+        async with asyncio.timeout(5):
+            await asyncio.gather(*await engine.tick_once())
+        assert sorted(finished) == sorted((str(i), 'completed') for i in range(12))
+        assert peak == 1
+    finally:
+        await engine.shutdown(drain_timeout=0)
+
+
+async def test_shutdown_joins_the_single_write_of_an_already_finished_action():
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    writes = []
+
+    async def finish(_workspace, _run, status, **kwargs):
+        entered.set()
+        await release.wait()
+        writes.append(status)
+
+    registry = ExecutorRegistry()
+    registry.register('test', lambda ctx: ScheduledExecutionResult.success())
+    engine = SchedulerEngine(SimpleNamespace(complete_run=finish), registry=registry)
+    worker = engine.start_run({'uuid': 'finished', 'workspace_uuid': 'ws'}, {'action_type': 'test'})
+    await asyncio.wait_for(entered.wait(), 2)
+    shutdown = asyncio.create_task(engine.shutdown(drain_timeout=0))
+    try:
+        async with asyncio.timeout(2):
+            while not worker.cancelling():
+                await asyncio.sleep(0)
+        assert not shutdown.done()
+    finally:
+        release.set()
+        await shutdown
+    assert writes == ['completed']
+
+
 async def test_shutdown_interrupts_claim_waiting_for_execution_slot():
     clock = FakeClock(NOW)
     both_claimed = asyncio.Event()

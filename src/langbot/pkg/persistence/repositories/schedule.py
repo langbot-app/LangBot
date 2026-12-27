@@ -214,7 +214,7 @@ class SchedulerRepository:
                 statement = statement.where(ScheduledTask.status != 'archived')
             return list((await uow.execute(statement.order_by(ScheduledTask.updated_at.desc()))).scalars())
 
-    async def _locked_task(self, uow, workspace_uuid, task_uuid, expected_version=None, *conditions):
+    async def _locked_task(self, uow, workspace_uuid, task_uuid, expected_version=None):
         # SQLite ignores FOR UPDATE. Reserve its writer without changing the task or its revision.
         await reserve_write_lock(
             uow, self.engine, ScheduledTask, ScheduledTask.workspace_uuid == workspace_uuid, sa.false()
@@ -222,7 +222,7 @@ class SchedulerRepository:
         task = (
             await uow.execute(
                 sa.select(ScheduledTask)
-                .where(ScheduledTask.workspace_uuid == workspace_uuid, ScheduledTask.uuid == task_uuid, *conditions)
+                .where(ScheduledTask.workspace_uuid == workspace_uuid, ScheduledTask.uuid == task_uuid)
                 .with_for_update()
             )
         ).scalar_one_or_none()
@@ -523,7 +523,6 @@ class SchedulerRepository:
         # A misfire is a consumed occurrence because its grace window expired.
         if status != 'skipped' and task.remaining_runs is not None:
             task.remaining_runs = max(task.remaining_runs - 1, 0)
-        task.schedule_version += 1
         task.updated_at = now
         task.last_run_at = due
         task.last_run_status = status
@@ -551,29 +550,30 @@ class SchedulerRepository:
         occurrence_key = occurrence_key or f'sched:{due_utc.isoformat()}'
         lease = await self._lease(workspace_uuid, execution_owner_id)
         async with self._write_uow(workspace_uuid) as uow:
-            task = await self._locked_task(
-                uow,
-                workspace_uuid,
-                task_uuid,
-                None,
-                ScheduledTask.enabled.is_(True),
-                ScheduledTask.status == 'active',
-                ScheduledTask.manual_paused.is_(False),
-                ScheduledTask.schedule_version == schedule_version,
-                ScheduledTask.next_run_at == due_utc,
-            )
-            if task is None:
-                return None
-            existing_run = (
+            # The version change is the claim. SQLite takes its writer lock on this
+            # statement, and a concurrent PostgreSQL claimant must still match the version.
+            task = (
                 await uow.execute(
-                    sa.select(ScheduledTaskRun).where(
-                        ScheduledTaskRun.workspace_uuid == workspace_uuid,
-                        ScheduledTaskRun.task_uuid == task_uuid,
-                        ScheduledTaskRun.occurrence_key == occurrence_key,
+                    sa.update(ScheduledTask)
+                    .where(
+                        ScheduledTask.workspace_uuid == workspace_uuid,
+                        ScheduledTask.uuid == task_uuid,
+                        ScheduledTask.enabled.is_(True),
+                        ScheduledTask.status == 'active',
+                        ScheduledTask.manual_paused.is_(False),
+                        ScheduledTask.schedule_version == schedule_version,
+                        ScheduledTask.next_run_at == due_utc,
+                        ~sa.exists().where(
+                            ScheduledTaskRun.workspace_uuid == workspace_uuid,
+                            ScheduledTaskRun.task_uuid == task_uuid,
+                            ScheduledTaskRun.occurrence_key == occurrence_key,
+                        ),
                     )
+                    .values(schedule_version=ScheduledTask.schedule_version + 1, updated_at=ScheduledTask.updated_at)
+                    .returning(ScheduledTask)
                 )
             ).scalar_one_or_none()
-            if existing_run is not None:
+            if task is None:
                 return None
             if (
                 task.misfire_policy == 'skip'
@@ -663,7 +663,6 @@ class SchedulerRepository:
             self._finish_task_if_exhausted(task, next_due)
             if task.remaining_runs is not None:
                 task.remaining_runs = max(task.remaining_runs - 1, 0)
-            task.schedule_version += 1
             task.updated_at = now
             task.last_run_at = due_utc
             task.last_run_status = 'running'
@@ -914,6 +913,7 @@ class SchedulerRepository:
                 return existing
             counter = await self._counter(uow, workspace_uuid)
             if counter.running_count >= 5:
+                task.schedule_version += 1
                 skipped = await self._insert_skipped(
                     uow,
                     task,
