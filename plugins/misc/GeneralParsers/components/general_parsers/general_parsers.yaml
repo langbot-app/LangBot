@@ -6,12 +6,15 @@ metadata:
     en_US: GeneralParsers
     zh_Hans: 通用解析器
   description:
-    en_US: 'Extract text from PDF, Word, Markdown, HTML, TXT, and image files'
-    zh_Hans: '从 PDF、Word、Markdown、HTML、TXT 和图片文件中提取文本'
+    en_US: 'Extract text from PDF, Word, Excel, CSV, Markdown, HTML, TXT, and image files'
+    zh_Hans: '从 PDF、Word、Excel、CSV、Markdown、HTML、TXT 和图片文件中提取文本'
 spec:
   supported_mime_types:
     - application/pdf
     - application/vnd.openxmlformats-officedocument.wordprocessingml.document
+    - application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+    - text/csv
+    - application/vnd.ms-excel
     - text/plain
     - text/markdown
     - text/html
