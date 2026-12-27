@@ -853,6 +853,7 @@ class Application:
                     collect_interval_seconds=gc_cfg.get(
                         'collect_interval_seconds', gc_maintenance.DEFAULT_COLLECT_INTERVAL_SECONDS
                     ),
+                    gen0_threshold=gc_cfg.get('gen0_threshold', gc_maintenance.DEFAULT_GEN0_THRESHOLD),
                     logger=self.logger,
                 )
             except (TypeError, ValueError) as exc:
