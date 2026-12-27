@@ -93,7 +93,8 @@ async def test_fast_stream_coalesces_without_losing_text_reasoning_or_arguments(
     assert [chunk.msg_sequence for chunk in values] == [1, 2]
     assert [chunk.is_final for chunk in values] == [False, True]
     assert values[-1].content == "字" * 1000
-    assert values[-1].provider_specific_fields["reasoning_content"] == "想" * 1000
+    fields = values[-1].provider_specific_fields
+    assert fields and fields.get("reasoning_content") == "想" * 1000, "streamed snapshot lost accumulated reasoning"
     assert values[-1].tool_calls[0].function.arguments == "a" * 1000
 
 
