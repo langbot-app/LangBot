@@ -55,6 +55,17 @@
     "symptom": "streamed snapshot lost accumulated reasoning"
   },
   {
+    "id": "L11",
+    "invariant": "LA-01",
+    "pr": false,
+    "source": "plugins/Runner/LocalAgent/pkg/model_calling.py",
+    "function": "_process_chunk",
+    "original": "if self._tool_calls_map and raw_chunk.is_final:",
+    "fault": "if self._tool_calls_map or raw_chunk.is_final:",
+    "test": "plugins/Runner/LocalAgent/tests/test_localagent_state_machine_and_fuzz.py::test_stream_adopts_late_id_on_next_turn[with-progress]",
+    "symptom": "progress exposed incomplete tool arguments"
+  },
+  {
     "id": "R02",
     "invariant": "RAG-04",
     "pr": true,
