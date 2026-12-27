@@ -274,6 +274,12 @@ function Canvas() {
     slot?: Slot;
   } | null>(null);
 
+  // A fresh handler would invalidate React Flow's memoized edge renderer on every port hover.
+  const onEdgeClick = useCallback(
+    (_: React.MouseEvent, edge: Edge) => setEdgeId(edge.id),
+    [],
+  );
+
   const onEdgeMouseEnter = useCallback((_: React.MouseEvent, edge: Edge) => {
     if (hoverTimer.current) clearTimeout(hoverTimer.current);
     hoverTimer.current = setTimeout(() => {
@@ -857,7 +863,7 @@ function Canvas() {
                 }
                 setEdgeId(null);
               }}
-              onEdgeClick={(_, edge) => setEdgeId(edge.id)}
+              onEdgeClick={onEdgeClick}
               onEdgeMouseEnter={onEdgeMouseEnter}
               onEdgeMouseLeave={onEdgeMouseLeave}
               onPaneClick={() => {
