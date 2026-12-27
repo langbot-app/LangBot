@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 import yaml
+from quart import Quart, request
 
 from langbot.libs.qq_official_api.qqofficialevent import QQOfficialEvent
 from langbot.pkg.platform.adapters.qqofficial.adapter import QQOfficialAdapter
@@ -470,6 +471,55 @@ async def test_qqofficial_event_converter_maps_declared_lifecycle_events():
     assert isinstance(bot_removed, platform_events.BotRemovedFromGroupEvent)
     assert bot_removed.type == 'bot.removed_from_group'
     assert bot_removed.operator.id == 'operator-openid'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('transport', ['gateway', 'webhook'])
+async def test_qqofficial_group_robot_events_use_op_member_openid(monkeypatch, transport):
+    adapter = QQOfficialAdapter(
+        {'appid': 'app-id', 'secret': 'secret', 'token': '', 'enable-webhook': transport == 'webhook'},
+        DummyLogger(),
+    )
+    calls: list[platform_events.Event] = []
+
+    async def listener(event, adapter):
+        calls.append(event)
+
+    adapter.register_listener(platform_events.BotInvitedToGroupEvent, listener)
+    adapter.register_listener(platform_events.BotRemovedFromGroupEvent, listener)
+    # Group robot events carry the acting member as op_member_openid.
+    d = {'timestamp': 1700000000, 'group_openid': 'group-openid', 'op_member_openid': 'operator-openid'}
+    try:
+        if transport == 'gateway':
+
+            async def gateway(on_event, on_ready, on_error):
+                await on_event('GROUP_ADD_ROBOT', d)
+                await on_event('GROUP_DEL_ROBOT', d)
+
+            monkeypatch.setattr(adapter.bot, 'connect_gateway_loop', gateway)
+            await adapter.run_async()
+            await asyncio.gather(*adapter._gateway_tasks)
+        else:
+            app = Quart(__name__)
+
+            @app.post('/qq')
+            async def callback():
+                return await adapter.handle_unified_webhook('bot-uuid', '', request)
+
+            for event_type in ('GROUP_ADD_ROBOT', 'GROUP_DEL_ROBOT'):
+                payload = {'op': 0, 't': event_type, 'id': 'event-id', 'd': d}
+                response = await app.test_client().post('/qq', json=payload)
+                assert response.status_code == 200
+            await asyncio.gather(*adapter.bot.webhook_tasks.pending)
+    finally:
+        await adapter.kill()
+
+    invited, removed = sorted(calls, key=lambda event: event.type)
+    assert isinstance(invited, platform_events.BotInvitedToGroupEvent)
+    assert invited.group.id == 'group-openid'
+    assert invited.inviter.id == 'operator-openid'
+    assert isinstance(removed, platform_events.BotRemovedFromGroupEvent)
+    assert removed.operator.id == 'operator-openid'
 
 
 @pytest.mark.asyncio

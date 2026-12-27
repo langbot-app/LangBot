@@ -159,7 +159,9 @@ class QQOfficialEventConverter(abstract_platform_adapter.AbstractEventConverter)
 
     def bot_invited_to_eba(self, event: QQOfficialEvent) -> platform_events.BotInvitedToGroupEvent:
         group = self._group_from_event(event)
-        inviter_id = _event_value(event, 'op_user_id', 'operator_openid', 'user_openid', 'member_openid', 'openid')
+        inviter_id = _event_value(
+            event, 'op_user_id', 'op_member_openid', 'operator_openid', 'user_openid', 'member_openid', 'openid'
+        )
         return platform_events.BotInvitedToGroupEvent(
             type='bot.invited_to_group',
             adapter_name=ADAPTER_NAME,
@@ -172,7 +174,9 @@ class QQOfficialEventConverter(abstract_platform_adapter.AbstractEventConverter)
 
     def bot_removed_to_eba(self, event: QQOfficialEvent) -> platform_events.BotRemovedFromGroupEvent:
         group = self._group_from_event(event)
-        operator_id = _event_value(event, 'op_user_id', 'operator_openid', 'user_openid', 'member_openid', 'openid')
+        operator_id = _event_value(
+            event, 'op_user_id', 'op_member_openid', 'operator_openid', 'user_openid', 'member_openid', 'openid'
+        )
         return platform_events.BotRemovedFromGroupEvent(
             type='bot.removed_from_group',
             adapter_name=ADAPTER_NAME,
