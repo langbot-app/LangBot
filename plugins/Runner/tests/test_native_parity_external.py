@@ -355,6 +355,78 @@ def test_dify_sse_nonobject_or_invalid_json_is_safe(monkeypatch, payload, caplog
         assert "fixture-private" not in str(error.value) + caplog.text
 
 
+@pytest.mark.parametrize("sentinel", [False, True], ids=["eof", "done"])
+@pytest.mark.parametrize(
+    ("app_type", "events", "completed", "finals"),
+    [
+        ("chat", [{"event": "message", "answer": "draft"}], False, []),
+        ("agent", [{"event": "agent_message", "answer": "draft"}], False, []),
+        ("chatflow", [{"event": "message", "answer": "direct"}, {"event": "message_end"}], True, ["direct"]),
+        (
+            "chatflow",
+            [{"event": "workflow_started"}, {"event": "message", "answer": "draft"}],
+            False,
+            [],
+        ),
+        (
+            "chatflow",
+            [{"event": "workflow_started"}, {"event": "message", "answer": "answer"}, {"event": "message_end"}],
+            False,
+            ["answer"],
+        ),
+        (
+            "chatflow",
+            [
+                {"event": "workflow_started"},
+                {"event": "message", "answer": "answer"},
+                {"event": "message_end"},
+                {"event": "workflow_finished", "data": {}},
+            ],
+            True,
+            ["answer"],
+        ),
+        ("workflow", [{"event": "text_chunk", "data": {"text": "draft"}}], False, []),
+        (
+            "workflow",
+            [{"event": "node_finished", "data": {"node_type": "answer", "outputs": {"answer": "answer"}}}],
+            False,
+            ["answer"],
+        ),
+        (
+            "workflow",
+            [
+                {"event": "node_finished", "data": {"node_type": "answer", "outputs": {"answer": "first"}}},
+                {"event": "node_finished", "data": {"node_type": "answer", "outputs": {"answer": "second"}}},
+                {"event": "workflow_finished", "data": {"outputs": {}}},
+            ],
+            True,
+            ["first", "second"],
+        ),
+    ],
+)
+def test_dify_eof_requires_a_run_terminal_event(monkeypatch, app_type, events, completed, finals, sentinel):
+    with load_runner("dify-agent") as (_, runner):
+        payload = b"".join(
+            b"data: " + json.dumps({"conversation_id": "provider-room", **event}).encode() + b"\n\n" for event in events
+        )
+        if sentinel:
+            payload += b"data: [DONE]\n\n"
+        requests = http_fixture(
+            monkeypatch, client_module("dify-agent"), payload, headers={"Content-Type": "text/event-stream"}
+        )
+        results = collect(runner.run(ctx({"api-key": "fixture", "app-type": app_type})))
+        assert len(requests) == 1
+        assert (
+            contents([r for r in results if kind(r) == "message.delta" and r.data["chunk"].get("is_final")]) == finals
+        )
+        if completed:
+            assert kind(results[-1]) == "run.completed"
+        else:
+            assert kind(results[-1]) == "run.failed"
+            assert results[-1].data["code"] == "dify.response_invalid"
+            assert not any(kind(result) in {"run.completed", "state.updated"} for result in results)
+
+
 def test_dify_native_stream_emits_before_message_end():
     with load_runner("dify-agent") as (m, runner):
         reached_end = False
