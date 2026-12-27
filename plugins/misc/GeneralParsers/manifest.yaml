@@ -6,9 +6,9 @@ metadata:
   repository: https://github.com/langbot-app/LangBot/tree/master/plugins/misc/GeneralParsers
   version: 0.1.14
   description:
-    en_US: General Parsers - Extract text from PDF, Word, Markdown, HTML, TXT, and
-      image files
-    zh_Hans: 通用解析器 - 从 PDF、Word、Markdown、HTML、TXT 和图片文件中提取文本
+    en_US: General Parsers - Extract text from PDF, Word, Excel, CSV, Markdown, HTML,
+      TXT, and image files
+    zh_Hans: 通用解析器 - 从 PDF、Word、Excel、CSV、Markdown、HTML、TXT 和图片文件中提取文本
     zh_Hant: 通用解析器插件，提供圖片 OCR、語音轉文字等多種內容解析功能。
     ja_JP: 汎用パーサープラグイン。画像OCR、音声テキスト変換など、多様なコンテンツ解析機能を提供します。
     vi_VN: Plugin phân tích tổng hợp, cung cấp nhiều chức năng phân tích nội dung
