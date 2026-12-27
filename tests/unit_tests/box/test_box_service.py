@@ -39,7 +39,7 @@ from langbot_plugin.box.security import (
     BOX_PLACEMENT_GENERATION_HEADER,
     BOX_WORKSPACE_HEADER,
 )
-from langbot.pkg.box.binding import run_context
+from langbot.pkg.box.binding import BoxRunContext, BoxRunPhase, run_context
 from langbot.pkg.box.service import BoxService
 from langbot.pkg.box.transfers import BoxTransferCoordinator
 from langbot.pkg.box.runner import RunnerBoxService
@@ -2112,22 +2112,22 @@ async def test_workflow_cleanup_never_removes_an_unowned_session():
     client = Mock(spec=BoxRuntimeClient)
     service = BoxService(make_app(Mock()), client=client)
     shared = SharedSandbox.for_workflow(_CONTEXT.workspace_uuid, 'run')
-    await service.release_workflow_sandbox(_CONTEXT, shared)
+    await service.release_ephemeral_sandbox(_CONTEXT, shared)
     scheduled = SharedSandbox(_CONTEXT.workspace_uuid, 'scheduled-' + '1' * 64)
     scheduled.pin({'session_id': scheduled.scope, 'session_generation': 'group'})
-    await service.release_workflow_sandbox(_CONTEXT, scheduled)
+    await service.release_ephemeral_sandbox(_CONTEXT, scheduled)
     shared.pin({'session_id': shared.scope + '-backend-docker', 'session_generation': 'original'})
     with pytest.raises(BoxValidationError, match='another Workspace'):
-        await service.release_workflow_sandbox('other', shared)
+        await service.release_ephemeral_sandbox('other', shared)
     client.get_session.assert_not_awaited()
     # Legacy peers cannot make this atomic. Leave it to the normal reaper.
-    await service.release_workflow_sandbox(_CONTEXT, shared)
+    await service.release_ephemeral_sandbox(_CONTEXT, shared)
     client.get_session.assert_not_awaited()
     client.delete_session_generation.assert_not_awaited()
     client.delete_session.assert_not_awaited()
     client.capabilities = frozenset({'conditional_session_delete'})
     client.delete_session_generation.side_effect = BoxSessionNotFoundError('replaced')
-    await service.release_workflow_sandbox(_CONTEXT, shared)
+    await service.release_ephemeral_sandbox(_CONTEXT, shared)
     client.delete_session_generation.assert_awaited_once_with(
         shared.receipt[0], 'original', action_context=_ACTION_CONTEXT
     )
@@ -2149,7 +2149,7 @@ async def test_workflow_cleanup_finishes_before_propagating_cancellation():
 
     client.capabilities = frozenset({'conditional_session_delete'})
     client.delete_session_generation.side_effect = get_session
-    task = asyncio.create_task(service.release_workflow_sandbox(_CONTEXT, shared))
+    task = asyncio.create_task(service.release_ephemeral_sandbox(_CONTEXT, shared))
     await asyncio.wait_for(entered.wait(), timeout=5)
     task.cancel()
     resume.set()
@@ -2159,6 +2159,79 @@ async def test_workflow_cleanup_finishes_before_propagating_cancellation():
         shared.receipt[0], 'original', action_context=_ACTION_CONTEXT
     )
     client.delete_session.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_private_workspace_is_per_run_and_never_adopts_a_shared_workflow():
+    query = SimpleNamespace()
+    service = AsyncMock()
+    first = BoxRunContext.start(query, None, _CONTEXT, {})
+    first.activate('eba_one', private_workspace=True)
+    owned = first.shared
+    assert owned.owner == 'run'
+    owned.pin({'session_id': owned.scope, 'session_generation': 'first'})
+    await first.finish(service)
+    service.release_ephemeral_sandbox.assert_awaited_once_with(_CONTEXT, owned)
+    second = BoxRunContext.start(query, None, _CONTEXT, {})
+    second.activate('eba_two', private_workspace=True)
+    assert second.shared.scope != owned.scope
+    await second.finish(service)
+
+    shared = SharedSandbox.for_workflow(_CONTEXT.workspace_uuid, 'workflow')
+    shared.pin({'session_id': shared.scope, 'session_generation': 'group'})
+    third = BoxRunContext.start(query, None, _CONTEXT, {'_sandbox_scope': shared})
+    with pytest.raises(BoxValidationError, match='cannot share'):
+        third.activate('eba_three', private_workspace=True)
+    await third.finish(service)
+    normal = BoxRunContext.start(query, None, _CONTEXT, {})
+    normal.activate('eba_external_event')
+    assert normal.shared is None
+    await normal.finish(service)
+    service.release_ephemeral_sandbox.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('stale', [False, True])
+async def test_run_cleanup_defers_second_cancel_during_placement_check(stale):
+    client = Mock(spec=BoxRuntimeClient)
+    client.capabilities = frozenset({'conditional_session_delete'})
+    service = BoxService(make_app(Mock()), client=client)
+    shared = SharedSandbox.for_run(_CONTEXT.workspace_uuid, 'run')
+    shared.pin({'session_id': shared.scope, 'session_generation': 'original'})
+    run = BoxRunContext(run_id='run', execution_context=_CONTEXT, shared=shared)
+    started, checking, resume = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def lookup(workspace, *, expected_generation):
+        checking.set()
+        await resume.wait()
+        return replace(_CONTEXT, placement_generation=expected_generation + int(stale))
+
+    async def invoke():
+        try:
+            started.set()
+            await asyncio.Event().wait()
+        finally:
+            await run.finish(service)
+
+    service.ap.workspace_service.get_execution_binding.side_effect = lookup
+    task = asyncio.create_task(invoke())
+    await asyncio.wait_for(started.wait(), timeout=5)
+    task.cancel()
+    await asyncio.wait_for(checking.wait(), timeout=5)
+    task.cancel()
+    await asyncio.sleep(0)
+    resume.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert run.phase is BoxRunPhase.CLOSED
+    client.delete_session.assert_not_awaited()
+    if stale:
+        client.delete_session_generation.assert_not_awaited()
+        service.ap.logger.warning.assert_called_once()
+    else:
+        client.delete_session_generation.assert_awaited_once_with(
+            shared.scope, 'original', action_context=_ACTION_CONTEXT
+        )
 
 
 @pytest.mark.asyncio

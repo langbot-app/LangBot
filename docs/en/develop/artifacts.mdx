@@ -44,6 +44,27 @@ A repeat registration for the same owner, version and path returns the same refe
 
 Within an authorized live run, `read_skill_resource` uses the frozen activated Skill revision and the same bounded reader. Text results keep the text contract and expose continuation when truncated; image and native-PDF results use structured model content rather than base64 in ordinary text. Registration verifies bounded source bytes. Source materialization is charged once per immutable Artifact in a run, with limits of 256 KiB per file and 1 MiB per run. A separate 1 MiB per-run budget counts cumulative returned JSON UTF-8 and media payload bytes. Every continuation rechecks authorization even when the source was already charged. The legacy text path is unchanged. Native PDF still requires a supporting model. Outside this live-run path, legacy text reading remains available; binary source access is not granted implicitly.
 
+## Scheduled Agent files
+
+When creating or updating an isolated Agent task, supply up to 20 distinct IDs in `action_spec.artifact_ids` in the desired order. Select your own uploads or explicitly published outputs you manage. For example, use this `action_spec`.
+
+```json
+{
+  "type": "agent",
+  "agent_uuid": "<agent_uuid>",
+  "prompt_template": "Summarize the attached sales report.",
+  "artifact_ids": ["<artifact_id>"]
+}
+```
+
+The task holds its own references through pauses and completed occurrences so you can resume or retry it. Removing an input, archiving the task or deleting it releases only the corresponding task holds. Each execution checks the creator and selection again. For tasks created before input binding was supported, have the creator submit the file selection again.
+
+File tasks use a private execution directory. They cannot request a shared sandbox or automatic chat delivery. Workspace-visible schedule history omits free-form replies for file tasks. After the Runner explicitly commits outputs, their managing account or named API key can read `output_artifact_ids` from `schedule.runs` and retrieve those assets through the normal Artifact API. Drafts are excluded.
+
+Pausing the trigger or cancelling one run keeps the task’s files. Archived tasks cannot be resumed. Managers can still find outputs committed before cancellation or timeout. Once an isolated Agent run with files has started, the scheduler does not automatically retry an unknown outcome because that could repeat delivery.
+
+Plugins can select assets owned by their own installation with `schedule.create`, `artifact.read` and `artifact.retain`. Supplying inputs does not grant access to another principal’s outputs.
+
 ## MCP
 
 Native PDF input requires trusted model capability information. For an alias whose provider has confirmed PDF support but which the capability catalog does not recognize, an administrator can declare `pdf_input` in the model's existing `abilities` field. Undeclared, unknown capability rejects native PDF input; text mode remains available.

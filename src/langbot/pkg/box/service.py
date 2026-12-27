@@ -8,7 +8,7 @@ import hashlib
 import json
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from typing import TYPE_CHECKING, Literal
 
 import pydantic
@@ -633,28 +633,15 @@ class BoxService:
     async def _cleanup_ephemeral_session(
         self,
         session_id: str,
-        action_context: ActionContext,
+        cleanup: Coroutine,
         *,
-        expected_generation: str | None = None,
         timeout_sec: float = 15.0,
         require_confirmation: bool = False,
-    ) -> asyncio.CancelledError | None:
-        async def cleanup() -> None:
-            if expected_generation is not None:
-                if not negotiated(self.client, 'conditional_session_delete', 'delete_session_generation'):
-                    # A GET followed by an unconditional DELETE races a replacement.
-                    # Legacy sessions keep their normal idle expiry.
-                    self.ap.logger.warning('Workflow Box cleanup deferred: Runtime lacks conditional session deletion')
-                    return
-                await self.client.delete_session_generation(
-                    session_id, expected_generation, action_context=action_context
-                )
-                return
-            await self.client.delete_session(session_id, action_context=action_context)
-
+    ) -> None:
+        """Bound the complete operation, including validation, and defer caller cancellation."""
         deferred_cancel: asyncio.CancelledError | None = None
         deadline = asyncio.get_running_loop().time() + timeout_sec
-        task = asyncio.create_task(cleanup())
+        task = asyncio.create_task(cleanup)
         try:
             while not task.done():
                 remaining = deadline - asyncio.get_running_loop().time()
@@ -670,31 +657,34 @@ class BoxService:
                 raise RuntimeError('ephemeral session cleanup task was cancelled')
             task.result()
         except BoxSessionNotFoundError:
-            return deferred_cancel
+            pass
         except Exception as exc:
             logger = getattr(self.ap, 'logger', None)
             if logger is not None:
                 logger.warning(f'Failed to clean up ephemeral Box session {session_id}: {type(exc).__name__}')
             if require_confirmation and deferred_cancel is None:
                 raise BoxError('Box session cleanup was not confirmed') from None
-        return deferred_cancel
+        if deferred_cancel is not None:
+            raise deferred_cancel
 
-    async def release_workflow_sandbox(self, context: TenantContext, shared_sandbox: SharedSandbox) -> None:
+    async def release_ephemeral_sandbox(self, context: TenantContext, shared_sandbox: SharedSandbox) -> None:
         """Release only a run's own temporary session. Scheduled groups survive the run."""
-        if not shared_sandbox.scope.startswith('workflow-') or shared_sandbox.receipt is None:
+        if shared_sandbox.receipt is None or shared_sandbox.owner == 'external':
             return
         shared_sandbox.require_workspace(require_workspace_uuid(context))
         session_id, generation = shared_sandbox.receipt
-        try:
-            execution_context = await self._validated_execution_context(context)
-        except Exception as exc:
-            self.ap.logger.warning(f'Failed to validate workflow Box cleanup: {type(exc).__name__}')
-            return
-        deferred_cancel = await self._cleanup_ephemeral_session(
-            session_id, self.action_context(execution_context), expected_generation=generation
-        )
-        if deferred_cancel is not None:
-            raise deferred_cancel
+
+        async def cleanup() -> None:
+            execution = await self._validated_execution_context(context)
+            if not negotiated(self.client, 'conditional_session_delete', 'delete_session_generation'):
+                # A GET followed by an unconditional DELETE races a replacement.
+                self.ap.logger.warning('Temporary Box cleanup deferred: Runtime lacks conditional session deletion')
+                return
+            await self.client.delete_session_generation(
+                session_id, generation, action_context=self.action_context(execution)
+            )
+
+        await self._cleanup_ephemeral_session(session_id, cleanup())
 
     async def execute_in_context(
         self,
@@ -789,11 +779,11 @@ class BoxService:
             if managed_turn is not None:
                 await await_shielded_deferred_cancel(managed_turn.finish(self.client))
             if ephemeral and not self._cloud_managed:
-                deferred_cancel = await self._cleanup_ephemeral_session(
-                    spec.session_id, action_context, require_confirmation=require_cleanup
+                await self._cleanup_ephemeral_session(
+                    spec.session_id,
+                    self.client.delete_session(spec.session_id, action_context=action_context),
+                    require_confirmation=require_cleanup,
                 )
-                if deferred_cancel is not None:
-                    raise deferred_cancel
         try:
             await self._validated_execution_context(execution_context)
         except Exception as exc:

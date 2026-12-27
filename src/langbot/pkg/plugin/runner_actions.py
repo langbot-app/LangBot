@@ -10,7 +10,7 @@ from langbot_plugin.runtime.io import handler
 
 from ..api.http.context import ExecutionContext
 
-from ..agent.runner.run_ledger_store import TERMINAL_STATUSES
+from ..agent.runner.run_ledger_store import TERMINAL_STATUSES, is_private_run
 
 from .agent_run_support import (
     AGENT_RUN_ADMIN_PERMISSION,
@@ -66,6 +66,7 @@ def register(h):
         if not target_run_id:
             return handler.ActionResponse.error(message='target_run_id is required')
 
+        private = is_private_run(target_run_id)
         stage_started = time.perf_counter()
         session, error = await _validate_agent_run_session(
             run_id,
@@ -73,7 +74,7 @@ def register(h):
             h.ap,
             'Run get',
             api_capability='run_get',
-            allow_persistent_authorization=True,
+            allow_persistent_authorization=not private,
             admin_permission=AGENT_RUN_ADMIN_PERMISSION,
         )
         timing['session_validation_ms'] = (time.perf_counter() - stage_started) * 1000
@@ -91,13 +92,18 @@ def register(h):
             # Only live self-reads have a trusted workspace on both the
             # envelope and the session. Recovery and admin reads stay independent.
             workspace = getattr(getattr(h, 'current_action_context', None), 'workspace_uuid', None)
-            if not is_admin and run_id == target_run_id and workspace and session.get('workspace_id') == workspace:
+            if run_id == target_run_id and workspace and session.get('workspace_id') == workspace:
                 run = await store.get_run(str(run_id), manager=h.ap.persistence_mgr, workspace_uuid=workspace)
             else:
-                run = await store.get_run(str(target_run_id))
+                run = await store.get_public_run(str(target_run_id))
             timing['db_get_ms'] = (time.perf_counter() - stage_started) * 1000
             if not run:
                 return handler.ActionResponse.error(message=f'Run {target_run_id} not found')
+            if private:
+                # The active Runner polls its own cancellation state, never its full ledger.
+                return handler.ActionResponse.success(
+                    data={key: run.get(key) for key in ('run_id', 'status', 'cancel_requested_at')}
+                )
             if not is_admin:
                 stage_started = time.perf_counter()
                 auth_error = _authorize_target_run(session, run)
@@ -326,7 +332,7 @@ def register(h):
         store = RunLedgerStore(h.ap.persistence_mgr.get_db_engine())
 
         try:
-            run = await store.get_run(str(target_run_id))
+            run = await store.get_public_run(str(target_run_id))
             if not run:
                 return handler.ActionResponse.error(message=f'Run {target_run_id} not found')
             if not is_admin:
@@ -396,7 +402,7 @@ def register(h):
         store = RunLedgerStore(h.ap.persistence_mgr.get_db_engine())
 
         try:
-            run = await store.get_run(str(target_run_id))
+            run = await store.get_public_run(str(target_run_id))
             if not run:
                 return handler.ActionResponse.error(message=f'Run {target_run_id} not found')
             if not is_admin:
@@ -458,7 +464,7 @@ def register(h):
 
         store = RunLedgerStore(h.ap.persistence_mgr.get_db_engine())
         try:
-            run = await store.get_run(str(target_run_id))
+            run = await store.get_public_run(str(target_run_id))
             if not run:
                 return handler.ActionResponse.error(message=f'Run {target_run_id} not found')
             if not is_admin:
@@ -543,7 +549,7 @@ def register(h):
 
         store = RunLedgerStore(h.ap.persistence_mgr.get_db_engine())
         try:
-            run = await store.get_run(str(target_run_id))
+            run = await store.get_public_run(str(target_run_id))
             if not run:
                 return handler.ActionResponse.error(message=f'Run {target_run_id} not found')
             if not is_admin:
@@ -630,7 +636,7 @@ def register(h):
         store = RunLedgerStore(h.ap.persistence_mgr.get_db_engine())
 
         try:
-            run = await store.get_run(str(target_run_id))
+            run = await store.get_public_run(str(target_run_id))
             if not run:
                 return handler.ActionResponse.error(message=f'Run {target_run_id} not found')
             if not is_admin:
@@ -726,7 +732,7 @@ def register(h):
         store = RunLedgerStore(h.ap.persistence_mgr.get_db_engine())
 
         try:
-            run = await store.get_run(str(target_run_id))
+            run = await store.get_public_run(str(target_run_id))
             if not run:
                 return handler.ActionResponse.error(message=f'Run {target_run_id} not found')
             if not is_admin:
@@ -1288,7 +1294,7 @@ def register(h):
         store = RunLedgerStore(h.ap.persistence_mgr.get_db_engine())
 
         try:
-            current = await store.get_run(str(target_run_id))
+            current = await store.get_public_run(str(target_run_id))
             if not current or current.get('claimed_by_runtime_id') != runtime_id:
                 return handler.ActionResponse.error(message=f'Run claim {target_run_id} not found')
             if not is_admin:
@@ -1358,7 +1364,7 @@ def register(h):
         store = RunLedgerStore(h.ap.persistence_mgr.get_db_engine())
 
         try:
-            current = await store.get_run(str(target_run_id))
+            current = await store.get_public_run(str(target_run_id))
             if not current or current.get('claimed_by_runtime_id') != runtime_id:
                 return handler.ActionResponse.error(message=f'Run claim {target_run_id} not found')
             if not is_admin:

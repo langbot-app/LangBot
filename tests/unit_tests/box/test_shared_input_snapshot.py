@@ -12,6 +12,7 @@ from langbot_plugin.api.entities.builtin.runner.resources import AgentResources
 from langbot_plugin.box.errors import BoxSessionNotFoundError, BoxValidationError
 from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
 
+from langbot.pkg.agent.runner.run_inputs import InputGrant
 from langbot.pkg.agent.runner import input_media
 from langbot.pkg.agent.runner.session_registry import AgentRunSessionRegistry
 from langbot.pkg.box.binding import run_context
@@ -51,7 +52,7 @@ async def shared(siblings, monkeypatch, request):  # noqa: F811
     state = run_context(query)
     run_id = state.binding.run_id
     if getattr(request, 'param', None) == 'asset':
-        object.__setattr__(query, '_input_artifact_ids', frozenset({'att-1'}))
+        state.inputs.grant = InputGrant(None, frozenset({'att-1'}))
     state.inputs.register(query, {'att-1': File(name='input.txt', id='platform-id')})
     upload = service.client.upload_file = AsyncMock()
     runner = RunnerBoxService(service)

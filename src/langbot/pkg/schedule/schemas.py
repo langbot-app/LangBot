@@ -55,16 +55,23 @@ class AgentActionSpec(BaseModel):
     artifact_ids: list[str] = Field(default_factory=list)
     response_delivery: ResponseDelivery = Field(default_factory=ResponseDelivery)
 
+    def history_text(self, text: str) -> str | None:
+        """Task inputs and their derivatives are private even when the task is visible."""
+        return None if self.artifact_ids else text or None
+
     @model_validator(mode='after')
     def _isolated_sandbox(self):
+        shared = self.sandbox_scope or self.sandbox_group
+        if self.artifact_ids and shared:
+            raise ValueError('File inputs require a private task workspace')
         if self.memory_scope and not self.requested_tool_sources:
             raise ValueError('A memory scope requires explicitly delegated tools')
         if self.sandbox_scope and self.sandbox_group:
             raise ValueError('Choose either sandbox_scope or sandbox_group')
-        if (self.sandbox_scope or self.sandbox_group) and (
+        if (shared or self.artifact_ids) and (
             self.conversation_mode != 'isolated' or self.response_delivery.mode != 'none'
         ):
-            raise ValueError('Shared sandboxes require an isolated Agent task without bot delivery')
+            raise ValueError('Task files and shared sandboxes require an isolated Agent task without bot delivery')
         if self.requested_tool_sources and (
             not self.sandbox_scope or not self.requested_tool_sources.keys() <= set(self.requested_tools)
         ):

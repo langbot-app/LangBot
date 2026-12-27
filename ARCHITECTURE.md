@@ -165,6 +165,7 @@ Agent orchestration lives under `pkg/agent/`; model providers and tools live und
 
 - `modelmgr/` manages configured model providers and requesters.
 - `pkg/agent/runner/` discovers plugin Runner components, resolves bindings, constructs run-scoped context/resources, and records execution state.
+- [Reliable Agent handoff](dev-docs/architecture/event-handoff.md) uses the existing event, binding, run ledger and Artifact references for private asynchronous Host requests.
 - `tools/toolmgr.py` aggregates tools from native tools, plugin tools, external MCP servers, and skill-authoring tools.
 - `tools/loaders/mcp.py` is the MCP client side: external MCP servers that LangBot connects to for agent tools.
 - RAG lives across `pkg/rag/`, `pkg/vector/`, model services, and plugin KnowledgeEngine actions.

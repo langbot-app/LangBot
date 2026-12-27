@@ -9,6 +9,7 @@ import weakref
 
 import pytest
 
+from langbot.pkg.agent.runner.run_inputs import InputGrant
 from langbot.pkg.box.binding import run_context
 from langbot.pkg.agent.runner import dashboard_inputs as inputs, input_spool
 from langbot.pkg.storage.artifacts import ArtifactError
@@ -201,21 +202,23 @@ async def test_mixed_input_union_checks_sender_limit_and_retention_before_consum
     run = await _start_run(case, x.run_id)
     extra = await service.create(case.context, 'extra.txt', b'aux', 'text/plain')
     await service.retain(case.context, extra['id'])
-    q._input_artifact_ids = frozenset([extra['id'], upload.artifact_id])
-    q._input_artifact_context = replace(
-        case.context, principal=replace(case.context.principal, account_uuid='different')
+    inputs = run_context(q).inputs
+    ids = frozenset([extra['id'], upload.artifact_id])
+    inputs.grant = InputGrant(
+        replace(case.context, principal=replace(case.context.principal, account_uuid='different')), ids
     )
     try:
         with pytest.raises(PermissionError, match='same sender'):
             await run_context(q).inputs.bind(case.a.app, q, run)
-        q._input_artifact_context = replace(case.context, request_id='another-request')
-        q._input_artifact_ids = frozenset(f'art_{n:032x}' for n in range(20))
+        inputs.grant = InputGrant(
+            replace(case.context, request_id='another-request'), frozenset(f'art_{n:032x}' for n in range(20))
+        )
         with pytest.raises(ValueError, match='20 unique'):
             await run_context(q).inputs.bind(case.a.app, q, run)
         assert [r['holder_type'] for r in await _pins(case, upload.artifact_id)] == ['read_lease']
         assert [r['holder_type'] for r in await _pins(case, extra['id'])] == ['principal']
         assert upload.pending.data is actual
-        q._input_artifact_ids = frozenset([extra['id'], upload.artifact_id])
+        inputs.grant = replace(inputs.grant, ids=ids)
         assert await run_context(q).inputs.bind(case.a.app, q, run)
         assert run_context(q).inputs.get_spool()._uploads[upload.artifact_id] is actual
         assert upload.pending.data is None and upload.pending.timer is None

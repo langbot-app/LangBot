@@ -4,7 +4,7 @@
 
 Tác nhân tích hợp hỗ trợ mô hình dự phòng, gọi công cụ và truy xuất tri thức.
 
-Phiên bản này yêu cầu `langbot-plugin>=0.7.37,<0.8`. Hãy dùng Core, Plugin Runtime và SDK từ cùng một bản mã nguồn. Runtime từ chối gói không tương thích trước khi tải Runner.
+Phiên bản này yêu cầu `langbot-plugin>=0.7.38,<0.8`. Hãy dùng Core, Plugin Runtime và SDK từ cùng một bản mã nguồn. Runtime từ chối gói không tương thích trước khi tải Runner.
 
 ## Thông tin gói
 

@@ -9,6 +9,7 @@ import uuid
 import pytest
 from langbot_plugin.api.entities.builtin.platform.message import File, MessageChain
 
+from langbot.pkg.agent.runner.run_inputs import InputGrant
 from langbot.pkg.box.binding import run_context
 from langbot.pkg.agent.runner import input_media, input_spool
 from tests.integration.storage.test_artifact_run_inputs import _run_context
@@ -154,7 +155,7 @@ async def test_bound_asset_rechecks_authorization_without_platform_fallback(acti
     asset = await app.artifact_service.create(x.case.context, 'same.txt', _BODY, 'text/plain')
     ref = asset['id']
     await app.artifact_service.bind_run_inputs(x.case.context, context, [ref])
-    x.query._input_artifact_ids = frozenset({ref})
+    run_context(x.query).inputs.grant = InputGrant(x.case.context, frozenset({ref}))
     request = {**x.arguments, 'ref': ref, 'offset': 0, 'length': 1}
     cached = []
     original = app.artifact_service.read_bound_run_inputs

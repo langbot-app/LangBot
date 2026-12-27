@@ -2095,7 +2095,7 @@ OPERATION_DOCS: dict[str, OperationDoc] = {
         domain='schedule',
         label={'zh_Hans': '立即触发定时任务', 'en_US': 'Trigger Scheduled Task'},
         summary='Run a scheduled task immediately.',
-        description='Create a manual occurrence and execute it through the registered action executor. Prerequisites: Call schedule.list to obtain schedule_uuid. Side effect: May deliver external output.',
+        description='Trigger a manual occurrence. Reuse an optional idempotency_key (1–128 characters) for retries of the same request to recover the original receipt. Omit it for independent runs. Prerequisites: Call schedule.list to obtain schedule_uuid. Side effect: May deliver external output.',
         risk='dangerous',
         exposure='all',
     ),

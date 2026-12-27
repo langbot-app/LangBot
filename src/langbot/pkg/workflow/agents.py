@@ -83,6 +83,26 @@ def _envelope(runtime, message, text) -> AgentEventEnvelope:
     )
 
 
+async def submit_agent(ap, runtime, caller, *, occurrence_id: str, processor_id: str, text: str, artifact_ids=None):
+    """Host-only delegation. A retry reuses the occurrence, a loop iteration gets its own."""
+    if runtime.test or runtime.simulate or runtime.execution_context is None:
+        raise PermissionError('Only live, authenticated workflows can delegate')
+    identity = (runtime.workflow_uuid, runtime.run_id, occurrence_id)
+    if not all(isinstance(value, str) and value.strip() for value in identity):
+        raise ValueError('Workflow dispatch requires a stable step occurrence')
+    request_id = 'workflow:' + uuid.uuid5(uuid.NAMESPACE_URL, json.dumps(identity)).hex
+    receipt = await ap.agent_run_orchestrator.handoffs.submit(
+        caller,
+        request_id,
+        processor_id,
+        text,
+        source='workflow',
+        artifact_ids=artifact_ids,
+        execution=runtime.execution_context,
+    )
+    return dict(receipt, request_id=request_id)
+
+
 async def run_agent(ap, runtime, message, *, config, text, deliver, use_history, step_id, processor_id) -> str:
     """Run one Agent turn. ``deliver`` sends the answer to the user as the Agent itself would."""
     _, runner_id, runner_config = RunnerConfigResolver.resolve_agent_config(config)

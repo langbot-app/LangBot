@@ -55,7 +55,7 @@ async def test_original_input_uploads_preserve_file_and_media_types():
     runner = object.__new__(DefaultRunner)
     read = AsyncMock(
         side_effect=lambda item: SimpleNamespace(
-            data=b"original-" + item.ref.encode(), name=item.name, mime_type=item.mime_type
+            ref=item.ref, data=b"original-" + item.ref.encode(), name=item.name, mime_type=item.mime_type
         )
     )
     files = [

@@ -16,6 +16,7 @@ from langbot.pkg.api.http.service.agent import (
 from langbot.pkg.agent.runner.platform_tools import PLATFORM_TOOL_DEFINITIONS, default_agent_platform_tools
 from langbot.pkg.api.http.service.model import LLMModelsService
 from langbot.pkg.api.http.context import ExecutionContext
+from langbot.pkg.storage.artifacts import ArtifactService
 
 
 pytestmark = pytest.mark.asyncio
@@ -184,13 +185,15 @@ class TestAgentServiceDebug:
         app = _make_app()
         artifact_id = 'art_' + 'a' * 32
         app.artifact_service = SimpleNamespace(
-            get=AsyncMock(
-                return_value={
-                    'id': artifact_id,
-                    'name': 'report.pdf',
-                    'mime_type': 'application/pdf',
-                    'size': 50,
-                }
+            input_metadata=AsyncMock(
+                return_value=[
+                    {
+                        'id': artifact_id,
+                        'name': 'report.pdf',
+                        'mime_type': 'application/pdf',
+                        'size': 50,
+                    }
+                ]
             ),
             read=AsyncMock(),
         )
@@ -204,8 +207,9 @@ class TestAgentServiceDebug:
 
         async def run_runner(event, binding, adapter_context):
             query = adapter_context['_query']
-            assert query._input_artifact_context is context
-            assert query._input_artifact_ids == frozenset({artifact_id})
+            assert adapter_context['_input_grant'].sender is context
+            assert adapter_context['_input_grant'].ids == frozenset({artifact_id})
+            assert not hasattr(query, '_input_artifact_ids')
             assert event.input.attachments[0].ref == artifact_id
             assert event.input.attachments[0].content is None
             assert event.input.attachments[0].url is None
@@ -231,12 +235,15 @@ class TestAgentServiceDebug:
                 'actor': {'actor_type': 'user', 'actor_id': 'spoofed-owner'},
             },
         )
-        app.artifact_service.get.assert_awaited_once_with(context, artifact_id)
+        app.artifact_service.input_metadata.assert_awaited_once_with(
+            context, [artifact_id], hold=None, required=frozenset()
+        )
         app.artifact_service.read.assert_not_awaited()
 
-    @pytest.mark.parametrize('artifact_ids', ['art_bad', ['same', 'same'], [None], ['x'] * 21])
+    @pytest.mark.parametrize('artifact_ids', [None, '', {}, 'art_bad', ['same', 'same'], [None], ['x'] * 21])
     async def test_debug_rejects_invalid_artifact_ids(self, artifact_ids):
         app = _make_app()
+        app.artifact_service = ArtifactService(app)
         service = AgentService(app)
         service.get_agent = AsyncMock(
             return_value={
@@ -1077,7 +1084,8 @@ async def test_processor_trace_rejects_other_workspace_or_instance(monkeypatch, 
     service.get_agent = AsyncMock(return_value={'kind': 'event_processor'})
     service.ap.persistence_mgr.get_db_engine = Mock()
     store = SimpleNamespace(
-        get_run=AsyncMock(return_value={'workspace_id': workspace, 'binding_id': binding}), page_run_events=AsyncMock()
+        get_public_run=AsyncMock(return_value={'workspace_id': workspace, 'binding_id': binding}),
+        page_run_events=AsyncMock(),
     )
     monkeypatch.setattr('langbot.pkg.agent.runner.run_ledger_store.RunLedgerStore', Mock(return_value=store))
     with pytest.raises(ValueError, match='Processor run not found'):
@@ -1113,7 +1121,7 @@ async def test_agent_trace_authorizes_history_across_runner_changes(monkeypatch,
     service.get_agent = AsyncMock(return_value={'kind': 'agent'})
     service.ap.persistence_mgr.get_db_engine = Mock()
     store = SimpleNamespace(
-        get_run=AsyncMock(return_value={'workspace_id': workspace, 'binding_id': binding, 'agent_id': agent_id}),
+        get_public_run=AsyncMock(return_value={'workspace_id': workspace, 'binding_id': binding, 'agent_id': agent_id}),
         page_run_events=AsyncMock(return_value=([], None, None, False)),
     )
     monkeypatch.setattr('langbot.pkg.agent.runner.run_ledger_store.RunLedgerStore', Mock(return_value=store))

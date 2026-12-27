@@ -22,6 +22,7 @@ from .reply_stream import ReplyStreamRequest, ReplyStreamSession
 from .context_extensions import prepare_run_context, snapshot_turn_context
 from ...utils import perf
 from ...core import app
+from ...entity.persistence.agent_run import PRIVATE_ID_PREFIX
 from ...i18n import t
 from ...i18n.workspace import get_workspace_language
 from ...api.http.context import ExecutionContext
@@ -42,6 +43,7 @@ from .execution_context import (
 )
 from .host_models import AgentBinding, AgentEventEnvelope
 from .invoker import RunnerInvoker
+from .handoff import EventHandoff
 from .interaction_manager import InteractionManager
 from .query_bridge import QueryRunBridge
 from .registry import RunnerRegistry
@@ -142,6 +144,7 @@ class AgentRunOrchestrator:
         self.invoker = RunnerInvoker(ap)
         self.interaction_manager = InteractionManager(ap)
         self.journal = AgentRunJournal(ap)
+        self.handoffs = EventHandoff(ap, self)
         self.concurrency = AgentConcurrency()
         self._session_registry = get_session_registry()
         self.session_admission = session_controls.SessionAdmission()
@@ -279,7 +282,7 @@ class AgentRunOrchestrator:
                     yield item
         finally:
             # Also covers failures before a run ID or journal exists.
-            box_run.release()
+            await box_run.finish(getattr(self.ap, 'box_service', None))
 
     async def _run_with_query(
         self, event, binding, adapter_context, execution_context, execution_query, descriptor, box_run, prepared_at
@@ -301,6 +304,7 @@ class AgentRunOrchestrator:
         from ...box.managed_turn import ManagedBoxTurn
 
         event = event.model_copy(deep=True)
+        box_run.inputs.grant = adapter_context.get('_input_grant')
         box_run.inputs.prepare(execution_query, event.input)
         execution_event = event
         resource_addition = await build_mcp_resource_context_addition(self.ap, execution_query)
@@ -373,6 +377,13 @@ class AgentRunOrchestrator:
             configured = extract_knowledge_base_uuids(descriptor, binding.runner_config)
             allowed = {kb['kb_id'] for kb in resources['knowledge_bases'] if 'retrieve' in kb['operations']}
             context['context']['selected_knowledge_base_ids'] = [key for key in configured if key in allowed]
+        handoff = adapter_context.get('_handoff')
+        grant = box_run.inputs.grant
+        private = bool(handoff or (grant and grant.hold))
+        if private:
+            context['run_id'] = context['runtime']['trace_id'] = (
+                handoff[0] if handoff else PRIVATE_ID_PREFIX + uuid4().hex
+            )
         recovery = (adapter_context or {}).get('_recovery')
         if recovery:
             context['run_id'] = recovery['run_id']
@@ -522,11 +533,7 @@ class AgentRunOrchestrator:
                 return persistence_write_deadline(time.monotonic() + _TERMINAL_WRITE_SECONDS, override=True)
             return persistence_write_deadline(runtime_deadline)
 
-        box_run.activate(run_id)
-        try:
-            trace_binding = bind_execution_trace(self.ap, run_id)
-            run_token = trace_mod.set_run(run_id)
-            perf.record('runner.prepare', prepared_at, run_id=run_id)
+        async def create_ledger():
             with journal_deadline(), perf.span('ledger.create', run_id=run_id):
                 await self.journal.create_run(
                     event=event,
@@ -534,7 +541,20 @@ class AgentRunOrchestrator:
                     descriptor=descriptor,
                     context=context,
                     authorization=run_authorization,
+                    link_run=adapter_context.get('_link_run'),
+                    handoff_token=handoff[1] if handoff else None,
                 )
+
+        # A losing claimant must never enter finalization or remove another invocation's resources.
+        box_run.activate(run_id, private_workspace=private)
+        if handoff:
+            await create_ledger()
+        try:
+            trace_binding = bind_execution_trace(self.ap, run_id)
+            run_token = trace_mod.set_run(run_id)
+            perf.record('runner.prepare', prepared_at, run_id=run_id)
+            if not handoff:
+                await create_ledger()
             # Host adapters can link the ledger even if the Runner produces no messages.
             on_run_created = (adapter_context or {}).get('_on_run_created')
             if on_run_created is not None:
@@ -996,15 +1016,15 @@ class AgentRunOrchestrator:
             execution_error = '' if execution_outcome == 'success' else (terminal_reason or execution_outcome)
         except (asyncio.CancelledError, GeneratorExit):
             if finalized is None:
-                execution_outcome = 'cancelled'
-                execution_error = 'cancelled'
+                expired = handoff and handoff[2].expired()
+                execution_outcome = execution_error = 'timeout' if expired else 'cancelled'
 
                 async def record_cancellation():
                     await self._finalize_run(
                         workspace_id=event.workspace_id,
                         run_id=run_id,
-                        status='cancelled',
-                        status_reason='consumer_cancelled',
+                        status=execution_outcome,
+                        status_reason='dispatch_timeout' if expired else 'consumer_cancelled',
                         usage=terminal_usage,
                     )
 

@@ -16,6 +16,7 @@ import asyncio
 import base64
 import contextlib
 import dataclasses
+import io
 import mimetypes
 import os
 import typing
@@ -24,6 +25,7 @@ import langbot_plugin.api.entities.builtin.platform.message as platform_message
 from langbot_plugin.api.entities.builtin.provider import message as provider_message
 from langbot_plugin.api.entities.builtin.runner.input import InputAttachment
 
+from ...entity.errors.platform import SafeAttachmentError
 from ...platform.face_text import face_to_model_text
 from ...utils import httpclient
 
@@ -38,6 +40,28 @@ MAX_RUN_READ_BYTES = 50 * 1024 * 1024
 
 ORIGIN_MESSAGE = 'message'
 ORIGIN_QUOTE = 'quote'
+
+
+def _marker(ref, kind, name):
+    label = f'{kind} {name}' if name else kind
+    return f'[attachment {ref}: {label}]'
+
+
+def append_artifacts(agent_input, files):
+    """Render authorized metadata in caller order without embedding file content."""
+    for item in files:
+        attachment = InputAttachment(
+            ref=item['id'],
+            source='artifact',
+            name=item['name'],
+            size=item['size'],
+            mime_type=item['mime_type'],
+            type='image' if item['mime_type'].startswith('image/') else 'file',
+        )
+        agent_input.attachments.append(attachment)
+        agent_input.contents.append(
+            provider_message.ContentElement.from_text(_marker(attachment.ref, attachment.type, attachment.name))
+        )
 
 
 @dataclasses.dataclass(frozen=True)
@@ -81,8 +105,7 @@ class InputMedia:
 
     def marker(self) -> str:
         """Text marker that places this media in the input text."""
-        label = f'{self.kind} {self.name}' if self.name else self.kind
-        return f'[attachment {self.ref}: {label}]'
+        return _marker(self.ref, self.kind, self.name)
 
     def to_attachment(self, *, include_content: bool = False) -> dict[str, typing.Any]:
         """``InputAttachment`` payload for this media.
@@ -280,8 +303,9 @@ def prepare_input_files(query, agent_input, previous) -> dict:
             continue
         attachment = content_attachments.get(index)
         if attachment is not None:
-            label = f'{attachment.type} {attachment.name}' if attachment.name else attachment.type
-            normalized.append(provider_message.ContentElement.from_text(f'[attachment {attachment.ref}: {label}]'))
+            normalized.append(
+                provider_message.ContentElement.from_text(_marker(attachment.ref, attachment.type, attachment.name))
+            )
         else:
             normalized.append(provider_message.ContentElement.from_text('[attachment unavailable]'))
     agent_input.contents = normalized
@@ -312,14 +336,81 @@ def remember_media(query: typing.Any, media: list[InputMedia]) -> None:
     object.__setattr__(query, '_input_media', list(media))
 
 
-def file_stream(component, adapter):
-    """Resolve a platform File stream only when no inline source takes precedence."""
-    if not isinstance(component, platform_message.File) or not component.id:
-        return None
-    if any(getattr(component, field, None) for field in ('base64', 'url', 'path')):
-        return None
+_TRANSFER_BLOCK = 64 * 1024
+_BINARY = 'application/octet-stream'
+
+
+async def copy_component(
+    component: MediaComponent,
+    adapter: typing.Any,
+    max_bytes: int,
+    write: typing.Callable[[bytes], typing.Awaitable[None]],
+) -> str:
+    """Resolve the source once and feed a bounded memory or file writer in order."""
+    is_file = isinstance(component, platform_message.File)
+    inline = getattr(component, 'base64', None)
+    url = getattr(component, 'url', None)
+    path = getattr(component, 'path', None)
+    # Only streaming File sources use the larger transfer allowance. A local path
+    # or inline value retains its original whole-file ceiling.
+    direct = isinstance(url, str) and url.startswith(('http://', 'https://'))
+    if not is_file or inline or (path and not direct):
+        max_bytes = min(max_bytes, MAX_ATTACHMENT_BYTES)
+
+    remaining = max_bytes
+
+    async def emit(block: bytes):
+        nonlocal remaining
+        # Enforce decoded bytes as well as the wire limit, including compressed HTTP bodies.
+        remaining -= len(block)
+        if remaining < 0:
+            raise SafeAttachmentError('Attachment exceeds the size limit')
+        await write(block)
+
+    if inline:
+        data = inline.split(';base64,', 1)[1] if isinstance(inline, str) and ';base64,' in inline else inline
+        if not isinstance(data, (str, bytes)) or len(data) > 4 * ((max_bytes + 2) // 3):
+            raise ValueError('Invalid inline attachment')
+        await emit(base64.b64decode(data))
+        return _data_url_mime(inline) or _BINARY
+
+    if direct:
+        return await _download(url, max_bytes, emit)
+    if path:
+        import aiofiles
+
+        if await asyncio.to_thread(os.path.getsize, path) > max_bytes:
+            raise SafeAttachmentError('Attachment exceeds the size limit')
+        async with aiofiles.open(path, 'rb') as handle:
+            while block := await handle.read(_TRANSFER_BLOCK):
+                await emit(block)
+        return _BINARY
+
+    key = getattr(component, 'id', None) or getattr(component, 'image_id', None) or getattr(component, 'voice_id', None)
     opener = getattr(adapter, 'open_file_stream', None)
-    return opener(component.id) if callable(opener) else None
+    stream = opener(key) if is_file and key and callable(opener) and not url else None
+    if stream is not None:
+        async with contextlib.aclosing(stream):
+            async for block in stream:
+                await emit(block)
+        return _BINARY
+
+    resolve = getattr(adapter, 'get_file_url', None)
+    url = await resolve(str(key)) if key and callable(resolve) else None
+    if not isinstance(url, str) or not url.startswith(('http://', 'https://')):
+        raise ValueError('No attachment source')
+    return await _download(url, max_bytes, emit)
+
+
+async def _download(url: str, max_bytes: int, emit) -> str:
+    import httpx
+
+    async with httpx.AsyncClient(timeout=30, event_hooks=httpclient.httpx_response_limit_hooks(max_bytes)) as client:
+        async with client.stream('GET', url) as response:
+            response.raise_for_status()
+            async for block in response.aiter_bytes(chunk_size=_TRANSFER_BLOCK):
+                await emit(block)
+            return response.headers.get('Content-Type', _BINARY)
 
 
 async def read_component_bytes(
@@ -328,89 +419,14 @@ async def read_component_bytes(
     max_bytes: int = MAX_ATTACHMENT_BYTES,
     adapter: typing.Any = None,
 ) -> tuple[bytes, str] | None:
-    """Resolve the bytes of a platform media component.
+    """Collect a bounded whole read using the same source selection as the spool."""
+    body = io.BytesIO()
 
-    Tries inline base64, then an http(s) URL, then a Host-local path supplied by
-    the platform adapter, then the adapter's ``get_file_url`` for an ID-only
-    component. Returns None when nothing can be resolved within ``max_bytes``.
-    """
-    payload = getattr(component, 'base64', None)
-    if payload:
-        mime = _data_url_mime(payload) or 'application/octet-stream'
-        data = payload.split(';base64,', 1)[1] if isinstance(payload, str) and ';base64,' in payload else payload
-        if not isinstance(data, (str, bytes)) or len(data) > 4 * ((max_bytes + 2) // 3):
-            return None
-        try:
-            decoded = base64.b64decode(data)
-        except Exception:
-            return None
-        return (decoded, mime) if len(decoded) <= max_bytes else None
+    async def append(block):
+        body.write(block)
 
-    url = getattr(component, 'url', None)
-    if isinstance(url, str) and url.startswith(('http://', 'https://')):
-        return await _download(url, max_bytes)
-
-    path = getattr(component, 'path', None)
-    if path:
-        try:
-            import aiofiles
-
-            if await asyncio.to_thread(os.path.getsize, path) > max_bytes:
-                return None
-            async with aiofiles.open(path, 'rb') as f:
-                data = await f.read(max_bytes + 1)
-            return (data, 'application/octet-stream') if len(data) <= max_bytes else None
-        except Exception:
-            return None
-
-    file_id = (
-        getattr(component, 'id', None) or getattr(component, 'image_id', None) or getattr(component, 'voice_id', None)
-    )
     try:
-        source = file_stream(component, adapter)
-        if source is not None:
-            body = bytearray()
-            async with contextlib.aclosing(source):
-                async for chunk in source:
-                    body.extend(chunk)
-                    if len(body) > max_bytes:
-                        return None
-            return bytes(body), 'application/octet-stream'
-    except Exception:
-        return None
-    get_file_url = getattr(adapter, 'get_file_url', None)
-    if file_id and callable(get_file_url):
-        try:
-            resolved = await get_file_url(str(file_id))
-        except Exception:
-            return None
-        if isinstance(resolved, str) and resolved.startswith(('http://', 'https://')):
-            return await _download(resolved, max_bytes)
-    return None
-
-
-async def _download(url: str, max_bytes: int) -> tuple[bytes, str] | None:
-    try:
-        import httpx
-
-        async with httpx.AsyncClient(
-            timeout=30,
-            event_hooks=httpclient.httpx_response_limit_hooks(max_bytes),
-        ) as client:
-            async with client.stream('GET', url) as resp:
-                resp.raise_for_status()
-                declared_size = resp.headers.get('content-length')
-                if declared_size is not None:
-                    try:
-                        if int(declared_size) > max_bytes:
-                            return None
-                    except ValueError:
-                        pass
-                body = bytearray()
-                async for chunk in resp.aiter_bytes(chunk_size=64 * 1024):
-                    body.extend(chunk)
-                    if len(body) > max_bytes:
-                        return None
-                return bytes(body), resp.headers.get('Content-Type', 'application/octet-stream')
+        mime = await copy_component(component, adapter, max_bytes, append)
+        return body.getvalue(), mime
     except Exception:
         return None

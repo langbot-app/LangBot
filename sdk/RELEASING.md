@@ -27,8 +27,11 @@ its own CI (`.github/workflows/sdk-*.yml`) and its own PyPI package.
 
 ## Steps
 
-1. Bump `version` in `sdk/pyproject.toml` and `src/langbot_plugin/version.py`
-   (`tests/packaging/test_release_metadata.py` checks they match) and merge.
+1. Update `sdk/pyproject.toml`, `sdk/src/langbot_plugin/version.py` and the
+   exact SDK pin in the root `pyproject.toml` together. Run `uv lock` at the
+   root and in projects using the editable SDK. Raise the minimum only for
+   plugins that need new APIs, including their packaged `requirements.txt`.
+   Verify the in-tree SDK and previous wheel admission checks before merging.
 2. Tag the merged commit and push the tag:
 
    ```sh
@@ -38,9 +41,9 @@ its own CI (`.github/workflows/sdk-*.yml`) and its own PyPI package.
 
 3. Confirm the **SDK / Publish to PyPI** run and the new version on
    https://pypi.org/project/langbot-plugin/.
-4. For the standalone Core PyPI package, bump `langbot-plugin==X` in the root
-   `pyproject.toml`, run `uv lock`, and pass the gate below before publishing.
-   Source-based Core deployments do not need to wait for this publication.
+4. Pass the gate below before publishing the standalone Core PyPI package.
+   Publish plugins requiring this SDK only after it is available on PyPI.
+   Source-based Core deployments can use the coordinated checkout immediately.
 
 ## Core release gate
 

@@ -18,6 +18,7 @@ from langbot.pkg.entity.persistence.artifact import Artifact, ArtifactReference
 from langbot.pkg.entity.persistence.artifact_publication import ArtifactPublication
 from langbot.pkg.entity.persistence.base import Base
 from langbot.pkg.entity.persistence.content import ContentObject
+from langbot.pkg.entity.persistence.plugin import PluginSetting
 from langbot.pkg.entity.persistence.rag import File, KnowledgeBase
 from langbot.pkg.entity.persistence.workspace import Workspace
 from langbot.pkg.persistence.mgr import PersistenceManager, PersistenceMode
@@ -256,13 +257,16 @@ async def test_artifact_authorize_rejects_plugin_without_allowed_operation():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    'installation',
+    ('installation', 'operations'),
     [
-        SimpleNamespace(enabled=False),
-        SimpleNamespace(enabled=True),
+        pytest.param(PluginSetting(enabled=False), ['artifact.get'], id='disabled'),
+        pytest.param(PluginSetting(enabled=True), [], id='ungranted'),
+        pytest.param(
+            PluginSetting(enabled=True, tombstoned_at=dt.datetime(2026, 1, 1)), ['artifact.get'], id='tombstoned'
+        ),
     ],
 )
-async def test_artifact_authorize_rejects_disabled_or_unauthorized_plugin(installation):
+async def test_artifact_authorize_rejects_disabled_or_unauthorized_plugin(installation, operations):
     service = ArtifactService(SimpleNamespace())
     context = replace(
         _real_context(principal_type=PrincipalType.PLUGIN, installation_uuid='installation-a'),
@@ -275,7 +279,7 @@ async def test_artifact_authorize_rejects_disabled_or_unauthorized_plugin(instal
         ),
         patch(
             'langbot.pkg.api.application.plugin_permissions.effective_grants',
-            return_value={'workspace_operations': []},
+            return_value={'workspace_operations': operations},
         ),
         pytest.raises(PermissionDeniedError, match='Permission denied'),
     ):

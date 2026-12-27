@@ -6,7 +6,7 @@ metadata:
   version: 0.2.23
   compatibility:
     langbot:
-      # Requires langbot-plugin>=0.7.37 (Agent Team schedule scopes), first bundled in 4.12.4.
+      # The runtime also enforces the SDK minimum for open_box in requirements.txt.
       min: "4.12.4"
   repository: https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/LocalAgent
   label:

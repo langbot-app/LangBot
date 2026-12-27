@@ -274,6 +274,10 @@ Check for older SDKs with `getattr(ctx.context.available_apis, "input_attachment
 
 `await ctx.api.read_input_attachment_chunk(ref, offset=0, length=4194304)` reads one part of an attachment, so a Runner can save files of up to 100 MiB without holding them in memory. Continue from `offset + len(chunk.data)` until `chunk.is_last`. Check `ctx.context.available_apis.input_attachment_chunks` first; on older Hosts fall back to `read_input_attachment`, which is limited to 10 MiB.
 
+For platform files supplied by an adapter stream or an HTTP(S) URL, the Host writes chunks to a temporary file. The first read waits for the complete snapshot so the reported size and subsequent reads agree. Different files can download concurrently. Whole-file reads and Box imports still have a 10 MiB per-file limit.
+
+For providers that can skip individual unreadable attachments, import `upload_inputs` from `langbot_plugin.api.agent_tools.upload_inputs` (SDK 0.7.38). Call `await upload_inputs(ctx)` and use `item.decode()` for each upload. A failed Host read never falls back to an inline copy. Set `include_file_urls=True` only if your provider handles older file URL elements. The SDK does not fetch these URLs.
+
 ### Box and attachments
 
 The Runner owns enablement, acquisition, and reuse policy. Use the [LangBot Box APIs](/en/plugin/dev/apis/common#box-sandbox) for resources and these context methods for the current run.

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from typing import Literal
 from dataclasses import dataclass, field
 
 from langbot_plugin.box.errors import BoxSessionNotFoundError, BoxValidationError
@@ -17,6 +18,7 @@ class SharedSandbox:
 
     workspace_uuid: str
     scope: str
+    owner: Literal['external', 'workflow', 'run'] = field(default='external', kw_only=True)
     receipt: tuple[str, str] | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -28,7 +30,15 @@ class SharedSandbox:
         if not run_id:
             raise BoxValidationError('A shared workflow sandbox requires a run ID')
         digest = hashlib.sha256(f'{workspace_uuid}\0{run_id}'.encode()).hexdigest()
-        return cls(workspace_uuid, f'workflow-{digest}')
+        return cls(workspace_uuid, f'workflow-{digest}', owner='workflow')
+
+    @classmethod
+    def for_run(cls, workspace_uuid: str, run_id: str) -> SharedSandbox:
+        """The host ledger gives each attempt its own identity, including retries."""
+        if not run_id:
+            raise BoxValidationError('A private sandbox requires a run ID')
+        key = f'input\0{workspace_uuid}\0{run_id}'
+        return cls(workspace_uuid, 'scheduled-' + hashlib.sha256(key.encode()).hexdigest(), owner='run')
 
     def require_workspace(self, workspace_uuid: str) -> None:
         if self.workspace_uuid != workspace_uuid:

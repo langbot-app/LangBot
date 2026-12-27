@@ -138,3 +138,54 @@ def test_acp_hydrates_attachment_content_from_host():
     assert report.content == "data:application/pdf;base64," + base64.b64encode(REPORT).decode()
     assert report.mime_type == "application/pdf"
     assert quoted.content is None
+
+
+@pytest.mark.parametrize("provider", ["coze", "tbox", "dify"])
+@pytest.mark.asyncio
+async def test_upload_skips_unreadable_ref_without_trusting_inline_copy(provider):
+    context = host_context()
+    context.input.attachments[2].content = "aWdub3Jl"
+    context.input.attachments[2].url = "https://example.invalid/preview"
+    client = SimpleNamespace(
+        upload_file=AsyncMock(return_value={"id": "ok"} if provider == "dify" else "ok"),
+        download_file=AsyncMock(),
+    )
+    with load_runner(provider + "-agent") as (_, runner):
+        if provider == "coze":
+            await runner._build_additional_messages(context, client)
+        elif provider == "tbox":
+            await runner._upload_input_files(context, client)
+        else:
+            await runner._upload_input_files(context, client, "user")
+    assert context.reads == ["att-1", "att-2", "att-3"]
+    assert [call.args[int(provider == "dify")] for call in client.upload_file.await_args_list] == [IMAGE, REPORT]
+    client.download_file.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider", ["dify", "coze", "tbox"])
+@pytest.mark.parametrize("source", ["anonymous", "host-no-mime"])
+async def test_provider_filename_and_mime_fallbacks(provider, source):
+    context = ctx(text="view")
+    photo = InputAttachment(type="image", content=base64.b64encode(IMAGE).decode(), mime_type="image/png")
+    context.input.attachments = [photo]
+    if source == "host-no-mime":
+        photo.ref = "att-1"
+        context = HostContext(context, {"att-1": ("photo", None, IMAGE)})
+    client = SimpleNamespace(upload_file=AsyncMock(return_value={"id": "ok"} if provider == "dify" else "ok"))
+    with load_runner(provider + "-agent") as (_, runner):
+        if provider == "coze":
+            await runner._build_additional_messages(context, client)
+        elif provider == "tbox":
+            await runner._upload_input_files(context, client)
+        else:
+            await runner._upload_input_files(context, client, "user")
+    if source == "anonymous":
+        if provider == "dify":
+            client.upload_file.assert_awaited_once_with("file.png", IMAGE, "image/png", "user")
+        else:
+            client.upload_file.assert_awaited_once_with(IMAGE, "image.png" if provider == "coze" else "file")
+    elif provider == "dify":
+        client.upload_file.assert_awaited_once_with("att-1_photo.bin", IMAGE, "application/octet-stream", "user")
+    else:
+        client.upload_file.assert_awaited_once_with(IMAGE, "att-1_photo.png")

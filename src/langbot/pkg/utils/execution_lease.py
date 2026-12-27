@@ -32,7 +32,7 @@ from weakref import WeakKeyDictionary
 
 import sqlalchemy as sa
 
-from ..entity.persistence.agent_run import AgentRun, AgentRunEvent
+from ..entity.persistence.agent_run import AgentRun, AgentRunEvent, is_handoff_run
 from ..entity.persistence.execution_lease import ExecutionLeaseScope
 from ..entity.persistence.monitoring import MonitoringMessage, MonitoringError
 from ..entity.persistence.schedule import ScheduledTask, ScheduledTaskRun, ScheduledWorkspaceCounter
@@ -97,7 +97,28 @@ def defer_run_outcome(engine, workspace_uuid, run_id, status, reason, usage):
     _pending_outcomes.setdefault(engine, {}).setdefault(workspace_uuid, {}).setdefault(run_id, values)
 
 
-async def _finish_deferred_runs(engine, workspace_uuid, owner_id, persistence_mgr):
+def _host_outcome_writer(run_id, now):
+    """Match a Host writer. Handoffs end irrevocably when their execution lease lapses."""
+    running = AgentRun.status == 'running'
+    return sa.and_(
+        AgentRun.execution_owner_id == OWNER_ID,
+        AgentRun.queue_name.is_(None),
+        AgentRun.claimed_by_runtime_id.is_(None),
+        sa.and_(running, AgentRun.execution_lease_expires_at > now)
+        if is_handoff_run(run_id)
+        else sa.or_(running, sa.and_(AgentRun.status == 'failed', AgentRun.status_reason == INTERRUPTED_REASON)),
+    )
+
+
+def host_outcome_lock(run_id, now):
+    return (
+        sa.update(AgentRun)
+        .where(AgentRun.run_id == run_id, _host_outcome_writer(run_id, now))
+        .values(updated_at=AgentRun.updated_at)
+    )
+
+
+async def _finish_deferred_runs(engine, workspace_uuid, owner_id, persistence_mgr, now):
     scopes = _pending_outcomes.get(engine, {})
     pending = scopes.get(workspace_uuid)
     if not pending or owner_id != OWNER_ID:
@@ -108,18 +129,15 @@ async def _finish_deferred_runs(engine, workspace_uuid, owner_id, persistence_mg
         _workspace_uow(engine, workspace_uuid, persistence_mgr=persistence_mgr) as uow,
     ):
         for run_id, values in batch:
+            if is_handoff_run(run_id):
+                # A deferred callback can wait behind a competing terminal write or lease tick.
+                await uow.execute(host_outcome_lock(run_id, now).where(AgentRun.workspace_id == workspace_uuid))
             await uow.execute(
                 sa.update(AgentRun)
                 .where(
                     AgentRun.workspace_id == workspace_uuid,
                     AgentRun.run_id == run_id,
-                    AgentRun.execution_owner_id == owner_id,
-                    AgentRun.queue_name.is_(None),
-                    AgentRun.claimed_by_runtime_id.is_(None),
-                    sa.or_(
-                        AgentRun.status == 'running',
-                        sa.and_(AgentRun.status == 'failed', AgentRun.status_reason == INTERRUPTED_REASON),
-                    ),
+                    _host_outcome_writer(run_id, max(now, _utc_now())),
                 )
                 .values(**values)
             )
@@ -253,7 +271,7 @@ async def _reconcile_workspace(
     Never adopt a lease that already expired: another host may be reaping it.
     Remote queued/claimed runs and pre-upgrade rows without ownership are excluded.
     """
-    await _finish_deferred_runs(engine, workspace_uuid, owner_id, persistence_mgr)
+    await _finish_deferred_runs(engine, workspace_uuid, owner_id, persistence_mgr, now)
     changed = 0
     recovered = 0
     live_owned = False

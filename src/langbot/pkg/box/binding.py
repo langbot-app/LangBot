@@ -239,9 +239,13 @@ class BoxRunContext:
         object.__setattr__(query, '_box_run', run)
         return run
 
-    def activate(self, run_id: str) -> None:
+    def activate(self, run_id: str, *, private_workspace: bool = False) -> None:
         if not run_id or self.phase is not BoxRunPhase.PREPARING:
             raise BoxValidationError('Cannot activate this Box run')
+        if private_workspace:
+            if self.shared is not None:
+                raise BoxValidationError('A private run cannot share a workspace')
+            self.shared = SharedSandbox.for_run(self.execution_context.workspace_uuid, run_id)
         self.run_id = run_id
         self.phase = BoxRunPhase.ACTIVE
 
@@ -288,6 +292,15 @@ class BoxRunContext:
         self.inputs.close()
         if self.outputs is not None:
             self.outputs.closed = True
+
+    async def finish(self, service) -> None:
+        """End only the workspace owned by this invocation, even on cancellation."""
+        self.close()
+        try:
+            if isinstance(self.shared, SharedSandbox) and self.shared.owner == 'run' and self.shared.receipt:
+                await service.release_ephemeral_sandbox(self.execution_context, self.shared)
+        finally:
+            self.release()
 
     def release(self) -> None:
         """Keep a closed marker on the Query, without handles or provider credentials."""

@@ -34,6 +34,7 @@ from langbot_plugin.box.tenancy import namespace_session_id
 from langbot_plugin.runtime.io.connections.ws import WebSocketConnection
 from langbot_plugin.runtime.io.handler import Handler
 from langbot_plugin.runtime.security import PLUGIN_FILE_STORAGE_DIR_ENV
+from langbot.pkg.agent.runner.run_inputs import InputGrant
 from langbot.pkg.box.binding import run_context
 from langbot.pkg.agent.runner.output_files import exported_message, run_artifact_context
 from langbot.pkg.box.runner import RunnerBoxService
@@ -309,7 +310,7 @@ async def test_network_import_preserves_same_name_files_from_separate_refs(netwo
     artifacts = box.service.ap.artifact_service
     asset = await artifacts.create(manager, 'same.bin', second, 'application/octet-stream')
     await artifacts.bind_run_inputs(manager, run_artifact_context(query), [asset['id']])
-    object.__setattr__(query, '_input_artifact_ids', frozenset({asset['id']}))
+    run_context(query).inputs.grant = InputGrant(manager, frozenset({asset['id']}))
     run_context(query).inputs.register(
         query,
         {
