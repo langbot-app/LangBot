@@ -103,7 +103,9 @@ async def test_failed_or_closed_consumer_closes_provider(mode, inline):
             finally:
                 closed.set()
 
-        output = consumer.call_action_generator(Action.STREAM, {}, timeout=0.05)
+        # The idle timeout also applies to the first frame. Only the second
+        # read should time out, when the provider is waiting indefinitely.
+        output = consumer.call_action_generator(Action.STREAM, {}, timeout=2)
         if mode == "oversize":
             with pytest.raises(ActionCallError, match="byte limit"):
                 await anext(output)
