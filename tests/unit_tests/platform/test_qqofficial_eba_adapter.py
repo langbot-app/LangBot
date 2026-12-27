@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 import yaml
+from quart import Quart, request
 
 from langbot.libs.qq_official_api.qqofficialevent import QQOfficialEvent
 from langbot.pkg.platform.adapters.qqofficial.adapter import QQOfficialAdapter
@@ -511,6 +512,48 @@ async def test_qqofficial_adapter_dispatches_non_message_eba_events():
 
     assert len(calls) == 1
     assert isinstance(calls[0], platform_events.MemberJoinedEvent)
+    assert calls[0].member.id == 'new-member'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('transport', ['gateway', 'webhook'])
+async def test_qqofficial_group_member_joined_keeps_member_openid(monkeypatch, transport):
+    adapter = QQOfficialAdapter(
+        {'appid': 'app-id', 'secret': 'secret', 'token': '', 'enable-webhook': transport == 'webhook'},
+        DummyLogger(),
+    )
+    calls: list[platform_events.Event] = []
+
+    async def member_listener(event, adapter):
+        calls.append(event)
+
+    adapter.register_listener(platform_events.MemberJoinedEvent, member_listener)
+    d = {'group_openid': 'group-openid', 'member_openid': 'new-member', 'timestamp': '1700000000'}
+    try:
+        if transport == 'gateway':
+
+            async def gateway(on_event, on_ready, on_error):
+                await on_event('GROUP_MEMBER_ADD', d)
+
+            monkeypatch.setattr(adapter.bot, 'connect_gateway_loop', gateway)
+            await adapter.run_async()
+            await asyncio.gather(*adapter._gateway_tasks)
+        else:
+            app = Quart(__name__)
+
+            @app.post('/qq')
+            async def callback():
+                return await adapter.handle_unified_webhook('bot-uuid', '', request)
+
+            payload = {'op': 0, 't': 'GROUP_MEMBER_ADD', 'id': 'event-id', 'd': d}
+            response = await app.test_client().post('/qq', json=payload)
+            assert response.status_code == 200
+            await asyncio.gather(*adapter.bot.webhook_tasks.pending)
+    finally:
+        await adapter.kill()
+
+    assert len(calls) == 1
+    assert calls[0].group.id == 'group-openid'
     assert calls[0].member.id == 'new-member'
 
 

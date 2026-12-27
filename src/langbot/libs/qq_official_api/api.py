@@ -366,7 +366,14 @@ class QQOfficialClient:
             'channel_id': d.get('channel_id', {}),
             'username': d.get('author', {}).get('username', {}),
             'guild_id': d.get('guild_id', {}),
-            'member_openid': d.get('author', {}).get('member_openid') or d.get('author', {}).get('openid') or '',
+            # Group member events (GROUP_MEMBER_ADD/REMOVE) have no author and put
+            # member_openid directly in ``d``.
+            'member_openid': (
+                d.get('author', {}).get('member_openid')
+                or d.get('author', {}).get('openid')
+                or d.get('member_openid')
+                or ''
+            ),
             'group_openid': d.get('group_openid', {}),
         }
         # Full-group mode delivers native bot mentions through this event too.
