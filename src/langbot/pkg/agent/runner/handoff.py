@@ -284,7 +284,9 @@ class EventHandoff:
                 if loop.time() >= scan_at:
                     scan_at = loop.time() + self.RECONCILE_SECONDS
                     try:
-                        self._ready.update(dict.fromkeys(await self.ap.workspace_service.list_active_workspace_ids()))
+                        self._ready.update(
+                            dict.fromkeys(await self.ap.workspace_service.list_active_execution_workspace_uuids())
+                        )
                     except Exception as exc:
                         self.ap.logger.warning(f'Agent handoff discovery failed ({type(exc).__name__})')
                 for workspace in tuple(self._ready):

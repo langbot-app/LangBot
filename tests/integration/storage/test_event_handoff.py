@@ -224,7 +224,7 @@ async def test_host_loop_recovers_without_notifications_then_wakes_for_new_work(
         write_fenced=False,
     )
     directory = worker.ap.workspace_service
-    directory.list_active_workspace_ids = AsyncMock(return_value=[binding.workspace_uuid])
+    directory.list_active_execution_workspace_uuids = AsyncMock(return_value=[binding.workspace_uuid])
     directory.get_execution_binding = AsyncMock(return_value=binding)
     await producer.submit(caller, 'before-startup', 'report', 'first', source='api')
     task = asyncio.create_task(worker.serve())
@@ -237,7 +237,7 @@ async def test_host_loop_recovers_without_notifications_then_wakes_for_new_work(
                     assert not task.done()
                     await asyncio.sleep(0.1)
         assert len(runner.calls) == 2
-        directory.list_active_workspace_ids.assert_awaited_once()
+        directory.list_active_execution_workspace_uuids.assert_awaited_once()
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
@@ -263,7 +263,7 @@ async def test_handoff_workers_obey_agent_limit_and_shutdown_drains_both_slots(a
     worker = _bridge(case.a, HeldRunner())
     worker.ap.agent_service.get_agent.return_value['config']['max_concurrent_runs'] = 1
     directory = worker.ap.workspace_service
-    directory.list_active_workspace_ids = AsyncMock(return_value=[caller.workspace_uuid])
+    directory.list_active_execution_workspace_uuids = AsyncMock(return_value=[caller.workspace_uuid])
     directory.get_execution_binding = AsyncMock(return_value=case.a.context)
     source = (await case.a.app.artifact_service.create(caller, 'source.txt', b'file'))['id']
 

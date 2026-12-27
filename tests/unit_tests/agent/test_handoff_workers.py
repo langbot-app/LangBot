@@ -64,7 +64,7 @@ async def test_slow_stream_does_not_block_another_workspace_or_overclaim():
 
     directory = SimpleNamespace(
         list_active_execution_bindings=AsyncMock(return_value=[binding('slow')]),
-        list_active_workspace_ids=AsyncMock(return_value=['slow']),
+        list_active_execution_workspace_uuids=AsyncMock(return_value=['slow']),
         get_execution_binding=AsyncMock(side_effect=binding),
     )
     app = SimpleNamespace(
@@ -122,7 +122,7 @@ async def test_reconcile_without_wakeup_rechecks_placement_and_does_not_claim_a_
         return None
 
     directory = SimpleNamespace(
-        list_active_workspace_ids=AsyncMock(return_value=['moved', 'active']),
+        list_active_execution_workspace_uuids=AsyncMock(return_value=['moved', 'active']),
         get_execution_binding=AsyncMock(side_effect=bind),
     )
     app = SimpleNamespace(
@@ -140,7 +140,7 @@ async def test_reconcile_without_wakeup_rechecks_placement_and_does_not_claim_a_
         # A different process writes the queue. No local notification arrives.
         pending.update(('moved', 'active'))
         await asyncio.wait_for(reached.wait(), 2)
-        assert directory.list_active_workspace_ids.await_count >= 2
+        assert directory.list_active_execution_workspace_uuids.await_count >= 2
         assert {call.args[0] for call in directory.get_execution_binding.await_args_list} == pending
         assert set(claimants) == {'active'}
     finally:
