@@ -18,6 +18,8 @@ from . import perf
 # ~290 MiB/h and left an unfrozen heap that made each full collection take >1 s.
 DEFAULT_FREEZE_AFTER_SECONDS = 0.0
 DEFAULT_COLLECT_INTERVAL_SECONDS = 1800.0
+# 0 keeps the interpreter's own threshold.
+DEFAULT_GEN0_THRESHOLD = 0
 SLOW_COLLECTION_LOG_SECONDS = 0.5
 
 
@@ -125,6 +127,12 @@ class GarbageCollectionMaintainer:
     off by default: objects frozen at startup that later become cyclic garbage
     (for example a replaced model catalog snapshot) are never reclaimed, and
     Core replaces such structures continuously, so the frozen heap leaks.
+
+    A busy Core has the opposite problem too. With CPython's default generation
+    0 threshold (700 allocations) the objects of requests still in flight are
+    promoted to the oldest generation within a second, reach that 25% again and
+    again, and trigger a full collection that stops the event loop for seconds.
+    ``gen0_threshold`` raises the threshold so they are freed while still young.
     """
 
     def __init__(
@@ -132,6 +140,7 @@ class GarbageCollectionMaintainer:
         *,
         freeze_after_seconds: float = DEFAULT_FREEZE_AFTER_SECONDS,
         collect_interval_seconds: float = DEFAULT_COLLECT_INTERVAL_SECONDS,
+        gen0_threshold: int = DEFAULT_GEN0_THRESHOLD,
         logger: typing.Any = None,
         collect: typing.Callable[[int], int] = gc.collect,
         freeze: typing.Callable[[], None] = gc.freeze,
@@ -139,6 +148,8 @@ class GarbageCollectionMaintainer:
     ) -> None:
         self.freeze_after_seconds = self._non_negative(freeze_after_seconds, 'freeze_after_seconds')
         self.collect_interval_seconds = self._non_negative(collect_interval_seconds, 'collect_interval_seconds')
+        self.gen0_threshold = int(self._non_negative(gen0_threshold, 'gen0_threshold'))
+        self._original_threshold: tuple[int, int, int] | None = None
         self._logger = logger
         self._collect = collect
         self._freeze = freeze
@@ -171,12 +182,18 @@ class GarbageCollectionMaintainer:
         """Start maintenance on the current event loop; repeated calls are safe."""
 
         self._monitor.start()
+        if self.gen0_threshold and self._original_threshold is None:
+            self._original_threshold = gc.get_threshold()
+            gc.set_threshold(self.gen0_threshold, *self._original_threshold[1:])
         if self.running or not self.enabled:
             return
         self._task = asyncio.create_task(self._run(), name='gc-maintenance')
 
     async def stop(self) -> None:
         self._monitor.stop()
+        if self._original_threshold is not None:
+            gc.set_threshold(*self._original_threshold)
+            self._original_threshold = None
         task = self._task
         self._task = None
         if task is None:
@@ -248,5 +265,6 @@ class GarbageCollectionMaintainer:
             'max_duration_ms': self._max_duration_ms,
             'freeze_after_seconds': self.freeze_after_seconds,
             'collect_interval_seconds': self.collect_interval_seconds,
+            'thresholds': list(gc.get_threshold()),
             'process': self._monitor.snapshot(),
         }
