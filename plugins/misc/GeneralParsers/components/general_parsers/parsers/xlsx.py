@@ -11,8 +11,8 @@ logger = logging.getLogger(__name__)
 async def parse_xlsx(file_bytes: bytes, filename: str) -> tuple[str, dict]:
     """Extract worksheets from an XLSX workbook as Markdown tables.
 
-    Cached formula results are preferred (data_only=True); workbook formulas
-    without cached values are represented as their formula expressions.
+    Cached formula results are read when present (data_only=True). Formula cells
+    without cached results are returned as empty values by openpyxl.
     """
     logger.info('Parsing XLSX file: %s', filename)
 
