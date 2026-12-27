@@ -19,7 +19,7 @@ def render_box_rss(shadow):
     heading = f'### Docker Box RSS · shadow only · {shadow["status"]}'
     if not shadow['phases']:
         return f'{heading}\n\nThe primary comparison has incomplete evidence. No shadow comparison was made.'
-    notes = ['The existing gate decides the job. The shadow rule checks the highest 30 s mean and cooldown RSS.']
+    notes = ['This diagnostic compares raw 30 s means and cooldown. The load gate above accounts for overlap.']
     if any(item['status'] == 'NO_BASELINE' for item in shadow['phases'].values()):
         notes.append('No comparable one-second baseline is available for the marked phases.')
     lines = [
@@ -72,6 +72,18 @@ def main(argv=None):
     print(f'## Daily Endurance · {args.backend} · {args.box_backend}')
     print(render_markdown(result), end='')
     print()
+    if 'box_rss_gate' in result:
+        print('### Docker Box load gate\n')
+        print('| Phase | Box requests | Child samples/request | Allowance per extra child (MiB) | Reason |')
+        print('| --- | ---: | ---: | ---: | --- |')
+        for phase, item in result['box_rss_gate'].items():
+            old, new = item['baseline'], item['candidate']
+            print(
+                f'| `{phase}` | {old["requests"]} → {new["requests"]} | '
+                f'{old["child_samples_per_request"]:.2f} → {new["child_samples_per_request"]:.2f} | '
+                f'{item["allowance_per_child_bytes"] / 2**20:.2f} | {item["reason"]} |'
+            )
+        print()
     if 'box_rss_shadow' in result:
         print(render_box_rss(result['box_rss_shadow']))
     if result['status'] == 'BASELINE_ONLY':

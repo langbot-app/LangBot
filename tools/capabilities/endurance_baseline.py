@@ -7,7 +7,7 @@ from pathlib import Path
 from statistics import median
 
 from tools.base.common import percentile
-from tools.capabilities.box_rss_shadow import compare_box_rss
+from tools.capabilities.box_rss_shadow import compare_box_rss, has_box_samples, measure_box_rss
 from tools.capabilities.baseline_compare import (
     BaselineError,
     DEFAULT_THRESHOLDS,
@@ -175,7 +175,7 @@ def _measure(root, phase, *, baseline):
     # there is no relative comparison to validate the metrics on this run.
     for key, value in metrics.items():
         _require(_valid(value, positive=True), f'invalid metric {key}')
-    return metrics
+    return metrics, (sum(row['case'] == 'box' for row in rows), elapsed)
 
 
 def _limit(metric):
@@ -260,12 +260,17 @@ def compare_endurance(
             ):
                 raise BaselineError('fingerprints differ: ' + (', '.join(changed) or 'other workload fields'))
             series_change = changed
+        validate_new_series = (
+            series_change and box_backend == 'docker' and any(has_box_samples(root, phases) for root in roots)
+        )
+        traffic = {}
         for phase in phases:
             name = phase['name']
             context = f'baseline/{name}'
-            old = _measure(roots[0], phase, baseline=True)
+            old, before_work = _measure(roots[0], phase, baseline=True)
             context = f'candidate/{name}'
-            new = _measure(roots[1], phase, baseline=False)
+            new, after_work = _measure(roots[1], phase, baseline=False)
+            traffic[name] = before_work, after_work
             attained = new['success_rps'] / phase['rps']
             if attained < 1:
                 result['warnings'].append(
@@ -273,7 +278,9 @@ def compare_endurance(
                     f'{attained:.1%} of target RPS including drain. A relative pass does not certify capacity.'
                 )
             if series_change:
-                # Still validate the raw evidence for every phase on both sides.
+                # Only the candidate will become a reference. Never compare across series.
+                if validate_new_series:
+                    measure_box_rss(roots[1] / 'gate/suite' / name)
                 continue
             for key, value in new.items():
                 if key not in old:
@@ -285,12 +292,14 @@ def compare_endurance(
                 # A single full collection can move between adjacent short phases.
                 # Compare all counters, and enforce GC cost on the sustained phase.
                 short_gc = limit == 'gc' and phase['duration_seconds'] < 900
+                # Docker attribution needs the validated one-second observations on both sides.
+                box_peak = box_backend == 'docker' and key == 'box/peak_rss_bytes'
                 item = _record_metric(
                     result,
                     f'{name}/{key}',
                     old[key],
                     value,
-                    threshold=None if short_gc else LIMITS[limit],
+                    threshold=None if short_gc or box_peak else LIMITS[limit],
                     increase=limit not in ('rps', 'delivery'),
                     require_positive=True,
                 )
@@ -308,12 +317,11 @@ def compare_endurance(
         # Never include raw artifact data or credentials in the CI summary.
         reason = str(exc) if isinstance(exc, BaselineError) else type(exc).__name__
         result['missing'].append(f'{context} {reason}')
+    if box_backend == 'docker':
+        if result['missing']:
+            result['box_rss_shadow'] = {'status': 'INCOMPLETE', 'enforced': False, 'phases': {}}
+        else:
+            result['box_rss_shadow'] = compare_box_rss(roots, phases, result, traffic, LIMITS['rss'])
     status = 'INCOMPLETE' if result['missing'] else 'REGRESSION' if result['regressions'] else 'PASS'
     result.update(status=status, passed=status == 'PASS')
-    if box_backend == 'opensandbox':
-        return result
-    if status == 'INCOMPLETE':
-        result['box_rss_shadow'] = {'status': 'INCOMPLETE', 'enforced': False, 'phases': {}}
-    else:
-        result['box_rss_shadow'] = compare_box_rss(roots, phases, result['metrics'], LIMITS['rss'])
     return result

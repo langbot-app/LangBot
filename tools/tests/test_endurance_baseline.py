@@ -202,6 +202,143 @@ class DailyBaselineTests(unittest.TestCase):
         self.assertEqual(compare(), 'PASS')
         self.assertEqual(self.compare()['status'], 'INCOMPLETE')
 
+    def box_load(self, root, *, requests=60, children=1, child_rss=30, root_rss=70, recovery=100):
+        prepare(root, root.name, count=requests * 3)
+        rss = root_rss + children * child_rss
+        path, rows = box_samples(root, [rss] * 910)
+        for row in rows:
+            row.update(root_rss_bytes=root_rss, processes=children + 1)
+        write(path, rows)
+        resources = path.with_name('resources.jsonl')
+        coarse = [json.loads(line) for line in resources.read_text().splitlines()]
+        for row in coarse:
+            if row['phase'] == 'load':
+                row['targets']['box'].update(processes=float(children + 1), rss_bytes=rss)
+            else:
+                row['targets']['box']['rss_bytes'] = recovery
+        write(resources, coarse)
+        return path, rows, resources, coarse
+
+    def test_more_verified_box_work_explains_overlap_but_preserves_capacity_warning(self):
+        self.box_load(self.before)
+        self.box_load(self.after, requests=120, children=2)
+        result = self.compare()
+        self.assertTrue(result['passed'], result)
+        gate = result['box_rss_gate']['mixed-pressure']
+        self.assertEqual(gate['candidate']['requests'], 120)
+        self.assertEqual(gate['allowance_per_child_bytes'], 30)
+        for field in ('peak_rss_bytes', 'max_30s_rss_bytes'):
+            raw = result['metrics'][f'mixed-pressure/box/{field}']
+            self.assertEqual((raw['before'], raw['after'], raw['status']), (100, 130, 'WARN'))
+            self.assertEqual(result['metrics'][f'mixed-pressure/box/adjusted_{field}']['after'], 100)
+        self.assertIn('concurrent children', ' '.join(result['warnings']))
+
+    def test_extra_children_at_exact_cost_limit_do_not_compound_with_throughput(self):
+        self.box_load(self.before, requests=120, children=2, root_rss=100)
+        self.box_load(self.after, requests=360, children=6, root_rss=100, child_rss=33)
+        result = self.compare()
+        self.assertTrue(result['passed'], result['regressions'])
+        for key in ('adjusted_peak_rss_bytes', 'adjusted_max_30s_rss_bytes'):
+            self.assertAlmostEqual(result['metrics'][f'mixed-pressure/box/{key}']['after'], 166)
+        self.box_load(self.after, requests=360, children=6, root_rss=100, child_rss=34)
+        result = self.compare()
+        self.assertEqual(result['metrics']['mixed-pressure/box/child_median_rss_bytes']['status'], 'REGRESSION')
+
+    def test_higher_throughput_cannot_hide_root_child_cooldown_or_unexplained_growth(self):
+        self.box_load(self.before)
+        for changes, field in [
+            ({'root_rss': 78}, 'root_peak_rss_bytes'),
+            ({'child_rss': 34}, 'child_median_rss_bytes'),
+            ({'recovery': 111}, 'cooldown_rss_bytes'),
+            ({'child_rss': 40}, 'adjusted_peak_rss_bytes'),
+            ({'children': 3}, 'peak_rss_bytes'),
+        ]:
+            with self.subTest(changes=changes):
+                self.box_load(self.after, **({'requests': 120, 'children': 2} | changes))
+                result = self.compare()
+                self.assertEqual(result['status'], 'REGRESSION')
+                self.assertEqual(result['metrics'][f'mixed-pressure/box/{field}']['status'], 'REGRESSION')
+                if field == 'adjusted_peak_rss_bytes':
+                    self.assertEqual(result['metrics']['mixed-pressure/box/peak_rss_bytes']['status'], 'REGRESSION')
+
+    def test_overlap_at_the_busiest_point_cannot_cover_a_second_expensive_peak(self):
+        self.box_load(self.before)
+        _, _, path, rows = self.box_load(self.after, requests=120, children=2)
+        rows[10]['targets']['box'].update(processes=2, rss_bytes=115)
+        write(path, rows)
+        result = self.compare()
+        self.assertEqual(result['status'], 'REGRESSION')
+        self.assertEqual(result['metrics']['mixed-pressure/box/adjusted_peak_rss_bytes']['after'], 115)
+
+    def test_sustained_overlap_discount_is_bounded_by_verified_box_rate(self):
+        self.box_load(self.before)
+        path, rows, _, _ = self.box_load(self.after, requests=61)
+        for row in rows[105:135]:
+            row.update(processes=3, rss_bytes=130)
+        write(path, rows)
+        result = self.compare()
+        self.assertEqual(result['status'], 'REGRESSION')
+        self.assertAlmostEqual(result['metrics']['mixed-pressure/box/adjusted_max_30s_rss_bytes']['after'], 129.5)
+
+    def test_no_credit_for_unverified_overlap_or_sparse_children(self):
+        self.box_load(self.before)
+        path, rows, coarse_path, coarse = self.box_load(self.after, requests=120, children=2)
+        coarse[10]['targets']['box'].pop('processes')
+        write(coarse_path, coarse)
+        self.assertEqual(self.compare()['metrics']['mixed-pressure/box/peak_rss_bytes']['status'], 'REGRESSION')
+        for row in rows[29:]:
+            row.update(processes=1, rss_bytes=70)
+        write(path, rows)
+        self.assertEqual(self.compare()['box_rss_gate']['mixed-pressure']['allowance_per_child_bytes'], 0)
+        path.unlink()
+        self.assertEqual(self.compare()['status'], 'INCOMPLETE')
+        (self.before / 'gate/suite/mixed-pressure/box-rss.jsonl').unlink()
+        self.assertEqual(self.compare()['status'], 'REGRESSION')
+
+    def test_same_rate_or_extra_non_box_work_does_not_earn_credit(self):
+        self.box_load(self.before)
+        path, _, _, _ = self.box_load(self.after, requests=120, children=2)
+        ledger = path.with_name('requests.jsonl')
+        rows = [json.loads(line) for line in ledger.read_text().splitlines()]
+        for row in rows[180:]:
+            if row['case'] == 'box':
+                row['case'] = 'chat'
+        write(ledger, rows)
+        result = self.compare()
+        self.assertEqual(result['status'], 'REGRESSION')
+        self.assertEqual(result['box_rss_gate']['mixed-pressure']['candidate']['requests'], 60)
+        self.assertEqual(result['box_rss_gate']['mixed-pressure']['allowance_per_child_bytes'], 0)
+
+    def test_coarse_process_count_cannot_claim_more_overlap_than_live_samples(self):
+        self.box_load(self.before)
+        _, _, path, rows = self.box_load(self.after, requests=120)
+        rows[10]['targets']['box'].update(processes=5, rss_bytes=130)
+        write(path, rows)
+        result = self.compare()
+        self.assertEqual(result['metrics']['mixed-pressure/box/peak_rss_bytes']['status'], 'REGRESSION')
+
+    def test_root_window_exact_limit_is_not_rounded_into_a_failure(self):
+        for directory, pattern in [(self.before, [1018, 1030] * 15), (self.after, [1126] * 18 + [1127] * 12)]:
+            path, rows = box_samples(directory, [1] * 910)
+            for i, row in enumerate(rows):
+                root = pattern[i % 30]
+                row.update(root_rss_bytes=root, rss_bytes=root + 30)
+            write(path, rows)
+        self.assertTrue(self.compare()['passed'])
+        rows[0].update(root_rss_bytes=1127, rss_bytes=1157)
+        write(path, rows)
+        self.assertEqual(self.compare()['metrics']['mixed-pressure/box/root_30s_rss_bytes']['status'], 'REGRESSION')
+
+    def test_new_series_rejects_broken_candidate_observations(self):
+        self.box_load(self.before)
+        self.box_load(self.after)
+        write(self.after / 'plugins/manifest.json', {'plugins': [{'id': 'LangBot/LocalAgent', 'version': '2'}]})
+        box_samples(self.after, [100] * 29)
+        result = compare_endurance(
+            self.before, self.after, backend='postgresql', profile=self.profile, allow_series_start=True
+        )
+        self.assertEqual(result['status'], 'INCOMPLETE')
+
     def test_box_shadow_first_run_and_rolling_window_exclude_startup_and_cooldown(self):
         # A 30 s plateau straddles the boundary between two disjoint windows.
         path, rows = box_samples(self.after, [100] * 105 + [120] * 30 + [100] * 775 + [999] * 90)
@@ -218,9 +355,9 @@ class DailyBaselineTests(unittest.TestCase):
         box_samples(self.before, [100] * 910)
         paired = self.compare()
         self.assertEqual(paired['box_rss_shadow']['status'], 'REGRESSION')
-        self.assertEqual(paired['status'], 'PASS')
-        self.assertEqual(paired['metrics'], result['metrics'])
-        self.assertEqual(paired['regressions'], [])
+        self.assertEqual(paired['status'], 'REGRESSION')
+        self.assertEqual(paired['metrics']['mixed-pressure/box/max_30s_rss_bytes']['status'], 'REGRESSION')
+        self.assertEqual(paired['metrics']['mixed-pressure/box/peak_rss_bytes']['status'], 'OK')
 
     def test_box_shadow_preserves_legacy_spike_failure_and_cooldown(self):
         box_samples(self.before, [100] * 910)
@@ -263,7 +400,7 @@ class DailyBaselineTests(unittest.TestCase):
             write(path, bad)
             result = self.compare()
             self.assertEqual(result['box_rss_shadow']['status'], 'INCOMPLETE')
-            self.assertTrue(result['passed'])
+            self.assertEqual(result['status'], 'INCOMPLETE')
             self.assertNotIn('private value', json.dumps(result, allow_nan=False))
         path.write_text('not json')
         self.assertEqual(self.compare()['box_rss_shadow']['status'], 'INCOMPLETE')
@@ -274,7 +411,7 @@ class DailyBaselineTests(unittest.TestCase):
         box_samples(self.after, [100] * 910)
         box_samples(self.before, [100] * 29)
         result = self.compare()
-        self.assertTrue(result['passed'])
+        self.assertEqual(result['status'], 'INCOMPLETE')
         item = result['box_rss_shadow']['phases']['mixed-pressure']
         self.assertEqual(item['status'], 'INCOMPLETE')
         self.assertIn('baseline', item['reason'])
@@ -338,7 +475,7 @@ class DailyBaselineTests(unittest.TestCase):
             row['targets']['box'] = {'rss_bytes': 100}
         write(path, rows)
         self.assertEqual(self.compare()['box_rss_shadow']['status'], 'INCOMPLETE')
-        self.assertTrue(self.compare()['passed'])
+        self.assertEqual(self.compare()['status'], 'INCOMPLETE')
 
     def test_observe_cannot_hide_delivery_throughput_tail_memory_gc_or_sustained_regressions(self):
         self.assertTrue(self.compare()['passed'])
@@ -468,7 +605,8 @@ class DailyBaselineTests(unittest.TestCase):
         dest.parent.mkdir(parents=True)
         (self.temp / 'staging').rename(dest)
         result = subprocess.run(command, cwd=REPO, capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertEqual(result.returncode, 1, result.stderr + result.stdout)
+        self.assertIn('Box load gate', result.stdout)
         self.assertIn('shadow only · REGRESSION', result.stdout)
         self.assertIn('+21.0%', result.stdout)
         self.assertEqual(json.loads(report.read_text())['box_rss_shadow']['status'], 'REGRESSION')

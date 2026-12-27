@@ -69,21 +69,28 @@ The workflow selects artifacts per database, including partial reruns. Hosted co
 | Sent / planned, successful RPS including drain | More than 10% lower |
 | Dispatch rate in the second half of a sustained phase of at least 900 seconds | More than 10% lower |
 | Per-scenario HTTP P95 | More than 20% higher |
-| Core, Runtime and Box peak RSS and cooldown tail median RSS | More than 10% higher |
+| Core, Runtime and OpenSandbox peak RSS, all cooldown tail medians | More than 10% higher |
+| Docker Box load RSS (see [concurrency adjustment](#docker-box-memory-during-mixed-load)) | More than 10% higher |
 | Core GC milliseconds per successful request in a sustained phase | More than 15% higher |
 
 The report warns about unmet target RPS even when the relative comparison passes. It reports short-phase GC changes separately because one collection can cross a phase boundary. A legacy baseline without any process GC counters produces a warning. A missing candidate counter or a counter reset invalidates the comparison.
 
 A rolling comparison can miss gradual degradation. To freeze a reference or change the workload, set the repository variable `DAILY_PERFORMANCE_BASELINE_RUN_ID` to an earlier completed scheduled Daily from the default branch with passing mixed evidence on both databases. This overrides rolling selection. The run must remain in the latest 50 completed scheduled runs with unexpired artifacts. Clear the pin after a successful comparison to return to the rolling baseline.
 
-### Docker Box RSS comparison during the observation period
+### Docker Box memory during mixed load
 
-Scheduled and extended untraced mixed runs on SQLite and PostgreSQL record two measurements in parallel. The existing three-second process-tree peak and cooldown checks still decide the job and baseline eligibility. A failed peak check still blocks promotion. Core, Runtime, container checks and load generation are unchanged.
+The Docker gate keeps the 10% limit. The three-second peak includes Docker CLI children. Several commands running at once can raise this peak even when the Box process and each command use the same memory as before. Dividing the entire RSS by RPS would hide a growing Box process.
 
-The second measurement reads only the Box process tree from Linux procfs once per second. Each phase stores `box-rss.jsonl` beside `resources.jsonl`. To collect it locally, set `LANGBOT_QA_BOX_RSS_SHADOW=true` on the Docker Endurance run. Compare the two artifacts with the same command above. The job summary and the `box_rss_shadow` section of each database report show what the proposed rule would have decided.
+Scheduled and extended SQLite and PostgreSQL runs write `box-rss.jsonl` beside `resources.jsonl`. For a local Docker Endurance run set `LANGBOT_QA_BOX_RSS_SHADOW=true` on both runs. Use the same comparison command as above.
 
-- During load, including drain, compare the largest mean of 30 consecutive one-second samples. Move the window forward one sample at a time. Reuse the existing median over the final 30 seconds of cooldown.
-- A rise above 10% in either sustained or cooldown RSS gives `REGRESSION`. If only a raw peak rises above 10% at either cadence, the result is `WARN`. Inspect the recorded peak time, process count and root RSS to distinguish a larger Box process from overlapping CLI children.
-- `NO_BASELINE` means the reference lacks one-second evidence. Keep the candidate measurements for the next comparison. Missing candidate data, gaps, invalid timestamps, a changed process identity or an incompatible primary comparison give `INCOMPLETE`. Never substitute the old three-second samples.
+The gate evaluates each phase separately, including drain.
 
-The mixed job's observation table shows current peaks and the highest 30 s mean even when a plugin or workload change prevents comparison. The additional verdict is advisory. Review disagreements on both databases before switching gates. Use the explicit pin to hold a known reference while investigating a shadow-only change.
+- Always check the original median over the last 30 seconds of cooldown. With paired one-second observations, also check the peak and highest 30-second mean of the root process. None of these receive an allowance.
+- For each active one-second sample, divide descendant RSS by the number of live descendants. Compare the median of these values if each run has at least 30 active samples. A rise above 10% fails independently of the root.
+- Allow for extra concurrency only if both medians are available, verified **Box** requests per elapsed second increased and the sum of sampled child counts per successful Box request grew by at most 10%. This last check withholds the allowance when children pile up. A higher total chat rate alone earns nothing.
+- Compare the three-second tree peak and highest 30-second tree mean separately. For each, take the number of children at the reference maximum (the larger count on ties). For every candidate point subtract only the extra children above that count, priced at the candidate median RSS per child capped at 110% of the reference median. The separate median gate still fails above 110%. Take the maximum again so a second spike remains visible. For the coarse peak, cap the child count at the highest live count observed in the candidate's one-second series. Missing coarse counts disable this adjustment.
+- For the rolling mean, use the mean child count in each matching 30-sample window. Cap the count eligible for adjustment at the reference peak window's mean count scaled by the ratio of verified Box rates. A small throughput gain cannot explain a sustained burst.
+
+A rise above 10% after adjustment fails. A raw overrun explained by overlap is a capacity warning. Review `box_rss_gate`, the raw and adjusted metrics, and the warnings in the job summary. The separate `box_rss_shadow` field retains the unadjusted 30-second comparison and one-second tree peak for historical diagnosis. A single one-second tree spike alone is advisory.
+
+A reference with no one-second files uses the original unadjusted peak and cooldown checks (`NO_BASELINE`). Partial series, malformed observations, gaps, changed process identity or lost candidate observations after collection started give `INCOMPLETE`. New series validate candidate observations before baseline promotion. OpenSandbox, Core and Runtime retain their original rules.
