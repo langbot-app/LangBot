@@ -58,7 +58,6 @@ VISION_AWARE_EXTENSIONS = {
 MIME_EXTENSION_FALLBACK = {
     'application/pdf': 'pdf',
     'text/csv': 'csv',
-    'application/vnd.ms-excel': 'csv',
     'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
     'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
     'text/plain': 'txt',
