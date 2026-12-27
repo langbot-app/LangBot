@@ -121,16 +121,10 @@ class DurableWorkspaceManager:
     def _durable_owner_key(
         self, backend: BaseSandboxBackend, context: ActionContext, name: str
     ) -> tuple:
-        config = getattr(backend, "connection_config", None)
         # Templates and sandbox proxies share the service/account owner namespace.
         return (
             backend.durable_owner_namespace(),
-            config.api_url
-            if config is not None
-            else getattr(backend, "_api_url", None),
-            config.api_key
-            if config is not None
-            else getattr(backend, "_api_key", None),
+            *backend.durable_owner_account(),
             self._durable_owner(context, name),
         )
 

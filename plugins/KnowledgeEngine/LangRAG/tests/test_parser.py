@@ -1,6 +1,9 @@
 import codecs
+import io
 import unittest
 from unittest.mock import patch
+
+from docx import Document
 
 from components.knowledge_engine.parser import FileParser
 
@@ -69,3 +72,34 @@ class FileParserEncodingTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(parsed, text)
         detect.assert_called_once_with(raw)
+
+
+class FileParserDocxTests(unittest.IsolatedAsyncioTestCase):
+    async def test_table_text_is_extracted_in_document_order(self):
+        document = Document()
+        document.add_paragraph('Price list')
+        table = document.add_table(rows=2, cols=2)
+        for row, values in zip(table.rows, (('Item', 'Price'), ('Widget', '42'))):
+            for cell, value in zip(row.cells, values):
+                cell.text = value
+        document.add_paragraph('Prices exclude tax.')
+        docx = io.BytesIO()
+        document.save(docx)
+
+        parsed = await FileParser().parse(docx.getvalue(), 'prices.docx')
+
+        self.assertEqual(parsed, 'Price list\nItem | Price\nWidget | 42\nPrices exclude tax.')
+
+    async def test_merged_and_nested_table_cells_are_extracted_once(self):
+        document = Document()
+        table = document.add_table(rows=2, cols=2)
+        table.cell(0, 0).merge(table.cell(0, 1)).text = 'Heading'
+        table.cell(1, 0).text = 'Outer'
+        nested = table.cell(1, 1).add_table(rows=1, cols=1)
+        nested.cell(0, 0).text = 'Inner'
+        docx = io.BytesIO()
+        document.save(docx)
+
+        parsed = await FileParser().parse(docx.getvalue(), 'nested.docx')
+
+        self.assertEqual(parsed, 'Heading\nOuter | Inner')

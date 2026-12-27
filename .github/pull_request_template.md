@@ -16,6 +16,8 @@
 
 ## 检查清单 / Checklist
 
+<!-- For LocalAgent, LangRAG, scheduled conversations or message adapters, include the affected invariant, actual output/state, a neighboring case and the detecting test. See dev-docs/TEST_EFFECTIVENESS.md. -->
+
 ### PR 作者完成 / For PR author
 
 *请在方括号间写`x`以打勾 / Please tick the box with `x`*

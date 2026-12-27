@@ -13,14 +13,15 @@ import type {
   AsyncTask,
   CommandProcessorDescriptor,
   RunnerDescriptor,
+  ParserInfo,
 } from '@/app/infra/entities/api';
 import type { I18nObject } from '@/app/infra/entities/common';
 
 export const RUNNER_COMPONENT_FILTER = 'Runner';
 export const COMMAND_COMPONENT_FILTER = 'Command';
 
-/** Catalog usage: Runner usages plus plugins that provide Command components. */
-export type CatalogUsage = RunnerUsage | 'command';
+/** Catalog usage: Runner usages and other plugin components with inline installation. */
+export type CatalogUsage = RunnerUsage | 'command' | 'parser';
 
 const RUNNER_CATALOG_PAGE_SIZE = 100;
 const RUNNER_INSTALL_TIMEOUT_MS = 120_000;
@@ -160,9 +161,14 @@ export async function loadRunnerCatalog(
   usage: CatalogUsage,
 ): Promise<RunnerCatalog> {
   const cloudClient = await getCloudServiceClient();
+  const runnerUsage =
+    usage === 'command' || usage === 'parser' ? undefined : usage;
   const componentFilter =
-    usage === 'command' ? COMMAND_COMPONENT_FILTER : RUNNER_COMPONENT_FILTER;
-  const runnerUsage = usage === 'command' ? undefined : usage;
+    usage === 'parser'
+      ? 'Parser'
+      : usage === 'command'
+        ? COMMAND_COMPONENT_FILTER
+        : RUNNER_COMPONENT_FILTER;
   const [firstSearchResult, recommendationResult, installedResult] =
     await Promise.all([
       cloudClient.searchMarketplaceExtensions({
@@ -213,9 +219,9 @@ export async function loadRunnerCatalog(
 
   const marketplaceRunners = catalogPlugins
     .filter((plugin) =>
-      usage === 'command'
-        ? Boolean(plugin.components?.[COMMAND_COMPONENT_FILTER])
-        : supportsRunnerUsage(plugin, usage),
+      runnerUsage
+        ? supportsRunnerUsage(plugin, runnerUsage)
+        : Boolean(plugin.components?.[componentFilter]),
     )
     .sort((left, right) => {
       const leftOrder = recommendationOrder.get(marketplacePluginId(left));
@@ -451,6 +457,37 @@ async function finishCommandProcessorInstall(
     if (component) {
       clearPendingRunnerInstall(pending.scope, pending.taskId);
       return component;
+    }
+    await wait(1000);
+  }
+  clearPendingRunnerInstall(pending.scope, pending.taskId);
+  throw new RunnerMarketplaceError('registration-timeout');
+}
+
+export async function installMarketplaceParser(
+  plugin: PluginV4,
+  options: InstallRunnerOptions,
+) {
+  return finishParserInstall(await startRunnerInstall(plugin, options));
+}
+
+export async function resumePendingParserInstall(scope: string) {
+  const pending = readPendingRunnerInstall(scope);
+  return pending ? finishParserInstall(pending) : null;
+}
+
+async function finishParserInstall(
+  pending: PendingRunnerInstall,
+): Promise<ParserInfo> {
+  await waitForRunnerInstall(pending);
+  const deadline = Date.now() + RUNNER_REGISTRATION_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    // Check registration independently of the file's MIME type.
+    const { parsers } = await httpClient.listParsers();
+    const parser = parsers.find((item) => item.plugin_id === pending.pluginId);
+    if (parser) {
+      clearPendingRunnerInstall(pending.scope, pending.taskId);
+      return parser;
     }
     await wait(1000);
   }

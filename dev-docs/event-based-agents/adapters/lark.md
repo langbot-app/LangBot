@@ -70,9 +70,9 @@ For private and group messages, `MessageReceivedEvent.thread_id` carries Feishu'
 
 | Component | Support | Evidence |
 |-----------|---------|----------|
-| `Plain` | supported | Unit coverage; sends Feishu `text`. |
-| `At` | supported | Unit coverage; sends Feishu `post` at element. |
-| `AtAll` | supported | Unit coverage; sends Feishu `post` at-all element. |
+| `Plain` | supported | Unit coverage; sends Feishu `text`, or a Markdown card when the message contains a GFM table outside code fences. |
+| `At` | supported | Unit coverage; sends Feishu `post` at element, or `<at>` inside a table card. |
+| `AtAll` | supported | Unit coverage; sends Feishu `post` at-all element, or `<at id=all>` inside a table card. |
 | `Image` | supported | Uploads image resource and sends Feishu `image`. |
 | `Voice` | supported | Uploads OPUS/audio resource and sends Feishu `audio`. |
 | `File` | supported | Uploads file resource and sends Feishu `file`. |

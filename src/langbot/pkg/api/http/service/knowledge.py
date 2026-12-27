@@ -13,7 +13,7 @@ from ....api.http.authz import WorkspaceRequiredError
 from ....api.http.context import ExecutionContext, RequestContext
 from ....core import app
 from ....entity.persistence import rag as persistence_rag
-from ....rag.errors import KnowledgeIngestionInProgressError
+from ....rag.errors import KnowledgeIngestionInProgressError, KnowledgeUploadUnavailable
 from ....rag.knowledge import vector_index
 from ....rag.knowledge.settings import (
     LANGRAG_PLUGIN_ID,
@@ -388,6 +388,13 @@ class KnowledgeService(KnowledgeDocumentService):
             raise WorkspaceNotFoundError('Knowledge base not found')
         capabilities = kb_info.get('knowledge_engine', {}).get('capabilities', [])
         if 'doc_ingestion' not in capabilities:
+            if operation == 'document upload':
+                raise KnowledgeUploadUnavailable(
+                    t(
+                        'This knowledge base does not support document upload. '
+                        'Check that its engine plugin is installed and enabled in this workspace.'
+                    )
+                )
             raise Exception(f'This knowledge base does not support {operation}')
 
     async def store_file(
@@ -623,7 +630,10 @@ class KnowledgeService(KnowledgeDocumentService):
         if runtime_kb is None:
             raise WorkspaceNotFoundError('Knowledge base not found')
 
-        await self._check_doc_capability(context, kb_uuid, 'document deletion')
+        # LangRAG's incomplete uploads can be cleaned up even when the plugin is offline.
+        # Published documents still require the engine's acknowledgement in delete_file.
+        if runtime_kb.get_knowledge_engine_plugin_id() != LANGRAG_PLUGIN_ID:
+            await self._check_doc_capability(context, kb_uuid, 'document deletion')
 
         await runtime_kb.delete_file(execution_context, file_id)
 

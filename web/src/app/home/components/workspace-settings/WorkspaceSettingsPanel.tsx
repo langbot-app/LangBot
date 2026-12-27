@@ -1,7 +1,9 @@
+import { ClockIcon, GlobeIcon, DesktopIcon } from '@radix-ui/react-icons';
+import AssistantSettingsPanel from './AssistantSettingsPanel';
 import { TimezonePicker } from '@/app/home/schedules/parts';
 import { localTimezone } from '@/app/home/schedules/helpers';
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
-import { ArrowRight, Loader2 } from 'lucide-react';
+import { ArrowRight, Cloud, Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
@@ -78,8 +80,10 @@ export function useWorkspaceInfo(active: boolean) {
 /** General: who this Workspace is, its plan, and the language and time it speaks in. */
 export default function WorkspaceSettingsPanel({
   active,
+  focusAssistant,
 }: {
   active: boolean;
+  focusAssistant: boolean;
 }) {
   const { t } = useTranslation();
   const {
@@ -155,7 +159,7 @@ export default function WorkspaceSettingsPanel({
 
   return (
     <>
-      <PanelBody className="space-y-6">
+      <PanelBody className="space-y-5">
         <SettingsGroup data-testid="workspace-identity">
           <div className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center">
             <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -175,13 +179,16 @@ export default function WorkspaceSettingsPanel({
                     {t(`workspace.roles.${workspaceInfo.membership.role}`)}
                   </Badge>
                 </div>
-                <p className="text-xs text-muted-foreground">
-                  {t(
-                    isCloudProjection
-                      ? 'workspace.cloudManagedDescription'
-                      : 'workspace.ossSingletonDescription',
+                <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  {isCloudProjection ? (
+                    <Cloud className="size-4" />
+                  ) : (
+                    <DesktopIcon />
                   )}
-                </p>
+                  {isCloudProjection
+                    ? 'LangBot Cloud'
+                    : t('settingsDialog.selfHosted')}
+                </span>
               </div>
             </div>
             {isCloudProjection && (
@@ -201,12 +208,13 @@ export default function WorkspaceSettingsPanel({
         <SettingsGroup title={t('workspaceSettings.preferences')}>
           <SettingRow
             labelId="workspace-language-label"
-            label={t('workspaceLanguage.label')}
-            description={
-              <span id="workspace-language-description">
-                {t('workspaceLanguage.description')}
+            label={
+              <span className="flex items-center gap-2">
+                <GlobeIcon />
+                {t('workspaceLanguage.label')}
               </span>
             }
+            hint={t('workspaceLanguage.description')}
           >
             <Select
               value={messageLanguage}
@@ -216,7 +224,6 @@ export default function WorkspaceSettingsPanel({
               <SelectTrigger
                 className="w-full sm:w-52"
                 aria-labelledby="workspace-language-label"
-                aria-describedby="workspace-language-description"
               >
                 <SelectValue />
               </SelectTrigger>
@@ -232,13 +239,18 @@ export default function WorkspaceSettingsPanel({
           <div data-testid="workspace-timezone">
             <SettingRow
               labelId="workspace-timezone-label"
-              label={t('workspaceTimezone.label')}
+              label={
+                <span className="flex items-center gap-2">
+                  <ClockIcon />
+                  {t('workspaceTimezone.label')}
+                </span>
+              }
+              hint={t('workspaceTimezone.description')}
               description={
                 <>
-                  <span>{t('workspaceTimezone.description')}</span>
                   {timezone && !timezone.configured && (
                     <span className="mt-1 block text-amber-700 dark:text-amber-400">
-                      {t('workspaceTimezone.notSet')}
+                      {t('settingsDialog.defaultTimezone')}
                       {local !== timezone.timezone && canUpdate && (
                         <Button
                           type="button"
@@ -266,6 +278,9 @@ export default function WorkspaceSettingsPanel({
             </SettingRow>
           </div>
         </SettingsGroup>
+        {permissions.has('resource.view') && (
+          <AssistantSettingsPanel active={active} focus={focusAssistant} />
+        )}
       </PanelBody>
       {plansDialog}
     </>

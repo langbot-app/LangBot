@@ -6,17 +6,18 @@ import datetime as dt
 from langbot_plugin.entities.io.context import ActionContext
 
 from . import runtime
-from .admission_queue import platform_units
+from .async_utils import await_shielded_deferred_cancel
+from .session_registry import PauseState
+from .turn_holds import validate_turn_lease
 from .errors import (
     BoxAdmissionError,
     BoxError,
-    BoxSessionNotFoundError,
     BoxValidationError,
 )
 from .tenancy import namespace_session_id, session_belongs_to_placement
 
 
-class ManagedE2BLifecycleCoordinator:
+class ManagedLifecycleCoordinator:
     def __init__(self, owner: runtime.BoxRuntime) -> None:
         self._runtime = owner
 
@@ -51,21 +52,99 @@ class ManagedE2BLifecycleCoordinator:
             return None
         return session
 
+    def register_turn(
+        self,
+        session: runtime._RuntimeSession,
+        turn_id: str | None,
+        lease_sec: int | None,
+    ) -> None:
+        if session.managed_turns is None:
+            return
+        session.cancel_pause()
+        session.turns.register_managed(turn_id, lease_sec)
+        self._arm_expiry(session)
+
+    def _arm_expiry(self, session: runtime._RuntimeSession) -> None:
+        """At most one lease timer per incarnation. Renewals need no polling."""
+        holds = session.turns
+        deadline = holds.next_expiry
+        if deadline is None:
+            holds.cancel_timer()
+            return
+        if holds.expiry_timer is not None and holds.expiry_timer.when() == deadline:
+            return
+        holds.cancel_timer()
+
+        def on_expiry() -> None:
+            holds.expiry_timer = None
+            self._runtime._track_background_task(
+                asyncio.create_task(self._expire_holds(session))
+            )
+
+        holds.expiry_timer = asyncio.get_running_loop().call_at(deadline, on_expiry)
+
+    async def _expire_holds(self, session: runtime._RuntimeSession) -> None:
+        async with self._runtime._lock:
+            if (
+                session.closing
+                or self._runtime._sessions.get(session.info.session_id) is not session
+            ):
+                return
+            expired = session.turns.expire()
+            if expired:
+                self._runtime.event_counts.add("turn.lease_expired", expired)
+                self._after_release(session)
+            else:
+                self._arm_expiry(session)
+
+    def _after_release(self, session: runtime._RuntimeSession) -> None:
+        self._arm_expiry(session)
+        if session.paused_at is not None:
+            self._runtime._reaper_wakeup.set()
+        self._schedule_managed_pause(session)
+
+    async def renew_managed_turn(
+        self,
+        session_id: str,
+        generation: str,
+        turn_id: str,
+        action_context: ActionContext,
+        *,
+        managed_turn_lease_sec: int,
+    ) -> bool:
+        """Extend a live lease. A delayed heartbeat cannot recreate a hold."""
+        if managed_turn_lease_sec is None:
+            raise BoxValidationError("A managed turn renewal requires a lease duration")
+        validate_turn_lease(managed_turn_lease_sec)
+        async with self._runtime._lock:
+            session = self._managed_turn_session_locked(
+                session_id, generation, turn_id, action_context
+            )
+            if session is None or not session.turns.renew(
+                turn_id, managed_turn_lease_sec
+            ):
+                return False
+            self._arm_expiry(session)
+            return True
+
     async def retain_managed_turn(
         self,
         session_id: str,
         generation: str,
         turn_id: str,
         action_context: ActionContext,
+        *,
+        managed_turn_lease_sec: int | None = None,
     ) -> bool:
         """Claim an existing generation without waking it just for a binding."""
+        validate_turn_lease(managed_turn_lease_sec)
         async with self._runtime._lock:
             session = self._managed_turn_session_locked(
                 session_id, generation, turn_id, action_context
             )
             if session is None:
                 return False
-            session.register_managed_turn(turn_id)
+            self.register_turn(session, turn_id, managed_turn_lease_sec)
             return True
 
     async def finish_managed_turn(
@@ -80,16 +159,9 @@ class ManagedE2BLifecycleCoordinator:
             session = self._managed_turn_session_locked(
                 session_id, generation, turn_id, action_context
             )
-            if (
-                session is None
-                or not session.managed_turns
-                or turn_id not in session.managed_turns
-            ):
+            if session is None or not session.turns.release(turn_id):
                 return False
-            session.managed_turns.remove(turn_id)
-            if session.paused_at is not None:
-                self._runtime._reaper_wakeup.set()
-            self._schedule_managed_pause(session)
+            self._after_release(session)
         await self._runtime._touch_managed_files(session)
         return True
 
@@ -98,7 +170,7 @@ class ManagedE2BLifecycleCoordinator:
         return (
             session.managed_turns == set()
             and not session.closing
-            and session.pause_state == "active"
+            and session.pause_state == PauseState.ACTIVE
             and session.pause_timer is None
             and self._runtime.managed_turn_release
             and not self._runtime._shutdown_in_progress
@@ -124,7 +196,7 @@ class ManagedE2BLifecycleCoordinator:
 
     async def _pause_managed_session(self, session: runtime._RuntimeSession) -> None:
         sid = session.info.session_id
-        opensandbox = session.info.backend_name == "opensandbox"
+        policy = session.backend.managed_lifecycle
         async with session.lock:
             async with self._runtime._lock:
                 grant = self._runtime._admission_grants.get(session.workspace_key)
@@ -134,33 +206,30 @@ class ManagedE2BLifecycleCoordinator:
                     or grant.is_expired()
                 ):
                     return
-                if opensandbox and not self._runtime.opensandbox_pause_ttl_sec:
+                if policy.retains_units and not self._runtime.opensandbox_pause_ttl_sec:
                     self._runtime._drop_session_locked(sid)
                     return
-                session.liveness_checked_at = None
-                # Fence concurrent acquires while keeping an in-flight pause distinct
-                # from an unconfirmed failure so usage checkpoints do not drop it.
-                session.pause_state = "pausing"
+                if not self._runtime._registry.begin_pause(session):
+                    return
             try:
                 if session.meter is not None:
                     async with session.meter.lock:
                         running = await session.meter.confirm(runtime.time.time())
-                        if opensandbox and not running:
-                            raise BoxError("Cannot confirm OpenSandbox before pause")
-                pause = (
-                    session.backend.pause_managed_session(
-                        session.info, retain_sec=self._runtime.opensandbox_pause_ttl_sec
-                    )
-                    if opensandbox
-                    else session.backend.pause_managed_session(session.info)
+                        if policy.require_running_before_pause and not running:
+                            raise BoxError(
+                                "Cannot confirm managed sandbox before pause"
+                            )
+                pause = policy.pause(
+                    session.backend,
+                    session.info,
+                    retain_sec=self._runtime.opensandbox_pause_ttl_sec,
                 )
                 await asyncio.wait_for(pause, timeout=35)
             except (Exception, asyncio.CancelledError) as exc:
-                if self._runtime._sessions.get(sid) is session and not session.closing:
-                    session.pause_state = "pause_unknown"
                 self._runtime.event_counts.add("pause.unconfirmed")
-                if opensandbox:
-                    await self._retire_unconfirmed_session(session)
+                await await_shielded_deferred_cancel(
+                    self._record_unconfirmed_pause(session)
+                )
                 if isinstance(exc, asyncio.CancelledError):
                     raise
                 self._runtime.logger.warning(
@@ -168,37 +237,42 @@ class ManagedE2BLifecycleCoordinator:
                     type(exc).__name__,
                 )
                 return
-            await self._record_managed_pause(session, opensandbox=opensandbox)
+            await self._record_managed_pause(session)
 
-    def _publish_managed_pause_locked(
-        self, session: runtime._RuntimeSession, *, opensandbox: bool
-    ) -> None:
-        sid = session.info.session_id
-        session.pause_state = "paused"
-        if self._runtime._sessions.get(sid) is session and not session.closing:
-            self._runtime._paused_session_ids.add(sid)
-            if opensandbox:
-                session.paused_at = runtime.time.monotonic()
-                self._runtime._expirable_session_ids.add(sid)
-                self._runtime._reaper_wakeup.set()
+    async def _record_unconfirmed_pause(self, session: runtime._RuntimeSession) -> None:
+        async with self._runtime._lock:
+            self._runtime._registry.pause_unconfirmed(session)
+            sid = session.info.session_id
+            if (
+                session.backend.managed_lifecycle.retire_on_uncertain
+                and self._runtime._sessions.get(sid) is session
+            ):
+                self._runtime._drop_session_locked(sid)
 
-    async def _record_managed_pause(
-        self, session: runtime._RuntimeSession, *, opensandbox: bool
-    ) -> None:
-        if session.meter is not None:
-            try:
+    async def _publish_managed_pause(self, session: runtime._RuntimeSession) -> None:
+        async with self._runtime._lock:
+            self._publish_managed_pause_locked(session)
+
+    def _publish_managed_pause_locked(self, session: runtime._RuntimeSession) -> None:
+        retain = session.backend.managed_lifecycle.retains_units
+        paused_at = runtime.time.monotonic() if retain else None
+        if self._runtime._registry.mark_paused(session, paused_at) and retain:
+            self._runtime._reaper_wakeup.set()
+
+    async def _record_managed_pause(self, session: runtime._RuntimeSession) -> None:
+        try:
+            if session.meter is not None:
                 async with session.meter.lock:
                     await session.meter.emit(final=True)
-            except asyncio.CancelledError:
-                self._publish_managed_pause_locked(session, opensandbox=opensandbox)
-                raise
-            except Exception as exc:
-                self._runtime.event_counts.add("pause.usage_failed")
-                self._runtime.logger.warning(
-                    "Failed to finalize paused usage (%s)", type(exc).__name__
-                )
-        async with self._runtime._lock:
-            self._publish_managed_pause_locked(session, opensandbox=opensandbox)
+        except Exception as exc:
+            self._runtime.event_counts.add("pause.usage_failed")
+            self._runtime.logger.warning(
+                "Failed to finalize paused usage (%s)", type(exc).__name__
+            )
+        finally:
+            # Once the provider confirms pause, cancellation must not strand
+            # the slot in PAUSING while waiting for the registry lock.
+            await await_shielded_deferred_cancel(self._publish_managed_pause(session))
 
     async def _retire_unconfirmed_session(
         self, session: runtime._RuntimeSession
@@ -230,13 +304,12 @@ class ManagedE2BLifecycleCoordinator:
     async def _resume_managed_session(
         self, session: runtime._RuntimeSession, context: ActionContext
     ) -> None:
-        if session.pause_state != "active":
+        if session.pause_state != PauseState.ACTIVE:
             await self._runtime._reserve_managed_start(
                 session.info, context, resume=session
             )
 
     async def _connect_managed_session(self, session, context):
-        sid = session.info.session_id
         if session.meter is not None:
             async with session.meter.lock:
                 # Retry a failed outbox commit before starting another window.
@@ -248,25 +321,4 @@ class ManagedE2BLifecycleCoordinator:
             await session.backend.resume_managed_session(session.info)
         async with self._runtime._lock:
             self._runtime._require_admission_locked(context)
-            if self._runtime._sessions.get(sid) is not session or session.closing:
-                raise BoxSessionNotFoundError("Managed session is no longer available")
-            session.pause_state = "active"
-            session.liveness_checked_at = runtime.time.monotonic()
-
-    def _reclaim_paused_locked(self, shortage: int) -> asyncio.Task | None:
-        # Wait for an in-flight cleanup before evicting another Workspace.
-        if self._runtime._closing_session_tasks:
-            return None
-        candidates = [
-            session
-            for sid in self._runtime._paused_session_ids
-            if (session := self._runtime._sessions.get(sid))
-            and session.paused_at is not None
-            and not session.closing
-            and not session.managed_turns
-            and not self._runtime._durable_session_busy(session)
-        ]
-        if sum(platform_units(s.info) for s in candidates) < shortage:
-            return None
-        oldest = min(candidates, key=lambda s: s.paused_at or 0.0)
-        return self._runtime._drop_session_locked(oldest.info.session_id)
+            self._runtime._registry.mark_resumed(session, runtime.time.monotonic())

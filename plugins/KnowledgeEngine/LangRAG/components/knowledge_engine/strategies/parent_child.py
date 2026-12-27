@@ -20,7 +20,7 @@ from components.offload import BoundedOffload
 from ..chunker import (
     chunk_text,
     chunk_sections,
-    DEFAULT_CHUNK_OVERLAP,
+    configured_overlap,
 )
 
 logger = logging.getLogger(__name__)
@@ -63,7 +63,7 @@ class ParentChildStrategy(IndexStrategy):
         child_size = (
             creation_settings.get("child_chunk_size") or DEFAULT_CHILD_CHUNK_SIZE
         )
-        overlap = creation_settings.get("overlap") or DEFAULT_CHUNK_OVERLAP
+        overlap = configured_overlap(creation_settings)
         doc_fields = self._build_doc_meta_fields(doc_metadata)
         offload = getattr(plugin, "offload", None) or BoundedOffload()
 

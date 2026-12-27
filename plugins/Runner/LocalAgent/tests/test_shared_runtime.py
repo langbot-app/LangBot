@@ -383,16 +383,10 @@ async def test_scoped_box_binding_and_exports(sdk_runtime, denied_a, automatic_r
             {"enabled": True, "available": not (denied_a and owner == "a"), "reason": "fixture denial"}
         )
 
-    @host.host.action(P.ACQUIRE_BOX)
-    async def acquire(data):
-        owner = host.record("box_acquire", data)
+    @host.host.action(P.OPEN_BOX)
+    async def open_box(data):
+        owner = host.record("box_open", data)
         assert data["reuse_key"] == "global"  # deliberately identical across installations
-        return ActionResponse.success({"id": f"box-{owner}", "status": "ready"})
-
-    @host.host.action(P.BIND_BOX)
-    async def bind(data):
-        owner = host.record("box_bind", data)
-        assert data["box_id"] == f"box-{owner}"
         return ActionResponse.success({"box_id": f"box-{owner}", "inbox": f"/in/{owner}", "outbox": f"/out/{owner}"})
 
     @host.host.action(P.EXPORT_BOX_FILES)
@@ -400,7 +394,10 @@ async def test_scoped_box_binding_and_exports(sdk_runtime, denied_a, automatic_r
         owner = host.record("box_export", data)
         assert data["paths"] == [f"/out/{owner}/result.txt"]
         return ActionResponse.success(
-            {"items": [{"id": f"file-{owner}", "name": "result.txt", "type": "File", "size": 1}]}
+            {
+                "items": [{"id": f"file-{owner}", "name": "result.txt", "type": "File", "size": 1}],
+                "selected_ids": [f"file-{owner}"],
+            }
         )
 
     @host.host.action(P.GET_TOOL_DETAIL)
@@ -451,8 +448,7 @@ async def test_scoped_box_binding_and_exports(sdk_runtime, denied_a, automatic_r
             assert_success(output, owner)
             assert not output[-2].data.get("file_ids")
             assert not any(
-                action in {"box_acquire", "box_bind", "box_export"} and host.owners[d["run_id"]] == owner
-                for action, d in host.calls
+                action in {"box_open", "box_export"} and host.owners[d["run_id"]] == owner for action, d in host.calls
             )
             assert any(
                 result.type == "tool.call.completed" and "fixture denial" in json.dumps(result.data)

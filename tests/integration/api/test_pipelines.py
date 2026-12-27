@@ -10,6 +10,7 @@ Run: uv run pytest tests/integration/api/test_pipelines.py -q
 from __future__ import annotations
 
 import json
+import uuid
 import pytest
 from unittest.mock import MagicMock, AsyncMock, Mock
 from types import SimpleNamespace
@@ -588,7 +589,7 @@ class TestPipelineDashboardWebSocket:
         [
             (
                 '&session_id=2f6c1e5a-7b3d-4c8e-9a1f-0d2e3c4b5a69',
-                'debug-account-test-2f6c1e5a-7b3d-4c8e-9a1f-0d2e3c4b5a69',
+                f'debug-{uuid.uuid5(uuid.NAMESPACE_OID, "account-test:2f6c1e5a-7b3d-4c8e-9a1f-0d2e3c4b5a69")}',
             ),
             ('', None),
         ],
@@ -665,7 +666,7 @@ class TestPipelineDashboardWebSocket:
         assert (await request(f'{url}?session_id=not-a-uuid', headers=headers)).status_code == 400
 
         assert [call.args for call in getattr(adapter, adapter_method).call_args_list] == [
-            ('test-pipeline-uuid', 'person', f'debug-account-test-{session_id}'),
+            ('test-pipeline-uuid', 'person', f'debug-{uuid.uuid5(uuid.NAMESPACE_OID, f"account-test:{session_id}")}'),
             ('test-pipeline-uuid', 'person', None),
         ]
 

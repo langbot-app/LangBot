@@ -17,7 +17,7 @@ As a versatile **AI agent** for **remote computer control**, LangTARS allows you
 LangTARS is just ONE plugin in the massive LangBot ecosystem. **LangBot** is a leading **open source chatbot** framework designed for connecting LLMs to messaging platforms.
 - **Multi-platform bot integration**: Native support for Telegram, Discord, WeChat, DingTalk, Lark, LINE, Slack, and more.
 - **Multi-model LLM chatbot**: Works flawlessly with OpenAI, Claude, Gemini, DeepSeek, and local models.
-- **Rich Plugin Marketplace**: Access over 30+ plugins for endless functionality.
+- **Rich Plugin Marketplace**: Extend your bot with plugins from the marketplace.
 - **Advanced Features**: Pipeline-based message processing, RAG support, and multi-agent workflows.
 - **Self-hosted AI**: Total control over your data and deployments.
 - **AI Workflow Integrations**: Connect LangBot to platforms like **Dify**, **n8n**, **Langflow**, and **Coze**. LangBot can act as the messaging frontend for your complex AI workflows, meaning LangTARS + Dify/n8n = powerful automation!

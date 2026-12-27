@@ -1620,6 +1620,7 @@ class MemoryStore:
             if not isinstance(raw, dict):
                 raise ValueError("each imported episode must be an object")
             provenances.append(normalize_provenance(raw))
+        prepared: list[dict[str, Any]] = []
         imported: list[dict[str, Any]] = []
         for raw, provenance in zip(episodes, provenances):
             if not isinstance(raw, dict):
@@ -1669,19 +1670,7 @@ class MemoryStore:
             if imported_episode_id:
                 metadata["imported_episode_id"] = imported_episode_id
 
-            vectors = await self.plugin.invoke_embedding(embedding_model_uuid, [content])
-            await self._writes.mutate(
-                self.plugin,
-                collection_id,
-                lambda: self.plugin.vector_upsert(
-                    collection_id=collection_id,
-                    vectors=vectors,
-                    ids=[episode_id],
-                    metadata=[metadata],
-                    documents=[content],
-                ),
-                "Host vector_upsert outcome unknown",
-            )
+            prepared.append(metadata)
             imported.append({
                 **provenance,
                 "id": episode_id,
@@ -1697,6 +1686,23 @@ class MemoryStore:
                 "status": status,
                 "superseded_by": superseded_by,
             })
+
+        # A malformed later episode must not leave earlier entries in the store.
+        for metadata in prepared:
+            content = metadata["content"]
+            vectors = await self.plugin.invoke_embedding(embedding_model_uuid, [content])
+            await self._writes.mutate(
+                self.plugin,
+                collection_id,
+                lambda: self.plugin.vector_upsert(
+                    collection_id=collection_id,
+                    vectors=vectors,
+                    ids=[metadata["episode_id"]],
+                    metadata=[metadata],
+                    documents=[content],
+                ),
+                "Host vector_upsert outcome unknown",
+            )
 
         return imported
 

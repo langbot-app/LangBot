@@ -292,7 +292,7 @@ async def test_external_artifact_cleanup_is_commit_deferred(external_artifact_se
             )
         )
 
-    assert await service._collect_one(_execution_context(), artifact_id) is True
+    assert await service.collect_expired(_execution_context()) == 1
     assert observed_transaction_state == [False]
     async with engine.connect() as connection:
         assert await connection.scalar(sa.select(Artifact.id).where(Artifact.id == artifact_id)) is None

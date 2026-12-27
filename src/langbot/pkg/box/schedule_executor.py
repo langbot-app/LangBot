@@ -21,6 +21,7 @@ from langbot_plugin.box.errors import (
 from langbot_plugin.box.models import BoxExecutionStatus
 
 from ..api.http.context import ExecutionContext
+from .binding import BoxScope
 from ..schedule.schemas import BoxScriptActionSpec
 from ..schedule.spi import ErrorBucket, ScheduledExecutionContext, ScheduledExecutionResult
 
@@ -160,8 +161,10 @@ class BoxScriptScheduledExecutor:
 
         try:
             env = await self._secret_env(spec.secret_refs)
+            execution = await self._execution_context(context.workspace_uuid)
+            scope = BoxScope.for_script(execution, context.task_uuid)
             payload: dict[str, Any] = {
-                'session_id': f'scheduled-{context.task_uuid}',
+                'session_id': scope.logical_id(),
                 'cmd': self._command(spec),
                 'timeout_sec': max(1, min(int(context.timeout_seconds), 3600)),
                 'workdir': '/workspace',
@@ -170,7 +173,7 @@ class BoxScriptScheduledExecutor:
             execute = getattr(box, 'execute_in_context', None)
             if not callable(execute):
                 raise BoxRuntimeUnavailableError('BoxService does not support internal execution')
-            result = execute(await self._execution_context(context.workspace_uuid), payload)
+            result = execute(execution, payload)
             result = await result if inspect.isawaitable(result) else result
         except (
             BoxCapacityExceededError,

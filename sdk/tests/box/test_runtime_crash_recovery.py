@@ -99,7 +99,8 @@ async def _runtime(root, port, backend):
         "-c",
         (
             "from langbot_plugin.box.runtime import BoxRuntime; "
-            "BoxRuntime._allows_workspace_e2b = lambda self, _cfg: True; "
+            "from langbot_plugin.box.provider_registry import ProviderRegistry; "
+            "ProviderRegistry.allows_workspace_connection = lambda self, _profile, _cfg: True; "
             "from unittest.mock import AsyncMock; "
             "BoxRuntime.get_readiness = AsyncMock(return_value={'mode': 'grant_enforced', 'ready': True}); "
             "from langbot_plugin.cli import main; main()"

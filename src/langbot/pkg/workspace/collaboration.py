@@ -173,29 +173,9 @@ class WorkspaceCollaborationService:
                 )
 
         async def operation(active_session: AsyncSession) -> ResolvedWorkspaceAccess:
-            workspace_uuid = normalized_workspace_uuid
-            if workspace_uuid is None:
-                if self.policy.multi_workspace_enabled:
-                    raise WorkspaceNotFoundError('A Workspace selector is required')
-                workspace, membership = await self.workspace_service.get_singleton_with_membership(
-                    account_uuid, session=active_session
-                )
-            else:
-                workspace = await active_session.get(Workspace, workspace_uuid)
-                if (
-                    workspace is None
-                    or workspace.instance_uuid != self.workspace_service.instance_uuid
-                    or workspace.status != WorkspaceStatus.ACTIVE.value
-                ):
-                    raise WorkspaceNotFoundError('Workspace not found')
-
-                membership = await active_session.scalar(
-                    sqlalchemy.select(WorkspaceMembership).where(
-                        WorkspaceMembership.workspace_uuid == workspace.uuid,
-                        WorkspaceMembership.account_uuid == account_uuid,
-                        WorkspaceMembership.status == MembershipStatus.ACTIVE.value,
-                    )
-                )
+            workspace, membership = await self.workspace_service.get_workspace_with_membership(
+                account_uuid, normalized_workspace_uuid, session=active_session
+            )
             if membership is None:
                 # Deliberately hide Workspace existence across Accounts.
                 raise WorkspaceNotFoundError('Workspace not found')

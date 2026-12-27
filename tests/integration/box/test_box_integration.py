@@ -21,6 +21,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from langbot.pkg.box.binding import run_context
 from langbot.pkg.box.service import BoxService
 from langbot.pkg.box.runner import RunnerBoxService
 from langbot.pkg.api.http.context import ExecutionContext
@@ -450,7 +451,7 @@ async def test_workflow_agent_and_code_share_one_sandbox_generation(tmp_path):
                 workspace_uuid=BOX_CONTEXT.workspace_uuid,
                 placement_generation=BOX_CONTEXT.placement_generation,
             )
-            object.__setattr__(query, '_sandbox_scope', shared)
+            run_context(query).shared = shared
             key = (await runner.status(BOX_CONTEXT, query))['required_reuse_key']
             handle = await runner.acquire(BOX_CONTEXT, {'reuse_key': key}, query)
             await runner.bind(BOX_CONTEXT, query, f'agent-{number}', handle['id'])

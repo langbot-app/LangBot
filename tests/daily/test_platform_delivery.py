@@ -17,6 +17,7 @@ from langbot.pkg.platform.botmgr import RuntimeBot
 from langbot.pkg.platform.sources import telegram as legacy
 from langbot_plugin.api.definition.abstract.platform.event_logger import AbstractEventLogger
 from langbot_plugin.api.entities.builtin.platform import events, message
+from langbot_plugin.api.entities.builtin.provider.message import MessageChunk
 
 pytestmark = pytest.mark.daily_journey
 
@@ -30,13 +31,18 @@ async def telegram_peer(unused_tcp_port):
         if request.match_info['action'] == 'getMe':
             result = {'id': 42, 'is_bot': True, 'first_name': 'Fixture', 'username': 'fixture_bot'}
         else:
-            body = await request.post()
-            sent.append((request.match_info['action'], dict(body)))
+            body = dict(await request.post())
+            if request.match_info['action'] == 'sendDocument':
+                document = body['document']
+                body['document'] = (document.filename, document.file.read())
+            sent.append((request.match_info['action'], body))
+            if request.match_info['action'] == 'deleteMessage':
+                return web.json_response({'ok': True, 'result': True})
             result = {
                 'message_id': 100 + len(sent),
                 'date': 1700000001,
                 'chat': {'id': int(body['chat_id']), 'type': 'supergroup'},
-                'text': body['text'],
+                'text': body.get('text', ''),
             }
         return web.json_response({'ok': True, 'result': result})
 
@@ -150,3 +156,31 @@ async def test_group_quote_interleaved_with_topics(module, telegram_peer, monkey
         assert body.get('message_thread_id') == thread
         assert body['text'] == f'question {number}'
         assert json.loads(body['reply_parameters'])['message_id'] == number
+
+
+@pytest.mark.contract('platform_delivery_omni')
+async def test_file_only_reply_replaces_placeholder_in_original_topic(telegram_peer, monkeypatch):
+    origin, sent = telegram_peer
+    monkeypatch.setattr(omni, 'ApplicationBuilder', lambda: ApplicationBuilder().base_url(origin))
+    adapter = omni.TelegramAdapter(
+        {'token': '42:fixture', 'enable-stream-reply': True, 'markdown_card': False},
+        AsyncMock(spec=AbstractEventLogger),
+    )
+    assert adapter.bot.base_url.startswith(origin)
+    event = events.MessageReceivedEvent(
+        message_id=20, source_platform_object=_update(adapter.bot, 20, -100123, 7, True)
+    )
+    files = message.MessageChain([message.File(name='answer.txt', base64='data:text/plain;base64,b2s=')])
+    async with adapter.application:
+        await adapter.create_message_card('answer', event)
+        final = MessageChunk(role='assistant', resp_message_id='answer', msg_sequence=1, is_final=True)
+        await adapter.reply_message_chunk(event, final, files, quote_origin=True, is_final=True)
+
+    assert [action for action, _ in sent] == ['sendMessage', 'sendDocument', 'deleteMessage']
+    assert all(body['chat_id'] == '-100123' for _, body in sent)
+    (_, placeholder), (_, document), (_, deletion) = sent
+    assert placeholder['message_thread_id'] == document['message_thread_id'] == '7'
+    assert document['document'] == ('answer.txt', b'ok')
+    assert json.loads(document['reply_parameters'])['message_id'] == 20
+    assert deletion['message_id'] == '101'
+    assert 'answer' not in adapter.msg_stream_id

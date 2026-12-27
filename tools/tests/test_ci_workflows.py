@@ -21,6 +21,18 @@ JOBS = yaml.safe_load((ROOT / '.github/workflows/run-tests.yml').read_text())['j
 
 
 class CoverageWorkflowTests(unittest.TestCase):
+    def test_box_regressions_require_the_runtime_dependencies_and_passing_reports(self):
+        steps = JOBS['box-integration']['steps']
+        setup = next(i for i, step in enumerate(steps) if 'uv sync' in step.get('run', ''))
+        upload = next(s for s in steps if s.get('with', {}).get('name') == 'box-results')
+        for suite in ('tools/tests/test_box_dst.py', 'tests/manual/sqlite_write_admission.py'):
+            with self.subTest(suite=suite):
+                command = next(s['run'] for s in steps[setup + 1 :] if suite in s.get('run', ''))
+                self.assertIn('uv run --no-sync pytest', command)
+                self.assertIn('tools/verify_junit.py', command)
+                self.assertIn('--junitxml=', command)
+                self.assertIn('box-lifecycle-', upload['with']['path'])
+
     def test_scheduled_fast_integration_delegates_sqlite_migrations_to_required_job(self):
         daily = yaml.safe_load((ROOT / '.github/workflows/daily-endurance.yml').read_text())['jobs']
         self.assertIn('migrations', daily['verdict']['needs'])

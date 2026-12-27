@@ -18,6 +18,7 @@ from langbot.pkg.agent.runner.host_models import AgentBinding, AgentEventEnvelop
 from langbot.pkg.agent.runner.orchestrator import AgentRunOrchestrator
 from langbot.pkg.agent.runner.state_scope import build_state_context
 from langbot.pkg.api.context import ExecutionContext
+from langbot.pkg.box.binding import BoxRunContext, run_context
 from langbot.pkg.box.agent_workspace import AgentWorkspaceTurn
 from langbot.pkg.box.assistant import AssistantSandbox
 from langbot.pkg.box.runner import RunnerBoxService, acquire_run_session
@@ -71,9 +72,9 @@ def ingress(
 
 def prepare(box, run='run', context=CONTEXT, install=INSTALL, backend='docker', **changes):
     event, native, binding = ingress(context=context, **changes)
-    query = SimpleNamespace(_sandbox_backend=backend, _sandbox_limits={}, _sandbox_e2b_config={})
+    query = SimpleNamespace(_box_run=BoxRunContext(backend=backend, limits={}, e2b_config={}))
     state = build_state_context(event, binding, SimpleNamespace(id=binding.runner_id))
-    query._agent_box_turn = AgentWorkspaceTurn.for_run(
+    run_context(query).agent_turn = AgentWorkspaceTurn.for_run(
         box.ap, query, run, context, event, native, binding, SimpleNamespace(installation_uuid=install), state
     )
     return query
@@ -115,7 +116,7 @@ def reserved(monkeypatch):
 
 def test_stable_owner_only_uses_host_identity(api):
     def owner(**kwargs):
-        return prepare(api.box, **kwargs)._agent_box_turn.name
+        return run_context(prepare(api.box, **kwargs)).agent_turn.name
 
     name = owner()
     assert len(name) == 32 and name.startswith('agent-')
@@ -138,7 +139,7 @@ def test_stable_owner_only_uses_host_identity(api):
 
 def test_private_message_threads_partition_only_unscoped_conversations(api):
     def owner(**kwargs):
-        return prepare(api.box, **kwargs)._agent_box_turn.name
+        return run_context(prepare(api.box, **kwargs)).agent_turn.name
 
     main = owner()
     first = owner(message_thread='topic-1')
@@ -151,13 +152,13 @@ def test_private_message_threads_partition_only_unscoped_conversations(api):
 def test_opt_in_and_native_private_message_required(api):
     box = api.box
     box.ap.instance_config.data['box'].clear()
-    assert prepare(box)._agent_box_turn is None
+    assert run_context(prepare(box)).agent_turn is None
     box.ap.instance_config.data['box']['agent_workspaces'] = {'enabled': True}
-    assert prepare(box, backend='e2b')._agent_box_turn is None
-    assert prepare(box, install=None)._agent_box_turn is None
+    assert run_context(prepare(box, backend='e2b')).agent_turn is None
+    assert run_context(prepare(box, install=None)).agent_turn is None
     event, native, binding = ingress()
     state = build_state_context(event, binding, make_descriptor())
-    query = SimpleNamespace(_sandbox_backend='docker')
+    query = SimpleNamespace(_box_run=BoxRunContext(backend='docker'))
     installation = SimpleNamespace(installation_uuid=INSTALL)
 
     def turn():
@@ -202,15 +203,17 @@ async def test_runner_cannot_select_or_bind_another_owner_or_generation(api, res
             dataclasses.replace(CONTEXT, placement_generation=2), {'reuse_key': 'key'}, first, installation_uuid=INSTALL
         )
     await api.bind(CONTEXT, first, 'run', a, installation_uuid=INSTALL)
-    turn = first._agent_box_turn
-    assert first._box_binding.spec['durable_workspace'] == turn.name
-    assert first._box_binding.spec['workspace_quota_mb'] == 2048
-    assert first._box_binding.spec['durable_turn_id'] == turn.id
+    turn = run_context(first).agent_turn
+    assert run_context(first).binding.spec['durable_workspace'] == turn.name
+    assert run_context(first).binding.spec['workspace_quota_mb'] == 2048
+    assert run_context(first).binding.spec['durable_turn_id'] == turn.id
     api.box.client.get_sessions.return_value[-1]['session_generation'] = 'replacement'
     with pytest.raises(BoxValidationError, match='replaced'):
         await api.bind(CONTEXT, second, 'run', b, installation_uuid=INSTALL)
     # Command timeout recovery runs through the same acquire helper as BoxService.
-    result = await acquire_run_session(api.box, CONTEXT, first, dict(first._box_binding.spec, session_id=a), 'docker')
+    result = await acquire_run_session(
+        api.box, CONTEXT, first, dict(run_context(first).binding.spec, session_id=a), 'docker'
+    )
     assert result['session_id'] == a and result['session_generation'] == 'g3'
     assert reserved.await_count == 2
     await turn.finish(api.box.client)
@@ -242,7 +245,7 @@ async def test_cancel_in_flight_acquire_releases_juicefs_claim(api, reserved):
     box.ap.instance_config.data['box']['workspace_storage'] = {'provider': 'juicefs'}
     status(box, features=[*FEATURES, 'juicefs_workspace', 'juicefs_auto_mount'])
     query = prepare(box, backend='nsjail')
-    turn = query._agent_box_turn
+    turn = run_context(query).agent_turn
     started, proceed = asyncio.Event(), asyncio.Event()
     create = box.create_session.side_effect
 
@@ -318,4 +321,35 @@ async def test_orchestrator_releases_after_transient_file_cleanup(api, reserved,
     else:
         await task
     assert calls == ['files', 'turn']
-    assert not hasattr(captured[0], '_agent_box_turn')
+    assert run_context(captured[0]).agent_turn is None
+
+
+async def test_queued_acquire_uses_the_confirmed_durable_generation(api, reserved):
+    query = prepare(api.box)
+    started, proceed = asyncio.Event(), asyncio.Event()
+    create = api.box.create_session.side_effect
+    receipt = None
+
+    async def delayed(context, spec, **kwargs):
+        nonlocal receipt
+        if receipt is None:
+            started.set()
+            await proceed.wait()
+            receipt = await create(context, spec, **kwargs)
+        else:
+            assert spec.get('expected_session_generation') == receipt['session_generation']
+        return receipt
+
+    api.box.create_session.side_effect = delayed
+
+    async def acquire():
+        return await api.acquire(CONTEXT, {'reuse_key': 'k'}, query, installation_uuid=INSTALL)
+
+    first = asyncio.create_task(acquire())
+    await asyncio.wait_for(started.wait(), 2)
+    second = asyncio.create_task(acquire())
+    await asyncio.sleep(0)
+    proceed.set()
+    assert await first == await second
+    await run_context(query).agent_turn.finish(api.box.client)
+    api.box.client.finish_durable_turn.assert_awaited_once()

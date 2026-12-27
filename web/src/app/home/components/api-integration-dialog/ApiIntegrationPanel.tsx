@@ -7,6 +7,7 @@ import {
   Check,
   Download,
   KeyRound,
+  Plug,
   SquareTerminal,
   Trash2,
   Plus,
@@ -22,7 +23,7 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Tabs, TabsContent } from '@/components/ui/tabs';
 import { Switch } from '@/components/ui/switch';
 import {
   Table,
@@ -45,13 +46,14 @@ import {
 } from '@/components/ui/alert-dialog';
 import * as AlertDialogPrimitive from '@radix-ui/react-alert-dialog';
 import { backendClient } from '@/app/infra/http';
-import { getBackendBaseUrl } from '@/app/infra/http/backendUrl';
+import { getIntegrationEndpoints } from '@/app/infra/http/backendUrl';
 import {
   PanelLoading,
   PanelToolbar,
   SettingRow,
   SettingsEmpty,
   SettingsGroup,
+  SettingsTabsList,
 } from '../settings-dialog/panel-layout';
 
 import { uiLocale } from '@/i18n/locale';
@@ -122,17 +124,8 @@ export default function ApiIntegrationPanel({
   );
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
-  // MCP server endpoint, derived from the current origin. The backend serves
-  // the MCP server at /mcp on the same host/port as the HTTP API + web UI.
-  const mcpEndpoint =
-    typeof window !== 'undefined' ? `${window.location.origin}/mcp` : '/mcp';
-
-  // LangBot CLI quick start: the Service API lives on the backend base URL.
+  const { mcpEndpoint, cliEndpoint } = getIntegrationEndpoints();
   const cliDownloadUrl = getCliDownloadUrl(i18n.language);
-  const cliEndpoint =
-    typeof window !== 'undefined'
-      ? getBackendBaseUrl()
-      : 'http://localhost:5300';
   const cliQuickStart = `export LANGBOT_API_KEY='<your-api-key>'
 lbctl --endpoint ${cliEndpoint} whoami
 lbctl --endpoint ${cliEndpoint} bot list`;
@@ -306,13 +299,20 @@ lbctl --endpoint ${cliEndpoint} bot list`;
         onValueChange={setActiveTab}
         className="flex h-full min-h-0 w-full flex-col overflow-hidden"
       >
-        <PanelToolbar>
-          <TabsList>
-            <TabsTrigger value="apikeys">{t('common.apiKeys')}</TabsTrigger>
-            <TabsTrigger value="webhooks">{t('common.webhooks')}</TabsTrigger>
-            <TabsTrigger value="mcp">{t('common.mcpTab')}</TabsTrigger>
-          </TabsList>
-          {activeTab === 'apikeys' ? (
+        <PanelToolbar className="py-2.5 md:pr-12">
+          <SettingsTabsList
+            label={t('common.apiIntegration')}
+            items={[
+              { id: 'apikeys', label: t('common.apiKeys'), icon: <KeyRound /> },
+              {
+                id: 'webhooks',
+                label: t('common.webhooks'),
+                icon: <WebhookIcon />,
+              },
+              { id: 'mcp', label: t('common.mcpTab'), icon: <Plug /> },
+            ]}
+          />
+          {activeTab === 'apikeys' || activeTab === 'mcp' ? (
             <Button
               onClick={() => setShowCreateDialog(true)}
               size="sm"
@@ -340,7 +340,8 @@ lbctl --endpoint ${cliEndpoint} bot list`;
         >
           <SettingsGroup
             title={t('common.apiKeys')}
-            description={`${t('common.apiKeyHint')} ${t('common.apiKeyStoredSecurely')}`}
+            hint={t('common.apiKeyHint')}
+            description={t('common.apiKeyStoredSecurely')}
           >
             {loading ? (
               <PanelLoading />
@@ -398,7 +399,7 @@ lbctl --endpoint ${cliEndpoint} bot list`;
 
           <SettingsGroup
             title={t('common.cliTitle')}
-            description={t('common.cliHint')}
+            hint={t('common.cliHint')}
             actions={
               <Button variant="outline" size="sm" className="gap-2" asChild>
                 <a
@@ -423,7 +424,7 @@ lbctl --endpoint ${cliEndpoint} bot list`;
                 {t('common.cliQuickStartDesc')}
               </p>
               <div className="relative">
-                <pre className="overflow-auto rounded-md bg-muted py-2 pl-3 pr-11 text-xs">
+                <pre className="whitespace-pre-wrap [overflow-wrap:anywhere] rounded-md bg-muted py-2 pl-3 pr-11 text-xs">
                   {cliQuickStart}
                 </pre>
                 <Button
@@ -453,7 +454,7 @@ lbctl --endpoint ${cliEndpoint} bot list`;
         >
           <SettingsGroup
             title={t('common.webhooks')}
-            description={t('common.webhookHint')}
+            hint={t('common.webhookHint')}
           >
             {loading ? (
               <PanelLoading />
@@ -529,7 +530,7 @@ lbctl --endpoint ${cliEndpoint} bot list`;
           value="mcp"
           className="min-h-0 flex-1 space-y-6 overflow-auto px-3 py-4 sm:px-6 sm:py-5"
         >
-          <SettingsGroup title="MCP" description={t('common.mcpHint')}>
+          <SettingsGroup title="MCP" hint={t('common.mcpHint')}>
             <SettingRow label={t('common.mcpEndpoint')}>
               <code className="min-w-0 truncate rounded bg-muted px-2 py-1 text-xs">
                 {mcpEndpoint}
@@ -555,7 +556,7 @@ lbctl --endpoint ${cliEndpoint} bot list`;
               <p className="text-xs text-muted-foreground">
                 {t('common.mcpAuthDesc')}
               </p>
-              <pre className="overflow-auto rounded-md bg-muted px-3 py-2 text-xs">
+              <pre className="whitespace-pre-wrap [overflow-wrap:anywhere] rounded-md bg-muted px-3 py-2 text-xs">
                 {`X-API-Key: <your-api-key>
 # or
 Authorization: Bearer <your-api-key>`}
@@ -568,7 +569,7 @@ Authorization: Bearer <your-api-key>`}
               <p className="text-sm font-medium">
                 {t('common.mcpClientConfigTitle')}
               </p>
-              <pre className="overflow-auto rounded-md bg-muted px-3 py-2 text-xs">
+              <pre className="whitespace-pre-wrap [overflow-wrap:anywhere] rounded-md bg-muted px-3 py-2 text-xs">
                 {`{
   "mcpServers": {
     "langbot": {
@@ -640,6 +641,7 @@ Authorization: Bearer <your-api-key>`}
               <div className="flex gap-2 mt-1">
                 <Input value={createdKey?.key || ''} readOnly />
                 <Button
+                  aria-label={t('common.copy')}
                   onClick={() => createdKey && handleCopyKey(createdKey.key)}
                   variant="outline"
                   size="icon"

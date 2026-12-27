@@ -243,3 +243,61 @@ async def test_platform_rpc_finishes_turn_and_resumes_same_allocation(
             spec.model_copy(update={"managed_turn_id": _PEER}), context
         )
         assert resumed["session_generation"] == generation and len(cloud.opened) == 1
+
+
+async def test_renewal_requires_live_receipt_and_cannot_reacquire(managed_rpc):
+    client, context, _, _ = managed_rpc
+    assert "managed_turn_lease" in client.capabilities
+    session = await client.create_session(_spec(), context, managed_turn_lease_sec=120)
+    generation = session["session_generation"]
+
+    async def renew(token):
+        return await client.renew_managed_turn(
+            "global", generation, token, context, managed_turn_lease_sec=120
+        )
+
+    assert await renew(_TURN)
+    assert not await renew(_PEER)
+    assert await client.retain_managed_turn(
+        "global", generation, _PEER, context, managed_turn_lease_sec=120
+    )
+    assert await renew(_PEER)
+    assert await client.finish_managed_turn("global", generation, _TURN, context)
+    assert not await renew(_TURN)
+    assert await renew(_PEER)
+    assert await client.finish_managed_turn("global", generation, _PEER, context)
+
+
+async def test_conditional_delete_over_authenticated_rpc(managed_rpc):
+    client, context, _, _ = managed_rpc
+    assert "conditional_session_delete" in client.capabilities
+    old = await client.create_session(_spec(), context)
+    await client.delete_session_generation(
+        "global", old["session_generation"], action_context=context
+    )
+    current = await client.create_session(_spec(), context)
+    assert current["session_generation"] != old["session_generation"]
+    with pytest.raises(BoxError):
+        await client.delete_session_generation(
+            "global", old["session_generation"], action_context=context
+        )
+    assert (await client.get_session("global", context))[
+        "session_generation"
+    ] == current["session_generation"]
+
+
+async def test_no_generation_or_lease_fallback_on_legacy_rpc():
+    client = ActionRPCBoxClient(_LOG)
+    call = AsyncMock(return_value={**_INIT, "managed_turn_release": True})
+    client.set_handler(SimpleNamespace(call_action=call))
+    await client.init({})
+    await client.create_session(_spec(), _context(), managed_turn_lease_sec=120)
+    assert "managed_turn_lease_sec" not in call.await_args.args[1]
+    call.reset_mock()
+    with pytest.raises(BoxRuntimeCompatibilityError):
+        await client.delete_session_generation("global", "g", action_context=_context())
+    with pytest.raises(BoxRuntimeCompatibilityError):
+        await client.renew_managed_turn(
+            "global", "g", _TURN, _context(), managed_turn_lease_sec=120
+        )
+    call.assert_not_called()

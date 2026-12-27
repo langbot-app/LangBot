@@ -937,6 +937,9 @@ async def test_dingtalk_final_chunk_without_text_finishes_the_card():
         ('partial', False),
         ('partial', True),
     ]
+    assert 'text-id' not in adapter.card_instance_id_dict
+    assert 'text-id' not in adapter._card_last_updates
+    assert 'text-id' not in adapter._card_last_texts, 'completed card retained its text'
 
 
 def test_dingtalk_adapter_passes_custom_reply_template_to_client():

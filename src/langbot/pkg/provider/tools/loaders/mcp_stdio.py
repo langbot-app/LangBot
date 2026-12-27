@@ -156,6 +156,7 @@ class BoxStdioSessionRuntime:
     def __init__(self, owner: RuntimeMCPSession):
         self.owner = owner
         self.config = MCPServerBoxConfig.model_validate(owner.server_config.get('box', {}))
+        self._workspace: BoxWorkspaceSession | None = None
 
     @property
     def ap(self):
@@ -241,6 +242,9 @@ class BoxStdioSessionRuntime:
 
         try:
             await workspace.create_session()
+            # Preserve the resolved ID and generation across probes, relay
+            # attachment and cleanup. A reconnect explicitly acquires again.
+            self._workspace = workspace
         except Exception:
             self.owner.error_phase = MCPSessionErrorPhase.SESSION_CREATE
             raise
@@ -251,17 +255,12 @@ class BoxStdioSessionRuntime:
         # the WS below.
         if not await self._managed_process_is_running():
             try:
-                payload = workspace.build_process_payload(
+                await workspace.start_managed_process(
                     self.server_config['command'],
                     self.server_config.get('args', []),
+                    process_id=self.process_id,
                     env=self.server_config.get('env', {}),
                     cwd=process_cwd,
-                )
-                payload['process_id'] = self.process_id
-                await workspace.box_service.start_managed_process(
-                    workspace.execution_context,
-                    workspace.session_id,
-                    payload,
                 )
             except Exception:
                 self.owner.error_phase = MCPSessionErrorPhase.PROCESS_START
@@ -323,7 +322,9 @@ class BoxStdioSessionRuntime:
     async def monitor_process_health(self) -> None:
         from langbot_plugin.box.models import BoxManagedProcessStatus
 
-        workspace = self._build_workspace()
+        workspace = self._workspace
+        if workspace is None:
+            return
         consecutive_errors = 0
         while not self.owner._shutdown_event.is_set():
             try:
@@ -382,7 +383,9 @@ class BoxStdioSessionRuntime:
         """
         from langbot_plugin.box.models import BoxManagedProcessStatus
 
-        workspace = self._build_workspace()
+        workspace = self._workspace
+        if workspace is None:
+            return False
         try:
             info = await workspace.get_managed_process(self.process_id)
         except Exception:
@@ -403,7 +406,9 @@ class BoxStdioSessionRuntime:
         """
         from langbot_plugin.box.models import BoxManagedProcessStatus
 
-        workspace = self._build_workspace()
+        workspace = self._workspace
+        if workspace is None:
+            return False
         try:
             info = await workspace.get_managed_process(self.process_id)
         except Exception:
@@ -431,7 +436,11 @@ class BoxStdioSessionRuntime:
         if not self.uses_box_stdio():
             return
 
-        workspace = self._build_workspace()
+        workspace = self._workspace
+        if workspace is None:
+            # Initialization failed before this owner acquired a Box.
+            return
+        self._workspace = None
 
         # Transient config-page tests share the same 'mcp-shared' Box session as
         # live servers; stop only this process_id so live servers stay running.

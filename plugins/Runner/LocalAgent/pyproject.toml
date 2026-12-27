@@ -6,6 +6,7 @@ requires-python = ">=3.11,<4.0"
 dependencies = [
     "pydantic>=2.0.0",
     "langbot-plugin>=0.7.37,<0.8",
+    "tzdata; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]

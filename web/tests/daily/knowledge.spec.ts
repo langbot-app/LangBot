@@ -40,9 +40,9 @@ async function retrieve(request: APIRequestContext, id: string, query: string) {
 
 async function option(page: Page, name: string) {
   await page
-    .getByRole('button', { name: 'Document options', exact: true })
+    .locator('[data-knowledge-reader] header')
+    .getByRole('button', { name, exact: true })
     .click();
-  await page.getByRole('menuitem', { name, exact: true }).click();
 }
 
 const save = (page: Page) =>
@@ -178,8 +178,7 @@ test('Publish Markdown from the editor and restore the first indexed version', a
 }) => {
   const id = await library(request, 'Returns revision log');
   await openApp(page, `/home/knowledge?id=${id}`);
-  await page.getByRole('button', { name: 'Add document' }).click();
-  await page.getByRole('menuitem', { name: 'New document' }).click();
+  await page.getByRole('button', { name: 'New document' }).click();
   const title = page.getByRole('textbox', { name: 'Document title' });
   await title.fill('Returns');
   await title.press('Enter');

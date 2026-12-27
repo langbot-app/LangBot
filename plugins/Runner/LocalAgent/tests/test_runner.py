@@ -1547,6 +1547,45 @@ class TestContextAssembler:
         fake_api.state_set.assert_not_awaited()
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "filtered",
+        [
+            {"role": "assistant", "content": ""},
+            {"role": "tool", "tool_call_id": "orphan", "content": "unmatched"},
+        ],
+    )
+    async def test_checkpoint_resumes_after_last_summarized_message(self, filtered):
+        api = FakeRunnerAPIProxy()
+        ctx = make_context(history_available=True, input_text="next")
+        ctx.context.available_apis.state = True
+        old = "old " * 500
+        items = [
+            {"seq": 1, "event_id": "a", "content_json": filtered},
+            {"seq": 2, "event_id": "b", "role": "user", "content": old},
+            {"seq": 3, "event_id": "c", "role": "assistant", "content": "recent"},
+        ]
+        api.history_page.return_value = {"items": items[::-1]}
+        summary = "<conversation_summary>old request</conversation_summary>"
+        summarizer = MagicMock(summarize=AsyncMock(return_value=summary))
+        budget = ContextBudget(window_tokens=150, reserve_tokens=0, keep_recent_tokens=25, summary_tokens=50)
+        assembler = ContextAssembler(
+            api, ctx, budget=budget, summarizer=summarizer, token_counter=make_token_counter(api)
+        )
+
+        await assembler.assemble()
+
+        assert [m.content for m in summarizer.summarize.await_args.args[0]] == [old]
+        payload = api.state_set.await_args.args[2]
+        assert payload["covers_until"] == "2"
+        api.state_get.return_value = {"value": payload}
+        api.history_page.side_effect = lambda after_cursor, **kwargs: {
+            "items": [item for item in items if item["seq"] > int(after_cursor)]
+        }
+        resumed = await assembler.load_frame()
+        assert api.history_page.await_args.kwargs["after_cursor"] == "2"
+        assert [m.content for m in resumed.history] == [summary, "recent"]
+
+    @pytest.mark.asyncio
     async def test_compaction_checkpoint_writes_state_after_compaction(self):
         """A compacted assembly persists the new summary and covered transcript cursor."""
 

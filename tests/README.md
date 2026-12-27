@@ -10,6 +10,7 @@ branch diff, staged, unstaged and untracked files. Pass the actual PR base.
 For a proposed change use `--paths src/langbot/pkg/platform/botmgr.py`
 instead of `--base`. The command returns JSON recommendations with reasons.
 It reads local refs and never executes the suggested checks.
+For the four pilot areas, see the [business rules and fault replays](../dev-docs/TEST_EFFECTIVENESS.md) in the `invariants` recommendations.
 
 From the repository root on Linux, run `uv sync --dev --frozen` once. Pick a
 pytest node below and run `uv run --no-sync pytest -q -rs <node>`. For one
@@ -64,7 +65,7 @@ evidence and the long real-clock soak. Heavy cross-component replays run outside
 
 In `plugins/Runner/`, run `python -m pytest tests/test_external_schedule.py tests/test_input_attachment_refs.py::test_host_image_upload` with the Runner test environment. The Runner workflow exercises these contracts with the in-tree SDK on affected PRs and also checks the released SDK outside PRs. The image tests distinguish an older Host's inline payload from a newer Host's original attachment read by reference.
 
-For the installed-plugin checks, follow [External Runner protocols](../.github/workflows/external-runner-protocol.yml) to prefetch the wheelhouse. Set `LANGBOT_PLUGIN_WHEELHOUSE` to its absolute path and `LANGBOT_EXTERNAL_RUNNER_PROTOCOL_E2E=1`. Run the scheduled target above from the repository root. It starts Core, Runtime and loopback protocol simulators. Daily runs the full protocol file once, requires all six scheduled conversations and records coverage. Use the manual scheduled-only input for a focused replay. A missing, skipped or failed scheduled case fails the selected job.
+For the installed-plugin checks, follow [External Runner protocols](../.github/workflows/external-runner-protocol.yml) to prefetch the wheelhouse. Set `LANGBOT_PLUGIN_WHEELHOUSE` to its absolute path and `LANGBOT_EXTERNAL_RUNNER_PROTOCOL_E2E=1`. Run the scheduled target above from the repository root. It starts Core, Runtime and loopback protocol simulators. Daily runs the full protocol file once, requires all 15 scheduled conversations (three Runners across five session scenarios) and records coverage. Use the manual scheduled-only input for a focused replay. A missing, skipped or failed scheduled case fails the selected job.
 
 ## Quality Gate Layers
 

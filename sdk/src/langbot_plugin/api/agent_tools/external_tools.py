@@ -17,11 +17,15 @@ from langbot_plugin.api.agent_tools.decorators import (
 )
 from langbot_plugin.api.entities.builtin.runner.context import RunnerContext
 from langbot_plugin.api.proxies.runner import RunnerAPIProxy
+from langbot_plugin.entities.box import MAX_BATCH_FILES
 
 
 class ExportBoxArgs(pydantic.BaseModel):
     paths: list[str] = pydantic.Field(
-        min_length=1, description="Absolute sandbox file paths to export and clean up"
+        min_length=1,
+        # Advertise the Host limit without changing how existing calls are rejected.
+        json_schema_extra={"maxItems": MAX_BATCH_FILES},
+        description="Absolute sandbox file paths to export and clean up",
     )
 
 
@@ -777,7 +781,7 @@ class AgentRunExternalTools:
         args_model=ExportBoxArgs,
     )
     async def export_box_files(self, args: ExportBoxArgs):
-        return await self.api.export_box_files(args.paths)
+        return await self.api.export_selected_box_files(args.paths)
 
     @agent_tool(
         name="langbot_reply_files",

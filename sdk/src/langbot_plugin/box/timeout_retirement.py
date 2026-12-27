@@ -18,7 +18,7 @@ class TimeoutRetirement:
     successor_generation: str | None = None
     backend_name: str | None = None
     sandbox_config_revision: int | None = None
-    e2b_config_fingerprint: str | None = None
+    connection_fingerprint: str | None = None
     durable_owner_fingerprint: str | None = None
 
 
@@ -41,7 +41,7 @@ class TimeoutRetirementRegistry:
         *,
         backend_name=None,
         sandbox_config_revision=None,
-        e2b_config_fingerprint: str | None = None,
+        connection_fingerprint: str | None = None,
         durable_owner_fingerprint: str | None = None,
     ):
         self.discard(session_id)
@@ -53,7 +53,7 @@ class TimeoutRetirementRegistry:
             time.monotonic() + self.ttl_sec,
             backend_name=backend_name,
             sandbox_config_revision=sandbox_config_revision,
-            e2b_config_fingerprint=e2b_config_fingerprint,
+            connection_fingerprint=connection_fingerprint,
             durable_owner_fingerprint=durable_owner_fingerprint,
         )
         if len(self._records) > self.max_records:

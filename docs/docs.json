@@ -1127,6 +1127,7 @@
                       "zh/deploy/langbot/one-click/fnos"
                     ]
                   },
+                  "zh/deploy/langbot/one-click/sealos",
                   "zh/deploy/langbot/kubernetes",
                   "zh/deploy/langbot/package",
                   "zh/deploy/langbot/manual",

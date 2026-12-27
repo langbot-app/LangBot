@@ -1,6 +1,7 @@
 import { BookOpen } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { AuthenticatedPluginIcon } from '@/components/AuthenticatedPluginIcon';
+import { useState } from 'react';
+import { useInstalledPluginIcon } from '@/app/infra/hooks/useInstalledPluginIcon';
 import { Badge } from '@/components/ui/badge';
 import {
   Item,
@@ -28,11 +29,14 @@ export function EngineIcon({
   className?: string;
 }) {
   const [author, name] = (pluginId ?? '').split('/');
-  if (author && name)
+  const url = useInstalledPluginIcon(author, name);
+  const [failed, setFailed] = useState<string>();
+  if (url && url !== failed)
     return (
-      <AuthenticatedPluginIcon
-        author={author}
-        name={name}
+      <img
+        src={url}
+        alt=""
+        onError={() => setFailed(url)}
         className={`${className} shrink-0 rounded object-cover`}
       />
     );

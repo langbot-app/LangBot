@@ -87,3 +87,50 @@ test('marketplace defaults to hot sorting and updates the same browser like on i
     { fingerprint, liked: false },
   ]);
 });
+
+test('marketplace never shows how many extensions exist', async ({ page }) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  let searches = 0;
+  await page.route('**/api/v1/marketplace/extensions/search', async (route) => {
+    searches += 1;
+    await route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          total: 9876,
+          extensions:
+            route.request().postDataJSON().page === 1
+              ? [
+                  {
+                    author: 'qa',
+                    name: 'only',
+                    label: { en_US: 'QA Only' },
+                    description: { en_US: 'Count test plugin' },
+                    latest_version: '1.0.0',
+                    type: 'plugin',
+                    status: 'live',
+                    tags: [],
+                    components: {},
+                    install_count: 5,
+                  },
+                ]
+              : [],
+        },
+      },
+    });
+  });
+
+  await page.goto('/home/add-extension');
+  await expect(page.getByText('QA Only')).toBeVisible();
+  const search = page.getByPlaceholder(
+    'Search extensions, capabilities, or use cases...',
+  );
+  await expect(search).toBeVisible();
+  await expect(page.locator('body')).not.toContainText('9876');
+
+  const before = searches;
+  await search.fill('qa');
+  await expect.poll(() => searches).toBeGreaterThan(before);
+  await expect(page.getByText('QA Only')).toBeVisible();
+  await expect(page.locator('body')).not.toContainText('9876');
+});

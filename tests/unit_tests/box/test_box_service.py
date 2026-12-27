@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from dataclasses import replace
 import asyncio
+import hashlib
 import os
 import pathlib
 from types import SimpleNamespace
@@ -37,7 +39,11 @@ from langbot_plugin.box.security import (
     BOX_PLACEMENT_GENERATION_HEADER,
     BOX_WORKSPACE_HEADER,
 )
+from langbot.pkg.box.binding import run_context
 from langbot.pkg.box.service import BoxService
+from langbot.pkg.box.transfers import BoxTransferCoordinator
+from langbot.pkg.box.runner import RunnerBoxService
+from langbot.pkg.agent.runner.input_media import read_component_bytes
 from langbot.pkg.entity.shared_sandbox import SharedSandbox
 
 from tests.utils.box import (
@@ -48,6 +54,7 @@ from tests.utils.box import (
     docker_box,
     make_app,
     make_query,
+    make_selected_file,
 )
 
 
@@ -1636,36 +1643,88 @@ def test_disconnect_callback_does_not_schedule_without_running_event_loop():
 
 class TestAttachmentHelpers:
     def test_sanitize_attachment_name_strips_traversal(self):
-        assert BoxService._sanitize_attachment_name('../../etc/passwd', 'fb') == 'passwd'
-        assert BoxService._sanitize_attachment_name('/a/b/c.png', 'fb') == 'c.png'
-        assert BoxService._sanitize_attachment_name('a b c.txt', 'fb') == 'a_b_c.txt'
-        assert BoxService._sanitize_attachment_name('', 'fallback.bin') == 'fallback.bin'
-        assert BoxService._sanitize_attachment_name('...', 'fb.bin') == 'fb.bin'
+        assert BoxTransferCoordinator.sanitize_attachment_name('../../etc/passwd', 'fb') == 'passwd'
+        assert BoxTransferCoordinator.sanitize_attachment_name('/a/b/c.png', 'fb') == 'c.png'
+        assert BoxTransferCoordinator.sanitize_attachment_name('a b c.txt', 'fb') == 'a_b_c.txt'
+        assert BoxTransferCoordinator.sanitize_attachment_name('', 'fallback.bin') == 'fallback.bin'
+        assert BoxTransferCoordinator.sanitize_attachment_name('...', 'fb.bin') == 'fb.bin'
         # weird unicode / shell chars dropped, but keeps a usable name
-        out = BoxService._sanitize_attachment_name('rm -rf $(x).png', 'fb')
+        out = BoxTransferCoordinator.sanitize_attachment_name('rm -rf $(x).png', 'fb')
         assert '/' not in out and '$' not in out and out.endswith('.png')
 
-    def test_classify_outbound_entries_by_extension(self):
-        entries = [
-            {'name': 'chart.png', 'b64': 'AAA'},
-            {'name': 'clip.mp3', 'b64': 'BBB'},
-            {'name': 'report.pdf', 'b64': 'CCC'},
-            {'name': 'sub/dir/photo.JPG', 'b64': 'DDD'},
-            {'name': 'noext', 'b64': 'EEE'},
-            {'name': 'empty.txt', 'b64': ''},  # valid zero-byte file
-        ]
-        out = BoxService._classify_outbound_entries(entries)
-        by_name = {a['name']: a for a in out}
-        assert by_name['chart.png']['type'] == 'Image'
-        assert by_name['chart.png']['base64'].startswith('data:image/png;base64,')
-        assert by_name['clip.mp3']['type'] == 'Voice'
-        assert by_name['clip.mp3']['base64'].startswith('data:audio/mp3;base64,')
-        assert by_name['report.pdf']['type'] == 'File'
-        assert by_name['report.pdf']['base64'] == 'CCC'  # raw b64, no data: prefix
-        # nested path collapses to basename, case-insensitive ext
-        assert by_name['photo.JPG']['type'] == 'Image'
-        assert by_name['noext']['type'] == 'File'
-        assert by_name['empty.txt']['base64'] == ''
+    @pytest.mark.parametrize(
+        'path,kind,mime',
+        [
+            ('chart.png', 'Image', 'image/png'),
+            ('clip.mp3', 'Voice', 'audio/mp3'),
+            ('report.pdf', 'File', 'application/pdf'),
+            ('sub/dir/photo.JPG', 'Image', 'image/jpeg'),
+            ('noext', 'File', 'application/octet-stream'),
+            ('empty.txt', 'File', 'text/plain'),
+        ],
+    )
+    def test_classify_verified_outbound_file(self, path, kind, mime):
+        content = b'' if path == 'empty.txt' else b'example'
+        item = make_selected_file(path, content)
+        assert item['type'] == kind and item['mime_type'] == mime
+        assert item['content'] is content and 'base64' not in item
+        assert item['name'] == path.rsplit('/', 1)[-1]
+        assert item['_outbox_path'] == '/workspace/' + path
+
+    def test_transfer_limits_fit_runtime_batch_contract(self):
+        from langbot_plugin.box.client import DeleteMatchingFiles, SnapshotFiles
+
+        limits = dict(
+            io_scope='run',
+            max_file_bytes=BoxService.ATTACHMENT_MAX_BYTES,
+            max_total_bytes=BoxService.ATTACHMENT_MAX_TOTAL_BYTES,
+        )
+        paths = [f'/workspace/outbox/run/{i}' for i in range(BoxService.ATTACHMENT_MAX_FILES)]
+        SnapshotFiles(paths=paths, snapshot_id='a' * 32, **limits)
+        DeleteMatchingFiles(digests=dict.fromkeys(paths, 'b' * 64), **limits)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize('cancel_during_cleanup', [False, True])
+    async def test_failed_upload_drains_cleanup_without_replacing_its_error(self, cancel_during_cleanup):
+        from langbot.pkg.box.binding import BoxRunGuard
+
+        logger = Mock()
+        box = BoxService(make_app(logger), client=Mock(spec=BoxRuntimeClient))
+        query = make_query()
+        box.require_workspace_sandbox = AsyncMock(return_value=_CONTEXT)
+        upload_error = OSError('original upload failure')
+        box.client.upload_file = AsyncMock(side_effect=upload_error)
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def fail_cleanup(*args, **kwargs):
+            started.set()
+            await release.wait()
+            raise RuntimeError('secondary cleanup failure')
+
+        box._execute_spec_payload_result = AsyncMock(side_effect=fail_cleanup)
+        transfer = asyncio.create_task(
+            box._transfers.write_input(
+                BoxRunGuard(query), '/workspace/inbox/query-42', 'a', b'a', hashlib.sha256(b'a').hexdigest()
+            )
+        )
+        try:
+            await asyncio.wait_for(started.wait(), timeout=5)
+            if cancel_during_cleanup:
+                for _ in range(2):
+                    transfer.cancel()
+                    await asyncio.sleep(0)
+                    assert not transfer.done()
+        finally:
+            release.set()
+        with pytest.raises(asyncio.CancelledError if cancel_during_cleanup else OSError) as error:
+            await asyncio.wait_for(transfer, timeout=5)
+        if not cancel_during_cleanup:
+            assert error.value is upload_error
+        box._execute_spec_payload_result.assert_awaited_once()
+        request = box._execute_spec_payload_result.await_args.kwargs['file_request']
+        assert request.digests == {'/workspace/inbox/query-42/a': hashlib.sha256(b'a').hexdigest()}
+        assert request.io_scope == run_context(query).binding.io_scope
+        logger.warning.assert_called_with('Failed to clean network incomplete attachment')
 
     @pytest.mark.asyncio
     async def test_component_to_bytes_from_data_uri(self):
@@ -1674,7 +1733,7 @@ class TestAttachmentHelpers:
         raw = b'hello-bytes'
         data_uri = 'data:text/plain;base64,' + base64.b64encode(raw).decode()
         component = SimpleNamespace(base64=data_uri, url=None, path=None)
-        result = await BoxService._component_to_bytes(component)
+        result = await read_component_bytes(component)
         assert result is not None
         data, mime = result
         assert data == raw
@@ -1683,18 +1742,17 @@ class TestAttachmentHelpers:
     @pytest.mark.asyncio
     async def test_component_to_bytes_returns_none_when_empty(self):
         component = SimpleNamespace(base64=None, url=None, path=None)
-        assert await BoxService._component_to_bytes(component) is None
+        assert await read_component_bytes(component) is None
 
     @pytest.mark.asyncio
-    async def test_component_to_bytes_rejects_oversized_base64(self, monkeypatch):
-        monkeypatch.setattr(BoxService, '_ATTACHMENT_MAX_BYTES', 4)
+    async def test_component_to_bytes_rejects_oversized_base64(self):
         component = SimpleNamespace(
             base64='data:application/octet-stream;base64,' + ('A' * 12),
             url=None,
             path=None,
         )
 
-        assert await BoxService._component_to_bytes(component) is None
+        assert await read_component_bytes(component, max_bytes=4) is None
 
 
 class TestInboundAttachmentNetworkTransfer:
@@ -1729,15 +1787,17 @@ class TestInboundAttachmentNetworkTransfer:
             ]
         )
 
-        descriptors = await service.materialize_inbound_attachments(query)
+        descriptors = (await RunnerBoxService(service).import_attachments(query, None))['items']
         assert len(descriptors) == 1
         d = descriptors[0]
         assert d['type'] == 'Image'
-        assert d['path'] == '/workspace/inbox/query-42/image_1.png'
+        scope = run_context(query).binding.input_scope('att-1')
+        assert d['path'] == f'/workspace/inbox/{scope}/image_1.png'
         assert d['size'] == len(img_bytes)
         assert len(uploaded) == 1
-        assert uploaded[0][1] == '/workspace/inbox/query-42/image_1.png'
+        assert uploaded[0][1] == d['path']
         assert uploaded[0][2] == img_bytes
+        run_context(query).release()
 
     @pytest.mark.asyncio
     async def test_materialize_inbound_noop_without_attachments(self):
@@ -1747,7 +1807,7 @@ class TestInboundAttachmentNetworkTransfer:
         query = make_query()
         query.message_chain = platform_message.MessageChain([platform_message.Plain(text='just text')])
         service.client.upload_file = AsyncMock()
-        assert await service.materialize_inbound_attachments(query) == []
+        assert await RunnerBoxService(service).import_attachments(query, None) == {'items': []}
         service.client.upload_file.assert_not_called()
 
     @pytest.mark.asyncio
@@ -1755,7 +1815,7 @@ class TestInboundAttachmentNetworkTransfer:
         service = BoxService(make_app(Mock()), client=Mock(spec=BoxRuntimeClient))
         service._available = False
         query = make_query()
-        assert await service.materialize_inbound_attachments(query) == []
+        assert await service.materialize_inbound_attachment(query, 'att-1', Mock()) is None
 
 
 @pytest.mark.asyncio
@@ -1908,23 +1968,22 @@ async def test_timeout_recovery_reacquires_fresh_generation_while_external_delet
     await service.initialize()
     try:
         box_info = await runner.acquire(_CONTEXT, {'reuse_key': 'timeout-recovery'})
-        query = make_query(1)
-        object.__setattr__(query, '_box_binding', None)
+        query = make_query(1, bound=False)
         await runner.bind(_CONTEXT, query, 'run-timeout', box_info['id'])
-        first_gen = query._box_binding.session_generation
+        first_gen = run_context(query).binding.session_generation
         assert first_gen
 
         timed_out = await service.execute_tool({'command': 'sleep 3', 'timeout_sec': 1}, query)
         assert timed_out['status'] == 'timed_out'
-        assert query._box_binding.timed_out_reset is True
-        assert query._box_binding.session_generation == first_gen
+        assert run_context(query).binding.timed_out_reset is True
+        assert run_context(query).binding.session_generation == first_gen
         # Runtime dropped the timed-out session; cleanup on the retired generation stays a safe no-op.
         assert runtime.get_sessions() == []
 
         recovered = await service.execute_tool({'command': 'echo RECOVERED'}, query)
         assert recovered['ok'] is True
-        assert query._box_binding.timed_out_reset is False
-        second_gen = query._box_binding.session_generation
+        assert run_context(query).binding.timed_out_reset is False
+        second_gen = run_context(query).binding.session_generation
         assert second_gen and second_gen != first_gen
 
         # External deletion without timeout must still be fenced by generation.
@@ -1991,12 +2050,11 @@ async def test_delayed_retirement_on_same_binding(tmp_path, after_recovery):
     runner = RunnerBoxService(service)
     await service.initialize()
     try:
-        sibling, query = make_query(1), make_query(2)
+        sibling, query = make_query(1, bound=False), make_query(2, bound=False)
         for current in (sibling, query):
             box = await runner.acquire(_CONTEXT, {'reuse_key': 'shared'})
-            object.__setattr__(current, '_box_binding', None)
             await runner.bind(_CONTEXT, current, str(current.query_id), box['id'])
-        binding = query._box_binding
+        binding = run_context(query).binding
         first = binding.session_generation
         assert (await service.execute_tool({'command': 'slow'}, sibling))['status'] == 'timed_out'
         starts = len(backend.start_calls)
@@ -2062,8 +2120,17 @@ async def test_workflow_cleanup_never_removes_an_unowned_session():
     with pytest.raises(BoxValidationError, match='another Workspace'):
         await service.release_workflow_sandbox('other', shared)
     client.get_session.assert_not_awaited()
-    client.get_session.return_value = {'session_generation': 'replacement'}
+    # Legacy peers cannot make this atomic. Leave it to the normal reaper.
     await service.release_workflow_sandbox(_CONTEXT, shared)
+    client.get_session.assert_not_awaited()
+    client.delete_session_generation.assert_not_awaited()
+    client.delete_session.assert_not_awaited()
+    client.capabilities = frozenset({'conditional_session_delete'})
+    client.delete_session_generation.side_effect = BoxSessionNotFoundError('replaced')
+    await service.release_workflow_sandbox(_CONTEXT, shared)
+    client.delete_session_generation.assert_awaited_once_with(
+        shared.receipt[0], 'original', action_context=_ACTION_CONTEXT
+    )
     client.delete_session.assert_not_awaited()
 
 
@@ -2080,14 +2147,18 @@ async def test_workflow_cleanup_finishes_before_propagating_cancellation():
         await resume.wait()
         return {'session_generation': 'original'}
 
-    client.get_session.side_effect = get_session
+    client.capabilities = frozenset({'conditional_session_delete'})
+    client.delete_session_generation.side_effect = get_session
     task = asyncio.create_task(service.release_workflow_sandbox(_CONTEXT, shared))
     await asyncio.wait_for(entered.wait(), timeout=5)
     task.cancel()
     resume.set()
     with pytest.raises(asyncio.CancelledError):
         await task
-    client.delete_session.assert_awaited_once_with(shared.receipt[0], action_context=_ACTION_CONTEXT)
+    client.delete_session_generation.assert_awaited_once_with(
+        shared.receipt[0], 'original', action_context=_ACTION_CONTEXT
+    )
+    client.delete_session.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -2116,9 +2187,9 @@ async def test_shared_runner_cannot_rebuild_empty_session_after_timeout():
     service = BoxService(make_app(Mock()), client=Mock())
     query = make_query()
     shared = SharedSandbox.for_workflow(_CONTEXT.workspace_uuid, 'run')
-    object.__setattr__(query, '_sandbox_scope', shared)
-    query._box_binding.timed_out_reset = True
-    query._box_binding.session_generation = 'expired'
+    run_context(query).shared = shared
+    run_context(query).binding.timed_out_reset = True
+    run_context(query).binding.handle = replace(run_context(query).binding.handle, generation='expired')
     with pytest.raises(BoxSessionNotFoundError, match='expired'):
         await service.execute_tool({'command': 'true'}, query)
     service.client.create_session.assert_not_called()
@@ -2129,8 +2200,8 @@ async def test_shared_runner_cannot_rebuild_empty_session_after_timeout():
 async def test_timeout_recovery_rejects_unrelated_generation():
     service = BoxService(make_app(Mock()), client=Mock())
     query = make_query()
-    binding = query._box_binding
-    binding.session_generation = 'unrelated'
+    binding = run_context(query).binding
+    binding.handle = replace(binding.handle, generation='unrelated')
     binding.recovered_generations.update({'g1': 'g2', 'g2': 'g1'})
     with pytest.raises(BoxValidationError, match='does not match'):
         await service._recover_timed_out_binding(query, binding, retired_generation='g1')
@@ -2141,23 +2212,23 @@ async def test_timeout_recovery_rejects_unrelated_generation():
 async def test_timeout_recovery_rechecks_waiting_caller(change):
     service = BoxService(make_app(Mock()), client=Mock())
     query = make_query()
-    binding = query._box_binding
-    binding.session_generation = 'g2'
+    binding = run_context(query).binding
+    binding.handle = replace(binding.handle, generation='g2')
     binding.recovered_generations['g1'] = 'g2'
     turn = SimpleNamespace(run_id=binding.run_id, closed=False)
-    object.__setattr__(query, '_agent_box_turn', turn)
+    run_context(query).agent_turn = turn
     async with binding.recovery_lock:
         pending = asyncio.create_task(service._recover_timed_out_binding(query, binding, retired_generation='g1'))
         await asyncio.sleep(0)
         assert not pending.done()
         if change == 'binding':
-            binding.closing = True
+            run_context(query).binding = None
         elif change == 'outputs':
-            binding.outputs.closed = True
+            run_context(query).outputs.closed = True
         elif change == 'turn':
             turn.closed = True
         elif change == 'generation':
-            binding.session_generation = 'unrelated'
+            binding.handle = replace(binding.handle, generation='unrelated')
         else:
             service.ap.workspace_service.get_execution_binding = AsyncMock(
                 side_effect=BoxValidationError('stale placement')
@@ -2451,3 +2522,20 @@ def test_runtime_ops_summary_aggregates_errors_without_tenant_data(monkeypatch: 
 
     connector.uses_websocket.return_value = False
     assert service.runtime_readiness_url() is None
+
+
+@pytest.mark.asyncio
+async def test_explicit_node_limit_remains_fixed_on_workspace_change():
+    app = make_app(Mock())
+    config = app.instance_config.data['box']
+    config.update(limits={'max_sessions': 8}, allow_workspace_capacity_expansion=False)
+    client = Mock(spec=BoxRuntimeClient)
+    client.init = AsyncMock()
+    box = BoxService(app, client=client)
+    box._available = True
+    await box._sync_runtime_max_sessions(128)
+    client.init.assert_not_awaited()
+    assert box.workspace_limit_caps()['max_sessions'] == 8
+    assert box.build_spec({'session_id': 'fixed', 'workspace_max_sessions': 99}).workspace_max_sessions == 8
+    config['workspace_limit_caps'] = {'max_sessions': 3}
+    assert box.workspace_limit_caps()['max_sessions'] == 3

@@ -6,7 +6,7 @@ import json
 import logging
 import time
 
-from components.shared_state import SerialState
+from components.shared_state import FenceStateUnavailableError, SerialState
 from .telemetry import LangRAGTelemetry, hash_text
 
 logger = logging.getLogger(__name__)
@@ -16,6 +16,14 @@ MAX_BYTES = 192 * 1024
 MAX_EVENTS = 100
 FLUSH_INTERVAL = 1.0
 SHARED_BATCH_SIZE = 16
+
+
+def _storage_not_dispatched(exc):
+    # The first storage read may be wrapped while loading persisted fences.
+    if isinstance(exc, FenceStateUnavailableError):
+        exc = exc.__cause__
+    data = getattr(exc, 'data', None)
+    return isinstance(data, dict) and data.get('error_code') == 'plugin_storage_host_disconnected'
 
 
 def _restore_search_stages(event):
@@ -115,6 +123,9 @@ class InstallationTelemetry:
             await self.plugin.set_plugin_storage(KEY, raw)
             return events
         except BaseException as exc:
+            if _storage_not_dispatched(exc):
+                # The Runtime rejected this write before it could reach Core.
+                raise
             # An interrupted (caller cancelled) or failed durable write leaves the
             # stored history unknown, so this diagnostic state fails closed from
             # here on. The marker stays in process: persisting it under the
@@ -147,8 +158,9 @@ class InstallationTelemetry:
             while binding in self._pending:
                 await asyncio.sleep(FLUSH_INTERVAL)
                 await self._flush(binding)
-        except Exception:
-            logger.warning('Could not flush LangRAG retrieval diagnostics', exc_info=True)
+        except Exception as exc:
+            if not _storage_not_dispatched(exc):
+                logger.warning('Could not flush LangRAG retrieval diagnostics', exc_info=True)
         finally:
             self._writer = None
 

@@ -542,12 +542,19 @@ const ptBR = {
     cancelled: 'Cancelado',
     ignored: 'Ignorado',
   },
+  survey: {
+    thanks: 'Obrigado pelo feedback!',
+    collapse: 'Minimizar pesquisa',
+    expand: 'Abrir pesquisa',
+    skip: 'Pular',
+    specify: 'Especifique sua resposta',
+    error: 'Não foi possível enviar. Tente novamente.',
+  },
   githubStarPrompt: {
-    title: 'O LangBot já processou {{total}} eventos para você',
+    title: '{{total}} eventos processados',
     description:
-      'Se o LangBot tem sido útil, uma estrela no GitHub ajuda mais pessoas a descobri-lo.',
-    later: 'Talvez mais tarde',
-    star: 'Dar uma estrela',
+      'Dê uma estrela ao LangBot no GitHub e ajude mais pessoas a encontrá-lo.',
+    star: 'GitHub Star',
     close: 'Fechar',
   },
   assistant: {
@@ -783,6 +790,18 @@ const ptBR = {
     close: 'Fechar',
     welcome:
       'Diga o que você quer criar. Posso inspecionar este espaço de trabalho e propor configurações para bots, Agentes, bases de conhecimento, Chats e muito mais, e aplicá-las após sua confirmação.',
+    externalAgent: {
+      title: 'Gerenciar o LangBot com outro agente',
+      hint: 'Cole este prompt em um agente com acesso a esta instância, como o Codex ou o Claude Code.',
+      intro:
+        'Conecte-se à minha instância existente do LangBot sem fazer uma nova implantação. Leia a chave da variável de ambiente LANGBOT_API_KEY. Não peça nem exiba a chave no chat.',
+      mcp: 'Prefira MCP (Streamable HTTP) em {{mcpEndpoint}}. Envie a chave no cabeçalho X-API-Key e verifique a conexão com get_system_info.',
+      cli: 'Se não houver suporte a MCP, verifique a identidade pela CLI:',
+      confirm:
+        'Se faltar a chave ou a conexão falhar, explique como configurar o acesso. Confirme o espaço de trabalho e as permissões. Pergunte o que quero fazer e aguarde minha confirmação antes de alterar algo.',
+      copy: 'Copiar prompt',
+      copied: 'Copiado',
+    },
     discover: 'Quais modelos, bases de conhecimento e Chats estão disponíveis?',
     build:
       'Ajude-me a criar um aplicativo de perguntas e respostas com base de conhecimento.',
@@ -3437,6 +3456,7 @@ const ptBR = {
     getPluginListError: 'Falha ao obter a lista de plugins:',
     noPluginInstalled: 'Nenhum plugin instalado',
     noExtensionInstalled: 'Nenhuma extensão instalada',
+    allFormatsShort: 'Todos',
     searchInstalled: 'Pesquisar extensões instaladas',
     noMatchingExtensions: 'Nenhuma extensão corresponde a "{{query}}"',
     loadingExtensions: 'Carregando extensões...',
@@ -3908,17 +3928,12 @@ const ptBR = {
     runnerUsageAll: 'Todos',
     runnerUsageAgent: 'Agente / Chat',
     runnerUsageEvent: 'Processador de plugin',
-    searchPlaceholder: 'Pesquisar plugins...',
-    searchPlaceholderCount:
-      'Pesquise entre {{count}} extensões, recursos ou casos de uso...',
-    searchResults: '{{count}} extensões encontradas',
-    totalPlugins: 'Total de {{count}} extensões',
+    searchPlaceholder: 'Pesquisar extensões, recursos ou casos de uso...',
     noPlugins: 'Nenhum plugin disponível',
     noResults: 'Nenhum plugin relevante encontrado',
     loadingMore: 'Carregando mais...',
     loading: 'Carregando...',
-    allLoaded: 'Todos os plugins exibidos',
-    allLoadedCount: 'Todas as {{count}} extensões exibidas',
+    allLoaded: 'Todas as extensões exibidas',
     install: 'Instalar',
     installCard: 'Instalar {{name}}',
     installedCard: '{{name}} instalado',
@@ -4343,6 +4358,7 @@ const ptBR = {
       connectionError: 'Erro de conexão WebSocket',
       connectionFailed: 'Falha na conexão WebSocket',
       notConnected: 'WebSocket não conectado. Tente novamente mais tarde',
+      voiceUploadFailed: 'Falha ao enviar o áudio',
       imageUploadFailed: 'Falha ao enviar a imagem',
       reply: 'Responder',
       replyTo: 'Responder a',
@@ -4492,14 +4508,34 @@ const ptBR = {
       name: 'Nome',
       status: 'Status',
       noResults: 'Nenhum documento',
-      dragAndDrop: 'Solte um arquivo aqui ou clique para escolher',
+      dragAndDrop: 'Arraste arquivos ou clique para selecionar',
       uploading: 'Enviando...',
-      supportedFormats: 'PDF, DOCX, TXT, Markdown, HTML, ZIP · Até 10 MB',
+      supportedFormats: '{{formats}} · Até 10 MB por arquivo',
       uploadSuccess: '{{name}} enviado',
       uploadError: 'Falha no envio. Tente novamente.',
+      langragUnavailable: 'O LangRAG está indisponível',
+      langragRecovery:
+        'Verifique se o plugin LangRAG está instalado e ativado neste espaço de trabalho e atualize a página.',
+      checkFailed: 'Falha ao verificar o arquivo',
+      transferFailed: 'Falha ao enviar o arquivo',
+      importFailed:
+        'Não foi possível adicionar o documento à base de conhecimento',
+      networkError: 'Verifique a conexão de rede e tente novamente.',
+      reportError:
+        'Se o problema persistir, envie o ID da solicitação ao administrador para que ele verifique os logs do servidor.',
+      errorCode: 'Código de erro',
+      requestId: 'ID da solicitação',
       checkingFile: 'Verificando formato do arquivo…',
-      singleFileOnly:
-        'Envie um arquivo por vez ou use um ZIP para vários arquivos.',
+      addFiles: 'Adicionar arquivos',
+      removeFile: 'Remover {{name}}',
+      submitted: 'Enviado',
+      batchSubmitted: 'Enviados {{count}}',
+      parserSettings: 'Opções de análise',
+      batchParser: 'Analisador para todos',
+      mixedParsers: 'Vários analisadores',
+      noCommonParser:
+        'Nenhum analisador aceita todos estes arquivos. Escolha um para cada arquivo.',
+      batchProgress: 'Enviados {{done}} de {{total}}',
       emptyFile: 'Este arquivo está vazio. Escolha um arquivo com conteúdo.',
       convertDoc:
         'Salve o arquivo DOC como DOCX antes de enviar ou instale um parser que suporte DOC.',
@@ -4536,6 +4572,18 @@ const ptBR = {
     knowledgeEngine: 'Mecanismo de conhecimento',
     knowledgeEngineRequired: 'O mecanismo de conhecimento é obrigatório',
     selectKnowledgeEngine: 'Selecionar mecanismo de conhecimento',
+    installedParsers: 'Analisadores instalados',
+    marketplaceParsers: 'Analisadores no mercado',
+    noInstalledParsers: 'Nenhum analisador disponível. Instale um abaixo.',
+    noMarketplaceParsers: 'Não há outros analisadores disponíveis.',
+    parserInstallFailed: 'Falha ao instalar o analisador. Tente novamente.',
+    parserNotReady:
+      'O plugin foi instalado, mas o analisador ainda não está pronto.',
+    parserMismatch: 'O novo analisador não aceita {{name}}.',
+    engineUnavailable:
+      'O mecanismo de conhecimento {{engine}} está indisponível',
+    engineRecovery:
+      'Instale ou ative o plugin neste espaço e atualize a página. Até lá, não será possível enviar ou editar documentos nem pesquisar.',
     installedEngines: 'Mecanismos de conhecimento instalados',
     noInstalledEngines:
       'Nenhum plugin de mecanismo de conhecimento instalado ainda.',
@@ -5528,7 +5576,36 @@ const ptBR = {
     boxSessionCreated: 'Criada',
     boxSessionLastUsed: 'Último uso',
   },
+  supportLangBot: {
+    moreSupport: 'Outras formas de apoiar',
+    about: 'Sobre o LangBot',
+    changelog: 'Novidades',
+    title: 'Apoie o LangBot',
+    description:
+      'Obrigado por usar o LangBot. Escolha como quer apoiar o projeto.',
+    sponsor: 'Patrocine o LangBot',
+    sponsorHint:
+      'Seu apoio nos dá mais tempo para corrigir erros, melhorar a documentação e desenvolver novos recursos.',
+    afdian: 'Afdian',
+    follow: 'Siga a gente',
+    douyin: 'Douyin',
+    bilibili: 'Bilibili',
+    star: 'Dê uma estrela no GitHub',
+    creditsHint: 'Compre créditos para usar modelos de IA no LangBot.',
+    buy: 'Comprar créditos',
+    share: 'Indique o LangBot nas redes sociais',
+    post: 'Quer um assistente de IA no seu grupo? Experimente o LangBot. Ele é de código aberto, funciona com Discord e Slack e pode rodar no seu servidor.',
+    copy: 'Copiar texto',
+    copied: 'Copiado',
+    copyFailed:
+      'Não foi possível copiar. Selecione o texto acima e copie manualmente.',
+  },
   settingsDialog: {
+    modelsAndServices: 'Modelos e serviços',
+    operations: 'Operações',
+    selfHosted: 'Auto-hospedado',
+    defaultTimezone: 'UTC por padrão',
+    details: 'Detalhes',
     title: 'Configurações',
     nav: {
       services: 'Serviços',

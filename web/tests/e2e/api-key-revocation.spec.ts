@@ -44,6 +44,53 @@ async function installKeyMocks(
   );
 }
 
+test('MCP creates a key without leaving the tab and refreshes the API key list', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const keys: ReturnType<typeof apiKey>[] = [];
+  await installKeyMocks(page, keys);
+  const secret = 'mock-mcp-key';
+  await page.route('**/api/v1/apikeys', async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    const key = apiKey(1, route.request().postDataJSON().name, 'active');
+    keys.push(key);
+    await route.fulfill({
+      json: {
+        code: 0,
+        data: { key: { ...key, secret_available: true, key: secret } },
+      },
+    });
+  });
+  await page.goto('/home/bots?action=showApiIntegrationSettings');
+  const mcp = page.getByRole('tab', { name: 'MCP' });
+  await mcp.click();
+  await page.getByRole('button', { name: 'Create API Key' }).click();
+  const form = page.getByRole('dialog', { name: 'Create API Key' });
+  await form.getByPlaceholder('Name', { exact: true }).fill('MCP client');
+  await form.getByRole('button', { name: 'Create', exact: true }).click();
+  const result = page.getByRole('dialog', {
+    name: 'API key created successfully',
+  });
+  await expect(result.getByRole('textbox')).toHaveValue(secret);
+  await result.getByRole('button', { name: 'Copy' }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    secret,
+  );
+  await page.keyboard.press('Escape');
+  await expect(mcp).toHaveAttribute('aria-selected', 'true');
+  await page.getByRole('tab', { name: 'API Keys' }).click();
+  await expect(page.getByRole('cell', { name: 'MCP client' })).toBeVisible();
+  await page.getByRole('tab', { name: 'Webhooks' }).click();
+  await expect(
+    page.getByRole('button', { name: 'Create Webhook' }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Create API Key' }),
+  ).toHaveCount(0);
+});
+
 test('API key list hides revoked records while keeping active keys after reload', async ({
   page,
 }) => {

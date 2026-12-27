@@ -63,7 +63,11 @@ export default function AgentRunTimeline({
                 : 'Completed';
         return (
           <li
-            key={step.kind === 'tool' ? step.id : `message-${index}`}
+            key={
+              step.kind === 'tool'
+                ? `tool-${index}-${step.id}`
+                : `message-${index}`
+            }
             className="relative flex min-w-0 gap-3 pb-5 last:pb-0"
           >
             {index < steps.length - 1 && (

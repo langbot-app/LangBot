@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import hmac
 import json
 import logging
@@ -23,18 +24,12 @@ from ..runtime.bounded_executor import (
     run_blocking_with_backpressure,
 )
 from ..workspace import workspace_namespace
-from . import e2b_recovery, opensandbox_managed
-from .admission_queue import platform_units
+from .provider_registry import profile_for
 from .e2b_recovery import E2BCreateBusy, E2BCreateRejected, E2BCreateUnconfirmed
 from .errors import BoxError
 from .facts import BoundedCounter
 from .security import BOX_CONTROL_TOKEN_ENV
 
-# Receipts must remain recoverable after the active backend changes.
-_RECOVERY = {
-    "e2b": e2b_recovery.owned_ids,
-    "opensandbox": opensandbox_managed.owned_ids,
-}
 _CREATE_GRACE_SEC = 300
 
 
@@ -110,18 +105,37 @@ class ManagedSandboxRecovery:
                 "CREATE TABLE IF NOT EXISTS sessions "
                 "(owner TEXT PRIMARY KEY, scope TEXT NOT NULL, receipt BLOB NOT NULL)"
             )
+            # Older Box versions unpack the exact _Receipt shape and use a
+            # positional INSERT. Keep both contracts intact across rollback.
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS reservations_v1 "
+                "(owner TEXT PRIMARY KEY, evidence BLOB NOT NULL)"
+            )
             yield db
 
-    def _save(self, receipt: _Receipt) -> None:
+    def _save(self, receipt: _Receipt, units: int | None = None) -> None:
         with self._journal() as db:
             fields = asdict(receipt)
             if receipt.provider == "e2b":
                 # Preserve the original wire format for older E2B workers.
                 fields.pop("provider")
-            data = self._cipher().encrypt(json.dumps(fields).encode())
+            cipher = self._cipher()
+            data = cipher.encrypt(json.dumps(fields).encode())
             db.execute(
                 "INSERT OR REPLACE INTO sessions VALUES (?, ?, ?)",
                 (receipt.owner, receipt.scope, data),
+            )
+            if units is None:
+                db.execute(
+                    "DELETE FROM reservations_v1 WHERE owner=?", (receipt.owner,)
+                )
+                return
+            # Bind the charge to this exact encrypted receipt. An older worker
+            # may rewrite a session without updating the side table.
+            proof = {"receipt": hashlib.sha256(data).hexdigest(), "units": units}
+            db.execute(
+                "INSERT OR REPLACE INTO reservations_v1 VALUES (?, ?)",
+                (receipt.owner, cipher.encrypt(json.dumps(proof).encode())),
             )
 
     def _owners(self) -> dict[str, str]:
@@ -135,7 +149,10 @@ class ManagedSandboxRecovery:
             row = db.execute(
                 "SELECT receipt FROM sessions WHERE owner = ?", (owner,)
             ).fetchone()
-        receipt = _Receipt(**json.loads(self._cipher().decrypt(row[0])))
+        return self._decode_receipt(self._cipher(), owner, scope, row[0])
+
+    def _decode_receipt(self, cipher, owner: str, scope: str, data: bytes) -> _Receipt:
+        receipt = _Receipt(**json.loads(cipher.decrypt(data)))
         if (receipt.runtime, receipt.owner, receipt.scope) != (
             self.root.name,
             owner,
@@ -147,6 +164,45 @@ class ManagedSandboxRecovery:
     def _forget(self, owner: str) -> None:
         with self._journal() as db:
             db.execute("DELETE FROM sessions WHERE owner = ?", (owner,))
+            db.execute("DELETE FROM reservations_v1 WHERE owner = ?", (owner,))
+
+    def _restore_reservations(self) -> tuple[dict[str, str], dict[str, int]]:
+        # Startup holds the identity lock. No other writer can acquire a slot
+        # while the two snapshots are read on the blocking worker.
+        owners = self._owners()
+        known: dict[str, int] = {}
+        if not self.db.exists():
+            return owners, known
+        with self._journal() as db:
+            db.execute(
+                "DELETE FROM reservations_v1 WHERE owner NOT IN (SELECT owner FROM sessions)"
+            )
+            rows = db.execute(
+                "SELECT s.owner, s.scope, s.receipt, r.evidence "
+                "FROM sessions s JOIN reservations_v1 r ON r.owner=s.owner"
+            )
+            for owner, scope, data, evidence in rows:
+                try:
+                    cipher = self._cipher()
+                    receipt = self._decode_receipt(cipher, owner, scope, data)
+                    proof = json.loads(cipher.decrypt(evidence))
+                    units = proof["units"]
+                    if (
+                        owners.get(owner) != scope
+                        or profile_for(receipt.provider).recovery is None
+                        or proof["receipt"] != hashlib.sha256(data).hexdigest()
+                        or type(units) is not int
+                        or units < 0
+                        or (units > 0)
+                        != profile_for(receipt.provider).lifecycle.retains_units
+                    ):
+                        raise BoxError("Unverified managed sandbox reservation")
+                    known[owner] = units
+                except Exception:
+                    # Missing, rotated or mismatched evidence never lowers the
+                    # reservation. Cleanup still uses the original receipt.
+                    self.event_counts.add("recovery.invalid_reservation")
+        return owners, known
 
     @property
     def pending_count(self) -> int:
@@ -154,18 +210,40 @@ class ManagedSandboxRecovery:
 
     @property
     def pending_opensandbox_units(self) -> int | None:
-        # Restored receipts predate resource accounting. Do not guess their size
-        # or allow a new allocation to consume their memory during recovery.
+        return self.pending_units
+
+    @property
+    def pending_units(self) -> int | None:
+        # A single unverified reservation means that the free capacity is unknown.
         if len(self._pending_units) != self.pending_count:
             return None
         return sum(self._pending_units.values())
+
+    def pending_units_for(self, workspace: tuple[str, str]) -> int | None:
+        scope = workspace_namespace(*workspace)
+        total = 0
+        for owner, pending_scope in self._pending.items():
+            if scope == pending_scope:
+                if owner not in self._pending_units:
+                    return None
+                total += self._pending_units[owner]
+        return total
 
     def workspace_slots(self, workspace: tuple[str, str]) -> int:
         return self._slots[workspace_namespace(*workspace)] if self._pending else 0
 
     async def restore(self) -> None:
-        self._pending = await run_blocking_with_backpressure(self._owners)
-        self._pending_units.clear()
+        self._pending, self._pending_units = await run_blocking_with_backpressure(
+            self._restore_reservations
+        )
+        if self.pending_count:
+            self.event_counts.add(
+                "recovery.known_reservations", len(self._pending_units)
+            )
+            self.event_counts.add(
+                "recovery.unknown_reservations",
+                self.pending_count - len(self._pending_units),
+            )
         self._slots = Counter(self._pending.values())
         self.retry()
 
@@ -180,7 +258,8 @@ class ManagedSandboxRecovery:
             connection=backend.recovery_connection(),
             provider=backend.name,
         )
-        await run_blocking_with_backpressure(self._save, receipt)
+        units = backend.managed_lifecycle.reserved_units(spec)
+        await run_blocking_with_backpressure(self._save, receipt, units)
         if prepare_files is not None:
             try:
                 spec._managed_mount = await run_blocking_with_backpressure(
@@ -192,7 +271,7 @@ class ManagedSandboxRecovery:
         try:
             info = await backend.start_managed_session(spec, receipt.owner)
             receipt.sandbox = info.backend_session_id
-            await run_blocking_with_backpressure(self._save, receipt)
+            await run_blocking_with_backpressure(self._save, receipt, units)
         except E2BCreateRejected as exc:
             await self.forget(receipt.owner)
             if isinstance(exc, E2BCreateBusy):
@@ -200,9 +279,7 @@ class ManagedSandboxRecovery:
             raise BoxError(str(exc)) from None
         except BaseException as exc:
             self._pending[receipt.owner] = receipt.scope
-            self._pending_units[receipt.owner] = (
-                platform_units(spec) if backend.name == "opensandbox" else 0
-            )
+            self._pending_units[receipt.owner] = units
             self._slots[receipt.scope] += 1
             self.retry()
             if isinstance(exc, E2BCreateUnconfirmed):
@@ -280,7 +357,7 @@ class ManagedSandboxRecovery:
 
     @staticmethod
     async def _owned_ids(record: _Receipt, *, remove: bool = False) -> set[str]:
-        resolve = _RECOVERY.get(record.provider)
+        resolve = profile_for(record.provider).recovery
         if resolve is None:
             raise BoxError("Unsupported sandbox recovery provider")
         return await resolve(record, remove=remove)
@@ -294,5 +371,7 @@ class ManagedSandboxRecovery:
             if len(matches) != 1:
                 raise BoxError("Ambiguous sandbox creation receipt")
             record.sandbox = matches.pop()
-            await run_blocking_cleanup(self._save, record)
+            await run_blocking_cleanup(
+                self._save, record, self._pending_units.get(record.owner)
+            )
         return not await self._owned_ids(record, remove=True)

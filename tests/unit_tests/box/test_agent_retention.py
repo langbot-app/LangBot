@@ -43,8 +43,8 @@ async def provisioned(artifact_store):
         require_workspace_sandbox=AsyncMock(return_value=ctx),
         get_status=AsyncMock(return_value={'features': ['agent_workspace_turn']}),
         resolve_workspace_selection=AsyncMock(return_value={'backend': 'docker'}),
-        _action_context=lambda context: context,
-        _workspace_backend_payload=lambda data, selection: data,
+        action_context=lambda context: context,
+        workspace_backend_payload=lambda data, selection: data,
         build_spec=lambda data: SimpleNamespace(**data),
         assistant=SimpleNamespace(_quota=AsyncMock(return_value=64)),
     )

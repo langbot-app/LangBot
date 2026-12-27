@@ -396,11 +396,8 @@ class LongTermMemoryEngine(KnowledgeEngine):
                 document_id=doc_id, status=DocumentStatus.FAILED, error_message=str(exc),
             )
 
-        # batch embed and upsert
-        total_stored = 0
-        batch_texts: list[str] = []
-        batch_ids: list[str] = []
-        batch_metas: list[dict[str, Any]] = []
+        # Prepare the entire input before the first embedding or vector write.
+        prepared: list[dict[str, Any]] = []
         imported_by_user: dict[str, int] = {}
 
         for mem, provenance in zip(memories, provenances):
@@ -434,9 +431,7 @@ class LongTermMemoryEngine(KnowledgeEngine):
             if not provenance["source_ref"]:
                 provenance["source_ref"] = f"document:{doc_id}"
             mid = uuid_mod.uuid4().hex[:12]
-            batch_texts.append(content)
-            batch_ids.append(mid)
-            batch_metas.append({
+            prepared.append({
                 **provenance,
                 "episode_id": mid,
                 "content": content,
@@ -449,18 +444,14 @@ class LongTermMemoryEngine(KnowledgeEngine):
                 "status": status,
             })
 
-            if len(batch_texts) >= EMBEDDING_BATCH_SIZE:
-                total_stored += await self._embed_and_upsert(
-                    collection_id, embedding_model_uuid,
-                    batch_texts, batch_ids, batch_metas,
-                )
-                batch_texts, batch_ids, batch_metas = [], [], []
-
-        # flush remaining
-        if batch_texts:
+        total_stored = 0
+        for start in range(0, len(prepared), EMBEDDING_BATCH_SIZE):
+            batch = prepared[start : start + EMBEDDING_BATCH_SIZE]
             total_stored += await self._embed_and_upsert(
                 collection_id, embedding_model_uuid,
-                batch_texts, batch_ids, batch_metas,
+                [meta["content"] for meta in batch],
+                [meta["episode_id"] for meta in batch],
+                batch,
             )
 
         logger.info("Ingestion complete: %d memories stored", total_stored)

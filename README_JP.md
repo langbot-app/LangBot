@@ -1,14 +1,16 @@
-<p align="center">
-<a href="https://langbot.app">
-<img width="130" src="res/logo-blue.png" alt="LangBot"/>
-</a>
+<h1 align="center"><img width="36" align="absmiddle" src="res/logo-blue.png" alt=""/> LangBot</h1>
 
 <div align="center">
 
-<a href="https://trendshift.io/repositories/15848?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-15848" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/15848" alt="langbot-app%2FLangBot | Trendshift" width="250" height="55"/></a>
+<p><strong>AI が、チャットの中で働く</strong></p>
 
-<h3>AI が、チャットの中で働く</h3>
-<h4>LINE、Slack、Discord、Telegram、WeChat などのチャットアプリに AI アシスタントを導入して、コミュニティの対応、チームの細かな仕事、お客様からの質問への回答を任せられます。オープンソースで、自分でホストすることも、オンラインですぐに使うこともできます。</h4>
+<p>LINE、Slack、Discord、Telegram、WeChat などのチャットアプリに AI アシスタントを導入して、コミュニティの対応、チームの細かな仕事、お客様からの質問への回答を任せられます。オープンソースで、自分でホストすることも、オンラインですぐに使うこともできます。</p>
+
+<a href="https://langbot.app">ホーム</a> ｜
+<a href="https://langbot.app/docs/ja/insight/guide">ドキュメント</a> ｜
+<a href="https://cloud.langbot.app?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=signup&amp;utm_content=readme_jp_cloud">オンラインで使う</a> ｜
+<a href="https://space.langbot.app/market?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=signup&amp;utm_content=readme_jp_market">拡張マーケット</a> ｜
+<a href="https://langbot.app/ja/roadmap">ロードマップ</a>
 
 [English](README.md) / [简体中文](README_CN.md) / [繁體中文](README_TW.md) / 日本語 / [Español](README_ES.md) / [Français](README_FR.md) / [한국어](README_KO.md) / [Русский](README_RU.md) / [Tiếng Việt](README_VI.md) / [Türkçe](README_TR.md) / [Português](README_PT.md) / [हिन्दी](README_HI.md) / [العربية](README_AR.md)
 
@@ -18,15 +20,9 @@
 [![GitHub release (latest by date)](https://img.shields.io/github/v/release/langbot-app/LangBot)](https://github.com/langbot-app/LangBot/releases/latest)
 [![GitHub stars](https://img.shields.io/github/stars/langbot-app/LangBot?style=social)](https://github.com/langbot-app/LangBot/stargazers)
 
-<a href="https://langbot.app">ホーム</a> ｜
-<a href="https://langbot.app/docs/ja/insight/guide">ドキュメント</a> ｜
-<a href="https://cloud.langbot.app?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=signup&amp;utm_content=readme_jp_cloud">オンラインで使う</a> ｜
-<a href="https://space.langbot.app/market?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=signup&amp;utm_content=readme_jp_market">拡張マーケット</a> ｜
-<a href="https://langbot.app/ja/roadmap">ロードマップ</a>
+<a href="https://trendshift.io/repositories/15848?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-15848" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/15848" alt="langbot-app%2FLangBot | Trendshift" width="250" height="55"/></a>
 
 </div>
-
-</p>
 
 ---
 
@@ -93,7 +89,7 @@ HTML レンダリングサービスも起動するには、`--profile all` を�
 
 ### その他のデプロイ方法
 
-[![Deploy on Zeabur](https://zeabur.com/button.svg)](https://zeabur.com/ja-JP/templates/ZKTBDH)
+[![Deploy on Sealos](https://cdn.jsdelivr.net/gh/labring-actions/templates@main/Deploy-on-Sealos.svg)](https://sealos.io/products/app-store/langbot)
 [![Deploy on Railway](https://railway.com/button.svg)](https://railway.app/template/yRrAyL?referralCode=vogKPF)
 
 ほかの方法はドキュメントを参照してください： [Docker](https://langbot.app/docs/ja/deploy/langbot/docker) · [手動デプロイ](https://langbot.app/docs/ja/deploy/langbot/manual) · [宝塔パネル](https://langbot.app/docs/ja/deploy/langbot/one-click/bt) · [Kubernetes](https://langbot.app/docs/ja/deploy/langbot/kubernetes) · [fnOS](https://langbot.app/docs/ja/deploy/langbot/one-click/fnos)
@@ -201,3 +197,12 @@ LangBot に協力してくれたすべての[コントリビューター](https:
 </a>
 
 [ドキュメントのソース](https://github.com/langbot-app/LangBot/tree/master/docs) · [langbot-docs archive](https://github.com/langbot-app/langbot-docs)
+
+---
+
+## スポンサー
+
+LangBot がお役に立ちましたら、ぜひプロジェクトへのご支援をご検討ください。いただいたご支援は、継続的な開発とメンテナンスに役立てられます：
+
+- [GitHub Sponsors](https://github.com/sponsors/langbot-app)
+- [Afdian (爱发电)](https://ifdian.net/a/langbot)

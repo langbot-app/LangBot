@@ -980,3 +980,63 @@ def test_mcp_workspace_helpers_share_pinned_limit_revision_and_session_id(mcp_mo
         ap,
     )
     assert changed._build_box_session_id() != first
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('receipts', [False, True])
+async def test_stdio_reconnect_and_cleanup_keep_authoritative_session_receipt(mcp_module, monkeypatch, receipts):
+    mcp_stdio = sys.modules['langbot.pkg.provider.tools.loaders.mcp_stdio']
+
+    @asynccontextmanager
+    async def transport(_url):
+        yield ('read', 'write')
+
+    @asynccontextmanager
+    async def client(*_streams):
+        yield SimpleNamespace(initialize=AsyncMock())
+
+    monkeypatch.setattr(mcp_stdio, 'ClientSession', client)
+    monkeypatch.setattr(mcp_stdio, 'websocket_client', transport)
+    ap = _make_ap()
+    box = ap.box_service
+    box.available = True
+    box.supports_managed_process_generation = True
+    box.supports_managed_process_receipt = receipts
+    box.create_session = AsyncMock(
+        return_value={'session_id': 'resolved', 'session_generation': 'g1', 'backend_name': 'docker'}
+    )
+    box.get_managed_process = AsyncMock(
+        side_effect=[
+            {'status': 'exited', 'process_generation': 'p0'},
+            {'status': 'running', 'process_generation': 'p1'},
+        ]
+    )
+    box.start_managed_process = AsyncMock(return_value={'process_generation': 'p1'})
+    box.stop_managed_process = AsyncMock()
+    session = _make_session(mcp_module, {'uuid': 'mcp', 'mode': 'stdio', 'command': 'python'}, ap)
+    await session._cleanup_box_stdio_session()
+    box.stop_managed_process.assert_not_awaited()
+    try:
+        await session._init_box_stdio_server()
+        await session._init_box_stdio_server()
+        assert box.start_managed_process.await_count == 1
+        assert box.get_managed_process_websocket_connection.await_count == 2
+        await session._cleanup_box_stdio_session()
+        assert box.stop_managed_process.await_count == 1
+        for method in (
+            box.get_managed_process,
+            box.start_managed_process,
+            box.get_managed_process_websocket_connection,
+            box.stop_managed_process,
+        ):
+            for call in method.await_args_list:
+                assert call.args[1] == 'resolved'
+                expected = {'expected_session_generation': 'g1'}
+                if receipts:
+                    if method is box.start_managed_process:
+                        expected['require_process_absent'] = True
+                    elif method is not box.get_managed_process:
+                        expected['expected_process_generation'] = 'p1'
+                assert call.kwargs == expected
+    finally:
+        await session.exit_stack.aclose()

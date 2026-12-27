@@ -534,12 +534,18 @@ const jaJP = {
     cancelled: 'キャンセル済み',
     ignored: '無視',
   },
+  survey: {
+    thanks: 'ご回答ありがとうございます！',
+    collapse: 'アンケートを折りたたむ',
+    expand: 'アンケートを開く',
+    skip: 'スキップ',
+    specify: '具体的に入力してください',
+    error: '送信できませんでした。もう一度お試しください。',
+  },
   githubStarPrompt: {
-    title: 'LangBot はこれまでに {{total}} 件のイベントを処理しました',
-    description:
-      'LangBot がお役に立っているなら、GitHub で Star を付けていただくと、より多くの人に届きます。',
-    later: '後で',
-    star: 'Star',
+    title: '{{total}} 件のイベントを処理',
+    description: 'GitHub でスターを付けて LangBot を応援しませんか？',
+    star: 'GitHub Star',
     close: '閉じる',
   },
   assistant: {
@@ -769,6 +775,18 @@ const jaJP = {
     close: '閉じる',
     welcome:
       '作りたいアプリを教えてください。現在のワークスペースを確認し、ボット、Agent、ナレッジベース、チャットなどの設定を提案し、承認後に適用します。',
+    externalAgent: {
+      title: '他のエージェントから LangBot を操作',
+      hint: 'このインスタンスに接続できる Codex や Claude Code などにプロンプトを貼り付けます。',
+      intro:
+        '既存の LangBot に接続してください。再デプロイは不要です。環境変数 LANGBOT_API_KEY からキーを読み取り、チャットでキーを求めたり表示したりしないでください。',
+      mcp: 'まず MCP（Streamable HTTP）で {{mcpEndpoint}} に接続し、X-API-Key ヘッダーにキーを設定して get_system_info で接続を確認してください。',
+      cli: 'MCP に未対応の場合は CLI で認証を確認してください。',
+      confirm:
+        '接続できない場合やキーがない場合は、設定方法を教えてください。接続後にワークスペースと権限を確認し、私の希望を聞いて、承認を得てから変更してください。',
+      copy: 'プロンプトをコピー',
+      copied: 'コピーしました',
+    },
     discover: '利用できるモデル、ナレッジベース、チャットは？',
     build: 'ナレッジベースを使う質問応答アプリを作りたい。',
     toolResult: '操作結果',
@@ -3381,6 +3399,7 @@ const jaJP = {
     getPluginListError: 'プラグインリストの取得に失敗しました：',
     noPluginInstalled: 'プラグインがインストールされていません',
     noExtensionInstalled: '拡張機能がインストールされていません',
+    allFormatsShort: 'すべて',
     searchInstalled: 'インストール済み拡張機能を検索',
     noMatchingExtensions: '「{{query}}」に一致する拡張機能はありません',
     loadingExtensions: '拡張機能を読み込み中...',
@@ -3850,17 +3869,12 @@ const jaJP = {
     runnerUsageAll: 'すべて',
     runnerUsageAgent: 'Agent / チャット',
     runnerUsageEvent: 'プラグインプロセッサー',
-    searchPlaceholder: 'プラグインを検索...',
-    searchPlaceholderCount:
-      '{{count}} 個の拡張機能・機能・ユースケースを検索...',
-    searchResults: '{{count}} 個の拡張機能が見つかりました',
-    totalPlugins: '合計 {{count}} 個の拡張機能',
+    searchPlaceholder: '拡張機能・機能・ユースケースを検索...',
     noPlugins: '利用可能なプラグインがありません',
     noResults: '関連するプラグインが見つかりません',
     loadingMore: 'さらに読み込み中...',
     loading: '読み込み中...',
-    allLoaded: 'すべてのプラグインが表示されました',
-    allLoadedCount: '{{count}} 個の拡張機能をすべて表示しました',
+    allLoaded: 'すべての拡張機能を表示しました',
     install: 'インストール',
     installCard: '{{name}} をインストール',
     installedCard: '{{name}} はインストール済み',
@@ -4283,6 +4297,7 @@ const jaJP = {
       connectionFailed: 'WebSocket接続に失敗しました',
       notConnected:
         'WebSocketに接続されていません。しばらくしてからやり直してください',
+      voiceUploadFailed: '音声のアップロードに失敗しました',
       imageUploadFailed: '画像のアップロードに失敗しました',
       reply: '返信',
       replyTo: '返信先',
@@ -4426,14 +4441,33 @@ const jaJP = {
       name: '名前',
       status: 'ステータス',
       noResults: 'ドキュメントがありません',
-      dragAndDrop: 'ファイルをドロップするか、クリックして選択',
+      dragAndDrop: 'ファイルをドロップするか、クリックして複数選択',
       uploading: 'アップロード中...',
-      supportedFormats: 'PDF、DOCX、TXT、Markdown、HTML、ZIP ・ 最大 10 MB',
+      supportedFormats: '{{formats}} · 1 ファイル最大 10 MB',
       uploadSuccess: '{{name}} をアップロードしました',
       uploadError: 'アップロードに失敗しました。もう一度お試しください。',
+      langragUnavailable: 'LangRAG を利用できません',
+      langragRecovery:
+        'このワークスペースに LangRAG プラグインがインストールされ、有効になっているか確認し、ページを再読み込みしてください。',
+      checkFailed: 'ファイルの確認に失敗しました',
+      transferFailed: 'ファイルのアップロードに失敗しました',
+      importFailed: 'ナレッジベースに文書を追加できませんでした',
+      networkError: 'ネットワーク接続を確認して、もう一度お試しください。',
+      reportError:
+        '再試行しても失敗する場合は、管理者にリクエスト ID を伝え、サーバーログの確認を依頼してください。',
+      errorCode: 'エラーコード',
+      requestId: 'リクエスト ID',
       checkingFile: 'ファイル形式を確認中…',
-      singleFileOnly:
-        '一度にアップロードできるのは1ファイルです。複数の場合は ZIP にまとめてください。',
+      addFiles: 'ファイルを追加',
+      removeFile: '{{name}} を外す',
+      submitted: '送信済み',
+      batchSubmitted: '{{count}} 件を送信しました',
+      parserSettings: '解析設定',
+      batchParser: '全ファイルのパーサー',
+      mixedParsers: '個別に設定済み',
+      noCommonParser:
+        'すべてのファイルに対応するパーサーがありません。ファイルごとに選択してください。',
+      batchProgress: '{{done}} / {{total}} 件送信済み',
       emptyFile: 'ファイルが空です。内容のあるファイルを選択してください。',
       convertDoc:
         'DOC ファイルを DOCX 形式で保存してからアップロードするか、DOC 対応のパーサーをインストールしてください。',
@@ -4470,6 +4504,19 @@ const jaJP = {
     knowledgeEngine: 'ナレッジエンジン',
     knowledgeEngineRequired: 'ナレッジエンジンは必須です',
     selectKnowledgeEngine: 'ナレッジエンジンを選択',
+    installedParsers: 'インストール済みのパーサー',
+    marketplaceParsers: 'マーケットのパーサー',
+    noInstalledParsers:
+      '利用可能なパーサーがありません。以下からインストールしてください。',
+    noMarketplaceParsers: '他のパーサーはありません。',
+    parserInstallFailed:
+      'パーサーをインストールできませんでした。再試行してください。',
+    parserNotReady:
+      'プラグインはインストール済みですが、パーサーはまだ利用できません。',
+    parserMismatch: '新しいパーサーは {{name}} に対応していません。',
+    engineUnavailable: 'ナレッジエンジン {{engine}} を利用できません',
+    engineRecovery:
+      'このワークスペースでプラグインをインストールまたは有効化し、更新してください。それまではアップロード、文書の編集、検索ができません。',
     installedEngines: 'インストール済みのナレッジエンジン',
     noInstalledEngines:
       'ナレッジエンジンプラグインはまだインストールされていません。',
@@ -5444,7 +5491,36 @@ const jaJP = {
     boxSessionCreated: '作成日時',
     boxSessionLastUsed: '最終使用',
   },
+  supportLangBot: {
+    moreSupport: 'ほかの支援方法',
+    about: 'LangBot について',
+    changelog: '変更履歴',
+    title: 'LangBot を応援',
+    description:
+      'LangBot をご利用いただきありがとうございます。お好きな方法で応援してください。',
+    sponsor: '開発を支援する',
+    sponsorHint:
+      'ご支援のおかげで、不具合の修正やドキュメントの改善、新機能の開発により多くの時間を使えます。',
+    afdian: 'Afdian',
+    follow: '公式アカウントをフォロー',
+    douyin: 'Douyin',
+    bilibili: 'Bilibili',
+    star: 'リポジトリにスターを付ける',
+    creditsHint: 'クレジットを購入して LangBot で AI モデルを利用できます。',
+    buy: 'クレジット購入',
+    share: 'SNS で紹介する',
+    post: 'グループチャットに AI アシスタントを加えるなら、オープンソースの LangBot。Discord や Slack に対応し、セルフホストもできます。',
+    copy: '投稿文をコピー',
+    copied: 'コピーしました',
+    copyFailed:
+      'コピーできませんでした。上の文章を選択してコピーしてください。',
+  },
   settingsDialog: {
+    modelsAndServices: 'モデルとサービス',
+    operations: '運用管理',
+    selfHosted: 'セルフホスト',
+    defaultTimezone: '既定は UTC',
+    details: '詳細',
     title: '設定',
     nav: {
       services: 'サービス',

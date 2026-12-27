@@ -477,6 +477,23 @@ Claude Code と Codex の Runner は `claude` / `codex` コマンドラインを
 - プラグインを実行する環境に CLI をインストールしてログインするか、Runner の詳細設定で `command` にコマンドの絶対パスを指定します。
 - そこにインストールできない場合は、Runner の実行場所を SSH または daemon モードに変え、CLI をインストール済みのマシンに接続します。
 
+### Runner に API キーが設定されていません（api-key is required）
+
+**エラー**
+
+```text
+Agent runner plugin:langbot-team/DifyAgent/default execution failed: api-key is required
+```
+
+**原因**
+
+チャットで Dify、Coze、Langflow などの外部プラットフォームの Runner を選んでいますが、Runner 設定の API キー（API Key）が空です。エラーに含まれるプラグイン名（`DifyAgent`、`CozeAgent` など）が、使用中の Runner です。
+
+**解決方法**
+
+- チャットの AI 設定を開き、API キーを入力して保存します。キーは各プラットフォームで取得します。Dify の場合はアプリの「API アクセス」ページです。詳しくは [Dify](/ja/usage/pipelines/dify)、[Coze](/ja/usage/pipelines/coze)、[Langflow](/ja/usage/pipelines/langflow) を参照してください。
+- 外部プラットフォームに接続しない場合は、Runner を組み込み Agent に変更し、利用できるモデルを選びます。
+
 ### Dify: All connection attempts failed / Access token is invalid
 
 **エラー**

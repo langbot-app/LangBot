@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+from unittest.mock import AsyncMock
 
 import pytest
 
 from main import LongTermMemoryPlugin
 from components.knowledge_engine.memory_engine import LongTermMemoryEngine
+from langbot_plugin.api.entities.builtin.rag.enums import DocumentStatus
 from langbot_plugin.api.entities.builtin.rag.models import IngestionContext
 from store.memory_store import MemoryStore
 
@@ -159,6 +161,63 @@ async def test_engine_document_delete_cannot_race_a_status_update():
         release.set()
         await asyncio.gather(update, deletion)
     assert plugin.records == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("entrypoint", ["document", "scoped"])
+async def test_invalid_import_timestamp_has_no_side_effects_before_retry(entrypoint):
+    plugin = VectorStorageFixture()
+    store = plugin.memory_store = MemoryStore(plugin)
+    prior = {"id": "existing", "metadata": {"content": "Prior fact", "user_key": "file-scope"}}
+    plugin.records[prior["id"]] = prior
+    await store.append_audit_entry("file-scope", "remember", "episode", "existing", "stored")
+    prior_audit = await store.list_audit_entries("file-scope")
+    plugin.invoke_embedding = AsyncMock(wraps=plugin.invoke_embedding)
+    engine = LongTermMemoryEngine()
+    engine.plugin = plugin
+    episodes = [{"content": f"memory {i}", "user_key": "file-scope"} for i in range(33)]
+    episodes[-1]["timestamp"] = "invalid"
+
+    async def file_stream(_path):
+        return json.dumps(episodes).encode()
+
+    plugin.get_knowledge_file_stream = file_stream
+    if entrypoint == "document":
+        result = await engine.ingest(engine_context())
+        assert result.status == DocumentStatus.FAILED
+        assert "invalid timestamp" in result.error_message
+    else:
+        with pytest.raises(ValueError, match="invalid timestamp"):
+            await store.import_episodes_for_user("kb-1", "embedding-1", "caller-scope", episodes)
+    assert plugin.records == {"existing": prior}
+    plugin.invoke_embedding.assert_not_awaited()
+    assert await store.list_audit_entries("file-scope") == prior_audit
+
+    episodes[-1]["timestamp"] = "2026-02-05T09:00:00+01:00"
+    if entrypoint == "document":
+        # Empty document rows have never required a storage timestamp.
+        episodes_with_empty = [*episodes, {"content": "", "timestamp": "invalid"}]
+        plugin.get_knowledge_file_stream = AsyncMock(return_value=json.dumps(episodes_with_empty).encode())
+        result = await engine.ingest(engine_context())
+        assert result.status == DocumentStatus.COMPLETED
+        assert result.chunks_created == len(episodes)
+        assert [len(call.args[1]) for call in plugin.invoke_embedding.await_args_list] == [32, 1]
+        audit, count = await store.list_audit_entries("file-scope")
+        assert count == 2
+        assert audit[1:] == prior_audit[0]
+        assert audit[0]["metadata"]["count"] == len(episodes)
+        scope = "file-scope"
+    else:
+        imported = await store.import_episodes_for_user("kb-1", "embedding-1", "caller-scope", episodes)
+        assert len(imported) == len(episodes)
+        assert [len(call.args[1]) for call in plugin.invoke_embedding.await_args_list] == [1] * len(episodes)
+        scope = "caller-scope"
+    assert plugin.records["existing"] == prior
+    metas = [item["metadata"] for key, item in plugin.records.items() if key != "existing"]
+    assert len(metas) == len(episodes)
+    assert {meta["user_key"] for meta in metas} == {scope}
+    assert {meta["content"] for meta in metas} == {episode["content"] for episode in episodes}
+    assert next(meta["timestamp"] for meta in metas if meta["content"] == "memory 32") == "2026-02-05T08:00:00Z"
 
 
 @pytest.mark.asyncio

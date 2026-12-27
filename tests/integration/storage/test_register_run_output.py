@@ -14,9 +14,10 @@ from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction as Ac
 
 from langbot.pkg.agent.runner import output_files
 from langbot.pkg.agent.runner.session_registry import AgentRunSessionRegistry
-from langbot.pkg.box.runner import exported_message
+from langbot.pkg.box.binding import run_context
+from langbot.pkg.agent.runner.output_files import exported_message
 from langbot.pkg.entity.persistence.agent_run import AgentRun
-from langbot.pkg.plugin import agent_run_support, box_actions
+from langbot.pkg.plugin import agent_run_support, box_actions, input_attachment_actions
 from tests.integration.storage.test_artifact_run_outputs import _end_run, _output_rows, _start_run
 from tests.integration.storage.test_artifacts import artifact_replicas, persistence_case, replicas  # noqa: F401
 
@@ -50,18 +51,25 @@ async def invoke_output(artifact_replicas, monkeypatch):
             return add
 
     box_actions.register(Handler())
+    input_attachment_actions.register(Handler())
 
-    async def start(*, granted=True):
+    async def start(*, granted=True, with_inputs=False):
         context = await _start_run(case)
         run_id = context.trigger_principal.run_id
         query = SimpleNamespace(_execution_context=case.a.context)
+        grants = {
+            'run_outputs': granted,
+            'box': False,
+            'input_attachments': with_inputs,
+            'input_attachment_chunks': with_inputs,
+        }
         await registry.register(
             run_id=run_id,
             runner_id='plugin:test/runner/default',
             query_id=None,
             plugin_identity='test/runner',
             resources=AgentResources().model_dump(mode='json'),
-            available_apis={'run_outputs': granted, 'box': False},
+            available_apis=grants,
             execution_query=query,
             workspace_id=case.context.workspace_uuid,
         )
@@ -72,7 +80,12 @@ async def invoke_output(artifact_replicas, monkeypatch):
                 data.update(filename='output.txt', mime_type='text/plain', content_base64='YWJj', upload_id='one')
             return await actions[action]({**data, **overrides})
 
-        return SimpleNamespace(query=query, invoke=invoke, context=context)
+        async def call_action(action, data, timeout, **options):
+            response = await actions[action]({**data, 'caller_plugin_identity': 'test/runner'})
+            assert response.code == 0, response.message
+            return response.data
+
+        return SimpleNamespace(query=query, invoke=invoke, context=context, grants=grants, call_action=call_action)
 
     return case, start
 
@@ -146,10 +159,10 @@ async def test_upload_limits_and_run_finalization(invoke_output, monkeypatch):
     monkeypatch.setattr(case.a.app.artifact_service, 'create_run_output', delayed)
     incoming = asyncio.create_task(late.invoke())
     await asyncio.wait_for(written.wait(), 5)
-    late.query._run_files_closing = True
+    run_context(late.query).close()
     resume.set()
     assert (await incoming).code != 0
-    assert not late.query._run_outputs.exported
+    assert not run_context(late.query).outputs.exported
     assert (await late.invoke()).code != 0
 
 
@@ -179,7 +192,10 @@ async def test_cancelled_upload_response_can_retry_without_duplicate_asset(invok
     assert [row['id'] for row in rows] == [recovered.data['file']['artifact_id']]
 
 
-@pytest.mark.parametrize('delivery', ['pipeline', 'explicit', 'adapter_lookup', 'source_lookup', 'reply_policy'])
+@pytest.mark.parametrize(
+    'delivery',
+    ['pipeline', 'explicit', 'adapter_lookup', 'source_lookup', 'reply_policy', 'delivery_reuse', 'sent_reuse'],
+)
 async def test_persisted_cancellation_fences_buffered_output_before_delivery(invoke_output, monkeypatch, delivery):
     from unittest.mock import AsyncMock, Mock
     from langbot.pkg.plugin import handler as handler_module
@@ -206,6 +222,13 @@ async def test_persisted_cancellation_fences_buffered_output_before_delivery(inv
     adapter = SimpleNamespace(
         get_supported_apis=lambda: ['send_message'], send_message=AsyncMock(), reply_message=AsyncMock()
     )
+    if delivery == 'sent_reuse':
+
+        async def delayed_response(*args, **kwargs):
+            await hold()
+            return {'ok': True}
+
+        adapter.send_message.side_effect = delayed_response
     if delivery == 'source_lookup':
         adapter.get_supported_apis = lambda: ['get_message', 'reply_message']
 
@@ -255,7 +278,7 @@ async def test_persisted_cancellation_fences_buffered_output_before_delivery(inv
             )
 
         async def get_bot(*args):
-            if delivery == 'adapter_lookup':
+            if delivery in {'adapter_lookup', 'delivery_reuse'}:
                 await hold()
             return SimpleNamespace(adapter=adapter)
 
@@ -277,6 +300,26 @@ async def test_persisted_cancellation_fences_buffered_output_before_delivery(inv
         )
     try:
         await asyncio.wait_for(ready.wait(), 5)
+        if delivery in {'delivery_reuse', 'sent_reuse'}:
+            other = await start()
+            assert (await other.invoke()).code == 0
+            previous = run_context(run.query)
+            original_outputs = previous.outputs
+            previous.release()
+            run.query._box_run = run_context(other.query)
+            resume.set()
+            if delivery == 'sent_reuse':
+                assert (await asyncio.wait_for(outgoing, 5)).code == 0
+                adapter.send_message.assert_awaited_once()
+                assert original_outputs.submitted == {file_id}
+            else:
+                with pytest.raises(BoxValidationError):
+                    await asyncio.wait_for(outgoing, 5)
+                adapter.send_message.assert_not_awaited()
+                assert not original_outputs.submitted
+            adapter.reply_message.assert_not_awaited()
+            assert not run_context(other.query).outputs.submitted
+            return
         async with case.a.app.persistence_mgr.tenant_uow(run.context.workspace_uuid) as uow:
             await uow.execute(
                 sa.update(AgentRun)
@@ -288,7 +331,198 @@ async def test_persisted_cancellation_fences_buffered_output_before_delivery(inv
             await asyncio.wait_for(outgoing, 5)
         adapter.send_message.assert_not_awaited()
         adapter.reply_message.assert_not_awaited()
-        assert file_id not in run.query._run_outputs.submitted
+        assert file_id not in run_context(run.query).outputs.submitted
     finally:
         resume.set()
         await asyncio.gather(outgoing, return_exceptions=True)
+
+
+@pytest.fixture
+async def box_output(invoke_output):
+    from unittest.mock import AsyncMock
+
+    from langbot.pkg.box.runner import RunnerBoxService
+    from tests.utils.box import bind_run, make_binding, make_selected_file
+
+    case, start = invoke_output
+    run = await start()
+    run_id = run.context.trigger_principal.run_id
+    state = run_context(run.query)
+    bind_run(state, make_binding(run_id, 'box', {}, run_id))
+
+    first, second = make_selected_file('output.txt', b'abc'), make_selected_file('report.txt', b'report')
+    paths = [first['_outbox_path'], second['_outbox_path']]
+    box = SimpleNamespace(
+        ap=case.a.app,
+        ATTACHMENT_MAX_FILES=20,
+        ATTACHMENT_MAX_TOTAL_BYTES=50 * 1024 * 1024,
+        collect_selected_files=AsyncMock(return_value=[first, second]),
+        clear_selected_files=AsyncMock(side_effect=OSError('unavailable')),
+    )
+    return case, run, box, paths, RunnerBoxService(box)
+
+
+async def test_cancelled_box_write_rolls_back_before_commit(box_output, monkeypatch):
+    case, run, box, paths, api = box_output
+    service = case.a.app.artifact_service
+    create = service.create_run_output
+    written, resume = asyncio.Event(), asyncio.Event()
+
+    async def delayed(*args):
+        metadata = await create(*args)
+        written.set()
+        await resume.wait()
+        return metadata
+
+    monkeypatch.setattr(service, 'create_run_output', delayed)
+    export = asyncio.create_task(api.export_files(run.query, paths))
+    try:
+        await asyncio.wait_for(written.wait(), timeout=5)
+        export.cancel()
+    finally:
+        resume.set()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(export, timeout=5)
+    box.clear_selected_files.assert_not_awaited()
+    assert not run_context(run.query).outputs.receipts
+    assert not await _output_rows(case, run.context)
+
+
+async def test_cancelled_box_registration_reuses_committed_batch(box_output, monkeypatch):
+    """Cancelling a response after COMMIT must not lose receipts or consume the source."""
+    from langbot.pkg.persistence.tenant_uow import TenantScopedAsyncSession
+
+    case, run, box, paths, api = box_output
+    committed, resume = asyncio.Event(), asyncio.Event()
+    close = TenantScopedAsyncSession._close_owned_session
+
+    async def delay_close(session, capability):
+        await close(session, capability)
+        if not committed.is_set():
+            committed.set()
+            await resume.wait()
+
+    monkeypatch.setattr(TenantScopedAsyncSession, '_close_owned_session', delay_close)
+    export = asyncio.create_task(api.export_files(run.query, paths))
+    try:
+        await asyncio.wait_for(committed.wait(), timeout=5)
+        before = await _output_rows(case, run.context)
+        assert len(before) == len(paths)
+        export.cancel()
+    finally:
+        resume.set()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(export, timeout=5)
+    box.clear_selected_files.assert_not_awaited()
+    receipts = dict(run_context(run.query).outputs.receipts)
+    retry = await api.export_files(run.query, paths)
+    box.clear_selected_files.assert_awaited_once()
+    assert {row['id'] for row in await _output_rows(case, run.context)} == {row['id'] for row in before}
+    assert set(retry['selected_ids']) == set(receipts.values())
+
+
+async def test_batch_retry_preserves_selected_order_and_rechecks_lease(box_output):
+    """Exercise both sources on one real ledger and store."""
+    case, run, box, paths, api = box_output
+    state = run_context(run.query)
+    first, second = box.collect_selected_files.return_value
+    box.collect_selected_files.return_value = [first, {**second, 'digest': '0' * 64}]
+    with pytest.raises(BoxValidationError, match='does not match'):
+        await api.export_files(run.query, paths)
+    assert not await _output_rows(case, run.context)
+    assert not state.outputs.receipts and not state.outputs.exported
+    box.clear_selected_files.assert_not_awaited()
+
+    box.collect_selected_files.return_value = [first, second]
+    accepted = await api.export_files(run.query, paths)
+    assert accepted['warning'] and len(accepted['selected_ids']) == 2
+    box.collect_selected_files.return_value = [second, first]
+    retry = await api.export_files(run.query, paths[::-1])
+    assert retry['selected_ids'] == accepted['selected_ids'][::-1]
+    # A local path and an upload ID identify distinct deliveries, even with identical bytes.
+    uploaded = (await run.invoke()).data['file']
+    assert uploaded['id'] not in accepted['selected_ids']
+    chain = await exported_message(case.a.app, run.query, accepted['selected_ids'], consume=True)
+    assert [base64.b64decode(item.base64) for item in chain] == [b'abc', b'report']
+    again = await api.export_files(run.query, paths[::-1])
+    assert not again['selected_ids'] and again['items'] == [uploaded]
+    assert len(await _output_rows(case, run.context)) == 3
+    await _end_run(case, run.context)
+    from langbot.pkg.storage.artifacts import ArtifactError
+
+    with pytest.raises(ArtifactError, match='active run lease'):
+        await api.export_files(run.query, paths[::-1])
+    assert box.clear_selected_files.await_count == 3
+
+
+async def test_boxless_reconciliation_job_uses_existing_input_and_output_apis(invoke_output):
+    # Only the job trigger and the transport are local stand-ins. Exercise real
+    # SDK codecs, registered actions, run grants, persistence and release.
+    from langbot_plugin.api.entities.builtin.platform.message import File, MessageChain
+    from langbot_plugin.api.entities.builtin.runner.input import AgentInput, InputAttachment
+    from langbot_plugin.api.proxies.runner import RunnerAPIProxy
+
+    class SalesFeed:
+        def __init__(self):
+            self.requests = []
+
+        async def open_file_stream(self, key):
+            self.requests.append(key)
+            yield b'12'
+            yield b'\n30\n'
+
+    async def reconcile(api, sales, target):
+        # An independent consumer knows only the SDK and the selected refs.
+        first = await api.read_input_attachment_chunk(sales, 0, 2)
+        rows = await api.read_input_attachment(sales)
+        assert rows.data.startswith(first.data) and first.data == b'12'
+        expected = await api.read_input_attachment(target)
+        delta = sum(map(int, rows.data.splitlines())) - int(expected.data)
+        return await api.register_run_output(
+            'delta.txt', str(delta).encode(), mime_type='text/plain', upload_id='delta'
+        )
+
+    case, start = invoke_output
+    service = case.a.app.artifact_service
+    target = await service.create(case.context, 'target.txt', b'40', 'text/plain')
+    job = await start(with_inputs=True)
+    run_id = job.context.trigger_principal.run_id
+    query = job.query
+    query.adapter = SalesFeed()
+    query.message_chain = MessageChain([File(id='sales', name='sales.txt'), File(id='unused', name='private.txt')])
+    query._input_artifact_ids = frozenset([target['id']])
+    query._input_artifact_context = case.context
+    request = AgentInput(
+        attachments=[
+            InputAttachment(type='file', ref='att-1', name='sales.txt'),
+            InputAttachment(type='file', ref=target['id'], name='target.txt'),
+        ]
+    )
+    state = run_context(query)
+    state.inputs.prepare(query, request)
+    assert await state.inputs.bind(case.a.app, query, job.context)
+    ctx = SimpleNamespace(
+        run_id=run_id,
+        context={'available_apis': job.grants},
+        resources=AgentResources(),
+        runtime=SimpleNamespace(deadline_at=None),
+    )
+    api = RunnerAPIProxy(ctx, job)
+    try:
+        assert not query.adapter.requests
+        file = await reconcile(api, *(item.ref for item in request.attachments))
+        assert file.name == 'delta.txt' and query.adapter.requests == ['sales']
+        assert state.binding is None and len(await _output_rows(case, job.context)) == 1
+        result = await exported_message(case.a.app, query, [file.id], consume=True)
+        assert base64.b64decode(result[0].base64, validate=True) == b'2'
+        assert (await job.invoke(Action.COMMIT_RUN_FILES, file_ids=[file.id])).code != 0
+    finally:
+        state.close()
+        await state.inputs.drained.wait()
+        await service.release_run_inputs(job.context)
+        await service.expire_run_outputs(job.context)
+        await _end_run(case, job.context)
+        state.release()
+    with pytest.raises(FileNotFoundError):
+        await service.read_bound_run_inputs(job.context, [target['id']], max_bytes=100)
+    assert query.adapter.requests == ['sales']

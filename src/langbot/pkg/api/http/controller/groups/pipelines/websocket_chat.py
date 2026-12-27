@@ -204,7 +204,11 @@ class WebSocketChatRouterGroup(group.RouterGroup):
     @staticmethod
     def _dialog_session(context: RequestContext, session_id: str | None) -> str | None:
         # Keep authenticated dialogs outside the public widget's UUID namespace.
-        return f'debug-{context.account_uuid}-{session_id}' if session_id else None
+        # Group conversation IDs repeat this value in both the group and the
+        # sender, so it must stay short: PostgreSQL stores them as VARCHAR(255).
+        if not session_id:
+            return None
+        return f'debug-{uuid.uuid5(uuid.NAMESPACE_OID, f"{context.account_uuid}:{session_id}")}'
 
     async def _get_scoped_adapter(self, request_context: RequestContext, pipeline_uuid: str):
         pipeline = await run_in_workspace_uow(
@@ -445,8 +449,11 @@ class WebSocketChatRouterGroup(group.RouterGroup):
                         except Exception:
                             await connection.send_queue.put({'type': 'error', 'message': t('Unauthorized')})
                             break
-                        async with dashboard_document_uploads(self.ap, request_context, data.get('message', [])):
-                            await websocket_adapter.handle_websocket_message(connection, data)
+                        async with dashboard_document_uploads(
+                            self.ap, request_context, data.get('message', [])
+                        ) as documents:
+                            options = {'document_uploads': documents} if documents is not None else {}
+                            await websocket_adapter.handle_websocket_message(connection, data, **options)
                     elif message_type == 'disconnect':
                         break
                     else:

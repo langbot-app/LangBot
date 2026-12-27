@@ -16,6 +16,8 @@ from langbot_plugin.api.entities.builtin.runner.page_results import (
     HistorySearchResult,
 )
 from langbot_plugin.api.entities.builtin.runner.input import (
+    MAX_INPUT_BATCH_BYTES,
+    valid_input_batch,
     InputAttachmentChunk,
     InputAttachmentData,
 )
@@ -24,6 +26,47 @@ from langbot_plugin.api.entities.builtin.runner.steering import (
     SteeringPullResult,
 )
 from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
+
+
+def _malformed_input(field: str) -> AgentAPIException:
+    action = PluginToRuntimeAction.READ_INPUT_ATTACHMENT.value
+    return AgentAPIException(
+        AgentAPIError(
+            code="host.malformed_response",
+            message=f"{action} returned an invalid {field}",
+            details={"action": action, "field": field},
+        )
+    )
+
+
+def _decode_input(
+    item: dict, ref: str, *, remaining: int | None = None
+) -> InputAttachmentData:
+    if not isinstance(item, dict):
+        raise _malformed_input("item")
+    content = item.get("content")
+    size = item.get("size")
+    if remaining is not None:
+        # Older single reads can omit metadata. Batches must identify every
+        # element and fit the raw byte budget before we allocate decoded data.
+        if item.get("ref") != ref:
+            raise _malformed_input("ref")
+        if type(size) is not int or not 0 <= size <= remaining:
+            raise _malformed_input("size")
+        if not isinstance(content, str) or len(content) != 4 * ((size + 2) // 3):
+            raise _malformed_input("content")
+    try:
+        data = base64.b64decode(content, validate=True)
+        if remaining is not None and len(data) != size:
+            raise _malformed_input("size")
+        return InputAttachmentData(
+            ref=str(item.get("ref") or ref),
+            name=item.get("name"),
+            mime_type=item.get("mime_type"),
+            data=data,
+        )
+    except (TypeError, ValueError) as exc:
+        raise _malformed_input("content") from exc
 
 
 class RunnerContextAPIMixin:
@@ -260,29 +303,37 @@ class RunnerContextAPIMixin:
             {"run_id": self.run_id, "ref": ref},
             timeout,
         )
-        content = self._expect_key(
-            resp, "content", PluginToRuntimeAction.READ_INPUT_ATTACHMENT
+        return _decode_input(resp, ref)
+
+    async def read_input_attachments(
+        self, refs: list[str]
+    ) -> list[InputAttachmentData]:
+        """Read one explicit selection in order, up to 20 distinct refs and 4 MiB.
+
+        Check input_attachment_batches before sending. A failed batch must not
+        be replayed as individual reads because the Host may have charged it.
+        """
+        self._require_context_api("input_attachments")
+        self._require_context_api("input_attachment_batches")
+        if not valid_input_batch(refs):
+            raise ValueError("Expected 1 to 20 distinct attachment refs")
+        expected = tuple(refs)
+        response = await self._api.plugin_runtime_handler.call_action(
+            PluginToRuntimeAction.READ_INPUT_ATTACHMENT,
+            {"run_id": self.run_id, "refs": list(expected)},
+            self._bounded_timeout(default=120.0),
+            cancel_peer_on_cancel=True,
         )
-        try:
-            data = base64.b64decode(content, validate=True)
-        except (TypeError, ValueError) as exc:
-            raise AgentAPIException(
-                AgentAPIError(
-                    code="host.malformed_response",
-                    message=f"{PluginToRuntimeAction.READ_INPUT_ATTACHMENT.value} response content is not base64",
-                    retryable=False,
-                    details={
-                        "action": PluginToRuntimeAction.READ_INPUT_ATTACHMENT.value,
-                        "field": "content",
-                    },
-                )
-            ) from exc
-        return InputAttachmentData(
-            ref=str(resp.get("ref") or ref),
-            name=resp.get("name"),
-            mime_type=resp.get("mime_type"),
-            data=data,
-        )
+        items = response.get("items") if isinstance(response, dict) else None
+        if not isinstance(items, list) or len(items) != len(expected):
+            raise _malformed_input("items")
+        remaining = MAX_INPUT_BATCH_BYTES
+        result = []
+        for ref, item in zip(expected, items):
+            attachment = _decode_input(item, ref, remaining=remaining)
+            remaining -= attachment.size
+            result.append(attachment)
+        return result
 
     async def read_input_attachment_chunk(
         self, ref: str, offset: int = 0, length: int = 4 * 1024 * 1024
@@ -322,14 +373,7 @@ class RunnerContextAPIMixin:
             ):
                 raise ValueError("inconsistent chunk")
         except (KeyError, TypeError, ValueError) as exc:
-            raise AgentAPIException(
-                AgentAPIError(
-                    code="host.malformed_response",
-                    message=f"{action.value} returned an invalid chunk",
-                    retryable=False,
-                    details={"action": action.value},
-                )
-            ) from exc
+            raise _malformed_input("chunk") from exc
         return chunk
 
     async def read_input_attachment_content(

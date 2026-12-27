@@ -4,7 +4,7 @@ import asyncio
 import datetime
 import uuid
 import typing
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from typing import TypeVar
 
 import sqlalchemy
@@ -125,8 +125,8 @@ class WorkspaceService:
 
         return await self._run(operation, session=session)
 
-    async def get_singleton_with_membership(
-        self, account_uuid: str, *, session: AsyncSession
+    async def get_workspace_with_membership(
+        self, account_uuid: str, workspace_uuid: str | None, *, session: AsyncSession
     ) -> tuple[Workspace, WorkspaceMembership | None]:
         # Keep every local workspace visible to the singleton check, even for nonmembers.
         statement = (
@@ -139,11 +139,22 @@ class WorkspaceService:
                     WorkspaceMembership.status == MembershipStatus.ACTIVE.value,
                 ),
             )
-            .where(Workspace.instance_uuid == self.instance_uuid, Workspace.source == WorkspaceSource.LOCAL.value)
+            .where(Workspace.instance_uuid == self.instance_uuid)
         )
-        rows = (await session.execute(statement)).all()
-        workspace = self._require_singleton([row[0] for row in rows])
-        return workspace, rows[0][1]
+        if workspace_uuid is None:
+            rows = (await session.execute(statement.where(Workspace.source == WorkspaceSource.LOCAL.value))).all()
+            workspace = self._require_singleton([row[0] for row in rows])
+            return workspace, rows[0][1]
+
+        selected = (await session.execute(statement.where(Workspace.uuid == workspace_uuid))).one_or_none()
+        # The caller may hold an unflushed Workspace in the identity map.
+        if (
+            selected is None
+            or selected[0].instance_uuid != self.instance_uuid
+            or selected[0].status != WorkspaceStatus.ACTIVE.value
+        ):
+            raise WorkspaceNotFoundError('Workspace not found')
+        return selected[0], selected[1]
 
     async def get_execution_state(
         self,
@@ -247,8 +258,16 @@ class WorkspaceService:
     async def _read_binding(
         self, workspace_uuid: str, expected_generation: int | None, require_local: bool
     ) -> WorkspaceExecutionBinding:
-        """Group independent checks during checkout only. Never cache a completed read."""
+        """Read a fresh projection. Only group independent checks during checkout."""
         manager = self.ap.persistence_mgr
+        if not self.policy.multi_workspace_enabled and callable(
+            getattr(type(manager), 'read_local_workspace_projection', None)
+        ):
+            projection = await manager.read_local_workspace_projection(workspace_uuid)
+            if projection is not NotImplemented:
+                binding = self._checked_binding(projection, workspace_uuid, expected_generation, require_local)
+                return self._revalidate_binding(binding)
+
         loop = asyncio.get_running_loop()
         key = (loop, workspace_uuid, expected_generation, require_local)
         pending = None
@@ -261,9 +280,7 @@ class WorkspaceService:
                 existing.append(waiter)
                 binding = await waiter
                 if binding is not None:
-                    self._require_directory_projection()
-                    self._require_deployment_admission()
-                    return binding
+                    return self._revalidate_binding(binding)
             else:
                 pending = []
                 self._pending_bindings[key] = pending
@@ -327,51 +344,74 @@ class WorkspaceService:
                 selected_uuid = workspaces[0].uuid
 
             workspace = await repository.get_execution_projection(selected_uuid)
-            if workspace is None:
-                raise WorkspaceNotFoundError(f'Workspace {selected_uuid!r} does not exist')
-
-            if workspace['instance_uuid'] != self.instance_uuid:
-                raise WorkspaceInvariantError(f'Workspace {workspace["uuid"]!r} belongs to another instance')
-            if _require_local and workspace['source'] != WorkspaceSource.LOCAL.value:
-                raise WorkspaceInvariantError(f'Workspace {workspace["uuid"]!r} is not an OSS local workspace')
-            if workspace['status'] != WorkspaceStatus.ACTIVE.value:
-                raise WorkspaceExecutionUnavailableError(f'Workspace {workspace["uuid"]!r} is not active')
-
-            if workspace['execution_instance_uuid'] is None:
-                raise WorkspaceExecutionUnavailableError(f'Workspace {workspace["uuid"]!r} has no execution state')
-            if workspace['execution_instance_uuid'] != self.instance_uuid:
-                raise WorkspaceInvariantError(
-                    f'Workspace {workspace["uuid"]!r} execution state belongs to another instance'
-                )
-            expected_source = (
-                WorkspaceExecutionSource.LOCAL.value
-                if workspace['source'] == WorkspaceSource.LOCAL.value
-                else WorkspaceExecutionSource.CLOUD.value
-            )
-            if workspace['execution_source'] != expected_source:
-                raise WorkspaceInvariantError(
-                    f'Workspace {workspace["uuid"]!r} execution source does not match its directory source'
-                )
-            if workspace['state'] != WorkspaceExecutionStatus.ACTIVE.value or workspace['write_fenced']:
-                raise WorkspaceExecutionUnavailableError(f'Workspace {workspace["uuid"]!r} execution is unavailable')
-            if workspace['active_generation'] <= 0:
-                raise WorkspaceInvariantError(f'Workspace {workspace["uuid"]!r} has an invalid execution generation')
-            if expected_generation is not None and workspace['active_generation'] != expected_generation:
-                raise WorkspaceGenerationMismatchError(
-                    f'Workspace {workspace["uuid"]!r} generation {workspace["active_generation"]} '
-                    f'does not match expected generation {expected_generation}'
-                )
-
-            return WorkspaceExecutionBinding(
-                instance_uuid=self.instance_uuid,
-                workspace_uuid=workspace['uuid'],
-                placement_generation=workspace['active_generation'],
-                write_fenced=workspace['write_fenced'],
-                state=workspace['state'],
-                workspace_created_at=workspace['created_at'],
-            )
+            return self._checked_binding(workspace, selected_uuid, expected_generation, _require_local)
 
         binding = await self._run(operation, session=session)
+        return self._revalidate_binding(binding)
+
+    async def read_execution_metadata(self, workspace_uuid: str, *, expected_generation: int, statement):
+        """Check placement and bounded metadata in the same fresh snapshot."""
+        from ..persistence.repositories.workspace_execution import read_execution_metadata
+
+        self._require_deployment_admission()
+        self._require_directory_projection()
+        async with self.ap.persistence_mgr.tenant_uow(workspace_uuid) as uow:
+            projection, rows = await read_execution_metadata(uow.session, workspace_uuid, statement)
+        binding = self._checked_binding(projection, workspace_uuid, expected_generation, False)
+        return self._revalidate_binding(binding), rows
+
+    def _checked_binding(
+        self,
+        workspace: Mapping[str, typing.Any] | None,
+        selected_uuid: str,
+        expected_generation: int | None,
+        require_local: bool,
+    ) -> WorkspaceExecutionBinding:
+        if workspace is None:
+            raise WorkspaceNotFoundError(f'Workspace {selected_uuid!r} does not exist')
+
+        if workspace['instance_uuid'] != self.instance_uuid:
+            raise WorkspaceInvariantError(f'Workspace {workspace["uuid"]!r} belongs to another instance')
+        if require_local and workspace['source'] != WorkspaceSource.LOCAL.value:
+            raise WorkspaceInvariantError(f'Workspace {workspace["uuid"]!r} is not an OSS local workspace')
+        if workspace['status'] != WorkspaceStatus.ACTIVE.value:
+            raise WorkspaceExecutionUnavailableError(f'Workspace {workspace["uuid"]!r} is not active')
+
+        if workspace['execution_instance_uuid'] is None:
+            raise WorkspaceExecutionUnavailableError(f'Workspace {workspace["uuid"]!r} has no execution state')
+        if workspace['execution_instance_uuid'] != self.instance_uuid:
+            raise WorkspaceInvariantError(
+                f'Workspace {workspace["uuid"]!r} execution state belongs to another instance'
+            )
+        expected_source = (
+            WorkspaceExecutionSource.LOCAL.value
+            if workspace['source'] == WorkspaceSource.LOCAL.value
+            else WorkspaceExecutionSource.CLOUD.value
+        )
+        if workspace['execution_source'] != expected_source:
+            raise WorkspaceInvariantError(
+                f'Workspace {workspace["uuid"]!r} execution source does not match its directory source'
+            )
+        if workspace['state'] != WorkspaceExecutionStatus.ACTIVE.value or workspace['write_fenced']:
+            raise WorkspaceExecutionUnavailableError(f'Workspace {workspace["uuid"]!r} execution is unavailable')
+        if workspace['active_generation'] <= 0:
+            raise WorkspaceInvariantError(f'Workspace {workspace["uuid"]!r} has an invalid execution generation')
+        if expected_generation is not None and workspace['active_generation'] != expected_generation:
+            raise WorkspaceGenerationMismatchError(
+                f'Workspace {workspace["uuid"]!r} generation {workspace["active_generation"]} '
+                f'does not match expected generation {expected_generation}'
+            )
+
+        return WorkspaceExecutionBinding(
+            instance_uuid=self.instance_uuid,
+            workspace_uuid=workspace['uuid'],
+            placement_generation=workspace['active_generation'],
+            write_fenced=workspace['write_fenced'],
+            state=workspace['state'],
+            workspace_created_at=workspace['created_at'],
+        )
+
+    def _revalidate_binding(self, binding: WorkspaceExecutionBinding) -> WorkspaceExecutionBinding:
         # The database lookup can cross the Manifest expiry boundary. Never
         # return a binding that is already invalid at a side-effect boundary.
         self._require_directory_projection()

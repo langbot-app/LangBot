@@ -32,6 +32,20 @@ def test_cron_fields_lists_ranges_and_steps():
     assert cron_matches('0 0 1 * 1', at('2026-11-30T00:00'))
 
 
+def test_cron_step_from_a_start_value_runs_to_the_end_of_the_field():
+    """5/15 means minutes 5, 20, 35 and 50, as in standard cron and the schedule parser."""
+    from langbot.pkg.schedule.parser import CronExpression
+    from langbot.pkg.workflow.triggers import parse_cron
+
+    assert parse_cron('5/15 * * * *')[0] == {5, 20, 35, 50}
+    assert parse_cron('5/15 * * * *')[0] == set(CronExpression.parse('5/15 * * * *').minute)
+    assert cron_matches('5/15 * * * *', at('2026-01-01T00:20'))
+    assert cron_matches('0 22/1 * * *', at('2026-01-01T23:00'))
+    assert not cron_matches('0 22/1 * * *', at('2026-01-01T21:00'))
+    # A value without a step still means that value alone.
+    assert parse_cron('5 * * * *')[0] == {5}
+
+
 def test_every_minutes_counts_from_midnight():
     assert schedule_due({'every': 30}, at('2026-11-28T10:30'))
     assert not schedule_due({'every': 30}, at('2026-11-28T10:31'))

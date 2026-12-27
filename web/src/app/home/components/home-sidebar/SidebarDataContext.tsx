@@ -1,5 +1,10 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { httpClient, getCloudServiceClientSync } from '@/app/infra/http';
+import { acquirePluginIcon } from '@/app/infra/hooks/useInstalledPluginIcon';
+import {
+  httpClient,
+  getCloudServiceClientSync,
+  useCurrentWorkspace,
+} from '@/app/infra/http';
 import { extractI18nObject } from '@/i18n/I18nProvider';
 import { isNewerVersion } from '@/app/utils/versionCompare';
 
@@ -176,6 +181,17 @@ export function SidebarDataProvider({
     }
   }, [setQuotaResourceLoaded]);
 
+  const workspaceUuid = useCurrentWorkspace()?.workspace.uuid;
+  const iconHandles = useRef<ReturnType<typeof acquirePluginIcon>[]>([]);
+  useEffect(() => {
+    const requests = refreshRequestIds.current;
+    return () => {
+      requests.plugins++;
+      iconHandles.current.forEach((icon) => icon.release());
+      iconHandles.current = [];
+    };
+  }, [workspaceUuid]);
+
   const refreshPlugins = useCallback(async () => {
     const requestId = ++refreshRequestIds.current.plugins;
     try {
@@ -201,20 +217,23 @@ export function SidebarDataProvider({
 
       // Deduplicate plugins by composite key (prefer debug over installed)
       const pluginMap = new Map<string, SidebarEntityItem>();
-      const pluginIconURLs = new Map<string, string>(
-        await Promise.all(
-          pluginsResp.plugins.map(async (plugin) => {
-            const meta = plugin.manifest.manifest.metadata;
-            const author = meta.author ?? '';
-            const name = meta.name;
-            const url = await httpClient
-              .getAuthenticatedPluginIconURL(author, name)
-              .catch(() => '');
-            return [`${author}/${name}`, url] as const;
-          }),
-        ),
-      );
-      for (const plugin of pluginsResp.plugins) {
+      const handles = pluginsResp.plugins.map((plugin) => {
+        const meta = plugin.manifest.manifest.metadata;
+        return acquirePluginIcon(
+          workspaceUuid,
+          meta.author ?? '',
+          meta.name,
+          (plugin.debug ? 'debug:' : '') + (meta.version ?? ''),
+        );
+      });
+      const urls = await Promise.all(handles.map((icon) => icon.request));
+      if (requestId !== refreshRequestIds.current.plugins) {
+        handles.forEach((icon) => icon.release());
+        return;
+      }
+      iconHandles.current.forEach((icon) => icon.release());
+      iconHandles.current = handles;
+      for (const [index, plugin] of pluginsResp.plugins.entries()) {
         const meta = plugin.manifest.manifest.metadata;
         const author = meta.author ?? '';
         const name = meta.name;
@@ -232,7 +251,7 @@ export function SidebarDataProvider({
         const item: SidebarEntityItem = {
           id: compositeKey,
           name: extractI18nObject(meta.label),
-          iconURL: pluginIconURLs.get(compositeKey) || '',
+          iconURL: urls[index] || '',
           installSource: plugin.install_source,
           installInfo: plugin.install_info,
           hasUpdate,
@@ -272,7 +291,8 @@ export function SidebarDataProvider({
                 pluginAuthor: author,
                 pluginName: name,
                 pluginLabel: label,
-                pluginIconURL: pluginIconURLs.get(`${author}/${name}`) || '',
+                pluginIconURL:
+                  pluginMap.get(`${author}/${name}`)?.iconURL || '',
                 pageId: page.id,
                 path: page.path,
               });
@@ -286,7 +306,7 @@ export function SidebarDataProvider({
       setQuotaResourceLoaded('plugins', false);
       console.error('Failed to fetch plugins for sidebar:', error);
     }
-  }, [setQuotaResourceLoaded]);
+  }, [setQuotaResourceLoaded, workspaceUuid]);
 
   const refreshMCPServers = useCallback(async () => {
     const requestId = ++refreshRequestIds.current.mcpServers;

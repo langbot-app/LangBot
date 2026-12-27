@@ -183,6 +183,10 @@ class RunnerContext(pydantic.BaseModel):
         """Update one explicit reply with full text snapshots."""
         return self.api.reply_stream()
 
+    async def open_box(self, reuse_key: str, options: dict | None = None) -> BoxBinding:
+        """Acquire and bind one Box. The Host releases the binding when the run ends."""
+        return await self.api.open_box(reuse_key, options)
+
     async def bind_box(self, box_id: str) -> "BoxBinding":
         """Bind one authorized Box to this run; cannot switch after binding."""
         return await self.api.bind_box(box_id)
@@ -211,8 +215,12 @@ class RunnerContext(pydantic.BaseModel):
         return await self.api.import_box_attachments(attachment_ids)
 
     async def export_box_files(self, paths: list[str]) -> list["BoxFile"]:
-        """Export explicitly selected absolute sandbox paths; does not send them."""
+        """Register selected paths and return all pending files for this run."""
         return await self.api.export_box_files(paths)
+
+    async def export_selected_box_files(self, paths: list[str]) -> list[BoxFile]:
+        """Return only the pending files selected by this call, in order."""
+        return await self.api.export_selected_box_files(paths)
 
     async def register_run_output(
         self, filename: str, content: bytes, *, mime_type: str, upload_id: str

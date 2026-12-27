@@ -211,6 +211,11 @@ class E2BSandboxBackend(BaseSandboxBackend):
         self._config_from_langbot: dict = {}
         self.event_counts = BoundedCounter()
 
+    def durable_owner_account(self) -> tuple[str | None, str | None]:
+        if self.connection_config is not None:
+            return self.connection_config.api_url, self.connection_config.api_key
+        return self._api_url, self._api_key
+
     def session_spec(self, spec: BoxSpec) -> BoxSpec:
         return spec.model_copy(
             update={"host_path": None, "host_path_mode": BoxHostMountMode.NONE}

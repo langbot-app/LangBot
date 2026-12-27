@@ -172,7 +172,7 @@ async def managed_runtime(root):
     backend = MemoryE2B()
     rt = BoxRuntime(LOG, backends=[backend], data_dir=root, max_sessions=1)
     rt._managed_recovery._owned_ids = backend.owned_ids
-    rt._allows_workspace_e2b = lambda _cfg: True
+    rt._providers.allows_workspace_connection = lambda _profile, _cfg: True
 
     async def _ready(*, force: bool = False):
         return {"mode": "grant_enforced", "ready": True}

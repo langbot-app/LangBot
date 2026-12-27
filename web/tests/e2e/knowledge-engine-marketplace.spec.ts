@@ -105,10 +105,8 @@ for (const reload of [false, true]) {
       exact: true,
     });
     const checked = gallery.locator('[role="radio"][aria-checked="true"]');
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(
-      page.getByText('Knowledge engine is required', { exact: true }),
-    ).toBeVisible();
+    const save = page.getByRole('button', { name: 'Save', exact: true });
+    await expect(save).toBeDisabled();
     const first = page.getByRole('button', {
       name: 'Install QA Engine',
       exact: true,
@@ -140,16 +138,13 @@ for (const reload of [false, true]) {
       }),
     ).toBeVisible({ timeout: 15000 });
     await expect(checked).toHaveCount(0);
-    if (reload)
-      await page.getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(
-      page.getByText('Knowledge engine is required', { exact: true }),
-    ).toBeVisible();
+    await expect(save).toBeDisabled();
     const option = gallery.getByRole('radio', { name: /Installed QA Engine/ });
     await expect(
       option.getByText('Registered knowledge engine description'),
     ).toBeVisible();
     await option.click();
+    await expect(save).toBeEnabled();
     await expect(option).toHaveAttribute('aria-checked', 'true');
     await expect(checked).toHaveCount(1);
     await expect(

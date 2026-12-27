@@ -93,6 +93,33 @@ async def test_two_kbs_share_artifact_and_engine_stream_is_bound(artifact_replic
     await first.ap.artifact_service.delete(case.context, artifact['id'])
 
 
+async def test_principal_and_knowledge_pins_release_independently_across_replicas(artifact_replicas):
+    case = artifact_replicas
+    runtime, tasks, ctx = await setup(case)
+    service = case.b.app.artifact_service
+    key = (await service.create(case.context, 'guide.txt', b'source'))['id']
+    await service.retain(case.context, key)
+    await runtime.store_artifact(case.context, key)
+    await asyncio.gather(*tasks)
+    file = (await rows(runtime))[0]
+
+    # Removing only the principal still leaves a live, readable KB source.
+    assert (await service.release(case.context, key))['expires_at'] is None
+    assert (await service.read_business(ctx, key, holder_id=file.uuid))['content'] == b'source'
+
+    # Removing the KB holder instead revokes KB access without losing the principal pin.
+    await service.retain(case.context, key)
+    await runtime.delete_file(ctx, file.uuid)
+    assert (await service.get(case.context, key))['expires_at'] is None
+    with pytest.raises(FileNotFoundError):
+        await service.read_business(ctx, key, holder_id=file.uuid)
+
+    deadline = (await service.release(case.context, key))['expires_at']
+    assert deadline is not None
+    await runtime.ap.artifact_service.release_business(ctx, key, holder_id=file.uuid, expire_upload=True)
+    assert (await service.release(case.context, key))['expires_at'] == deadline
+
+
 async def test_import_source_owner_and_capacity_failure_leave_no_holder(artifact_replicas):
     case = artifact_replicas
     runtime, tasks, ctx = await setup(case)

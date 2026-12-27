@@ -1,405 +1,377 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { httpClient } from '@/app/infra/http/HttpClient';
-import type {
-  SurveyQuestion,
-  SurveyOption,
-} from '@/app/infra/http/BackendClient';
-import { X, ChevronRight, ChevronLeft, MessageSquare } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  LoaderCircle,
+  MessageSquareText,
+  Minus,
+  X,
+} from 'lucide-react';
+import { backendClient } from '@/app/infra/http';
 import { Button } from '@/components/ui/button';
+import {
+  CardAction,
+  CardContent,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Progress } from '@/components/ui/progress';
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
+import { Textarea } from '@/components/ui/textarea';
+import { MoreSupportButton, PromptCard } from '../SupportPrompt';
 
-/**
- * Get i18n text from a Record<string, string> based on browser locale.
- */
-function getI18nText(obj?: Record<string, string> | null): string {
-  if (!obj) return '';
-  const lang = typeof navigator !== 'undefined' ? navigator.language : 'en';
-  if (lang.startsWith('zh'))
-    return obj['zh_Hans'] || obj['en_US'] || Object.values(obj)[0] || '';
-  if (lang.startsWith('ja'))
-    return obj['ja_JP'] || obj['en_US'] || Object.values(obj)[0] || '';
-  return obj['en_US'] || Object.values(obj)[0] || '';
-}
-
-interface SurveyData {
-  survey_id: string;
-  version: number;
-  title: Record<string, string>;
-  description: Record<string, string>;
-  questions: SurveyQuestion[];
-}
+type Survey = NonNullable<
+  Awaited<ReturnType<typeof backendClient.getSurveyPending>>['survey']
+>;
 
 export default function SurveyWidget() {
-  const [survey, setSurvey] = useState<SurveyData | null>(null);
-  const [visible, setVisible] = useState(false);
-  const [currentStep, setCurrentStep] = useState(0);
-  const [answers, setAnswers] = useState<Record<string, unknown>>({});
-  const [otherInputs, setOtherInputs] = useState<Record<string, string>>({});
-  const [submitted, setSubmitted] = useState(false);
-  const [collapsed, setCollapsed] = useState(false);
+  const [survey, setSurvey] = useState<Survey | null>(null);
 
-  // Poll for pending survey
   useEffect(() => {
-    let timer: NodeJS.Timeout;
+    if (survey) return;
     let cancelled = false;
-
-    const checkSurvey = async () => {
+    const check = async () => {
+      if (document.querySelector('[data-star-prompt]')) return;
       try {
-        const resp = await httpClient.getSurveyPending();
-        if (!cancelled && resp?.survey) {
-          setSurvey(resp.survey);
-          setVisible(true);
+        const { survey } = await backendClient.getSurveyPending();
+        if (
+          !cancelled &&
+          survey?.questions?.length &&
+          !document.querySelector('[data-star-prompt]')
+        ) {
+          setSurvey(survey);
         }
       } catch {
-        // Silently ignore
+        // A pending survey is optional.
       }
     };
 
-    // Check after 5 seconds, then every 60 seconds
-    timer = setTimeout(() => {
-      checkSurvey();
-      timer = setInterval(checkSurvey, 60000) as unknown as NodeJS.Timeout;
+    let interval: number | undefined;
+    const timer = window.setTimeout(() => {
+      void check();
+      interval = window.setInterval(check, 60_000);
     }, 5000);
 
     return () => {
       cancelled = true;
       clearTimeout(timer);
-      clearInterval(timer);
+      clearInterval(interval);
     };
-  }, []);
-
-  const handleDismiss = useCallback(async () => {
-    if (survey) {
-      try {
-        await httpClient.dismissSurvey(survey.survey_id);
-      } catch {
-        /* ignore */
-      }
-    }
-    setVisible(false);
   }, [survey]);
 
-  const handleSubmit = useCallback(async () => {
-    if (!survey) return;
+  if (!survey) return null;
+  return <SurveyCard survey={survey} onClose={() => setSurvey(null)} />;
+}
 
-    // Merge "other" text inputs into answers
+function SurveyCard({
+  survey,
+  onClose,
+}: {
+  survey: Survey;
+  onClose: () => void;
+}) {
+  const { t, i18n } = useTranslation();
+  const [currentStep, setCurrentStep] = useState(0);
+  const [answers, setAnswers] = useState<Record<string, string | string[]>>({});
+  const [otherInputs, setOtherInputs] = useState<Record<string, string>>({});
+  const [status, setStatus] = useState<
+    'editing' | 'submitting' | 'submitted' | 'error'
+  >('editing');
+  const [collapsed, setCollapsed] = useState(false);
+
+  // Remote surveys may offer fewer languages than the WebUI.
+  function text(copy?: Record<string, string>) {
+    if (!copy) return '';
+    const lang = i18n.resolvedLanguage || i18n.language;
+    return (
+      copy[lang.replace('-', '_')] ||
+      copy[lang] ||
+      (lang.startsWith('zh') && copy.zh_Hans) ||
+      copy.en_US ||
+      Object.values(copy)[0] ||
+      ''
+    );
+  }
+
+  const question = survey.questions[currentStep];
+  const total = survey.questions.length;
+  const last = currentStep === total - 1;
+  const answer = answers[question.id];
+  const selected = Array.isArray(answer) ? answer : [];
+  const busy = status === 'submitting';
+  const answered =
+    typeof answer === 'string' ? !!answer.trim() : selected.length > 0;
+
+  function setAnswer(value: string | string[]) {
+    setAnswers((prev) => ({ ...prev, [question.id]: value }));
+  }
+
+  async function submit() {
+    if (busy) return;
+    setStatus('submitting');
     const finalAnswers = { ...answers };
-    for (const [qId, text] of Object.entries(otherInputs)) {
-      if (text.trim()) {
-        const current = finalAnswers[qId];
-        if (Array.isArray(current)) {
-          // Replace 'other' with the text
-          finalAnswers[qId] = (current as string[]).map((v) =>
-            v === 'other' ? `other:${text}` : v,
-          );
-        } else if (current === 'other') {
-          finalAnswers[qId] = `other:${text}`;
-        }
+    for (const [id, input] of Object.entries(otherInputs)) {
+      if (!input.trim()) continue;
+      const current = finalAnswers[id];
+      if (Array.isArray(current)) {
+        finalAnswers[id] = current.map((v) =>
+          v === 'other' ? `other:${input}` : v,
+        );
+      } else if (current === 'other') {
+        finalAnswers[id] = `other:${input}`;
       }
     }
-
     try {
-      await httpClient.submitSurveyResponse(
+      await backendClient.submitSurveyResponse(
         survey.survey_id,
         finalAnswers,
         true,
       );
-      setSubmitted(true);
-      setTimeout(() => setVisible(false), 2000);
+      setStatus('submitted');
     } catch {
-      /* ignore */
+      setStatus('error');
     }
-  }, [survey, answers, otherInputs]);
+  }
 
-  const setAnswer = useCallback((qId: string, value: unknown) => {
-    setAnswers((prev) => ({ ...prev, [qId]: value }));
-  }, []);
+  function dismiss() {
+    if (status !== 'submitted') {
+      void backendClient.dismissSurvey(survey.survey_id).catch(() => {});
+    }
+    onClose();
+  }
 
-  if (!visible || !survey) return null;
+  const close = (
+    <Button
+      variant="ghost"
+      size="icon"
+      className="size-8 text-muted-foreground"
+      disabled={busy}
+      aria-label={t('common.close')}
+      onClick={dismiss}
+    >
+      <X />
+    </Button>
+  );
 
-  const questions = survey.questions || [];
-  const totalSteps = questions.length;
-  const currentQuestion = questions[currentStep];
-
-  if (submitted) {
+  if (status === 'submitted') {
     return (
-      <div
-        data-survey-widget
-        className="absolute bottom-4 right-4 z-50 w-80 bg-card border rounded-xl shadow-lg p-6 animate-in slide-in-from-bottom-4"
-      >
-        <div className="text-center">
-          <div className="text-3xl mb-2">🎉</div>
-          <p className="text-sm font-medium">
-            {getI18nText({
-              zh_Hans: '感谢你的反馈！',
-              en_US: 'Thanks for your feedback!',
-            })}
-          </p>
-        </div>
-      </div>
+      <PromptCard data-survey-widget aria-labelledby="survey-thanks">
+        <CardHeader className="px-4">
+          <CardTitle
+            id="survey-thanks"
+            role="status"
+            className="flex items-center gap-2 text-base leading-snug text-balance"
+          >
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-400">
+              <Check className="size-5" />
+            </span>
+            {t('survey.thanks')}
+          </CardTitle>
+          <CardAction className="-mr-1.5">{close}</CardAction>
+        </CardHeader>
+        <CardFooter className="px-4">
+          <MoreSupportButton onClick={onClose} />
+        </CardFooter>
+      </PromptCard>
     );
   }
 
   if (collapsed) {
     return (
-      <button
-        onClick={() => setCollapsed(false)}
+      <Button
         data-survey-widget
-        className="absolute bottom-4 right-4 z-50 w-12 h-12 bg-primary text-primary-foreground rounded-full shadow-lg flex items-center justify-center hover:scale-105 transition-transform"
+        size="icon"
+        className="absolute bottom-4 right-4 z-50 size-11 rounded-full shadow-lg"
+        aria-label={t('survey.expand')}
+        onClick={() => setCollapsed(false)}
       >
-        <MessageSquare className="w-5 h-5" />
-      </button>
+        <MessageSquareText className="size-5" />
+      </Button>
     );
   }
 
-  return (
-    <div
-      data-survey-widget
-      className="absolute bottom-4 right-4 z-50 w-[340px] bg-card border rounded-xl shadow-lg animate-in slide-in-from-bottom-4"
-    >
-      {/* Header */}
-      <div className="flex items-center justify-between px-4 py-3 border-b">
-        <div className="flex items-center gap-2">
-          <MessageSquare className="w-4 h-4 text-primary" />
-          <span className="text-sm font-medium">
-            {getI18nText(survey.title)}
-          </span>
-        </div>
-        <div className="flex items-center gap-1">
-          <button
-            onClick={() => setCollapsed(true)}
-            className="p-1 hover:bg-accent rounded"
-          >
-            <ChevronRight className="w-4 h-4 text-muted-foreground" />
-          </button>
-          <button
-            onClick={handleDismiss}
-            className="p-1 hover:bg-accent rounded"
-          >
-            <X className="w-4 h-4 text-muted-foreground" />
-          </button>
-        </div>
-      </div>
-
-      {/* Progress */}
-      <div className="px-4 pt-3">
-        <div className="flex gap-1">
-          {questions.map((_, i) => (
-            <div
-              key={i}
-              className={`h-1 flex-1 rounded-full transition-colors ${
-                i <= currentStep ? 'bg-primary' : 'bg-secondary'
-              }`}
-            />
-          ))}
-        </div>
-        <span className="text-xs text-muted-foreground mt-1 block">
-          {currentStep + 1} / {totalSteps}
-        </span>
-      </div>
-
-      {/* Question */}
-      <div className="px-4 py-3">
-        <p className="text-sm font-medium mb-1">
-          {getI18nText(currentQuestion?.title)}
-        </p>
-        {currentQuestion?.subtitle && (
-          <p className="text-xs text-muted-foreground mb-3">
-            {getI18nText(currentQuestion.subtitle)}
-          </p>
-        )}
-
-        <div className="space-y-2 max-h-[260px] overflow-y-auto">
-          {currentQuestion?.type === 'single_select' &&
-            currentQuestion.options && (
-              <SingleSelectField
-                options={currentQuestion.options}
-                value={answers[currentQuestion.id] as string}
-                onChange={(v) => setAnswer(currentQuestion.id, v)}
-                otherText={otherInputs[currentQuestion.id] || ''}
-                onOtherChange={(t) =>
-                  setOtherInputs((prev) => ({
-                    ...prev,
-                    [currentQuestion.id]: t,
-                  }))
-                }
-              />
-            )}
-
-          {currentQuestion?.type === 'multi_select' &&
-            currentQuestion.options && (
-              <MultiSelectField
-                options={currentQuestion.options}
-                value={(answers[currentQuestion.id] as string[]) || []}
-                onChange={(v) => setAnswer(currentQuestion.id, v)}
-                otherText={otherInputs[currentQuestion.id] || ''}
-                onOtherChange={(t) =>
-                  setOtherInputs((prev) => ({
-                    ...prev,
-                    [currentQuestion.id]: t,
-                  }))
-                }
-              />
-            )}
-
-          {currentQuestion?.type === 'text' && (
-            <textarea
-              className="w-full h-20 text-sm border rounded-lg p-2 bg-background resize-none focus:outline-none focus:ring-1 focus:ring-primary"
-              placeholder={getI18nText(currentQuestion.placeholder)}
-              maxLength={currentQuestion.max_length || 500}
-              value={(answers[currentQuestion.id] as string) || ''}
-              onChange={(e) => setAnswer(currentQuestion.id, e.target.value)}
+  const single = question.type === 'single_select';
+  const choices = question.options?.map((option) => {
+    const checked = single
+      ? answer === option.id
+      : selected.includes(option.id);
+    return (
+      <div key={option.id}>
+        <Label className="cursor-pointer rounded-lg border px-3 py-2.5 font-normal leading-snug transition-colors hover:bg-accent has-data-[state=checked]:border-primary/60 has-data-[state=checked]:bg-primary/5">
+          {single ? (
+            <RadioGroupItem value={option.id} />
+          ) : (
+            <Checkbox
+              checked={checked}
+              onCheckedChange={(value) =>
+                setAnswer(
+                  value
+                    ? [...selected, option.id]
+                    : selected.filter((id) => id !== option.id),
+                )
+              }
             />
           )}
-        </div>
+          <span className="min-w-0 [overflow-wrap:anywhere]">
+            {text(option.label)}
+          </span>
+        </Label>
+        {option.has_input && checked && (
+          <Input
+            className="mt-1.5"
+            placeholder={t('survey.specify')}
+            aria-label={t('survey.specify')}
+            value={otherInputs[question.id] || ''}
+            onChange={(event) =>
+              setOtherInputs({
+                ...otherInputs,
+                [question.id]: event.target.value,
+              })
+            }
+          />
+        )}
       </div>
+    );
+  });
 
-      {/* Footer */}
-      <div className="flex items-center justify-between px-4 py-3 border-t">
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => setCurrentStep(Math.max(0, currentStep - 1))}
-          disabled={currentStep === 0}
+  return (
+    <PromptCard data-survey-widget aria-labelledby="survey-title">
+      <CardHeader className="shrink-0 gap-2 px-4">
+        <CardTitle
+          id="survey-title"
+          className="flex items-center gap-2 text-sm leading-snug"
         >
-          <ChevronLeft className="w-4 h-4" />
-        </Button>
-
-        <div className="flex gap-2">
-          {!currentQuestion?.required && currentStep < totalSteps - 1 && (
+          <MessageSquareText className="size-4 shrink-0 text-primary" />
+          <span className="line-clamp-2 [overflow-wrap:anywhere]">
+            {text(survey.title)}
+          </span>
+        </CardTitle>
+        <CardAction className="-mr-1.5 -my-1.5 row-span-1 flex">
+          <Button
+            aria-label={t('survey.collapse')}
+            variant="ghost"
+            size="icon"
+            className="size-8 text-muted-foreground"
+            disabled={busy}
+            onClick={() => setCollapsed(true)}
+          >
+            <Minus />
+          </Button>
+          {close}
+        </CardAction>
+        <div className="col-span-full flex items-center gap-3">
+          <Progress
+            value={(100 * (currentStep + 1)) / total}
+            className="h-1"
+            aria-labelledby="survey-title"
+          />
+          <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+            {currentStep + 1} / {total}
+          </span>
+        </div>
+      </CardHeader>
+      <CardContent
+        key={question.id}
+        className="min-h-0 max-h-[55dvh] [overflow-y:auto] px-4 pb-1"
+      >
+        <h3
+          id="survey-question"
+          aria-live="polite"
+          className="text-base font-semibold leading-snug [overflow-wrap:anywhere]"
+        >
+          {text(question.title)}
+          {question.required && (
+            <span
+              className="ml-1 text-destructive"
+              aria-label={t('common.required')}
+            >
+              *
+            </span>
+          )}
+        </h3>
+        {question.subtitle && (
+          <p className="mt-1 text-sm text-muted-foreground [overflow-wrap:anywhere]">
+            {text(question.subtitle)}
+          </p>
+        )}
+        <fieldset
+          disabled={busy}
+          aria-labelledby="survey-question"
+          className="mt-3 min-w-0 space-y-2"
+        >
+          {question.type === 'text' ? (
+            <Textarea
+              aria-labelledby="survey-question"
+              required={question.required}
+              className="min-h-24 resize-none"
+              placeholder={text(question.placeholder)}
+              maxLength={question.max_length || 500}
+              value={typeof answer === 'string' ? answer : ''}
+              onChange={(event) => setAnswer(event.target.value)}
+            />
+          ) : single ? (
+            <RadioGroup
+              className="gap-2"
+              aria-labelledby="survey-question"
+              required={question.required}
+              value={typeof answer === 'string' ? answer : ''}
+              onValueChange={setAnswer}
+            >
+              {choices}
+            </RadioGroup>
+          ) : (
+            choices
+          )}
+        </fieldset>
+        {status === 'error' && (
+          <p role="alert" className="mt-2 text-sm text-destructive">
+            {t('survey.error')}
+          </p>
+        )}
+      </CardContent>
+      <CardFooter className="shrink-0 flex-wrap gap-2 px-4">
+        {currentStep > 0 && (
+          <Button
+            size="icon"
+            variant="outline"
+            className="size-8"
+            aria-label={t('common.previous')}
+            disabled={busy}
+            onClick={() => {
+              setStatus('editing');
+              setCurrentStep(currentStep - 1);
+            }}
+          >
+            <ChevronLeft />
+          </Button>
+        )}
+        <div className="ml-auto flex flex-wrap justify-end gap-2">
+          {!question.required && !last && !answered && (
             <Button
               variant="ghost"
               size="sm"
               onClick={() => setCurrentStep(currentStep + 1)}
             >
-              {getI18nText({ zh_Hans: '跳过', en_US: 'Skip' })}
+              {t('survey.skip')}
             </Button>
           )}
-
-          {currentStep < totalSteps - 1 ? (
-            <Button
-              size="sm"
-              onClick={() => setCurrentStep(currentStep + 1)}
-              disabled={
-                currentQuestion?.required && !answers[currentQuestion?.id]
-              }
-            >
-              {getI18nText({ zh_Hans: '下一题', en_US: 'Next' })}
-            </Button>
-          ) : (
-            <Button size="sm" onClick={handleSubmit}>
-              {getI18nText({ zh_Hans: '提交', en_US: 'Submit' })}
-            </Button>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// ---- Sub-components for flat radio/checkbox style ----
-
-function SingleSelectField({
-  options,
-  value,
-  onChange,
-  otherText,
-  onOtherChange,
-}: {
-  options: SurveyOption[];
-  value?: string;
-  onChange: (v: string) => void;
-  otherText: string;
-  onOtherChange: (t: string) => void;
-}) {
-  return (
-    <div className="space-y-1.5">
-      {options.map((opt) => (
-        <div key={opt.id}>
-          <button
-            type="button"
-            onClick={() => onChange(opt.id)}
-            className={`w-full text-left text-sm px-3 py-2 rounded-lg border transition-colors ${
-              value === opt.id
-                ? 'border-primary bg-primary/5 text-primary'
-                : 'border-border hover:bg-accent'
-            }`}
+          <Button
+            size="sm"
+            disabled={busy || (question.required && !answered)}
+            onClick={last ? submit : () => setCurrentStep(currentStep + 1)}
           >
-            {getI18nText(opt.label)}
-          </button>
-          {opt.has_input && value === opt.id && (
-            <input
-              type="text"
-              className="mt-1 w-full text-sm border rounded-lg px-3 py-1.5 bg-background focus:outline-none focus:ring-1 focus:ring-primary"
-              placeholder="..."
-              value={otherText}
-              onChange={(e) => onOtherChange(e.target.value)}
-            />
-          )}
+            {busy && <LoaderCircle className="animate-spin" />}
+            {last ? t('common.submit') : t('common.next')}
+            {!last && <ChevronRight />}
+          </Button>
         </div>
-      ))}
-    </div>
-  );
-}
-
-function MultiSelectField({
-  options,
-  value,
-  onChange,
-  otherText,
-  onOtherChange,
-}: {
-  options: SurveyOption[];
-  value: string[];
-  onChange: (v: string[]) => void;
-  otherText: string;
-  onOtherChange: (t: string) => void;
-}) {
-  const toggle = (id: string) => {
-    if (value.includes(id)) {
-      onChange(value.filter((v) => v !== id));
-    } else {
-      onChange([...value, id]);
-    }
-  };
-
-  return (
-    <div className="space-y-1.5">
-      {options.map((opt) => {
-        const selected = value.includes(opt.id);
-        return (
-          <div key={opt.id}>
-            <div
-              role="button"
-              tabIndex={0}
-              onClick={() => toggle(opt.id)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  toggle(opt.id);
-                }
-              }}
-              className={`w-full text-left text-sm px-3 py-2 rounded-lg border transition-colors flex items-center gap-2 ${
-                selected
-                  ? 'border-primary bg-primary/5 text-primary'
-                  : 'border-border hover:bg-accent'
-              }`}
-            >
-              <Checkbox checked={selected} className="pointer-events-none" />
-              {getI18nText(opt.label)}
-            </div>
-            {opt.has_input && selected && (
-              <input
-                type="text"
-                className="mt-1 w-full text-sm border rounded-lg px-3 py-1.5 bg-background focus:outline-none focus:ring-1 focus:ring-primary"
-                placeholder="..."
-                value={otherText}
-                onChange={(e) => onOtherChange(e.target.value)}
-              />
-            )}
-          </div>
-        );
-      })}
-    </div>
+      </CardFooter>
+    </PromptCard>
   );
 }

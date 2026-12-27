@@ -39,3 +39,4 @@ class FailedStartAttempt:
     last_probe_result: StartProbeResult | None = None
     last_error: str | None = None
     probing: bool = False
+    placement_generation: int | None = None

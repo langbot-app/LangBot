@@ -61,11 +61,13 @@ const RULE_ORDER: AlertRuleName[] = [
 function Section({
   title,
   description,
+  hint,
   icon,
   children,
 }: {
   title: string;
   description?: string;
+  hint?: string;
   icon?: React.ReactNode;
   children: React.ReactNode;
 }) {
@@ -78,6 +80,7 @@ function Section({
         </span>
       }
       description={description}
+      hint={hint}
     >
       <div className="px-4 py-3.5">{children}</div>
     </SettingsGroup>
@@ -392,8 +395,9 @@ export default function AlertsPanel({ active }: AlertsPanelProps) {
             </Badge>
           )}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
+            aria-label={t('operationTrace.refresh')}
             variant="ghost"
             size="sm"
             onClick={() => void load()}
@@ -453,7 +457,7 @@ export default function AlertsPanel({ active }: AlertsPanelProps) {
               update({ email_channel: value as AlertEmailChannel })
             }
             aria-label={t('alerts.emailTitle')}
-            className="gap-0 divide-y overflow-hidden rounded-md border"
+            className="grid-cols-1 gap-0 divide-y overflow-hidden rounded-md border [overflow-wrap:anywhere]"
           >
             {channelOptions.map((option) => {
               const selected = draft.email_channel === option.value;
@@ -484,7 +488,7 @@ export default function AlertsPanel({ active }: AlertsPanelProps) {
                         : 'cursor-pointer',
                     )}
                   >
-                    <span className="flex items-center gap-2 text-sm font-medium">
+                    <span className="flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium">
                       {option.label}
                       {option.value !== 'auto' && option.value !== 'off' && (
                         <Badge
@@ -582,7 +586,7 @@ export default function AlertsPanel({ active }: AlertsPanelProps) {
 
         <Section
           title={t('alerts.rulesTitle')}
-          description={t('alerts.rulesDescription')}
+          hint={t('alerts.rulesDescription')}
           icon={<BellRing className="size-4" />}
         >
           <div className="divide-y">
@@ -669,7 +673,7 @@ export default function AlertsPanel({ active }: AlertsPanelProps) {
 
         <Section
           title={t('alerts.webhooksTitle')}
-          description={t('alerts.webhooksDescription')}
+          hint={t('alerts.webhooksDescription')}
           icon={<WebhookIcon className="size-4" />}
         >
           {data.webhooks.length === 0 ? (

@@ -12,13 +12,26 @@ inside the existing Box with its original configuration and Workspace/generation
 fencing. It opens directories and files without following symlinks and uses
 nonblocking opens to avoid hanging on FIFOs.
 
-The existing limits remain: 20 files and 50 MiB per call, 10 MiB per file, and
-100 files / 50 MiB cumulatively per run. Raw SDK stdout is capped at 1 MiB per
-stream including base64/JSON overhead, so transport may reject a batch below its
-nominal file quotas. Only explicit SDK clipping notices are classified as
-truncation; ordinary invalid JSON is not guessed to be a size failure. Quota
-errors include the threshold, known actual value or lower bound, sandbox paths,
-retention state and suggested action.
+The nested directories under `/workspace/inbox` and `/workspace/outbox`
+are reserved for the current run's I/O scope. Supply the actual paths returned
+for that run. An earlier turn's private path cannot be exported just because
+the session still exists. Use an ordinary project directory for a file meant
+to survive across turns. These selection rules do not isolate shell access
+within a shared workspace.
+
+Each call accepts at most 20 files, 10 MiB per file and 50 MiB total.
+Each run accepts at most 100 files and 50 MiB across calls. Quota errors
+include the threshold, known actual value or lower bound, sandbox paths,
+retention state and suggested action. Only an explicit SDK clipping notice
+produces a transport truncation error.
+
+The SDK negotiates [typed file batches](../sdk/ARCHITECTURE.md#run-file-batches).
+The Host sends an ordered selection and a fresh snapshot ID. The Runtime validates
+the selection, stages temporary files and returns a bounded manifest. Core rebuilds
+the snapshot paths from its own IO scope, ID and the validated opaque filenames.
+It checks the downloaded sizes and digests before registration. The original
+files remain in place through this step. Cancellation waits for staging before
+discarding the temporary directory under the original generation.
 
 Successful acceptance returns opaque run-scoped handles and removes only selected
 files whose content still matches the accepted bytes. Unselected files remain.
@@ -36,17 +49,28 @@ two-attempt completion recovery loop. Streaming text already sent cannot be
 retracted. Retention lasts only within the existing Box/run lifetime; expiry and
 startup cleanup remain in effect.
 
+## Runner contract
+
+LocalAgent and the external Runner tools derive their `paths` schema from the
+SDK's `ExportBoxArgs`. The schema advertises 1–20 paths. Core still checks
+limits, normalized paths, duplicates, authorization and the current binding.
+LocalAgent disallows extra tool arguments. The external adapter retains its
+existing extra-field behavior. Neither tool chooses the other's reuse key.
+
+Both SDK export calls normalize structured and bounded legacy Host diagnostics
+at the Box proxy. Tool adapters can read `AgentAPIException.error` directly.
+An explicit `box.export.invalid_response` is terminal even if optional
+diagnostics were lost. A warning after acceptance is still a successful export.
+Do not infer accepted files by name or replay the call.
+
 ## Coordinated dependency
 
-This API requires the matching Core, LocalAgent and SDK implementation. The current
-Core and LocalAgent uv locks pin SDK commit
-`b300830b0e5339e7989be237efa811bedf761d55` from SDK PR #180. Published SDK 0.7.4 and
-0.7.13 do not include the paths argument. LocalAgent rejects an older Runtime SDK
-before preparing its file tool. Maintainers must coordinate the SDK release and
-Runtime upgrade before release deployment.
-
-The internal directory-collection helpers retain their strict bounded reads and
-host-permission fallback; they do not define the explicit Runner export API.
+Upgrade Core and its in-tree SDK together. A standalone Core wheel requires
+a matching published SDK before distribution. An older Box Runtime without
+`typed_file_batches` uses the SDK's compatibility adapter over generation-bound
+`EXEC`. Capability selection happens before dispatch. A timeout or missing receipt
+never causes a protocol switch or a retry against a new session generation.
+The Runner calls and public handles retain their existing form.
 
 ## Regression checks
 

@@ -8,9 +8,9 @@ test.use({ timezoneId: 'Asia/Shanghai' });
 
 async function chooseAction(page: Page, name: string) {
   await page
-    .getByRole('button', { name: 'Document options', exact: true })
+    .locator('[data-knowledge-reader] header')
+    .getByRole('button', { name, exact: true })
     .click();
-  await page.getByRole('menuitem', { name, exact: true }).click();
 }
 
 const base = '**/api/v1/knowledge/bases/editing';
@@ -55,6 +55,7 @@ async function library(page: Page, mode = 'full_text', viewer = false) {
     pdf: ['Train at 8'],
     references: [keep],
   };
+  const displayNames: Record<string, string> = {};
   let failNextSave = 0;
   const mutations: string[] = [];
   await page.route(base + '/**', async (route) => {
@@ -76,12 +77,18 @@ async function library(page: Page, mode = 'full_text', viewer = false) {
         files: Object.entries(names).map(([uuid, file_name]) => ({
           uuid,
           file_name,
+          display_name: displayNames[uuid],
           artifact_id: uuid === 'new' ? null : 'art-' + uuid,
           status: 'completed',
           document_version:
             uuid !== 'new' && texts[uuid].length === 1 ? 0 : texts[uuid].length,
         })),
       });
+    if (area === 'files' && id && !resource && req.method() === 'PATCH') {
+      mutations.push('rename');
+      displayNames[id] = req.postDataJSON().file_name;
+      return ok({ display_name: displayNames[id] });
+    }
     if (area === 'documents' && req.method() === 'POST') {
       mutations.push('create');
       const { name, markdown } = req.postDataJSON();
@@ -152,10 +159,8 @@ test('creates rich text, edits Markdown and restores a previous version', async 
   page,
 }) => {
   const { texts, mutations } = await library(page);
-  const add = page.getByRole('button', { name: 'Add document' });
+  const add = page.getByRole('button', { name: 'New document' });
   await add.click();
-  await expect(page.getByRole('menuitem')).toHaveCount(2);
-  await page.getByRole('menuitem', { name: 'New document' }).click();
   const title = page.getByRole('textbox', { name: 'Document title' });
   await expect(title).toBeFocused();
   await title.fill('Trips');
@@ -167,7 +172,7 @@ test('creates rich text, edits Markdown and restores a previous version', async 
     page.getByRole('toolbar', { name: 'Text formatting' }),
   ).not.toBeVisible();
   await page.keyboard.type('Departures');
-  await body.press('Control+a');
+  await body.press('ControlOrMeta+a');
   await page
     .getByRole('toolbar', { name: 'Text formatting' })
     .getByRole('button', { name: 'Bold', exact: true })
@@ -180,7 +185,7 @@ test('creates rich text, edits Markdown and restores a previous version', async 
   await expect(body).toBeFocused();
   await expect(
     page.getByRole('button', { name: 'Save', exact: true }),
-  ).toHaveCount(0);
+  ).toBeDisabled();
   expect(
     Math.abs(
       (await page.locator('article strong').boundingBox())!.y - position!.y,
@@ -231,8 +236,7 @@ test('pasting an image and selecting a file in source mode keep compact referenc
     const id = 'art_' + String(uploaded.length).repeat(32);
     return route.fulfill({ json: { code: 0, data: { id } } });
   });
-  await page.getByRole('button', { name: 'Add document' }).click();
-  await page.getByRole('menuitem', { name: 'New document' }).click();
+  await page.getByRole('button', { name: 'New document' }).click();
   const title = page.getByRole('textbox', { name: 'Document title' });
   await title.fill('Maps');
   await title.press('Enter');
@@ -260,7 +264,8 @@ test('pasting an image and selecting a file in source mode keep compact referenc
   await chooseAction(page, 'Markdown source');
   const first = 'Entrance![north](kb-image:art_' + '1'.repeat(32) + ')';
   await expect(body).toHaveValue(first);
-  await body.press('Control+End');
+  await body.press('ControlOrMeta+a');
+  await body.press('ArrowRight');
   const chooser = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: 'Insert image' }).click();
   await (
@@ -299,8 +304,7 @@ test('rejects an oversized dropped image and keeps the draft if the upload fails
       },
     });
   });
-  await page.getByRole('button', { name: 'Add document' }).click();
-  await page.getByRole('menuitem', { name: 'New document' }).click();
+  await page.getByRole('button', { name: 'New document' }).click();
   const body = page.getByRole('textbox', { name: 'Document content' });
   await body.fill('Keep this text');
   const drop = (size: number) =>
@@ -426,12 +430,11 @@ test('new documents remain separate in the directory and leaving warns about uns
   page,
 }) => {
   const { mutations } = await library(page);
-  const add = page.getByRole('button', { name: 'Add document' });
+  const add = page.getByRole('button', { name: 'New document' });
   const title = page.getByRole('textbox', { name: 'Document title' });
   const body = page.getByRole('textbox', { name: 'Document content' });
   for (const name of ['Outbound v1.0', 'Inbound']) {
     await add.click();
-    await page.getByRole('menuitem', { name: 'New document' }).click();
     await expect(title).toBeFocused();
     await expect(title).toHaveValue('');
     await title.fill(name);
@@ -484,8 +487,7 @@ test('switching away and back during a slow create cannot issue a second POST', 
     await resume;
     await route.fallback();
   });
-  await page.getByRole('button', { name: 'Add document' }).click();
-  await page.getByRole('menuitem', { name: 'New document' }).click();
+  await page.getByRole('button', { name: 'New document' }).click();
   await page
     .getByRole('textbox', { name: 'Document title' })
     .fill('Departures');
@@ -521,12 +523,38 @@ test('switching away and back during a slow create cannot issue a second POST', 
   expect(mutations).toEqual(['create', 'save']);
 });
 
+test('a title alone saves a new document that can be filled in later', async ({
+  page,
+}) => {
+  const { texts, mutations } = await library(page);
+  await page.getByRole('button', { name: 'New document' }).click();
+  const title = page.getByRole('textbox', { name: 'Document title' });
+  const save = page.getByRole('button', { name: 'Save', exact: true });
+  await title.fill('   ');
+  await expect(save).toBeDisabled();
+  await title.press('Control+s');
+  await title.fill('测试文档');
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect(
+    page.getByRole('button', { name: '测试文档.md', exact: true }),
+  ).toBeVisible();
+  expect(mutations).toEqual(['create']);
+  expect(texts.new).toEqual(['']);
+  await chooseAction(page, 'Edit');
+  await page
+    .getByRole('textbox', { name: 'Document content' })
+    .fill('First note');
+  await save.click();
+  await expect(page.locator('article')).toContainText('First note');
+  expect(texts.new).toEqual(['', 'First note']);
+});
+
 test('an untitled draft with content can be saved without a filename', async ({
   page,
 }) => {
   const { texts } = await library(page);
-  await page.getByRole('button', { name: 'Add document' }).click();
-  await page.getByRole('menuitem', { name: 'New document' }).click();
+  await page.getByRole('button', { name: 'New document' }).click();
   await page
     .getByRole('textbox', { name: 'Document content' })
     .fill('Departure note');
@@ -546,9 +574,10 @@ test('viewers can read latest revisions and inspect history without mutations', 
   await expect(
     page.getByRole('button', { name: 'Edit', exact: true }),
   ).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Add document' })).toHaveCount(
+  await expect(page.getByRole('button', { name: 'New document' })).toHaveCount(
     0,
   );
+  await expect(page.getByRole('button', { name: /^Rename/ })).toHaveCount(0);
   await chooseAction(page, 'Version history');
   await expect(
     page.getByRole('dialog', { name: 'Version history' }),
@@ -593,7 +622,7 @@ for (const mode of ['legacy', 'vector']) {
       page.getByRole('button', { name: 'Edit', exact: true }),
     ).toHaveCount(0);
     await expect(
-      page.getByRole('button', { name: 'Document options' }),
+      page.getByRole('button', { name: 'Markdown source' }),
     ).toHaveCount(0);
     await page.getByRole('button', { name: 'Upload', exact: true }).click();
     await expect(page.getByRole('dialog', { name: 'Upload' })).toBeVisible();
@@ -631,8 +660,7 @@ test('inserts a heading with slash and saves with the keyboard', async ({
   page,
 }) => {
   const { texts } = await library(page);
-  await page.getByRole('button', { name: 'Add document' }).click();
-  await page.getByRole('menuitem', { name: 'New document' }).click();
+  await page.getByRole('button', { name: 'New document' }).click();
   const title = page.getByRole('textbox', { name: 'Document title' });
   await title.fill('Notes');
   await title.press('Enter');
@@ -656,8 +684,7 @@ test('dragging in the reader preserves the selected text and the page position',
   page,
 }) => {
   const { texts } = await library(page);
-  await page.getByRole('button', { name: 'Add document' }).click();
-  await page.getByRole('menuitem', { name: 'New document' }).click();
+  await page.getByRole('button', { name: 'New document' }).click();
   await page
     .getByRole('textbox', { name: 'Document title' })
     .fill('Instructions');
@@ -704,4 +731,112 @@ test('dragging in the reader preserves the selected text and the page position',
   await expect
     .poll(() => texts.new[1])
     .toBe('# Travel\n\nStart here.\n\n**Departures** are on time.');
+});
+
+test('clicking the title renames independently of the body and exposes document actions', async ({
+  page,
+}) => {
+  const { texts, mutations } = await library(page);
+  const header = page.locator('[data-knowledge-reader] header');
+  await page.getByRole('button', { name: 'links.md', exact: true }).click();
+  for (const name of ['Edit', 'Markdown source', 'Version history']) {
+    await expect(
+      header.getByRole('button', { name, exact: true }),
+    ).toBeVisible();
+  }
+  const heading = page.locator('article .kb-title');
+  await heading.getByText('links', { exact: true }).click();
+  const title = page.getByRole('textbox', { name: 'Document title' });
+  await expect(title).toBeFocused();
+  await title.fill('Discard');
+  await title.press('Escape');
+  await expect(heading).toHaveText('links');
+  expect(mutations).toEqual([]);
+  await header.getByText('links.md').click();
+  await title.fill('新标题');
+  await title.press('Enter');
+  await expect(heading).toHaveText('新标题');
+  await expect(
+    page.getByRole('button', { name: '新标题.md', exact: true }),
+  ).toBeVisible();
+  await heading.getByText('新标题').click();
+  await title.fill('Notes');
+  await page.locator('article .markdown-body p').first().click();
+  const body = page.getByRole('textbox', { name: 'Document content' });
+  await expect(body).toBeVisible();
+  await expect(header).toContainText('Notes.md');
+  expect(texts.references).toEqual([keep]);
+  expect(mutations).toEqual(['rename', 'rename']);
+  await body.fill(keep + '\n\nAdded');
+  await header.getByText('Notes.md').click();
+  await title.fill('Trips');
+  await title.press('Enter');
+  await expect(header).toContainText('Trips.md');
+  await expect(body).toHaveValue(keep + '\n\nAdded');
+  await chooseAction(page, 'Save');
+  await expect(page.locator('article')).toContainText('Added');
+  await expect(header).toContainText('Trips.md');
+  expect(mutations).toEqual(['rename', 'rename', 'rename', 'save']);
+});
+
+test('the document toolbar fits narrow screens when reading and editing', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await library(page);
+  const header = page.locator('[data-knowledge-reader] header');
+  await expect(header.getByText('board.pdf')).toBeVisible();
+  for (const name of [
+    'Parsed text',
+    'Edit',
+    'Markdown source',
+    'Insert image',
+    'Cancel',
+  ]) {
+    const button = header.getByRole('button', { name, exact: true });
+    await expect(button).toBeInViewport({ ratio: 1 });
+    expect(
+      await header.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBe(true);
+    if (name !== 'Insert image') await button.click();
+  }
+});
+
+test('mobile directory shortcuts and title rename recovery', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 680 });
+  const { mutations } = await library(page);
+  const open = page.getByRole('button', { name: 'Documents', exact: true });
+  await open.click();
+  await page.getByRole('button', { name: 'Upload', exact: true }).click();
+  await expect(page.locator('#file-upload')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await open.click();
+  await page.getByRole('button', { name: 'New document' }).click();
+  const title = page.getByRole('textbox', { name: 'Document title' });
+  await expect(title).toBeFocused();
+  await title.fill('Mobile');
+  await chooseAction(page, 'Save');
+  const h = page.locator('article .kb-title');
+  await expect(h).toHaveText('Mobile');
+  await h.click();
+  await title.fill('Mobile 2');
+  await page.route(
+    base + '/files/new',
+    (route) =>
+      route.fulfill({ status: 400, json: { code: 400, msg: 'Rename failed' } }),
+    { times: 1 },
+  );
+  await title.press('Enter');
+  await expect(page.getByText('Rename failed')).toBeVisible();
+  await expect(title).toHaveValue('Mobile 2');
+  await title.fill('Mobile 3');
+  await title.press('ControlOrMeta+s');
+  await expect(h).toHaveText('Mobile 3');
+  await page.locator('article .kb-canvas').click();
+  await expect(
+    page.getByRole('textbox', { name: 'Document content' }),
+  ).toBeFocused();
+  expect(mutations).toEqual(['create', 'rename']);
 });

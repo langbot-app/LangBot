@@ -1,3 +1,4 @@
+import DocumentTitle from './DocumentTitle';
 import {
   createContext,
   useLayoutEffect,
@@ -90,6 +91,7 @@ function editedTime(date: Date, language: string) {
 
 export default function DocumentCanvas({
   title,
+  onRename,
   editedAt,
   documentId,
   passage,
@@ -100,6 +102,7 @@ export default function DocumentCanvas({
   children,
 }: {
   title?: string;
+  onRename?: (name: string) => Promise<void>;
   editedAt?: string;
   documentId: string;
   passage?: string;
@@ -162,7 +165,7 @@ export default function DocumentCanvas({
         {title && (
           <>
             <h1 className="kb-title">
-              {title.replace(/\.(md|markdown|txt)$/i, '')}
+              <DocumentTitle name={title} onRename={onRename} />
             </h1>
             {details}
           </>

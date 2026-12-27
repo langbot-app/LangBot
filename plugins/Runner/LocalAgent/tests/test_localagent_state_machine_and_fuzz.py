@@ -354,3 +354,37 @@ async def test_fragmented_stream_dispatches_only_complete_arguments(monkeypatch,
         (name, json.loads(arguments[name])["text"]) for name in sorted(arguments)
     ]
     assert api.call_tool.await_count == 2
+
+
+@pytest.mark.parametrize("progress", ["", "Checking"], ids=["tool-only", "with-progress"])
+async def test_stream_adopts_late_id_on_next_turn(monkeypatch, progress):
+    runner, ctx, api = setup_runner(monkeypatch)
+    turns = []
+
+    async def stream(**kwargs):
+        turns.append(kwargs["messages"])
+        if len(turns) == 1:
+            for call_id, part in [("", '{"text":"北'), ("provider-id", '京"}')]:
+                call = ToolCallRequest(id=call_id, name="echo", arguments=part)
+                yield MessageChunk(
+                    role="assistant",
+                    content="" if call_id else progress,
+                    tool_calls=[call.to_tool_call()],
+                    is_final=bool(call_id),
+                )
+        else:
+            yield MessageChunk(role="assistant", content="done", is_final=True)
+
+    api.invoke_llm_stream = stream
+    api.call_tool.side_effect = lambda *, tool_name, parameters: parameters["text"]
+    results = await collect(runner.run(ctx))
+    assert results[-1].type == "run.completed"
+    assert api.call_tool.await_count == 1 and len(turns) == 2
+    calls = [call.id for msg in turns[1] for call in msg.tool_calls or []]
+    assert calls == ["provider-id"], "final tool call lost the provider ID"
+    assert [(msg.tool_call_id, msg.content) for msg in turns[1] if msg.role == "tool"] == [("provider-id", "北京")]
+    # Progress can reach the host before the provider ID and arguments are complete.
+    chunks = [r.data["chunk"] for r in results if r.type == "message.delta"]
+    partial = [chunk for chunk in chunks if not chunk["is_final"]]
+    assert [chunk["content"] for chunk in partial] == ([progress] if progress else [])
+    assert not any(chunk.get("tool_calls") for chunk in partial), "progress exposed incomplete tool arguments"

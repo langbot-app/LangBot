@@ -124,6 +124,23 @@ def _item(row, knowledge_base_uuid: str) -> dict[str, Any]:
     return {'id': row.chunk_id, 'document': row.text, 'metadata': metadata}
 
 
+async def require_processing_uploads(uow, workspace_uuid, knowledge_base_uuid, uploads):
+    """Reject late LangRAG batches after failure or removal under the caller's KB lock."""
+    if uploads:
+        files = await uow.execute(
+            sa.select(File.uuid)
+            .where(
+                File.workspace_uuid == workspace_uuid,
+                File.kb_id == knowledge_base_uuid,
+                File.uuid.in_(uploads),
+                File.status == 'processing',
+            )
+            .with_for_update()
+        )
+        if set(files.scalars()) != uploads:
+            raise WorkspaceNotFoundError('Knowledge file not found or no longer processing')
+
+
 class TextStore:
     """All operations receive a KB UUID resolved by the RAG runtime, never a plugin collection name."""
 
@@ -186,19 +203,7 @@ class TextStore:
             # An upload must still belong to a processing file. An edit may
             # stage a new Markdown document before its first file row exists.
             uploads = {upload_owner(doc) or doc for doc in docs if upload_owner(doc) or not draft_owner(doc)}
-            if uploads:
-                files = await uow.execute(
-                    sa.select(File.uuid)
-                    .where(
-                        File.workspace_uuid == workspace_uuid,
-                        File.kb_id == knowledge_base_uuid,
-                        File.uuid.in_(uploads),
-                        File.status == 'processing',
-                    )
-                    .with_for_update()
-                )
-                if set(files.scalars()) != uploads:
-                    raise WorkspaceNotFoundError('Knowledge file not found or no longer processing')
+            await require_processing_uploads(uow, workspace_uuid, knowledge_base_uuid, uploads)
             # The KB lock serializes this check with other upserts. Never move an
             # existing chunk to a different file or silently skip part of a batch.
             owners = await uow.execute(
@@ -369,14 +374,35 @@ class TextStore:
         }
 
     async def get_by_ids(self, execution_context, knowledge_base_uuid, ids, filters=None) -> dict[str, dict]:
+        chunks, _ = await self.search_candidates(execution_context, knowledge_base_uuid, ids, filters)
+        return chunks
+
+    async def search_candidates(
+        self, execution_context, knowledge_base_uuid, ids, filters, *, query_text='', limit=0
+    ) -> tuple[dict[str, dict], list[str]]:
+        """Hydrate vector IDs and rank full-text hits against the same published rows."""
         workspace_uuid = execution_context.workspace_uuid
+        scope = (published_scope(_chunks, workspace_uuid, knowledge_base_uuid), *_filters(filters))
         query = sa.select(_chunks.c.chunk_id, _chunks.c.text, _chunks.c.attributes).where(
-            published_scope(_chunks, workspace_uuid, knowledge_base_uuid),
-            _chunks.c.chunk_id.in_(ids),
-            *_filters(filters),
+            *scope, _chunks.c.chunk_id.in_(ids)
         )
+        terms = build_fts_query(query_text) if limit else ''
+        if terms:
+            # Two SELECTs can straddle a publication even in one READ COMMITTED transaction.
+            # Limit the text branch independently, then restore its rank and tie order after UNION ALL.
+            text = knowledge_search_query(self.db, _chunks, terms).add_columns(_chunks.c.id).where(*scope).limit(limit)
+            candidates = (
+                query.add_columns(sa.null().label('relevance'), _chunks.c.id)
+                .union_all(sa.select(text.subquery()))
+                .subquery()
+            )
+            query = sa.select(candidates).order_by(candidates.c.relevance.desc().nulls_last(), candidates.c.id)
         async with self.db.tenant_uow(workspace_uuid):
-            return {row.chunk_id: _item(row, knowledge_base_uuid) for row in await self.db.execute_async(query)}
+            rows = (await self.db.execute_async(query)).all()
+        return (
+            {row.chunk_id: _item(row, knowledge_base_uuid) for row in rows},
+            [row.chunk_id for row in rows if terms and row.relevance is not None],
+        )
 
     async def publish_draft(self, execution_context, kb_id, file_id, generation, name):
         """Swap the chunks in the caller's revision CAS transaction, retaining the public document ID."""

@@ -37,6 +37,7 @@ from .directory import (
     DirectoryWorkspace,
 )
 from .entitlements import EntitlementResolver
+from .workspace_defaults import initialize_cloud_workspaces
 
 
 if TYPE_CHECKING:
@@ -238,10 +239,11 @@ class DirectoryProjectionService:
                 workspaces=delta.workspaces,
             )
             accounts_by_uuid = await self._apply_accounts(session, snapshot, preserve_existing=True)
-            await self._apply_workspaces(session, snapshot, accounts_by_uuid=accounts_by_uuid)
+            activated = await self._apply_workspaces(session, snapshot, accounts_by_uuid=accounts_by_uuid)
             active_workspace_count = await self._enforce_active_workspace_capacity(session)
             await session.flush()
 
+        await initialize_cloud_workspaces(self.ap, self.instance_uuid, activated)
         await self._update_entitlement_workspace_activity(
             snapshot.workspaces,
             requested_workspace_uuids=requested,
@@ -439,7 +441,7 @@ class DirectoryProjectionService:
 
             await self._record_events(session, event_list, now=now)
             accounts_by_uuid = await self._apply_accounts(session, snapshot)
-            await self._apply_workspaces(session, snapshot, accounts_by_uuid=accounts_by_uuid)
+            activated = await self._apply_workspaces(session, snapshot, accounts_by_uuid=accounts_by_uuid)
             await self._fence_absent_workspaces(session, snapshot)
             active_workspace_count = await self._enforce_active_workspace_capacity(session)
 
@@ -453,6 +455,7 @@ class DirectoryProjectionService:
 
             await session.flush()
 
+        await initialize_cloud_workspaces(self.ap, self.instance_uuid, activated)
         await self._reconcile_entitlement_snapshot_set(snapshot)
         self._publish_runtime_execution_projection(snapshot.workspaces)
         self._request_model_catalog_sync()
@@ -498,6 +501,7 @@ class DirectoryProjectionService:
         if not callable(directory_uow):
             raise DirectoryProjectionUnavailableError('Directory projection persistence scope is unavailable')
 
+        activated = []
         projection_caught_up = False
         async with directory_uow(self.instance_uuid) as uow:
             session = uow.session
@@ -531,7 +535,7 @@ class DirectoryProjectionService:
                     workspaces=delta.workspaces,
                 )
                 accounts_by_uuid = await self._apply_accounts(session, projected_delta)
-                await self._apply_workspaces(
+                activated = await self._apply_workspaces(
                     session,
                     projected_delta,
                     accounts_by_uuid=accounts_by_uuid,
@@ -556,6 +560,7 @@ class DirectoryProjectionService:
             await session.flush()
             projection_caught_up = batch.cursor == batch.high_water_cursor and int(state.cursor) == batch.cursor
 
+        await initialize_cloud_workspaces(self.ap, self.instance_uuid, activated)
         await self._update_entitlement_workspace_activity(
             returned.values(),
             requested_workspace_uuids=requested,
@@ -907,9 +912,14 @@ class DirectoryProjectionService:
         snapshot: DirectorySnapshot,
         *,
         accounts_by_uuid: dict[str, User],
-    ) -> None:
+    ) -> list[DirectoryWorkspace]:
+        activated = []
         for candidate in snapshot.workspaces:
             workspace = await session.get(Workspace, candidate.uuid)
+            if candidate.status == WorkspaceStatus.ACTIVE.value and (
+                workspace is None or workspace.status == WorkspaceStatus.PROVISIONING.value
+            ):
+                activated.append(candidate)
             if workspace is None:
                 workspace = Workspace(
                     uuid=candidate.uuid,
@@ -935,6 +945,7 @@ class DirectoryProjectionService:
 
             await self._apply_memberships(session, workspace, candidate)
             await self._apply_execution_state(session, workspace, candidate)
+        return activated
 
     @staticmethod
     def _projected_creator_uuid(

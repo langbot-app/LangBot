@@ -1,18 +1,18 @@
 from __future__ import annotations
 
 import fnmatch
-import json
 import posixpath
 
 import langbot_plugin.api.entities.builtin.resource.tool as resource_tool
 from langbot_plugin.api.entities.events import pipeline_query
 import regex
+from langbot_plugin.box.client import FILE_MUTATIONS, FILE_READ_MAX_BYTES, parse_file_request
+from ....box.binding import BoxRunGuard, execution_context_for
 
 from .. import loader
 from ..errors import ToolNotFoundError
 from .availability import is_box_backend_available
 from . import skill as skill_loader
-from ....api.http.context import ExecutionContext
 
 EXEC_TOOL_NAME = 'exec'
 READ_TOOL_NAME = 'read'
@@ -23,25 +23,10 @@ GREP_TOOL_NAME = 'grep'
 
 SANDBOX_TOOL_NAMES = {EXEC_TOOL_NAME, READ_TOOL_NAME, WRITE_TOOL_NAME, EDIT_TOOL_NAME, GLOB_TOOL_NAME, GREP_TOOL_NAME}
 
-# Skip these dirs during grep walk to avoid noise
-_SKIP_DIRS = {'.git', 'node_modules', '__pycache__', '.venv', 'venv', '.tox', 'dist', 'build'}
-
 _DEFAULT_READ_MAX_LINES = 2000
 _MAX_READ_MAX_LINES = 10000
 _DEFAULT_TOOL_RESULT_MAX_BYTES = 50 * 1024
-_BOX_FILE_SCRIPT_MAX_BYTES = 2048
-_MAX_HOST_EDIT_FILE_BYTES = 1024 * 1024
-_GLOB_MAX_MATCHES = 100
-_FILE_WALK_MAX_ENTRIES = 100_000
-_DIRECTORY_MAX_ENTRIES = 10_000
-_GREP_MAX_MATCHES = 200
-_GREP_MAX_FILES = 5000
-_GREP_MAX_LINE_CHARS = 500
-_GREP_MAX_SCAN_LINE_CHARS = 1024 * 1024
-_GREP_MAX_FILE_SCAN_CHARS = 10 * 1024 * 1024
-_GREP_MAX_TOTAL_SCAN_CHARS = 50 * 1024 * 1024
 _GREP_MAX_PATTERN_CHARS = 1024
-_GREP_REGEX_TIMEOUT_SECONDS = 0.25
 
 
 def _relative_workspace_parts(path: str) -> tuple[str, ...]:
@@ -80,21 +65,6 @@ class NativeToolLoader(loader.ToolLoader):
         """Check if the box backend is truly available (not just the runtime)."""
         return await is_box_backend_available(self.ap)
 
-    @staticmethod
-    def _execution_context(query: pipeline_query.Query) -> ExecutionContext:
-        attached_context = getattr(query, '_execution_context', None)
-        if isinstance(attached_context, ExecutionContext):
-            return attached_context
-        return ExecutionContext(
-            instance_uuid=str(getattr(query, 'instance_uuid', '') or ''),
-            workspace_uuid=str(getattr(query, 'workspace_uuid', '') or ''),
-            placement_generation=getattr(query, 'placement_generation', 0) or 0,
-            bot_uuid=getattr(query, 'bot_uuid', None),
-            pipeline_uuid=getattr(query, 'pipeline_uuid', None),
-            query_uuid=getattr(query, 'query_uuid', None),
-            entitlement_revision=getattr(query, 'entitlement_revision', 0),
-        )
-
     async def get_tools(self, bound_plugins: list[str] | None = None) -> list[resource_tool.LLMTool]:
         if not await self._is_sandbox_available():
             return []
@@ -117,16 +87,15 @@ class NativeToolLoader(loader.ToolLoader):
         return name in SANDBOX_TOOL_NAMES
 
     async def invoke_tool(self, name: str, parameters: dict, query: pipeline_query.Query):
-        from ....box.runner import binding_for
-
-        binding_for(query)
+        guard = BoxRunGuard(query)
         require_sandbox = getattr(
             getattr(self.ap, 'box_service', None),
             'require_workspace_sandbox',
             None,
         )
         if callable(require_sandbox):
-            await require_sandbox(self._execution_context(query))
+            await require_sandbox(guard.context)
+            guard.check()
         if name == EXEC_TOOL_NAME:
             return await self._invoke_exec(parameters, query)
         if name == READ_TOOL_NAME:
@@ -243,416 +212,56 @@ class NativeToolLoader(loader.ToolLoader):
         root = skill_loader.get_virtual_skill_mount_path(skill['name'], skill['revision'])
         return (root if relative == '.' else f'{root}/{relative}'), root
 
-    async def _run_workspace_file_script(self, script: str, query: pipeline_query.Query) -> dict:
-        # Box file tools need Python 3 (f-strings, etc.). Prefer `python3` and
-        # never fall back to unversioned `python`, which may still be Python 2
-        # on host-rootfs nsjail mounts (LangBot #2603). Missing python3 yields a
-        # clear JSON error instead of a SyntaxError tool result.
-        command = (
-            'PYTHON_BIN=$(command -v python3 || true); '
-            'if [ -z "$PYTHON_BIN" ]; then '
-            'printf \'%s\\n\' \'{"ok": false, "error": "Python 3 interpreter not found in Box (python3 required for native file tools)"}\'; '
-            'exit 0; '
-            'fi; '
-            f'"$PYTHON_BIN" - <<\'PY\'\n{script}\nPY'
-        )
-        result = await self.ap.box_service.execute_tool(
-            {
-                'command': command,
-                'timeout_sec': 30,
-            },
-            query,
-        )
-        if not result.get('ok'):
-            return {
-                'ok': False,
-                'error': result.get('stderr') or result.get('stdout') or 'Box execution failed',
-                'status': result.get('status'),
-                'exit_code': result.get('exit_code'),
-            }
-        stdout = str(result.get('stdout') or '').strip()
-        try:
-            return json.loads(stdout.splitlines()[-1])
-        except Exception:
-            return {'ok': False, 'error': stdout or 'Box file operation returned no result'}
+    async def _file_operation(self, query, op: str, path: str, **options) -> dict:
+        if op in FILE_MUTATIONS:
+            if path.endswith('/'):
+                return {'ok': False, 'error': 'A file path must not end with a slash.'}
+            data = {'op': op, 'path': path, **options}
+        else:
+            path, root = self._box_file_path(path, query)
+            data = {'op': op, 'path': path.rstrip('/') or '/', 'allowed_root': root, **options}
+        return await self.ap.box_service.execute_file_operation(parse_file_request(data), query)
 
     async def _read_workspace_via_box(self, path: str, parameters: dict, query: pipeline_query.Query) -> dict:
-        path, allowed_root = self._box_file_path(path, query)
-        offset = self._positive_int(parameters.get('offset'), default=1)
-        byte_offset = self._non_negative_int(parameters.get('byte_offset'), default=0)
-        max_lines = self._positive_int(
-            parameters.get('limit'),
-            default=_DEFAULT_READ_MAX_LINES,
-            max_value=_MAX_READ_MAX_LINES,
+        return await self._file_operation(
+            query,
+            'read',
+            path,
+            offset=self._positive_int(parameters.get('offset'), default=1),
+            byte_offset=self._non_negative_int(parameters.get('byte_offset'), default=0),
+            max_lines=self._positive_int(
+                parameters.get('limit'), default=_DEFAULT_READ_MAX_LINES, max_value=_MAX_READ_MAX_LINES
+            ),
+            max_bytes=self._positive_int(
+                parameters.get('max_bytes'), default=FILE_READ_MAX_BYTES, max_value=FILE_READ_MAX_BYTES
+            ),
+            encoding=parameters.get('encoding', 'text'),
         )
-        # Box file fallback returns through exec stdout, which is already capped
-        # by BoxService. Keep this payload small enough to remain valid JSON.
-        max_bytes = min(
-            self._positive_int(parameters.get('max_bytes'), default=_DEFAULT_TOOL_RESULT_MAX_BYTES),
-            _BOX_FILE_SCRIPT_MAX_BYTES,
-        )
-        encoding = self._read_encoding(parameters)
-        script = f"""
-import base64, json, os
-path = {json.dumps(path)}
-allowed_root = {json.dumps(allowed_root)}
-offset = {offset}
-byte_offset = {byte_offset}
-max_lines = {max_lines}
-max_bytes = {max_bytes}
-encoding = {json.dumps(encoding)}
-if path != allowed_root and not path.startswith(allowed_root + '/'):
-    print(json.dumps({{'ok': False, 'error': 'Path is outside the authorized package or Workspace.'}}))
-elif not os.path.exists(path):
-    print(json.dumps({{'ok': False, 'error': f'File not found: {{path}}'}}))
-elif os.path.isdir(path):
-    entries = []
-    directory_truncated = False
-    with os.scandir(path) as iterator:
-        for entry in iterator:
-            if len(entries) >= {_DIRECTORY_MAX_ENTRIES}:
-                directory_truncated = True
-                break
-            entries.append(entry.name)
-    entries.sort()
-    content = '\\n'.join(entries)
-    print(json.dumps({{
-        'ok': True,
-        'content': content,
-        'is_directory': True,
-        'total': len(entries) + int(directory_truncated),
-        'truncated': directory_truncated,
-        'truncated_by': 'entries' if directory_truncated else None,
-    }}))
-elif encoding == 'base64':
-    size_bytes = os.path.getsize(path)
-    with open(path, 'rb') as f:
-        f.seek(byte_offset)
-        data = f.read(max_bytes + 1)
-    chunk = data[:max_bytes]
-    has_more = len(data) > max_bytes
-    print(json.dumps({{
-        'ok': True,
-        'content': base64.b64encode(chunk).decode('ascii'),
-        'encoding': 'base64',
-        'byte_offset': byte_offset,
-        'length': len(chunk),
-        'size_bytes': size_bytes,
-        'has_more': has_more,
-        'next_byte_offset': byte_offset + len(chunk) if has_more else None,
-        'max_bytes': max_bytes,
-    }}))
-else:
-    lines = []
-    output_bytes = 0
-    end_line = offset - 1
-    truncated = False
-    truncated_by = None
-    next_offset = None
-    with open(path, 'r', encoding='utf-8', errors='replace') as f:
-        for line_number, line in enumerate(f, 1):
-            if line_number < offset:
-                continue
-            if len(lines) >= max_lines:
-                truncated = True
-                truncated_by = 'lines'
-                next_offset = line_number
-                break
-            text_line = line.rstrip('\\n')
-            line_bytes = len(text_line.encode('utf-8')) + (1 if lines else 0)
-            if output_bytes + line_bytes > max_bytes:
-                truncated = True
-                truncated_by = 'bytes'
-                next_offset = line_number
-                if not lines:
-                    lines.append(f'[Line {{line_number}} exceeds the {{max_bytes}}B read limit]')
-                break
-            lines.append(text_line)
-            output_bytes += line_bytes
-            end_line = line_number
-    print(json.dumps({{
-        'ok': True,
-        'content': '\\n'.join(lines),
-        'truncated': truncated,
-        'truncated_by': truncated_by,
-        'start_line': offset,
-        'end_line': end_line,
-        'next_offset': next_offset,
-        'max_lines': max_lines,
-        'max_bytes': max_bytes,
-    }}))
-""".strip()
-        return await self._run_workspace_file_script(script, query)
 
     async def _write_workspace_via_box(
-        self,
-        path: str,
-        content: str,
-        parameters: dict,
-        query: pipeline_query.Query,
+        self, path: str, content: str, parameters: dict, query: pipeline_query.Query
     ) -> dict:
-        encoding, mode = self._write_options(parameters)
-        script = f"""
-import base64, json, os
-path = {json.dumps(path)}
-content = {json.dumps(content)}
-encoding = {json.dumps(encoding)}
-mode = {json.dumps(mode)}
-if not path.startswith('/workspace'):
-    print(json.dumps({{'ok': False, 'error': 'Path must be under /workspace.'}}))
-else:
-    os.makedirs(os.path.dirname(path) or '/workspace', exist_ok=True)
-    if encoding == 'base64':
-        try:
-            data = base64.b64decode(content, validate=True)
-        except Exception as exc:
-            print(json.dumps({{'ok': False, 'error': f'invalid base64 content: {{exc}}'}}))
-        else:
-            with open(path, 'ab' if mode == 'append' else 'wb') as f:
-                f.write(data)
-            print(json.dumps({{'ok': True, 'path': path}}))
-    else:
-        with open(path, 'a' if mode == 'append' else 'w', encoding='utf-8') as f:
-            f.write(content)
-        print(json.dumps({{'ok': True, 'path': path}}))
-""".strip()
-        return await self._run_workspace_file_script(script, query)
+        return await self._file_operation(
+            query,
+            'write',
+            path,
+            content=content,
+            encoding=parameters.get('encoding', 'text'),
+            mode=parameters.get('mode', 'overwrite'),
+        )
 
     async def _edit_workspace_via_box(
-        self,
-        path: str,
-        old_string: str,
-        new_string: str,
-        query: pipeline_query.Query,
+        self, path: str, old_string: str, new_string: str, query: pipeline_query.Query
     ) -> dict:
-        script = f"""
-import json, os
-path = {json.dumps(path)}
-old_string = {json.dumps(old_string)}
-new_string = {json.dumps(new_string)}
-if not path.startswith('/workspace'):
-    print(json.dumps({{'ok': False, 'error': 'Path must be under /workspace.'}}))
-elif not os.path.isfile(path):
-    print(json.dumps({{'ok': False, 'error': f'File not found: {{path}}'}}))
-elif os.path.getsize(path) > {_MAX_HOST_EDIT_FILE_BYTES}:
-    print(json.dumps({{'ok': False, 'error': 'File exceeds the {_MAX_HOST_EDIT_FILE_BYTES}-byte edit limit.'}}))
-else:
-    with open(path, 'rb') as f:
-        raw_content = f.read({_MAX_HOST_EDIT_FILE_BYTES + 1})
-    if len(raw_content) > {_MAX_HOST_EDIT_FILE_BYTES}:
-        print(json.dumps({{'ok': False, 'error': 'File exceeds the {_MAX_HOST_EDIT_FILE_BYTES}-byte edit limit.'}}))
-        raise SystemExit(0)
-    try:
-        content = raw_content.decode('utf-8')
-    except UnicodeDecodeError:
-        print(json.dumps({{'ok': False, 'error': 'Cannot edit file: expected UTF-8 text.'}}))
-        raise SystemExit(0)
-    count = content.count(old_string)
-    if count == 0:
-        print(json.dumps({{'ok': False, 'error': 'old_string not found in file.'}}))
-    elif count > 1:
-        print(json.dumps({{'ok': False, 'error': f'old_string matches {{count}} locations; provide a more unique string.'}}))
-    else:
-        new_content = content.replace(old_string, new_string, 1)
-        if len(new_content.encode('utf-8')) > {_MAX_HOST_EDIT_FILE_BYTES}:
-            print(json.dumps({{'ok': False, 'error': 'Edited file exceeds the {_MAX_HOST_EDIT_FILE_BYTES}-byte limit.'}}))
-            raise SystemExit(0)
-        with open(path, 'w', encoding='utf-8') as f:
-            f.write(new_content)
-        print(json.dumps({{'ok': True, 'path': path}}))
-""".strip()
-        return await self._run_workspace_file_script(script, query)
+        return await self._file_operation(query, 'edit', path, old_string=old_string, new_string=new_string)
 
     async def _glob_workspace_via_box(self, path: str, pattern: str, query: pipeline_query.Query) -> dict:
-        path, allowed_root = self._box_file_path(path, query)
-        script = f"""
-import heapq, json, os
-from pathlib import Path
-path = {json.dumps(path)}
-pattern = {json.dumps(pattern)}
-skip_dirs = {json.dumps(sorted(_SKIP_DIRS))}
-allowed_root = {json.dumps(allowed_root)}
-if path != allowed_root and not path.startswith(allowed_root + '/'):
-    print(json.dumps({{'ok': False, 'error': 'Path is outside the authorized package or Workspace.'}}))
-elif not os.path.isdir(path):
-    print(json.dumps({{'ok': False, 'error': f'Path is not a directory: {{path}}'}}))
-else:
-    base = Path(path)
-    newest_hits = []
-    total = 0
-    entries_seen = 0
-    scan_truncated = False
-    for item in base.rglob(pattern):
-        entries_seen += 1
-        if entries_seen > {_FILE_WALK_MAX_ENTRIES}:
-            scan_truncated = True
-            break
-        if any(part in skip_dirs for part in item.parts):
-            continue
-        total += 1
-        try:
-            mtime = item.stat().st_mtime
-        except OSError:
-            mtime = 0
-        candidate = (mtime, str(item))
-        if len(newest_hits) < {_GLOB_MAX_MATCHES}:
-            heapq.heappush(newest_hits, candidate)
-        elif candidate > newest_hits[0]:
-            heapq.heapreplace(newest_hits, candidate)
-    shown = [Path(item_path) for _mtime, item_path in sorted(newest_hits, reverse=True)]
-    matches = []
-    output_bytes = 0
-    truncated_by_bytes = False
-    for item in shown:
-        rel = os.path.relpath(str(item), path)
-        sandbox_path = os.path.join(path, rel).replace(os.sep, '/')
-        entry_bytes = len(sandbox_path.encode('utf-8')) + (1 if matches else 0)
-        if output_bytes + entry_bytes > {_DEFAULT_TOOL_RESULT_MAX_BYTES}:
-            truncated_by_bytes = True
-            break
-        matches.append(sandbox_path)
-        output_bytes += entry_bytes
-    print(json.dumps({{
-        'ok': True,
-        'matches': matches,
-        'preview': '\\n'.join(matches),
-        'total': total,
-        'truncated': scan_truncated or total > len(matches) or truncated_by_bytes,
-        'truncated_by': (
-            'scan' if scan_truncated
-            else ('bytes' if truncated_by_bytes else ('matches' if total > len(matches) else None))
-        ),
-    }}))
-""".strip()
-        return await self._run_workspace_file_script(script, query)
+        return await self._file_operation(query, 'glob', path, pattern=pattern)
 
     async def _grep_workspace_via_box(
-        self,
-        path: str,
-        pattern: str,
-        include: str | None,
-        query: pipeline_query.Query,
+        self, path: str, pattern: str, include: str | None, query: pipeline_query.Query
     ) -> dict:
-        path, allowed_root = self._box_file_path(path, query)
-        script = f"""
-import json, os, re, signal, time
-from pathlib import Path
-path = {json.dumps(path)}
-pattern = {json.dumps(pattern)}
-include = {include!r}
-skip_dirs = {json.dumps(sorted(_SKIP_DIRS))}
-allowed_root = {json.dumps(allowed_root)}
-def regex_timeout(_signum, _frame):
-    raise TimeoutError
-has_timer = hasattr(signal, 'setitimer')
-if has_timer:
-    signal.signal(signal.SIGALRM, regex_timeout)
-try:
-    regex = re.compile(pattern)
-except re.error as exc:
-    print(json.dumps({{'ok': False, 'error': f'Invalid regex: {{exc}}'}}))
-else:
-    if path != allowed_root and not path.startswith(allowed_root + '/'):
-        print(json.dumps({{'ok': False, 'error': 'Path is outside the authorized package or Workspace.'}}))
-    elif not os.path.exists(path):
-        print(json.dumps({{'ok': False, 'error': f'Path not found: {{path}}'}}))
-    else:
-        regex_deadline = time.monotonic() + {_GREP_REGEX_TIMEOUT_SECONDS}
-        def bounded_search(value):
-            if not has_timer:
-                return regex.search(value)
-            remaining = regex_deadline - time.monotonic()
-            if remaining <= 0:
-                raise TimeoutError
-            signal.setitimer(signal.ITIMER_REAL, remaining)
-            try:
-                return regex.search(value)
-            finally:
-                signal.setitimer(signal.ITIMER_REAL, 0)
-
-        base = Path(path)
-        if base.is_file():
-            files = [base]
-        else:
-            files = []
-            for item in base.rglob(include or '*'):
-                if any(part in skip_dirs for part in item.parts):
-                    continue
-                if item.is_file():
-                    files.append(item)
-                if len(files) >= {_GREP_MAX_FILES}:
-                    break
-
-        matches = []
-        output_bytes = 0
-        truncated_by = None
-        total_chars_seen = 0
-        for fp in files:
-            try:
-                handle = fp.open('r', encoding='utf-8', errors='ignore')
-            except OSError:
-                continue
-            file_chars_seen = 0
-            with handle:
-                lineno = 0
-                while True:
-                    line = handle.readline({_GREP_MAX_SCAN_LINE_CHARS + 1})
-                    if not line:
-                        break
-                    lineno += 1
-                    file_chars_seen += len(line)
-                    total_chars_seen += len(line)
-                    if (
-                        file_chars_seen > {_GREP_MAX_FILE_SCAN_CHARS}
-                        or total_chars_seen > {_GREP_MAX_TOTAL_SCAN_CHARS}
-                    ):
-                        truncated_by = 'scan'
-                        break
-                    if len(line) > {_GREP_MAX_SCAN_LINE_CHARS} and not line.endswith('\\n'):
-                        truncated_by = truncated_by or 'line'
-                        break
-                    try:
-                        matched = bounded_search(line)
-                    except TimeoutError:
-                        print(json.dumps({{'ok': False, 'error': 'Regex search timed out'}}))
-                        raise SystemExit(0)
-                    if matched:
-                        if base.is_file():
-                            file_path = path
-                        else:
-                            rel = os.path.relpath(str(fp), path)
-                            file_path = os.path.join(path, rel).replace(os.sep, '/')
-                        content = line.rstrip()
-                        line_truncated = False
-                        if len(content) > {_GREP_MAX_LINE_CHARS}:
-                            content = content[:{_GREP_MAX_LINE_CHARS}] + '... [truncated]'
-                            line_truncated = True
-                        entry = {{'file': file_path, 'line': lineno, 'content': content}}
-                        entry_bytes = len(json.dumps(entry, ensure_ascii=False).encode('utf-8')) + 1
-                        if output_bytes + entry_bytes > {_DEFAULT_TOOL_RESULT_MAX_BYTES}:
-                            truncated_by = 'bytes'
-                            break
-                        if line_truncated and truncated_by is None:
-                            truncated_by = 'line'
-                        matches.append(entry)
-                        output_bytes += entry_bytes
-                        if len(matches) >= {_GREP_MAX_MATCHES}:
-                            truncated_by = truncated_by or 'matches'
-                            break
-                if truncated_by in ('bytes', 'scan') or len(matches) >= {_GREP_MAX_MATCHES}:
-                    break
-            if truncated_by in ('bytes', 'scan') or len(matches) >= {_GREP_MAX_MATCHES}:
-                break
-
-        print(json.dumps({{
-            'ok': True,
-            'matches': matches,
-            'total': len(matches),
-            'truncated': truncated_by is not None,
-            'truncated_by': truncated_by,
-        }}))
-""".strip()
-        return await self._run_workspace_file_script(script, query)
+        return await self._file_operation(query, 'grep', path, pattern=pattern, include=include)
 
     async def _invoke_read(self, parameters: dict, query: pipeline_query.Query) -> dict:
         path = parameters['path']
@@ -668,7 +277,7 @@ else:
             selected_skill, relative = skill_request
             try:
                 result = await skill_repository.read_skill_resource(
-                    self._execution_context(query),
+                    execution_context_for(query),
                     selected_skill['name'],
                     relative,
                     expected_revision=selected_skill.get('revision'),
@@ -677,7 +286,7 @@ else:
             except Exception:
                 try:
                     result = await skill_repository.list_skill_resources(
-                        self._execution_context(query),
+                        execution_context_for(query),
                         selected_skill['name'],
                         relative,
                         expected_revision=selected_skill.get('revision'),
@@ -707,7 +316,8 @@ else:
         )
         if skill_request is not None:
             selected_skill, relative = skill_request
-            encoding, mode = self._write_options(parameters)
+            encoding = parameters.get('encoding', 'text')
+            mode = parameters.get('mode', 'overwrite')
             return {
                 'ok': False,
                 'error': (
@@ -1097,16 +707,6 @@ else:
             'truncated': truncated_by is not None,
             'truncated_by': truncated_by,
         }
-
-    @staticmethod
-    def _read_encoding(parameters: dict) -> str:
-        return 'base64' if parameters.get('encoding') == 'base64' else 'text'
-
-    @staticmethod
-    def _write_options(parameters: dict) -> tuple[str, str]:
-        encoding = 'base64' if parameters.get('encoding') == 'base64' else 'text'
-        mode = 'append' if parameters.get('mode') == 'append' else 'overwrite'
-        return encoding, mode
 
     def _build_read_result_from_text(self, content: str, parameters: dict) -> dict:
         offset = self._positive_int(parameters.get('offset'), default=1)

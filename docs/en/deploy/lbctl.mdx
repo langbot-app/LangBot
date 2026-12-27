@@ -21,7 +21,7 @@ lbctl prints English or Chinese based on your system language; override it with 
 | Troubleshoot the environment | Check Docker, ports, disk and network by hand | `lbctl doctor` |
 | Start at boot | Write systemd / launchd units or scheduled tasks | Configured at install; `lbctl autostart status/enable/disable` |
 | Optional SeekDB, Milvus, Valkey dependencies | `uv sync --extra ...`, or switch image tags by hand | `lbctl install --extra seekdb` (or `milvus`, `valkey`) |
-| Mirrors in mainland China | Edit PyPI or Docker registry settings by hand | Region detected automatically and a working source selected; or `--region cn` |
+| Mirrors in mainland China | Edit PyPI or Docker registry settings by hand | Sources are speed-tested and selected automatically; or set `--pypi-index` and `--python-mirror` |
 | Run several instances | Copy directories and edit ports | `lbctl install --name <instance> --port <port>`, `lbctl list` |
 | Uninstall | Remove containers and directories by hand | `lbctl uninstall` (keeps data by default) |
 | Update lbctl itself | Download again | `lbctl update` |
@@ -115,7 +115,6 @@ lbctl install --driver docker        # Docker Compose deployment
 lbctl install --port 5300            # HTTP port
 lbctl install --extra seekdb         # optional dependencies: seekdb, milvus, valkey
 lbctl install --version v4.11.8      # specific release
-lbctl install --region cn            # network region: auto, cn, global
 lbctl install --dry-run              # check prerequisites and show the plan only
 ```
 
@@ -161,12 +160,32 @@ lbctl knowledge-base list
 - The key is stored only in the instance directory (mode 0600) and never appears in lbctl's config file, `-o json` output or logs. To configure an MCP client or another tool, show it with `lbctl auth show-key --yes`.
 - With several local instances, list their connections with `lbctl context list` and pick one with `--context <name>`.
 
-For a remote instance or LangBot Cloud, create an API key in the WebUI, then add a connection:
+### Connect to an instance on another machine or LangBot Cloud
+
+Create an API key under **API Integration** in the WebUI, then save the connection once:
 
 ```bash
 export LANGBOT_API_KEY=<your API key>
 lbctl context add remote --endpoint https://your-langbot.example.com --api-key-env LANGBOT_API_KEY
-lbctl --context remote whoami
+lbctl context use remote
+lbctl bot list
 ```
+
+On a self-hosted instance you can also log in with your account. Logging in saves the address, and no API key is needed:
+
+```bash
+lbctl auth login --endpoint http://192.168.1.10:5300 --email you@example.com
+lbctl bot list
+```
+
+- **No Workspace to enter.** The first time you create or change something, lbctl selects the Workspace of your API key or account and remembers it. Only an account that belongs to several Workspaces has to choose: run `lbctl workspace list`, then `lbctl context update <name> --expect-workspace <uuid>` once.
+- **One-off commands need no saved connection.** Set `LANGBOT_API_KEY` and add `--endpoint <address>` to the command. This works for reading, creating and changing resources.
+- **When you name no connection**, lbctl uses the current one. If there is none, it uses the only saved connection, or the only local instance installed or adopted with lbctl.
+- **After changing the key**, lbctl stops with `target_mismatch` if the new key belongs to another Workspace. To switch on purpose, run `lbctl context update <name> --clear-binding`.
+- LangBot Cloud does not support password login in lbctl. Use an API key.
+
+<Info>
+Automatic Workspace selection, saving the address on login, and changing resources with `--endpoint` need lbctl v0.6.18 or later. Check with `lbctl version` and update with `lbctl update`.
+</Info>
 
 See `lbctl help` or the [lbctl repository](https://github.com/langbot-app/langbot-cli) for every command.

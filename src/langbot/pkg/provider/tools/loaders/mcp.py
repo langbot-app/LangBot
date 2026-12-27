@@ -41,6 +41,7 @@ from ....api.http.service.tenant import TenantContext, require_workspace_uuid
 from ....workspace.errors import WorkspaceError, WorkspaceInvariantError
 import langbot_plugin.api.entities.builtin.resource.tool as resource_tool
 import langbot_plugin.api.entities.builtin.provider.message as provider_message
+from ....entity.box_session_id import workspace_session_id
 from ....entity.persistence import mcp as persistence_mcp
 from .mcp_stdio import (
     BoxStdioSessionRuntime,
@@ -1775,14 +1776,13 @@ class RuntimeMCPSession:
         if self.sandbox_backend == 'e2b' and e2b:
             profile['e2b_revision'] = e2b['revision']
         limits = getattr(self, 'sandbox_limits', None) or {}
-        limits_suffix = '-limits-' + limits['revision'] if limits.get('config') else ''
-        if limits_suffix:
+        if limits.get('config'):
             profile['limits'] = limits['revision']
         if profile == default_profile:
             return 'mcp-shared'
         digest = hashlib.sha256(json.dumps(profile, sort_keys=True).encode('utf-8')).hexdigest()[:12]
-        suffix = '-backend-' + self.sandbox_backend if self.sandbox_backend else ''
-        return f'mcp-shared-{digest}{limits_suffix}{suffix}'
+        # The MCP profile already includes the E2B settings revision in its digest.
+        return workspace_session_id(f'mcp-shared-{digest}', backend=self.sandbox_backend or None, limits=limits)
 
     def _build_box_session_payload(self, session_id: str) -> dict:
         return self._box_stdio_runtime.build_box_session_payload(session_id)
@@ -2724,7 +2724,9 @@ class MCPLoader(loader.ToolLoader):
         query: pipeline_query.Query,
         source_id: str | None = None,
     ) -> typing.Any:
-        sessions = getattr(query, '_sandbox_mcp_sessions', None)
+        from ....box.binding import run_context
+
+        sessions = run_context(query).mcp_sessions
         token = None
         if sessions is not None:
             context = _execution_context_from_query(query)

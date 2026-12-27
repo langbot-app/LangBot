@@ -9,6 +9,7 @@ from langbot_plugin.api.entities.builtin.runner.input import AgentInput
 from langbot_plugin.api.entities.builtin.pipeline import query as pipeline_query
 from langbot_plugin.api.entities.builtin.provider.message import ContentElement
 
+from langbot.pkg.box.binding import run_context
 from langbot.pkg.agent.runner.execution_context import (
     append_mcp_resource_context_to_event,
     build_execution_query,
@@ -64,7 +65,7 @@ def test_query_preparation_does_not_choose_a_box():
     event_query = build_execution_query(event, ['pdf'], CONTEXT)
     assert query.variables == {'_pipeline_bound_skills': ['pdf']}
     assert event_query.variables == {'_pipeline_bound_skills': ['pdf']}
-    assert getattr(query, '_box_binding', None) is None
+    assert run_context(query).binding is None
 
 
 def test_project_mcp_resource_config_uses_independent_runner_settings():
