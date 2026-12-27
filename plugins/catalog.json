@@ -259,6 +259,13 @@
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/misc/MCBotPlugin"
   },
   {
+    "id": "JaredStivala/ModelBudget",
+    "version": "0.1.0",
+    "category": "misc",
+    "path": "misc/ModelBudget",
+    "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/misc/ModelBudget"
+  },
+  {
     "id": "langbot-team/PowerContext",
     "version": "0.1.4",
     "category": "misc",

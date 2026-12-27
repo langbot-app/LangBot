@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: Command
+metadata:
+  name: modelbudget
+  label:
+    en_US: Model Budget
+    zh_Hans: 模型费用估算
+  description:
+    en_US: 'Estimate the cost of a model in USD without calling it'
+    zh_Hans: '不调用模型即可估算其美元费用'
+spec:
+execution:
+  python:
+    path: modelbudget.py
+    attr: ModelBudgetCommand
