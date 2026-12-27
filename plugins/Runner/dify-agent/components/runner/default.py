@@ -1203,6 +1203,8 @@ class DefaultRunner(Runner):
         workflow_run_id = ""
         citations = _Citations.from_ctx(ctx)
         last_final = ""
+        message_ended = False
+        workflow_ended = False
 
         async for event in self._chat_message_events(client, inputs, input_text, user, conversation_id, files):
             collector = getattr(client, "file_outputs", None)
@@ -1287,6 +1289,7 @@ class DefaultRunner(Runner):
                         yield RunnerResult.message_delta(ctx.run_id, _text_snapshot(content, is_final=False))
 
             elif event_type == "message_end":
+                message_ended = True
                 # Final message for chat mode
                 if pending_content:
                     content, _ = process_thinking_content(pending_content, remove_think)
@@ -1362,10 +1365,19 @@ class DefaultRunner(Runner):
                 data = event.get("data", {})
                 if data.get("error"):
                     raise DifyAPIError(f"Dify workflow error: {data['error']}", code="dify.api_error")
+                workflow_ended = True
                 if not has_response and not pending_content:
                     wf_output = extract_workflow_outputs(data.get("outputs"))
                     if wf_output:
                         pending_content = wf_output
+
+        # Chatflow direct replies have no workflow events; actual workflow runs
+        # require workflow_finished even if message_end already closed an answer.
+        if not (workflow_ended if mode == "workflow" else message_ended):
+            raise DifyAPIError(
+                "Dify response ended before a terminal event",
+                code="dify.response_invalid",
+            )
 
         # Handle any remaining pending content
         if pending_content:
@@ -1442,6 +1454,7 @@ class DefaultRunner(Runner):
         usage: dict[str, typing.Any] | None = None
         workflow_run_id = ""
         citations = _Citations.from_ctx(ctx)
+        terminal = False
 
         async for event in client.workflow_run(
             inputs=workflow_inputs,
@@ -1535,6 +1548,8 @@ class DefaultRunner(Runner):
                 if data.get("error"):
                     raise DifyAPIError(f"Dify workflow error: {data['error']}", code="dify.api_error")
 
+                terminal = True
+
                 # Get final output
                 summary = extract_workflow_outputs(data.get("outputs", {}))
                 if summary:
@@ -1543,6 +1558,12 @@ class DefaultRunner(Runner):
                     yield RunnerResult.message_delta(
                         ctx.run_id, _text_snapshot(citations.attach(content), is_final=True)
                     )
+
+        if not terminal:
+            raise DifyAPIError(
+                "Dify workflow ended before a terminal event",
+                code="dify.response_invalid",
+            )
 
         # Handle remaining pending content
         if pending_content and not has_response:
