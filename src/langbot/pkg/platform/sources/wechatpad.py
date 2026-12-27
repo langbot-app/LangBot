@@ -348,8 +348,14 @@ class WeChatPadMessageConverter(abstract_platform_adapter.AbstractMessageConvert
             # print(file_base64)
             return platform_message.MessageChain(
                 [
-                    platform_message.WeChatFile(
-                        file_id=file_id, file_name=file_name, file_size=file_size, file_base64=file_base64
+                    # Keep the legacy XML forwarding component, but expose the
+                    # payload through the SDK's standard File contract so
+                    # attachment extraction can consume it.
+                    platform_message.File(
+                        id=file_id,
+                        name=file_name,
+                        size=file_size,
+                        base64=file_base64,
                     ),
                     platform_message.WeChatForwardFile(xml_data=xml_data_str),
                 ]

@@ -5,6 +5,7 @@ import pytest
 import langbot.pkg.core.app  # noqa: F401
 import langbot_plugin.api.entities.builtin.platform.message as platform_message
 from langbot.libs.wecom_ai_bot_api.ws_client import _UPLOAD_CHUNK_SIZE, WecomBotWsClient
+from langbot.libs.wecom_ai_bot_api.api import parse_wecom_bot_message
 from langbot.pkg.platform.sources.wecombot import WecomBotAdapter, WecomBotMessageConverter
 
 
@@ -148,3 +149,115 @@ async def test_send_message_sends_text_and_skips_proactive_image():
     assert bot.calls == [
         ('send_message', 'chat-1', 'beforeafter'),
     ]
+
+
+@pytest.mark.asyncio
+async def test_single_file_message_downloads_and_decrypts_small_file():
+    logger = Logger()
+    encrypted_url = 'https://wecom.example.test/file'
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        async def download(url, aes_key, _logger):
+            assert url == encrypted_url
+            assert aes_key == 'per-message-key'
+            return b'%PDF-decrypted', 'downloaded.pdf'
+
+        monkeypatch.setattr('langbot.libs.wecom_ai_bot_api.api.download_encrypted_file', download)
+        parsed = await parse_wecom_bot_message(
+            {
+                'msgtype': 'file',
+                'file': {
+                    'url': encrypted_url,
+                    'aeskey': 'per-message-key',
+                    'filename': 'report.pdf',
+                    'filesize': len(b'%PDF-decrypted'),
+                },
+            },
+            'platform-key',
+            logger,
+        )
+
+    assert parsed['file']['filename'] == 'report.pdf'
+    assert parsed['file']['base64'].startswith('data:application/pdf;base64,')
+    assert parsed['file']['download_url'] == encrypted_url
+
+
+@pytest.mark.asyncio
+async def test_single_file_message_does_not_append_aes_key_to_fallback_url():
+    parsed = await parse_wecom_bot_message(
+        {
+            'msgtype': 'file',
+            'file': {'url': 'https://wecom.example.test/file', 'aeskey': 'secret-key', 'filesize': 6 * 1024 * 1024},
+        },
+        'platform-key',
+        Logger(),
+    )
+
+    assert parsed['file']['download_url'] == 'https://wecom.example.test/file'
+    assert 'secret-key' not in repr(parsed)
+
+
+@pytest.mark.asyncio
+async def test_single_file_download_failure_keeps_safe_metadata_only():
+    async def failed_download(_url, _aes_key, _logger):
+        return None, None
+
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setattr('langbot.libs.wecom_ai_bot_api.api.download_encrypted_file', failed_download)
+        parsed = await parse_wecom_bot_message(
+            {
+                'msgtype': 'file',
+                'file': {'url': 'https://wecom.example.test/file', 'aeskey': 'secret-key', 'filesize': 12},
+            },
+            'platform-key',
+            Logger(),
+        )
+
+    assert 'base64' not in parsed['file']
+    assert parsed['file']['download_url'] == 'https://wecom.example.test/file'
+    assert 'secret-key' not in repr(parsed)
+
+
+@pytest.mark.asyncio
+async def test_single_file_download_is_skipped_when_declared_size_exceeds_inline_limit():
+    called = False
+
+    async def unexpected_download(_url, _aes_key, _logger):
+        nonlocal called
+        called = True
+        return b'bad', None
+
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setattr('langbot.libs.wecom_ai_bot_api.api.download_encrypted_file', unexpected_download)
+        await parse_wecom_bot_message(
+            {
+                'msgtype': 'file',
+                'file': {'url': 'https://wecom.example.test/file', 'aeskey': 'secret-key', 'filesize': 6 * 1024 * 1024},
+            },
+            'platform-key',
+            Logger(),
+        )
+
+    assert not called
+
+
+@pytest.mark.asyncio
+async def test_single_file_with_malformed_size_uses_safe_inline_limit():
+    async def download(_url, _aes_key, _logger):
+        return b'file-bytes', None
+
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setattr('langbot.libs.wecom_ai_bot_api.api.download_encrypted_file', download)
+        parsed = await parse_wecom_bot_message(
+            {
+                'msgtype': 'file',
+                'file': {
+                    'url': 'https://wecom.example.test/file',
+                    'aeskey': 'secret-key',
+                    'filesize': 'not-a-number',
+                },
+            },
+            'platform-key',
+            Logger(),
+        )
+
+    assert parsed['file']['base64'].startswith('data:application/octet-stream;base64,')

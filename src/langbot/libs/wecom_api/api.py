@@ -7,6 +7,7 @@ import binascii
 import contextvars
 import functools
 import httpx
+import json
 import os
 import traceback
 from urllib.parse import quote
@@ -449,9 +450,17 @@ class WecomClient:
             'MsgId': int(root.find('MsgId').text) if root.find('MsgId') is not None else None,
             'AgentID': int(root.find('AgentID').text) if root.find('AgentID') is not None else None,
         }
-        if message_data['MsgType'] == 'image':
+        if message_data['MsgType'] in {'image', 'voice', 'video', 'file'}:
             message_data['MediaId'] = root.find('MediaId').text if root.find('MediaId') is not None else None
+        if message_data['MsgType'] == 'image':
             message_data['PicUrl'] = root.find('PicUrl').text if root.find('PicUrl') is not None else None
+        elif message_data['MsgType'] == 'file':
+            message_data['FileName'] = root.find('FileName').text if root.find('FileName') is not None else None
+            file_size = root.find('FileSize')
+            try:
+                message_data['FileSize'] = int(file_size.text) if file_size is not None and file_size.text else None
+            except (TypeError, ValueError):
+                message_data['FileSize'] = None
 
         return message_data
 
@@ -661,6 +670,28 @@ class WecomClient:
             async with client.stream('GET', url) as response:
                 response.raise_for_status()
                 return await _read_httpx_media_limited(response)
+
+    @_bounded_token_retry
+    async def get_media_data_uri(self, media_id: str) -> str:
+        """Download a WeCom media ID without exposing the access token."""
+        if not media_id:
+            raise ValueError('media_id is required')
+        if not await self.check_access_token():
+            self.access_token = await self.get_access_token(self.secret)
+
+        url = f'{self.base_url}/media/get?access_token={self.access_token}&media_id={quote(media_id, safe="")}'
+        async with self._http_client_context() as client:
+            async with client.stream('GET', url) as response:
+                media_bytes = await _read_httpx_media_limited(response)
+                content_type = response.headers.get('Content-Type', '')
+                if content_type.startswith('application/json'):
+                    data = await asyncio.to_thread(json.loads, media_bytes)
+                    if data.get('errcode') in {40014, 42001}:
+                        self.access_token = await self.get_access_token(self.secret)
+                        return await self.get_media_data_uri(media_id)
+                    raise RuntimeError(f'Failed to get WeCom media: {data.get("errcode", "unknown")}')
+                mime = content_type.split(';', 1)[0].strip() or 'application/octet-stream'
+                return f'data:{mime};base64,{base64.b64encode(media_bytes).decode("ascii")}'
 
     # 进行media_id的获取
     async def get_media_id(self, media: platform_message.Image | platform_message.Voice | platform_message.File):

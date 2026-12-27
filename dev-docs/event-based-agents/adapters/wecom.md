@@ -53,7 +53,8 @@ WeCom declares these EBA events:
 | `edit_message` | Not supported | WeCom application messages do not expose a general edit endpoint for sent messages. |
 | `delete_message` | Not supported | WeCom application messages do not expose a general delete endpoint for sent messages. |
 | `get_group_info` / member APIs | Not supported | Regular WeCom application callbacks handled here are private user messages, not group-chat bot messages. |
-| `upload_file` / `get_file_url` | Not supported as common APIs | WeCom media upload is used internally while sending image/voice/file components; no portable standalone common file URL is exposed. |
+| `upload_file` | Not supported | Media upload is used internally while sending image/voice/file components. |
+| `get_file_url` | Supported as a bounded data URI | WeCom `/media/get` returns bytes rather than a stable URL; the adapter resolves an ID to an in-memory data URI without exposing the access token. |
 
 ## Platform-Specific APIs
 

@@ -109,6 +109,7 @@ spec:
       - get_message
       - get_user_info
       - get_friend_list
+      - get_file_url
       - call_platform_api
 
   platform_specific_apis:

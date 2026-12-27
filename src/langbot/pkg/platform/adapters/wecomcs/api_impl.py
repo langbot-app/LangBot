@@ -46,7 +46,9 @@ class WecomCSAPIMixin:
         raise NotSupportedError('upload_file')
 
     async def get_file_url(self, file_id: str) -> str:
-        raise NotSupportedError('get_file_url')
+        # The Customer Service API returns media bytes, not a stable URL. The
+        # client converts them to a bounded data URI without exposing its token.
+        return await self.bot.get_pic_url(file_id)
 
     async def get_group_info(self, group_id: typing.Union[int, str]) -> platform_entities.UserGroup:
         raise NotSupportedError('get_group_info')

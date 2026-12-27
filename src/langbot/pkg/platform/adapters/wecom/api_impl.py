@@ -43,7 +43,7 @@ class WecomAPIMixin:
         raise NotSupportedError('upload_file')
 
     async def get_file_url(self, file_id: str) -> str:
-        raise NotSupportedError('get_file_url')
+        return await self.bot.get_media_data_uri(file_id)
 
     async def get_group_info(self, group_id: typing.Union[int, str]) -> platform_entities.UserGroup:
         raise NotSupportedError('get_group_info')
