@@ -388,3 +388,45 @@ async def test_stream_adopts_late_id_on_next_turn(monkeypatch, progress):
     partial = [chunk for chunk in chunks if not chunk["is_final"]]
     assert [chunk["content"] for chunk in partial] == ([progress] if progress else [])
     assert not any(chunk.get("tool_calls") for chunk in partial), "progress exposed incomplete tool arguments"
+
+
+async def test_stream_final_delta_matches_completed_assistant_when_role_is_blank(monkeypatch):
+    runner, ctx, api = setup_runner(monkeypatch)
+
+    async def stream(**kwargs):
+        yield MessageChunk(role="", content="done", is_final=True)
+
+    api.invoke_llm_stream = stream
+    results = await collect(runner.run(ctx))
+
+    assert results[-1].type == "run.completed"
+    (delta,) = [r.data["chunk"] for r in results if r.type == "message.delta"]
+    (completed,) = [r.data["message"] for r in results if r.type == "message.completed"]
+    # The Host pairs a terminal delta with the completed message by role and content.
+    assert delta["is_final"] and delta["content"] == completed["content"] == "done"
+    assert delta["role"] == completed["role"] == "assistant", "terminal delta lost the assistant role"
+
+
+async def test_stream_function_type_matches_next_turn_when_provider_type_is_blank(monkeypatch):
+    runner, ctx, api = setup_runner(monkeypatch)
+    turns = []
+
+    async def stream(**kwargs):
+        turns.append(kwargs["messages"])
+        if len(turns) == 1:
+            call = ToolCallRequest(id="call-1", name="echo", arguments='{"text":"ok"}', type="")
+            yield MessageChunk(role="assistant", content="Checking", tool_calls=[call.to_tool_call()], is_final=True)
+        else:
+            yield MessageChunk(role="assistant", content="done", is_final=True)
+
+    api.invoke_llm_stream = stream
+    api.call_tool.side_effect = lambda *, tool_name, parameters: parameters["text"]
+    results = await collect(runner.run(ctx))
+
+    assert results[-1].type == "run.completed"
+    assert len(turns) == 2 and api.call_tool.await_count == 1
+    (delta,) = [r.data["chunk"] for r in results if r.type == "message.delta" and r.data["chunk"].get("tool_calls")]
+    (call,) = delta["tool_calls"]
+    (next_call,) = [tc for msg in turns[1] for tc in msg.tool_calls or []]
+    assert call["id"] == next_call.id == "call-1"
+    assert call["type"] == next_call.type == "function", "streamed function call lost its type"

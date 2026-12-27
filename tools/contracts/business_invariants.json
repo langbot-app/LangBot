@@ -1,8 +1,8 @@
 {
   "LA-01": {
     "owner": "LocalAgent",
-    "rule": "Pair each tool result with its call in the next model request.",
-    "also_check": "SDK objects and dictionaries, blank, repeated and late IDs, progress before arguments are complete, reverse completion.",
+    "rule": "Match streamed tool calls to the next request by ID and type, and pair each result with its call.",
+    "also_check": "Blank tool types, SDK objects and dictionaries, blank, repeated and late IDs, progress before arguments are complete, reverse completion.",
     "paths": [
       "plugins/Runner/LocalAgent/pkg/agent_core/",
       "plugins/Runner/LocalAgent/pkg/model_calling.py",
@@ -12,7 +12,8 @@
     "tests": [
       "plugins/Runner/LocalAgent/tests/test_agent_core.py::test_single_call_normalization_assigns_distinct_ids_for_empty_provider_ids",
       "plugins/Runner/LocalAgent/tests/test_agent_core.py::test_non_streaming_tool_results_keep_their_call_ids",
-      "plugins/Runner/LocalAgent/tests/test_localagent_state_machine_and_fuzz.py::test_stream_adopts_late_id_on_next_turn"
+      "plugins/Runner/LocalAgent/tests/test_localagent_state_machine_and_fuzz.py::test_stream_adopts_late_id_on_next_turn",
+      "plugins/Runner/LocalAgent/tests/test_localagent_state_machine_and_fuzz.py::test_stream_function_type_matches_next_turn_when_provider_type_is_blank"
     ]
   },
   "LA-02": {
@@ -31,8 +32,8 @@
   },
   "LA-03": {
     "owner": "LocalAgent",
-    "rule": "Keep the winning stream free of usage, reasoning and text from failed attempts.",
-    "also_check": "Usage on the first visible frame, before it or absent from the winner, leading reasoning.",
+    "rule": "Preserve the winning assistant role and reasoning in stream snapshots. Keep usage, reasoning and text from failed attempts out of the reply.",
+    "also_check": "Blank role on the final delta, usage on the first visible frame or absent from the winner, leading reasoning.",
     "paths": [
       "plugins/Runner/LocalAgent/pkg/model_calling.py",
       "plugins/Runner/LocalAgent/pkg/agent_core/",
@@ -41,7 +42,9 @@
     "tests": [
       "plugins/Runner/LocalAgent/tests/test_stream_consumption.py::test_fallback_does_not_inherit_failed_candidate_usage",
       "plugins/Runner/LocalAgent/tests/test_master_parity.py::test_streaming_retains_reasoning_only_prefix_without_leaking_failed_candidate",
-      "plugins/Runner/LocalAgent/tests/test_stream_consumption.py::test_usage_on_the_first_and_only_visible_frame_is_preserved"
+      "plugins/Runner/LocalAgent/tests/test_stream_consumption.py::test_usage_on_the_first_and_only_visible_frame_is_preserved",
+      "plugins/Runner/LocalAgent/tests/test_localagent_state_machine_and_fuzz.py::test_stream_final_delta_matches_completed_assistant_when_role_is_blank",
+      "plugins/Runner/LocalAgent/tests/test_stream_consumption.py::test_fast_stream_coalesces_without_losing_text_reasoning_or_arguments"
     ]
   },
   "LA-04": {

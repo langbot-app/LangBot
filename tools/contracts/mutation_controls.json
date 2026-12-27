@@ -22,6 +22,39 @@
     "symptom": "final tool call lost the provider ID"
   },
   {
+    "id": "L08",
+    "invariant": "LA-01",
+    "pr": false,
+    "source": "plugins/Runner/LocalAgent/pkg/model_calling.py",
+    "function": "_process_chunk",
+    "original": "\"type\": tc.type or \"function\",",
+    "fault": "\"type\": tc.type and \"function\",",
+    "test": "plugins/Runner/LocalAgent/tests/test_localagent_state_machine_and_fuzz.py::test_stream_function_type_matches_next_turn_when_provider_type_is_blank",
+    "symptom": "streamed function call lost its type"
+  },
+  {
+    "id": "L09",
+    "invariant": "LA-03",
+    "pr": false,
+    "source": "plugins/Runner/LocalAgent/pkg/model_calling.py",
+    "function": "_process_chunk",
+    "original": "role=raw_chunk.role or \"assistant\",",
+    "fault": "role=raw_chunk.role and \"assistant\",",
+    "test": "plugins/Runner/LocalAgent/tests/test_localagent_state_machine_and_fuzz.py::test_stream_final_delta_matches_completed_assistant_when_role_is_blank",
+    "symptom": "terminal delta lost the assistant role"
+  },
+  {
+    "id": "L10",
+    "invariant": "LA-03",
+    "pr": false,
+    "source": "plugins/Runner/LocalAgent/pkg/model_calling.py",
+    "function": "_process_chunk",
+    "original": "provider_specific_fields=copy.deepcopy(self._provider_specific_fields) or None,",
+    "fault": "provider_specific_fields=copy.deepcopy(self._provider_specific_fields) and None,",
+    "test": "plugins/Runner/LocalAgent/tests/test_stream_consumption.py::test_fast_stream_coalesces_without_losing_text_reasoning_or_arguments",
+    "symptom": "streamed snapshot lost accumulated reasoning"
+  },
+  {
     "id": "R02",
     "invariant": "RAG-04",
     "pr": true,

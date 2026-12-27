@@ -23,7 +23,8 @@ class SelectionTests(unittest.TestCase):
         expected = {f'{area}-{n:02d}' for area in ('LA', 'RAG', 'SCH', 'MSG') for n in range(1, 6)}
         self.assertEqual(set(rules), expected)
         self.assertEqual(
-            {c['id'] for c in daily}, set('L06 L07 R02 R03 R09 R10 S01 S02 S04 S07 P03 P04 P06 P08 P09'.split())
+            {c['id'] for c in daily},
+            set('L06 L07 L08 L09 L10 R02 R03 R09 R10 S01 S02 S04 S07 P03 P04 P06 P08 P09'.split()),
         )
         for key, rule in rules.items():
             self.assertTrue(all(rule[field] for field in ('owner', 'rule', 'also_check', 'paths', 'tests')), key)
