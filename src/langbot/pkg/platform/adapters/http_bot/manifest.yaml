@@ -17,6 +17,7 @@ metadata:
     th_TH: เชื่อมต่อระบบผ่าน HTTP ส่งข้อความด้วย Webhook ที่ลงลายเซ็นและรับคำตอบผ่าน callback
     vi_VN: Kết nối hệ thống qua HTTP. Gửi tin nhắn bằng webhook có chữ ký và nhận phản hồi qua callback.
     pt_BR: Conecte sistemas de back-end por HTTP. Envie mensagens por webhooks assinados e receba respostas por callbacks.
+    ko_KR: HTTP로 백엔드 시스템을 연결합니다. 서명된 Webhook으로 메시지를 보내고 콜백으로 답장을 받습니다.
   icon: http_bot.svg
 spec:
   categories:

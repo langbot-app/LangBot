@@ -76,6 +76,7 @@ test('every locale has the prompt copy with the total placeholder', () => {
     'es-ES',
     'ru-RU',
     'pt-BR',
+    'ko-KR',
     'th-TH',
     'vi-VN',
   ]) {

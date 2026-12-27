@@ -72,6 +72,7 @@ test('every locale carries the cloud_banner copy', () => {
     'es-ES',
     'ru-RU',
     'pt-BR',
+    'ko-KR',
   ];
   const expectedKeys = [
     'message',

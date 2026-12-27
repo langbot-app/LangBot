@@ -52,6 +52,9 @@ export function LanguageSelector({
     } else if (i18n.language === 'pt' || i18n.language === 'pt-BR') {
       setCurrentLanguage('pt-BR');
       localStorage.setItem('langbot_language', 'pt-BR');
+    } else if (i18n.language === 'ko' || i18n.language === 'ko-KR') {
+      setCurrentLanguage('ko-KR');
+      localStorage.setItem('langbot_language', 'ko-KR');
     } else {
       setCurrentLanguage('en-US');
       localStorage.setItem('langbot_language', 'en-US');
@@ -114,6 +117,7 @@ export function LanguageSelector({
         <SelectItem value="es-ES">Español</SelectItem>
         <SelectItem value="ru-RU">Русский</SelectItem>
         <SelectItem value="pt-BR">Português</SelectItem>
+        <SelectItem value="ko-KR">한국어</SelectItem>
       </SelectContent>
     </Select>
   );

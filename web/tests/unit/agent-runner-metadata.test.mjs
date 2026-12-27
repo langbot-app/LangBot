@@ -39,10 +39,11 @@ test('each Agent concurrency hint explains the limit, queue and zero setting', (
     'คิว',
     'hàng đợi',
     'fila',
+    '대기열',
   ];
   for (const locale of locales) {
     const hint = loadLocale(locale).agents.concurrencyHint;
-    assert.match(hint, /1[–～]64/, locale);
+    assert.match(hint, /1[–～~]64/, locale);
     assert.match(hint, /0/, locale);
     assert.ok(
       queues.some((word) => hint.includes(word)),

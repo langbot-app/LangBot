@@ -42,6 +42,7 @@ TELEGRAM_LOCALES = {
     'vi_VN': 'vi',
     'th_TH': 'th',
     'pt_BR': 'pt',
+    'ko_KR': 'ko',
 }
 DISCORD_LOCALES = {
     'en_US': 'en-US',
@@ -53,6 +54,7 @@ DISCORD_LOCALES = {
     'vi_VN': 'vi',
     'th_TH': 'th',
     'pt_BR': 'pt-BR',
+    'ko_KR': 'ko',
 }
 
 

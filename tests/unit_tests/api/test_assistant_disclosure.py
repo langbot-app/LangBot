@@ -334,7 +334,7 @@ async def test_large_discovery_catalogs_keep_structured_results(mock_app, monkey
 
 @pytest.mark.asyncio
 async def test_marketplace_search_keeps_candidates_without_nested_truncation(mock_app, monkeypatch):
-    languages = ('en_US', 'zh_Hans', 'zh_Hant', 'ja_JP', 'es_ES', 'ru_RU', 'th_TH', 'vi_VN', 'pt_BR')
+    languages = ('en_US', 'zh_Hans', 'zh_Hant', 'ja_JP', 'es_ES', 'ru_RU', 'th_TH', 'vi_VN', 'pt_BR', 'ko_KR')
     plugins = [
         {
             'plugin_id': f'author/plugin-{index}',

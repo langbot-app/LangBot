@@ -116,6 +116,7 @@ cloud:
             es_ES: ''
             ru_RU: ''
             pt_BR: ''
+            ko_KR: ''
 proxy:
     http: ''
     https: ''

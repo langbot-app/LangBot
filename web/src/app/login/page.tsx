@@ -65,7 +65,7 @@ const TERMINAL_INVITATION_ERROR_CODES = new Set([
 
 export default function Login() {
   const navigate = useNavigate();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [spaceLoading, setSpaceLoading] = useState(false);
   const [showLocalLogin, setShowLocalLogin] = useState(false);
   const [showSpaceLogin, setShowSpaceLogin] = useState(false);
@@ -621,7 +621,7 @@ export default function Login() {
                 >
                   {t('common.termsOfService')}
                 </a>
-                {'、'}
+                {/^(zh|ja)/.test(i18n.language) ? '、' : ', '}
                 <a
                   href="https://langbot.app/privacy"
                   target="_blank"

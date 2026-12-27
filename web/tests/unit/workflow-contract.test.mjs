@@ -38,6 +38,7 @@ test('workflow translations expose identical keys in all nine languages', () => 
     'es-ES',
     'ru-RU',
     'pt-BR',
+    'ko-KR',
     'th-TH',
     'vi-VN',
   ]) {

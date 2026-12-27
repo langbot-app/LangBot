@@ -38,6 +38,7 @@ const MESSAGE_LANGUAGES: Record<string, string> = {
   th_TH: 'ไทย',
   vi_VN: 'Tiếng Việt',
   pt_BR: 'Português (Brasil)',
+  ko_KR: '한국어',
 };
 
 /** The current Workspace and its plan; opens the plan comparison on Cloud. */
