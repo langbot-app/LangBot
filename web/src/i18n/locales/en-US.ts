@@ -4343,6 +4343,10 @@ const enUS = {
     updateKnowledgeBaseFailed: 'Knowledge base update failed: ',
     editor: {
       insertImage: 'Insert image',
+      convertAndEdit: 'Convert to Markdown and edit',
+      pasteImageHint: 'Insert image or paste a screenshot',
+      pasteImageUnavailable:
+        'Clipboard has no image file. Copy the image itself or paste a screenshot.',
       imageTotalLimit:
         'Each version can contain up to 32 images totalling at most 40 MiB.',
       justEdited: 'Just edited',
@@ -4444,9 +4448,6 @@ const enUS = {
       batchSubmitted: 'Submitted {{count}}',
       batchProgress: '{{done}} of {{total}} submitted',
       emptyFile: 'This file is empty. Choose a file with content.',
-      convertToMarkdown: 'Convert to editable Markdown',
-      convertToMarkdownHint:
-        'Applies to PDF and DOCX files, including those in ZIP archives. Turn off to keep and index the originals and convert them when you first edit them.',
       convertDoc: 'Save the DOC file as DOCX before uploading.',
       unsupportedFormat:
         'This file format is not supported by the current knowledge engine.',

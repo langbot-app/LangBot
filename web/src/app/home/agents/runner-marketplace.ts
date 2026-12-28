@@ -160,8 +160,7 @@ export async function loadRunnerCatalog(
   usage: CatalogUsage,
 ): Promise<RunnerCatalog> {
   const cloudClient = await getCloudServiceClient();
-  const runnerUsage =
-    usage === 'command' ? undefined : usage;
+  const runnerUsage = usage === 'command' ? undefined : usage;
   const componentFilter =
     usage === 'command' ? COMMAND_COMPONENT_FILTER : RUNNER_COMPONENT_FILTER;
   const [firstSearchResult, recommendationResult, installedResult] =
@@ -458,7 +457,6 @@ async function finishCommandProcessorInstall(
   clearPendingRunnerInstall(pending.scope, pending.taskId);
   throw new RunnerMarketplaceError('registration-timeout');
 }
-
 
 /** Component kinds a bot enables per plugin: commands and chat event hooks. */
 export const BOT_PLUGIN_COMPONENT_FILTERS = ['Command', 'EventListener'];

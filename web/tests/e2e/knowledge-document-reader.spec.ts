@@ -43,6 +43,7 @@ async function library(
   viewer = false,
   mode = 'full_text',
   capabilities = ['doc_ingestion', 'doc_parsing'],
+  pluginId = 'langbot-team/LangRAG',
 ) {
   const ws = makeWorkspaceEntry('library-workspace', 'Library', 'local');
   if (viewer) {
@@ -51,8 +52,8 @@ async function library(
   }
   await installLangBotApiMocks(page, { authenticated: true, workspaces: [ws] });
   const engine = {
-    plugin_id: 'langbot-team/LangRAG',
-    name: { en_US: 'LangRAG' },
+    plugin_id: pluginId,
+    name: { en_US: pluginId.split('/')[1] },
     capabilities,
     creation_schema: [],
     retrieval_schema: [],
@@ -1137,86 +1138,85 @@ async function uploadRoutes(page: Page) {
   return { added };
 }
 
-test('Markdown conversion defaults on, resets and applies only to supported files in a batch', async ({
-  page,
-}) => {
-  await library(page);
-  const { added } = await uploadRoutes(page);
-  await page.goto('/home/knowledge?id=library');
-  const input = await openUpload(page);
-  const dialog = page.getByRole('dialog', { name: 'Upload', exact: true });
-  const toggle = dialog.getByRole('switch', {
-    name: 'Convert to editable Markdown',
-    exact: true,
+for (const mode of ['full_text', 'hybrid']) {
+  test(`LangRAG ${mode} uploads use automatic Markdown conversion for mixed batches`, async ({
+    page,
+  }) => {
+    await library(page, false, mode);
+    const { added } = await uploadRoutes(page);
+    await page.goto('/home/knowledge?id=library');
+    await expect(
+      page.getByRole('button', { name: 'Edit', exact: true }),
+    ).toBeVisible();
+    const input = await openUpload(page);
+    await input.setInputFiles([
+      {
+        name: 'Report.PDF',
+        mimeType: 'application/pdf',
+        buffer: Buffer.from('%PDF-1.4'),
+      },
+      { name: 'Guide.docx', mimeType: '', buffer: Buffer.from('word') },
+      {
+        name: 'archive.zip',
+        mimeType: 'application/zip',
+        buffer: Buffer.from('archive'),
+      },
+      {
+        name: 'readme.md',
+        mimeType: 'text/markdown',
+        buffer: Buffer.from('hello'),
+      },
+      {
+        name: 'notes.txt',
+        mimeType: 'text/plain',
+        buffer: Buffer.from('notes'),
+      },
+    ]);
+    const dialog = page.getByRole('dialog', { name: 'Upload', exact: true });
+    const submit = dialog.getByRole('button', { name: 'Upload (5)' });
+    await expect(submit).toBeEnabled();
+    await expect(dialog.getByRole('switch')).toHaveCount(0);
+    await submit.click();
+    await expect(dialog).toHaveCount(0);
+    expect(added).toEqual(Array(5).fill({ file_id: 'upload' }));
   });
-  await input.setInputFiles({
-    name: 'readme.md',
-    mimeType: 'text/markdown',
-    buffer: Buffer.from('hello'),
-  });
-  await expect(
-    dialog.getByRole('button', { name: 'Upload', exact: true }),
-  ).toBeEnabled();
-  await expect(toggle).toHaveCount(0);
-  const word = {
-    name: 'Guide.DOCX',
-    mimeType: '',
-    buffer: Buffer.from('word'),
-  };
-  await input.setInputFiles(word);
-  await expect(toggle).toBeChecked();
-  await toggle.click();
-  await dialog.getByRole('button', { name: 'Cancel' }).click();
-  await expect(toggle).toHaveCount(0);
-  await input.setInputFiles([
-    {
-      name: 'Report.PDF',
+}
+
+for (const [pluginId, mode] of [
+  ['langbot-team/LangRAG', 'legacy'],
+  ['langbot-team/LangRAG', 'vector'],
+  ['langbot-team/DifyDatasetsConnector', 'legacy'],
+]) {
+  test(`${pluginId} ${mode} keeps upload without document editing`, async ({
+    page,
+  }) => {
+    await library(page, false, mode, undefined, pluginId);
+    const { added } = await uploadRoutes(page);
+    await page.goto('/home/knowledge?id=library');
+    await expect(
+      page.getByRole('heading', { name: 'Departure guide' }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Edit', exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole('button', { name: 'New document', exact: true }),
+    ).toHaveCount(0);
+    const input = await openUpload(page);
+    await input.setInputFiles({
+      name: 'Guide.pdf',
       mimeType: 'application/pdf',
       buffer: Buffer.from('%PDF-1.4'),
-    },
-    {
-      name: 'readme.md',
-      mimeType: 'text/markdown',
-      buffer: Buffer.from('hello'),
-    },
-    word,
-    {
-      name: 'archive.zip',
-      mimeType: 'application/zip',
-      buffer: Buffer.from('archive'),
-    },
-    { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('notes') },
-  ]);
-  await expect(toggle).toBeChecked();
-  await toggle.click();
-  await expect(toggle).not.toBeChecked();
-  await dialog.getByRole('button', { name: 'Upload (5)' }).click();
-  await expect(dialog).toHaveCount(0);
-  const original = { file_id: 'upload', convert_to_markdown: false };
-  const standard = { file_id: 'upload' };
-  expect(added).toEqual([original, standard, original, original, standard]);
-});
-
-test('legacy LangRAG uploads keep the old payload without a Markdown conversion option', async ({
-  page,
-}) => {
-  await library(page, false, 'legacy');
-  const { added } = await uploadRoutes(page);
-  await page.goto('/home/knowledge?id=library');
-  const input = await openUpload(page);
-  await input.setInputFiles({
-    name: 'Guide.pdf',
-    mimeType: 'application/pdf',
-    buffer: Buffer.from('%PDF-1.4'),
+    });
+    const dialog = page.getByRole('dialog', { name: 'Upload', exact: true });
+    const upload = dialog.getByRole('button', { name: 'Upload', exact: true });
+    await expect(upload).toBeEnabled();
+    await expect(dialog.getByRole('switch')).toHaveCount(0);
+    await upload.click();
+    await expect(dialog).toHaveCount(0);
+    expect(added).toEqual([{ file_id: 'upload' }]);
   });
-  const dialog = page.getByRole('dialog', { name: 'Upload', exact: true });
-  const upload = dialog.getByRole('button', { name: 'Upload', exact: true });
-  await expect(upload).toBeEnabled();
-  await expect(dialog.getByRole('switch')).toHaveCount(0);
-  await upload.click();
-  await expect(dialog).toHaveCount(0);
-  expect(added).toEqual([{ file_id: 'upload' }]);
-});
+}
 
 test('binary files LangRAG cannot read are stopped while text still uploads', async ({
   page,
@@ -1446,9 +1446,7 @@ test('a ZIP upload uses archive ingestion and keeps the workspace on both reques
     mimeType: 'application/zip',
     buffer: Buffer.from('archive'),
   });
-  await expect(
-    page.getByRole('switch', { name: 'Convert to editable Markdown' }),
-  ).toBeChecked();
+  await expect(page.getByRole('dialog').getByRole('switch')).toHaveCount(0);
   await page
     .getByRole('dialog')
     .getByRole('button', { name: 'Upload', exact: true })

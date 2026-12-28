@@ -4088,6 +4088,9 @@ const zhHans = {
     updateKnowledgeBaseFailed: '知识库更新失败：',
     editor: {
       insertImage: '插入图片',
+      convertAndEdit: '转为 Markdown 并编辑',
+      pasteImageHint: '插入图片，也可以直接粘贴截图',
+      pasteImageUnavailable: '剪贴板里没有图片数据。请单独复制图片或粘贴截图。',
       imageTotalLimit: '每个版本最多 32 张图片，合计不超过 40 MiB。',
       justEdited: '刚刚编辑',
       discard: '放弃更改',
@@ -4179,9 +4182,6 @@ const zhHans = {
       batchSubmitted: '已提交 {{count}} 个文件',
       batchProgress: '已提交 {{done}} / {{total}}',
       emptyFile: '文件为空，请选择有内容的文件。',
-      convertToMarkdown: '转换为可编辑 Markdown',
-      convertToMarkdownHint:
-        '适用于 PDF 和 DOCX，包括 ZIP 内的文件。关闭后保留原件并建立索引，首次编辑时再转换。',
       convertDoc: '请先将 DOC 文件另存为 DOCX 后再上传。',
       unsupportedFormat: '当前知识库引擎不支持此文件格式。',
       uploadingFile: '上传文件中...',
