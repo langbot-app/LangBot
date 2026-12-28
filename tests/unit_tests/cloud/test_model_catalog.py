@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
@@ -9,6 +10,7 @@ import pytest
 import sqlalchemy
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from langbot.pkg.cloud import model_catalog
 from langbot.pkg.cloud.model_catalog import (
     SUPPORTED_MODEL_CATEGORIES,
     CloudModelCatalogItem,
@@ -21,6 +23,7 @@ from langbot.pkg.entity.persistence.base import Base
 from langbot.pkg.entity.persistence.model import ASRModel, TTSModel, EmbeddingModel, LLMModel, ModelProvider
 from langbot.pkg.entity.persistence.workspace import Workspace
 from langbot.pkg.persistence.mgr import PersistenceManager, PersistenceMode
+from langbot.pkg.workspace.errors import WorkspaceExecutionUnavailableError
 
 
 pytestmark = pytest.mark.asyncio
@@ -840,3 +843,61 @@ async def test_failed_provisioning_does_not_abort_the_pass_it_interrupts(caplog)
     assert synced == [WORKSPACE_A, WORKSPACE_B]
     assert service._sync_requested.is_set()
     assert 'synthetic-secret' not in caplog.text
+
+
+@pytest.mark.parametrize('stale_call', ['binding', 'listing'])
+async def test_new_workspace_skipped_while_projection_is_stale_is_retried(monkeypatch, stale_call) -> None:
+    monkeypatch.setattr(model_catalog, '_UNAVAILABLE_RETRY_SECONDS', 0.01, raising=False)
+    provisioned = asyncio.Event()
+
+    class _StaleOnce(_WorkspaceService):
+        stale = True
+
+        def _check(self, call: str) -> None:
+            if call == stale_call and self.stale:
+                self.stale = False
+                raise WorkspaceExecutionUnavailableError('Cloud directory projection is stale')
+
+        async def list_active_execution_workspace_uuids(self) -> list[str]:
+            self._check('listing')
+            return await super().list_active_execution_workspace_uuids()
+
+        async def get_execution_binding(self, workspace_uuid: str):
+            self._check('binding')
+            return await super().get_execution_binding(workspace_uuid)
+
+    class _Service(CloudModelCatalogSyncService):
+        async def _reconcile_workspace(self, workspace_uuid, snapshot, billing, desired_digest, **kwargs):
+            self._applied_digests[workspace_uuid] = desired_digest
+            provisioned.set()
+            return {'created': 0, 'updated': 0, 'deleted': 0}
+
+    workspaces = _StaleOnce(
+        [SimpleNamespace(instance_uuid=INSTANCE_UUID, workspace_uuid=WORKSPACE_A, placement_generation=1)]
+    )
+    app = SimpleNamespace(workspace_service=workspaces, logger=logging.getLogger(__name__))
+    service = _Service(app, _CatalogProvider(_snapshot()), INSTANCE_UUID, sync_interval_seconds=3600)
+    service._last_full_sync_at = time.monotonic()
+    task = asyncio.create_task(service.run())
+    try:
+        # One request only, as after startup: nothing asks again afterwards.
+        service.request_sync()
+        await asyncio.wait_for(provisioned.wait(), timeout=2)
+        await asyncio.sleep(0)
+        assert service._retry_delay_seconds is None
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_unavailable_workspace_retry_backs_off_to_the_regular_interval() -> None:
+    service = CloudModelCatalogSyncService(
+        SimpleNamespace(), _CatalogProvider(_snapshot()), INSTANCE_UUID, sync_interval_seconds=50
+    )
+    delays = []
+    for _ in range(4):
+        service._schedule_retry(True)
+        delays.append(service._retry_delay_seconds)
+    assert delays == [15, 30, 50, 50]
+    service._schedule_retry(False)
+    assert service._retry_delay_seconds is None
