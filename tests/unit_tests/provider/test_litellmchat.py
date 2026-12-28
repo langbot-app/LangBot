@@ -585,8 +585,9 @@ class TestInvokeLLMStreamUsage:
             ]
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize('late_name', [None, 'echo'], ids=['name-on-first-delta-only', 'repeated-name'])
     @pytest.mark.parametrize('first, last', [('{"text":"北', '京"}'), ('', '{"text":"北京"}')])
-    async def test_stream_adopts_late_tool_id(self, first, last):
+    async def test_stream_adopts_late_tool_id(self, first, last, late_name):
         chunks = await self._stream_tools(
             self._make_chunk(
                 content='checking',
@@ -603,7 +604,7 @@ class TestInvokeLLMStreamUsage:
                     {
                         'index': 0,
                         'id': 'provider-id',
-                        'function': {'name': 'echo', 'arguments': last},
+                        'function': {'name': late_name, 'arguments': last},
                         'provider_specific_fields': {'extra': 'value'},
                     }
                 ]
