@@ -761,10 +761,13 @@ def _format_event(lang: str, repo: str, ev: dict) -> str:
         action = payload.get("action", "")
         pr = payload.get("pull_request", {})
         num = pr.get("number", "")
-        title = pr.get("title", "")
+        # The Events API no longer sends the title, and reports a merge as its own action.
+        title = pr.get("title")
+        title = get_text(lang, "ev.pr_title", title=title) if title else ""
         amap = {
             "opened": get_text(lang, "ev.pr_opened"),
             "closed": get_text(lang, "ev.pr_closed"),
+            "merged": get_text(lang, "ev.pr_merged"),
             "reopened": get_text(lang, "ev.pr_reopened"),
         }
         if action == "closed" and pr.get("merged"):
