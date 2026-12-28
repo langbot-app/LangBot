@@ -3,6 +3,7 @@
 import asyncio
 from datetime import datetime, timezone
 
+from ..agent.runner.errors import RunnerExecutionError
 from .graph import CATALOG, reachable, render, settings_value, validate
 from .steps import run_step
 from .templates import single_reference
@@ -184,7 +185,13 @@ async def execute_flow(
                                 words=words,
                                 step_id=current,
                             )
-                        except Exception:
+                        except Exception as exc:
+                            if (
+                                kind == 'agent'
+                                and isinstance(exc, RunnerExecutionError)
+                                and exc.error_code == 'cancelled'
+                            ):
+                                raise
                             if attempt + 1 == attempts:
                                 raise
                             await asyncio.sleep(attempt + 1)
