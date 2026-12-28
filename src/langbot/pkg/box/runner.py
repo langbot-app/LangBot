@@ -8,6 +8,7 @@ import re
 from langbot_plugin.api.entities.builtin.runner import box as runner_box
 from langbot_plugin.box import client as box_client
 from langbot_plugin.box.errors import BoxSessionNotFoundError, BoxValidationError
+from langbot_plugin.box.models import BoxExecutionStatus
 from .binding import BoxRunGuard, BoxScope, RunBoxBinding, SessionHandle, binding_for, run_context
 from .transfers import BoxTransferCoordinator
 from ..agent.runner.output_files import (
@@ -411,6 +412,10 @@ class RunnerBoxService:
             await self.box._validated_execution_context(guard.context)
             guard.check_target()
             if not result.ok:
+                # This operation runs before normal dispatch, so account for a confirmed
+                # retirement here before a subsequent input upload uses the old lease.
+                if result.status == BoxExecutionStatus.TIMED_OUT:
+                    binding.timed_out_reset = True
                 raise BoxValidationError(result.stderr or 'Could not prepare the run output directory')
             if result.file_result != {'ok': True, 'op': 'ensure_outbox', 'files': []}:
                 raise BoxValidationError('Invalid Box output directory receipt')

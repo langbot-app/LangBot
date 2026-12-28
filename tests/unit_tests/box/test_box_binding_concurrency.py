@@ -160,6 +160,33 @@ async def test_invalid_outbox_receipt_stops_before_dispatch_and_can_retry_withou
     assert setup.await_count == 2 and len(backend.exec_calls) == 1
 
 
+async def test_outbox_timeout_retires_generation_before_next_first_upload(siblings):
+    service, backend, _, query, _ = siblings
+    state = run_context(query)
+    state.inputs.register(query, {'a': File(name='next.txt', base64='YQ==')})
+    plan = RunnerBoxService.plan_files(query, state.binding.run_id, ['a'])
+    state.binding.use_planned_files = True
+    first = state.binding.session_generation
+
+    async def timeout_setup(spec, request, *, action_context):
+        assert request.op == 'ensure_outbox'
+        return await service.client.execute(spec.model_copy(update={'cmd': 'slow'}), action_context=action_context)
+
+    service.client.execute_file_operation = timeout_setup
+    upload = service.client.upload_file = AsyncMock()
+    with pytest.raises(BoxValidationError, match='prepare the run output'):
+        await service.execute_tool({'command': f'echo ready > {plan["outbox"]}/result'}, query)
+    assert state.binding.timed_out_reset
+    assert [cmd for _, cmd in backend.exec_calls] == ['slow']
+    upload.assert_not_awaited()
+    command = f'cat {plan["inputs"]["a"]}'
+    assert (await service.execute_tool({'command': command}, query))['ok']
+    assert state.binding.session_generation != first
+    upload.assert_awaited_once()
+    assert upload.await_args.kwargs['expected_session_generation'] == state.binding.session_generation
+    assert [cmd for _, cmd in backend.exec_calls] == ['slow', command]
+
+
 async def test_older_sdk_without_scoped_outbox_keeps_explicit_imports(siblings, monkeypatch):
     from langbot_plugin.box import client
 
