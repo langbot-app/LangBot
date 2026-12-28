@@ -89,6 +89,7 @@ async def main():
     # Filled only by the LongTermMemory branch, so the archived report records
     # the memory markers and retrieval scopes its assertions actually checked.
     ltm_evidence = {}
+    memory_files = {}
     def binding(label):
         return InstallationBinding(instance_uuid='fixture-instance', workspace_uuid='workspace-'+label,
             placement_generation=1, installation_uuid='installation-'+label, runtime_revision=1, artifact_digest=DIGEST)
@@ -168,8 +169,13 @@ async def main():
                 @host.action(P.GET_KNOWLEDEGE_FILE_STREAM)
                 async def file_stream(data):
                     check('file', data)
-                    assert label == 'workspace-A' and data['storage_path'] == 'artifact:photo'
-                    key = await host.send_file(original, 'docx', action_context=scope)
+                    if NAME == 'LongTermMemory':
+                        assert data['storage_path'] == 'fixture-file'
+                        key = await host.send_file(memory_files[label], 'json', action_context=scope)
+                    else:
+                        assert NAME == 'LangRAG' and label == 'workspace-A'
+                        assert data['storage_path'] == 'artifact:photo'
+                        key = await host.send_file(original, 'docx', action_context=scope)
                     return ActionResponse.success({'file_key': key})
                 @host.action(P.INVOKE_LLM)
                 async def vision(data):
@@ -241,11 +247,16 @@ async def main():
     async def ltm_ingest(call, marker, user_key):
         payload = json.dumps([{'content': 'ltm-' + marker + ' remembered fact', 'tags': ['fixture'],
                                'importance': 3, 'user_key': user_key}])
+        # A reads the uploaded JSON directly. B must prefer a legacy Host's
+        # prepared text over an empty JSON array from its own file stream.
+        original_json = payload.encode('utf-8') if marker == 'A' else b'[]'
+        memory_files['workspace-' + marker] = original_json
         ctx = {'knowledge_base_id': ltm_kb, 'creation_settings': ltm_creation,
-               'parsed_content': {'text': payload},
                'file_object': {'metadata': {'filename': 'memories.json', 'document_id': ltm_doc,
-                 'knowledge_base_id': ltm_kb, 'file_size': len(payload), 'mime_type': 'application/json'},
+                 'knowledge_base_id': ltm_kb, 'file_size': len(original_json), 'mime_type': 'application/json'},
                  'storage_path': 'fixture-file'}}
+        if marker == 'B':
+            ctx['parsed_content'] = {'text': payload}
         result = await call(R.INGEST_DOCUMENT, {'context': ctx})
         assert result['status'] == 'completed', result
         assert result['chunks_created'] == 1, result
