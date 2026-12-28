@@ -678,9 +678,11 @@ class GitHubKitPlugin(BasePlugin):
 # --------------------------------------------------------------- helpers
 
 
-# Everything in front of ``owner/repo`` in a web link or a clone address.
+# Everything in front of ``owner/repo`` in a web link or a clone address. Only
+# GitHub's own hosts count: ``acme/foo`` on another host is another project.
 _REPO_LINK_PREFIX = re.compile(
-    r"(?:(?:https?|ssh|git)://(?:api\.github\.com/repos|[^/]+)/|(?:[^/@]+@)?(?:www\.)?github\.com[/:])",
+    r"(?:https?|ssh|git)://(?:[^/@]+@)?(?:api\.github\.com/repos|(?:(?:www|ssh)\.)?github\.com(?::\d+)?)/"
+    r"|(?:[^/@]+@)?(?:www\.)?github\.com[/:]",
     re.IGNORECASE,
 )
 
@@ -697,7 +699,8 @@ def _norm_repo(repo: str) -> str:
     parts = path.strip("/").split("/")
     if link:
         parts = parts[:2]
-    if len(parts) != 2:
+    # A colon is left over from an address on another host, git@gitlab.com:acme/foo.
+    if len(parts) != 2 or ":" in parts[0]:
         return ""
     owner, name = parts[0], parts[1].removesuffix(".git")
     return f"{owner}/{name}" if owner and name else ""

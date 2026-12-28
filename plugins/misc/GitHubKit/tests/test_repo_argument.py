@@ -33,6 +33,7 @@ from main import _norm_repo  # noqa: E402
         'github.com/langbot-app/LangBot/releases',
         'git@github.com:langbot-app/LangBot.git',
         'ssh://git@github.com/langbot-app/LangBot.git',
+        'ssh://git@ssh.github.com:443/langbot-app/LangBot.git',
     ],
 )
 def test_repo_is_read_from_every_common_form(value: str) -> None:
@@ -44,4 +45,27 @@ def test_repo_is_read_from_every_common_form(value: str) -> None:
     ['', None, 'LangBot', 'https://github.com', 'https://github.com/langbot-app', 'a/b/c', '/LangBot', 'https://['],
 )
 def test_anything_else_is_refused(value: str | None) -> None:
+    assert _norm_repo(value) == ''
+
+
+@pytest.mark.parametrize(
+    'value',
+    [
+        'https://gitlab.com/acme/foo',
+        'https://gitlab.com/acme/foo/issues',
+        'https://git.example.com/acme/foo.git',
+        'https://notgithub.com/acme/foo',
+        'https://github.com.example.com/acme/foo',
+        'https://github.com@example.com/acme/foo',
+        'https://example.com/github.com/acme/foo',
+        'https://gist.github.com/acme/foo',
+        'https://api.github.com/users/acme/repos',
+        'ssh://git@gitlab.com/acme/foo.git',
+        'ssh://git@gitlab.com:22/acme/foo.git',
+        'git://gitlab.com/acme/foo.git',
+        'git@gitlab.com:acme/foo.git',
+    ],
+)
+def test_a_repository_on_another_host_is_refused(value: str) -> None:
+    # A repository of the same name on GitHub may be a different project.
     assert _norm_repo(value) == ''
