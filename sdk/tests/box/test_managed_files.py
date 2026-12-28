@@ -1,3 +1,6 @@
+import os
+import stat
+
 import pytest
 
 from langbot_plugin.box.errors import BoxAdmissionError, BoxSessionConflictError
@@ -128,6 +131,79 @@ def test_reset_fences_only_owned_assistant_and_retries(volumes):
     assert not (files._slot(0) / first[1]).exists()
     assert (files._slot(1) / global_volume[1]).exists()
     assert (files._slot(2) / other[1]).exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="managed files require POSIX")
+def test_reap_read_only_tree_after_release_without_following_links(
+    volumes, monkeypatch
+):
+    from langbot_plugin.box import managed_files
+
+    start, owners, now = volumes
+    files = start()
+    _, first, *_ = files.acquire("one", "assistant", "active", 60, 40960, 65536)
+    _, second, *_ = files.acquire("two", "assistant", "other", 60, 40960, 65536)
+    root, other = files._slot(0) / first, files._slot(1) / second
+    directory = root / "readonly"
+    directory.mkdir()
+    note = directory / "note"
+    note.write_text("expired")
+    note.chmod(0o400)
+    (other / "keep").write_text("neighbour")
+    (directory / "link").symlink_to(other, target_is_directory=True)
+    for path in (directory, root, other):
+        path.chmod(0o500)
+
+    def mode(path):
+        return stat.S_IMODE(path.lstat().st_mode)
+
+    remove = managed_files.shutil.rmtree
+
+    def check_permissions(path):
+        # Also exercise permission repair when the runner can bypass POSIX modes.
+        assert path == root
+        assert mode(root) == mode(directory) == 0o700
+        assert mode(note) == 0o400
+        remove(path)
+
+    try:
+        owners.update(("active", "other"))
+        now[0] += 60
+        files.reap(60)
+        assert mode(root) == mode(directory) == 0o500
+        owners.remove("active")
+        with monkeypatch.context() as patch:
+            patch.setattr(managed_files.shutil, "rmtree", check_permissions)
+            start().reap(60)
+        assert not root.exists()
+        assert files.describe("one", 40960)["workspace_disk_reserved_bytes"] == 0
+        assert mode(other) == 0o500
+        assert (other / "keep").read_text() == "neighbour"
+    finally:
+        for path in (root, directory, other):
+            if path.is_dir():
+                path.chmod(0o700)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="managed files require POSIX")
+def test_reap_rejects_replaced_root_and_keeps_reservation(volumes, tmp_path):
+    start, _, now = volumes
+    files = start()
+    _, first, *_ = files.acquire("one", "assistant", "old", 60, 40960, 65536)
+    root = files._slot(0) / first
+    other = tmp_path / "unrelated"
+    other.mkdir(mode=0o500)
+    root.rmdir()
+    root.symlink_to(other, target_is_directory=True)
+    now[0] += 60
+    files.reap(60)
+    assert root.is_symlink()
+    assert stat.S_IMODE(other.stat().st_mode) == 0o500
+    with pytest.raises(BoxSessionConflictError, match="pending_cleanup"):
+        start().acquire("one", "assistant", "new", 600, 40960, 65536)
+    root.unlink()
+    start().reap(600)
+    assert files.describe("one", 40960)["workspace_disk_reserved_bytes"] == 0
 
 
 def test_partial_ttl_failure_stays_fenced_across_restart(volumes, monkeypatch):

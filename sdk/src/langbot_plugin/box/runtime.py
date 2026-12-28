@@ -1583,11 +1583,10 @@ class BoxRuntime:
         finally:
             if release_identity:
                 await self._managed_recovery.stop()
-                if self._managed_files and self._can_cleanup_orphans:
+                if self._managed_files:
                     # The reaper can outlive shutdown. Fence new pool work and
                     # drain admitted writes before the next owner takes over.
-                    async with _files(self).pool_write_lock:
-                        self._can_cleanup_orphans = False
+                    await _files(self).close_pool()
                 self._identity.release()
             self._shutdown_in_progress = False
 

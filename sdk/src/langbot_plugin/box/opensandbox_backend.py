@@ -23,6 +23,7 @@ import uuid
 from .. import artifact
 from ..runtime.bounded_executor import run_blocking_with_backpressure
 from . import file_io, opensandbox_managed as managed
+from .managed_files import WORKSPACE_UID as _UID
 from .opensandbox_workspace import OpenSandboxWorkspace
 from .opensandbox_snapshot import SnapshotStore, snapshot_profile
 from .backend import (
@@ -55,7 +56,6 @@ if TYPE_CHECKING:
     from opensandbox import Sandbox
     from opensandbox.config import ConnectionConfig
 
-_UID = 65534
 _ROOT = DEFAULT_BOX_MOUNT_PATH
 _NONPUBLIC_DESTINATIONS = (
     "0.0.0.0/8",

@@ -77,6 +77,21 @@ class SuggestTests(unittest.TestCase):
         for target in ('test_file_batches.py', 'test_network_file_plugin_runtime.py'):
             self.assertTrue(any(target in item['command'] for item in checks['commands']))
 
+    def test_checkpoint_paths_select_storage_and_runtime(self):
+        for source in (
+            'src/langbot/pkg/api/application/assistant_operations.py',
+            'src/langbot/pkg/box/checkpoints.py',
+            'sdk/src/langbot_plugin/box/durable_workspaces.py',
+            'tests/unit_tests/box/test_managed_workspace_checkpoint.py',
+        ):
+            plan = suggest([source])
+            self.assertTrue({'box', 'persistence', 'permissions', 'sdk'}.issubset(plan['lanes']))
+            commands = ' '.join(item['command'] for item in plan['commands'])
+            self.assertIn('test_workspace_checkpoints.py', commands)
+            self.assertIn('tests/box/test_managed_workspace_checkpoint.py', commands)
+            self.assertIn('--extra opensandbox', ' '.join(plan['notes']))
+            self.assertIn('LANGBOT_TEST_WORKSPACE_CHECKPOINT=1', ' '.join(plan['notes']))
+
     def test_removed_test_broadens_selection_without_suggesting_a_missing_file(self):
         removed = 'tests/unit_tests/agent/test_removed.py'
         moved = 'tests/unit_tests/agent/test_resource_builder.py'

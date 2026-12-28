@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 from langbot_plugin.entities.io.context import ActionContext
 
 from .backend import BaseSandboxBackend, VolumeSandboxBackend
+from . import managed_files
 from .errors import (
     BoxError,
     BoxSessionConflictError,
@@ -19,6 +20,8 @@ from .errors import (
     BoxValidationError,
 )
 from .models import BoxSpec
+from .tenancy import box_namespace, namespace_session_id
+from .workspace_binding import SessionWorkspace
 from .workspace_storage import (
     DurableWorkspace,
     LocalWorkspace,
@@ -135,6 +138,47 @@ class DurableWorkspaceManager:
             self._durable_owner_locks[key] = lock
         return lock
 
+    @contextlib.asynccontextmanager
+    async def _checkpoint_owner(self, spec, context):
+        """Hold the same writer lock as acquisition. Never resolve a host path from a request."""
+        rt = self._runtime
+        if rt.admission_required:
+            if spec.session_id != "assistant":
+                raise BoxValidationError(
+                    "Managed assistant checkpoints are unavailable"
+                )
+            sid = namespace_session_id(context, "assistant")
+            async with await rt._get_session_operation_lock(sid):
+                grant = await rt.require_sandbox_admission(context)
+                normalized = rt._normalize_admitted_spec(spec, context, grant)
+                SessionWorkspace.require_managed_project(rt, normalized, context)
+                rt._validate_network_spec(normalized, context)
+                with rt._files.pool_access():
+                    yield normalized, False
+                    rt._require_admission_locked(context)
+            return
+        if not spec.durable_workspace or spec.managed_assistant:
+            raise BoxValidationError("Checkpoint requires a named durable workspace")
+        rt._validate_network_spec(spec, context)
+        backend = await rt._get_backend(
+            spec.backend, spec.e2b_config, credential_source=spec.credential_source
+        )
+        if not backend.supports_workspace_checkpoints:
+            raise BoxValidationError(
+                "Checkpoint requires a Docker or nsjail durable workspace"
+            )
+        key = self._durable_owner_key(backend, context, spec.durable_workspace)
+        async with self._durable_owner_lock(key):
+            yield spec, self._owner_awake(context, spec.durable_workspace)
+
+    def _owner_awake(self, context, name):
+        return any(
+            s.workspace_key == (context.instance_uuid, context.workspace_uuid)
+            and s.info.durable_workspace == name
+            for sessions in (self._runtime._sessions, self._runtime._closing_sessions)
+            for s in sessions.values()
+        )
+
     async def workspace_checkpoint(
         self,
         spec,
@@ -149,7 +193,7 @@ class DurableWorkspaceManager:
         abort=False,
         verify=False,
     ):
-        """Capture or hydrate a sleeping local durable workspace under its acquisition lock."""
+        """Transfer a sleeping private workspace through the bounded checkpoint codec."""
         if not self._runtime._storage.supports_checkpoints:
             raise BoxValidationError(
                 f"Workspace checkpoints cannot access {self._runtime._storage.label} volumes"
@@ -157,43 +201,27 @@ class DurableWorkspaceManager:
         from . import workspace_checkpoint as snapshots
 
         if (
-            not spec.durable_workspace
+            context is None
             or os.name != "posix"
             or not self._runtime._can_cleanup_orphans
         ):
             raise BoxValidationError(
                 "Checkpoint requires an exclusively owned POSIX Box data directory"
             )
-        self._runtime._validate_network_spec(spec, context)
-        backend = await self._runtime._get_backend(
-            spec.backend, spec.e2b_config, credential_source=spec.credential_source
-        )
-        if not backend.supports_workspace_checkpoints:
-            raise BoxValidationError(
-                "Checkpoint requires a Docker or nsjail durable workspace"
-            )
-        key = self._durable_owner_key(backend, context, spec.durable_workspace)
-        async with self._durable_owner_lock(key):
-            active = any(
-                s.workspace_key == (context.instance_uuid, context.workspace_uuid)
-                and s.info.durable_workspace == spec.durable_workspace
-                for sessions in (
-                    self._runtime._sessions,
-                    self._runtime._closing_sessions,
-                )
-                for s in sessions.values()
-            )
+        context = ActionContext.model_validate(context).without_installation()
+        managed = self._runtime.admission_required
+        async with self._checkpoint_owner(spec, context) as (spec, active):
             if active and not (identity or abort):
                 raise BoxValidationError(
                     "Wait for the durable workspace to sleep before checkpoint or restore"
                 )
-            path = self._durable_path(context, spec.durable_workspace)
+            owner = self._durable_owner(context, spec.durable_workspace or "assistant")
             limit = min(
                 self._runtime.max_rpc_file_bytes, snapshots.MAX_CHECKPOINT_BYTES
             )
             quota = (spec.workspace_quota_mb or 64) * 1024 * 1024
 
-            plan = self._checkpoint_plans.get(path.name)
+            plan = self._checkpoint_plans.get(owner)
             capturing = not (identity or abort or payload is not None)
             frozen = None
             if capturing:
@@ -203,31 +231,34 @@ class DurableWorkspaceManager:
                             "Checkpoint capture expired or the workspace was reopened; retry capture"
                         )
                     frozen = plan[2] or None
-                self._checkpoint_plans.pop(path.name, None)
+                self._checkpoint_plans.pop(owner, None)
             elif abort:
                 if plan and plan[0] == attempt:
-                    self._checkpoint_plans.pop(path.name, None)
+                    self._checkpoint_plans.pop(owner, None)
             elif not identity:
-                self._checkpoint_plans.pop(path.name, None)
+                self._checkpoint_plans.pop(owner, None)
             pending = None
 
-            def transfer():
+            def transfer(path, stamp, activity, awake):
                 nonlocal pending
                 # This token belongs to the private Runtime volume, outside the mounted workspace.
-                stamp = path.with_suffix(".checkpoint-writer")
                 writer = snapshots.read_writer(stamp)
                 if len(writer) != 32:
                     raise BoxError("Invalid checkpoint writer identity")
-                if abort:
+                if managed:
+                    # One stable pool identity, scoped per tenant without leaving per-lease markers.
+                    writer = hashlib.sha256(f"{writer}:{owner}".encode()).hexdigest()[
+                        :32
+                    ]
+                if abort and path is not None:
                     snapshots.discard_stage(path, attempt)
                 if identity or abort:
-                    activity = path.with_suffix(".checkpoint-activity")
                     return writer, dict(
                         limit=limit,
                         verify_existing=True,
-                        awake=active,
-                        exists=path.is_dir(),
-                        activity=activity.read_text() if activity.is_file() else None,
+                        awake=awake,
+                        exists=path is not None and path.is_dir(),
+                        activity=activity,
                     )
                 if payload is None:
                     archive, pending = snapshots.capture_page(
@@ -260,10 +291,38 @@ class DurableWorkspaceManager:
                     attempt,
                     first,
                     last,
+                    owner_uid=managed_files.WORKSPACE_UID
+                    if managed and os.geteuid() == 0
+                    else None,
                 )
                 return writer, None
 
-            result = await self._runtime._artifact_work(transfer)
+            def page():
+                if managed:
+                    pool = self._runtime._managed_files
+                    with pool.checkpoint(
+                        box_namespace(context),
+                        identity=identity,
+                        restore=payload is not None and not verify,
+                        first=first,
+                        abort=abort,
+                        attempt=attempt,
+                        ttl=self._runtime.file_ttl,
+                        workspace_mb=self._runtime.workspace_disk_mb,
+                        node_mb=self._runtime.node_disk_mb,
+                    ) as (path, lease, awake):
+                        stamp = pool.journal.with_suffix(".checkpoint-writer")
+                        return transfer(path, stamp, lease, awake)
+                path = self._durable_path(context, spec.durable_workspace)
+                activity = path.with_suffix(".checkpoint-activity")
+                return transfer(
+                    path,
+                    path.with_suffix(".checkpoint-writer"),
+                    activity.read_text() if activity.is_file() else None,
+                    active,
+                )
+
+            result = await self._runtime._artifact_work(page)
             if attempt and pending is not None:
                 # A stalled caller cannot retain unbounded manifests. Evicted clients retry
                 # with a fresh scan; insertion order gives oldest-first eviction.
@@ -278,7 +337,7 @@ class DurableWorkspaceManager:
                     > snapshots.MAX_CHECKPOINT_BYTES
                 ):
                     self._checkpoint_plans.pop(next(iter(self._checkpoint_plans)))
-                self._checkpoint_plans[path.name] = (
+                self._checkpoint_plans[owner] = (
                     attempt,
                     context.placement_generation,
                     pending,
@@ -306,15 +365,7 @@ class DurableWorkspaceManager:
         backend = backend.for_workspace(context.workspace_uuid)
         owner_key = self._durable_owner_key(backend, context, spec.durable_workspace)
         async with self._durable_owner_lock(owner_key):
-            if only_if_asleep and any(
-                s.workspace_key == (context.instance_uuid, context.workspace_uuid)
-                and s.info.durable_workspace == spec.durable_workspace
-                for sessions in (
-                    self._runtime._sessions,
-                    self._runtime._closing_sessions,
-                )
-                for s in sessions.values()
-            ):
+            if only_if_asleep and self._owner_awake(context, spec.durable_workspace):
                 return False
             self._checkpoint_plans.pop(owner_key[-1], None)
             await self._delete_durable_workspace(spec, context, backend, owner_key)

@@ -13,7 +13,7 @@ from ..entity.persistence.workspace import WorkspaceExecutionState
 from ..i18n import t
 from ..persistence.dialect import lock_rows_for_write
 from ..persistence.workspace_metadata import get_workspace_metadata, upsert_workspace_metadata
-from .backend_policy import agent_storage_matches
+from .backend_policy import agent_storage_matches, workspace_storage
 from .config import get_box_config
 
 _KEY = 'agent_box_directories_v1'
@@ -82,6 +82,7 @@ async def cleanup_idle_agent_directories(box, context, *, now=None):
     if not agent_storage_matches(selection['backend'], provider, features):
         return 0
     action = box.action_context(execution)
+    storage = workspace_storage(config)
     count = 0
     candidates = [
         (used, name)
@@ -101,7 +102,7 @@ async def cleanup_idle_agent_directories(box, context, *, now=None):
         deleted = False
         deleting = False
         try:
-            state = await box.client.get_durable_workspace(name, action_context=action)
+            state = await storage.describe(box.client, action, name)
             if state.get('awake'):
                 continue
             if state.get('exists') is False:
@@ -116,9 +117,7 @@ async def cleanup_idle_agent_directories(box, context, *, now=None):
                     selection,
                 )
                 deleting = True
-                deleted = await box.client.delete_durable_workspace(
-                    box.build_spec(payload), action_context=action, only_if_asleep=True
-                )
+                deleted = await storage.remove(box.client, action, box.build_spec(payload), idle=True)
                 deleting = False
         except Exception as exc:
             # Do not grant another owner the slot on an ambiguous RPC outcome.
