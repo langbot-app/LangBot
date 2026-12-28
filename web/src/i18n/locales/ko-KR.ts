@@ -4417,9 +4417,6 @@ const koKR = {
       batchSubmitted: '{{count}}개 제출됨',
       batchProgress: '{{total}}개 중 {{done}}개 제출됨',
       emptyFile: '빈 파일입니다. 내용이 있는 파일을 선택하세요.',
-      convertToMarkdown: '편집 가능한 Markdown으로 변환',
-      convertToMarkdownHint:
-        'ZIP에 포함된 파일을 비롯해 PDF 및 DOCX에 적용됩니다. 끄면 원본을 보관하고 색인을 생성한 뒤 처음 편집할 때 변환합니다.',
       convertDoc: 'DOC 파일을 DOCX로 저장한 후 업로드하세요.',
       unsupportedFormat: '현재 지식 엔진은 이 파일 형식을 지원하지 않습니다.',
       uploadingFile: '파일 업로드 중...',

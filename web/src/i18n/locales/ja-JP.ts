@@ -4462,9 +4462,6 @@ const jaJP = {
       batchSubmitted: '{{count}} 件を送信しました',
       batchProgress: '{{done}} / {{total}} 件送信済み',
       emptyFile: 'ファイルが空です。内容のあるファイルを選択してください。',
-      convertToMarkdown: '編集可能な Markdown に変換',
-      convertToMarkdownHint:
-        'ZIP 内を含む PDF と DOCX が対象です。オフにすると、原本を保存してインデックスを作成し、初回編集時に変換します。',
       convertDoc:
         'アップロードする前に、DOC ファイルを DOCX 形式で保存してください。',
       unsupportedFormat:

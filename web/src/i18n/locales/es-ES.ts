@@ -4517,9 +4517,6 @@ const esES = {
       batchSubmitted: 'Enviados {{count}}',
       batchProgress: 'Enviados {{done}} de {{total}}',
       emptyFile: 'El archivo está vacío. Elige un archivo con contenido.',
-      convertToMarkdown: 'Convertir a Markdown editable',
-      convertToMarkdownHint:
-        'Se aplica a archivos PDF y DOCX, también dentro de ZIP. Si lo desactivas, los originales se conservan e indexan y se convierten al editarlos por primera vez.',
       convertDoc: 'Guarda el archivo DOC como DOCX antes de subirlo.',
       unsupportedFormat:
         'El motor de conocimiento actual no admite este formato de archivo.',

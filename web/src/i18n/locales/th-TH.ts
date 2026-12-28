@@ -4352,9 +4352,6 @@ const thTH = {
       batchSubmitted: 'ส่งแล้ว {{count}} ไฟล์',
       batchProgress: 'ส่งแล้ว {{done}} จาก {{total}}',
       emptyFile: 'ไฟล์นี้ว่างเปล่า โปรดเลือกไฟล์ที่มีเนื้อหา',
-      convertToMarkdown: 'แปลงเป็น Markdown ที่แก้ไขได้',
-      convertToMarkdownHint:
-        'ใช้กับไฟล์ PDF และ DOCX รวมถึงไฟล์ใน ZIP เมื่อปิด ระบบจะเก็บต้นฉบับและสร้างดัชนี แล้วแปลงเมื่อแก้ไขครั้งแรก',
       convertDoc: 'บันทึกไฟล์ DOC เป็น DOCX ก่อนอัปโหลด',
       unsupportedFormat: 'เครื่องมือความรู้ปัจจุบันไม่รองรับรูปแบบไฟล์นี้',
       uploadingFile: 'กำลังอัปโหลดไฟล์...',

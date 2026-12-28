@@ -4444,9 +4444,6 @@ const enUS = {
       batchSubmitted: 'Submitted {{count}}',
       batchProgress: '{{done}} of {{total}} submitted',
       emptyFile: 'This file is empty. Choose a file with content.',
-      convertToMarkdown: 'Convert to editable Markdown',
-      convertToMarkdownHint:
-        'Applies to PDF and DOCX files, including those in ZIP archives. Turn off to keep and index the originals and convert them when you first edit them.',
       convertDoc: 'Save the DOC file as DOCX before uploading.',
       unsupportedFormat:
         'This file format is not supported by the current knowledge engine.',

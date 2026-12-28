@@ -4425,9 +4425,6 @@ const viVN = {
       batchSubmitted: 'Đã gửi {{count}} tệp',
       batchProgress: 'Đã gửi {{done}} / {{total}}',
       emptyFile: 'Tệp trống. Vui lòng chọn tệp có nội dung.',
-      convertToMarkdown: 'Chuyển thành Markdown có thể chỉnh sửa',
-      convertToMarkdownHint:
-        'Áp dụng cho PDF và DOCX, kể cả trong tệp ZIP. Khi tắt, bản gốc được giữ lại và lập chỉ mục, sau đó được chuyển đổi khi bạn chỉnh sửa lần đầu.',
       convertDoc: 'Hãy lưu tệp DOC thành DOCX trước khi tải lên.',
       unsupportedFormat:
         'Công cụ tri thức hiện tại không hỗ trợ định dạng tệp này.',

@@ -4530,9 +4530,6 @@ const ptBR = {
       batchSubmitted: 'Enviados {{count}}',
       batchProgress: 'Enviados {{done}} de {{total}}',
       emptyFile: 'Este arquivo está vazio. Escolha um arquivo com conteúdo.',
-      convertToMarkdown: 'Converter para Markdown editável',
-      convertToMarkdownHint:
-        'Aplica-se a arquivos PDF e DOCX, inclusive em ZIP. Ao desativar, os originais são mantidos e indexados. A conversão ocorre na primeira edição.',
       convertDoc: 'Salve o arquivo DOC como DOCX antes de enviar.',
       unsupportedFormat:
         'Este formato de arquivo não é compatível com o mecanismo de conhecimento atual.',

@@ -4177,9 +4177,6 @@ const zhHant = {
       batchSubmitted: '已提交 {{count}} 個檔案',
       batchProgress: '已提交 {{done}} / {{total}}',
       emptyFile: '檔案為空，請選擇有內容的檔案。',
-      convertToMarkdown: '轉換為可編輯的 Markdown',
-      convertToMarkdownHint:
-        '適用於 PDF 和 DOCX，包含 ZIP 內的檔案。關閉後會保留原檔並建立索引，首次編輯時再轉換。',
       convertDoc: '請先將 DOC 檔案另存為 DOCX 後再上傳。',
       unsupportedFormat: '目前知識庫引擎不支援此檔案格式。',
       uploadingFile: '上傳文檔中...',

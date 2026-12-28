@@ -19,9 +19,8 @@ To switch back to full-text search, turn vector search off and save. The backgro
 On single-workspace upgrades, if both the original and workspace-specific collections contain data for a legacy knowledge base, LangRAG continues using the workspace collection and preserves the original collection.
 
 ### Keeping originals and editing imported documents
-In LangRAG knowledge bases that support editing, **Convert to editable Markdown** appears when you select a PDF, a Word document (`.docx`) or a ZIP archive. It is on by default. The option applies only to PDF and DOCX files, including those inside ZIP archives.
-- **On** — You can read and edit the converted text and extracted illustrations after import. To keep the original too, enable **Knowledge base settings → Keep original uploads** before uploading. Otherwise LangBot schedules the temporary original for cleanup, but keeps the Word file if it cannot preserve all embedded images.
-- **Off** — LangRAG still indexes the document. LangBot keeps the original even if **Keep original uploads** is off. You can preview a PDF or download a Word file. Choose **Edit** later to convert the document when needed.
+When you upload a PDF or Word document (`.docx`) in the web interface, LangRAG automatically converts it to editable Markdown in full-text and hybrid knowledge bases. This also applies to PDF and DOCX files inside ZIP archives. Once indexing finishes, you can read and edit the text and view extracted images. External knowledge bases continue to use their own import process.
+To keep the original too, enable **Knowledge base settings → Keep original uploads** before uploading. Otherwise LangBot schedules the temporary original for cleanup, but keeps the Word file if it cannot preserve all embedded images.
 **Keep original uploads** is off by default and independent of vector search. Changes only affect future uploads. Existing originals remain available, and legacy LangRAG bases keep their retrieval settings.
 
 ### Supported upload formats

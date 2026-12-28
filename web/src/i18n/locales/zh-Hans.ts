@@ -4179,9 +4179,6 @@ const zhHans = {
       batchSubmitted: '已提交 {{count}} 个文件',
       batchProgress: '已提交 {{done}} / {{total}}',
       emptyFile: '文件为空，请选择有内容的文件。',
-      convertToMarkdown: '转换为可编辑 Markdown',
-      convertToMarkdownHint:
-        '适用于 PDF 和 DOCX，包括 ZIP 内的文件。关闭后保留原件并建立索引，首次编辑时再转换。',
       convertDoc: '请先将 DOC 文件另存为 DOCX 后再上传。',
       unsupportedFormat: '当前知识库引擎不支持此文件格式。',
       uploadingFile: '上传文件中...',
