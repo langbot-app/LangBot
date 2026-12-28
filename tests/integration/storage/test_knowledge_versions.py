@@ -166,12 +166,77 @@ async def test_version_contract_permissions_and_cascade(documents):
     old = await d.client.get(path + '/versions/2', headers=d.headers)
     assert (await old.get_json())['data']['markdown'] == '# New\n'
     assert (await d.client.get(path + '/versions/100', headers=d.headers)).status_code == 404
+    fourth = await d.client.put(path + '/document', headers=d.headers, json={'expected_version': 3, 'markdown': 'four'})
+    assert (await fourth.get_json())['data']['version'] == 4
+    missing = await d.client.get(path + '/versions/1', headers=d.headers)
+    assert missing.status_code == 404 and (await missing.get_json())['code'] == 'resource_not_found'
+    for expected, status in [(3, 409), (4, 404)]:
+        rejected = await d.client.post(
+            path + '/versions/1/restore', headers=d.headers, json={'expected_version': expected}
+        )
+        assert rejected.status_code == status
+    # Restoring the oldest retained version must copy it before evicting it.
+    restored = await d.client.post(path + '/versions/2/restore', headers=d.headers, json={'expected_version': 4})
+    result = (await restored.get_json())['data']
+    assert result['version'] == 5 and result['markdown'] == '# New\n'
+    versions = await d.client.get(path + '/versions', headers=d.headers)
+    assert [v['version'] for v in (await versions.get_json())['data']['versions']] == [5, 4, 3]
+    assert (await d.client.get(path + '/versions/2', headers=d.headers)).status_code == 404
     await d.ap.persistence_mgr.execute_async(sa.delete(KnowledgeBase).where(KnowledgeBase.uuid == d.kb_id))
     assert not (
         await d.ap.persistence_mgr.execute_async(
             sa.select(KnowledgeFileVersion.version).where(KnowledgeFileVersion.file_id == file_id)
         )
     ).all()
+
+
+@pytest.mark.parametrize('restore', [False, True])
+async def test_legacy_history_pruned_only_on_successful_publication(documents, restore):
+    d = documents
+    db = d.ap.persistence_mgr
+    doc = await d.ap.knowledge_service.create_document(d.context, d.kb_id, 'legacy', 'one')
+    file_id = doc['file_id']
+    path = d.url + '/files/' + file_id
+    # Seed the shape actually left by earlier releases, bypassing the new write limit.
+    async with db.tenant_uow(d.context.workspace_uuid) as uow:
+        for number in range(2, 6):
+            await uow.execute(
+                sa.insert(KnowledgeFileVersion).values(
+                    workspace_uuid=d.context.workspace_uuid, file_id=file_id, version=number, markdown=str(number)
+                )
+            )
+        await uow.execute(sa.update(File).where(File.uuid == file_id).values(document_version=5))
+
+    async def check_history(expected):
+        response = await d.client.get(path + '/versions', headers=d.headers)
+        assert [v['version'] for v in (await response.get_json())['data']['versions']] == expected
+        stored = await db.execute_async(
+            sa.select(KnowledgeFileVersion.version)
+            .where(KnowledgeFileVersion.file_id == file_id)
+            .order_by(KnowledgeFileVersion.version.desc())
+        )
+        assert list(stored.scalars()) == expected
+        current = await d.client.get(path + '/document', headers=d.headers)
+        assert (await current.get_json())['data']['version'] == expected[0]
+
+    async def write():
+        if restore:
+            return await d.client.post(path + '/versions/1/restore', headers=d.headers, json={'expected_version': 5})
+        return await d.client.put(
+            path + '/document', headers=d.headers, json={'expected_version': 5, 'markdown': 'six'}
+        )
+
+    await check_history([5, 4, 3, 2, 1])
+    d.runtime.publish_markdown_index.side_effect = RuntimeError('fail publication')
+    failed = await write()
+    assert failed.status_code == 502 and (await failed.get_json())['code'] == 'knowledge_document_index_failed'
+    await check_history([5, 4, 3, 2, 1])
+    d.runtime.publish_markdown_index.side_effect = None
+    result = (await (await write()).get_json())['data']
+    assert result['version'] == 6 and result['markdown'] == ('one' if restore else 'six')
+    retry = await write()
+    assert retry.status_code == 409 and (await retry.get_json())['code'] == 'knowledge_document_conflict'
+    await check_history([6, 5, 4])
 
 
 def _png():
@@ -286,6 +351,10 @@ async def test_failed_and_concurrent_edit_never_overwrite_a_published_revision(d
         await service.save_document(*key, 1, 'discard me')
     assert await service.read_document(*key) == doc
     d.runtime.discard_markdown_index.assert_awaited_once()
+    d.runtime.publish_markdown_index.side_effect = None
+    await service.save_document(*key, 1, 'second')
+    await service.save_document(*key, 2, 'third')
+    d.runtime.discard_markdown_index.reset_mock()
 
     entered, release = asyncio.Event(), asyncio.Event()
     calls = 0
@@ -298,9 +367,8 @@ async def test_failed_and_concurrent_edit_never_overwrite_a_published_revision(d
         await release.wait()
         return str(uuid4())
 
-    d.runtime.publish_markdown_index.side_effect = None
     d.runtime.stage_markdown_index.side_effect = stage
-    writers = [asyncio.create_task(service.save_document(*key, 1, text)) for text in ('A', 'B')]
+    writers = [asyncio.create_task(service.save_document(*key, 3, text)) for text in ('A', 'B')]
     await asyncio.wait_for(entered.wait(), 5)
     release.set()
     results = await asyncio.gather(*writers, return_exceptions=True)
@@ -309,11 +377,10 @@ async def test_failed_and_concurrent_edit_never_overwrite_a_published_revision(d
     assert await service.read_document(*key) == winner
     d.runtime.publish_markdown_index.side_effect = asyncio.CancelledError()
     with pytest.raises(asyncio.CancelledError):
-        await service.save_document(*key, 2, 'cancel')
+        await service.save_document(*key, 4, 'cancel')
     assert await service.read_document(*key) == winner
-    assert (
-        d.runtime.discard_markdown_index.await_count == 4
-    )  # failed publication, winner's old index, loser, cancellation
+    assert [v['version'] for v in (await service.list_document_versions(*key))['versions']] == [4, 3, 2]
+    assert d.runtime.discard_markdown_index.await_count == 3  # winner's old index, loser, cancellation
 
 
 async def test_original_backed_document_preserves_first_snapshot(documents):

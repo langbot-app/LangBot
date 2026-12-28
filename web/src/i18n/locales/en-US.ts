@@ -4384,6 +4384,8 @@ const enUS = {
       history: 'Version history',
       version: 'Version {{version}}',
       restore: 'Restore this version',
+      historyRetention:
+        'Saving or restoring keeps only the latest 3 versions, including the current one.',
       historyChanged: 'The document has changed. Select a version again.',
       conflict:
         'A newer version was saved. Your draft is still here. Copy your changes before canceling and reopening the latest version.',

@@ -49,6 +49,8 @@ Click the document title or the filename in the toolbar to rename it. Press Ente
 Select text to open the floating toolbar, where you can apply bold formatting or add a link. Type `/` on a blank line to insert a heading, list or code block. To edit the Markdown directly, choose **Markdown source** in the toolbar. The editor opens in source mode when rich-text editing would change the document’s syntax.
 Click **Save** or press Ctrl+S (⌘S on macOS). The editor saves the text as Markdown and LangRAG updates the index for that document only.
 You can also correct the text extracted from an upload. After saving, full-text search and any enabled vector index use the revised text. If you kept the original PDF, you can still preview it to check your edits.
+In LangRAG knowledge bases that store passages in Core, choose **Version history** in the toolbar to preview an earlier version. **Restore this version** saves the selected content as a new version.
+After each successful save or restore, LangBot keeps up to **three versions per document, including the current one**. The remaining versions keep their numbers. If a document had more versions before the upgrade, viewing it leaves that history intact. A retained original file is stored separately and does not count toward the limit.
 
 ### Let a specific Agent edit documents
 When you add an initialized LangRAG base with full-text or hybrid search in the WebUI chat Agent editor, **Document access** defaults to **Can edit**. To prevent writes, select **Read only** for that base and save. The change applies to subsequent calls.
@@ -64,7 +66,7 @@ In a current LangRAG knowledge base, a single hybrid search returns passages fro
 ### How agents read illustrations
 Full-text search locates passages by text or caption. A vision model can then receive nearby local images. The agent shares the budget across matching documents, up to three images per request, each limited to 1,600 pixels on the longest edge and 512 KiB. Include keywords near each figure. Text inside the image is not indexed automatically.
 When converting to Markdown, LangBot can extract embedded raster images from PDF pages (up to 100 pages) and DOCX body text and tables. Supported formats are PNG, JPEG, WebP and single-frame GIF. Each document allows up to 32 images and 40 MiB in total. Each image is limited to 10 MiB, 25 million pixels and 32,768 pixels per side. Some illustrations may be missing if they exceed these limits, use vector graphics or link to external files.
-Choose **Version history** in the toolbar, then select a version in the side panel to preview it. **Restore this version** creates a new version and keeps the intervening edits. Editing is available for LangRAG knowledge bases that store their passages in Core.
+Identical images uploaded within a workspace share the same stored data. Each document keeps its own access permissions. When an older version is removed, its images become eligible for scheduled cleanup only if no retained version or other document uses them.
 
 ### Keyword expansion and follow-up reads
 If users describe a problem in different words than your documents, open **Knowledge base settings → Retrieval Settings → Query Rewriting → LLM keyword expansion** and select a rewrite model. LangRAG appends a short list of terms to the original full-text query. Hybrid search still embeds the original question. If the rewrite model is unavailable or returns no usable terms, LangRAG searches with the original question.

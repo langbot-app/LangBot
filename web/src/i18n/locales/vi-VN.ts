@@ -4365,6 +4365,8 @@ const viVN = {
       history: 'Lịch sử phiên bản',
       version: 'Phiên bản {{version}}',
       restore: 'Khôi phục phiên bản này',
+      historyRetention:
+        'Sau khi lưu hoặc khôi phục, chỉ 3 phiên bản gần nhất được giữ lại, bao gồm cả phiên bản hiện tại.',
       historyChanged: 'Tài liệu đã thay đổi. Hãy chọn lại phiên bản.',
       conflict:
         'Đã có phiên bản mới. Hãy sao chép các thay đổi trước khi hủy và mở phiên bản mới nhất.',

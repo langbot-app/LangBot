@@ -4456,6 +4456,8 @@ const esES = {
       history: 'Historial de versiones',
       version: 'Versión {{version}}',
       restore: 'Restaurar esta versión',
+      historyRetention:
+        'Al guardar o restaurar se conservan solo las 3 versiones más recientes, incluida la actual.',
       historyChanged:
         'El documento ha cambiado. Selecciona una versión de nuevo.',
       conflict:

@@ -568,6 +568,7 @@ class MaintenanceService:
         )
         owner = sqlalchemy.case(
             (ContentObject.public_media.is_(True), 'public_media'),
+            (ContentObject.owner_type.in_((artifacts.KNOWLEDGE_IMAGE, artifacts.RETIRED_IMAGE)), 'artifact'),
             (ContentObject.owner_type.in_(('artifact', 'workspace_checkpoint')), ContentObject.owner_type),
             else_='other',
         )

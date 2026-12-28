@@ -629,6 +629,91 @@ for (const mode of ['legacy', 'vector']) {
   });
 }
 
+test('a retained original still previews after its first revision expires', async ({
+  page,
+}) => {
+  const { texts } = await library(page);
+  texts.references.push('Second', 'Third', 'Current');
+  let revisionReads = 0;
+  await page.route(base + '/files/references/versions/*', (route) => {
+    revisionReads++;
+    return route.fulfill({ status: 404, json: { code: 'resource_not_found' } });
+  });
+  const bytes = [
+    Buffer.from('d0d5c3fb', 'hex'),
+    Buffer.from('fffe00002d4e000080f60100', 'hex'),
+  ];
+  await page.route(base + '/files/references/original', (route) =>
+    route.fulfill({ contentType: 'text/markdown', body: bytes.shift()! }),
+  );
+  await page.reload();
+  await page.getByRole('button', { name: 'links.md', exact: true }).click();
+  const article = page.locator('article');
+  for (const original of ['姓名', '中🚀']) {
+    await expect(article).toContainText('Current');
+    await chooseAction(page, 'Original file');
+    await expect(article).toContainText(original);
+    await expect(article).not.toContainText('Current');
+    await chooseAction(page, 'Document content');
+  }
+  expect(revisionReads).toBe(0);
+});
+
+test('history refreshes a pruned selection and restores against the latest version', async ({
+  page,
+}) => {
+  const { texts } = await library(page);
+  const versions = texts.references;
+  versions.push('Second', 'Third', 'Fourth');
+  let lists = 0;
+  const path = base + '/files/references/versions';
+  await page.route(path, (route) => {
+    lists++;
+    const rows = versions
+      .map((_, i) => ({ version: i + 1, created_at: '2026-12-12T10:00:00' }))
+      .reverse();
+    return route.fulfill({
+      json: {
+        code: 0,
+        data: { versions: lists === 1 ? rows : rows.slice(0, 3) },
+      },
+    });
+  });
+  await page.route(path + '/1', (route) => {
+    versions.push('Fifth');
+    return route.fulfill({ status: 404, json: { code: 'resource_not_found' } });
+  });
+  await page.getByRole('button', { name: 'links.md', exact: true }).click();
+  await chooseAction(page, 'Version history');
+  const dialog = page.getByRole('dialog', { name: 'Version history' });
+  const preview = dialog.locator('.markdown-body');
+  const restore = dialog.getByRole('button', { name: 'Restore this version' });
+  await expect(dialog).toContainText(
+    'latest 3 versions, including the current one',
+  );
+  await expect(preview).toHaveText('Fourth');
+  await dialog.getByRole('button', { name: /^Version 1\b/ }).click();
+  await expect(dialog.getByRole('alert')).toContainText(
+    'The document has changed',
+  );
+  await expect(preview).toHaveText('Fifth');
+  await expect(dialog.locator('time')).toHaveCount(3);
+  expect(lists).toBe(2);
+  await dialog.getByRole('button', { name: /^Version 3\b/ }).click();
+  await expect(preview).toHaveText('Third');
+  versions.push('Sixth');
+  await restore.click();
+  await expect(preview).toHaveText('Sixth');
+  await expect(dialog.getByRole('alert')).toContainText(
+    'The document has changed',
+  );
+  await dialog.getByRole('button', { name: /^Version 4\b/ }).click();
+  await restore.click();
+  await expect(dialog).not.toBeVisible();
+  await expect(page.locator('article')).toContainText('Fourth');
+  expect(versions.length).toBe(7);
+});
+
 test('opens version one of existing Markdown and PDF originals before any edits', async ({
   page,
 }) => {

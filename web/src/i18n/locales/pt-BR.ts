@@ -4467,6 +4467,8 @@ const ptBR = {
       history: 'Histórico de versões',
       version: 'Versão {{version}}',
       restore: 'Restaurar esta versão',
+      historyRetention:
+        'Ao salvar ou restaurar, apenas as 3 versões mais recentes são mantidas, incluindo a atual.',
       historyChanged:
         'O documento foi alterado. Selecione uma versão novamente.',
       conflict:

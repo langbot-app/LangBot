@@ -4124,6 +4124,7 @@ const zhHant = {
       history: '版本記錄',
       version: '版本 {{version}}',
       restore: '還原此版本',
+      historyRetention: '儲存或還原後，僅保留最近 3 個版本（含目前版本）。',
       historyChanged: '文件已更新，請重新選擇版本。',
       conflict:
         '文件已有新版本。草稿仍在，請先複製變更，再取消編輯並開啟最新版本。',
