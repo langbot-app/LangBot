@@ -1,3 +1,4 @@
+from dataclasses import replace
 import logging
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -15,6 +16,7 @@ from langbot_plugin.box.errors import (
 from langbot_plugin.box.models import BoxExecutionResult, BoxExecutionStatus, BoxSpec
 from langbot_plugin.entities.io.errors import ActionCallError, ActionCallTimeoutError
 
+from langbot.pkg.box.binding import run_context
 from langbot.pkg.box.schedule_executor import BoxScriptScheduledExecutor
 from langbot.pkg.box.service import BoxService
 from langbot.pkg.schedule.engine import SchedulerEngine
@@ -61,8 +63,8 @@ async def test_invalid_timeout_retirement_never_replays_exec(phase, details):
     service._available = True
     service._recover_timed_out_binding = AsyncMock()
     query = make_query()
-    query._box_binding.session_generation = 'g1'
-    query._box_binding.timeout_recovery_supported = True
+    run_context(query).binding.handle = replace(run_context(query).binding.handle, generation='g1')
+    run_context(query).binding.timeout_recovery_supported = True
 
     with pytest.raises(BoxError) as raised:
         await service.execute_spec_payload({'cmd': 'once'}, query)

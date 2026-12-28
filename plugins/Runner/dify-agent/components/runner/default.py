@@ -5,7 +5,6 @@ Real Dify Service API integration supporting chat, agent, and workflow app types
 
 from __future__ import annotations
 
-import base64
 import contextlib
 import hashlib
 import json
@@ -17,6 +16,8 @@ import typing
 import uuid
 
 from langbot_plugin.api.agent_tools.async_asset_gateway import register_assets
+from langbot_plugin.api.agent_tools.remote_outputs import RemoteOutputs
+from langbot_plugin.api.agent_tools.upload_inputs import UploadInputError, upload_inputs
 from langbot_plugin.api.definition.components.runner.runner import Runner
 from langbot_plugin.api.entities.builtin.provider.message import MessageChunk
 from langbot_plugin.api.entities.builtin.runner import (
@@ -38,14 +39,8 @@ from pkg.dify_client import (
     process_thinking_content,
 )
 from pkg.http_limits import MAX_STREAM_BUDGET_MB
-from pkg.scoped_identity import scoped_identity
-
-try:
-    from langbot_plugin.api.agent_tools.remote_outputs import RemoteOutputs
-except ImportError:
-    RemoteOutputs = None
-
 from pkg.output_files import DifyOutputs
+from pkg.scoped_identity import scoped_identity
 
 logger = logging.getLogger(__name__)
 
@@ -135,107 +130,6 @@ def _shared_group_session(ctx: typing.Any) -> str | None:
 
 def _is_conversation_not_found(error: DifyAPIError) -> bool:
     return error.code == "dify.http_error" and " 404 " in error.message and "Conversation Not Exists" in error.message
-
-
-def _attachment_get(attachment: typing.Any, key: str, default: typing.Any = None) -> typing.Any:
-    if isinstance(attachment, dict):
-        return attachment.get(key, default)
-    return getattr(attachment, key, default)
-
-
-def _content_get(content: typing.Any, key: str, default: typing.Any = None) -> typing.Any:
-    if isinstance(content, dict):
-        return content.get(key, default)
-    return getattr(content, key, default)
-
-
-def _content_type_from_base64(value: typing.Any, default: str) -> str:
-    if isinstance(value, str) and value.startswith("data:") and ";base64," in value:
-        return value[5 : value.find(";base64,")] or default
-    return default
-
-
-def _decode_content(value: typing.Any) -> bytes | None:
-    max_bytes = 10 * 1024 * 1024
-
-    def check_size(size: int) -> None:
-        if size > max_bytes:
-            raise DifyAPIError("Input attachment exceeds the 10 MiB size limit", code="dify.input_error")
-
-    if isinstance(value, (bytes, bytearray)):
-        check_size(len(value))
-        return bytes(value)
-    if isinstance(value, str):
-        start = value.find(",") + 1 if value.startswith("data:") else 0
-        # Check before slicing or decoding: decoding itself allocates memory.
-        if len(value) - start > 4 * ((max_bytes + 2) // 3) + 4:
-            check_size(max_bytes + 1)
-        payload = value[start:]
-        try:
-            decoded = base64.b64decode(payload, validate=True)
-        except (ValueError, base64.binascii.Error):
-            # Retain the existing plain-text attachment fallback, also bounded.
-            check_size(len(value))
-            decoded = value.encode("utf-8")
-        check_size(len(decoded))
-        return decoded
-    return None
-
-
-def _host_reads_attachments(ctx: typing.Any) -> bool:
-    """Whether the Host serves attachment bytes by ref (SDK and Host support both)."""
-    available_apis = getattr(getattr(ctx, "context", None), "available_apis", None)
-    return (
-        hasattr(ctx, "read_input_attachment")
-        and bool(getattr(available_apis, "input_attachments", False))
-        and any(_attachment_get(attachment, "ref") for attachment in ctx.input.attachments or [])
-    )
-
-
-def _ref_file_name(attachment: typing.Any, name: str | None, mime_type: str | None) -> str:
-    """File name that keeps the attachment ref, so it matches [attachment att-N: ...] in the text."""
-    ref = _attachment_get(attachment, "ref")
-    base = os.path.basename(name or _attachment_get(attachment, "name") or "") or (
-        _attachment_get(attachment, "type") or "file"
-    )
-    if not os.path.splitext(base)[1] and mime_type:
-        base += mimetypes.guess_extension(mime_type) or ""
-    return f"{ref}_{base}" if ref else base
-
-
-def _attachments_from_contents(contents: list[typing.Any]) -> list[dict[str, typing.Any]]:
-    attachments: list[dict[str, typing.Any]] = []
-    for item in contents or []:
-        item_type = _content_get(item, "type")
-        if item_type == "image_base64":
-            content = _content_get(item, "image_base64")
-            attachments.append(
-                {
-                    "type": "image",
-                    "name": "image",
-                    "content": content,
-                    "content_type": _content_type_from_base64(content, "image/jpeg"),
-                }
-            )
-        elif item_type == "file_url":
-            attachments.append(
-                {
-                    "type": "file",
-                    "name": _content_get(item, "file_name") or "file",
-                    "url": _content_get(item, "file_url"),
-                }
-            )
-        elif item_type == "file_base64":
-            content = _content_get(item, "file_base64")
-            attachments.append(
-                {
-                    "type": "file",
-                    "name": _content_get(item, "file_name") or "file",
-                    "content": content,
-                    "content_type": _content_type_from_base64(content, "application/octet-stream"),
-                }
-            )
-    return attachments
 
 
 def _int_or_none(value: typing.Any) -> int | None:
@@ -721,74 +615,6 @@ class DefaultRunner(Runner):
         inputs[config["asset_gateway_input_name"]] = registration.token
         return registration, inputs
 
-    async def _read_host_input_files(self, ctx: RunnerContext) -> list[tuple[str, bytes, str | None]]:
-        """Read every input attachment by ref from a Host that supports it."""
-        files: list[tuple[str, bytes, str | None]] = []
-        for attachment in ctx.input.attachments or []:
-            try:
-                data = await ctx.read_input_attachment(attachment)
-            except Exception as e:
-                # The text still marks the attachment; one unreadable file must not fail the run.
-                logger.warning(f"Skipping input attachment {_attachment_get(attachment, 'ref')}: {e}")
-                continue
-            if data is None or not data.data:
-                continue
-            files.append((_ref_file_name(attachment, data.name, data.mime_type), data.data, data.mime_type))
-        return files
-
-    async def _read_legacy_input_files(
-        self,
-        ctx: RunnerContext,
-        client: AsyncDifyClient,
-    ) -> list[tuple[str, bytes, str | None]]:
-        """Resolve attachments from inline content, URLs and contents on older Hosts."""
-        # Older Hosts strip image payloads already inlined in contents and keep only the ref.
-        attachments = [
-            attachment
-            for attachment in ctx.input.attachments or []
-            if _attachment_get(attachment, "content") or _attachment_get(attachment, "url")
-        ]
-        payloads = [
-            _attachment_get(attachment, "content") or _attachment_get(attachment, "url") for attachment in attachments
-        ]
-        attachments.extend(
-            attachment
-            for attachment in _attachments_from_contents(ctx.input.contents)
-            if (attachment.get("content") or attachment.get("url")) not in payloads
-        )
-
-        files: list[tuple[str, bytes, str | None]] = []
-        for attachment in attachments:
-            try:
-                file_bytes = _decode_content(_attachment_get(attachment, "content"))
-                downloaded_type = None
-                if file_bytes is None and _attachment_get(attachment, "url"):
-                    file_bytes, downloaded_type = await client.download_file(_attachment_get(attachment, "url"))
-            except DifyAPIError as e:
-                if e.code == "dify.input_error":
-                    raise
-                raise DifyAPIError(
-                    f"Failed to upload input attachment {_attachment_get(attachment, 'name', 'file')}: {e.message}",
-                    code="dify.input_error",
-                ) from None
-            except Exception as e:
-                raise DifyAPIError(
-                    f"Failed to upload input attachment {_attachment_get(attachment, 'name', 'file')}: {e}",
-                    code="dify.input_error",
-                ) from None
-            if not file_bytes:
-                raise DifyAPIError(
-                    f"Input attachment {_attachment_get(attachment, 'name', 'file')} has no uploadable content",
-                    code="dify.input_error",
-                )
-            content_type = (
-                _attachment_get(attachment, "content_type")
-                or _attachment_get(attachment, "mime_type")
-                or downloaded_type
-            )
-            files.append((_attachment_get(attachment, "name") or "file", file_bytes, content_type))
-        return files
-
     async def _upload_input_files(
         self,
         ctx: RunnerContext,
@@ -799,10 +625,31 @@ class DefaultRunner(Runner):
 
         Returns list of Dify file references.
         """
-        if _host_reads_attachments(ctx):
-            files = await self._read_host_input_files(ctx)
-        else:
-            files = await self._read_legacy_input_files(ctx, client)
+        # Resolve all inputs before making the first upload. Only the provider
+        # client may download a legacy URL, using its own HTTP policy.
+        files = []
+        for item in await upload_inputs(ctx, include_file_urls=True, fallback_mime="application/octet-stream"):
+            name = item.name or ("image" if item.kind == "image_base64" else "file")
+            try:
+                content = item.decode()
+                downloaded_type = None
+                if content is None and item.url:
+                    content, downloaded_type = await client.download_file(item.url)
+            except UploadInputError as exc:
+                raise DifyAPIError(str(exc), code="dify.input_error") from None
+            except DifyAPIError as exc:
+                if exc.code == "dify.input_error":
+                    raise
+                raise DifyAPIError(
+                    f"Failed to upload input attachment {name}: {exc.message}", code="dify.input_error"
+                ) from None
+            except Exception as exc:
+                raise DifyAPIError(
+                    f"Failed to upload input attachment {name}: {exc}", code="dify.input_error"
+                ) from None
+            if not content:
+                raise DifyAPIError(f"Input attachment {name} has no uploadable content", code="dify.input_error")
+            files.append((name, content, item.mime_type or downloaded_type))
 
         uploaded_files: list[dict[str, typing.Any]] = []
         for file_name, file_bytes, content_type in files:
@@ -1102,11 +949,7 @@ class DefaultRunner(Runner):
             )
             return
 
-        outputs = (
-            RemoteOutputs.for_run(ctx, enabled=_to_bool(ctx.config.get("output-files-enabled"), True))
-            if RemoteOutputs
-            else None
-        )
+        outputs = RemoteOutputs.for_run(ctx, enabled=_to_bool(ctx.config.get("output-files-enabled"), True))
         events = self._run_dify(ctx, config, outputs)
         async with contextlib.aclosing(events):
             outgoing = outputs.finish(ctx, events, error_prefix="dify") if outputs is not None else events
@@ -1203,6 +1046,8 @@ class DefaultRunner(Runner):
         workflow_run_id = ""
         citations = _Citations.from_ctx(ctx)
         last_final = ""
+        message_ended = False
+        workflow_ended = False
 
         async for event in self._chat_message_events(client, inputs, input_text, user, conversation_id, files):
             collector = getattr(client, "file_outputs", None)
@@ -1287,6 +1132,7 @@ class DefaultRunner(Runner):
                         yield RunnerResult.message_delta(ctx.run_id, _text_snapshot(content, is_final=False))
 
             elif event_type == "message_end":
+                message_ended = True
                 # Final message for chat mode
                 if pending_content:
                     content, _ = process_thinking_content(pending_content, remove_think)
@@ -1362,10 +1208,19 @@ class DefaultRunner(Runner):
                 data = event.get("data", {})
                 if data.get("error"):
                     raise DifyAPIError(f"Dify workflow error: {data['error']}", code="dify.api_error")
+                workflow_ended = True
                 if not has_response and not pending_content:
                     wf_output = extract_workflow_outputs(data.get("outputs"))
                     if wf_output:
                         pending_content = wf_output
+
+        # Chatflow direct replies have no workflow events; actual workflow runs
+        # require workflow_finished even if message_end already closed an answer.
+        if not (workflow_ended if mode == "workflow" else message_ended):
+            raise DifyAPIError(
+                "Dify response ended before a terminal event",
+                code="dify.response_invalid",
+            )
 
         # Handle any remaining pending content
         if pending_content:
@@ -1442,6 +1297,7 @@ class DefaultRunner(Runner):
         usage: dict[str, typing.Any] | None = None
         workflow_run_id = ""
         citations = _Citations.from_ctx(ctx)
+        terminal = False
 
         async for event in client.workflow_run(
             inputs=workflow_inputs,
@@ -1535,6 +1391,8 @@ class DefaultRunner(Runner):
                 if data.get("error"):
                     raise DifyAPIError(f"Dify workflow error: {data['error']}", code="dify.api_error")
 
+                terminal = True
+
                 # Get final output
                 summary = extract_workflow_outputs(data.get("outputs", {}))
                 if summary:
@@ -1543,6 +1401,12 @@ class DefaultRunner(Runner):
                     yield RunnerResult.message_delta(
                         ctx.run_id, _text_snapshot(citations.attach(content), is_final=True)
                     )
+
+        if not terminal:
+            raise DifyAPIError(
+                "Dify workflow ended before a terminal event",
+                code="dify.response_invalid",
+            )
 
         # Handle remaining pending content
         if pending_content and not has_response:

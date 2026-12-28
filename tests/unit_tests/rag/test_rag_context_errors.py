@@ -154,7 +154,12 @@ async def test_runtime_knowledge_base_store_artifact_schedules_file_with_source_
         'artifact_id': 'artifact-a',
     }
     assert file_size == 123
-    assert runtime._schedule_file.await_args.kwargs == {'source_context': request, 'upload_key': None, 'archive': None}
+    assert runtime._schedule_file.await_args.kwargs == {
+        'source_context': request,
+        'upload_key': None,
+        'archive': None,
+        'convert_to_markdown': True,
+    }
 
 
 @pytest.mark.asyncio

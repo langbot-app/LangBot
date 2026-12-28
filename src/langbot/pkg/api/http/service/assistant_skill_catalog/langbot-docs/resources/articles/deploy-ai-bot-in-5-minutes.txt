@@ -43,7 +43,7 @@ LangBot's Local Agent isn't just a chat wrapper — it's a full agent runtime:
 - **Knowledge base (RAG)** with built-in vector search
 
 ### Plugin Marketplace
-37+ community plugins and growing — install with one click:
+Browse community plugins and install them with one click:
 - **WebSearch** — Let your bot search the web
 - **AI Image Generator** — Generate images from text
 - **LinkAnaly** — Auto-preview links in chat

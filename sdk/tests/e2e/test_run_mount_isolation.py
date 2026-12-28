@@ -81,6 +81,9 @@ async def test_shared_box_keeps_state_and_pinned_packages(tmp_path, backend_name
         else CLISandboxBackend(logger, "docker", "docker")
     )
     runtime = BoxRuntime(logger, backends=[backend], data_dir=tmp_path / "box-data")
+    parent = os.environ.get("LANGBOT_NSJAIL_CGROUP_V1_PARENT")
+    if backend_name == "nsjail" and parent:
+        runtime.init({"backend": backend_name, "nsjail": {"cgroup_v1_parent": parent}})
     await runtime.initialize()
     mounts = {}
     for version in ("v1", "v2"):

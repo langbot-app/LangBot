@@ -538,12 +538,19 @@ const esES = {
     cancelled: 'Cancelado',
     ignored: 'Ignorado',
   },
+  survey: {
+    thanks: '¡Gracias por tus comentarios!',
+    collapse: 'Minimizar encuesta',
+    expand: 'Abrir encuesta',
+    skip: 'Omitir',
+    specify: 'Especifica tu respuesta',
+    error: 'No se pudieron enviar tus respuestas. Vuelve a intentarlo.',
+  },
   githubStarPrompt: {
-    title: 'LangBot ya ha procesado {{total}} eventos por ti',
+    title: '{{total}} eventos procesados',
     description:
-      'Si LangBot te resulta útil, una estrella en GitHub ayuda a que más personas lo descubran.',
-    later: 'Más tarde',
-    star: 'Star',
+      'Dale una estrella a LangBot en GitHub para que más personas lo descubran.',
+    star: 'GitHub Star',
     close: 'Cerrar',
   },
   assistant: {
@@ -773,6 +780,18 @@ const esES = {
     close: 'Cerrar',
     welcome:
       'Dime qué quieres crear. Puedo revisar este espacio de trabajo y proponer configuraciones para bots, Agents, bases de conocimiento, Chats y más, y aplicarlas tras tu confirmación.',
+    externalAgent: {
+      title: 'Gestionar LangBot con otro agente',
+      hint: 'Pega este mensaje en un agente con acceso a esta instancia, como Codex o Claude Code.',
+      intro:
+        'Conéctate a mi instancia de LangBot sin volver a desplegarla. Lee la clave de la variable de entorno LANGBOT_API_KEY. No la pidas ni la muestres en el chat.',
+      mcp: 'Usa de preferencia MCP (Streamable HTTP) en {{mcpEndpoint}}. Envía la clave en la cabecera X-API-Key y verifica la conexión con get_system_info.',
+      cli: 'Si no admites MCP, verifica tu identidad con la CLI:',
+      confirm:
+        'Si falta la clave o no hay conexión, explícame cómo configurar el acceso. Comprueba el espacio de trabajo y los permisos. Pregúntame qué quiero hacer y espera mi confirmación antes de aplicar cambios.',
+      copy: 'Copiar mensaje',
+      copied: 'Copiado',
+    },
     discover: '¿Qué modelos, bases de conocimiento y Chats hay disponibles?',
     build:
       'Crea un asistente de mensajería que responda cuando lo mencionen en un grupo.',
@@ -3895,17 +3914,12 @@ const esES = {
     runnerUsageAll: 'Todos',
     runnerUsageAgent: 'Agent / Chat',
     runnerUsageEvent: 'Procesador de plugin',
-    searchPlaceholder: 'Buscar plugins...',
-    searchPlaceholderCount:
-      'Buscar {{count}} extensiones, capacidades o casos de uso...',
-    searchResults: 'Se encontraron {{count}} extensiones',
-    totalPlugins: 'Total {{count}} extensiones',
+    searchPlaceholder: 'Buscar extensiones, capacidades o casos de uso...',
     noPlugins: 'No hay plugins disponibles',
     noResults: 'No se encontraron plugins relevantes',
     loadingMore: 'Cargando más...',
     loading: 'Cargando...',
-    allLoaded: 'Todos los plugins mostrados',
-    allLoadedCount: 'Se muestran las {{count}} extensiones',
+    allLoaded: 'Se muestran todas las extensiones',
     install: 'Instalar',
     installCard: 'Instalar {{name}}',
     installedCard: '{{name}} instalado',
@@ -4331,6 +4345,7 @@ const esES = {
       connectionError: 'Error de conexión WebSocket',
       connectionFailed: 'Conexión WebSocket fallida',
       notConnected: 'WebSocket no conectado, por favor inténtalo más tarde',
+      voiceUploadFailed: 'Error al subir el audio',
       imageUploadFailed: 'Error al subir imagen',
       reply: 'Responder',
       replyTo: 'Responder a',
@@ -4502,8 +4517,12 @@ const esES = {
       batchSubmitted: 'Enviados {{count}}',
       batchProgress: 'Enviados {{done}} de {{total}}',
       emptyFile: 'El archivo está vacío. Elige un archivo con contenido.',
+      convertToMarkdown: 'Convertir a Markdown editable',
+      convertToMarkdownHint:
+        'Se aplica a archivos PDF y DOCX, también dentro de ZIP. Si lo desactivas, los originales se conservan e indexan y se convierten al editarlos por primera vez.',
       convertDoc: 'Guarda el archivo DOC como DOCX antes de subirlo.',
-      unsupportedFormat: 'El motor de conocimiento actual no admite este formato de archivo.',
+      unsupportedFormat:
+        'El motor de conocimiento actual no admite este formato de archivo.',
       uploadingFile: 'Subiendo archivo...',
       fileSizeExceeded:
         'El tamaño del archivo supera el límite de 10MB. Por favor, divídelo en archivos más pequeños.',
@@ -4933,7 +4952,7 @@ const esES = {
       'Este espacio de trabajo está alojado en LangBot Cloud.',
     loadFailed: 'Error al cargar la información del espacio de trabajo',
     members: 'Miembros',
-    you: 'You',
+    you: 'Tú',
     inviteMember: 'Invitar a un miembro',
     inviteDescription:
       'Crea un enlace de un solo uso para añadir a otro usuario a este espacio de trabajo.',
@@ -5528,7 +5547,35 @@ const esES = {
     boxSessionCreated: 'Creado',
     boxSessionLastUsed: 'Último uso',
   },
+  supportLangBot: {
+    moreSupport: 'Más formas de apoyar',
+    about: 'Acerca de LangBot',
+    changelog: 'Novedades',
+    title: 'Apoya a LangBot',
+    description:
+      'Gracias por usar LangBot. Elige cómo te gustaría apoyar el proyecto.',
+    sponsor: 'Patrocina LangBot',
+    sponsorHint:
+      'Tu apoyo nos da más tiempo para corregir errores, mejorar la documentación y crear nuevas funciones.',
+    afdian: 'Afdian',
+    follow: 'Síguenos',
+    douyin: 'Douyin',
+    bilibili: 'Bilibili',
+    star: 'Danos una estrella',
+    creditsHint: 'Compra créditos para usar modelos de IA en LangBot.',
+    buy: 'Comprar créditos',
+    share: 'Recomiéndanos en redes sociales',
+    post: '¿Quieres un asistente de IA en tu chat de grupo? Prueba LangBot. Es de código abierto, funciona con Discord y Slack y puedes alojarlo en tu servidor.',
+    copy: 'Copiar texto',
+    copied: 'Copiado',
+    copyFailed: 'No se pudo copiar. Selecciona el texto y cópialo manualmente.',
+  },
   settingsDialog: {
+    modelsAndServices: 'Modelos y servicios',
+    operations: 'Operaciones',
+    selfHosted: 'Autohospedado',
+    defaultTimezone: 'UTC por defecto',
+    details: 'Detalles',
     title: 'Configuración',
     nav: {
       services: 'Servicios',

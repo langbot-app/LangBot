@@ -6,6 +6,7 @@ The isolated real-mount job exercises the kernel, native quotas and fresh client
 import asyncio
 import json
 import logging
+import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -103,6 +104,63 @@ async def mounted(tmp_path, monkeypatch):
         yield runtime, backend, ctx, spec(ctx, workspace_quota_mb=1), root
     finally:
         await stop(runtime)
+
+
+async def test_handoff_unlocks_only_a_confirmed_writer_before_close(
+    mounted, monkeypatch
+):
+    import fcntl
+
+    _, _, _, _, root = mounted
+    marker = root / ".langbot-active"
+    owner = storage.JuiceFSWorkspace(root.parent, root.name, 1)
+    peer = storage.JuiceFSWorkspace(root.parent, root.name, 2)
+    flock = fcntl.flock
+    unlocked = []
+
+    def observe(fd, operation):
+        if operation == fcntl.LOCK_UN:
+            assert not marker.exists()
+            assert not os.get_inheritable(fd)
+            unlocked.append(fd)
+        flock(fd, operation)
+
+    monkeypatch.setattr(fcntl, "flock", observe)
+    owner.acquire(1, 128)
+    try:
+        with pytest.raises(BoxSessionConflictError, match="writer"):
+            peer.acquire(1, 128)
+    finally:
+        peer.close()
+        owner.close()
+    owner.close()
+    assert len(unlocked) == 1
+    peer.acquire(1, 128)
+    peer.close(stopped=False)
+    assert marker.exists()
+    assert len(unlocked) == 1
+
+
+async def test_unlock_failure_reports_error_and_closes_descriptor(mounted, monkeypatch):
+    import fcntl
+
+    _, _, _, _, root = mounted
+    owner = storage.JuiceFSWorkspace(root.parent, root.name, 1)
+    owner.acquire(1, 128)
+    fd = owner._lock_fd
+    assert fd is not None
+
+    def fail_unlock(descriptor, operation):
+        assert descriptor == fd and operation == fcntl.LOCK_UN
+        raise OSError("unlock failed")
+
+    with monkeypatch.context() as env:
+        env.setattr(fcntl, "flock", fail_unlock)
+        with pytest.raises(BoxValidationError, match="workspace lock"):
+            owner.close()
+    with pytest.raises(OSError):
+        os.fstat(fd)
+    owner.close()
 
 
 async def test_active_mount_status_does_not_wait_for_guest_command(mounted):

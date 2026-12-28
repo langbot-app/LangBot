@@ -32,6 +32,12 @@ _SEPARATORS = [
 ]
 
 
+def configured_overlap(settings: dict) -> int:
+    """Use the default only when the overlap is unset or blank; zero disables overlap."""
+    overlap = settings.get('overlap')
+    return DEFAULT_CHUNK_OVERLAP if overlap is None or overlap == '' else overlap
+
+
 def chunk_text(text: str, chunk_size: int, chunk_overlap: int) -> list[str]:
     """Split text into overlapping chunks using recursive character splitting.
 

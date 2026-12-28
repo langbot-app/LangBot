@@ -83,6 +83,7 @@ class SourcePluginsTests(unittest.TestCase):
             for path in plugins.PLUGIN_PATHS:
                 (root / path).mkdir(parents=True)
                 (root / path / 'manifest.yaml').write_text('kind: Plugin')
+            (root / 'misc').mkdir(exist_ok=True)
             (root / 'misc/escape').symlink_to(root.parent, target_is_directory=True)
             for selected in (['../outside'], ['/tmp/plugin'], ['misc/escape'], [plugins.PLUGIN_PATHS[0]]):
                 with self.subTest(selected=selected), patch.object(plugins.subprocess, 'run') as build:
@@ -183,7 +184,7 @@ class PublishedPluginsTests(unittest.TestCase):
         self.assertEqual(
             [entry['sha256'] for entry in replay['plugins']], [entry['sha256'] for entry in manifest['plugins']]
         )
-        self.assertEqual(len(self.requests), 3)
+        self.assertEqual(len(self.requests), len(plugins.PLUGIN_IDS))
         self.assertTrue(all('/download/' in path for path in self.requests))
 
     def test_bad_metadata_and_unpublished_versions_fail_without_download(self):

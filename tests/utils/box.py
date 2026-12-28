@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 import datetime as dt
+import hashlib
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -23,8 +24,9 @@ from langbot_plugin.box.start_recovery import StartProbeResult
 from langbot_plugin.box.runtime import BoxRuntime
 from langbot_plugin.entities.io.context import ActionContext
 from langbot.pkg.api.http.context import ExecutionContext
+from langbot.pkg.box.binding import BoxScope, SessionHandle, run_context
 from langbot.pkg.box.service import BoxService
-from langbot.pkg.box.runner import RunBoxBinding
+from langbot.pkg.box.binding import RunBoxBinding
 
 _UTC = dt.timezone.utc
 BOX_CONTEXT = ExecutionContext(
@@ -41,6 +43,14 @@ BOX_ACTION_CONTEXT = ActionContext(
 
 class InProcessBoxRuntimeClient(BoxRuntimeClient):
     """Test-only client that wraps a BoxRuntime in-process (no HTTP)."""
+
+    capabilities = frozenset({'conditional_session_delete'})
+
+    async def delete_session_generation(self, session_id, generation, *, action_context):
+        await self._runtime.delete_session(
+            self._physical_session_id(session_id, action_context),
+            expected_session_generation=generation,
+        )
 
     def __init__(self, logger, runtime=None, *, namespace_sessions: bool = False):
         self._runtime = runtime or BoxRuntime(logger=logger)
@@ -74,6 +84,16 @@ class InProcessBoxRuntimeClient(BoxRuntimeClient):
 
             result = result.model_copy(update={'session_id': logical_session_id(ctx, result.session_id)})
         return result
+
+    async def execute_file_operation(self, spec, request, *, action_context=None):
+        from langbot_plugin.box.file_rpc import operation_result
+
+        ctx = action_context or BOX_ACTION_CONTEXT
+        logical_id = spec.session_id
+        if self._namespace_sessions:
+            spec = spec.model_copy(update={'session_id': self._physical_session_id(logical_id, ctx)})
+        result = await self._runtime.execute_file_operation(spec, request, action_context=ctx)
+        return operation_result(request, result).model_copy(update={'session_id': logical_id})
 
     async def shutdown(self):
         await self._runtime.shutdown()
@@ -253,7 +273,30 @@ class FakeBackend(BaseSandboxBackend):
         self.stop_calls.append(session.session_id)
 
 
-def make_query(query_id: int = 42) -> pipeline_query.Query:
+def make_selected_file(path: str, content: bytes) -> dict:
+    """Simulate a verified download in tests that replace the Box transfer."""
+    from langbot.pkg.box.transfers import _outbound_entry
+
+    return _outbound_entry('/workspace/' + path, content, hashlib.sha256(content).hexdigest(), 'generation', 'run')
+
+
+def make_binding(run_id, session_id, spec, io_scope, *, session_generation=None, **kwargs):
+    """An unpinned generation is only used by tests exercising implicit creation."""
+    scope = BoxScope.for_run(BOX_CONTEXT, None, None)
+    handle = SessionHandle(scope, session_id, session_generation, None, None)
+    return RunBoxBinding(run_id, handle, spec, io_scope, **kwargs)
+
+
+def bind_run(state, binding):
+    """Mirror the registry established by RunnerBoxService.bind in tests that omit acquisition."""
+    from langbot.pkg.agent.runner.output_files import outputs_for
+
+    outputs_for(state, run_id=binding.run_id, create=True)
+    state.binding = binding
+    return state
+
+
+def make_query(query_id: int = 42, *, bound: bool = True) -> pipeline_query.Query:
     query = pipeline_query.Query.model_construct(
         query_id=query_id,
         query_uuid=f'query-{query_id}',
@@ -273,9 +316,8 @@ def make_query(query_id: int = 42) -> pipeline_query.Query:
         },
     )
 
-    object.__setattr__(
-        query, '_box_binding', RunBoxBinding(f'run-{query_id}', 'person_test_user', {}, f'query-{query_id}')
-    )
+    if bound:
+        bind_run(run_context(query), make_binding(f'run-{query_id}', 'person_test_user', {}, f'query-{query_id}'))
     return query
 
 

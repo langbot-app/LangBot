@@ -242,8 +242,14 @@ class RAGRuntimeService:
             # A pending revision or failed dual write may leave its vectors ahead of live results.
             # Only hydrate visible SQL rows; increase the candidate set when these would crowd it out.
             ids = [hit['metadata']['uuid'] for hit in hits]
-            chunks = await self.text_store.get_by_ids(execution_context, kb, ids, filters)
-            if len(chunks) >= limit or len(hits) < requested or requested >= 16384:
+            if hybrid:
+                chunks, text_ids = await self.text_store.search_candidates(
+                    execution_context, kb, ids, filters, query_text=query_text, limit=limit
+                )
+            else:
+                chunks = await self.text_store.get_by_ids(execution_context, kb, ids, filters)
+            vector_ids = [key for key in ids if key in chunks]
+            if len(vector_ids) >= limit or len(hits) < requested or requested >= 16384:
                 break
             requested = min(16384, requested * 2)
         if not hybrid:
@@ -253,13 +259,9 @@ class RAGRuntimeService:
                 if key in chunks
             ][:top_k]
 
-        text_hits = await self.text_store.search(execution_context, kb, query_text, limit, filters)
-        ranked = rrf_fuse(
-            [[key for key in ids if key in chunks], [hit['id'] for hit in text_hits]], top_k, [weight, 1 - weight]
-        )
+        ranked = rrf_fuse([vector_ids, text_ids], top_k, [weight, 1 - weight])
         if not ranked:
             return []
-        chunks.update({hit['id']: hit for hit in text_hits})
         best, worst = ranked[0][1], ranked[-1][1]
         return [
             {

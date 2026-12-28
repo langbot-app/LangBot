@@ -1,4 +1,13 @@
 import * as React from 'react';
+import { InfoCircledIcon } from '@radix-ui/react-icons';
+import { useTranslation } from 'react-i18next';
+import {
+  Popover,
+  PopoverTrigger,
+  PopoverContent,
+} from '@/components/ui/popover';
+import { TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
 /**
@@ -10,6 +19,51 @@ import { cn } from '@/lib/utils';
  * body with consistent padding. Keeping these in one place is what makes the
  * tabs feel like one cohesive surface instead of four separately-styled views.
  */
+
+export function SettingsTabsList({
+  label,
+  items,
+}: {
+  label: string;
+  items: readonly { id: string; label: string; icon: React.ReactNode }[];
+}) {
+  return (
+    <TabsList aria-label={label} className="h-auto max-w-full">
+      {items.map((item) => (
+        <TabsTrigger
+          key={item.id}
+          value={item.id}
+          className="h-auto min-h-8 flex-initial whitespace-normal px-2 max-sm:text-xs max-sm:[&_svg]:hidden sm:px-3"
+        >
+          {item.icon}
+          {item.label}
+        </TabsTrigger>
+      ))}
+    </TabsList>
+  );
+}
+
+export function SettingsHint({ children }: { children: React.ReactNode }) {
+  const { t } = useTranslation();
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="size-6 shrink-0 text-muted-foreground"
+          aria-label={t('settingsDialog.details')}
+        >
+          <InfoCircledIcon />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent className="max-w-[calc(100vw-2rem)] p-3 text-xs leading-relaxed">
+        {children}
+      </PopoverContent>
+    </Popover>
+  );
+}
 
 export function PanelToolbar({
   className,
@@ -56,6 +110,7 @@ export function PanelBody({
  */
 export function SettingsGroup({
   title,
+  hint,
   description,
   actions,
   className,
@@ -63,6 +118,7 @@ export function SettingsGroup({
   ...props
 }: {
   title?: React.ReactNode;
+  hint?: React.ReactNode;
   description?: React.ReactNode;
   actions?: React.ReactNode;
   className?: string;
@@ -73,7 +129,12 @@ export function SettingsGroup({
       {(title || actions) && (
         <div className="flex flex-col gap-2 px-1 sm:flex-row sm:items-end sm:justify-between sm:gap-4">
           <div className="min-w-0 flex-1 space-y-0.5">
-            {title && <h3 className="text-sm font-semibold">{title}</h3>}
+            {title && (
+              <div className="flex items-center gap-1">
+                <h3 className="text-sm font-semibold">{title}</h3>
+                {hint && <SettingsHint>{hint}</SettingsHint>}
+              </div>
+            )}
             {description && (
               <p className="text-xs text-muted-foreground">{description}</p>
             )}
@@ -91,12 +152,14 @@ export function SettingsGroup({
 /** One setting: label and help on the left, its control on the right (stacked on phones). */
 export function SettingRow({
   label,
+  hint,
   description,
   labelId,
   className,
   children,
 }: {
   label: React.ReactNode;
+  hint?: React.ReactNode;
   description?: React.ReactNode;
   /** Id of the label, for `aria-labelledby` on the control. */
   labelId?: string;
@@ -111,9 +174,12 @@ export function SettingRow({
       )}
     >
       <div className="min-w-0 flex-1 space-y-0.5">
-        <p id={labelId} className="text-sm font-medium">
-          {label}
-        </p>
+        <div className="flex items-center gap-1">
+          <p id={labelId} className="text-sm font-medium">
+            {label}
+          </p>
+          {hint && <SettingsHint>{hint}</SettingsHint>}
+        </div>
         {description && (
           <div className="text-xs leading-relaxed text-muted-foreground">
             {description}

@@ -324,7 +324,7 @@ async def test_unmetered_e2b_acquire_bind_execute(monkeypatch, tmp_path, artifac
         assert result['stdout'] == 'ok'
         assert remote.create.await_args.kwargs['api_key'] == 'workspace-test-key'
         session = next(iter(runtime._sessions.values())).info
-        context = service._action_context(_CONTEXT)
+        context = service.action_context(_CONTEXT)
         await runtime.upload_file(session.session_id, '/workspace/hello.txt', b'hello', context)
         assert await runtime.download_file(session.session_id, '/workspace/hello.txt', context) == b'hello'
         await runtime.delete_session(session.session_id)

@@ -1,5 +1,7 @@
 """Shared utilities for skill file parsing."""
 
+import re
+
 import yaml
 
 
@@ -16,15 +18,12 @@ def parse_frontmatter(content: str) -> tuple[dict, str]:
     Returns:
         Tuple of (metadata dict, remaining content)
     """
-    if not content.startswith('---'):
+    match = re.match(r'---[ \t]*\r?\n(.*?)^---[ \t]*(?:\r?\n|\Z)', content, re.MULTILINE | re.DOTALL)
+    if match is None:
         return {}, content
 
-    parts = content.split('---', 2)
-    if len(parts) < 3:
-        return {}, content
-
-    frontmatter_str = parts[1].strip()
-    instructions = parts[2].strip()
+    frontmatter_str = match[1].strip()
+    instructions = content[match.end() :].strip()
 
     try:
         metadata = yaml.safe_load(frontmatter_str) or {}

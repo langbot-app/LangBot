@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import replace
 import json
 import posixpath
 import typing
@@ -359,13 +358,9 @@ class SkillToolLoader(loader.ToolLoader):
 
     async def _read_run_skill_artifact(self, parameters, query, skill_data, path, run_id):
         """Use the host-pinned run source, never a Runner-supplied artifact ID."""
-        from ....api.context import PrincipalContext, PrincipalType
         from ....storage.artifact_reader import read_artifact_content
 
-        context = replace(
-            self._execution_context(query),
-            trigger_principal=PrincipalContext(PrincipalType.PROCESSOR, run_id=run_id),
-        )
+        context = self._execution_context(query).for_run(run_id)
         lock = getattr(query, '_skill_artifact_read_lock', None)
         if lock is None:
             lock = asyncio.Lock()

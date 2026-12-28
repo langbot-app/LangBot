@@ -103,6 +103,73 @@ async def test_claim_due_is_idempotent_and_completes_once_tasks():
         await engine.dispose()
 
 
+async def test_due_claim_is_one_conditional_write_and_duplicate_key_preserves_cursor():
+    engine, repository = await _repository()
+    try:
+        task = await repository.create_task(
+            WORKSPACE_A,
+            name='interval',
+            action_type='agent',
+            action_spec_json={},
+            schedule_type='interval',
+            interval_seconds=60,
+            next_run_at=NOW,
+        )
+        statements = []
+
+        @sa.event.listens_for(engine.sync_engine, 'before_cursor_execute')
+        def capture(_conn, _cursor, sql, _args, _context, _many):
+            statements.append(sql.lower())
+
+        due = NOW + datetime.timedelta(minutes=1)
+        first = await repository.claim_due(
+            WORKSPACE_A, task.uuid, task.schedule_version, NOW, now=NOW, next_run_at=due, occurrence_key='fixed'
+        )
+        assert first is not None
+        writes = [sql for sql in statements if sql.startswith('update scheduled_tasks ')]
+        fresh = await repository.get_task(WORKSPACE_A, task.uuid)
+        assert fresh.schedule_version == task.schedule_version + 1
+        assert fresh.next_run_at == due
+        assert (
+            await repository.claim_due(
+                WORKSPACE_A, task.uuid, fresh.schedule_version, due, now=due, occurrence_key='fixed'
+            )
+            is None
+        )
+        unchanged = await repository.get_task(WORKSPACE_A, task.uuid)
+        assert (unchanged.schedule_version, unchanged.next_run_at, unchanged.updated_at) == (
+            fresh.schedule_version,
+            due,
+            fresh.updated_at,
+        )
+        assert 'returning' in writes[0] and 'schedule_version' in writes[0]
+        assert not any('where 0 = 1' in sql for sql in writes)
+    finally:
+        await engine.dispose()
+
+
+async def test_claim_failure_rolls_back_version_and_allows_original_occurrence_to_retry(monkeypatch):
+    engine, repository = await _repository()
+    try:
+        task = await _task(repository, WORKSPACE_A)
+        args = WORKSPACE_A, task.uuid, task.schedule_version, NOW
+
+        async def fail_dispatch(*_):
+            raise RuntimeError('dispatch unavailable')
+
+        with monkeypatch.context() as patch:
+            patch.setattr(repository, '_sync_dispatch', fail_dispatch)
+            with pytest.raises(RuntimeError, match='dispatch unavailable'):
+                await repository.claim_due(*args, now=NOW)
+        restored = await repository.get_task(WORKSPACE_A, task.uuid)
+        assert (restored.schedule_version, restored.next_run_at) == (task.schedule_version, NOW)
+        run = await repository.claim_due(*args, now=NOW, max_concurrent_runs=1)
+        assert run.status == 'running'
+        assert (await repository.get_task(WORKSPACE_A, task.uuid)).schedule_version == task.schedule_version + 1
+    finally:
+        await engine.dispose()
+
+
 async def test_pause_resume_and_archive_keep_dispatch_cursor_clean():
     engine, repository = await _repository()
     try:

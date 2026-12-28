@@ -18,6 +18,7 @@ import {
   File as FileComponent,
   Source,
 } from '@/app/infra/entities/message';
+import type { CustomApiError } from '@/app/infra/entities/common';
 import { toast } from 'sonner';
 import AtBadge from './AtBadge';
 import {
@@ -50,6 +51,12 @@ import {
   AlignLeft,
   RotateCcw,
 } from 'lucide-react';
+
+const uploadFailureKeys = {
+  image: 'pipelines.debugDialog.imageUploadFailed',
+  voice: 'pipelines.debugDialog.voiceUploadFailed',
+  file: 'plugins.fileUpload.failed',
+} as const;
 
 interface DebugDialogProps {
   open: boolean;
@@ -503,7 +510,8 @@ export default function DebugDialog({
       !quotedMessage
     )
       return;
-    if (!isConnected || !wsClientRef.current) {
+    const client = wsClientRef.current;
+    if (!isConnected || !client) {
       toast.error(t('pipelines.debugDialog.notConnected'));
       return;
     }
@@ -568,26 +576,31 @@ export default function DebugDialog({
               type: 'Image',
               path: result.file_key,
             });
-          } else if (attachment.kind === 'voice') {
-            // Voice / File go through the generic document upload endpoint,
-            // which returns a storage key the backend resolves into the
-            // sandbox inbox just like images.
-            const result = await httpClient.uploadDocumentFile(attachment.file);
-            messageChain.push({
-              type: 'Voice',
-              path: result.file_id,
-            });
           } else {
-            const result = await httpClient.uploadDocumentFile(attachment.file);
-            messageChain.push({
-              type: 'File',
-              path: result.file_id,
-              name: attachment.file.name,
-            });
+            const { file_id } = await httpClient.uploadDocumentFile(
+              attachment.file,
+            );
+            messageChain.push(
+              attachment.kind === 'voice'
+                ? { type: 'Voice', path: file_id }
+                : { type: 'File', path: file_id, name: attachment.file.name },
+            );
           }
         } catch (error) {
           console.error('Attachment upload failed:', error);
-          toast.error(t('pipelines.debugDialog.imageUploadFailed'));
+          const { code, msg } = (error ?? {}) as CustomApiError;
+          // Core localizes document validation errors, including the size limit.
+          const reason =
+            code === 413 || code === 'artifact_too_large'
+              ? t('assistant.attachmentTooLarge')
+              : code === 400 && typeof msg === 'string'
+                ? msg
+                : undefined;
+          toast.error(t(uploadFailureKeys[attachment.kind]), {
+            description: [attachment.file.name, reason]
+              .filter(Boolean)
+              .join(' · '),
+          });
         }
       }
 
@@ -600,9 +613,17 @@ export default function DebugDialog({
       });
       setSelectedImages([]);
 
+      // A save or upload may outlive this dialog or its pipeline.
+      if (wsClientRef.current !== client) {
+        toast.error(t('pipelines.debugDialog.sendFailed'));
+        return;
+      }
+
       // Send message via WebSocket
       // Do not add locally; wait for backend broadcast with correct ID
-      wsClientRef.current.sendMessage(messageChain, streamOutput);
+      if (messageChain.length) {
+        wsClientRef.current.sendMessage(messageChain, streamOutput);
+      }
     } catch (error) {
       console.error('Failed to send message:', error);
       toast.error(t('pipelines.debugDialog.sendFailed'));
@@ -925,6 +946,7 @@ export default function DebugDialog({
           variant="ghost"
           size="sm"
           aria-pressed={sessionType === 'person'}
+          disabled={isUploading}
           className={cn(
             'shadow-none',
             sessionType === 'person' &&
@@ -940,6 +962,7 @@ export default function DebugDialog({
           variant="ghost"
           size="sm"
           aria-pressed={sessionType === 'group'}
+          disabled={isUploading}
           className={cn(
             'shadow-none',
             sessionType === 'group' &&
@@ -1124,6 +1147,7 @@ export default function DebugDialog({
                   )}
                   <button
                     type="button"
+                    disabled={isUploading}
                     onClick={() => handleRemoveImage(index)}
                     className="absolute -top-2 -right-2 w-5 h-5 bg-destructive text-destructive-foreground rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
                   >
@@ -1173,6 +1197,7 @@ export default function DebugDialog({
               variant="ghost"
               size="sm"
               className="ml-auto text-muted-foreground"
+              disabled={isUploading}
               onClick={() => void resetConversation()}
             >
               <RotateCcw className="size-4" />

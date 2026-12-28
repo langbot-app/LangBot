@@ -83,7 +83,7 @@ class WorkspaceLifecycle(RuleBasedStateMachine):
                 handle.session_id,
                 f'/workspace/{filename}',
                 content,
-                action_context=self.box.service._action_context(handle.execution_context),
+                action_context=self.box.service.action_context(handle.execution_context),
                 expected_session_generation=generation,
             )
         )
@@ -103,7 +103,7 @@ class WorkspaceLifecycle(RuleBasedStateMachine):
         expected_slots = {}
         paths = set()
         for key, (handle, path, _) in self.live.items():
-            ctx = self.box.service._action_context(handle.execution_context)
+            ctx = self.box.service.action_context(handle.execution_context)
             expected_slots.setdefault((ctx.instance_uuid, ctx.workspace_uuid), set()).add(
                 namespace_session_id(ctx, handle.session_id)
             )
@@ -193,7 +193,7 @@ async def test_failed_atomic_upload_preserves_previous_file(tmp_path, monkeypatc
     handle = box.handle('a', 'shared')
     try:
         await handle.create_session()
-        action = box.service._action_context(handle.execution_context)
+        action = box.service.action_context(handle.execution_context)
         path = '/workspace/inbox/run/shared'
         await box.client.upload_file(handle.session_id, path, b'old', action_context=action)
         with monkeypatch.context() as patch:

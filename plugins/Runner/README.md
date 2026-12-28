@@ -6,9 +6,9 @@
 
 ## SDK 兼容性
 
-本工作树的 LocalAgent、Codex、Claude Code 和 ACP 要求 `langbot-plugin>=0.7.37,<0.8`。请配套使用同一工作树的 Core、插件运行时和开发版 SDK。运行时在加载插件前检查依赖。插件不满足版本要求时，普通聊天和调度都无法启动。
+本工作树的 LocalAgent 使用 `open_box` 和文件交接接口，Coze、TBox 和 Dify 使用 SDK 的共享附件读取接口。这四个 Runner 要求 `langbot-plugin>=0.7.38,<0.8`。Codex、Claude Code 和 ACP 仍要求 `langbot-plugin>=0.7.37,<0.8`。请配套使用同一工作树的 Core、插件运行时和 SDK。运行时在加载插件前检查依赖。
 
-这四个 Runner 使用仓内 SDK 做集成测试。CI 在独立环境中使用已发布的 SDK 0.7.36，检查这四个插件是否按预期被拒绝，同时验证仍然兼容的 Dify、Multica 和 n8n。其他 Runner 的要求以各自的 `requirements.txt` 为准。
+CI 使用仓内 SDK 做集成测试，并用已发布的 SDK 验证安装准入。0.7.36 缺少本轮任务接口，0.7.37 已有该接口，但仍应拒绝这四个依赖新版接口的 Runner。每个 Runner 的最低要求见各自的 `requirements.txt`。
 
 ## 仓库边界
 

@@ -112,7 +112,29 @@ def usage(root, stop_after_bytes, max_entries):
     return total, count, False
 
 
+def _unlink(path):
+    try:
+        path.unlink()
+    except PermissionError:
+        os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+        path.unlink()
+
+
+def _rmdir_empty(path):
+    try:
+        path.rmdir()
+    except PermissionError:
+        with os.scandir(path) as children:
+            if any(True for _ in children):
+                raise
+        os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+        path.rmdir()
+
+
 def archive_directory(root, relative, limit):
+    def identity(info):
+        return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+
     class BoundedArchive(io.BytesIO):
         def write(self, data):
             if self.tell() + len(data) > limit:
@@ -120,24 +142,107 @@ def archive_directory(root, relative, limit):
             return super().write(data)
 
     directory = _path(root, relative)
+    entries = []
+    directories = []
     total = 0
-    with BoundedArchive() as output:
-        with zipfile.ZipFile(output, "w", allowZip64=False) as archive:
-            for count, (name, info) in enumerate(_walk(directory), 1):
-                if count > 512 or name.count("/") > 16:
+
+    def scan(rel, depth):
+        nonlocal total
+        if depth > 16:
+            raise ValueError("Directory archive exceeds the entry or depth limit")
+        current_path = _path(directory, rel)
+        dir_info = _info(current_path)
+        names = set()
+        with os.scandir(current_path) as children:
+            for child in children:
+                name = rel + "/" + child.name if rel else child.name
+                names.add(child.name)
+                if len(entries) >= 512:
                     raise ValueError(
                         "Directory archive exceeds the entry or depth limit"
                     )
-                if stat.S_ISDIR(info.st_mode):
-                    archive.writestr(name + "/", b"")
-                else:
-                    data = read(directory, name, min(limit, 16 * 1024 * 1024))
-                    total += len(data)
+                child_path = _path(directory, name)
+                info = _info(child_path)
+                is_dir = stat.S_ISDIR(info.st_mode)
+                if not is_dir:
+                    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                        raise ValueError(
+                            "Directory contains a link or special file: " + name
+                        )
+                    if info.st_size > 16 * 1024 * 1024:
+                        raise ValueError(
+                            "Directory archive exceeds the file size limit"
+                        )
+                    total += info.st_size
                     if total > 64 * 1024 * 1024:
                         raise ValueError(
                             "Directory archive exceeds the expanded size limit"
                         )
-                    archive.writestr(name, data)
+                entries.append((name, info, is_dir))
+                if is_dir:
+                    scan(name, depth + 1)
+        directories.append((rel, identity(dir_info), names))
+
+    scan("", 0)
+    with BoundedArchive() as output:
+        with zipfile.ZipFile(output, "w", allowZip64=False) as archive:
+            for name, expected, is_dir in entries:
+                member = zipfile.ZipInfo(name + "/" if is_dir else name)
+                member.create_system = 3
+                mode = (
+                    stat.S_IFDIR | 0o755
+                    if is_dir
+                    else stat.S_IFREG | (0o755 if expected.st_mode & 0o111 else 0o644)
+                )
+                member.external_attr = mode << 16
+                if is_dir:
+                    archive.writestr(member, b"")
+                    continue
+                file_path = _path(directory, name)
+                with file_path.open("rb") as source:
+                    before = os.fstat(source.fileno())
+                    if (
+                        not stat.S_ISREG(before.st_mode)
+                        or before.st_nlink != 1
+                        or identity(before) != identity(expected)
+                    ):
+                        raise ValueError("Directory file changed: " + name)
+                    copied = 0
+                    with archive.open(member, "w") as target:
+                        while True:
+                            chunk = source.read(65536)
+                            if not chunk:
+                                break
+                            copied += len(chunk)
+                            if copied > expected.st_size:
+                                raise ValueError("Directory file changed: " + name)
+                            target.write(chunk)
+                    if copied != expected.st_size or identity(
+                        os.fstat(source.fileno())
+                    ) != identity(expected):
+                        raise ValueError("Directory file changed: " + name)
+        for rel, expected_id, names in directories:
+            current_path = _path(directory, rel)
+            if identity(_info(current_path)) != expected_id:
+                raise ValueError("Directory changed: " + rel)
+            remaining = set(names)
+            with os.scandir(current_path) as children:
+                for child in children:
+                    if child.name not in remaining:
+                        raise ValueError("Directory changed: " + rel)
+                    remaining.remove(child.name)
+            if remaining:
+                raise ValueError("Directory changed: " + rel)
+        for name, expected, is_dir in entries:
+            if is_dir:
+                continue
+            current = _info(_path(directory, name))
+            if (
+                not stat.S_ISREG(current.st_mode)
+                or current.st_nlink != 1
+                or identity(current) != identity(expected)
+            ):
+                raise ValueError("Directory file changed: " + name)
         return output.getvalue()
 
 
@@ -150,7 +255,7 @@ def _owned(owner):
     return path
 
 
-def _clear_tree(root, relative, count):
+def _clear_tree(root, relative, count, expected_dev):
     path = _path(root, relative)
     with os.scandir(path) as children:
         for child in children:
@@ -158,30 +263,52 @@ def _clear_tree(root, relative, count):
             if count > 100_000:
                 raise ValueError("Workspace cleanup exceeds the entry limit")
             name = relative + "/" + child.name if relative else child.name
+            child_info = child.stat(follow_symlinks=False)
+            # On Windows, DirEntry.stat().st_dev is 0; os.lstat(target) below
+            # always returns the real volume serial number.
+            if child_info.st_dev and child_info.st_dev != expected_dev:
+                raise ValueError("Workspace cleanup cannot cross a filesystem boundary")
             target = _path(root, name)
-            if stat.S_ISDIR(_info(target).st_mode):
-                count = _clear_tree(root, name, count)
-                _path(root, name).rmdir()
+            target_info = _info(target)
+            if target_info.st_dev != expected_dev:
+                raise ValueError("Workspace cleanup cannot cross a filesystem boundary")
+            if stat.S_ISDIR(target_info.st_mode):
+                count = _clear_tree(root, name, count, expected_dev)
+                _rmdir_empty(_path(root, name))
             else:
-                target.unlink()
+                _unlink(target)
     return count
 
 
 def clear(owner):
-    _clear_tree(_owned(owner), "", 0)
+    root = _owned(owner)
+    _clear_tree(root, "", 0, owner[1])
 
 
 def remove_owned(owner, empty_only):
     try:
-        _owned(owner)
+        root = _owned(owner)
     except FileNotFoundError:
         return
     if not empty_only:
         clear(owner)
-    _owned(owner).rmdir()
+    _rmdir_empty(root)
 
 
 def run_files(owner, scope, remove=False):
+    if not remove:
+        try:
+            root = _owned(owner)
+            for prefix in ("inbox", "outbox", ".langbot-snapshots"):
+                relative = prefix + "/" + scope
+                try:
+                    _path(root, relative)
+                except FileNotFoundError:
+                    continue
+                return True
+            return False
+        except (OSError, ValueError):
+            return True
     root = _owned(owner)
     count = 0
     for prefix in ("inbox", "outbox", ".langbot-snapshots"):
@@ -190,11 +317,9 @@ def run_files(owner, scope, remove=False):
             path = _path(root, relative)
         except FileNotFoundError:
             continue
-        if not remove:
-            return True
         if stat.S_ISDIR(_info(path).st_mode):
-            count = _clear_tree(root, relative, count)
-            _path(root, relative).rmdir()
+            count = _clear_tree(root, relative, count, owner[1])
+            _rmdir_empty(_path(root, relative))
         else:
-            path.unlink()
+            _unlink(path)
     return False

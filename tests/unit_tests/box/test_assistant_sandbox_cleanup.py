@@ -37,7 +37,7 @@ def sandbox(monkeypatch):
     box = SimpleNamespace(
         managed_admission_required=False,
         client=client,
-        _action_context=lambda execution: 'action',
+        action_context=lambda execution: 'action',
         ap=SimpleNamespace(
             persistence_mgr=SimpleNamespace(tenant_uow=tenant_uow),
             instance_config=SimpleNamespace(data={'box': {}}),

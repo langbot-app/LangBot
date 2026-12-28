@@ -88,7 +88,9 @@ def test_e2b_backend_none_if_package_not_installed(logger):
     """E2B backend is None when package is not installed."""
     with (
         mock.patch("os.getenv", return_value=""),
-        mock.patch.object(BoxRuntime, "_create_e2b_backend", return_value=None),
+        mock.patch(
+            "langbot_plugin.box.provider_registry._e2b_backend", side_effect=ImportError
+        ),
     ):
         runtime = BoxRuntime(logger)
         # Third backend is None (package not installed)
@@ -101,7 +103,6 @@ def test_e2b_backend_none_if_package_not_installed(logger):
 def test_e2b_import_failure_returns_none(logger):
     """Import failure for e2b package returns None, not fatal."""
     with mock.patch("os.getenv", return_value=""):
-        # _create_e2b_backend handles ImportError internally
         runtime = BoxRuntime(logger)
         # Should have Docker, nsjail, and E2B (if package installed) or None
         active_backends = [b for b in runtime.backends if b is not None]

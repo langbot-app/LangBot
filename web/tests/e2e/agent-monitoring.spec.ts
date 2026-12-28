@@ -205,6 +205,48 @@ test('Agent log pagination retains selection and ignores a slow previous detail 
   ).toHaveAttribute('aria-pressed', 'true');
 });
 
+test('Agent logs count replies and retain failures across reused call IDs', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  const call = { tool_call_id: 'call_0', tool_name: 'event_reply' };
+  const replies = (failed: boolean) =>
+    ['first reply', 'second reply'].flatMap((text, index) => [
+      {
+        sequence: index * 2 + 1,
+        type: 'tool.call.started',
+        data: { ...call, parameters: { text } },
+      },
+      {
+        sequence: index * 2 + 2,
+        type: 'tool.call.completed',
+        data:
+          failed && index === 0
+            ? { ...call, error: 'timeout' }
+            : { ...call, result: { ok: true } },
+      },
+    ]);
+  await page.route('**/api/v1/agents/agent-logs/runs**', (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const id = path.split('/').at(-2)!;
+    const data = path.endsWith('/runs')
+      ? { items: [run('mixed'), run('both')], total: 2 }
+      : { run: run(id), items: replies(id === 'mixed') };
+    return route.fulfill({
+      json: { code: 0, data: { ...data, has_more: false, next_cursor: null } },
+    });
+  });
+  await page.goto('/home/agents?id=agent-logs');
+  await page.getByRole('tab', { name: 'Run logs', exact: true }).click();
+  const log = page.getByTestId('agent-monitoring');
+  await expect(log.getByText('second reply', { exact: true })).toBeVisible();
+  await expect(log.getByText('first reply', { exact: true })).toBeVisible();
+  await expect(log.getByRole('alert')).toHaveText('timeout');
+  await expect(log.getByText('Send failed', { exact: true })).toBeVisible();
+  await log.getByRole('button').filter({ hasText: 'Task both' }).click();
+  await expect(log.getByText('2 send calls succeeded')).toBeVisible();
+});
+
 test('Agent logs show an empty state and retry request errors', async ({
   page,
 }) => {

@@ -25,6 +25,11 @@ from .spi import (
 from .wheel import HORIZON_SECONDS, LOADER_INTERVAL_SECONDS, WheelEntry, WindowedTimingWheel
 
 
+async def _invoke(operation, /, *args, **kwargs):
+    result = operation(*args, **kwargs)
+    return await result if inspect.isawaitable(result) else result
+
+
 @dataclass(frozen=True, slots=True)
 class _RetryEntry:
     workspace_uuid: str
@@ -112,7 +117,9 @@ class SchedulerEngine:
         self.startup_timeout_seconds = float(startup_timeout_seconds)
         self.logger = logger or logging.getLogger(__name__)
         self.wheel = WindowedTimingWheel(self.clock, on_rebuild=self._schedule_rebuild)
-        self._claim_sem = asyncio.Semaphore(max_concurrent_claims)
+        # A worker can be reading a task or completing it while others claim.
+        # Keep all short dispatch operations within the same connection budget.
+        self._dispatch_slots = asyncio.Semaphore(max_concurrent_claims)
         self._exec_sem = asyncio.BoundedSemaphore(max_concurrent_executions)
         self._worker_limit = max_concurrent_claims + max_concurrent_executions
         self._pending: OrderedDict[WheelEntry | _RetryEntry, None] = OrderedDict()
@@ -198,9 +205,7 @@ class SchedulerEngine:
         if not callable(scan):
             return 0
         horizon = self.clock.utc_now() + dt.timedelta(seconds=self.horizon_seconds)
-        rows = scan(horizon)
-        if inspect.isawaitable(rows):
-            rows = await rows
+        rows = await _invoke(scan, horizon)
         loaded = 0
         for row in rows or []:
             await self.on_task_changed(row)
@@ -264,10 +269,7 @@ class SchedulerEngine:
             while True:
                 result = None
                 try:
-                    if isinstance(entry, _RetryEntry):
-                        result = await self._execute_retry(entry)
-                    else:
-                        result = await self._claim_and_execute(entry)
+                    result = await self._claim_and_execute(entry)
                 except Exception:
                     self.logger.exception('scheduled dispatch failed', extra={'task_uuid': entry.task_uuid})
                 if self._stopping or not self._pending:
@@ -276,49 +278,57 @@ class SchedulerEngine:
         finally:
             self._in_flight.discard(asyncio.current_task())
 
-    async def _admitted(self, workspace_uuid: str) -> bool:
-        result = self.admission_checker(workspace_uuid)
-        return bool(await result) if inspect.isawaitable(result) else bool(result)
+    async def _get_task(self, entry):
+        get_task = getattr(self.repository, 'get_task', None)
+        if callable(get_task):
+            return await _invoke(get_task, entry.workspace_uuid, entry.task_uuid)
+        return None
 
-    async def _claim_and_execute(self, entry: WheelEntry) -> ScheduledExecutionResult | None:
-        if self._stopping or not await self._admitted(entry.workspace_uuid):
-            return None
-        claim = getattr(self.repository, 'claim_due', None)
-        if not callable(claim):
-            return None
-        task = getattr(self.repository, 'get_task', None)
-        task_record = task(entry.workspace_uuid, entry.task_uuid) if callable(task) else None
-        if inspect.isawaitable(task_record):
-            task_record = await task_record
-        next_run_at = self._next_run_at(task_record, entry.due_utc, self.clock.utc_now())
-        async with self._claim_sem:
-            try:
-                run = claim(
+    async def _claim_retry(self, entry: _RetryEntry):
+        claim = getattr(self.repository, 'claim_retry', None)
+        if callable(claim):
+            run = await _invoke(claim, entry.workspace_uuid, entry.run_uuid)
+            return run if self._value(run, 'status') == 'running' else None
+        if self._value(entry.run, 'status') in {'running', 'retry_scheduled', None}:
+            return entry.run
+        return None
+
+    async def _claim_and_execute(self, entry: WheelEntry | _RetryEntry) -> ScheduledExecutionResult | None:
+        async with self._dispatch_slots:
+            if self._stopping or not await _invoke(self.admission_checker, entry.workspace_uuid):
+                return None
+            if isinstance(entry, _RetryEntry):
+                run = await self._claim_retry(entry)
+                if run is None:
+                    return None
+                # Edits during backoff take effect before the retry runs.
+                task = await self._get_task(entry)
+                if task is None:
+                    task = entry.task
+                if task is None:
+                    return None
+            else:
+                claim = getattr(self.repository, 'claim_due', None)
+                if not callable(claim):
+                    return None
+                task = await self._get_task(entry)
+                now = self.clock.utc_now()
+                run = await _invoke(
+                    claim,
                     entry.workspace_uuid,
                     entry.task_uuid,
                     entry.schedule_version,
                     entry.due_utc,
-                    now=self.clock.utc_now(),
+                    now=now,
                     misfire_grace_seconds=60,
-                    next_run_at=next_run_at,
+                    next_run_at=self._next_run_at(task, entry.due_utc, now),
                 )
-            except TypeError as exc:
-                if 'next_run_at' not in str(exc) and 'misfire_grace_seconds' not in str(exc):
-                    raise
-                kwargs = {'now': self.clock.utc_now()}
-                if 'misfire_grace_seconds' not in str(exc):
-                    kwargs['misfire_grace_seconds'] = 60
-                run = claim(entry.workspace_uuid, entry.task_uuid, entry.schedule_version, entry.due_utc, **kwargs)
-            if inspect.isawaitable(run):
-                run = await run
-        if run is None:
-            return None
-        if self._value(run, 'status') != 'running':
-            # Skipped or misfired at claim time: no action ran.
-            if self._value(run, 'status') in {'skipped', 'misfired'}:
-                self._observe(task_record, run, self._value(run, 'status'), self._value(run, 'status_reason'))
-            return None
-        return await self.execute_run(run, task_record)
+                status = self._value(run, 'status')
+                if status != 'running':
+                    if status in {'skipped', 'misfired'}:
+                        self._observe(task, run, status, self._value(run, 'status_reason'))
+                    return None
+        return await self.execute_run(run, task)
 
     async def execute_run(self, run: Any, task: Any = None) -> ScheduledExecutionResult:
         async with contextlib.AsyncExitStack() as slots:
@@ -332,7 +342,7 @@ class SchedulerEngine:
             error_code='interrupted',
         )
         workspace_uuid = self._value(run, 'workspace_uuid', self._value(task, 'workspace_uuid', ''))
-        await asyncio.shield(self._complete(workspace_uuid, run, result, task=task))
+        await self._complete(workspace_uuid, run, result, task=task)
 
     def _observe(
         self,
@@ -387,6 +397,20 @@ class SchedulerEngine:
         # Entered inside the action's own task: a persistence scope belongs to the task that opened it.
         scope = getattr(self.repository, 'execution_scope', None)
         async with scope(context.workspace_uuid) if callable(scope) else contextlib.nullcontext():
+            # A claim can be cancelled before the local action is registered.
+            # Re-read after acquiring the slot, inside the cancellable action.
+            get_run = getattr(self.repository, 'get_run', None)
+            if callable(get_run) and context.run_uuid:
+                current = get_run(context.workspace_uuid, context.task_uuid, context.run_uuid)
+                if inspect.isawaitable(current):
+                    current = await current
+                status = self._value(current, 'status')
+                if status == 'cancelled':
+                    return ScheduledExecutionResult(
+                        status='cancelled', status_reason=self._value(current, 'status_reason')
+                    )
+                if status != 'running':
+                    return ScheduledExecutionResult(status='skipped', status_reason='claim_not_running')
             return await self.registry.execute(action_type, context)
 
     async def _execute_run(self, run: Any, task: Any, slots: contextlib.AsyncExitStack) -> ScheduledExecutionResult:
@@ -502,26 +526,35 @@ class SchedulerEngine:
             if result.status in {'completed', 'failed', 'skipped', 'interrupted', 'cancelled'}
             else 'failed'
         )
-        outcome = complete(
-            workspace_uuid,
-            self._value(run, 'uuid', ''),
-            status,
-            error_bucket=result.error_bucket.value if result.error_bucket else None,
-            status_reason=result.status_reason,
-            result_summary=result.result_summary,
-            agent_run_id=result.agent_run_id,
-            error_code=result.error_code,
-            error_message=result.error_message,
-            finished_at=self.clock.utc_now(),
-        )
-        if inspect.isawaitable(outcome):
-            outcome = await outcome
+        finished_at = self.clock.utc_now()
+
+        async def persist():
+            async with self._dispatch_slots:
+                return await _invoke(
+                    complete,
+                    workspace_uuid,
+                    self._value(run, 'uuid', ''),
+                    status,
+                    error_bucket=result.error_bucket.value if result.error_bucket else None,
+                    status_reason=result.status_reason,
+                    result_summary=result.result_summary,
+                    agent_run_id=result.agent_run_id,
+                    error_code=result.error_code,
+                    error_message=result.error_message,
+                    finished_at=finished_at,
+                )
+
+        # Once the action has an outcome, shutdown must join the same write, never replay it.
+        write = asyncio.create_task(persist())
+        try:
+            outcome = await asyncio.shield(write)
+        except asyncio.CancelledError:
+            await write
+            raise
         circuit_opened = self._value(outcome, '_circuit_opened', self._value(outcome, 'circuit_opened', False))
         if circuit_opened and self.alert_notifier is not None:
             details = {'run_uuid': self._value(run, 'uuid', ''), 'status_reason': result.status_reason}
-            notified = self.alert_notifier(workspace_uuid, 'circuit_open', details)
-            if inspect.isawaitable(notified):
-                await notified
+            await _invoke(self.alert_notifier, workspace_uuid, 'circuit_open', details)
         applied = bool(self._value(outcome, '_completion_applied', True))
         if applied:
             self._observe(task, run, status, result.status_reason, seconds=seconds, circuit_opened=bool(circuit_opened))
@@ -544,16 +577,16 @@ class SchedulerEngine:
         schedule_retry = getattr(self.repository, 'schedule_retry', None)
         if not callable(schedule_retry):
             return
-        outcome = schedule_retry(
-            workspace_uuid,
-            task_uuid,
-            scheduled_for=self.clock.utc_now() + dt.timedelta(seconds=delay),
-            attempt=next_attempt,
-            occurrence_key=f'{occurrence}:retry:{next_attempt}',
-            trigger_source='retry',
-        )
-        if inspect.isawaitable(outcome):
-            outcome = await outcome
+        async with self._dispatch_slots:
+            outcome = await _invoke(
+                schedule_retry,
+                workspace_uuid,
+                task_uuid,
+                scheduled_for=self.clock.utc_now() + dt.timedelta(seconds=delay),
+                attempt=next_attempt,
+                occurrence_key=f'{occurrence}:retry:{next_attempt}',
+                trigger_source='retry',
+            )
         if outcome is None or self._stopping:
             return
         entry = _RetryEntry(workspace_uuid, task_uuid, self._value(outcome, 'uuid'), outcome, task)
@@ -565,32 +598,6 @@ class SchedulerEngine:
     def _retry_ready(self, entry: _RetryEntry) -> None:
         self._retry_timers.pop(entry.run_uuid, None)
         self._dispatch([entry])
-
-    async def _execute_retry(self, entry: _RetryEntry) -> ScheduledExecutionResult | None:
-        if not await self._admitted(entry.workspace_uuid):
-            return None
-        run = entry.run
-        claim_retry = getattr(self.repository, 'claim_retry', None)
-        if callable(claim_retry):
-            async with self._claim_sem:
-                run = claim_retry(entry.workspace_uuid, entry.run_uuid)
-                if inspect.isawaitable(run):
-                    run = await run
-            if run is None or self._value(run, 'status') != 'running':
-                return None
-        elif run is None or self._value(run, 'status') not in {'running', 'retry_scheduled', None}:
-            return None
-        # Re-read after the claim: the retry must run the task as it is now
-        # (edited action, timeout, retry policy), not the snapshot of the failure.
-        get_task = getattr(self.repository, 'get_task', None)
-        task = get_task(entry.workspace_uuid, entry.task_uuid) if callable(get_task) else None
-        if inspect.isawaitable(task):
-            task = await task
-        if task is None:
-            task = entry.task
-        if task is None:
-            return None
-        return await self.execute_run(run, task)
 
     async def shutdown(self, drain_timeout: float = 10.0) -> None:
         if self._shutdown:

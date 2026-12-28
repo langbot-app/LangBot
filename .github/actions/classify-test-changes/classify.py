@@ -149,6 +149,18 @@ def classify(paths):
             'web/pnpm-lock.yaml',
         }:
             lanes.add('production_image')
+        # The lightweight tools job lacks the Runtime dependencies for Box simulations.
+        if under(
+            path,
+            'tools/capabilities/box/',
+            'tools/cases/box/',
+            'tools/base/deterministic_clock.py',
+            'tools/base/deterministic_scheduler.py',
+            'tools/runners/box_dst.py',
+            'tools/tests/test_box_dst.py',
+            'tests/manual/sqlite_write_admission.py',
+        ):
+            lanes.add('box')
         if path in STANDALONE_WORKFLOWS:
             lanes.add('workflows')
         elif path in UNTESTED_ROOT_FILES or under(path, *UNTESTED_PREFIXES):
@@ -243,6 +255,25 @@ def classify(paths):
                 path,
                 'src/langbot/pkg/persistence/',
                 'src/langbot/pkg/rag/',
+                'src/langbot/pkg/agent/runner/run_journal.py',
+                'src/langbot/pkg/agent/runner/run_ledger_store.py',
+                'src/langbot/pkg/agent/runner/orchestrator.py',
+                'src/langbot/pkg/agent/runner/handoff.py',
+                'src/langbot/pkg/agent/runner/run_inputs.py',
+                'src/langbot/pkg/utils/execution_lease.py',
+                'src/langbot/pkg/workspace/service.py',
+                'tests/unit_tests/agent/test_handoff_',
+                'tests/integration/storage/test_event_',
+                'tests/integration/storage/test_eba_artifacts.py',
+                'src/langbot/pkg/agent/runner/dashboard_inputs.py',
+                'src/langbot/pkg/agent/schedule_executor.py',
+                'src/langbot/pkg/schedule/schemas.py',
+                'tests/integration/storage/test_task_',
+                'src/langbot/pkg/agent/runner/input_spool.py',
+                'src/langbot/pkg/agent/runner/output_files.py',
+                'src/langbot/pkg/plugin/dashboard_media.py',
+                'src/langbot/pkg/plugin/input_attachment_actions.py',
+                'src/langbot/pkg/platform/adapters/websocket/',
                 'src/langbot/pkg/box/agent_retention.py',
                 'tests/unit_tests/box/test_agent_retention.py',
                 'src/langbot/pkg/storage/',
@@ -259,6 +290,9 @@ def classify(paths):
                 'src/langbot/pkg/plugin/',
                 'src/langbot/pkg/pipeline/',
                 'src/langbot/pkg/agent/',
+                'src/langbot/pkg/api/http/service/schedule.py',
+                'src/langbot/pkg/schedule/schemas.py',
+                'tests/integration/storage/test_task_',
                 'src/langbot/pkg/workflow/',
                 'src/langbot/pkg/api/http/service/workflow.py',
                 'src/langbot/pkg/api/http/service/workflow_run.py',

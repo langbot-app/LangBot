@@ -12,6 +12,8 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
 from ..entity.persistence import model as persistence_model
 from ..persistence.workspace_metadata import get_workspace_metadata, upsert_workspace_metadata
+from ..workspace.errors import WorkspaceExecutionUnavailableError, WorkspaceInvariantError, WorkspaceNotFoundError
+from .directory import HARD_MAX_ACTIVE_WORKSPACES
 
 
 LANGBOT_MODELS_PROVIDER_REQUESTER = 'space-chat-completions'
@@ -108,8 +110,8 @@ class CloudModelCatalogSnapshot(BaseModel):
     def validate_workspaces(
         cls, value: tuple[CloudWorkspaceModelBilling, ...]
     ) -> tuple[CloudWorkspaceModelBilling, ...]:
-        if len(value) > 10_000:
-            raise ValueError('Cloud model catalog exceeds 10000 Workspaces')
+        if len(value) > HARD_MAX_ACTIVE_WORKSPACES:
+            raise ValueError(f'Cloud model catalog exceeds {HARD_MAX_ACTIVE_WORKSPACES} Workspaces')
         identities = {item.workspace_uuid for item in value}
         if len(identities) != len(value):
             raise ValueError('Cloud model catalog contains duplicate Workspaces')
@@ -220,82 +222,88 @@ class CloudModelCatalogSyncService:
         ``trust_persisted_markers`` (boot only) additionally skips Workspaces
         whose durable applied-catalog marker already matches, without loading
         their ~50 model rows.
+
+        Workspaces that never received a catalog go first, and ones created
+        while a long pass is running are provisioned before it continues: their
+        owners are waiting in the setup wizard for a usable model.
         """
         summary = {'workspaces': 0, 'created': 0, 'updated': 0, 'deleted': 0}
         full_pass_started_at = None if incremental else time.monotonic()
         snapshot: CloudModelCatalogSnapshot | None = None
         sync_error: Exception | None = None
         reload_error: Exception | None = None
-        active_bindings = {}
+        workspace_uuids: list[str] = []
+        # Bindings validated by this pass. Validation opens a tenant transaction
+        # per Workspace, so an incremental pass only does it where it writes.
+        bindings: dict[str, Any] = {}
+        requested_during_pass = False
         try:
-            snapshot = await self.provider.fetch_model_catalog(self.instance_uuid)
-            if snapshot.instance_uuid != self.instance_uuid:
-                raise ValueError('Cloud model catalog targets another LangBot instance')
-
-            bindings = await self.ap.workspace_service.list_active_execution_bindings()
-            active_bindings = {binding.workspace_uuid: binding for binding in bindings}
-            self._runtime_reload_pending.intersection_update(active_bindings)
+            if incremental:
+                # Listed before the fetch, so the snapshot covers every entry.
+                workspace_uuids = await self.ap.workspace_service.list_active_execution_workspace_uuids()
+                snapshot = await self._fetch_snapshot()
+            else:
+                snapshot = await self._fetch_snapshot()
+                active_bindings = await self.ap.workspace_service.list_active_execution_bindings()
+                bindings = {binding.workspace_uuid: binding for binding in active_bindings}
+                workspace_uuids = list(bindings)
+            self._runtime_reload_pending.intersection_update(workspace_uuids)
             billing_by_workspace = {item.workspace_uuid: item for item in snapshot.workspaces}
-            missing = sorted(
-                binding.workspace_uuid for binding in bindings if binding.workspace_uuid not in billing_by_workspace
-            )
+            missing = [
+                workspace_uuid for workspace_uuid in workspace_uuids if workspace_uuid not in billing_by_workspace
+            ]
             if missing:
                 raise ValueError(
                     f'Cloud model catalog is missing billing projections for {len(missing)} active Workspaces'
                 )
 
             catalog_digest = self._catalog_digest(snapshot)
-            for binding in bindings:
-                billing = billing_by_workspace[binding.workspace_uuid]
+            for workspace_uuid in sorted(workspace_uuids, key=lambda item: item in self._applied_digests):
+                if not trust_persisted_markers and self._sync_requested.is_set():
+                    self._sync_requested.clear()
+                    requested_during_pass = True
+                    await self._provision_new_workspaces(set(workspace_uuids), reload_runtime=reload_runtime)
+                billing = billing_by_workspace[workspace_uuid]
                 desired_digest = self._workspace_digest(catalog_digest, billing)
-                if incremental and self._applied_digests.get(binding.workspace_uuid) == desired_digest:
+                if incremental and self._applied_digests.get(workspace_uuid) == desired_digest:
                     summary['workspaces'] += 1
-                    self._workspace_credits[binding.workspace_uuid] = billing.credits
+                    self._workspace_credits[workspace_uuid] = billing.credits
                     continue
-                # Forget the digest first so a failed reconcile is retried.
-                self._applied_digests.pop(binding.workspace_uuid, None)
-                counts = await self._sync_workspace(
-                    binding.workspace_uuid,
+                if workspace_uuid not in bindings:
+                    binding = await self._active_binding(workspace_uuid)
+                    if binding is None:
+                        continue
+                    bindings[workspace_uuid] = binding
+                counts = await self._reconcile_workspace(
+                    workspace_uuid,
                     snapshot,
-                    billing_by_workspace[binding.workspace_uuid],
-                    desired_digest=desired_digest,
+                    billing,
+                    desired_digest,
+                    reload_runtime=reload_runtime,
                     skip_if_marker_matches=trust_persisted_markers,
                 )
                 summary['workspaces'] += 1
-                workspace_changed = any(counts[key] > 0 for key in ('created', 'updated', 'deleted'))
-                if workspace_changed and reload_runtime:
-                    # _sync_workspace returns only after its tenant UoW commits.
-                    self._runtime_reload_pending.add(binding.workspace_uuid)
                 for key in ('created', 'updated', 'deleted'):
                     summary[key] += counts[key]
-                self._applied_digests[binding.workspace_uuid] = desired_digest
-                self._workspace_credits[binding.workspace_uuid] = billing_by_workspace[binding.workspace_uuid].credits
             if full_pass_started_at is not None:
                 self._last_full_sync_at = full_pass_started_at
-                active = {binding.workspace_uuid for binding in bindings}
+                # Keep Workspaces provisioned while this pass was running.
+                active = (
+                    set(await self.ap.workspace_service.list_active_execution_workspace_uuids())
+                    if requested_during_pass
+                    else set(workspace_uuids)
+                )
                 for workspace_uuid in set(self._applied_digests) - active:
                     del self._applied_digests[workspace_uuid]
         except Exception as exc:
             sync_error = exc
         finally:
-            model_mgr = getattr(self.ap, 'model_mgr', None)
-            if reload_runtime and model_mgr is not None:
-                started = time.monotonic()
-                refreshed = 0
-                for workspace_uuid in sorted(self._runtime_reload_pending):
-                    if workspace_uuid not in active_bindings:
-                        continue
-                    try:
-                        if await model_mgr.refresh_workspace_models(active_bindings[workspace_uuid]):
-                            refreshed += 1
-                    except Exception as exc:
-                        # SQL errors can include bound provider credentials.
-                        reload_error = RuntimeError(f'Workspace model reload failed ({type(exc).__name__})')
-                    else:
-                        self._runtime_reload_pending.remove(workspace_uuid)
-                self.ap.logger.info(
-                    f'Refreshed runtime models for {refreshed} Workspaces in {time.monotonic() - started:.3f} s'
-                )
+            if requested_during_pass:
+                # Only new Workspaces were handled above. Another pass picks up
+                # the other changes behind that request, such as a new owner.
+                self._sync_requested.set()
+            if reload_runtime:
+                reload_error = await self._reload_pending_runtimes(set(workspace_uuids), bindings)
 
         if sync_error is not None:
             if reload_error is not None:
@@ -312,6 +320,110 @@ class CloudModelCatalogSyncService:
                 f'created={summary["created"]}, updated={summary["updated"]}, deleted={summary["deleted"]})'
             )
         return summary
+
+    async def _fetch_snapshot(self) -> CloudModelCatalogSnapshot:
+        snapshot = await self.provider.fetch_model_catalog(self.instance_uuid)
+        if snapshot.instance_uuid != self.instance_uuid:
+            raise ValueError('Cloud model catalog targets another LangBot instance')
+        return snapshot
+
+    async def _active_binding(self, workspace_uuid: str) -> Any | None:
+        """Validate one listed Workspace; ``None`` when it stopped being usable since."""
+        try:
+            return await self.ap.workspace_service.get_execution_binding(workspace_uuid)
+        except (WorkspaceExecutionUnavailableError, WorkspaceInvariantError, WorkspaceNotFoundError) as exc:
+            self.ap.logger.warning(
+                f'Skipping model catalog for Workspace {workspace_uuid} without a valid binding ({type(exc).__name__})'
+            )
+            return None
+
+    async def _provision_new_workspaces(self, known: set[str], *, reload_runtime: bool) -> None:
+        """Give Workspaces created during a long pass their catalog right away.
+
+        Failures are left to the pass that follows: this one must not abort the
+        reconcile it interrupts.
+        """
+        try:
+            workspace_uuids = [
+                workspace_uuid
+                for workspace_uuid in await self.ap.workspace_service.list_active_execution_workspace_uuids()
+                if workspace_uuid not in known and workspace_uuid not in self._applied_digests
+            ]
+            if not workspace_uuids:
+                return
+            snapshot = await self._fetch_snapshot()
+            billing_by_workspace = {item.workspace_uuid: item for item in snapshot.workspaces}
+            catalog_digest = self._catalog_digest(snapshot)
+            bindings: dict[str, Any] = {}
+            for workspace_uuid in workspace_uuids:
+                billing = billing_by_workspace.get(workspace_uuid)
+                binding = await self._active_binding(workspace_uuid) if billing is not None else None
+                if billing is None or binding is None:
+                    continue
+                bindings[workspace_uuid] = binding
+                await self._reconcile_workspace(
+                    workspace_uuid,
+                    snapshot,
+                    billing,
+                    self._workspace_digest(catalog_digest, billing),
+                    reload_runtime=reload_runtime,
+                )
+            if reload_runtime:
+                await self._reload_pending_runtimes(set(bindings), bindings)
+        except Exception as exc:
+            # As in ``run``, the message can contain provider API keys.
+            self.ap.logger.warning(f'Cloud model catalog provisioning of new Workspaces failed ({type(exc).__name__})')
+
+    async def _reconcile_workspace(
+        self,
+        workspace_uuid: str,
+        snapshot: CloudModelCatalogSnapshot,
+        billing: CloudWorkspaceModelBilling,
+        desired_digest: str,
+        *,
+        reload_runtime: bool,
+        skip_if_marker_matches: bool = False,
+    ) -> dict[str, int]:
+        # Forget the digest first so a failed reconcile is retried.
+        self._applied_digests.pop(workspace_uuid, None)
+        counts = await self._sync_workspace(
+            workspace_uuid,
+            snapshot,
+            billing,
+            desired_digest=desired_digest,
+            skip_if_marker_matches=skip_if_marker_matches,
+        )
+        if reload_runtime and any(counts.values()):
+            # _sync_workspace returns only after its tenant UoW commits.
+            self._runtime_reload_pending.add(workspace_uuid)
+        self._applied_digests[workspace_uuid] = desired_digest
+        self._workspace_credits[workspace_uuid] = billing.credits
+        return counts
+
+    async def _reload_pending_runtimes(self, active: set[str], bindings: dict[str, Any]) -> Exception | None:
+        """Reload changed runtimes among ``active``; return the last failure."""
+        model_mgr = getattr(self.ap, 'model_mgr', None)
+        if model_mgr is None:
+            return None
+        reload_error: Exception | None = None
+        started = time.monotonic()
+        refreshed = 0
+        for workspace_uuid in sorted(self._runtime_reload_pending & active):
+            try:
+                binding = bindings.get(workspace_uuid) or await self._active_binding(workspace_uuid)
+                if binding is None:
+                    continue
+                if await model_mgr.refresh_workspace_models(binding):
+                    refreshed += 1
+            except Exception as exc:
+                # SQL errors can include bound provider credentials.
+                reload_error = RuntimeError(f'Workspace model reload failed ({type(exc).__name__})')
+            else:
+                self._runtime_reload_pending.discard(workspace_uuid)
+        self.ap.logger.info(
+            f'Refreshed runtime models for {refreshed} Workspaces in {time.monotonic() - started:.3f} s'
+        )
+        return reload_error
 
     async def _sync_workspace(
         self,

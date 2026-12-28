@@ -216,3 +216,109 @@ async def test_read_chunk_rejects_inconsistent_responses(changes):
     api, _ = _chunk_proxy(_chunk_response(**changes))
     with pytest.raises(AgentAPIException):
         await api.read_input_attachment_chunk("att-1", 4)
+
+
+def _batch_proxy(response, *, enabled=True, batches=True):
+    ctx = _context(enabled=enabled)
+    ctx.context.available_apis.input_attachment_batches = batches
+    handler = _handler()
+    handler.call_action.return_value = response
+    ctx._api = RunnerAPIProxy(ctx=ctx, plugin_runtime_handler=handler)
+    return ctx.api, handler.call_action
+
+
+def _item(ref, data=b"one"):
+    return {"ref": ref, "content": base64.b64encode(data).decode(), "size": len(data)}
+
+
+async def test_batch_uses_one_scoped_read_and_preserves_selection_order():
+    refs = ["att-2", "att-1"]
+    api, call = _batch_proxy({"items": [_item(refs[0], b"two"), _item(refs[1])]})
+    result = await api.read_input_attachments(refs)
+    assert [(item.ref, item.data) for item in result] == [
+        ("att-2", b"two"),
+        ("att-1", b"one"),
+    ]
+    call.assert_awaited_once()
+    action, data, timeout = call.await_args.args
+    assert action == PluginToRuntimeAction.READ_INPUT_ATTACHMENT
+    assert data == {"run_id": "run-1", "refs": refs} and timeout > 0
+    assert call.await_args.kwargs["cancel_peer_on_cancel"] is True
+
+
+@pytest.mark.parametrize("enabled,batches", [(True, False), (False, True)])
+async def test_batch_needs_both_grants(enabled, batches):
+    api, call = _batch_proxy({}, enabled=enabled, batches=batches)
+    with pytest.raises(PermissionDeniedError):
+        await api.read_input_attachments(["a", "b"])
+    call.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "refs",
+    [None, "a", [], [""], [" "], ["a", 3], ["a", "a"], [str(n) for n in range(21)]],
+)
+async def test_batch_ref_validation_precedes_rpc(refs):
+    api, call = _batch_proxy({})
+    with pytest.raises(ValueError):
+        await api.read_input_attachments(refs)
+    call.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        None,
+        {},
+        {"items": {}},
+        {"items": [_item("a")]},
+        {"items": [_item("a"), _item("b"), _item("c")]},
+        {"items": [_item("b"), _item("a")]},
+        {"items": [_item("a"), _item("a")]},
+        *[
+            {"items": [_item("a"), bad]}
+            for bad in (
+                None,
+                {"ref": "b", "content": "QQ=="},
+                {"size": 1, "content": "QQ=="},
+                {**_item("b", b"b"), "size": True},
+                {**_item("b"), "size": -1},
+                {**_item("b"), "size": 2},
+                {**_item("b"), "content": None},
+                {**_item("b"), "content": "%%%!"},
+                {**_item("b"), "content": "YmJiYmJi"},
+            )
+        ],
+    ],
+)
+async def test_batch_rejects_malformed_responses_without_replay(response):
+    api, call = _batch_proxy(response)
+    with pytest.raises(AgentAPIException) as error:
+        await api.read_input_attachments(["a", "b"])
+    assert error.value.error.code == "host.malformed_response"
+    assert not error.value.error.retryable
+    call.assert_awaited_once()
+
+
+async def test_batch_accepts_exact_limits_and_rejects_extra_byte():
+    refs = [f"att-{i}" for i in range(20)]
+    items = [_item(ref, b"x") for ref in refs]
+    items[0] = _item(refs[0], b"x" * (4 * 1024 * 1024 - 19))
+    api, call = _batch_proxy({"items": items})
+    assert (
+        sum(a.size for a in await api.read_input_attachments(refs)) == 4 * 1024 * 1024
+    )
+    items[-1] = _item(refs[-1], b"xx")
+    with pytest.raises(AgentAPIException):
+        await api.read_input_attachments(refs)
+    assert call.await_count == 2
+
+
+async def test_old_host_omits_batch_capability_and_single_read_metadata():
+    ctx = _context(enabled=True)
+    assert ctx.context.available_apis.input_attachment_batches is False
+    handler = _handler()
+    handler.call_action.return_value = {"content": "eA=="}
+    api = RunnerAPIProxy(ctx=ctx, plugin_runtime_handler=handler)
+    item = await api.read_input_attachment("legacy")
+    assert item.ref == "legacy" and item.data == b"x"

@@ -6,8 +6,7 @@ En una versión de Core compatible con la búsqueda de texto completo sin vector
 
 ## Características
 
--**Integración de analizador externo**: prefiere contenido analizado previamente de un complemento de analizador como LangRAG built-in parser, incluidas secciones estructuradas y metadatos de documentos.
--**Análisis interno alternativo**: incluye un analizador integrado como recurso alternativo cuando no se configura ningún analizador externo
+- **Análisis de documentos integrado** · PDF, DOCX, HTML/HTM, Markdown, TXT, PNG, JPEG, WebP, GIF, BMP, TIFF
 -**Múltiples estrategias de índice**- Fragmentación plana, fragmentación padre-hijo, pares de preguntas y respuestas generados por LLM
 -**Recuperación flexible**- Búsqueda vectorial, de texto completo o híbrida
 -**Reescritura de consultas**- Estrategias HyDE, multiconsulta y paso atrás para mejorar la recuperación
@@ -36,16 +35,7 @@ En una versión de Core compatible con la búsqueda de texto completo sin vector
 
 ## Flujo de ingestión
 
-LangRAG ahora prefiere la salida del analizador proporcionada por LangBot Host:
-
-1. LangBot lee el archivo cargado
-2. Un complemento de Parser como LangRAG built-in parser extrae "texto", "secciones" y "metadatos".
-3. LangRAG ingiere ese resultado estructurado directamente
-4. Si no hay salida del analizador disponible, LangRAG recurre a su analizador interno.
-5. La estrategia de índice seleccionada crea pares de fragmentos/preguntas y respuestas
-6. El Host indexa el texto en SQLite o PostgreSQL. Si elegiste un modelo de embeddings, genera y almacena los vectores en la base vectorial.
-
-Esto significa que LangRAG funciona mejor cuando se combina con un complemento de análisis externo.
+LangRAG extrae texto, secciones y tablas de los archivos que subes y crea el índice según la estrategia elegida. Cuando editas un documento, utiliza el texto Markdown que recibe de LangBot. Tras la actualización puedes seguir usando los índices existentes sin instalar ni desinstalar complementos de análisis.
 
 ## Configuración
 
@@ -87,9 +77,9 @@ Todas las estrategias pueden usar el índice de texto completo. Solo se generan 
 -**multi_query**: genera 3 variantes de consulta, busca con cada una y combina resultados por puntuación.
 -**step_back**: genera una pregunta más abstracta y busca tanto con la consulta original como con la abstracta.
 
-## Built-in Document Parsing & Vision OCR
+## Reconocimiento de imágenes y OCR
 
-LangRAG natively parses PDF, DOCX, HTML/HTM, Markdown, TXT, and images (`png`, `jpg`, `jpeg`, `webp`, `gif`, `bmp`, `tif`, `tiff`) with structured sections and optional Vision OCR (`enable_vision` + `vision_llm_model_uuid`).
+Para reconocer el contenido de imágenes y PDF escaneados, activa el análisis visual y elige un modelo de visión en la configuración de la base de conocimientos. Sin un modelo, las imágenes que subas por separado solo se podrán buscar por nombre de archivo.
 
 ## Desarrollo
 

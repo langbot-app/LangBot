@@ -243,7 +243,10 @@ class BoxConnectionCoordinator:
             init_fn = getattr(box.client, 'init', None)
             if not callable(init_fn):
                 return
-            base_limits = dict(get_box_config(box.ap).get('limits') or {})
+            config = get_box_config(box.ap)
+            if not config.get('allow_workspace_capacity_expansion', True):
+                return
+            base_limits = dict(config.get('limits') or {})
             raw_base_max = base_limits.get('max_sessions', 64)
             base_max = (
                 raw_base_max

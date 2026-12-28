@@ -13,6 +13,7 @@ from langbot_plugin.api.definition.components.manifest import (
     Metadata,
     PythonExecution,
 )
+from langbot_plugin.api.entities.permissions import PluginPermissions
 
 
 def _manifest(kind: str = "Tool") -> dict:
@@ -36,8 +37,13 @@ def test_i18n_string_to_dict_omits_missing_locales():
 
 
 def test_i18n_string_keeps_russian_and_brazilian_portuguese():
-    text = I18nString(en_US="Hello", ru_RU="Привет", pt_BR="Olá")
-    assert text.to_dict() == {"en_US": "Hello", "ru_RU": "Привет", "pt_BR": "Olá"}
+    text = I18nString(en_US="Hello", ru_RU="Привет", pt_BR="Olá", ko_KR="안녕하세요")
+    assert text.to_dict() == {
+        "en_US": "Hello",
+        "ru_RU": "Привет",
+        "pt_BR": "Olá",
+        "ko_KR": "안녕하세요",
+    }
 
 
 def test_metadata_fills_optional_description_and_icon_defaults():
@@ -156,3 +162,24 @@ def test_component_manifest_without_execution_cannot_resolve_class():
 
     with pytest.raises(ValueError, match="Execution is not set"):
         component.get_python_component_class()
+
+
+def test_legacy_plugin_permissions_drop_only_retired_parser_entries():
+    manifest = _manifest("Plugin")
+    permissions = {
+        "capabilities": ["knowledge.read", "knowledge.parser"],
+        "workspace_operations": ["knowledge.file.list", "knowledge.parser.list"],
+    }
+    manifest["spec"]["permissions"] = permissions
+    component = ComponentManifest(
+        owner="plugin", manifest=manifest, rel_path="manifest.yaml"
+    )
+    parsed = PluginPermissions.model_validate(component.spec["permissions"])
+    assert parsed.capabilities == ["knowledge.read"]
+    assert parsed.workspace_operations == ["knowledge.file.list"]
+    assert permissions["capabilities"][-1] == "knowledge.parser"
+    assert permissions["workspace_operations"][-1] == "knowledge.parser.list"
+    with pytest.raises(ValueError):
+        PluginPermissions.model_validate(
+            {"capabilities": ["knowledge.parser", "knowledge.unknown"]}
+        )

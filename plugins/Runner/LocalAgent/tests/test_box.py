@@ -22,9 +22,11 @@ def context():
         delivery=SimpleContext(reply_target={}, automatic_reply=True),
         context=SimpleContext(available_apis=SimpleContext(box=True)),
         input=AgentInput(),
-        bind_box=AsyncMock(return_value=BoxBinding(box_id="box", inbox="/in/run-1", outbox="/out/run-1")),
+        bind_box=AsyncMock(),
+        open_box=AsyncMock(return_value=BoxBinding(box_id="box", inbox="/in/run-1", outbox="/out/run-1")),
         import_box_attachments=AsyncMock(return_value=[]),
-        export_box_files=AsyncMock(return_value=[]),
+        export_box_files=AsyncMock(),
+        export_selected_box_files=AsyncMock(return_value=[]),
         reply_files=AsyncMock(),
     )
 
@@ -73,8 +75,9 @@ async def test_zero_remaining_still_attempts_reuse_and_imports_explicitly():
     box = LocalAgentBox(ctx, api)
     assert box.needed({"exec"})
     await box.prepare()
-    api.acquire_box.assert_awaited_once_with("group_room")
-    ctx.bind_box.assert_awaited_once_with("box")
+    ctx.open_box.assert_awaited_once_with("group_room")
+    api.acquire_box.assert_not_awaited()
+    ctx.bind_box.assert_not_awaited()
     assert ctx.input.attachments[0].path == "/in/run-1/input.txt"
     assert "/out/run-1/" in ctx.input.contents[-1].text
     ctx.reply_files.assert_not_called()
@@ -111,13 +114,13 @@ async def test_attachment_import_failure_does_not_abort_preparation():
 async def test_completion_returns_files_for_pipeline_or_explicitly_replies(automatic_reply):
     ctx = context()
     ctx.delivery.automatic_reply = automatic_reply
-    ctx.export_box_files.return_value = [BoxFile(id="file", name="a.txt", type="File", size=1)]
+    ctx.export_selected_box_files.return_value = [BoxFile(id="file", name="a.txt", type="File", size=1)]
     box = LocalAgentBox(ctx, None)
     box.prepare = AsyncMock()
-    box.binding = ctx.bind_box.return_value
+    box.binding = ctx.open_box.return_value
     assert (await box.export_files(["/workspace/a.txt"]))["status"] == "accepted"
     assert box.file_ids == (["file"] if automatic_reply else [])
-    ctx.export_box_files.assert_awaited_once_with(["/workspace/a.txt"])
+    ctx.export_selected_box_files.assert_awaited_once_with(["/workspace/a.txt"])
     if automatic_reply:
         ctx.reply_files.assert_not_called()
     else:

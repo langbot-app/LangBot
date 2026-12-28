@@ -639,8 +639,8 @@ must read both local files. Keep fixture paths valid relative to the copied
 profile. Do not share the mock with other traffic during this run: fallback
 checks compare requests appended during each case.
 
-Set `plugins: []` to reuse installed plugins; LocalAgent, LangRAG and
-LangRAG must still be enabled and initialized. The embedding endpoint
+Set `plugins: []` to reuse installed plugins; LocalAgent and LangRAG
+must still be enabled and initialized. The embedding endpoint
 must serve the configured model (`all-MiniLM-L6-v2` by default). Generation is
 deterministic mock traffic; Core, plugins, Box, document parsing and retrieval
 execute normally.

@@ -102,9 +102,10 @@ async def test_engine_uses_parser_for_cron_cursor_and_skips_misfires():
         await late_scheduler.on_task_changed(late_task)
         late_clock.advance(1)
         await asyncio.gather(*await late_scheduler.tick_once())
-        late_run = await repository.list_tasks(WORKSPACE)
+        late_run = await repository.get_task(WORKSPACE, late_task.uuid)
         assert len(calls) == 1
-        assert any(item.last_run_status == 'misfired' for item in late_run)
+        assert late_run.last_run_status == 'misfired'
+        assert late_run.schedule_version == late_task.schedule_version + 1
     finally:
         await engine.dispose()
 
@@ -205,7 +206,9 @@ async def test_skipped_claim_does_not_consume_remaining_runs():
             next_run_at=dt.datetime(2026, 1, 2, 9),
         )
         assert run.status == 'skipped'
-        assert (await repository.get_task(WORKSPACE, task.uuid)).remaining_runs == 2
+        after_skip = await repository.get_task(WORKSPACE, task.uuid)
+        assert after_skip.remaining_runs == 2
+        assert after_skip.schedule_version == task.schedule_version + 1
     finally:
         await engine.dispose()
 

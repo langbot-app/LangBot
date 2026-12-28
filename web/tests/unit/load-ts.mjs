@@ -32,6 +32,7 @@ export const locales = [
   'es-ES',
   'ru-RU',
   'pt-BR',
+  'ko-KR',
   'th-TH',
   'vi-VN',
 ];

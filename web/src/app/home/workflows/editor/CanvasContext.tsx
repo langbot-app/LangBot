@@ -1,4 +1,4 @@
-import { createContext, useContext } from 'react';
+import { createContext, useContext, useMemo, type ReactNode } from 'react';
 import type { WorkflowStepType } from '@/app/infra/entities/api';
 import type { Slot } from '../lib/flow';
 import type { DataLink } from '../lib/ports';
@@ -14,7 +14,6 @@ export interface CanvasState {
   links: DataLink[];
   /** Step whose variable lines stand out. */
   focused: string | null;
-  showAll: boolean;
   /** Slot whose step picker is open. */
   addAt: (slot: Slot, type: WorkflowStepType, preset?: StepPreset) => void;
   removeEdge: (slot: Slot) => void;
@@ -22,12 +21,41 @@ export interface CanvasState {
   colorOf: (stepId: string) => string;
   /** Colour of a variable; undefined while nothing uses it. */
   netColor: (net: string) => string | undefined;
-  /** Variable being looked at: its lines stand out from all others. */
-  traced: string | null;
   trace: (net: string | null) => void;
 }
 
-export const CanvasContext = createContext<CanvasState | null>(null);
+const CanvasContext = createContext<CanvasState | null>(null);
+const LineDisplayContext = createContext<{
+  traced: string | null;
+  showAll: boolean;
+}>({
+  traced: null,
+  showAll: false,
+});
+
+export const useLineDisplay = () => useContext(LineDisplayContext);
+
+/** Tracing a port changes data lines, not the cards that provide the ports. */
+export function CanvasProvider({
+  value,
+  traced,
+  showAll,
+  children,
+}: {
+  value: CanvasState;
+  traced: string | null;
+  showAll: boolean;
+  children: ReactNode;
+}) {
+  const display = useMemo(() => ({ traced, showAll }), [traced, showAll]);
+  return (
+    <CanvasContext.Provider value={value}>
+      <LineDisplayContext.Provider value={display}>
+        {children}
+      </LineDisplayContext.Provider>
+    </CanvasContext.Provider>
+  );
+}
 
 /** Paths of the variable lines; they change while cards are dragged. */
 export const RoutesContext = createContext<Map<string, Route>>(new Map());

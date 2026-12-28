@@ -11,10 +11,12 @@ from types import SimpleNamespace
 import sqlalchemy as sa
 
 from ..entity.persistence.content import ContentAlias, ContentObject
-from ..persistence.dialect import lock_rows_for_write, reserve_write_lock, upsert_insert
+from ..persistence.dialect import upsert_insert
 from ..persistence.sqlite_artifact_blob import supports_incremental_blob
 from ..persistence.tenant_uow import PersistenceScopeKind, TenantScopeRequiredError
+from .artifact_references import consume_aliases
 from .artifacts_upload import PreparedArtifactUpload
+from .scope import require_active_scope
 from .provider import HARD_MAX_STORAGE_OBJECT_BYTES, normalize_read_limit
 
 
@@ -77,16 +79,7 @@ class ContentStore:
             raise
 
     async def _validate(self, context):
-        from .mgr import StorageMgr
-
-        await StorageMgr._require_active_execution_scope(self, context)
-
-    # Reuse the existing trusted scope validation without weakening its types.
-    @staticmethod
-    def _require_execution_scope(context):
-        from .mgr import StorageMgr
-
-        return StorageMgr._require_execution_scope(context)
+        await require_active_scope(self.ap, context)
 
     async def _s3(self, name, locator=None):
         config = (self._config().get('backends') or {}).get(name)
@@ -141,13 +134,18 @@ class ContentStore:
                 ref=ref, artifact_id=owner, stream=value.stream, size=value.size, digest=digest
             )
             return ref
-        existing = (
-            await uow.execute(
-                sa.select(ContentObject.ref).where(ContentObject.workspace_uuid == workspace, ContentObject.ref == ref)
-            )
-        ).scalar_one_or_none()
-        if existing is not None:
-            return ref
+        # Artifact IDs are minted per creation. An existence probe cannot
+        # save a write for a new asset. The upsert remains the final arbiter.
+        if owner_type != 'artifact':
+            existing = (
+                await uow.execute(
+                    sa.select(ContentObject.ref).where(
+                        ContentObject.workspace_uuid == workspace, ContentObject.ref == ref
+                    )
+                )
+            ).scalar_one_or_none()
+            if existing is not None:
+                return ref
         backend = self._config().get('backend', 'database')
         locator = None
         if backend != 'database':
@@ -275,72 +273,16 @@ class ContentStore:
             ).scalar_one_or_none()
 
     async def delete_alias(self, context, object_key):
-        await self._validate(context)
-        async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
-            # Legacy upload aliases are independent retention holders. Removing an
-            # alias must not delete bytes still held by a principal or knowledge file.
-            from ..entity.persistence.artifact import Artifact, ArtifactReference
-            from .artifacts import DEFAULT_TTL_SECONDS, _now
-            import datetime as dt
+        await self.delete_aliases(context, [object_key])
 
-            # Reserve writer serialization before discovering pins so concurrent
-            # retainers cannot race with alias removal.
-            await reserve_write_lock(
-                uow,
-                self.ap.persistence_mgr,
-                Artifact,
-                Artifact.workspace_uuid == context.workspace_uuid,
-                Artifact.id == '',
-            )
-            pins = (
-                (
-                    await uow.execute(
-                        sa.select(ArtifactReference.artifact_id).where(
-                            ArtifactReference.workspace_uuid == context.workspace_uuid,
-                            ArtifactReference.holder_type == 'legacy_alias',
-                            ArtifactReference.holder_id == object_key,
-                        )
-                    )
-                )
-                .scalars()
-                .all()
-            )
-            for artifact_id in sorted(pins):
-                await lock_rows_for_write(
-                    uow,
-                    Artifact,
-                    Artifact.workspace_uuid == context.workspace_uuid,
-                    Artifact.id == artifact_id,
-                )
-                await uow.execute(
-                    sa.delete(ArtifactReference).where(
-                        ArtifactReference.workspace_uuid == context.workspace_uuid,
-                        ArtifactReference.artifact_id == artifact_id,
-                        ArtifactReference.holder_type == 'legacy_alias',
-                        ArtifactReference.holder_id == object_key,
-                    )
-                )
-                durable = sa.exists(
-                    sa.select(ArtifactReference.artifact_id).where(
-                        ArtifactReference.workspace_uuid == context.workspace_uuid,
-                        ArtifactReference.artifact_id == artifact_id,
-                        ArtifactReference.holder_type.not_in(['read_lease', 'run_input']),
-                    )
-                )
-                await uow.execute(
-                    sa.update(Artifact)
-                    .where(
-                        Artifact.workspace_uuid == context.workspace_uuid,
-                        Artifact.id == artifact_id,
-                        sa.not_(durable),
-                    )
-                    .values(expires_at=_now() + dt.timedelta(seconds=DEFAULT_TTL_SECONDS))
-                )
-            await uow.execute(
-                sa.delete(ContentAlias).where(
-                    ContentAlias.workspace_uuid == context.workspace_uuid, ContentAlias.key == object_key
-                )
-            )
+    async def delete_aliases(self, context, object_keys):
+        """Remove caller-authorized handles, leaving all other holders intact."""
+        if isinstance(object_keys, str):
+            raise ValueError('Expected a collection of storage keys')
+        targets = dict.fromkeys(object_keys)
+        if targets:
+            await self._validate(context)
+            await consume_aliases(self.ap.persistence_mgr, context.workspace_uuid, targets)
 
     async def save_public_media(self, key, value):
         self._media_key(key)

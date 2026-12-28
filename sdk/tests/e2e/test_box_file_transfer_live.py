@@ -111,6 +111,8 @@ async def live_network_box(tmp_path, monkeypatch, request):
         if getattr(request, "param", None) == "durable":
             config["workspace_storage"] = {"provider": "opensandbox"}
     elif _BACKEND == "nsjail":
+        if parent := os.environ.get("LANGBOT_NSJAIL_CGROUP_V1_PARENT"):
+            config["nsjail"] = {"cgroup_v1_parent": parent}
         backend = NsjailBackend(logger, base_dir=str(tmp_path / "nsjail-sessions"))
         build_args = backend._build_nsjail_args
 

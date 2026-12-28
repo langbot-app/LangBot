@@ -147,7 +147,7 @@ async def test_trigger_returns_terminal_status_after_executor_and_serializes_run
         async def get_task(self, workspace_uuid, schedule_uuid):
             return task
 
-        async def trigger_task(self, workspace_uuid, schedule_uuid, *, occurrence_key):
+        async def trigger_task(self, workspace_uuid, schedule_uuid, *, expected_version, occurrence_key):
             return run
 
         async def get_run(self, workspace_uuid, schedule_uuid, run_uuid):

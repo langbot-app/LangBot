@@ -10,7 +10,6 @@ from tools.base.vdb_http import (
     ARTIFACTS,
     KB,
     LANGRAG,
-    PARSER,
     RETRIEVAL,
     bounded_error,
     checked_id,

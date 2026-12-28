@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import logging
 import uuid
 from types import SimpleNamespace
@@ -12,6 +13,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from langbot.pkg.api.application.contracts import ApplicationAPIException
 from langbot.pkg.api.authz import permissions_for_role
 from langbot.pkg.api.context import (
     ExecutionContext,
@@ -28,22 +30,14 @@ from langbot.pkg.entity.persistence.plugin import PluginSetting
 from langbot.pkg.entity.persistence.skill import SkillVersion
 from langbot.pkg.entity.persistence.workspace import Workspace
 from langbot.pkg.persistence.mgr import PersistenceManager, PersistenceMode
-from langbot.pkg.storage.artifacts import ArtifactService
+from langbot.pkg.storage.artifacts import ArtifactError, ArtifactService, input_binding
+from langbot.pkg.storage.content import ContentStore
 
 
 pytestmark = pytest.mark.asyncio
 
 WORKSPACE = '00000000-0000-0000-0000-0000000000aa'
 ACCOUNT = '10000000-0000-0000-0000-0000000000aa'
-
-
-class _ContentStore:
-    async def _validate(self, context) -> None:
-        del context
-
-    async def _row(self, uow, workspace_uuid, ref):
-        del uow, workspace_uuid
-        return {'owner_type': 'artifact', 'owner': ref, 'backend': 'database', 'locator': None}
 
 
 def _now():
@@ -79,7 +73,7 @@ def _artifact_row(artifact_id: str, *, expires_at=None, owner_type='account', ow
         'mime_type': 'application/octet-stream',
         'size': 3,
         'digest': 'a' * 64,
-        'content_ref': artifact_id,
+        'content_ref': _content(artifact_id)['ref'],
         'created_at': _now(),
         'expires_at': expires_at,
     }
@@ -107,9 +101,12 @@ async def service(tmp_path):
     manager.db = SimpleNamespace(get_engine=lambda: engine)
     application = SimpleNamespace(
         persistence_mgr=manager,
-        storage_mgr=SimpleNamespace(content_store=_ContentStore()),
+        storage_mgr=SimpleNamespace(),
         logger=logging.getLogger(__name__),
     )
+    store = ContentStore(application)
+    store._validate = AsyncMock()
+    application.storage_mgr.content_store = store
     try:
         yield ArtifactService(application), engine, application
     finally:
@@ -127,7 +124,7 @@ async def _seed(engine, rows, *, references=(), contents=()) -> None:
 
 def _content(artifact_id: str) -> dict:
     return {
-        'ref': artifact_id,
+        'ref': 'ct1_' + hashlib.sha256(artifact_id.encode()).hexdigest(),
         'workspace_uuid': WORKSPACE,
         'public_media': False,
         'owner_type': 'artifact',
@@ -161,7 +158,7 @@ async def test_referenced_external_content_does_not_consume_the_sweep_limit(serv
     async with engine.begin() as connection:
         await connection.execute(
             sa.insert(ContentObject),
-            [dict(_content(ref), backend='s3', value=None, locator={'key': ref}) for ref in (protected, free)],
+            [dict(_content(ref), ref=ref, backend='s3', value=None, locator={'key': ref}) for ref in (protected, free)],
         )
         await connection.execute(
             sa.insert(ContentAlias).values(workspace_uuid=WORKSPACE, key='keep', content_ref=protected)
@@ -278,3 +275,19 @@ async def test_artifact_collection_removes_an_explicitly_deleted_persistent_arti
     async with engine.connect() as connection:
         assert await connection.scalar(sa.select(sa.func.count()).select_from(Artifact)) == 0
         assert await connection.scalar(sa.select(sa.func.count()).select_from(ContentObject)) == 0
+
+
+@pytest.mark.parametrize(
+    'failure',
+    [
+        FileNotFoundError(2, 'disk'),
+        PermissionError(13, 'disk'),
+        TimeoutError(),
+        ArtifactError('artifact_integrity_failed', 'integrity', 422),
+        ApplicationAPIException('unexpected'),
+    ],
+)
+async def test_binding_does_not_mask_storage_failures(failure):
+    with pytest.raises(type(failure)) as caught, input_binding():
+        raise failure
+    assert caught.value is failure

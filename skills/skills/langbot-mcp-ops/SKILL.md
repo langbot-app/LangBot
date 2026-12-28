@@ -595,9 +595,11 @@ For comparisons use `list_knowledge_document_versions(kb_uuid, file_id)` and
 
 ## Artifact knowledge-file imports
 
-`add_knowledge_file_artifact(kb_uuid, artifact_id)` indexes
+`add_knowledge_file_artifact(kb_uuid, artifact_id, convert_to_markdown=True)` indexes
 an authorized account-owned Artifact and returns the existing ingestion task ID.
-It creates a knowledge-file business reference without reuploading bytes. Skill
+Use `convert_to_markdown=false` for a PDF or DOCX in an editable LangRAG base
+to keep its original and index it without creating an editable copy at import.
+The call creates a knowledge-file reference without reuploading bytes. Skill
 sources and run-owned files are not accepted by this path. Deleting the knowledge
 file/base releases its own holder only; another holder still protects the bytes.
 MCP retains account/API-key authorization and does not impersonate a plugin.

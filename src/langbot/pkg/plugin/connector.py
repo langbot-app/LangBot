@@ -28,6 +28,7 @@ from ..core import app
 from ..telemetry import usage
 from . import handler
 from . import runtime_ops
+from .dashboard_media import DashboardMedia
 from langbot import __version__
 from .compatibility import compatibility, incompatible_package, compatible_release
 from .errors import (
@@ -51,6 +52,7 @@ from .github import (
     validate_github_plugin_install_info,
     validate_github_release_asset_url,
 )
+from ..persistence.repositories.plugin_settings import workspace_settings
 from ..utils import bounded_executor, constants, httpclient, platform
 from ..utils.managed_runtime import ManagedRuntimeConnector
 from langbot_plugin.runtime.io.controllers.stdio import (
@@ -174,7 +176,7 @@ def _inline_media_fingerprint(node: dict, key: str) -> str:
 
 
 def _shed_oversized_inline_media(
-    payload: Any, budget: int = _EVENT_INLINE_MEDIA_BUDGET_BYTES
+    payload: Any, budget: int = _EVENT_INLINE_MEDIA_BUDGET_BYTES, *, deferred=None
 ) -> dict[tuple[str, str], list[str]]:
     """Clear inline media from an event payload that would not fit one Runtime frame.
 
@@ -184,30 +186,44 @@ def _shed_oversized_inline_media(
     payloads are cleared first until the rest fits; components keep their
     url/name/size so plugins can still tell what was sent.
 
+    Deferred Host uploads share this budget. Remove their IDs from the
+    per-dispatch admission map before any content is fetched.
     Returns the cleared payloads, in payload order, keyed by component
     fingerprint so ``_restore_inline_media`` can put them back on the returned
     event. Components that look alike but carry different bytes (two photos with
     no id or url) stay separate entries.
     """
-    # Copies of one component (the chain appears twice) are cleared together,
-    # so every view of the event agrees on what was shed.
-    groups: dict[tuple[str, str, str], list[tuple[int, dict]]] = {}
+    # A deferred dashboard file participates before reading bytes. Each
+    # serialized view costs space, even when it points to the same upload.
+    deferred = {} if deferred is None else deferred
+    groups = {}
+    sizes = {}
     total = 0
     for position, (node, key) in enumerate(_iter_inline_media(payload)):
-        if node[key]:
-            groups.setdefault((key, _inline_media_fingerprint(node, key), node[key]), []).append((position, node))
-            total += len(node[key])
+        value = deferred.get(id(node)) if key == 'base64' else None
+        if value is None:
+            value = node[key]
+            if not value:
+                continue
+            size = len(value)
+        else:
+            size = len(f'data:{value.mime_type};base64,') + 4 * ((value.size + 2) // 3)
+        group = key, _inline_media_fingerprint(node, key), value
+        groups.setdefault(group, []).append((position, node))
+        sizes[group] = sizes.get(group, 0) + size
+        total += size
 
-    def group_size(item: tuple[tuple[str, str, str], list[tuple[int, dict]]]) -> int:
-        (_, _, value), nodes = item
-        return len(value) * len(nodes)
-
-    shed: list[tuple[int, tuple[str, str], str]] = []
-    for (key, fingerprint, value), nodes in sorted(groups.items(), key=group_size, reverse=True):
+    shed = []
+    for group in sorted(groups, key=sizes.get, reverse=True):
         if total <= budget:
             break
-        total -= len(value) * len(nodes)
-        for position, node in nodes:
+        total -= sizes[group]
+        key, fingerprint, value = group
+        for position, node in groups[group]:
+            if key == 'base64' and deferred.pop(id(node), None) is not None:
+                # Dashboard grants use a separate exact position check.
+                # Preserve an empty slot in the ordinary byte restore queue.
+                value = ''
             shed.append((position, (key, fingerprint), value))
             node[key] = ''
     cleared: dict[tuple[str, str], list[str]] = {}
@@ -594,7 +610,7 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
                 )
             )
             setting = result.scalar_one_or_none()
-            if setting is None:
+            if setting is None or persistence_plugin.is_retired_parser(setting):
                 return None
             execution = await self.ap.workspace_service.get_execution_binding(workspace_uuid)
             binding = self._binding_from_setting(execution, setting)
@@ -857,21 +873,8 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         self,
         execution_context: ExecutionContext,
     ) -> list[persistence_plugin.PluginSetting]:
-        statement = (
-            sqlalchemy.select(*persistence_plugin.PluginSetting.__table__.c)
-            .where(persistence_plugin.PluginSetting.workspace_uuid == execution_context.workspace_uuid)
-            .order_by(
-                persistence_plugin.PluginSetting.priority.desc(),
-                persistence_plugin.PluginSetting.created_at.asc(),
-            )
-        )
-        tenant_uow = getattr(self.ap.persistence_mgr, 'tenant_uow', None)
-        if callable(tenant_uow):
-            async with tenant_uow(execution_context.workspace_uuid) as uow:
-                result = await uow.execute(statement)
-                return [persistence_plugin.PluginSetting(**dict(row)) for row in result.mappings().all()]
-        result = await self.ap.persistence_mgr.execute_async(statement)
-        return [persistence_plugin.PluginSetting(**dict(row)) for row in result.mappings().all()]
+        settings = await workspace_settings(self.ap.persistence_mgr, execution_context.workspace_uuid)
+        return [setting for setting in settings if not persistence_plugin.is_retired_parser(setting)]
 
     async def _load_workspace_desired_states(
         self,
@@ -1876,7 +1879,11 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
             or self.handler is not handler
         ):
             return None
-        settings = [persistence_plugin.PluginSetting(**row) for row in rows]
+        settings = [
+            persistence_plugin.PluginSetting(**row)
+            for row in rows
+            if (row['plugin_author'], row['plugin_name']) != persistence_plugin.GENERAL_PARSERS
+        ]
         active = [setting for setting in settings if setting.tombstoned_at is None]
         known = self._workspace_installations.get(execution.workspace_uuid)
         if {setting.installation_uuid for setting in active} != known:
@@ -2905,6 +2912,8 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         if plugin_name and plugin_name != manifest_name:
             raise ValueError('Plugin package name does not match the requested plugin')
         plugin_author, plugin_name = manifest_author, manifest_name
+        if (plugin_author, plugin_name) == persistence_plugin.GENERAL_PARSERS:
+            raise ValueError('GeneralParsers is now built into LangRAG')
         manifest, _, _ = await asyncio.to_thread(
             inspect_plugin_archive_metadata,
             file_bytes,
@@ -3091,10 +3100,6 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         execution_context, setting = await self._setting_for_plugin(plugin_author, plugin_name)
         binding = self._binding_from_setting(execution_context, setting)
         self._invalidate_workspace_caches(execution_context.workspace_uuid)
-        schedule_repository = getattr(getattr(self.ap, 'scheduler_mgr', None), 'repository', None)
-        archive_plugin_tasks = getattr(schedule_repository, 'archive_plugin_tasks', None)
-        if callable(archive_plugin_tasks):
-            await archive_plugin_tasks(execution_context.workspace_uuid, binding.installation_uuid)
         is_legacy_oss = self.runtime_profile == 'oss_dev' and (
             not isinstance(setting.install_info, dict)
             or setting.install_info.get('_artifact_storage') != _PLUGIN_ARTIFACT_STORAGE_MARKER
@@ -3105,37 +3110,37 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
                 async for _ in runtime_handler.delete_plugin(plugin_author, plugin_name):
                     pass
 
-        async def delete(execute):
-            await execute(
-                sqlalchemy.delete(persistence_plugin.PluginSetting)
-                .where(persistence_plugin.PluginSetting.workspace_uuid == execution_context.workspace_uuid)
-                .where(persistence_plugin.PluginSetting.plugin_author == plugin_author)
-                .where(persistence_plugin.PluginSetting.plugin_name == plugin_name)
-            )
-            await self._delete_artifact_if_unreferenced(
-                execution_context,
-                setting.artifact_digest,
-                execute=execute,
-            )
-            if delete_data:
-                await execute(
-                    sqlalchemy.delete(persistence_bstorage.BinaryStorage)
-                    .where(persistence_bstorage.BinaryStorage.workspace_uuid == execution_context.workspace_uuid)
-                    .where(persistence_bstorage.BinaryStorage.owner_type == 'plugin')
-                    .where(persistence_bstorage.BinaryStorage.owner == f'{plugin_author}/{plugin_name}')
-                )
-
         async with self._state_lock:
             await runtime_handler.remove_plugin_installation(binding)
+            async with self.ap.persistence_mgr.tenant_uow(binding.workspace_uuid) as uow:
+                # Never let a slow removal delete a new installation with the same name.
+                model = persistence_plugin.PluginSetting
+                removed = await uow.execute(
+                    sqlalchemy.delete(model)
+                    .where(
+                        model.workspace_uuid == binding.workspace_uuid,
+                        model.plugin_author == plugin_author,
+                        model.plugin_name == plugin_name,
+                        model.installation_uuid == binding.installation_uuid,
+                        model.runtime_revision == binding.runtime_revision,
+                        model.artifact_digest == binding.artifact_digest,
+                    )
+                    .returning(model.installation_uuid)
+                )
+                if removed.scalar_one_or_none() is None:
+                    raise RuntimeError('Plugin installation changed during removal')
+                await self.ap.schedule_service.archive_plugin_tasks(uow, execution_context, binding.installation_uuid)
+                await self._delete_artifact_if_unreferenced(
+                    execution_context, binding.artifact_digest, execute=uow.execute
+                )
+                if delete_data:
+                    await uow.execute(
+                        sqlalchemy.delete(persistence_bstorage.BinaryStorage)
+                        .where(persistence_bstorage.BinaryStorage.workspace_uuid == execution_context.workspace_uuid)
+                        .where(persistence_bstorage.BinaryStorage.owner_type == 'plugin')
+                        .where(persistence_bstorage.BinaryStorage.owner == f'{plugin_author}/{plugin_name}')
+                    )
             runtime_handler.unregister_installation_binding(binding)
-
-            tenant_uow = getattr(self.ap.persistence_mgr, 'tenant_uow', None)
-            if callable(tenant_uow):
-                async with tenant_uow(execution_context.workspace_uuid) as uow:
-                    await delete(uow.execute)
-            else:
-                await delete(self.ap.persistence_mgr.execute_async)
-
             self._known_desired_states.pop(binding.installation_uuid, None)
             workspace_installations = self._workspace_installations.get(binding.workspace_uuid)
             if workspace_installations is not None:
@@ -3375,7 +3380,7 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         }
 
     async def activate_permission_installation(self, context, setting) -> None:
-        if getattr(setting, 'tombstoned_at', None):
+        if getattr(setting, 'tombstoned_at', None) or persistence_plugin.is_retired_parser(setting):
             return
         execution = await self.require_workspace_context(context)
         if (
@@ -3875,13 +3880,22 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
             bindings if len(bindings) > 1 and getattr(runtime_handler, 'supports_event_batch', False) is True else None
         )
         batch_args = {'installation_bindings': batch} if batch is not None else {}
+        media = (
+            DashboardMedia(self.ap, _execution_context)
+            if query is not None and hasattr(event, 'message_chain')
+            else None
+        )
         for binding in bindings:
             event_payload = event_ctx.model_dump(serialize_as_any=False)
-            cleared = _shed_oversized_inline_media(event_payload)
+            views = media.event_views(event_ctx.event, event_payload['event']) if media else ()
+            deferred = {id(node): upload for entries in views for _, _, node, upload in entries}
+            cleared = _shed_oversized_inline_media(event_payload, _EVENT_INLINE_MEDIA_BUDGET_BYTES, deferred=deferred)
+            if media:
+                originals = await media.materialize(views, deferred)
             if cleared:
                 self.ap.logger.warning(
                     f'Event {event_ctx.event_name} carried more inline media than one Runtime message allows; '
-                    f'cleared {len(cleared)} inline payload(s) before dispatch to plugins'
+                    f'cleared {sum(map(len, cleared.values()))} inline payload(s) before dispatch to plugins'
                 )
             if query is not None:
                 # Opt in to ``origin_query_uuid`` on plugin actions issued while
@@ -3897,6 +3911,8 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
             if cleared:
                 _restore_inline_media(result['event_context'], cleared)
             event_ctx = context.EventContext.model_validate(result['event_context'])
+            if media is not None:
+                media.restore(event_ctx.event, result['event_context']['event'], originals)
             emitted_plugins.extend(result.get('emitted_plugins', []))
             response_sources.extend(result.get('response_sources', []))
             if batch is not None or event_ctx.is_prevented_postorder():

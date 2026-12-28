@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import codecs
 import re
 from typing import Any, Callable
@@ -86,8 +85,3 @@ def find_page(position: int, page_positions: list[tuple[int, int]]) -> int | Non
         else:
             break
     return result
-
-
-async def run_sync(sync_func: Callable, *args: Any, **kwargs: Any) -> Any:
-    """Run a synchronous function in a thread to avoid blocking the event loop."""
-    return await asyncio.to_thread(sync_func, *args, **kwargs)

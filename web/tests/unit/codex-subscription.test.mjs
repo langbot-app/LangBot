@@ -25,7 +25,7 @@ test('all locale catalogs cover Codex states and preserve the expiry placeholder
   const files = fs
     .readdirSync(directory)
     .filter((file) => /^[a-z]{2}-[A-Za-z]+\.ts$/.test(file));
-  assert.equal(files.length, 9);
+  assert.equal(files.length, 10);
   let expected;
   for (const file of files) {
     const exports = loadCatalog(new URL(file, directory));

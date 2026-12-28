@@ -59,6 +59,7 @@ const LOCALES: { code: string; label: string }[] = [
   { code: 'vi_VN', label: 'Tiếng Việt' },
   { code: 'es_ES', label: 'Español' },
   { code: 'pt_BR', label: 'Português (Brasil)' },
+  { code: 'ko_KR', label: '한국어' },
 ];
 
 /** Extract a readable message from the backend's ``{code, msg}`` error shape. */

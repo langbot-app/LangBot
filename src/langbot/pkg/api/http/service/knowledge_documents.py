@@ -183,21 +183,25 @@ class KnowledgeDocumentService:
             raise DocumentUnavailable('Only fully ingested documents can be edited')
         return file
 
-    async def _editable_file(self, runtime, execution, kb_id, file_id):
+    async def _editable_file(self, context, runtime, execution, kb_id, file_id):
         file = await self._document_file(execution.workspace_uuid, kb_id, file_id)
         if file.document_version:
             return file
         if not file.artifact_id:
             raise DocumentUnavailable('This file has no retained source for editing')
         try:
-            markdown = await runtime.parse_original_markdown(execution, file)
+            markdown, images = await runtime.parse_original_markdown(execution, file, context)
         except (ValueError, FileNotFoundError) as exc:
             raise DocumentUnavailable('This file has no complete editable text') from exc
         if not isinstance(markdown, str):
             raise DocumentUnavailable('This file has no complete editable text')
         # A concurrent reader may have parsed the same historical upload. Keep the winning snapshot.
         async with self.ap.persistence_mgr.tenant_write_uow(execution.workspace_uuid, operation='knowledge'):
-            await record_initial_markdown(self.ap, execution, kb_id, file_id, markdown, created_at=file.created_at)
+            recorded = await record_initial_markdown(
+                self.ap, execution, kb_id, file_id, markdown, created_at=file.created_at
+            )
+            if recorded and images:
+                await document_images.bind_images(self.ap, context, file_id, images)
         return await self._document_file(execution.workspace_uuid, kb_id, file_id)
 
     async def _snapshot(self, execution, file, version):
@@ -227,13 +231,13 @@ class KnowledgeDocumentService:
         self, context: RequestContext, kb_uuid: str, file_id: str, offset: int | None = None
     ) -> dict:
         runtime, execution = await self._document_runtime(context, kb_uuid, Permission.RESOURCE_VIEW)
-        file = await self._editable_file(runtime, execution, kb_uuid, file_id)
+        file = await self._editable_file(context, runtime, execution, kb_uuid, file_id)
         document = await self._snapshot(execution, file, file.document_version)
         return {'file_id': file_id, **self._page(document, offset)}
 
     async def list_document_versions(self, context: RequestContext, kb_uuid: str, file_id: str) -> dict:
         runtime, execution = await self._document_runtime(context, kb_uuid, Permission.RESOURCE_VIEW)
-        await self._editable_file(runtime, execution, kb_uuid, file_id)
+        await self._editable_file(context, runtime, execution, kb_uuid, file_id)
         rows = await self.ap.persistence_mgr.execute_async(
             sa.select(KnowledgeFileVersion.version, KnowledgeFileVersion.created_at)
             .where(*_version_scope(context.workspace_uuid, kb_uuid, file_id))
@@ -245,7 +249,7 @@ class KnowledgeDocumentService:
         self, context: RequestContext, kb_uuid: str, file_id: str, version: int, offset: int | None = None
     ) -> dict:
         runtime, execution = await self._document_runtime(context, kb_uuid, Permission.RESOURCE_VIEW)
-        file = await self._editable_file(runtime, execution, kb_uuid, file_id)
+        file = await self._editable_file(context, runtime, execution, kb_uuid, file_id)
         return self._page(await self._snapshot(execution, file, version), offset)
 
     @_observe_document_write('create')
@@ -276,7 +280,7 @@ class KnowledgeDocumentService:
         self, context: RequestContext, kb_uuid: str, file_id: str, expected_version: int, markdown: str
     ) -> dict:
         runtime, execution = await self._document_runtime(context, kb_uuid, Permission.RESOURCE_MANAGE)
-        file = await self._editable_file(runtime, execution, kb_uuid, file_id)
+        file = await self._editable_file(context, runtime, execution, kb_uuid, file_id)
         return await self._change_revision(context, runtime, execution, file, expected_version, markdown)
 
     @_observe_document_write('edit')
@@ -287,7 +291,7 @@ class KnowledgeDocumentService:
         runtime, execution = await self._document_runtime(context, kb_uuid, Permission.RESOURCE_MANAGE)
         if not old_text.strip() or old_text == new_text:
             raise ValueError('Provide a non-blank original passage and a different replacement')
-        file = await self._editable_file(runtime, execution, kb_uuid, file_id)
+        file = await self._editable_file(context, runtime, execution, kb_uuid, file_id)
         if expected_version != file.document_version:
             raise DocumentConflict('The document changed. Reload the latest version before editing.')
         current = await self._snapshot(execution, file, expected_version)
@@ -305,7 +309,7 @@ class KnowledgeDocumentService:
         self, context: RequestContext, kb_uuid: str, file_id: str, version: int, expected_version: int
     ) -> dict:
         runtime, execution = await self._document_runtime(context, kb_uuid, Permission.RESOURCE_MANAGE)
-        file = await self._editable_file(runtime, execution, kb_uuid, file_id)
+        file = await self._editable_file(context, runtime, execution, kb_uuid, file_id)
         target = await self._snapshot(execution, file, version)
         return await self._change_revision(context, runtime, execution, file, expected_version, target['markdown'])
 

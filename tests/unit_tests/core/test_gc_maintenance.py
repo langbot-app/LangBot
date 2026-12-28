@@ -250,3 +250,33 @@ def test_invalid_intervals_are_rejected(value):
         GarbageCollectionMaintainer(freeze_after_seconds=value)
     with pytest.raises(ValueError):
         GarbageCollectionMaintainer(collect_interval_seconds=value)
+
+
+@pytest.mark.asyncio
+async def test_gen0_threshold_applies_while_running_and_is_restored():
+    original = gc.get_threshold()
+    maintainer = GarbageCollectionMaintainer(gen0_threshold='10000', collect_interval_seconds=0)
+    try:
+        maintainer.start()
+        maintainer.start()
+        assert gc.get_threshold() == (10000, *original[1:])
+        assert maintainer.snapshot()['thresholds'][0] == 10000
+    finally:
+        await maintainer.stop()
+    assert gc.get_threshold() == original
+
+
+@pytest.mark.asyncio
+async def test_default_keeps_the_interpreter_threshold():
+    original = gc.get_threshold()
+    maintainer = GarbageCollectionMaintainer(collect_interval_seconds=0)
+    maintainer.start()
+    try:
+        assert gc.get_threshold() == original
+    finally:
+        await maintainer.stop()
+
+
+def test_negative_gen0_threshold_is_rejected():
+    with pytest.raises(ValueError, match='gen0_threshold'):
+        GarbageCollectionMaintainer(gen0_threshold=-1)

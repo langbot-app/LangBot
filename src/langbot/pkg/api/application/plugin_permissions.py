@@ -9,7 +9,7 @@ import sqlalchemy
 from langbot_plugin.api.entities.permissions import PluginPermissions, delegated_tool_sources
 
 from ...entity.persistence.plugin import PluginSetting
-from ...persistence.pending_reads import UNGROUPED, read_pending, workspace_lookup
+from ...persistence.repositories.plugin_settings import installation_row
 from ...utils import constants
 from ..authz import Permission, has_permission, require_permission
 from ..context import PrincipalContext, PrincipalType, RequestContext, WorkspaceContext
@@ -53,11 +53,24 @@ async def warn_compatibility(ap, workspace_uuid: str, plugin_id: str) -> None:
     )
 
 
+def _parse_declaration(value) -> PluginPermissions:
+    """Standalone Core can still be paired with the last SDK that accepted Parser grants."""
+    parsed = PluginPermissions.model_validate(value)
+    return parsed.model_copy(
+        update={
+            'capabilities': [cap for cap in parsed.capabilities if cap != 'knowledge.parser'],
+            'workspace_operations': [
+                op for op in parsed.workspace_operations if op not in ('knowledge.parser.list', 'knowledge.parser.*')
+            ],
+        }
+    )
+
+
 def read_declaration(manifest: dict) -> dict | None:
     spec = manifest.get('spec', {})
     if 'permissions' not in spec:
         return None
-    return PluginPermissions.model_validate(spec['permissions']).model_dump(exclude_none=True)
+    return _parse_declaration(spec['permissions']).model_dump(exclude_none=True)
 
 
 def _catalog_only(declaration: dict | None) -> bool:
@@ -75,7 +88,7 @@ def _plugin_operation(operation: Operation, *, public_only: bool) -> bool:
 def expand_declaration(ap, declaration: dict | None) -> dict:
     if declaration is None:
         return {'workspace_operations': [], 'capabilities': sorted(COMPATIBILITY_DEFAULT_GRANTS)}
-    parsed = PluginPermissions.model_validate(declaration)
+    parsed = _parse_declaration(declaration)
     app_api = getattr(ap, 'application_api', None)
     if app_api is None:
         from .api import ApplicationAPI
@@ -141,13 +154,6 @@ async def workspace_operation_grants(ap, context) -> dict[str, list[str]]:
     return grants
 
 
-_INSTALLATION_FLAGS = workspace_lookup(
-    sqlalchemy.select(PluginSetting.installation_uuid, PluginSetting.enabled),
-    PluginSetting.workspace_uuid,
-    PluginSetting.installation_uuid,
-)
-
-
 async def load_schedule_installation(ap, workspace_uuid: str, installation_uuid: str) -> tuple[PluginSetting, dict]:
     """Resolve current creator grants and only mutually opted-in tool sources."""
     try:
@@ -180,19 +186,7 @@ async def load_schedule_installation(ap, workspace_uuid: str, installation_uuid:
 
 async def load_installation(ap, workspace_uuid: str, installation_uuid: str, *, enabled_only: bool = False):
     """Read current installation state. Only the enabled field is available in the narrow projection."""
-    if enabled_only:
-        flag = await read_pending(ap.persistence_mgr, workspace_uuid, _INSTALLATION_FLAGS, installation_uuid)
-        if flag is not UNGROUPED:
-            if flag is None:
-                fail('not_found', 'Plugin installation not found')
-            return flag
-    result = await ap.persistence_mgr.execute_async(
-        sqlalchemy.select(PluginSetting.enabled if enabled_only else PluginSetting).where(
-            PluginSetting.workspace_uuid == workspace_uuid,
-            PluginSetting.installation_uuid == installation_uuid,
-        )
-    )
-    row = result.first()
+    row = await installation_row(ap.persistence_mgr, workspace_uuid, installation_uuid, enabled_only=enabled_only)
     if row is None:
         fail('not_found', 'Plugin installation not found')
     if isinstance(row[0], PluginSetting):
@@ -208,7 +202,10 @@ async def installation_context(ap, binding, *, run_id: str | None = None) -> Req
         fail('permission_denied', 'Plugin installation is not enabled')
     if setting.runtime_revision != binding.runtime_revision or setting.artifact_digest != binding.artifact_digest:
         fail('permission_denied', 'Plugin installation binding is stale')
-    grants = effective_grants(ap, setting)
+    return installation_request(ap, binding, binding.installation_uuid, effective_grants(ap, setting), run_id=run_id)
+
+
+def installation_request(ap, binding, installation_uuid, grants, *, run_id=None):
     permissions = {ap.application_api._operations[name].permission for name in grants['workspace_operations']}
     for capability in grants['capabilities']:
         permissions.update(CAPABILITY_PERMISSIONS[capability])
@@ -219,7 +216,7 @@ async def installation_context(ap, binding, *, run_id: str | None = None) -> Req
         auth_type='plugin',
         principal=PrincipalContext(
             principal_type=PrincipalType.PLUGIN,
-            installation_uuid=binding.installation_uuid,
+            installation_uuid=installation_uuid,
             run_id=run_id,
         ),
         workspace=WorkspaceContext(binding.workspace_uuid, None, None, frozenset(permissions)),

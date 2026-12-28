@@ -2374,3 +2374,26 @@ async def test_handle_webhook_request_routes_to_declared_component():
     assert await manager.handle_webhook_request("tester", "absent", "orders", {}) == {
         "error": "plugin_not_found"
     }
+
+
+@pytest.mark.asyncio
+async def test_legacy_startup_skips_only_retired_parser(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    root = tmp_path / "data" / "plugins"
+    root.mkdir(parents=True)
+    retired = _write_installed_plugin(
+        root, author="langbot-team", name="GeneralParsers"
+    )
+    peer = _write_installed_plugin(root, name="GeneralParsers")
+    manager = PluginManager(_bound_runtime_context())
+    install = AsyncMock(return_value=(0, ""))
+    monkeypatch.setattr(
+        manager_module.pkgmgr_helper, "install_requirements_isolated", install
+    )
+    launched = []
+    monkeypatch.setattr(manager, "start_plugin_supervisor", launched.append)
+    await manager.ensure_all_plugins_dependencies_installed()
+    await manager.launch_all_plugins()
+    install.assert_awaited_once_with(launched[0])
+    assert [os.path.basename(path) for path in launched] == [peer.name]
+    assert (retired / "manifest.yaml").is_file()

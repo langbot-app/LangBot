@@ -30,6 +30,7 @@ export const extractI18nObject = (i18nObject: I18nObject): string => {
   if (language === 'es_ES' && i18nObject.es_ES) return i18nObject.es_ES;
   if (language === 'ru_RU' && i18nObject.ru_RU) return i18nObject.ru_RU;
   if (language === 'pt_BR' && i18nObject.pt_BR) return i18nObject.pt_BR;
+  if (language === 'ko_KR' && i18nObject.ko_KR) return i18nObject.ko_KR;
   // Same-script Chinese first, then English, then any language at all, so a
   // label written in a single language (e.g. community content) never renders
   // empty.
@@ -70,6 +71,8 @@ export const getAPILanguageCode = (): string => {
   if (language === 'ru-RU') return 'ru_RU';
   // pt-BR -> pt_BR
   if (language === 'pt-BR') return 'pt_BR';
+  // ko-KR -> ko_KR
+  if (language === 'ko-KR') return 'ko_KR';
   // 默认返回 en
   return 'en';
 };

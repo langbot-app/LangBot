@@ -22,7 +22,7 @@ from ...entity.persistence.schedule import (
     ScheduledWorkspaceCounter,
 )
 from ..datetime_utils import as_naive_utc
-from ..dialect import upsert_insert
+from ..dialect import reserve_write_lock, upsert_insert
 from ..tenant_uow import TenantUnitOfWork
 
 
@@ -144,7 +144,12 @@ class SchedulerRepository:
         await uow.execute(statement)
 
     async def create_task(
-        self, workspace_uuid: str, values: typing.Mapping[str, typing.Any] | None = None, **kwargs: typing.Any
+        self,
+        workspace_uuid: str,
+        values: typing.Mapping[str, typing.Any] | None = None,
+        *,
+        before_commit=None,
+        **kwargs: typing.Any,
     ) -> ScheduledTask:
         data = _as_dict(values)
         data.update(kwargs)
@@ -170,6 +175,8 @@ class SchedulerRepository:
             task = ScheduledTask(**data)
             uow.session.add(task)
             await uow.flush()
+            if before_commit:
+                await before_commit(uow, task)
             await self._sync_dispatch(uow, task)
         await self._notify(task)
         return task
@@ -207,11 +214,30 @@ class SchedulerRepository:
                 statement = statement.where(ScheduledTask.status != 'archived')
             return list((await uow.execute(statement.order_by(ScheduledTask.updated_at.desc()))).scalars())
 
+    async def _locked_task(self, uow, workspace_uuid, task_uuid, expected_version=None):
+        # SQLite ignores FOR UPDATE. Reserve its writer without changing the task or its revision.
+        await reserve_write_lock(
+            uow, self.engine, ScheduledTask, ScheduledTask.workspace_uuid == workspace_uuid, sa.false()
+        )
+        task = (
+            await uow.execute(
+                sa.select(ScheduledTask)
+                .where(ScheduledTask.workspace_uuid == workspace_uuid, ScheduledTask.uuid == task_uuid)
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if task is not None and expected_version is not None and task.schedule_version != expected_version:
+            raise ValueError('Schedule changed during editing')
+        return task
+
     async def update_task(
         self,
         workspace_uuid: str,
         task_uuid: str,
         values: typing.Mapping[str, typing.Any] | None = None,
+        *,
+        before_commit=None,
+        expected_version=None,
         **kwargs: typing.Any,
     ) -> ScheduledTask | None:
         changes = _as_dict(values)
@@ -219,25 +245,30 @@ class SchedulerRepository:
         changes.pop('workspace_uuid', None)
         self._normalize_values(changes)
         async with self._write_uow(workspace_uuid) as uow:
-            task = (
-                await uow.execute(
-                    sa.select(ScheduledTask)
-                    .where(ScheduledTask.workspace_uuid == workspace_uuid, ScheduledTask.uuid == task_uuid)
-                    .with_for_update()
-                )
-            ).scalar_one_or_none()
+            task = await self._locked_task(uow, workspace_uuid, task_uuid, expected_version)
             if task is None:
                 return None
-            for key, value in changes.items():
-                if key in {'uuid', 'created_at'}:
-                    continue
-                setattr(task, key, value)
-            task.schedule_version += 1
-            task.updated_at = _now()
-            await uow.flush()
-            await self._sync_dispatch(uow, task)
+            # Only reconciliation can re-project a removed workflow start node.
+            if (
+                task.status == 'archived'
+                and changes.get('status') != 'archived'
+                and not (task.owner_type == 'workflow' and 'source_revision' in changes)
+            ):
+                raise ValueError('archived schedules cannot be modified')
+            await self._apply_update(uow, task, changes, before_commit)
         await self._notify(task)
         return task
+
+    async def _apply_update(self, uow, task, changes, before_commit):
+        for key, value in changes.items():
+            if key not in {'uuid', 'created_at'}:
+                setattr(task, key, value)
+        task.schedule_version += 1
+        task.updated_at = _now()
+        if before_commit:
+            await before_commit(uow, task)
+        await uow.flush()
+        await self._sync_dispatch(uow, task)
 
     async def pause_task(self, workspace_uuid: str, task_uuid: str) -> ScheduledTask | None:
         return await self.update_task(workspace_uuid, task_uuid, manual_paused=True, status='paused', next_run_at=None)
@@ -249,6 +280,7 @@ class SchedulerRepository:
         *,
         next_run_at: datetime.datetime | None = None,
         run_at: datetime.datetime | None | object = _UNSET,
+        expected_version: int | None = None,
     ) -> ScheduledTask | None:
         values: dict[str, typing.Any] = {
             'manual_paused': False,
@@ -260,61 +292,59 @@ class SchedulerRepository:
         }
         if run_at is not _UNSET:
             values['run_at'] = run_at
-        return await self.update_task(workspace_uuid, task_uuid, values)
+        return await self.update_task(workspace_uuid, task_uuid, values, expected_version=expected_version)
+
+    @staticmethod
+    def _archive(reason):
+        return dict(status='archived', enabled=False, next_run_at=None, archive_reason=reason, archived_at=_now())
 
     async def archive_task(
-        self, workspace_uuid: str, task_uuid: str, *, reason: str = 'user_archived'
+        self, workspace_uuid: str, task_uuid: str, *, reason: str = 'user_archived', before_commit=None
     ) -> ScheduledTask | None:
-        return await self.update_task(
-            workspace_uuid,
-            task_uuid,
-            status='archived',
-            enabled=False,
-            next_run_at=None,
-            archive_reason=reason,
-            archived_at=_now(),
-        )
+        return await self.update_task(workspace_uuid, task_uuid, self._archive(reason), before_commit=before_commit)
 
-    async def archive_plugin_tasks(self, workspace_uuid: str, installation_uuid: str) -> int:
-        """Archive active tasks owned by an uninstalled plugin installation."""
-        async with self._write_uow(workspace_uuid) as uow:
-            result = await uow.execute(
-                sa.select(ScheduledTask)
-                .where(
-                    ScheduledTask.workspace_uuid == workspace_uuid,
-                    ScheduledTask.owner_type == 'plugin',
-                    ScheduledTask.owner_ref == installation_uuid,
-                    ScheduledTask.status != 'archived',
-                )
-                .with_for_update()
+    async def archive_plugin_tasks(
+        self,
+        uow: TenantUnitOfWork,
+        workspace_uuid: str,
+        installation_uuid: str,
+        *,
+        creator: str,
+        dependent,
+        before_commit,
+    ) -> typing.Callable[[], typing.Awaitable[None]] | None:
+        """Retire installation-owned tasks and dependent user tasks atomically."""
+        result = await uow.execute(
+            sa.select(ScheduledTask)
+            .where(
+                ScheduledTask.workspace_uuid == workspace_uuid,
+                sa.or_(
+                    sa.and_(ScheduledTask.owner_type == 'plugin', ScheduledTask.owner_ref == installation_uuid),
+                    sa.and_(ScheduledTask.owner_type == 'user', ScheduledTask.created_by == creator),
+                ),
+                ScheduledTask.status != 'archived',
             )
-            rows = list(result.scalars())
-            now = _now()
-            for task in rows:
-                task.status = 'archived'
-                task.archive_reason = 'plugin_uninstalled'
-                task.enabled = False
-                task.next_run_at = None
-                task.archived_at = now
-                task.updated_at = now
-                task.schedule_version += 1
-                await self._sync_dispatch(uow, task)
-            await uow.flush()
+            .order_by(ScheduledTask.uuid)
+            .with_for_update()
+        )
+        rows = [task for task in result.scalars() if task.owner_type == 'plugin' or dependent(task)]
+        changes = self._archive('plugin_uninstalled')
         for task in rows:
-            await self._notify(task)
-        return len(rows)
+            await self._apply_update(uow, task, changes, before_commit)
 
-    async def delete_task(self, workspace_uuid: str, task_uuid: str) -> bool:
+        async def notify():
+            for task in rows:
+                await self._notify(task)
+
+        return notify if rows else None
+
+    async def delete_task(self, workspace_uuid: str, task_uuid: str, *, before_commit=None) -> bool:
         async with self._write_uow(workspace_uuid) as uow:
-            task = (
-                await uow.execute(
-                    sa.select(ScheduledTask)
-                    .where(ScheduledTask.workspace_uuid == workspace_uuid, ScheduledTask.uuid == task_uuid)
-                    .with_for_update()
-                )
-            ).scalar_one_or_none()
+            task = await self._locked_task(uow, workspace_uuid, task_uuid)
             if task is None:
                 return False
+            if before_commit:
+                await before_commit(uow, task)
             await uow.execute(
                 sa.delete(ScheduledTaskDispatchIndex).where(
                     ScheduledTaskDispatchIndex.workspace_uuid == workspace_uuid,
@@ -493,7 +523,6 @@ class SchedulerRepository:
         # A misfire is a consumed occurrence because its grace window expired.
         if status != 'skipped' and task.remaining_runs is not None:
             task.remaining_runs = max(task.remaining_runs - 1, 0)
-        task.schedule_version += 1
         task.updated_at = now
         task.last_run_at = due
         task.last_run_status = status
@@ -521,9 +550,11 @@ class SchedulerRepository:
         occurrence_key = occurrence_key or f'sched:{due_utc.isoformat()}'
         lease = await self._lease(workspace_uuid, execution_owner_id)
         async with self._write_uow(workspace_uuid) as uow:
+            # The version change is the claim. SQLite takes its writer lock on this
+            # statement, and a concurrent PostgreSQL claimant must still match the version.
             task = (
                 await uow.execute(
-                    sa.select(ScheduledTask)
+                    sa.update(ScheduledTask)
                     .where(
                         ScheduledTask.workspace_uuid == workspace_uuid,
                         ScheduledTask.uuid == task_uuid,
@@ -532,22 +563,17 @@ class SchedulerRepository:
                         ScheduledTask.manual_paused.is_(False),
                         ScheduledTask.schedule_version == schedule_version,
                         ScheduledTask.next_run_at == due_utc,
+                        ~sa.exists().where(
+                            ScheduledTaskRun.workspace_uuid == workspace_uuid,
+                            ScheduledTaskRun.task_uuid == task_uuid,
+                            ScheduledTaskRun.occurrence_key == occurrence_key,
+                        ),
                     )
-                    .with_for_update()
+                    .values(schedule_version=ScheduledTask.schedule_version + 1, updated_at=ScheduledTask.updated_at)
+                    .returning(ScheduledTask)
                 )
             ).scalar_one_or_none()
             if task is None:
-                return None
-            existing_run = (
-                await uow.execute(
-                    sa.select(ScheduledTaskRun).where(
-                        ScheduledTaskRun.workspace_uuid == workspace_uuid,
-                        ScheduledTaskRun.task_uuid == task_uuid,
-                        ScheduledTaskRun.occurrence_key == occurrence_key,
-                    )
-                )
-            ).scalar_one_or_none()
-            if existing_run is not None:
                 return None
             if (
                 task.misfire_policy == 'skip'
@@ -637,7 +663,6 @@ class SchedulerRepository:
             self._finish_task_if_exhausted(task, next_due)
             if task.remaining_runs is not None:
                 task.remaining_runs = max(task.remaining_runs - 1, 0)
-            task.schedule_version += 1
             task.updated_at = now
             task.last_run_at = due_utc
             task.last_run_status = 'running'
@@ -649,6 +674,28 @@ class SchedulerRepository:
         return run
 
     claim = claim_due
+
+    @staticmethod
+    async def bind_agent_run(attempt, session, run) -> None:
+        """Claim one live attempt in the same transaction that creates the agent ledger."""
+        linked = await session.scalar(
+            sa.update(ScheduledTaskRun)
+            .where(
+                ScheduledTaskRun.uuid == attempt.run_uuid,
+                ScheduledTaskRun.workspace_uuid == attempt.workspace_uuid,
+                ScheduledTaskRun.workspace_uuid == run.workspace_id,
+                ScheduledTaskRun.task_uuid == attempt.task_uuid,
+                ScheduledTaskRun.attempt == attempt.attempt,
+                ScheduledTaskRun.status == 'running',
+                ScheduledTaskRun.execution_owner_id == run.execution_owner_id,
+                ScheduledTaskRun.execution_lease_expires_at > _now(),
+                ScheduledTaskRun.agent_run_id.is_(None),
+            )
+            .values(agent_run_id=run.run_id)
+            .returning(ScheduledTaskRun.uuid)
+        )
+        if linked is None:
+            raise RuntimeError('Scheduled attempt is no longer available')
 
     async def complete_run(
         self,
@@ -677,23 +724,29 @@ class SchedulerRepository:
             ).scalar_one_or_none()
             if run is None:
                 return None
-            was_running = run.status == 'running'
-            setattr(run, '_completion_applied', was_running)
-            if not was_running:
+            # A rejected second claimant cannot finish the winning attempt or trigger retries.
+            # Only a scheduler timeout or shutdown can close a linked run without its ID.
+            applied = run.status == 'running' and (
+                run.agent_run_id is None
+                or run.agent_run_id == agent_run_id
+                or (agent_run_id is None and error_bucket == 'delivery_unknown')
+            )
+            setattr(run, '_completion_applied', applied)
+            if not applied:
                 return run
             run.status = status
             run.error_bucket = error_bucket
             run.status_reason = status_reason
             run.result_summary = result_summary
-            if agent_run_id is not None:
+            # Legacy and conversation executors only report their run ID at completion.
+            if run.agent_run_id is None:
                 run.agent_run_id = agent_run_id
             run.error_code = error_code
             run.error_message = error_message
             run.finished_at = finished_at
-            if was_running:
-                counter = await self._counter(uow, workspace_uuid)
-                counter.running_count = max(counter.running_count - 1, 0)
-                counter.updated_at = finished_at
+            counter = await self._counter(uow, workspace_uuid)
+            counter.running_count = max(counter.running_count - 1, 0)
+            counter.updated_at = finished_at
             task = (
                 await uow.execute(
                     sa.select(ScheduledTask)
@@ -787,13 +840,7 @@ class SchedulerRepository:
             ).scalar_one_or_none()
             if pending is None:
                 return None
-            task = (
-                await uow.execute(
-                    sa.select(ScheduledTask)
-                    .where(ScheduledTask.workspace_uuid == workspace_uuid, ScheduledTask.uuid == pending)
-                    .with_for_update()
-                )
-            ).scalar_one_or_none()
+            task = await self._locked_task(uow, workspace_uuid, pending)
             # A finished once/bounded task is disabled as ``completed`` but its
             # last occurrence may still retry; a user stop must not.
             stopped = task is None or task.manual_paused or task.status in {'archived', 'paused'}
@@ -837,20 +884,19 @@ class SchedulerRepository:
             return run
 
     async def trigger_task(
-        self, workspace_uuid: str, task_uuid: str, *, occurrence_key: str | None = None
+        self,
+        workspace_uuid: str,
+        task_uuid: str,
+        *,
+        occurrence_key: str | None = None,
+        expected_version: int | None = None,
     ) -> ScheduledTaskRun | None:
         """Create a manually-triggered run using the same CAS safeguards."""
         occurrence_key = occurrence_key or f'manual:{uuid.uuid4()}'
         now = _now()
         lease = await self._lease(workspace_uuid)
         async with self._write_uow(workspace_uuid) as uow:
-            task = (
-                await uow.execute(
-                    sa.select(ScheduledTask)
-                    .where(ScheduledTask.workspace_uuid == workspace_uuid, ScheduledTask.uuid == task_uuid)
-                    .with_for_update()
-                )
-            ).scalar_one_or_none()
+            task = await self._locked_task(uow, workspace_uuid, task_uuid, expected_version)
             if task is None or task.status == 'archived' or not task.enabled:
                 return None
             existing = (
@@ -862,9 +908,12 @@ class SchedulerRepository:
                 )
             ).scalar_one_or_none()
             if existing is not None:
+                # A running receipt belongs to the original dispatcher even before ledger creation.
+                existing._replayed = True
                 return existing
             counter = await self._counter(uow, workspace_uuid)
             if counter.running_count >= 5:
+                task.schedule_version += 1
                 skipped = await self._insert_skipped(
                     uow,
                     task,

@@ -1600,3 +1600,55 @@ async def test_non_admin_release_claim_cannot_finalize_run(session_registry, db_
     assert released.code != 0
     assert 'use run_finalize' in released.message
     assert await ledger_snapshot() == before
+
+
+@pytest.mark.asyncio
+async def test_handoff_only_allows_live_self_status_even_for_runner_admin(session_registry, db_engine):
+    private = 'eba_private'
+    store = RunLedgerStore(db_engine)
+    target = dict(
+        run_id=private,
+        workspace_id='workspace-test',
+        runner_id='plugin:test/runner/default',
+        agent_id='agent',
+        binding_id='eba:agent',
+        event_id=private,
+    )
+    await store.accept_handoff(
+        **target,
+        payload={'owner': ['account', 'owner'], 'fingerprint': 'request'},
+        deadline_at=datetime.datetime.now(datetime.timezone.utc).timestamp() + 60,
+        hold=AsyncMock(),
+    )
+    claim = await store.claim_handoff(workspace_id='workspace-test')
+    await store.create_run(
+        **target,
+        handoff_token=claim['claim_token'],
+        authorization={'plugin_identity': 'test/runner', 'available_apis': {'run_get': True}},
+    )
+    await _create_run(db_engine, run_id='pvt_direct')
+    await _create_run(db_engine, run_id='ebaXordinary')
+    actions = _handler(
+        db_engine,
+        admin_plugins=[{'identity': 'test/runner', 'permissions': ['runner:admin']}],
+    ).actions
+    caller = {'caller_plugin_identity': 'test/runner'}
+    page = await actions[PluginToRuntimeAction.RUN_LIST.value](caller)
+    assert page.code == 0
+    assert page.data['total_count'] == 1
+    assert [item['run_id'] for item in page.data['items']] == ['ebaXordinary']
+    for target_id in (private, 'pvt_direct'):
+        details = {'target_run_id': target_id, **caller}
+        for action in ('run_get', 'run_events_page', 'run_cancel', 'run_finalize', 'run_retry', 'run_resume'):
+            denied = await actions[action](
+                dict(details, status='completed') if action == 'run_finalize' else details.copy()
+            )
+            assert denied.code != 0 and 'not found' in denied.message, action
+    current = {'run_id': private, **caller}
+    assert (await actions['run_get'](current)).code != 0
+    await _register_session(session_registry, run_id=private, available_apis={'run_get': True})
+    result = await actions['run_get'](current)
+    assert result.code == 0
+    assert result.data == {'run_id': private, 'status': 'running', 'cancel_requested_at': None}
+    assert AgentRun.model_validate(result.data).run_id == private
+    assert (await actions['run_events_page'](current)).code != 0

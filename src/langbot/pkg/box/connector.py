@@ -46,7 +46,14 @@ _HEARTBEAT_FAILURE_THRESHOLD = 3
 # Top-level keys under ``box`` that are LangBot-internal or deprecated and
 # should not be forwarded to the Box runtime.
 _INTERNAL_BOX_CONFIG_KEYS = frozenset(
-    {'runtime', 'local_mounts', 'workspace_mode', 'file_transfer_mode', 'agent_workspaces'}
+    {
+        'runtime',
+        'local_mounts',
+        'workspace_mode',
+        'file_transfer_mode',
+        'agent_workspaces',
+        'allow_workspace_capacity_expansion',
+    }
 )
 _DEPRECATED_LOCAL_CONFIG_KEYS = frozenset({'host_root', 'default_workspace', 'allowed_mount_roots', 'skills_root'})
 

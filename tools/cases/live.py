@@ -243,9 +243,7 @@ def live_profile(
         'version': 1,
         'coverage_suite': 'live',
         'database_backend': 'sqlite',
-        'smoke': {
-            'required_plugins': ['langbot-team/LocalAgent', 'langbot-team/LangRAG']
-        },
+        'smoke': {'required_plugins': ['langbot-team/LocalAgent', 'langbot-team/LangRAG']},
         'live': live_meta,
         'cases': cases,
     }

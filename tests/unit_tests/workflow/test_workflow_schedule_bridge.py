@@ -300,16 +300,37 @@ async def test_schedules_run_inside_a_tenant_scope_on_cloud(tmp_path):
     import sqlalchemy as sa
     from sqlalchemy.ext.asyncio import create_async_engine
 
+    from langbot.pkg.entity.persistence.schedule import ScheduledTask, ScheduledTaskRun
+    from langbot.pkg.entity.persistence.user import User
     from langbot.pkg.entity.persistence.workflow import Workflow
+    from langbot.pkg.entity.persistence.workspace import Workspace
     from langbot.pkg.persistence.mgr import PersistenceManager, PersistenceMode
     from langbot.pkg.persistence.repositories.schedule import SchedulerRepository
     from langbot.pkg.schedule.engine import SchedulerEngine
 
     engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path / "cloud.db"}')
     async with engine.begin() as conn:
-        await conn.run_sync(lambda sync: Workflow.__table__.create(sync))
+        for table in (User, Workspace, Workflow, ScheduledTask, ScheduledTaskRun):
+            await conn.run_sync(lambda sync: table.__table__.create(sync))
+        await conn.execute(
+            sa.insert(Workspace).values(uuid='ws-1', instance_uuid='i', name='Workspace', slug='workspace')
+        )
         await conn.execute(
             sa.insert(Workflow).values(uuid='wf-1', workspace_uuid='ws-1', name='A', graph={'nodes': [], 'edges': []})
+        )
+        # Execute a persisted claim, just as a scheduler worker would after claiming a run.
+        await conn.execute(
+            sa.insert(ScheduledTask).values(
+                uuid='task-1', workspace_uuid='ws-1', owner_type='user', name='Schedule',
+                schedule_type='once', action_type='workflow', action_spec_json={'workflow_uuid': 'wf-1'},
+            )
+        )
+        await conn.execute(
+            sa.insert(ScheduledTaskRun).values(
+                uuid='run-1', workspace_uuid='ws-1', task_uuid='task-1',
+                occurrence_key='test:1', trigger_source='schedule',
+                scheduled_for=dt.datetime(2026, 1, 1), status='running',
+            )
         )
     persistence = PersistenceManager(SimpleNamespace(), mode=PersistenceMode.CLOUD_RUNTIME)
     persistence.db = SimpleNamespace(get_engine=lambda: engine)

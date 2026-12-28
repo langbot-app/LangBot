@@ -53,3 +53,18 @@ async def test_legacy_milvus_insert_keeps_passage_text():
     await adapter.add_embeddings('library', ['vector-b'], [[0.0, 1.0]], [metadata])
     (row,) = adapter.client.insert.call_args.kwargs['data']
     assert row['text'] == 'Original passage'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'file_id, expected',
+    [
+        ('file-a', 'file_id == "file-a"'),
+        ('x" or file_id != "', 'file_id == "x\\" or file_id != \\""'),
+        ('back\\slash', 'file_id == "back\\\\slash"'),
+    ],
+)
+async def test_delete_by_file_id_quotes_the_file_id(file_id, expected):
+    adapter = _adapter()
+    await adapter.delete_by_file_id('library', file_id)
+    assert adapter.client.delete.call_args.kwargs == {'collection_name': 'library', 'filter': expected}

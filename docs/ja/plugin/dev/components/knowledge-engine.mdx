@@ -246,7 +246,7 @@ class IngestionContext(pydantic.BaseModel):
     knowledge_base_id: str         # ターゲットのナレッジベースID
     collection_id: str | None      # ベクトルコレクションID（デフォルトはknowledge_base_idにフォールバック）
     creation_settings: dict        # ナレッジベース作成時の設定パラメータ
-    parsed_content: ParseResult | None  # 外部Parserプラグインの事前解析コンテンツ（存在する場合）
+    parsed_content: ParseResult | None  # ホストが事前に解析した内容（Markdown の編集など）
 ```
 
 **FileObject**にはファイルのメタ情報が含まれます:

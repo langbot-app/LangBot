@@ -72,7 +72,7 @@ cloud:
     # that would exceed them is rejected atomically rather than truncated.
     directory:
         # Tune downward from the measured production capacity curve. Core has
-        # an absolute safety ceiling of 10,000 active Workspaces.
+        # an absolute safety ceiling of 20,000 active Workspaces.
         max_active_workspaces: 1000
         # Full snapshots contain current Workspaces only. Archived tombstones
         # are delivered through bounded per-Workspace deltas.
@@ -116,6 +116,7 @@ cloud:
             es_ES: ''
             ru_RU: ''
             pt_BR: ''
+            ko_KR: ''
 proxy:
     http: ''
     https: ''
@@ -159,6 +160,11 @@ system:
         # objects that later become cyclic garbage, so it is off by default.
         freeze_after_seconds: 0
         collect_interval_seconds: 1800
+        # Allocations before a young collection. 0 keeps Python's default (700).
+        # A large, busy instance can raise it (for example 10000) so that request
+        # objects are freed young instead of triggering frequent full collections,
+        # which pause the whole process.
+        gen0_threshold: 0
     task_retention:
         # Keep at most this many completed async task records in memory
         completed_limit: 200
@@ -498,6 +504,9 @@ box:
         # runtimes. To protect an exposed endpoint, set the same strong secret
         # in both LangBot and Box. Keep it out of this config file.
         endpoint: ''  # External Box Runtime base URL, e.g. 'ws://127.0.0.1:5410'. Leave empty for local auto-managed runtime.
+    # Self-hosted: keep the node budget fixed even when a Workspace requests more.
+    # Existing deployments without this key retain the legacy expansion behavior.
+    allow_workspace_capacity_expansion: false
     limits:
         max_sessions: 64
         # max_units defaults to max_sessions when omitted.

@@ -292,6 +292,13 @@ class ChangeSelectionTests(unittest.TestCase):
         ci_tool_lanes = {'workflows', 'core_full', 'compatibility', 'packaging'}
         cases = [
             ('tools/base/observations.py', {'core', 'packaging'}, {'compatibility', 'core_full'}),
+            ('tools/runners/box_dst.py', {'core', 'box'}, {'core_full'}),
+            ('tools/capabilities/box/lifecycle_driver.py', {'core', 'box'}, {'core_full'}),
+            ('tools/cases/box/lifecycle_scenarios.py', {'core', 'box'}, {'core_full'}),
+            ('tools/tests/test_box_dst.py', {'core', 'box'}, {'core_full'}),
+            ('tools/base/deterministic_clock.py', {'core', 'box'}, {'core_full'}),
+            ('tools/base/deterministic_scheduler.py', {'core', 'box'}, {'core_full'}),
+            ('tests/manual/sqlite_write_admission.py', {'core', 'box'}, {'core_full'}),
             ('scripts/probes/cloud_runtime_soak.py', {'core', 'packaging'}, {'compatibility', 'core_full'}),
             ('scripts/probes/unmapped.py', {'core', 'core_full'}, set()),
             (

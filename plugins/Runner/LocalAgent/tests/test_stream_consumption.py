@@ -3,7 +3,7 @@ import time
 from types import SimpleNamespace
 
 import pytest
-from langbot_plugin.api.entities.builtin.provider.message import FunctionCall, MessageChunk, ToolCall
+from langbot_plugin.api.entities.builtin.provider.message import ContentElement, FunctionCall, MessageChunk, ToolCall
 from langbot_plugin.api.entities.builtin.runner.resources import AgentResources, ModelResource
 from langbot_plugin.api.proxies.runner import RunnerAPIProxy
 from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
@@ -93,7 +93,8 @@ async def test_fast_stream_coalesces_without_losing_text_reasoning_or_arguments(
     assert [chunk.msg_sequence for chunk in values] == [1, 2]
     assert [chunk.is_final for chunk in values] == [False, True]
     assert values[-1].content == "字" * 1000
-    assert values[-1].provider_specific_fields["reasoning_content"] == "想" * 1000
+    fields = values[-1].provider_specific_fields
+    assert fields and fields.get("reasoning_content") == "想" * 1000, "streamed snapshot lost accumulated reasoning"
     assert values[-1].tool_calls[0].function.arguments == "a" * 1000
 
 
@@ -129,3 +130,65 @@ async def test_close_after_first_snapshot_closes_underlying_provider():
     await anext(stream)
     await stream.aclose()
     assert closed.is_set()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("primary", ["success", "raises", "ends"])
+@pytest.mark.parametrize("blocks", [False, True])
+async def test_stream_preserves_winning_leading_whitespace_without_committing_early(primary, blocks):
+    calls = []
+
+    def chunk(text):
+        content = [ContentElement.from_text(char) for char in text] if blocks else text
+        return MessageChunk(role="assistant", content=content)
+
+    async def provider(**kwargs):
+        model = kwargs["llm_model_uuid"]
+        calls.append(model)
+        if model == "primary" and primary != "success":
+            yield chunk("\t")
+            if primary == "raises":
+                raise RuntimeError("candidate unavailable")
+            yield MessageChunk(role="assistant", content="", is_final=True)
+            return
+
+        yield chunk("\n")
+        yield MessageChunk(role="assistant", content="")  # transport frame
+        yield chunk("    ")
+        yield chunk("def run():")
+        yield MessageChunk(role="assistant", content="\n        pass", is_final=True)
+        yield {"usage": {"total_tokens": 17}}
+
+    caller = StreamingModelCaller(SimpleNamespace(invoke_llm_stream_events=provider), ["primary", "fallback"], [])
+    snapshots = [chunk async for chunk, _ in caller.stream()]
+    assert calls == (["primary"] if primary == "success" else ["primary", "fallback"])
+    assert caller.get_committed_model_id() == calls[-1]
+    assert snapshots[0].content == "\n    def run():"
+    assert snapshots[-1].content == "\n    def run():\n        pass"
+    assert caller.get_accumulated_content() == snapshots[-1].content
+    assert snapshots[-1].is_final
+    assert caller.get_usage() == {"total_tokens": 17}
+
+
+@pytest.mark.asyncio
+async def test_fallback_does_not_inherit_failed_candidate_usage():
+    async def provider(**kwargs):
+        if kwargs["llm_model_uuid"] == "primary":
+            yield {"usage": {"total_tokens": 19}}
+            raise RuntimeError("no visible response")
+        yield MessageChunk(role="assistant", content="ok", is_final=True)
+
+    caller = StreamingModelCaller(SimpleNamespace(invoke_llm_stream_events=provider), ["primary", "fallback"], [])
+    assert [chunk.content async for chunk, _ in caller.stream()] == ["ok"]
+    assert caller.get_committed_model_id() == "fallback"
+    assert caller.get_usage() is None, "usage leaked across candidates"
+
+
+@pytest.mark.asyncio
+async def test_usage_on_the_first_and_only_visible_frame_is_preserved():
+    async def provider(**kwargs):
+        yield {"chunk": {"role": "assistant", "content": "done", "is_final": True}, "usage": {"total_tokens": 5}}
+
+    caller = StreamingModelCaller(SimpleNamespace(invoke_llm_stream_events=provider), ["model"], [])
+    assert [chunk.content async for chunk, _ in caller.stream()] == ["done"]
+    assert caller.get_usage() == {"total_tokens": 5}

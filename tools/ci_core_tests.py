@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 from pathlib import Path, PurePosixPath
 import runpy
 import shlex
@@ -325,6 +326,42 @@ def changed_paths(base, root=ROOT):
     return sorted(paths)
 
 
+def invariant_plan(paths=None):
+    """Map a complete diff to checks. None selects the whole Daily catalog."""
+    catalog = ROOT / 'tools/contracts'
+    rules = json.loads((catalog / 'business_invariants.json').read_text(encoding='utf-8'))
+    controls = json.loads((catalog / 'mutation_controls.json').read_text(encoding='utf-8'))
+    if not rules or not controls or len({c['id'] for c in controls}) != len(controls):
+        raise ValueError('Empty invariant catalog or missing/duplicate controls')
+    for control in controls:
+        if not re.fullmatch('[A-Z][0-9]{2}', control['id']) or type(control['pr']) is not bool:
+            raise ValueError('Invalid control ID or PR flag')
+        if control['invariant'] not in rules:
+            raise ValueError(f'Unknown invariant for {control["id"]}')
+    shared = (
+        'tools/contracts/business_invariants.json',
+        'tools/contracts/mutation_controls.json',
+        'tools/capabilities/mutation',
+        'tools/runners/mutation',
+        'tools/ci_core_tests.py',
+        'tools/tests/test_mutation',
+        '.github/workflows/test-effectiveness.yml',
+        'tests/conftest.py',
+    )
+    everything = paths is None or any(path.startswith(shared) for path in paths)
+    if not any(c['pr'] for c in controls):
+        raise ValueError('No PR controls configured')
+    affected = {}
+    for key, rule in rules.items():
+        tests = {test.split('::')[0] for test in rule['tests']}
+        linked = [c for c in controls if c['invariant'] == key]
+        tests.update(c['test'].split('::')[0] for c in linked)
+        if everything or any(path in tests or path.startswith(tuple(rule['paths'])) for path in paths):
+            affected[key] = {**rule, 'controls': [c['id'] for c in linked]}
+    selected = [c for c in controls if c['invariant'] in affected and (paths is None or c['pr'])]
+    return affected, selected
+
+
 def suggest(paths):
     """Suggest local checks without running them or changing the CI plan."""
     files = {PurePosixPath(path) for path in paths}
@@ -429,6 +466,88 @@ def suggest(paths):
             'Check revised support documents, automatic retrieval and explicit AgenticRAG tool calls.',
             'tests/e2e/test_knowledge_customer_journey.py',
         )
+    if 'box' in lanes and touches(
+        'src/langbot/pkg/box/', 'sdk/src/langbot_plugin/box/', 'tools/', 'tests/utils/box.py'
+    ):
+        pytest('Replay Box lifecycle interleavings with Core and SDK dependencies.', 'tools/tests/test_box_dst.py')
+    if touches(
+        'src/langbot/pkg/agent/runner/input_',
+        'src/langbot/pkg/agent/runner/dashboard_inputs.py',
+        'src/langbot/pkg/plugin/input_attachment_actions.py',
+        'src/langbot/pkg/platform/adapters/websocket/',
+        'src/langbot/pkg/plugin/dashboard_media.py',
+    ):
+        pytest(
+            'Check shared reads, dashboard admission, cancellation and revocation.',
+            'tests/integration/storage/test_run_input_snapshot.py',
+            'tests/integration/storage/test_dashboard_registered_websocket.py',
+            'tests/integration/storage/test_dashboard_handoff.py',
+            'tests/unit_tests/box/test_shared_input_snapshot.py',
+        )
+    if touches(
+        'src/langbot/pkg/storage/artifact_references.py',
+        'src/langbot/pkg/agent/runner/handoff.py',
+        'src/langbot/pkg/utils/execution_lease.py',
+        'src/langbot/pkg/workspace/service.py',
+        'tests/unit_tests/agent/test_handoff_',
+        'src/langbot/pkg/agent/runner/run_ledger_store.py',
+        'src/langbot/pkg/agent/runner/orchestrator.py',
+        'src/langbot/pkg/agent/runner/run_inputs.py',
+        'src/langbot/pkg/storage/artifacts.py',
+        'src/langbot/pkg/workflow/agents.py',
+        'src/langbot/pkg/api/http/service/agent.py',
+        'tests/integration/storage/test_event_',
+        'tests/integration/storage/test_eba_artifacts.py',
+    ):
+        pytest(
+            'Check durable event admission, lease takeover, file ownership and result recovery.',
+            'tests/unit_tests/agent/test_handoff_ledger.py',
+            'tests/unit_tests/agent/test_handoff_workers.py',
+            'tests/integration/storage/test_event_handoff.py',
+            'tests/integration/storage/test_event_sources.py',
+            'tests/integration/storage/test_eba_artifacts.py',
+        )
+    task_files = touches(
+        'src/langbot/pkg/agent/runner/run_ledger_store.py',
+        'src/langbot/pkg/agent/runner/run_journal.py',
+        'src/langbot/pkg/agent/runner/orchestrator.py',
+        'src/langbot/pkg/persistence/repositories/schedule.py',
+        'src/langbot/pkg/schedule/engine.py',
+        'src/langbot/pkg/schedule/spi.py',
+        'src/langbot/pkg/agent/runner/run_inputs.py',
+        'src/langbot/pkg/agent/schedule_executor.py',
+        'src/langbot/pkg/api/http/service/schedule.py',
+        'src/langbot/pkg/schedule/schemas.py',
+        'src/langbot/pkg/storage/artifacts.py',
+        'tests/integration/storage/test_task_',
+    )
+    if task_files:
+        pytest(
+            'Check task holds, creator revalidation and output ownership.',
+            'tests/integration/storage/test_task_inputs.py',
+            'tests/integration/storage/test_task_lifecycle.py',
+            'tests/integration/storage/test_task_receipts.py',
+        )
+    box_files = touches(
+        'src/langbot/pkg/box/', 'src/langbot/pkg/agent/runner/output_files.py', 'sdk/src/langbot_plugin/box/'
+    )
+    if box_files:
+        pytest(
+            'Check output retries, rollback and finalization against the run ledger.',
+            'tests/integration/storage/test_register_run_output.py',
+            'tests/integration/storage/test_run_output_finalization.py',
+        )
+        pytest(
+            'Check the typed snapshot and conditional cleanup protocol with the in-tree SDK.',
+            'sdk/tests/box/test_file_batches.py',
+        )
+    if task_files or box_files:
+        pytest(
+            'Set LANGBOT_NETWORK_PLUGIN_E2E=1 and select the affected LANGBOT_CORE_NETWORK_BACKEND.',
+            'tests/e2e/test_network_file_plugin_runtime.py',
+            '--required-suite',
+            'network_plugin',
+        )
     if touches('src/langbot/pkg/box/', 'sdk/src/langbot_plugin/box/', 'tests/utils/box.py'):
         pytest(
             'Check Docker file ownership, explicit delivery and cleanup on a reused Box.',
@@ -512,7 +631,16 @@ def suggest(paths):
         notes.append('No Core pytest command mapped. Check the affected component separately.')
     else:
         notes.append('No changes found.')
-    return {'paths': paths, 'lanes': sorted(lanes), 'commands': commands, 'notes': notes}
+    affected, selected = invariant_plan(paths)
+    if selected:
+        ids = ','.join(c['id'] for c in selected)
+        commands.append(
+            {
+                'command': f'uv run --no-sync python -m tools.runners.mutation_controls --only {ids} --output .qa/controls-$(date +%s)',
+                'reason': 'Observe affected known-bad controls. Inspect the target failing assertions and restored results.',
+            }
+        )
+    return {'paths': paths, 'lanes': sorted(lanes), 'commands': commands, 'notes': notes, 'invariants': affected}
 
 
 def main():

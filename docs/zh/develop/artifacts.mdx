@@ -44,6 +44,27 @@ PDF 结构化读取（包括原生模式）会拒绝损坏或受密码保护的�
 
 在已授权的存活 run 中，`read_skill_resource` 使用已激活 Skill 的冻结版本和同一有界 reader。文本保留文本契约，截断时给出继续读取位置；图片和原生 PDF 使用结构化模型内容，而不是普通文本中的 base64。登记时验证有界来源字节。来源字节读取在每个 run 中对每个不可变 Artifact 只计入预算一次，限额为每文件 256 KiB、每 run 1 MiB。另设独立的每 run 1 MiB 返回预算，累计计算返回 JSON 的 UTF-8 字节和媒体载荷字节。每次继续读取仍会重新检查权限，即使来源已计入预算。旧文本路径不变。原生 PDF 仍要求模型支持。没有该存活 run 授权时只保留旧文本读取路径，不隐式授予二进制来源访问权。
 
+## 定时 Agent 的文件输入和输出
+
+创建或更新独立的 Agent 任务时，在 `action_spec.artifact_ids` 中按顺序传入最多 20 个不同的资产 ID。可使用自己上传的文件或已明确发布且由自己管理的结果。以下是一个 `action_spec` 示例。
+
+```json
+{
+  "type": "agent",
+  "agent_uuid": "<agent_uuid>",
+  "prompt_template": "Summarize the attached sales report.",
+  "artifact_ids": ["<artifact_id>"]
+}
+```
+
+任务会独立保留这些文件。暂停或单次任务执行完毕后仍可恢复或重试。移除附件、归档或删除任务时释放该任务的持有，已启动的运行和其他持有者不受影响。每次执行都重新校验创建者和所选文件。过去只保存 ID 的任务需要创建者重新提交文件选择。
+
+文件任务使用独立的执行目录，不能指定共享沙箱或自动向聊天发送结果。工作区可见的调度记录不保存文件任务的自由文本回答。Runner 显式提交输出后，有权管理这些输出的账号或命名 API Key 可以从 `schedule.runs` 的 `output_artifact_ids` 取得 ID，再按正常资产权限读取。未提交的草稿不返回。
+
+暂停触发或取消一次执行不会释放任务文件。归档后任务不能恢复。取消或超时前已经提交的结果仍可由管理者查询。带文件的独立 Agent 开始执行后，遇到结果不明的异常不会自动重试，避免重复交付。
+
+插件只能选择本安装拥有的资产，需要 `schedule.create`、`artifact.read` 和 `artifact.retain` 授权。向任务提供输入不会赋予插件读取其他主体输出的权限。
+
 ## MCP
 
 原生 PDF 需要可信的模型能力信息；对于已由供应商确认支持、但能力目录尚未识别的模型别名，可由管理员在模型的现有 `abilities` 字段中声明 `pdf_input`。未声明且能力未知时会明确拒绝原生 PDF，仍可使用文本模式。
@@ -98,11 +119,13 @@ Host 在运行开始时冻结策略。`ctx.commit_run_files(file_ids)` 重新检
 
 ## 知识库导入 Artifact
 
-要索引已有且有权访问的 Artifact 而不重新上传，可调用 `knowledge.file.store_artifact`，传入 `kb_uuid`、`artifact_id` 和可选的 ；也可向 `POST /api/v1/knowledge/bases/{kb_uuid}/files/artifact` 发送包含后两项的 JSON。需要同时具备 `resource.view` 和 `resource.manage`。MCP 工具 `add_knowledge_file_artifact` 使用相同参数。返回值保持现有索引任务的 `task_id` 契约。原上传和 `file_id` 入库路径继续可用。
+索引已有的 Artifact 时，向 `POST /api/v1/knowledge/bases/{kb_uuid}/files/artifact` 发送包含 `artifact_id` 的 JSON，无需重新上传。也可以调用 `knowledge.file.store_artifact` 或 MCP 工具 `add_knowledge_file_artifact`，传入 `kb_uuid` 和 `artifact_id`。需要同时具备 `resource.view` 和 `resource.manage`。导入新上传的文件或 ZIP 压缩包时，请向 `POST /api/v1/knowledge/bases/{kb_uuid}/files` 发送 `file_id`。两个接口都会返回索引任务的 `task_id`。
+
+两个接口都接受可选的布尔字段 `convert_to_markdown`，默认值为 `true`。在支持编辑的 LangRAG 知识库中，设为 `false` 时会为 PDF 和 DOCX 建立索引并保留原件，等到编辑时再生成 Markdown 副本。该选项同样适用于上传的 ZIP 压缩包内的 PDF 和 DOCX。例如，导入已有资产时可发送 `{"artifact_id":"<id>","convert_to_markdown":false}`。
 
 导入时，Core 验证调用方能否读取 Artifact，并为该文档建立引用。仅知道 Artifact ID 无法获得访问权。此入口不接受 Skill 包或 run 拥有的文件。有效引用会阻止 Artifact 被删除。
 
-LangRAG 知识库的 `retain_originals` 默认为 `false`。导入成功后，Core 会解除该文档的原件引用。设为 `true` 后，后续导入会保留原件。设置变更不会回收已保留的原件。删除文档或知识库只解除自身引用，其他引用和仍在使用的共享文件不受影响。
+LangRAG 知识库的 `retain_originals` 默认为 `false`。除延后转换或 DOCX 配图提取不完整的文档外，导入成功后 Core 会解除该文档的原件引用。设为 `true` 后，后续导入会保留原件。设置变更不会回收已保留的原件。删除文档或知识库只解除自身引用，其他引用和仍在使用的共享文件不受影响。
 
 KnowledgeEngine 插件继续通过 `get_knowledge_file_stream` 读取 `context.file_object.storage_path`。对 Artifact 导入，该字段是不透明的 `artifact:<knowledge_file_uuid>` 标识，不是文件系统路径、URL 或公开下载密钥。Core 先验证已安装调用方是知识库指定的引擎，再通过公共 Artifact 服务读取。不要在本地打开此标识，也不要把它当作对另一插件安装的授权。
 

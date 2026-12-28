@@ -2,178 +2,179 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import hashlib
 import io
-import re
 import logging
-from typing import Optional
+import re
 
 from docx import Document
 from docx.oxml.ns import qn
+from docx.text.paragraph import Paragraph
 
-from ..utils import count_words, escape_markdown_table_cell, run_sync
+from components.offload import BoundedOffload
+from ..utils import count_words, escape_markdown_table_cell
 from ..vision import ANALYZE_IMAGE_PROMPT, InvokeVision, sanitize_vision_text
 
 logger = logging.getLogger(__name__)
 
 _DOCX_HEADING_RE = re.compile(r'(?:Heading|标题)\s*(\d+)', re.IGNORECASE)
 _VISION_CONCURRENCY = 5
+_IMAGE_REF = re.compile(r'kb-image:art_[0-9a-f]{32}')
+_VML_IMAGE = '{urn:schemas-microsoft-com:vml}imagedata'
+# NUL cannot occur in the source XML. Resolve all tokens in one pass after OCR.
+_IMAGE_TOKEN = re.compile(r'\x00(\d+)\x00')
 
 
 async def parse_docx(
     file_bytes: bytes,
     filename: str,
-    invoke_vision: Optional[InvokeVision] = None,
+    invoke_vision: InvokeVision | None = None,
+    *,
+    offload: BoundedOffload,
+    image_refs: dict[str, str] | None = None,
 ) -> tuple[str, dict]:
-    """Parse DOCX with table extraction, heading styles, list recognition,
-    and document-flow-order output.
-
-    Returns:
-        A tuple of (text, extra_metadata).
-    """
-    logger.info(f'Parsing DOCX file: {filename}')
+    """Keep inline images at their document positions, independently of optional OCR."""
+    logger.info('Parsing DOCX file: %s', filename)
+    refs = image_refs or {}
 
     def _sync():
-        from docx.table import Table as DocxTable
-        from docx.text.paragraph import Paragraph
-
         doc = Document(io.BytesIO(file_bytes))
         parts = []
         has_tables = False
-        images = []
-        vision_tasks = []
-        image_index = 0
+        placements = []
+        vision_inputs = {}
+
+        def image(rel_id, in_table):
+            # Only resolve embedded parts in this document. Never read a linked URL.
+            part = doc.part.related_parts.get(rel_id)
+            if part is None or not part.content_type.startswith('image/'):
+                return ''
+            name = str(part.partname).lstrip('/')
+            ref = refs.get(name)
+            link = f'![]({ref})' if isinstance(ref, str) and _IMAGE_REF.fullmatch(ref) else ''
+            if invoke_vision is not None and name not in vision_inputs:
+                vision_inputs[name] = base64.b64encode(part.blob).decode('ascii')
+            placements.append((name, link, in_table))
+            return f'\x00{len(placements)}\x00'
+
+        def paragraph(block, in_table=False):
+            para = Paragraph(block, doc)
+            # w:r can contain text both before and after a drawing. Iterating
+            # paragraph runs and appending all pictures afterwards loses this order.
+            values = []
+            for run in block.xpath('./w:r | ./w:hyperlink/w:r'):
+                for child in run:
+                    if child.tag == qn('w:t'):
+                        values.append(child.text or '')
+                    elif child.tag == qn('w:tab'):
+                        values.append('\t')
+                    elif child.tag in (qn('w:br'), qn('w:cr')):
+                        values.append('\n')
+                    elif child.tag == qn('w:noBreakHyphen'):
+                        values.append('-')
+                    elif child.tag in (qn('w:drawing'), qn('w:pict')) or child.tag.endswith('}AlternateContent'):
+                        # AlternateContent may include both DrawingML and a VML fallback.
+                        blips = list(child.iter(qn('a:blip')))
+                        if blips:
+                            values.extend(image(blip.get(qn('r:embed')), in_table) for blip in blips)
+                        else:
+                            values.extend(image(item.get(qn('r:id')), in_table) for item in child.iter(_VML_IMAGE))
+            text = ''.join(values).strip()
+            if not text or in_table:
+                return text
+            style = para.style.name if para.style else ''
+            heading = _DOCX_HEADING_RE.match(style.strip())
+            if heading:
+                return '#' * max(1, min(int(heading[1]), 6)) + ' ' + text
+            return '* ' + text if 'List' in style else text
 
         for block in doc.element.body:
-            tag = block.tag
-
-            if tag.endswith('}p'):
-                para = Paragraph(block, doc)
-                para_parts = []
-                text = para.text.strip()
-
+            if block.tag == qn('w:p'):
+                text = paragraph(block)
                 if text:
-                    style_name = para.style.name if para.style else ''
-
-                    # Heading recognition: "Heading 1" / "标题 1" through level 6
-                    heading_match = _DOCX_HEADING_RE.match(style_name.strip())
-                    if heading_match:
-                        level = max(1, min(int(heading_match.group(1)), 6))
-                        para_parts.append('#' * level + ' ' + text)
-                    elif 'List' in style_name:
-                        para_parts.append('* ' + text)
-                    else:
-                        para_parts.append(text)
-
-                for run in para.runs:
-                    blips = run._element.findall(
-                        './/{http://schemas.openxmlformats.org/drawingml/2006/main}blip'
-                    )
-                    for blip in blips:
-                        rel_id = blip.get(qn('r:embed'))
-                        if not rel_id:
-                            continue
-                        try:
-                            image_part = doc.part.related_parts[rel_id]
-                            img_bytes = image_part.blob
-                            image_index += 1
-                            img_b64 = base64.b64encode(img_bytes).decode('ascii')
-                            placeholder = f'[图片: 文档图片{image_index}]'
-                            para_parts.append(placeholder)
-                            images.append({
-                                'index': image_index,
-                                'content_type': getattr(image_part, 'content_type', ''),
-                                'sha256': hashlib.sha256(img_bytes).hexdigest(),
-                                'size_bytes': len(img_bytes),
-                            })
-                            if invoke_vision is not None:
-                                vision_tasks.append({
-                                    'placeholder': placeholder,
-                                    'image_b64': img_b64,
-                                })
-                        except Exception as e:
-                            logger.warning(f'Failed to extract DOCX image rel_id={rel_id}: {e}')
-
-                if para_parts:
-                    parts.append('\n'.join(para_parts))
-
-            elif tag.endswith('}tbl'):
+                    parts.append(text)
+            elif block.tag == qn('w:tbl'):
                 has_tables = True
-                try:
-                    table = DocxTable(block, doc)
-                    md = _docx_table_to_markdown(table)
-                    if md:
-                        parts.append('\n' + md + '\n')
-                except Exception as e:
-                    logger.warning(f'Failed to extract DOCX table: {e}')
+                table = _docx_table_to_markdown(block, paragraph)
+                if table:
+                    parts.append(table if refs else '\n' + table + '\n')
 
-        full_text = '\n'.join(parts)
-        extra_metadata = {
-            'word_count': count_words(full_text),
-            'has_tables': has_tables,
-            'has_images': bool(images),
-        }
-        if images:
-            extra_metadata['images'] = images
-            extra_metadata['images_count'] = len(images)
-        return full_text, extra_metadata, vision_tasks
-    full_text, extra_metadata, vision_tasks = await run_sync(_sync)
+        # The rich editor round-trips Markdown blocks with blank lines. Keep
+        # legacy plain-text spacing for Hosts that do not bind DOCX media.
+        separator = '\n\n' if refs else '\n'
+        return separator.join(parts).strip(), has_tables, placements, vision_inputs
 
-    if invoke_vision is not None and vision_tasks:
+    text, has_tables, placements, vision_inputs = await offload.run(_sync)
+    metadata = {'has_tables': has_tables, 'has_images': bool(placements)}
+    if placements:
+        metadata['images_count'] = len(placements)
+    descriptions = {}
+    if invoke_vision is not None:
         semaphore = asyncio.Semaphore(_VISION_CONCURRENCY)
 
-        async def _call_vision(task: dict) -> tuple[dict, str, bool]:
+        async def describe(data):
             async with semaphore:
                 try:
-                    raw_vision_text = await invoke_vision(task['image_b64'], ANALYZE_IMAGE_PROMPT)
-                    return task, raw_vision_text, False
-                except Exception as e:
-                    logger.warning(f'DOCX image vision call failed: {e}')
-                    return task, '', True
+                    caption = sanitize_vision_text(await invoke_vision(data, ANALYZE_IMAGE_PROMPT))
+                    if 'kb-image:' in caption or 'data:image/' in caption.lower():
+                        return None
+                    return caption
+                except Exception as exc:
+                    logger.warning('DOCX image vision call failed (%s)', type(exc).__name__)
+                    return None
 
-        results = await asyncio.gather(*(_call_vision(task) for task in vision_tasks))
-        described_count = 0
-        failed_count = 0
-        for task, raw_vision_text, failed in results:
-            if failed:
-                failed_count += 1
-                continue
-            vision_text = sanitize_vision_text(raw_vision_text)
-            if not vision_text:
-                continue
-            full_text = full_text.replace(task['placeholder'], f'[图片描述: {vision_text}]', 1)
-            described_count += 1
+        results = await asyncio.gather(*(describe(data) for data in vision_inputs.values()))
+        descriptions = dict(zip(vision_inputs, results))
+        metadata.update(
+            vision_used=any(results),
+            vision_tasks_count=len(results),
+            vision_images_described_count=sum(bool(result) for result in results),
+            vision_failed_count=results.count(None),
+        )
 
-        extra_metadata['vision_used'] = described_count > 0
-        extra_metadata['vision_tasks_count'] = len(vision_tasks)
-        extra_metadata['vision_images_described_count'] = described_count
-        extra_metadata['vision_failed_count'] = failed_count
-        extra_metadata['word_count'] = count_words(full_text)
-    elif invoke_vision is not None:
-        extra_metadata['vision_used'] = False
+    def render_image(match):
+        index = int(match[1])
+        name, link, in_table = placements[index - 1]
+        caption = descriptions.get(name)
+        if caption:
+            if in_table:
+                caption = escape_markdown_table_cell(caption)
+            return f'{link} [图片描述: {caption}]'.strip()
+        # Older Hosts do not send image handles. Keep their searchable fallback.
+        return link or f'[图片: 文档图片{index}]'
 
-    return full_text, extra_metadata
+    text = _IMAGE_TOKEN.sub(render_image, text)
+    metadata['word_count'] = count_words(text)
+    return text, metadata
 
 
-def _docx_table_to_markdown(table) -> str:
-    """Convert a python-docx Table object into a Markdown table string."""
-    rows_data = []
-    for row in table.rows:
-        cells = [escape_markdown_table_cell(cell.text) for cell in row.cells]
-        rows_data.append(cells)
+def _docx_rows(table, paragraph):
+    """Walk physical cells to keep merged content once and nested tables in order."""
+    for row in table.iterchildren(qn('w:tr')):
+        cells = []
+        for cell in row.iterchildren(qn('w:tc')):
+            blocks = []
+            for child in cell.iterchildren():
+                if child.tag == qn('w:p'):
+                    text = paragraph(child, in_table=True)
+                    if text:
+                        blocks.append(text)
+                elif child.tag == qn('w:tbl'):
+                    blocks.extend(' | '.join(values) for values in _docx_rows(child, paragraph))
+            cells.append(' '.join(blocks))
+        if cells:
+            yield cells
 
-    if not rows_data:
+
+def _docx_table_to_markdown(table, paragraph) -> str:
+    """Pad to the widest row, including when the first row is merged."""
+    rows = list(_docx_rows(table, paragraph))
+    if not rows:
         return ''
-
-    # First row as header
-    header = rows_data[0]
-    col_count = len(header)
-    lines = [
-        '| ' + ' | '.join(header) + ' |',
-        '| ' + ' | '.join(['---'] * col_count) + ' |',
-    ]
-    for row in rows_data[1:]:
-        padded = row + [''] * (col_count - len(row)) if len(row) < col_count else row[:col_count]
-        lines.append('| ' + ' | '.join(padded) + ' |')
-
+    width = max(map(len, rows))
+    lines = []
+    for row in rows:
+        cells = [escape_markdown_table_cell(cell) for cell in row]
+        cells.extend([''] * (width - len(cells)))
+        lines.append('| ' + ' | '.join(cells) + ' |')
+    lines.insert(1, '| ' + ' | '.join(['---'] * width) + ' |')
     return '\n'.join(lines)

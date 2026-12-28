@@ -60,6 +60,23 @@ class SuggestTests(unittest.TestCase):
         workflow = 'tests/e2e/test_workflow_e2e.py::test_workflow_command_and_webhook_triggers'
         self.assertTrue(any(workflow in check for check in checks))
 
+    def test_run_files_exercise_storage_and_transport(self):
+        for source, target in (
+            ('input_spool.py', 'test_run_input_snapshot.py'),
+            ('run_inputs.py', 'test_task_inputs.py'),
+            ('run_journal.py', 'test_task_receipts.py'),
+            ('run_ledger_store.py', 'test_task_lifecycle.py'),
+            ('handoff.py', 'test_event_handoff.py'),
+            ('run_ledger_store.py', 'test_handoff_ledger.py'),
+            ('output_files.py', 'test_register_run_output.py'),
+        ):
+            checks = suggest(['src/langbot/pkg/agent/runner/' + source])
+            self.assertTrue({'box', 'persistence', 'permissions'}.issubset(checks['lanes']))
+            self.assertTrue(any(target in item['command'] for item in checks['commands']))
+        checks = suggest(['sdk/src/langbot_plugin/box/file_batches.py'])
+        for target in ('test_file_batches.py', 'test_network_file_plugin_runtime.py'):
+            self.assertTrue(any(target in item['command'] for item in checks['commands']))
+
     def test_removed_test_broadens_selection_without_suggesting_a_missing_file(self):
         removed = 'tests/unit_tests/agent/test_removed.py'
         moved = 'tests/unit_tests/agent/test_resource_builder.py'

@@ -789,9 +789,11 @@ async def test_busy_durable_workspace_keeps_its_generation(tmp_path, monkeypatch
         if busy == "untracked":
             await runtime.create_session(spec(ctx), ctx)
         elif busy == "command":
-            runtime._sessions[sid].active_exec_count += 1
+            async with runtime._lock:
+                runtime._registry.claim_execution(runtime._sessions[sid])
         elif busy == "transfer":
-            runtime._sessions[sid].lease_count += 1
+            async with runtime._lock:
+                assert runtime._registry.lease(sid) is runtime._sessions[sid]
         else:
             runtime._sessions[sid].managed_processes["background"] = SimpleNamespace(
                 is_running=True

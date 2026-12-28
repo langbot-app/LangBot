@@ -17,6 +17,7 @@ import chardet
 from components.offload import BoundedOffload
 from langbot_plugin.api.entities.builtin.rag.models import ParseResult, TextSection
 
+from .illustrations import illustrated_pages
 from .utils import decode_text, escape_markdown_table_cell, find_page
 from .vision import InvokeVision
 
@@ -380,6 +381,8 @@ class FileParser:
         *,
         mime_type: str = '',
         invoke_vision: Optional[InvokeVision] = None,
+        prepared_markdown: str | None = None,
+        docx_image_refs: dict[str, str] | None = None,
     ) -> ParseResult:
         """Parse a binary document into structured text, sections, and metadata."""
         if len(file_bytes) > MAX_PARSER_FILE_BYTES:
@@ -398,6 +401,12 @@ class FileParser:
             kwargs: dict[str, Any] = {}
             if extension in VISION_AWARE_EXTENSIONS:
                 kwargs['invoke_vision'] = invoke_vision
+            if extension == 'docx':
+                kwargs['image_refs'] = docx_image_refs
+            if extension in {'md', 'markdown'}:
+                kwargs['prepared_markdown'] = prepared_markdown
+            if extension in TEXT_DECODER_EXTENSIONS or extension == 'docx':
+                kwargs['offload'] = self.offload
             if extension in TEXT_DECODER_EXTENSIONS:
                 kwargs['decode_fn'] = self._decode_text
 
@@ -413,9 +422,14 @@ class FileParser:
         if text is None:
             text = ''
 
-        sections = split_sections(text, filename, track_pages=(extension == 'pdf'))
-        if extension == 'pdf':
-            text = re.sub(r'<!-- PAGE:\d+ -->\n?', '', text)
+        if extension == 'pdf' and prepared_markdown is not None:
+            text, sections = await self._run_sync(
+                illustrated_pages, text, extra_metadata['page_count'], prepared_markdown,
+            )
+        else:
+            sections = await self._run_sync(split_sections, text, filename, track_pages=(extension == 'pdf'))
+            if extension == 'pdf':
+                text = re.sub(r'<!-- PAGE:\d+ -->\n?', '', text)
 
         metadata: dict[str, Any] = {
             'filename': filename,

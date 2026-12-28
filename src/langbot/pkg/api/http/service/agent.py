@@ -47,6 +47,7 @@ from ....command import runs as command_runs
 from ....entity.persistence import agent as persistence_agent
 from ....entity.shared_sandbox import SharedSandbox
 from ....storage.artifacts import ArtifactError
+from ....agent.runner.run_inputs import InputGrant
 from ....workspace.errors import WorkspaceNotFoundError
 from ...authz import Permission, PermissionDeniedError, require_permission
 from ...context import PrincipalType
@@ -162,6 +163,14 @@ class AgentService:
 
         return None
 
+    async def submit_event(self, caller: RequestContext, agent_uuid: str, request_id: str, payload: dict) -> dict:
+        """Host-only submission. The caller cannot supply the actor, binding or transport."""
+        if not isinstance(payload, dict) or payload.keys() - {'text', 'artifact_ids'}:
+            raise ValueError('Expected only text and optional artifact_ids')
+        return await self.ap.agent_run_orchestrator.handoffs.submit(
+            caller, request_id, agent_uuid, payload.get('text'), source='api', artifact_ids=payload.get('artifact_ids')
+        )
+
     async def debug_agent(
         self,
         context: RequestContext,
@@ -226,30 +235,16 @@ class AgentService:
             raise ValueError('Agent has no configured runner')
 
         artifact_ids = payload.get('artifact_ids', [])
-        if (
-            not isinstance(artifact_ids, list)
-            or len(artifact_ids) > 20
-            or any(not isinstance(value, str) or not value for value in artifact_ids)
-            or len(set(artifact_ids)) != len(artifact_ids)
-        ):
-            raise ValueError('artifact_ids must contain at most 20 distinct Artifact IDs')
-        artifacts = []
-        for artifact_id in artifact_ids:
-            # Check the authenticated caller, never the synthetic event actor.
+        agent_input = AgentInput.model_validate(
+            {'text': text or event_type, 'contents': [{'type': 'text', 'text': text or event_type}]}
+        )
+        grant = None
+        # Only an absent or empty list skips selection. Validate all other values at the asset boundary.
+        if artifact_ids != []:
             try:
-                metadata = await self.ap.artifact_service.get(context, artifact_id)
+                grant = await InputGrant.prepare(self.ap.artifact_service, context, artifact_ids, agent_input)
             except (FileNotFoundError, ArtifactError) as exc:
                 raise ApplicationAPIException(error_from_exception(exc, operation_id='artifact.get')) from exc
-            artifacts.append(
-                {
-                    'ref': artifact_id,
-                    'type': 'image' if metadata['mime_type'].startswith('image/') else 'file',
-                    'source': 'artifact',
-                    'name': metadata['name'],
-                    'mime_type': metadata['mime_type'],
-                    'size': metadata['size'],
-                }
-            )
 
         conversation_id = str(payload.get('conversation_id') or f'debug:{agent_uuid}').strip()
         if not conversation_id or len(conversation_id) > 256:
@@ -298,19 +293,7 @@ class AgentService:
             conversation_id=conversation_id,
             actor=actor,
             subject=SubjectContext.model_validate(subject_payload),
-            input=AgentInput.model_validate(
-                {
-                    'text': text or event_type,
-                    'contents': [
-                        {'type': 'text', 'text': text or event_type},
-                        *(
-                            {'type': 'text', 'text': f'[attachment {item["ref"]}: {item["type"]} {item["name"]}]'}
-                            for item in artifacts
-                        ),
-                    ],
-                    'attachments': artifacts,
-                }
-            ),
+            input=agent_input,
             delivery=DeliveryContext(
                 surface='webui',
                 reply_target={
@@ -392,9 +375,6 @@ class AgentService:
         descriptor = await self.ap.runner_registry.get(execution_context, runner_id)
         prompt_config = extract_prompt_config(descriptor, runner_config, [])
         execution_query = build_execution_query(event, [], execution_context)
-        if artifact_ids:
-            object.__setattr__(execution_query, '_input_artifact_context', context)
-            object.__setattr__(execution_query, '_input_artifact_ids', frozenset(artifact_ids))
         execution_query.prompt = provider_prompt.Prompt(
             name='default',
             messages=[provider_message.Message(**message) for message in copy.deepcopy(prompt_config)],
@@ -452,6 +432,7 @@ class AgentService:
                     binding,
                     adapter_context={
                         '_query': execution_query,
+                        '_input_grant': grant,
                         '_execution_context': execution_context,
                         '_result_observer': observe_result,
                         **({'_sandbox_scope': shared_sandbox} if shared_sandbox is not None else {}),
@@ -952,7 +933,7 @@ class AgentService:
         if processor is None or processor.get('kind') not in PROCESSOR_RUN_KINDS:
             raise ValueError('Processor not found')
         store = RunLedgerStore(self.ap.persistence_mgr.get_db_engine())
-        run = await store.get_run(run_id)
+        run = await store.get_public_run(run_id)
         binding_id = self._processor_run_binding_id(processor, processor_id)
         if (
             run is None

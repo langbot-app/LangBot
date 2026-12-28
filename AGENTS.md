@@ -41,6 +41,8 @@ cd docs && npm ci && npm run dev
 
 For fast feedback, run `python3 tools/ci_core_tests.py suggest --base origin/master` from the repo root (use the actual PR base, or `--paths <files...>`). Choose the smallest check that exercises the requested behavior. The [focused test map](tests/README.md#find-a-focused-test-for-a-change) links runnable examples for `mock_llm`, `local_agent`, `qa_runner`, retrieval and Docker Box. Check request sequences, tool calls or persisted state alongside the reply.
 
+For LocalAgent, LangRAG, scheduled conversations and message adapters, inspect the suggested `invariants`. Check one nearby case and record the observable result, the detecting test and any unverified scope. See the [test effectiveness pilot](dev-docs/TEST_EFFECTIVENESS.md) for advisory fault replays and survivor triage.
+
 For an existing full-stack behavior, [list and run one case](tools/README.md#run-one-regression-case). Read `regression_report diagnose` JSON for failures and replay commands. A single case covers only that behavior. Run the affected [acceptance paths](#before-merge-acceptance) before recommending merge.
 
 Broader checks run on Linux to match CI (on Windows use Linux containers through `wslc` of WSL3).
@@ -141,7 +143,7 @@ EBA adapters live in `src/langbot/pkg/platform/adapters/<platform>/`. `pkg/platf
 
 ## Plugin Development
 
-- SDK, `lbp` CLI and Plugin Runtime: `sdk/` (package `langbot-plugin`). Author docs: `docs/en/plugin/dev/` (`basic-info`, `permissions`, `components/*` for EventListener, Command, Tool, Runner, KnowledgeEngine, KnowledgeRetriever, Parser, Page, Webhook, and `apis/*` for common, messages, platform, workspace, agent-run, llm-requests, pipeline-events).
+- SDK, `lbp` CLI and Plugin Runtime: `sdk/` (package `langbot-plugin`). Author docs: `docs/en/plugin/dev/` (`basic-info`, `permissions`, `components/*` for EventListener, Command, Tool, Runner, KnowledgeEngine, KnowledgeRetriever, Page, Webhook, and `apis/*` for common, messages, platform, workspace, agent-run, llm-requests, pipeline-events).
 - API catalogs: plugins call Workspace operations through `self.plugin.workspace.<domain>.<op>()` (runners: `ctx.api.workspace`), limited to operations declared in `spec.permissions` and granted by a member. `self.plugin.workspace.list()` returns the granted catalog at runtime; the full catalogs come from `ApplicationAPI.operation_catalog()` and `scripts/build/export_execution_catalog.py`. Runners expose only `ctx.resources.workspace_operations` to models.
 - Reference implementations: `plugins/` (start from `plugins/catalog.json`; `misc/HelloPlugin` is the minimal example, `Runner/LocalAgent` the full Runner).
 - Workflow and pitfalls: the `langbot-plugin-dev` skill. Release rules: `plugins/RELEASING.md`.
@@ -149,7 +151,7 @@ EBA adapters live in `src/langbot/pkg/platform/adapters/<platform>/`. `pkg/platf
 ## Backend Message Language
 
 - LangBot-owned errors, notices and default replies use the owning Workspace's `message_language` (default `en_US`), independent of WebUI language, resolved from a trusted Workspace/bot context and isolated per request/task/callback.
-- Use `pkg/i18n` `t()` with stable English templates and named parameters; add the key and placeholders to all nine catalogs (`en_US`, `zh_Hans`, `zh_Hant`, `ja_JP`, `es_ES`, `ru_RU`, `th_TH`, `vi_VN`, `pt_BR`). Configurable Pipeline notices go through `pipeline_notice()`.
+- Use `pkg/i18n` `t()` with stable English templates and named parameters; add the key and placeholders to all ten catalogs (`en_US`, `zh_Hans`, `zh_Hant`, `ja_JP`, `es_ES`, `ru_RU`, `th_TH`, `vi_VN`, `pt_BR`, `ko_KR`). Configurable Pipeline notices go through `pipeline_notice()`.
 - Never translate raw provider/plugin diagnostics, protocol values or machine-readable codes, and never use substring replacement. China-only adapters and field validation diagnostics are exempt.
 - Details and tests: [Backend message language](dev-docs/architecture/backend-i18n.md).
 

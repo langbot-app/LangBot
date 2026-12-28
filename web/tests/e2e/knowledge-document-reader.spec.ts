@@ -1137,6 +1137,87 @@ async function uploadRoutes(page: Page) {
   return { added };
 }
 
+test('Markdown conversion defaults on, resets and applies only to supported files in a batch', async ({
+  page,
+}) => {
+  await library(page);
+  const { added } = await uploadRoutes(page);
+  await page.goto('/home/knowledge?id=library');
+  const input = await openUpload(page);
+  const dialog = page.getByRole('dialog', { name: 'Upload', exact: true });
+  const toggle = dialog.getByRole('switch', {
+    name: 'Convert to editable Markdown',
+    exact: true,
+  });
+  await input.setInputFiles({
+    name: 'readme.md',
+    mimeType: 'text/markdown',
+    buffer: Buffer.from('hello'),
+  });
+  await expect(
+    dialog.getByRole('button', { name: 'Upload', exact: true }),
+  ).toBeEnabled();
+  await expect(toggle).toHaveCount(0);
+  const word = {
+    name: 'Guide.DOCX',
+    mimeType: '',
+    buffer: Buffer.from('word'),
+  };
+  await input.setInputFiles(word);
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(toggle).toHaveCount(0);
+  await input.setInputFiles([
+    {
+      name: 'Report.PDF',
+      mimeType: 'application/pdf',
+      buffer: Buffer.from('%PDF-1.4'),
+    },
+    {
+      name: 'readme.md',
+      mimeType: 'text/markdown',
+      buffer: Buffer.from('hello'),
+    },
+    word,
+    {
+      name: 'archive.zip',
+      mimeType: 'application/zip',
+      buffer: Buffer.from('archive'),
+    },
+    { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('notes') },
+  ]);
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
+  await dialog.getByRole('button', { name: 'Upload (5)' }).click();
+  await expect(dialog).toHaveCount(0);
+  const original = { file_id: 'upload', convert_to_markdown: false };
+  const standard = { file_id: 'upload' };
+  expect(added).toEqual([original, standard, original, original, standard]);
+});
+
+test('legacy LangRAG uploads keep the old payload without a Markdown conversion option', async ({
+  page,
+}) => {
+  await library(page, false, 'legacy');
+  const { added } = await uploadRoutes(page);
+  await page.goto('/home/knowledge?id=library');
+  const input = await openUpload(page);
+  await input.setInputFiles({
+    name: 'Guide.pdf',
+    mimeType: 'application/pdf',
+    buffer: Buffer.from('%PDF-1.4'),
+  });
+  const dialog = page.getByRole('dialog', { name: 'Upload', exact: true });
+  const upload = dialog.getByRole('button', { name: 'Upload', exact: true });
+  await expect(upload).toBeEnabled();
+  await expect(dialog.getByRole('switch')).toHaveCount(0);
+  await upload.click();
+  await expect(dialog).toHaveCount(0);
+  expect(added).toEqual([{ file_id: 'upload' }]);
+});
+
 test('binary files LangRAG cannot read are stopped while text still uploads', async ({
   page,
 }) => {
@@ -1169,23 +1250,17 @@ test('binary files LangRAG cannot read are stopped while text still uploads', as
   expect(added[0]).toEqual({ file_id: 'upload' });
 });
 
-
 test('upload identifies the failing step and replaces diagnostics on retry', async ({
   page,
   context,
 }) => {
   await library(page);
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
-  let checks = 0;
-  await page.route('**/api/v1/knowledge/parsers**', (route) => {
-    // The picker lists every parser first; only the file check has a type.
-    const isFileCheck = route.request().url().includes('mime_type=');
-    if (isFileCheck && ++checks === 1) return route.abort();
-    return route.fulfill({ json: { code: 0, data: { parsers: [] } } });
+  let transfers = 0;
+  await page.route('**/api/v1/files/documents', (route) => {
+    if (++transfers === 1) return route.abort();
+    return route.fulfill({ json: { code: 0, data: { file_id: 'upload' } } });
   });
-  await page.route('**/api/v1/files/documents', (route) =>
-    route.fulfill({ json: { code: 0, data: { file_id: 'upload' } } }),
-  );
   let attempts = 0;
   const requestId = '0364c1cc-dd4c-44d7-9b45-d0d561a07e8a';
   await page.route(basePath + '/files', (route) => {
@@ -1214,10 +1289,10 @@ test('upload identifies the failing step and replaces diagnostics on retry', asy
   const dialog = page.getByRole('dialog', { name: 'Upload', exact: true });
   const alert = dialog.getByRole('alert');
   const retry = dialog.getByRole('button', { name: 'Retry' });
-  await expect(alert).toContainText('File check failed');
-  await expect(alert).toContainText('Check your network connection');
-  await retry.click();
   await dialog.getByRole('button', { name: 'Upload', exact: true }).click();
+  await expect(alert).toContainText('Check your network connection');
+  expect(attempts).toBe(0);
+  await retry.click();
   await expect(alert).toContainText(
     'Could not add the document to the knowledge base',
   );
@@ -1371,6 +1446,9 @@ test('a ZIP upload uses archive ingestion and keeps the workspace on both reques
     mimeType: 'application/zip',
     buffer: Buffer.from('archive'),
   });
+  await expect(
+    page.getByRole('switch', { name: 'Convert to editable Markdown' }),
+  ).toBeChecked();
   await page
     .getByRole('dialog')
     .getByRole('button', { name: 'Upload', exact: true })
@@ -1414,9 +1492,6 @@ for (const mode of ['vector', 'hybrid']) {
     else await expect(distance).toHaveCount(0);
   });
 }
-
-
-
 
 test('dropping multiple files isolates invalid rows even with duplicate names', async ({
   page,

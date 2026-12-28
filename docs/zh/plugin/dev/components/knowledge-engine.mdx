@@ -246,7 +246,7 @@ class IngestionContext(pydantic.BaseModel):
     knowledge_base_id: str         # 目标知识库 ID
     collection_id: str | None      # 向量集合 ID（默认回退到 knowledge_base_id）
     creation_settings: dict        # 知识库创建时的配置参数
-    parsed_content: ParseResult | None  # 外部 Parser 插件的预解析内容（若有）
+    parsed_content: ParseResult | None  # 宿主预先解析的内容（例如 Markdown 编辑）
 ```
 
 **FileObject** 包含文件元信息：

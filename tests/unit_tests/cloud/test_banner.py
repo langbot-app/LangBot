@@ -97,7 +97,7 @@ def test_cloud_banner_drops_empty_copy():
     assert banner['content'] == {}
 
 
-@pytest.mark.parametrize('language', ['zh-Hans', 'zh_hant', 'EN_us', 'ja-JP', 'ru-RU', 'pt-BR'])
+@pytest.mark.parametrize('language', ['zh-Hans', 'zh_hant', 'EN_us', 'ja-JP', 'ru-RU', 'pt-BR', 'ko-KR'])
 def test_cloud_banner_language_keys_are_underscored(language: str):
     banner = resolve_cloud_banner(cloud_app({'cloud': {'banner': {'enabled': True, 'content': {language: 'copy'}}}}))
 

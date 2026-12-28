@@ -125,14 +125,50 @@ def _write_file_runner(plugin_root):
     runner_manifest.write_text(yaml.safe_dump(definition), encoding='utf-8')
     (plugin_root / 'components/runner/default.py').write_text(
         textwrap.dedent("""\
+        import hashlib
         import json
         import shlex
         from langbot_plugin.api.definition.components.runner.runner import Runner
+        from langbot_plugin.api.entities.builtin.provider.message import Message
         from langbot_plugin.api.entities.builtin.runner.result import RunnerResult
         from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
 
         class DefaultRunner(Runner):
             async def run(self, ctx):
+                task = ctx.get_scheduled_task()
+                if task is not None:
+                    (attachment,) = ctx.input.attachments
+                    assert attachment.ref and attachment.source == 'artifact' and attachment.name == 'scheduled.bin'
+                    assert not (attachment.content or attachment.url or attachment.path)
+                    raw = await ctx.read_input_attachment(attachment.ref)
+                    assert raw.ref == attachment.ref and raw.size == attachment.size
+                    digest = hashlib.sha256(raw.data).hexdigest()
+                    key = (await ctx.api.get_box_status()).required_reuse_key
+                    assert key and key.startswith('scheduled-')
+                    try:
+                        await ctx.open_box(ctx.config['reuse_key'])
+                    except Exception as error:
+                        assert 'own sandbox scope' in str(error), error
+                    else:
+                        raise AssertionError('File task unexpectedly reused the ordinary chat Box')
+                    if task.instruction == 'Reverse bytes with Box':
+                        await ctx.open_box(key, {'image': ctx.config['image']} if ctx.config['image'] else {})
+                        (imported,) = await ctx.import_box_attachments([attachment.ref])
+                        assert imported.id == attachment.ref and imported.size == raw.size
+                        check = await ctx.call_tool('exec', {
+                            'command': 'sha256sum ' + shlex.quote(imported.path), 'timeout_sec': 10,
+                        })
+                        assert check['ok'] and check['stdout'].split()[0] == digest, check
+                    output = await ctx.register_run_output(
+                        'reversed.bin', raw.data[::-1], mime_type='application/octet-stream', upload_id='reversed'
+                    )
+                    await ctx.register_run_output('private.txt', b'draft', mime_type='text/plain', upload_id='draft')
+                    await ctx.commit_run_files([output.id])
+                    summary = Message(role='assistant', content='scheduled-summary-' + digest[:16])
+                    yield RunnerResult.message_completed(ctx.run_id, summary)
+                    yield RunnerResult.run_completed(ctx.run_id)
+                    return
+
                 # Attachment rendering appends references after the leading command.
                 request, _ = json.JSONDecoder().raw_decode(ctx.input.to_text().lstrip())
                 report = {'run_id': ctx.run_id, 'operation': request['operation']}
@@ -150,6 +186,18 @@ def _write_file_runner(plugin_root):
                                 {'run_id': old, 'file_id': request['file_id']}, 15)
                         except Exception as error:
                             report['closed_run_read_denied'] = str(error)
+                    elif request['operation'] == 'large-input':
+                        attachment = ctx.input.attachments[0]
+                        digest = hashlib.sha256()
+                        offset = 0
+                        while True:
+                            part = await ctx.api.read_input_attachment_chunk(attachment.ref, offset, 1024 * 1024)
+                            assert 0 < len(part.data) <= 1024 * 1024
+                            digest.update(part.data)
+                            offset += len(part.data)
+                            if part.is_last:
+                                break
+                        report.update(size=offset, sha256=digest.hexdigest())
                     elif request['operation'] == 'foreign-ledger':
                         try:
                             await ctx.run_get(request['run_id'])
@@ -157,12 +205,11 @@ def _write_file_runner(plugin_root):
                             report['denied'] = str(error)
                     else:
                         status = await ctx.api.get_box_status()
-                        box = await ctx.api.acquire_box(
+                        box = await ctx.open_box(
                             status.required_reuse_key or ctx.config['reuse_key'],
                             {'image': ctx.config['image']} if ctx.config['image'] else {},
                         )
-                        await ctx.bind_box(box.id)
-                        report['box_id'] = box.id
+                        report['box_id'] = box.box_id
                         if request['operation'] in ('workspace-write', 'workspace-read'):
                             marker = '/workspace/turn-marker'
                             command = (
@@ -194,7 +241,16 @@ def _write_file_runner(plugin_root):
                                 'timeout_sec': 10})
                             report['quota_result'] = result
                         else:
+                            # Exercise both first-reader orders through the installed Runner.
+                            attachment = ctx.input.attachments[0]
+                            whole = await ctx.read_input_attachment(attachment) if request.get('commit') else None
                             imported = await ctx.import_box_attachments()
+                            if not request.get('commit'):
+                                whole = await ctx.read_input_attachment(attachment)
+                            assert whole is not None
+                            chunk = await ctx.api.read_input_attachment_chunk(attachment.ref, offset=17, length=65536)
+                            assert chunk.data == whole.data[17:17 + 65536]
+                            report['runner_sha256'] = hashlib.sha256(whole.data).hexdigest()
                             assert len(imported) == 1, imported
                             source = imported[0]
                             output = '/tmp/network-plugin-' + ctx.run_id + '.bin'
@@ -205,7 +261,7 @@ def _write_file_runner(plugin_root):
                                        ' && printf %s ' + shlex.quote(probe) + ' > ' + shlex.quote(text_output))
                             result = await ctx.call_tool('exec', {'command': command, 'timeout_sec': 10})
                             assert result['ok'], result
-                            exported = await ctx.export_box_files([output, text_output])
+                            exported = await ctx.export_selected_box_files([output, text_output])
                             assert len(exported) == 2 and not any(item.warning for item in exported), exported
                             binary = next(item for item in exported if item.name.endswith('.bin'))
                             text_file = next(item for item in exported if item.name.endswith('.txt'))
@@ -471,14 +527,16 @@ def file_source():
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             requests.append(self.path)
-            if self.path != '/input.bin':
+            if self.path not in ('/input.bin', '/large/input.bin'):
                 self.send_error(404)
                 return
             self.send_response(200)
             self.send_header('Content-Type', 'application/octet-stream')
-            self.send_header('Content-Length', str(len(content)))
+            copies = 6 if self.path == '/large/input.bin' else 1
+            self.send_header('Content-Length', str(len(content) * copies))
             self.end_headers()
-            self.wfile.write(content)
+            for _ in range(copies):
+                self.wfile.write(content)
 
         def do_POST(self):
             self.send_error(500, 'sync delivery must not use callback')
@@ -562,6 +620,66 @@ def _completed_snapshot(db_path, run_id):
     raise AssertionError(f'Run did not persist as completed: {run_id}: {row}')
 
 
+def _assert_scheduled_file_handoff(client, headers, agent_id, db_path, backend):
+    from tests.e2e.test_scheduled_tasks_e2e import INTERVAL, SCHEDULES, _terminal_run
+
+    body = os.urandom(4096)
+    upload = {'file': ('scheduled.bin', body, 'application/octet-stream')}
+    source = _data(client.post('/api/v1/artifacts', headers=headers, files=upload))['id']
+    source_url = f'/api/v1/artifacts/{source}'
+    # Avoid allocating an extra sandbox in the independent cloud backend jobs.
+    check_box = backend in {'host', 'docker'}
+    instruction = 'Reverse bytes with Box' if check_box else 'Reverse bytes'
+    action = {'type': 'agent', 'agent_uuid': agent_id, 'prompt_template': instruction, 'artifact_ids': [source]}
+    spec = {**INTERVAL, 'name': 'Isolated file task', 'action_spec': action}
+    task = _data(client.post(SCHEDULES, headers=headers, json=spec))['uuid']
+    path = f'{SCHEDULES}/{task}'
+    assert client.delete(source_url, headers=headers).status_code == 409
+    run_id = _data(client.post(path + '/trigger', headers=headers))['uuid']
+    run = _terminal_run(client, headers, task, run_id)
+    assert run['status'] == 'completed' and run['agent_run_id'], run
+    assert _completed_snapshot(db_path, run['agent_run_id'])['available_apis']['input_attachments']
+    if check_box:
+        assert _data(client.get('/api/v1/box/sessions', headers=headers)) == []
+    with contextlib.closing(sqlite3.connect(f'file:{db_path}?mode=ro', uri=True)) as db:
+        assert not db.execute(
+            "SELECT 1 FROM artifact_references WHERE artifact_id=? AND holder_type='run_input'", (source,)
+        ).fetchone()
+
+    # Workspace-level run visibility alone does not grant access to published outputs.
+    (output,) = run['output_artifact_ids']
+    output_url = f'/api/v1/artifacts/{output}'
+    key_spec = {'name': 'schedule-reader', 'scopes': ['workspace.view', 'resource.view']}
+    key = _data(client.post('/api/v1/apikeys', headers=headers, json=key_spec))['key']
+    reader = {'X-API-Key': key['key']}
+    try:
+        history = _data(client.get(path + '/runs', headers=reader))['runs']
+        assert len(history) == 1 and history[0]['uuid'] == run_id
+        assert not history[0].get('output_artifact_ids')
+        marker = 'scheduled-summary-' + hashlib.sha256(body).hexdigest()[:16]
+        assert marker not in json.dumps(history)
+        # The same visibility boundary applies to generic Agent history and trace details.
+        trace = f'/api/v1/agents/{agent_id}/runs'
+        page = _data(client.get(trace, headers=reader))
+        detail = client.get(f'{trace}/{run["agent_run_id"]}/events', headers=reader)
+        assert marker not in detail.text
+        assert detail.status_code == 400 and 'Processor run not found' in detail.text
+        assert all(item['run_id'] != run['agent_run_id'] for item in page['items'])
+        assert client.get(output_url + '/content', headers=reader).status_code == 404
+    finally:
+        assert client.delete(f'/api/v1/apikeys/{key["id"]}', headers=headers).status_code == 200
+
+    assert client.delete(source_url, headers=headers).status_code == 409
+    _data(client.post(path + '/archive', headers=headers))
+    assert _data(client.delete(source_url, headers=headers))['deleted']
+    assert _data(client.delete(path, headers=headers))['deleted']
+    # Only the explicitly committed asset survives independently of the task.
+    result = client.get(output_url + '/content', headers=headers)
+    assert result.status_code == 200 and result.content == body[::-1]
+    _data(client.post(output_url + '/release', headers=headers))
+    assert _data(client.delete(output_url, headers=headers))['deleted']
+
+
 def test_registered_runner_persistent_grants_and_tcp_file_delivery(
     runner_client,
     runner_langbot_process,
@@ -627,6 +745,7 @@ def test_registered_runner_persistent_grants_and_tcp_file_delivery(
             json={'enabled': True},
         )
     )
+    _assert_scheduled_file_handoff(client, headers, agent_id, db_path, backend)
     bot_id = _data(
         client.post(
             '/api/v1/platform/bots',
@@ -657,10 +776,12 @@ def test_registered_runner_persistent_grants_and_tcp_file_delivery(
     )['uuid']
 
     def roundtrip(*, commit=False):
+        requests_before = len(source_requests)
         report, files = _turn(client, bot_id, {'operation': 'roundtrip', 'commit': commit}, url=source_url)
         assert 'error' not in report, report
+        assert source_requests[requests_before:] == ['/input.bin']
         assert report['size'] == len(content)
-        assert report['sha256'] == hashlib.sha256(content).hexdigest()
+        assert report['sha256'] == report['runner_sha256'] == hashlib.sha256(content).hexdigest()
         assert report['read_text'] == 'Run output 甲乙😀丁'
         assert report['artifact_id'].startswith('art_') and report['text_artifact_id'].startswith('art_')
         metadata = client.get('/api/v1/artifacts/' + report['artifact_id'], headers=headers)
@@ -680,6 +801,13 @@ def test_registered_runner_persistent_grants_and_tcp_file_delivery(
         names = {item['tool_name'] for item in snapshot['resources']['tools']}
         assert {'exec', 'event_reply'} <= names, snapshot['resources']
         return report
+
+    # Larger than the whole-read ceiling. A real installed Runner must see one
+    # immutable HTTP download over many independently authorized chunk requests.
+    large, files = _turn(client, bot_id, {'operation': 'large-input'}, url=source_url + '/large')
+    assert 'error' not in large and not files, large
+    assert large['size'] == 6 * len(content)
+    assert large['sha256'] == hashlib.sha256(content * 6).hexdigest()
 
     first = roundtrip(commit=True)
     assert first['committed']
@@ -739,7 +867,7 @@ def test_registered_runner_persistent_grants_and_tcp_file_delivery(
     _data(client.delete(artifact_url, headers=headers))
     assert client.get(artifact_url, headers=headers).status_code == 404
     roundtrip()
-    assert source_requests == ['/input.bin', '/input.bin'], source_requests
+    assert source_requests == ['/large/input.bin', '/input.bin', '/input.bin'], source_requests
 
     if workspace and backend == 'opensandbox':
         assert not _data(client.get('/api/v1/box/sessions', headers=headers))

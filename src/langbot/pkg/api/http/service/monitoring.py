@@ -1236,6 +1236,7 @@ class MonitoringService(ExecutionDetailsMixin):
         AgentRun = persistence_agent_run.AgentRun
         conditions = [
             AgentRun.workspace_id == workspace_uuid,
+            persistence_agent_run.public_run_id(AgentRun.run_id),
             ~sqlalchemy.exists(
                 sqlalchemy.select(persistence_monitoring.MonitoringMessage.id).where(
                     persistence_monitoring.MonitoringMessage.workspace_uuid == workspace_uuid,
@@ -1277,6 +1278,7 @@ class MonitoringService(ExecutionDetailsMixin):
         MonitoringMessage = persistence_monitoring.MonitoringMessage
         conditions = [
             MonitoringMessage.workspace_uuid == workspace_uuid,
+            persistence_agent_run.public_run_id(MonitoringMessage.run_id),
             # Assistant replies are outputs of a query, not an execution of their
             # own, except a plugin's proactive send, which nothing triggered.
             sqlalchemy.or_(
@@ -2092,6 +2094,8 @@ class MonitoringService(ExecutionDetailsMixin):
                 statement = self._execution_statement(model, summary_only=True).where(
                     scope == workspace, column.in_(missing)
                 )
+                if kind != 'workflow':
+                    statement = statement.where(persistence_agent_run.public_run_id(model.run_id))
                 if kind == 'pipeline':
                     statement = statement.where(self._inflight_pipeline_condition())
                 records = await self._execution_rows(workspace, statement, summary_only=True)

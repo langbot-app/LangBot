@@ -893,7 +893,7 @@ async def test_acquire_session_cancel_stops_provider_busy_retries(tmp_path):
     runtime.provider_max_backoff = 0.05
     ctx = _context()
     await runtime.upsert_sandbox_admission_grant(_grant(ctx))
-    runtime._allows_workspace_e2b = lambda _cfg: True
+    runtime._providers.allows_workspace_connection = lambda _profile, _cfg: True
 
     async def ready(*args, **kwargs):
         return {"ready": True, "mode": "grant_enforced"}

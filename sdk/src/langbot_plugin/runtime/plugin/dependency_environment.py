@@ -34,6 +34,20 @@ _MAX_ENVIRONMENT_TOTAL_BYTES = 2 * 1024 * 1024 * 1024
 _SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 _RUNTIME_PROVIDED_DISTRIBUTIONS = frozenset({"langbot-plugin"})
 _RUNTIME_SDK_COMPATIBILITY_SERIES = (0, 6)
+
+
+def _win_long_path(path: pathlib.Path) -> pathlib.Path:
+    """Prefix absolute Windows paths with ``\\\\?\\`` to avoid the 260-char MAX_PATH limit."""
+    if os.name != "nt":
+        return path
+    text = os.path.abspath(os.fspath(path))
+    if text.startswith("\\\\?\\"):
+        return pathlib.Path(text)
+    if text.startswith("\\\\"):
+        return pathlib.Path("\\\\?\\UNC\\" + text[2:])
+    return pathlib.Path("\\\\?\\" + text)
+
+
 # Raw archive SHA-256 digests, not normalized certification digests. This is
 # dependency ABI admission only; it never grants certification or shared slots.
 # Releases that reviewed the nine digest-pinned legacy archives below. A new
@@ -606,7 +620,8 @@ class PluginDependencyEnvironmentStore:
     ) -> Iterator[tuple[pathlib.Path, int]]:
         entries = 0
         total_bytes = 0
-        for path in root_path.rglob("*"):
+        scan_root = _win_long_path(root_path)
+        for path in scan_root.rglob("*"):
             entries += 1
             if entries > _MAX_ENVIRONMENT_ENTRIES:
                 raise DependencyEnvironmentPreparationError(
@@ -636,6 +651,7 @@ class PluginDependencyEnvironmentStore:
 
     @classmethod
     def _make_tree_read_only(cls, root_path: pathlib.Path) -> None:
+        root_path = _win_long_path(root_path)
         for path, raw_mode in cls._iter_bounded_tree(root_path):
             mode = stat.S_IMODE(raw_mode)
             if stat.S_ISDIR(raw_mode):

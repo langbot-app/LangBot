@@ -1022,7 +1022,9 @@ async def test_rejected_photo_falls_back_without_resending_other_attachments(rep
 
 
 @pytest.mark.asyncio
-async def test_attachment_only_completion_removes_thinking_placeholder():
+@pytest.mark.parametrize('tool_calls', [None, []])
+@pytest.mark.parametrize('visible', [False, True])
+async def test_attachment_only_completion_closes_stream(tool_calls, visible):
     adapter = make_adapter()
     object.__setattr__(
         adapter,
@@ -1032,19 +1034,23 @@ async def test_attachment_only_completion_removes_thinking_placeholder():
             delete_message=AsyncMock(),
         ),
     )
-    adapter.msg_stream_id['stream'] = ('message', 999, False)
+    adapter.msg_stream_id['stream'] = ('message', 999, visible)
     source = platform_events.MessageReceivedEvent(
         message_id=88, source_platform_object=make_update({'message': base_message_payload(message_id=88)})
     )
     await adapter.reply_message_chunk(
         source,
-        SimpleNamespace(resp_message_id='stream', msg_sequence=1, tool_calls=None),
+        SimpleNamespace(resp_message_id='stream', msg_sequence=1, tool_calls=tool_calls),
         platform_message.MessageChain(
             [platform_message.File(name='result.txt', base64='data:text/plain;base64,cmVzdWx0')]
         ),
         is_final=True,
     )
-    adapter.bot.delete_message.assert_awaited_once_with(chat_id=123, message_id=999)
+    adapter.bot.send_document.assert_awaited_once()
+    if visible:
+        adapter.bot.delete_message.assert_not_awaited()
+    else:
+        adapter.bot.delete_message.assert_awaited_once_with(chat_id=123, message_id=999)
     assert 'stream' not in adapter.msg_stream_id
 
 
@@ -1120,7 +1126,15 @@ async def test_stream_edit_flood_control(monkeypatch, delay, final, calls):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('with_file', [False, True])
-async def test_stream_preserves_text_parts_in_order(with_file):
+@pytest.mark.parametrize(
+    'texts, tool_calls',
+    [
+        pytest.param(['alpha', 'beta'], None, id='pair'),
+        pytest.param(['alpha', 'beta', 'gamma'], None, id='triple'),
+        pytest.param(['alpha', 'beta', 'gamma'], [], id='empty-tools'),
+    ],
+)
+async def test_stream_preserves_text_parts_in_order(with_file, texts, tool_calls):
     bot = SimpleNamespace(
         send_message=AsyncMock(return_value=SimpleNamespace(message_id=900)),
         edit_message_text=AsyncMock(),
@@ -1130,24 +1144,84 @@ async def test_stream_preserves_text_parts_in_order(with_file):
     source = platform_events.MessageReceivedEvent(
         message_id=88, source_platform_object=make_update({'message': base_message_payload(message_id=88)})
     )
-    parts = [platform_message.Plain(text='alpha'), platform_message.Plain(text='beta')]
+    parts = [platform_message.Plain(text=text) for text in texts]
     if with_file:
         parts.insert(1, platform_message.File(name='report.txt', base64='b2s='))
     chain = platform_message.MessageChain(parts)
     await adapter.reply_message(source, chain)
     expected = [call.kwargs['text'] for call in bot.send_message.await_args_list]
-    assert expected == ['alpha', 'beta']
+    assert expected == texts
 
     await adapter.create_message_card('stream', source)
     bot.send_message.reset_mock()
     bot.send_document.reset_mock()
-    chunk = SimpleNamespace(resp_message_id='stream', msg_sequence=1, tool_calls=None)
+    chunk = SimpleNamespace(resp_message_id='stream', msg_sequence=1, tool_calls=tool_calls)
     await adapter.reply_message_chunk(source, chunk, chain, is_final=False)
     bot.send_message.assert_not_awaited()
+    bot.send_document.assert_not_awaited()
     await adapter.reply_message_chunk(source, chunk, chain, quote_origin=True, is_final=True)
 
+    # Plain-text mode must apply to edits as well as subsequent sends.
+    assert 'parse_mode' not in bot.edit_message_text.await_args.kwargs
+    assert all('parse_mode' not in call.kwargs for call in bot.send_message.await_args_list)
     following = [call.kwargs['text'] for call in bot.send_message.await_args_list]
-    assert [bot.edit_message_text.await_args.kwargs['text'], *following] == expected
-    assert bot.send_message.await_args.kwargs['reply_to_message_id'] == 88
+    assert [bot.edit_message_text.await_args.kwargs['text'], *following] == expected, 'stream changed the text sequence'
+    assert all(call.kwargs['reply_to_message_id'] == 88 for call in bot.send_message.await_args_list)
     assert bot.send_document.await_count == int(with_file)
     assert 'stream' not in adapter.msg_stream_id
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('visible', [False, True], ids=['placeholder', 'visible'])
+async def test_telegram_stream_keeps_visible_updates_on_empty_completion(visible):
+    bot = SimpleNamespace(
+        send_message=AsyncMock(return_value=SimpleNamespace(message_id=900)),
+        edit_message_text=AsyncMock(),
+        delete_message=AsyncMock(),
+    )
+    adapter = TelegramAdapter.model_construct(bot=bot, config={'enable-stream-reply': True}, msg_stream_id={})
+    source = platform_events.MessageReceivedEvent(
+        message_id=88, source_platform_object=make_update({'message': base_message_payload(message_id=88)})
+    )
+    await adapter.create_message_card('stream', source)
+    if visible:
+        update = SimpleNamespace(resp_message_id='stream', msg_sequence=1, tool_calls=None)
+        await adapter.reply_message_chunk(
+            source, update, platform_message.MessageChain([platform_message.Plain(text='answer')])
+        )
+        bot.edit_message_text.assert_awaited_once()
+
+    final = SimpleNamespace(resp_message_id='stream', msg_sequence=2, tool_calls=None)
+    await adapter.reply_message_chunk(source, final, platform_message.MessageChain([]), is_final=True)
+
+    bot.send_message.assert_awaited_once()
+    if visible:
+        bot.edit_message_text.assert_awaited_once_with(chat_id=123, message_id=900, text='answer')
+        bot.delete_message.assert_not_awaited()
+    else:
+        bot.edit_message_text.assert_not_awaited()
+        bot.delete_message.assert_awaited_once_with(chat_id=123, message_id=900)
+    assert 'stream' not in adapter.msg_stream_id
+
+
+@pytest.mark.asyncio
+async def test_telegram_failed_placeholder_does_not_resend_on_late_chunk():
+    bot = SimpleNamespace(
+        send_message=AsyncMock(side_effect=telegram.error.BadRequest('Chat not found')),
+        edit_message_text=AsyncMock(),
+    )
+    adapter = TelegramAdapter.model_construct(bot=bot, config={'enable-stream-reply': True}, msg_stream_id={})
+    source = platform_events.MessageReceivedEvent(
+        message_id=88, source_platform_object=make_update({'message': base_message_payload(message_id=88)})
+    )
+
+    with pytest.raises(telegram.error.BadRequest, match='Chat not found'):
+        await adapter.create_message_card('stream', source)
+    assert 'stream' not in adapter.msg_stream_id
+
+    final = SimpleNamespace(resp_message_id='stream', msg_sequence=1, tool_calls=None)
+    chain = platform_message.MessageChain([platform_message.Plain(text='answer')])
+    await adapter.reply_message_chunk(source, final, chain, is_final=True)
+
+    bot.send_message.assert_awaited_once_with(chat_id=123, text='Thinking...')
+    bot.edit_message_text.assert_not_awaited()

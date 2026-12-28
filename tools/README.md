@@ -4,6 +4,8 @@ Use these tools to run a backend regression, inspect evidence from an existing r
 
 For one behavior, start with the [focused pytest examples](../tests/README.md#find-a-focused-test-for-a-change). The `mock_llm` fixture uses the same HTTP server and scenario format as `tools.runners.mock_llm`. Use the CLI when the client runs outside pytest.
 
+For LocalAgent, LangRAG, scheduled conversations or message adapters, use `python3 -m tools.runners.mutation_controls --base origin/master --list` to see the affected business rules and fixed faults. The [test effectiveness guide](../dev-docs/TEST_EFFECTIVENESS.md) covers reproduction, nearby cases and evidence review.
+
 ## Where code and tests live
 
 The harness has three reusable layers. Dependencies point from cases to capabilities to base. [Runners](runners/) call those layers to execute suites or expose individual tools.

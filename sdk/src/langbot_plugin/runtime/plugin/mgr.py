@@ -109,6 +109,10 @@ _SHARED_SLOT_ATTACH_TIMEOUT_SEC = 120.0
 _PLUGIN_WORKER_STOP_TIMEOUT_SEC = 5.0
 _RECONCILE_APPLY_WINDOW = 16
 
+# LangRAG now owns parsing. Keep installed files intact for rollback, but
+# never import the retired plugin against an SDK without the Parser component.
+_RETIRED_PARSER = ("langbot-team", "GeneralParsers")
+
 
 async def _await_worker_cleanup(operation: typing.Awaitable[typing.Any]) -> None:
     """Treat a cancelled cleanup RPC like other best-effort transport failures."""
@@ -822,6 +826,15 @@ class PluginManager:
         except Exception as e:  # noqa: BLE001 - diagnostics must stay best-effort
             logger.warning(f"Failed to notify plugin diagnostic for {plugin_id}: {e}")
 
+    @staticmethod
+    def _legacy_plugin_paths() -> list[str]:
+        return [
+            path
+            for path in glob.glob("data/plugins/*")
+            if os.path.basename(path) != "__".join(_RETIRED_PARSER)
+            and os.path.isdir(path)
+        ]
+
     async def ensure_all_plugins_dependencies_installed(self):
         semaphore = asyncio.Semaphore(2)
 
@@ -852,9 +865,7 @@ class PluginManager:
                     tail,
                 )
 
-        plugin_paths = [
-            path for path in glob.glob("data/plugins/*") if os.path.isdir(path)
-        ]
+        plugin_paths = self._legacy_plugin_paths()
         current_paths = set(plugin_paths)
         for stale_path in self._dependency_errors.keys() - current_paths:
             self._dependency_errors.pop(stale_path, None)
@@ -864,10 +875,7 @@ class PluginManager:
         # A control socket alone is not enough: LangBot must first fence this
         # Runtime to one Workspace/generation through SET_RUNTIME_CONFIG.
         await self.context.wait_for_workspace_binding()
-        for plugin_path in glob.glob("data/plugins/*"):
-            if not os.path.isdir(plugin_path):
-                continue
-
+        for plugin_path in self._legacy_plugin_paths():
             try:
                 self.start_plugin_supervisor(plugin_path)
             except RuntimeError as exc:
@@ -1190,6 +1198,11 @@ class PluginManager:
                 "installation_uuid": binding.installation_uuid,
                 "state": "artifact_missing",
             }
+
+        # A separately upgraded Runtime can still receive an enabled entry
+        # on reconnect from a Core that predates the retirement.
+        if (artifact.plugin_author, artifact.plugin_name) == _RETIRED_PARSER:
+            enabled = False
 
         current = self._installations.get(binding)
         if current is None:

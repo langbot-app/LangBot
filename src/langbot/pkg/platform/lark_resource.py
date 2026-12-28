@@ -19,6 +19,8 @@ from lark_oapi.core.token.manager import TokenManager
 
 import langbot_plugin.api.entities.builtin.platform.message as platform_message
 
+from ..entity.errors.platform import SafeAttachmentError
+
 # Files up to this size are still inlined, so existing plugins keep their bytes.
 MAX_INLINE_FILE_BYTES = 10 * 1024 * 1024
 _CHUNK_BYTES = 256 * 1024
@@ -26,7 +28,7 @@ _PREFIX = 'lark-resource'
 _ID_PART = re.compile(r'^[A-Za-z0-9_\-]+$')
 
 
-class LarkResourceError(Exception):
+class LarkResourceError(SafeAttachmentError):
     """A resource cannot be downloaded; the message never contains credentials."""
 
 

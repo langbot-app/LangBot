@@ -20,6 +20,7 @@ process boundary existed to observe or tear down.
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import os
 import subprocess
@@ -29,6 +30,7 @@ import time
 import unittest
 from importlib import import_module, util
 from pathlib import Path
+from types import SimpleNamespace
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
@@ -179,6 +181,20 @@ class BoundaryProcessTests(unittest.IsolatedAsyncioTestCase):
                     return int(content)
             await asyncio.sleep(0.02)
         raise AssertionError(f'the worker never reported itself through {marker}')
+
+    async def test_exchange_closes_worker_pipes_on_success_and_read_failure(self):
+        class BrokenReader(io.BytesIO):
+            def read(self):
+                raise OSError('worker stopped')
+
+        for reader in (io.BytesIO(b'result'), BrokenReader()):
+            worker = SimpleNamespace(stdin=io.BytesIO(), stdout=reader)
+            exchange = self._boundary()._Exchange(worker, b'input', asyncio.get_running_loop())
+            exchange.start()
+            await exchange.wait(5)
+            self.assertTrue(worker.stdin.closed)
+            self.assertTrue(worker.stdout.closed)
+            self.assertEqual(exchange.transport_error is not None, isinstance(reader, BrokenReader))
 
     async def test_target_runs_in_its_own_process_and_is_reaped_before_returning(self) -> None:
         boundary = self._boundary()

@@ -65,7 +65,7 @@ def replay_versions(path):
         raise ValueError('Replay requires a version 1 official marketplace manifest')
     entries = manifest.get('plugins')
     if not isinstance(entries, list) or len(entries) != len(PLUGIN_IDS):
-        raise ValueError('Replay manifest must contain the three regression plugins')
+        raise ValueError('Replay manifest must contain exactly the required regression plugins')
     selected = {}
     for entry in entries:
         if not isinstance(entry, dict) or entry.get('id') not in PLUGIN_IDS or entry['id'] in selected:

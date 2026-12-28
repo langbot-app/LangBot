@@ -69,6 +69,52 @@ test('retains structured reasoning and tool parameters/results in order', () => 
   assert.equal(steps[2].error, 'failed');
 });
 
+test('reused call IDs keep each result in start order across interleaved calls', () => {
+  const reply = { tool_call_id: 'call_0', tool_name: 'event_reply' };
+  const lookup = { tool_call_id: 'call_1', tool_name: 'lookup' };
+  const steps = executionSteps([
+    event('tool.call.started', { ...reply, parameters: { text: 'first' } }),
+    event('tool.call.started', lookup),
+    event('tool.call.completed', { ...reply, error: 'timeout' }),
+    event('tool.call.started', { ...reply, parameters: { text: 'second' } }),
+    event('tool.call.completed', { ...lookup, result: { value: 42 } }),
+    event('tool.call.completed', { ...reply, result: { ok: true } }),
+  ]);
+
+  assert.deepEqual(
+    steps.map((step) => [step.id, step.status]),
+    [
+      ['call_0', 'failed'],
+      ['call_1', 'completed'],
+      ['call_0', 'completed'],
+    ],
+  );
+  assert.equal(steps[0].parameters.text, 'first');
+  assert.equal(steps[0].error, 'timeout');
+  assert.equal(steps[1].result.value, 42);
+  assert.equal(steps[2].parameters.text, 'second');
+  assert.deepEqual(steps[2].result, { ok: true });
+});
+
+test('unmatched completions stay separate from later calls with the same ID', () => {
+  const call = { tool_call_id: 'call_0', tool_name: 'event_reply' };
+  const steps = executionSteps([
+    event('tool.call.completed', { ...call, result: { ok: true } }),
+    event('tool.call.started', { ...call, parameters: { text: 'next' } }),
+    event('tool.call.completed', { ...call, result: { ok: true } }),
+    event('tool.call.completed', { ...call, error: 'timeout' }),
+  ]);
+
+  assert.deepEqual(
+    steps.map((step) => [step.status, step.parameters?.text]),
+    [
+      ['completed', undefined],
+      ['completed', 'next'],
+      ['failed', undefined],
+    ],
+  );
+});
+
 test('replaces LocalAgent cumulative snapshots instead of repeating text', () => {
   assert.deepEqual(
     executionSteps([

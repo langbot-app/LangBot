@@ -2,6 +2,8 @@ import { useSyncExternalStore } from 'react';
 import en from './locales/en';
 import es from './locales/es';
 import ja from './locales/ja';
+import ko from './locales/ko';
+import pt from './locales/pt';
 import ru from './locales/ru';
 import th from './locales/th';
 import vi from './locales/vi';
@@ -18,10 +20,12 @@ export const LANGUAGES = [
   { code: 'ru', label: 'Русский' },
   { code: 'th', label: 'ไทย' },
   { code: 'vi', label: 'Tiếng Việt' },
+  { code: 'pt', label: 'Português (Brasil)' },
+  { code: 'ko', label: '한국어' },
 ] as const;
 export type Language = (typeof LANGUAGES)[number]['code'];
 
-const DICTS: Record<Language, Dict> = { 'zh-Hans': zhHans, 'zh-Hant': zhHant, en, ja, es, ru, th, vi };
+const DICTS: Record<Language, Dict> = { 'zh-Hans': zhHans, 'zh-Hant': zhHant, en, ja, es, ru, th, vi, pt, ko };
 const LANGUAGE_KEY = 'langbot-desktop.language';
 const THEME_KEY = 'langbot-desktop.theme';
 

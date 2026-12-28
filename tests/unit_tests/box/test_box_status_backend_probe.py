@@ -320,3 +320,21 @@ async def test_matching_opensandbox_reuses_only_a_confirmed_default_probe(monkey
     else:
         service.get_workspace_backend_settings.assert_not_awaited()
         assert result['available'] and service._validated_execution_context.await_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('remaining, expected', [(0, 0), (1, 1), (6, 2)])
+async def test_status_intersects_workspace_and_runtime_capacity(monkeypatch, remaining, expected):
+    service = status_service(monkeypatch, 'docker', {'name': 'docker', 'available': True})
+    service.client.get_status.return_value['capacity'] = {'limit': 8, 'used': 0, 'remaining': remaining}
+    assert (await service.get_status(_CONTEXT))['capacity'] == {'limit': 2, 'used': 0, 'remaining': expected}
+    service.client.init.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_status_cannot_expand_node_to_match_workspace(monkeypatch):
+    service = status_service(monkeypatch, 'docker', {'name': 'docker', 'available': True})
+    service.client.get_status.return_value['capacity'] = {'limit': 1, 'used': 0, 'remaining': 1}
+    service._sync_runtime_max_sessions = AsyncMock()
+    assert (await service.get_status(_CONTEXT))['capacity']['limit'] == 1
+    service._sync_runtime_max_sessions.assert_not_awaited()

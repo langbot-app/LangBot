@@ -41,6 +41,7 @@ const LOCALE_KEYS = [
   'es-ES',
   'ru-RU',
   'pt-BR',
+  'ko-KR',
 ] as const;
 
 function currentLanguage(): string {

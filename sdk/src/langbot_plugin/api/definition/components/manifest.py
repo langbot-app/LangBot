@@ -50,6 +50,7 @@ class I18nString(pydantic.BaseModel):
     """Russian"""
 
     pt_BR: typing.Optional[str] = None
+    ko_KR: typing.Optional[str] = None
     """Brazilian Portuguese"""
 
     def to_dict(self) -> dict:
@@ -73,6 +74,8 @@ class I18nString(pydantic.BaseModel):
             dic["ru_RU"] = self.ru_RU
         if self.pt_BR is not None:
             dic["pt_BR"] = self.pt_BR
+        if self.ko_KR is not None:
+            dic["ko_KR"] = self.ko_KR
         return dic
 
 

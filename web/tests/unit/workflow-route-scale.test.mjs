@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { loadTs } from './load-ts.mjs';
+import { measureGrowth } from './workflow-scale.mjs';
 
 const { routeWires } = loadTs(
   new URL('../../src/app/home/workflows/lib/route.ts', import.meta.url),
@@ -157,20 +158,9 @@ function chain(size) {
 test('routing grows about linearly with the flow', () => {
   const { wires, cards } = chain(800);
   assert.equal(routeWires(wires, cards).size, 800);
-  // Sizes take turns and the best round counts, so other work evens out.
-  const best = new Map([
-    [400, Infinity],
-    [800, Infinity],
-  ]);
-  for (let round = 0; round < 8; round += 1)
-    for (const size of best.keys()) {
-      const layout = chain(size);
-      const started = performance.now();
-      for (let run = 0; run < 5; run += 1)
-        routeWires(layout.wires, layout.cards);
-      best.set(size, Math.min(best.get(size), performance.now() - started));
-    }
-  const ratio = best.get(800) / best.get(400);
+  const ratio = measureGrowth(400, chain, ({ wires, cards }) =>
+    routeWires(wires, cards),
+  );
   // Twice the steps costs about twice the time; it was close to 4 times.
-  assert.ok(ratio < 2.8, `800 steps cost ${ratio.toFixed(1)}x 400 steps`);
+  assert.ok(ratio < 2.8, `800 steps cost ${ratio.toFixed(3)}x 400 steps`);
 });

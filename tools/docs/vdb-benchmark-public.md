@@ -33,8 +33,7 @@ QA_ROOT=$(mktemp -d)
 mkdir -p "$QA_ROOT/wheels"
 grep -h -v '^langbot-plugin[<>=~!]' \
   plugins/Runner/LocalAgent/requirements.txt \
-  plugins/KnowledgeEngine/LangRAG/requirements.txt \
-  plugins/misc/LangRAG/requirements.txt > "$QA_ROOT/wheel-inputs.txt"
+  plugins/KnowledgeEngine/LangRAG/requirements.txt > "$QA_ROOT/wheel-inputs.txt"
 python -m pip download --only-binary=:all: \
   -r "$QA_ROOT/wheel-inputs.txt" -d "$QA_ROOT/wheels"
 ```

@@ -92,7 +92,7 @@ SCHEDULE_REASONS = (
     'partial_target_failure plugin_disabled plugin_uninstalled policy_restricted processor_not_found '
     'quiet_hours reminder_cancelled reminder_expired reminder_missed route_processor_unsupported runner_cancelled '
     'runtime_disconnected runtime_error sandbox_scope_denied script_failed session_banned stale_placement stop stop_command '
-    'task_concurrency_limit task_not_active timeout user_archived user_cancelled '
+    'task_concurrency_limit task_files_unavailable task_not_active timeout user_archived user_cancelled '
     'workflow_changed workflow_delivery_failed workflow_failed workflow_invalid '
     'workflow_message_start_required workflow_not_found workflow_receipt_unknown '
     'workflow_service_unavailable workflow_start_deleted workspace_concurrency_limit'

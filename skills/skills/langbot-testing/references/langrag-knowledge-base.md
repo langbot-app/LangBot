@@ -14,7 +14,7 @@ Important: a Chroma embedding entry must exist under `embedding_models`. A model
 
 ## Parser Golden Case
 
-Use `cases/langrag-parser-golden-e2e.yaml` when validating the LangRAG integration on the current master worktree.
+Use `cases/langrag-parser-golden-e2e.yaml` when validating built-in document parsing and retrieval.
 
 Fixture:
 
@@ -24,11 +24,11 @@ fixtures/rag/parser-golden.html
 
 Golden intent:
 
-- Start LangBot from `LANGBOT_REPO`, which should point at the master worktree for this run.
-- Build and install/update local `LANGBOT_RAG_PLUGIN_REPO` and `LANGBOT_PARSER_PLUGIN_REPO`.
-- Upload the HTML fixture.
-- Confirm retrieval returns `aurora-parser-rag-9137`, `LangRAG`, `LangRAG`, and the Markdown table header `| Parser field | Golden value |`.
-- Confirm logs show LangRAG used external pre-parsed content instead of the internal fallback parser.
+- Start LangBot from the candidate checkout in `LANGBOT_REPO`.
+- Build and install or update LangRAG from `LANGBOT_RAG_PLUGIN_REPO` (normally `plugins/KnowledgeEngine/LangRAG`).
+- Upload the HTML fixture in a workspace with GeneralParsers installed and another without it. Neither should need parser selection.
+- Confirm retrieval returns `aurora-parser-rag-9137`, `built-in parser`, `LangRAG`, and the Markdown table header `| Parser field | Golden value |`.
+- Correlate the completed document with the LangRAG ingestion logs in each workspace.
 
 Local install pitfall:
 

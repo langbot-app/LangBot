@@ -190,6 +190,11 @@ async def test_uncertain_start_is_fenced_and_capacity_bounds_allocations(
         await runtime.create_session(spec, _CONTEXT)
     owner = runtime._failed_start_workspaces[spec.session_id].owned_workspace
     assert Path(owner[0]).is_dir()
+    (Path(owner[0]) / "leftover").write_bytes(b"held")
+    stats = await runtime.get_storage_analysis(_CONTEXT)
+    assert stats["size_bytes"] == 4 and not stats["workspace_usage"]
+    later = _CONTEXT.model_copy(update={"placement_generation": 3})
+    assert not (await runtime.get_storage_analysis(later))["directories"]
     with pytest.raises(BoxError, match="fenced"):
         await runtime.create_session(spec, _CONTEXT)
     with pytest.raises(BoxCapacityExceededError):
@@ -497,3 +502,47 @@ async def test_missing_artifact_is_rejected_before_session_or_backend_work(
     get_session.assert_not_awaited()
     assert backend.started_sessions == 0 and backend.exec_calls == []
     assert runtime._sessions == {} and runtime.artifact_cache._owners == {}
+
+
+@pytest.mark.parametrize("operation", ["upload", "download", "cleanup"])
+async def test_file_io_rechecks_generation_after_resume(
+    network_runtime, monkeypatch, operation
+):
+    runtime, backend = network_runtime
+    spec = _spec()
+    await runtime.create_session(spec, _CONTEXT)
+    session = runtime._sessions[spec.session_id]
+    before = session.info.session_generation
+    workspace = Path(session.info.host_path)
+    target = workspace / "inbox" / "current"
+    target.mkdir(parents=True)
+    (target / "keep").write_bytes(b"original")
+
+    async def change_generation(current, context):
+        assert current is session and current.lease_count == 1
+        current.info.session_generation = "new-generation"
+
+    monkeypatch.setattr(runtime, "_resume_managed_session", change_generation)
+    for name in ("upload_file", "download_file", "execute"):
+        monkeypatch.setattr(backend, name, mock.AsyncMock())
+    options = {"expected_session_generation": before}
+    try:
+        with pytest.raises(BoxSessionNotFoundError):
+            if operation == "cleanup":
+                await runtime.cleanup_run_files(
+                    spec.session_id, "current", _CONTEXT, **options
+                )
+            elif operation == "upload":
+                await runtime.upload_file(
+                    spec.session_id, "/workspace/x", b"x", _CONTEXT, **options
+                )
+            else:
+                await runtime.download_file(
+                    spec.session_id, "/workspace/x", _CONTEXT, **options
+                )
+        assert session.lease_count == 0
+        for name in ("upload_file", "download_file", "execute"):
+            getattr(backend, name).assert_not_awaited()
+        assert (target / "keep").read_bytes() == b"original"
+    finally:
+        session.info.session_generation = before

@@ -305,7 +305,6 @@ class FakePluginManager:
         return {"schema": [{"name": "top_k"}]}
 
 
-
 def _handler(*, configured=True, runtime_config=TEST_RUNTIME_CONFIG):
     manager = FakePluginManager()
     context = RuntimeContext()

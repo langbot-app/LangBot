@@ -364,6 +364,7 @@ async def _capture_sdk_payloads() -> dict[str, dict[str, typing.Any]]:
 
     # Box operations in 0.7.19
     for box_act, payload in [
+        (PluginToRuntimeAction.OPEN_BOX, {'reuse_key': 'r-1', 'run_id': 'run-123'}),
         (PluginToRuntimeAction.BIND_BOX, {'box_id': 'b-1', 'run_id': 'run-123'}),
         (PluginToRuntimeAction.IMPORT_BOX_ATTACHMENTS, {'attachment_ids': ['att-1'], 'run_id': 'run-123'}),
         (PluginToRuntimeAction.EXPORT_BOX_FILES, {'paths': ['/p'], 'run_id': 'run-123'}),
@@ -401,11 +402,7 @@ async def _capture_sdk_payloads() -> dict[str, dict[str, typing.Any]]:
 def test_action_audit_and_catalog_completeness(test_host):
     """Audit that all business actions map to ExecutionAPI and transport controls stay internal."""
     operations = test_host.api.operations()
-    expected_count = (
-        83
-        if hasattr(PluginToRuntimeAction, 'READ_KNOWLEDGE_BASE')
-        else (82 if hasattr(PluginToRuntimeAction, 'REGISTER_RUN_OUTPUT') else 81)
-    )
+    expected_count = 84
     assert len(operations) == expected_count
     assert len(test_host.api.catalog()) == expected_count
 

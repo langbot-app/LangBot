@@ -5,6 +5,7 @@ import logging
 import aiohttp
 
 from langbot.pkg.utils import httpclient
+from langbot.pkg.plugin.dashboard_media import DashboardMedia
 from langbot.pkg.api.http.context import ExecutionContext
 import uuid
 from typing import TYPE_CHECKING
@@ -55,7 +56,9 @@ class WebhookPusher:
         async with self._delivery_lock:
             self._inflight_requests = max(self._inflight_requests - released, 0)
 
-    async def _push_to_webhooks(self, webhooks: list[dict], payload: dict) -> list[object]:
+    async def _push_to_webhooks(
+        self, webhooks: list[dict], payload: dict, *, execution_context=None, message_chain=None
+    ) -> list[object]:
         """Dispatch only requests admitted by the instance-wide hard bound."""
 
         admitted = await self._reserve_delivery_slots(len(webhooks))
@@ -68,8 +71,13 @@ class WebhookPusher:
         if admitted == 0:
             return []
 
-        tasks = [asyncio.create_task(self._push_to_webhook(webhook['url'], payload)) for webhook in webhooks[:admitted]]
+        tasks = []
         try:
+            if message_chain is not None:
+                await DashboardMedia(self.ap, execution_context).inline(message_chain, payload['data']['message'])
+            tasks = [
+                asyncio.create_task(self._push_to_webhook(webhook['url'], payload)) for webhook in webhooks[:admitted]
+            ]
             return await asyncio.gather(*tasks, return_exceptions=True)
         except asyncio.CancelledError:
             for task in tasks:
@@ -142,7 +150,9 @@ class WebhookPusher:
                 },
             }
 
-            results = await self._push_to_webhooks(webhooks, payload)
+            results = await self._push_to_webhooks(
+                webhooks, payload, execution_context=execution_context, message_chain=event.message_chain
+            )
 
             # Check if any webhook responded with skip_pipeline=true
             for result in results:
@@ -193,7 +203,9 @@ class WebhookPusher:
                 },
             }
 
-            results = await self._push_to_webhooks(webhooks, payload)
+            results = await self._push_to_webhooks(
+                webhooks, payload, execution_context=execution_context, message_chain=event.message_chain
+            )
 
             # Check if any webhook responded with skip_pipeline=true
             for result in results:

@@ -709,10 +709,14 @@ class ContextAssembler:
                 raise ValueError("Resume checkpoint contains an unfinished tool call")
 
         self._checkpoint = checkpoint
-        self._cursors = checkpoint_cursors + history_cursors
-        return _initial_frame(
-            prompt_messages, checkpoint_messages + history_messages, current_messages, rag_messages, rag_chunks
-        )
+        frame = _base_frame(prompt_messages, current_messages, rag_messages, rag_chunks)
+        # Compaction counts sanitized history. Prompt summaries have no transcript cursor.
+        self._cursors = [None] * len(frame.history)
+        cursors = checkpoint_cursors + history_cursors
+        for index, message in _sanitized_messages(checkpoint_messages + history_messages):
+            frame.history.append(message)
+            self._cursors.append(cursors[index])
+        return frame
 
     async def _get_prompt_config(self) -> list[dict[str, typing.Any]]:
         with perf.span("agent.prompt"):
@@ -886,8 +890,14 @@ class ContextCompactor:
         self.usage_anchor = usage_anchor
         self.token_counter = token_counter
 
-    async def compact_messages_async(self, messages: list[Message], *, retain_frame: bool = True) -> ContextAssembly:
-        return await self.compact_frame_async(_runtime_frame(messages), retain_frame=retain_frame)
+    async def compact_messages_async(
+        self, messages: list[Message], *, retain_frame: bool = True, protected_tool_batches: int = 0
+    ) -> ContextAssembly:
+        frame = _runtime_frame(messages, protected_tool_batches=protected_tool_batches)
+        assembly = await self.compact_frame_async(frame, retain_frame=retain_frame)
+        if protected_tool_batches and assembly.messages[-len(frame.current) :] != frame.current:
+            raise ContextTokenCounterRequiredError("Context budget cannot fit the complete tool follow-up")
+        return assembly
 
     async def compact_async(
         self,
@@ -898,7 +908,8 @@ class ContextCompactor:
         rag_messages: list[Message] | None = None,
         rag_chunks: list[RagChunk] | None = None,
     ) -> ContextAssembly:
-        frame = _initial_frame(prompt_messages, history_messages, current_messages, rag_messages, rag_chunks)
+        frame = _base_frame(prompt_messages, current_messages, rag_messages, rag_chunks)
+        frame.history.extend(sanitize_provider_messages(history_messages))
         return await self.compact_frame_async(frame)
 
     async def compact_frame_async(self, frame: ContextFrame, *, retain_frame: bool = True) -> ContextAssembly:
@@ -1255,20 +1266,22 @@ def sanitize_provider_messages(messages: list[Message]) -> list[Message]:
     assistant tool use that produced it. Host transcript history can contain
     partial old turns, so normalize that shape before every model call.
     """
-    cleaned = [_sanitize_message(message) for message in messages]
-    cleaned = [message for message in cleaned if message is not None]
+    return [message for _, message in _sanitized_messages(messages)]
 
-    normalized: list[Message] = []
+
+def _sanitized_messages(messages: list[Message]) -> typing.Iterator[tuple[int, Message]]:
+    """Yield retained messages with their original positions, including paired tool results."""
+    cleaned = [(i, clean) for i, message in enumerate(messages) if (clean := _sanitize_message(message)) is not None]
     index = 0
     while index < len(cleaned):
-        message = cleaned[index]
+        source_index, message = cleaned[index]
         if message.role == "tool":
             index += 1
             continue
 
         if message.role == "assistant" and message.tool_calls:
             next_index = index + 1
-            tool_result_messages: list[Message] = []
+            tool_result_messages: list[tuple[int, Message]] = []
             seen_result_ids: set[str] = set()
             valid_tool_call_ids = {
                 tool_call.id
@@ -1276,33 +1289,31 @@ def sanitize_provider_messages(messages: list[Message]) -> list[Message]:
                 if isinstance(getattr(tool_call, "id", None), str) and tool_call.id
             }
 
-            while next_index < len(cleaned) and cleaned[next_index].role == "tool":
-                tool_message = cleaned[next_index]
+            while next_index < len(cleaned) and cleaned[next_index][1].role == "tool":
+                tool_index, tool_message = cleaned[next_index]
                 tool_call_id = tool_message.tool_call_id
                 if (
                     isinstance(tool_call_id, str)
                     and tool_call_id in valid_tool_call_ids
                     and tool_call_id not in seen_result_ids
                 ):
-                    tool_result_messages.append(tool_message)
+                    tool_result_messages.append((tool_index, tool_message))
                     seen_result_ids.add(tool_call_id)
                 next_index += 1
 
             if tool_result_messages:
                 message.tool_calls = [tool_call for tool_call in message.tool_calls if tool_call.id in seen_result_ids]
-                normalized.append(message)
-                normalized.extend(tool_result_messages)
+                yield source_index, message
+                yield from tool_result_messages
             else:
                 message.tool_calls = None
                 if _message_has_model_content(message):
-                    normalized.append(message)
+                    yield source_index, message
             index = next_index
             continue
 
-        normalized.append(message)
+        yield source_index, message
         index += 1
-
-    return normalized
 
 
 def summarize_messages(messages: list[Message], max_tokens: int) -> str:
@@ -1491,9 +1502,8 @@ def _media_parts(messages: list[Message]) -> list[ContentElement]:
     ]
 
 
-def _initial_frame(
+def _base_frame(
     prompt_messages: list[Message],
-    history_messages: list[Message],
     current_messages: list[Message],
     rag_messages: list[Message] | None,
     rag_chunks: list[RagChunk] | None,
@@ -1501,14 +1511,14 @@ def _initial_frame(
     prompt, summaries = _partition_summary_messages(sanitize_provider_messages(prompt_messages))
     return ContextFrame(
         prompt=prompt,
-        history=summaries + sanitize_provider_messages(history_messages),
+        history=summaries,
         current=sanitize_provider_messages(current_messages),
         rag=sanitize_provider_messages(rag_messages or []),
         rag_chunks=list(rag_chunks or []),
     )
 
 
-def _runtime_frame(messages: list[Message]) -> ContextFrame:
+def _runtime_frame(messages: list[Message], *, protected_tool_batches: int) -> ContextFrame:
     # Sanitize once before slicing. This owns the messages and keeps tool calls paired with their results.
     messages = sanitize_provider_messages(messages)
     start = 0
@@ -1516,42 +1526,33 @@ def _runtime_frame(messages: list[Message]) -> ContextFrame:
         start += 1
     prompt, summaries = _partition_summary_messages(messages[:start])
     runtime = messages[start:]
-    current_start = _current_turn_tail_start(runtime)
+    current_start = _current_turn_tail_start(runtime, protected_tool_batches=protected_tool_batches)
     return ContextFrame(prompt=prompt, history=summaries + runtime[:current_start], current=runtime[current_start:])
 
 
-def _current_turn_tail_start(messages: list[Message]) -> int:
-    if not messages:
-        return 0
-
-    tool_tail_start = _tool_turn_tail_start(messages)
-    if tool_tail_start is not None:
-        return tool_tail_start
-
-    last = messages[-1]
-    if last.role == "user":
+def _current_turn_tail_start(messages: list[Message], *, protected_tool_batches: int) -> int:
+    if protected_tool_batches:
+        # Count assistant calls after sanitization. Steering looks like a new
+        # user request, and an empty assistant reply may have been filtered out.
+        for start in range(len(messages) - 1, -1, -1):
+            if messages[start].role == "assistant" and messages[start].tool_calls:
+                protected_tool_batches -= 1
+                if not protected_tool_batches:
+                    break
+        else:
+            raise ContextTokenCounterRequiredError("Context is missing a pending tool batch")
+        while start and messages[start - 1].role == "tool":
+            start = _tail_unit_start(messages, start)
+    elif messages and messages[-1].role == "tool":
+        start = _tail_unit_start(messages, len(messages))
+    elif messages and (messages[-1].role == "user" or (messages[-1].role == "assistant" and messages[-1].tool_calls)):
         return len(messages) - 1
-    if last.role == "assistant" and last.tool_calls:
-        return len(messages) - 1
-    return len(messages)
+    else:
+        return len(messages)
 
-
-def _tool_turn_tail_start(messages: list[Message]) -> int | None:
-    if not messages or messages[-1].role != "tool":
-        return None
-
-    index = len(messages) - 1
-    while index >= 0 and messages[index].role == "tool":
-        index -= 1
-
-    if index >= 0 and messages[index].role == "assistant" and messages[index].tool_calls:
-        start = index
-        scan = index - 1
-        while scan >= 0 and messages[scan].role == "user":
-            start = scan
-            scan -= 1
-        return start
-    return None
+    while start and messages[start - 1].role == "user":
+        start -= 1
+    return start
 
 
 def _partition_summary_messages(messages: list[Message]) -> tuple[list[Message], list[Message]]:

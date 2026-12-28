@@ -1077,7 +1077,7 @@ class WorkflowService:
         finally:
             if owned is not None and owned.receipt is not None:
                 try:
-                    await self.ap.box_service.release_workflow_sandbox(execution_context, owned)
+                    await self.ap.box_service.release_ephemeral_sandbox(execution_context, owned)
                 except asyncio.CancelledError as exc:
                     cancellation = exc
                     error = 'Workflow cancelled'

@@ -1,14 +1,57 @@
 id: langrag-parser-golden-e2e
-title: LangRAG Built-in Parser Golden E2E
-summary: Validate LangRAG built-in HTML/table parsing, document ingestion, and retrieval on the current worktree.
+title: "LangRAG parses and retrieves a structured HTML document"
+mode: agent-browser
+area: knowledge
+type: regression
+priority: p1
+risk: high
+ci_eligible: false
+tags:
+  - golden
+  - e2e
+  - langrag
+  - parser
+  - knowledge
+skills:
+  - langbot-env-setup
+  - langbot-testing
+env:
+  - LANGBOT_FRONTEND_URL
+  - LANGBOT_BACKEND_URL
+  - LANGBOT_REPO
+  - LANGBOT_WEB_REPO
+  - LANGBOT_RAG_PLUGIN_REPO
+preconditions:
+  - "LANGBOT_REPO and LANGBOT_RAG_PLUGIN_REPO point to the Core and LangRAG revisions under test."
+  - "The active LangBot environment can build and install the local LangRAG plugin package."
+  - "Use a disposable workspace. Record whether the legacy GeneralParsers plugin is installed before upgrading."
+  - "A working embedding model is available for the vector retrieval check."
 steps:
-  - "Navigate to Plugins and install or update the local LangRAG zip."
-  - "Wait until langbot-team/LangRAG is initialized."
-  - "Create a LangRAG knowledge base and upload fixtures/rag/parser-golden.html."
-  - "Run Retrieve Test for aurora-parser-rag-9137."
-assertions:
-  - "UI: Plugins shows langbot-team/LangRAG initialized."
-  - "UI: Retrieve Test result contains LangRAG and aurora-parser-rag-9137."
-  - "UI: Retrieve Test result preserves the table as Markdown, including '| Parser field | Golden value |'."
+  - "Build the local LangRAG package from LANGBOT_RAG_PLUGIN_REPO with LANGBOT_REPO/.venv/bin/lbp build."
+  - "Install or update LangRAG from Plugins and verify langbot-team/LangRAG is initialized. Leave the existing parser installation state unchanged."
+  - "Open Knowledge, create a LangRAG knowledge base with a working embedding model and keep index type Chunk."
+  - "Upload skills/langbot-testing/fixtures/rag/parser-golden.html. Wait for the document to reach Completed."
+  - "Use Retrieve Test to ask for the documented parser-rag sentinel and table values. Keep the expected values out of the query."
+  - "Repeat in a second disposable workspace with the opposite legacy plugin installation state."
+checks:
+  - "UI: Both workspaces accept the upload without a parser selector or plugin installation prompt."
+  - "UI: In each workspace parser-golden.html reaches Completed."
+  - "UI: Each result contains aurora-parser-rag-9137 and the table rows for the built-in parser and LangRAG."
+  - "UI: Each result preserves the Markdown table header '| Parser field | Golden value |'."
+  - "Console: No unexpected errors appear during install, knowledge base creation, upload or retrieval."
+  - "Logs: Correlate each document with a single successful LangRAG ingestion. No external parser invocation is required."
+evidence_required:
+  - ui
+  - screenshot
+  - console
+  - backend_log
+diagnostics:
+  - "If LangRAG is missing, check /api/v1/knowledge/engines for langbot-team/LangRAG."
+  - "If table formatting is lost, compare the saved document with the retrieved chunk and check the installed LangRAG version."
+  - "If embedding selection is empty, confirm the test model exists under embedding_models."
 troubleshooting:
-  - "If LangRAG local install fails on PyMuPDF, confirm the active LangBot venv can import pymupdf and retry Upload Local."
+  - plugin-runtime-timeout
+  - plugin-dependency-install-offline
+  - marketplace-network-flaky
+  - dynamic-form-missing-config-id
+  - proxy-env-mismatch

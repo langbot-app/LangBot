@@ -117,9 +117,10 @@ class _Exchange:
             stdin, stdout = self._worker.stdin, self._worker.stdout
             if stdin is None or stdout is None:
                 raise ValueError('worker pipes are unavailable')
-            stdin.write(self._payload)
-            stdin.close()
-            self.stdout = stdout.read() or b''
+            with stdout:
+                with stdin:
+                    stdin.write(self._payload)
+                self.stdout = stdout.read() or b''
         except (BrokenPipeError, OSError, ValueError) as error:
             self.transport_error = f'{type(error).__name__}: {error}'
         finally:

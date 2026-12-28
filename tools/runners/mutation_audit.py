@@ -28,7 +28,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=','.join(sorted(OPERATOR_GROUPS)),
         help=f'Comma-separated operator groups (default: {",".join(sorted(OPERATOR_GROUPS))}).',
     )
-    parser.add_argument('--only', default='', help='Comma-separated mutant IDs to run (e.g. M005,M014).')
+    parser.add_argument('--only', help='Comma-separated mutant IDs to run (e.g. M005,M014).')
     parser.add_argument('--max-mutants', type=int, default=None, help='Cap the number of generated mutants.')
     parser.add_argument('--workers', type=int, default=4, help='Concurrent isolated overlay workers (default: 4).')
     parser.add_argument('--timeout', type=float, default=20.0, help='Per-mutant timeout in seconds (default: 20).')
@@ -42,7 +42,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     operators = {item.strip() for item in args.operators.split(',') if item.strip()}
-    only_ids = {item.strip() for item in args.only.split(',') if item.strip()} or None
+    only_ids = {item.strip() for item in args.only.split(',') if item.strip()} if args.only is not None else None
     try:
         report = run_mutation_audit(
             args.repo_root,

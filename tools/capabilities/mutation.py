@@ -13,14 +13,17 @@ import concurrent.futures
 import copy
 from dataclasses import asdict, dataclass
 import difflib
+import hashlib
 import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
+from xml.etree import ElementTree
 
 
 CMP_MUTATIONS: dict[type[ast.cmpop], tuple[type[ast.cmpop], ...]] = {
@@ -194,6 +197,39 @@ def _resolve_command(command: list[str], python_executable: str) -> list[str]:
     return list(command)
 
 
+def _is_pytest(argv):
+    return Path(argv[0]).name == 'pytest' or argv[1:3] == ['-m', 'pytest']
+
+
+def _pytest_status(directory, target, digest, code):
+    """An unloaded target, missing results, setup failure or skip is inconclusive."""
+    try:
+        metadata = json.loads((directory / 'loaded.json').read_text(encoding='utf-8'))
+        cases = list(ElementTree.parse(directory / 'pytest.xml').iter('testcase'))
+        if (
+            not metadata['modules']
+            or metadata['sha256'] != digest
+            or metadata['source'] != str(target)
+            or not metadata['tests']
+            or not metadata['executed']
+            or (code == 0 and set(metadata['executed']) != set(metadata['tests']))
+            or metadata['incomplete']
+            or not cases
+            or any(t.find('skipped') is not None or t.find('error') is not None for t in cases)
+        ):
+            return 'INCOMPLETE'
+    except (OSError, ValueError, ElementTree.ParseError, KeyError):
+        return 'INCOMPLETE'
+    failures = [failure.get('message', '') for case in cases for failure in case.findall('failure')]
+    if not failures and code == 0:
+        return 'SURVIVED'
+    if failures and code == 1:
+        if all(msg.startswith(('AssertionError:', 'assert ')) for msg in failures):
+            return 'KILLED'
+        return 'TEST_FAILURE'
+    return 'INCOMPLETE'
+
+
 def _execute_in_overlay(
     repo_root: Path,
     target_rel: Path,
@@ -202,11 +238,12 @@ def _execute_in_overlay(
     replacement_source: str | None,
     timeout_seconds: float,
     python_executable: str,
+    evidence: Path | None = None,
 ) -> tuple[str, float, list[str]]:
     started = time.monotonic()
-    argv = _resolve_command(command, python_executable)
+    argv = _resolve_command(list(command), python_executable)
     with tempfile.TemporaryDirectory(prefix='langbot-mut-') as temp_dir:
-        overlay = Path(temp_dir)
+        overlay = Path(temp_dir).resolve()
         _build_overlay(repo_root, target_rel, overlay, replacement_source)
         env = dict(os.environ)
         existing_pythonpath = env.get('PYTHONPATH', '')
@@ -216,7 +253,17 @@ def _execute_in_overlay(
         overlay_paths.append(str(repo_root))
         if existing_pythonpath:
             overlay_paths.append(existing_pythonpath)
+        # Keep old receipts out of the decision even when the output path is reused.
+        artifacts = Path(tempfile.mkdtemp(dir=overlay))
+        target = overlay / target_rel
+        digest = hashlib.sha256(target.read_bytes()).hexdigest()
+        pytest_run = _is_pytest(argv)
+        if pytest_run:
+            overlay_paths.append(str(Path(__file__).resolve().parents[2]))
+            env.update(LANGBOT_MUTATION_TARGET=str(target), LANGBOT_MUTATION_RECEIPT=str(artifacts / 'loaded.json'))
+            argv.extend(['-p', 'tools.capabilities.mutation_probe', f'--junitxml={artifacts / "pytest.xml"}'])
         env['PYTHONPATH'] = os.pathsep.join(overlay_paths)
+        env['PYTHONDONTWRITEBYTECODE'] = '1'
         try:
             proc = subprocess.run(
                 argv,
@@ -228,13 +275,22 @@ def _execute_in_overlay(
             )
             elapsed = round(time.monotonic() - started, 2)
             tail = (proc.stdout + '\n' + proc.stderr).strip().splitlines()[-4:]
+            if evidence:
+                (artifacts / 'test.log').write_text(proc.stdout + '\n' + proc.stderr, encoding='utf-8')
+            if pytest_run and proc.returncode in (0, 1):
+                return _pytest_status(artifacts, target, digest, proc.returncode), elapsed, tail
             if proc.returncode == 0:
                 return 'SURVIVED', elapsed, tail
             if proc.returncode == 1:
                 return 'KILLED', elapsed, tail
             return f'ERROR({proc.returncode})', elapsed, tail
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as exc:
+            if evidence:
+                (artifacts / 'test.log').write_bytes((exc.stdout or b'') + b'\n' + (exc.stderr or b''))
             return 'TIMEOUT', round(timeout_seconds, 2), [f'timeout after {timeout_seconds}s']
+        finally:
+            if evidence:
+                shutil.copytree(artifacts, evidence, dirs_exist_ok=True)
 
 
 def _aggregate_status(statuses: list[str]) -> str:
@@ -250,6 +306,7 @@ def format_markdown_report(report: dict) -> str:
         f'# Mutation Audit: `{report["target"]}`',
         '',
         f'- **Command**: `{report["test_command"]}`',
+        f'- **Evidence**: {report.get("evidence_basis", "generation only")} (exploratory)',
         f'- **Mutants generated**: {report["total_generated"]} (executed: {report["total_executed"]})',
         f'- **Repeats per mutant**: {report["repeats"]} | **Workers**: {report["workers"]} | **Timeout**: {report["timeout_seconds"]}s',
         f'- **Baseline**: `{report["baseline"]["status"]}` ({report["baseline"]["elapsed_seconds"]}s)',
@@ -269,7 +326,11 @@ def format_markdown_report(report: dict) -> str:
 
     non_killed = [row for row in report['mutants'] if row['status'] != 'KILLED']
     lines.extend(['', '## Non-Killed Mutants', ''])
-    if not non_killed:
+    if report['dry_run']:
+        lines.append('Dry run. No mutation was executed.')
+    elif not report['total_executed']:
+        lines.append('No mutation was executed.')
+    elif not non_killed:
         lines.append('All executed mutants were killed.')
     else:
         for row in non_killed:
@@ -323,7 +384,13 @@ def run_mutation_audit(
 
     source = target_abs.read_text(encoding='utf-8')
     all_mutants = generate_mutants(source, operators=operators, max_mutants=max_mutants)
+    if only_ids is not None:
+        missing = only_ids - {m.id for m in all_mutants}
+        if missing:
+            raise ValueError(f'Unknown mutation IDs in this selection: {sorted(missing)}')
     selected = [m for m in all_mutants if only_ids is None or m.id in only_ids]
+    if not selected:
+        raise ValueError('No mutants selected. Check the target, operators and IDs.')
 
     started = time.monotonic()
     if dry_run:
@@ -354,6 +421,7 @@ def run_mutation_audit(
         replacement_source=None,
         timeout_seconds=timeout_seconds,
         python_executable=py,
+        evidence=output_dir / 'runs' / 'baseline' if output_dir else None,
     )
     if base_status != 'SURVIVED':
         raise RuntimeError(f'Baseline test command failed ({base_status}): {" | ".join(base_tail)}')
@@ -362,7 +430,7 @@ def run_mutation_audit(
         runs: list[str] = []
         total_t = 0.0
         last_tail: list[str] = []
-        for _ in range(repeats):
+        for attempt in range(repeats):
             st, dt, tail = _execute_in_overlay(
                 repo_root,
                 target_rel,
@@ -370,6 +438,7 @@ def run_mutation_audit(
                 replacement_source=mutant.source,
                 timeout_seconds=timeout_seconds,
                 python_executable=py,
+                evidence=output_dir / 'runs' / mutant.id / str(attempt + 1) if output_dir else None,
             )
             runs.append(st)
             total_t += dt
@@ -395,6 +464,7 @@ def run_mutation_audit(
     summary = dict(sorted(Counter(r.status for r in results).items()))
     report = {
         'target': target_rel.as_posix(),
+        'evidence_basis': 'pytest-junit-and-import' if _is_pytest(_resolve_command(argv, py)) else 'command-exit-only',
         'test_command': cmd_str,
         'dry_run': False,
         'total_generated': len(all_mutants),

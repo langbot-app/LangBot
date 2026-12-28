@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { loadTs } from './load-ts.mjs';
+import { measureGrowth } from './workflow-scale.mjs';
 
 const icons = new Proxy({}, { get: () => null, has: () => true });
 const load = (name) =>
@@ -130,32 +131,22 @@ test('an edited graph is searched again, and results can be changed safely', () 
   assert.equal(flow.startsOf(base).length, 1);
 });
 
-// Each edit makes a new graph, so every run starts from fresh ones. Sizes take
-// turns and the best round counts, so other work on the machine evens out.
-function growth(work) {
-  const best = new Map([
-    [200, Infinity],
-    [400, Infinity],
-  ]);
-  for (let round = 0; round < 8; round += 1)
-    for (const size of best.keys()) {
-      const graphs = Array.from({ length: 10 }, () => chain(size));
-      const started = performance.now();
-      for (const graph of graphs) work(graph);
-      best.set(size, Math.min(best.get(size), performance.now() - started));
-    }
-  return best.get(400) / best.get(200);
+function checkGrowth(work) {
+  // Each edit creates a fresh graph and must build its own index.
+  const ratio = measureGrowth(200, chain, work);
+  // Twice the steps costs about twice the time; it was 7 to 10 times.
+  assert.ok(ratio < 3, `400 steps cost ${ratio.toFixed(3)}x 200 steps`);
 }
 
 const colors = (graph) =>
   graph.nodes.map((step) => flow.upstreamStarts(graph, step.id)[0]?.id);
 
-test('data links and start colours grow about linearly with the flow', () => {
+test('data links grow about linearly with the flow', () => {
   assert.equal(ports.dataLinks(chain(400)).length, 400);
+  checkGrowth(ports.dataLinks);
+});
+
+test('start colours grow about linearly with the flow', () => {
   assert.deepEqual(new Set(colors(chain(400))), new Set(['start']));
-  for (const work of [ports.dataLinks, colors]) {
-    const ratio = growth(work);
-    // Twice the steps costs about twice the time; it was 7 to 10 times.
-    assert.ok(ratio < 3, `400 steps cost ${ratio.toFixed(1)}x 200 steps`);
-  }
+  checkGrowth(colors);
 });

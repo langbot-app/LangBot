@@ -56,7 +56,7 @@ async def documents(artifact_replicas):  # noqa: F811
         stage_markdown_index=AsyncMock(side_effect=lambda *_: str(uuid4())),
         discard_markdown_index=AsyncMock(),
         publish_markdown_index=AsyncMock(),
-        parse_original_markdown=AsyncMock(return_value='# Original\n'),
+        parse_original_markdown=AsyncMock(return_value=('# Original\n', set())),
     )
     ap.rag_mgr = SimpleNamespace(get_knowledge_base_by_uuid=AsyncMock(return_value=runtime))
     ap.knowledge_service = KnowledgeService(ap)
@@ -103,8 +103,6 @@ async def test_delete_failed_langrag_upload_without_plugin(documents, mode):
         )
     else:
         d.ap.vector_db_mgr.delete_by_file_id.assert_not_awaited()
-
-
 
 
 async def test_version_contract_permissions_and_cascade(documents):

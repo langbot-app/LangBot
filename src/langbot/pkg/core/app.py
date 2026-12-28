@@ -435,6 +435,10 @@ class Application:
         self._plugin_runtime_initialization_task = task
         return task
 
+    async def _serve_agent_events(self):
+        await asyncio.shield(self._plugin_runtime_initialization_task)
+        await self.agent_run_orchestrator.handoffs.serve()
+
     async def _project_workflow_schedules(self, workflow_service) -> None:
         try:
             count = await workflow_service.reconcile_all_schedules()
@@ -523,6 +527,13 @@ class Application:
                 scopes=[core_entities.LifecycleControlScope.APPLICATION],
             )
             self._start_plugin_runtime_initialization()
+
+            if self.agent_run_orchestrator is not None:
+                self.task_mgr.create_task(
+                    self._serve_agent_events(),
+                    name='agent-event-handoffs',
+                    scopes=[core_entities.LifecycleControlScope.APPLICATION],
+                )
 
             # Start the scheduler in the background. Its run loop waits for
             # the plugin/runtime readiness signal, or its bounded timeout.
@@ -853,6 +864,7 @@ class Application:
                     collect_interval_seconds=gc_cfg.get(
                         'collect_interval_seconds', gc_maintenance.DEFAULT_COLLECT_INTERVAL_SECONDS
                     ),
+                    gen0_threshold=gc_cfg.get('gen0_threshold', gc_maintenance.DEFAULT_GEN0_THRESHOLD),
                     logger=self.logger,
                 )
             except (TypeError, ValueError) as exc:

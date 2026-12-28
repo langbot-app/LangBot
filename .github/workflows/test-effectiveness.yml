@@ -1,0 +1,96 @@
+name: Test effectiveness (observation)
+
+on:
+  pull_request:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: effectiveness-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  observe:
+    name: Business mutation controls (advisory)
+    runs-on: ubuntu-latest
+    # Collect timing and false positives before proposing any required check.
+    continue-on-error: true
+    timeout-minutes: 20
+    env:
+      SPACE__DISABLE_TELEMETRY: 'true'
+      ANONYMIZED_TELEMETRY: 'False'
+      LITELLM_LOCAL_MODEL_COST_MAP: 'True'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Select controls from the full diff
+        id: scope
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          mkdir -p .qa/effectiveness
+          args=(--daily)
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            args=(--base "${BASE:?missing PR base}")
+          fi
+          python -m tools.runners.mutation_controls "${args[@]}" --list > .qa/effectiveness/plan.json
+          ids=$(jq -er '.controls | join(",")' .qa/effectiveness/plan.json)
+          echo "ids=$ids" >> "$GITHUB_OUTPUT"
+          jq -r '.invariants | to_entries[] | "- **\(.key)** \(.value.rule) Also check \(.value.also_check)"' \
+            .qa/effectiveness/plan.json >> "$GITHUB_STEP_SUMMARY"
+          if [[ -z "$ids" ]]; then
+            echo "No fixed PR controls apply to this diff." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: astral-sh/setup-uv@v5
+        if: steps.scope.outputs.ids != ''
+      - name: Prepare the test interpreter
+        id: setup
+        if: steps.scope.outputs.ids != ''
+        run: uv sync --dev --frozen
+      - name: Replay selected faults and verify the supervising report
+        if: steps.setup.outcome == 'success'
+        env:
+          IDS: ${{ steps.scope.outputs.ids }}
+        run: |
+          uv run --no-sync python -m tools.runners.mutation_controls \
+            --only "$IDS" --workers 4 --output .qa/effectiveness/fixed
+          python tools/verify_junit.py .qa/effectiveness/fixed/supervisor.xml
+      - name: Explore adjacent expressions in one module
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.setup.outcome == 'success' }}
+        run: |
+          uv run --no-sync python -m tools.runners.mutation_controls \
+            --explore rotate --limit 12 --workers 3 --output .qa/effectiveness/explore
+          python tools/verify_junit.py .qa/effectiveness/explore/supervisor.xml
+      - name: Scan clean runs only
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          jq -s 'add' .qa/effectiveness/*/log-rules.json > .qa/effectiveness/log-allowlist.json
+          uv run --no-sync python -m tools.runners.log_scan \
+            --input .qa/effectiveness/*/*/{baseline/*-baseline,restored/*-restored}.log \
+            --allowlist .qa/effectiveness/log-allowlist.json --output .qa/effectiveness/log-scan
+      - name: Summarize observations
+        if: always()
+        run: |
+          for report in .qa/effectiveness/*/summary.md; do
+            if [[ -f "$report" ]]; then cat "$report" >> "$GITHUB_STEP_SUMMARY"; fi
+          done
+          if [[ "${{ job.status }}" != success ]]; then
+            echo "::warning::Inspect the mutation evidence before promoting this check."
+            echo "Advisory check failed or incomplete." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mutation-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .qa/effectiveness/
+          include-hidden-files: true
+          retention-days: 14
+          if-no-files-found: warn

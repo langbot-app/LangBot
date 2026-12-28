@@ -12,6 +12,7 @@ import yaml
 from langbot.pkg.config.manager import load_yaml_config
 from langbot.pkg.core import app  # noqa: F401 - initialize manager registration before database imports
 from langbot.pkg.core.stages.load_config import _apply_env_overrides_to_config
+from langbot.pkg.persistence.databases import sqlite
 from langbot.pkg.persistence.databases.sqlite import SQLiteDatabaseManager
 from langbot.pkg.persistence.tenant_uow import TenantUnitOfWork
 from langbot.pkg.persistence.write_admission import write_slot
@@ -56,6 +57,125 @@ async def test_file_sqlite_reuses_workers_across_bursts_without_raising_capacity
     assert engine.pool.checkedout() == 0
     await engine.dispose()
     assert engine.pool.checkedin() == 0
+
+
+@pytest.fixture
+async def burst_manager(tmp_path, monkeypatch, request):
+    monkeypatch.setattr(sqlite, 'SQLITE_BURST_IDLE_SECONDS', 0.15)
+    config = {'path': getattr(request, 'param', str(tmp_path / 'burst.db'))}
+    manager = SQLiteDatabaseManager(
+        SimpleNamespace(instance_config=SimpleNamespace(data={'database': {'sqlite': config}}))
+    )
+    await manager.initialize()
+    try:
+        await manager.enable_foreign_keys_after_migration()
+        yield manager
+    finally:
+        await manager.shutdown()
+
+
+async def _borrow_workers(engine, count):
+    async with AsyncExitStack() as stack:
+        connections = [await stack.enter_async_context(engine.connect()) for _ in range(count)]
+        return {(await conn.get_raw_connection()).driver_connection for conn in connections}
+
+
+def _driver_closed(driver):
+    try:
+        _ = driver.in_transaction
+    except (ValueError, sqlite3.ProgrammingError):
+        return True
+    return False
+
+
+async def test_sqlite_retires_burst_workers_only_after_the_last_checkout(burst_manager):
+    engine = burst_manager.get_engine()
+    pool = engine.pool
+    warm = await _borrow_workers(engine, 5)
+    await asyncio.sleep(2 * sqlite.SQLITE_BURST_IDLE_SECONDS)
+    assert engine.pool is pool and await _borrow_workers(engine, 5) == warm
+
+    burst = await _borrow_workers(engine, 6)
+    assert len(burst) == 6 and warm < burst
+    async with engine.begin() as held:
+        await held.exec_driver_sql('CREATE TABLE retained (value INTEGER)')
+        await held.exec_driver_sql('INSERT INTO retained VALUES (42)')
+        await asyncio.sleep(2 * sqlite.SQLITE_BURST_IDLE_SECONDS)
+        assert engine.pool is pool and pool.checkedout() == 1
+        assert not any(map(_driver_closed, burst))
+
+    async with asyncio.timeout(5):
+        while engine.pool is pool or not all(map(_driver_closed, burst)):
+            await asyncio.sleep(0.01)
+    assert pool.checkedout() == pool.checkedin() == 0
+    async with engine.connect() as conn:
+        assert (await conn.exec_driver_sql('SELECT value FROM retained')).scalar_one() == 42
+        assert (await conn.exec_driver_sql('PRAGMA journal_mode')).scalar_one() == 'wal'
+        assert (await conn.exec_driver_sql('PRAGMA busy_timeout')).scalar_one() == sqlite.BUSY_TIMEOUT_MS
+        assert (await conn.exec_driver_sql('PRAGMA journal_size_limit')).scalar_one() == sqlite.WAL_RETAIN_BYTES
+        assert (await conn.exec_driver_sql('PRAGMA foreign_keys')).scalar_one() == 1
+
+
+async def test_sqlite_dispose_cannot_retire_the_replacement_pool(burst_manager):
+    engine = burst_manager.get_engine()
+    before = asyncio.all_tasks()
+    previous = await _borrow_workers(engine, 6)
+    await engine.dispose()
+    await asyncio.sleep(0)  # Let cancellation reach any pending retirement task.
+    assert not asyncio.all_tasks() - before
+    assert all(map(_driver_closed, previous))
+    replacement = engine.pool
+    workers = await _borrow_workers(engine, 1)
+    await asyncio.sleep(2 * sqlite.SQLITE_BURST_IDLE_SECONDS)
+    assert engine.pool is replacement and await _borrow_workers(engine, 1) == workers
+
+
+@pytest.mark.parametrize('burst_manager', ['file::memory:?cache=shared&uri=true'], indirect=True)
+async def test_shared_memory_sqlite_keeps_data_across_idle_timeout(burst_manager):
+    engine = burst_manager.get_engine()
+    pool = engine.pool
+    async with engine.begin() as conn:
+        assert (await conn.exec_driver_sql('PRAGMA journal_mode')).scalar_one() == 'memory'
+        await conn.exec_driver_sql('CREATE TABLE shared_memory (value INTEGER)')
+        await conn.exec_driver_sql('INSERT INTO shared_memory VALUES (42)')
+    workers = await _borrow_workers(engine, 6)
+    await asyncio.sleep(2 * sqlite.SQLITE_BURST_IDLE_SECONDS)
+    assert engine.pool is pool and not any(map(_driver_closed, workers))
+    async with engine.connect() as conn:
+        assert (await conn.exec_driver_sql('SELECT value FROM shared_memory')).scalar_one() == 42
+
+
+async def test_sqlite_shutdown_drains_retiring_pool_before_returning(burst_manager):
+    engine = burst_manager.get_engine()
+    before = asyncio.all_tasks()
+    old_pool = engine.pool
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    @sa.event.listens_for(old_pool, 'close')
+    def block_first_close(dbapi_connection, record):
+        if not entered.is_set():
+            entered.set()
+            dbapi_connection.run_async(lambda _: release.wait())
+
+    previous = await _borrow_workers(engine, 6)
+    shutdown = None
+    try:
+        await asyncio.wait_for(entered.wait(), 5)
+        assert engine.pool is not old_pool
+        async with engine.connect() as conn:
+            current = (await conn.get_raw_connection()).driver_connection
+            assert current not in previous
+            assert (await conn.exec_driver_sql('SELECT 42')).scalar_one() == 42
+
+        shutdown = asyncio.create_task(burst_manager.shutdown())
+        done, _ = await asyncio.wait({shutdown}, timeout=0.1)
+        assert not done
+    finally:
+        release.set()
+        if shutdown is not None:
+            await asyncio.wait_for(shutdown, 5)
+    assert all(map(_driver_closed, previous)) and _driver_closed(current)
+    assert not asyncio.all_tasks() - before
 
 
 @pytest.mark.parametrize('path', [':memory:', 'file:shared?mode=memory&uri=true'])

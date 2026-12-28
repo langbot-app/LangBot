@@ -18,7 +18,7 @@ fix_steps:
   - "Before retrying local plugin install, verify required dependencies with python -m pip install --dry-run '<requirement>'."
   - "If the environment is offline, install from an existing local wheel/cache or another trusted local venv into the active LangBot master venv."
   - "Retry the UI Upload Local install and wait for Plugin installed successfully."
-  - "For confirm import fitz works in the active LangBot master venv before retrying."
+  - "For LangRAG, confirm that the plugin runtime environment can import pymupdf before retrying."
 verification: "Installed Plugins shows the local plugin initialized, and backend logs include Plugin langbot-team/LangRAG initialized."
 related_cases:
   - langrag-parser-golden-e2e

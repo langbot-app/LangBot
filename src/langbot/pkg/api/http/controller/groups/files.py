@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import base64
 from contextlib import asynccontextmanager
 
 import quart
@@ -8,9 +7,8 @@ import mimetypes
 import uuid
 import asyncio
 
-import quart.datastructures
-
-from .....storage.artifacts import ArtifactError
+from .....platform.adapters.websocket.media import DashboardDocuments, inline_upload
+from .....storage.artifacts import ArtifactError, MAX_ARTIFACT_BYTES
 from ...authz import Permission, require_permission
 from ...context import RequestContext
 from .. import group
@@ -53,32 +51,68 @@ async def dashboard_document_uploads(ap, context: RequestContext, chain: list[di
     Leave images and legacy upload_image components to the WebSocket transport.
     The adapter copies the chain into browser history without inline bytes.
     """
-    owner = _storage_owner(context)
-    documents: dict[str, list[dict]] = {}
-    for part in chain:
+    documents = {}
+    for index, part in enumerate(chain):
         key = part.get('path')
-        if part.get('type') not in ('File', 'Voice') or not key:
-            continue
-        if not ap.storage_mgr.is_scoped_object_key(key, expected_owner_type='upload_document'):
-            continue
-        require_permission(context, Permission.RESOURCE_MANAGE)
-        ap.storage_mgr.require_scoped_object_key(
-            context, key, expected_owner_type='upload_document', expected_owner=owner
-        )
-        documents.setdefault(key, []).append(part)
+        if (
+            part.get('type') in ('File', 'Voice')
+            and key
+            and ap.storage_mgr.is_scoped_object_key(key, expected_owner_type='upload_document')
+        ):
+            documents.setdefault(key, []).append((index, part))
+
+    if not documents:
+        yield None
+        return
+
+    require_permission(context, Permission.RESOURCE_MANAGE)
+    owner = _storage_owner(context)
+    storage = ap.storage_mgr
+    for key in documents:
+        storage.require_scoped_object_key(context, key, expected_owner_type='upload_document', expected_owner=owner)
+
+    # Keep the trusted links out of the wire format, including browser history.
+    admission = DashboardDocuments()
+    assets = {}
+    keys = [key for key, parts in documents.items() if any(part['type'] == 'File' for _, part in parts)]
+    if keys and storage.persistent_content:
+        from .....agent.runner.dashboard_inputs import DashboardUpload
+
+        require_permission(context, Permission.RESOURCE_VIEW)
+        handoff = 'dashboard:' + uuid.uuid4().hex
+        for key, item in (await ap.artifact_service.document_uploads(context, keys)).items():
+            if item['size'] > min(storage._object_read_limit(), MAX_ARTIFACT_BYTES):
+                raise ArtifactError('artifact_too_large', 'Artifact exceeds the size limit.', 413)
+            upload = DashboardUpload(
+                context, item['id'], item['name'], item['mime_type'], item['size'], item['digest'], handoff
+            )
+            assets[key] = upload.artifact_id
+            for index, part in documents[key]:
+                if part['type'] == 'File':
+                    admission.uploads[index] = upload
+                    part.clear()
+                    part.update(type='File', name=upload.name, size=upload.size, path='')
 
     for key, parts in documents.items():
-        content = await ap.storage_mgr.load_scoped_object_key(context, key, expected_owner_type='upload_document')
-        encoded = (await asyncio.to_thread(base64.b64encode, content)).decode('ascii')
-        for part in parts:
-            fallback = 'audio/wav' if part['type'] == 'Voice' else 'application/octet-stream'
-            mime = mimetypes.guess_type(key)[0] or fallback
-            part.update(path='', base64=f'data:{mime};base64,{encoded}')
+        inline = [part for index, part in parts if index not in admission.uploads]
+        if inline:
+            await inline_upload(storage, context, key, inline, owner_type='upload_document')
 
-    # A failed read or rejected message must leave the upload available for retry.
-    yield
-    for key in documents:
-        await ap.artifact_service.consume_document_upload(context, key, owner)
+    # Dispatch must reserve a listener first. Only a successful commit may wake it.
+    commit = None
+    try:
+        yield admission
+        admission.require_listener()
+        async with ap.persistence_mgr.tenant_uow(context.workspace_uuid):
+            if assets:
+                await ap.artifact_service.handoff_document_uploads(context, handoff, assets)
+            for key in documents.keys() - assets.keys():
+                await ap.artifact_service.consume_document_upload(context, key, owner)
+            # Cancellation during storage I/O must roll the whole batch back.
+            admission.require_listener()
+            commit = ap.persistence_mgr.create_after_commit_gate()
+    finally:
+        admission.finish(commit)
 
 
 @group.group_class('files', '/api/v1/files')
@@ -134,64 +168,8 @@ class FilesRouterGroup(group.RouterGroup):
             auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
             permission=Permission.RESOURCE_MANAGE,
         )
-        async def upload_image(request_context: RequestContext) -> quart.Response:
-            request = quart.request
-
-            # Check file size limit before reading the file
-            content_length = request.content_length
-            if content_length and content_length > group.MAX_FILE_SIZE:
-                return self.fail(400, 'Image size exceeds 10MB limit.')
-
-            # get file bytes from 'file'
-            files = await request.files
-            if 'file' not in files:
-                return self.fail(400, 'No image file provided')
-
-            file = files['file']
-            assert isinstance(file, quart.datastructures.FileStorage)
-
-            file_bytes = await asyncio.to_thread(file.stream.read)
-
-            # Double-check actual file size after reading
-            if len(file_bytes) > group.MAX_FILE_SIZE:
-                return self.fail(400, 'Image size exceeds 10MB limit.')
-
-            # Validate image file extension
-            allowed_extensions = {'jpg', 'jpeg', 'png', 'gif', 'webp'}
-            if '.' in file.filename:
-                file_name, extension = file.filename.rsplit('.', 1)
-                extension = extension.lower()
-            else:
-                return self.fail(400, 'Invalid image file: no file extension')
-
-            if extension not in allowed_extensions:
-                return self.fail(400, f'Invalid image format. Allowed formats: {", ".join(allowed_extensions)}')
-
-            # check if file name contains '/' or '\'
-            if '/' in file_name or '\\' in file_name:
-                return self.fail(400, 'File name contains invalid characters')
-
-            logical_key = f'{uuid.uuid4()}.{extension}'
-
-            # save file to storage
-            try:
-                uploaded = await self.ap.artifact_service.create_legacy_upload(
-                    request_context,
-                    owner_type='upload_image',
-                    owner=_storage_owner(request_context),
-                    key=logical_key,
-                    value=file_bytes,
-                    filename=file.filename,
-                    mime_type=mimetypes.guess_type(file.filename)[0] or 'application/octet-stream',
-                )
-            except ArtifactError as exc:
-                return self.http_status(exc.status_code, exc.error_code, str(exc))
-            return self.success(
-                data={
-                    'file_key': uploaded['file_key'],
-                    **({'artifact_id': uploaded['artifact']['id']} if uploaded['artifact'] is not None else {}),
-                }
-            )
+        async def upload_image(request_context: RequestContext):
+            return await self._upload(request_context, image=True)
 
         @self.route(
             '/documents',
@@ -199,63 +177,61 @@ class FilesRouterGroup(group.RouterGroup):
             auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
             permission=Permission.RESOURCE_MANAGE,
         )
-        async def upload_document(request_context: RequestContext) -> quart.Response:
-            request = quart.request
+        async def upload_document(request_context: RequestContext):
+            return await self._upload(request_context, image=False)
 
-            # Check file size limit before reading the file
-            content_length = request.content_length
-            if content_length and content_length > group.MAX_FILE_SIZE:
-                return self.http_status(
-                    400, 400, 'File size exceeds 10MB limit. Please split large files into smaller parts.'
-                )
+    async def _upload(self, context: RequestContext, *, image: bool) -> quart.Response | tuple[quart.Response, int]:
+        # Image validation historically returns code 400 inside HTTP 200.
+        if image:
+            status, field, owner_type = 200, 'file_key', 'upload_image'
+            missing = 'No image file provided'
+            too_large = 'Image size exceeds 10MB limit.'
+        else:
+            status, field, owner_type = 400, 'file_id', 'upload_document'
+            missing = 'No file provided in request'
+            too_large = 'File size exceeds 10MB limit. Please split large files into smaller parts.'
 
-            # get file bytes from 'file'
-            files = await request.files
-            if 'file' not in files:
-                return self.http_status(400, 400, 'No file provided in request')
+        limit = group.MAX_FILE_SIZE
+        if (quart.request.content_length or 0) > limit:
+            return self.http_status(status, 400, too_large)
+        file = (await quart.request.files).get('file')
+        if file is None:
+            return self.http_status(status, 400, missing)
 
-            file = files['file']
-            assert isinstance(file, quart.datastructures.FileStorage)
+        # Multipart bodies may have no declared length. Read at most one byte past the limit.
+        content = await asyncio.to_thread(file.stream.read, limit + 1)
+        if len(content) > limit:
+            return self.http_status(status, 400, too_large)
 
-            file_bytes = await asyncio.to_thread(file.stream.read)
+        name, dot, extension = file.filename.rpartition('.')
+        if image:
+            if not dot:
+                return self.fail(400, 'Invalid image file: no file extension')
+            extension = extension.lower()
+            allowed = {'jpg', 'jpeg', 'png', 'gif', 'webp'}
+            if extension not in allowed:
+                return self.fail(400, f'Invalid image format. Allowed formats: {", ".join(allowed)}')
 
-            # Double-check actual file size after reading
-            if len(file_bytes) > group.MAX_FILE_SIZE:
-                return self.http_status(
-                    400, 400, 'File size exceeds 10MB limit. Please split large files into smaller parts.'
-                )
-
-            # Split filename and extension properly
-            if '.' in file.filename:
-                file_name, extension = file.filename.rsplit('.', 1)
-            else:
-                file_name = file.filename
-                extension = ''
-
-            # check if file name contains '/' or '\'
-            if '/' in file_name or '\\' in file_name:
-                return self.http_status(400, 400, 'File name contains invalid characters')
-
-            logical_key = str(uuid.uuid4())
-            if extension:
-                logical_key += '.' + extension
-
-            # save file to storage
-            try:
-                uploaded = await self.ap.artifact_service.create_legacy_upload(
-                    request_context,
-                    owner_type='upload_document',
-                    owner=_storage_owner(request_context),
-                    key=logical_key,
-                    value=file_bytes,
-                    filename=file.filename,
-                    mime_type=mimetypes.guess_type(file.filename)[0] or 'application/octet-stream',
-                )
-            except ArtifactError as exc:
-                return self.http_status(exc.status_code, exc.error_code, str(exc))
-            return self.success(
-                data={
-                    'file_id': uploaded['file_key'],
-                    **({'artifact_id': uploaded['artifact']['id']} if uploaded['artifact'] is not None else {}),
-                }
+        stem = name if dot else file.filename
+        if '/' in stem or '\\' in stem:
+            return self.http_status(status, 400, 'File name contains invalid characters')
+        key = str(uuid.uuid4())
+        if dot and extension:
+            key += '.' + extension
+        try:
+            uploaded = await self.ap.artifact_service.create_legacy_upload(
+                context,
+                owner_type=owner_type,
+                owner=_storage_owner(context),
+                key=key,
+                value=content,
+                filename=file.filename,
+                mime_type=mimetypes.guess_type(file.filename)[0] or 'application/octet-stream',
             )
+        except ArtifactError as exc:
+            return self.http_status(exc.status_code, exc.error_code, str(exc))
+
+        data = {field: uploaded['file_key']}
+        if uploaded['artifact'] is not None:
+            data['artifact_id'] = uploaded['artifact']['id']
+        return self.success(data=data)

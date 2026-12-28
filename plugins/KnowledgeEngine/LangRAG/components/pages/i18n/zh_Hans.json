@@ -143,6 +143,8 @@
   "table.kb": "知识库",
   "table.max": "最大",
   "table.operation": "操作",
+  "table.pages": "页数",
+  "table.vision": "OCR 页数 / 图片描述数 / 失败数",
   "table.parser": "解析器",
   "table.query": "查询哈希",
   "table.queryHash": "查询哈希",

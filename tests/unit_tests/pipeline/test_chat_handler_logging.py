@@ -87,3 +87,9 @@ def test_chat_handler_skips_empty_assistant_log():
     summary = handler.format_result_log(result)
 
     assert summary is None
+
+
+@pytest.mark.parametrize('kind', [provider_message.Message, provider_message.MessageChunk])
+def test_empty_tool_list_preserves_text_preview(kind):
+    result = kind(role='assistant', content='answer', tool_calls=[])
+    assert handler.format_result_log(result) == 'assistant: answer', 'empty tools changed the reply preview'

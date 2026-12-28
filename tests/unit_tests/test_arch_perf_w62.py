@@ -137,47 +137,37 @@ async def test_artifact_batch_rows_reject_expired_and_deleted_rows():
 
 
 @pytest.mark.asyncio
-async def test_bind_run_inputs_checks_the_lease_once_and_reuses_existing_pins():
-    application = SimpleNamespace(
-        persistence_mgr=SimpleNamespace(tenant_uow=Mock()),
-        storage_mgr=SimpleNamespace(content_store=SimpleNamespace(_validate=AsyncMock())),
-    )
+async def test_bind_run_inputs_checks_the_lease_once_and_reuses_existing_pins(monkeypatch):
+    application = SimpleNamespace(persistence_mgr=SimpleNamespace(tenant_uow=Mock()))
     service = ArtifactService(application)
     service._authorize = AsyncMock(return_value=('account', 'test-user'))
     service._run_owner = lambda _context: ('run', 'run-1')
+    lock = AsyncMock()
+    monkeypatch.setattr(artifacts_module, 'lock_rows_for_write', lock)
     first, second = _artifact_id(10), _artifact_id(11)
-    service._rows = AsyncMock(
-        return_value={
-            first: _artifact_row(first),
-            second: _artifact_row(second),
-        }
-    )
-
-    class Uow:
-        def __init__(self):
-            self.calls = 0
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *_args):
-            return None
-
-        async def execute(self, _statement):
-            self.calls += 1
-            if self.calls == 1:
-                return _RowsResult([True])
-            if self.calls == 2:
-                return _RowsResult([first])
-            return _RowsResult()
-
-    uow = Uow()
-    application.persistence_mgr.tenant_uow.return_value = uow
+    rows = [
+        _artifact_row(first, run_live=True, already_bound=True),
+        _artifact_row(second, run_live=True, already_bound=False),
+    ]
+    transaction = AsyncMock()
+    application.persistence_mgr.tenant_uow.return_value = transaction
+    execute = transaction.__aenter__.return_value.execute
+    execute.side_effect = [_RowsResult(rows), _RowsResult()]
     context = SimpleNamespace(instance_uuid='instance', workspace_uuid='workspace', placement_generation=1)
     await service.bind_run_inputs(context, context, [second, first])
 
-    service._rows.assert_awaited_once()
-    assert uow.calls == 3
+    lock.assert_awaited_once()
+    read, insert = [call.args[0] for call in execute.await_args_list]
+    assert {'run_live', 'already_bound'} <= set(read.selected_columns.keys())
+    assert insert.is_insert
+    assert set(insert.compile().params.values()) == {'workspace', second, 'run_input', 'run-1'}
+
+    rows[1]['run_live'] = False
+    execute.reset_mock()
+    execute.side_effect = [_RowsResult(rows)]
+    with pytest.raises(PermissionError, match='active run lease'):
+        await service.bind_run_inputs(context, context, [second, first])
+    execute.assert_awaited_once()
 
 
 @pytest.mark.asyncio

@@ -223,6 +223,7 @@
   "The Box binding changed during timeout recovery": "The Box binding changed during timeout recovery",
   "The Box generation changed during timeout recovery": "The Box generation changed during timeout recovery",
   "The Box generation changed during attachment import": "The Box generation changed during attachment import",
+  "The Box input could not be restored. Start a new run.": "The Box input could not be restored. Start a new run.",
   "Timeout recovery did not return a matching Box successor": "Timeout recovery did not return a matching Box successor",
   "Box Runtime did not confirm the Agent workspace turn": "Box Runtime did not confirm the Agent workspace turn",
   "The Agent workspace session has been replaced": "The Agent workspace session has been replaced",

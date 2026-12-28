@@ -19,6 +19,10 @@ env:
   LANGBOT_KEEP_RUNNER_E2E: '1'
 
 jobs:
+  # Run alongside the required journeys. The pilot reports findings without gating them.
+  effectiveness:
+    uses: ./.github/workflows/test-effectiveness.yml
+
   journeys:
     name: Recovery, upgrade, RAG, platform and historical controls
     runs-on: ubuntu-latest

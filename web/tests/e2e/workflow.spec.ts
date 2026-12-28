@@ -233,6 +233,50 @@ test('variables are lines that can be dragged, removed and undone', async ({
     .toBe('Welcome {{ join.event.group.name }}');
 });
 
+test('sequence-edge controls follow the selected connection', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  const calls = await mockWorkflow(page, twoFlows());
+  await openEditor(page);
+  const edge = (id: string) => page.getByTestId(`rf__edge-flow:${id}:`);
+  const clickEdge = async (id: string) => {
+    // Vertical paths can have zero-width boxes. Use a point on the curve.
+    const point = await edge(id)
+      .locator('path.react-flow__edge-path')
+      .evaluate((el) => {
+        const path = el as SVGPathElement;
+        const local = path.getPointAtLength(path.getTotalLength() / 3);
+        const { x, y } = local.matrixTransform(path.getScreenCTM()!);
+        return { x, y };
+      });
+    await page.mouse.click(point.x, point.y);
+    await page.mouse.move(10, 10);
+  };
+
+  await clickEdge('join');
+  await expect(edge('join')).toHaveClass(/\bselected\b/);
+  const controls = page.locator(
+    '.react-flow__edgelabel-renderer .pointer-events-auto',
+  );
+  await controls.getByTestId('add-step').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('step-picker')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('step-picker')).toHaveCount(0);
+
+  await clickEdge('msg');
+  await expect(edge('join')).not.toHaveClass(/\bselected\b/);
+  await expect(edge('msg')).toHaveClass(/\bselected\b/);
+  await controls.getByRole('button', { name: 'Remove connection' }).click();
+  await expect(edge('msg')).toHaveCount(0);
+  await expect(edge('join')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect
+    .poll(() => calls.saved?.graph.edges)
+    .toEqual([{ from: 'join', to: 'welcome' }]);
+});
+
 test('each chosen event becomes a start, and flows can share a step', async ({
   page,
 }) => {
@@ -452,15 +496,24 @@ test('each variable has its own colour and can be traced', async ({ page }) => {
     all.map((path) => getComputedStyle(path).stroke),
   );
   expect(new Set(strokes).size).toBe(2);
-  // Pointing at an output leaves only its line.
+  // Switching ports on the same card must switch the highlighted variable.
+  const lineFor = (key: string) =>
+    page.locator(
+      `.react-flow__edge-data[data-id^="data:msg:${key}:answer:"] path.react-flow__edge-path`,
+    );
   await page.getByTestId('out-msg-text').hover();
-  await expect
-    .poll(() =>
-      paths.evaluateAll((all) =>
-        all.map((path) => getComputedStyle(path).opacity).sort(),
-      ),
-    )
-    .toEqual(['0.1', '1']);
+  await expect(lineFor('text')).toHaveCSS('opacity', '1');
+  await expect(lineFor('sender_name')).toHaveCSS('opacity', '0.1');
+  await page.getByTestId('out-msg-sender_name').hover();
+  await expect(lineFor('text')).toHaveCSS('opacity', '0.1');
+  await expect(lineFor('sender_name')).toHaveCSS('opacity', '1');
+  // Leaving the port and enabling all variable lines restores both.
+  const allLines = page.getByRole('button', { name: 'All variable lines' });
+  await allLines.click();
+  await expect(allLines).toHaveAttribute('aria-pressed', 'true');
+  await expect(lineFor('text')).toHaveCSS('opacity', '1');
+  await expect(lineFor('sender_name')).toHaveCSS('opacity', '1');
+  await allLines.click();
   // Pointing at a line names it.
   const spot = await paths.first().evaluate((node) => {
     const path = node as SVGPathElement;
