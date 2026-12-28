@@ -1,6 +1,8 @@
 import { expect, test } from '@playwright/test';
 import { installLangBotApiMocks } from './fixtures/langbot-api';
 
+test.use({ timezoneId: 'Asia/Tokyo' });
+
 for (const fragment of [true, false]) {
   test(`direct launch assertion is fragment-only and cleared before exchange, fragment=${fragment}`, async ({
     page,
@@ -39,6 +41,7 @@ for (const fragment of [true, false]) {
         redirect_uri: new URL('/auth/space/callback', page.url()).href,
         workspace_uuid: 'target-workspace',
         launch_assertion: 'fragment-secret',
+        timezone: 'Asia/Tokyo',
       });
       expect(fragmentAtExchange).toBe('');
     } else {

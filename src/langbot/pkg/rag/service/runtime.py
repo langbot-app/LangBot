@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import posixpath
 import re
 import uuid
@@ -12,7 +13,7 @@ from langbot.pkg.api.http.authz import WorkspaceRequiredError
 from langbot.pkg.api.http.context import ExecutionContext
 from langbot.pkg.entity.persistence import rag as persistence_rag
 from langbot.pkg.rag.knowledge.settings import LANGRAG_PLUGIN_ID
-from langbot.pkg.rag.service.text_store import TextStore, draft_owner
+from langbot.pkg.rag.service.text_store import TextStore, draft_owner, require_processing_uploads
 from langbot.pkg.vector.vdb import rrf_fuse
 from langbot.pkg.workspace.errors import WorkspaceNotFoundError
 
@@ -114,20 +115,31 @@ class RAGRuntimeService:
         if mode != 'full_text' and vectors is None:
             raise ValueError('This knowledge base requires embeddings')
         metadatas = metadata if metadata is not None else [{} for _ in ids]
-        if mode not in ('full_text', 'hybrid'):
-            await self.ap.vector_db_mgr.upsert(
-                execution_context=execution_context,
-                knowledge_base_uuid=kb,
-                vectors=vectors,
-                ids=ids,
-                metadata=metadatas,
-                documents=documents,
-            )
-            return
-        async with self.ap.persistence_mgr.tenant_write_uow(
-            execution_context.workspace_uuid, operation='knowledge'
-        ) as uow:
-            await self._lock_chunk_writes(uow, execution_context, kb, mode)
+        text_index = mode in ('full_text', 'hybrid')
+        transaction = (
+            self.ap.persistence_mgr.tenant_write_uow(execution_context.workspace_uuid, operation='knowledge')
+            if text_index or plugin_id == LANGRAG_PLUGIN_ID
+            else contextlib.nullcontext()
+        )
+        async with transaction as uow:
+            if uow is not None:
+                await self._lock_chunk_writes(uow, execution_context, kb, mode)
+            if not text_index:
+                if plugin_id == LANGRAG_PLUGIN_ID:
+                    # Legacy LangRAG writes live vectors directly. A late batch
+                    # must not restore vectors after failed-file cleanup.
+                    await require_processing_uploads(
+                        uow, execution_context.workspace_uuid, kb, {m.get('file_id') for m in metadatas}
+                    )
+                await self.ap.vector_db_mgr.upsert(
+                    execution_context=execution_context,
+                    knowledge_base_uuid=kb,
+                    vectors=vectors,
+                    ids=ids,
+                    metadata=metadatas,
+                    documents=documents,
+                )
+                return
             # Validate ownership and stage text first. The SQL transaction rolls
             # back on a vector write failure; orphan vectors are invisible to reads.
             await self.text_store.upsert(execution_context, kb, ids, documents, metadatas)

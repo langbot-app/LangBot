@@ -6,6 +6,7 @@
   ],
   "media": [
     "two tabs sending identically named images keep separate bytes and histories",
+    "one pipeline isolates media across tabs and workspace accounts",
     "a removed attachment stays gone when the same file is selected again",
     "removing a document from a mixed draft uploads only the retained picture",
     "debug chat delivers a File attachment and reloads its history once",

@@ -129,3 +129,36 @@ async def test_close_after_first_snapshot_closes_underlying_provider():
     await anext(stream)
     await stream.aclose()
     assert closed.is_set()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("primary", ["success", "raises", "ends"])
+async def test_stream_preserves_winning_leading_whitespace_without_committing_early(primary):
+    calls = []
+
+    async def provider(**kwargs):
+        model = kwargs["llm_model_uuid"]
+        calls.append(model)
+        if model == "primary" and primary != "success":
+            yield MessageChunk(role="assistant", content="\t")
+            if primary == "raises":
+                raise RuntimeError("candidate unavailable")
+            yield MessageChunk(role="assistant", content="", is_final=True)
+            return
+
+        yield MessageChunk(role="assistant", content="\n")
+        yield MessageChunk(role="assistant", content="")  # transport frame
+        yield MessageChunk(role="assistant", content="    ")
+        yield MessageChunk(role="assistant", content="def run():")
+        yield MessageChunk(role="assistant", content="\n        pass", is_final=True)
+        yield {"usage": {"total_tokens": 17}}
+
+    caller = StreamingModelCaller(SimpleNamespace(invoke_llm_stream_events=provider), ["primary", "fallback"], [])
+    snapshots = [chunk async for chunk, _ in caller.stream()]
+    assert calls == (["primary"] if primary == "success" else ["primary", "fallback"])
+    assert caller.get_committed_model_id() == calls[-1]
+    assert snapshots[0].content == "\n    def run():"
+    assert snapshots[-1].content == "\n    def run():\n        pass"
+    assert caller.get_accumulated_content() == snapshots[-1].content
+    assert snapshots[-1].is_final
+    assert caller.get_usage() == {"total_tokens": 17}

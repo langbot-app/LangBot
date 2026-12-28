@@ -822,6 +822,64 @@ async def test_file_display_name_upgrade_keeps_original_storage_identity(databas
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('mode', ['legacy', 'vector'])
+async def test_failed_langrag_vector_upload_cleanup(runtime, database, tmp_path, mode):
+    from langbot.pkg.rag.knowledge.settings import LANGRAG_PLUGIN_ID
+    from langbot.pkg.rag.service.runtime import RAGRuntimeService
+    from langbot.pkg.vector.mgr import VectorDBManager
+    from langbot.pkg.vector.vdbs.chroma import ChromaVectorDatabase
+
+    async with database.begin() as conn:
+        await conn.execute(
+            sa.update(KnowledgeBase)
+            .where(KnowledgeBase.uuid == 'kb-a')
+            .values(knowledge_engine_plugin_id=LANGRAG_PLUGIN_ID, retrieval_mode=mode)
+        )
+    runtime.knowledge_base_entity.knowledge_engine_plugin_id = LANGRAG_PLUGIN_ID
+    runtime.knowledge_base_entity.retrieval_mode = mode
+    ap = runtime.ap
+    ap.instance_config = SimpleNamespace(data={'vdb': {'use': 'chroma'}})
+    manager = ap.vector_db_mgr = VectorDBManager(ap)
+    manager.vector_db = ChromaVectorDatabase(ap, base_path=tmp_path / 'vectors')
+    service = RAGRuntimeService(ap)
+
+    async def write(name):
+        await service.vector_upsert(
+            CONTEXT, 'kb-a', [[1.0, 0.0]], [name], [{'file_id': name}], [name], plugin_id=LANGRAG_PLUGIN_ID
+        )
+
+    try:
+        for name in ['neighbor', 'broken']:
+            await seed(runtime, status='processing', file_id=name)
+            await write(name)
+        await runtime._set_file_status(CONTEXT, 'neighbor', 'completed')
+        await runtime._set_file_status(CONTEXT, 'broken', 'failed', engine_document_id='broken')
+        ap.plugin_connector.call_rag_delete_document.return_value = False
+        with pytest.raises(RuntimeError, match='did not confirm'):
+            await runtime.delete_file(CONTEXT, 'neighbor')
+        assert (await read_file_row(runtime, 'neighbor'))['status'] == 'completed'
+
+        delete = manager.delete_by_file_id
+        manager.delete_by_file_id = AsyncMock(side_effect=RuntimeError('storage offline'))
+        with pytest.raises(RuntimeError, match='storage offline'):
+            await runtime.delete_file(CONTEXT, 'broken')
+        assert (await read_file_row(runtime, 'broken'))['status'] == 'failed'
+        manager.delete_by_file_id = delete
+        await runtime.delete_file(CONTEXT, 'broken')
+        assert await read_file_row(runtime, 'broken') is None
+        with pytest.raises(WorkspaceNotFoundError):
+            await write('broken')
+        items, total = await service.vector_list(CONTEXT, 'kb-a')
+        assert total == 1 and items[0]['metadata']['file_id'] == 'neighbor'
+        ap.plugin_connector.call_rag_delete_document.assert_awaited_once_with(LANGRAG_PLUGIN_ID, 'neighbor', 'kb-a')
+        await seed(runtime, status='interrupted', file_id='unknown')
+        with pytest.raises(RuntimeError, match='interrupted'):
+            await runtime.delete_file(CONTEXT, 'unknown')
+    finally:
+        await manager.shutdown()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('mode', ['full_text', 'hybrid'])
 async def test_staged_upload_and_interrupted_cleanup(runtime, database, tmp_path, mode):
     from langbot.pkg.entity.persistence.rag import KnowledgeFileVersion, KnowledgeTextChunk

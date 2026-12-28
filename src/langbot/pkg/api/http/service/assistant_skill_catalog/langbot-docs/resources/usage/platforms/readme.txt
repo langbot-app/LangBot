@@ -15,7 +15,9 @@ The message policy covers:
 | Trigger | Group response rules (@mention, prefix, regex, random; a matched prefix is removed from the message, so do not use a command name or a keyword a workflow checks as the prefix), access control (blacklist / whitelist), ignore rules, message aggregation, combine quoted messages |
 | Safety | Content filter, rate limit |
 | General output | Long text, forced delay (finite, nonnegative seconds), @sender, quote the original message, exception handling and notice texts |
+In group chats, aggregation combines messages from the same sender. A follow-up can join an active run started by that sender. These rules preserve the configured group history scope.
 Access-control entries can have optional notes. Notes are only labels and do not change matching; removing an entry in the WebUI also removes its note.
+`group_<chat id>` and `person_<chat id>` match that chat and every forum topic, private-chat topic, and linked channel comment thread in it. A reply in an ordinary group is the same session as the group. Telegram forum topics, topics in a private chat with a bot that has topic mode on, and identifiable channel comment threads keep `<chat id>#<thread id>` as the session id so replies and context stay in the thread. `group_<chat id>#<thread id>` or `person_<chat id>#<thread id>` matches only that thread. The list is either all whitelist or all blacklist, so a topic entry does not override the chat entry: to allow or block a single topic, list only that topic.
 Notes:
 - The policy applies only to incoming messages (`message.received`); other platform events are not affected.
 - Plugin commands match before route rules but use the policy of the route the message would otherwise match. When no route matches, the bot default policy applies.

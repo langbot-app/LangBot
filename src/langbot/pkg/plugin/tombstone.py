@@ -6,6 +6,7 @@ from urllib.parse import urlencode
 
 import sqlalchemy as sa
 
+from ..cloud.idle_notice import send_idle_notice
 from ..entity.persistence.mcp import MCPServer
 from ..entity.persistence.operation_log import WorkspaceOperationLog
 from ..entity.persistence.plugin import PluginSetting as Setting
@@ -15,6 +16,9 @@ from ..persistence.plugin_idle import (
     RESTORED,
     RESTORING_PREFIX,
     active_at,
+    claim_email,
+    queue_email,
+    release_email,
     release_restore_guard,
     sweep_blocked,
     update_restore_guard,
@@ -80,7 +84,39 @@ async def tombstoned_count(ap, scope) -> int:
 async def _sweep_and_count(ap, binding, *, dry_run):
     execution = ap.plugin_connector._execution_from_binding(binding)
     swept = await sweep_one(ap, execution, dry_run=dry_run)
-    return swept, await tombstoned_count(ap, execution.workspace_uuid)
+    current = await tombstoned_count(ap, execution.workspace_uuid)
+    if current and not dry_run:
+        await _deliver_email(ap, execution.workspace_uuid, current)
+    return swept, current
+
+
+async def _deliver_email(ap, scope, plugins):
+    """Send the queued owner email. A failure waits for the next sweep and never fails this one."""
+    if getattr(ap.deployment, 'mode', None) != 'cloud':
+        return
+    try:
+        now = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
+        async with ap.persistence_mgr.tenant_uow(scope) as uow:
+            queued_at = await claim_email(uow, scope, now=now)
+        if not queued_at:
+            return
+        status = 'failed'
+        try:
+            current = (await info(ap, scope))['policy']
+            # No policy means the Workspace was upgraded since the sweep.
+            status = (
+                'skipped'
+                if current is None
+                else await send_idle_notice(
+                    ap, scope, plugins=plugins, days=current['idle_tombstone_days'], upgrade_url=current['upgrade_url']
+                )
+            )
+        finally:
+            if status == 'failed':
+                async with ap.persistence_mgr.tenant_uow(scope) as uow:
+                    await release_email(uow, scope, queued_at)
+    except Exception as exc:
+        ap.logger.warning('Idle Workspace email for %s failed: %s', scope, exc)
 
 
 async def workspace_entitlement(ap, scope):
@@ -168,6 +204,8 @@ async def sweep_one(ap, execution, *, dry_run):
             row.tombstoned_at, row.tombstone_reason, row.tombstone_idle_days = now, 'workspace_idle', current[0]
             row.runtime_revision += 1
         await upsert_workspace_metadata(uow, scope, NOTICE, now.isoformat() + 'Z')
+        if getattr(ap.deployment, 'mode', None) == 'cloud':
+            await queue_email(uow, scope, last_active=current[1], now=now)
         previous = (
             await uow.execute(
                 sa.select(WorkspaceOperationLog.record_hash)

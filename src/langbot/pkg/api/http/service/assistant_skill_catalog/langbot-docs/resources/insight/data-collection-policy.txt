@@ -38,7 +38,7 @@ Network failures, timeouts and server errors do not fail business execution beca
 
 ## Heartbeats, surveys and older-version data
 Active Workspaces first send an `instance_heartbeat` about 30 seconds after startup. Ordinary deployments send daily thereafter; Cloud runtime refreshes every 5 minutes. Heartbeats include deployment platform, database/vector-database kinds, sandbox configuration and availability, adapter types and counts of resources such as bots, Chats, plugins, Agents, workflows and their data tables, scheduled tasks (and how many are running) and reminders set in chats, event processors, event bindings, MCP servers, knowledge bases and skills, as well as bot message-policy and command configuration counts (`non_neutral_policy_bots`, `commands_disabled_bots`, `custom_prefix_bots`, `builtin_disabled_bots`, `silent_denial_bots`, `all_plugins_bots`, `route_policy_overrides`). They do not intentionally include resource contents or connection credentials.
-Optional in-app surveys send the survey ID, submitted answers, instance ID, version and completion/dismissal status. Survey answers are content voluntarily provided by users.
+Optional in-app surveys send the survey ID, submitted answers, instance ID, Workspace ID, version and completion/dismissal status. Survey answers are content voluntarily provided by users.
 Space remains compatible with older `query` and `feature_execution` data. Legacy query records may contain model names, feature counters, user-defined skill/MCP names and raw traceback text. The current execution-record restrictions neither sanitize historical data nor change uploads from older clients still running.
 
 ### Aggregated feature usage

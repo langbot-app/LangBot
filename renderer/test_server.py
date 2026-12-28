@@ -35,7 +35,8 @@ async def test_pixel_budget(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_cleanup_deadline():
+async def test_cleanup_deadline(monkeypatch):
+    monkeypatch.setenv('RENDERER_CLOSE_TIMEOUT_MS', '100')
     drain = Mock()
     await asyncio.wait_for(server.close_resource(Mock(close=asyncio.Event().wait), drain), timeout=1)
     drain.assert_called_once_with('cleanup TimeoutError')
@@ -121,3 +122,57 @@ async def test_queue_timeout_and_recovery(client, monkeypatch):
     assert all(response.status == 200 for response in await asyncio.gather(*requests))
     await failure(client, 504, 'timeout', timeout_ms=1)
     assert (await client.post('/v1/render', json={'html': 'next'})).status == 200
+
+
+@pytest.mark.asyncio
+async def test_slow_close_does_not_restart():
+    drain = Mock()
+    await server.close_resource(Mock(close=lambda: asyncio.sleep(0.5)), drain)
+    drain.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_keepalive_renders_when_idle_and_skips_busy(monkeypatch):
+    monkeypatch.setenv('RENDERER_KEEPALIVE_SECONDS', '1')
+    calls = []
+    original = server.screenshot
+
+    async def observe(browser, job, *args):
+        calls.append(job.html)
+        return await original(browser, job, *args)
+
+    monkeypatch.setattr(server, 'screenshot', observe)
+    async with TestClient(TestServer(server.application())) as client:
+        async with asyncio.timeout(15):
+            while (await (await client.get('/healthz')).json())['status'] != 'ok':
+                await asyncio.sleep(0.05)
+        for _ in range(4):
+            assert (await client.post('/v1/render', json={'html': 'busy'})).status == 200
+            await asyncio.sleep(0.5)
+        assert server.KEEPALIVE_HTML not in calls
+        async with asyncio.timeout(10):
+            while (health := await (await client.get('/healthz')).json())['browser']['keepalive_ms'] is None:
+                await asyncio.sleep(0.1)
+        assert server.KEEPALIVE_HTML in calls
+        assert health['status'] == 'ok' and health['totals'] == {'ok': 4, 'failed': 0}
+        assert health['browser']['jobs_since_restart'] == 4
+        assert isinstance(health['browser']['keepalive_ms'], int)
+
+
+@pytest.mark.asyncio
+async def test_keepalive_failure_restarts_browser(monkeypatch):
+    monkeypatch.setenv('RENDERER_KEEPALIVE_SECONDS', '1')
+
+    async def broken(*args):
+        raise server.Error('stalled')
+
+    async with TestClient(TestServer(server.application())) as client:
+        async with asyncio.timeout(15):
+            while (await (await client.get('/healthz')).json())['status'] != 'ok':
+                await asyncio.sleep(0.05)
+        monkeypatch.setattr(server, 'screenshot', broken)
+        async with asyncio.timeout(10):
+            while (await (await client.get('/healthz')).json())['browser']['restarts'] < 1:
+                await asyncio.sleep(0.1)
+        monkeypatch.undo()
+        assert (await client.post('/v1/render', json={'html': 'after'})).status == 200

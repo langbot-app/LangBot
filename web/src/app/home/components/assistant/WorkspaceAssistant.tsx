@@ -30,6 +30,7 @@ import QrCodeLoginDialog, {
 } from '../qrcode-login/QrCodeLoginDialog';
 import {
   RiCompass3Line,
+  RiRobot2Line,
   RiMagicLine,
   RiArrowRightUpLine,
 } from '@remixicon/react';
@@ -87,6 +88,7 @@ import AssistantPlan from './AssistantPlan';
 import AssistantQuotaNotice from './AssistantQuotaNotice';
 import { type AssistantTool, useToolLabel } from './AssistantToolResult';
 import { ShellBarContext } from '../app-shell/shell-bar';
+import ExternalAgentDialog from './ExternalAgentDialog';
 import AssistantSandbox from './AssistantSandbox';
 import AssistantTurn from './AssistantTurn';
 import { onAskAssistant, onStopAssistant } from './assistant-bridge';
@@ -200,8 +202,8 @@ function AssistantEntry({ storageKey }: { storageKey: string }) {
         canUseModels={available === true && !failed}
         models={models}
         initialModel={localModel}
-        onModelSettings={() => {
-          setSection('models');
+        onSettings={(section) => {
+          setSection(section);
           setSettingsOpen(true);
         }}
         setup={
@@ -267,7 +269,7 @@ type AssistantPanelProps = {
   canUseModels: boolean;
   models: ModelRef[];
   initialModel?: ModelRef;
-  onModelSettings: () => void;
+  onSettings: (section: SettingsSection) => void;
   setup: ReactNode;
 };
 
@@ -318,6 +320,8 @@ function wroteSomethingSinceUserSpoke(messages: Conversation['messages']) {
 
 const ASSISTANT_WIDTH_STORAGE_KEY = 'langbot-assistant-width';
 const ASSISTANT_OPEN_STORAGE_KEY = 'langbot-assistant-open';
+const POLL_INTERVAL = 1500;
+const POLL_MAX_INTERVAL = 30000;
 const WIDTH_MIN = 320;
 const WIDTH_DEFAULT = 400;
 const WIDTH_MAX = 720;
@@ -348,12 +352,15 @@ async function qrPlatformOf(
     : undefined;
 }
 
+const starterClass =
+  'h-auto justify-start gap-2.5 rounded-lg px-2 py-2 text-left text-[13px] font-normal whitespace-normal';
+
 function AssistantPanel({
   storageKey,
   canUseModels,
   models,
   initialModel,
-  onModelSettings,
+  onSettings,
   setup,
   reopen,
   onSelect,
@@ -365,7 +372,8 @@ function AssistantPanel({
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
   const toolLabel = useToolLabel();
-  const isWorkspaceOwner = useCurrentWorkspace()?.membership.role === 'owner';
+  const workspace = useCurrentWorkspace();
+  const isWorkspaceOwner = workspace?.membership.role === 'owner';
   const initialModelUuid = initialModel?.uuid;
   const modelStorageKey = `${storageKey}:model`;
   const approvalModeStorageKey = `${storageKey}:approval-mode`;
@@ -661,20 +669,41 @@ function AssistantPanel({
     return () => abort.abort();
   }, [storageKey, canUseModels, initialModelUuid]);
 
+  const panelShown = open && !closing;
+  const conversationRunning = conversation?.status === 'running';
   useEffect(() => {
+    // A collapsed panel only needs the running conversation for its button.
+    const watchConversation = !sending && !!conversation?.uuid;
+    if (!panelShown && !(watchConversation && conversationRunning)) return;
     let active = true;
-    let timer: ReturnType<typeof setTimeout>;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let delay = POLL_INTERVAL;
+    function schedule(wait: number) {
+      clearTimeout(timer);
+      timer = setTimeout(refresh, wait);
+    }
+    function onVisibilityChange() {
+      if (document.visibilityState === 'visible') {
+        delay = POLL_INTERVAL;
+        schedule(0);
+      }
+    }
     async function refresh() {
+      timer = undefined;
+      // Hidden tabs resume on visibilitychange instead of polling.
+      if (!active || document.visibilityState !== 'visible') return;
       try {
-        const result = await backendClient.request<{
-          conversations: typeof sessions;
-        }>({
-          method: 'GET',
-          url: '/api/v1/assistant/conversations',
-          signal: controller.current.signal,
-        });
-        if (active) setSessions(result.conversations ?? []);
-        if (!sending && conversation?.uuid) {
+        if (panelShown) {
+          const result = await backendClient.request<{
+            conversations: typeof sessions;
+          }>({
+            method: 'GET',
+            url: '/api/v1/assistant/conversations',
+            signal: controller.current.signal,
+          });
+          if (active) setSessions(result.conversations ?? []);
+        }
+        if (watchConversation) {
           const latest = await backendClient.request<Conversation>({
             method: 'GET',
             url: `/api/v1/assistant/conversations/${conversation.uuid}`,
@@ -692,18 +721,23 @@ function AssistantPanel({
             );
           }
         }
+        delay = POLL_INTERVAL;
       } catch {
-        // Polling is read-only. A failed refresh never retries a turn.
+        // Polling is read-only. A failed refresh never retries a turn; it
+        // backs off so an expired session or an outage is not hammered.
+        delay = Math.min(delay * 2, POLL_MAX_INTERVAL);
       } finally {
-        if (active) timer = setTimeout(refresh, 1500);
+        if (active && document.visibilityState === 'visible') schedule(delay);
       }
     }
+    document.addEventListener('visibilitychange', onVisibilityChange);
     void refresh();
     return () => {
       active = false;
       clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [conversation?.uuid, sending]);
+  }, [conversation?.uuid, sending, panelShown, conversationRunning]);
 
   // Switching only changes the policy; a waiting batch still needs its own answer.
   async function changeApprovalMode(mode: ApprovalMode) {
@@ -1362,7 +1396,7 @@ function AssistantPanel({
                           type="button"
                           variant="ghost"
                           disabled={busy || !canUseModels}
-                          className="h-auto justify-start gap-2.5 rounded-lg px-2 py-2 text-left text-[13px] font-normal whitespace-normal"
+                          className={starterClass}
                           onClick={() => {
                             setText(t(`assistant.${key}`));
                             input.current?.focus();
@@ -1389,6 +1423,31 @@ function AssistantPanel({
                         </Button>
                       ),
                     )}
+                    <ExternalAgentDialog
+                      onApiIntegration={
+                        workspace?.permissions.includes('api_key.manage')
+                          ? () => onSettings('apiIntegration')
+                          : undefined
+                      }
+                    >
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        className={starterClass}
+                      >
+                        <RiRobot2Line
+                          aria-hidden="true"
+                          className="text-[#2288ee]"
+                        />
+                        <span className="flex-1">
+                          {t('assistant.externalAgent.title')}
+                        </span>
+                        <RiArrowRightUpLine
+                          className="opacity-60"
+                          aria-hidden="true"
+                        />
+                      </Button>
+                    </ExternalAgentDialog>
                   </div>
                 </div>
               )}
@@ -1638,7 +1697,7 @@ function AssistantPanel({
                       : undefined
                   }
                   busy={busy}
-                  onModelSettings={onModelSettings}
+                  onModelSettings={() => onSettings('models')}
                   onRetry={() => void submit(undefined, undefined, true)}
                 />
               )}

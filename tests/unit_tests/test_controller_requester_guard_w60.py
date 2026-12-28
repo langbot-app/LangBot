@@ -79,9 +79,7 @@ def test_litellm_stream_tool_calls_synthesize_ids_only_for_named_calls():
             'function': {'name': 'lookup', 'arguments': '{"q":"fixture"}'},
         }
     ]
-    assert requester._normalize_stream_tool_calls(
-        [{'index': 1, 'function': {'arguments': '{}'}}], state
-    ) is None
+    assert requester._normalize_stream_tool_calls([{'index': 1, 'function': {'arguments': '{}'}}], state) is None
     assert state[0]['id'] == 'call_0'
 
 
@@ -186,4 +184,6 @@ async def test_survey_respond_forwards_login_account():
         json={'survey_id': 's1', 'answers': {'q': 'a'}},
     )
     assert (await response.get_json())['code'] == 0
-    survey.submit_response.assert_awaited_once_with('s1', {'q': 'a'}, True, user_email='test-user@example.com')
+    survey.submit_response.assert_awaited_once_with(
+        'workspace-a', 's1', {'q': 'a'}, True, user_email='test-user@example.com'
+    )

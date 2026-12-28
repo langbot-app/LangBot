@@ -22,7 +22,11 @@ def form_fields(rows) -> list[dict]:
         }
         if field['type'] == 'select':
             options = row.get('options')
-            options = options if isinstance(options, list) else str(options or '').replace(',', '\n').splitlines()
+            options = (
+                options
+                if isinstance(options, list)
+                else str(options or '').replace('，', ',').replace(',', '\n').splitlines()
+            )
             field['options'] = [{'value': text, 'label': text} for text in (str(o).strip() for o in options) if text]
         fields.append(field)
     return fields

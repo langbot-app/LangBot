@@ -1,0 +1,83 @@
+import json
+import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+from benchmarks.sdk_stubs import install_stubs
+
+PAIRS = [
+    {'q': 'Which parameter names are supported?', 'a': '[name] and [value].'},
+    {'q': 'What annotation is required?', 'a': 'Use ["required"].'},
+]
+
+
+class QAIndexParsingTests(unittest.TestCase):
+    def test_json_with_brackets_and_escaped_quotes(self):
+        install_stubs()
+        from components.knowledge_engine.strategies.qa import _parse_qa_pairs
+
+        expected = [(pair['q'], pair['a']) for pair in PAIRS]
+        for response in (
+            json.dumps(PAIRS),
+            f'Here are the [generated] pairs:\n```json\n{json.dumps(PAIRS)}\n```',
+        ):
+            with self.subTest(response=response):
+                self.assertEqual(_parse_qa_pairs(response), expected)
+
+    def test_invalid_json_items_do_not_discard_valid_text_pairs(self):
+        install_stubs()
+        from components.knowledge_engine.strategies.qa import _parse_qa_pairs
+
+        mixed = [
+            {'q': 'First valid question', 'a': 'First valid answer'},
+            None,
+            {'q': None, 'a': 'Not a question'},
+            {'q': 'Missing text', 'a': {'text': 'not a string'}},
+            {'q': ' ', 'a': 'Empty question'},
+            {'q': 'Last valid question', 'a': 'Last valid answer'},
+        ]
+        self.assertEqual(
+            _parse_qa_pairs(json.dumps(mixed)),
+            [
+                ('First valid question', 'First valid answer'),
+                ('Last valid question', 'Last valid answer'),
+            ],
+        )
+
+    def test_fallback_and_no_valid_pairs(self):
+        install_stubs()
+        from components.knowledge_engine.strategies.qa import _parse_qa_pairs
+
+        self.assertEqual(
+            _parse_qa_pairs('Q: Which field?\nA: [name].\nQ: Required?\nA: Yes.'),
+            [('Which field?', '[name].'), ('Required?', 'Yes.')],
+        )
+        self.assertEqual(_parse_qa_pairs('No Q&A available'), [])
+
+
+class QAIndexIngestionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_bracketed_answers_become_index_rows(self):
+        install_stubs()
+        from components.knowledge_engine.strategies.qa import QAStrategy
+
+        source = '[name] and [value] are supported. Use [required].'
+        model = AsyncMock(return_value=SimpleNamespace(content=json.dumps(PAIRS)))
+        plugin = SimpleNamespace(invoke_llm=model)
+        batches = [
+            batch
+            async for batch in QAStrategy().build_chunks_and_metadata(
+                source,
+                'doc',
+                'schema.txt',
+                {'qa_llm_model_uuid': 'stub', 'chunk_size': 512, 'questions_per_chunk': 2},
+                plugin,
+            )
+        ]
+        model.assert_awaited_once()
+        self.assertEqual(len(batches), 1)
+        questions, ids, metadata = batches[0]
+        self.assertEqual(questions, [pair['q'] for pair in PAIRS])
+        self.assertEqual(ids, ['doc_0_qa0', 'doc_0_qa1'])
+        self.assertEqual([row['answer'] for row in metadata], [pair['a'] for pair in PAIRS])
+        self.assertEqual([row['text'] for row in metadata], [pair['a'] for pair in PAIRS])
+        self.assertTrue(all(row['source_chunk'] == source for row in metadata))

@@ -12,6 +12,7 @@ from aiohttp import web
 from playwright.async_api import Error, TimeoutError as BrowserTimeout, async_playwright
 
 MAX_IMAGE_BYTES = 10 * 1024**2
+KEEPALIVE_HTML = '<p style="font-family:sans-serif">keepalive 你好</p>'
 logger = logging.getLogger(__name__)
 
 
@@ -49,9 +50,15 @@ async def route_resource(route):
         await route.abort()
 
 
+def close_timeout():
+    return max(0.05, int(os.getenv('RENDERER_CLOSE_TIMEOUT_MS', '2000')) / 1000)
+
+
 async def close_resource(resource, drain):
+    # A slow close only means the host is stalled; restarting Chromium then costs a cold launch,
+    # so the deadline is generous and only a page that will not close at all forces a restart.
     try:
-        async with asyncio.timeout(0.2):
+        async with asyncio.timeout(close_timeout()):
             await resource.close()
     except (TimeoutError, Error) as exc:
         drain(f'cleanup {type(exc).__name__}')
@@ -104,6 +111,11 @@ class Pool:
         self.limit = max(1, int(os.getenv('RENDERER_RESTART_EVERY', '200')))
         self.max_rss = int(os.getenv('RENDERER_MAX_RSS_MB', '900')) * 1024**2
         self.max_pixels = int(os.getenv('RENDERER_MAX_PIXELS', '8000000'))
+        # Idle renders keep Chromium's pages resident; under host memory pressure the first
+        # request after a quiet period otherwise re-reads the browser from disk and times out.
+        self.keepalive = max(0, int(os.getenv('RENDERER_KEEPALIVE_SECONDS', '30')))
+        self.keepalive_ms = None
+        self.last_used = time.monotonic()
         self.slots = asyncio.Semaphore(self.capacity)
         self.ready = asyncio.Event()
         self.changed = asyncio.Event()
@@ -172,6 +184,7 @@ class Pool:
                     await self.ready.wait()
                 self.queued -= 1
                 self.inflight += 1
+                self.last_used = time.monotonic()
                 self.jobs += 1
                 if self.jobs >= self.limit:
                     self.drain('job limit')
@@ -189,6 +202,43 @@ class Pool:
         finally:
             self.queued -= 1
 
+    async def warm(self):
+        """Render a tiny page while idle so the browser stays hot; restart it if that fails."""
+        while True:
+            await asyncio.sleep(self.keepalive)
+            if (
+                not self.ready.is_set()
+                or self.inflight
+                or self.queued
+                or time.monotonic() - self.last_used < self.keepalive
+            ):
+                continue
+            async with self.slots:
+                if not self.ready.is_set() or self.inflight:
+                    continue
+                self.inflight += 1
+                start = time.monotonic()
+                try:
+                    async with asyncio.timeout(15):
+                        await screenshot(
+                            self.browser,
+                            Job(html=KEEPALIVE_HTML, width=320, device_scale_factor=1),
+                            self.max_pixels,
+                            self.drain,
+                        )
+                    self.keepalive_ms = round((time.monotonic() - start) * 1000)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    self.keepalive_ms = None
+                    self.drain(f'keepalive {type(exc).__name__}')
+                finally:
+                    self.inflight -= 1
+                    self.last_used = time.monotonic()
+                    if self.rss() >= self.max_rss:
+                        self.drain('RSS limit')
+                    self.changed.set()
+
     async def health(self, request):
         return web.json_response(
             {
@@ -201,6 +251,7 @@ class Pool:
                     'rss_bytes': self.rss(),
                     'jobs_since_restart': self.jobs,
                     'restarts': self.restarts,
+                    'keepalive_ms': self.keepalive_ms,
                 },
                 'totals': self.totals,
             }
@@ -249,13 +300,17 @@ def application():
 
     async def lifecycle(app):
         async with async_playwright() as driver:
-            supervisor = asyncio.create_task(pool.supervise(driver.chromium))
+            tasks = [asyncio.create_task(pool.supervise(driver.chromium))]
+            if pool.keepalive:
+                tasks.append(asyncio.create_task(pool.warm()))
             try:
                 yield
             finally:
-                supervisor.cancel()
-                with suppress(asyncio.CancelledError):
-                    await supervisor
+                for task in tasks:
+                    task.cancel()
+                for task in tasks:
+                    with suppress(asyncio.CancelledError):
+                        await task
                 if pool.browser:
                     await pool.browser.close()
 

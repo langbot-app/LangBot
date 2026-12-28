@@ -82,7 +82,7 @@ async def test_group_quote_interleaved_with_topics(module, telegram_peer, monkey
     policy = schema.neutral_policy()
     policy['trigger']['access-control'] = {
         'mode': 'whitelist',
-        'whitelist': ['group_-100123', 'group_-100123#8'],
+        'whitelist': ['group_-100123', 'group_-100789#8'],
         'blacklist': [],
     }
     decisions = []
@@ -112,29 +112,41 @@ async def test_group_quote_interleaved_with_topics(module, telegram_peer, monkey
 
     adapter.register_listener(events.GroupMessage if module is legacy else events.MessageReceivedEvent, dispatch)
     async with adapter.application:
-        # Same root number in General and in an unlisted topic, then an allowed topic
-        # and a different group with that same topic number. End in General again.
+        # A parent grant covers every topic without changing where the reply goes.
+        # A topic-only grant excludes General, its siblings and the same ID in another group.
         for incoming in [
             (20, -100123, 7, False),
             (21, -100123, 7, True),
             (22, -100123, 8, True),
             (23, -100456, 8, True),
             (24, -100123, 8, False),
+            (25, -100789, 8, True),
+            (26, -100789, 7, True),
+            (27, -100789, 8, False),
         ]:
             await adapter.application.process_update(_update(adapter.bot, *incoming))
 
     logger.error.assert_not_awaited()
     assert decisions == [
         ('-100123', True),
-        ('-100123#7', False),
+        ('-100123#7', True),
         ('-100123#8', True),
         ('-100456#8', False),
         ('-100123', True),
+        ('-100789#8', True),
+        ('-100789#7', False),
+        ('-100789', False),
     ]
-    assert len(sent) == 3
-    for (method, body), (number, thread) in zip(sent, [(20, None), (22, '8'), (24, None)], strict=True):
+    replies = [
+        (20, '-100123', None),
+        (21, '-100123', '7'),
+        (22, '-100123', '8'),
+        (24, '-100123', None),
+        (25, '-100789', '8'),
+    ]
+    for (method, body), (number, group, thread) in zip(sent, replies, strict=True):
         assert method == 'sendMessage'
-        assert body['chat_id'] == '-100123'
+        assert body['chat_id'] == group
         assert body.get('message_thread_id') == thread
         assert body['text'] == f'question {number}'
         assert json.loads(body['reply_parameters'])['message_id'] == number

@@ -118,6 +118,9 @@ def inspect_plugin_archive(file_bytes: bytes, *, require_manifest: bool = True) 
         files: dict[str, zipfile.ZipInfo] = {}
         names: list[str] = []
         for member in members:
+            # Validate every name, directories included: extraction rejects an
+            # unsafe directory entry such as ``../evil/`` too.
+            normalized = _normalize_archive_entry_name(member.filename)
             if member.is_dir():
                 continue
             if member.flag_bits & 0x1:
@@ -132,7 +135,6 @@ def inspect_plugin_archive(file_bytes: bytes, *, require_manifest: bool = True) 
             total_uncompressed += member.file_size
             if total_uncompressed > _PLUGIN_ARCHIVE_MAX_TOTAL_BYTES:
                 raise ValueError('Plugin archive exceeds the uncompressed size limit')
-            normalized = _normalize_archive_entry_name(member.filename)
             names.append(member.filename)
             key = normalized.lower()
             if key in files:

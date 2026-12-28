@@ -37,19 +37,24 @@ PREPARE = {
 }
 
 
-def _restart(core, client, token, command, restarts, *, require_clean):
+def _restart(core, client, token, command, restarts, *, timeout):
     """The browser can request only a restart of its own test backend."""
     process = core.process
     assert core.is_running()
     crash = command.name == 'crash'
-    # Exercise clean exit in addition to bounded recovery with live pages.
-    core.stop(timeout=75 if require_clean else 20, abrupt=crash)
-    assert process.poll() in (0, -signal.SIGTERM, -signal.SIGKILL), 'Unexpected Core termination'
-    if require_clean:
-        assert process.returncode == 0, 'The clean restart scenario requires normal Core exit'
-    if crash:
-        assert process.returncode == -signal.SIGKILL
     previous = core.work_dir / f'previous-{len(restarts)}'
+    receipt = {'mode': command.name, 'termination': 'failed', 'runner_reply': False}
+    restarts.append(receipt)
+    try:
+        if crash:
+            core.stop(timeout=timeout, abrupt=True)
+            assert process.returncode == -signal.SIGKILL
+        else:
+            core.stop_cleanly(timeout=timeout)
+        receipt['termination'] = 'crash' if crash else 'stopped'
+    finally:
+        receipt['exit_code'] = process.returncode
+
     previous.mkdir()
     for name in ('langbot.stdout.log', 'langbot.stderr.log'):
         (core.work_dir / name).rename(previous / name)
@@ -88,10 +93,7 @@ def _restart(core, client, token, command, restarts, *, require_clean):
         )
     )
     assert reply['final_text'] == 'e2e echo: ' + message
-    termination = 'crash' if crash else 'forced' if process.returncode == -signal.SIGKILL else 'stopped'
-    restarts.append(
-        {'mode': command.name, 'exit_code': process.returncode, 'termination': termination, 'runner_reply': True}
-    )
+    receipt['runner_reply'] = True
     command.unlink()
 
 
@@ -127,7 +129,9 @@ def _run_browser(suite, client, token, pipeline_id, core, tmp_path, extra, evide
         while browser.poll() is None:
             for command in commands:
                 if command.exists():
-                    _restart(core, client, token, command, evidence['restarts'], require_clean=suite == 'workspace')
+                    _restart(
+                        core, client, token, command, evidence['restarts'], timeout=75 if suite == 'workspace' else 20
+                    )
             assert time.monotonic() < deadline, f'{suite} exceeded the browser budget'
             time.sleep(0.2)
     finally:
@@ -184,7 +188,7 @@ def test_browser_roundtrip(suite, tmp_path, mock_llm):
                 cli_args=['--standalone-runtime'],
                 env_overrides=env,
             )
-            try:
+            with core.require_clean_exit(timeout=20):
                 assert core.start(), 'Core startup failed'
                 token = init_and_auth(client)
                 client.headers['Authorization'] = f'Bearer {token}'
@@ -198,10 +202,6 @@ def test_browser_roundtrip(suite, tmp_path, mock_llm):
                 )
                 with setup as extra:
                     _run_browser(suite, client, token, pipeline_id, core, tmp_path, extra, evidence)
-                assert core.is_running()
-            finally:
-                if core.is_running():
-                    core.stop(timeout=20)
         for directory in (work, *work.glob('previous-*')):
             for component in ('langbot', 'plugin-runtime') if directory == work else ('langbot',):
                 logs = [directory / f'{component}.{stream}.log' for stream in ('stdout', 'stderr')]

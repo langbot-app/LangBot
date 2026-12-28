@@ -258,7 +258,10 @@ export default function KnowledgeEngineGallery({
           </span>
         </div>
         {engines.length === 0 ? (
-          <p className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
+          <p
+            role="status"
+            className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-4 text-center text-sm text-amber-950 dark:text-amber-100"
+          >
             {loading ? t('common.loading') : t('knowledge.noInstalledEngines')}
           </p>
         ) : (

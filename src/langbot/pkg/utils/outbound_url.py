@@ -53,7 +53,14 @@ def _reject_reason(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> str | N
 
 
 def _parse_and_check_scheme(url: str) -> urllib.parse.SplitResult:
-    parsed = urllib.parse.urlsplit(url)
+    # urlsplit rejects a malformed bracketed IPv6 host, and .port rejects a port
+    # that is not a number or is out of range. Both raise a plain ValueError,
+    # which callers catching UnsafeOutboundUrlError would not handle.
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        _ = parsed.port
+    except ValueError as exc:
+        raise UnsafeOutboundUrlError(f'invalid URL: {exc}') from exc
     if parsed.scheme.lower() not in _ALLOWED_SCHEMES:
         raise UnsafeOutboundUrlError(f'unsupported URL scheme: {parsed.scheme or "<none>"}')
     if not parsed.hostname:

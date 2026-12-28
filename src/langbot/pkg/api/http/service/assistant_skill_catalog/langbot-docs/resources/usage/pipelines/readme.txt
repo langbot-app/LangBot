@@ -53,7 +53,7 @@ Available fields depend on the Runner. For a managed external Agent, edit instru
 ### Prompt library
 With the built-in Agent, the **Prompt** field has two buttons:
 - **Prompt library** opens a dialog to search reviewed prompts shared on LangBot Space. Chats show Chat prompts by default and Agents show Agent prompts; you can switch to the other kind. Choose **Replace current prompt** or **Append to current prompt**, then save.
-- **Share** submits the current prompt to LangBot Space. Prompts containing credentials such as API keys or tokens are refused; emails, phone numbers and internal URLs need your confirmation. A prompt becomes public once it passes review.
+- **Share** submits the current prompt to LangBot Space. Prompts containing credentials such as API keys or tokens are refused; emails, phone numbers and internal URLs need your confirmation. A prompt becomes public once it passes review. See Share a prompt for the full steps with screenshots.
 With a LangBot Account bound to the instance you can favorite prompts. Favorites belong to the account, so they also appear on the LangBot Space website when you sign in with it.
 On the LangBot Space templates page, a prompt's **Use** button opens your LangBot instance (your dedicated Cloud instance if you have one, otherwise LangBot Cloud; the settings button next to it sets a self-hosted address). Pick an existing Chat or Agent, or create a new one, and the prompt is written into its prompt setting and takes effect immediately. Only runners with a prompt setting, such as the built-in Agent, can receive it.
 

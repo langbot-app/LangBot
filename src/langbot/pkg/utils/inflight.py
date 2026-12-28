@@ -40,7 +40,9 @@ class InflightHub:
             phases = self.channels[workspace]['phases']
             self.channels[workspace]['phases'] = {key: value for key, value in phases.items() if key in run_ids}
 
-    async def watch(self, workspace, loader):
+    async def watch(self, workspace, loader, *, shutdown: asyncio.Event | None = None):
+        if shutdown is not None and shutdown.is_set():
+            return
         if sum(len(c['queues']) for c in self.channels.values()) >= 1024:
             raise RuntimeError('Too many monitoring connections')
         channel = self.channels.get(workspace)
@@ -54,15 +56,30 @@ class InflightHub:
         channel['queues'].add(queue)
         if channel['snapshot'] is not None:
             queue.put_nowait(channel['snapshot'])
+
+        async def wake_on_shutdown(event: asyncio.Event):
+            await event.wait()
+            # Wake an idle subscriber. A queued snapshot already wakes it.
+            if not queue.full():
+                queue.put_nowait(None)
+
+        wake = asyncio.create_task(wake_on_shutdown(shutdown)) if shutdown is not None else None
         try:
             # Reconnect periodically so HTTP authentication/authorization is renewed.
             deadline = time.monotonic() + 60
-            while time.monotonic() < deadline:
+            while time.monotonic() < deadline and not (shutdown is not None and shutdown.is_set()):
                 try:
-                    yield await asyncio.wait_for(queue.get(), timeout=min(10, deadline - time.monotonic()))
+                    frame = await asyncio.wait_for(queue.get(), timeout=min(10, deadline - time.monotonic()))
                 except asyncio.TimeoutError:
-                    yield {'kind': 'heartbeat'}
+                    frame = {'kind': 'heartbeat'}
+                if shutdown is not None and shutdown.is_set():
+                    return
+                yield frame
         finally:
+            if wake is not None:
+                wake.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await wake
             channel['queues'].discard(queue)
             if not channel['queues']:
                 self.channels.pop(workspace, None)

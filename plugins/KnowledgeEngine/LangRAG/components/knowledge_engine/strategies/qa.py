@@ -28,7 +28,7 @@ from ..chunker import (
     chunk_text,
     chunk_sections,
     DEFAULT_CHUNK_SIZE,
-    DEFAULT_CHUNK_OVERLAP,
+    configured_overlap,
 )
 
 logger = logging.getLogger(__name__)
@@ -55,22 +55,31 @@ def _parse_qa_pairs(text: str) -> list[tuple[str, str]]:
 
     Tries JSON first, falls back to ``Q:/A:`` text format.
     """
-    # --- Try JSON ---
-    try:
-        # Extract JSON array even if surrounded by markdown fences
-        json_match = re.search(r"\[.*?\]", text, re.DOTALL)
-        if json_match:
-            items = json.loads(json_match.group())
-            pairs = []
-            for item in items:
-                q = str(item.get("q", "")).strip()
-                a = str(item.get("a", "")).strip()
-                if q and a:
-                    pairs.append((q, a))
-            if pairs:
-                return pairs
-    except (json.JSONDecodeError, AttributeError):
-        pass
+    # Decode complete JSON arrays rather than stopping at a bracket in a
+    # quoted question/answer. Try later arrays after prose or Markdown fences.
+    decoder = json.JSONDecoder()
+    start = text.find("[")
+    while start != -1:
+        try:
+            items, end = decoder.raw_decode(text, start)
+        except json.JSONDecodeError:
+            start = text.find("[", start + 1)
+            continue
+
+        pairs = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            q = item.get("q")
+            a = item.get("a")
+            if not isinstance(q, str) or not isinstance(a, str):
+                continue
+            q, a = q.strip(), a.strip()
+            if q and a:
+                pairs.append((q, a))
+        if pairs:
+            return pairs
+        start = text.find("[", end)
 
     # --- Fallback: Q:/A: text format ---
     pairs: list[tuple[str, str]] = []
@@ -127,7 +136,7 @@ class QAStrategy(IndexStrategy):
             raise RuntimeError("QAStrategy requires a plugin reference for LLM calls")
 
         chunk_size = creation_settings.get("chunk_size") or DEFAULT_CHUNK_SIZE
-        overlap = creation_settings.get("overlap") or DEFAULT_CHUNK_OVERLAP
+        overlap = configured_overlap(creation_settings)
         qa_llm_uuid = creation_settings.get("qa_llm_model_uuid", "")
         n_questions = (
             creation_settings.get("questions_per_chunk") or DEFAULT_QUESTIONS_PER_CHUNK

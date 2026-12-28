@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import io
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
 import wave
 
 import langbot_plugin.api.entities.builtin.platform.message as platform_message
@@ -109,3 +109,18 @@ class TestAudioUtils(unittest.IsolatedAsyncioTestCase):
         data2, fmt2 = await audio_utils.extract_voice_bytes(voice_uri)
         self.assertEqual(data2, sample_wav)
         self.assertEqual(fmt2, 'wav')
+
+    async def test_extract_voice_bytes_from_url(self):
+        sample_wav = _create_sample_wav()
+        response = AsyncMock()
+        response.read.return_value = sample_wav
+        session = MagicMock()
+        session.get.return_value.__aenter__.return_value = response
+
+        voice = platform_message.Voice(url='https://example.com/voice.wav')
+        with patch('langbot.pkg.utils.httpclient.get_session', return_value=session):
+            data, fmt = await audio_utils.extract_voice_bytes(voice)
+
+        self.assertEqual(data, sample_wav)
+        self.assertEqual(fmt, 'wav')
+        session.get.assert_called_once_with('https://example.com/voice.wav')

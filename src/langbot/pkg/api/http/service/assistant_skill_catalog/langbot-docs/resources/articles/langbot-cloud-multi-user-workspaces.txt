@@ -4,7 +4,7 @@
 
 This article is synchronized from the LangBot Blog. Read the canonical version (https://langbot.app/en/blog/langbot-cloud-multi-user-workspaces).
 Published 2026-08-25 · Author: LangBot Team
-The new LangBot Cloud (https://cloud.langbot.app) is live. This release tackles a practical question: when a team uses LangBot together, who can access which resources?
+The new LangBot Cloud (https://cloud.langbot.app?utm_source=langbot_site&utm_medium=blog&utm_campaign=signup) is live. This release tackles a practical question: when a team uses LangBot together, who can access which resources?
 The same multi-user foundation is now available in the open-source edition. Cloud and self-hosted LangBot still have different operating models, but they share the same basic approach to members, invitations, and permissions.
 
 ## What is LangBot?
@@ -40,4 +40,4 @@ Members still use the familiar LangBot dashboard. The difference is that resourc
 | Members and invitations | Included | Included |
 | Fixed role-based access | Included | Included |
 | Best for | Getting a team running quickly | Private deployment and infrastructure control |
-To start with the hosted edition, visit cloud.langbot.app (https://cloud.langbot.app). To keep the runtime and data on your own infrastructure, deploy LangBot from GitHub (https://github.com/langbot-app/LangBot).
+To start with the hosted edition, visit cloud.langbot.app (https://cloud.langbot.app?utm_source=langbot_site&utm_medium=blog&utm_campaign=signup). To keep the runtime and data on your own infrastructure, deploy LangBot from GitHub (https://github.com/langbot-app/LangBot).

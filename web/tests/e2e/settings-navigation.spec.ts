@@ -1,0 +1,80 @@
+import { expect, test } from '@playwright/test';
+import {
+  installLangBotApiMocks,
+  makeWorkspaceEntry,
+} from './fixtures/langbot-api';
+
+test('the profile menu groups support with feedback and keeps direct settings links', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  await page.goto('/home/monitoring');
+  await page.getByRole('button', { name: /admin@example.com/i }).click();
+  const entries = page.locator('[data-settings-entry]');
+  await expect(entries).toHaveCount(6);
+  const labels = await entries.allInnerTexts();
+  const help = page
+    .getByRole('group')
+    .filter({ has: page.getByRole('menuitem', { name: 'Feedback' }) });
+  await expect(help.getByRole('menuitem').last()).toHaveText('Support LangBot');
+  expect((await help.getByRole('menuitem').allInnerTexts()).slice(-2)).toEqual([
+    'Feedback',
+    'Support LangBot',
+  ]);
+  await entries.first().click();
+  const dialog = page.getByRole('dialog');
+  const nav = dialog.getByRole('navigation').getByRole('button');
+  await expect(nav).toHaveText([...labels.slice(0, -1), 'About LangBot']);
+  await expect(dialog.getByTestId('workspace-assistant-records')).toBeVisible();
+  await expect(dialog.getByRole('tab')).toHaveCount(2);
+  await nav.nth(1).click();
+  await expect(page).toHaveURL(/action=showModelSettings/);
+  await expect(dialog.getByRole('tab')).toHaveCount(3);
+  await dialog.getByRole('tab', { name: 'Execution' }).click();
+  await expect(page).toHaveURL(/action=showExecutionEnvironmentSettings/);
+  await page.goBack();
+  await expect(page).toHaveURL(/action=showModelSettings/);
+  await expect(dialog.getByRole('tab', { name: 'Models' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await page.goto('/home/monitoring?action=showAssistantSettings');
+  await expect(
+    dialog.getByTestId('workspace-assistant-records'),
+  ).toBeInViewport();
+  await expect(dialog.getByRole('tab', { name: 'General' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+});
+
+test('restricted settings stay out of both menus and cannot mount via a deep link', async ({
+  page,
+}) => {
+  const ws = makeWorkspaceEntry('viewer', 'Viewer', 'local');
+  ws.permissions = ['workspace.view', 'resource.view', 'member.view'];
+  await installLangBotApiMocks(page, { authenticated: true, workspaces: [ws] });
+  const requests: string[] = [];
+  page.on('request', (request) => {
+    const path = new URL(request.url()).pathname;
+    if (
+      /\/(apikeys|alerts\/settings|settings\/operation-logs|system\/storage-analysis)$/.test(
+        path,
+      )
+    )
+      requests.push(path);
+  });
+  await page.goto('/home/monitoring?action=showAlerts');
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('tab', { name: 'General' })).toBeVisible();
+  await expect(dialog.getByRole('navigation').getByRole('button')).toHaveCount(
+    4,
+  );
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: /admin@example.com/i }).click();
+  await expect(page.locator('[data-settings-entry]')).toHaveCount(4);
+  await expect(
+    page.getByRole('menuitem', { name: /Operations|API Integration/ }),
+  ).toHaveCount(0);
+  expect(requests).toEqual([]);
+});

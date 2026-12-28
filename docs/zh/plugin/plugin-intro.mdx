@@ -1,59 +1,98 @@
 ---
-title: "LangBot 插件"
+title: "LangBot 插件与扩展"
+description: "了解 LangBot 的插件、MCP 服务器和技能三种扩展，以及如何安装、启用和管理它们。"
 ---
 
-LangBot 内部由多种组件组成，如大模型工具、命令、消息平台适配器、大模型请求器等。为了满足扩展性和灵活性的需求，我们实现了一套生产级的插件系统。
+扩展可以给 LangBot 增加新的能力：让机器人响应新的命令、调用外部工具，或者学会一套固定的工作流程。大多数扩展可以在 WebUI 里直接安装，不需要写代码。
 
-插件由 Plugin Runtime 统一管理。大多数插件使用专属运行时；精确制品签名通过验证的版本才可能在 LangBot Cloud 获得[跨工作区共享资格](/zh/plugin/certified-plugins)；审核本身不是认证。
+## 三种扩展
 
-<img width="600" src="/images/zh/plugin/dev/plugin_system_arch.png" />
+| 类型 | 适合做什么 | 例子 |
+| --- | --- | --- |
+| **插件** | 改变机器人的行为，或增加命令、工具、运行器、知识引擎等能力。可以有自己的配置和页面 | 关键词监控、长期记忆 |
+| **[MCP 服务器](/zh/usage/mcp/readme)** | 让 AI 调用外部服务提供的工具 | 查询代码文档、操作在线表格 |
+| **[技能](/zh/usage/skills/readme)** | 教 AI 按固定步骤完成某类任务，用到时才加载 | 写周报、代码评审 |
 
-## 插件结构
+拿不准选哪种时，先在市场里按用途搜索。更详细的对比见[运行时与扩展关系](/zh/usage/sandbox/runtime-relationships)。
 
-插件根据具体功能可提供以下组件：
+## 插件是怎么工作的
 
-- 事件处理器：监听机器人处理消息期间的事件，对上下文或处理流程进行修改。
-- 命令：由用户通过`!`（或其他已设置的前缀）开头的命令消息触发。
-- 工具：供 LangBot 内置的 Local Agent 在执行期间由 LLM 调用。
-- RAG 引擎：管理知识库的文档索引和检索。
+插件在独立于 LangBot 主程序的进程中运行，由 Plugin Runtime 统一启动和管理。
 
-后续还将支持更多组件的插件化。
+<img width="600" src="/images/zh/plugin/dev/plugin_system_arch.png" alt="LangBot 插件系统架构" />
 
-## 安装插件
+一个插件可以包含一种或多种组件：
 
-目前支持上传插件包安装、从插件市场安装以及从 GitHub Release 安装插件。  
-在 LangBot 的插件管理页面，点击右上角即可选择安装方式
+| 组件 | 作用 |
+| --- | --- |
+| 命令 | 用户发送 `/命令名` 时执行，前缀可以修改 |
+| 聊天事件钩子 | 在收到消息、回复前后等环节介入处理 |
+| 工具 | 供 AI 在对话中调用 |
+| 运行器 | 负责处理事件和生成回复，内置 Agent 就是一个运行器插件 |
+| 知识引擎、解析器 | 为知识库提供文档解析、索引和检索 |
+| 页面 | 在 WebUI 中提供插件自己的界面 |
 
-<img width="600" src="/images/zh/plugin/install_method.png" />
+## 安装扩展
 
-点击本地安装，选择他人分享的或从 Marketplace 下载的`.lbpkg`文件，即可安装插件。通过本地上传或 GitHub 安装时，如果插件声明的 LangBot 版本范围与当前版本不兼容（或声明格式无效），系统会弹出兼容性警告，需要您显式确认后才能继续安装。
+### 从市场安装
 
-或点击插件市场 Tab，选择插件后点击安装。市场列表和搜索结果仅显示至少有一个版本兼容当前 LangBot 的插件；点击安装时，会自动为您选择兼容当前 LangBot 的最新插件版本（优先稳定版）。
+在侧边栏打开「扩展 → 添加扩展」，搜索或按类型筛选，点击扩展后安装。
 
-<img width="600" src="/images/zh/plugin/install_from_marketplace.png" />
+<img width="800" src="/images/zh/plugin/add-extension.png" alt="在 LangBot 中浏览扩展市场" />
 
-安装插件后，您需要到机器人的「消息策略」中启用所需要使用的插件。
+市场只显示兼容当前 LangBot 的插件，并自动安装最新的兼容版本。也可以在 [LangBot Space](https://space.langbot.app/market) 上浏览。
 
-<img width="600" src="/images/zh/plugin/pipeline_extensions.png" />
+### 手动添加
 
-## 插件管理
+点击「添加扩展」页右上角的「手动添加」，可以：
 
-### 插件配置项
+- 上传插件包（`.lbpkg`）或技能包（`.zip`）；
+- 添加 MCP 服务器；
+- 从 GitHub 安装插件或技能；
+- 创建新的技能。
 
-某些插件可能会要求您填入特定的配置项（请参考插件 README 说明），请点击插件卡片进入插件详情页，按照提示获取并输入。
+<img width="360" src="/images/zh/plugin/manual-add.png" alt="手动添加扩展的几种方式" />
 
-<img width="600" src="/images/zh/plugin/plugin_config.png" />
+手动安装的插件如果与当前 LangBot 不兼容，系统会先提示，由你确认是否继续。详见[LangBot 版本兼容](/zh/plugin/dev/basic-info#langbot-版本兼容)。
 
-### 更新插件
+## 使用扩展
 
-仅支持更新从插件市场安装的插件。插件详情页标题旁会显示已安装的版本；市场有兼容当前 LangBot 的新版本时，详情页右上角会出现“更新到 vX.Y.Z”按钮，也可以在已安装列表的插件菜单中更新（不会提示不兼容的新版本）。
+### 1. 填写配置并授权
 
-<img width="600" src="/images/zh/plugin/update_plugin.png" />
+在「扩展 → 已安装」中点击插件，按右侧文档填写配置并保存。
 
-如果您升级了 LangBot 主程序，导致某个已安装的插件变得不兼容，系统只会在界面上显示兼容性警告，不会自动禁用或阻止该插件运行。
+如果插件申请了权限并显示待确认，在详情页打开「插件权限」，勾选后点击「授权」。确认之前插件不会运行。
 
-## 插件市场
+<img width="800" src="/images/zh/plugin/plugin-detail.png" alt="插件详情页：左侧填写配置，右侧查看文档" />
 
-如果 Cloud 订阅计划设有闲置期限，工作区连续闲置达到指定天数后，插件会停止运行。已安装列表仍保留插件、配置和数据，可从列表中手动恢复；收到新消息不会自动恢复插件。
+### 2. 启用扩展
 
-插件市场可以从 LangBot 内部的`插件管理`页面进入，也可以访问独立站点[LangBot 插件市场](https://space.langbot.app/market)。
+安装后，还要选择在哪里使用它：
+
+| 想使用的能力 | 在哪里启用 |
+| --- | --- |
+| 插件的命令和聊天事件钩子 | 机器人配置页 →「事件路由」→「插件和命令」 |
+| 插件工具、MCP 服务器、技能 | 聊天的「扩展集成」，或 Agent 配置页的工具与技能设置 |
+| 运行器 | 聊天或 Agent 的运行器选项 |
+| 知识引擎 | 创建[知识库](/zh/usage/knowledge/readme)时选择 |
+
+打开「启用所有插件」后，以后安装的插件也会自动启用。关闭后，可以逐个选择。
+
+<img width="500" src="/images/zh/plugin/bot-plugins.png" alt="在机器人的「插件和命令」中启用插件" />
+
+## 管理扩展
+
+- **更新**：从市场安装的插件有兼容的新版本时，详情页右上角会出现更新按钮。
+- **删除**：在「已安装」列表中，点击扩展卡片右下角的「⋯」。
+- **升级 LangBot 后不兼容**：界面会显示警告，但不会自动停用插件。
+- **Cloud 闲置停用**：如果订阅计划设有闲置期限，工作区闲置达到期限后插件会停止运行。配置和数据会保留，需要在「已安装」列表中手动恢复，收到新消息不会自动恢复。
+
+## 开发自己的插件
+
+市场里没有合适的插件时，可以用 Python 自己写一个：
+
+1. 跟着[插件开发教程](/zh/plugin/dev/tutor)创建并调试第一个插件。
+2. 按需要添加[命令](/zh/plugin/dev/components/command)、[工具](/zh/plugin/dev/components/tool)或[事件监听器](/zh/plugin/dev/components/event-listener)等组件。
+3. 完成后[发布到 LangBot Space](/zh/usage/publish#发布插件)，让其他人也能安装。
+
+MCP 服务器、技能、工作流和提示词也可以分享，见[发布与分享](/zh/usage/publish)。

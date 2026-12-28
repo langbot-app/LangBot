@@ -21,7 +21,7 @@ lbctl はシステムの言語に合わせて英語または中国語で出力�
 | 環境のトラブルシューティング | Docker、ポート、ディスク、ネットワークを手動で確認 | `lbctl doctor` |
 | 起動時の自動実行 | systemd / launchd / タスクスケジューラを手動で設定 | インストール時に自動設定、`lbctl autostart status/enable/disable` |
 | SeekDB、Milvus、Valkey などのオプション依存 | `uv sync --extra ...`、またはイメージタグを手動で変更 | `lbctl install --extra seekdb`（または `milvus`、`valkey`） |
-| 中国本土向けミラー | PyPI や Docker レジストリの設定を手動で変更 | 速度を測定して自動選択。`lbctl doctor` で結果を確認 |
+| 中国本土向けミラー | PyPI や Docker レジストリの設定を手動で変更 | 速度を自動測定して利用可能なソースを選択、または `--pypi-index`、`--python-mirror` で指定 |
 | 複数インスタンスの運用 | ディレクトリをコピーしてポートを手動で変更 | `lbctl install --name <インスタンス名> --port <ポート>`、`lbctl list` |
 | アンインストール | コンテナとディレクトリを手動で削除 | `lbctl uninstall --yes`（デフォルトでデータは保持） |
 | lbctl 自体の更新 | 再ダウンロード | `lbctl update` |
@@ -86,7 +86,7 @@ lbctl upgrade --dir "$HOME/.langbot/records/langbot" --dry-run
 ```
 
 - `docker compose ls` または `lbctl context list --discover` で `--project` を確認し、管理情報の保存先 `--dir` はインスタンスごとに分けます。
-- 引き継いでも Compose ファイルは変更されません。`--profile` は稼働中のサービスに合わせます。`basic` は Core とプラグインランタイム、`all` はさらに Box（新しい Compose の `default`）、`full` は HTML レンダラーも含む構成（同 `all`）です。
+- 引き継いでも Compose ファイルは変更されません。`--profile` は稼働中のサービスに合わせます。`basic` は Core とプラグインランタイム、`all` はさらに Box（新しい Compose の `default`）、`full` は HTML レンダラーも含む構成（同 `all`）です。この例で lbctl の `all` を新しい Compose ファイルの `default` にマッピングするには、lbctl v0.6.13 以降が必要です。
 - 自動アップグレードには、サービスが 公式イメージを直接使い、データがすべて Compose ディレクトリ配下の `data` バインドマウント（SQLite、Chroma、ローカルストレージ）にあることが必要です。条件を満たさない場合は `lbctl upgrade --dry-run` が理由を表示します。その場合は [LangBot の更新](/ja/deploy/update)の手順で手動でアップグレードしてください。
 - Compose ファイルを手動で編集したら、もう一度 `adopt` を実行してください。
 - 登録後も以前の接続先が選択されている場合があります。対象と計画を確認し、同じ `--dir` を指定したまま `--dry-run` を `--yes` に置き換えて更新します。
@@ -166,13 +166,33 @@ lbctl knowledge-base list
 - ローカルに複数のインスタンスがある場合は、`lbctl context list` で接続先を確認し、`--context <名前>` で対象を指定します。
 - `lbctl knowledge-base ingest <ナレッジベースID> --dir ./documents --dry-run` で一括登録の対象を確認し、`--dry-run` を `--wait` に置き換えて登録します。動作確認や問題の調査には `agent debug`、`monitoring errors`、`sandbox status` を使います。
 
-リモートのインスタンスや LangBot Cloud に接続する場合は、WebUI で API キーを作成してから接続先を追加します。
+### 別のマシンのインスタンスや LangBot Cloud に接続する
+
+WebUI の **API統合** で API キーを作成し、接続先を一度保存します。
 
 ```bash
 read -rs -p "API Key > " LANGBOT_API_KEY && echo
 export LANGBOT_API_KEY
 lbctl context add remote --endpoint https://your-langbot.example.com --api-key-env LANGBOT_API_KEY
-lbctl --context remote whoami
+lbctl context use remote
+lbctl bot list
 ```
+
+セルフホストのインスタンスでは、アカウントでログインすることもできます。ログイン時にアドレスが保存され、API キーは不要です。
+
+```bash
+lbctl auth login --endpoint http://192.168.1.10:5300 --email you@example.com
+lbctl bot list
+```
+
+- **Workspace の入力は不要**：初めてリソースを作成または変更するとき、API キーまたはアカウントが属する Workspace が自動で選択され、保存されます。複数の Workspace に属するアカウントだけ、`lbctl workspace list` で確認し、`lbctl context update <名前> --expect-workspace <uuid>` を一度実行してください。
+- **一度だけ使う場合は保存不要**：`LANGBOT_API_KEY` を設定し、コマンドに `--endpoint <アドレス>` を付けると、参照、作成、変更ができます。
+- **接続先を指定しない場合**：現在の接続先を使います。なければ、保存済みの唯一の接続先、または lbctl でインストールか引き継ぎをした唯一のローカルインスタンスを使います。
+- **キーを変更した場合**：新しいキーが別の Workspace のものなら、lbctl は `target_mismatch` を表示して停止します。意図して切り替える場合は `lbctl context update <名前> --clear-binding` を実行してください。
+- LangBot Cloud では lbctl のパスワードログインを利用できません。API キーを使ってください。
+
+<Info>
+Workspace の自動選択、ログイン時のアドレス保存、`--endpoint` によるリソースの変更には lbctl v0.6.18 以降が必要です。`lbctl version` で確認し、`lbctl update` で更新できます。
+</Info>
 
 すべてのコマンドは `lbctl help` または [lbctl リポジトリ](https://github.com/langbot-app/langbot-cli)を参照してください。

@@ -26,7 +26,7 @@ class PrefixRule(rule_model.GroupRespondRule):
                         cut = min(remaining, len(me.text))
                         me.text = me.text[cut:]
                         remaining -= cut
-                    elif not isinstance(me, platform_message.Source):
+                    elif not isinstance(me, (platform_message.Source, platform_message.Quote)):
                         break
 
                 return entities.RuleJudgeResult(

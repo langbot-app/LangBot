@@ -68,6 +68,7 @@ from ..cloud import support_admin as cloud_support_admin_module
 from ..cloud import directory_projection as cloud_directory_projection_module
 from ..cloud import entitlements as cloud_entitlements_module
 from ..cloud import model_catalog as cloud_model_catalog_module
+from ..cloud import owner_contacts as cloud_owner_contacts_module
 from ..api.http.context import ExecutionContext, PrincipalContext, PrincipalType
 from ..api.application import ApplicationAPI
 
@@ -76,6 +77,9 @@ if TYPE_CHECKING:
     from ..workflow.scheduler import WorkflowScheduler
     from ..agent.runner import RunnerRegistry, AgentRunOrchestrator, RunnerDefaultConfigService
     from .startup_timing import StartupTimer
+
+
+_HTTP_DRAIN_SECONDS = 3.0
 
 
 class Application:
@@ -178,6 +182,7 @@ class Application:
     cloud_model_catalog_service: cloud_model_catalog_module.CloudModelCatalogSyncService | None = None
     cloud_sandbox_config_service: cloud_sandbox_config_module.CloudSandboxConfigSyncService | None = None
     cloud_usage_reporter: cloud_sandbox_config_module.CloudUsageReporter | None = None
+    cloud_owner_languages: cloud_owner_contacts_module.OwnerLanguageProvider | None = None
     manifest_refresh_service: cloud_bootstrap_module.CloudManifestRefreshService | None = None
 
     entitlement_resolver: cloud_entitlements_module.EntitlementResolver | None = None
@@ -260,7 +265,7 @@ class Application:
     def __init__(self):
         self._shutdown_lock = asyncio.Lock()
         self._shutdown_complete = False
-        self._stopping = False
+        self.shutdown_started = asyncio.Event()
         self._shutdown_task: asyncio.Task | None = None
         self.event_loop_monitor = event_loop_monitor.EventLoopLagMonitor()
 
@@ -882,10 +887,19 @@ class Application:
         async with self._shutdown_lock:
             if self._shutdown_complete:
                 return
-            self._stopping = True
+            self.shutdown_started.set()
 
             if self.task_mgr is not None:
                 self.task_mgr.cancel_by_scope(core_entities.LifecycleControlScope.APPLICATION)
+            # The scheduler owns its own loop. Stop dispatch before waiting on HTTP.
+            if self.scheduler_mgr is not None:
+                with contextlib.suppress(Exception):
+                    await self.scheduler_mgr.shutdown(drain_timeout=10.0)
+            # Hypercorn closes the listener on cancellation but existing HTTP
+            # requests can still need the Runtime. Drain before disposing it.
+            server = getattr(self.http_ctrl, 'server_task', None)
+            if isinstance(server, asyncio.Task) and server is not asyncio.current_task():
+                await asyncio.wait({server}, timeout=_HTTP_DRAIN_SECONDS)
             plugin_runtime_task = getattr(self, '_plugin_runtime_initialization_task', None)
             if plugin_runtime_task is not None and not plugin_runtime_task.done():
                 plugin_runtime_task.cancel()
@@ -900,9 +914,6 @@ class Application:
             if mcp_mount is not None:
                 with contextlib.suppress(Exception):
                     await mcp_mount.stop_session_manager()
-            if self.scheduler_mgr is not None:
-                with contextlib.suppress(Exception):
-                    await self.scheduler_mgr.shutdown(drain_timeout=10.0)
             if self.platform_mgr is not None:
                 with contextlib.suppress(Exception):
                     await self.platform_mgr.shutdown()
@@ -954,7 +965,7 @@ class Application:
     @property
     def stopping(self) -> bool:
         """Whether shutdown has begun; late work must not reopen resources."""
-        return self._stopping
+        return self.shutdown_started.is_set()
 
     def dispose(self):
         """Compatibility wrapper for callers that cannot await shutdown."""

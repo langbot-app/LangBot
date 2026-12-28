@@ -230,6 +230,7 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
     zh_Hans: '',
   });
   const { detailEntityName } = useSidebarData();
+  const currentWorkspace = useCurrentWorkspace();
   const location = useLocation();
   const pathname = location.pathname;
   const pluginPage =
@@ -420,7 +421,7 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
           </div>
         </main>
 
-        <SurveyWidget />
+        <SurveyWidget key={currentWorkspace?.workspace.uuid} />
         <GitHubStarPrompt />
       </SidebarInset>
     </AppShell>

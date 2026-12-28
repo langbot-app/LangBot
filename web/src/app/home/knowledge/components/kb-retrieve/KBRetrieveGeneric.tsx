@@ -12,6 +12,7 @@ import { toast } from 'sonner';
 import { DocumentMarkdown } from '../kb-docs/DocumentReader';
 
 interface KBRetrieveGenericProps {
+  disabled?: boolean;
   kbId: string;
   files?: KnowledgeBaseFile[];
   onOpenSource?: (fileId: string, page?: number, passage?: string) => void;
@@ -29,6 +30,7 @@ interface KBRetrieveGenericProps {
  */
 export default function KBRetrieveGeneric({
   kbId,
+  disabled = false,
   retrieveFunction,
   getResultTitle,
   files = [],
@@ -42,7 +44,7 @@ export default function KBRetrieveGeneric({
   const [loading, setLoading] = useState(false);
 
   const handleRetrieve = async () => {
-    if (!query.trim()) return;
+    if (disabled || !query.trim()) return;
 
     setLoading(true);
     try {
@@ -94,12 +96,16 @@ export default function KBRetrieveGeneric({
     <div className="space-y-4">
       <div className="flex gap-2">
         <Input
+          disabled={disabled}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder={t('knowledge.queryPlaceholder')}
           onKeyDown={(e) => e.key === 'Enter' && handleRetrieve()}
         />
-        <Button onClick={handleRetrieve} disabled={loading || !query.trim()}>
+        <Button
+          onClick={handleRetrieve}
+          disabled={disabled || loading || !query.trim()}
+        >
           {t('knowledge.query')}
         </Button>
       </div>

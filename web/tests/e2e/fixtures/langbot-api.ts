@@ -780,6 +780,18 @@ async function handleBackendApi(route: Route, state: LangBotApiMockState) {
     });
   }
 
+  if (path === '/api/v1/workspaces/current/timezone') {
+    return fulfillJson(route, { timezone: 'Asia/Shanghai', configured: true });
+  }
+
+  if (path === '/api/v1/assistant/records/settings') {
+    return fulfillJson(route, {
+      retention_days: 30,
+      max_retention_days: 365,
+      deployment: 'oss',
+    });
+  }
+
   if (path === '/api/v1/workspaces/current/language') {
     return fulfillJson(route, {
       language: 'en_US',
@@ -859,6 +871,14 @@ async function handleBackendApi(route: Route, state: LangBotApiMockState) {
     return fulfillJson(route, {
       bot: bot || makeBot(state, { name: botId }, botId),
     });
+  }
+
+  if (path === '/api/v1/provider/providers') {
+    return fulfillJson(route, { providers: [] });
+  }
+
+  if (path === '/api/v1/provider/requesters') {
+    return fulfillJson(route, { requesters: [] });
   }
 
   if (path === '/api/v1/provider/models/llm') {

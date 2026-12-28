@@ -51,6 +51,7 @@ from .github import (
     validate_github_plugin_install_info,
     validate_github_release_asset_url,
 )
+from ..persistence.repositories.plugin_settings import workspace_settings
 from ..utils import bounded_executor, constants, httpclient, platform
 from ..utils.managed_runtime import ManagedRuntimeConnector
 from langbot_plugin.runtime.io.controllers.stdio import (
@@ -857,21 +858,7 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         self,
         execution_context: ExecutionContext,
     ) -> list[persistence_plugin.PluginSetting]:
-        statement = (
-            sqlalchemy.select(*persistence_plugin.PluginSetting.__table__.c)
-            .where(persistence_plugin.PluginSetting.workspace_uuid == execution_context.workspace_uuid)
-            .order_by(
-                persistence_plugin.PluginSetting.priority.desc(),
-                persistence_plugin.PluginSetting.created_at.asc(),
-            )
-        )
-        tenant_uow = getattr(self.ap.persistence_mgr, 'tenant_uow', None)
-        if callable(tenant_uow):
-            async with tenant_uow(execution_context.workspace_uuid) as uow:
-                result = await uow.execute(statement)
-                return [persistence_plugin.PluginSetting(**dict(row)) for row in result.mappings().all()]
-        result = await self.ap.persistence_mgr.execute_async(statement)
-        return [persistence_plugin.PluginSetting(**dict(row)) for row in result.mappings().all()]
+        return await workspace_settings(self.ap.persistence_mgr, execution_context.workspace_uuid)
 
     async def _load_workspace_desired_states(
         self,

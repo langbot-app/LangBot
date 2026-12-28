@@ -15,7 +15,8 @@ from langbot.pkg.api.http.context import RequestContext
 pytestmark = pytest.mark.asyncio
 
 
-async def test_document_upload_uses_dedicated_scoped_owner_type():
+@pytest.fixture
+async def document_upload_client():
     quart_app = quart.Quart(__name__)
     account = SimpleNamespace(uuid='account-test', user='test@example.com')
     access = SimpleNamespace(
@@ -40,7 +41,23 @@ async def test_document_upload_uses_dedicated_scoped_owner_type():
     )
     router = FilesRouterGroup(application, quart_app)
     await router.initialize()
-    client = quart_app.test_client()
+    return quart_app.test_client(), artifact_service
+
+
+async def test_document_upload_rejects_invalid_file_before_import(document_upload_client):
+    client, artifact_service = document_upload_client
+    response = await client.post(
+        '/api/v1/files/documents',
+        headers={'Authorization': 'Bearer test-token'},
+        files={'file': FileStorage(stream=io.BytesIO(b'document bytes'), filename='invalid/name.pdf')},
+    )
+    assert response.status_code == 400
+    assert (await response.get_json())['msg'] == 'File name contains invalid characters'
+    artifact_service.create_legacy_upload.assert_not_awaited()
+
+
+async def test_document_upload_uses_dedicated_scoped_owner_type(document_upload_client):
+    client, artifact_service = document_upload_client
 
     response = await client.post(
         '/api/v1/files/documents',

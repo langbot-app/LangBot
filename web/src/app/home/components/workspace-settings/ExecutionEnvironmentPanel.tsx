@@ -737,7 +737,7 @@ export default function ExecutionEnvironmentPanel({
 
         <SettingsGroup
           title={t('workspaceSandbox.selectTitle')}
-          description={t('workspaceSandbox.description')}
+          hint={t('workspaceSandbox.description')}
           actions={
             <Button
               variant="ghost"

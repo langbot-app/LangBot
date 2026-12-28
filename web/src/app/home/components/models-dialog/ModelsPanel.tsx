@@ -736,15 +736,11 @@ export default function ModelsPanel({
             <h3 className="text-sm font-semibold">
               {t('models.customProviders')}
             </h3>
-            <p className="text-xs text-muted-foreground">
-              {otherProviders.length === 0
-                ? t(
-                    systemInfo.disable_models_service
-                      ? 'models.addProviderHintSimple'
-                      : 'models.addProviderHint',
-                  )
-                : t('models.providerCount', { count: otherProviders.length })}
-            </p>
+            {otherProviders.length > 0 && (
+              <p className="text-xs text-muted-foreground">
+                {t('models.providerCount', { count: otherProviders.length })}
+              </p>
+            )}
           </div>
           {canManage && (
             <Button size="sm" variant="outline" onClick={handleCreateProvider}>

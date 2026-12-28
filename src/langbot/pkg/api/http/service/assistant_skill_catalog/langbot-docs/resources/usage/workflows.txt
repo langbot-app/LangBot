@@ -127,6 +127,9 @@ Messages one person sends in one chat are handled one after another.
 - The **Runs** tab lists every run with each step's input, output and errors.
 - Every real run — from a message, command, platform event, schedule, webhook or another processor — also appears in the Dashboard's execution records as a **Workflow** row (filter by processor to see one workflow); opening it takes you to the run here. Model calls of **Single model call** steps are counted in the Dashboard's model calls, and failed runs count as failures. Runs in progress, including ones waiting for an answer or at a **Wait** step, show in the **In flight** list at the bottom. Test runs are listed as debug runs.
 
+## Share a workflow
+In the editor, **⋯** → **Share to template market** publishes the saved workflow to LangBot Space. Secrets and Workspace bindings are not uploaded. See Share a workflow for the steps with screenshots.
+
 ## Managing workflows from other tools
 Everything in the editor is also available to programs: the HTTP Service API (`/api/v1/workflows`), the LangBot MCP server tools (`list_workflows`, `create_workflow`, `test_workflow`, `list_workflow_runs`, `list_workflow_versions`, `list_workflow_data_tables` and so on), `lbctl workflow …` commands and plugins through the Workspace API (`workflow.*` operations). They use the same permissions as the editor.
 

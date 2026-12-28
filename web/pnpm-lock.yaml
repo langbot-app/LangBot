@@ -60,6 +60,9 @@ dependencies:
   '@radix-ui/react-hover-card':
     specifier: ^1.1.13
     version: 1.1.24(@types/react-dom@19.2.7)(@types/react@19.2.18)(react-dom@19.2.1)(react@19.2.1)
+  '@radix-ui/react-icons':
+    specifier: ^1.3.2
+    version: 1.3.2(react@19.2.1)
   '@radix-ui/react-label':
     specifier: ^2.1.6
     version: 2.1.16(@types/react-dom@19.2.7)(@types/react@19.2.18)(react-dom@19.2.1)(react@19.2.1)
@@ -162,6 +165,9 @@ dependencies:
   lucide-react:
     specifier: ^0.507.0
     version: 0.507.0(react@19.2.1)
+  mime:
+    specifier: 4.1.0
+    version: 4.1.0
   postcss:
     specifier: ^8.5.31
     version: 8.5.31
@@ -1093,6 +1099,14 @@ packages:
       '@types/react-dom': 19.2.7(@types/react@19.2.18)
       react: 19.2.1
       react-dom: 19.2.1(react@19.2.1)
+    dev: false
+
+  /@radix-ui/react-icons@1.3.2(react@19.2.1):
+    resolution: {integrity: sha512-fyQIhGDhzfc9pK2kH6Pl9c4BDJGfMkPqkyIgYDthyNYoNg3wVhoJMMh19WS4Up/1KMPFVpNsT2q3WmXn2N1m6g==}
+    peerDependencies:
+      react: ^16.x || ^17.x || ^18.x || ^19.0.0 || ^19.0.0-rc
+    dependencies:
+      react: 19.2.1
     dev: false
 
   /@radix-ui/react-id@1.1.4(@types/react@19.2.18)(react@19.2.1):
@@ -5585,6 +5599,12 @@ packages:
     engines: {node: '>= 0.6'}
     dependencies:
       mime-db: 1.52.0
+    dev: false
+
+  /mime@4.1.0:
+    resolution: {integrity: sha512-X5ju04+cAzsojXKes0B/S4tcYtFAJ6tTMuSPBEn9CPGlrWr8Fiw7qYeLT0XyH80HSoAoqWCaz+MWKh22P7G1cw==}
+    engines: {node: '>=16'}
+    hasBin: true
     dev: false
 
   /mimic-fn@4.0.0:

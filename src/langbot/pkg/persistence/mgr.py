@@ -7,6 +7,7 @@ import contextvars
 import asyncio
 import contextlib
 import re
+from types import NotImplementedType
 from unittest.mock import NonCallableMock
 
 
@@ -268,7 +269,10 @@ class PersistenceManager:
         db = getattr(self, 'db', None)
         engine = getattr(db, 'engine', None)
         if engine is not None:
-            await engine.dispose()
+            if callable(getattr(type(db), 'shutdown', None)):
+                await db.shutdown()
+            else:
+                await engine.dispose()
 
     def get_resource_stats(self) -> dict[str, int]:
         """Return database-manager-owned aggregate resource gauges."""
@@ -1846,20 +1850,51 @@ class PersistenceManager:
         row = await read_pending(self, workspace_uuid, _METADATA_VALUES, key)
         if row is UNGROUPED:
             params = {'read_workspace': workspace_uuid, 'read_keys': (key,)}
-            row = (await self.execute_async(_METADATA_VALUES, params)).one_or_none()
+            engine = self._local_workspace_reader(workspace_uuid) if self._active_scope.get() is not None else None
+            if engine is None:
+                result = await self.execute_async(_METADATA_VALUES, params)
+            else:
+                async with engine.connect() as conn:
+                    result = await conn.execute(_METADATA_VALUES, params)
+            row = result.one_or_none()
         return row[1] if row is not None else None
 
-    def can_group_workspace_reads(self, workspace_uuid: str) -> bool:
-        """Only independent OSS PostgreSQL reads can share a pending lookup."""
-        if self.mode != PersistenceMode.OSS_COMPAT or getattr(getattr(self, 'db', None), 'name', None) != 'postgresql':
+    def _independent_workspace_read(self, workspace_uuid: str, database: str) -> bool:
+        if self.mode != PersistenceMode.OSS_COMPAT or getattr(getattr(self, 'db', None), 'name', None) != database:
             return False
         if self._active_transaction.get() is not None:
             return False
+        scope = PersistenceScope.workspace(workspace_uuid)
         boundary = self._active_scope.get()
-        return boundary is None or (
-            boundary.owner_task is asyncio.current_task()
-            and boundary.scope == PersistenceScope.workspace(workspace_uuid)
-        )
+        return boundary is None or (boundary.owner_task is asyncio.current_task() and boundary.scope == scope)
+
+    def _local_workspace_reader(self, workspace_uuid: str) -> sqlalchemy_asyncio.AsyncEngine | None:
+        if not self._independent_workspace_read(workspace_uuid, 'sqlite') or workspace_uuid != workspace_uuid.strip():
+            return None
+        if getattr(self.db, 'pooled_wal', False) is not True:
+            return None
+        return self.get_db_engine()
+
+    async def read_local_workspace_projection(
+        self, workspace_uuid: str
+    ) -> sqlalchemy.RowMapping | None | NotImplementedType:
+        """Use one fresh, fixed SELECT for independent file SQLite reads.
+
+        NotImplemented requires a scoped session. None is an authoritative miss.
+        No caller-supplied statement or execution options cross this boundary.
+        """
+        engine = self._local_workspace_reader(workspace_uuid)
+        if engine is None:
+            return NotImplemented
+
+        from .repositories.workspace_execution import read_execution_projection
+
+        async with engine.connect() as conn:
+            return await read_execution_projection(conn, workspace_uuid)
+
+    def can_group_workspace_reads(self, workspace_uuid: str) -> bool:
+        """Only independent OSS PostgreSQL reads can share a pending lookup."""
+        return self._independent_workspace_read(workspace_uuid, 'postgresql')
 
     def current_session(self) -> sqlalchemy_asyncio.AsyncSession | None:
         """Return the transaction-bound session for the current task, if any."""

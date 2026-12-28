@@ -11,7 +11,7 @@ Yes. LangBot supports live web search through built-in workspace search provider
 
 ## Related Docs
 - Model Configuration & Tool Calling
-- LangBot Plugins
+- LangBot Plugins & Extensions
 - MCP Servers
 
 ## Related FAQs

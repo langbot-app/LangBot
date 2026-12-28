@@ -38,6 +38,26 @@ def test_non_http_schemes_and_empty_are_refused(url):
         assert_safe_outbound_url(url)
 
 
+@pytest.mark.parametrize(
+    'url',
+    [
+        'http://example.com:99999/',
+        'http://example.com:abc/',
+        'http://[invalid]/',
+        'http://93.184.216.34:99999/',
+    ],
+)
+def test_malformed_urls_are_refused_as_unsafe(url, monkeypatch):
+    """Bad ports and bracketed hosts raise UnsafeOutboundUrlError, not a plain ValueError."""
+    monkeypatch.setattr(
+        socket,
+        'getaddrinfo',
+        lambda *a, **k: [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('93.184.216.34', 80))],
+    )
+    with pytest.raises(UnsafeOutboundUrlError):
+        assert_safe_outbound_url(url)
+
+
 def test_public_url_is_allowed():
     assert assert_safe_outbound_url('https://example.com/image.png') == 'https://example.com/image.png'
 

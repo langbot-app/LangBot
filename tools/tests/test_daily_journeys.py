@@ -58,12 +58,53 @@ class DailyJourneyTests(unittest.TestCase):
             self.assertIn('tools/verify_junit.py', step['run'])
             self.assertNotIn('continue-on-error', step)
 
+    def test_valkey_pull_falls_back_to_the_same_digest_and_fails_closed(self):
+        steps = workflow('daily-journeys')['jobs']['valkey']['steps']
+        pull = next(step for step in steps if step.get('id') == 'bundle')
+        self.assertNotIn('continue-on-error', pull)
+        stub = """
+        timeout() { shift; "$@"; }
+        docker() {
+            [[ "$1" == pull ]] || return 2
+            echo "$2" >> pulls
+            [[ "$2" == "$AVAILABLE"/* ]]
+        }
+        """
+        for available in ('ghcr.io', 'public.ecr.aws', 'neither'):
+            with self.subTest(available=available), tempfile.TemporaryDirectory() as tmp:
+                output = Path(tmp) / 'out'
+                result = subprocess.run(
+                    ['bash', '-ec', stub + pull['run']],
+                    env={**os.environ, 'AVAILABLE': available, 'GITHUB_OUTPUT': str(output)},
+                    cwd=tmp,
+                    capture_output=True,
+                    text=True,
+                )
+                pulls = (Path(tmp) / 'pulls').read_text().splitlines()
+                self.assertEqual(len(pulls), 1 if available == 'ghcr.io' else 2)
+                self.assertRegex(pulls[0], r'^ghcr\.io/valkey-io/valkey-bundle:9\.1\.0@sha256:[0-9a-f]{64}$')
+                if len(pulls) == 2:
+                    self.assertEqual(pulls[1], 'public.ecr.aws/valkey/' + pulls[0].split('/')[-1])
+                if available == 'neither':
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse(output.exists())
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(output.read_text().strip(), 'image=' + pulls[-1])
+
     def test_valkey_index_checks_cannot_skip_the_server(self):
         job = workflow('daily-journeys')['jobs']['valkey']
-        self.assertNotIn('ports', job['services']['valkey'])
-        self.assertIn('container', job)
+        self.assertNotIn('services', job)
         (check,) = [s for s in job['steps'] if 'test_valkey_search.py' in s.get('run', '')]
-        self.assertEqual(check['env']['TEST_VALKEY_URL'], 'valkey://valkey:6379/0')
+        self.assertNotIn('continue-on-error', check)
+        self.assertEqual(check['env']['VALKEY_IMAGE'], '${{ steps.bundle.outputs.image }}')
+        self.assertIn('docker network create --internal', check['run'])
+        self.assertIn('docker create --pull never --network "$network" "$VALKEY_IMAGE"', check['run'])
+        self.assertNotRegex(check['run'], r'\s(-p|-P|--publish|--publish-all)(\s|=)')
+        self.assertIn('trap cleanup EXIT', check['run'])
+        self.assertIn('valkey-cli INFO modules', check['run'])
+        self.assertIn('TEST_VALKEY_URL="valkey://${host:?', check['run'])
+        self.assertIn('xfail_strict=true', check['run'])
         self.assertIn('tools/verify_junit.py valkey.xml', check['run'])
 
     def test_browser_journeys_are_isolated_and_report_every_feature(self):
@@ -120,7 +161,20 @@ class DailyJourneyTests(unittest.TestCase):
             directory = Path(folder)
             with self.assertRaises(ValueError):
                 check(directory, catalog)
-            for fault in ('none', 'duplicate', 'skip', 'receiver', 'missing', 'crash', 'reply'):
+            for fault in (
+                'none',
+                'duplicate',
+                'skip',
+                'receiver',
+                'missing',
+                'crash',
+                'reply',
+                'forced',
+                'terminated',
+                'bad_status',
+                'bad_crash',
+                'false_code',
+            ):
                 with self.subTest(fault=fault):
                     cases = [{'name': name, 'status': 'passed'} for name in catalog['console']]
                     if fault == 'duplicate':
@@ -128,8 +182,18 @@ class DailyJourneyTests(unittest.TestCase):
                     if fault == 'skip':
                         cases[1]['status'] = 'skipped'
                     restarts = [
-                        {'mode': 'restart', 'exit_code': 0, 'runner_reply': fault != 'reply'},
-                        {'mode': 'crash', 'exit_code': 0 if fault == 'crash' else -9, 'runner_reply': True},
+                        {
+                            'mode': 'restart',
+                            'exit_code': {'forced': -9, 'terminated': -15, 'false_code': False}.get(fault, 0),
+                            'termination': 'forced' if fault == 'bad_status' else 'stopped',
+                            'runner_reply': fault != 'reply',
+                        },
+                        {
+                            'mode': 'crash',
+                            'exit_code': 0 if fault == 'crash' else -9,
+                            'termination': 'stopped' if fault == 'bad_crash' else 'crash',
+                            'runner_reply': True,
+                        },
                     ]
                     evidence = {
                         'cases': cases,

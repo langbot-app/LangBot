@@ -21,7 +21,7 @@ lbctl prints English or Chinese based on your system language; override it with 
 | Troubleshoot the environment | Check Docker, ports, disk and network by hand | `lbctl doctor` |
 | Start at boot | Write systemd / launchd units or scheduled tasks | Configured at install; `lbctl autostart status/enable/disable` |
 | Optional SeekDB, Milvus, Valkey dependencies | `uv sync --extra ...`, or switch image tags by hand | `lbctl install --extra seekdb` (or `milvus`, `valkey`) |
-| Mirrors in mainland China | Edit PyPI or Docker registry settings by hand | Sources selected by speed. Check with `lbctl doctor` |
+| Mirrors in mainland China | Edit PyPI or Docker registry settings by hand | Sources are speed-tested and selected automatically; or set `--pypi-index` and `--python-mirror` |
 | Run several instances | Copy directories and edit ports | `lbctl install --name <instance> --port <port>`, `lbctl list` |
 | Uninstall | Remove containers and directories by hand | `lbctl uninstall --yes` (keeps data by default) |
 | Update lbctl itself | Download again | `lbctl update` |
@@ -86,7 +86,7 @@ lbctl upgrade --dir "$HOME/.langbot/records/langbot" --dry-run
 ```
 
 - Check `--project` with `docker compose ls` or `lbctl context list --discover`. Use a separate `--dir` for each instance’s records.
-- Adoption does not change your Compose file. Choose `--profile` by service. `basic` runs Core and Plugin Runtime, `all` adds Box (`default` in newer Compose files), and `full` also includes the HTML renderer (`all` in newer Compose files).
+- Adoption does not change your Compose file. Choose `--profile` by service. `basic` runs Core and Plugin Runtime, `all` adds Box (`default` in newer Compose files), and `full` also includes the HTML renderer (`all` in newer Compose files). This example requires lbctl v0.6.13 or later to map lbctl's `all` to the `default` profile in newer Compose files.
 - Automatic upgrades require services to use official images directly and all data to live in the `data` bind mount under the Compose directory (SQLite, Chroma and local storage). Otherwise `lbctl upgrade --dry-run` explains why; in that case keep upgrading manually as described in [Update LangBot](/en/deploy/update).
 - After editing the Compose file by hand, run `adopt` again.
 - Adoption may leave the previous connection selected. Verify the instance and plan, then keep the same `--dir` and replace `--dry-run` with `--yes` to upgrade.
@@ -166,13 +166,33 @@ lbctl knowledge-base list
 - With several local instances, list their connections with `lbctl context list` and pick one with `--context <name>`.
 - Preview a bulk import with `lbctl knowledge-base ingest <kb-id> --dir ./documents --dry-run`. Replace `--dry-run` with `--wait` to import. Use `agent debug`, `monitoring errors` and `sandbox status` for troubleshooting.
 
-For a remote instance or LangBot Cloud, create an API key in the WebUI, then add a connection:
+### Connect to an instance on another machine or LangBot Cloud
+
+Create an API key under **API Integration** in the WebUI, then save the connection once:
 
 ```bash
 read -rs -p "API Key > " LANGBOT_API_KEY && echo
 export LANGBOT_API_KEY
 lbctl context add remote --endpoint https://your-langbot.example.com --api-key-env LANGBOT_API_KEY
-lbctl --context remote whoami
+lbctl context use remote
+lbctl bot list
 ```
+
+On a self-hosted instance you can also log in with your account. Logging in saves the address, and no API key is needed:
+
+```bash
+lbctl auth login --endpoint http://192.168.1.10:5300 --email you@example.com
+lbctl bot list
+```
+
+- **No Workspace to enter.** The first time you create or change something, lbctl selects the Workspace of your API key or account and remembers it. Only an account that belongs to several Workspaces has to choose: run `lbctl workspace list`, then `lbctl context update <name> --expect-workspace <uuid>` once.
+- **One-off commands need no saved connection.** Set `LANGBOT_API_KEY` and add `--endpoint <address>` to the command. This works for reading, creating and changing resources.
+- **When you name no connection**, lbctl uses the current one. If there is none, it uses the only saved connection, or the only local instance installed or adopted with lbctl.
+- **After changing the key**, lbctl stops with `target_mismatch` if the new key belongs to another Workspace. To switch on purpose, run `lbctl context update <name> --clear-binding`.
+- LangBot Cloud does not support password login in lbctl. Use an API key.
+
+<Info>
+Automatic Workspace selection, saving the address on login, and changing resources with `--endpoint` need lbctl v0.6.18 or later. Check with `lbctl version` and update with `lbctl update`.
+</Info>
 
 See `lbctl help` or the [lbctl repository](https://github.com/langbot-app/langbot-cli) for every command.

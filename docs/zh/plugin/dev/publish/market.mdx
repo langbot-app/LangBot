@@ -2,9 +2,33 @@
 title: "发布插件到插件市场"
 ---
 
-通过 CLI 将插件发布至 [LangBot 插件市场](https://space.langbot.app/market)。
+将插件发布至 [LangBot 插件市场](https://space.langbot.app/market)。推荐直接在 WebUI 中发布，也可以使用 `lbp` 命令行。
 
-## 在 LangBot Space 创建账号
+<Info>
+MCP 服务器、技能、工作流和提示词也可以从 WebUI 发布，见[发布与分享到 LangBot Space](/zh/usage/publish)。
+</Info>
+
+## 从 WebUI 发布（推荐）
+
+1. 在 [LangBot Space](https://space.langbot.app/profile?tab=creator) 创建创作者身份，并让 `manifest.yaml` 中的 `author` 与创作者标识一致。
+2. 在 LangBot 中用 `lbp run` 调试插件，或通过本地上传、GitHub 安装插件。
+3. 打开「扩展 → 已安装」，在插件卡片的「⋯」菜单中点击「分享到 Space」（调试中的插件为「上传到扩展市场」）。
+
+<img width="700" src="/images/zh/publish/plugin-entry.png" alt="已安装列表中插件菜单的「分享到 Space」" />
+
+4. 核对信息，点击「开始上传」，等待审核。
+
+<img width="600" src="/images/zh/publish/plugin-confirm.png" alt="确认插件名称、版本和更新说明" />
+
+安装的插件会原样上传当前的 `.lbpkg`，作者、名称和版本以包内 `manifest.yaml` 为准。需要修改时，请改源码、提升版本并重新打包安装。
+
+完整步骤和常见问题见[发布插件](/zh/usage/publish#发布插件)。
+
+## 使用 CLI 发布
+
+需要在终端或自动化流程中发布时，使用 `lbp`。
+
+### 在 LangBot Space 创建账号
 
 LangBot Space 是 LangBot 提供中心化服务平台。请访问[LangBot Space](https://space.langbot.app)，点击右上角使用 GitHub 登录并创建账号。
 
@@ -12,9 +36,9 @@ LangBot Space 是 LangBot 提供中心化服务平台。请访问[LangBot Space]
 
 这将跳转到 GitHub 授权页面，请根据提示完成授权。
 
-## 使用 CLI 登录 LangBot Space
+### 使用 CLI 登录 LangBot Space
 
-### 方式一：使用个人访问令牌（推荐）
+#### 方式一：使用个人访问令牌（推荐）
 
 1. 登录 [LangBot Space](https://space.langbot.app)，点击头像进入 **账户设置**，在 **账户** 标签页中找到 **个人访问令牌**，创建一个新的令牌。
 2. 复制生成的令牌（仅显示一次），在终端执行：
@@ -28,7 +52,7 @@ LangBot Space 是 LangBot 提供中心化服务平台。请访问[LangBot Space]
 ==================================================
 ```
 
-### 方式二：使用设备码验证
+#### 方式二：使用设备码验证
 
 在任意目录执行命令`lbp login`：
 
@@ -62,7 +86,7 @@ Expires in: 21600 seconds
 
 两种方式登录成功后，均可继续使用 CLI 上传插件。
 
-## 上传插件
+### 上传插件
 
 请在您的插件目录下执行`lbp publish`:
 
@@ -83,7 +107,3 @@ Plugin built successfully: dist/tmp/RockChinQ-HelloPlugin-0.1.0.lbpkg
 发布流程本身不涉及认证：插件默认以专属模式运行。如果这个版本还要申请认证，见[认证插件与共享运行](/zh/plugin/certified-plugins)。
 
 有任何问题，您可以发送邮件到`hello@langbot.app`或通过[社区](/zh/insight/community)联系我们。
-
-## 从 WebUI 分享本地安装的插件
-
-除了调试中的插件，通过「本地上传」或 GitHub 安装的插件也可以在「已安装」列表的菜单中点击「分享到 Space」。此时会原样上传当前安装的 `.lbpkg`，作者、名称和版本以包内 `manifest.yaml` 为准，不能在弹窗里修改；作者必须与你的 LangBot Space 创作者标识一致。需要修改时，请改源码、提升版本并重新打包安装后再分享。

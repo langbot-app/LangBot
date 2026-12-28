@@ -272,7 +272,7 @@ async def extract_voice_bytes(voice: platform_message.Voice) -> tuple[bytes, str
         return raw_bytes, detected
 
     if voice.url:
-        from ...http import client as httpclient
+        from . import httpclient
 
         session = httpclient.get_session()
         async with session.get(voice.url) as response:

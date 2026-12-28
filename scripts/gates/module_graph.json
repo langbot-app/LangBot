@@ -830,6 +830,7 @@
         "render",
         "agent",
         "box",
+        "cloud",
         "entity",
         "i18n",
         "persistence",

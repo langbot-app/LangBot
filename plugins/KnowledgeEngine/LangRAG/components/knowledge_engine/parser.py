@@ -128,10 +128,27 @@ class FileParser:
 
         def _parse_docx_sync():
             from docx import Document
+            from docx.oxml.ns import qn
+            from docx.text.paragraph import Paragraph
+
+            def _extract_blocks(container) -> list[str]:
+                # doc.paragraphs skips tables, so walk the XML in document order.
+                lines = []
+                for child in container.iterchildren():
+                    if child.tag == qn('w:p'):
+                        text = Paragraph(child, None).text
+                        if text.strip():
+                            lines.append(text)
+                    elif child.tag == qn('w:tbl'):
+                        for row in child.iterchildren(qn('w:tr')):
+                            # Physical cells, so a merged cell is not repeated.
+                            cells = [' '.join(_extract_blocks(cell)) for cell in row.iterchildren(qn('w:tc'))]
+                            if any(cells):
+                                lines.append(' | '.join(cells))
+                return lines
 
             doc = Document(io.BytesIO(file_bytes))
-            text_content = [paragraph.text for paragraph in doc.paragraphs if paragraph.text.strip()]
-            return '\n'.join(text_content)
+            return '\n'.join(_extract_blocks(doc.element.body))
 
         return await self._run_sync(_parse_docx_sync)
 

@@ -200,6 +200,14 @@ import type {
   ScheduledTaskRun,
 } from '@/app/infra/entities/schedule';
 
+function browserTimezone(): string | undefined {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * 后端服务客户端
  * 负责与后端 API 的所有交互
@@ -1403,19 +1411,16 @@ export class BackendClient extends BaseHttpClient {
     return response.data;
   }
 
-  public async uploadKnowledgeDocument(
+  public addKnowledgeBaseFile(
     uuid: string,
-    file: File,
+    fileId: string,
     parserPluginId: string | undefined,
     workspaceUuid: string,
   ): Promise<{ task_id: number; file_uuid?: string }> {
-    const config = { workspaceUuid };
-    const filesPath = `/api/v1/knowledge/bases/${encodeURIComponent(uuid)}/files`;
-    const { file_id } = await this.uploadDocumentFile(file, config);
     return this.post(
-      filesPath,
-      { file_id, parser_plugin_id: parserPluginId },
-      config,
+      `/api/v1/knowledge/bases/${encodeURIComponent(uuid)}/files`,
+      { file_id: fileId, parser_plugin_id: parserPluginId },
+      { workspaceUuid },
     );
   }
 
@@ -1835,9 +1840,12 @@ export class BackendClient extends BaseHttpClient {
   public getAuthenticatedPluginIconURL(
     author: string,
     name: string,
+    workspaceUuid?: string,
   ): Promise<string> {
     return this.getAuthenticatedObjectURL(
       `/api/v1/plugins/${author}/${name}/authenticated-icon`,
+      false,
+      workspaceUuid,
     );
   }
 
@@ -2504,7 +2512,7 @@ export class BackendClient extends BaseHttpClient {
   public initUser(user: string, password: string): Promise<object> {
     return this.post(
       '/api/v1/user/init',
-      { user, password },
+      { user, password, timezone: browserTimezone() },
       { skipWorkspace: true },
     );
   }
@@ -3097,6 +3105,7 @@ export class BackendClient extends BaseHttpClient {
         redirect_uri: redirectUri,
         workspace_uuid: workspaceUuid,
         launch_assertion: launchAssertion,
+        timezone: browserTimezone(),
       },
       { skipWorkspace: true } as RequestConfig,
     );
@@ -3484,16 +3493,19 @@ export class BackendClient extends BaseHttpClient {
     return this.get('/api/v1/survey/pending');
   }
 
-  public submitSurveyResponse(
+  public async submitSurveyResponse(
     surveyId: string,
     answers: Record<string, unknown>,
     completed: boolean = true,
-  ): Promise<object> {
-    return this.post('/api/v1/survey/respond', {
+  ): Promise<void> {
+    // The survey endpoint can return a nonzero application code with HTTP 200.
+    const { data } = await this.instance.post('/api/v1/survey/respond', {
       survey_id: surveyId,
       answers,
       completed,
     });
+    if (data.code !== 0)
+      throw new Error(data.msg || 'Survey submission failed');
   }
 
   public dismissSurvey(surveyId: string): Promise<object> {

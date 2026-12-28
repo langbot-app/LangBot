@@ -14,6 +14,7 @@ from .. import group
 from .....entity.errors import account as account_errors
 from ...context import RequestContext
 from .....cloud.launch import SpaceLaunchError
+from .....cloud.workspace_defaults import initialize_owner_timezone
 from ...service.user import ControlPlaneDirectoryRequiredError, PublicRegistrationClosedError
 from ...service import totp as totp_module
 from ...service.desktop_session import DesktopSessions, Handoff, launcher_key
@@ -205,7 +206,7 @@ class UserRouterGroup(group.RouterGroup):
             password = json_data['password']
 
             try:
-                await self.ap.user_service.create_user(user_email, password)
+                await self.ap.user_service.create_user(user_email, password, timezone=json_data.get('timezone'))
             except ControlPlaneDirectoryRequiredError as exc:
                 return self.http_status(409, exc.code, str(exc))
             except PublicRegistrationClosedError:
@@ -470,6 +471,7 @@ class UserRouterGroup(group.RouterGroup):
                 return await self._handle_space_direct_launch(
                     str(launch_assertion),
                     str(workspace_uuid or '') or None,
+                    json_data.get('timezone'),
                 )
 
             if not code:
@@ -522,7 +524,7 @@ class UserRouterGroup(group.RouterGroup):
                 # Authenticate only after the signed, exact Workspace delta has
                 # established the Account and membership runtime shadow rows.
                 jwt_token, user_obj = await self.ap.user_service.authenticate_space_user(
-                    access_token, refresh_token, expires_in
+                    access_token, refresh_token, expires_in, timezone=json_data.get('timezone')
                 )
 
                 if target_workspace_uuid:
@@ -534,6 +536,8 @@ class UserRouterGroup(group.RouterGroup):
                     except Exception:
                         self.ap.logger.warning('Rejected Space OAuth launch for unauthorized Workspace')
                         return self.fail(1, 'Space OAuth failed')
+                    if cloud_mode:
+                        await initialize_owner_timezone(self.ap, access, json_data.get('timezone'))
                     return self.success(
                         data={
                             'token': jwt_token,
@@ -1205,6 +1209,7 @@ class UserRouterGroup(group.RouterGroup):
         self,
         launch_assertion: str,
         workspace_uuid: str | None,
+        timezone: str | None,
     ) -> str:
         try:
             launch = await self.ap.space_launch_service.consume_assertion(
@@ -1237,6 +1242,7 @@ class UserRouterGroup(group.RouterGroup):
                 launch['workspace_uuid'],
             )
             token = await self.ap.user_service.generate_jwt_token(account)
+            await initialize_owner_timezone(self.ap, access, timezone)
             return self.success(
                 data={
                     'token': token,

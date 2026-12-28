@@ -196,6 +196,26 @@ async def test_group_message_match(mock_app, sample_query):
 
 
 @pytest.mark.asyncio
+async def test_prefix_rule_removes_prefix_from_quote_reply(mock_app, sample_query):
+    """A Quote before the text renders as '' and must not stop the prefix removal."""
+    get_modules()
+    prefix_module = import_module('langbot.pkg.pipeline.resprule.rules.prefix')
+
+    origin = platform_message.MessageChain([platform_message.Plain(text='earlier message')])
+    message_chain = platform_message.MessageChain(
+        [platform_message.Quote(id=1, origin=origin), platform_message.Plain(text='!bot hello')]
+    )
+
+    prefix_rule = prefix_module.PrefixRule(mock_app)
+
+    result = await prefix_rule.match(str(message_chain), message_chain, {'prefix': ['!bot ']}, sample_query)
+
+    assert result.matching is True
+    assert str(result.replacement) == 'hello'
+    assert str(result.replacement[0].origin) == 'earlier message'
+
+
+@pytest.mark.asyncio
 async def test_atbot_rule_match(mock_app, sample_query):
     """Test AtBotRule removes At component"""
     resprule, entities, rule, rule_entities = get_modules()

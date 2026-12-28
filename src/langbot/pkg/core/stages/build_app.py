@@ -205,6 +205,7 @@ class BuildAppStage(stage.BootingStage):
         from ...persistence import bot_command_migration
 
         if deployment.multi_workspace_enabled:
+            ap.cloud_owner_languages = deployment.owner_language_provider
             directory_projection_service = DirectoryProjectionService(
                 ap,
                 deployment.directory_provider,

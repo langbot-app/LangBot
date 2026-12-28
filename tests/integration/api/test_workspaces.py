@@ -53,7 +53,7 @@ def _network_stub_client(**attrs):
 
 
 @pytest.fixture
-async def workspace_api(tmp_path):
+async def new_workspace_api(tmp_path):
     engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path / "workspace-api.db"}')
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
@@ -93,7 +93,13 @@ async def workspace_api(tmp_path):
     await UserRouterGroup(application, quart_app).initialize()
     await SystemRouterGroup(application, quart_app).initialize()
 
-    client = quart_app.test_client()
+    yield application, quart_app.test_client(), engine
+    await engine.dispose()
+
+
+@pytest.fixture
+async def workspace_api(new_workspace_api):
+    application, client, engine = new_workspace_api
     init_response = await client.post(
         '/api/v1/user/init',
         json={'user': 'owner@example.com', 'password': 'owner-password'},
@@ -106,8 +112,7 @@ async def workspace_api(tmp_path):
     assert auth_response.status_code == 200
     owner_token = (await auth_response.get_json())['data']['token']
 
-    yield application, client, engine, owner_token
-    await engine.dispose()
+    return application, client, engine, owner_token
 
 
 def _auth(token: str, workspace_uuid: str | None = None) -> dict[str, str]:
@@ -220,6 +225,18 @@ async def test_daily_message_quota_warning_email(workspace_api, monkeypatch):
     assert len(sent) == 2 and await warned_at(start.date()) is not None
     mail = sent[-1]
     assert mail['to'] == ['owner@example.com']
+    # The owner's account language wins; without Space the Workspace language is used.
+    async with ap.persistence_mgr.tenant_uow(ws) as uow:
+        owner = (await uow.execute(sqlalchemy.select(User.uuid))).scalars().first()
+    ap.deployment.instance_uuid = 'instance'
+    fetch = AsyncMock(return_value={owner: 'zh_Hans'})
+    ap.cloud_owner_languages = SimpleNamespace(fetch_owner_languages=fetch)
+    warn = {'used': 8, 'limit': 10, 'usage_date': start.date()}
+    assert await quota_warning.send_warning(ap, ws, **warn) == 'sent'
+    assert '今日消息已用' in sent.pop()['subject']
+    fetch.side_effect = RuntimeError('space down')
+    assert await quota_warning.send_warning(ap, ws, **warn) == 'sent'
+    assert "of today's messages" in sent.pop()['subject']
     assert "of today's messages (" in mail['subject'] and '/10)' in mail['subject']
     assert 'https://langbot.example/home/monitoring?workspace=' + ws + '&amp;open=plans' in mail['html']
     assert '2026-11-21 00:00 UTC' in mail['text']
@@ -1267,6 +1284,58 @@ async def test_account_bootstrap_does_not_disclose_non_member_workspaces(workspa
     )
     assert current.status_code == 404
     assert (await current.get_json())['code'] == 'resource_not_found'
+
+
+@pytest.mark.parametrize('login', ['password', 'space'])
+async def test_initial_owner_seeds_regional_settings_once(new_workspace_api, login):
+    from langbot.pkg.i18n.workspace import get_workspace_language, get_workspace_timezone_setting
+
+    ap, client, _ = new_workspace_api
+    ws = (await ap.workspace_service.get_singleton_workspace()).uuid
+    assert await get_workspace_language(ap, ws) == 'en_US'
+    assert await get_workspace_timezone_setting(ap, ws) is None
+
+    async def register(locale, zone):
+        headers = {'X-LangBot-Language': locale, 'X-Workspace-Id': 'untrusted-selector'}
+        if login == 'password':
+            return await client.post(
+                '/api/v1/user/init',
+                json={'user': 'owner@example.com', 'password': 'local-only', 'timezone': zone},
+                headers=headers,
+            )
+        ap.space_service = SimpleNamespace(
+            exchange_oauth_code=AsyncMock(return_value={'access_token': 'test', 'refresh_token': 'test'}),
+            get_user_info_raw=AsyncMock(return_value={'account': {'uuid': 'owner', 'email': 'owner@example.com'}}),
+        )
+        ap.provider_service = SimpleNamespace(update_space_model_provider_api_keys=AsyncMock())
+        return await client.post(
+            '/api/v1/user/space/callback',
+            json={'code': 'v4_test', 'state': await ap.user_service.issue_space_oauth_state('login'), 'timezone': zone},
+            headers=headers,
+        )
+
+    assert (await (await register('zh-Hant', 'Asia/Taipei')).get_json())['code'] == 0
+    assert await get_workspace_language(ap, ws) == 'zh_Hant'
+    assert await get_workspace_timezone_setting(ap, ws) == 'Asia/Taipei'
+    repeated = await register('ja-JP', 'Asia/Tokyo')
+    assert ((await repeated.get_json())['code'] == 0) == (login == 'space')
+    assert await get_workspace_language(ap, ws, refresh=True) == 'zh_Hant'
+    assert await get_workspace_timezone_setting(ap, ws, refresh=True) == 'Asia/Taipei'
+
+
+async def test_invalid_initial_hints_keep_english_and_utc(new_workspace_api):
+    from langbot.pkg.i18n.workspace import get_workspace_language, get_workspace_timezone_setting
+
+    ap, client, _ = new_workspace_api
+    result = await client.post(
+        '/api/v1/user/init',
+        headers={'X-LangBot-Language': 'unsupported'},
+        json={'user': 'owner@example.com', 'password': 'local-only', 'timezone': 'Invalid/Zone'},
+    )
+    assert (await result.get_json())['code'] == 0
+    ws = (await ap.workspace_service.get_singleton_workspace()).uuid
+    assert await get_workspace_language(ap, ws) == 'en_US'
+    assert await get_workspace_timezone_setting(ap, ws) is None
 
 
 async def test_workspace_language_persists_and_controls_api_errors(workspace_api):

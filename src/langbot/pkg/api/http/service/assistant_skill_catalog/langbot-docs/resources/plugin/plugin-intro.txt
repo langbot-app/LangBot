@@ -1,32 +1,68 @@
-# LangBot Plugins
+# LangBot Plugins & Extensions
 
-LangBot is composed of various internal components such as Large Language Model tools, commands, messaging platform adapters, LLM requesters, and more. To meet extensibility and flexibility requirements, we have implemented a production-grade plugin system.
-Plugins are managed uniformly by the Plugin Runtime. Most plugins use a dedicated runtime; a release with a valid artifact-bound certificate may qualify for cross-tenant shared execution in LangBot Cloud. Review alone is not certification.
+> Learn about plugins, MCP servers and skills in LangBot, and how to install, enable and manage them.
 
-## Plugin Structure
-Plugins can provide the following components based on their specific functionality:
-- Event Handlers: Listen to events while a bot processes messages and modify the context or processing flow.
-- Commands: Triggered by user command messages starting with `!` (or other configured prefixes).
-- Tools: Called by LLMs during execution of LangBot's built-in Local Agent.
-- Knowledge Engines: Manage document indexing and retrieval for knowledge bases.
-More component types will be supported for plugin implementation in the future.
+Extensions add new abilities to LangBot: your bot can answer new commands, call external tools or follow a set way of working. You can install most of them from the WebUI without writing code.
 
-## Installing Plugins
-Currently supports uploading plugin packages, installing from the plugin marketplace, and installing from GitHub Releases.
-In LangBot's plugin management page, click the top-right corner to choose the installation method.
-Click `Upload Local`, select `.lbpkg` files shared by others or downloaded from the Marketplace to install plugins. When installing via local upload or GitHub, if the plugin's declared LangBot version range is incompatible with your current version (or the declaration is invalid), a compatibility warning is shown and explicit confirmation is required before installation proceeds.
-Or click the Plugin Marketplace tab, select a plugin, and click install. The marketplace only lists plugins that have at least one version compatible with your current LangBot version, and automatically installs the latest compatible version (preferring stable releases).
-After installing plugins, you need to enable the plugin in the bot's **Message policy** tab.
+## Three kinds of extensions
+| Type | What it is for | Examples |
+| --- | --- | --- |
+| **Plugin** | Changes how the bot behaves, or adds commands, tools, runners, knowledge engines and more. Can have its own settings and pages | Keyword alerts, long-term memory |
+| **MCP server** | Lets the AI call tools provided by an external service | Looking up code docs, editing online sheets |
+| **Skill** | Teaches the AI the steps of a task, loaded only when needed | Writing weekly reports, code review |
+Not sure which one you need? Search the market by what you want to do. For a closer comparison, see Runtimes and extensions.
 
-## Plugin Management
+## How plugins work
+Plugins run in processes separate from the main LangBot program. The Plugin Runtime starts and manages them.
+A plugin contains one or more components:
+| Component | What it does |
+| --- | --- |
+| Command | Runs when a user sends `/name`; the prefix can be changed |
+| Chat event hook | Steps in at points such as message received, or before and after a reply |
+| Tool | Can be called by the AI during a conversation |
+| Runner | Handles events and generates replies; the built-in Local Agent is a runner plugin |
+| Knowledge engine, parser | Parses, indexes and searches documents for knowledge bases |
+| Page | Adds the plugin's own screens to the WebUI |
 
-### Plugin Configuration
-Some plugins may require you to fill in specific configuration items (please refer to the plugin README instructions). Click on the plugin card to enter the plugin details page and obtain and input the required information as prompted.
+## Install an extension
 
-### Updating Plugins
-Only plugins installed from the plugin marketplace can be updated. The plugin detail page shows the installed version next to its title; when the marketplace has a newer compatible version, an "Update to vX.Y.Z" button appears at the top right of the detail page. You can also update from the plugin menu in the installed list (incompatible releases do not trigger update prompts).
-If an already installed plugin becomes incompatible after you upgrade LangBot, only a warning is displayed—the plugin will not be automatically disabled.
+### From the market
+Open **Extensions → Add Extension** in the sidebar, search or filter by type, then click an extension to install it.
+The market only lists plugins that work with your LangBot version, and installs the latest compatible release. You can also browse it on LangBot Space (https://space.langbot.app/market).
 
-## Plugin Marketplace
-On Cloud plans with an inactivity limit, idle workspaces stop running plugins after the configured number of days. The installed list keeps each plugin, its configuration and its stored data. Restore it from that list to run it again; incoming messages do not restore plugins automatically.
-The plugin marketplace can be accessed from LangBot's internal `Plugin Management` page, or you can visit the standalone site LangBot Plugin Marketplace (https://space.langbot.app/market).
+### Add one manually
+Click **Manual Add** at the top right of the **Add Extension** page to:
+- upload a plugin package (`.lbpkg`) or a skill package (`.zip`);
+- add an MCP server;
+- install a plugin or skill from GitHub;
+- create a new skill.
+If a manually installed plugin is not compatible with your LangBot version, you are warned first and decide whether to continue. See LangBot version compatibility.
+
+## Use an extension
+
+### 1. Configure it and grant permissions
+Click the plugin under **Extensions → Installed**, fill in its settings with the help of the documentation on the right, and save.
+If the plugin asks for permissions and is waiting for approval, open **Plugin permissions** on the same page, select the permissions and click **Grant**. The plugin does not run until you do.
+
+### 2. Enable it
+After installing, choose where to use it:
+| What you want to use | Where to enable it |
+| --- | --- |
+| A plugin's commands and chat event hooks | Bot configuration → **Event Routing** → **Plugins & commands** |
+| Plugin tools, MCP servers and skills | **Extensions** in a chat, or the tool and skill settings of an Agent |
+| Runners | The runner option of a chat or Agent |
+| Knowledge engines | When creating a knowledge base |
+With **Enable All Plugins** on, plugins you install later are enabled too. Turn it off to choose them one by one.
+
+## Manage extensions
+- **Update**: when a plugin installed from the market has a newer compatible version, an update button appears at the top right of its detail page.
+- **Delete**: click **⋯** at the bottom right of the extension's card in the **Installed** list.
+- **Incompatible after a LangBot upgrade**: you see a warning, but the plugin is not disabled automatically.
+- **Idle workspaces on Cloud**: if your plan has an inactivity limit, plugins stop once the workspace has been idle that long. Settings and data are kept. Restore plugins from the **Installed** list; incoming messages do not restore them.
+
+## Build your own plugin
+If the market has nothing that fits, you can write a plugin in Python:
+1. Follow the plugin development tutorial to create and debug your first plugin.
+2. Add the components you need, such as commands, tools or event listeners.
+3. Publish it to LangBot Space so that others can install it.
+You can share MCP servers, skills, workflows and prompts too. See Publish and share.

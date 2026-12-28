@@ -2062,9 +2062,10 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                             # Stream explicit markers so downstream adapters and
                             # the debug page see the same format as non-streaming
                             # responses.
-                            if not reasoning_started:
+                            if not reasoning_started or reasoning_closed:
                                 delta_content = '<think>\n'
                                 reasoning_started = True
+                                reasoning_closed = False
                             else:
                                 delta_content = ''
                             delta_content += display_reasoning_content
@@ -2076,9 +2077,10 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                         if remove_think:
                             delta_content = delta_content or None
                         else:
-                            if not reasoning_started:
+                            if not reasoning_started or reasoning_closed:
                                 delta_content = '<think>\n'
                                 reasoning_started = True
+                                reasoning_closed = False
                             else:
                                 delta_content = ''
                             delta_content += display_reasoning_content
