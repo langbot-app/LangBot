@@ -75,7 +75,8 @@ class TestAudioUtils(unittest.IsolatedAsyncioTestCase):
     def test_estimate_mp3_duration_skips_what_is_not_audio(self):
         frame = _mp3_frame(3, 9, 128, 1, 48000)
         # Junk that looks like a frame header, an ID3v1 tag, and padding after the audio.
-        junk = b'\xff\xfb\x90\x64' + bytes(20)
+        # The first header states a reserved bitrate, so it can't be a frame at all.
+        junk = b'\xff\xfb\xf0\x64' + b'\xff\xfb\x90\x64' + bytes(16)
         self.assertEqual(audio_utils.estimate_audio_duration(b'ID3' + bytes(7) + junk + frame * 125), 3.0)
         self.assertEqual(audio_utils.estimate_audio_duration(frame * 125 + b'TAG' + bytes(125)), 3.0)
         self.assertEqual(audio_utils.estimate_audio_duration(frame * 125 + bytes(50000)), 2.98)
