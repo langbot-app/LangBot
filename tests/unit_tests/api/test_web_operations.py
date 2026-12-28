@@ -322,6 +322,52 @@ async def test_a_link_that_cannot_be_parsed_does_not_fail_the_page(monkeypatch):
         await runner.cleanup()
 
 
+@pytest.mark.parametrize(
+    'header, encoding, prefix',
+    [
+        ('text/html', 'gb2312', '<html><head><meta charset="gb2312">'),
+        ('text/html', 'big5', '<meta http-equiv="Content-Type" content="text/html; charset=big5">'),
+        ('application/xhtml+xml', 'shift_jis', '<?xml version="1.0" encoding="shift_jis"?>'),
+        # Browsers read gb2312 as its superset, and pages rely on it.
+        ('text/html', 'gbk', '<meta charset="gb2312"><meta name="author" content="朱镕基">'),
+        ('text/html; charset=GB2312', 'gbk', '<meta name="author" content="朱镕基">'),
+        ('text/html', 'utf-16', ''),
+        # The header wins over the page, as in a browser.
+        ('text/html; charset=utf-8', 'utf-8', '<meta charset="gb2312">'),
+        ('text/html', 'utf-8', ''),
+        ('text/html', 'utf-8', '<meta charset="no-such-charset">'),
+    ],
+)
+async def test_a_page_is_decoded_with_the_charset_it_declares(monkeypatch, header, encoding, prefix):
+    from aiohttp import web
+
+    async def handler(request):
+        text = '中文镕' if encoding == 'gbk' else '中文'
+        html = f'{prefix}<title>天文</title><main>{text} <a href="/next">日本</a></main>'
+        return web.Response(body=html.encode(encoding), headers={'Content-Type': header})
+
+    runner, base = await serve(monkeypatch, handler)
+    try:
+        page = await web_page.read_page(base + '/')
+        assert (page.title, page.links) == ('天文', (('日本', f'{base}/next'),))
+        assert ('中文镕' if encoding == 'gbk' else '中文') in page.text
+    finally:
+        await runner.cleanup()
+
+
+async def test_a_charset_named_in_plain_text_does_not_change_how_it_is_decoded(monkeypatch):
+    from aiohttp import web
+
+    async def handler(request):
+        return web.Response(body='<meta charset="gb2312"> 中文'.encode(), headers={'Content-Type': 'text/plain'})
+
+    runner, base = await serve(monkeypatch, handler)
+    try:
+        assert (await web_page.read_page(base + '/')).text == '<meta charset="gb2312"> 中文'
+    finally:
+        await runner.cleanup()
+
+
 def conversation(*, user='', search=None, fetched=None):
     messages = [{'role': 'user', 'content': user}]
     for name, result in (('web_search', search), ('web_fetch', fetched)):
