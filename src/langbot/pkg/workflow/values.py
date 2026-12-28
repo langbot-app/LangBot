@@ -68,8 +68,11 @@ YES_NO = {
 PATTERNS = {
     'phone': r'(?<!\d)(?:\+?86[-\s]?)?1[3-9]\d(?:[-\s]?\d{4}){2}(?!\d)|(?<!\d)0\d{2,3}-\d{7,8}(?!\d)|\+\d[\d\s-]{6,16}\d',
     'email': r'[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}',
-    'url': r'https?://[^\s<>"\'，。；！？、）】》]+',
-    'number': r'(?<![\d.])-?\d+(?:\.\d+)?',
+    # Punctuation after a link belongs to the sentence, and so does a bracket the link did not open.
+    # ``(?1)`` is the bracketed part again, for brackets in brackets.
+    'url': r'https?://(?:[^\s<>"\'，。；！？、）】》()]|(\((?>[^\s<>"\'，。；！？、）】》()]+|(?1))*+\))|\()+(?<![.,;:!?(])',
+    # 1,234,567 is one number, as ``number`` reads it.
+    'number': r'(?<![\d.])-?(?:\d{1,3}(?:,\d{3})+(?!,?\d)|\d+)(?:\.\d+)?',
     'date': r'\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?',
 }
 
