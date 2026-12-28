@@ -410,7 +410,7 @@ class LangRAGTests(unittest.IsolatedAsyncioTestCase):
         engine.plugin = SimpleNamespace(vector_list=listing)
         meta = {"document_id": "doc1", "index_generation": generation, "chunk_index": 1}
         await engine._expand_context([{"metadata": meta}], "kb1", 1)
-        self.assertEqual(listing.await_args.kwargs["filters"]["$and"][0], {"file_id": "doc1"})
+        self.assertEqual(listing.await_args.kwargs["filters"], {"file_id": "doc1", "chunk_index": {"$in": [0, 2]}})
         self.assertEqual(meta["context_before"], "current text")
         self.assertNotIn("context_after", meta)
 
@@ -576,7 +576,7 @@ class LangRAGTests(unittest.IsolatedAsyncioTestCase):
 
             async def vector_list(self, collection_id, filters=None, limit=20, offset=0):
                 self.list_calls.append(filters)
-                if self.fail_in_filter and isinstance(filters, dict) and "$and" in filters:
+                if self.fail_in_filter and "$in" in filters.get("chunk_index", {}):
                     raise RuntimeError("$in operator unsupported")
                 return {
                     "items": [
@@ -599,7 +599,7 @@ class LangRAGTests(unittest.IsolatedAsyncioTestCase):
             )
         )
         self.assertEqual(len(plugin.list_calls), 1)
-        self.assertIn("$and", plugin.list_calls[0])
+        self.assertEqual(plugin.list_calls[0], {"file_id": "doc1", "chunk_index": {"$in": [0, 2]}})
         text = response.results[0].content[0]["text"]
         self.assertIn("[Previous Context]\nchunk zero from document", text)
         self.assertIn("[Following Context]\nchunk two from metadata", text)
@@ -621,6 +621,64 @@ class LangRAGTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(fallback_plugin.list_calls[1], {"file_id": "doc1"})
         self.assertEqual(fallback_resp.results[0].metadata["context_before"], "chunk zero from document")
         self.assertEqual(fallback_resp.results[0].metadata["context_after"], "chunk two from metadata")
+
+    async def test_context_window_pages_past_children_of_the_previous_parent(self):
+        rows = [{"id": f"doc1_p0_c{i}", "document": "previous"} for i in range(41)]
+        rows.append({"id": "doc1_p2_c0", "document": "following"})
+        rows.extend({"id": f"doc1_p2_c{i}", "document": "extra"} for i in range(1, 30))
+
+        async def listing(*, collection_id, filters, limit, offset):
+            return {"items": rows[offset:offset + limit], "total": len(rows)}
+
+        engine = LangRAG()
+        engine.plugin = SimpleNamespace(vector_list=AsyncMock(side_effect=listing))
+        meta = {"document_id": "doc1", "index_type": "parent_child", "parent_index": 1}
+        await engine._expand_context([{"metadata": meta}], "kb1", 1)
+
+        self.assertEqual(meta["context_before"], "previous")
+        self.assertEqual(meta["context_after"], "following")
+        calls = engine.plugin.vector_list.await_args_list
+        self.assertEqual([call.kwargs["offset"] for call in calls], [0, 20, 40])
+        for call in calls:
+            self.assertEqual(call.kwargs["filters"], {"file_id": "doc1", "parent_index": {"$in": [0, 2]}})
+
+    async def test_context_window_pages_file_fallback_for_qa_with_unknown_total(self):
+        first = [{"id": f"doc1_{i}_qa{q}", "document": f"{i}-{q}"} for i in range(20) for q in range(5)]
+        listing = AsyncMock(side_effect=[
+            RuntimeError("$in operator unsupported"),
+            {"items": first, "total": -1},
+            {"items": [{"id": "doc1_20_qa0", "document": "following"}], "total": -1},
+        ])
+        engine = LangRAG()
+        engine.plugin = SimpleNamespace(vector_list=listing)
+        meta = {"document_id": "doc1", "index_type": "qa", "chunk_index": 19}
+        await engine._expand_context([{"metadata": meta}], "kb1", 1)
+
+        self.assertEqual(meta["context_before"], "18-0")
+        self.assertEqual(meta["context_after"], "following")
+        calls = listing.await_args_list
+        self.assertEqual([call.kwargs["offset"] for call in calls], [0, 0, 100])
+        for call in calls[1:]:
+            self.assertEqual(call.kwargs["filters"], {"file_id": "doc1"})
+
+    async def test_context_window_keeps_available_parent_when_next_is_missing(self):
+        page = [{"id": f"doc1_p0_c{i}", "document": "previous"} for i in range(20)]
+        for case, responses in (
+            ("last page", [{"items": page, "total": 20}]),
+            ("empty page", [page, []]),
+            ("repeated page", [page, page]),
+            ("page failure", [page, RuntimeError("listing failed")]),
+        ):
+            with self.subTest(case=case):
+                listing = AsyncMock(side_effect=responses)
+                engine = LangRAG()
+                engine.plugin = SimpleNamespace(vector_list=listing)
+                meta = {"document_id": "doc1", "index_type": "parent_child", "parent_index": 1}
+                await engine._expand_context([{"metadata": meta}], "kb1", 1)
+
+                self.assertEqual(meta["context_before"], "previous")
+                self.assertNotIn("context_after", meta)
+                self.assertEqual(listing.await_count, len(responses))
 
     async def test_retrieve_auto_search_uses_hybrid_and_falls_back_to_vector(self):
         engine = LangRAG()

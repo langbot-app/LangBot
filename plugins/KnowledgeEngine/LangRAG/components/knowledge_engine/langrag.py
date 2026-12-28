@@ -301,14 +301,13 @@ class LangRAG(KnowledgeEngine):
         results: list[dict],
         collection_id: str,
         window: int,
-        ids_to_fetch: set[str],
     ) -> list[dict]:
         """Fallback lookup using SDK ``vector_list`` when ``vector_get_by_ids`` is absent."""
         vector_list = getattr(self.plugin, "vector_list", None)
         if not callable(vector_list):
             return []
 
-        groups: dict[tuple[str, str], set[int]] = {}
+        groups: dict[tuple[str, str], dict[str, int]] = {}
         for res in results:
             meta = res.get("metadata", {})
             doc_id = meta.get("document_id") or meta.get("file_id") or ""
@@ -319,39 +318,57 @@ class LangRAG(KnowledgeEngine):
             base_idx = self._metadata_int(meta.get(idx_field))
             if base_idx is None:
                 continue
-            group = groups.setdefault((str(doc_id), idx_field), set())
-            for offset in range(1, window + 1):
-                if base_idx - offset >= 0:
-                    group.add(base_idx - offset)
-                group.add(base_idx + offset)
+            for offset in range(-window, window + 1):
+                if offset and (neighbor := self._neighbor_id(meta, offset)):
+                    groups.setdefault((str(doc_id), idx_field), {})[neighbor] = base_idx + offset
 
         if not groups:
             return []
 
         semaphore = asyncio.Semaphore(4)
 
-        async def _fetch_group(doc_id: str, idx_field: str, indices: set[int]) -> list[dict]:
+        async def _fetch_group(doc_id: str, idx_field: str, targets: dict[str, int]) -> list[dict]:
             async with semaphore:
-                sorted_indices = sorted(indices)
-                try:
-                    resp = await vector_list(
-                        collection_id=collection_id,
-                        filters={"$and": [{"file_id": doc_id}, {idx_field: {"$in": sorted_indices}}]},
-                        limit=max(len(sorted_indices) * 4, 20),
-                        offset=0,
-                    )
-                except Exception:
-                    resp = await vector_list(
-                        collection_id=collection_id,
-                        filters={"file_id": doc_id},
-                        limit=max(max(sorted_indices) + 10, 100),
-                        offset=0,
-                    )
-                items = resp.get("items", []) if isinstance(resp, dict) else (resp or [])
-                return [item for item in items if isinstance(item, dict) and item.get("id") in ids_to_fetch]
+                indices = sorted(set(targets.values()))
+                # Keep file_id at the top level for stores that drop unsupported fields.
+                filters = {"file_id": doc_id, idx_field: {"$in": indices}}
+                limit = max(len(indices) * 4, 20)
+                offset = 0
+                found = {}
+                seen = set()
+                while len(found) < len(targets):
+                    try:
+                        resp = await vector_list(
+                            collection_id=collection_id, filters=filters, limit=limit, offset=offset
+                        )
+                    except Exception:
+                        if offset:
+                            logger.debug("Keeping partial context after a page lookup failed", exc_info=True)
+                            break
+                        if idx_field not in filters:
+                            raise
+                        filters = {"file_id": doc_id}
+                        limit = max(indices[-1] + 10, 100)
+                        continue
+
+                    items = resp.get("items", []) if isinstance(resp, dict) else (resp or [])
+                    total = resp.get("total", -1) if isinstance(resp, dict) else -1
+                    # Many children or QA pairs can fill a page without yielding a target.
+                    previous_count = len(seen)
+                    for item in items:
+                        if isinstance(item, dict) and (item_id := item.get("id")):
+                            seen.add(item_id)
+                            if item_id in targets:
+                                found[item_id] = item
+                    if len(seen) == previous_count:
+                        break
+                    offset += len(items)
+                    if offset >= total >= 0 or (total < 0 and len(items) < limit):
+                        break
+                return list(found.values())
 
         batches = await asyncio.gather(
-            *(_fetch_group(doc_id, idx_field, indices) for (doc_id, idx_field), indices in groups.items())
+            *(_fetch_group(doc_id, idx_field, targets) for (doc_id, idx_field), targets in groups.items())
         )
         return [item for batch in batches for item in batch]
 
@@ -375,29 +392,20 @@ class LangRAG(KnowledgeEngine):
         if not callable(get_by_ids) and not callable(vector_list):
             return
 
-        ids_to_fetch: set[str] = set()
-        # Map result → adjacent IDs needed
-        for res in results:
-            meta = res.get("metadata", {})
-            for offset in range(1, window + 1):
-                before_id = self._neighbor_id(meta, -offset)
-                after_id = self._neighbor_id(meta, offset)
-                if before_id:
-                    ids_to_fetch.add(before_id)
-                if after_id:
-                    ids_to_fetch.add(after_id)
-
-        if not ids_to_fetch:
-            return
-
         if callable(get_by_ids):
+            ids_to_fetch = {
+                neighbor
+                for res in results
+                for offset in range(-window, window + 1)
+                if offset and (neighbor := self._neighbor_id(res.get("metadata", {}), offset))
+            }
+            if not ids_to_fetch:
+                return
             adjacent = await get_by_ids(
                 collection_id=collection_id, ids=list(ids_to_fetch)
             )
         else:
-            adjacent = await self._fetch_adjacent_via_vector_list(
-                results, collection_id, window, ids_to_fetch
-            )
+            adjacent = await self._fetch_adjacent_via_vector_list(results, collection_id, window)
         # Build lookup: id → text
         adj_map: dict[str, str] = {}
         for item in adjacent:
@@ -938,9 +946,7 @@ class LangRAG(KnowledgeEngine):
                     telemetry.elapsed_ms(stage_started),
                 )
 
-            # C2: Context window — attempt to fetch adjacent chunks from the same
-            # document to provide surrounding context.  Only works when the vector
-            # store supports ``vector_get_by_ids`` (gracefully skipped otherwise).
+            # C2: Context window — fetch adjacent chunks from the same document.
             context_window = effective_settings.get("context_window", 0)
             if context_window and context_window > 0:
                 try:
@@ -952,10 +958,7 @@ class LangRAG(KnowledgeEngine):
                         telemetry.elapsed_ms(stage_started),
                     )
                 except Exception as e:
-                    logger.debug(
-                        f"Context window expansion skipped (vector_get_by_ids "
-                        f"not supported or failed): {e}"
-                    )
+                    logger.debug("Context window expansion skipped: %s", e)
 
             # Format results
             stage_started = telemetry.start_timer()
