@@ -555,6 +555,13 @@ class CoverageWorkflowTests(unittest.TestCase):
                     )
                 self.assertEqual(result.returncode, 0 if expected else 1, result.stderr)
 
+    def test_schedule_reason_producers_select_the_telemetry_contract(self):
+        for source in ('schedule/engine.py', 'persistence/repositories/schedule.py', 'platform/schedule_delivery.py'):
+            with self.subTest(source=source):
+                targets, _ = select_core_tests([f'src/langbot/pkg/{source}'], False, ROOT)
+                contract = Path('tests/unit_tests/telemetry/test_schedule_usage.py')
+                self.assertTrue(any(contract.is_relative_to(target) for target in targets))
+
     def test_mapped_core_areas_avoid_full_fallback_while_foundations_stay_full(self):
         for source, expected_units, expected_integrations in (
             (

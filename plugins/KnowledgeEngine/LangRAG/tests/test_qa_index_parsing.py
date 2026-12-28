@@ -24,6 +24,17 @@ class QAIndexParsingTests(unittest.TestCase):
             with self.subTest(response=response):
                 self.assertEqual(_parse_qa_pairs(response), expected)
 
+    def test_invalid_opening_array_does_not_hide_a_later_answer(self):
+        install_stubs()
+        from components.knowledge_engine.strategies.qa import _parse_qa_pairs
+
+        response = '[invalid]\n[{"q": "Which color?", "a": "Blue"}]'
+        self.assertEqual(
+            _parse_qa_pairs(response),
+            [('Which color?', 'Blue')],
+            'invalid opening array hid the final QA pair',
+        )
+
     def test_ignore_reasoning_before_json_and_text_fallback(self):
         install_stubs()
         from components.knowledge_engine.strategies.qa import _parse_qa_pairs
@@ -66,11 +77,33 @@ class QAIndexParsingTests(unittest.TestCase):
         self.assertEqual(
             _parse_qa_pairs('Q: Which field?\nA: [name].\nQ: Required?\nA: Yes.'),
             [('Which field?', '[name].'), ('Required?', 'Yes.')],
+            'text fallback lost a QA pair or retained the question marker',
         )
         self.assertEqual(_parse_qa_pairs('No Q&A available'), [])
 
 
 class QAIndexIngestionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_prompt_uses_configured_or_default_question_count(self):
+        install_stubs()
+        from components.knowledge_engine.strategies.qa import QAStrategy
+
+        # A fixed model reply cannot tell us how many questions the strategy requested.
+        for settings, expected in [({}, 1), ({'questions_per_chunk': 3}, 3)]:
+            model = AsyncMock(return_value=SimpleNamespace(content=json.dumps(PAIRS)))
+            async for _ in QAStrategy().build_chunks_and_metadata(
+                'Blue is a color.',
+                'doc',
+                'colors.txt',
+                {'qa_llm_model_uuid': 'stub', **settings},
+                SimpleNamespace(invoke_llm=model),
+            ):
+                pass
+            model.assert_awaited_once()
+            _, (message,) = model.await_args.args
+            self.assertEqual(message.role, 'user')
+            self.assertIn(f'generate {expected} question-answer pairs', message.content, 'wrong QA question count')
+            self.assertIn(f'Output exactly {expected} pairs', message.content, 'inconsistent QA output count')
+
     async def test_bracketed_answers_become_index_rows(self):
         install_stubs()
         from components.knowledge_engine.strategies.qa import QAStrategy

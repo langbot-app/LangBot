@@ -1,6 +1,7 @@
 """Daily negative controls. Only the original assertion failing counts as detection."""
 
 from dataclasses import dataclass
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -24,16 +25,18 @@ class Replay:
     regression: str
     test_id: str
     symptom: str
+    workdir: str = '.'
 
 
 def inline_image(provider):
     # The ref-only placeholder used to reach the upload client before the inline image.
     return Replay(
-        f'{RUNNERS}{provider}-agent/components/runner/default.py',
-        'if _attachment_get(attachment, "content") or _attachment_get(attachment, "url")',
-        'if True',
+        'sdk/src/langbot_plugin/api/agent_tools/upload_inputs.py',
+        'if value or url:',
+        'if True:',
         f'tests/test_input_attachment_refs.py::test_host_image_upload[inline-{provider}]',
         'has no uploadable content',
+        workdir=RUNNERS,
     )
 
 
@@ -51,6 +54,7 @@ CONTROLS = {
         'text = ctx.input.to_text()',
         'tests/test_external_schedule.py::test_provider_input[scheduled-dify-chat]',
         'literal provider input differs from the assignment',
+        workdir=RUNNERS,
     ),
     **{f'2850_{p}': inline_image(p) for p in ('dify', 'coze', 'tbox')},
     '2720': Replay(
@@ -76,34 +80,52 @@ CONTROLS = {
 def isolated_source(tmp_path_factory):
     # Each worker gets a private copy. Never import modified code in the supervising process.
     root = tmp_path_factory.mktemp('escape-replay')
-    for folder in ('src', 'tests', 'tools', RUNNERS):
+    for folder in ('src', 'sdk/src', 'tests', 'tools', RUNNERS):
         shutil.copytree(
             ROOT / folder,
             root / folder,
             ignore=shutil.ignore_patterns('.venv', '.qa', '.pytest_cache', '__pycache__', '*.pyc'),
         )
+    # Adding the repository root to PYTHONPATH would hide the Runner's own tests package.
+    shutil.copyfile(root / 'tools/capabilities/mutation_probe.py', root / 'src/_replay_probe.py')
     shutil.copyfile(ROOT / 'pytest.ini', root / 'pytest.ini')
     return root
 
 
 def run_case(root, replay, report, *, faulty):
-    work = root / RUNNERS if replay.source.startswith(RUNNERS) else root
-    env = dict(os.environ, PYTHONPATH=os.pathsep.join(map(str, (root / 'src', ROOT / 'sdk/src'))))
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(map(str, (root / 'src', root / 'sdk/src'))))
+    command = [sys.executable, '-B', '-m', 'pytest']
+    # Verify each Runner actually imports the isolated SDK at every stage.
+    sdk_control = replay.source.startswith('sdk/src/')
+    if sdk_control:
+        target = root / replay.source
+        digest = hashlib.sha256(target.read_bytes()).hexdigest()
+        receipt = report.with_suffix('.json')
+        env.update(LANGBOT_MUTATION_TARGET=str(target), LANGBOT_MUTATION_RECEIPT=str(receipt))
+        command.extend(['-p', '_replay_probe'])
     result = subprocess.run(
-        [sys.executable, '-B', '-m', 'pytest', replay.test_id, '-q', '--tb=short', f'--junitxml={report}'],
-        cwd=work,
+        [*command, replay.test_id, '-q', '--tb=short', f'--junitxml={report}'],
+        cwd=root / replay.workdir,
         env=env,
         capture_output=True,
         text=True,
         timeout=120,
     )
     assert result.returncode == int(faulty), (result.stdout + result.stderr)[-2000:]
+    evidence = {}
+    if sdk_control:
+        loaded = json.loads(receipt.read_text(encoding='utf-8'))
+        assert loaded['modules'] and loaded['source'] == str(target) and loaded['sha256'] == digest, loaded
+        assert loaded['tests'] == loaded['executed'] == [replay.test_id] and not loaded['incomplete'], loaded
+        evidence = {'source': replay.source, 'sha256': digest, 'modules': loaded['modules']}
     (case,) = ElementTree.parse(report).iter('testcase')
     assert case.get('name') == replay.test_id.split('::')[-1]
     assert case.find('error') is None and case.find('skipped') is None
     failure = case.find('failure')
     if faulty:
         assert failure is not None and replay.symptom in (failure.text or ''), result.stdout[-2000:]
+        if sdk_control:
+            assert replay.symptom in failure.get('message', ''), result.stdout[-2000:]
     else:
         assert failure is None
     # Keep the expected red evidence separate from the all-green supervising JUnit.
@@ -114,6 +136,7 @@ def run_case(root, replay, report, *, faulty):
         path.write_text(
             json.dumps(
                 {
+                    **evidence,
                     'case': replay.test_id,
                     'exit_code': result.returncode,
                     'confirmed_symptom': replay.symptom if faulty else None,
