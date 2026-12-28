@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 import json
 import base64
@@ -677,17 +678,29 @@ class GitHubKitPlugin(BasePlugin):
 # --------------------------------------------------------------- helpers
 
 
+# Everything in front of ``owner/repo`` in a web link or a clone address.
+_REPO_LINK_PREFIX = re.compile(
+    r"(?:(?:https?|ssh|git)://(?:api\.github\.com/repos|[^/]+)/|(?:[^/@]+@)?(?:www\.)?github\.com[/:])",
+    re.IGNORECASE,
+)
+
+
 def _norm_repo(repo: str) -> str:
+    """Return ``owner/repo`` for a repository name or a link, or an empty string.
+
+    A link may point to any page of the repository, so only the first two
+    parts of its path count.
+    """
     repo = (repo or "").strip()
-    if repo.startswith("http"):
-        repo = repo.rstrip("/")
-        parts = repo.split("/")
-        if len(parts) >= 2:
-            repo = f"{parts[-2]}/{parts[-1]}"
-    repo = repo.removesuffix(".git")
-    if repo.count("/") != 1:
+    link = _REPO_LINK_PREFIX.match(repo)
+    path = re.split(r"[?#]", repo[link.end():] if link else repo, maxsplit=1)[0]
+    parts = path.strip("/").split("/")
+    if link:
+        parts = parts[:2]
+    if len(parts) != 2:
         return ""
-    return repo
+    owner, name = parts[0], parts[1].removesuffix(".git")
+    return f"{owner}/{name}" if owner and name else ""
 
 
 # Map GitHub event API types to short kind tokens used in user filters.
