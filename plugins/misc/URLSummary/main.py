@@ -5,6 +5,7 @@ import asyncio
 import logging
 import threading
 import weakref
+from html import unescape
 from html.parser import HTMLParser
 
 from langbot_plugin.api.definition.plugin import BasePlugin
@@ -33,21 +34,26 @@ class _TextExtractor(HTMLParser):
     def __init__(self):
         super().__init__()
         self._text = []
-        self._skip = False
+        self._skipping = None  # outermost skipped tag that is still open
+        self._skip_depth = 0  # how many tags of that name are open
         self._skip_tags = {'script', 'style', 'noscript', 'header', 'footer', 'nav'}
 
     def handle_starttag(self, tag, attrs):
-        if tag in self._skip_tags:
-            self._skip = True
+        if self._skipping is None and tag in self._skip_tags:
+            self._skipping = tag
+        if tag == self._skipping:
+            self._skip_depth += 1
 
     def handle_endtag(self, tag):
-        if tag in self._skip_tags:
-            self._skip = False
+        if tag == self._skipping:
+            self._skip_depth -= 1
+            if self._skip_depth == 0:
+                self._skipping = None
         if tag in ('p', 'br', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li'):
             self._text.append('\n')
 
     def handle_data(self, data):
-        if not self._skip:
+        if self._skipping is None:
             self._text.append(data)
 
     def get_text(self) -> str:
@@ -175,7 +181,10 @@ def _fetch_and_extract(url: str, max_len: int, stop_event: threading.Event | Non
     title_match = re.search(r'<title[^>]*>(.*?)</title>', html, re.IGNORECASE | re.DOTALL)
     # The fallback title is the URL, which may carry credentials or a signed
     # query; never let it travel further in its raw form.
-    title = title_match.group(1).strip()[:MAX_TITLE_CHARS] if title_match else redact_url(url)
+    if title_match:
+        title = " ".join(unescape(title_match.group(1)).split())[:MAX_TITLE_CHARS]
+    else:
+        title = redact_url(url)
 
     extractor = _TextExtractor()
     extractor.feed(html)
