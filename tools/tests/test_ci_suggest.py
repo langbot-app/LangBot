@@ -80,7 +80,7 @@ class SuggestTests(unittest.TestCase):
     def test_checkpoint_paths_select_storage_and_runtime(self):
         for source in (
             'src/langbot/pkg/api/application/assistant_operations.py',
-            'src/langbot/pkg/box/checkpoints.py',
+            'src/langbot/pkg/box/checkpoint_history.py',
             'sdk/src/langbot_plugin/box/durable_workspaces.py',
             'tests/unit_tests/box/test_managed_workspace_checkpoint.py',
         ):

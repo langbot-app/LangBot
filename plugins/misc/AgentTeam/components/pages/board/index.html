@@ -5186,16 +5186,18 @@
           .map((p) => option(p, p))
           .join('')}</datalist></label>`;
       }
-      const sandboxLabel = (mode) =>
-        mode === 'project'
+      const sandboxLabel = (mode) => {
+        if (mode === 'member') return t('Separate for each Agent', '按成员独立', 'メンバーごとに分離');
+        return mode === 'project'
           ? t('Shared in project', '项目内共享', 'プロジェクト内で共有')
           : t('This task only', '仅此任务', 'このタスクのみ');
+      };
       function sandboxField(c) {
         const mode = c?.sandbox_mode || 'task';
         const memory = c?.memory_mode || 'task';
         return `<label class="lb-field">${t('Sandbox', '沙箱', 'サンドボックス')}
-          <select class="lb-select" name="sandbox_mode">${['task', 'project'].map((m) => option(m, sandboxLabel(m), mode)).join('')}</select>
-          <small>${t('Agents can share files and processes during a task. Only opt trusted tasks into project sharing. Files are temporary.', '成员可在任务内接力使用临时文件和进程。仅将互相信任的任务加入项目共享。', 'タスク内で一時ファイルやプロセスを共有できます。プロジェクト共有は信頼できるタスクに限ってください。')}</small>
+          <select class="lb-select" name="sandbox_mode">${['task', 'member', 'project'].map((m) => option(m, sandboxLabel(m), mode)).join('')}</select>
+          <small>${t('Files are temporary. Share within this task, give each Agent a separate workspace on this card, or share across trusted tasks in a project.', '文件为临时保存。可在任务内共享，按本卡成员分开工作目录，或在项目内的可信任务间共享。', 'ファイルは一時保存です。タスク内で共有するか、カード内でメンバーごとに作業領域を分けるか、信頼できるタスク間で共有できます。')}</small>
         </label>
         <label class="lb-field">${t('Memory', '记忆', 'メモリ')}
           <select class="lb-select" name="memory_mode">${['task', 'project'].map((m) => option(m, sandboxLabel(m), memory)).join('')}</select>
@@ -5245,6 +5247,10 @@
         const { target, ...rest } = data;
         if (target === undefined) return rest;
         const [kind, id] = target.split(':');
+        if (kind === 'workflow' && data.sandbox_mode === 'member')
+          throw Error(
+            t('For workflows, choose task or project sharing.', '工作流请选「仅此任务」或「项目内共享」。', 'ワークフローではタスク内またはプロジェクト内の共有を選択してください。'),
+          );
         const wf = kind === 'workflow' ? byId(flows, id) : null;
         if (target && !byId({ team: board.teams, agent: agents, workflow: flows }[kind] || [], id))
           throw Error(

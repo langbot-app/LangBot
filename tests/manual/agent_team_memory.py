@@ -67,19 +67,23 @@ def test_project_memory_across_independent_boxes(instance, backend, tmp_path, mo
         instance, backend, tmp_path, mock_llm=mock_llm
     )
 
-    def dispatch(title, role='Reader', project='Alpha', memory='project', sandbox='task', on_queued=None):
+    def dispatch(title, role='Reader', project='Alpha', memory='project', sandbox='task', on_queued=None, reopen=None):
         start = time.time()
-        board = page(
-            'card',
-            revision=page()['revision'],
-            project=project,
-            title=title + ' checkpoint',
-            brief='Checkpoint',
-            team=team,
-            memory_mode=memory,
-            sandbox_mode=sandbox,
-        )
+        if reopen:
+            board = page('status', revision=page()['revision'], id=reopen, state='todo')
+        else:
+            board = page(
+                'card',
+                revision=page()['revision'],
+                project=project,
+                title=title + ' checkpoint',
+                brief='Checkpoint',
+                team=team,
+                memory_mode=memory,
+                sandbox_mode=sandbox,
+            )
         card = board['cards'][0]
+        assert not reopen or card['id'] == reopen
         submitted = page('dispatch', id=card['id'], revision=board['revision'], agent=agents[role])
         if on_queued:
             (queued,) = submitted['cards'][0]['attempts']
@@ -91,7 +95,7 @@ def test_project_memory_across_independent_boxes(instance, backend, tmp_path, mo
             if current['state'] not in ('submitting', 'running', 'queued'):
                 break
             time.sleep(0.6)
-        assert current['id'] == card['id'] and len(current['attempts']) == 1
+        assert current['id'] == card['id'] and len(current['attempts']) == len(card['attempts']) + 1
         attempt = current['attempts'][-1]
         assert current['state'] == 'done', attempt
         record = json.loads(attempt['output'])
@@ -176,6 +180,17 @@ def test_project_memory_across_independent_boxes(instance, backend, tmp_path, mo
     assert restored['copies'] == 1 and restored['hits'] == reads['Alpha']
     assert restored['recalled'] == auto['recalled']
 
+    # Three independent runs on one card. Both Agents use the same absolute path.
+    settings = dict(project='PerMember', memory='task', sandbox='member')
+    first = dispatch('files', 'Writer', **settings)
+    peer = dispatch('files', 'Reader', reopen=first['card'], **settings)
+    again = dispatch('files', 'Writer', reopen=first['card'], **settings)
+    assert len({item['run'] for item in (first, peer, again)}) == 3
+    assert first['box'] == again['box'] != peer['box']
+    assert first['file'] == again['file'] != peer['file']
+    assert boxes.isdisjoint({first['box'], peer['box']})
+    boxes.update((first['box'], peer['box']))
+
     labels = offline_boxes().values()
-    assert len(labels) == len(boxes) == 7
+    assert len(labels) == len(boxes) == 9
     assert all(any(label.endswith(box) for label in labels) for box in boxes)

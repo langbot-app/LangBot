@@ -191,6 +191,24 @@ LANGBOT_BOX_JUICEFS_BIN=/usr/local/bin/juicefs
 
 工作区配额适用于所有页，另有 16,384 个条目的上限。一个普通文件和文件清单必须能够放入单个 RPC 文件包（默认 20 MiB）。支持普通文件、执行权限、空目录及指向树内现有文件或目录的安全相对链接。硬链接、指向外部的符号链接、特殊文件和 Runtime 无法读取的文件会使提交失败，保留源目录和上一个恢复点。恢复文件归目标 Runtime 运行用户所有。
 
+### 管理助手项目的文件版本
+
+每个完整版本都受工作区配额约束，包括暂未加载的文件。保留上限按最近版本数和分支头计算，历史没有单独的总字节上限。相同文件共享存储，变化大的项目需要为多份内容和清单预留空间。查看清单和读取历史文件都要求登录账号有 `workspace.update` 权限。`list` 返回的 `atomic_checkout` 为 `false` 时，不能调用 `switch`、`rollback` 或 `load`。
+
+启用检查点并保存一次后，工作区管理员可用登录会话向 `POST /api/v1/assistant/sandbox/versions` 发送 JSON。先传 `{"action":"list"}`，从 `branches` 读取各分支的版本 ID，从 `revision` 读取本次管理操作的并发校验值。**每次修改**都要把最近读到的 `revision` 作为 `expected_revision` 传回，冲突时重新查看。版本只包含文件，切换时不会重跑命令、重新发送消息或撤回外部操作。
+
+| action | 其余字段与效果 |
+| --- | --- |
+| `retain` | `keep` 设置最近保留的版本数，范围 1–16，默认 1。各分支的当前版本额外保留。 |
+| `fork`、`drop` | `fork` 用 `version` 和新 `branch` 创建独立分支，共享未修改文件。含 `main` 最多 8 个分支。`drop` 用 `branch` 删除非当前、非主分支。缩短保留范围或删除分支会回收失去最后一个引用的内容。 |
+| `files`、`read` | 传 `version` 查看清单，每页最多 100 项，把 `next_offset` 作为下一次 `offset`。读单个文件时再传相对 `path`，只加载该普通文件，最大 1 MiB，返回 `content_base64`。这两项只读。 |
+| `switch`、`rollback` | `switch` 用 `branch` 切换分支，之后的检查点只更新该分支。`rollback` 用 `version` 将当前分支切回指定文件版本。两者都加载完整目录。 |
+| `load` | 传 `roots` 数组选择最多 128 个顶层文件或目录。空数组加载完整项目。可在新 Runtime 首次使用前按所选范围接管。 |
+
+`switch`、`rollback`、`load` 需要自托管 Linux Docker 或 nsjail、本地存储、支持原子交换目录的 Runtime 和文件系统。先保存未提交的修改并等待工作区休眠。部分加载保留已有的 `.home`、`inbox`、`outbox`，符号链接所需的目标也要选中。保存时未加载的内容原样保留。若新文件占用了隐藏的顶层路径，先移走冲突文件再保存。重置或到期清理会删除所有分支与历史。
+
+若切换中断，先查看 `list` 返回的 `checkout`。存在待确认操作时，按原参数重试。只有工作目录仍与原版本一致时，才能用 `cancel` 和原校验值解除等待。旧 Runtime 已丢失时，可在更高部署代次的空白 Runtime 显式调用 `/sandbox/restore` 恢复上一次成功提交的版本。
+
 ### 托管 OpenSandbox 的助手检查点
 
 平台托管的 OpenSandbox 需专属 ext4 文件池、启用助手检查点并支持 `managed_workspace_checkpoints` 和 `managed_turn_release`。最后一轮退出后释放计算资源，只有确认所有写入者均已停止才能保存或显式恢复。仍受上述单个 RPC 文件上限约束，不支持原地替换。尚未保存的修改可能随文件池过期或容量回收而丢失。

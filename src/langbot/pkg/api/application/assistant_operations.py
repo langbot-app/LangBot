@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import datetime
-from typing import Any
+from typing import Annotated, Any, Literal
+
+from pydantic import Field, model_validator
 
 from langbot_plugin.box.errors import BoxError
 
@@ -19,6 +21,38 @@ class Empty(Input):
 class SandboxSettings(Input):
     enabled: bool | None = None
     network: bool | None = None
+
+
+class SandboxVersions(Input):
+    action: Literal['list', 'files', 'read', 'retain', 'fork', 'switch', 'rollback', 'drop', 'cancel', 'load']
+    expected_revision: str | None = Field(default=None, pattern=r'^[0-9a-f]{32}$')
+    version: str | None = Field(default=None, pattern=r'^[0-9a-f]{32}$')
+    branch: str | None = Field(default=None, pattern=r'^[a-z][a-z0-9-]{0,31}$')
+    keep: int | None = Field(default=None, ge=1, le=16)
+    path: str | None = Field(default=None, min_length=1, max_length=4096)
+    offset: int | None = Field(default=None, ge=0, le=16384)
+    roots: list[Annotated[str, Field(min_length=1, max_length=255)]] | None = Field(default=None, max_length=128)
+
+    @model_validator(mode='after')
+    def check_arguments(self):
+        required = {
+            'list': set(),
+            'files': {'version'},
+            'read': {'version', 'path'},
+            'retain': {'expected_revision', 'keep'},
+            'fork': {'expected_revision', 'branch', 'version'},
+            'switch': {'expected_revision', 'branch'},
+            'rollback': {'expected_revision', 'version'},
+            'drop': {'expected_revision', 'branch'},
+            'cancel': {'expected_revision'},
+            'load': {'expected_revision', 'roots'},
+        }[self.action]
+        supplied = set(self.model_dump(exclude_none=True)) - {'action'}
+        if self.action == 'files':
+            supplied.discard('offset')
+        if supplied != required:
+            raise ValueError(f'Invalid arguments for {self.action}')
+        return self
 
 
 class RecordSettings(Input):
@@ -69,6 +103,13 @@ async def sandbox_checkpoint(ap, context, payload):
 async def sandbox_restore(ap, context, payload):
     try:
         return await ap.box_service.assistant.checkpoint(context, restore=True)
+    except BoxError as exc:
+        raise ValueError(str(exc)) from exc
+
+
+async def sandbox_versions(ap, context, payload):
+    try:
+        return await ap.box_service.assistant.versions(context, payload)
     except BoxError as exc:
         raise ValueError(str(exc)) from exc
 
@@ -161,6 +202,15 @@ def operations() -> list[Operation]:
             Permission.WORKSPACE_UPDATE,
             sandbox_restore,
             Empty,
+            dict[str, Any],
+            True,
+            principals=account,
+        ),
+        Operation(
+            'assistant.sandbox.versions',
+            Permission.WORKSPACE_UPDATE,
+            sandbox_versions,
+            SandboxVersions,
             dict[str, Any],
             True,
             principals=account,

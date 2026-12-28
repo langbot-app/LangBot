@@ -11,6 +11,7 @@ import posixpath
 import re
 import shutil
 import stat
+import sys
 import tempfile
 import uuid
 import zipfile
@@ -204,7 +205,8 @@ def _scan(root: Path, known, limit, max_entries, quota):
                 digest = hashlib.sha256(data).hexdigest()
                 entry.update(kind="file", size=len(data), sha256=digest)
                 if (
-                    digest not in known
+                    known is not None
+                    and digest not in known
                     and digest not in blobs
                     and transfer_bytes + blob_size(len(data)) <= limit
                 ):
@@ -279,8 +281,7 @@ def capture(root: Path, known, limit, quota, max_entries):
 def verify_tree(root, entries, limit, quota, max_entries):
     if not root.is_dir() or root.is_symlink():
         raise ValueError("Target workspace is absent or invalid")
-    known = {e["sha256"] for e in entries if e["kind"] == "file"}
-    actual, _, _ = _scan(root, known, limit, max_entries, quota)
+    actual, _, _ = _scan(root, None, limit, max_entries, quota)
     validate(actual, quota=quota, max_entries=max_entries)
     if actual != entries:
         raise ValueError("Target workspace already exists and differs from checkpoint")
@@ -316,6 +317,44 @@ def discard_stage(root, attempt):
         not stage.is_symlink() and marker.is_file() and marker.read_text() == attempt
     ):
         remove_private_tree(stage)
+
+
+def manifest_digest(entries) -> str:
+    """Compare content, names, permissions and links independent of JSON key order."""
+    canonical = json.dumps(
+        sorted(entries, key=lambda item: item["path"]),
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def atomic_checkout_available() -> bool:
+    if not sys.platform.startswith("linux"):
+        return False
+    import ctypes
+
+    return hasattr(ctypes.CDLL(None), "renameat2")
+
+
+def _exchange(left: Path, right: Path) -> None:
+    """Atomically swap sibling trees on one filesystem. Never fall back to two renames."""
+    import ctypes
+
+    if not atomic_checkout_available():
+        raise ValueError("Atomic workspace checkout is unavailable")
+    rename = ctypes.CDLL(None, use_errno=True).renameat2
+    rename.argtypes = [
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_uint,
+    ]
+    # AT_FDCWD = -100, RENAME_EXCHANGE = 2. Both names must exist on the same mount.
+    if rename(-100, os.fsencode(left), -100, os.fsencode(right), 2):
+        error = ctypes.get_errno()
+        raise OSError(error, f"Atomic workspace checkout failed: {os.strerror(error)}")
 
 
 def _staged_file(path, size):
@@ -363,6 +402,7 @@ def hydrate(
     first,
     last,
     *,
+    replace_digest=None,
     owner_uid: int | None = None,
 ):
     entries, blobs = decode(payload, limit, quota, max_entries)
@@ -370,6 +410,10 @@ def hydrate(
     manifest_hash = hashlib.sha256(
         json.dumps(entries, separators=(",", ":")).encode()
     ).hexdigest()
+    if replace_digest is not None:
+        if not atomic_checkout_available():
+            raise ValueError("Atomic workspace checkout is unavailable")
+        manifest_hash += ":" + replace_digest
     if first:
         if stage.exists():
             discard_stage(root, None)
@@ -385,7 +429,23 @@ def hydrate(
             (stage / digest).write_bytes(data)
         return
     sizes = {e["sha256"]: e["size"] for e in entries if e["kind"] == "file"}
-    if os.path.lexists(root):
+    reusable = {}
+    if replace_digest is not None:
+        # The Runtime owner lock excludes acquisition through the final swap.
+        current, _, _ = _scan(root, None, limit, max_entries, quota)
+        current_digest = manifest_digest(current)
+        if current_digest == manifest_digest(entries):
+            # The last response or the database commit may have been lost.
+            discard_stage(root, attempt)
+            return
+        if current_digest != replace_digest:
+            raise ValueError(
+                "Workspace has unsaved changes. Save a checkpoint before switching versions"
+            )
+        # Copy unchanged bytes directly into the private tree, without a second
+        # staging copy or a writable link to the previous version.
+        reusable = {e["sha256"]: e["path"] for e in current if e["kind"] == "file"}
+    if replace_digest is None and os.path.lexists(root):
         verify_tree(root, entries, limit, quota, max_entries)
         discard_stage(root, attempt)
         return
@@ -393,7 +453,9 @@ def hydrate(
     # The final consumer takes the staged inode. Earlier consumers need independent
     # copies so chmod, edits and cleanup of one path never affect another.
     destinations = {
-        entry["sha256"]: entry["path"] for entry in ordered if entry["kind"] == "file"
+        entry["sha256"]: entry["path"]
+        for entry in ordered
+        if entry["kind"] == "file" and entry["sha256"] not in reusable
     }
     _rewind_staging(stage, ordered, destinations)
     for digest, data in blobs.items():
@@ -414,8 +476,15 @@ def hydrate(
                 os.rename(stage / digest, path)
             else:
                 with path.open("xb") as output:
-                    with (stage / digest).open("rb") as source:
-                        shutil.copyfileobj(source, output)
+                    if digest in reusable:
+                        output.write(
+                            read_workspace_file(
+                                str(root), reusable[digest], entry["size"]
+                            )
+                        )
+                    else:
+                        with (stage / digest).open("rb") as source:
+                            shutil.copyfileobj(source, output)
             path.chmod(entry["mode"])
         else:
             path.symlink_to(entry["target"])
@@ -429,5 +498,10 @@ def hydrate(
     if owner_uid is not None:
         os.chown(staging, owner_uid, owner_uid, follow_symlinks=False)
     (stage / "publishing").touch()
-    os.rename(staging, root)
+    if replace_digest is None:
+        os.rename(staging, root)
+    else:
+        # Check the assembled bytes, including those received on earlier pages.
+        verify_tree(staging, entries, limit, quota, max_entries)
+        _exchange(staging, root)
     discard_stage(root, attempt)

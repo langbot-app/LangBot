@@ -295,6 +295,18 @@ Session 生命周期:
 
 固定大小基准在两个独立 Docker Runtime 上写入 8 个不同的 8 MiB 文件，分别记录首次保存、冷恢复、相同树恢复和单文件改写后的增量保存。准备 `python:3.12-alpine` 后，从仓库根目录运行 `uv run pytest -q -s tests/e2e/bench_workspace_checkpoint.py`。可用 `RESULTS` 指定 JSONL 路径。计时不含沙箱创建，读取量是进程读取并计算摘要的字节数，物理磁盘读量受系统缓存影响。
 
+#### 助手文件版本、分支与按需加载
+
+管理入口是 `POST /api/v1/assistant/sandbox/versions`，参数和恢复步骤见[助手项目版本](../../docs/zh/usage/sandbox/readme.mdx#管理助手项目的文件版本)。`assistant.sandbox.versions` 限有 `workspace.update` 权限的账号使用，按危险写操作审计，`exposure=none`。它不进入插件 SDK 目录、助手或 LocalAgent 的模型工具、工作流、MCP 或通用 CLI 操作目录。WebUI 仍只管理原有沙盒设置和重置。文件切换不接触事件、工具调用记录、进程或消息投递队列。
+
+Core 的 `box/checkpoints.py` 保留原有单头格式，未配置历史时仍只保存最近一次成功提交。`box/checkpoint_history.py` 将原有清单视为初始主分支。启用历史后，当前清单仍在同一条 WorkspaceMetadata 中，非当前版本才独立存清单。分支只持有版本号，文件内容沿用私有 ContentStore 的去重对象。管理操作以 `revision` 做条件更新，文件版本 ID 独立于管理变更和写入者迁移。最近保留的版本以及全部分支头构成回收根。更新头、归档旧清单、释放无引用对象在同一租户事务中完成，S3 删除由 ContentStore 在提交后安排。重置和到期清理同时清除全部历史。
+
+Runtime 返回的 `atomic_checkout` 仅允许本地 Linux 目录走条件交换。先在睡眠状态核验原树、持久化待确认的目标，再通过原检查点协议传输缺失内容。Runtime 持有原工作区的所有者锁，检查当前清单摘要、复用内容相同的本地文件、校验暂存树并执行 `renameat2(RENAME_EXCHANGE)`。文件系统拒绝交换时保留原目录。交换后回执丢失或数据库提交失败，下一次同目标请求可通过清单确认已安装的文件。确认前拒绝执行、保存和定期回收。只能在原树未变时取消。旧节点失效后，更高部署代次的空节点可显式接管上次成功提交。回退旧版前先结束待确认操作，加载完整工作区，备份需保留的历史，并确认旧版只能维护单头。
+
+大项目可直接分页浏览清单和按路径读取单个对象。按需恢复以顶层条目为单位，保存时保留未加载条目并核对完整项目的链接、条目数与字节配额。新建文件与未加载路径冲突会使提交失败。全量恢复仍需完整文件，首次捕获和原地切换仍有目录扫描及本地复制成本。现有测试通过两个独立 Docker Runtime、SQLite 和真实 RPC 验证分支隔离、失去响应后的重试、部分恢复与回写，测试入口为 `LANGBOT_TEST_WORKSPACE_CHECKPOINT=1 uv run --no-sync pytest tests/unit_tests/box/test_workspace_checkpoints.py`。
+
+**后端取舍**。本次复用已有 ContentStore 与 Box 挂载和授权流程，无需新增服务。[Ephemeral-AI-Lab 的 LayerFS](https://github.com/Ephemeral-AI-Lab/layerfs) 在 [v2 架构说明](https://layerfs.ai/docs/introduction/) 中提供按打开文件取数、可写分支和共享历史。挂载工作区依赖守护进程与 FUSE 或本地 NFS，存储使用独立 SQLite 或 PostgreSQL，回收需要安排压缩。若大量并行分支使目录扫描或本地复制成为瓶颈，再用相同项目对比首读延迟、存储增量、故障恢复及回收成本。接入前需验证工作区隔离、放置代次、挂载权限、关闭后写入围栏及与现有检查点的双向迁移。尚未对 LayerFS 做实机基准。
+
 ### 3.2 Backend 系统
 
 #### CLISandboxBackend (`box/backend.py`, 411 行)

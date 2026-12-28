@@ -1770,6 +1770,7 @@ class BoxRuntime:
         last=True,
         abort=False,
         verify=False,
+        replace_digest=None,
     ):
         return await _durable(self).workspace_checkpoint(
             spec,
@@ -1782,6 +1783,7 @@ class BoxRuntime:
             last=last,
             abort=abort,
             verify=verify,
+            replace_digest=replace_digest,
         )
 
     async def delete_durable_workspace(
