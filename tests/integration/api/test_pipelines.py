@@ -143,6 +143,7 @@ def fake_pipeline_app():
     app.bot_service.create_bot = AsyncMock(return_value={'uuid': 'new-bot-uuid'})
 
     # Workspace-scoped dashboard WebSocket proxy
+    app.monitoring_service = SimpleNamespace(reset_debug_chat_context=AsyncMock())
     websocket_adapter = Mock()
     websocket_adapter.get_websocket_messages = Mock(return_value=[])
     websocket_adapter.reset_session = Mock()
@@ -177,6 +178,7 @@ def fake_pipeline_app():
 @pytest.fixture(autouse=True)
 def reset_service_calls(fake_pipeline_app):
     fake_pipeline_app.pipeline_service.reset_mock()
+    fake_pipeline_app.monitoring_service.reset_debug_chat_context.reset_mock()
 
 
 @pytest.fixture(scope='module')
@@ -669,6 +671,29 @@ class TestPipelineDashboardWebSocket:
             ('test-pipeline-uuid', 'person', f'debug-{uuid.uuid5(uuid.NAMESPACE_OID, f"account-test:{session_id}")}'),
             ('test-pipeline-uuid', 'person', None),
         ]
+        reset = fake_pipeline_app.monitoring_service.reset_debug_chat_context
+        if path == 'reset':
+            reset.assert_awaited_once()
+            context, pipeline, kind, dialog = reset.await_args.args
+            assert context.workspace_uuid == 'workspace-test'
+            assert (pipeline, kind, dialog) == adapter.reset_session.call_args_list[0].args
+        else:
+            reset.assert_not_awaited()
+
+    async def test_busy_debug_reset_keeps_visible_messages(self, quart_test_client, fake_pipeline_app, monkeypatch):
+        from langbot.pkg.entity.errors.platform import SessionBusyError
+
+        adapter = fake_pipeline_app.platform_mgr.get_websocket_proxy_bot.return_value.adapter
+        adapter.reset_session.reset_mock()
+        reset = fake_pipeline_app.monitoring_service.reset_debug_chat_context
+        monkeypatch.setattr(reset, 'side_effect', SessionBusyError('busy'))
+        response = await quart_test_client.post(
+            f'/api/v1/pipelines/test-pipeline-uuid/ws/reset/group?session_id={uuid.uuid4()}',
+            headers={'Authorization': 'Bearer test_token', 'X-Workspace-Id': 'workspace-test'},
+        )
+        assert response.status_code == 409
+        assert (await response.get_json())['code'] == 'session_busy'
+        adapter.reset_session.assert_not_called()
 
     async def test_two_open_dialogs_keep_replies_and_history_separate(
         self, quart_test_client, fake_pipeline_app, monkeypatch

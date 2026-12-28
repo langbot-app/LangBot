@@ -1,17 +1,18 @@
 """Installed Knowledge and model dependencies for real browser interactions."""
 
 from contextlib import contextmanager
+from zipfile import ZIP_DEFLATED, ZipFile
 
+from docx import Document
+
+from tests.daily.browser_support import add_chat_model, add_provider, install_local_agent
 from tests.e2e.test_external_runners_protocol_e2e import api
 from tests.e2e.test_knowledge_customer_journey import _install
-from tests.e2e.utils.local_agent import LOCAL_RUNNER_ID, package_local_agent_plugin
-from tests.e2e.utils.runner_runtime import install_plugin, wait_for_runner
 
 
 @contextmanager
 def prepare(client, token, pipeline_id, tmp_path, mock_llm):
-    install_plugin(client, token, package_local_agent_plugin(tmp_path), LOCAL_RUNNER_ID)
-    assert LOCAL_RUNNER_ID in wait_for_runner(client, token, runner_id=LOCAL_RUNNER_ID)
+    runner = install_local_agent(client, token, tmp_path)
     _install(
         client, token, tmp_path, 'KnowledgeEngine/LangRAG', 'knowledge/engines', 'plugin_id', 'langbot-team/LangRAG'
     )
@@ -33,23 +34,29 @@ def prepare(client, token, pipeline_id, tmp_path, mock_llm):
         }
     )
 
-    def post(path, **body):
-        return api(client.post('/api/v1/provider/' + path, json=body))['uuid']
+    provider = add_provider(client, backend, 'Browser support desk')
+    embedding = api(
+        client.post('/api/v1/provider/models/embedding', json={'name': 'mock-embedding', 'provider_uuid': provider})
+    )['uuid']
+    model = add_chat_model(client, provider, 'browser-support')
 
-    provider = post(
-        'providers',
-        name='Browser support desk',
-        requester='openai-chat-completions',
-        base_url=backend.base_url,
-        api_keys=['fixture'],
-    )
-    embedding = post('models/embedding', name='mock-embedding', provider_uuid=provider)
-    model = post('models/llm', name='browser-support', provider_uuid=provider, abilities=[])
+    archive = tmp_path / 'Dispatch.zip'
+    with ZipFile(archive, 'w', compression=ZIP_DEFLATED) as bundle:
+        bundle.writestr('orders/Returns.md', 'Nimbus returns go to BAY328.')
+        bundle.writestr('Pickup.md', 'Parcel pickup uses LOCKER942.')
+        bundle.writestr('.drafts/Obsolete.md', 'RETIRED716')
+    word = tmp_path / 'Counter.docx'
+    document = Document()
+    document.add_paragraph('COUNTER372')
+    document.save(word)
+
     yield {
+        'LANGBOT_KNOWLEDGE_ARCHIVE': str(archive),
+        'LANGBOT_KNOWLEDGE_WORD': str(word),
         'LANGBOT_KNOWLEDGE_PROVIDER': provider,
         'LANGBOT_KNOWLEDGE_MODEL': model,
         'LANGBOT_KNOWLEDGE_EMBEDDING': embedding,
-        'LANGBOT_KNOWLEDGE_RUNNER': LOCAL_RUNNER_ID,
+        'LANGBOT_KNOWLEDGE_RUNNER': runner,
     }
     records = backend.records()
     assert any(r['path'] == '/v1/embeddings' and r['status'] == 200 for r in records)

@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 
+class SessionBusyError(RuntimeError):
+    """A live turn or pending interaction still owns this conversation."""
+
+
 class AdapterConfigurationError(ValueError):
     """Adapter startup needs an operator configuration change."""
 

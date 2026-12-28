@@ -1,12 +1,14 @@
-"""An HTTP Bot peer counts accepted messages independently of the scheduler."""
+"""Loopback peers for bot delivery, the Space template catalogue and model calls."""
 
 from collections import Counter
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
 import secrets
 import time
 from threading import Thread
 
+from tests.daily.browser_support import add_chat_model, add_provider, install_local_agent
 from tests.e2e.test_external_runners_protocol_e2e import api
 from tests.e2e.utils.http_bot import send_bot_text
 from tools.cases.lifecycle import CallbackReceiver
@@ -14,14 +16,60 @@ from tools.cases.lifecycle import CallbackReceiver
 
 @contextmanager
 def space():
-    """The built-in workflow editor also queries the optional Space catalogue."""
+    """Serve only the external Space side. The browser uses Core throughout."""
+    workflow = {
+        'author': 'desk',
+        'name': 'tracking',
+        'label': {'en_US': 'Parcel tracking'},
+        'version': 1,
+        'use_count': 0,
+        'graph': {
+            'nodes': [
+                {'id': 'start', 'type': 'start', 'name': 'Start', 'config': {'type': 'message'}},
+                {
+                    'id': 'lookup',
+                    'type': 'llm',
+                    'name': 'Look up parcel',
+                    'config': {'model_uuid': '', 'prompt': 'Track parcel {{ trigger.text }}'},
+                },
+                {'id': 'answer', 'type': 'reply', 'name': 'Answer', 'config': {'text': '{{ lookup.text }}'}},
+            ],
+            'edges': [{'from': 'start', 'to': 'lookup'}, {'from': 'lookup', 'to': 'answer'}],
+        },
+    }
+    prompt = {
+        'author': 'desk',
+        'name': 'shipping',
+        'kind': 'messaging',
+        'label': {'en_US': 'Shipping instructions'},
+        'description': {},
+        'language': 'en_US',
+        'version': 1,
+        'messages': [{'role': 'system', 'content': 'Include the tracking number.'}],
+    }
+    marketplace = '/api/v1/marketplace'
+    catalogue = {
+        f'{marketplace}/workflows': {'workflows': [], 'total': 0},
+        f'{marketplace}/workflows/desk/tracking': {'workflow': workflow},
+        f'{marketplace}/prompts/desk/shipping': {'prompt': prompt},
+    }
 
     class Catalogue(BaseHTTPRequestHandler):
         def do_GET(self):
-            if self.path.split('?')[0] != '/api/v1/marketplace/workflows':
+            path = self.path.split('?')[0]
+            if path not in catalogue:
                 self.send_error(404)
                 return
-            data = b'{"code":0,"data":{"workflows":[],"total":0}}'
+            self._reply(catalogue[path])
+
+        def do_POST(self):
+            if not self.path.endswith('/use') or self.path.removesuffix('/use') not in catalogue:
+                self.send_error(404)
+                return
+            self._reply({'ok': True})
+
+        def _reply(self, payload):
+            data = json.dumps({'code': 0, 'data': payload}).encode()
             self.send_response(200)
             self.send_header('Content-Type', 'application/json')
             self.send_header('Content-Length', str(len(data)))
@@ -71,6 +119,12 @@ def _bind(client, secret, url, name, kind, target):
 
 @contextmanager
 def prepare(client, token, pipeline_id, tmp_path, mock_llm):
+    runner = install_local_agent(client, token, tmp_path)
+    backend = mock_llm(
+        {'tracking': {'steps': [{'expect_prompt': 'Track parcel AX376', 'content': 'AX376 is in transit.'}]}}
+    )
+    provider = add_provider(client, backend, 'Shipping desk')
+    model = add_chat_model(client, provider, 'tracking')
     secret = secrets.token_urlsafe(32)
     with CallbackReceiver(secret) as receiver:
         bot = _bind(client, secret, receiver.url, 'Delivery desk', 'pipeline', pipeline_id)
@@ -79,7 +133,11 @@ def prepare(client, token, pipeline_id, tmp_path, mock_llm):
             client, bot, 'join', secret=secret, session_type='group', session_id='design', sender={'id': 'author'}
         )
         assert reply['message'][0]['text'] == 'e2e echo: join'
-        yield {'LANGBOT_DISPATCH_BOT': bot}
+        yield {'LANGBOT_DISPATCH_BOT': bot, 'LANGBOT_DISPATCH_MODEL': model, 'LANGBOT_DISPATCH_RUNNER': runner}
+
+        (call,) = backend.records(expected=1)
+        assert call['path'] == '/v1/chat/completions' and call['status'] == 200
+        assert call['request']['model'] == 'tracking'
 
         # A successful test in the editor does not guarantee an actual bot
         # can trigger the saved graph. Check a second input through the adapter.

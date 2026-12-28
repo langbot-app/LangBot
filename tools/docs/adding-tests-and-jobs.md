@@ -25,7 +25,8 @@ Start with the [focused test map](../../tests/README.md#find-a-focused-test-for-
 | Persistence, storage, API, or migration | `tests/integration/<domain>/` (+ migration check if schema changed) | Check `tools/ci_core_tests.py` & `.github/actions/classify-test-changes/classify.py` so your new path triggers the right integration/migration lane. |
 | New cross-component subsystem (e.g., `workflow`, `scheduled tasks`, `box`, `runner`, new runtime bridge) | Real-process E2E test under `tests/e2e/test_<feature>_e2e.py` reusing `tools/base/fake_llm.py`, `tools/base/env.py`, and `tests/e2e/utils/config_factory.py` | 1. Register your package/test paths in `tools/ci_core_tests.py` and `.github/actions/classify-test-changes/classify.py`.<br>2. Add a dedicated workflow `.github/workflows/<feature>-e2e.yml` or job in `run-tests.yml` following the 4 CI invariants below.<br>3. Add matching selection assertions in `tools/tests/test_ci_selection.py`. |
 | New public APIs, long-running flows, or load-sensitive paths | Domain case under `tools/cases/<domain>.py` + contract entry in `tools/contracts/regression_contracts.json` | Wire into `tools/runners/ci_scenarios.py` / `tools/profiles/*.json` (validated by `tools/profiles/profile.schema.json`) and, if daily-only, `.github/workflows/daily-endurance.yml`. |
-| New WebUI flow or Debug Chat interaction | Case/suite under `skills/skills/langbot-testing/` | Run `(cd skills && ./bin/lbs index && ./bin/lbs validate)`. |
+| WebUI flow crossing Core or Debug Chat | [Installed browser acceptance](regression.md#installed-browser-acceptance) under `web/tests/daily/` | Add the exact Playwright title to `tests/daily/browser_cases.json` and run its feature group. Use `browser_pr` to verify PR coverage. |
+| Agent-driven WebUI scenarios | Case/suite under `skills/skills/langbot-testing/` | Run `(cd skills && ./bin/lbs index && ./bin/lbs validate)`. |
 
 ### Four Repo CI Invariants for Any New Workflow / Job
 

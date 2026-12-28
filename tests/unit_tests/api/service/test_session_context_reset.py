@@ -15,6 +15,7 @@ from langbot.pkg.entity.persistence.monitoring import MonitoringSession
 from langbot.pkg.entity.persistence.runner_state import RunnerState
 from langbot.pkg.entity.persistence.agent_run import AgentRun
 from langbot.pkg.entity.persistence.transcript import Transcript
+from langbot.pkg.utils.constants import WEBSOCKET_PROXY_BOT_UUID
 
 
 class Persistence:
@@ -115,6 +116,62 @@ async def test_pop_last_turn_preserves_other_bot_and_previous_turn(context_servi
     for bot, expected in [('b', ['first', 'one']), ('other', ['first', 'one', 'second', 'two'])]:
         messages = await store.get_legacy_provider_messages('person_u', bot_id=bot, workspace_id='w')
         assert [message.content for message in messages] == expected
+
+
+@pytest.mark.asyncio
+async def test_debug_reset_uses_persisted_history_after_monitoring_retention(context_service):
+    service, engine = context_service
+    store = TranscriptStore(engine)
+    bot = WEBSOCKET_PROXY_BOT_UUID
+    group = 'websocketgroup_p:debug-tab'
+    shared = f'group_{group}'
+    member = f'groupmember_{len(group)}_{group}_websocket_p:debug-tab'
+    private = 'person_websocket_p:debug-tab'
+    neighbor = 'person_websocket_p:debug-other'
+    for target in (private, shared, member, neighbor):
+        await store.append_transcript(None, 'event', target, 'user', bot_id=bot, workspace_id='w', content='old')
+
+    async def visible(target):
+        return bool((await store.page_transcript(target, bot_id=bot, workspace_id='w'))[0])
+
+    await service.reset_debug_chat_context('w', 'p', 'group', 'debug-tab')
+    assert not await visible(member)
+    assert not await visible(shared)
+    assert await visible(private)
+    await service.reset_debug_chat_context('w', 'p', 'person', 'debug-tab')
+    assert not await visible(private)
+    assert await visible(neighbor)
+    await service.reset_debug_chat_context('w', 'p', 'person', 'debug-empty')
+    assert await get_reset_generation(engine, 'w', bot, 'person_websocket_p:debug-empty') is None
+
+
+@pytest.mark.asyncio
+async def test_busy_debug_group_keeps_both_context_modes(context_service):
+    from langbot.pkg.entity.errors.platform import SessionBusyError
+
+    service, engine = context_service
+    bot = WEBSOCKET_PROXY_BOT_UUID
+    group = 'websocketgroup_p:debug-tab'
+    shared = f'group_{group}'
+    member = f'groupmember_{len(group)}_{group}_websocket_p:debug-tab'
+    await TranscriptStore(engine).append_transcript(None, 'event', shared, 'user', bot_id=bot, workspace_id='w')
+    async with engine.begin() as conn:
+        await conn.execute(
+            sa.insert(AgentRun).values(
+                run_id='run',
+                event_id='evt',
+                agent_id='agent',
+                binding_id='binding',
+                runner_id='runner',
+                workspace_id='w',
+                bot_id=bot,
+                conversation_id=member,
+                status='running',
+            )
+        )
+    with pytest.raises(SessionBusyError):
+        await service.reset_debug_chat_context('w', 'p', 'group', 'debug-tab')
+    assert await get_reset_generation(engine, 'w', bot, shared) is None
 
 
 @pytest.mark.asyncio

@@ -601,6 +601,43 @@ jobs:
           overwrite: true
           if-no-files-found: error
 
+      # Reuse the built WebUI and Chromium. Full Daily runs these same specs
+      # in daily-journeys.yml with the other installed browser groups.
+      - name: Exercise PR browser journeys with installed plugins and local models
+        id: browser_pr
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && matrix.lane == 'browser' && steps.built.outcome == 'success' }}
+        env:
+          LANGBOT_BROWSER_RESULTS: ${{ github.workspace }}/.qa/browser/results
+          LANGBOT_LEGACY_PLUGIN_ROOT: ${{ github.workspace }}/plugins
+          ANONYMIZED_TELEMETRY: 'False'
+        run: |
+          mkdir -p "$LANGBOT_BROWSER_RESULTS"
+          uv run --no-sync pytest tests/daily/test_browser_journeys.py --required-suite browser_pr \
+            -q --tb=short -rs -o xfail_strict=true --basetemp=.qa/browser/work \
+            --junitxml=.qa/browser/journeys.xml
+          python tools/verify_junit.py .qa/browser/journeys.xml
+
+      - name: Require PR browser cases and recovery receipts
+        if: ${{ !cancelled() && steps.browser_pr.outcome != 'skipped' }}
+        run: uv run --no-sync python -m scripts.gates.check_browser_journeys .qa/browser/results --pr >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Inspect PR Core and Runtime logs before and after restart
+        if: ${{ !cancelled() && steps.browser_pr.outcome != 'skipped' }}
+        run: |
+          uv run --no-sync python -m tools.runners.log_scan \
+            --input '.qa/browser/work/test_browser_*/core/*.log' '.qa/browser/work/test_browser_*/core/previous-*/*.log' \
+            --allowlist tools/log_scan_allowlist.yaml --output .qa/browser/log-scan
+
+      - name: Preserve only the per-feature PR browser receipts
+        if: ${{ always() && steps.browser_pr.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr-browser-journeys-${{ github.run_attempt }}
+          path: .qa/browser/results/*.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Check user-visible outcomes on the built application
         if: ${{ !cancelled() && inputs.daily_public && matrix.lane == 'browser' && steps.built.outcome == 'success' }}
         id: public

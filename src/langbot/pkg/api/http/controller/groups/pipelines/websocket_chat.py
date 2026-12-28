@@ -16,6 +16,7 @@ import quart
 
 from ....authz import Permission, permissions_for_role, require_permission
 from ....context import PrincipalContext, PrincipalType, RequestContext, WorkspaceContext
+from ......entity.errors.platform import SessionBusyError
 from ... import group
 from ..files import dashboard_document_uploads
 from ......core.task_boundary import run_in_workspace_uow
@@ -363,6 +364,15 @@ class WebSocketChatRouterGroup(group.RouterGroup):
             websocket_adapter = await self._get_scoped_adapter(request_context, pipeline_uuid)
             if websocket_adapter is None:
                 return self.http_status(404, -1, 'Pipeline not found')
+            # A legacy connection without a tab ID has no stable dialog to reset.
+            # Commit the Runner reset before clearing the visible message list.
+            if dialog:
+                try:
+                    await self.ap.monitoring_service.reset_debug_chat_context(
+                        request_context, pipeline_uuid, session_type, dialog
+                    )
+                except SessionBusyError as exc:
+                    return self.http_status(409, 'session_busy', str(exc))
             websocket_adapter.reset_session(pipeline_uuid, session_type, dialog)
             return self.success(data={'message': 'Session reset successfully'})
 

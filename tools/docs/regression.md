@@ -824,22 +824,30 @@ Use the per-backend comparison artifacts to investigate mixed outcomes.
 
 ### Installed browser acceptance
 
-The [Daily browser job](../../.github/workflows/daily-journeys.yml) builds Web once.
+The [PR browser worker](../../.github/workflows/run-tests.yml) reuses the startup
+build for `browser_pr`. The [Daily browser job](../../.github/workflows/daily-journeys.yml)
+runs all groups in `daily_browser`. Each worker builds Web once.
 Each feature gets a fresh SQLite workspace, Core process, installed SDK Runtime
 and packaged QA Runner. Chromium uses the application's HTTP and WebSocket
 interfaces. The tests do not intercept requests or replace Core. Most journeys
 start from an authenticated fixture. The sign-in and invitation cases exercise
 the account forms themselves.
 
-| Feature | What the result proves |
-| --- | --- |
-| Workspace | A revoked invitation stays closed after a clean restart. A viewer registers and signs in through a second browser. Role changes affect the editor and an authorized edit is visible to the owner. |
-| Chat media | Read history with the dialog ID observed on the WebSocket. Two tabs on the same pipeline keep distinct bytes and history for identically named files. A second account cannot read the first account's dialog. Removed attachments stay absent and a pending image survives a Core restart. For a document and a voice note, compare the chosen bytes to the installed Runner's digest and verify history after reload. |
-| Bots | Verify delivery after changing a binding and restarting, the effect of blocking and unblocking a conversation, event deduplication, admin commands and monitoring records for concurrent chats. |
-| Console | Check login, independent copies, draft isolation and retry after offline or interrupted writes. Two open sessions send again after Core restarts. |
-| Schedules and workflows | Exercise pause, edit, resume and manual trigger. Compare recipient, text and number of accepted callbacks at a signed loopback peer. Check the saved graph through both the editor and a second HTTP Bot. |
-| Extensions | Check agent debug and settings, skill metadata and persisted instructions, tool discovery on a real local MCP service and the selected plugin grants. |
-| Knowledge | Install LocalAgent and LangRAG. Require revision-specific evidence in a scripted model request, verify retrieval after restoring or deleting a document and reconcile competing writes from separate tabs. |
+| Feature | Runs on | What the result proves |
+| --- | --- | --- |
+| [Models](../../web/tests/daily/models.spec.ts) | PR, Daily | LocalAgent sends the expected previous turn after reload and Core restart. Two tabs keep distinct histories. Reset keeps the neighboring tab's context. A 503 retry sends the same prompt twice and persists one answer. |
+| [Knowledge](../../web/tests/daily/knowledge.spec.ts) | PR, Daily | Upload real ZIP and Word files through the UI. Check indexed names, retrieval and replacement of old text. Repair a partial upload without duplicating a file. Verify revision-specific evidence at the model, restore, delete and reconcile competing writes. |
+| [Dispatch](../../web/tests/daily/dispatch.spec.ts) | PR, Daily | Import a workflow from a loopback Space catalogue, reload and run its bound model. Append a prompt while preserving the model. Compare schedules with signed deliveries and execute a saved graph from a second HTTP Bot. |
+| [Console](../../web/tests/daily/console.spec.ts) | Daily | Redeem a desktop launch code in a clean browser. Start on the recovery page with a saved URL and retry offline and online. Check login, independent copies, draft isolation, interrupted writes and reconnection after restart. |
+| [Workspace](../../web/tests/daily/workspace.spec.ts) | Daily | A revoked invitation stays closed after restart. A viewer registers in a second browser. Role changes affect the editor and an authorized edit is visible to the owner. |
+| [Chat media](../../web/tests/daily/media.spec.ts) | Daily | Compare the chosen bytes to the installed Runner's digest and read history with the dialog ID observed on the WebSocket. Check tab and account isolation, attachment removal and a pending image across restart. |
+| [Bots](../../web/tests/daily/bot.spec.ts) | Daily | Verify delivery after changing a binding and restarting, blocking and unblocking a conversation, event deduplication, admin commands and monitoring records for concurrent chats. |
+| [Extensions](../../web/tests/daily/extensions.spec.ts) | Daily | Check agent debug and settings, skill metadata and persisted instructions, tool discovery on a real local MCP service and selected plugin grants. |
+
+The separate [startup check](../../web/tests/e2e/runner-real-runtime.spec.ts)
+saves, copies and executes a pipeline on PR and Daily. The [public browser check](../../web/tests/daily/public-journeys.spec.ts)
+verifies API key revocation on Daily. Count each Playwright title once, even when
+a pytest wrapper or a focused workflow runs it again.
 
 Run only on a disposable Linux checkout with development dependencies,
 Chromium and a built Web application. Use a fresh output directory for each
@@ -860,6 +868,16 @@ uv run --no-sync python -m tools.runners.log_scan \
 
 For targeted diagnosis, select a feature directly, for example
 `pytest 'tests/daily/test_browser_journeys.py::test_browser_roundtrip[bot]'`.
+For the PR subset use `--required-suite browser_pr` and verify its results with
+`uv run --no-sync python -m scripts.gates.check_browser_journeys "$out/results" --pr`.
+Keep model traffic on the loopback [mock_llm](../../tests/utils/mock_llm.py)
+fixture. Add the scenario in the feature's Python setup and use
+[browser_support](../../tests/daily/browser_support.py) to register its provider.
+Check a browser outcome and an independent record such as the next model input,
+an HTTP delivery or a fresh read after reload. Check extra requests as well as
+missing ones. For a new PR feature, update `PR_BROWSER_FEATURES` in
+[`required_suites.py`](../../tests/utils/required_suites.py) and its contract test.
+
 Keep the [case manifest](../../tests/daily/browser_cases.json) aligned with
 intentional test additions. A missing, duplicate, skipped or failing browser
 case fails its group. A successful browser report alone cannot satisfy a

@@ -102,13 +102,25 @@ class SuggestTests(unittest.TestCase):
         self.assertTrue(any('tests/unit_tests' in check for check in checks))
 
     def test_empty_and_docs_only_changes_do_not_imply_acceptance(self):
-        for paths in ([], ['docs/en/intro.mdx'], ['web/src/main.tsx']):
+        for paths in ([], ['docs/en/intro.mdx']):
             with self.subTest(paths=paths):
                 data = suggest(paths)
                 self.assertEqual(data['commands'], [])
                 self.assertTrue(data['notes'])
         with self.assertRaises(ValueError):
             suggest(['../other/test_external.py'])
+
+    def test_browser_changes_suggest_the_installed_pr_suite(self):
+        for path in ('web/src/main.tsx', 'tests/daily/browser_models.py', 'plugins/KnowledgeEngine/LangRAG/main.py'):
+            with self.subTest(path=path):
+                checks = [shlex.split(item['command']) for item in suggest([path])['commands']]
+                self.assertEqual(
+                    sum(
+                        c[-3:] == ['tests/daily/test_browser_journeys.py', '--required-suite', 'browser_pr']
+                        for c in checks
+                    ),
+                    1,
+                )
 
     def test_plugin_page_inputs_select_browser_checks(self):
         for path in ('examples/plugin-page-ui/index.html', 'sdk/src/langbot_plugin/assets/langbot-page-ui.css'):
