@@ -1,5 +1,6 @@
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, call
 
+import aiohttp
 import pytest
 from slack_sdk.errors import SlackApiError
 
@@ -11,15 +12,33 @@ from langbot_plugin.api.entities.builtin.platform import events, message
 
 
 @pytest.mark.asyncio
-async def test_slack_connect_file_stub_preserves_message_for_the_pipeline_and_eba(monkeypatch):
+@pytest.mark.parametrize(
+    'download_error',
+    [
+        pytest.param(None, id='lookup-denied'),
+        pytest.param(ValueError('Slack media download failed (HTTP 403)'), id='download-denied'),
+        pytest.param(aiohttp.ClientConnectionError(), id='download-disconnected'),
+        pytest.param(TimeoutError(), id='download-timeout'),
+    ],
+)
+async def test_slack_connect_file_stub_preserves_message_for_the_pipeline_and_eba(monkeypatch, download_error):
     adapter = make_adapter()
-    adapter.bot.client.files_info = AsyncMock(side_effect=SlackApiError('denied', {'error': 'access_denied'}))
+    resolved = 'https://files.slack.com/resolved'
+    ordinary = 'https://files.slack.com/ok'
+    responses = [(b'notes', 'text/plain')]
+    expected = [call(ordinary, adapter.bot.bot_token)]
+    if download_error is None:
+        adapter.bot.client.files_info = AsyncMock(side_effect=SlackApiError('denied', {'error': 'access_denied'}))
+    else:
+        adapter.bot.client.files_info = AsyncMock(return_value={'ok': True, 'file': {'url_private': resolved}})
+        responses.insert(0, download_error)
+        expected.insert(0, call(resolved, adapter.bot.bot_token))
     event = slack_event('channel', text='Please review these notes')
     event['event']['files'] = [
         {'id': 'F-STUB', 'mode': 'file_access', 'file_access': 'check_file_info'},
-        {'id': 'F-OK', 'name': 'ok.txt', 'url_private_download': 'https://files.slack.com/ok'},
+        {'id': 'F-OK', 'name': 'ok.txt', 'url_private_download': ordinary},
     ]
-    download = AsyncMock(return_value=(b'notes', 'text/plain'))
+    download = AsyncMock(side_effect=responses)
     monkeypatch.setattr('langbot.pkg.platform.adapters.slack.message_converter.download_media', download)
     pipeline = AsyncMock()
     eba = AsyncMock()
@@ -34,8 +53,9 @@ async def test_slack_connect_file_stub_preserves_message_for_the_pipeline_and_eb
             '\n[Slack Connect attachment unavailable]',
         ]
         assert [part.name for part in chain if isinstance(part, message.File)] == ['ok.txt']
+        assert chain.get_first(message.File).base64 == 'bm90ZXM='
     adapter.bot.client.files_info.assert_awaited_once_with(file='F-STUB')
-    download.assert_awaited_once_with('https://files.slack.com/ok', adapter.bot.bot_token)
+    assert download.await_args_list == expected
     legacy_chain = pipeline.await_args.args[0].message_chain
     legacy_chain.get_first(message.Plain).text = 'changed by listener'
     assert eba.await_args.args[0].message_chain.get_first(message.Plain).text == 'Please review these notes'
@@ -113,6 +133,17 @@ async def test_edited_message_does_not_dispatch_a_new_message_or_append_a_note()
     assert [part.text for part in edited.await_args.args[0].new_content if isinstance(part, message.Plain)] == [
         'corrected'
     ]
+
+
+@pytest.mark.asyncio
+async def test_ordinary_attachment_download_failure_still_propagates(monkeypatch):
+    adapter = make_adapter()
+    event = file_share('text')
+    event['event']['files'] = [{'id': 'F1', 'url_private': 'https://files.slack.com/ordinary'}]
+    download = AsyncMock(side_effect=ValueError('Slack media download failed (HTTP 403)'))
+    monkeypatch.setattr('langbot.pkg.platform.adapters.slack.message_converter.download_media', download)
+    with pytest.raises(ValueError, match='HTTP 403'):
+        await SlackMessageConverter.target2yiri(event, adapter.bot.bot_token, client=adapter.bot.client)
 
 
 @pytest.mark.asyncio

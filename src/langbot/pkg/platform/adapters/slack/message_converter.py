@@ -64,7 +64,8 @@ class SlackMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
         unavailable = False
         for file in raw.get('files', []):
             url = file.get('url_private_download') or file.get('url_private')
-            if not url and file.get('file_access') == 'check_file_info':
+            is_stub = not url and file.get('file_access') == 'check_file_info'
+            if is_stub:
                 # Slack Connect sends a reference; resolve it with this installation's bot client.
                 if client is not None and file.get('id'):
                     try:
@@ -79,7 +80,14 @@ class SlackMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
                     continue
             if not url:
                 raise ValueError('Slack attachment is missing its download URL')
-            data, mime = await download_media(url, bot_token)
+            try:
+                data, mime = await download_media(url, bot_token)
+            except (ValueError, aiohttp.ClientError, TimeoutError):
+                if not is_stub:
+                    raise
+                # A resolved Slack Connect URL can still deny the download.
+                unavailable = True
+                continue
             mime = file.get('mimetype') or mime
             encoded = await image.encode_base64(data)
             if mime.startswith('image/') and mime != 'image/svg+xml':
