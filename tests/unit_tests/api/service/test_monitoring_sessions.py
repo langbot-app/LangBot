@@ -1,5 +1,6 @@
 """Bot-scoped session regressions exercised against real SQL databases."""
 
+import contextlib
 import datetime as dt
 import contextvars
 import logging
@@ -258,6 +259,7 @@ async def service():
 
             return TenantUnitOfWork(engine, workspace, active_transaction=self.active_transaction)
 
+        tenant_scope = contextlib.nullcontext
         tenant_write_uow = tenant_uow
 
         def get_db_engine(self):

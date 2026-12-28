@@ -6,6 +6,7 @@ summary, and single-execution traces.
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 from types import SimpleNamespace
 
@@ -293,6 +294,7 @@ class FakePersistenceManager:
 
         return TenantUnitOfWork(self._engine, workspace_uuid)
 
+    tenant_scope = contextlib.nullcontext
     tenant_write_uow = tenant_uow
 
     async def execute_async(self, statement):

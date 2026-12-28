@@ -660,15 +660,15 @@ async def test_finalize_and_cancel_ack_replays_serialize(tmp_path, monkeypatch):
         await create_run(store, 'run')
         await store.request_cancel(run_id='run', status_reason='stop')
         pause = Pause()
-        lock_run = store._lock_run
+        lock_run = store._get_locked_run
 
-        async def after_first_ack_lock(*args):
-            locked = await lock_run(*args)
+        async def after_first_ack_lock(*args, **kwargs):
+            locked = await lock_run(*args, **kwargs)
             if asyncio.current_task() is first:
                 await pause.wait()
             return locked
 
-        monkeypatch.setattr(store, '_lock_run', after_first_ack_lock)
+        monkeypatch.setattr(store, '_get_locked_run', after_first_ack_lock)
         replay_entered, finalize_entered = asyncio.Event(), asyncio.Event()
 
         async def replay():

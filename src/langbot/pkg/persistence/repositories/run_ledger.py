@@ -8,7 +8,7 @@ import json
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ...entity.persistence.agent_run import AgentRun, AgentRunEvent
+from ...entity.persistence.agent_run import AgentRunEvent
 from .. import resource_urls
 from ..dialect import upsert_insert
 
@@ -61,13 +61,3 @@ async def insert_event_once(
     if previous is None:
         raise RuntimeError('Conflicting run event could not be read')
     return previous, False
-
-
-async def update_deadline(session: AsyncSession, run_id: str, deadline: datetime.datetime | None) -> None:
-    """Leave updated_at unchanged if this event did not move the deadline."""
-    runs = AgentRun.__table__
-    await session.execute(
-        runs.update()
-        .where(runs.c.run_id == run_id, runs.c.deadline_at.is_distinct_from(deadline))
-        .values(deadline_at=deadline)
-    )

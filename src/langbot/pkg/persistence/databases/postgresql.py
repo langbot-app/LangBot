@@ -160,12 +160,12 @@ class PostgreSQLDatabaseManager(database.BaseDatabaseManager):
             **({'connect_args': connect_args} if connect_args else {}),
         )
         if simple_ping:
-            self._ledger_checkout = contextvars.ContextVar('ledger_checkout', default=None)
+            self._oss_read_checkout = contextvars.ContextVar('oss_read_checkout', default=None)
             sqlalchemy.event.listen(self.engine.sync_engine, 'checkout', self._checkout_asyncpg)
         perf_events.install(self.engine)
 
     def _checkout_asyncpg(self, connection, record, proxy):
-        owner = self._ledger_checkout.get()
+        owner = self._oss_read_checkout.get()
         if owner is not None and owner is asyncio.current_task() and not connection.driver_connection.is_closed():
             # The OSS begin hook round-trips to set the transaction-local
             # Workspace before the read. It also detects a stale connection.
@@ -173,18 +173,18 @@ class PostgreSQLDatabaseManager(database.BaseDatabaseManager):
         _ping_asyncpg(connection, record, proxy)
 
     @asynccontextmanager
-    async def ledger_transaction(self):
+    async def oss_read_transaction(self):
         """Independent OSS read with a mandatory Workspace-setting begin hook."""
-        if self.max_overflow or not hasattr(self, '_ledger_checkout'):
+        if self.max_overflow or not hasattr(self, '_oss_read_checkout'):
             async with self.engine.begin() as conn:
                 yield conn
             return
 
-        token = self._ledger_checkout.set(asyncio.current_task())
+        token = self._oss_read_checkout.set(asyncio.current_task())
         try:
             conn = await self.engine.connect()
         finally:
-            self._ledger_checkout.reset(token)
+            self._oss_read_checkout.reset(token)
         try:
             async with conn.begin():
                 yield conn

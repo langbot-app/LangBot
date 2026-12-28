@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from functools import lru_cache
 import datetime
 import typing
 import uuid
@@ -12,7 +13,7 @@ import sqlalchemy
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 from ...persistence.datetime_utils import as_naive_utc
-from ...persistence.dialect import json_text, run_write_transaction, upsert_insert
+from ...persistence.dialect import json_text, resolve_dialect_name, run_write_transaction, upsert_insert
 
 from ...entity.persistence.event_log import EventLog
 from ...entity.persistence.agent_run import AgentRun
@@ -49,6 +50,28 @@ def _ledger_conversation_ids(conversation_id: str) -> list[str]:
     if member:
         return [conversation_id, f'group_{member[0]}']
     return [conversation_id]
+
+
+@lru_cache(maxsize=4)
+def _event_upsert(dialect: str, enrich: bool):
+    """Reuse the two write shapes per backend. Identity and content are execution parameters."""
+    table = EventLog.__table__
+    insert = upsert_insert(dialect, table)
+    incoming = insert.excluded
+    updates = {
+        field: sqlalchemy.func.coalesce(table.c[field], incoming[field])
+        for field in ('run_id', 'runner_id', 'conversation_id', 'thread_id', 'actor_id', 'actor_name')
+    }
+    if enrich:
+        updates.update(input_json=incoming.input_json, input_summary=incoming.input_summary)
+    return insert.on_conflict_do_update(
+        index_elements=[table.c.event_id],
+        set_=updates,
+        where=sqlalchemy.and_(
+            table.c.workspace_id.is_not_distinct_from(incoming.workspace_id),
+            table.c.bot_id.is_not_distinct_from(incoming.bot_id),
+        ),
+    )
 
 
 class EventLogStore:
@@ -162,37 +185,11 @@ class EventLogStore:
         return event_id
 
     async def _append_in_transaction(self, session, values, input_json):
-        result = await session.execute(
-            upsert_insert(self.engine, EventLog).values(**values).on_conflict_do_nothing(index_elements=['event_id'])
-        )
-        if result.rowcount:
-            return
-        existing = (
-            await session.execute(
-                sqlalchemy.select(EventLog).where(
-                    EventLog.event_id == values['event_id'],
-                )
-            )
-        ).scalar_one_or_none()
-        if existing is None or existing.workspace_id != values['workspace_id'] or existing.bot_id != values['bot_id']:
+        enrich = bool(input_json and ('contents' in input_json or 'attachments' in input_json))
+        statement = _event_upsert(resolve_dialect_name(self.engine), enrich)
+        result = await session.execute(statement, values)
+        if not result.rowcount:
             raise ValueError('An event ID cannot be reused across Workspaces or bots')
-        # Only fill missing identities; another subscriber cannot replace a claimed run.
-        updates = {
-            field: sqlalchemy.func.coalesce(getattr(EventLog, field), values[field])
-            for field in ('run_id', 'runner_id', 'conversation_id', 'thread_id', 'actor_id', 'actor_name')
-            if values[field] is not None
-        }
-        if input_json and ('contents' in input_json or 'attachments' in input_json):
-            updates.update(input_json=values['input_json'], input_summary=values['input_summary'])
-        if updates:
-            await session.execute(
-                sqlalchemy.update(EventLog)
-                .where(
-                    EventLog.event_id == values['event_id'],
-                    EventLog.workspace_id == values['workspace_id'],
-                )
-                .values(**updates)
-            )
 
     async def get_event(
         self,

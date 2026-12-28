@@ -148,7 +148,7 @@ async def test_ineligible_or_snapshot_reads_do_not_enter_group(reads):
     reads.can_group_workspace_reads.return_value = False
     assert await read_pending(reads, 'ws', lookup, 'a') is UNGROUPED
     reads.can_group_workspace_reads.return_value = True
-    assert await read_pending(reads, 'ws', lookup, 'a', ledger_engine=object()) is UNGROUPED
+    assert await read_pending(reads, 'ws', lookup, 'a', oss_engine=object()) is UNGROUPED
     reads.get_db_engine().sync_engine.get_execution_options.return_value = {'isolation_level': 'REPEATABLE READ'}
     assert await read_pending(reads, 'ws', lookup, 'b') is UNGROUPED
     reads.get_db_engine().sync_engine.get_execution_options.return_value = {}
@@ -167,9 +167,9 @@ async def test_ledger_only_retries_a_disconnected_scope_setup(reads, monkeypatch
         raise failure
         yield
 
-    monkeypatch.setattr(reads, '_ledger_read_transaction', disconnected, raising=False)
+    monkeypatch.setattr(reads, '_oss_read_transaction', disconnected, raising=False)
     first, second = [
-        asyncio.create_task(read_pending(reads, 'ws', lookup, 'same', ledger_engine=reads.get_db_engine()))
+        asyncio.create_task(read_pending(reads, 'ws', lookup, 'same', oss_engine=reads.get_db_engine()))
         for _ in range(2)
     ]
     reads.tasks.extend([first, second])

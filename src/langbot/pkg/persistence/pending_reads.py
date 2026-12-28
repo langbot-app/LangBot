@@ -18,7 +18,7 @@ def workspace_lookup(statement: Select, workspace_column, key_column) -> Select:
     )
 
 
-async def read_pending(manager, workspace_uuid: str, statement: Select, key: str, *, ledger_engine=None) -> Any:
+async def read_pending(manager, workspace_uuid: str, statement: Select, key: str, *, oss_engine=None) -> Any:
     """Read one row keyed by its first column, or ask the caller to use its usual path.
 
     Each reader must have its own permission to do the lookup. The statement
@@ -29,7 +29,7 @@ async def read_pending(manager, workspace_uuid: str, statement: Select, key: str
     if not workspace_uuid or not callable(eligible) or eligible(workspace_uuid) is not True:
         return UNGROUPED
     engine = manager.get_db_engine()
-    if ledger_engine is not None and ledger_engine is not engine:
+    if oss_engine is not None and oss_engine is not engine:
         return UNGROUPED
     sync = engine.sync_engine
     isolation = sync.get_execution_options().get(
@@ -40,7 +40,7 @@ async def read_pending(manager, workspace_uuid: str, statement: Select, key: str
         return UNGROUPED
 
     loop = asyncio.get_running_loop()
-    group = (loop, engine, workspace_uuid, statement, ledger_engine is not None)
+    group = (loop, engine, workspace_uuid, statement, oss_engine is not None)
     pending = manager._pending_workspace_reads
     readers = pending.get(group)
     if readers is not None:
@@ -55,12 +55,9 @@ async def read_pending(manager, workspace_uuid: str, statement: Select, key: str
     published = None
     keys = set()
     try:
-        # The host ledger uses the same OSS begin hook as its standalone
-        # session, plus an explicit Workspace predicate. All tenant lookups
-        # retain the scoped session and its statement validation.
-        transaction = (
-            manager._ledger_read_transaction() if ledger_engine is not None else manager.tenant_uow(workspace_uuid)
-        )
+        # Fixed Host reads require an explicit Workspace predicate. Tenant
+        # lookups retain the scoped session and its statement validation.
+        transaction = manager._oss_read_transaction() if oss_engine is not None else manager.tenant_uow(workspace_uuid)
         async with transaction as uow:
             # Seal before SELECT. A later cancellation or revocation check
             # must never join a query that could already have a snapshot.
@@ -72,7 +69,7 @@ async def read_pending(manager, workspace_uuid: str, statement: Select, key: str
         published = rows
         return rows.get(key)
     except Exception as exc:
-        if not keys and ledger_engine is not None and isinstance(exc, DBAPIError) and exc.connection_invalidated:
+        if not keys and oss_engine is not None and isinstance(exc, DBAPIError) and exc.connection_invalidated:
             # Lost during checkout or scope setup, before any business SQL.
             # Retry each independent read once through the normal pre-ping.
             return UNGROUPED

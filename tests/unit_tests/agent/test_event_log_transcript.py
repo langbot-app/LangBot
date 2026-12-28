@@ -97,7 +97,7 @@ class TestEventLogStore:
 
         assert event_id == 'evt_1'
         mock_session.commit.assert_not_awaited()
-        stored_event = mock_session.execute.call_args.args[0].compile().params
+        stored_event = mock_session.execute.call_args.args[1]
         assert stored_event['metadata_json'] is None
 
     @pytest.mark.asyncio
@@ -127,7 +127,7 @@ class TestEventLogStore:
         )
 
         assert event_id == 'evt_steering'
-        stored_event = mock_session.execute.call_args.args[0].compile().params
+        stored_event = mock_session.execute.call_args.args[1]
         assert '"status": "queued"' in stored_event['metadata_json']
         assert '"claimed_by_run_id": "run_1"' in stored_event['metadata_json']
 
@@ -262,6 +262,44 @@ class TestEventLogStoreRealSQLite:
         assert event['actor_type'] == 'user'
         assert event['actor_id'] == 'user_001'
         assert event['input_summary'] == stored_summary
+
+    @pytest.mark.asyncio
+    async def test_run_input_commits_once_and_rolls_back_only_the_attempt(self, db_engine):
+        from types import SimpleNamespace
+
+        import sqlalchemy as sa
+        from langbot.pkg.agent.runner.run_journal import AgentRunJournal
+        from langbot.pkg.entity.persistence.transcript import Transcript
+
+        store = EventLogStore(db_engine)
+        event = make_event_envelope()
+        await store.append_event(event.event_id, event.event_type, event.source, bot_id=event.bot_id)
+        journal = AgentRunJournal(SimpleNamespace(persistence_mgr=SimpleNamespace(get_db_engine=lambda: db_engine)))
+        commits = []
+
+        @sa.event.listens_for(db_engine.sync_engine, 'commit')
+        def committed(conn):
+            commits.append(True)
+
+        def reject(conn, cursor, sql, params, context, many):
+            if sql.startswith('INSERT INTO transcript '):
+                raise RuntimeError('rejected transcript')
+
+        sa.event.listen(db_engine.sync_engine, 'before_cursor_execute', reject)
+        try:
+            with pytest.raises(RuntimeError, match='rejected transcript'):
+                await journal.write_input(event, 'lost', 'runner')
+        finally:
+            sa.event.remove(db_engine.sync_engine, 'before_cursor_execute', reject)
+        assert not commits
+        assert (await store.get_event(event.event_id))['run_id'] is None
+        await journal.write_input(event, 'retry', 'runner')
+        assert len(commits) == 1
+        assert (await store.get_event(event.event_id))['run_id'] == 'retry'
+        async with db_engine.connect() as connection:
+            assert (await connection.execute(sa.select(Transcript.event_id, Transcript.content))).all() == [
+                (event.event_id, 'Hello')
+            ]
 
     @pytest.mark.asyncio
     async def test_page_events(self, db_engine):

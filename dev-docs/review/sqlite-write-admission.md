@@ -2,9 +2,23 @@
 
 The default for new configurations and omitted keys is `database.sqlite.experimental_write_queue: split`. Existing explicit values are honored. Restart Core after a change. All modes retain WAL, the 30-second SQLite busy timeout and the short Artifact publication transaction from #3075.
 
-Each SQLite engine owns its queues. In `split` mode, message status updates use one slot and Artifact publication, all other monitoring writes and RunLedgerStore writes share another. A short status update can start while a Ledger transaction is preparing or cleaning up. SQLite still serializes database writes. Each task acquires its slot before opening a session and releases it after the session exits.
+Each SQLite engine owns its queues. In `split` mode, message status updates, terminal Run events and Run finalization share one slot. Artifact publication, other monitoring writes and other Ledger writes share the main slot. Ending a Run does not have to wait for a backlog of unrelated message writes. The event commits before finalization so that lease recovery can still use it if the Host stops between writes. SQLite still serializes database writes. A single-connection SQLite StaticPool uses one slot to keep transactions isolated. Each task acquires its slot before opening a session and releases it after the session exits.
 
 Pure Ledger reads go straight to the pool. Nested Workspace calls join the owning transaction. An existing transaction outside admission cannot safely acquire a slot partway through. An independent write attempted by the same task while holding either slot fails explicitly. Other engines, other processes and direct SQL are outside the queues.
+
+## Ingress and input writes
+
+A platform event can arrive before its Run exists. Its initial audit record remains independently durable. A replay fills missing identities only within the original Workspace and bot. Routing preserves policy decisions and uses the stored identity and timestamp to project the session. A message locks its explicit and legacy event keys in sorted order together before changing summary ownership.
+
+The ordinary Runner input transaction (`ledger.input`) attaches the Run to the event and writes the user transcript when applicable. A transcript failure rolls back that attempt, including its claim on the event. Earlier ingress facts and the Run ledger survive. Steering still persists its event before publication, and writes the transcript only after publication succeeds. A successful pipeline writes status and public variables together, reuses the same snapshot on the first retry and omits optional variables on the last attempt to avoid leaving a message pending.
+
+File-backed aiosqlite transactions read, set and restore the busy timeout through the driver's public single-call API. These PRAGMAs appear in `db.sql` spans and driver traces. SQLAlchemy cursor listeners alone cannot count them. Restoration is registered before changing the timeout so cancellation cannot leave a shorter timeout on the next checkout.
+
+## Ordinary writes and execution checks
+
+Register the Host lease inside the Workspace boundary before acquiring the message writer. The lease uses a separate transaction. Retained media, the message and the summary still commit together. Event and summary statements bind request data at execution time. The shared event upsert templates contain only the backend and the choice of input fields.
+
+For the single local PostgreSQL Workspace, the transaction-local scope setup can serve as the connection probe for independent reads. The fixed execution projection uses the same pending-read machinery as the Run ledger. A group closes before SELECT. Each caller checks generation, placement, fencing and admission against the returned row. A transaction already in progress, a different scope or a stronger isolation level requires the scoped read path. Cloud reads keep their normal tenant transaction.
 
 ## Reproduce
 

@@ -8,7 +8,7 @@ from ...entity.persistence.workspace import Workspace, WorkspaceExecutionState
 
 _WORKSPACE_COLUMNS = Workspace.__table__.c
 _EXECUTION_COLUMNS = WorkspaceExecutionState.__table__.c
-_EXECUTION_PROJECTION = (
+EXECUTION_PROJECTION = (
     sqlalchemy.select(
         _WORKSPACE_COLUMNS.uuid,
         _WORKSPACE_COLUMNS.instance_uuid,
@@ -22,14 +22,14 @@ _EXECUTION_PROJECTION = (
         _EXECUTION_COLUMNS.source.label('execution_source'),
     )
     .outerjoin(WorkspaceExecutionState.__table__, _EXECUTION_COLUMNS.workspace_uuid == _WORKSPACE_COLUMNS.uuid)
-    .where(_WORKSPACE_COLUMNS.uuid == sqlalchemy.bindparam('workspace_uuid'))
+    .where(_WORKSPACE_COLUMNS.uuid == sqlalchemy.bindparam('read_workspace'))
 )
 
 
 async def read_execution_projection(
     executor: AsyncConnection | AsyncSession, workspace_uuid: str
 ) -> sqlalchemy.RowMapping | None:
-    result = await executor.execute(_EXECUTION_PROJECTION, {'workspace_uuid': workspace_uuid})
+    result = await executor.execute(EXECUTION_PROJECTION, {'read_workspace': workspace_uuid})
     return result.mappings().first()
 
 
@@ -42,10 +42,10 @@ async def read_execution_metadata(session: AsyncSession, workspace_uuid: str, st
     if session.new or session.dirty or session.deleted:
         raise RuntimeError('Execution metadata requires a clean session')
     item = statement.subquery()
-    query = _EXECUTION_PROJECTION.outerjoin(item, item.c.workspace_uuid == _WORKSPACE_COLUMNS.uuid).add_columns(
+    query = EXECUTION_PROJECTION.outerjoin(item, item.c.workspace_uuid == _WORKSPACE_COLUMNS.uuid).add_columns(
         *(column.label('item_' + column.key) for column in item.c)
     )
-    rows = (await session.execute(query, {'workspace_uuid': workspace_uuid})).mappings().all()
+    rows = (await session.execute(query, {'read_workspace': workspace_uuid})).mappings().all()
     return (rows[0] if rows else None), [
         {key: row['item_' + key] for key in item.c.keys()} for row in rows if row['item_workspace_uuid'] is not None
     ]

@@ -148,8 +148,8 @@ async def test_ack_waiting_on_external_requeue_checks_committed_attempt(pg_engin
     await retrying.finalize_run(run_id='requeue', status='cancelled')
     retry_locked, release = asyncio.Event(), asyncio.Event()
     ack_pid = asyncio.get_running_loop().create_future()
-    read_retry = retrying._get_run_row
-    lock_ack = acknowledging._lock_run
+    read_retry = retrying._get_locked_run
+    lock_ack = acknowledging._get_locked_run
 
     async def pause_retry(*args):
         row = await read_retry(*args)
@@ -161,8 +161,8 @@ async def test_ack_waiting_on_external_requeue_checks_committed_attempt(pg_engin
         ack_pid.set_result(await session.scalar(sa.text('SELECT pg_backend_pid()')))
         return await lock_ack(session, run_id)
 
-    monkeypatch.setattr(retrying, '_get_run_row', pause_retry)
-    monkeypatch.setattr(acknowledging, '_lock_run', begin_ack)
+    monkeypatch.setattr(retrying, '_get_locked_run', pause_retry)
+    monkeypatch.setattr(acknowledging, '_get_locked_run', begin_ack)
     retry = asyncio.create_task(retrying.retry_run(run_id='requeue'))
     try:
         await asyncio.wait_for(retry_locked.wait(), 5)

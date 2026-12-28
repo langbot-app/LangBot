@@ -338,29 +338,37 @@ async def pending_read(workspace_test_context):
     entering, allow_read = asyncio.Event(), asyncio.Event()
     finishing, allow_exit = asyncio.Event(), asyncio.Event()
 
-    class Manager:
+    class Manager(PersistenceManager):
         reads = 0
         exit_error = None
 
-        def can_group_workspace_reads(self, workspace_uuid):
-            return True
-
         @contextlib.asynccontextmanager
-        async def tenant_uow(self, workspace_uuid):
+        async def _oss_read_transaction(self):
             self.reads += 1
             first = self.reads == 1
             if first:
                 entering.set()
                 await allow_read.wait()
             async with sessions.begin() as session:
-                yield SimpleNamespace(session=session)
+                yield session
             if first:
                 finishing.set()
                 await allow_exit.wait()
                 if self.exit_error is not None:
                     raise self.exit_error
 
-    service.ap.persistence_mgr = manager = Manager()
+        @contextlib.asynccontextmanager
+        async def tenant_uow(self, workspace_uuid):
+            async with self._oss_read_transaction() as session:
+                yield SimpleNamespace(session=session)
+
+    service.ap.persistence_mgr = manager = Manager(service.ap)
+    engine = Mock()
+    engine.sync_engine.dialect.default_isolation_level = 'READ COMMITTED'
+    engine.sync_engine.get_execution_options.return_value = {}
+    manager.db = SimpleNamespace(name='postgresql', get_engine=lambda: engine)
+    manager._oss_scope_engine = engine
+    manager._oss_workspace_uuid = workspace.uuid
     tasks = []
 
     def read(generation=1):
@@ -385,15 +393,17 @@ async def pending_read(workspace_test_context):
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-        assert not service._pending_bindings
+        assert not manager._pending_workspace_reads
 
 
 async def test_binding_shares_only_before_the_select(pending_read):
     p = pending_read
     follower = p.read()
-    with pytest.raises(WorkspaceGenerationMismatchError):
-        await p.read(2)
-    assert p.manager.reads == 2
+    # A shared snapshot can serve different generations, but each caller
+    # must still validate its own generation after the transaction exits.
+    stale = p.read(2)
+    await asyncio.sleep(0)
+    assert p.manager.reads == 1
     p.allow_read.set()
     await asyncio.wait_for(p.finishing.wait(), 5)
     async with p.sessions.begin() as session:
@@ -401,10 +411,12 @@ async def test_binding_shares_only_before_the_select(pending_read):
         state.write_fenced = True
     with pytest.raises(WorkspaceExecutionUnavailableError):
         await p.read()
-    assert not follower.done()
+    assert not follower.done() and not stale.done()
     p.allow_exit.set()
     assert await follower == await p.leader
-    assert p.manager.reads == 3
+    with pytest.raises(WorkspaceGenerationMismatchError):
+        await stale
+    assert p.manager.reads == 2
 
 
 @pytest.mark.parametrize('cancel_leader', [False, True])

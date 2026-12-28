@@ -204,6 +204,7 @@ class PersistenceManager:
         self.mode = mode
         self._database_url_override = database_url
         self._oss_scope_engine: sqlalchemy_asyncio.AsyncEngine | None = None
+        self._oss_workspace_uuid: str | None = None
         self._pending_workspace_reads: dict[tuple, list] = {}
         self._active_transaction: contextvars.ContextVar[ActiveScopedTransaction | None] = contextvars.ContextVar(
             f'langbot_persistence_scope_{id(self)}',
@@ -377,6 +378,7 @@ class PersistenceManager:
 
         sqlalchemy.event.listen(engine.sync_engine, 'begin', set_oss_tenant_scope)
         self._oss_scope_engine = engine
+        self._oss_workspace_uuid = workspace_uuid
 
     async def _enable_sqlite_foreign_keys_after_migration(self) -> None:
         await self._database_manager().enable_foreign_keys_after_migration()
@@ -1838,9 +1840,9 @@ class PersistenceManager:
     def push_token_uow(self, token: str) -> TenantUnitOfWork:
         return self._scoped_uow(PersistenceScope.push_token(token))
 
-    def _ledger_read_transaction(self):
+    def _oss_read_transaction(self):
         engine = self.get_db_engine()
-        begin = getattr(self.db, 'ledger_transaction', None)
+        begin = getattr(self.db, 'oss_read_transaction', None)
         if self._oss_scope_engine is engine and callable(begin):
             return begin()
         return engine.begin()
@@ -1878,19 +1880,24 @@ class PersistenceManager:
     async def read_local_workspace_projection(
         self, workspace_uuid: str
     ) -> sqlalchemy.RowMapping | None | NotImplementedType:
-        """Use one fresh, fixed SELECT for independent file SQLite reads.
+        """Read only the fixed execution projection. Fall back to a scoped session on ineligible reads."""
+        from .repositories.workspace_execution import EXECUTION_PROJECTION, read_execution_projection
 
-        NotImplemented requires a scoped session. None is an authoritative miss.
-        No caller-supplied statement or execution options cross this boundary.
-        """
         engine = self._local_workspace_reader(workspace_uuid)
-        if engine is None:
+        if engine is not None:
+            async with engine.connect() as conn:
+                return await read_execution_projection(conn, workspace_uuid)
+
+        # Only the registered PostgreSQL singleton has an independent begin hook.
+        # Share the raw row during checkout, never a cached authorization decision.
+        if self._oss_scope_engine is None or workspace_uuid != self._oss_workspace_uuid:
             return NotImplemented
-
-        from .repositories.workspace_execution import read_execution_projection
-
-        async with engine.connect() as conn:
-            return await read_execution_projection(conn, workspace_uuid)
+        row = await read_pending(
+            self, workspace_uuid, EXECUTION_PROJECTION, workspace_uuid, oss_engine=self._oss_scope_engine
+        )
+        if row is UNGROUPED:
+            return NotImplemented
+        return row._mapping if row is not None else None
 
     def can_group_workspace_reads(self, workspace_uuid: str) -> bool:
         """Only independent OSS PostgreSQL reads can share a pending lookup."""

@@ -195,6 +195,37 @@ async def test_memory_sqlite_preserves_single_database(path):
         await engine.dispose()
 
 
+async def test_split_does_not_commit_another_writers_transaction_on_a_single_connection():
+    config = {'database': {'sqlite': {'path': ':memory:', 'experimental_write_queue': 'split'}}}
+    manager = SQLiteDatabaseManager(SimpleNamespace(instance_config=SimpleNamespace(data=config)))
+    await manager.initialize()
+    engine = manager.get_engine()
+    started, admitted = asyncio.Event(), asyncio.Event()
+
+    async def finish():
+        started.set()
+        async with write_slot(engine, 'ledger.finalize_run'):
+            admitted.set()
+            async with engine.begin() as conn:
+                await conn.exec_driver_sql('INSERT INTO probe VALUES (2)')
+
+    try:
+        async with engine.begin() as conn:
+            await conn.exec_driver_sql('CREATE TABLE probe (value INTEGER)')
+        async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
+            async with write_slot(engine), engine.connect() as conn:
+                await conn.exec_driver_sql('INSERT INTO probe VALUES (1)')
+                other = tasks.create_task(finish())
+                await started.wait()
+                if admitted.is_set():
+                    await other
+                await conn.rollback()
+        async with engine.connect() as conn:
+            assert (await conn.exec_driver_sql('SELECT value FROM probe')).scalars().all() == [2]
+    finally:
+        await engine.dispose()
+
+
 async def test_cancel_at_clean_sqlite_checkin_preserves_the_checkout(reset_engine, caplog):
     engine = reset_engine
     returned = []

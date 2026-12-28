@@ -975,6 +975,17 @@ class TestPostgreSQLTenantRuntime:
                 return ping(*args)
 
             monkeypatch.setattr(postgresql, '_ping_asyncpg', observe)
+            # Fixed binding reads use the singleton scope setup as the checkout probe.
+            before = writes
+            async with manager.tenant_scope(workspace_uuid):
+                binding = await service.get_execution_binding(workspace_uuid)
+            assert binding.workspace_uuid == workspace_uuid
+            assert writes == before + 1 and scopes[-1] == (workspace_uuid, None)
+            assert not probes and engine.pool.checkedout() == 0
+            assert await manager.read_local_workspace_projection(other) is NotImplemented
+            async with manager.tenant_uow(workspace_uuid):
+                assert await manager.read_local_workspace_projection(workspace_uuid) is NotImplemented
+            probes.clear()
             ledger = RunLedgerStore(manager.get_db_engine())
             returned_by = []
 
@@ -989,7 +1000,7 @@ class TestPostgreSQLTenantRuntime:
             assert not probes and engine.pool.checkedout() == 0
             assert returned_by == [asyncio.current_task()]
             with pytest.raises(asyncio.CancelledError):
-                async with manager._ledger_read_transaction():
+                async with manager._oss_read_transaction():
                     raise asyncio.CancelledError
             assert engine.pool.checkedout() == 0
             assert await ledger.get_run('absent') is None
