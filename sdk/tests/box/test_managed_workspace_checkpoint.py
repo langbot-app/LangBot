@@ -118,7 +118,7 @@ def project(cloud, tmp_path, monkeypatch):
 async def test_last_turn_releases_compute_and_restores_evicted_project(cloud, project):
     rt, pool, spec, ctx = project
     writer, empty = await rt.workspace_checkpoint(spec, ctx, (), identity=True)
-    assert not empty["exists"]
+    assert not empty["exists"] and not empty["atomic_checkout"]
     assert not pool.pool.exists()
     assert "managed_workspace_checkpoints" in (await rt.get_status(ctx))["features"]
     first = await rt.create_session(spec, ctx)
@@ -212,6 +212,8 @@ async def test_managed_capture_requires_exact_grant_and_platform_owner(project):
         await rt.workspace_checkpoint(
             spec, ctx.model_copy(update={"placement_generation": 2}), (), identity=True
         )
+    with pytest.raises(BoxValidationError, match="atomic checkout"):
+        await rt.workspace_checkpoint(spec, ctx, (), replace_digest="f" * 64)
     rt.init({"assistant_workspace_checkpoints": False})
     with pytest.raises(BoxValidationError, match="unavailable"):
         await rt.workspace_checkpoint(spec, ctx, (), identity=True)

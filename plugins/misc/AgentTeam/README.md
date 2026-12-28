@@ -25,7 +25,9 @@ Delegate tools as described below. For LongTermMemory, bind the same memory KB t
 
 In **New task** or **Task properties**, choose **Sandbox** before starting work. **This task only** lets the leader, workers, retries and Agent nodes in the task's workflow use the same temporary files and processes. Subtask cards start separately. To share across cards, choose the same project and **Shared in project** on each trusted card. A project name alone never joins a shared sandbox. The scope is fixed once work starts.
 
-Use the matching Host, SDK and Plugin Runtime and grant Agent Team `schedule.create` and `schedule.sandbox`. Enable the sandbox for LocalAgent and select only the necessary tools on each Agent. The board scope overrides the ordinary reuse template for these runs. A global-only plan cannot isolate tasks. Keep parallel outputs in distinct files, pass their paths to the next worker and save important results before idle cleanup.
+Choose **Separate for each Agent** on a top-level board card to give the leader and each worker their own temporary `/workspace`. The same Agent can reuse its files on that card while its Box is alive. Different Agents can safely use identical filenames. Pass the results themselves in handoffs because paths are local to each Agent. This setting does not change memory or board visibility. Workflows use task or project sharing.
+
+Use the matching Host, SDK and Plugin Runtime and grant Agent Team `schedule.create` and `schedule.sandbox`. Enable the sandbox for LocalAgent and select only the necessary tools on each Agent. The board scope overrides the ordinary reuse template for these runs. A global-only plan cannot isolate tasks. In a shared sandbox, keep parallel outputs in distinct files and pass their paths to the next worker. Save important results before idle cleanup.
 
 ## Use other plugins’ tools in team tasks
 

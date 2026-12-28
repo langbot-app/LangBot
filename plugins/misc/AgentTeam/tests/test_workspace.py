@@ -344,3 +344,69 @@ async def test_every_coordinated_step_uses_the_parent_card_sandbox():
     await c.call('sync')
     assert len(c.host.tasks) == 3
     assert {item['action_spec']['sandbox_scope'] for item in c.host.tasks.values()} == {'task:' + key}
+
+
+async def test_member_workspaces_follow_the_approved_agent_through_handoff_and_review():
+    c = Client()
+    key = await prepare_team(c)
+    team = (await c.call('board'))['teams'][0]
+    await c.call('team', **dict(team, collaboration='direct'))
+    await c.call('properties', id=key, sandbox_mode='member')
+    board = await c.call('coordinate', id=key, confirmed=True)
+    complete_job(c, board['cards'][0]['flow']['planner'], {'steps': [{'member': 'm1', 'task': 'Draft'}]})
+    flow = (await c.call('sync'))['cards'][0]['flow']
+    complete_job(c, flow['steps'][0], {'output': 'Draft', 'handoff': {'member': 'm2', 'task': 'Check'}})
+    flow = (await c.call('sync'))['cards'][0]['flow']
+    complete_job(c, flow['steps'][1], 'Checked')
+    flow = (await c.call('sync'))['cards'][0]['flow']
+    complete_job(c, flow['reviews'][0], {'decision': 'ready', 'summary': 'Ready'})
+    assert (await c.call('sync'))['cards'][0]['state'] == 'done'
+    specs = [item['action_spec'] for item in c.host.tasks.values()]
+    assert [item['agent_uuid'] for item in specs] == ['lead', 'writer', 'editor', 'lead']
+    assert all('Each Agent has its own temporary /workspace' in item['prompt_template'] for item in specs)
+    assert 'Draft' in specs[2]['prompt_template']
+    scopes = [item['sandbox_scope'] for item in specs]
+    assert scopes[0] == scopes[3] and len(set(scopes)) == 3
+    assert all(scope.startswith('member:') and len(scope) <= 128 for scope in scopes)
+    await c.call('properties', id=key, sandbox_mode='task', error=True)
+
+
+async def test_member_workspaces_survive_reload_and_reject_a_different_members_receipt():
+    c = Client()
+    key = await prepare_team(c)
+    team = (await c.call('board'))['teams'][0]
+    await c.call('properties', id=key, sandbox_mode='member')
+
+    async def dispatch(card_id, agent):
+        await c.call('dispatch', id=card_id, agent=agent, sandbox_scope='task:forged', sandbox_mode='project')
+        return list(c.host.tasks.values())[-1]['action_spec']
+
+    first = await dispatch(key, 'writer')
+    c.host.finish()
+    c = Client(c.host)
+    await c.call('sync')
+    await c.call('status', id=key, state='todo')
+    again = await dispatch(key, 'writer')
+    assert first['sandbox_scope'] == again['sandbox_scope'] != 'task:forged'
+    c.host.finish()
+    await c.call('sync')
+    await c.call('status', id=key, state='todo')
+    other = await dispatch(key, 'editor')
+    assert other['sandbox_scope'] != first['sandbox_scope']
+    other['sandbox_scope'] = first['sandbox_scope']
+    c.host.finish()
+    card = (await c.call('sync'))['cards'][0]
+    assert card['attempts'][-1]['reason'] == 'schedule_removed_or_changed'
+    board = await c.call('card', title='Two', brief='Next task', team=team['id'], sandbox_mode='member')
+    another = await dispatch(board['cards'][0]['id'], 'writer')
+    assert another['sandbox_scope'] != first['sandbox_scope']
+
+
+async def test_workflows_cannot_silently_share_a_member_workspace():
+    c, _, key = await flow_client()
+    await c.call('properties', id=key, sandbox_mode='member', error=True)
+    workflow = dict(workflow_id='wf', workflow_version='v1')
+    await c.call('card', title='W', brief='b', sandbox_mode='member', **workflow, error=True)
+    await c.call('properties', id=key, workflow_id='', sandbox_mode='member')
+    await c.call('properties', id=key, **workflow, error=True)
+    assert not c.host.tasks

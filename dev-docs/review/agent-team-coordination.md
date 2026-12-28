@@ -32,7 +32,11 @@ Internal plugin schedules are one-shot assignments. Team callbacks remain limite
 
 ## Temporary sandbox sharing
 
-The board uses the top-level card UUID for every coordinated step and retry. A standalone subtask has its own UUID. A member can explicitly select project sharing on a new top-level board card before dispatch. Only opted-in cards use a hash of the project label, and their project is fixed once work starts. Chat-created tasks cannot select a project scope. Schedule receipts must match the original scope. Files in the live sandbox are separate from the board's stored results.
+By default the board uses the top-level card UUID for every coordinated step and retry, including older cards without a mode. A standalone subtask has its own UUID. A member can explicitly select project sharing on a new top-level board card before dispatch. Only opted-in cards use a hash of the project label, and their project is fixed once work starts. Chat-created tasks cannot select a project scope. Schedule receipts must match the original scope. Files in the live sandbox are separate from the board's stored results.
+
+In `member` mode the board derives a scheduling label from the card UUID and the actual assigned Agent ID. The leader, workers and reassigned steps use their own Box sessions, each with a separate `/workspace`. A retry by the same Agent can reuse that session while it remains available. The board passes textual results across handoffs. It never copies working files, publishes them as Artifacts or changes memory grants. This option applies to top-level board cards with Agent assignments. A workflow has one inherited scope and cannot use this mode. The installer needs a backend that honors scheduled scopes. Global-only deployments reject scoped acquisition. Files can disappear when the session is reclaimed.
+
+The installed [project memory test](../../tests/manual/agent_team_memory.py) also dispatches a writer, a peer and the writer again on one card. Each opens the same absolute path in an offline Docker Box. The test compares returned file digests and session identities with the task and project sharing controls.
 
 The Host enforces the [scheduled sandbox contract](../architecture/scheduled-conversations.md#isolated-sandbox-scope) for direct assignments and Agent nodes of isolated workflows. The required capability is `schedule.sandbox`. Confirm it after upgrading the coordinated SDK and plugin. Revoke it to prevent the next scoped invocation.
 

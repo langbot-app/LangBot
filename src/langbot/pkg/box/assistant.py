@@ -302,6 +302,20 @@ class AssistantSandbox:
         async with self._lock(context):
             return await self._transfer_checkpoint(context, restore=restore)
 
+    async def versions(self, context, request):
+        from .checkpoints import WorkspaceCheckpoints
+
+        if not self._checkpoints_enabled():
+            raise BoxValidationError('Assistant workspace checkpoints are disabled')
+        async with self._lock(context):
+            state = await self.state(context)
+            if state['state'] not in ('ready', 'off') or (
+                state.get('ephemeral') and not state.get('managed_workspace_checkpoints')
+            ):
+                raise BoxValidationError('Checkpoint storage is unavailable on this Runtime')
+            execution, spec, transfer = await self._checkpoint_target(context)
+            return await WorkspaceCheckpoints(self.ap).history.run(execution, spec, transfer, request)
+
     async def _checkpoint_target(self, context):
         execution, spec = await self._spec(context)
         storage = self._storage()
@@ -523,6 +537,8 @@ class AssistantSandbox:
 
         store = WorkspaceCheckpoints(self.ap)
         raw, head = await store.current(execution)
+        if head.get('checkout'):
+            raise BoxValidationError('Finish the pending file checkout before opening this workspace')
         if managed and not head.get('pending_files') and 'activity' not in head and not head.get('entries'):
             # A reset while captures were disabled has no Runtime writer to resume.
             # Retain the raw compare-and-swap fence, but do not restore a tombstone.

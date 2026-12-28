@@ -831,6 +831,7 @@ class BoxCheckpointRequest(pydantic.BaseModel):
     restore: bool
     identity: bool = False
     verify: bool = False
+    replace_digest: str | None = pydantic.Field(default=None, pattern=r"^[0-9a-f]{64}$")
     attempt: str = pydantic.Field(default="", pattern=r"^(?:[0-9a-f]{32})?$")
     first: bool = True
     last: bool = True

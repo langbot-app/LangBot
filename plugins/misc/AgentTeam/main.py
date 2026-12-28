@@ -182,14 +182,22 @@ def enqueue(card, **payload):
     card['state'] = 'queued'
 
 
-def sandbox_mode(body, label):
+def sandbox_mode(body, label, workflow=None):
     mode = body.get('sandbox_mode', 'task')
-    if mode not in ('task', 'project') or (mode == 'project' and not label):
+    if mode not in ('task', 'project', 'member'):
+        raise ValueError('Choose a sandbox scope.')
+    if mode == 'member' and workflow:
+        raise ValueError('A workflow uses one sandbox. Choose task or project sharing.')
+    if mode == 'project' and not label:
         raise ValueError('Choose a project before sharing its sandbox.')
     return mode
 
 
-def sandbox_scope(card):
+def sandbox_scope(card, member):
+    # Use the approved Agent ID, never a display name, roster position or caller-supplied path.
+    if card.get('sandbox_mode') == 'member':
+        identity = f'{card["id"]}\0{member["id"]}'
+        return 'member:' + sha256(identity.encode()).hexdigest()
     if card.get('sandbox_mode') == 'project':
         return 'project:' + sha256(card['project'].encode()).hexdigest()
     return 'task:' + card['id']
@@ -233,7 +241,7 @@ def add_card(board, body, team):
             'parent': parent_key,
             'owner': owner,
             'project': label,
-            'sandbox_mode': 'task' if parent_key else sandbox_mode(body, label),
+            'sandbox_mode': 'task' if parent_key else sandbox_mode(body, label, body.get('_workflow')),
             'memory_mode': 'task' if parent_key else memory_mode(body, label),
             'state': 'todo',
             'attempts': [],
@@ -367,7 +375,7 @@ class AgentTeam(BasePlugin):
         label = card['project']
         if not card.get('parent') and 'project' in body:
             label = text(body, 'project', 60, optional=True)
-        mode = sandbox_mode(body if 'sandbox_mode' in body else card, label)
+        mode = sandbox_mode(body if 'sandbox_mode' in body else card, label, card.get('workflow'))
         memory = memory_mode(body if 'memory_mode' in body else card, label)
         if memory != card.get('memory_mode', 'task') and (card.get('parent') or card.get('origin')):
             raise ValueError('Only top-level board tasks can opt into project memory.')
@@ -377,7 +385,7 @@ class AgentTeam(BasePlugin):
             raise ValueError('The memory scope cannot change after execution starts.')
         card['memory_mode'] = memory
         if mode != card.get('sandbox_mode', 'task') and (card.get('parent') or card.get('origin')):
-            raise ValueError('Only top-level board tasks can opt into a shared project sandbox.')
+            raise ValueError('Only top-level board tasks can change the sandbox scope.')
         if (mode != card.get('sandbox_mode', 'task') or (mode == 'project' and label != card['project'])) and (
             card['attempts'] or card.get('flow') or card.get('history')
         ):
@@ -519,8 +527,7 @@ class AgentTeam(BasePlugin):
                 goal = (task or card)['title']
                 step = card['title'] if task and card['key'].isdigit() else ''
                 action['retrieval_query'] = '\n'.join(filter(None, (goal, step)))[:4096]
-        # Every step, retry and review of this card reuses its original scope.
-        attempt['sandbox_scope'] = action['sandbox_scope'] = sandbox_scope(task or card)
+        attempt['sandbox_scope'] = action['sandbox_scope'] = sandbox_scope(task or card, member)
         if source == 'tool':
             attempt['source'] = 'tool'
         card['attempts'].append(attempt)

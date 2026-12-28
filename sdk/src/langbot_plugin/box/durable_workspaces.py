@@ -192,6 +192,7 @@ class DurableWorkspaceManager:
         last=True,
         abort=False,
         verify=False,
+        replace_digest=None,
     ):
         """Transfer a sleeping private workspace through the bounded checkpoint codec."""
         if not self._runtime._storage.supports_checkpoints:
@@ -210,6 +211,10 @@ class DurableWorkspaceManager:
             )
         context = ActionContext.model_validate(context).without_installation()
         managed = self._runtime.admission_required
+        if managed and replace_digest is not None:
+            raise BoxValidationError(
+                "Managed workspaces do not support atomic checkout"
+            )
         async with self._checkpoint_owner(spec, context) as (spec, active):
             if active and not (identity or abort):
                 raise BoxValidationError(
@@ -256,6 +261,8 @@ class DurableWorkspaceManager:
                     return writer, dict(
                         limit=limit,
                         verify_existing=True,
+                        atomic_checkout=not managed
+                        and snapshots.atomic_checkout_available(),
                         awake=awake,
                         exists=path is not None and path.is_dir(),
                         activity=activity,
@@ -291,6 +298,7 @@ class DurableWorkspaceManager:
                     attempt,
                     first,
                     last,
+                    replace_digest=replace_digest,
                     owner_uid=managed_files.WORKSPACE_UID
                     if managed and os.geteuid() == 0
                     else None,

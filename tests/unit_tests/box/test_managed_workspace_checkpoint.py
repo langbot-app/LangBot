@@ -16,6 +16,7 @@ from langbot_plugin.box.opensandbox_managed import connection_id
 from langbot_plugin.runtime.security import PLUGIN_FILE_STORAGE_DIR_ENV
 
 from langbot.pkg.api.context import PrincipalContext, PrincipalType, RequestContext, WorkspaceContext
+from langbot.pkg.api.application.assistant_operations import SandboxVersions
 from langbot.pkg.box.checkpoints import WorkspaceCheckpoints
 from langbot.pkg.box.service import BoxService
 from langbot.pkg.cloud.entitlements import EntitlementResolver
@@ -133,6 +134,10 @@ async def test_managed_turn_preserves_project_across_file_pool_eviction(managed_
     assert (await client.get_status(action))['capacity']['used'] == 0
     _, head = await store.current(context)
     assert head['entries'][0]['sha256'] == hashlib.sha256(b'project bytes').hexdigest()
+    view = await assistant.versions(context, SandboxVersions(action='list'))
+    assert not view['atomic_checkout']
+    with pytest.raises(BoxValidationError, match='Managed OpenSandbox'):
+        await assistant.versions(context, SandboxVersions(action='load', expected_revision=view['revision'], roots=[]))
     # Simulate losing just the Runtime cache, not a user-initiated project reset.
     await client.managed_assistant_files(action, reset=True)
     assert not first.exists()
@@ -178,6 +183,11 @@ async def test_failed_capture_never_replays_stale_files_after_eviction(managed_p
     assert (await assistant.describe(context))['checkpoint_status'] == 'unsaved'
     _, pending = await store.current(context)
     assert pending['pending_files'] and ('revision' in pending) is existing
+    if existing:
+        assert (await assistant.versions(context, SandboxVersions(action='list')))['unsaved_changes']
+    else:
+        with pytest.raises(BoxValidationError, match='Save a checkpoint'):
+            await assistant.versions(context, SandboxVersions(action='list'))
     assert (directory / 'file').read_bytes() == b'newer'
     action = service.action_context(context)
     await service.client.managed_assistant_files(action, reset=True)

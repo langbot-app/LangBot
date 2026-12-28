@@ -567,6 +567,7 @@ def suggest(paths):
         'tests/unit_tests/box/test_workspace_checkpoints.py',
         'tests/unit_tests/box/test_managed_workspace_checkpoint.py',
         'sdk/tests/box/test_managed_workspace_checkpoint.py',
+        'sdk/tests/box/test_workspace_checkout.py',
     ):
         notes.append(
             'For checkpoint tests on Linux, prepare Core with uv sync --dev --frozen --extra opensandbox '
@@ -574,14 +575,15 @@ def suggest(paths):
             'and LANGBOT_TEST_WORKSPACE_CHECKPOINT=1. Managed pool fixtures use local test directories.'
         )
         pytest(
-            'Verify checkpoint handoff and managed assistant file pool recovery.',
+            'Verify administrator file checkout, branch retention, sparse handoff and managed pool recovery.',
             'tests/unit_tests/box/test_workspace_checkpoints.py',
             'tests/unit_tests/box/test_managed_workspace_checkpoint.py',
         )
         commands.append(
             {
-                'command': 'cd sdk && uv run --no-sync pytest -q -rs tests/box/test_managed_workspace_checkpoint.py',
-                'reason': 'Exercise the managed file pool with SDK development dependencies.',
+                'command': 'cd sdk && uv run --no-sync pytest -q -rs tests/box/test_managed_workspace_checkpoint.py '
+                'tests/box/test_workspace_checkout.py',
+                'reason': 'Exercise managed pools and guarded local checkout with SDK development dependencies.',
             }
         )
     if touches(

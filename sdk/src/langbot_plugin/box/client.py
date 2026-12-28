@@ -826,6 +826,7 @@ class ActionRPCBoxClient(BoxRuntimeClient):
         last=True,
         abort=False,
         verify=False,
+        replace_digest=None,
     ):
         file_key = "ft1_" + uuid.uuid4().hex + uuid.uuid4().hex
         restore = archive is not None
@@ -856,6 +857,11 @@ class ActionRPCBoxClient(BoxRuntimeClient):
                     "known": list(known),
                     "restore": restore,
                     **({"verify": True} if verify else {}),
+                    **(
+                        {"replace_digest": replace_digest}
+                        if replace_digest is not None
+                        else {}
+                    ),
                     "attempt": attempt,
                     "first": first,
                     "last": last,

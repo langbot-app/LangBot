@@ -35,7 +35,7 @@ class ProbeRunner(Runner):
             profile='Speaker Profile' in rendered or 'Session Memory' in rendered,
         )
         try:
-            if mode in ('write', 'read'):
+            if mode in ('write', 'read', 'files'):
                 status = await ctx.api.get_box_status()
                 assert status.available and status.required_reuse_key, status
                 box = await ctx.api.acquire_box(status.required_reuse_key)
@@ -48,6 +48,8 @@ class ProbeRunner(Runner):
                     if mode == 'write'
                     else f'if test -e {file}; then cat {file}; else echo ABSENT; fi'
                 )
+                if mode == 'files':
+                    cmd = f'if ! test -e {file}; then echo {nonce} > {file}; fi && cat {file}'
                 check = await ctx.api.call_tool('exec', {'command': cmd})
                 if isinstance(check, str):
                     check = json.loads(check)
@@ -76,7 +78,7 @@ class ProbeRunner(Runner):
                     await ctx.api.call_tool(read_tool, {'query': 'checkpoint'})
                 except Exception as exc:
                     result['denial'] = type(exc).__name__
-            else:
+            elif mode != 'files':
                 reply = await ctx.api.call_tool(read_tool, {'query': 'checkpoint'})
                 if reply in ('No relevant memories found.', 'No relevant PowerContext memories found.'):
                     result['hits'] = []

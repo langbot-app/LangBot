@@ -42,6 +42,7 @@ You can customize any variable through plugins.
 ### Choose tools for an independent Agent
 Edit the Agent in Processors. With the default tool settings, each run picks up available tools that the Runner has permission to use, including tools from newly enabled plugins. In automatic mode, deselect a tool to exclude it while continuing to pick up new tools.
 To use a fixed list, switch to manual selection and select the tools you need. Leave the manual list empty to disable these tools. Existing manual selections are preserved. Platform actions have separate grants. Schedules and Agent Team assignments require explicit selections even when automatic mode is available for interactive runs.
+On a top-level Agent Team board task, choose **Sandbox → Separate for each Agent** before dispatch to give each Agent its own temporary `/workspace` on that card. The leader and workers can use the same filenames without overwriting one another. Pass the results in the handoff because teammates cannot open your local paths. Use the default **This task only** for a shared directory or for a workflow.
 Agent debugging and run logs show each tool call separately. You can inspect its arguments, result and errors even when the model reuses a call ID in a later turn.
 
 ### Set instructions for an Agent

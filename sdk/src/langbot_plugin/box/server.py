@@ -1038,6 +1038,7 @@ class BoxServerHandler(Handler):
                         first=request.first,
                         last=request.last,
                         verify=request.verify,
+                        replace_digest=request.replace_digest,
                     )
                 finally:
                     await self.delete_local_file(
