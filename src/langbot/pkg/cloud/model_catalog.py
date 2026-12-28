@@ -181,6 +181,10 @@ class CloudModelCatalogSyncService:
         # restart only rewrites Workspaces whose catalog or billing changed.
         # The hourly full pass in ``run`` still reconciles every Workspace.
         await self.sync_once(reload_runtime=False, trust_persisted_markers=True)
+        # Directory refresh already runs while the application is being built,
+        # before it can reach this service. Workspaces it added after the
+        # startup listing are picked up by one incremental pass in ``run``.
+        self.request_sync()
 
     def _full_sync_due(self) -> bool:
         return (
@@ -234,19 +238,21 @@ class CloudModelCatalogSyncService:
         reload_error: Exception | None = None
         workspace_uuids: list[str] = []
         # Bindings validated by this pass. Validation opens a tenant transaction
-        # per Workspace, so an incremental pass only does it where it writes.
+        # per Workspace, so it happens right before a Workspace is written:
+        # validating all of them up front would hold back new Workspaces.
         bindings: dict[str, Any] = {}
         requested_during_pass = False
         try:
-            if incremental:
-                # Listed before the fetch, so the snapshot covers every entry.
-                workspace_uuids = await self.ap.workspace_service.list_active_execution_workspace_uuids()
-                snapshot = await self._fetch_snapshot()
-            else:
+            if trust_persisted_markers:
+                # Boot shares one validated listing across all managers.
                 snapshot = await self._fetch_snapshot()
                 active_bindings = await self.ap.workspace_service.list_active_execution_bindings()
                 bindings = {binding.workspace_uuid: binding for binding in active_bindings}
                 workspace_uuids = list(bindings)
+            else:
+                # Listed before the fetch, so the snapshot covers every entry.
+                workspace_uuids = await self.ap.workspace_service.list_active_execution_workspace_uuids()
+                snapshot = await self._fetch_snapshot()
             self._runtime_reload_pending.intersection_update(workspace_uuids)
             billing_by_workspace = {item.workspace_uuid: item for item in snapshot.workspaces}
             missing = [
