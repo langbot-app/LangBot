@@ -355,6 +355,21 @@ async def test_a_page_is_decoded_with_the_charset_it_declares(monkeypatch, heade
         await runner.cleanup()
 
 
+async def test_a_header_naming_an_unknown_charset_makes_the_page_unreadable(monkeypatch):
+    from aiohttp import web
+
+    async def handler(request):
+        return web.Response(body='<main>中文</main>'.encode(), headers={'Content-Type': 'text/html; charset=no-such'})
+
+    runner, base = await serve(monkeypatch, handler)
+    try:
+        with pytest.raises(WebPageError) as failed:
+            await web_page.read_page(base + '/')
+        assert failed.value.code == 'web_page_unreachable'
+    finally:
+        await runner.cleanup()
+
+
 async def test_a_charset_named_in_plain_text_does_not_change_how_it_is_decoded(monkeypatch):
     from aiohttp import web
 
