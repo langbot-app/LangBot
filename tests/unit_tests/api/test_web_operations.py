@@ -322,6 +322,32 @@ async def test_a_link_that_cannot_be_parsed_does_not_fail_the_page(monkeypatch):
         await runner.cleanup()
 
 
+def test_a_form_around_the_whole_page_is_not_dropped_with_it():
+    title, text, links = web_page._extract(
+        """<html><head><title>Notices</title></head><body>
+        <form method="post" action="./Notice.aspx" id="aspnetForm">
+          <input type="hidden" name="__VIEWSTATE" value="/wEPDwUKMTY=">
+          <div class="menu"><nav><a href="/">Home</a></nav></div>
+          <h1>Road closed</h1><p>The bridge is closed until <a href="/map">Friday</a>.</p>
+          <select><option>Choose a district</option></select>
+        </form></body></html>""",
+        'https://city.example/Notice.aspx',
+    )
+
+    assert (title, text) == ('Notices', 'Road closed\nThe bridge is closed until\nFriday\n.')
+    assert links == (('Friday', 'https://city.example/map'),)
+
+
+def test_a_form_inside_the_page_is_still_dropped():
+    _, text, links = web_page._extract(
+        """<body><form action="/search"><label>Search this site</label><a href="/advanced">Advanced</a></form>
+        <h1>Road closed</h1><form action="/subscribe"><h3>Newsletter</h3><button>Subscribe</button></form></body>""",
+        'https://city.example/',
+    )
+
+    assert (text, links) == ('Road closed', ())
+
+
 def conversation(*, user='', search=None, fetched=None):
     messages = [{'role': 'user', 'content': user}]
     for name, result in (('web_search', search), ('web_fetch', fetched)):

@@ -19,6 +19,7 @@ TIMEOUT = 20
 MAX_LINKS = 60
 _TEXT = ('text/', 'application/json', 'application/xml', 'application/xhtml', 'application/javascript', '+json', '+xml')
 _DROPPED = ('script', 'style', 'noscript', 'template', 'svg', 'iframe', 'form', 'nav', 'footer', 'header', 'aside')
+_PAGE_PARTS = ('main', 'article', 'nav', 'header', 'footer', 'h1')
 
 
 class WebPageError(Exception):
@@ -58,6 +59,12 @@ def _extract(html: str, base: str) -> tuple[str, str, tuple[tuple[str, str], ...
 
     soup = BeautifulSoup(html, 'html.parser')
     title = soup.title.get_text(' ', strip=True)[:300] if soup.title else ''
+    for form in soup('form'):
+        # ASP.NET Web Forms and similar systems put the whole page into one form.
+        if form.find(_PAGE_PARTS):
+            for choice in form('select'):
+                choice.decompose()
+            form.unwrap()
     for element in soup(_DROPPED):
         element.decompose()
     body = soup.find('main') or soup.find('article') or soup.body or soup
