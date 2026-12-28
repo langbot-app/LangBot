@@ -12,7 +12,7 @@ import time
 import uuid
 
 from .errors import BoxAdmissionError, BoxSessionConflictError, BoxValidationError
-from .workspace_checkpoint import discard_stage
+from .workspace_checkpoint import discard_stage, remove_private_tree
 
 
 QUOTA_MB = 4096
@@ -74,10 +74,7 @@ class ManagedFiles:
             path = self._slot(row["slot"]) / row["directory"]
             try:
                 discard_stage(path, None)
-                shutil.rmtree(path)
-            except FileNotFoundError:
-                if path.exists():
-                    continue
+                remove_private_tree(path)
             except OSError:
                 continue
             removed.append(row["slot"])

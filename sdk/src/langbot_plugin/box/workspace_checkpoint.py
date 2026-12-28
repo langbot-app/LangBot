@@ -291,22 +291,31 @@ def verify_tree(root, entries, limit, quota, max_entries):
         discard_stage(root, None)
 
 
+def remove_private_tree(tree: Path):
+    """Delete an exclusively held, stopped tree, including read-only directories."""
+    try:
+        info = tree.lstat()
+    except FileNotFoundError:
+        return
+    if not stat.S_ISDIR(info.st_mode):
+        raise NotADirectoryError(tree)
+    # Unlink needs write access on the parent. Never chmod a file or link target.
+    tree.chmod(0o700)
+    for parent, directories, _ in os.walk(tree, followlinks=False):
+        for name in directories:
+            child = Path(parent, name)
+            if stat.S_ISDIR(child.lstat().st_mode):
+                child.chmod(0o700)
+    shutil.rmtree(tree)
+
+
 def discard_stage(root, attempt):
     stage = root.with_suffix(".checkpoint-staging")
     marker = stage / "attempt"
-    if stage.is_dir() and (
-        attempt is None or (marker.is_file() and marker.read_text() == attempt)
+    if attempt is None or (
+        not stage.is_symlink() and marker.is_file() and marker.read_text() == attempt
     ):
-        # A failed publish can leave read-only directories in the private tree.
-        tree = stage / "workspace"
-        if os.path.lexists(tree) and stat.S_ISDIR(tree.lstat().st_mode):
-            tree.chmod(0o700)
-            for parent, directories, _ in os.walk(tree, followlinks=False):
-                for name in directories:
-                    child = Path(parent, name)
-                    if stat.S_ISDIR(child.lstat().st_mode):
-                        child.chmod(0o700)
-        shutil.rmtree(stage)
+        remove_private_tree(stage)
 
 
 def _staged_file(path, size):
