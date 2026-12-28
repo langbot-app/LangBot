@@ -7,6 +7,8 @@ Official LangBot parser plugin that extracts structured text from files for Know
 | Format | MIME Type | Parser |
 |--------|-----------|--------|
 | PDF | `application/pdf` | PyMuPDF-based layout-aware extraction with tables, page markers, and optional vision enhancement |
+| XLSX | `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` | openpyxl extraction with one Markdown table per worksheet |
+| CSV | `text/csv` | Standard-library CSV reader with delimiter detection and Markdown table output |
 | DOCX | `application/vnd.openxmlformats-officedocument.wordprocessingml.document` | python-docx extraction with paragraph/table parsing and optional embedded-image recognition |
 | Markdown | `text/markdown` | Convert to HTML, then structured extraction (headings, lists, code blocks, tables) |
 | HTML | `text/html` | BeautifulSoup extraction (auto-removes script/style) |
@@ -44,7 +46,8 @@ Official LangBot parser plugin that extracts structured text from files for Know
 - **Cross-Format Image Recognition** - Embedded PDF/DOCX images and direct image uploads can be turned into inline recognition text for downstream retrieval
 - **Header/Footer Filtering** - Repeated page headers and footers are detected and removed from PDF output
 - **Section Structure Recognition** - Detects Markdown-style headings (`# ~ ######`) and splits output into leveled sections
-- **Table to Markdown** - Tables in PDF/HTML/Markdown are converted to Markdown table format
+- **Spreadsheet Extraction** - CSV files and XLSX worksheets are converted to Markdown tables with row, column, and worksheet metadata
+- **Table to Markdown** - Tables in PDF/HTML/Markdown/spreadsheets are converted to Markdown table format
 - **Async Parsing** - File parsing runs in a thread pool to avoid blocking the event loop
 - **Auto Encoding Detection** - Uses chardet for encoding detection, supports GBK, UTF-8, etc.
 - **Format Fallback** - Unsupported formats are automatically tried as plain text
