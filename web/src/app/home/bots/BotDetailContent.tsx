@@ -1,7 +1,7 @@
 import { useUnsavedChanges } from '@/app/home/components/assistant/unsaved-changes';
 import EntityLoadState from '@/components/EntityLoadState';
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useBlocker, useNavigate, useSearchParams } from 'react-router-dom';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
@@ -120,6 +120,15 @@ export default function BotDetailContent({ id }: { id: string }) {
   // Track whether the form has unsaved changes
   const [formDirty, setFormDirty] = useState(false);
   useUnsavedChanges(formDirty);
+  const botCreated = useRef(false);
+  const leave = useBlocker(
+    ({ currentLocation, nextLocation }) =>
+      isCreateMode &&
+      formDirty &&
+      !botCreated.current &&
+      (currentLocation.pathname !== nextLocation.pathname ||
+        new URLSearchParams(nextLocation.search).get('id') !== id),
+  );
 
   // Enable state managed here so the header switch works
   const [botEnabled, setBotEnabled] = useState(true);
@@ -181,6 +190,7 @@ export default function BotDetailContent({ id }: { id: string }) {
   }
 
   function handleNewBotCreated(newBotId: string) {
+    botCreated.current = true;
     refreshBots();
     navigate(`/home/bots?id=${encodeURIComponent(newBotId)}`);
   }
@@ -236,12 +246,36 @@ export default function BotDetailContent({ id }: { id: string }) {
                 initBotId={undefined}
                 onFormSubmit={handleFormSubmit}
                 onNewBotCreated={handleNewBotCreated}
+                onDirtyChange={setFormDirty}
                 guideEnabled={canManage}
                 onAdapterLabelChange={setAdapterLabel}
               />
             </fieldset>
           </div>
         </div>
+        {leave.state === 'blocked' && (
+          <Dialog
+            open
+            onOpenChange={(open) => {
+              if (!open) leave.reset();
+            }}
+          >
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>{t('bots.discardDraft')}</DialogTitle>
+                <DialogDescription>{t('bots.leaveWarning')}</DialogDescription>
+              </DialogHeader>
+              <DialogFooter>
+                <Button variant="outline" onClick={leave.reset}>
+                  {t('common.cancel')}
+                </Button>
+                <Button variant="destructive" onClick={leave.proceed}>
+                  {t('bots.discardDraft')}
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+        )}
       </div>
     );
   }

@@ -2236,6 +2236,8 @@ const zhHans = {
     getBotListError: '获取机器人列表失败：',
     botName: '机器人名称',
     botDescription: '机器人描述',
+    discardDraft: '放弃草稿',
+    leaveWarning: '离开后，你填写的机器人名称和描述将丢失。',
     botNameRequired: '机器人名称不能为空',
     botTextTooLong: '不能超过 255 个字符',
     botDescriptionRequired: '机器人描述不能为空',

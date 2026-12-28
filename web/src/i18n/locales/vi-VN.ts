@@ -2368,6 +2368,8 @@ const viVN = {
     getBotListError: 'Lấy danh sách Bot thất bại: ',
     botName: 'Tên Bot',
     botDescription: 'Mô tả Bot',
+    discardDraft: 'Bỏ bản nháp',
+    leaveWarning: 'Nếu rời trang, bạn sẽ mất tên và mô tả đã nhập cho bot này.',
     botNameRequired: 'Tên Bot không được để trống',
     botTextTooLong: 'Tối đa 255 ký tự',
     botDescriptionRequired: 'Mô tả Bot không được để trống',

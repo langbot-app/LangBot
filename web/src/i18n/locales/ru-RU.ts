@@ -2390,6 +2390,9 @@ const ruRU = {
     getBotListError: 'Не удалось получить список ботов: ',
     botName: 'Имя бота',
     botDescription: 'Описание бота',
+    discardDraft: 'Удалить черновик',
+    leaveWarning:
+      'Если вы уйдёте со страницы, введённые имя и описание бота будут потеряны.',
     botNameRequired: 'Имя бота не может быть пустым',
     botTextTooLong: 'Не более 255 символов',
     botDescriptionRequired: 'Описание бота не может быть пустым',

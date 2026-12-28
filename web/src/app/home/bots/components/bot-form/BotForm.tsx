@@ -194,7 +194,9 @@ const getFormSchema = (t: (key: string) => string) =>
   z.object({
     name: z
       .string()
-      .min(1, { message: t('bots.botNameRequired') })
+      .refine((name) => name.trim().length > 0, {
+        message: t('bots.botNameRequired'),
+      })
       .max(BOT_TEXT_MAX_LENGTH, { message: t('bots.botTextTooLong') }),
     description: z
       .string()
@@ -462,11 +464,14 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
     }
   }, [currentAdapter, legacyAdapters]);
 
-  // Notify parent when dirty state changes
-  const { isDirty } = form.formState;
+  // The creation form only collects a name and description alongside the adapter picker.
+  const { isDirty, dirtyFields } = form.formState;
+  const hasChanges = initBotId
+    ? isDirty
+    : Boolean(dirtyFields.name || dirtyFields.description);
   useEffect(() => {
-    onDirtyChange?.(isDirty);
-  }, [isDirty, onDirtyChange]);
+    onDirtyChange?.(hasChanges);
+  }, [hasChanges, onDirtyChange]);
 
   useImperativeHandle(ref, () => ({
     syncBasicInfo(values) {
@@ -710,7 +715,9 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
       const selectedAdapter = adapterNameList.find(
         (adapter) => adapter.value === adapterName,
       );
-      if (selectedAdapter) {
+      if (selectedAdapter && !initBotId) {
+        form.resetField('name', { defaultValue: selectedAdapter.label });
+      } else if (selectedAdapter) {
         form.setValue('name', selectedAdapter.label, {
           shouldDirty: true,
           shouldValidate: true,
