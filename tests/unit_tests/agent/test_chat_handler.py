@@ -17,6 +17,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from langbot.pkg.agent.runner.errors import (
     RunnerNotFoundError,
+    RunnerNotSelectedError,
     RunnerExecutionError,
     RunnerNotAuthorizedError,
 )
@@ -170,6 +171,13 @@ class PersistentRunnerGapOrchestrator(SteeringRunnerNotFoundOrchestrator):
 
     async def run_from_query(self, query):
         raise RunnerNotFoundError('plugin:langbot-team/LocalAgent/default')
+        if False:
+            yield None
+
+
+class RunnerNotSelectedOrchestrator(MockAgentRunOrchestrator):
+    async def run_from_query(self, query):
+        raise RunnerNotSelectedError("no runner selected; choose a Runner in this pipeline's AI settings")
         if False:
             yield None
 
@@ -616,6 +624,39 @@ class TestChatHandlerAsyncBehavior:
         assert len(results) == 1
         assert results[0].result_type == entities.ResultType.INTERRUPT
         assert 'not found' in results[0].user_notice
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize('locale', ['en_US', 'zh_Hans'])
+    async def test_unselected_runner_notice_points_to_the_chat_not_plugins(self, locale):
+        """Nothing is broken: the owner only has to pick a Runner in the Chat."""
+        from langbot.pkg import i18n
+        from langbot.pkg.pipeline.process.handlers.chat import ChatMessageHandler
+
+        mock_ap = MockApplication(orchestrator=RunnerNotSelectedOrchestrator())
+        mock_ap.plugin_connector.emit_event = AsyncMock(return_value=MockEventContext(prevented=False))
+        handler = ChatMessageHandler(mock_ap)
+
+        def make_result(*args, **kwargs):
+            return MagicMock(user_notice=kwargs.get('user_notice'), error_notice=kwargs.get('error_notice'))
+
+        token = i18n.language.set(locale)
+        try:
+            with (
+                patch('langbot.pkg.pipeline.process.handlers.chat.events'),
+                patch('langbot.pkg.pipeline.entities.StageProcessResult', side_effect=make_result),
+            ):
+                results = [result async for result in handler.handle(MockQuery())]
+        finally:
+            i18n.language.reset(token)
+
+        assert len(results) == 1
+        notice = results[0].user_notice
+        expected = {'en_US': 'choose a Runner in the AI tab', 'zh_Hans': '在「AI 能力」里选择一个运行器'}
+        assert expected[locale] in notice
+        assert 'no runner selected' not in notice
+        assert 'Plugins' not in notice and '插件' not in notice
+        # Monitoring and the docs search still see the original diagnostic text.
+        assert 'Agent runner not found: no runner selected' in results[0].error_notice
 
     @pytest.mark.asyncio
     async def test_successful_steering_interrupts_normal_run(self):

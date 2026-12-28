@@ -20,6 +20,7 @@ from ....agent.runner import config_schema
 from ....agent.runner.errors import (
     RunnerExecutionError,
     RunnerNotFoundError,
+    RunnerNotSelectedError,
     RunnerNotAuthorizedError,
 )
 from ....utils import runner as runner_utils
@@ -302,6 +303,14 @@ class ChatMessageHandler(handler.MessageHandler):
                     user_notice = redact_text(
                         re.sub(r'(?i)\b(?:https?|wss?)://\S+', '[URL]', first_line)
                     ) or pipeline_notice(query, 'failure-hint', 'Request failed.')
+                elif isinstance(e, RunnerNotSelectedError):
+                    user_notice = pipeline_notice(
+                        query,
+                        'runner-not-found-hint',
+                        'This chat has no Runner selected, so it cannot reply yet. In LangBot, open this chat, '
+                        'choose a Runner in the AI tab and save.',
+                        runner=e.runner_id,
+                    )
                 elif isinstance(e, RunnerNotFoundError):
                     user_notice = pipeline_notice(
                         query,

@@ -56,6 +56,7 @@
   "Skill package name must match the requested Skill": "El nombre del Skill del paquete debe coincidir con el Skill solicitado",
   "file and base_revision are required": "file y base_revision son obligatorios",
   "Skill package exceeds the 10MB upload limit": "El paquete Skill supera el límite de carga de 10MB",
+  "This chat has no Runner selected, so it cannot reply yet. In LangBot, open this chat, choose a Runner in the AI tab and save.": "Este chat no tiene ningún ejecutor seleccionado, por lo que aún no puede responder. En LangBot, abra este chat, elija un ejecutor en la pestaña «IA» y guarde.",
   "Agent runner not found: {runner}. Open Plugins to check installation, enablement and permissions. If startup failed, check the installation task and runtime logs, then retry.": "No se encontró el ejecutor del agente: {runner}. Abra Plugins para comprobar la instalación, la activación y los permisos. Si el inicio falló, revise la tarea de instalación y los registros del entorno de ejecución y vuelva a intentarlo.",
   "Agent is calling tool: {tools}": "El agente está ejecutando la herramienta: {tools}",
   "Agent is searching knowledge base: {name}": "El agente está consultando la base de conocimiento: {name}",

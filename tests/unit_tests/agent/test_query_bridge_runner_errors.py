@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from langbot.pkg.agent.runner.errors import RunnerNotFoundError
+from langbot.pkg.agent.runner.errors import RunnerNotFoundError, RunnerNotSelectedError
 from langbot.pkg.agent.runner.query_bridge import QueryRunBridge
 
 
@@ -24,7 +24,7 @@ def _build(pipeline_config):
     ],
 )
 def test_unselected_runner_is_not_reported_as_legacy(config):
-    with pytest.raises(RunnerNotFoundError) as exc_info:
+    with pytest.raises(RunnerNotSelectedError) as exc_info:
         _build(config)
     message = str(exc_info.value)
     assert 'no runner selected' in message

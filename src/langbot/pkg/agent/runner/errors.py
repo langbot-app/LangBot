@@ -21,6 +21,10 @@ class RunnerNotFoundError(RunnerError):
         super().__init__(message)
 
 
+class RunnerNotSelectedError(RunnerNotFoundError):
+    """The Chat has no Runner selected yet; nothing is missing or broken."""
+
+
 class RunnerNotAuthorizedError(RunnerError):
     """Runner not authorized for this binding."""
 
