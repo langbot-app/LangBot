@@ -29,7 +29,7 @@ import { NODE_WIDTH } from '../lib/layout';
 import { inputFields, readField, visibleOutputs } from '../lib/ports';
 import { outputInfo } from '../lib/types';
 import AddStepButton from './AddStepButton';
-import { useCanvas } from './CanvasContext';
+import { useCanvas, useCardHighlight, useCardIndex } from './CanvasContext';
 import { useEditor } from './EditorContext';
 import { paramText } from './params';
 import StepActions from './StepActions';
@@ -56,11 +56,20 @@ const FLOW_HANDLE =
 const PORT =
   '!size-2.5 !rounded-full !border-2 !bg-background after:absolute after:-inset-1.5';
 
-function FlowNodeView({ id }: NodeProps) {
+const FlowNodeCard = memo(function FlowNodeCard({
+  id,
+  highlighted,
+}: {
+  id: string;
+  highlighted: boolean;
+}) {
   const { t } = useTranslation();
-  const { graph, issues, lastRun, resources, selected, readOnly, preview } =
+  const { graph, lastRun, resources, selected, readOnly, preview } =
     useEditor();
-  const { links, colorOf, focused, netColor, trace } = useCanvas();
+  const { colorOf, netColor, trace } = useCanvas();
+  const index = useCardIndex();
+  const links = index.links.get(id);
+  const issues = index.issues.get(id);
   const [expanded, setExpanded] = useState(false);
   const refresh = useUpdateNodeInternals();
   const refLabel = useRefLabel(id);
@@ -70,7 +79,7 @@ function FlowNodeView({ id }: NodeProps) {
   const step = stepById(graph, id);
 
   const outputs = step
-    ? visibleOutputs(graph, step, expanded, links)
+    ? visibleOutputs(graph, step, expanded, links?.outgoing ?? [])
     : { keys: [], hidden: 0 };
   const fields = step ? inputFields(step) : [];
   const branches = step
@@ -92,13 +101,8 @@ function FlowNodeView({ id }: NodeProps) {
   const run = lastRun[id];
   const hasRun = Object.keys(lastRun).length > 0;
   const color = colorOf(id);
-  const errors = issues.filter(
-    (issue) => issue.node_id === id && issue.severity === 'error',
-  );
-  const warnings = issues.filter(
-    (issue) => issue.node_id === id && issue.severity === 'warning',
-  );
-  const notes = errors.length ? errors : warnings;
+  const errors = issues?.error ?? [];
+  const notes = errors.length ? errors : (issues?.warning ?? []);
   const branchName = (branch: string) =>
     branches?.find((item) => item.id === branch)?.label ?? branch;
   const summary =
@@ -106,21 +110,6 @@ function FlowNodeView({ id }: NodeProps) {
       ? t('workflows.canvas.ran', { duration: run.duration_ms ?? 0 }) +
         (run.branch ? ` · → ${branchName(run.branch)}` : '')
       : stepSummary(step, t, resources, refLabel);
-  /** Variables coming into a field. */
-  const incoming = (field: string) => [
-    ...new Set(
-      links
-        .filter((link) => link.target === id && link.field === field)
-        .map(netOf),
-    ),
-  ];
-  const highlighted =
-    focused !== null &&
-    links.some(
-      (link) =>
-        (link.source === focused && link.target === id) ||
-        (link.target === focused && link.source === id),
-    );
 
   return (
     <>
@@ -216,7 +205,7 @@ function FlowNodeView({ id }: NodeProps) {
           <div className="border-t border-[color:var(--workflow-node-border)] py-1 text-xs">
             {fields.map((field) => {
               const value = readField(step.config, field);
-              const nets = incoming(field);
+              const nets = Array.from(links?.inputs.get(field) ?? []);
               return (
                 <div
                   key={field}
@@ -386,6 +375,9 @@ function FlowNodeView({ id }: NodeProps) {
       </Card>
     </>
   );
-}
+});
 
-export default memo(FlowNodeView);
+export default memo(function FlowNode({ id }: NodeProps) {
+  const highlighted = useCardHighlight(id);
+  return <FlowNodeCard id={id} highlighted={highlighted} />;
+});
