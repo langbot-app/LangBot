@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 import sqlalchemy
 
 from ....core import app
+from ....entity.errors.platform import SessionBusyError
 from ....persistence.dialect import time_bucket, upsert_insert
 from ....entity.persistence import agent as persistence_agent
 from ....entity.persistence import monitoring as persistence_monitoring
@@ -26,6 +27,7 @@ from ..context import ExecutionContext
 from .tenant import TenantContext, require_workspace_uuid
 from .monitoring_execution_details import ExecutionDetailsMixin, pipeline_handling as _pipeline_handling
 from ....persistence.session_summary_contract import (
+    build_monitoring_session_id,
     parse_group_member_id,
     shares_group_context,
     SessionListFilter,
@@ -2748,6 +2750,52 @@ class MonitoringService(ExecutionDetailsMixin):
             ).scalar_one_or_none()
             if shares_group_context(config):
                 conversation = group_conversation
+        await self._require_idle_sessions(
+            workspace,
+            bot_id,
+            runs=[group_conversation],
+            messages=[session_id, conversation, *member_conversations],
+            interactions=[conversation, group_conversation],
+        )
+        for target in (conversation, *member_conversations):
+            await reset_runner_context(self.ap.persistence_mgr, workspace, bot_id, target)
+        return {'reset': True, 'session_id': session_id}
+
+    @_workspace_transaction
+    async def reset_debug_chat_context(
+        self, context: TenantContext, pipeline_uuid: str, session_type: str, dialog: str
+    ) -> None:
+        """Reset only the authenticated tab's stored context, even after monitoring retention."""
+        from ....agent.runner.context_reset import reset_runner_context
+        from ....entity.persistence.runner_state import RunnerState
+        from ....entity.persistence.transcript import Transcript
+
+        workspace = require_workspace_uuid(context)
+        bot_id = constants.WEBSOCKET_PROXY_BOT_UUID
+        # Match WebSocketAdapter._inbound_event. A group dialog has one synthetic
+        # sender and can have used either context mode over its lifetime.
+        sender = f'websocket_{pipeline_uuid}:{dialog}'
+        if session_type == 'group':
+            group = f'websocketgroup_{pipeline_uuid}:{dialog}'
+            targets = [build_monitoring_session_id('group', group), build_monitoring_session_id('group', group, sender)]
+        else:
+            targets = [build_monitoring_session_id('person', sender)]
+        await self._require_idle_sessions(workspace, bot_id, runs=targets, messages=targets, interactions=targets)
+
+        def stored(model, target):
+            return sqlalchemy.exists().where(
+                model.workspace_id == workspace, model.bot_id == bot_id, model.conversation_id == target
+            )
+
+        # Resetting a new or unused tab must not allocate persistent state.
+        for target in targets:
+            history = stored(Transcript, target)
+            state = stored(RunnerState, target).where(RunnerState.scope == 'conversation')
+            if (await self.ap.persistence_mgr.execute_async(sqlalchemy.select(history | state))).scalar_one():
+                await reset_runner_context(self.ap.persistence_mgr, workspace, bot_id, target)
+
+    async def _require_idle_sessions(self, workspace, bot_id, *, runs, messages, interactions):
+        execute = self.ap.persistence_mgr.execute_async
         run = persistence_agent_run.AgentRun
         busy = (
             await execute(
@@ -2755,7 +2803,7 @@ class MonitoringService(ExecutionDetailsMixin):
                 .where(
                     run.workspace_id == workspace,
                     run.bot_id == bot_id,
-                    run.conversation_id == group_conversation,
+                    run.conversation_id.in_(runs),
                     run.status.in_(['created', 'queued', 'claimed', 'running']),
                 )
                 .limit(1)
@@ -2768,7 +2816,7 @@ class MonitoringService(ExecutionDetailsMixin):
                 .where(
                     message.workspace_uuid == workspace,
                     message.bot_id == bot_id,
-                    message.session_id.in_([session_id, conversation, *member_conversations]),
+                    message.session_id.in_(messages),
                     message.status == 'pending',
                 )
                 .limit(1)
@@ -2781,7 +2829,7 @@ class MonitoringService(ExecutionDetailsMixin):
                 .where(
                     interaction.workspace_id == workspace,
                     interaction.bot_id == bot_id,
-                    interaction.conversation_id.in_([conversation, group_conversation]),
+                    interaction.conversation_id.in_(interactions),
                     interaction.status.in_(['pending', 'submitted']),
                     sqlalchemy.or_(
                         interaction.expires_at.is_(None), interaction.expires_at > datetime.datetime.utcnow()
@@ -2791,10 +2839,7 @@ class MonitoringService(ExecutionDetailsMixin):
             )
         ).first()
         if busy or pending or waiting:
-            raise RuntimeError('Session is processing a task; wait until it finishes')
-        for target in (conversation, *member_conversations):
-            await reset_runner_context(self.ap.persistence_mgr, workspace, bot_id, target)
-        return {'reset': True, 'session_id': session_id}
+            raise SessionBusyError('Session is processing a task; wait until it finishes')
 
     async def get_session_candidates(
         self,

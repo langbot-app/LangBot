@@ -9,6 +9,7 @@ import { api, openApp, restartCore } from './stack';
 const schedules = '/api/v1/schedules';
 const workflows = '/api/v1/workflows';
 const bot = process.env.LANGBOT_DISPATCH_BOT!;
+const model = process.env.LANGBOT_DISPATCH_MODEL!;
 
 async function seedSchedule(
   request: APIRequestContext,
@@ -219,6 +220,76 @@ async function sendTurn(page: Page, text: string) {
   await page.getByLabel('Type a message…').fill(text);
   await page.getByRole('button', { name: 'Send', exact: true }).click();
 }
+
+test('import a workflow template and run it with the workspace model after reload', async ({
+  page,
+  request,
+}) => {
+  await openApp(page, '/home/use-workflow?workflow=desk/tracking');
+  await expect(page.getByTestId('workflow-market-preview')).toContainText(
+    'Parcel tracking',
+  );
+  await page.getByTestId('workflow-market-use').click();
+  await expect(page).toHaveURL(/\/home\/workflows\?id=.+/);
+  await expect(page.getByTestId('step-lookup')).toBeVisible();
+  const id = new URL(page.url()).searchParams.get('id');
+  const { workflow } = await api(request, 'GET', workflows + '/' + id);
+  expect(workflow.name).toBe('Parcel tracking');
+  expect(workflow.graph.nodes).toContainEqual(
+    expect.objectContaining({
+      id: 'lookup',
+      type: 'llm',
+      config: expect.objectContaining({ model_uuid: model }),
+    }),
+  );
+  await page.reload();
+  await page.getByRole('button', { name: 'Test run', exact: true }).click();
+  await sendTurn(page, 'AX376');
+  await expect(page.getByTestId('test-reply')).toHaveText(
+    'AX376 is in transit.',
+    { timeout: 25_000 },
+  );
+});
+
+test('append a prompt template to an existing chat without changing its model', async ({
+  page,
+  request,
+}) => {
+  const runner = process.env.LANGBOT_DISPATCH_RUNNER!;
+  const name = 'Parcel desk';
+  const { uuid } = await api(request, 'POST', '/api/v1/agents', {
+    kind: 'pipeline',
+    name,
+    runner_id: runner,
+  });
+  const path = '/api/v1/pipelines/' + uuid;
+  const { pipeline } = await api(request, 'GET', path);
+  const params = pipeline.config.ai.runner_config[runner];
+  params.model = { primary: model, fallbacks: [] };
+  params.prompt = [{ role: 'system', content: 'Answer in English.' }];
+  await api(request, 'PUT', path, { config: pipeline.config });
+
+  await openApp(page, '/home/use-prompt?prompt=desk/shipping');
+  await expect(
+    page.getByRole('heading', { name: 'Shipping instructions' }),
+  ).toBeVisible();
+  await page.getByRole('radio', { name }).click();
+  await expect(
+    page.getByText('Answer in English.', { exact: true }),
+  ).toBeVisible();
+  await page.getByText('Append', { exact: true }).click();
+  await page.getByRole('button', { name: 'Apply', exact: true }).click();
+  await expect(page).toHaveURL('/home/agents?id=' + uuid);
+  const saved = (await api(request, 'GET', path)).pipeline.config.ai;
+  expect(saved.runner.id).toBe(runner);
+  expect(saved.runner_config[runner].model.primary).toBe(model);
+  expect(saved.runner_config[runner].prompt).toEqual([
+    {
+      role: 'system',
+      content: 'Answer in English.\n\nInclude the tracking number.',
+    },
+  ]);
+});
 
 test('create a keyword workflow, save it and execute the restored graph', async ({
   page,

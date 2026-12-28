@@ -656,8 +656,17 @@ def suggest(paths):
         pytest('LocalAgent tool, ledger, RAG and Box contracts require Docker.', '--required-suite', 'local_agent')
     if 'persistence' in lanes:
         notes.append('Check migrations on SQLite and a disposable PostgreSQL database. See test-migrations.yml.')
-    if 'frontend' in lanes:
-        notes.append('Check affected browser flows separately with web/tests/e2e or skills/bin/lbs.')
+    if 'frontend' in lanes or touches(
+        'src/langbot/pkg/workflow/', 'src/langbot/pkg/rag/', 'plugins/Runner/LocalAgent/'
+    ):
+        pytest(
+            'Exercise the built UI with Core, installed plugins and loopback models. '
+            'Build web and install Chromium first (tools/docs/regression.md, Installed browser acceptance).',
+            'tests/daily/test_browser_journeys.py',
+            '--required-suite',
+            'browser_pr',
+        )
+        notes.append('Also check focused UI behavior with web/tests/e2e or skills/bin/lbs.')
     if commands:
         notes.append('Suggestions only. Skips are unverified. See dev-docs/CROSS_COMPONENT_TESTING.md for setup.')
     elif paths:

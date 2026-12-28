@@ -23,6 +23,8 @@
     "grant and revoke a bot administrator while another user stays unprivileged"
   ],
   "console": [
+    "a desktop launch opens the dashboard without a second sign-in",
+    "retry after a backend outage restores the bookmarked pipeline",
     "local account opens the dashboard and survives a fresh navigation",
     "offline save leaves the live pipeline intact and retry applies the draft",
     "two operators save copies concurrently and each chat uses its own configuration",
@@ -35,9 +37,18 @@
     "correct an incomplete schedule and send it to a recent group",
     "two tabs dispatch independent reminders to different recipients",
     "a missing bot is reported as failed and the archived task can be deleted",
+    "import a workflow template and run it with the workspace model after reload",
+    "append a prompt template to an existing chat without changing its model",
     "create a keyword workflow, save it and execute the restored graph",
     "two workflow conversations answer the same question on opposite branches",
     "clearing a waiting workflow cancels it before the next conversation"
+  ],
+  "models": [
+    "continue a LocalAgent conversation after reloading the browser",
+    "two tabs on one pipeline keep separate model histories and replies",
+    "a retried model request produces one reply and one history entry",
+    "LocalAgent resumes a conversation after Core restarts",
+    "reset a debug conversation and start with empty model history"
   ],
   "extensions": [
     "correct malformed event data and run an installed agent exactly once",
@@ -50,6 +61,9 @@
   "knowledge": [
     "Test a local provider and persist its new chat model",
     "Require an embedding selection before creating and searching a hybrid library",
+    "Import a ZIP and find only its visible documents after reload",
+    "Upload a Word document and replace its indexed text in the editor",
+    "Repair a mixed upload without resubmitting the successful document",
     "Publish Markdown from the editor and restore the first indexed version",
     "Protect the winning edit while keeping the stale tab draft recoverable",
     "Keep only the winning search result when two editors save together",

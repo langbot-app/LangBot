@@ -3,6 +3,9 @@
 import pytest
 
 
+PR_BROWSER_FEATURES = ('dispatch', 'knowledge', 'models')
+
+
 # These are behavior obligations, independent of file names and parametrization.
 REQUIRED_CONTRACTS = {
     'p0_permissions': {
@@ -87,8 +90,9 @@ REQUIRED_CONTRACTS = {
         'escape_2720',
         'escape_2890',
     },
+    'browser_pr': {'browser_' + name for name in PR_BROWSER_FEATURES},
     'daily_browser': {
-        'browser_' + name for name in ('console', 'workspace', 'extensions', 'bot', 'dispatch', 'knowledge', 'media')
+        'browser_' + name for name in ('console', 'workspace', 'extensions', 'bot', 'media', *PR_BROWSER_FEATURES)
     },
     'daily_public': {
         'browser_revoke',

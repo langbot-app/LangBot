@@ -68,6 +68,51 @@ async function chat(page: Page, text: string, expected: string) {
   ).toBeVisible({ timeout: 20_000 });
 }
 
+test('a desktop launch opens the dashboard without a second sign-in', async ({
+  page,
+}) => {
+  // Start in a clean browser without the authenticated openApp fixture.
+  await page.addInitScript(() =>
+    localStorage.setItem('langbot_language', 'en-US'),
+  );
+  const redeemed = page.waitForResponse(
+    (r) => new URL(r.url()).pathname === '/api/v1/user/launcher-session/redeem',
+  );
+  await page.goto(
+    '/auth/launcher?code=' + process.env.LANGBOT_TEST_LAUNCH_CODE,
+  );
+  expect((await redeemed).status()).toBe(200);
+  await expect(page).toHaveURL('/home');
+  await expect(page.getByText('Execution Success Rate').first()).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Dashboard' })).toBeVisible();
+});
+
+test('retry after a backend outage restores the bookmarked pipeline', async ({
+  page,
+  context,
+}) => {
+  const target = '/home/pipelines?id=' + pipelineId;
+  await openApp(page, '/backend-unavailable');
+  await page.evaluate((url) => {
+    sessionStorage.setItem('langbot_backend_unavailable_return_to', url);
+  }, target);
+  const retry = page.getByRole('button', { name: 'Retry', exact: true });
+  await expect(retry).toBeVisible();
+  await context.setOffline(true);
+  try {
+    await retry.click();
+    await expect(page.getByText(/Still cannot connect/)).toBeVisible();
+    await expect(page).toHaveURL('/backend-unavailable');
+  } finally {
+    await context.setOffline(false);
+  }
+  await retry.click();
+  await expect(page).toHaveURL(target);
+  await expect(prefix(page)).toHaveValue('e2e echo');
+  await chat(page, 'after retry', 'e2e echo');
+});
+
 test('local account opens the dashboard and survives a fresh navigation', async ({
   page,
 }) => {

@@ -2,6 +2,7 @@ import {
   test,
   expect,
   type APIRequestContext,
+  type Locator,
   type Page,
 } from '@playwright/test';
 import { api, openApp, restartCore } from './stack';
@@ -9,6 +10,7 @@ import { api, openApp, restartCore } from './stack';
 test.use({ actionTimeout: 10_000 });
 const bases = '/api/v1/knowledge/bases';
 const engine = 'langbot-team/LangRAG';
+const archive = process.env.LANGBOT_KNOWLEDGE_ARCHIVE!;
 
 async function library(request: APIRequestContext, name: string) {
   const { uuid } = await api(request, 'POST', bases, {
@@ -36,6 +38,51 @@ async function retrieve(request: APIRequestContext, id: string, query: string) {
     query,
   });
   return results;
+}
+
+async function search(page: Page, query: string, expected: string) {
+  await page.getByRole('button', { name: 'Retrieve Test' }).click();
+  await page.getByPlaceholder('Enter query text...').fill(query);
+  await page.getByRole('button', { name: 'Query', exact: true }).click();
+  await expect(
+    page.locator('[data-slot="card-content"]').filter({ hasText: expected }),
+  ).toBeVisible();
+}
+
+async function submitUpload(
+  page: Page,
+  id: string,
+  files: Parameters<Locator['setInputFiles']>[0],
+) {
+  await openApp(page, `/home/knowledge?id=${id}`);
+  await page.getByRole('button', { name: 'Upload', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Upload', exact: true });
+  await dialog.locator('#file-upload').setInputFiles(files);
+  await dialog.getByRole('button', { name: /^Upload(?: \(\d+\))?$/ }).click();
+  return dialog;
+}
+
+// One ZIP submission returns only the first task ID. Wait for every member
+// and check the whole list so hidden entries and duplicate imports fail too.
+async function expectIndexed(
+  request: APIRequestContext,
+  id: string,
+  names: string[],
+) {
+  await expect
+    .poll(
+      async () => {
+        const { files } = await api(request, 'GET', `${bases}/${id}/files`);
+        return files
+          .map((f: { file_name: string; status: string }) => [
+            f.file_name,
+            f.status,
+          ])
+          .sort();
+      },
+      { timeout: 30_000 },
+    )
+    .toEqual([...names].sort().map((name) => [name, 'completed']));
 }
 
 async function option(page: Page, name: string) {
@@ -164,12 +211,73 @@ test('Require an embedding selection before creating and searching a hybrid libr
   });
   await publish(request, id, 'Warranty.md', 'Aurora warranty covers HINGE412.');
   await page.reload();
-  await page.getByRole('button', { name: 'Retrieve Test' }).click();
-  await page.getByPlaceholder('Enter query text...').fill('Aurora warranty');
-  await page.getByRole('button', { name: 'Query', exact: true }).click();
-  await expect(
-    page.locator('[data-slot="card-content"]').filter({ hasText: 'HINGE412' }),
-  ).toBeVisible();
+  await search(page, 'Aurora warranty', 'HINGE412');
+});
+
+test('Import a ZIP and find only its visible documents after reload', async ({
+  page,
+  request,
+}) => {
+  const id = await library(request, 'Archive import');
+  const dialog = await submitUpload(page, id, archive);
+  await expect(dialog).toHaveCount(0);
+  await expectIndexed(request, id, ['Pickup.md', 'Returns.md']);
+  await page.reload();
+  await page.getByRole('button', { name: 'Pickup.md', exact: true }).click();
+  await expect(page.locator('article')).toContainText('LOCKER942');
+  await search(page, 'Nimbus returns', 'BAY328');
+  expect(await retrieve(request, id, 'RETIRED716')).toEqual([]);
+});
+
+test('Upload a Word document and replace its indexed text in the editor', async ({
+  page,
+  request,
+}) => {
+  const id = await library(request, 'Counter locations');
+  const dialog = await submitUpload(
+    page,
+    id,
+    process.env.LANGBOT_KNOWLEDGE_WORD!,
+  );
+  await expect(dialog).toHaveCount(0);
+  await expectIndexed(request, id, ['Counter.docx']);
+  expect(await retrieve(request, id, 'COUNTER372')).toHaveLength(1);
+  await revise(page, 'COUNTER372', 'Service moved to DESK493.');
+  await commit(page, () => save(page));
+  await page.reload();
+  await expect(page.locator('article')).toContainText('DESK493');
+  await search(page, 'Service moved', 'DESK493');
+  expect(await retrieve(request, id, 'COUNTER372')).toEqual([]);
+});
+
+test('Repair a mixed upload without resubmitting the successful document', async ({
+  page,
+  request,
+}) => {
+  const id = await library(request, 'Partial batch');
+  const dialog = await submitUpload(page, id, [
+    {
+      name: 'Invoice.md',
+      mimeType: 'text/markdown',
+      buffer: Buffer.from('BILL932'),
+    },
+    {
+      name: 'Dispatch.zip',
+      mimeType: 'application/zip',
+      buffer: Buffer.from('truncated'),
+    },
+  ]);
+  await expect(dialog.getByRole('alert')).toContainText(
+    'Cannot read this ZIP file',
+  );
+  await expectIndexed(request, id, ['Invoice.md']);
+  await dialog.getByRole('button', { name: 'Remove Dispatch.zip' }).click();
+  await dialog.locator('#file-upload').setInputFiles(archive);
+  await dialog.getByRole('button', { name: 'Upload (1)' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expectIndexed(request, id, ['Invoice.md', 'Pickup.md', 'Returns.md']);
+  expect(await retrieve(request, id, 'BILL932')).toHaveLength(1);
+  expect(await retrieve(request, id, 'LOCKER942')).toHaveLength(1);
 });
 
 test('Publish Markdown from the editor and restore the first indexed version', async ({

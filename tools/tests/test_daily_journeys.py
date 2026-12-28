@@ -121,11 +121,35 @@ class DailyJourneyTests(unittest.TestCase):
         self.assertEqual(steps[-1]['with']['path'], '.qa/browser/results/*.json')
         self.assertFalse(any(s.get('continue-on-error') for s in steps))
         catalog = json.loads((ROOT / 'tests/daily/browser_cases.json').read_text())
-        self.assertEqual(set(catalog), {'bot', 'console', 'dispatch', 'extensions', 'knowledge', 'workspace', 'media'})
+        self.assertEqual(
+            set(catalog), {'bot', 'console', 'dispatch', 'extensions', 'knowledge', 'workspace', 'media', 'models'}
+        )
+        specs = {p.name for p in (ROOT / 'web/tests/daily').glob('*.spec.ts')}
+        self.assertEqual(specs, {name + '.spec.ts' for name in catalog} | {'public-journeys.spec.ts'})
         for group, names in catalog.items():
             self.assertTrue(names)
             self.assertEqual(len(names), len(set(names)))
             self.assertTrue((ROOT / 'web/tests/daily' / (group + '.spec.ts')).is_file())
+
+    def test_pr_browser_reuses_the_build_and_keeps_diagnostics_private(self):
+        steps = workflow('run-tests')['jobs']['e2e']['steps']
+        selected = next(s for s in steps if s.get('id') == 'browser_pr')
+        for condition in (
+            "github.event_name == 'pull_request'",
+            "matrix.lane == 'browser'",
+            "steps.built.outcome == 'success'",
+        ):
+            self.assertIn(condition, selected['if'])
+        self.assertIn('--required-suite browser_pr', selected['run'])
+        self.assertIn('tools/verify_junit.py .qa/browser/journeys.xml', selected['run'])
+        checks = [s for s in steps if 'steps.browser_pr.outcome' in s.get('if', '')]
+        commands = '\n'.join(s.get('run', '') for s in checks)
+        self.assertIn('check_browser_journeys .qa/browser/results --pr', commands)
+        self.assertIn('tools.runners.log_scan', commands)
+        self.assertIn('core/previous-*/*.log', commands)
+        self.assertFalse(any(s.get('continue-on-error') for s in [selected, *checks]))
+        (upload,) = [s for s in checks if 'uses' in s]
+        self.assertEqual(upload['with']['path'], '.qa/browser/results/*.json')
 
     def test_browser_log_origins_follow_the_aggregate_gate_without_exposing_messages(self):
         from tools.base.log_scan import scan

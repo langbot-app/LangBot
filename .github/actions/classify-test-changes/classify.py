@@ -192,6 +192,8 @@ def classify(paths):
             lanes |= CORE_BOUNDARIES | {'compatibility', 'plugins', 'packaging'}
         elif under(path, 'plugins/'):
             lanes |= {'plugins', 'packaging'}
+            if under(path, 'plugins/KnowledgeEngine/LangRAG/'):
+                lanes.add('frontend')
             if under(path, 'plugins/Runner/', 'plugins/scripts/') or path == 'plugins/catalog.json':
                 lanes |= {'core', 'sdk', 'permissions', 'box', 'plugin_identity'}
         elif under(path, 'web/'):
@@ -227,6 +229,8 @@ def classify(paths):
             lanes |= {'compatibility', 'packaging', 'core_full', 'core', 'sdk', 'box', 'persistence'}
         elif under(path, 'src/langbot/', 'tests/'):
             lanes.add('core')
+            if under(path, 'tests/daily/browser_', 'tests/daily/test_browser_journeys.py', 'src/langbot/pkg/provider/'):
+                lanes.add('frontend')
             if path in {
                 'src/langbot/pkg/command/runner_sessions.py',
                 'src/langbot/pkg/agent/runner/session_controls.py',

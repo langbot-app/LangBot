@@ -13,7 +13,8 @@ from xml.etree import ElementTree
 import httpx
 import pytest
 
-from tests.daily import browser_dispatch, browser_extensions, browser_knowledge
+from tests.daily import browser_dispatch, browser_extensions, browser_knowledge, browser_models
+from tests.daily.browser_support import prepare_console
 from tests.e2e.test_external_runners_protocol_e2e import api
 from tests.e2e.utils.process_manager import LangBotProcess, find_project_root
 from tests.e2e.utils.runner_runtime import (
@@ -27,12 +28,15 @@ from tests.e2e.utils.runner_runtime import (
     wait_for_runner,
     write_runner_config,
 )
+from tests.utils.required_suites import PR_BROWSER_FEATURES
 
 pytestmark = pytest.mark.daily_browser
 CASES = json.loads(Path(__file__).with_name('browser_cases.json').read_text())
 PREPARE = {
+    'console': prepare_console,
     'dispatch': browser_dispatch.prepare,
     'knowledge': browser_knowledge.prepare,
+    'models': browser_models.prepare,
     'extensions': browser_extensions.prepare,
 }
 
@@ -160,8 +164,23 @@ def _run_browser(suite, client, token, pipeline_id, core, tmp_path, extra, evide
     assert Counter(r['mode'] for r in evidence['restarts']) == Counter(expected)
 
 
-@pytest.mark.parametrize('suite', [pytest.param(name, marks=pytest.mark.contract(f'browser_{name}')) for name in CASES])
-def test_browser_roundtrip(suite, tmp_path, mock_llm):
+def _feature(name):
+    marks = [pytest.mark.contract(f'browser_{name}')]
+    if name in PR_BROWSER_FEATURES:
+        marks.append(pytest.mark.browser_pr)
+    return pytest.param(name, marks=marks)
+
+
+@pytest.mark.parametrize('suite', [_feature(name) for name in CASES])
+def test_browser_roundtrip(suite, tmp_path, mock_llm, monkeypatch):
+    # Keep focused developer runs on the same local services as CI. Dispatch
+    # supplies its own loopback Space catalogue in the Core overrides below.
+    monkeypatch.delenv('LANGBOT_REGRESSION_DATABASE_URL', raising=False)
+    for key in ('SPACE__URL', 'CLOUD_SERVICE_URL'):
+        monkeypatch.setenv(key, 'http://127.0.0.1:9')
+    for key in ('SPACE__DISABLE_RELEASE_CHECK', 'SPACE__DISABLE_MODELS_SERVICE', 'LITELLM_LOCAL_MODEL_COST_MAP'):
+        monkeypatch.setenv(key, 'True')
+    monkeypatch.setenv('ANONYMIZED_TELEMETRY', 'False')
     # Pytest truncates path names. Keep the feature name even if Chromium exits early.
     (tmp_path / 'feature').write_text(suite)
     work = tmp_path / 'core'
@@ -186,7 +205,7 @@ def test_browser_roundtrip(suite, tmp_path, mock_llm):
                 timeout=120,
                 collect_coverage=False,
                 cli_args=['--standalone-runtime'],
-                env_overrides=env,
+                env_overrides={**env, 'LANGBOT_DATA_ROOT': str(work / 'data')},
             )
             with core.require_clean_exit(timeout=20):
                 assert core.start(), 'Core startup failed'

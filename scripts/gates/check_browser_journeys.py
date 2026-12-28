@@ -83,8 +83,13 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('directory', type=Path)
     parser.add_argument('--blocked-logs', type=Path)
+    parser.add_argument('--pr', action='store_true', help='Require exactly the PR browser groups')
     args = parser.parse_args()
     required = json.loads(CATALOG.read_text())
+    if args.pr:
+        from tests.utils.required_suites import PR_BROWSER_FEATURES
+
+        required = {name: required[name] for name in PR_BROWSER_FEATURES}
     if args.blocked_logs:
         explain_log_failures(args.directory, json.loads(args.blocked_logs.read_text()), required)
     else:

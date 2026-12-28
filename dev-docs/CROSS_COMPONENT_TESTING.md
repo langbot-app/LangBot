@@ -73,7 +73,10 @@ events. Full Daily, manual runs, unavailable diffs and relevant PR changes
 run these in two more jobs. See `RECEIVER_INPUTS` in `tools/ci_core_tests.py`.
 New tests default to PR coverage. The gate compares the original collection
 and strict JUnit results across selected jobs and lists any deferred IDs.
-Only the browser job runs the Daily public journeys and scans their logs.
+On a PR, the browser worker also runs the [installed WebUI groups](../tools/docs/regression.md#installed-browser-acceptance)
+in `browser_pr` against fresh Core processes. Full Daily runs those groups
+once in `daily_browser`. The startup browser worker owns the separate Daily
+public journeys and their logs.
 
 The primary interpreter runs the Core/SDK protocol and Runtime artifact contracts.
 After SDK provenance succeeds, independent selected steps still run after an earlier
