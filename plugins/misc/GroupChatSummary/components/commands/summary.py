@@ -148,12 +148,8 @@ class Summary(Command):
         )
         async def clear(self, ctx: ExecuteContext) -> AsyncGenerator[CommandReturn, None]:
             """Clear the message buffer for this group."""
-            await self.plugin.ensure_loaded()
-            key = self.plugin._group_key(
+            count = await self.plugin.clear_messages(
                 ctx.session.launcher_type.value, ctx.session.launcher_id
             )
-            count = len(self.plugin.message_buffer.get(key, []))
-            self.plugin.message_buffer[key] = []
-            await self.plugin._persist_buffers()
 
             yield CommandReturn(text=f"✅ Cleared {count} stored messages.")
