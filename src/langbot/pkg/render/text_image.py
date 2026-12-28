@@ -46,8 +46,11 @@ class TextImageRenderer:
 
             rest_text = line
             while rest_text:
-                line_width = max(font.getlength(rest_text), 1)
-                point = int(len(rest_text) * (text_width / line_width))
+                if font.getlength(rest_text) <= text_width:
+                    append_line(rest_text)
+                    break
+
+                point = self._find_split_point(rest_text, text_width, font)
                 point = max(1, min(point, len(rest_text)))
 
                 if 0 < point < len(rest_text) and rest_text[point - 1].isdigit() and rest_text[point].isdigit():
@@ -60,10 +63,18 @@ class TextImageRenderer:
                 point = max(1, min(point, len(rest_text)))
                 append_line(rest_text[:point])
                 rest_text = rest_text[point:]
-                if rest_text and font.getlength(rest_text) < text_width:
-                    append_line(rest_text)
-                    break
         return final_lines
+
+    def _find_split_point(self, text: str, text_width: int, font) -> int:
+        """Return the largest prefix of ``text`` that fits within ``text_width``."""
+        low, high = 1, len(text)
+        while low < high:
+            mid = (low + high + 1) // 2
+            if font.getlength(text[:mid]) <= text_width:
+                low = mid
+            else:
+                high = mid - 1
+        return low
 
     def text_to_image(
         self,
