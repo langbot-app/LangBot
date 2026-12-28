@@ -623,7 +623,8 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
         basename = normalized_name.rsplit('/', 1)[-1]
         if basename.startswith(('gpt-', 'chatgpt-', 'o1', 'o3', 'o4')):
             return 'openai'
-        if basename.startswith('claude-'):
+        # Bedrock model IDs prefix Claude with the vendor and an optional region: us.anthropic.claude-*.
+        if basename.startswith('claude-') or 'anthropic.claude-' in basename:
             return 'anthropic'
         if basename.startswith('deepseek-'):
             return 'deepseek'
