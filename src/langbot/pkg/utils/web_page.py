@@ -18,8 +18,9 @@ MAX_REDIRECTS = 5
 TIMEOUT = 20
 MAX_LINKS = 60
 _TEXT = ('text/', 'application/json', 'application/xml', 'application/xhtml', 'application/javascript', '+json', '+xml')
-_DROPPED = ('script', 'style', 'noscript', 'template', 'svg', 'iframe', 'form', 'nav', 'footer', 'header', 'aside')
-_PAGE_PARTS = ('main', 'article', 'nav', 'header', 'footer', 'h1')
+_DROPPED = ('script', 'style', 'noscript', 'template', 'svg', 'iframe', 'nav', 'footer', 'header', 'aside')
+# What does not count as text of the page when a form is compared with the rest of it.
+_NOT_PROSE = ('title', 'form', 'label', 'legend', 'button', 'select', 'textarea')
 
 
 class WebPageError(Exception):
@@ -54,20 +55,42 @@ class _PublicResolver(aiohttp.abc.AbstractResolver):
         await self._resolver.close()
 
 
+def _prose(element) -> int:
+    """The number of characters under an element, without the forms and the controls in it."""
+    from bs4.element import NavigableString, Tag
+
+    size, pending = 0, [element]
+    while pending:
+        for child in pending.pop().children:
+            if isinstance(child, Tag):
+                if child.name not in _NOT_PROSE:
+                    pending.append(child)
+            elif type(child) is NavigableString:  # and not a subclass of it, such as a comment
+                size += len(''.join(child.split()))
+    return size
+
+
 def _extract(html: str, base: str) -> tuple[str, str, tuple[tuple[str, str], ...]]:
     from bs4 import BeautifulSoup
 
     soup = BeautifulSoup(html, 'html.parser')
     title = soup.title.get_text(' ', strip=True)[:300] if soup.title else ''
-    for form in soup('form'):
-        # ASP.NET Web Forms and similar systems put the whole page into one form.
-        if form.find(_PAGE_PARTS):
-            for choice in form('select'):
-                choice.decompose()
-            form.unwrap()
     for element in soup(_DROPPED):
         element.decompose()
-    body = soup.find('main') or soup.find('article') or soup.body or soup
+    root = soup.find('main') or soup.body or soup
+    # ASP.NET Web Forms and similar systems put the whole page into one form. Such a form has more
+    # text than there is beside it. Any other form is a widget, such as a search or a sign-up box.
+    page_forms, beside = root.find_parents('form')[-1:], _prose(root)
+    for form in root('form'):
+        if (inside := _prose(form)) > beside:
+            beside += inside
+            page_forms.append(form)
+        else:
+            form.decompose()
+    for form in page_forms:
+        for choice in form('select'):
+            choice.decompose()
+    body = root if root.name == 'main' else root.find('article') or root
     links, seen = [], set()
     for anchor in body.find_all('a', href=True):
         try:

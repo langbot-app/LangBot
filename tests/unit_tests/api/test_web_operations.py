@@ -348,6 +348,52 @@ def test_a_form_inside_the_page_is_still_dropped():
     assert (text, links) == ('Road closed', ())
 
 
+def test_a_form_around_a_page_without_landmarks_is_not_dropped():
+    _, text, links = web_page._extract(
+        """<form id="aspnetForm"><div><h2>Notices</h2>
+        <p>Road closed until <a href="/time">Friday</a>.</p></div></form>""",
+        'https://city.example/',
+    )
+
+    assert text == 'Notices\nRoad closed until\nFriday\n.'
+    assert links == (('Friday', 'https://city.example/time'),)
+
+
+def test_a_form_with_a_header_of_its_own_is_still_dropped():
+    _, text, links = web_page._extract(
+        """<form action="/subscribe"><header>Newsletter</header><label>Email</label>
+        <!-- The provider of the newsletter asks to keep this comment. --><a href="/subscribe">Subscribe</a></form><p>Bridge closed</p>""",
+        'https://city.example/',
+    )
+
+    assert (text, links) == ('Bridge closed', ())
+
+
+def test_a_form_inside_the_form_around_the_page_is_dropped():
+    # HTML does not allow a form in a form, but the parser keeps both.
+    _, text, links = web_page._extract(
+        """<body><form id="aspnetForm"><form action="/search"><a href="/advanced">Advanced</a></form>
+        <p>The bridge is closed until Friday.</p></form><div>Contact us</div></body>""",
+        'https://city.example/',
+    )
+
+    assert (text, links) == ('The bridge is closed until Friday.\nContact us', ())
+
+
+@pytest.mark.parametrize('around', ['<form><main>{}</main></form>', '<main><form>{}</form></main>'])
+def test_the_main_part_is_read_when_there_is_more_text_beside_it(around):
+    _, text, _ = web_page._extract(
+        '<body><div>'
+        + 'A long notice about cookies. ' * 20
+        + '</div>'
+        + around.format('<p>Bridge closed</p>')
+        + '</body>',
+        'https://city.example/',
+    )
+
+    assert text == 'Bridge closed'
+
+
 def conversation(*, user='', search=None, fetched=None):
     messages = [{'role': 'user', 'content': user}]
     for name, result in (('web_search', search), ('web_fetch', fetched)):
