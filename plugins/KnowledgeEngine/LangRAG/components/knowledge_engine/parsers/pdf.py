@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from typing import Optional
 
 from ..isolated_process import DEFAULT_TIMEOUT_SECONDS, run_isolated
@@ -94,7 +95,7 @@ async def _process_vision_tasks(
     invoke_vision: InvokeVision,
 ) -> tuple[str, dict]:
     """Concurrently invoke the vision model for scanned pages and embedded images,
-    then replace placeholders in the text with the results."""
+    then merge OCR with native text and replace image placeholders."""
     semaphore = asyncio.Semaphore(5)
     stats = {
         'vision_scanned_pages_count': 0,
@@ -121,47 +122,34 @@ async def _process_vision_tasks(
         if failed:
             stats['vision_failed_count'] += 1
             continue
-        vision_text = sanitize_vision_text(vision_text)
+        vision_text = strip_page_markers(sanitize_vision_text(vision_text)).strip()
         if not vision_text:
             continue
 
         if task['type'] == 'scanned_page':
-            # Replace the scanned page's content (between PAGE marker and next marker/end)
             page_num = task['page']
             marker = f'<!-- PAGE:{page_num} -->\n'
             marker_pos = full_text.find(marker)
             if marker_pos == -1:
-                # Page had no content at all — insert it
-                # Find the right insertion point by looking for adjacent page markers
-                prev_marker = f'<!-- PAGE:{page_num - 1} -->'
-                next_marker = f'<!-- PAGE:{page_num + 1} -->'
-                prev_pos = full_text.find(prev_marker)
-                next_pos = full_text.find(next_marker)
-
-                new_page_block = f'<!-- PAGE:{page_num} -->\n{vision_text}'
-                if next_pos != -1:
-                    full_text = full_text[:next_pos] + new_page_block + '\n\n' + full_text[next_pos:]
-                elif prev_pos != -1:
-                    # Insert after the previous page block
-                    # Find end of previous page block (next double newline or end)
-                    block_end = full_text.find('\n\n', prev_pos)
-                    if block_end == -1:
-                        full_text = full_text + '\n\n' + new_page_block
-                    else:
-                        full_text = full_text[:block_end] + '\n\n' + new_page_block + full_text[block_end:]
-                else:
-                    full_text = new_page_block + '\n\n' + full_text if full_text else new_page_block
+                # Image-only pages have no native block. Blank pages can leave gaps in the numbering.
+                following = next(
+                    (m.start() for m in re.finditer(r'^<!-- PAGE:(\d+) -->\n', full_text, re.MULTILINE)
+                     if int(m[1]) > page_num),
+                    len(full_text),
+                )
+                full_text = '\n\n'.join(filter(None, (
+                    full_text[:following].rstrip(), marker + vision_text, full_text[following:],
+                )))
             else:
-                # Replace existing (mostly empty) page content
-                content_start = marker_pos + len(marker)
-                # Find the next page marker or end of text
-                next_page_pos = full_text.find('\n\n<!-- PAGE:', content_start)
-                if next_page_pos == -1:
-                    content_end = len(full_text)
-                else:
-                    content_end = next_page_pos
-
-                full_text = full_text[:content_start] + vision_text + full_text[content_end:]
+                start = marker_pos + len(marker)
+                end = full_text.find('\n\n<!-- PAGE:', start)
+                if end == -1:
+                    end = len(full_text)
+                # A sparse page can still contain selectable text and Markdown tables.
+                native = full_text[start:end].strip()
+                if vision_text not in native:
+                    merged = vision_text if native in vision_text else native + '\n\n' + vision_text
+                    full_text = full_text[:start] + merged + full_text[end:]
             stats['vision_scanned_pages_count'] += 1
 
         elif task['type'] == 'embedded_image':
