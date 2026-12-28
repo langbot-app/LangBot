@@ -9,6 +9,7 @@ from .secrets import redact_secrets
 
 RECENT_CONTEXT_CHARS = 64000
 SUMMARY_CHARS = 10000
+SUMMARY_FACTS = 80
 
 
 def _size(messages):
@@ -40,7 +41,7 @@ def _groups(messages):
     return groups
 
 
-def _facts(messages):
+def _facts(messages, limit):
     def identifiers(value, found=None):
         found = [] if found is None else found
         if len(found) >= 20:
@@ -62,8 +63,11 @@ def _facts(messages):
                     break
         return found
 
-    facts = []
-    for message in messages:
+    # Only the newest facts are used, so a long history is not parsed again for every model call.
+    newest = []
+    count = 0
+    for message in reversed(messages):
+        facts = []
         role = message.get('role')
         if role == 'assistant' and message.get('tool_calls'):
             for call in message['tool_calls']:
@@ -86,7 +90,11 @@ def _facts(messages):
                     'Selected choices: '
                     + json.dumps(redact_secrets(result['selected']), ensure_ascii=False, default=str)[:500]
                 )
-    return facts
+        newest.append(facts)
+        count += len(facts)
+        if count >= limit:
+            break
+    return [fact for facts in reversed(newest) for fact in facts][-limit:]
 
 
 def model_context(messages):
@@ -104,8 +112,8 @@ def model_context(messages):
     omitted = [message for group in groups[: len(groups) - len(selected)] for message in group]
     context = []
     if omitted:
-        facts = _facts(omitted)
-        summary = '\n'.join(facts[-80:])[-SUMMARY_CHARS:]
+        facts = _facts(omitted, SUMMARY_FACTS)
+        summary = '\n'.join(facts)[-SUMMARY_CHARS:]
         context.append(
             Message(
                 role='system',

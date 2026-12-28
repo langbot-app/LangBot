@@ -71,7 +71,7 @@ class MediaReferenceJSON(TypeDecorator):
 
     def process_bind_param(self, value, dialect):
         if value is not None:
-            reject_internal_references(json.dumps(value))
+            reject_internal_references_in(value)
         return value
 
     def column_expression(self, column):
@@ -86,6 +86,19 @@ def reject_internal_references(value):
 
     if REFERENCE.search(value):
         raise ValueError('Internal resource references cannot be supplied as conversation content')
+
+
+def reject_internal_references_in(value):
+    """The same check for a JSON value, without serializing it once more: payloads can be many megabytes."""
+    if isinstance(value, str):
+        reject_internal_references(value)
+    elif isinstance(value, dict):
+        for key, child in value.items():
+            reject_internal_references_in(key)
+            reject_internal_references_in(child)
+    elif isinstance(value, (list, tuple)):
+        for child in value:
+            reject_internal_references_in(child)
 
 
 # Register the catalog and its database hooks before engines are opened.
