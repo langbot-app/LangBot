@@ -286,6 +286,9 @@ async def test_memory_can_be_forgotten_and_a_test_conversation_goes_on():
         ('url', '(docs: https://x.y/z)', 'https://x.y/z'),
         ('url', '[docs](https://x.y/z).', 'https://x.y/z'),
         ('url', 'https://x.y/wiki/A_(b)_c.html', 'https://x.y/wiki/A_(b)_c.html'),
+        ('url', '[docs](https://x.y/a(b(c)d)e?a=1).', 'https://x.y/a(b(c)d)e?a=1'),
+        ('url', '(see https://x.y/a_(b(c)).)', 'https://x.y/a_(b(c))'),
+        ('url', 'https://x.y/a(b(c)d 1', 'https://x.y/a(b(c)d'),
         ('phone', '没有', ''),
     ],
 )
