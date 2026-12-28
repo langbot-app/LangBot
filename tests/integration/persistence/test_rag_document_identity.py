@@ -20,6 +20,7 @@ from langbot.pkg.entity.persistence.artifact import Artifact, ArtifactReference
 from langbot.pkg.entity.persistence.content import ContentObject
 from langbot.pkg.entity.persistence.skill import SkillVersion
 from langbot.pkg.entity.persistence.pipeline import LegacyPipeline
+from langbot.pkg.entity.persistence.plugin import PluginSetting
 from langbot.pkg.entity.persistence.rag import File, KnowledgeBase
 from langbot.pkg.entity.persistence.user import User
 from langbot.pkg.entity.persistence.workspace import Workspace
@@ -122,6 +123,7 @@ async def create_schema(engine, *, legacy=False):
                         SkillVersion.__table__,
                         Artifact.__table__,
                         ArtifactReference.__table__,
+                        PluginSetting.__table__,
                         File.__table__,
                     ],
                 )
