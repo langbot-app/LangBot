@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import datetime
 import uuid
 import typing
@@ -58,10 +57,6 @@ class WorkspaceService:
         self.policy = policy or SingleWorkspacePolicy()
         self._instance_uuid = instance_uuid
         self._inbound_recorded: dict[str, datetime.datetime] = {}
-        self._pending_bindings: dict[
-            tuple[asyncio.AbstractEventLoop, str, int | None, bool],
-            list[asyncio.Future[WorkspaceExecutionBinding | None]],
-        ] = {}
         self._startup_execution_bindings: (
             tuple[
                 WorkspaceExecutionBinding,
@@ -270,7 +265,7 @@ class WorkspaceService:
     async def _read_binding(
         self, workspace_uuid: str, expected_generation: int | None, require_local: bool
     ) -> WorkspaceExecutionBinding:
-        """Read a fresh projection. Only group independent checks during checkout."""
+        """Always validate the request against a fresh projection, including shared reads."""
         manager = self.ap.persistence_mgr
         if not self.policy.multi_workspace_enabled and callable(
             getattr(type(manager), 'read_local_workspace_projection', None)
@@ -280,46 +275,13 @@ class WorkspaceService:
                 binding = self._checked_binding(projection, workspace_uuid, expected_generation, require_local)
                 return self._revalidate_binding(binding)
 
-        loop = asyncio.get_running_loop()
-        key = (loop, workspace_uuid, expected_generation, require_local)
-        pending = None
-        can_group = getattr(manager, 'can_group_workspace_reads', None)
-        if callable(can_group) and can_group(workspace_uuid) is True:
-            existing = self._pending_bindings.get(key)
-            if existing is not None:
-                # Each caller owns its cancellation and wakes directly on publication.
-                waiter = loop.create_future()
-                existing.append(waiter)
-                binding = await waiter
-                if binding is not None:
-                    return self._revalidate_binding(binding)
-            else:
-                pending = []
-                self._pending_bindings[key] = pending
-
-        result = None
-        try:
-            async with manager.tenant_uow(workspace_uuid) as uow:
-                # Close the group before issuing the SELECT. Later checks must
-                # see a new snapshot, even when this query is still in flight.
-                if pending is not None:
-                    del self._pending_bindings[key]
-                binding = await self.get_execution_binding(
-                    workspace_uuid,
-                    expected_generation=expected_generation,
-                    session=uow.session,
-                    _require_local=require_local,
-                )
-            result = binding
-            return binding
-        finally:
-            if pending is not None:
-                if self._pending_bindings.get(key) is pending:
-                    del self._pending_bindings[key]
-                # On leader cancellation or failure, waiters read independently.
-                for waiter in pending:
-                    if not waiter.done():
-                        waiter.set_result(result)
+        async with manager.tenant_uow(workspace_uuid) as uow:
+            return await self.get_execution_binding(
+                workspace_uuid,
+                expected_generation=expected_generation,
+                session=uow.session,
+                _require_local=require_local,
+            )
 
     async def get_execution_binding(
         self,

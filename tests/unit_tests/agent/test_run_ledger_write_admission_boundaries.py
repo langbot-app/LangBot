@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import datetime
 from unittest.mock import Mock
 
@@ -15,6 +16,7 @@ from langbot.pkg.agent.runner.run_ledger_store import RunLedgerStore
 from langbot.pkg.entity.persistence.agent_run import AgentRun, AgentRuntime
 from langbot.pkg.entity.persistence.base import Base
 from langbot.pkg.entity.persistence.resource_url import ResourceURL
+from langbot.pkg.persistence.write_admission import enable_sqlite_write_queue, write_slot
 
 
 UTC = datetime.timezone.utc
@@ -37,6 +39,57 @@ def store(engine):
 
 def _epoch(value: datetime.datetime) -> int:
     return int(value.timestamp())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'event_type,status', [('run.completed', 'completed'), ('run.cancelled', 'cancelled'), ('run.failed', 'failed')]
+)
+async def test_split_drains_terminal_writes_while_ordinary_events_wait(store, event_type, status):
+    enable_sqlite_write_queue(store.engine, separate_status=True)
+    await store.create_run(run_id='done', event_id=None, binding_id=None, runner_id='runner')
+
+    async def finish():
+        await store.append_event(run_id='done', sequence=2, event_type=event_type)
+        # The recovery event must be durable before changing the run status.
+        assert (await store.get_run('done'))['status'] == 'running'
+        assert (await store.page_run_events(run_id='done'))[0][0]['type'] == event_type
+        return await store.finalize_run(run_id='done', status=status, usage={'tokens': 9})
+
+    async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
+        async with write_slot(store.engine):
+            ordinary = tasks.create_task(
+                store.append_event(
+                    run_id='done',
+                    sequence=1,
+                    event_type='message.delta',
+                    usage={'tokens': 1},
+                    deadline_at=1_900_000_000,
+                )
+            )
+            result = await tasks.create_task(finish())
+            assert result['status'] == status
+            assert not ordinary.done()
+    assert ordinary.result()['type'] == 'message.delta'
+    assert await store.get_run('done') == result
+
+
+@pytest.mark.asyncio
+async def test_result_writes_use_the_locked_parent_snapshot(store):
+    await store.create_run(run_id='done', event_id=None, binding_id=None, runner_id='runner', deadline_at=1_900_000_000)
+    sql = []
+
+    @sqlalchemy.event.listens_for(store.engine.sync_engine, 'before_cursor_execute')
+    def track(conn, cursor, statement, parameters, context, many):
+        sql.append(statement.strip().upper())
+
+    await store.append_event(run_id='done', sequence=1, event_type='message.delta', deadline_at=1_900_000_000)
+    [lock] = [q for q in sql if q.startswith('UPDATE AGENT_RUN SET')]
+    assert 'AUTHORIZATION_JSON' not in lock and 'METADATA_JSON' not in lock
+    await store.append_event(run_id='done', sequence=2, event_type='run.completed', usage={'tokens': 9})
+    await store.finalize_run(run_id='done', status='completed')
+    assert not any(q.startswith('SELECT') and 'FROM AGENT_RUN' in q for q in sql)
+    assert (await store.get_run('done'))['usage'] == {'tokens': 9}
 
 
 @pytest.mark.asyncio
@@ -99,13 +152,16 @@ async def test_deadline_update_failure_rolls_back_event_and_suppresses_notificat
     notify = Mock()
     monkeypatch.setattr(ledger_module.inflight_hub, 'notify_run', notify)
 
-    async def fail_renewal(*args):
-        raise RuntimeError('renewal failed')
+    def fail_renewal(conn, cursor, statement, parameters, context, many):
+        if statement.upper().startswith('UPDATE AGENT_RUN SET ') and 'deadline_at=' in statement:
+            raise RuntimeError('renewal failed')
 
-    with monkeypatch.context() as patch:
-        patch.setattr(ledger_module.run_ledger, 'update_deadline', fail_renewal)
+    sqlalchemy.event.listen(store.engine.sync_engine, 'before_cursor_execute', fail_renewal)
+    try:
         with pytest.raises(RuntimeError, match='renewal failed'):
             await store.append_event(run_id='rollback', sequence=1, event_type='message.delta', deadline_at=1234)
+    finally:
+        sqlalchemy.event.remove(store.engine.sync_engine, 'before_cursor_execute', fail_renewal)
     assert (await store.page_run_events(run_id='rollback'))[0] == []
     notify.assert_not_called()
     await store.append_event(run_id='rollback', sequence=1, event_type='message.delta', deadline_at=1234)

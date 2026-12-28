@@ -54,15 +54,15 @@ async def test_scope_probe_is_bound_to_the_engine_and_checkout_task(monkeypatch)
     try:
         db.engine = SimpleNamespace(connect=interrupted, begin=standard)
         manager._oss_scope_engine = original
-        async with manager._ledger_read_transaction() as conn:
+        async with manager._oss_read_transaction() as conn:
             assert conn == 'standard'
         manager._oss_scope_engine = db.engine
         db.max_overflow = 1
-        async with manager._ledger_read_transaction() as conn:
+        async with manager._oss_read_transaction() as conn:
             assert conn == 'standard'
         db.max_overflow = 0
         with pytest.raises(asyncio.CancelledError):
-            async with manager._ledger_read_transaction():
+            async with manager._oss_read_transaction():
                 pytest.fail('interrupted checkout yielded a connection')
         db._checkout_asyncpg(connection, None, None)
         assert ping.call_count == 2

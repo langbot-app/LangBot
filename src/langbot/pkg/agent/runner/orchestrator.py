@@ -636,19 +636,8 @@ class AgentRunOrchestrator:
                 if restored:
                     self.ap.logger.info(f'Restored {restored} unacknowledged steering input(s) for run {run_id}')
 
-            with journal_deadline():
-                event_log_id = await self.journal.write_event_log(
-                    event=event,
-                    binding=binding,
-                    run_id=run_id,
-                    runner_id=descriptor.id,
-                )
-            if event.event_type == 'message.received' and event.conversation_id:
-                with journal_deadline(), perf.span('ledger.user_message', run_id=run_id):
-                    await self.journal.write_user_transcript(
-                        event=event,
-                        event_log_id=event_log_id,
-                    )
+            with journal_deadline(), perf.span('ledger.input', run_id=run_id):
+                await self.journal.write_input(event, run_id, descriptor.id)
 
             async def timed_runner_results():
                 agent_id = (binding.agent_id or binding.processor_id) if binding.processor_type == 'agent' else None
@@ -1407,14 +1396,13 @@ class AgentRunOrchestrator:
                 append_mcp_resource_context_to_event(execution_event, resource_addition)
 
         return await self._enqueue_steering(
-            event, execution_event, binding, target_run_id, descriptor.id, interaction=target_run_id in waiting
+            event, execution_event, target_run_id, descriptor.id, interaction=target_run_id in waiting
         )
 
     async def _enqueue_steering(
         self,
         event: AgentEventEnvelope,
         execution_event: AgentEventEnvelope,
-        binding: AgentBinding,
         target_run_id: str,
         runner_id: str,
         *,
@@ -1431,7 +1419,6 @@ class AgentRunOrchestrator:
         try:
             event_log_id = await self.journal.write_event_log(
                 event=event,
-                binding=binding,
                 run_id=target_run_id,
                 runner_id=runner_id,
                 metadata={
@@ -1673,33 +1660,3 @@ class AgentRunOrchestrator:
         descriptor: RunnerDescriptor,
     ) -> None:
         await self.journal.handle_state_updated_event(result_dict, event, binding, descriptor)
-
-    async def _write_event_log(
-        self,
-        event: AgentEventEnvelope,
-        binding: AgentBinding,
-        run_id: str,
-        runner_id: str,
-    ) -> str:
-        return await self.journal.write_event_log(event, binding, run_id, runner_id)
-
-    async def _write_user_transcript(
-        self,
-        event: AgentEventEnvelope,
-        event_log_id: str,
-    ) -> None:
-        await self.journal.write_user_transcript(event, event_log_id)
-
-    async def _write_assistant_transcript(
-        self,
-        result_dict: dict[str, typing.Any],
-        event: AgentEventEnvelope,
-        run_id: str,
-        runner_id: str,
-    ) -> None:
-        await self.journal.write_assistant_transcript(
-            result_dict=result_dict,
-            event=event,
-            run_id=run_id,
-            runner_id=runner_id,
-        )

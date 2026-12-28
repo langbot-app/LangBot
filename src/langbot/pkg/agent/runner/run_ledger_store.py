@@ -9,6 +9,7 @@ import uuid
 
 import sqlalchemy
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy.orm import load_only
 
 from ...persistence.datetime_utils import as_naive_utc
 from ...persistence.pending_reads import UNGROUPED, read_pending, workspace_lookup
@@ -41,6 +42,12 @@ UTC = datetime.timezone.utc
 HANDOFF_QUEUE = '__host_eba__'
 RUN_STATUSES = {'created', 'queued', 'claimed', 'running', 'completed', 'failed', 'cancelled', 'timeout'}
 TERMINAL_STATUSES = {'completed', 'failed', 'cancelled', 'timeout'}
+
+
+# Appends only need lifecycle fields from the parent, even for large authorization snapshots.
+_EVENT_PARENT = load_only(
+    AgentRun.deadline_at, AgentRun.status, AgentRun.status_reason, AgentRun.execution_lease_expires_at
+)
 
 
 class HandoffConflict(ValueError):
@@ -579,14 +586,15 @@ class RunLedgerStore:
         returned. This supports retrying append calls idempotently.
         """
 
+        status, reason = terminal_run_outcome(event_type, data)
+
         async def write(session):
-            # Explicit retries and Host sequence allocation must serialize on the same run.
-            parent_exists = await self._lock_result(session, run_id)
-            if not parent_exists and is_handoff_run(run_id):
+            run = await self._get_locked_run(session, run_id, _EVENT_PARENT, outcome=True)
+            if run is None and is_handoff_run(run_id):
                 raise HandoffConflict('Handoff no longer owns an active execution lease')
             assigned_sequence = sequence
             if assigned_sequence is None:
-                if not parent_exists:
+                if run is None:
                     raise ValueError(f'Run {run_id} not found')
                 assigned_sequence = await self._next_host_sequence(session, run_id)
             row, appended = await run_ledger.insert_event_once(
@@ -600,55 +608,45 @@ class RunLedgerStore:
                 source=source,
                 metadata=metadata,
             )
-            if not appended:
-                return row, False
-            if event_type == 'run.completed' or isinstance(usage, dict):
-                run = await self._get_run_row(session, run_id)
-                if run is not None:
-                    if deadline_at is not None:
-                        run.deadline_at = _epoch_to_datetime(deadline_at)
-                    if (
-                        event_type == 'run.completed'
-                        and run.status == 'failed'
-                        and run.status_reason == INTERRUPTED_REASON
-                    ):
-                        # The reaper acquired the parent lock before this completion.
-                        run.status, run.status_reason = terminal_run_outcome(event_type, data)
-                        run.finished_at = run.updated_at = row.created_at
-                        _clear_claim(run)
-                    if isinstance(usage, dict):
-                        # Keep the cumulative snapshot for cancellation or timeout recovery.
-                        run.usage_json = _json_dumps(usage)
-                        run.updated_at = row.created_at
-            elif deadline_at is not None:
-                await run_ledger.update_deadline(session, run_id, _epoch_to_datetime(deadline_at))
+            if not appended or run is None:
+                return row, appended
+            if status == 'completed' and run.status == 'failed' and run.status_reason == INTERRUPTED_REASON:
+                # The reaper acquired the parent lock before this completion.
+                run.status, run.status_reason = status, reason
+                run.finished_at = run.updated_at = row.created_at
+                _clear_claim(run)
+            elif run.status in TERMINAL_STATUSES:
+                # A queued progress event can arrive after finalization. Keep its history, not its stale snapshot.
+                return row, True
+            if deadline_at is not None:
+                run.deadline_at = _epoch_to_datetime(deadline_at)
+            if isinstance(usage, dict):
+                # Keep the cumulative snapshot for cancellation or timeout recovery.
+                run.usage_json = _json_dumps(usage)
+                run.updated_at = row.created_at
             return row, True
 
-        row, appended = await self._run_write_tx(write, operation_name='append_event')
+        operation = 'append_terminal_event' if status else 'append_event'
+        row, appended = await self._run_write_tx(write, operation_name=operation)
         if appended:
             inflight_hub.notify_run(run_id, event_type)
         return self._event_to_dict(row)
 
-    async def _lock_run(self, session: AsyncSession, run_id: str) -> bool:
-        # Serialize sequence allocation and lifecycle decisions on the parent run.
-        locked = await session.execute(
-            sqlalchemy.update(AgentRun).where(AgentRun.run_id == run_id).values(updated_at=AgentRun.updated_at)
+    async def _get_locked_run(
+        self, session: AsyncSession, run_id: str, *options, outcome: bool = False
+    ) -> AgentRun | None:
+        # Serialize sequence allocation and lifecycle decisions, returning the same locked snapshot.
+        fenced = outcome and is_handoff_run(run_id)
+        stmt = (
+            host_outcome_lock(run_id, as_naive_utc(_utc_now()))
+            if fenced
+            else sqlalchemy.update(AgentRun).where(AgentRun.run_id == run_id).values(updated_at=AgentRun.updated_at)
         )
-        return bool(locked.rowcount)
-
-    async def _lock_result(self, session: AsyncSession, run_id: str) -> bool:
-        if not is_handoff_run(run_id):
-            return await self._lock_run(session, run_id)
-        # Fence stale callbacks in the parent lock itself. Recheck time after waiting for a writer.
-        expires = await session.scalar(
-            host_outcome_lock(run_id, as_naive_utc(_utc_now())).returning(AgentRun.execution_lease_expires_at)
-        )
-        return expires is not None and expires > as_naive_utc(_utc_now())
-
-    async def _get_locked_run(self, session: AsyncSession, run_id: str) -> AgentRun | None:
-        if not await self._lock_run(session, run_id):
+        run = await session.scalar(stmt.returning(AgentRun).options(*options))
+        # The lease can expire while waiting for the writer.
+        if fenced and run is not None and run.execution_lease_expires_at <= as_naive_utc(_utc_now()):
             return None
-        return await self._get_run_row(session, run_id)
+        return run
 
     async def _next_host_sequence(self, session: AsyncSession, run_id: str) -> int:
         maximum = await session.scalar(
@@ -719,8 +717,11 @@ class RunLedgerStore:
         status = _validate_run_status(status)
 
         async def write(session):
-            writable = await self._lock_result(session, run_id)
-            run = await self._get_run_row(session, run_id)
+            run = await self._get_locked_run(session, run_id, outcome=True)
+            writable = run is not None
+            if not writable and is_handoff_run(run_id):
+                # A fenced writer may observe the existing outcome but never a queued claim.
+                run = await self._get_run_row(session, run_id)
             if run is None or run.queue_name == HANDOFF_QUEUE:
                 return None
             if not writable:
@@ -769,7 +770,8 @@ class RunLedgerStore:
                     run.metadata_json = _json_dumps(incoming_metadata)
             return run
 
-        run = await self._run_write_tx(write, operation_name='finalize_run')
+        operation = 'finalize_run' if status in TERMINAL_STATUSES else 'update_run'
+        run = await self._run_write_tx(write, operation_name=operation)
         if run is None:
             return None
         inflight_hub.notify(run.workspace_id)
@@ -1077,7 +1079,7 @@ class RunLedgerStore:
             perf.sample_ready_delay()
             row = UNGROUPED
             if workspace_uuid is not None and manager is not None:
-                row = await read_pending(manager, workspace_uuid, _PENDING_RUNS, run_id, ledger_engine=self.engine)
+                row = await read_pending(manager, workspace_uuid, _PENDING_RUNS, run_id, oss_engine=self.engine)
             if row is UNGROUPED:
                 statement = _RUN_READ.where(AgentRun.run_id == run_id)
                 if workspace_uuid is not None:

@@ -201,7 +201,7 @@ database:
     use: sqlite
     sqlite:
         path: 'data/langbot.db'
-        # Queue Artifact, Ledger and monitoring writes, with a separate queue for message status updates.
+        # Queue Artifact, Ledger and monitoring writes, with a separate queue for message status and terminal Run writes.
         # true serializes all three, artifact_ledger serializes only the first two, false disables admission.
         experimental_write_queue: split
         experimental_write_timing: false

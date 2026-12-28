@@ -79,6 +79,7 @@ async def test_real_body_early_exits(sample_query, veto, cancel_adapter, stage_e
     sample_query.adapter.on_monitoring_message_created = AsyncMock(
         side_effect=asyncio.CancelledError() if cancel_adapter else None
     )
+    sample_query.variables['public'] = 'not processed'
     if cancel_adapter:
         with pytest.raises(asyncio.CancelledError):
             await runtime._process_query(sample_query)
@@ -87,7 +88,83 @@ async def test_real_body_early_exits(sample_query, veto, cancel_adapter, stage_e
     assert service.update_message_status.await_args.kwargs['status'] == (
         'error' if cancel_adapter or stage_error else 'success'
     )
+    assert 'variables' not in service.update_message_status.await_args.kwargs
     app.query_pool.remove_query.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('failure', [None, TimeoutError(), asyncio.CancelledError()])
+async def test_success_persists_public_variables_once_before_the_response(sample_query, failure):
+    status = AsyncMock(side_effect=[failure, None] if failure else None)
+    writes_at_response = []
+
+    async def record_message(context, **fields):
+        if fields.get('role') == 'assistant':
+            writes_at_response.append(status.await_count)
+        return 'original'
+
+    service = SimpleNamespace(update_message_status=status, record_message=AsyncMock(side_effect=record_message))
+    app = SimpleNamespace(
+        monitoring_service=service, logger=Mock(), query_pool=SimpleNamespace(remove_query=AsyncMock())
+    )
+    runtime = object.__new__(RuntimePipeline)
+    runtime.ap = app
+    runtime.pipeline_entity = SimpleNamespace(uuid='pipeline')
+    runtime._assert_execution_active = AsyncMock()
+    runtime._record_lane_failure = Mock()
+    sample_query.pipeline_config = {}
+    object.__setattr__(sample_query, '_message_received_dispatched', True)
+
+    async def process(index, query):
+        query.variables.update(public='你好', _private='secret')
+        query.resp_messages = ['reply']
+
+    runtime._execute_from_stage = process
+    if isinstance(failure, asyncio.CancelledError):
+        with pytest.raises(asyncio.CancelledError):
+            await runtime._process_query(sample_query)
+        assert status.await_args.kwargs['status'] == 'error'
+        assert 'variables' not in status.await_args.kwargs
+        assert service.record_message.await_count == 1
+    else:
+        await runtime._process_query(sample_query)
+        assert status.await_args.kwargs['status'] == 'success'
+        assert status.await_args.kwargs['level'] == 'info'
+        assert status.await_args.kwargs['variables'] == '{"public": "你好"}'
+        assert writes_at_response == [status.await_count]
+        assert service.record_message.await_args.kwargs['parent_message_id'] == 'original'
+    assert status.await_count == (2 if failure else 1)
+    app.query_pool.remove_query.assert_awaited_once_with(sample_query)
+
+
+@pytest.mark.asyncio
+async def test_rejected_variables_do_not_leave_a_successful_message_pending(sample_query):
+    attempts = []
+
+    async def update(context, **fields):
+        attempts.append(fields)
+        if 'variables' in fields:
+            raise ValueError('storage rejected optional variables')
+
+    app = SimpleNamespace(monitoring_service=SimpleNamespace(update_message_status=update), logger=Mock())
+    sample_query.variables['public'] = 'result'
+    await MonitoringHelper.finish_query(app, sample_query, 'original', 'success', save_variables=True)
+    first, retry, last = attempts
+    assert first == retry and 'variables' in first
+    assert last == {key: value for key, value in first.items() if key != 'variables'}
+    assert last['status'] == 'success'
+    app.logger.error.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_unserializable_variables_do_not_prevent_completion(sample_query):
+    service = SimpleNamespace(update_message_status=AsyncMock())
+    app = SimpleNamespace(monitoring_service=service, logger=Mock())
+    sample_query.variables['cycle'] = sample_query.variables
+    await MonitoringHelper.finish_query(app, sample_query, 'original', 'success', save_variables=True)
+    service.update_message_status.assert_awaited_once()
+    assert service.update_message_status.await_args.kwargs['status'] == 'success'
+    assert 'variables' not in service.update_message_status.await_args.kwargs
 
 
 @pytest.mark.asyncio

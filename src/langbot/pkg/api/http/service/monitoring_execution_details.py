@@ -547,55 +547,45 @@ class ExecutionDetailsMixin:
                 metadata=metadata,
                 session=session,
             )
-            if routes is not None:
-                previous = (
+            if routes is None and event_type != 'message.received':
+                return
+            # The upsert already holds the event lock. Use its stored identities,
+            # including the original timestamp, for both routing and the summary.
+            scoped = (EventLog.workspace_id == workspace, EventLog.event_id == event_id)
+            event = dict(
+                (
                     await session.execute(
-                        sa.select(EventLog.metadata_json)
-                        .where(EventLog.workspace_id == workspace, EventLog.event_id == event_id)
-                        .with_for_update()
+                        sa.select(
+                            EventLog.bot_id,
+                            EventLog.event_id,
+                            EventLog.conversation_id,
+                            EventLog.created_at,
+                            EventLog.event_time,
+                            EventLog.actor_id,
+                            EventLog.actor_name,
+                            EventLog.metadata_json,
+                        ).where(*scoped)
                     )
-                ).scalar_one_or_none()
-                policy_events = parsed(previous, {}).get('policy_events')
+                )
+                .mappings()
+                .one()
+            )
+            if routes is not None:
+                policy_events = parsed(event['metadata_json'], {}).get('policy_events')
                 if policy_events:
                     metadata['policy_events'] = policy_events
-                    for event in policy_events:
-                        if event['type'] == 'admission':
+                    for decision in policy_events:
+                        if decision['type'] == 'admission':
                             metadata.update(
-                                {key: event[key] for key in ('policy_item', 'policy_layer', 'reason')}, status='ignored'
+                                {key: decision[key] for key in ('policy_item', 'policy_layer', 'reason')},
+                                status='ignored',
                             )
-                await session.execute(
-                    sa.update(EventLog)
-                    .where(
-                        EventLog.workspace_id == workspace,
-                        EventLog.event_id == event_id,
-                    )
-                    .values(metadata_json=json.dumps(metadata, ensure_ascii=False))
-                )
+                event['metadata_json'] = json.dumps(metadata, ensure_ascii=False)
+                await session.execute(sa.update(EventLog).where(*scoped).values(metadata_json=event['metadata_json']))
             if event_type == 'message.received':
                 from ....persistence.session_summary_writer import ingress_summary_change
 
-                event = (
-                    (
-                        await session.execute(
-                            sa.select(
-                                EventLog.bot_id,
-                                EventLog.event_id,
-                                EventLog.conversation_id,
-                                EventLog.created_at,
-                                EventLog.event_time,
-                                EventLog.actor_id,
-                                EventLog.actor_name,
-                                EventLog.metadata_json,
-                            ).where(EventLog.workspace_id == workspace, EventLog.event_id == event_id)
-                        )
-                    )
-                    .mappings()
-                    .one()
-                )
-                await self._summary_writer().apply_once(
-                    session,
-                    ingress_summary_change(workspace, event),
-                )
+                await self._summary_writer().apply_once(session, ingress_summary_change(workspace, event))
 
     async def record_plugin_webhook_delivery(self, context, *, event_id, summary, preview, metadata):
         """Keep one public plugin Webhook request in the Workspace event log.

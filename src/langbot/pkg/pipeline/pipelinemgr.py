@@ -828,16 +828,17 @@ class RuntimePipeline:
         from .monitoring_helper import MonitoringHelper
 
         status = 'error'
+        finished_id = None
         try:
             invalidate_execution_binding_lease()
-            await self._process_query_body(query)
+            finished_id = await self._process_query_body(query)
             if not query.variables.get('_monitoring_has_error'):
                 status = 'success'
         finally:
             invalidate_execution_binding_lease()
             try:
                 message_id = query.variables.get('_monitoring_message_id', '')
-                if message_id:
+                if message_id and message_id != finished_id:
                     # Never bypass the placement fence to repair a stale execution.
                     async with asyncio.timeout(2):
                         await self._assert_execution_active(query)
@@ -851,8 +852,8 @@ class RuntimePipeline:
             finally:
                 await self.ap.query_pool.remove_query(query)
 
-    async def _process_query_body(self, query: pipeline_query.Query):
-        """处理请求"""
+    async def _process_query_body(self, query: pipeline_query.Query) -> str | None:
+        """Return the message already finalized on a normal exit."""
         invalidate_execution_binding_lease()
         await self._assert_execution_active(query)
         # Get monitoring metadata
@@ -865,6 +866,7 @@ class RuntimePipeline:
             runner_name = RunnerConfigResolver.resolve_runner_id(query.pipeline_config)
 
         # Record query start and store message_id
+        finished_id = None
         message_id = ''
         try:
             from . import monitoring_helper
@@ -925,13 +927,13 @@ class RuntimePipeline:
             if not query.variables.get('_monitoring_has_error', False):
                 if message_id:
                     try:
-                        await self._assert_execution_active(query)
+                        async with asyncio.timeout(2):
+                            await self._assert_execution_active(query)
                         invalidate_execution_binding_lease()
-                        await monitoring_helper.MonitoringHelper.record_query_success(
-                            ap=self.ap,
-                            message_id=message_id,
-                            query=query,
+                        await monitoring_helper.MonitoringHelper.finish_query(
+                            self.ap, query, message_id, 'success', save_variables=True
                         )
+                        finished_id = message_id
                     except Exception as e:
                         self.ap.logger.error(f'Failed to record query success: {e}')
                     finally:
@@ -997,6 +999,7 @@ class RuntimePipeline:
 
         finally:
             self.ap.logger.debug(f'Query {query.query_id} processed')
+        return finished_id
 
     @staticmethod
     def _note_adapter_on_trace(query: pipeline_query.Query) -> None:

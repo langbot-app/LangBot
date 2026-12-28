@@ -48,7 +48,7 @@ async def test_write_event_log_normalizes_timestamp(event_log_writer, scale):
         input={},
         delivery={'surface': 'platform'},
     )
-    assert await journal.write_event_log(event, None, 'run', 'runner') == 'event-log-id'
+    assert await journal.write_event_log(event, 'run', 'runner') == 'event-log-id'
     assert append_event.call_args.kwargs['event_time'] == datetime.datetime.fromtimestamp(
         1_790_000_000, datetime.timezone.utc
     )
