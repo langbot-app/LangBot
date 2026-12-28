@@ -148,7 +148,6 @@ LangRAG defaults to full-text search when you omit the embedding model. The file
 | Delete Knowledge File<br/>Delete an indexed document from a knowledge base. | `knowledge.file.delete`<br/>`workspace.knowledge.file.delete()` | High risk | `resource.manage` |
 | List Knowledge Files<br/>List documents and their status. Use the file uuid as file_id. | `knowledge.file.list`<br/>`workspace.knowledge.file.list()` | Read | `resource.view` |
 | Store Knowledge File<br/>Index and store a document into a knowledge base. | `knowledge.file.store`<br/>`workspace.knowledge.file.store()` | Write | `resource.manage` |
-| List Document Parsers<br/>List supported document parser formats and capabilities. | `knowledge.parser.list`<br/>`workspace.knowledge.parser.list()` | Read | `resource.view` |
 
 ### MCP (`mcp`)
 | Operation | ID and method | Risk | Granting member needs |
@@ -268,6 +267,7 @@ LangRAG defaults to full-text search when you omit the embedding model. The file
 | List Requesters<br/>List HTTP request client adapters used for model calls. | `requester.list`<br/>`workspace.requester.list()` | Read | `resource.view` |
 
 ### Scheduled Task (`schedule`)
+For a manual trigger, set the HTTP `Idempotency-Key` header or pass `idempotency_key` (1–128 characters) to `workspace.schedule.trigger()`. Reuse the same key, Workspace, task and caller to recover the original receipt while it is retained. Use a new key or omit it for an independent run.
 These operations manage every schedule in the Workspace. A plugin that only manages its own schedules should use `schedule.self.*` instead; see Plugin scheduled tasks.
 | Operation | ID and method | Risk | Granting member needs |
 | --- | --- | --- | --- |

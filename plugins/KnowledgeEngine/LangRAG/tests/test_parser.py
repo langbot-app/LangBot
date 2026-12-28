@@ -88,7 +88,7 @@ class FileParserDocxTests(unittest.IsolatedAsyncioTestCase):
 
         parsed = await FileParser().parse(docx.getvalue(), 'prices.docx')
 
-        self.assertEqual(parsed, 'Price list\nItem | Price\nWidget | 42\nPrices exclude tax.')
+        self.assertEqual(parsed, 'Price list\n\n| Item | Price |\n| --- | --- |\n| Widget | 42 |\n\nPrices exclude tax.')
 
     async def test_merged_and_nested_table_cells_are_extracted_once(self):
         document = Document()
@@ -102,4 +102,4 @@ class FileParserDocxTests(unittest.IsolatedAsyncioTestCase):
 
         parsed = await FileParser().parse(docx.getvalue(), 'nested.docx')
 
-        self.assertEqual(parsed, 'Heading\nOuter | Inner')
+        self.assertEqual(parsed, '| Heading |  |\n| --- | --- |\n| Outer | Inner |')

@@ -113,6 +113,30 @@ spec:
         field: index_type
         operator: eq
         value: qa
+    - name: enable_vision
+      label:
+        en_US: Enable Vision
+        zh_Hans: 启用视觉解析
+      description:
+        en_US: Enable OCR for scanned PDF pages and image content recognition
+        zh_Hans: 启用扫描页 OCR 和图片内容识别
+      type: boolean
+      required: false
+      default: false
+    - name: vision_llm_model_uuid
+      label:
+        en_US: Vision Model
+        zh_Hans: 视觉模型
+      description:
+        en_US: Select a vision-capable LLM for OCR and image recognition
+        zh_Hans: 选择视觉模型，用于 OCR 和图片识别
+      type: llm-model-selector
+      required: false
+      default: ''
+      show_if:
+        field: enable_vision
+        operator: eq
+        value: true
   retrieval_schema:
     - name: retrieval_preset
       label:

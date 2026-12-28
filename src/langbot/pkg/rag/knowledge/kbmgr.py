@@ -6,7 +6,6 @@ import inspect
 import mimetypes
 import os.path
 import uuid
-import weakref
 import zipfile
 from typing import Any
 
@@ -14,6 +13,7 @@ import sqlalchemy
 from langbot_plugin.api.entities.builtin.rag import context as rag_context
 
 from langbot.pkg.api.http.authz import Permission, WorkspaceRequiredError, require_permission
+from langbot.pkg.api.authz import has_permission
 from langbot.pkg.api.http.context import ExecutionContext, RequestContext
 from langbot.pkg.api.http.service.tenant import TenantContext, require_workspace_uuid
 from langbot.pkg.core import app, taskmgr
@@ -21,6 +21,7 @@ from langbot.pkg.core.task_boundary import run_in_workspace_uow
 from langbot.pkg.entity.persistence import rag as persistence_rag
 from langbot.pkg.i18n import t
 from langbot.pkg.plugin.errors import PluginNotInstalledError
+from langbot.pkg.persistence.repositories.plugin_settings import legacy_vision_settings
 from langbot.pkg.rag.service.text_store import draft_document_id, draft_owner, upload_document_id
 from langbot.pkg.workspace.errors import WorkspaceInvariantError, WorkspaceNotFoundError
 from langbot.pkg.telemetry import usage
@@ -36,7 +37,6 @@ _MAX_ZIP_DOCUMENTS = 8
 _MAX_ZIP_FILE_BYTES = 10 * 1024 * 1024
 _MAX_ZIP_UNCOMPRESSED_BYTES = 40 * 1024 * 1024
 _MAX_ZIP_COMPRESSION_RATIO = 100
-_LARGE_PARSED_FILE_BYTES = 512 * 1024
 
 
 class RuntimeKnowledgeBase(KnowledgeBaseInterface):
@@ -135,25 +135,18 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         except (WorkspaceRequiredError, ValueError) as exc:
             raise WorkspaceNotFoundError('Upload not found') from exc
 
-    async def _reserve_langrag_input(self) -> asyncio.Lock:
-        """Share a slot across KB reloads only while a task holds or waits for it."""
-        locks = self.ap.__dict__.setdefault('_knowledge_parsed_file_locks', weakref.WeakValueDictionary())
-        lock = locks.setdefault((self.execution_context.workspace_uuid, self.get_uuid()), asyncio.Lock())
-        await lock.acquire()
-        return lock
-
     @usage.observe_runtime('kb.file.ingest')
     async def _store_file_task(
         self,
         execution_context: ExecutionContext,
         file: persistence_rag.File,
         task_context: taskmgr.TaskContext,
-        parser_plugin_id: str | None = None,
         file_size: int | None = None,
         source_context: RequestContext | None = None,
         archive=None,
         release_original: bool = False,
         temporary_upload: bool = False,
+        convert_to_markdown: bool = True,
     ):
         key = (execution_context.workspace_uuid, self.get_uuid(), file.uuid)
         current_task = asyncio.current_task()
@@ -167,7 +160,6 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         confirmed_failure = False
         cleanup_upload = False
         status_visible = False
-        input_slot = None
         try:
             await run_in_workspace_uow(
                 self.ap,
@@ -205,63 +197,20 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             if mime_type is None:
                 mime_type = 'application/octet-stream'
 
-            # If a parser plugin is specified, call it before ingestion
-            parsed_content = None
-            if parser_plugin_id:
-                task_context.set_current_action('Parsing file')
-                if file.artifact_id:
-                    # LangRAG serializes indexing per collection. Wait with just the
-                    # file's own Artifact binding, outside the admission transaction.
-                    # Legacy upload keys may be shared and removed by another task.
-                    if self.get_knowledge_engine_plugin_id() == LANGRAG_PLUGIN_ID and (
-                        file_size is None or file_size >= _LARGE_PARSED_FILE_BYTES
-                    ):
-                        input_slot = await self._reserve_langrag_input()
-                    artifact = await self._read_artifact_file(execution_context, file)
-                    if file_size is None:
-                        file_size = artifact['metadata']['size']
-                    file_bytes = artifact['content']
-                    del artifact
-                else:
-                    file_bytes = await self.ap.storage_mgr.load_scoped_object_key(
-                        execution_context,
-                        file.file_name,
-                        expected_owner_type='upload_document',
-                    )
-                parse_context = {
-                    'mime_type': mime_type,
-                    'filename': file.file_name,
-                    'metadata': {},
-                }
-                await self._require_plugin_runtime_context(execution_context)
-                dispatched = True
-                parsed_content = await self.ap.plugin_connector.call_parser(parser_plugin_id, parse_context, file_bytes)
-                del file_bytes  # Ingestion only needs the parser result and the storage handle.
-                dispatched = False
-            elif file.artifact_id and file_size is None:
+            if file.artifact_id and file_size is None:
                 file_size = (await self._read_artifact_file(execution_context, file))['metadata']['size']
 
-            # Extract images before releasing the upload. Only references enter Markdown.
-            images = set()
-            if source_context and self._supports_markdown_index():
-                markdown = None
-                if parsed_content is not None:
-                    markdown = parsed_content.get('text')
-                elif file.extension in {'md', 'markdown', 'txt'}:
-                    raw = (await self._read_artifact_file(execution_context, file))['content']
-                    markdown = await asyncio.to_thread(document_images.markdown_with_images, raw, archive)
-                    del raw
-                elif file.extension == 'pdf':
-                    raw = (await self._read_artifact_file(execution_context, file))['content']
-                    pdf_text, images = await document_images.markdown_with_pdf_images(self.ap, source_context, raw)
-                    del raw
-                    if pdf_text is not None:
-                        parsed_content = document_images.pdf_content(pdf_text)
-                if isinstance(markdown, str):
-                    markdown, images = await document_images.prepare_images(
-                        self.ap, source_context, file.uuid, markdown, archive=archive
-                    )
-                    parsed_content = {**(parsed_content or {}), 'text': markdown}
+            images = document_images.UploadImages()
+            if (
+                source_context
+                and generation
+                and convert_to_markdown
+                and file.extension in {'md', 'markdown', 'txt', 'docx', 'pdf'}
+            ):
+                raw = (await self._read_artifact_file(execution_context, file))['content']
+                images = await document_images.prepare_upload(self.ap, source_context, file, raw, archive)
+                del raw
+            extra = {'return_markdown': True, **images.options()} if generation and convert_to_markdown else {}
 
             # From dispatch until a valid response, failure is an unknown outcome.
             dispatched = True
@@ -273,10 +222,10 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                     'extension': file.extension,
                     'file_size': file_size,
                     'mime_type': mime_type,
-                    **({'extra': {'return_markdown': True}} if generation else {}),
+                    **({'extra': extra} if extra else {}),
                 },
                 f'artifact:{file.uuid}' if file.artifact_id else file.file_name,  # scoped runtime handle
-                parsed_content=parsed_content,
+                parsed_content=images.parsed,
             )
 
             # Failed ingestion can still have created an upstream document (for
@@ -295,22 +244,21 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             if generation and (returned_id != generation or result.get('status') != 'completed'):
                 raise ValueError('LangRAG did not confirm the staged upload')
             markdown = None
-            if generation:
-                markdown = (result.get('metadata') or {}).get('markdown')
-                if parsed_content is not None and isinstance(parsed_content.get('text'), str):
-                    # This is also the authoritative source for image references.
-                    markdown = parsed_content['text']
+            if generation and convert_to_markdown:
+                markdown = await images.finish(result.get('metadata') or {})
+                if images.keep_original:
+                    release_original = False
                 # Older LangRAG builds return only a chunk count. Recover plain UTF-8 originals
                 # without trying to reconstruct the document from overlapping passages.
                 if not isinstance(markdown, str) and release_original and file.artifact_id:
-                    if not parser_plugin_id and file.extension in {'md', 'markdown', 'txt'}:
+                    if file.extension in {'md', 'markdown', 'txt'}:
                         raw = (await self._read_artifact_file(execution_context, file))['content']
                         with contextlib.suppress(UnicodeDecodeError):
                             markdown = raw.decode('utf-8-sig')
                     if not isinstance(markdown, str):
                         # Keep the recovery holder and discard the unpublished generation.
                         raise ValueError('Update LangRAG to return the complete document before removing the original')
-                if images and not isinstance(markdown, str):
+                if images.ids and not isinstance(markdown, str):
                     raise ValueError('Missing Markdown for the uploaded images')
 
             # A staged index, its complete Markdown, image holders and file status
@@ -329,7 +277,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                     'completed',
                     markdown=markdown,
                     image_context=source_context,
-                    images=images,
+                    images=images.ids,
                     release_artifact_id=file.artifact_id if release_original else None,
                     temporary_upload=temporary_upload,
                     engine_document_id=engine_document_id,
@@ -365,8 +313,6 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                 self.ap.logger.warning(f'Knowledge ingestion recovery incomplete for file {file.uuid}', exc_info=True)
             raise
         finally:
-            if input_slot is not None:
-                input_slot.release()
             if self._ingestion_tasks.get(key) is current_task:
                 self._ingestion_tasks.pop(key, None)
             # Only release recovery material after an acknowledged terminal write.
@@ -459,7 +405,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         return await update()
 
     async def store_uploaded_file(
-        self, context: RequestContext, file_key: str, parser_plugin_id=None
+        self, context: RequestContext, file_key: str, *, convert_to_markdown: bool = True
     ) -> tuple[int, str | None]:
         """Return the upload task and the stable file identity for a single document."""
         execution = ExecutionContext.from_request(context)
@@ -476,12 +422,14 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         except (ValueError, WorkspaceRequiredError) as exc:
             raise WorkspaceNotFoundError('Upload not found') from exc
         if file_key.lower().endswith('.zip'):
-            task_id = await self._store_zip_file(execution, file_key, parser_plugin_id, source_context=context)
+            task_id = await self._store_zip_file(
+                execution, file_key, source_context=context, convert_to_markdown=convert_to_markdown
+            )
             file_uuid = None
         else:
             artifact = await self.ap.artifact_service.artifact_for_document_upload(context, file_key, owner)
             task_id, file_uuid = await self._store_artifact_metadata(
-                context, artifact, parser_plugin_id, upload_key=file_key
+                context, artifact, upload_key=file_key, convert_to_markdown=convert_to_markdown
             )
         await self.ap.artifact_service.consume_document_upload(context, file_key, owner)
         return task_id, file_uuid
@@ -490,7 +438,6 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         self,
         execution_context: ExecutionContext,
         file_id: str,
-        parser_plugin_id: str | None = None,
     ) -> int:
         await self._assert_execution_context(execution_context)
         self._require_upload_object_key(execution_context, file_id)
@@ -507,7 +454,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         extension = ext.lstrip('.').lower() if ext else ''
 
         if extension == 'zip':
-            return await self._store_zip_file(execution_context, file_id, parser_plugin_id=parser_plugin_id)
+            return await self._store_zip_file(execution_context, file_id)
 
         file_size = await self.ap.storage_mgr.size_scoped_object_key(
             execution_context, file_id, expected_owner_type='upload_document'
@@ -524,7 +471,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             'status': 'pending',
         }
 
-        return await self._schedule_file(execution_context, file_obj_data, parser_plugin_id, file_size)
+        return await self._schedule_file(execution_context, file_obj_data, file_size)
 
     async def _read_artifact_file(self, execution_context, file):
         await self._assert_execution_context(execution_context)
@@ -536,14 +483,18 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             max_bytes=10 * 1024 * 1024,
         )
 
-    async def store_artifact(self, context: RequestContext, artifact_id: str, parser_plugin_id=None) -> int:
+    async def store_artifact(
+        self, context: RequestContext, artifact_id: str, *, convert_to_markdown: bool = True
+    ) -> int:
         execution_context = ExecutionContext.from_request(context)
         await self._assert_execution_context(execution_context)
         metadata = await self.ap.artifact_service.get(context, artifact_id)
-        task_id, _ = await self._store_artifact_metadata(context, metadata, parser_plugin_id)
+        task_id, _ = await self._store_artifact_metadata(context, metadata, convert_to_markdown=convert_to_markdown)
         return task_id
 
-    async def _store_artifact_metadata(self, context, metadata, parser_plugin_id, *, upload_key=None, archive=None):
+    async def _store_artifact_metadata(
+        self, context, metadata, *, upload_key=None, archive=None, convert_to_markdown=True
+    ):
         execution_context = ExecutionContext.from_request(context)
         file_name = metadata['name']
         extension = os.path.splitext(file_name)[1].lstrip('.').lower()
@@ -562,11 +513,11 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         task_id = await self._schedule_file(
             execution_context,
             file_obj_data,
-            parser_plugin_id,
             metadata['size'],
             source_context=context,
             upload_key=upload_key,
             archive=archive,
+            convert_to_markdown=convert_to_markdown,
         )
         return task_id, file_uuid
 
@@ -586,11 +537,11 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         self,
         execution_context,
         file_obj_data,
-        parser_plugin_id,
         file_size,
         source_context=None,
         upload_key=None,
         archive=None,
+        convert_to_markdown=True,
     ):
         file_uuid = file_obj_data['uuid']
         file_id = file_obj_data['file_name']
@@ -628,16 +579,21 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                         holder_id=file_uuid,
                         upload_key=upload_key,
                     )
+            # Only editable LangRAG Word/PDF uploads can opt out. Still stage
+            # and publish their search index, with the original as the source.
+            convert = convert_to_markdown or not self._supports_markdown_index() or extension not in {'docx', 'pdf'}
             ctx = taskmgr.TaskContext.new()
             coroutine = self._store_file_task(
                 execution_context,
                 file_obj,
                 task_context=ctx,
-                parser_plugin_id=parser_plugin_id,
                 file_size=file_size,
                 source_context=source_context,
                 archive=archive,
-                release_original=not retain_originals and self.get_knowledge_engine_plugin_id() == LANGRAG_PLUGIN_ID,
+                convert_to_markdown=convert,
+                release_original=convert
+                and not retain_originals
+                and self.get_knowledge_engine_plugin_id() == LANGRAG_PLUGIN_ID,
                 temporary_upload=upload_key is not None,
             )
             try:
@@ -699,9 +655,9 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         self,
         execution_context: ExecutionContext,
         zip_file_id: str,
-        parser_plugin_id: str | None = None,
         *,
         source_context: RequestContext | None = None,
+        convert_to_markdown: bool = True,
     ) -> int:
         """Handle ZIP file by extracting each document and storing them separately."""
         await self._assert_execution_context(execution_context)
@@ -715,7 +671,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         )
         self._record_upload(execution_context, 'zip', len(zip_bytes))
 
-        supported_extensions = {'txt', 'pdf', 'docx', 'md', 'markdown', 'html'}
+        supported_extensions = {'txt', 'pdf', 'docx', 'md', 'markdown', 'html', 'htm'}
         image_extensions = (
             {'png', 'jpg', 'jpeg', 'gif', 'webp'} if source_context and self._supports_markdown_index() else set()
         )
@@ -785,8 +741,8 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                             task_id, _ = await self._store_artifact_metadata(
                                 source_context,
                                 artifact,
-                                parser_plugin_id,
                                 upload_key=zip_file_id,
+                                convert_to_markdown=convert_to_markdown,
                                 archive=(file_info.filename.replace('\\', '/').strip('/'), images)
                                 if images and filename.lower().endswith(('.md', '.markdown'))
                                 else None,
@@ -810,7 +766,6 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                             task_id = await self.store_file(
                                 execution_context,
                                 extracted_object_key,
-                                parser_plugin_id=parser_plugin_id,
                             )
                         except Exception:
                             await self.ap.storage_mgr.delete_scoped_object_key(
@@ -916,7 +871,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             'hybrid',
         }
 
-    async def parse_original_markdown(self, execution_context, file) -> str:
+    async def parse_original_markdown(self, execution_context, file, context: RequestContext) -> tuple[str, set[str]]:
         """Ask the original's engine parser for the complete text, before any chunking."""
         if not self._supports_markdown_index() or not file.artifact_id:
             raise ValueError('Editable source is unavailable for this document')
@@ -927,18 +882,29 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             for engine in engines
         ):
             raise ValueError('Update LangRAG to read the parsed original')
+        images = document_images.UploadImages()
+        if file.extension in {'docx', 'pdf'}:
+            # Only editors can create new image artifacts. A read-only request
+            # must not freeze a text-only snapshot before the first edit.
+            if not has_permission(context, Permission.RESOURCE_MANAGE):
+                raise ValueError('Open the original until an editor creates the first revision')
+            raw = (await self._read_artifact_file(execution_context, file))['content']
+            images = await document_images.prepare_upload(self.ap, context, file, raw)
+            del raw
         generation = draft_document_id(file.uuid)
         metadata = {
             'document_id': generation,
             'filename': file.file_name,
             'file_size': 0,
             'mime_type': mimetypes.guess_type(file.file_name)[0] or 'application/octet-stream',
-            'extra': {'return_markdown': True, 'parse_only': True},
+            'extra': {'return_markdown': True, 'parse_only': True, **images.options()},
         }
-        result = await self._ingest_document(execution_context, metadata, f'artifact:{file.uuid}')
-        markdown = (result.get('metadata') or {}).get('markdown')
+        result = await self._ingest_document(
+            execution_context, metadata, f'artifact:{file.uuid}', parsed_content=images.parsed
+        )
+        markdown = await images.finish(result.get('metadata') or {})
         if result.get('status') == 'completed' and isinstance(markdown, str):
-            return markdown
+            return markdown, images.ids
         raise ValueError('The knowledge engine could not return the parsed original')
 
     async def stage_markdown_index(self, execution_context, file, markdown: str) -> str:
@@ -1260,6 +1226,14 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         if self._supports_markdown_index() and draft_owner(file_metadata['document_id']):
             file_metadata.setdefault('extra', {})['staged_index'] = True
 
+        creation = kb.creation_settings or {}
+        if plugin_id == LANGRAG_PLUGIN_ID and 'enable_vision' not in creation:
+            # Pre-0.3 installations kept vision on the Workspace plugin. Do not
+            # change stored KBs, rewrite indexes or pass arbitrary plugin config.
+            creation = {
+                **await legacy_vision_settings(self.ap.persistence_mgr, execution_context.workspace_uuid),
+                **creation,
+            }
         context_data = {
             'file_object': {
                 'metadata': file_metadata,
@@ -1267,7 +1241,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             },
             'knowledge_base_id': kb.uuid,
             'collection_id': kb.collection_id or kb.uuid,
-            'creation_settings': kb.creation_settings or {},
+            'creation_settings': creation,
             'parsed_content': parsed_content,
         }
 
@@ -1457,9 +1431,23 @@ class RAGManager:
             self._enrich_kb_dict(kb_dict, engine_map)
             kb_list.append(kb_dict)
 
+        await self._apply_legacy_vision(workspace_uuid, kb_list)
         return kb_list
 
-    async def get_knowledge_base_details(self, context: TenantContext, kb_uuid: str) -> dict | None:
+    async def _apply_legacy_vision(self, workspace_uuid: str, bases: list[dict]) -> None:
+        defaults = None
+        for base in bases:
+            settings = base.get('creation_settings') or {}
+            if base.get('knowledge_engine_plugin_id') != LANGRAG_PLUGIN_ID or 'enable_vision' in settings:
+                continue
+            if defaults is None:
+                defaults = await legacy_vision_settings(self.ap.persistence_mgr, workspace_uuid)
+            if defaults:
+                base['creation_settings'] = {**defaults, **settings}
+
+    async def get_knowledge_base_details(
+        self, context: TenantContext, kb_uuid: str, *, inherit_vision: bool = True
+    ) -> dict | None:
         """Get specific knowledge base with enriched Knowledge Engine details."""
         workspace_uuid = require_workspace_uuid(context)
         result = await self.ap.persistence_mgr.execute_async(
@@ -1477,6 +1465,8 @@ class RAGManager:
         engine_map = await self._get_engine_map(context)
 
         self._enrich_kb_dict(kb_dict, engine_map)
+        if inherit_vision:
+            await self._apply_legacy_vision(workspace_uuid, [kb_dict])
         return kb_dict
 
     @staticmethod
@@ -1550,6 +1540,8 @@ class RAGManager:
         # Use UUID as collection ID by default for isolation
         collection_id = kb_uuid
 
+        if knowledge_engine_plugin_id == LANGRAG_PLUGIN_ID:
+            creation_settings = {'enable_vision': False, **creation_settings}
         mode = retrieval_mode(self.ap, knowledge_engine_plugin_id, creation_settings) if initialize else 'legacy'
         kb_data = {
             'uuid': kb_uuid,
@@ -1710,7 +1702,8 @@ class RAGManager:
             return None
         prior = runtime.knowledge_base_entity
         if (
-            row.vector_operation != prior.vector_operation
+            row.creation_settings != prior.creation_settings
+            or row.vector_operation != prior.vector_operation
             or row.retrieval_mode != prior.retrieval_mode
             or (row.vector_index_state or {}).get('epoch') != (prior.vector_index_state or {}).get('epoch')
         ):

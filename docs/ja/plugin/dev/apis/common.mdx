@@ -7,7 +7,7 @@ title: "LangBot API"
 リトライ、タイムアウト、数値思考予算、prompt caching、ヘッダー、ストリーム終了は [LLM リクエスト設定](/ja/plugin/dev/apis/llm-requests)を参照してください。
 
 <Info>
-このページのほとんどのメソッドには、プラグインが `manifest.yaml` で宣言し、インストール後にワークスペースのメンバーが許可した機能が必要です。たとえば `invoke_llm` には `models.invoke`、`send_message` には `bot.message.send` が必要です。許可のない呼び出しは `permission_denied` になります。各メソッドに必要な機能は[プラグインの権限](/ja/plugin/dev/permissions#機能)を参照してください。Agent、チャット、ボットなどのワークスペースリソースを管理するには[ワークスペース API](/ja/plugin/dev/apis/workspace) を使います。ストレージ、設定ファイル、モデル呼び出し、ベクトルストア、パーサー、ツール、サンドボックスはプラグイン専用の正式な API で、今後も維持されます。ワークスペース操作と重複する一部のメソッドも引き続き使えます。対応は[プラグインの権限](/ja/plugin/dev/permissions#機能)を参照してください。
+このページのほとんどのメソッドには、プラグインが `manifest.yaml` で宣言し、インストール後にワークスペースのメンバーが許可した機能が必要です。たとえば `invoke_llm` には `models.invoke`、`send_message` には `bot.message.send` が必要です。許可のない呼び出しは `permission_denied` になります。各メソッドに必要な機能は[プラグインの権限](/ja/plugin/dev/permissions#機能)を参照してください。Agent、チャット、ボットなどのワークスペースリソースを管理するには[ワークスペース API](/ja/plugin/dev/apis/workspace) を使います。ストレージ、設定ファイル、モデル呼び出し、ベクトルストア、ツール、サンドボックスはプラグイン専用の正式な API で、今後も維持されます。ワークスペース操作と重複する一部のメソッドも引き続き使えます。対応は[プラグインの権限](/ja/plugin/dev/permissions#機能)を参照してください。
 </Info>
 
 ## LangBot API
@@ -382,18 +382,6 @@ async for event in self.plugin.invoke_llm_stream_events(
 
 `LLMStreamEvent` は任意の `chunk` と `usage` を持ち、最後が使用量のみの場合もあります。`invoke_llm_stream` はメッセージ・ツール呼び出しのチャンクのみ返します。`MessageChunk.content` は現在の断片、`all_content` は提供される場合に累積テキストです。累積テキストは置換し、差分だけ追加します。`is_final` のチャンクにもテキストが含まれる場合があります。モデルのストリーミングはプラットフォームに送信しません。送信方法は[実行コンテキスト API](/ja/plugin/dev/apis/agent-run)を参照してください。
 
-### 利用可能な Parser の一覧取得
-
-ホスト上で現在利用可能な Parser プラグインを列挙します。MIME タイプで絞り込むこともできます。
-
-```python
-async def list_parsers(self, mime_type: str | None = None) -> list[dict[str, Any]]:
-    """List available Parser plugins"""
-
-# 使用例
-parsers = await self.plugin.list_parsers(mime_type="application/pdf")
-# 各要素には plugin_id、plugin_author、plugin_name、name、description、supported_mime_types が含まれます
-```
 
 ### 利用可能なツール一覧を取得
 
@@ -874,28 +862,6 @@ scores = await self.plugin.invoke_rerank(
 
 結果には通常、元の文書の `index` と関連度 `relevance_score` が含まれます。
 
-### パーサーの呼び出し
-
-```python
-async def invoke_parser(
-    self, plugin_author: str, plugin_name: str, storage_path: str,
-    mime_type: str, filename: str, metadata: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    ...
-
-parsers = await self.plugin.list_parsers(mime_type="application/pdf")
-if parsers:
-    parser = parsers[0]
-    parsed = await self.plugin.invoke_parser(
-        plugin_author=parser["plugin_author"],
-        plugin_name=parser["plugin_name"],
-        storage_path=storage_path,
-        mime_type="application/pdf",
-        filename="guide.pdf",
-    )
-```
-
-`storage_path` はナレッジ取り込み時の `context.file_object.storage_path` など、ホストの保存先です。プラグインのローカルパスではありません。結果の辞書には `text`、`sections`、`metadata` が含まれます。
 
 ### ベクトルレコード一覧
 

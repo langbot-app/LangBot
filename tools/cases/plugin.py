@@ -16,10 +16,7 @@ from tools.base.common import resolve
 
 GROUP = 'plugins'
 CASE_NAMES = {'plugins.command_version', 'plugins.faq_crud'}
-COMMAND_PLUGINS = [
-    {'author': 'langbot-team', 'name': name}
-    for name in ('LocalAgent', 'LangRAG', 'GeneralParsers', 'EssentialCommands')
-]
+COMMAND_PLUGINS = [{'author': 'langbot-team', 'name': name} for name in ('LocalAgent', 'LangRAG', 'EssentialCommands')]
 FAQ_API = '/api/v1/plugins/RockChinQ/FAQManager/page-api'
 
 

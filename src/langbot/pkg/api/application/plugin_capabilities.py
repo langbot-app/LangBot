@@ -30,7 +30,6 @@ CAPABILITY_PERMISSIONS: dict[str, frozenset[Permission]] = {
     'storage.workspace': frozenset({Permission.RESOURCE_MANAGE}),
     'knowledge.read': frozenset({Permission.RESOURCE_VIEW}),
     'knowledge.vector': frozenset({Permission.RESOURCE_MANAGE}),
-    'knowledge.parser': frozenset({Permission.RUNTIME_OPERATE}),
     'config.read': frozenset({Permission.RESOURCE_VIEW}),
     'plugin_tools': frozenset({Permission.RUNTIME_OPERATE}),
     'mcp': frozenset({Permission.RUNTIME_OPERATE}),
@@ -41,8 +40,8 @@ CAPABILITY_PERMISSIONS: dict[str, frozenset[Permission]] = {
 }
 
 # Capabilities that only mean something to a plugin: its own storage and config
-# files, model inference for Runners, cooperation between knowledge engines and
-# parsers, tool and Box execution, native platform calls, the version check and
+# files, model inference for Runners, knowledge engine vector storage,
+# tool and Box execution, native platform calls, the version check and
 # inbound agent context. These are first-class plugin APIs, not a legacy path.
 PLUGIN_NATIVE_CAPABILITIES = frozenset(
     {
@@ -55,7 +54,6 @@ PLUGIN_NATIVE_CAPABILITIES = frozenset(
         'storage.plugin',
         'storage.workspace',
         'knowledge.vector',
-        'knowledge.parser',
         'config.read',
         'plugin_tools',
         'mcp',
@@ -88,7 +86,6 @@ COMPATIBILITY_DEFAULT_GRANTS = frozenset(
         'storage.workspace',
         'knowledge.read',
         'knowledge.vector',
-        'knowledge.parser',
         'config.read',
         'plugin_tools',
         'mcp',
@@ -159,7 +156,6 @@ CAPABILITY_ACTIONS = {
         PluginAction.VECTOR_DELETE,
         PluginAction.VECTOR_LIST,
     ),
-    'knowledge.parser': (PluginAction.LIST_PARSERS, PluginAction.INVOKE_PARSER),
     'config.read': (PluginAction.GET_CONFIG_FILE,),
     'plugin_tools': (PluginAction.LIST_TOOLS, PluginAction.GET_TOOL_DETAIL, PluginAction.CALL_TOOL),
     'mcp': (),

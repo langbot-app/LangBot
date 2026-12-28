@@ -102,10 +102,6 @@ export default {
       label: 'ベクトルストア',
       description: 'ベクトルの書き込み・検索・削除',
     },
-    knowledge_parser: {
-      label: 'ドキュメントパーサー',
-      description: 'パーサーの一覧と呼び出し',
-    },
     config_read: {
       label: '設定ファイルの読み取り',
       description: 'アップロードされた設定ファイルを読む',

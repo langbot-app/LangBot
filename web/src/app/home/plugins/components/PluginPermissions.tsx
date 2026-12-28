@@ -55,7 +55,6 @@ const CAPABILITY_GROUPS: Record<string, string> = {
   'models.invoke': 'models',
   'knowledge.read': 'knowledge',
   'knowledge.vector': 'knowledge',
-  'knowledge.parser': 'knowledge',
   'storage.plugin': 'storage',
   'storage.workspace': 'storage',
   'plugin.read': 'extensions',

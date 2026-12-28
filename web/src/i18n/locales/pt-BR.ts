@@ -3526,7 +3526,6 @@ const ptBR = {
       EventListener: 'Hook de eventos de chat',
       Command: 'Comando',
       KnowledgeEngine: 'Mecanismo de conhecimento',
-      Parser: 'Parser',
       Page: 'Página',
       Webhook: 'Webhook',
       Runner: 'Runner',
@@ -3988,7 +3987,6 @@ const ptBR = {
       EventListener: 'Hook de eventos de chat',
       Command: 'Comando',
       KnowledgeEngine: 'Mecanismo de conhecimento',
-      Parser: 'Parser',
       Page: 'Página',
       Webhook: 'Webhook',
       Runner: 'Runner',
@@ -4530,15 +4528,14 @@ const ptBR = {
       removeFile: 'Remover {{name}}',
       submitted: 'Enviado',
       batchSubmitted: 'Enviados {{count}}',
-      parserSettings: 'Opções de análise',
-      batchParser: 'Analisador para todos',
-      mixedParsers: 'Vários analisadores',
-      noCommonParser:
-        'Nenhum analisador aceita todos estes arquivos. Escolha um para cada arquivo.',
       batchProgress: 'Enviados {{done}} de {{total}}',
       emptyFile: 'Este arquivo está vazio. Escolha um arquivo com conteúdo.',
-      convertDoc:
-        'Salve o arquivo DOC como DOCX antes de enviar ou instale um parser que suporte DOC.',
+      convertToMarkdown: 'Converter para Markdown editável',
+      convertToMarkdownHint:
+        'Aplica-se a arquivos PDF e DOCX, inclusive em ZIP. Ao desativar, os originais são mantidos e indexados. A conversão ocorre na primeira edição.',
+      convertDoc: 'Salve o arquivo DOC como DOCX antes de enviar.',
+      unsupportedFormat:
+        'Este formato de arquivo não é compatível com o mecanismo de conhecimento atual.',
       uploadingFile: 'Enviando arquivo...',
       fileSizeExceeded:
         'O arquivo excede o limite de 10MB. Divida-o em arquivos menores.',
@@ -4549,11 +4546,6 @@ const ptBR = {
       processing: 'Processando',
       completed: 'Concluído',
       failed: 'Falhou',
-      selectParser: 'Selecionar parser',
-      builtInParser: 'Fornecido pelo mecanismo de conhecimento',
-      noParserAvailable:
-        'Nenhum parser suporta este tipo de arquivo. Instale um plugin de parser capaz de processar este formato.',
-      installParserHint: 'Procure plugins de parser na Loja de extensões →',
       confirmUpload: 'Enviar',
       cancelUpload: 'Cancelar',
     },
@@ -4572,14 +4564,6 @@ const ptBR = {
     knowledgeEngine: 'Mecanismo de conhecimento',
     knowledgeEngineRequired: 'O mecanismo de conhecimento é obrigatório',
     selectKnowledgeEngine: 'Selecionar mecanismo de conhecimento',
-    installedParsers: 'Analisadores instalados',
-    marketplaceParsers: 'Analisadores no mercado',
-    noInstalledParsers: 'Nenhum analisador disponível. Instale um abaixo.',
-    noMarketplaceParsers: 'Não há outros analisadores disponíveis.',
-    parserInstallFailed: 'Falha ao instalar o analisador. Tente novamente.',
-    parserNotReady:
-      'O plugin foi instalado, mas o analisador ainda não está pronto.',
-    parserMismatch: 'O novo analisador não aceita {{name}}.',
     engineUnavailable:
       'O mecanismo de conhecimento {{engine}} está indisponível',
     engineRecovery:

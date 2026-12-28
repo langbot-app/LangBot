@@ -4424,6 +4424,9 @@ const koKR = {
         '모든 파일을 지원하는 파서가 없습니다. 파일마다 파서를 선택하세요.',
       batchProgress: '{{total}}개 중 {{done}}개 제출됨',
       emptyFile: '빈 파일입니다. 내용이 있는 파일을 선택하세요.',
+      convertToMarkdown: '편집 가능한 Markdown으로 변환',
+      convertToMarkdownHint:
+        'ZIP에 포함된 파일을 비롯해 PDF 및 DOCX에 적용됩니다. 끄면 원본을 보관하고 색인을 생성한 뒤 처음 편집할 때 변환합니다.',
       convertDoc:
         'DOC 파일을 DOCX로 저장한 후 업로드하거나 DOC를 지원하는 파서를 설치하세요.',
       uploadingFile: '파일 업로드 중...',

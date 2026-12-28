@@ -1,5 +1,6 @@
 """Real resource services and SQLite; only external runtime caches are stubbed."""
 
+from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -8,6 +9,7 @@ import sqlalchemy as sa
 
 from langbot.pkg.api.application import ApplicationAPIException
 from langbot.pkg.api.authz import Permission
+from langbot.pkg.api.context import ExecutionContext
 from langbot.pkg.api.http.service.knowledge import KnowledgeService
 from langbot.pkg.api.http.service.model import EmbeddingModelsService, LLMModelsService, RerankModelsService
 from langbot.pkg.api.http.service.bot import BotService
@@ -15,8 +17,10 @@ from langbot.pkg.api.http.service.pipeline import PipelineService
 from langbot.pkg.api.http.service.provider import ModelProviderService
 from langbot.pkg.entity.persistence.model import EmbeddingModel, LLMModel, ModelProvider, RerankModel
 from langbot.pkg.entity.persistence.pipeline import LegacyPipeline
+from langbot.pkg.entity.persistence.plugin import PluginSetting
 from langbot.pkg.entity.persistence.rag import KnowledgeBase
 from langbot.pkg.rag.knowledge.kbmgr import RAGManager, RuntimeKnowledgeBase
+from langbot.pkg.rag.knowledge.settings import LANGRAG_PLUGIN_ID
 from tests.integration.api.test_application_foundation import context, foundation  # noqa: F401
 
 
@@ -303,6 +307,167 @@ async def test_knowledge_form_persists_metadata_during_create_initialize_and_upd
     assert await stored() == (True, 'ready', 'second', '🎨', {'top_k': 3}, False)
 
 
+def _legacy_parser(workspace='workspace-a', **overrides):
+    return sa.insert(PluginSetting).values(
+        workspace_uuid=workspace,
+        plugin_author='langbot-team',
+        plugin_name='GeneralParsers',
+        config={'enable_vision': 'yes', 'vision_llm_model_uuid': ' vision-a ', 'private_setting': 'never-copy'},
+        **overrides,
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ('installation', 'inherit'),
+    [
+        (None, False),
+        ({}, True),
+        ({'permission_grants': {'capabilities': ['models.invoke']}}, True),
+        ({'enabled': False}, False),
+        ({'tombstoned_at': datetime(2026, 1, 1)}, False),
+        ({'permission_grants': {'capabilities': ['models.read']}}, False),
+    ],
+)
+async def test_legacy_vision_inherits_only_active_workspace_settings(resources, installation, inherit):
+    api, ap, engine = resources
+    settings = {'chunk_size': 321}
+    async with engine.begin() as connection:
+        await connection.execute(_legacy_parser('workspace-b'))
+        if installation is not None:
+            await connection.execute(_legacy_parser(**installation))
+        for plugin_id in (LANGRAG_PLUGIN_ID, 'other/engine'):
+            await connection.execute(
+                sa.insert(KnowledgeBase).values(
+                    uuid=plugin_id,
+                    name='Old',
+                    workspace_uuid='workspace-a',
+                    knowledge_engine_plugin_id=plugin_id,
+                    creation_settings=settings,
+                )
+            )
+    await ap.rag_mgr.load_knowledge_bases_from_db()
+    ap.plugin_connector.require_workspace_context = AsyncMock()
+    ap.plugin_connector.call_rag_ingest = AsyncMock()
+    listed = {item['uuid']: item for item in await api.execute('knowledge.base.list', context(), {})}
+    execution = ExecutionContext.from_request(context())
+    for plugin_id in (LANGRAG_PLUGIN_ID, 'other/engine'):
+        expected = dict(settings)
+        if inherit and plugin_id == LANGRAG_PLUGIN_ID:
+            expected.update(enable_vision=True, vision_llm_model_uuid='vision-a')
+        detail = await api.execute('knowledge.base.get', context(), {'kb_uuid': plugin_id})
+        assert listed[plugin_id]['creation_settings'] == detail['creation_settings'] == expected
+        runtime = await ap.rag_mgr.get_knowledge_base_by_uuid(execution, plugin_id)
+        await runtime._ingest_document(execution, {'document_id': 'doc'}, 'artifact:doc')
+        invoked, payload = ap.plugin_connector.call_rag_ingest.await_args.args
+        assert invoked == plugin_id and payload['creation_settings'] == expected
+    async with engine.connect() as connection:
+        assert (await connection.execute(sa.select(KnowledgeBase.creation_settings))).scalars().all() == [
+            settings,
+            settings,
+        ]
+
+
+@pytest.mark.asyncio
+async def test_legacy_vision_rechecks_grant_after_kb_rename(resources):
+    api, ap, engine = resources
+    async with engine.begin() as connection:
+        await connection.execute(_legacy_parser())
+        await connection.execute(
+            sa.insert(KnowledgeBase).values(
+                uuid='legacy',
+                name='Old',
+                workspace_uuid='workspace-a',
+                knowledge_engine_plugin_id=LANGRAG_PLUGIN_ID,
+                retrieval_mode='vector',
+                creation_settings={'embedding_model_uuid': 'original'},
+            )
+        )
+    ap.plugin_connector.require_workspace_context = AsyncMock()
+    ap.plugin_connector.call_rag_ingest = AsyncMock()
+    await api.execute('knowledge.base.update', context(), {'kb_uuid': 'legacy', 'kb_data': {'name': 'Renamed'}})
+    async with engine.begin() as connection:
+        await connection.execute(sa.update(PluginSetting).values(permission_grants={'capabilities': []}))
+    execution = ExecutionContext.from_request(context())
+    detail = await api.execute('knowledge.base.get', context(), {'kb_uuid': 'legacy'})
+    assert detail['creation_settings'] == {'embedding_model_uuid': 'original'}
+    runtime = await ap.rag_mgr.get_knowledge_base_by_uuid(execution, 'legacy')
+    await runtime._ingest_document(execution, {'document_id': 'doc'}, 'artifact:doc')
+    assert ap.plugin_connector.call_rag_ingest.await_args.args[1]['creation_settings'] == detail['creation_settings']
+
+
+@pytest.mark.asyncio
+async def test_langrag_new_defaults_and_explicit_override_preserve_index_settings(resources, monkeypatch):
+    api, ap, engine = resources
+    async with engine.begin() as connection:
+        await connection.execute(_legacy_parser())
+        await connection.execute(
+            sa.insert(KnowledgeBase).values(
+                uuid='old',
+                name='Old',
+                workspace_uuid='workspace-a',
+                knowledge_engine_plugin_id=LANGRAG_PLUGIN_ID,
+                creation_settings={'chunk_size': 321, 'embedding_model_uuid': 'original'},
+                retrieval_mode='vector',
+            )
+        )
+    ap.plugin_connector = SimpleNamespace(
+        is_enable_plugin=True,
+        require_workspace_context=AsyncMock(),
+        list_knowledge_engines=AsyncMock(return_value=[{'plugin_id': LANGRAG_PLUGIN_ID}]),
+        get_rag_creation_schema=AsyncMock(return_value=[{'name': 'embedding_model_uuid', 'required': False}]),
+        get_rag_retrieval_schema=AsyncMock(return_value=[]),
+        call_rag_ingest=AsyncMock(),
+    )
+    monkeypatch.setattr(RuntimeKnowledgeBase, '_on_kb_create', AsyncMock())
+    new = await api.execute(
+        'knowledge.base.create', context(), {'kb_data': {'knowledge_engine_plugin_id': LANGRAG_PLUGIN_ID}}
+    )
+    assert (await api.execute('knowledge.base.get', context(), {'kb_uuid': new}))['creation_settings'] == {
+        'enable_vision': False
+    }
+    for invalid in ({'enable_vision': 'false'}, {'enable_vision': True, 'vision_llm_model_uuid': ' '}):
+        with pytest.raises(ApplicationAPIException):
+            await api.execute(
+                'knowledge.base.update', context(), {'kb_uuid': 'old', 'kb_data': {'creation_settings': invalid}}
+            )
+    for enabled, model in [(False, ''), (True, 'override')]:
+        vision = {'enable_vision': enabled, 'vision_llm_model_uuid': model}
+        submitted = {**vision, 'chunk_size': 99, 'embedding_model_uuid': 'changed', 'other': True}
+        await api.execute(
+            'knowledge.base.update', context(), {'kb_uuid': 'old', 'kb_data': {'creation_settings': submitted}}
+        )
+        expected = {'chunk_size': 321, 'embedding_model_uuid': 'original', **vision}
+        async with engine.connect() as connection:
+            stored = await connection.scalar(
+                sa.select(KnowledgeBase.creation_settings).where(KnowledgeBase.uuid == 'old')
+            )
+        assert stored == expected
+        execution = ExecutionContext.from_request(context())
+        runtime = await ap.rag_mgr.get_knowledge_base_by_uuid(execution, 'old')
+        await runtime._ingest_document(execution, {'document_id': 'doc'}, 'artifact:doc')
+        assert ap.plugin_connector.call_rag_ingest.await_args.args[1]['creation_settings'] == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(('operation', 'field'), [('store', 'file_id'), ('store_artifact', 'artifact_id')])
+async def test_knowledge_upload_ignores_only_legacy_parser_input(resources, monkeypatch, operation, field):
+    api, ap, _ = resources
+    service = AsyncMock(return_value=42)
+    monkeypatch.setattr(ap.knowledge_service, 'store_file' if operation == 'store' else operation, service)
+    op = 'knowledge.file.' + operation
+    assert 'parser_plugin_id' not in api._operations[op].input_type.model_json_schema()['properties']
+    payload = {'kb_uuid': 'kb', field: 'doc', 'parser_plugin_id': 'langbot-team/GeneralParsers'}
+    assert await api.execute(op, context(), payload) == 42
+    assert service.await_args.kwargs == {'kb_uuid': 'kb', field: 'doc', 'convert_to_markdown': True}
+    assert await api.execute(op, context(), {**payload, 'convert_to_markdown': False}) == 42
+    assert service.await_args.kwargs == {'kb_uuid': 'kb', field: 'doc', 'convert_to_markdown': False}
+    with pytest.raises(ApplicationAPIException) as error:
+        await api.execute(op, context(), {**payload, 'unknown_upload_option': True})
+    assert error.value.error.code == 'invalid_input'
+    assert service.await_count == 2
+
+
 @pytest.mark.asyncio
 async def test_chat_management_uses_scoped_history_and_real_connection_queues(resources, monkeypatch):
     from langbot.pkg.api.application import ApplicationAPI
@@ -366,7 +531,6 @@ async def test_knowledge_upload_returns_real_integer_task_id(resources, tmp_path
     import io
     import zipfile
 
-    from langbot.pkg.api.context import ExecutionContext
     from langbot.pkg.core.taskmgr import AsyncTaskManager
     from langbot.pkg.entity.persistence.rag import File
     from langbot.pkg.entity.persistence.workspace import Workspace, WorkspaceExecutionState
@@ -436,7 +600,10 @@ async def test_knowledge_upload_returns_real_integer_task_id(resources, tmp_path
         await api.execute('file.document.upload', request, {'filename': 'document.' + extension, 'content': content})
     )['file_id']
     try:
-        task_id = await api.execute('knowledge.file.store', request, {'kb_uuid': kb_data['uuid'], 'file_id': upload})
+        payload = {'kb_uuid': kb_data['uuid'], 'file_id': upload}
+        if extension == 'txt':
+            payload['parser_plugin_id'] = 'langbot-team/GeneralParsers'
+        task_id = await api.execute('knowledge.file.store', request, payload)
         assert type(task_id) is int
         task = ap.task_mgr.get_task_by_id(
             task_id, instance_uuid=request.instance_uuid, workspace_uuid=workspace, placement_generation=1

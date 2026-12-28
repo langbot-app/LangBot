@@ -3467,7 +3467,6 @@ const jaJP = {
       EventListener: 'チャットイベントフック',
       Command: 'コマンド',
       KnowledgeEngine: '知識エンジン',
-      Parser: 'パーサー',
       Page: 'ページ',
       Webhook: 'Webhook',
       Runner: 'ランナー',
@@ -3930,7 +3929,6 @@ const jaJP = {
       EventListener: 'チャットイベントフック',
       Command: 'コマンド',
       KnowledgeEngine: '知識エンジン',
-      Parser: 'パーサー',
       Page: 'ページ',
       Webhook: 'Webhook',
       Runner: 'ランナー',
@@ -4462,15 +4460,15 @@ const jaJP = {
       removeFile: '{{name}} を外す',
       submitted: '送信済み',
       batchSubmitted: '{{count}} 件を送信しました',
-      parserSettings: '解析設定',
-      batchParser: '全ファイルのパーサー',
-      mixedParsers: '個別に設定済み',
-      noCommonParser:
-        'すべてのファイルに対応するパーサーがありません。ファイルごとに選択してください。',
       batchProgress: '{{done}} / {{total}} 件送信済み',
       emptyFile: 'ファイルが空です。内容のあるファイルを選択してください。',
+      convertToMarkdown: '編集可能な Markdown に変換',
+      convertToMarkdownHint:
+        'ZIP 内を含む PDF と DOCX が対象です。オフにすると、原本を保存してインデックスを作成し、初回編集時に変換します。',
       convertDoc:
-        'DOC ファイルを DOCX 形式で保存してからアップロードするか、DOC 対応のパーサーをインストールしてください。',
+        'アップロードする前に、DOC ファイルを DOCX 形式で保存してください。',
+      unsupportedFormat:
+        'このファイル形式は現在の知識エンジンではサポートされていません。',
       uploadingFile: 'ファイルをアップロード中...',
       fileSizeExceeded:
         'ファイルサイズが10MBの制限を超えています。より小さいファイルに分割してください。',
@@ -4481,11 +4479,6 @@ const jaJP = {
       processing: '処理中',
       completed: '完了',
       failed: '失敗',
-      selectParser: 'パーサーを選択',
-      builtInParser: '知識エンジンが提供',
-      noParserAvailable:
-        'このファイル形式に対応するパーサーがありません。対応するパーサープラグインをインストールしてください。',
-      installParserHint: 'マーケットプレイスでパーサープラグインを探す →',
       confirmUpload: 'アップロード',
       cancelUpload: 'キャンセル',
     },
@@ -4504,16 +4497,6 @@ const jaJP = {
     knowledgeEngine: 'ナレッジエンジン',
     knowledgeEngineRequired: 'ナレッジエンジンは必須です',
     selectKnowledgeEngine: 'ナレッジエンジンを選択',
-    installedParsers: 'インストール済みのパーサー',
-    marketplaceParsers: 'マーケットのパーサー',
-    noInstalledParsers:
-      '利用可能なパーサーがありません。以下からインストールしてください。',
-    noMarketplaceParsers: '他のパーサーはありません。',
-    parserInstallFailed:
-      'パーサーをインストールできませんでした。再試行してください。',
-    parserNotReady:
-      'プラグインはインストール済みですが、パーサーはまだ利用できません。',
-    parserMismatch: '新しいパーサーは {{name}} に対応していません。',
     engineUnavailable: 'ナレッジエンジン {{engine}} を利用できません',
     engineRecovery:
       'このワークスペースでプラグインをインストールまたは有効化し、更新してください。それまではアップロード、文書の編集、検索ができません。',

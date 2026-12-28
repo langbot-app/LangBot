@@ -15,7 +15,7 @@
   },
   {
     "id": "langbot-team/LangRAG",
-    "version": "0.2.7",
+    "version": "0.3.0",
     "category": "KnowledgeEngine",
     "path": "KnowledgeEngine/LangRAG",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/KnowledgeEngine/LangRAG"
@@ -187,13 +187,6 @@
     "category": "misc",
     "path": "misc/FAQManager",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/misc/FAQManager"
-  },
-  {
-    "id": "langbot-team/GeneralParsers",
-    "version": "0.1.14",
-    "category": "misc",
-    "path": "misc/GeneralParsers",
-    "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/misc/GeneralParsers"
   },
   {
     "id": "RockChinQ/GitHubKit",

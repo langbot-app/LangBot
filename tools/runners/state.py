@@ -231,8 +231,6 @@ def _state_lifecycle(suite, result, row, profile, env, restart_owned, timeout, p
                 suite.variables['empty_knowledge_base'],
                 '--file',
                 str(document),
-                '--parser-plugin-id',
-                'langbot-team/GeneralParsers',
                 '--wait',
             ]
         )

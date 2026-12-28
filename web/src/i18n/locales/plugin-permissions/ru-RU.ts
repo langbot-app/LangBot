@@ -102,10 +102,6 @@ export default {
       label: 'Векторное хранилище',
       description: 'Запись, поиск и удаление векторов',
     },
-    knowledge_parser: {
-      label: 'Парсеры документов',
-      description: 'Список и вызов парсеров',
-    },
     config_read: {
       label: 'Чтение конфигурации',
       description: 'Читать загруженные файлы конфигурации',

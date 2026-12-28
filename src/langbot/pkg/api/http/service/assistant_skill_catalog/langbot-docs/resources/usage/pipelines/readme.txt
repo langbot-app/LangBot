@@ -42,11 +42,15 @@ You can customize any variable through plugins.
 ### Choose tools for an independent Agent
 Edit the Agent in Processors. With the default tool settings, each run picks up available tools that the Runner has permission to use, including tools from newly enabled plugins. In automatic mode, deselect a tool to exclude it while continuing to pick up new tools.
 To use a fixed list, switch to manual selection and select the tools you need. Leave the manual list empty to disable these tools. Existing manual selections are preserved. Platform actions have separate grants. Schedules and Agent Team assignments require explicit selections even when automatic mode is available for interactive runs.
+Agent debugging and run logs show each tool call separately. You can inspect its arguments, result and errors even when the model reuses a call ID in a later turn.
 
 ### Set instructions for an Agent
 Open an Agent under **Processors** and choose a Runner that supports prompts. In **Preset instructions**, describe its role, working style and expected output. Use **Preview** to check Markdown, then save the Agent. A task brief can add requirements for one run.
 - **LocalAgent** uses the system message in the existing prompt. Example messages stay in the prompt. Choose a primary model, optional fallback models and a reasoning level where the model supports it.
-  If a streaming or non-streaming model call times out before the first usable output and the run still has time, LocalAgent tries the next configured model. After accepting text or a tool call, it keeps the current model to avoid repeating work.
+  When LocalAgent summarizes older messages, it saves the position of the last message in the summary. The next run loads history after that point, even if LocalAgent filtered out empty replies or unmatched tool results.
+  When a tool returns an image or file, LocalAgent keeps the current instruction, tool calls, results and attachment together, including any instructions you add between tool calls. If they still exceed the context window after history is compressed, the run fails. Check which tools have already run before retrying.
+  If a streaming or non-streaming model call times out before the first usable output and the run still has time, LocalAgent tries the next configured model. After accepting non-whitespace text or a tool call, it keeps the current model to avoid repeating work. Streaming preserves leading spaces and line breaks from the selected model; those from a failed candidate are discarded.
+  When a non-streaming model returns an empty tool call ID, LocalAgent assigns one so the next model request includes the matching result, even when several tools run together.
 - **Codex Agent** applies the session prompt when a new session starts. A resumed session keeps its original instructions. Enter a model name or leave it blank for the Codex default. Thinking budget options depend on the model.
 Available fields depend on the Runner. For a managed external Agent, edit instructions in its own platform if the Runner provides no instruction field.
 
@@ -61,6 +65,9 @@ On the LangBot Space templates page, a prompt's **Use** button opens your LangBo
 With speech recognition enabled, each recording in a message is transcribed in order. The duration limit applies to each recording. **Keep Original Voice** places each recording before its transcript. If a recording is too long or transcription fails, **Notify User** stops processing the message without replacing any recordings. **Ignore** keeps the affected recording and continues with the others.
 If a Chat's Runner plugin is still starting, LangBot waits up to 30 seconds for that installed, enabled plugin before reporting it unavailable. This does not install plugins or confirm permissions automatically. If the Runner is missing, open **Plugins** in the same Workspace to check installation, enablement and permission confirmation. For failed downloads, dependencies or initialization, inspect the installation task and Plugin Runtime logs, resolve the cause and retry. If the plugin is running but the selected Runner is absent, check the plugin version and select an available Runner in the Chat's AI settings. The monitoring error includes the failure details.
 Please refer to the descriptions in the configuration form.
+
+## Attachments in Debug Chat
+When you send several attachments, Debug Chat identifies each failed upload by filename. Your text and any successfully uploaded attachments still go through. If you send only attachments and every upload fails, no empty message is sent. If a file exceeds the size limit, reduce its size or split the document, then select and send just the failed files again.
 
 ## Deleting a Chat
 A Chat that a bot's event binding still points to cannot be deleted; the error lists the bots that use it. Point those bindings at another Chat or Agent first, then delete it. The same applies to Agents.

@@ -62,8 +62,6 @@ def vector_lifecycle(suite, row):
                         kb_id,
                         '--file',
                         str(document),
-                        '--parser-plugin-id',
-                        'langbot-team/GeneralParsers',
                         '--wait',
                     ]
                 )
@@ -266,8 +264,6 @@ def pgvector_lifecycle(suite, row):
                         kb_id,
                         '--file',
                         str(document),
-                        '--parser-plugin-id',
-                        'langbot-team/GeneralParsers',
                         '--wait',
                     ]
                 )

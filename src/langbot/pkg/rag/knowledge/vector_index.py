@@ -37,6 +37,11 @@ async def _row(uow, context, kb_id, *, lock=False):
     return row
 
 
+async def lock_knowledge_base(uow, context, kb_id):
+    """Lock initialization settings shared by vector changes and parsing preferences."""
+    return await _row(uow, context, kb_id, lock=True)
+
+
 def _status(row):
     state = row.vector_index_state or {}
     enabled = row.retrieval_mode in ('vector', 'hybrid', 'legacy')

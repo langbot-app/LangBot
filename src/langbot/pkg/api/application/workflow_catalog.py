@@ -26,7 +26,6 @@ EXECUTION = {
     'invoke_rerank': (_MODEL, '重排', 'Rerank', 'Order documents by how well they answer a question.'),
     'get_llm_models': (_MODEL, '列出对话模型', 'List chat models', 'List the chat models of this workspace.'),
     'list_knowledge_bases': (_KNOWLEDGE, '列出知识库', 'List knowledge bases', 'List knowledge bases.'),
-    'list_parsers': (_KNOWLEDGE, '列出解析器', 'List parsers', 'List document parsers.'),
     'vector_search': (_KNOWLEDGE, '检索向量', 'Search vectors', 'Search a vector collection.'),
     'vector_upsert': (_KNOWLEDGE, '写入向量', 'Write vectors', 'Add or replace vectors of a collection.'),
     'vector_delete': (_KNOWLEDGE, '删除向量', 'Delete vectors', 'Delete vectors of a collection.'),

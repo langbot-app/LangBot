@@ -92,7 +92,6 @@ MCP_EXPOSURES: tuple[MCPExposure, ...] = tuple(
         'knowledge.engine.list': 'list_knowledge_engines',
         'knowledge.engine.creation_schema': 'get_knowledge_creation_schema',
         'knowledge.engine.retrieval_schema': 'get_knowledge_retrieval_schema',
-        'knowledge.parser.list': 'list_knowledge_parsers',
         'mcp.server.list': 'list_mcp_servers',
         'plugin.list': 'list_plugins',
         'plugin.commands.list': 'list_plugin_commands',

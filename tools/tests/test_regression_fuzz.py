@@ -292,7 +292,7 @@ class FuzzTests(unittest.TestCase):
                 if method == 'PUT':
                     starred.update(body)
                 return ok(starred)
-            if path.endswith('/_/metadata') or path in ('/api/v1/knowledge/engines', '/api/v1/knowledge/parsers'):
+            if path.endswith('/_/metadata') or path in ('/api/v1/knowledge/engines',):
                 return ok({})
             for kind, (collection, _, identity) in COLLECTIONS.items():
                 if path == collection or (kind == 'pipeline' and path.endswith('/copy')):

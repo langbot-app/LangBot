@@ -6,8 +6,7 @@ LangBot 的 RAG（檢索增強產生）引擎插件。
 
 ＃＃ 特徵
 
--**外部解析器整合**- 更喜歡來自解析器插件（例如 GeneralParsers）的預解析內容，包括結構化部分和文檔元數據
--**後備內部解析**- 包含內建解析器作為未配置外部解析器時的後備
+- **內建文件解析** · PDF, DOCX, HTML/HTM, Markdown, TXT, PNG, JPEG, WebP, GIF, BMP, TIFF
 -**多重索引策略**- 扁平分塊、父子分塊、LLM 產生的問答對
 -**彈性檢索**- 向量、全文或混合搜尋
 -**查詢重寫**- HyDE、多查詢、後退策略以提高召回率
@@ -36,16 +35,7 @@ LangBot 的 RAG（檢索增強產生）引擎插件。
 
 ## 攝取流程
 
-LangRAG 現在更喜歡 LangBot Host 提供的解析器輸出：
-
-1. LangBot讀取上傳的文件
-2. 解析器外掛程式（例如 GeneralParsers）提取“文字”、“部分”和“元資料”
-3. LangRAG直接擷取結構化結果
-4. 如果沒有可用的解析器輸出，LangRAG 將回退到其內部解析器
-5.所選索引策略建構塊/問答對
-6. 主機在 SQLite 或 PostgreSQL 中建立全文索引。若選取嵌入模型，則產生向量並寫入向量資料庫。
-
-這意味著 LangRAG 在與外部解析器插件配合使用時效果最佳。
+LangRAG 直接讀取上傳的檔案，擷取文字、章節和表格，再依所選策略建立索引。編輯文件時，LangRAG 會使用 LangBot 提交的 Markdown 內容。升級後可繼續使用現有索引，無需安裝或移除解析外掛。
 
 ＃＃ 配置
 
@@ -87,26 +77,9 @@ LangRAG 現在更喜歡 LangBot Host 提供的解析器輸出：
 -**multi_query**- 產生 3 個查詢變體，對每個變體進行搜索，並按分數合併結果。
 -**step_back**- 產生更抽象的問題並使用原始查詢和抽象查詢進行搜尋。
 
-## 與 GeneralParsers 配對
+## 視覺辨識與 OCR
 
-GeneralParsers 目前是 LangRAG 推薦的解析器，因為它可以提供：
-
-- 更清晰的 PDF 提取
-- 結構化部分
-- 表格保留文本
-- 文檔級元數據
-- 透過視覺模型進行可選的 OCR 和影像描述
-
-LangRAG 在攝取過程中直接使用這些解析器輸出，這通常會比後備解析器產生更好的區塊和更好的檢索品質。
-
-＃＃ 發展
-
-```bash
-pip install -r requirements.txt
-cp .env.example .env
-```
-
-在“.env”中設定“DEBUG_RUNTIME_WS_URL”和“PLUGIN_DEBUG_KEY”，然後使用 IDE 偵錯器啟動。
+若要辨識掃描版 PDF 與圖片，請在知識庫設定中啟用視覺解析並選擇視覺模型。若未設定模型，單獨上傳的圖片只能依檔名搜尋。
 
 ## 連結
 

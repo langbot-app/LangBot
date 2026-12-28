@@ -337,6 +337,27 @@
     <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/api-reference/knowledge-bases/add-a-file-to-a-knowledge-base" />
   </url>
   <url>
+    <loc>https://langbot.app/docs/en/api-reference/knowledge-bases/add-an-artifact-to-a-knowledge-base</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/api-reference/knowledge-bases/add-an-artifact-to-a-knowledge-base" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/api-reference/%E7%9F%A5%E8%AF%86%E5%BA%93/%E5%B0%86%E5%B7%B2%E6%9C%89%E8%B5%84%E4%BA%A7%E5%AD%98%E5%85%A5%E7%9F%A5%E8%AF%86%E5%BA%93" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/api-reference/knowledge-bases/%E6%97%A2%E5%AD%98%E3%81%AE%E3%82%A2%E3%83%BC%E3%83%86%E3%82%A3%E3%83%95%E3%82%A1%E3%82%AF%E3%83%88%E3%82%92%E3%83%8A%E3%83%AC%E3%83%83%E3%82%B8%E3%83%99%E3%83%BC%E3%82%B9%E3%81%AB%E8%BF%BD%E5%8A%A0" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/api-reference/knowledge-bases/add-an-artifact-to-a-knowledge-base" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/api-reference/%E7%9F%A5%E8%AF%86%E5%BA%93/%E5%B0%86%E5%B7%B2%E6%9C%89%E8%B5%84%E4%BA%A7%E5%AD%98%E5%85%A5%E7%9F%A5%E8%AF%86%E5%BA%93</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/api-reference/knowledge-bases/add-an-artifact-to-a-knowledge-base" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/api-reference/%E7%9F%A5%E8%AF%86%E5%BA%93/%E5%B0%86%E5%B7%B2%E6%9C%89%E8%B5%84%E4%BA%A7%E5%AD%98%E5%85%A5%E7%9F%A5%E8%AF%86%E5%BA%93" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/api-reference/knowledge-bases/%E6%97%A2%E5%AD%98%E3%81%AE%E3%82%A2%E3%83%BC%E3%83%86%E3%82%A3%E3%83%95%E3%82%A1%E3%82%AF%E3%83%88%E3%82%92%E3%83%8A%E3%83%AC%E3%83%83%E3%82%B8%E3%83%99%E3%83%BC%E3%82%B9%E3%81%AB%E8%BF%BD%E5%8A%A0" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/api-reference/knowledge-bases/add-an-artifact-to-a-knowledge-base" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/api-reference/knowledge-bases/%E6%97%A2%E5%AD%98%E3%81%AE%E3%82%A2%E3%83%BC%E3%83%86%E3%82%A3%E3%83%95%E3%82%A1%E3%82%AF%E3%83%88%E3%82%92%E3%83%8A%E3%83%AC%E3%83%83%E3%82%B8%E3%83%99%E3%83%BC%E3%82%B9%E3%81%AB%E8%BF%BD%E5%8A%A0</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/api-reference/knowledge-bases/add-an-artifact-to-a-knowledge-base" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/api-reference/%E7%9F%A5%E8%AF%86%E5%BA%93/%E5%B0%86%E5%B7%B2%E6%9C%89%E8%B5%84%E4%BA%A7%E5%AD%98%E5%85%A5%E7%9F%A5%E8%AF%86%E5%BA%93" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/api-reference/knowledge-bases/%E6%97%A2%E5%AD%98%E3%81%AE%E3%82%A2%E3%83%BC%E3%83%86%E3%82%A3%E3%83%95%E3%82%A1%E3%82%AF%E3%83%88%E3%82%92%E3%83%8A%E3%83%AC%E3%83%83%E3%82%B8%E3%83%99%E3%83%BC%E3%82%B9%E3%81%AB%E8%BF%BD%E5%8A%A0" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/api-reference/knowledge-bases/add-an-artifact-to-a-knowledge-base" />
+  </url>
+  <url>
     <loc>https://langbot.app/docs/en/api-reference/knowledge-bases/create-a-knowledge-base</loc>
     <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/api-reference/knowledge-bases/create-a-knowledge-base" />
     <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/api-reference/%E7%9F%A5%E8%AF%86%E5%BA%93/%E5%88%9B%E5%BB%BA%E7%9F%A5%E8%AF%86%E5%BA%93" />
@@ -797,27 +818,6 @@
     <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/api-reference/%E6%A8%A1%E5%9E%8B%E4%BE%9B%E5%BA%94%E5%95%86/%E6%9B%B4%E6%96%B0%E4%BE%9B%E5%BA%94%E5%95%86" />
     <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/api-reference/model-providers/%E6%9B%B4%E6%96%B0%E4%BE%9B%E5%BA%94%E5%95%86" />
     <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/api-reference/model-providers/update-a-model-provider" />
-  </url>
-  <url>
-    <loc>https://langbot.app/docs/en/api-reference/parsers/list-available-parsers</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/api-reference/parsers/list-available-parsers" />
-    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/api-reference/%E8%A7%A3%E6%9E%90%E5%99%A8/%E8%8E%B7%E5%8F%96%E5%8F%AF%E7%94%A8%E8%A7%A3%E6%9E%90%E5%99%A8%E5%88%97%E8%A1%A8" />
-    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/api-reference/parsers/%E8%8E%B7%E5%8F%96%E5%8F%AF%E7%94%A8%E8%A7%A3%E6%9E%90%E5%99%A8%E5%88%97%E8%A1%A8" />
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/api-reference/parsers/list-available-parsers" />
-  </url>
-  <url>
-    <loc>https://langbot.app/docs/zh/api-reference/%E8%A7%A3%E6%9E%90%E5%99%A8/%E8%8E%B7%E5%8F%96%E5%8F%AF%E7%94%A8%E8%A7%A3%E6%9E%90%E5%99%A8%E5%88%97%E8%A1%A8</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/api-reference/parsers/list-available-parsers" />
-    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/api-reference/%E8%A7%A3%E6%9E%90%E5%99%A8/%E8%8E%B7%E5%8F%96%E5%8F%AF%E7%94%A8%E8%A7%A3%E6%9E%90%E5%99%A8%E5%88%97%E8%A1%A8" />
-    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/api-reference/parsers/%E8%8E%B7%E5%8F%96%E5%8F%AF%E7%94%A8%E8%A7%A3%E6%9E%90%E5%99%A8%E5%88%97%E8%A1%A8" />
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/api-reference/parsers/list-available-parsers" />
-  </url>
-  <url>
-    <loc>https://langbot.app/docs/ja/api-reference/parsers/%E8%8E%B7%E5%8F%96%E5%8F%AF%E7%94%A8%E8%A7%A3%E6%9E%90%E5%99%A8%E5%88%97%E8%A1%A8</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/api-reference/parsers/list-available-parsers" />
-    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/api-reference/%E8%A7%A3%E6%9E%90%E5%99%A8/%E8%8E%B7%E5%8F%96%E5%8F%AF%E7%94%A8%E8%A7%A3%E6%9E%90%E5%99%A8%E5%88%97%E8%A1%A8" />
-    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/api-reference/parsers/%E8%8E%B7%E5%8F%96%E5%8F%AF%E7%94%A8%E8%A7%A3%E6%9E%90%E5%99%A8%E5%88%97%E8%A1%A8" />
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/api-reference/parsers/list-available-parsers" />
   </url>
   <url>
     <loc>https://langbot.app/docs/en/api-reference/pipelines/copy-a-pipeline</loc>
@@ -3380,27 +3380,6 @@
     <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/plugin/dev/components/page" />
     <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/plugin/dev/components/page" />
     <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/plugin/dev/components/page" />
-  </url>
-  <url>
-    <loc>https://langbot.app/docs/en/plugin/dev/components/parser</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/plugin/dev/components/parser" />
-    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/plugin/dev/components/parser" />
-    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/plugin/dev/components/parser" />
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/plugin/dev/components/parser" />
-  </url>
-  <url>
-    <loc>https://langbot.app/docs/zh/plugin/dev/components/parser</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/plugin/dev/components/parser" />
-    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/plugin/dev/components/parser" />
-    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/plugin/dev/components/parser" />
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/plugin/dev/components/parser" />
-  </url>
-  <url>
-    <loc>https://langbot.app/docs/ja/plugin/dev/components/parser</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/plugin/dev/components/parser" />
-    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/plugin/dev/components/parser" />
-    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/plugin/dev/components/parser" />
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/plugin/dev/components/parser" />
   </url>
   <url>
     <loc>https://langbot.app/docs/en/plugin/dev/components/runner</loc>

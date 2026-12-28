@@ -1,0 +1,150 @@
+from __future__ import annotations
+
+import base64
+import io
+import struct
+import unittest
+import zlib
+from importlib.util import find_spec
+
+from components.knowledge_engine.isolated_process import run_isolated
+from components.knowledge_engine.parser import FileParser, split_sections
+
+PYMUPDF_AVAILABLE = find_spec("pymupdf") is not None or find_spec("fitz") is not None
+DOCX_AVAILABLE = find_spec("docx") is not None
+
+
+def _make_solid_png(width: int, height: int, rgb: tuple[int, int, int] = (20, 120, 220)) -> bytes:
+    raw_row = bytes([0]) + bytes(rgb) * width
+    raw = raw_row * height
+
+    def _chunk(chunk_type: bytes, data: bytes) -> bytes:
+        crc = zlib.crc32(chunk_type + data) & 0xFFFFFFFF
+        return struct.pack(">I", len(data)) + chunk_type + data + struct.pack(">I", crc)
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", zlib.compress(raw)) + _chunk(b"IEND", b"")
+
+
+def _worker_build_pdf(spec: dict) -> bytes:
+    try:
+        import pymupdf as fitz
+    except ImportError:
+        import fitz
+
+    doc = fitz.open()
+    for page_spec in spec.get("pages", [{"text": "Hello LangRAG PDF"}]):
+        page = doc.new_page(width=612, height=792)
+        if page_spec.get("title"):
+            page.insert_text((72, 72), page_spec["title"], fontsize=24)
+        if page_spec.get("text"):
+            page.insert_text((72, 120), page_spec["text"], fontsize=12)
+        if page_spec.get("image"):
+            page.insert_image(fitz.Rect(72, 160, 272, 360), stream=page_spec["image"])
+    return doc.tobytes()
+
+
+class LangRAGBuiltinParserTests(unittest.IsolatedAsyncioTestCase):
+    async def test_html_table_and_headings_to_markdown(self):
+        html = b"""<html><body>
+        <script>alert(1)</script>
+        <h1>Parser Golden Case</h1>
+        <table><tr><th>Parser field</th><th>Golden value</th></tr>
+        <tr><td>LangRAG</td><td>aurora-parser-rag-9137</td></tr></table>
+        <p>Summary paragraph.</p>
+        </body></html>"""
+        result = await FileParser().parse_document(html, "golden.html", mime_type="text/html")
+        self.assertIn("# Parser Golden Case", result.text)
+        self.assertIn("| Parser field | Golden value |", result.text)
+        self.assertIn("| LangRAG | aurora-parser-rag-9137 |", result.text)
+        self.assertNotIn("alert(1)", result.text)
+        self.assertEqual(len(result.sections), 1)
+        self.assertEqual(result.sections[0].heading, "Parser Golden Case")
+
+    async def test_markdown_preserves_source_and_splits_sections_outside_code_fences(self):
+        md = "# Intro\n\n```python\n# not a heading\n```\n\n## Details\nBody text\n"
+        result = await FileParser().parse_document(md.encode("utf-8"), "guide.md", mime_type="text/markdown")
+        self.assertEqual(result.text, md)
+        self.assertEqual([s.heading for s in result.sections], ["Intro", "Details"])
+
+    async def test_image_parser_with_and_without_vision(self):
+        png = _make_solid_png(80, 80)
+        parser = FileParser()
+        no_vision = await parser.parse_document(png, "diagram.png", mime_type="image/png")
+        self.assertEqual(no_vision.text, "[图片文件: diagram.png]")
+        self.assertFalse(no_vision.metadata["vision_used"])
+
+        async def fake_vision(b64: str, prompt: str) -> str:
+            self.assertEqual(base64.b64decode(b64), png)
+            return "<think>reasoning</think>Architecture diagram showing LangRAG."
+
+        with_vision = await parser.parse_document(
+            png, "diagram.png", mime_type="image/png", invoke_vision=fake_vision
+        )
+        self.assertEqual(with_vision.text, "Architecture diagram showing LangRAG.")
+        self.assertTrue(with_vision.metadata["vision_used"])
+
+    async def test_doc_raises_not_implemented(self):
+        with self.assertRaises(NotImplementedError):
+            await FileParser().parse_document(b"legacy doc", "old.doc")
+        self.assertIsNone(await FileParser().parse(b"legacy doc", "old.doc"))
+
+    @unittest.skipUnless(DOCX_AVAILABLE, "python-docx not installed")
+    async def test_docx_headings_tables_and_vision_images(self):
+        from docx import Document
+
+        doc = Document()
+        doc.add_heading("Release Notes", level=1)
+        doc.add_paragraph("Key highlights.")
+        tbl = doc.add_table(rows=2, cols=2)
+        tbl.rows[0].cells[0].text = "Feature"
+        tbl.rows[0].cells[1].text = "Status"
+        tbl.rows[1].cells[0].text = "Builtin Parser"
+        tbl.rows[1].cells[1].text = "Ready"
+        buf = io.BytesIO()
+        doc.save(buf)
+
+        result = await FileParser().parse_document(
+            buf.getvalue(),
+            "notes.docx",
+            mime_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        )
+        self.assertIn("# Release Notes", result.text)
+        self.assertIn("| Feature | Status |", result.text)
+        self.assertIn("| Builtin Parser | Ready |", result.text)
+        self.assertTrue(result.metadata["has_tables"])
+        self.assertEqual(result.sections[0].heading, "Release Notes")
+
+    @unittest.skipUnless(PYMUPDF_AVAILABLE, "PyMuPDF not installed")
+    async def test_pdf_isolated_worker_headings_pages_and_scanned_ocr(self):
+        png = _make_solid_png(120, 120)
+        pdf_bytes = await run_isolated(
+            f"{__name__}:_worker_build_pdf",
+            {
+                "pages": [
+                    {"title": "Quarterly Report", "text": "Revenue grew strongly across regions."},
+                    {"image": png},
+                ]
+            },
+            name="test pdf builder",
+        )
+
+        async def fake_vision(b64: str, prompt: str) -> str:
+            return "Scanned page appendix text"
+
+        result = await FileParser().parse_document(
+            pdf_bytes, "report.pdf", mime_type="application/pdf", invoke_vision=fake_vision
+        )
+        self.assertIn("Quarterly Report", result.text)
+        self.assertIn("Revenue grew strongly", result.text)
+        self.assertIn("Scanned page appendix text", result.text)
+        self.assertEqual(result.metadata["page_count"], 2)
+        self.assertTrue(result.metadata["has_scanned_pages"])
+        self.assertTrue(result.metadata["vision_used"])
+        self.assertNotIn("<!-- PAGE:", result.text)
+
+    def test_split_sections_chinese_and_numbered_headings(self):
+        text = "第一章 总则\n第一条说明。\n\n第一节 范围\n适用范围。\n"
+        sections = split_sections(text, "policy.txt")
+        self.assertEqual([s.heading for s in sections], ["第一章 总则", "第一节 范围"])
+        self.assertEqual([s.level for s in sections], [1, 2])

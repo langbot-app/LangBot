@@ -655,7 +655,7 @@ OPERATION_DOCS: dict[str, OperationDoc] = {
         domain='knowledge',
         label={'zh_Hans': '知识库列表', 'en_US': 'List Knowledge Bases'},
         summary='List all knowledge bases configured in the workspace.',
-        description='Retrieve all knowledge bases in the workspace with vector engine types, parser configurations, and document counts.',
+        description='Retrieve all knowledge bases in the workspace with knowledge engine types, retrieval configurations, and document counts.',
         risk='read',
         exposure='all',
     ),
@@ -841,14 +841,6 @@ OPERATION_DOCS: dict[str, OperationDoc] = {
         summary='Index and store a document into a knowledge base.',
         description='Ingest and index a document into the specified knowledge base. Triggers parsing, chunking, and embedding generation. Prerequisites: Call knowledge.base.list to obtain kb_uuid. Side effect: Stores document data.',
         risk='write',
-        exposure='all',
-    ),
-    'knowledge.parser.list': OperationDoc(
-        domain='knowledge',
-        label={'zh_Hans': '文档解析器列表', 'en_US': 'List Document Parsers'},
-        summary='List supported document parser formats and capabilities.',
-        description='Retrieve supported file formats (PDF, Markdown, DOCX, HTML) and document parser implementations available for ingestion.',
-        risk='read',
         exposure='all',
     ),
     'mcp.resource.list': OperationDoc(

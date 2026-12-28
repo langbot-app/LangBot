@@ -178,13 +178,15 @@ class KnowledgeBaseRouterGroup(group.RouterGroup):
             file_id = json_data.get('file_id')
             if not file_id:
                 return self.http_status(400, -1, 'File ID is required')
-            parser_plugin_id = json_data.get('parser_plugin_id')
+            convert = json_data.get('convert_to_markdown', True)
+            if not isinstance(convert, bool):
+                return self.http_status(400, 'invalid_input', 'convert_to_markdown must be a boolean')
             try:
                 task_id, file_uuid = await self.ap.knowledge_service.store_file_with_identity(
                     request_context,
                     knowledge_base_uuid,
                     file_id,
-                    parser_plugin_id=parser_plugin_id,
+                    convert_to_markdown=convert,
                 )
             except (InvalidImage, KnowledgeUploadUnavailable, VectorIndexConflict) as exc:
                 return self.http_status(exc.status_code, exc.code, str(exc))

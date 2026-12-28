@@ -7,7 +7,7 @@ from langbot.pkg.entity.persistence.rag import File, KnowledgeBase, KnowledgeFil
 
 async def record_initial_markdown(
     ap, execution_context, kb_id: str, file_id: str, markdown: str, *, created_at=None
-) -> None:
+) -> bool:
     """Join the caller's transaction and keep the first complete parser result."""
     workspace = execution_context.workspace_uuid
     result = await ap.persistence_mgr.execute_async(
@@ -33,3 +33,5 @@ async def record_initial_markdown(
         if created_at is not None:
             revision = revision.values(created_at=created_at)
         await ap.persistence_mgr.execute_async(revision)
+        return True
+    return False

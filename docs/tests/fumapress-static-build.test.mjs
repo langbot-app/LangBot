@@ -11,7 +11,7 @@ const root = path.resolve(import.meta.dirname, "..");
 const articleManifest = JSON.parse(await readFile(path.join(root, "scripts/blog-articles-manifest.json"), "utf8"));
 // The fixed documentation baseline excludes synchronized Blog pages.
 const recipeDocuments = LANGS.length * (1 + SOURCES.length * PLATFORMS.length);
-const expectedDocuments = 454 + articleManifest.articles.length + recipeDocuments;
+const expectedDocuments = 451 + articleManifest.articles.length + recipeDocuments;
 
 const publicRoot = path.join(root, "dist/public");
 
@@ -210,6 +210,21 @@ test("canonical sitemap preserves legacy routes and includes current documents",
   // The one-line Command page was merged into System commands; its URL is kept
   // as a redirect (docs.json) instead of a sitemap entry.
   for (const locale of ["en", "zh", "ja"]) legacy.delete(`/${locale}/deploy/command`);
+  // Retired parser routes now redirect to the matching knowledge engine documentation.
+  const redirects = JSON.parse(await readFile(path.join(root, "docs.json"), "utf8")).redirects;
+  for (const route of [
+    "/en/api-reference/parsers/list-available-parsers",
+    "/ja/api-reference/parsers/获取可用解析器列表",
+    "/zh/api-reference/解析器/获取可用解析器列表",
+    ...LANGS.map((locale) => `/${locale}/plugin/dev/components/parser`),
+  ]) {
+    const redirect = redirects.find(({ source }) => source === route);
+    assert.ok(redirect?.permanent && legacy.has(redirect.destination), route);
+    legacy.delete(route);
+  }
+  legacy.add("/en/api-reference/knowledge-bases/add-an-artifact-to-a-knowledge-base");
+  legacy.add("/zh/api-reference/知识库/将已有资产存入知识库");
+  legacy.add("/ja/api-reference/knowledge-bases/既存のアーティファクトをナレッジベースに追加");
   // New guides added after migration extend, rather than replace, the legacy routes.
   for (const locale of ["en", "zh", "ja"]) {
     legacy.add(`/${locale}/usage/platforms/mattermost`);

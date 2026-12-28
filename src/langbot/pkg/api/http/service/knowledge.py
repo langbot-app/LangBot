@@ -289,7 +289,8 @@ class KnowledgeService(KnowledgeDocumentService):
     ) -> None:
         """更新知识库"""
         workspace_uuid = require_workspace_uuid(context)
-        current = await self.get_knowledge_base(context, kb_uuid, include_secret=True)
+        # Never turn Workspace defaults into permanent settings on reload or rollback.
+        current = await self.ap.rag_mgr.get_knowledge_base_details(context, kb_uuid, inherit_vision=False)
         if current is None:
             raise WorkspaceNotFoundError('Knowledge base not found')
 
@@ -306,6 +307,8 @@ class KnowledgeService(KnowledgeDocumentService):
                 creation_settings,
                 retrieval_settings,
             )
+            if plugin_id == LANGRAG_PLUGIN_ID:
+                creation_settings = {'enable_vision': False, **creation_settings}
             mode = retrieval_mode(self.ap, plugin_id, creation_settings)
             filtered_data = {
                 'retrieval_mode': mode,
@@ -326,22 +329,44 @@ class KnowledgeService(KnowledgeDocumentService):
             )
         if 'retain_originals' in kb_data:
             filtered_data['retain_originals'] = self._validate_retain_originals(kb_data['retain_originals'])
-        if not filtered_data:
+        parsing = kb_data.get('creation_settings')
+        update_vision = (
+            not should_initialize
+            and current.get('initialized', True)
+            and current.get('knowledge_engine_plugin_id') == LANGRAG_PLUGIN_ID
+            and isinstance(parsing, dict)
+            and 'enable_vision' in parsing
+        )
+        if not filtered_data and not update_vision:
             return
 
-        updated = await self.ap.persistence_mgr.execute_async(
-            sqlalchemy.update(persistence_rag.KnowledgeBase)
-            .values(filtered_data)
-            .where(persistence_rag.KnowledgeBase.vector_operation.is_(None))
-            .where(persistence_rag.KnowledgeBase.workspace_uuid == workspace_uuid)
-            .where(persistence_rag.KnowledgeBase.uuid == kb_uuid)
+        kb_table = persistence_rag.KnowledgeBase
+        statement = sqlalchemy.update(kb_table).where(
+            kb_table.vector_operation.is_(None), kb_table.workspace_uuid == workspace_uuid, kb_table.uuid == kb_uuid
         )
+        if update_vision:
+            enabled = parsing['enable_vision']
+            model = parsing.get('vision_llm_model_uuid', '')
+            if not isinstance(enabled, bool) or not isinstance(model, str) or (enabled and not model.strip()):
+                raise ValueError('Invalid vision settings')
+            # Serialize with vector transitions. Never replace chunking, model or
+            # other initialization-only fields with client-supplied settings.
+            async with self.ap.persistence_mgr.tenant_write_uow(workspace_uuid, operation='knowledge') as uow:
+                row = await vector_index.lock_knowledge_base(uow, context, kb_uuid)
+                filtered_data['creation_settings'] = {
+                    **(row.creation_settings or {}),
+                    'enable_vision': enabled,
+                    'vision_llm_model_uuid': model.strip(),
+                }
+                updated = await uow.execute(statement.values(filtered_data))
+        else:
+            updated = await self.ap.persistence_mgr.execute_async(statement.values(filtered_data))
         if updated.rowcount == 0:
             await self._raise_vector_conflict_or_missing(workspace_uuid, kb_uuid)
 
         await self.ap.rag_mgr.remove_knowledge_base_from_runtime(context, kb_uuid)
 
-        kb = await self.get_knowledge_base(context, kb_uuid, include_secret=True)
+        kb = await self.ap.rag_mgr.get_knowledge_base_details(context, kb_uuid, inherit_vision=False)
         if kb is None:
             raise WorkspaceNotFoundError('Knowledge base not found')
         if kb.get('initialized', True) is False:
@@ -402,10 +427,10 @@ class KnowledgeService(KnowledgeDocumentService):
         context: RequestContext | ExecutionContext,
         kb_uuid: str,
         file_id: str,
-        parser_plugin_id: str | None = None,
+        convert_to_markdown: bool = True,
     ) -> int:
         """Preserve the task ID returned by the Workspace operation."""
-        task_id, _ = await self.store_file_with_identity(context, kb_uuid, file_id, parser_plugin_id)
+        task_id, _ = await self.store_file_with_identity(context, kb_uuid, file_id, convert_to_markdown)
         return task_id
 
     async def store_file_with_identity(
@@ -413,7 +438,7 @@ class KnowledgeService(KnowledgeDocumentService):
         context: RequestContext | ExecutionContext,
         kb_uuid: str,
         file_id: str,
-        parser_plugin_id: str | None = None,
+        convert_to_markdown: bool = True,
     ) -> tuple[int, str | None]:
         execution_context = self._execution_context(context)
         runtime_kb = await self.ap.rag_mgr.get_knowledge_base_by_uuid(execution_context, kb_uuid)
@@ -426,9 +451,11 @@ class KnowledgeService(KnowledgeDocumentService):
             PrincipalType.ACCOUNT,
             PrincipalType.API_KEY,
         }:
-            task_id, file_uuid = await runtime_kb.store_uploaded_file(context, file_id, parser_plugin_id)
+            task_id, file_uuid = await runtime_kb.store_uploaded_file(
+                context, file_id, convert_to_markdown=convert_to_markdown
+            )
         else:
-            task_id = await runtime_kb.store_file(execution_context, file_id, parser_plugin_id=parser_plugin_id)
+            task_id = await runtime_kb.store_file(execution_context, file_id)
             file_uuid = None
 
         # Update the KB's updated_at timestamp
@@ -442,7 +469,7 @@ class KnowledgeService(KnowledgeDocumentService):
         return task_id, file_uuid
 
     async def store_artifact(
-        self, context: RequestContext, kb_uuid: str, artifact_id: str, parser_plugin_id: str | None = None
+        self, context: RequestContext, kb_uuid: str, artifact_id: str, convert_to_markdown: bool = True
     ) -> int:
         """Explicitly delegate an owned Artifact to this knowledge base's ingestion."""
         from ....api.authz import Permission, PermissionDeniedError, require_permission
@@ -459,7 +486,7 @@ class KnowledgeService(KnowledgeDocumentService):
         if runtime_kb is None:
             raise WorkspaceNotFoundError('Knowledge base not found')
         await self._check_doc_capability(context, kb_uuid, 'document upload')
-        return await runtime_kb.store_artifact(context, artifact_id, parser_plugin_id=parser_plugin_id)
+        return await runtime_kb.store_artifact(context, artifact_id, convert_to_markdown=convert_to_markdown)
 
     async def retrieve_knowledge_base(
         self,
@@ -757,15 +784,6 @@ class KnowledgeService(KnowledgeDocumentService):
             return []
         await self.ap.plugin_connector.require_workspace_context(context)
         return await self.ap.plugin_connector.list_knowledge_engines()
-
-    async def list_parsers(self, context: TenantContext, mime_type: str | None = None) -> list[dict]:
-        """List parsers, optionally filtered by MIME type."""
-        require_workspace_uuid(context)
-        if not self.ap.plugin_connector.is_enable_plugin:
-            return []
-        await self.ap.plugin_connector.require_workspace_context(context)
-        parsers = await self.ap.plugin_connector.list_parsers()
-        return [p for p in parsers if mime_type in p.get('supported_mime_types', [])] if mime_type else parsers
 
     async def _require_knowledge_engine(self, context: TenantContext, plugin_id: str) -> None:
         engines = await self.list_knowledge_engines(context)

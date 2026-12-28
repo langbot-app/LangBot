@@ -143,6 +143,8 @@
   "table.kb": "KB",
   "table.max": "Max",
   "table.operation": "Operation",
+  "table.pages": "Pages",
+  "table.vision": "OCR pages / images described / errors",
   "table.parser": "Parser",
   "table.query": "Query",
   "table.queryHash": "Query Hash",

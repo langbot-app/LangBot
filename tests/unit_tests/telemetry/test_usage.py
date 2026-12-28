@@ -33,7 +33,6 @@ def test_whitelist_and_normalization(ap):
         'ws',
         'kb.file.ingest',
         engine='author/' + 'x' * 80,
-        parser='unexpected',
         outcome='failed',
         err='private error message',
         dur='<10s',
@@ -44,7 +43,7 @@ def test_whitelist_and_normalization(ap):
     assert metric == 'kb.file.ingest'
     assert list(dims) == list(usage.SCHEMA[metric])
     assert len(dims['engine']) == 64
-    assert dims['parser'] == dims['err'] == 'other'
+    assert dims['err'] == 'other'
     assert count == 1
     assert 'private' not in str(batch)
     usage.inc(ap, 'ws', 'kb.file.ingest', outcome='ok', err='ValueError')
@@ -219,7 +218,6 @@ async def test_real_ingest_outcome(ap, failed):
     ingestion = next(dims for metric, dims, _count in entries if metric == 'kb.file.ingest')
     assert ingestion['outcome'] == ('failed' if failed else 'ok')
     assert ingestion['err'] == ('Exception' if failed else '')
-    assert ingestion['parser'] == 'builtin'
     assert 'private' not in str(entries)
 
 

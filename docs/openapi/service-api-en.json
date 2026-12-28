@@ -49,10 +49,6 @@
       "description": "Knowledge engine (plugin-provided) queries"
     },
     {
-      "name": "Parsers",
-      "description": "File parser (plugin-provided) queries"
-    },
-    {
       "name": "Files",
       "description": "File upload operations"
     },
@@ -1910,9 +1906,10 @@
                     "type": "string",
                     "description": "Uploaded file ID"
                   },
-                  "parser_plugin_id": {
-                    "type": "string",
-                    "description": "Parser plugin ID to use (optional)"
+                  "convert_to_markdown": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "For PDF and DOCX in editable LangRAG knowledge bases, false keeps the original and indexes the document without creating an editable copy at import. Also applies to PDF and DOCX files inside uploaded ZIP archives."
                   }
                 }
               }
@@ -1935,7 +1932,81 @@
                       "type": "object",
                       "properties": {
                         "task_id": {
-                          "type": "string"
+                          "type": "integer"
+                        },
+                        "file_uuid": {
+                          "type": "string",
+                          "format": "uuid"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/knowledge/bases/{kb_uuid}/files/artifact": {
+      "post": {
+        "tags": [
+          "Knowledge Bases"
+        ],
+        "summary": "Add an Artifact to a knowledge base",
+        "description": "Index an existing owned Artifact without uploading it again. Requires resource.view and resource.manage. Upload ZIP archives through the document upload endpoint instead.",
+        "parameters": [
+          {
+            "name": "kb_uuid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "artifact_id"
+                ],
+                "properties": {
+                  "artifact_id": {
+                    "type": "string",
+                    "description": "ID of the existing Artifact"
+                  },
+                  "convert_to_markdown": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "For PDF and DOCX in editable LangRAG knowledge bases, false keeps the original and indexes the document without creating an editable copy at import."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "example": 0
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "task_id": {
+                          "type": "integer"
                         }
                       }
                     }
@@ -2175,55 +2246,6 @@
                       "properties": {
                         "schema": {
                           "type": "object"
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/knowledge/parsers": {
-      "get": {
-        "tags": [
-          "Parsers"
-        ],
-        "summary": "List available parsers",
-        "description": "List all plugin-provided file parsers. Use mime_type to filter the results.",
-        "parameters": [
-          {
-            "name": "mime_type",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            },
-            "description": "Filter parsers by MIME type"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "integer",
-                      "example": 0
-                    },
-                    "data": {
-                      "type": "object",
-                      "properties": {
-                        "parsers": {
-                          "type": "array",
-                          "items": {
-                            "type": "object"
-                          }
                         }
                       }
                     }

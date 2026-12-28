@@ -6,8 +6,7 @@ LangRAG 是 LangBot 的知识引擎插件。使用支持纯全文检索的 Core 
 
 ## 功能特性
 
-- **外部 Parser 集成**：优先使用 GeneralParsers 等 Parser 插件提供的预解析内容，包括结构化 `sections` 和文档 `metadata`
-- **内置解析兜底**：未配置外部 Parser 时，可回退到插件内置解析器
+- **内置文档解析** · PDF, DOCX, HTML/HTM, Markdown, TXT, PNG, JPEG, WebP, GIF, BMP, TIFF
 - **多种索引策略**：支持平面分块、父子分块、LLM 生成问答对
 - **灵活检索方式**：支持向量检索、全文检索和混合检索
 - **查询改写**支持关键词扩展、HyDE、Multi-Query 和 Step-Back。
@@ -38,16 +37,7 @@ LangRAG 是 LangBot 的知识引擎插件。使用支持纯全文检索的 Core 
 
 ## 文档摄入流程
 
-LangRAG 会优先使用 LangBot Host 提供的 Parser 输出：
-
-1. LangBot 读取上传文件。
-2. GeneralParsers 等 Parser 插件提取 `text`、`sections` 和 `metadata`。
-3. LangRAG 直接消费结构化解析结果。
-4. 如果没有 Parser 输出，LangRAG 回退到内置解析器。
-5. 按所选索引策略构建 chunks 或 Q&A 对。
-6. 宿主在 SQLite 或 PostgreSQL 中建立全文索引。若选择了嵌入模型，则生成向量并写入向量数据库。
-
-因此，推荐将 LangRAG 与外部 Parser 插件搭配使用。对 PDF、表格、多页文档、OCR 或图片描述场景，外部 Parser 通常能带来更好的分块质量和检索效果。
+LangRAG 直接读取上传的文件，提取正文、章节和表格，再按所选策略建立索引。编辑文档时，LangRAG 使用 LangBot 提交的 Markdown 正文。升级后可继续使用已有索引，无需安装或卸载解析插件。
 
 ## 配置
 
@@ -95,17 +85,9 @@ LangRAG 会优先使用 LangBot Host 提供的 Parser 输出：
 
 查询改写会增加 LLM 调用成本，建议在召回不足、用户问题表达不稳定或知识库内容较复杂时开启。
 
-## 与 GeneralParsers 搭配使用
+## 视觉识别与 OCR
 
-GeneralParsers 是当前推荐与 LangRAG 搭配使用的 Parser 插件，因为它可以提供：
-
-- 更干净的 PDF 文本提取
-- 结构化 sections
-- 保留表格结构的文本
-- 文档级 metadata
-- 可选的视觉模型 OCR 和图片描述
-
-LangRAG 在摄入时会直接使用这些 Parser 输出。相比仅使用内置 fallback parser，这通常能得到更好的 chunk 结构、更准确的检索结果和更清晰的引用上下文。
+要识别扫描版 PDF 和图片，请在知识库设置中开启视觉解析，并选择视觉模型。未配置模型时，单独上传的图片只能按文件名检索。可观测性页面会显示每次入库的 OCR 页数、图片描述数和识别失败次数。
 
 ## 可观测性页面
 
@@ -151,7 +133,7 @@ python3 -m benchmarks.run
 
 Benchmark 数据集、实验配置、确定性本地适配器和指标代码位于 `benchmarks/`。运行结果会写入 `benchmarks/runs/` 下可追踪的 `results.json` 文件。
 
-可以使用本仓库的 `misc/GeneralParsers` 对 Parser 集成效果做 benchmark：
+可以使用内置解析器基准配置运行 benchmark：
 
 ```bash
 python3 -m benchmarks.run \

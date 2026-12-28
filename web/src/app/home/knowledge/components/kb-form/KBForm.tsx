@@ -82,6 +82,8 @@ const KNOWLEDGE_ENGINE_MARKETPLACE_URL = spaceLink(
   'knowledge_form',
 );
 
+const VISION_FIELDS = ['enable_vision', 'vision_llm_model_uuid'];
+
 const LANGRAG_CHUNK_SETTINGS = [
   'chunk_size',
   'overlap',
@@ -212,7 +214,7 @@ export default function KBForm({
   const savePending = useRef(false);
   const isInitializing = useRef(true);
   const loadVersion = useRef(0);
-  const initialSettings = useRef(new Set<'config' | 'retrieval'>());
+  const initialSettings = useRef(new Set<'config' | 'retrieval' | 'vision'>());
   const suppressNextAutoSelectRef = useRef(false);
 
   // Refs to store validation functions from dynamic forms
@@ -266,12 +268,25 @@ export default function KBForm({
   // Current LangRAG can initialize on creation. Other engines may still
   // need a draft before they can collect their required configuration.
   const showParameters = isEditing || canChooseVectors;
+  // Existing bases can change parsing for future uploads without
+  // unlocking the embedding model or the chunking parameters.
+  const visionFields = useMemo(
+    () =>
+      isLangRAG && locked
+        ? configFormItems.filter((item) => VISION_FIELDS.includes(item.name))
+        : [],
+    [configFormItems, isLangRAG, locked],
+  );
   const indexFields = useMemo(
     () =>
       isLangRAG
-        ? configFormItems.filter((item) => item.name !== 'embedding_model_uuid')
+        ? configFormItems.filter(
+            (item) =>
+              item.name !== 'embedding_model_uuid' &&
+              !visionFields.includes(item),
+          )
         : configFormItems,
-    [configFormItems, isLangRAG],
+    [configFormItems, isLangRAG, visionFields],
   );
   const modelFields = useMemo(
     () =>
@@ -374,12 +389,13 @@ export default function KBForm({
   function updateSettings(
     slot: 'config' | 'retrieval',
     values: Record<string, unknown>,
+    origin: 'config' | 'retrieval' | 'vision' = slot,
   ) {
     // The model selector and index fields share creation_settings.
     if (isLangRAG) values = { ...draftRef.current[slot], ...values };
     // Normalize only this form's initial emission. Never absorb another field's
     // edits or depend on a timer to decide when the user may start typing.
-    if (initialSettings.current.delete(slot) && savedSnapshotRef.current) {
+    if (initialSettings.current.delete(origin) && savedSnapshotRef.current) {
       const baseline = JSON.parse(savedSnapshotRef.current);
       baseline[slot] = values;
       savedSnapshotRef.current = JSON.stringify(baseline);
@@ -479,7 +495,7 @@ export default function KBForm({
         form: loadedForm,
         ...draftRef.current,
       });
-      initialSettings.current = new Set(['config', 'retrieval']);
+      initialSettings.current = new Set(['config', 'retrieval', 'vision']);
       isInitializing.current = false;
       lastDirtyRef.current = kb.initialized === false;
       onDirtyChange?.(lastDirtyRef.current);
@@ -626,6 +642,16 @@ export default function KBForm({
       }
       if (isLangRAG && data.retain_originals !== baseline.form.retain_originals)
         patch.retain_originals = data.retain_originals;
+      if (
+        visionFields.some(
+          ({ name }) => configSettings[name] !== baseline.config[name],
+        )
+      ) {
+        patch.creation_settings = {
+          enable_vision: configSettings.enable_vision === true,
+          vision_llm_model_uuid: configSettings.vision_llm_model_uuid || '',
+        };
+      }
       if (!engineInitialized) {
         Object.assign(patch, settings, { initialize_engine: true });
       } else if (
@@ -919,6 +945,15 @@ export default function KBForm({
           </FormItem>
         )}
       />
+      {visionFields.length > 0 && (
+        <DynamicFormComponent
+          itemConfigList={visionFields}
+          initialValues={configSettings}
+          onSubmit={(val) =>
+            updateSettings('config', val as Record<string, unknown>, 'vision')
+          }
+        />
+      )}
       {indexParameters && (
         <div className="space-y-4 border-t pt-5">
           {readonlyHint}

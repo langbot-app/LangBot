@@ -17,7 +17,7 @@ function respond(route: Route, data: unknown) {
 // SDK inside the WebUI's authenticated blob iframe.
 async function openPlugin(
   page: Page,
-  name: 'LongTermMemory' | 'GeneralParsers',
+  name: 'LongTermMemory',
   handleApi: (route: Route) => Promise<void>,
 ) {
   await installLangBotApiMocks(page, {
@@ -214,76 +214,4 @@ test('LongTermMemory keeps paging, deletion and audit output in the selected spa
   await frame.locator('#exportsButton').press('Home');
   await expect(frame.locator('#episodesButton')).toBeFocused();
   await expect(output).toContainText('Record for bot:bot-1');
-});
-
-test('GeneralParsers retries a failed snapshot and confirms clearing history', async ({
-  page,
-}) => {
-  let attempts = 0;
-  let clears = 0;
-  const record = {
-    id: 1,
-    filename: '季度报告-very-long-document-name-for-a-narrow-screen.pdf',
-    extension: 'pdf',
-    mime_type: 'application/pdf',
-    duration_ms: 410,
-    text_chars: 1320,
-    sections_count: 3,
-  };
-  const frame = await openPlugin(page, 'GeneralParsers', async (route) => {
-    const { endpoint, method } = route.request().postDataJSON();
-    if (endpoint === '/snapshot' && ++attempts === 1)
-      return route.fulfill({
-        status: 400,
-        json: { code: -1, msg: 'Telemetry unavailable' },
-      });
-    if (endpoint === '/clear') {
-      expect(method).toBe('POST');
-      clears++;
-    }
-    const total = clears ? 0 : 1;
-    return respond(route, {
-      summary: {
-        total_parses: total * 2,
-        successful_parses: total,
-        failed_parses: total,
-      },
-      counters: {},
-      distributions: { extensions: [] },
-      recent_parses: clears ? [] : [record],
-      recent_errors: clears
-        ? []
-        : [
-            {
-              ...record,
-              filename: 'older.pdf',
-              parser_failed: true,
-              parse_error: 'Unreadable trailer',
-            },
-          ],
-    });
-  });
-  const clear = frame.locator('#clearBtn');
-  await expect(frame.locator('#error')).toBeVisible();
-  await expect(clear).toBeDisabled();
-  await frame.locator('#refreshBtn').click();
-  await expect(frame.locator('#records')).toContainText(record.filename);
-  await expect(frame.locator('#error')).toBeHidden();
-  await expect(clear).toContainText('清空');
-  await checkNarrowLayout(frame);
-  await frame.locator('#errorsBtn').click();
-  await frame.locator('#search').fill('unreadable');
-  await frame.locator('#records button').click();
-  await expect(frame.getByRole('dialog')).toContainText('older.pdf');
-  await expect(frame.getByRole('dialog')).toContainText('Unreadable trailer');
-  await dismissDialog(page, frame);
-  await clear.click();
-  await dismissDialog(page, frame);
-  expect(clears).toBe(0);
-  await clear.click();
-  await frame.locator('#confirmClear').click();
-  await expect(frame.locator('#empty')).toBeVisible();
-  await expect(frame.locator('#records')).toBeEmpty();
-  await expect(clear).toBeDisabled();
-  expect(clears).toBe(1);
 });

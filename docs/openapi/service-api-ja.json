@@ -49,10 +49,6 @@
       "description": "Knowledge engine (plugin-provided) queries"
     },
     {
-      "name": "パーサー",
-      "description": "File parser (plugin-provided) queries"
-    },
-    {
       "name": "ファイル",
       "description": "File upload operations"
     },
@@ -1910,9 +1906,10 @@
                     "type": "string",
                     "description": "已上传的文件 ID"
                   },
-                  "parser_plugin_id": {
-                    "type": "string",
-                    "description": "指定的解析器插件 ID（可选）"
+                  "convert_to_markdown": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "編集可能な LangRAG ナレッジベースでは、false にすると PDF と DOCX の原本を保存して索引化し、取り込み時の編集用コピーの作成を省略します。 アップロードした ZIP 内の PDF と DOCX にも適用されます。"
                   }
                 }
               }
@@ -1935,7 +1932,81 @@
                       "type": "object",
                       "properties": {
                         "task_id": {
-                          "type": "string"
+                          "type": "integer"
+                        },
+                        "file_uuid": {
+                          "type": "string",
+                          "format": "uuid"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/knowledge/bases/{kb_uuid}/files/artifact": {
+      "post": {
+        "tags": [
+          "Knowledge Bases"
+        ],
+        "summary": "既存のアーティファクトをナレッジベースに追加",
+        "description": "所有する既存の Artifact を再アップロードせずに索引化します。resource.view と resource.manage が必要です。ZIP は文書アップロード用エンドポイントで取り込んでください。",
+        "parameters": [
+          {
+            "name": "kb_uuid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "artifact_id"
+                ],
+                "properties": {
+                  "artifact_id": {
+                    "type": "string",
+                    "description": "既存の Artifact ID"
+                  },
+                  "convert_to_markdown": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "編集可能な LangRAG ナレッジベースでは、false にすると PDF と DOCX の原本を保存して索引化し、取り込み時の編集用コピーの作成を省略します。"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "example": 0
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "task_id": {
+                          "type": "integer"
                         }
                       }
                     }
@@ -2175,55 +2246,6 @@
                       "properties": {
                         "schema": {
                           "type": "object"
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/knowledge/parsers": {
-      "get": {
-        "tags": [
-          "Parsers"
-        ],
-        "summary": "获取可用解析器列表",
-        "description": "列出所有由插件提供的文件解析器。可通过 mime_type 过滤。",
-        "parameters": [
-          {
-            "name": "mime_type",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            },
-            "description": "按 MIME 类型过滤解析器"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "integer",
-                      "example": 0
-                    },
-                    "data": {
-                      "type": "object",
-                      "properties": {
-                        "parsers": {
-                          "type": "array",
-                          "items": {
-                            "type": "object"
-                          }
                         }
                       }
                     }

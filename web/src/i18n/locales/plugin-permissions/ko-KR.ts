@@ -102,10 +102,6 @@ export default {
       label: '벡터 저장소',
       description: '벡터를 쓰고, 검색하고, 삭제합니다',
     },
-    knowledge_parser: {
-      label: '문서 파서',
-      description: '문서 파서 목록을 조회하고 호출합니다',
-    },
     config_read: {
       label: '설정 파일 읽기',
       description: '업로드된 플러그인 설정 파일을 읽습니다',

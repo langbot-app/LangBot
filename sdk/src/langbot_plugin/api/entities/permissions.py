@@ -3,7 +3,7 @@
 import re
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 Capability = Literal[
     "langbot.info",
@@ -18,7 +18,6 @@ Capability = Literal[
     "storage.workspace",
     "knowledge.read",
     "knowledge.vector",
-    "knowledge.parser",
     "config.read",
     "plugin_tools",
     "mcp",
@@ -73,3 +72,23 @@ class PluginPermissions(BaseModel):
     capabilities: list[Capability] = Field(default_factory=list)
     agent_context: AgentContextDeclaration | None = None
     scheduled_tools: list[ToolName] | None = Field(default=None, max_length=25)
+
+    # Older LocalAgent manifests and stored grants reference the retired parser.
+    # Drop only those names, preserving strict validation of every other entry.
+    @field_validator("capabilities", mode="before")
+    @classmethod
+    def _without_parser_capability(cls, value: object) -> object:
+        if isinstance(value, list):
+            return [entry for entry in value if entry != "knowledge.parser"]
+        return value
+
+    @field_validator("workspace_operations", mode="before")
+    @classmethod
+    def _without_parser_operations(cls, value: object) -> object:
+        if isinstance(value, list):
+            return [
+                entry
+                for entry in value
+                if entry not in ("knowledge.parser.list", "knowledge.parser.*")
+            ]
+        return value

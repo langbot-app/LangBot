@@ -77,10 +77,6 @@ class Host:
                 "usage": {"total_tokens": 8},
             },
             "invoke_rerank": {"results": [{"index": 0, "relevance_score": 0.9}]},
-            "list_parsers": {
-                "parsers": [{"plugin_author": "demo", "plugin_name": "Parser"}]
-            },
-            "invoke_parser": {"text": "guide", "sections": [], "metadata": {}},
             "vector_list": {
                 "items": [{"id": "chunk", "document": "guide", "metadata": {}}],
                 "total": 1,

@@ -8,8 +8,7 @@ On a Core version that supports text-only knowledge bases, leave the embedding m
 
 ## Features
 
-- **External Parser Integration** - Prefers pre-parsed content from a Parser plugin such as GeneralParsers, including structured sections and document metadata
-- **Fallback Internal Parsing** - Includes a built-in parser as a fallback when no external parser is configured
+- **Built-in document parsing** · PDF, DOCX, HTML/HTM, Markdown, TXT, PNG, JPEG, WebP, GIF, BMP, TIFF
 - **Multiple Index Strategies** - Flat chunking, parent-child chunking, LLM-generated Q&A pairs
 - **Flexible Retrieval** - Vector, full-text, or hybrid search
 - **Query Rewriting** - Keyword expansion, HyDE, Multi-Query and Step-Back
@@ -38,21 +37,12 @@ On a Core version that supports text-only knowledge bases, leave the embedding m
 
 ## Ingestion Flow
 
-LangRAG now prefers parser output provided by LangBot Host:
-
-1. LangBot reads the uploaded file
-2. A Parser plugin such as GeneralParsers extracts `text`, `sections`, and `metadata`
-3. LangRAG ingests that structured result directly
-4. If no parser output is available, LangRAG falls back to its internal parser
-5. The selected index strategy builds chunks / Q&A pairs
-6. The Host indexes text in SQLite or PostgreSQL. When you enable vector indexing, it also stores the embeddings.
-
-This means LangRAG works best when paired with an external parser plugin.
+LangRAG reads the uploaded document, extracts text, sections and table structure, and builds the selected index. For document edits it uses the Markdown supplied by LangBot. Existing indexes remain usable after upgrading. You can leave the previous parser installed.
 
 Parsed-input admission is capped at **4 MiB of UTF-8 bytes**, inclusive: both
 flat text and the aggregate content of all sections must independently fit this
 budget. These alternative representations are not added together. The check runs
-after parsing, before any strategy chunking/offload, LLM, embedding, or vector
+after parsing, before chunking, question generation, embedding, or vector
 work, for `chunk`, `parent_child`, and `qa`. Over-budget ingestion returns a failed
 result without processing partial sections. This is an input-content limit, not
 a bound on generated Q&A, metadata, or total runtime memory.
@@ -110,17 +100,9 @@ All strategies below can use the text index directly. Embedding a chunk, questio
 - **multi_query** - Generates 3 query variants, searches with each, and merges results by score.
 - **step_back** - Generates a more abstract question and searches with both the original and abstract queries.
 
-## Pairing With GeneralParsers
+## Vision OCR
 
-GeneralParsers is currently the recommended parser for LangRAG because it can provide:
-
-- cleaner PDF extraction
-- structured sections
-- table-preserving text
-- document-level metadata
-- optional OCR and image descriptions via a vision model
-
-LangRAG consumes those parser outputs directly during ingestion, which generally produces better chunks and better retrieval quality than the fallback parser.
+To recognize scanned PDF pages and images, enable `enable_vision` and choose a vision model with `vision_llm_model_uuid`. Without a model, a standalone image is indexed by filename only. The Observability page reports OCR pages, described images and failed calls per upload.
 
 ## Observability Page
 
@@ -188,7 +170,7 @@ Benchmark datasets, experiment configs, deterministic local adapters, and metric
 code are stored in `benchmarks/`. Runs write traceable `results.json` files under
 `benchmarks/runs/`.
 
-Parser integration can be benchmarked against `misc/GeneralParsers` in this repository:
+Built-in parser indexing can be benchmarked with:
 
 ```bash
 python3 -m benchmarks.run \

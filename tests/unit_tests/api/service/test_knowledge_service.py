@@ -56,7 +56,6 @@ def _app():
             get_rag_creation_schema=AsyncMock(return_value={}),
             get_rag_retrieval_schema=AsyncMock(return_value={}),
             list_knowledge_engines=AsyncMock(return_value=[{'plugin_id': 'author/engine'}]),
-            list_parsers=AsyncMock(return_value=[]),
         ),
     )
 
@@ -346,8 +345,8 @@ async def test_store_and_delete_file_require_runtime_parent_and_capability():
     app.rag_mgr.get_knowledge_base_details.return_value = {'knowledge_engine': {'capabilities': ['doc_ingestion']}}
     service = KnowledgeService(app)
 
-    assert await service.store_file(CONTEXT, 'kb-a', 'upload.pdf', 'author/parser') == 17
-    runtime_kb.store_file.assert_awaited_once_with(CONTEXT, 'upload.pdf', parser_plugin_id='author/parser')
+    assert await service.store_file(CONTEXT, 'kb-a', 'upload.pdf') == 17
+    runtime_kb.store_file.assert_awaited_once_with(CONTEXT, 'upload.pdf')
     await service.delete_file(CONTEXT, 'kb-a', 'file-a')
     runtime_kb.delete_file.assert_awaited_once_with(CONTEXT, 'file-a')
 
@@ -367,21 +366,14 @@ async def test_delete_knowledge_base_rejects_cross_workspace_uuid():
 
 
 @pytest.mark.asyncio
-async def test_engine_and_parser_discovery_require_context_and_filter_results():
+async def test_engine_discovery_requires_context():
     app = _app()
     app.plugin_connector.list_knowledge_engines.return_value = [{'plugin_id': 'author/engine'}]
-    app.plugin_connector.list_parsers.return_value = [
-        {'id': 'text', 'supported_mime_types': ['text/plain']},
-        {'id': 'pdf', 'supported_mime_types': ['application/pdf']},
-    ]
     service = KnowledgeService(app)
 
     assert await service.list_knowledge_engines(CONTEXT) == [{'plugin_id': 'author/engine'}]
-    assert await service.list_parsers(CONTEXT, 'application/pdf') == [
-        {'id': 'pdf', 'supported_mime_types': ['application/pdf']}
-    ]
     with pytest.raises(WorkspaceRequiredError):
-        await service.list_parsers(None)
+        await service.list_knowledge_engines(None)
 
 
 @pytest.mark.asyncio
@@ -623,43 +615,6 @@ class TestListKnowledgeEngines:
         with pytest.raises(RuntimeError, match='Connection error'):
             await KnowledgeService(app).list_knowledge_engines(CONTEXT)
 
-
-class TestListParsers:
-    @pytest.mark.asyncio
-    async def test_returns_all_parsers(self):
-        app = _app()
-        app.plugin_connector.list_parsers.return_value = [
-            {'id': 'parser1', 'supported_mime_types': ['text/plain']},
-            {'id': 'parser2', 'supported_mime_types': ['application/pdf']},
-        ]
-
-        result = await KnowledgeService(app).list_parsers(CONTEXT)
-
-        assert result == [
-            {'id': 'parser1', 'supported_mime_types': ['text/plain']},
-            {'id': 'parser2', 'supported_mime_types': ['application/pdf']},
-        ]
-        app.plugin_connector.list_parsers.assert_awaited_once_with()
-
-    @pytest.mark.asyncio
-    async def test_filters_by_mime_type(self):
-        app = _app()
-        app.plugin_connector.list_parsers.return_value = [
-            {'id': 'parser1', 'supported_mime_types': ['text/plain']},
-            {'id': 'parser2', 'supported_mime_types': ['application/pdf']},
-        ]
-
-        result = await KnowledgeService(app).list_parsers(CONTEXT, 'application/pdf')
-
-        assert result == [{'id': 'parser2', 'supported_mime_types': ['application/pdf']}]
-
-    @pytest.mark.asyncio
-    async def test_returns_empty_when_plugin_disabled(self):
-        app = _app()
-        app.plugin_connector.is_enable_plugin = False
-
-        assert await KnowledgeService(app).list_parsers(CONTEXT) == []
-        app.plugin_connector.list_parsers.assert_not_awaited()
 
 
 class TestGetEngineSchemas:

@@ -459,8 +459,6 @@ class Suite:
                         uuid,
                         '--file',
                         self.path(document['file']),
-                        '--parser-plugin-id',
-                        document['parser_plugin_id'],
                         '--wait',
                     ]
                 )

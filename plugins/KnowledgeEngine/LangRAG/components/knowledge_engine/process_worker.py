@@ -1,4 +1,4 @@
-"""Worker entry point for :mod:`components.general_parsers.isolated_process`.
+"""Worker entry point for :mod:`components.knowledge_engine.isolated_process`.
 
 A fresh interpreter runs this file as a plain script:
 
@@ -21,7 +21,7 @@ import sys
 from importlib import import_module
 
 _DIAGNOSTIC_LIMIT = 2000
-_SEARCH_PATH_ENV = 'GENERAL_PARSERS_WORKER_SEARCH_PATH'
+_SEARCH_PATH_ENV = 'LANGRAG_WORKER_SEARCH_PATH'
 
 
 def _write_all(descriptor: int, data: bytes) -> None:

@@ -15,7 +15,6 @@ from tools.base.vdb_http import (
     ARTIFACTS,
     KB,
     LANGRAG,
-    PARSER,
     RETRIEVAL,
     checked_id,
     write_json,
@@ -142,9 +141,7 @@ def closing_connection(host, port):
 
 
 def attach(api, kb, artifact):
-    task = api.request('POST', f'{KB}/{kb}/files/artifact', {'artifact_id': artifact, 'parser_plugin_id': PARSER})[
-        'task_id'
-    ]
+    task = api.request('POST', f'{KB}/{kb}/files/artifact', {'artifact_id': artifact})['task_id']
     if type(task) is not int:
         raise ValueError('Missing ingest task receipt')
     deadline = monotonic() + 450

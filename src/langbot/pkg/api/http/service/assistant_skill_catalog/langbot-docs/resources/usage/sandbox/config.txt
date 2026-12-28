@@ -4,6 +4,7 @@
 
 Box settings are owned by the LangBot main process; Box Runtime performs the actual execution. For most deployments, you only need to choose a backend, set the workspace directory, and pick a security profile. Docker, nsjail, E2B, and OpenSandbox provide sandbox environments; the Host backend runs commands directly on the Box Runtime host.
 All `box.*` settings on this page live in `data/config.yaml`. See System Environment Settings for the file's location and how it's loaded.
+Upgrade Core, the SDK, both Runtimes and LocalAgent together. Docker images need Python 3 for the built-in file tools. Host and Docker pass file data over standard input. Providers that only accept commands require Python 3 and limit the encoded command to 120 KiB. Use attachment import and explicit export for larger files.
 
 ## Recommended Configuration
 ```yaml
@@ -21,6 +22,9 @@ box:
 - `local.profile`: security profile — controls network, mounts, and resource limits.
 - `docker.cpu_limit_enabled`: whether Docker sandbox containers get a CPU limit; set to `false` to omit `docker run --cpus` while keeping memory and PID limits.
 Core owns Skill management, activation and read-only resources without Box; scripts and sandbox draft publication require Box. Core and Box transfer files over authenticated network RPC with no shared Skill or workspace directories. See Skills for persistence and upgrades.
+
+## Session capacity
+On new self-hosted installations, `box.allow_workspace_capacity_expansion` is `false`. `box.limits.max_sessions` caps concurrent sessions on the node. A smaller Workspace limit still applies. Older configuration files without the key keep their previous behavior, allowing a larger Workspace setting to increase the Runtime limit. To adopt the fixed limit, set the key to `false`, check the configured node budget and restart Core and Box. Checking status never increases capacity. Zero remaining slots still allows reuse of a compatible running session.
 
 ## Check execution environments
 Open **Settings → Models & services → Execution**. **Check again** refreshes the list without enabling Box or saving changes.
@@ -178,7 +182,7 @@ Before starting a platform sandbox, LangBot checks the Workspace owner's current
 Box reclaims a standard platform sandbox after 300 idle seconds by default. Unrelated chat messages do not extend this timer. The provider has a later fallback deadline. Paused time is excluded from billing. If the original sandbox has expired, a new run can acquire an empty sandbox. A run bound to the old sandbox will never switch automatically or replay commands. Export files you want to keep before the sandbox expires.
 If the provider cannot confirm the requested CPU and memory at startup, the session generates no sandbox usage charges.
 Space charges the owner for CPU and memory per second of runtime. The execution environment panel shows the configured resources, estimated rate and minimum duration. The default allocation is 2 GiB per vCPU. Managed E2B applies the minimum to the first window. Managed OpenSandbox applies it once to the total active time of each sandbox. Pauses are free and only the difference is charged after resuming. With a 10-second minimum, running for 1 second and then another 9 after a pause costs 10 seconds in total. Paused compute is retained for up to 120 seconds by default. Set this separately with `box.limits.opensandbox_pause_ttl_sec` (0–3600); it is not capped by the 300-second idle timeout of running sandboxes. Capacity pressure may reclaim it sooner. A new allocation starts a new minimum. BYO and self-hosted open-source deployments do not incur Space sandbox charges.
-With a managed pool, files outlive compute for one hour from last use (`box.limits.managed_workspace_ttl_sec`). Each volume is limited to 4 GiB. Workspace and node reservations default to 40 and 64 GiB (`workspace_disk_quota_mb`, `node_disk_quota_mb`). When either is full, the least recently used idle volume is deleted early instead of refusing the sandbox. Storage is not billed. Switching assistant network mode preserves files; reset deletes only the assistant volume.
+With a managed pool, files outlive compute for one hour from last use (`box.limits.managed_workspace_ttl_sec`). Each volume is limited to 4 GiB. Workspace and node reservations default to 40 and 64 GiB (`workspace_disk_quota_mb`, `node_disk_quota_mb`). At capacity, the pool tries to reclaim the least recently used eligible idle volume. At the workspace limit, only volumes in that workspace qualify. New allocations fail if no volume is eligible, reclamation fails, or existing reservations exceed a reduced limit. Storage is not billed. Switching assistant network mode preserves files; reset deletes only the assistant volume.
 
 ## Network-Only Transfer and Upgrades
 Core and Box transfer all files (attachments, explicit output exports, Skill packages and drafts) exclusively over authenticated network RPC. Shared Core/Box directories, arbitrary `host_path` mounts, MCP stdio `host_path`, and `local_mounts` are no longer supported.

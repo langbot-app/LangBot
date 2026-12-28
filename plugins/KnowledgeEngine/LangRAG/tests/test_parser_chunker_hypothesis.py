@@ -7,8 +7,7 @@ from unittest.mock import patch
 
 from docx import Document
 from hypothesis import example, given, settings, strategies as st
-from PyPDF2 import PdfWriter
-from PyPDF2.generic import DecodedStreamObject, DictionaryObject, NameObject
+import pymupdf as fitz
 
 from components.knowledge_engine.chunker import chunk_text
 from components.knowledge_engine.parser import FileParser
@@ -16,23 +15,11 @@ from components.knowledge_engine.parser import FileParser
 
 class ParserTests(unittest.IsolatedAsyncioTestCase):
     async def test_binary_documents_in_memory(self):
-        writer = PdfWriter()
-        writer.add_blank_page(width=240, height=240)
-        page = writer.pages[0]
-        font = DictionaryObject(
-            {
-                NameObject(k): NameObject(v)
-                for k, v in [('/Type', '/Font'), ('/Subtype', '/Type1'), ('/BaseFont', '/Helvetica')]
-            }
-        )
-        page[NameObject('/Resources')] = DictionaryObject(
-            {NameObject('/Font'): DictionaryObject({NameObject('/F1'): font})}
-        )
-        stream = DecodedStreamObject()
-        stream.set_data(b'BT /F1 12 Tf 20 20 Td (Page one) Tj ET')
-        page[NameObject('/Contents')] = stream
-        pdf = io.BytesIO()
-        writer.write(pdf)
+        doc = fitz.open()
+        page = doc.new_page(width=240, height=240)
+        page.insert_text((10, 120), "Page one", fontsize=12)
+        pdf = io.BytesIO(doc.tobytes())
+        doc.close()
 
         document = Document()
         document.add_paragraph('第一段')

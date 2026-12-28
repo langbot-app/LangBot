@@ -866,6 +866,12 @@
           { label: t("table.kb", "KB"), render: kbCell },
           { label: t("table.document", "Document"), className: "mono", render: function (row) { return escapeHtml(row.document_id || row.document_id_hash); } },
           { label: t("table.parser", "Parser"), render: function (row) { return escapeHtml(row.parser_source); } },
+          { label: t("table.pages", "Pages"), render: function (row) { return escapeHtml((row.parsing || {}).page_count); } },
+          { label: t("table.vision", "OCR pages / images described / errors"), render: function (row) {
+            var stats = row.parsing || {};
+            if (!stats.vision_tasks_count) return "—";
+            return escapeHtml([stats.vision_scanned_pages_count || 0, stats.vision_images_described_count || 0, stats.vision_failed_count || 0].join(" / "));
+          } },
           { label: t("table.index", "Index"), render: function (row) { return escapeHtml(row.index_type); } },
           { label: t("table.chunks", "Chunks"), render: function (row) { return escapeHtml(row.chunks_created); } },
           { label: t("table.sections", "Sections"), render: function (row) { return escapeHtml(row.sections_count); } },

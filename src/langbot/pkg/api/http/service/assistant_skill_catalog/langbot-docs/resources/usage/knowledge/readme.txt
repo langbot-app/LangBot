@@ -8,7 +8,7 @@ Knowledge bases are powered by Knowledge Engine plugins, with different Knowledg
 ## Creating a Knowledge Base
 On the knowledge base page, click the `Create Knowledge Base` button:
 1. Enter a name, select **LangRAG** and leave **Enable vector search** off for full-text search.
-2. Choose a **Chunking Strategy**. Expand **Advanced Settings** to adjust chunk size and overlap. Both full-text and vector searches use these settings. By default, chunks contain up to 512 characters and overlap by up to 50 characters. Click **Save** to open your documents. These indexing settings become read-only. If an older engine asks you to initialize the base, confirm its settings.
+2. Choose a **Chunking Strategy**. Expand **Advanced Settings** to adjust chunk size and overlap. Both full-text and vector searches use these settings. By default, chunks contain up to 512 characters and overlap by up to 50 characters. Set overlap to `0` to index adjacent chunks without repeating text. Click **Save** to open your documents. These indexing settings become read-only. If an older engine asks you to initialize the base, confirm its settings.
 3. Upload a document. Once indexing finishes, you can search for keywords in the document. Chat still needs a language model.
 Settings are grouped by basic information, knowledge engine, indexing and retrieval. The available controls depend on the engine. After initialization, open **Knowledge base settings** at the top right of the knowledge base page to adjust **Top K**, query rewriting and reranking under **Retrieval Settings**.
 If the embedding model is still required, check that both Core and the LangRAG plugin support text-only knowledge bases.
@@ -18,13 +18,22 @@ In **Knowledge base settings**, turn on **Enable vector search**. Choose an embe
 To switch back to full-text search, turn vector search off and save. The background task removes this knowledge base’s vectors. Retained originals, document text and version history remain available. To switch embedding models, disable vectors and then enable them with the new model. Legacy LangRAG vector knowledge bases continue to use their existing index and retrieval settings.
 On single-workspace upgrades, if both the original and workspace-specific collections contain data for a legacy knowledge base, LangRAG continues using the workspace collection and preserves the original collection.
 
-### Keeping original uploads
-**Knowledge base settings → Keep original uploads** is off by default and works independently of vector search. New LangRAG knowledge bases can parse PDF, Word (`.docx`), Markdown and TXT files with full-text search alone. You can read and search the parsed text and view any images the parser extracted. After import, LangBot schedules the temporary upload for cleanup and hides the original preview.
-To preview a PDF in its original layout, turn the setting on and save before uploading. Changes apply only to future uploads. Turning it off keeps previously saved originals available. Legacy LangRAG bases keep their existing retrieval method.
+### Keeping originals and editing imported documents
+In LangRAG knowledge bases that support editing, **Convert to editable Markdown** appears when you select a PDF, a Word document (`.docx`) or a ZIP archive. It is on by default. The option applies only to PDF and DOCX files, including those inside ZIP archives.
+- **On** — You can read and edit the converted text and extracted illustrations after import. To keep the original too, enable **Knowledge base settings → Keep original uploads** before uploading. Otherwise LangBot schedules the temporary original for cleanup, but keeps the Word file if it cannot preserve all embedded images.
+- **Off** — LangRAG still indexes the document. LangBot keeps the original even if **Keep original uploads** is off. You can preview a PDF or download a Word file. Choose **Edit** later to convert the document when needed.
+**Keep original uploads** is off by default and independent of vector search. Changes only affect future uploads. Existing originals remain available, and legacy LangRAG bases keep their retrieval settings.
+
+### Supported upload formats
+LangRAG 0.3.0 and later parse documents directly. Upgrade LangRAG first, then update Core and Plugin Runtime together. You can leave GeneralParsers installed. You do not need to install it, choose a parser or reimport existing documents and indexes.
+New knowledge bases have vision recognition off by default. Existing bases without explicit vision settings can reuse an enabled vision configuration from the official GeneralParsers plugin in the same workspace if it has a model and permission to call it. If the plugin is absent or disabled, vision stays off. You can override these choices in **Knowledge base settings**.
+Choose or drop files up to 10 MiB each and click **Upload**. LangRAG reads PDF, DOCX, TXT, Markdown, HTML/HTM and plain text such as CSV. You can also upload a ZIP archive of supported documents. Export Excel worksheets to CSV before uploading.
+For scanned PDF pages and images (PNG, JPEG, WebP, GIF, BMP, TIFF), turn on **Enable Vision** and select a **Vision Model** in the LangRAG configuration before importing. Without vision recognition, text in images is not searchable.
 
 ### Troubleshooting uploads
 When a knowledge engine is unavailable, a banner identifies the plugin. Install or enable it in this workspace and click **Refresh** in the banner. Uploads, editing, retrieval and engine configuration are disabled until it is available. You can still read retained originals and remove eligible failed LangRAG uploads.
 If the upload dialog reports an error, check which step failed and why. If validation fails, choose a new file. If the file is still selected, use **Retry** to submit it again. If an internal server error persists, copy the request ID and ask your administrator to look it up in the server logs.
+If you use LangRAG’s QA index strategy, it expects a JSON array with a text question and answer in each entry. Bracketed text in those fields is preserved, and entries without a valid text question and answer are skipped. This applies when generating the index, not to previously generated entries.
 
 ## Reading documents
 Open an initialized LangRAG knowledge base and select a document from the list to read it. Markdown displays headings, lists, tables and code. Retained PDFs open in the browser’s PDF viewer.
@@ -47,18 +56,14 @@ Existing bindings keep their permissions. If you remove and re-add a base in the
 Keep editing enabled only in trusted chats. Anyone who can message that Agent may trigger a write, and changes publish without individual approval. For example, ask it to change “ships Friday” to “ships Thursday” in the shipping guide and report the new version. The Agent can list files, read a document in pages, create a document or replace one exact passage. A stale version or an ambiguous passage requires another read. You can review and restore revisions in the web editor.
 Use the Workspace assistant to review each proposed write. External agents can use MCP or `lbctl kb document` with the permissions of their account or API key. Per-base Agent grants apply only to the built-in chat tool.
 
-### Upload Excel and other formats
-Choose or drop files (up to 10 MB each) and click **Upload**. LangBot picks a parser for each file automatically. Only files without a match prompt you to choose or install one. For a batch, the button shows how many files are ready. You can retry failed files individually.
-Open **Parser settings** to change the selection for the batch or for individual files. The batch list only includes parsers that support all pending files. After a successful upload, this browser remembers the choice for your account, workspace and file format and reuses it when compatible.
-LangRAG reads PDF, DOCX, TXT, Markdown, HTML, ZIP and plain-text files such as CSV. For other formats such as Excel (`.xlsx`), install a parser from the marketplace section of the parser dropdown. LangBot keeps the file selected and checks compatibility after installation.
-
 ### Failed or interrupted uploads
 If a LangRAG document shows **Failed**, open its **…** menu, select **Delete**, confirm, and upload the file again. You can remove the failed entry and any partial index even when the LangRAG plugin is offline.
 Current LangRAG knowledge bases publish documents only after indexing succeeds. Remove **Interrupted** entries before uploading again or changing the vector index. For interrupted uploads in legacy vector bases or problems with external engines, ask an administrator to check the upstream task first.
+In a current LangRAG knowledge base, a single hybrid search returns passages from only one revision of each document, even if an edit goes live during the search.
 
 ### How agents read illustrations
 Full-text search locates passages by text or caption. A vision model can then receive nearby local images. The agent shares the budget across matching documents, up to three images per request, each limited to 1,600 pixels on the longest edge and 512 KiB. Include keywords near each figure. Text inside the image is not indexed automatically.
-The built-in parser tries to extract embedded raster images by page from new PDF uploads. It supports up to 100 pages and 32 image resources, limited to 10 MiB each and 40 MiB total. If extraction is unsupported or exceeds these limits, text parsing continues. The model receives relevant passages and available images. Scanned pages, vector graphics and external image links may be unavailable.
+When converting to Markdown, LangBot can extract embedded raster images from PDF pages (up to 100 pages) and DOCX body text and tables. Supported formats are PNG, JPEG, WebP and single-frame GIF. Each document allows up to 32 images and 40 MiB in total. Each image is limited to 10 MiB, 25 million pixels and 32,768 pixels per side. Some illustrations may be missing if they exceed these limits, use vector graphics or link to external files.
 Choose **Version history** in the toolbar, then select a version in the side panel to preview it. **Restore this version** creates a new version and keeps the intervening edits. Editing is available for LangRAG knowledge bases that store their passages in Core.
 
 ### Keyword expansion and follow-up reads
@@ -75,6 +80,7 @@ After selecting a knowledge base, you can configure a **Rerank Model** below to 
 - **Rerank Model**: Select a configured rerank model (if none available, add one in Model Configuration first)
 - **Rerank Top-K**: Number of most relevant results to keep after reranking, default is 5
 Rerank models are optional. When configured, candidate documents from knowledge base retrieval are re-scored by the rerank model, keeping only the top-K most relevant results before passing them to the LLM, significantly reducing noise from irrelevant content.
+When LangRAG uses an LLM to rerank passages, numbers inside `<think>` blocks do not affect the ranking. If the model returns only reasoning, LangRAG keeps the original retrieval order.
 LangBot's built-in knowledge base can be used only when the runner is set to `Local Agent`. For other runners, refer to their documentation.
 Now you can use the knowledge base in `Chat Debug`, or through the bot linked to this Chat:
 

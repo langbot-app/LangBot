@@ -214,7 +214,7 @@ structured reads use the existing shared reader. Existing HTTP bytes and account
 upload/download responses remain unchanged. Retain is an installation-private
 pin, not a grant; deleting while any live business reference remains is refused.
 
-`knowledge.file.store_artifact(kb_uuid, artifact_id, parser_plugin_id=None)` is
+`knowledge.file.store_artifact(kb_uuid, artifact_id, convert_to_markdown=True)` is
 an account/API-key operation and HTTP `POST /api/v1/knowledge/bases/{kb_uuid}/files/artifact`;
 MCP exposes `add_knowledge_file_artifact`. It preserves the indexing task-ID
 response and binds a knowledge-file holder to already-authorized bytes during import.
@@ -226,20 +226,30 @@ is not a filesystem path or independent permission. Deleting a file/base release
 only its holder. Existing uploads and file IDs remain compatible; denied Artifact
 reads must not fall back to unscoped legacy storage access.
 
-When an external parser is selected for a LangRAG Artifact of at least
-512 KiB or unknown size, Core claims the file before waiting for a local
-slot keyed by Workspace and knowledge base. The wait happens before reading
-the original and outside the database transaction. This limits how many
-large parser inputs and results are held while LangRAG serializes ingestion.
-The slot is shared across knowledge base reloads in one Core process.
-Legacy upload keys, smaller files and other engines bypass this queue.
+`POST /api/v1/knowledge/bases/{kb_uuid}/files` takes `file_id`, while its
+`/files/artifact` counterpart takes `artifact_id`. Both accept an optional
+boolean `convert_to_markdown` (default `true`) and ignore the legacy `parser_plugin_id`
+field. Core claims each pending file and dispatches ingestion to the assigned
+KnowledgeEngine. LangRAG 0.3.0 and later parse the source directly through
+the scoped handle. Core can still provide prepared content with scoped image
+references, including for Markdown edits. A successful staged upload publishes
+its index, document status, optional Markdown revision and image holders in
+one transaction. A missing receipt after dispatch remains an unknown outcome.
+
+Editable LangRAG bases default to `convert_to_markdown: true` for PDF and DOCX.
+Setting it to false keeps the original regardless of `retain_originals` and
+still indexes the document. It defers creation of an editable copy until a
+later edit. ZIP archives require the `/files` route. The flag applies only to
+PDF and DOCX members of those archives.
 
 LangRAG checks the knowledge base's `retain_originals` setting for each new upload,
 including legacy vector bases, Artifact imports and individual ZIP members.
 This setting defaults to false and is independent of vector indexing. On successful
-ingestion with retention off, Core releases the document's original-file holder
+ingestion with retention off, Core normally releases the document's original-file holder
 and clears its `artifact_id`. Other holders and shared content remain intact.
-Temporary content follows normal cleanup. Core-managed LangRAG bases keep the
+In addition to deferred conversion, incomplete DOCX image extraction preserves
+the original. Core grants access only to images referenced in the returned
+Markdown. Temporary content follows normal cleanup. Core-managed LangRAG bases keep the
 parsed Markdown and its image references separately. Changing the setting leaves
 existing files untouched. Other engines keep their existing storage contracts.
 

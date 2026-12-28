@@ -228,3 +228,88 @@ async def test_local_agent_accepts_only_unambiguous_truncated_passages_in_rank_o
     assert selected(common + '…') == []
     assert selected('third', common + ' so…') == ['three', 'two']
     assert list(vision._selected(hits, '[{"metadata": {"file_id": "two"}, "id": "a"}]', True)) == []
+
+
+@pytest.mark.parametrize('convert', [True, False])
+@pytest.mark.parametrize('extension', ['pdf', 'docx'])
+async def test_office_images_reopen_in_first_revision(documents, artifact_replicas, convert, extension):  # noqa: F811
+    """Core owns the bytes. The engine supplies placement and receives references only."""
+    import zipfile
+    from unittest.mock import AsyncMock
+
+    d = documents
+    runtime, tasks, _ = await setup(artifact_replicas, kb_id=d.kb_id)
+    runtime.knowledge_base_entity.knowledge_engine_plugin_id = LANGRAG_PLUGIN_ID
+    runtime.knowledge_base_entity.retrieval_mode = 'full_text'
+    d.ap.rag_runtime_service = RAGRuntimeService(d.ap)
+    d.ap.rag_mgr.get_knowledge_base_by_uuid.return_value = runtime
+    d.ap.plugin_connector.list_knowledge_engines = AsyncMock(
+        return_value=[{'plugin_id': LANGRAG_PLUGIN_ID, 'capabilities': ['parsed_markdown']}]
+    )
+    if extension == 'docx':
+        png = io.BytesIO()
+        Image.new('RGB', (10, 10), 'blue').save(png, format='PNG')
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, 'w') as z:
+            z.writestr('word/media/image1.png', png.getvalue())
+            z.writestr('word/media/image2.png', png.getvalue())
+        raw = archive.getvalue()
+    else:
+        raw = _pdf([('Example', (0, 0, 255))])
+
+    def ingest(_, request):
+        metadata = request['file_object']['metadata']
+        extra = metadata.get('extra', {})
+        result = {'status': 'completed', 'document_id': metadata['document_id']}
+        if not extra.get('return_markdown'):
+            assert not convert and not request.get('parsed_content') and not extra.get('docx_image_refs')
+            return result
+        assert bool(extra.get('parse_only')) == (not convert)
+        if extension == 'docx':
+            refs = extra['docx_image_refs']
+            assert refs['word/media/image1.png'] == refs['word/media/image2.png']
+            text = 'Before ![](' + refs['word/media/image1.png'] + ') after'
+        else:
+            assert extra['enrich_document_images']
+            text = request['parsed_content']['text']
+        return {**result, 'metadata': {'markdown': 'Layout\n\n' + text, 'enriched_document_images': True}}
+
+    d.ap.plugin_connector.call_rag_ingest.side_effect = ingest
+    upload = await d.ap.artifact_service.create(d.context, 'figure.' + extension, raw)
+    await runtime.store_artifact(d.context, upload['id'], convert_to_markdown=convert)
+    await tasks[0]
+    (file,) = await rows(runtime)
+    assert file.status == 'completed'
+    assert file.document_version == int(convert)
+    assert bool(file.artifact_id) != convert
+    if not convert:
+        original = await d.ap.knowledge_service.read_file_original(d.context, d.kb_id, file.uuid)
+        assert original['content'] == raw
+    doc = await d.ap.knowledge_service.read_document(d.context, d.kb_id, file.uuid)
+    assert doc['version'] == 1 and doc['markdown'].startswith('Layout')
+    (image_id,) = document_images._REFERENCE.findall(doc['markdown'])
+    response = await d.client.get(f'{d.url}/images/{image_id}?file_id={file.uuid}', headers=d.headers)
+    assert response.status_code == 200
+    assert Image.open(io.BytesIO(await response.get_data())).convert('RGB').getpixel((0, 0)) == (0, 0, 255)
+    assert (await d.ap.knowledge_service.read_document(d.context, d.kb_id, file.uuid)) == doc
+    assert d.ap.plugin_connector.call_rag_ingest.await_count == (1 if convert else 2)
+
+
+async def test_word_conversion_limits_bindings_and_retains_incomplete_source():
+    first, second = 'art_' + '1' * 32, 'art_' + '2' * 32
+
+    def images():
+        return document_images.UploadImages(
+            ids={first, second},
+            docx_refs={'word/media/a.png': 'kb-image:' + first, 'word/media/b.png': 'kb-image:' + second},
+        )
+
+    legacy = images()
+    assert await legacy.finish({'markdown': 'old engine'}) == 'old engine'
+    assert legacy.keep_original and not legacy.ids
+    partial = images()
+    receipt = {'markdown': f'![](kb-image:{first})', 'enriched_document_images': True}
+    await partial.finish(receipt)
+    assert partial.keep_original and partial.ids == {first}
+    with pytest.raises(document_images.InvalidImage):
+        await images().finish({**receipt, 'markdown': '![](kb-image:art_' + '3' * 32 + ')'})

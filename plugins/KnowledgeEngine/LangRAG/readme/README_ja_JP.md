@@ -6,8 +6,7 @@ LangBot の標準的な RAG エンジンとして利用できるほか、独自�
 
 ## 機能
 
-- **外部 Parser 連携**: GeneralParsers などの Parser プラグインが提供する事前解析済みコンテンツを優先的に利用し、構造化された `sections` と文書 `metadata` を取り込みます
-- **内蔵パーサーによるフォールバック**: 外部 Parser が設定されていない場合でも、プラグイン内蔵のパーサーにフォールバックできます
+- **ドキュメント解析機能を内蔵** · PDF, DOCX, HTML/HTM, Markdown, TXT, PNG, JPEG, WebP, GIF, BMP, TIFF
 - **複数のインデックス戦略**: フラットチャンク、親子チャンク、LLM 生成の Q&A ペアに対応します
 - **柔軟な検索方式**: ベクトル検索、全文検索、ハイブリッド検索に対応します
 - **クエリ書き換え**: HyDE、Multi-Query、Step-Back により recall を改善できます
@@ -38,16 +37,7 @@ LangBot の標準的な RAG エンジンとして利用できるほか、独自�
 
 ## ドキュメント取り込みフロー
 
-LangRAG は、LangBot Host が提供する Parser 出力を優先して利用します。
-
-1. LangBot がアップロードされたファイルを読み取ります。
-2. GeneralParsers などの Parser プラグインが `text`、`sections`、`metadata` を抽出します。
-3. LangRAG がその構造化された解析結果を直接取り込みます。
-4. Parser 出力がない場合は、LangRAG の内蔵パーサーにフォールバックします。
-5. 選択されたインデックス戦略に従って chunks または Q&A ペアを作成します。
-6. Host が SQLite または PostgreSQL に全文索引を作成します。埋め込みモデルを選択した場合は、ベクトルを生成してベクトルデータベースに保存します。
-
-そのため、LangRAG は外部 Parser プラグインと組み合わせて使うことを推奨します。PDF、表、多ページ文書、OCR、画像説明を含むケースでは、外部 Parser によりチャンク品質と検索品質が向上しやすくなります。
+LangRAG はアップロードしたファイルから本文、見出し、表を抽出し、選択した方式でインデックスを作成します。編集時は LangBot から渡された Markdown 本文を使います。更新後も既存のインデックスを利用でき、解析プラグインを追加したり削除したりする必要はありません。
 
 ## 設定
 
@@ -95,17 +85,9 @@ LangRAG は、LangBot Host が提供する Parser 出力を優先して利用し
 
 クエリ書き換えは LLM 呼び出しコストを増やします。recall が不足する場合、ユーザーの質問表現が不安定な場合、またはナレッジベースが複雑な場合に有効化するのが適しています。
 
-## GeneralParsers との組み合わせ
+## 画像認識と OCR
 
-現時点では、LangRAG と組み合わせる Parser として GeneralParsers を推奨します。GeneralParsers は次のような情報を提供できます。
-
-- よりクリーンな PDF テキスト抽出
-- 構造化された sections
-- 表構造を保持したテキスト
-- 文書レベルの metadata
-- 視覚モデルを使った任意の OCR と画像説明
-
-LangRAG は取り込み時にこれらの Parser 出力を直接利用します。内蔵 fallback parser だけを使う場合と比べて、より良い chunk 構造、より正確な検索結果、より明確な引用コンテキストを得られることが多いです。
+スキャンした PDF や画像の内容を認識するには、ナレッジベースの設定で画像認識を有効にし、視覚モデルを選択してください。モデルを設定しない場合、単独でアップロードした画像はファイル名でのみ検索できます。
 
 ## Observability ページ
 
@@ -147,7 +129,7 @@ python3 -m benchmarks.run
 
 Benchmark データセット、実験設定、決定的なローカルアダプター、メトリクスコードは `benchmarks/` にあります。実行結果は `benchmarks/runs/` 配下の追跡可能な `results.json` に書き込まれます。
 
-このリポジトリの `misc/GeneralParsers` と組み合わせて Parser 連携を benchmark できます。
+内蔵パーサーのベンチマークを実行できます。
 
 ```bash
 python3 -m benchmarks.run \

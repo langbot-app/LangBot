@@ -129,7 +129,7 @@ class TestSQLiteMigrationUpgrade:
         from types import SimpleNamespace
 
         from langbot.pkg.api.application.plugin_capabilities import LEGACY_CAPABILITIES
-        from langbot.pkg.api.application.plugin_permissions import permission_status
+        from langbot.pkg.api.application.plugin_permissions import effective_grants, permission_status
 
         metadata = sqlalchemy.MetaData()
         settings = sqlalchemy.Table(
@@ -168,10 +168,12 @@ class TestSQLiteMigrationUpgrade:
         async with sqlite_engine.connect() as conn:
             row = (await conn.execute(settings.select().where(settings.c.uuid == 'legacy'))).mappings().one()
             pending = (await conn.execute(settings.select().where(settings.c.uuid == 'pending'))).mappings().one()
-        expected = {'workspace_operations': [], 'capabilities': sorted(LEGACY_CAPABILITIES)}
+        # 0044 is immutable. Retired capabilities stay on disk but confer no access.
+        expected = {'workspace_operations': [], 'capabilities': sorted(LEGACY_CAPABILITIES | {'knowledge.parser'})}
         assert row['permission_grants'] == row['permission_snapshot'] == expected
         assert row['enabled'] is enabled
         assert not permission_status(None, SimpleNamespace(**row))['pending_confirmation']
+        assert effective_grants(None, SimpleNamespace(**row))['capabilities'] == sorted(LEGACY_CAPABILITIES)
         assert pending['permission_grants'] == {} and pending['permission_snapshot'] is None
         await run_alembic_downgrade(sqlite_engine, '0043_speech_models')
         await run_alembic_upgrade(sqlite_engine)

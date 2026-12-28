@@ -25,6 +25,7 @@ from langbot.pkg.api.application.plugin_permissions import (
     describe_permissions,
     effective_grants,
     expand_declaration,
+    permission_status,
     read_declaration,
 )
 from langbot.pkg.api.application.tool_grants import validate_grant_change
@@ -824,3 +825,16 @@ async def test_denied_capability_is_named_in_message(app, monkeypatch):
     assert error.value.error.code == 'permission_denied'
     assert error.value.error.message.startswith('Plugin capability has not been granted: models.invoke.')
     assert 'Plugin permissions' in error.value.error.message
+
+
+def test_localagent_parser_permissions_retire_without_new_confirmation(app):
+    previous = {
+        'workspace_operations': ['bot.list', 'knowledge.parser.list'],
+        'capabilities': ['models.invoke', 'knowledge.parser'],
+    }
+    expected = {'workspace_operations': ['bot.list'], 'capabilities': ['models.invoke']}
+    setting = SimpleNamespace(permission_declaration=previous, permission_grants=previous, permission_snapshot=previous)
+    assert read_declaration({'spec': {'permissions': previous}}) == expected
+    assert effective_grants(app, setting) == expected
+    assert not permission_status(app, setting)['pending_confirmation']
+    assert 'knowledge.parser' in previous['capabilities']

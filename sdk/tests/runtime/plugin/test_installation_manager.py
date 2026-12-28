@@ -42,6 +42,7 @@ def _package(
     *,
     body: str = "VALUE = 1",
     name: str = "demo",
+    author: str = "tester",
     requirements: str | None = None,
 ) -> bytes:
     output = io.BytesIO()
@@ -51,7 +52,7 @@ def _package(
             f"""
 kind: Plugin
 metadata:
-  author: tester
+  author: {author}
   name: {name}
   version: 1.0.0
 spec: {{}}
@@ -4943,3 +4944,29 @@ async def test_reconcile_slow_install_does_not_stall_other_installations(
     result = await asyncio.wait_for(reconcile, timeout=1)
     assert result["applied"] == ["installation-a", "installation-b"]
     assert result["failed_installations"] == []
+
+
+async def test_retired_parser_replay_preserves_artifact_and_starts_peer(
+    tmp_path, monkeypatch
+):
+    _, manager = _manager(tmp_path)
+    prepared = mock.AsyncMock(side_effect=_prepare_environment)
+    monkeypatch.setattr(
+        manager.worker_launcher, "prepare_dependency_environment", prepared
+    )
+    launched = []
+    monkeypatch.setattr(manager, "_schedule_installation_worker", launched.append)
+    desired = []
+    for author in ("langbot-team", "tester"):
+        package = _package(author=author, name="GeneralParsers")
+        digest = hashlib.sha256(package).hexdigest()
+        binding = _binding(author, digest, workspace_uuid="workspace")
+        manager.artifact_store.install_package(package, digest)
+        desired.append(PluginInstallationDesiredState(binding=binding))
+    result = await manager.reconcile_plugin_installations(tuple(desired))
+    assert result["failed_installations"] == result["missing_artifacts"] == []
+    retired, peer = [manager.installation_runtimes[d.binding] for d in desired]
+    assert retired.state == "disabled" and not retired.enabled
+    assert manager.artifact_store.require_verified(retired.binding.artifact_digest)
+    prepared.assert_awaited_once()
+    assert launched == [peer]

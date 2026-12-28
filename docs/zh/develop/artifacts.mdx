@@ -119,11 +119,13 @@ Host 在运行开始时冻结策略。`ctx.commit_run_files(file_ids)` 重新检
 
 ## 知识库导入 Artifact
 
-要索引已有且有权访问的 Artifact 而不重新上传，可调用 `knowledge.file.store_artifact`，传入 `kb_uuid`、`artifact_id` 和可选的 `parser_plugin_id`；也可向 `POST /api/v1/knowledge/bases/{kb_uuid}/files/artifact` 发送包含后两项的 JSON。需要同时具备 `resource.view` 和 `resource.manage`。MCP 工具 `add_knowledge_file_artifact` 使用相同参数。返回值保持现有索引任务的 `task_id` 契约。原上传和 `file_id` 入库路径继续可用。
+索引已有的 Artifact 时，向 `POST /api/v1/knowledge/bases/{kb_uuid}/files/artifact` 发送包含 `artifact_id` 的 JSON，无需重新上传。也可以调用 `knowledge.file.store_artifact` 或 MCP 工具 `add_knowledge_file_artifact`，传入 `kb_uuid` 和 `artifact_id`。需要同时具备 `resource.view` 和 `resource.manage`。导入新上传的文件或 ZIP 压缩包时，请向 `POST /api/v1/knowledge/bases/{kb_uuid}/files` 发送 `file_id`。两个接口都会返回索引任务的 `task_id`。
+
+两个接口都接受可选的布尔字段 `convert_to_markdown`，默认值为 `true`。在支持编辑的 LangRAG 知识库中，设为 `false` 时会为 PDF 和 DOCX 建立索引并保留原件，等到编辑时再生成 Markdown 副本。该选项同样适用于上传的 ZIP 压缩包内的 PDF 和 DOCX。例如，导入已有资产时可发送 `{"artifact_id":"<id>","convert_to_markdown":false}`。
 
 导入时，Core 验证调用方能否读取 Artifact，并为该文档建立引用。仅知道 Artifact ID 无法获得访问权。此入口不接受 Skill 包或 run 拥有的文件。有效引用会阻止 Artifact 被删除。
 
-LangRAG 知识库的 `retain_originals` 默认为 `false`。导入成功后，Core 会解除该文档的原件引用。设为 `true` 后，后续导入会保留原件。设置变更不会回收已保留的原件。删除文档或知识库只解除自身引用，其他引用和仍在使用的共享文件不受影响。
+LangRAG 知识库的 `retain_originals` 默认为 `false`。除延后转换或 DOCX 配图提取不完整的文档外，导入成功后 Core 会解除该文档的原件引用。设为 `true` 后，后续导入会保留原件。设置变更不会回收已保留的原件。删除文档或知识库只解除自身引用，其他引用和仍在使用的共享文件不受影响。
 
 KnowledgeEngine 插件继续通过 `get_knowledge_file_stream` 读取 `context.file_object.storage_path`。对 Artifact 导入，该字段是不透明的 `artifact:<knowledge_file_uuid>` 标识，不是文件系统路径、URL 或公开下载密钥。Core 先验证已安装调用方是知识库指定的引擎，再通过公共 Artifact 服务读取。不要在本地打开此标识，也不要把它当作对另一插件安装的授权。
 

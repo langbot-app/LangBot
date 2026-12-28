@@ -81,6 +81,25 @@ def _trim_error(error: Any, limit: int = 300) -> str | None:
     return text
 
 
+_PARSER_COUNTERS = (
+    "page_count", "word_count", "images_count", "vision_tasks_count", "vision_scanned_pages_count",
+    "vision_images_described_count", "vision_failed_count",
+)
+
+
+def _parser_summary(metadata: dict | None) -> dict:
+    """Retain counts only, never raw image metadata, document text or model IDs."""
+    metadata = metadata or {}
+    stats = {
+        key: value for key in _PARSER_COUNTERS
+        if type(value := metadata.get(key)) is int and value >= 0
+    }
+    for key in ("has_tables", "has_scanned_pages", "headers_footers_removed", "vision_used"):
+        if isinstance(metadata.get(key), bool):
+            stats[key] = metadata[key]
+    return stats
+
+
 def _safe_copy(value: Any) -> Any:
     if isinstance(value, (str, int, float, bool)) or value is None:
         return value
@@ -287,6 +306,7 @@ class LangRAGTelemetry:
         settings: dict[str, Any] | None = None,
         stage_durations_ms: dict[str, float] | None = None,
         parser_source: str | None = None,
+        parser_metadata: dict[str, Any] | None = None,
         knowledge_base_id: str | None = None,
         trace_id: str | None = None,
         correlation: dict[str, Any] | None = None,
@@ -309,6 +329,7 @@ class LangRAGTelemetry:
                 **_collection_summary(collection_id),
                 "index_type": index_type,
                 "parser_source": parser_source,
+                "parsing": _parser_summary(parser_metadata),
                 "chunks_created": chunks_created,
                 "file_size": file_size,
                 "text_length": text_length,
@@ -715,6 +736,8 @@ class LangRAGTelemetry:
 
             if operation == "ingest":
                 self._recent_ingest.append(event)
+                for key, value in _parser_summary(event.get("parsing")).items():
+                    self._counters[f"parsing.{key}"] += int(value)
                 if event.get("chunks_created"):
                     self._counters["ingest.chunks_created"] += int(
                         event["chunks_created"]

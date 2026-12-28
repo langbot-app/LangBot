@@ -2,7 +2,7 @@
 
 Tests cover:
 - list_plugins() with filtering and sorting
-- list_knowledge_engines() and list_parsers()
+- list_knowledge_engines()
 - RAG methods (ingest, retrieve, schema)
 - Disabled plugin early returns
 """
@@ -497,76 +497,6 @@ class TestListKnowledgeEngines:
         connector = create_mock_connector()
 
         assert await connector.list_knowledge_engines() == []
-
-
-class TestListParsers:
-    """Tests for list_parsers method."""
-
-    @pytest.mark.asyncio
-    async def test_returns_empty_when_plugin_disabled(self):
-        """Test returns empty list when plugin system disabled."""
-        connector_module = get_connector_module()
-
-        async def mock_disconnect(conn):
-            pass
-
-        mock_app = create_mock_app()
-        mock_app.instance_config.data = {'plugin': {'enable': False}}
-
-        connector = connector_module.PluginRuntimeConnector(mock_app, mock_disconnect)
-
-        result = await connector.list_parsers()
-
-        assert result == []
-
-    @pytest.mark.asyncio
-    async def test_calls_handler_list_parsers(self):
-        """Test that handler method is called."""
-        get_connector_module()
-        connector = create_mock_connector()
-
-        configure_handler(connector, AsyncMock())
-        connector.handler.list_parsers = AsyncMock(
-            return_value=[{'plugin_id': 'author/parser', 'supported_mime_types': ['text/plain']}]
-        )
-
-        result = await connector.list_parsers()
-
-        connector.handler.list_parsers.assert_called_once()
-        assert result == [{'plugin_id': 'author/parser', 'supported_mime_types': ['text/plain']}]
-
-    @pytest.mark.asyncio
-    async def test_returns_empty_while_runtime_is_disconnected(self):
-        connector = create_mock_connector()
-
-        assert await connector.list_parsers() == []
-
-
-class TestCallParser:
-    """Tests for call_parser method."""
-
-    @pytest.mark.asyncio
-    async def test_calls_handler_parse_document(self):
-        """Test that handler.parse_document is called with correct args."""
-        get_connector_module()
-        connector = create_mock_connector()
-
-        configure_handler(connector, AsyncMock())
-        connector.handler.parse_document = AsyncMock(return_value={'content': 'parsed'})
-
-        result = await connector.call_parser(
-            'author/parser',
-            {'mime_type': 'text/plain', 'filename': 'test.txt'},
-            b'file content',
-        )
-
-        connector.handler.parse_document.assert_called_once_with(
-            'author',
-            'parser',
-            {'mime_type': 'text/plain', 'filename': 'test.txt'},
-            b'file content',
-        )
-        assert result['content'] == 'parsed'
 
 
 class TestRAGMethods:

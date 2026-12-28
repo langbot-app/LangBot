@@ -33,7 +33,6 @@ async function mockPermissions(
         'storage.workspace',
         'knowledge.read',
         'knowledge.vector',
-        'knowledge.parser',
         'config.read',
         'plugin_tools',
         'mcp',
@@ -215,7 +214,7 @@ test('strict installation supports partial grants and a second confirmation', as
   await expect(review).toHaveCount(0);
 });
 
-test('compatibility confirmation grants all 16 capabilities and keeps its warning after revocation', async ({
+test('compatibility confirmation grants all 15 capabilities and keeps its warning after revocation', async ({
   page,
 }, testInfo) => {
   const { writes } = await mockPermissions(page, { compatibility: true });
@@ -230,7 +229,7 @@ test('compatibility confirmation grants all 16 capabilities and keeps its warnin
     page.getByText(/doesn't declare the permissions it needs/),
   ).toBeVisible();
   const rows = page.locator('li[data-permission-id]');
-  await expect(rows).toHaveCount(16);
+  await expect(rows).toHaveCount(15);
   await expect(rows.first().getByRole('checkbox')).toBeDisabled();
   await page
     .getByRole('button', { name: 'Grant', exact: true })
@@ -238,17 +237,17 @@ test('compatibility confirmation grants all 16 capabilities and keeps its warnin
     .click();
   await page
     .getByRole('dialog')
-    .getByRole('button', { name: 'Grant 16', exact: true })
+    .getByRole('button', { name: 'Grant 15', exact: true })
     .click();
   await expect.poll(() => writes.length).toBe(1);
-  expect(writes[0].capabilities).toHaveLength(16);
+  expect(writes[0].capabilities).toHaveLength(15);
   expect(writes[0].workspace_operations).toEqual([]);
   // Removing a grant needs no confirmation.
   await permission(page, 'bot.message.send').uncheck();
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect.poll(() => writes.length).toBe(2);
   expect(writes[1].confirm).toBe(false);
-  expect(writes[1].capabilities).toHaveLength(15);
+  expect(writes[1].capabilities).toHaveLength(14);
   expect(writes[1].capabilities).not.toContain('bot.message.send');
   await expect(permission(page, 'bot.message.send')).not.toBeChecked();
   await expect(
@@ -266,7 +265,7 @@ test('compatibility confirmation grants all 16 capabilities and keeps its warnin
   await page.goto('/home/extensions?id=qa%2Fpermissions');
   await openPermissions(page);
   await expect(
-    page.getByText('15 of 16 granted', { exact: true }),
+    page.getByText('14 of 15 granted', { exact: true }),
   ).toBeVisible();
   await expect(
     page.getByText(/doesn't declare the permissions it needs/),

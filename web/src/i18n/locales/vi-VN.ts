@@ -3436,7 +3436,6 @@ const viVN = {
       EventListener: 'Hook sự kiện chat',
       Command: 'Lệnh',
       KnowledgeEngine: 'Công cụ tri thức',
-      Parser: 'Trình phân tích',
       Page: 'Trang',
       Webhook: 'Webhook',
       Runner: 'Trình chạy',
@@ -3895,7 +3894,6 @@ const viVN = {
       EventListener: 'Hook sự kiện chat',
       Command: 'Lệnh',
       KnowledgeEngine: 'Công cụ tri thức',
-      Parser: 'Trình phân tích',
       Page: 'Trang',
       Webhook: 'Webhook',
       Runner: 'Trình chạy',
@@ -4425,15 +4423,14 @@ const viVN = {
       removeFile: 'Bỏ {{name}}',
       submitted: 'Đã gửi',
       batchSubmitted: 'Đã gửi {{count}} tệp',
-      parserSettings: 'Cài đặt phân tích',
-      batchParser: 'Bộ phân tích cho tất cả',
-      mixedParsers: 'Đã chọn riêng',
-      noCommonParser:
-        'Không có bộ phân tích nào hỗ trợ tất cả các tệp này. Hãy chọn riêng cho từng tệp.',
       batchProgress: 'Đã gửi {{done}} / {{total}}',
       emptyFile: 'Tệp trống. Vui lòng chọn tệp có nội dung.',
-      convertDoc:
-        'Lưu tệp DOC dưới dạng DOCX trước khi tải lên hoặc cài đặt trình phân tích hỗ trợ DOC.',
+      convertToMarkdown: 'Chuyển thành Markdown có thể chỉnh sửa',
+      convertToMarkdownHint:
+        'Áp dụng cho PDF và DOCX, kể cả trong tệp ZIP. Khi tắt, bản gốc được giữ lại và lập chỉ mục, sau đó được chuyển đổi khi bạn chỉnh sửa lần đầu.',
+      convertDoc: 'Hãy lưu tệp DOC thành DOCX trước khi tải lên.',
+      unsupportedFormat:
+        'Công cụ tri thức hiện tại không hỗ trợ định dạng tệp này.',
       uploadingFile: 'Đang tải tệp lên...',
       fileSizeExceeded:
         'Kích thước tệp vượt quá giới hạn 10MB. Vui lòng chia thành các tệp nhỏ hơn.',
@@ -4444,11 +4441,6 @@ const viVN = {
       processing: 'Đang xử lý',
       completed: 'Hoàn tất',
       failed: 'Thất bại',
-      selectParser: 'Chọn trình phân tích',
-      builtInParser: 'Được cung cấp bởi Công cụ tri thức',
-      noParserAvailable:
-        'Không có trình phân tích hỗ trợ loại tệp này. Vui lòng cài đặt plugin trình phân tích có thể xử lý định dạng này.',
-      installParserHint: 'Duyệt plugin trình phân tích trong Marketplace →',
       confirmUpload: 'Tải lên',
       cancelUpload: 'Hủy',
     },
@@ -4467,14 +4459,6 @@ const viVN = {
     knowledgeEngine: 'Công cụ tri thức',
     knowledgeEngineRequired: 'Công cụ tri thức là bắt buộc',
     selectKnowledgeEngine: 'Chọn công cụ tri thức',
-    installedParsers: 'Trình phân tích đã cài đặt',
-    marketplaceParsers: 'Trình phân tích trên chợ',
-    noInstalledParsers:
-      'Chưa có trình phân tích phù hợp. Hãy cài đặt từ danh sách bên dưới.',
-    noMarketplaceParsers: 'Không còn trình phân tích nào khác.',
-    parserInstallFailed: 'Không thể cài trình phân tích. Hãy thử lại.',
-    parserNotReady: 'Đã cài plugin nhưng trình phân tích chưa sẵn sàng.',
-    parserMismatch: 'Trình phân tích mới không hỗ trợ {{name}}.',
     engineUnavailable: 'Công cụ tri thức {{engine}} không khả dụng',
     engineRecovery:
       'Cài đặt hoặc bật plugin trong không gian làm việc này rồi tải lại. Trước đó, bạn không thể tải lên, chỉnh sửa tài liệu hay tìm kiếm.',

@@ -186,7 +186,24 @@ async def test_http_artifact_import_envelopes_and_legacy_task_field(artifact_rep
     response = await case.a.client.post(url, headers=case.headers, json={'artifact_id': 'art_example'})
     assert response.status_code == 200
     assert (await response.get_json())['data'] == {'task_id': 42}
-    for payload in ({}, {'artifact_id': ''}, {'artifact_id': 'art_example', 'storage_key': 'private'}):
+    response = await case.a.client.post(
+        url,
+        headers=case.headers,
+        json={
+            'artifact_id': 'art_example',
+            'parser_plugin_id': 'langbot-team/GeneralParsers',
+            'convert_to_markdown': False,
+        },
+    )
+    assert response.status_code == 200
+    assert service.store_artifact.await_args.kwargs['convert_to_markdown'] is False
+    assert 'parser_plugin_id' not in service.store_artifact.await_args.kwargs
+    for payload in (
+        {},
+        {'artifact_id': ''},
+        {'artifact_id': 'art_example', 'storage_key': 'private'},
+        {'artifact_id': 'art_example', 'convert_to_markdown': 0},
+    ):
         response = await case.a.client.post(url, headers=case.headers, json=payload)
         assert response.status_code == 400
     for error, status in ((PermissionDeniedError('resource.view'), 403), (FileNotFoundError('hidden'), 404)):

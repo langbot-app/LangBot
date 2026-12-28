@@ -20,6 +20,7 @@ from langbot_plugin.api.entities.builtin.rag import (
 )
 
 from .parser import FileParser
+from .utils import config_bool
 from .query_rewrite import expand_query_keywords, retrieve_with_rewrite, search_with_fallback
 from .rerank import llm_rerank, model_rerank
 from .strategies import get_strategy
@@ -455,6 +456,53 @@ class LangRAG(KnowledgeEngine):
             allow_fenced=staged,
         )
 
+    def _vision_callback(self, settings: dict):
+        """Use only this KB's settings (including any inherited by Core)."""
+        if not config_bool(settings.get("enable_vision")):
+            return None
+        model = (settings.get("vision_llm_model_uuid") or "").strip()
+        if not model:
+            return None
+
+        async def invoke_vision(image_b64: str, prompt: str) -> str:
+            from langbot_plugin.api.entities.builtin.provider.message import ContentElement, Message
+
+            content = [ContentElement.from_image_base64(image_b64), ContentElement.from_text(prompt)]
+            response = await self.plugin.invoke_llm(model, [Message(role="user", content=content)], timeout=60)
+            if isinstance(response.content, str):
+                return response.content
+            return "".join(e.text for e in response.content if e.type == "text" and e.text)
+
+        return invoke_vision
+
+    async def _parse_upload(self, context, invoke_vision, stage_durations):
+        telemetry = self.plugin.telemetry
+        file = context.file_object
+        started = telemetry.start_timer()
+        try:
+            content = await self.plugin.get_knowledge_file_stream(file.storage_path)
+        except Exception as exc:
+            raise ValueError(f"Could not read file: {exc}") from exc
+        finally:
+            add_stage_duration(stage_durations, "file_read", telemetry.elapsed_ms(started))
+
+        started = telemetry.start_timer()
+        try:
+            return await FileParser(self.plugin.offload).parse_document(
+                content,
+                file.metadata.filename,
+                mime_type=getattr(file.metadata, "mime_type", "") or "",
+                invoke_vision=invoke_vision,
+                docx_image_refs=(getattr(file.metadata, "extra", {}) or {}).get("docx_image_refs"),
+                prepared_markdown=context.parsed_content.text if context.parsed_content is not None else None,
+            )
+        except ValueError:
+            raise
+        except Exception as exc:
+            raise ValueError(f"Failed to parse file {file.metadata.filename}: {exc}") from exc
+        finally:
+            add_stage_duration(stage_durations, "parser_internal", telemetry.elapsed_ms(started))
+
     async def _ingest(self, context: IngestionContext, staged: bool) -> IngestionResult:
         """Parse and store chunks progressively, embedding batches only when configured."""
         telemetry = self.plugin.telemetry
@@ -484,75 +532,41 @@ class LangRAG(KnowledgeEngine):
             f"Ingesting file: {filename} (doc={doc_id}) into collection: {collection_id}"
         )
 
+        doc_metadata = None
         try:
-            # 1. Parse file content (prefer pre-parsed content from external Parser plugin)
-            sections = None
-            doc_metadata = None
-            if context.parsed_content is not None:
-                stage_started = telemetry.start_timer()
-                text_content = context.parsed_content.text
-                parser_source = "external"
-                logger.info(
-                    f"Using pre-parsed content from external parser for {filename}"
+            # Old Hosts and document edits supply the complete source. Only an
+            # initial upload may request a second pass over a scoped original.
+            parsed = context.parsed_content
+            invoke_vision = self._vision_callback(context.creation_settings)
+            enrich = (
+                parsed is not None
+                and metadata_extra.get("enrich_document_images") is True
+                and metadata_extra.get("return_markdown") is True
+                and "kb-image:art_" in parsed.text
+                and (
+                    filename.lower().endswith(".pdf")
+                    or (invoke_vision is not None and filename.lower().endswith((".md", ".markdown")))
                 )
-                # Extract structured sections and metadata if available
-                if context.parsed_content.sections:
-                    sections = context.parsed_content.sections
-                    telemetry_sections_count = len(sections)
-                    logger.info(
-                        f"Found {len(sections)} structured sections from parser"
-                    )
-                if context.parsed_content.metadata:
-                    doc_metadata = context.parsed_content.metadata
-                    correlation.update(
-                        telemetry.correlation_summary(doc_metadata, trace_id=trace_id)
-                    )
-                    logger.info(
-                        f"Found document metadata from parser: "
-                        f"{[k for k in doc_metadata if k != 'images']}"
-                    )
-                add_stage_duration(
-                    stage_durations,
-                    "parser_external",
-                    telemetry.elapsed_ms(stage_started),
-                )
-            else:
-                parser_source = "internal"
-                logger.warning(
-                    f"No external parser content for {filename}; "
-                    "falling back to internal FileParser. Consider configuring an "
-                    "external parser (e.g. GeneralParsers) for better results."
-                )
+            )
+            parser_source = "preparsed" if parsed is not None else "internal"
+            if parsed is None or enrich:
                 try:
-                    stage_started = telemetry.start_timer()
-                    content_bytes = await self.plugin.get_knowledge_file_stream(
-                        context.file_object.storage_path
-                    )
-                    add_stage_duration(
-                        stage_durations,
-                        "file_read",
-                        telemetry.elapsed_ms(stage_started),
-                    )
-                except Exception as e:
-                    telemetry_error = e
-                    telemetry_status = DocumentStatus.FAILED
-                    logger.error(f"Failed to get file content: {e}")
-                    return IngestionResult(
-                        document_id=doc_id,
-                        status=DocumentStatus.FAILED,
-                        error_message=f"Could not read file: {e}",
-                    )
-                parser = FileParser(self.plugin.offload)
-                stage_started = telemetry.start_timer()
-                text_content = await parser.parse(content_bytes, filename)
-                add_stage_duration(
-                    stage_durations,
-                    "parser_internal",
-                    telemetry.elapsed_ms(stage_started),
-                )
-                # FileParser signals an error with None. A blank document yields "".
-                if text_content is None:
-                    raise ValueError("Could not parse document. Check the file format and contents.")
+                    parsed = await self._parse_upload(context, invoke_vision, stage_durations)
+                    parser_source = "internal"
+                except ValueError as exc:
+                    if not enrich:
+                        raise
+                    # Host-extracted text and image links remain usable even
+                    # when optional layout processing cannot read the original.
+                    logger.warning("Keeping Host image references after %s", type(exc).__name__)
+                    enrich = False
+
+            text_content = parsed.text
+            sections = parsed.sections
+            telemetry_sections_count = len(sections) if sections else 0
+            doc_metadata = parsed.metadata
+            if doc_metadata:
+                correlation.update(telemetry.correlation_summary(doc_metadata, trace_id=trace_id))
 
             # Bound both representations independently: strategies consume the
             # sections when present, not necessarily the parser's flat text.
@@ -568,6 +582,11 @@ class LangRAG(KnowledgeEngine):
                 if metadata_extra.get("return_markdown") and text_content is not None
                 else {}
             )
+            if enrich or (
+                source and context.parsed_content is None and filename.lower().endswith(".docx")
+                and metadata_extra.get("docx_image_refs")
+            ):
+                source["enriched_document_images"] = True
             # Preserve the legacy Markdown search text while keeping the source
             # above intact. Illustrated pages need their original text anchors.
             if (
@@ -701,6 +720,7 @@ class LangRAG(KnowledgeEngine):
                     settings=context.creation_settings,
                     stage_durations_ms=stage_durations,
                     parser_source=parser_source,
+                    parser_metadata=doc_metadata,
                     knowledge_base_id=context.knowledge_base_id,
                     trace_id=trace_id,
                     correlation=correlation,

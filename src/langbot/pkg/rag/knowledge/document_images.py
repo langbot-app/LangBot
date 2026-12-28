@@ -8,6 +8,8 @@ import io
 import logging
 import posixpath
 import re
+import zipfile
+from dataclasses import dataclass, field
 from itertools import islice
 from urllib.parse import unquote
 
@@ -230,6 +232,102 @@ def pdf_content(markdown: str) -> dict:
             {'page': number, 'content': content.strip()} for number, content in enumerate(markdown.split('\f'), 1)
         ]
     return result
+
+
+def _docx_media(raw: bytes) -> tuple[dict[str, bytes], bool]:
+    """Read bounded package media, never document URLs or filesystem paths."""
+    media = {}
+    total = 0
+    incomplete = False
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        parts = [
+            entry for entry in archive.infolist() if entry.filename.startswith('word/media/') and not entry.is_dir()
+        ]
+        if len(parts) > MAX_IMAGES:
+            return {}, True
+        for part in parts:
+            name = part.filename
+            if name in media or len(name) > 512 or '/' in name[len('word/media/') :]:
+                return {}, True
+            if not 0 < part.file_size <= MAX_IMAGE_BYTES or total + part.file_size > MAX_TOTAL:
+                incomplete = True
+                continue
+            data = archive.read(part)
+            total += len(data)
+            try:
+                _inspect(data, decode=True)
+            except InvalidImage:
+                incomplete = True
+                continue
+            media[name] = data
+    return media, incomplete
+
+
+@dataclass
+class UploadImages:
+    """Temporary Core-owned images for one upload or an on-demand conversion."""
+
+    parsed: dict | None = None
+    ids: set[str] = field(default_factory=set)
+    docx_refs: dict[str, str] = field(default_factory=dict)
+    keep_original: bool = False
+
+    def options(self) -> dict:
+        if self.docx_refs:
+            return {'docx_image_refs': self.docx_refs}
+        return {'enrich_document_images': True} if self.ids else {}
+
+    async def finish(self, receipt: dict) -> str | None:
+        markdown = receipt.get('markdown')
+        if not self.ids:
+            return self.parsed['text'] if self.parsed is not None else markdown
+        if receipt.get('enriched_document_images') is not True:
+            # Older LangRAG ignores new metadata. Retain the only source of Word figures.
+            if self.docx_refs:
+                self.keep_original = True
+                self.ids = set()
+                return markdown
+            return self.parsed['text']
+        if not isinstance(markdown, str):
+            raise InvalidImage('Missing Markdown for the uploaded images')
+        if await asyncio.to_thread(_has_marker, markdown, re.compile(r'data:image/', re.I)):
+            raise InvalidImage('Embedded data in parsed Markdown')
+        actual = {match[1] async for match in _scan_images(markdown, 'kb-image:', _REFERENCE)}
+        if not actual.issubset(self.ids) or (not self.docx_refs and actual != self.ids):
+            raise InvalidImage('Unexpected image references in parsed Markdown')
+        # DOCX may include unused media, headers or footers. Never grant access to unreferenced bytes.
+        if actual != self.ids:
+            self.keep_original = True
+            self.ids = actual
+        return markdown
+
+
+async def prepare_upload(ap, context, file, raw: bytes, archive=None) -> UploadImages:
+    if file.extension == 'docx':
+        gate = ap.__dict__.setdefault('_knowledge_image_gate', asyncio.Semaphore(2))
+        try:
+            async with gate:
+                media, incomplete = await asyncio.to_thread(_docx_media, raw)
+        except (zipfile.BadZipFile, RuntimeError, OSError, ValueError):
+            logger.warning('Cannot extract Word figures, retaining original')
+            return UploadImages(keep_original=True)
+        result = UploadImages(keep_original=incomplete)
+        created = {}
+        for name, content in media.items():
+            digest = hashlib.sha256(content).digest()
+            if digest not in created:
+                created[digest] = (await create_image(ap, context, content))['id']
+            result.docx_refs[name] = 'kb-image:' + created[digest]
+        result.ids = set(created.values())
+        return result
+    if file.extension == 'pdf':
+        text, ids = await markdown_with_pdf_images(ap, context, raw)
+        return UploadImages(pdf_content(text) if text is not None else None, ids)
+    markdown = await asyncio.to_thread(markdown_with_images, raw, archive)
+    if markdown is None:
+        return UploadImages()
+    markdown, ids = await prepare_images(ap, context, file.uuid, markdown, archive=archive)
+    return UploadImages({'text': markdown}, ids)
 
 
 async def prepare_images(ap, context, file_id: str, markdown: str, *, archive=None) -> tuple[str, set[str]]:

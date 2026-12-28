@@ -1,7 +1,7 @@
 """PyMuPDF extraction executed inside the isolated worker process.
 
 This module is imported **only** by
-:mod:`components.general_parsers.process_worker`; the shared runtime process
+:mod:`components.knowledge_engine.process_worker`; the shared runtime process
 never imports it, so PyMuPDF's module-level page state (``EDGES`` / ``CHARS`` in
 ``pymupdf.table``) exists per parse and is destroyed with the worker.
 

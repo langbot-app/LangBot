@@ -21,10 +21,6 @@
     {
       "source": "local",
       "file": "${plugin_dir}/LangRAG.zip"
-    },
-    {
-      "source": "local",
-      "file": "${plugin_dir}/GeneralParsers.zip"
     }
   ],
   "resources": [
@@ -160,8 +156,7 @@
       },
       "documents": [
         {
-          "file": "../../skills/skills/langbot-testing/fixtures/rag/parser-golden.html",
-          "parser_plugin_id": "langbot-team/GeneralParsers"
+          "file": "../../skills/skills/langbot-testing/fixtures/rag/parser-golden.html"
         }
       ]
     },

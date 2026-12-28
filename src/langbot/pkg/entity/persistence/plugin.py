@@ -6,6 +6,15 @@ import sqlalchemy
 from .base import Base
 
 
+# The package and its configuration remain available for rollback and
+# per-workspace vision defaults. It is no longer a runnable installation.
+GENERAL_PARSERS = ('langbot-team', 'GeneralParsers')
+
+
+def is_retired_parser(setting) -> bool:
+    return (setting.plugin_author, setting.plugin_name) == GENERAL_PARSERS
+
+
 class PluginSetting(Base):
     """Plugin setting"""
 

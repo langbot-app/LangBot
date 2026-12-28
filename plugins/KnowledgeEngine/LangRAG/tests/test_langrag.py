@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 from docx import Document
-from PyPDF2 import PdfWriter
+import pymupdf as fitz
 
 from benchmarks.sdk_stubs import install_stubs
 
@@ -194,10 +194,10 @@ class LangRAGTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("kb-image:", str(plugin.upserts[0]["metadata"]))
 
     async def test_ingest_distinguishes_truncated_documents_from_valid_empty_text(self):
-        writer = PdfWriter()
-        writer.add_blank_page(width=240, height=240)
-        pdf = io.BytesIO()
-        writer.write(pdf)
+        doc = fitz.open()
+        doc.new_page(width=240, height=240)
+        pdf = io.BytesIO(doc.tobytes())
+        doc.close()
         docx = io.BytesIO()
         Document().save(docx)
 

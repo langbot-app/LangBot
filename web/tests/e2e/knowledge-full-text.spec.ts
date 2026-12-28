@@ -355,9 +355,6 @@ test('a document list refresh during upload does not submit the same file twice'
   await page.route('**/api/v1/knowledge/bases/docs', (route) =>
     route.fulfill({ json: { code: 0, data: { base } } }),
   );
-  await page.route('**/api/v1/knowledge/parsers**', (route) =>
-    route.fulfill({ json: { code: 0, data: { parsers: [] } } }),
-  );
   let releaseList!: () => void;
   const uploading = new Promise<void>((resolve) => {
     releaseList = resolve;
@@ -565,4 +562,67 @@ test('an initialized LangRAG library builds, retries and removes its index from 
     { enabled: true, embedding_model_uuid: 'model-1' },
     { enabled: false },
   ]);
+});
+
+test('an upgraded base can disable inherited vision without changing its index', async ({
+  page,
+}) => {
+  const upgraded = {
+    ...engine,
+    creation_schema: {
+      schema: [
+        ...engine.creation_schema.schema,
+        {
+          name: 'enable_vision',
+          type: 'boolean',
+          label: { en_US: 'Enable Vision' },
+          default: false,
+        },
+        {
+          name: 'vision_llm_model_uuid',
+          type: 'llm-model-selector',
+          label: { en_US: 'Vision Model' },
+          default: '',
+          show_if: { field: 'enable_vision', operator: 'eq', value: true },
+        },
+      ],
+    },
+  };
+  const base = {
+    uuid: 'old',
+    name: 'Upgraded',
+    initialized: true,
+    retrieval_mode: 'legacy',
+    knowledge_engine_plugin_id: engine.plugin_id,
+    creation_settings: {
+      embedding_model_uuid: 'model-1',
+      enable_vision: true,
+      vision_llm_model_uuid: 'vision-1',
+    },
+    retrieval_settings: { top_k: 9 },
+  };
+  await page.route('**/api/v1/knowledge/engines', (route) =>
+    route.fulfill({ json: { code: 0, data: { engines: [upgraded] } } }),
+  );
+  await page.route('**/api/v1/knowledge/bases/old', (route) =>
+    route.fulfill({ json: { code: 0, data: { base } } }),
+  );
+  await page.goto('/home/knowledge?id=old');
+  await page.getByRole('button', { name: 'Knowledge base settings' }).click();
+  const vision = page
+    .locator('[data-slot="form-item"]')
+    .filter({ hasText: 'Enable Vision' })
+    .getByRole('switch');
+  await expect(vision).toBeChecked();
+  await expect(
+    page.getByRole('button', { name: 'Save', exact: true }),
+  ).toBeDisabled();
+  await vision.click();
+  await expect(page.getByText('Vision Model')).toBeHidden();
+  expect(await save(page, 'PUT')).toEqual({
+    creation_settings: {
+      enable_vision: false,
+      vision_llm_model_uuid: 'vision-1',
+    },
+  });
 });

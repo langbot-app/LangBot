@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 from functools import lru_cache
 from uuid import UUID
 
-from pydantic import Field, create_model
+from pydantic import Field, create_model, model_validator
 
 from ..authz import Permission, require_permission
 from ..context import PrincipalType
@@ -878,15 +878,6 @@ _BINDINGS = (
         'RESOURCE_VIEW',
         False,
     ),
-    (
-        'knowledge.parser.list',
-        'knowledge_service',
-        'knowledge',
-        'KnowledgeService',
-        'list_parsers',
-        'RESOURCE_VIEW',
-        False,
-    ),
     ('mcp.server.list', 'mcp_service', 'mcp', 'MCPService', 'get_mcp_servers', 'RESOURCE_VIEW', False),
     ('mcp.server.get', 'mcp_service', 'mcp', 'MCPService', 'get_mcp_server_by_name', 'RESOURCE_VIEW', False, _RESOURCE),
     ('mcp.server.create', 'mcp_service', 'mcp', 'MCPService', 'create_mcp_server', 'RESOURCE_MANAGE', True),
@@ -1253,6 +1244,8 @@ _LIST_OPS_BY_ENTITY = {
 
 
 def _field_description(name: str, operation_id: str) -> str | None:
+    if name == 'convert_to_markdown':
+        return 'Create editable Markdown for Word and PDF uploads in editable LangRAG bases. False keeps the original and indexes it without creating a revision.'
     if name == 'run_uuid' and operation_id == 'schedule.run_cancel':
         return 'UUID of the scheduled run; get it from schedule.runs'
     if name == 'include_secret':
@@ -1294,6 +1287,17 @@ def _field_description(name: str, operation_id: str) -> str | None:
         if entity == 'session':
             return 'Unique session identifier'
     return None
+
+
+class _KnowledgeUploadInput(Input):
+    # Old clients included this field even when no parser was selected.
+    # Keep it out of discovery and never pass it to a service or plugin.
+    @model_validator(mode='before')
+    @classmethod
+    def ignore_removed_parser(cls, value):
+        if isinstance(value, dict) and 'parser_plugin_id' in value:
+            return {key: item for key, item in value.items() if key != 'parser_plugin_id'}
+        return value
 
 
 def _contract(operation_id, method):
@@ -1338,7 +1342,8 @@ def _contract(operation_id, method):
             constraints['description'] = desc
         fields[name] = (annotation, Field(default=default, **constraints))
     model_name = ''.join(part.title() for part in operation_id.split('.')) + 'Input'
-    model = create_model(model_name, __base__=Input, **fields)
+    base = _KnowledgeUploadInput if operation_id in {'knowledge.file.store', 'knowledge.file.store_artifact'} else Input
+    model = create_model(model_name, __base__=base, **fields)
     output = _OUTPUT_TYPES.get(method.__name__, hints.get('return', inspect.Parameter.empty))
     if output is inspect.Parameter.empty:
         raise TypeError(f'Missing application output type: {operation_id}')

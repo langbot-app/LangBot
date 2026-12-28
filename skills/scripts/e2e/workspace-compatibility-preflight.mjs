@@ -81,12 +81,6 @@ const repositories = [
     identity: "langbot-team/LongTermMemory",
   },
   {
-    id: "parser",
-    directory: "langbot-parser",
-    envKey: "LANGBOT_PARSER_PLUGIN_REPO",
-    identity: "langbot-team/GeneralParsers",
-  },
-  {
     id: "rag",
     directory: "langbot-rag",
     envKey: "LANGBOT_RAG_PLUGIN_REPO",

@@ -98,10 +98,6 @@ export default {
       label: 'ที่เก็บเวกเตอร์',
       description: 'เขียน ค้นหา และลบเวกเตอร์',
     },
-    knowledge_parser: {
-      label: 'ตัวแยกวิเคราะห์เอกสาร',
-      description: 'แสดงรายการและเรียกใช้ตัวแยกวิเคราะห์',
-    },
     config_read: {
       label: 'อ่านไฟล์การตั้งค่า',
       description: 'อ่านไฟล์การตั้งค่าที่อัปโหลด',

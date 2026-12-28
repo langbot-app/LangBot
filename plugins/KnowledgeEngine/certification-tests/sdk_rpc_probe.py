@@ -7,6 +7,7 @@ import asyncio
 import base64
 import hashlib
 import importlib.metadata
+import io
 import json
 import logging
 import os
@@ -69,10 +70,26 @@ async def main():
     assert manifest.execution.shared_runtime == 'shared-runtime-v1'
     assert manifest.execution.component_model == 'stateless-v1'
     stores, vectors, calls = {}, {}, []
+    image = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='
+
+    if NAME == 'LangRAG':
+        from docx import Document
+        from docx.shared import Inches
+
+        docx = Document()
+        run = docx.add_paragraph().add_run('Before ')
+        run.add_picture(io.BytesIO(base64.b64decode(image)), width=Inches(1))
+        run.add_text(' after')
+        buffer = io.BytesIO()
+        docx.save(buffer)
+        original = buffer.getvalue()
+        bound_image = 'kb-image:art_' + '1' * 32
+
     searches = []
     # Filled only by the LongTermMemory branch, so the archived report records
     # the memory markers and retrieval scopes its assertions actually checked.
     ltm_evidence = {}
+    memory_files = {}
     def binding(label):
         return InstallationBinding(instance_uuid='fixture-instance', workspace_uuid='workspace-'+label,
             placement_generation=1, installation_uuid='installation-'+label, runtime_revision=1, artifact_digest=DIGEST)
@@ -152,8 +169,20 @@ async def main():
                 @host.action(P.GET_KNOWLEDEGE_FILE_STREAM)
                 async def file_stream(data):
                     check('file', data)
-                    key = await host.send_file(b'fixture file', 'txt', action_context=scope)
+                    if NAME == 'LongTermMemory':
+                        assert data['storage_path'] == 'fixture-file'
+                        key = await host.send_file(memory_files[label], 'json', action_context=scope)
+                    else:
+                        assert NAME == 'LangRAG' and label == 'workspace-A'
+                        assert data['storage_path'] == 'artifact:photo'
+                        key = await host.send_file(original, 'docx', action_context=scope)
                     return ActionResponse.success({'file_key': key})
+                @host.action(P.INVOKE_LLM)
+                async def vision(data):
+                    check('vision', data)
+                    assert label == 'workspace-A' and data['llm_model_uuid'] == 'installation-A-model'
+                    assert data['messages'][0]['content'][0]['image_base64'] == image
+                    return ActionResponse.success({'message': {'role': 'assistant', 'content': 'private-A'}})
                 task = asyncio.create_task(host.run())
                 handler = await ready
                 async def call(action, data, context=scope):
@@ -179,8 +208,23 @@ async def main():
                'file_object': {'metadata': {'filename': 'doc.txt', 'document_id': 'same-doc',
                  'knowledge_base_id': 'same-kb', 'file_size': 12, 'mime_type': 'text/plain'}, 'storage_path': 'fixture-file'},
                'parsed_content': {'text': 'private-' + marker}}
+        # Keep the old Host's parsed_content on B. A exercises the artifact
+        # file transfer and the built-in parser's installation-bound model API.
+        if marker == 'A':
+            del ctx['parsed_content']
+            ctx['creation_settings'].update(enable_vision=True, vision_llm_model_uuid='installation-A-model')
+            ctx['file_object']['storage_path'] = 'artifact:photo'
+            ctx['file_object']['metadata'].update(
+                filename='photo.docx', mime_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                file_size=len(original),
+                extra={'return_markdown': True, 'docx_image_refs': {'word/media/image1.png': bound_image}},
+            )
         result = await call(R.INGEST_DOCUMENT, {'context': ctx})
         assert result['status'] == 'completed', result
+        if marker == 'A':
+            assert result['metadata']['enriched_document_images'] is True
+            assert result['metadata']['markdown'] == f'Before ![]({bound_image}) [图片描述: private-A] after'
+            assert bound_image not in repr(vectors['workspace-A'])
     async def retrieve(call, marker):
         result = await call(R.RETRIEVE_KNOWLEDGE, {'retriever_name': '', 'retrieval_context': {
             'query': 'fixture query', 'knowledge_base_id': 'same-kb', 'creation_settings': config(), 'retrieval_settings': {'top_k': 2}}})
@@ -203,11 +247,16 @@ async def main():
     async def ltm_ingest(call, marker, user_key):
         payload = json.dumps([{'content': 'ltm-' + marker + ' remembered fact', 'tags': ['fixture'],
                                'importance': 3, 'user_key': user_key}])
+        # A reads the uploaded JSON directly. B must prefer a legacy Host's
+        # prepared text over an empty JSON array from its own file stream.
+        original_json = payload.encode('utf-8') if marker == 'A' else b'[]'
+        memory_files['workspace-' + marker] = original_json
         ctx = {'knowledge_base_id': ltm_kb, 'creation_settings': ltm_creation,
-               'parsed_content': {'text': payload},
                'file_object': {'metadata': {'filename': 'memories.json', 'document_id': ltm_doc,
-                 'knowledge_base_id': ltm_kb, 'file_size': len(payload), 'mime_type': 'application/json'},
+                 'knowledge_base_id': ltm_kb, 'file_size': len(original_json), 'mime_type': 'application/json'},
                  'storage_path': 'fixture-file'}}
+        if marker == 'B':
+            ctx['parsed_content'] = {'text': payload}
         result = await call(R.INGEST_DOCUMENT, {'context': ctx})
         assert result['status'] == 'completed', result
         assert result['chunks_created'] == 1, result
@@ -269,7 +318,11 @@ async def main():
             raise AssertionError('Cross-Workspace action was accepted')
         assert cta.plugin_container.plugin_instance is not ctb.plugin_container.plugin_instance
         if NAME == 'LangRAG':
+            assert [item for item in calls if item[1] in ('file', 'vision')] == [
+                ('workspace-A', 'file'), ('workspace-A', 'vision'),
+            ]
             sa, sb = await page(ca, '/snapshot'), await page(cb, '/snapshot')
+            assert sa['data']['counters']['parsing.vision_images_described_count'] == 1
             assert sa['data']['counters']['ingest.total'] == sb['data']['counters']['ingest.total'] == 1
             cleared = await page(ca, '/clear', 'POST', {'scope': 'all'})
             assert not cleared.get('error'), cleared

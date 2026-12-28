@@ -610,7 +610,7 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
                 )
             )
             setting = result.scalar_one_or_none()
-            if setting is None:
+            if setting is None or persistence_plugin.is_retired_parser(setting):
                 return None
             execution = await self.ap.workspace_service.get_execution_binding(workspace_uuid)
             binding = self._binding_from_setting(execution, setting)
@@ -873,7 +873,8 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         self,
         execution_context: ExecutionContext,
     ) -> list[persistence_plugin.PluginSetting]:
-        return await workspace_settings(self.ap.persistence_mgr, execution_context.workspace_uuid)
+        settings = await workspace_settings(self.ap.persistence_mgr, execution_context.workspace_uuid)
+        return [setting for setting in settings if not persistence_plugin.is_retired_parser(setting)]
 
     async def _load_workspace_desired_states(
         self,
@@ -1878,7 +1879,11 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
             or self.handler is not handler
         ):
             return None
-        settings = [persistence_plugin.PluginSetting(**row) for row in rows]
+        settings = [
+            persistence_plugin.PluginSetting(**row)
+            for row in rows
+            if (row['plugin_author'], row['plugin_name']) != persistence_plugin.GENERAL_PARSERS
+        ]
         active = [setting for setting in settings if setting.tombstoned_at is None]
         known = self._workspace_installations.get(execution.workspace_uuid)
         if {setting.installation_uuid for setting in active} != known:
@@ -2907,6 +2912,8 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         if plugin_name and plugin_name != manifest_name:
             raise ValueError('Plugin package name does not match the requested plugin')
         plugin_author, plugin_name = manifest_author, manifest_name
+        if (plugin_author, plugin_name) == persistence_plugin.GENERAL_PARSERS:
+            raise ValueError('GeneralParsers is now built into LangRAG')
         manifest, _, _ = await asyncio.to_thread(
             inspect_plugin_archive_metadata,
             file_bytes,
@@ -3373,7 +3380,7 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         }
 
     async def activate_permission_installation(self, context, setting) -> None:
-        if getattr(setting, 'tombstoned_at', None):
+        if getattr(setting, 'tombstoned_at', None) or persistence_plugin.is_retired_parser(setting):
             return
         execution = await self.require_workspace_context(context)
         if (
@@ -4316,28 +4323,3 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
                     seen.add(key)
                     engines.append(engine)
         return engines
-
-    async def list_parsers(self) -> list[dict[str, Any]]:
-        """List all available parsers from plugins."""
-        if not self.is_enable_plugin or not self._runtime_available():
-            return []
-        runtime_handler = self._runtime_handler()
-        parsers: list[dict[str, Any]] = []
-        seen: set[tuple[str, str]] = set()
-        for binding in await self._operation_bindings():
-            with runtime_handler.installation_scope(binding):
-                scoped = await runtime_handler.list_parsers()
-            for parser in scoped:
-                key = (str(parser.get('plugin_id', '')), str(parser.get('name', '')))
-                if key not in seen:
-                    seen.add(key)
-                    parsers.append(parser)
-        return parsers
-
-    async def call_parser(self, plugin_id: str, context_data: dict[str, Any], file_bytes: bytes) -> dict[str, Any]:
-        """Call plugin to parse a document."""
-        plugin_author, plugin_name = self._parse_plugin_id(plugin_id)
-        runtime_handler = self._runtime_handler()
-        binding = await self._target_binding(plugin_author, plugin_name)
-        with runtime_handler.installation_scope(binding):
-            return await runtime_handler.parse_document(plugin_author, plugin_name, context_data, file_bytes)

@@ -67,8 +67,7 @@ class PluginCasesTests(unittest.TestCase):
                 'enable_all_plugins': False,
                 'workspace_operations': [],
                 'plugins': [
-                    {'author': 'langbot-team', 'name': name}
-                    for name in ('LocalAgent', 'LangRAG', 'GeneralParsers', 'EssentialCommands')
+                    {'author': 'langbot-team', 'name': name} for name in ('LocalAgent', 'LangRAG', 'EssentialCommands')
                 ],
             },
         )

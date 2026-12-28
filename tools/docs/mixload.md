@@ -87,8 +87,8 @@ so use the resource samples and actual execution time when comparing machines.
 - `chat`: signed HTTP Bot → LocalAgent → its model stream; each group rotates
   speaking members and verifies consecutive turns, prior group history, final
   reply tokens and exactly one matching terminal RunLedger record.
-- `rag_chat`: same external turn pipeline through LangRAG, a pre-indexed
-  fixture parsed by GeneralParsers and deterministic embedding; the current
+- `rag_chat`: same external turn pipeline using a fixture parsed and indexed
+  by LangRAG with deterministic embeddings. The current
   provider input must contain the retrieved golden document text, not an echo
   of a token from the question or conversation history.
 - `box`: two real tool calls write/read a fixture in the actual selected Box
@@ -143,9 +143,8 @@ LongTermMemory fixture in this lane:
   --lbctl /path/to/lbctl --output /path/to/new-test-output
 ```
 
-LocalAgent drives all five families. LangRAG answers via a document that
-GeneralParsers parsed during setup; this is a retrieval workload, not
-concurrent parser performance. The memory pipeline binds its own
+LocalAgent drives all five families. LangRAG retrieves a document it
+parsed during setup. This workload measures retrieval. The memory pipeline binds its own
 LongTermMemory knowledge base and explicitly scopes discovery to LocalAgent
 and LongTermMemory. Turn one writes and recalls a synthetic group-specific
 episode; subsequent turns recall the original episode without rewriting it.
@@ -155,7 +154,7 @@ return only its own receipt. Do not infer true model quality, memory
 consolidation quality, or parser throughput from this preset.
 
 Specialized checks stay separate: memory correction/expiry/deletion and
-runtime reload, GeneralParsers format and degradation cases, AgenticRAG tool
+runtime reload, LangRAG format and degradation cases, AgenticRAG tool
 retrieval, and other stateful plugins such as EssentialCommands,
 GroupChatSummary, or external PowerContext. Adding a plugin to the install
 manifest is not business evidence.

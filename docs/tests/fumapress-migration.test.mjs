@@ -20,7 +20,7 @@ const articleManifest = JSON.parse(await readFile(path.join(root, "scripts/blog-
 // Generated integration recipes: one index plus one page per source/platform, per locale.
 const recipeDocuments = LANGS.length * (1 + SOURCES.length * PLATFORMS.length);
 // The fixed documentation baseline excludes synchronized Blog pages and recipes.
-const expectedDocuments = 454 + articleManifest.articles.length + recipeDocuments;
+const expectedDocuments = 451 + articleManifest.articles.length + recipeDocuments;
 
 
 test("Mintlify locales are mapped to public URL locales", () => {
@@ -179,7 +179,7 @@ test("canonical MDX and nested OpenAPI sources are discovered", async () => {
   const docs = JSON.parse(await readFile(path.join(root, "docs.json"), "utf8"));
   const pages = await collectMdxDocuments(root);
   assert.equal(pages.length, expectedDocuments);
-  assert.deepEqual(Object.fromEntries([...pages.reduce((acc, page) => acc.set(page.split("/", 1)[0], (acc.get(page.split("/", 1)[0]) ?? 0) + 1), new Map()).entries()]), Object.fromEntries(Object.entries({ en: 146, zh: 163, ja: 145 }).map(([locale, count]) => [locale, count + recipeDocuments / LANGS.length + articleManifest.articles.filter((article) => article.locale === locale).length])));
+  assert.deepEqual(Object.fromEntries([...pages.reduce((acc, page) => acc.set(page.split("/", 1)[0], (acc.get(page.split("/", 1)[0]) ?? 0) + 1), new Map()).entries()]), Object.fromEntries(Object.entries({ en: 145, zh: 162, ja: 144 }).map(([locale, count]) => [locale, count + recipeDocuments / LANGS.length + articleManifest.articles.filter((article) => article.locale === locale).length])));
   for (const locale of ["en", "zh", "ja"]) {
     assert.ok(pages.includes(`${locale}/develop/artifacts.mdx`));
   }
@@ -196,11 +196,30 @@ test("canonical MDX and nested OpenAPI sources are discovered", async () => {
   ]);
 });
 
+test("knowledge uploads expose the same optional conversion flag in every locale", async () => {
+  for (const locale of LANGS) {
+    const spec = JSON.parse(await readFile(path.join(root, `openapi/service-api-${locale}.json`), "utf8"));
+    assert.ok(!spec.paths["/api/v1/knowledge/parsers"]);
+    for (const [suffix, id] of [["", "file_id"], ["/artifact", "artifact_id"]]) {
+      const path = `/api/v1/knowledge/bases/{kb_uuid}/files${suffix}`;
+      const schema = spec.paths[path].post.requestBody.content["application/json"].schema;
+      assert.deepEqual(schema.required, [id]);
+      assert.equal(schema.properties[id].type, "string");
+      assert.equal(schema.properties.convert_to_markdown.type, "boolean");
+      assert.equal(schema.properties.convert_to_markdown.default, true);
+      assert.ok(!schema.properties.parser_plugin_id);
+    }
+  }
+});
+
 test("Cloudflare redirects preserve localized routes without overriding negotiated root", async () => {
   const docs = JSON.parse(await readFile(path.join(root, "docs.json"), "utf8"));
   const lines = renderCloudflareRedirects(docs).trim().split("\n");
   assert.equal(lines.length, docs.redirects.length + 2);
   assert.ok(!lines.some((line) => line.startsWith("/ ")));
+  for (const locale of LANGS) {
+    assert.ok(lines.includes(`/${locale}/plugin/dev/components/parser /${locale}/plugin/dev/components/knowledge-engine 308`));
+  }
   assert.ok(lines.includes("/README_EN /en/insight/guide 308"));
   assert.ok(lines.includes("/zh/develop/adapter/discord /zh/develop/adapter/discord/README 308"));
   assert.ok(lines.includes("/scripts/README-blog-articles /en/articles 308"));
@@ -236,7 +255,7 @@ test("prebuild is deterministic and preserves local assets and SEO files", async
     assert.equal(first.documents, expectedDocuments);
     assert.equal(first.fallbackDefaults, 0);
     assert.equal(first.localeOnlyDocuments, 18 + zhOnlyBlogArticleRoutes.length);
-    assert.equal(first.redirects, 106);
+    assert.equal(first.redirects, 112);
     assert.deepEqual(first.locales, ["en", "zh", "ja"]);
     await readFile(path.join(temp, "content/docs/insight/guide.mdx"), "utf8");
     await readFile(path.join(temp, "content/docs/insight/guide.zh.mdx"), "utf8");

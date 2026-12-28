@@ -105,10 +105,6 @@ export default {
       label: 'Armazenamento vetorial',
       description: 'Gravar, pesquisar e excluir vetores',
     },
-    knowledge_parser: {
-      label: 'Analisadores de documentos',
-      description: 'Listar e invocar analisadores de documentos',
-    },
     config_read: {
       label: 'Ler arquivos de configuração',
       description: 'Ler os arquivos de configuração enviados ao plugin',
