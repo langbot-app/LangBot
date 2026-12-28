@@ -16,6 +16,7 @@ If the embedding model is still required, check that both Core and the LangRAG p
 ### Enabling or disabling vectors for an existing knowledge base
 In **Knowledge base settings**, turn on **Enable vector search**. Choose an embedding model from the list that appears below the switch and click **Save**. The instance needs a vector database. LangRAG builds vectors from existing passages in the background. The settings panel shows progress. Full-text search remains available during the build. When the build succeeds, hybrid search becomes the default. If it fails, check the status and retry.
 To switch back to full-text search, turn vector search off and save. The background task removes this knowledge base’s vectors. Retained originals, document text and version history remain available. To switch embedding models, disable vectors and then enable them with the new model. Legacy LangRAG vector knowledge bases continue to use their existing index and retrieval settings.
+For hybrid search in a legacy LangRAG knowledge base using local Chroma, set **Vector Search Weight** to `0` for keyword matches only or `1` for vector matches only. At `0`, if no keywords match, the search returns no passages.
 On single-workspace upgrades, if both the original and workspace-specific collections contain data for a legacy knowledge base, LangRAG continues using the workspace collection and preserves the original collection.
 
 ### Keeping originals and editing imported documents
@@ -70,6 +71,7 @@ When converting to Markdown, LangBot can extract embedded raster images from PDF
 Identical images uploaded within a workspace share the same stored data. Each document keeps its own access permissions. When an older version is removed, its images become eligible for scheduled cleanup only if no retained version or other document uses them.
 
 ### Keyword expansion and follow-up reads
+With LangRAG’s parent-child index, **Context Window** counts parent chunks on each side of a hit. Set it to `1` to include the previous and next parents when available, regardless of how many children each contains.
 If users describe a problem in different words than your documents, open **Knowledge base settings → Retrieval Settings → Query Rewriting → LLM keyword expansion** and select a rewrite model. LangRAG appends a short list of terms to the original full-text query. Hybrid search still embeds the original question. If the rewrite model is unavailable or returns no usable terms, LangRAG searches with the original question.
 With the AgenticRAG plugin enabled, the agent can follow a LangRAG hit to its neighboring passages or read the same document a page at a time. This works for knowledge bases indexed in the Core database and only within the knowledge bases bound to the current chat.
 

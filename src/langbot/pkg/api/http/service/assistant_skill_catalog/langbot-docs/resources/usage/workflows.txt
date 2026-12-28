@@ -81,6 +81,7 @@ Raw HTML is not split: at scale 1 a size rejection gives the `convert` step the 
 | Actions | Use LangBot | Look up or change LangBot itself: bots, Chats, Agents, knowledge bases, monitoring, storage and more, with the same operations plugins and Agents use. Adding such a step takes the permission of its operation; workspace storage is shared with plugins |
 | Actions | Ask a question | Send buttons or a form and wait; every button is a branch, and no answer takes "Other". Platforms without buttons get a text to answer, without forms one question after another |
 Every step can go on when it fails, under "If it fails": its results are empty and "What went wrong" tells why. Steps that only read or compute can also be tried again up to 3 times.
+If the Runner cancels an Agent run while the workflow is waiting for it, the step fails without retrying. This also applies when you call a saved Agent. The workflow discards any pending answer and leaves messages already sent in place. If you choose to continue, later steps get empty text and the error.
 
 ## Kinds of data
 A small icon beside each result tells whether it is **text**, a **number**, **yes/no**, a **list**, **details** or a **voice**. Some results, such as an HTTP response, are only **known once it runs**.
