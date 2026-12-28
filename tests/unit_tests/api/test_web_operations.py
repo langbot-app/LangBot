@@ -442,6 +442,62 @@ def test_a_form_inside_the_form_around_the_page_is_dropped():
     assert (text, links) == ('The bridge is closed until Friday.\nContact us', ())
 
 
+NOTICE = '<div>Please accept our cookie policy to continue browsing.</div>'
+SUBSCRIBE = """<form action="/subscribe"><p>Get weekly road alerts, written by the people who repair them</p>
+    <label>Email <input type="email"></label><a href="/subscribe">Subscribe</a></form>"""
+ARTICLE = '<article><p>Bridge closed <a href="/map">Map</a></p></article>'
+
+
+@pytest.mark.parametrize(
+    'body',
+    [
+        f'<main><p>Bridge closed <a href="/map">Map</a></p>{SUBSCRIBE}</main>',
+        f'<p>Bridge closed <a href="/map">Map</a></p>{SUBSCRIBE}',
+        f'{ARTICLE}{SUBSCRIBE}',
+        # The article is read even when it is shorter than the text around the form.
+        f'{NOTICE}<form id="aspnetForm">{ARTICLE}</form>',
+        f'{NOTICE}<form id="aspnetForm"><input name="q">{ARTICLE}</form>{SUBSCRIBE}',
+        f'<main></main>{NOTICE}<form>{ARTICLE}</form>',
+        # An article that is itself part of a widget is not the page.
+        f'<form><article>Newsletter <input type="email"></article></form>{ARTICLE}',
+        f'<form><article>Newsletter</article></form>{ARTICLE}',
+    ],
+)
+def test_the_article_is_read_whatever_the_length_of_the_text_around_it(body):
+    _, text, links = web_page._extract(f'<body>{body}</body>', 'https://city.example/')
+
+    assert text == 'Bridge closed\nMap'
+    assert links == (('Map', 'https://city.example/map'),)
+
+
+def test_a_web_forms_page_with_a_search_field_is_read_beside_other_text():
+    _, text, _ = web_page._extract(
+        f"""<body>{NOTICE}<form><input type="hidden" name="__VIEWSTATE" value="/wEPDwUKMTY=">
+        <input name="q"><p>Bridge closed</p></form></body>""",
+        'https://city.example/',
+    )
+
+    assert text == 'Please accept our cookie policy to continue browsing.\nBridge closed'
+
+
+def test_a_search_box_above_the_form_around_the_page_is_dropped():
+    _, text, _ = web_page._extract(
+        '<body><form><input name="q"><button>Search</button></form><form><p>Bridge closed</p></form></body>',
+        'https://city.example/',
+    )
+
+    assert text == 'Bridge closed'
+
+
+def test_forms_that_each_hold_an_article_do_not_replace_the_page():
+    card = '<form action="/cart"><article>{}</article><input name="amount"></form>'
+    _, text, _ = web_page._extract(
+        '<body><h1>Road signs</h1>' + card.format('Stop') + card.format('Yield') + '</body>', 'https://city.example/'
+    )
+
+    assert text == 'Road signs'
+
+
 @pytest.mark.parametrize('around', ['<form><main>{}</main></form>', '<main><form>{}</form></main>'])
 def test_the_main_part_is_read_when_there_is_more_text_beside_it(around):
     _, text, _ = web_page._extract(

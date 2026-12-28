@@ -19,8 +19,9 @@ TIMEOUT = 20
 MAX_LINKS = 60
 _TEXT = ('text/', 'application/json', 'application/xml', 'application/xhtml', 'application/javascript', '+json', '+xml')
 _DROPPED = ('script', 'style', 'noscript', 'template', 'svg', 'iframe', 'nav', 'footer', 'header', 'aside')
-# What does not count as text of the page when a form is compared with the rest of it.
-_NOT_PROSE = ('title', 'form', 'label', 'legend', 'button', 'select', 'textarea')
+# Controls of a form. Their text is not text of the page.
+_CONTROLS = ('title', 'label', 'legend', 'button', 'select', 'textarea')
+_BUTTON_TYPES = ('hidden', 'submit', 'button', 'image', 'reset')
 
 
 class WebPageError(Exception):
@@ -73,19 +74,67 @@ def _decode(body: bytes, charset: str | None, is_html: bool) -> str:
         return body.decode('utf-8', errors='replace')
 
 
-def _prose(element) -> int:
-    """The number of characters under an element, without the forms and the controls in it."""
+def _survey(element) -> tuple[int, set[str]]:
+    """The number of characters under an element and what else is there, both without the forms in it.
+
+    ``article`` is an article with text, ``field`` something to fill in and ``viewstate`` the mark
+    of ASP.NET Web Forms. A ``field`` in an article is an ``article field`` as well.
+    """
     from bs4.element import NavigableString, Tag
 
-    size, pending = 0, [element]
+    size, found = 0, set()
+    pending = [(element, True, element.name == 'article')]
     while pending:
-        for child in pending.pop().children:
+        parent, is_text, in_article = pending.pop()
+        for child in parent.children:
             if isinstance(child, Tag):
-                if child.name not in _NOT_PROSE:
-                    pending.append(child)
-            elif type(child) is NavigableString:  # and not a subclass of it, such as a comment
-                size += len(''.join(child.split()))
-    return size
+                if child.name == 'form':
+                    continue
+                if child.name == 'input' and child.get('name') == '__VIEWSTATE':
+                    found.add('viewstate')
+                elif child.name == 'textarea' or (
+                    child.name == 'input' and str(child.get('type')).lower() not in _BUTTON_TYPES
+                ):
+                    found.update(('field', 'article field') if in_article else ('field',))
+                pending.append((child, is_text and child.name not in _CONTROLS, in_article or child.name == 'article'))
+            elif is_text and type(child) is NavigableString:  # and not a subclass of it, such as a comment
+                length = len(''.join(child.split()))
+                size += length
+                if in_article and length:
+                    found.add('article')
+    return size, found
+
+
+def _drop_widgets(root) -> None:
+    """Remove the forms under an element, such as a search or a sign-up box, but not one around the page.
+
+    ASP.NET Web Forms and similar systems put the whole page into one form.
+    """
+    beside, found_beside = _survey(root)
+    forms = [(form, *_survey(form)) for form in root('form')]
+    with_article = [found for _, _, found in forms if 'article' in found and 'article field' not in found]
+    page_forms = root.find_parents('form')[-1:]
+    for form, inside, found in forms:
+        if 'viewstate' in found:
+            is_page = True
+        elif found in with_article and len(with_article) == 1 and 'article' not in found_beside:
+            is_page = True
+        elif 'field' in found:
+            is_page = inside > 0 and not beside
+        else:
+            is_page = inside > beside
+        if is_page:
+            beside += inside
+            page_forms.append(form)
+        else:
+            form.decompose()
+    for form in page_forms:
+        for choice in form('select'):
+            choice.decompose()
+
+
+def _with_text(element):
+    return element if element and element.get_text(strip=True) else None
 
 
 def _extract(html: str, base: str) -> tuple[str, str, tuple[tuple[str, str], ...]]:
@@ -95,20 +144,9 @@ def _extract(html: str, base: str) -> tuple[str, str, tuple[tuple[str, str], ...
     title = soup.title.get_text(' ', strip=True)[:300] if soup.title else ''
     for element in soup(_DROPPED):
         element.decompose()
-    root = soup.find('main') or soup.body or soup
-    # ASP.NET Web Forms and similar systems put the whole page into one form. Such a form has more
-    # text than there is beside it. Any other form is a widget, such as a search or a sign-up box.
-    page_forms, beside = root.find_parents('form')[-1:], _prose(root)
-    for form in root('form'):
-        if (inside := _prose(form)) > beside:
-            beside += inside
-            page_forms.append(form)
-        else:
-            form.decompose()
-    for form in page_forms:
-        for choice in form('select'):
-            choice.decompose()
-    body = root if root.name == 'main' else root.find('article') or root
+    root = _with_text(soup.find('main')) or soup.body or soup
+    _drop_widgets(root)
+    body = root if root.name == 'main' else _with_text(root.find('article')) or root
     links, seen = [], set()
     for anchor in body.find_all('a', href=True):
         try:
