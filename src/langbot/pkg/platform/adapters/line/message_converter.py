@@ -35,7 +35,18 @@ def _validate_media(content: bytes) -> bytes:
 
 def _split_text(text: str) -> list[str]:
     """Split a text body into LINE-sized chunks so long answers still send."""
-    return [text[index : index + MAX_TEXT_LENGTH] for index in range(0, len(text), MAX_TEXT_LENGTH)]
+    chunks: list[str] = []
+    start = units = 0
+    for index, char in enumerate(text):
+        # LINE counts UTF-16 code units, so an emoji or a rare kanji takes two.
+        size = 2 if ord(char) > 0xFFFF else 1
+        if units + size > MAX_TEXT_LENGTH:
+            chunks.append(text[start:index])
+            start, units = index, 0
+        units += size
+    if start < len(text):
+        chunks.append(text[start:])
+    return chunks
 
 
 def _message_datetime(event: MessageEvent) -> datetime.datetime:

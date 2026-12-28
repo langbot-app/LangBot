@@ -430,6 +430,29 @@ async def test_outgoing_chain_builds_line_messages():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ('text', 'sizes'),
+    [
+        ('a' * 5000, [5000]),
+        ('a' * 5001, [5000, 1]),
+        ('\U0001f600' * 2500, [5000]),
+        ('\U0001f600' * 2501, [5000, 2]),
+        # The emoji would take units 5000 and 5001, so it goes to the next message whole.
+        ('a' * 4999 + '\U0001f600' + 'b', [4999, 3]),
+    ],
+    ids=['limit', 'over-limit', 'emoji-limit', 'emoji-over-limit', 'emoji-across-limit'],
+)
+async def test_long_text_is_split_by_utf16_code_units(text, sizes):
+    messages = await LineMessageConverter.yiri2target(
+        platform_message.MessageChain([platform_message.Plain(text=text)])
+    )
+
+    # LINE refuses a text above 5000 UTF-16 code units.
+    assert [len(message.text.encode('utf-16-le')) // 2 for message in messages] == sizes
+    assert ''.join(message.text for message in messages) == text
+
+
+@pytest.mark.asyncio
 async def test_outgoing_image_requires_a_public_url():
     chain = platform_message.MessageChain([platform_message.Image(base64='ZGly')])
     with pytest.raises(NotSupportedError):
