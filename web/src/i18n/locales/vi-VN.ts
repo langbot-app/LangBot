@@ -4325,6 +4325,10 @@ const viVN = {
     updateKnowledgeBaseFailed: 'Cập nhật cơ sở tri thức thất bại: ',
     editor: {
       insertImage: 'Chèn hình ảnh',
+      convertAndEdit: 'Chuyển sang Markdown và chỉnh sửa',
+      pasteImageHint: 'Chèn hình ảnh hoặc dán ảnh chụp màn hình',
+      pasteImageUnavailable:
+        'Bảng tạm không có dữ liệu hình ảnh. Hãy sao chép riêng hình ảnh hoặc dán ảnh chụp màn hình.',
       imageTotalLimit:
         'Mỗi phiên bản hỗ trợ tối đa 32 ảnh với tổng dung lượng không quá 40 MiB.',
       justEdited: 'Vừa chỉnh sửa',

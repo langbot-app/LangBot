@@ -4426,6 +4426,10 @@ const ptBR = {
     updateKnowledgeBaseFailed: 'Falha ao atualizar a base de conhecimento: ',
     editor: {
       insertImage: 'Inserir imagem',
+      convertAndEdit: 'Converter em Markdown e editar',
+      pasteImageHint: 'Insira uma imagem ou cole uma captura de tela',
+      pasteImageUnavailable:
+        'A área de transferência não contém dados de imagem. Copie apenas a imagem ou cole uma captura de tela.',
       imageTotalLimit:
         'Cada versão pode conter até 32 imagens totalizando no máximo 40 MiB.',
       justEdited: 'Editado agora',

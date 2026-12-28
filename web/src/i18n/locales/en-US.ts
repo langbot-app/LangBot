@@ -4343,6 +4343,10 @@ const enUS = {
     updateKnowledgeBaseFailed: 'Knowledge base update failed: ',
     editor: {
       insertImage: 'Insert image',
+      convertAndEdit: 'Convert to Markdown and edit',
+      pasteImageHint: 'Insert image or paste a screenshot',
+      pasteImageUnavailable:
+        'Clipboard has no image file. Copy the image itself or paste a screenshot.',
       imageTotalLimit:
         'Each version can contain up to 32 images totalling at most 40 MiB.',
       justEdited: 'Just edited',

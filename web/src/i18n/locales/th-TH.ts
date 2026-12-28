@@ -4253,6 +4253,10 @@ const thTH = {
     updateKnowledgeBaseFailed: 'อัปเดตฐานความรู้ล้มเหลว: ',
     editor: {
       insertImage: 'แทรกรูปภาพ',
+      convertAndEdit: 'แปลงเป็น Markdown และแก้ไข',
+      pasteImageHint: 'แทรกรูปภาพหรือวางภาพหน้าจอ',
+      pasteImageUnavailable:
+        'ไม่มีข้อมูลรูปภาพในคลิปบอร์ด โปรดคัดลอกเฉพาะรูปภาพหรือวางภาพหน้าจอ',
       imageTotalLimit:
         'แต่ละเวอร์ชันรองรับรูปภาพสูงสุด 32 รูป รวมไม่เกิน 40 MiB',
       justEdited: 'เพิ่งแก้ไข',

@@ -9,7 +9,7 @@ import {
 } from 'react';
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react';
 import { BubbleMenu } from '@tiptap/react/menus';
-import type { ChainedCommands, Editor } from '@tiptap/core';
+import type { ChainedCommands, Editor, JSONContent } from '@tiptap/core';
 import { Markdown } from '@tiptap/markdown';
 import { StarterKit } from '@tiptap/starter-kit';
 import { TableKit } from '@tiptap/extension-table';
@@ -36,6 +36,7 @@ export type MarkdownEditorHandle = {
   insertImages: (
     images: InsertedImage[],
     point?: { left: number; top: number },
+    text?: string,
   ) => void;
 };
 
@@ -331,6 +332,8 @@ export default function MarkdownEditor({
     editorProps: {
       attributes: {
         role: 'textbox',
+        // Retain keyboard focus when image uploads temporarily disable editing.
+        tabindex: '0',
         'aria-multiline': 'true',
         'aria-label': label,
         class: 'markdown-body min-h-56 flex-1 outline-none',
@@ -351,11 +354,11 @@ export default function MarkdownEditor({
   }
   useImperativeHandle(ref, () => ({
     focus,
-    insertImages(images, point) {
+    insertImages(images, point, text = '') {
       if (source && textarea.current) {
         const field = textarea.current;
         field.setRangeText(
-          images.map(imageMarkdown).join('\n\n'),
+          text + images.map(imageMarkdown).join('\n\n'),
           field.selectionStart,
           field.selectionEnd,
           'end',
@@ -365,7 +368,12 @@ export default function MarkdownEditor({
       } else if (editor && !editor.isDestroyed) {
         const { from, to } = editor.state.selection;
         const target = point ? editor.view.posAtCoords(point)?.pos : undefined;
-        const nodes = images.map((attrs) => ({ type: 'image', attrs }));
+        const nodes: JSONContent[] = [];
+        text.split(/\r\n?|\n/).forEach((line, index) => {
+          if (index) nodes.push({ type: 'hardBreak' });
+          if (line) nodes.push({ type: 'text', text: line });
+        });
+        nodes.push(...images.map((attrs) => ({ type: 'image', attrs })));
         editor
           .chain()
           .insertContentAt(target ?? { from, to }, nodes)

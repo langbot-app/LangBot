@@ -4088,6 +4088,9 @@ const zhHans = {
     updateKnowledgeBaseFailed: '知识库更新失败：',
     editor: {
       insertImage: '插入图片',
+      convertAndEdit: '转为 Markdown 并编辑',
+      pasteImageHint: '插入图片，也可以直接粘贴截图',
+      pasteImageUnavailable: '剪贴板里没有图片数据。请单独复制图片或粘贴截图。',
       imageTotalLimit: '每个版本最多 32 张图片，合计不超过 40 MiB。',
       justEdited: '刚刚编辑',
       discard: '放弃更改',

@@ -4317,6 +4317,10 @@ const koKR = {
     updateKnowledgeBaseFailed: '지식 베이스 업데이트 실패: ',
     editor: {
       insertImage: '이미지 삽입',
+      convertAndEdit: 'Markdown으로 변환 후 편집',
+      pasteImageHint: '이미지 삽입 또는 스크린샷 붙여넣기',
+      pasteImageUnavailable:
+        '클립보드에 이미지 데이터가 없습니다. 이미지만 따로 복사하거나 스크린샷을 붙여넣으세요.',
       imageTotalLimit:
         '버전당 이미지는 최대 32개, 총 40 MiB까지 포함할 수 있습니다.',
       justEdited: '방금 편집함',

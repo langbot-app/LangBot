@@ -4416,6 +4416,10 @@ const esES = {
     updateKnowledgeBaseFailed: 'Error al actualizar la base de conocimiento: ',
     editor: {
       insertImage: 'Insertar imagen',
+      convertAndEdit: 'Convertir a Markdown y editar',
+      pasteImageHint: 'Inserta una imagen o pega una captura de pantalla',
+      pasteImageUnavailable:
+        'El portapapeles no contiene datos de imagen. Copia solo la imagen o pega una captura de pantalla.',
       imageTotalLimit:
         'Cada versión admite hasta 32 imágenes y un máximo de 40 MiB en total.',
       justEdited: 'Editado hace un momento',

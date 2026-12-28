@@ -4361,6 +4361,10 @@ const jaJP = {
     updateKnowledgeBaseFailed: '知識ベースの更新に失敗しました：',
     editor: {
       insertImage: '画像を挿入',
+      convertAndEdit: 'Markdown に変換して編集',
+      pasteImageHint: '画像を挿入するか、スクリーンショットを貼り付けます',
+      pasteImageUnavailable:
+        'クリップボードに画像データがありません。画像だけをコピーするか、スクリーンショットを貼り付けてください。',
       imageTotalLimit: '各バージョンにつき画像は 32 枚、合計 40 MiB までです。',
       justEdited: 'たった今編集',
       discard: '変更を破棄',
