@@ -20,7 +20,7 @@ from langbot.pkg.api.http.controller.groups.plugins import (
 from langbot.pkg.api.http.controller.groups.skills import SkillsRouterGroup
 from langbot.pkg.api.http.controller.groups.survey import SurveyRouterGroup
 from langbot.pkg.api.http.controller import group as group_module
-from langbot.pkg.provider.modelmgr.requesters.litellmchat import LiteLLMRequester
+from langbot.pkg.provider.modelmgr.requesters.litellmchat import LiteLLMRequester, _StreamToolCalls
 
 
 CONTEXT = RequestContext(
@@ -69,18 +69,22 @@ def test_i18n_normalizes_aliases_and_preserves_scope_and_literal_custom_braces()
 
 def test_litellm_stream_tool_calls_synthesize_ids_only_for_named_calls():
     requester = LiteLLMRequester(Mock(), {})
-    state = {}
-    assert requester._normalize_stream_tool_calls(
-        [{'index': 0, 'function': {'name': 'lookup', 'arguments': '{"q":"fixture"}'}}], state
-    ) == [
+    state = _StreamToolCalls()
+    assert (
+        requester._normalize_stream_tool_calls(
+            [{'index': 0, 'function': {'name': 'lookup', 'arguments': '{"q":"fixture"}'}}], state
+        )
+        is None
+    )
+    assert requester._normalize_stream_tool_calls([{'index': 1, 'function': {'arguments': '{}'}}], state) is None
+    assert requester._normalize_stream_tool_calls(None, state, final=True) == [
         {
             'id': 'call_0',
             'type': 'function',
             'function': {'name': 'lookup', 'arguments': '{"q":"fixture"}'},
         }
     ]
-    assert requester._normalize_stream_tool_calls([{'index': 1, 'function': {'arguments': '{}'}}], state) is None
-    assert state[0]['id'] == 'call_0'
+    assert state.by_index[0].id == 'call_0'
 
 
 def test_controller_identity_helpers_keep_principal_and_proxy_boundaries():

@@ -570,6 +570,112 @@ class TestInvokeLLMStreamUsage:
         assert tool_chunks[1].tool_calls[0].function.arguments == '{"text":'
         assert tool_chunks[2].tool_calls[0].function.arguments == '"plugin-tool-ok"}'
 
+    async def _stream_tools(self, *chunks):
+        app = Mock()
+        app.tool_mgr.generate_tools_for_openai = AsyncMock(return_value=None)
+        requester = litellmchat.LiteLLMRequester(ap=app, config={})
+
+        async def provider():
+            for chunk in chunks:
+                yield chunk
+
+        with patch.object(litellmchat, 'acompletion', new=AsyncMock(return_value=provider())):
+            return [
+                chunk async for chunk in requester.invoke_llm_stream(query=None, model=MockRuntimeModel(), messages=[])
+            ]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize('late_name', [None, 'echo'], ids=['name-on-first-delta-only', 'repeated-name'])
+    @pytest.mark.parametrize('first, last', [('{"text":"北', '京"}'), ('', '{"text":"北京"}')])
+    async def test_stream_adopts_late_tool_id(self, first, last, late_name):
+        chunks = await self._stream_tools(
+            self._make_chunk(
+                content='checking',
+                tool_calls=[
+                    {
+                        'index': 0,
+                        'function': {'name': 'echo', 'arguments': first},
+                        'provider_specific_fields': {'thought_signature': 'sig'},
+                    }
+                ],
+            ),
+            self._make_chunk(
+                tool_calls=[
+                    {
+                        'index': 0,
+                        'id': 'provider-id',
+                        'function': {'name': late_name, 'arguments': last},
+                        'provider_specific_fields': {'extra': 'value'},
+                    }
+                ]
+            ),
+            self._make_chunk(finish_reason='tool_calls'),
+        )
+
+        assert chunks[0].content == 'checking'
+        assert not chunks[0].tool_calls
+        (call,) = chunks[1].tool_calls
+        assert call.id == 'provider-id'
+        assert call.function.name == 'echo'
+        assert call.function.arguments == '{"text":"北京"}'
+        assert call.provider_specific_fields == {'thought_signature': 'sig', 'extra': 'value'}
+        assert chunks[-1].is_final and not chunks[-1].tool_calls
+
+    @pytest.mark.asyncio
+    async def test_stream_interleaved_tools_keep_order_and_distinct_ids(self):
+        chunks = await self._stream_tools(
+            self._make_chunk(tool_calls=[{'index': 0, 'function': {'name': 'one', 'arguments': '{"a":'}}]),
+            self._make_chunk(tool_calls=[{'index': 1, 'id': 'call_0', 'function': {'name': 'two', 'arguments': '{}'}}]),
+            self._make_chunk(tool_calls=[{'index': 0, 'function': {'arguments': '1}'}}], finish_reason='length'),
+        )
+
+        calls = [call for chunk in chunks for call in chunk.tool_calls or []]
+        assert [(call.function.name, call.function.arguments) for call in calls] == [('one', '{"a":1}'), ('two', '{}')]
+        assert calls[0].id and calls[0].id != calls[1].id
+        assert calls[1].id == 'call_0'
+        assert chunks[-1].is_final and chunks[-1].provider_specific_fields['finish_reason'] == 'length'
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize('name', ['one', 'two'])
+    async def test_stream_distinct_tools_reusing_index(self, name):
+        chunks = await self._stream_tools(
+            self._make_chunk(tool_calls=[{'index': 0, 'function': {'name': name, 'arguments': '{}'}}]),
+            self._make_chunk(tool_calls=[{'index': 0, 'id': 'call_2', 'function': {'name': 'two', 'arguments': ''}}]),
+            self._make_chunk(tool_calls=[{'index': 0, 'function': {'arguments': '{"x":'}}]),
+            self._make_chunk(tool_calls=[{'index': 0, 'id': 'third', 'function': {'name': 'two', 'arguments': '{}'}}]),
+            self._make_chunk(tool_calls=[{'index': 0, 'id': 'call_2', 'function': {'arguments': '1}'}}]),
+            self._make_chunk(finish_reason='tool_calls'),
+        )
+
+        calls = [call for chunk in chunks for call in chunk.tool_calls or []]
+        assert [(call.id, call.function.name, call.function.arguments) for call in calls] == [
+            ('call_0', name, '{}'),
+            ('call_2', 'two', '{"x":1}'),
+            ('third', 'two', '{}'),
+        ]
+
+    @pytest.mark.asyncio
+    async def test_stream_late_id_after_complete_arguments_is_not_an_empty_call(self):
+        chunks = await self._stream_tools(
+            self._make_chunk(tool_calls=[{'index': 0, 'function': {'name': 'echo', 'arguments': '{"x":1}'}}]),
+            self._make_chunk(
+                tool_calls=[{'index': 0, 'id': 'last', 'function': {'name': 'echo', 'arguments': ''}}],
+                finish_reason='tool_calls',
+            ),
+        )
+        (chunk,) = chunks
+        (call,) = chunk.tool_calls
+        assert chunk.is_final and call.id == 'last' and call.function.arguments == '{"x":1}'
+
+    @pytest.mark.asyncio
+    async def test_stream_idless_tool_at_eof_does_not_imply_success(self):
+        chunks = await self._stream_tools(
+            self._make_chunk(tool_calls=[{'index': 0, 'function': {'name': 'one', 'arguments': '{}'}}]),
+        )
+        (chunk,) = chunks
+        assert chunk.tool_calls[0].id == 'call_0'
+        assert not chunk.is_final
+
     @pytest.mark.asyncio
     async def test_stream_tool_call_without_id_is_not_dropped(self):
         """Regression for #2261.

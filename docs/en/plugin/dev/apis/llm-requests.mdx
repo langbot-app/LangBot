@@ -120,6 +120,8 @@ Supported names: `x-session-id`, `x-litellm-session-id`, `x-langbot-conversation
 
 ## Stream cancellation and compatibility
 
+When collecting streamed tool calls from Core’s LiteLLM requester, group argument fragments by tool call ID. If the provider sends the ID late, the first fragment you receive can contain several argument fragments combined. Calls that never receive an ID get a generated one at the end of the stream.
+
 Use `aclosing` when leaving a stream early. Allow task cancellation exceptions to propagate:
 
 ```python

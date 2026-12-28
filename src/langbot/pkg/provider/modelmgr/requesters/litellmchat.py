@@ -11,7 +11,8 @@ import json
 import os
 import re
 import secrets
-from collections import OrderedDict
+from collections import OrderedDict, deque
+from dataclasses import dataclass, field
 from contextlib import asynccontextmanager
 from openai import AsyncOpenAI
 from ..http_pool import RequesterHTTPPool
@@ -35,6 +36,86 @@ from ....utils import httpclient, image
 import langbot_plugin.api.entities.builtin.resource.tool as resource_tool
 import langbot_plugin.api.entities.builtin.pipeline.query as pipeline_query
 import langbot_plugin.api.entities.builtin.provider.message as provider_message
+
+
+@dataclass
+class _StreamToolCall:
+    index: int
+    id: str = ''
+    name: str = ''
+    type: str = 'function'
+    arguments: list[str] = field(default_factory=list)
+    fields: dict[str, typing.Any] = field(default_factory=dict)
+    possible_continuation: _StreamToolCall | None = None
+
+    def has_complete_arguments(self) -> bool:
+        # A repeated name can start another call at the same position. An
+        # empty or partial argument fragment can still belong to a late ID.
+        try:
+            return isinstance(json.loads(''.join(self.arguments)), dict)
+        except json.JSONDecodeError:
+            return False
+
+
+class _StreamToolCalls:
+    """Track provider indices until each named call has a stable wire ID."""
+
+    def __init__(self):
+        self.by_index: dict[int, _StreamToolCall] = {}
+        self.by_id: dict[str, _StreamToolCall] = {}
+        self.pending: deque[_StreamToolCall] = deque()
+
+    def resolve(self, index: int, call_id: str, name: str) -> _StreamToolCall:
+        call = self.by_index.get(index)
+        if call_id in self.by_id:
+            call = self.by_id[call_id]
+        elif call is None or (call_id and call.id) or (name and call.name and name != call.name):
+            call = _StreamToolCall(index)
+        elif name and call_id and call.has_complete_arguments():
+            # A new start frame for the same function can precede its arguments.
+            # If none follow, this frame only supplied the missing ID.
+            call.possible_continuation = _StreamToolCall(index)
+            call = call.possible_continuation
+        self.by_index[index] = call
+        if call_id:
+            call.id = call_id
+            self.by_id[call_id] = call
+        if name:
+            call.name = name
+        return call
+
+    def drain(self, final: bool) -> list[dict] | None:
+        # MessageChunk drops the index. Publishing a provisional ID would split
+        # one call in ID-keyed consumers. Keep later calls in source order too.
+        normalized = []
+        while self.pending:
+            call = self.pending[0]
+            if not call.id and not final:
+                break
+            self.pending.popleft()
+            if not call.arguments:
+                continue
+            continuation = call.possible_continuation
+            if continuation and not ''.join(continuation.arguments).strip():
+                call.id = continuation.id
+                call.fields.update(continuation.fields)
+                continuation.arguments.clear()
+            if not call.id:
+                # Ollama can omit IDs entirely. Avoid collisions with provider IDs.
+                call.id = f'call_{call.index}'
+                while call.id in self.by_id:
+                    call.id += '_'
+                self.by_id[call.id] = call
+            value = {
+                'id': call.id,
+                'type': call.type,
+                'function': {'name': call.name, 'arguments': ''.join(call.arguments)},
+            }
+            if call.fields:
+                value['provider_specific_fields'] = call.fields.copy()
+            normalized.append(value)
+            call.arguments.clear()
+        return normalized or None
 
 
 class _EmbeddingRetryClient:
@@ -1241,91 +1322,40 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
     def _normalize_stream_tool_calls(
         self,
         raw_tool_calls: typing.Any,
-        tool_call_state: dict[int, dict[str, typing.Any]],
+        calls: _StreamToolCalls,
+        *,
+        final: bool = False,
     ) -> list[dict] | None:
         """Fill OpenAI-style streaming tool-call deltas so MessageChunk can validate them.
 
         Also preserves provider_specific_fields (e.g., Gemini thought_signature) for
         round-tripping to the next request.
         """
-        if not raw_tool_calls:
+        if not raw_tool_calls and not final:
             return None
 
-        normalized = []
-        for fallback_index, raw_tool_call in enumerate(raw_tool_calls):
+        for fallback_index, raw_tool_call in enumerate(raw_tool_calls or []):
             tool_call = self._as_dict(raw_tool_call)
             index = tool_call.get('index')
             if not isinstance(index, int):
                 index = fallback_index
 
-            state = tool_call_state.setdefault(
-                index,
-                {
-                    'id': '',
-                    'type': 'function',
-                    'name': '',
-                    'provider_specific_fields': None,
-                },
-            )
-            if tool_call.get('id'):
-                state['id'] = tool_call['id']
-            if tool_call.get('type'):
-                state['type'] = tool_call['type']
-
-            # Preserve provider_specific_fields from the raw tool call
-            if 'provider_specific_fields' in tool_call:
-                state['provider_specific_fields'] = tool_call['provider_specific_fields']
-
             function = self._as_dict(tool_call.get('function'))
-            if function.get('name'):
-                state['name'] = function['name']
+            call = calls.resolve(index, tool_call.get('id') or '', function.get('name') or '')
+            if tool_call.get('type'):
+                call.type = tool_call['type']
+            # Function-level fields take precedence, including on buffered deltas.
+            call.fields.update(tool_call.get('provider_specific_fields') or {})
+            call.fields.update(function.get('provider_specific_fields') or {})
 
-            # Also check function-level provider_specific_fields
-            if 'provider_specific_fields' in function:
-                # Merge function-level into tool-level, function-level takes precedence
-                func_psf = function['provider_specific_fields']
-                if state['provider_specific_fields']:
-                    merged = {**state['provider_specific_fields'], **func_psf}
-                    state['provider_specific_fields'] = merged
-                else:
-                    state['provider_specific_fields'] = func_psf
-
-            arguments = function.get('arguments')
-            if arguments is None:
-                arguments = ''
-            elif not isinstance(arguments, str):
-                arguments = str(arguments)
-
-            # Some OpenAI-compatible providers (notably Ollama's
-            # /v1/chat/completions) stream a tool-call delta with an `index` and
-            # a `function` payload but never emit an OpenAI-style `id`. Without
-            # an id the call used to be dropped here, so the whole tool call
-            # silently vanished: a tool-only turn then yielded no content and no
-            # tool call, the stream "completed" with 0 chars, and the chat
-            # appeared stuck. Synthesize a stable per-index id so named-but-idless
-            # tool calls survive. Providers that do send ids keep theirs.
-            if not state['id'] and state['name']:
-                state['id'] = f'call_{index}'
-
-            if not state['id'] or not state['name']:
+            if not call.name:
                 continue
+            if not call.arguments:
+                calls.pending.append(call)
+            arguments = function.get('arguments')
+            call.arguments.append('' if arguments is None else str(arguments))
 
-            tool_call_dict: dict[str, typing.Any] = {
-                'id': state['id'],
-                'type': state['type'] or 'function',
-                'function': {
-                    'name': state['name'],
-                    'arguments': arguments,
-                },
-            }
-
-            # Include provider_specific_fields if present
-            if state['provider_specific_fields']:
-                tool_call_dict['provider_specific_fields'] = state['provider_specific_fields']
-
-            normalized.append(tool_call_dict)
-
-        return normalized or None
+        return calls.drain(final)
 
     def _build_common_args(self, args: dict, include_retry_params: bool = True) -> dict:
         """Apply common requester config to args dict."""
@@ -1963,7 +1993,7 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
 
         chunk_idx = 0
         role = 'assistant'
-        tool_call_state: dict[int, dict[str, typing.Any]] = {}
+        tool_call_state = _StreamToolCalls()
         think_state = _ThinkStripState() if remove_think else None
         reasoning_started = False
         reasoning_closed = False
@@ -1974,6 +2004,11 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
 
         async def _finish():
             """Emit the chunks that close a stream, in the order callers expect."""
+            # EOF without a finish reason must not turn a partial batch into a success.
+            pending = tool_call_state.drain(final=True)
+            if pending:
+                yield provider_message.MessageChunk(role=role, tool_calls=pending)
+
             if raw_content_parts:
                 yield provider_message.MessageChunk(
                     role=role,
@@ -2099,7 +2134,9 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                     if think_state is not None and delta_content:
                         delta_content = think_state.feed(delta_content)
 
-                    tool_calls = self._normalize_stream_tool_calls(delta.get('tool_calls'), tool_call_state)
+                    tool_calls = self._normalize_stream_tool_calls(
+                        delta.get('tool_calls'), tool_call_state, final=bool(finish_reason)
+                    )
 
                     if not delta_content and not tool_calls and not provider_fields and not finish_reason:
                         chunk_idx += 1
