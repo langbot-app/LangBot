@@ -504,6 +504,10 @@ class BoxService:
 
         async def execute_once():
             nonlocal artifact_cache_miss, artifact_prepare_ms
+            if binding.use_planned_files and not isinstance(file_request, Batch):
+                from .runner import RunnerBoxService
+
+                await RunnerBoxService(self).prepare_paths(query, spec, file_request, action_context)
             try:
                 with perf.span('box.client', run_id=binding.run_id):
                     return await dispatch()

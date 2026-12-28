@@ -140,6 +140,7 @@ class AgentRunAssembler:
             self.ctx,
             budget=primary.budget,
             workspace_manager=workspace_manager,
+            attachment_references=box.references if box else None,
         )
         initial_frame = await source.load_frame()
 

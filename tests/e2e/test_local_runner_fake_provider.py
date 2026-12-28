@@ -922,6 +922,7 @@ def test_local_runner_combines_rag_compaction_and_multi_turn_tool_loop(local_age
     'scenario',
     [
         'read_only',
+        'unrelated_exec',
         'normal',
         'repair',
         'streaming',
@@ -944,7 +945,6 @@ def test_local_runner_owns_box_reuse_and_explicit_files(
     from unittest.mock import AsyncMock
 
     repair_export = scenario in {'repair', 'streaming', 'tool_limit', 'cancelled'}
-    request_paths = scenario in {'normal', 'streaming'}
     from langbot_plugin.api.entities.builtin.runner.input import InputAttachment
     from langbot.pkg.box.binding import binding_for
     from langbot.pkg.box.runner import RunnerBoxService
@@ -973,23 +973,27 @@ def test_local_runner_owns_box_reuse_and_explicit_files(
             self.queries.append(query)
             binding = binding_for(query)
             self.bindings.append((binding.session_id, binding.run_id))
-            source = next(iter(binding.imported.values()))['path']
+            if scenario == 'unrelated_exec':
+                result = await self.box.execute_tool({'command': 'printf unrelated'}, query)
+                assert result['ok'] and result['stdout'] == 'unrelated'
+                assert not binding.imported and not binding.import_scopes
+                return result
+            source = run_context(query).file_plan.inputs['att-1']
             outbox = f'/workspace/outbox/{binding.io_scope}'
             self.outboxes.append(outbox)
             self.calls_by_run[binding.run_id] = self.calls_by_run.get(binding.run_id, 0) + 1
-            if request_paths and self.calls_by_run[binding.run_id] == 1:
+            if self.calls_by_run[binding.run_id] == 1:
+                assert not binding.imported
                 assert parameters['query'] == source
             # Shell arguments are Host-issued paths, never model input.
             import shlex
 
-            directory_mode = '-m 700 ' if len(self.calls_by_run) == 2 else ''
             extra = f' && printf KEEP > {shlex.quote(outbox + "/keep.txt")}'
             if repair_export and self.calls_by_run[binding.run_id] == 1:
                 extra += f' && printf 1234567890123456789012345 > {shlex.quote(outbox + "/answer.txt")}'
             result = await self.box.execute_tool(
                 {
                     'command': (
-                        f'mkdir {directory_mode}-p {shlex.quote(outbox)} && '
                         f'cp {shlex.quote(source)} {shlex.quote(outbox + "/answer.txt")} && '
                         f"stat -c '%u %a' {shlex.quote(outbox)} {shlex.quote(outbox + '/answer.txt')}" + extra
                     )
@@ -997,6 +1001,8 @@ def test_local_runner_owns_box_reuse_and_explicit_files(
                 query,
             )
             assert result['ok'], result
+            assert set(binding.imported) == {'att-1'}
+            assert binding.imported['att-1']['path'] == source
             ownership = result['stdout'].strip().splitlines()
             assert ownership[-1] == '0 600', ownership
             if len(self.calls_by_run) == 2:
@@ -1047,23 +1053,27 @@ def test_local_runner_owns_box_reuse_and_explicit_files(
         manager = ToolManager(box)
         ap.tool_mgr = manager
         fake = await inject_llm_model(ap)
-        if scenario == 'read_only':
+        if scenario in {'read_only', 'unrelated_exec'}:
             event = make_event(event_id='read-only', conversation_id='read-only', text='Read this attachment.')
             event.input.attachments = [
                 InputAttachment(type='file', name='input.txt', content=base64.b64encode(b'body-marker').decode())
             ]
             reader = scripted_tool_call('langbot_read_input_attachment', call_id='read')
             reader.tool_calls[0].function.arguments = json.dumps({'ref': 'att-1'})
-            fake.queue_llm_responses(reader, 'Read complete.')
-            binding = make_binding(allowed_tool_names=['exec'], runner_config={'box-enabled': True})
+            fake.queue_llm_responses(reader if scenario == 'read_only' else scripted_tool_call('exec'), 'Done.')
+            binding = make_binding(
+                allowed_tool_names=['exec'], runner_config={'box-enabled': True, 'box-session-id-template': '{run_id}'}
+            )
             await run_turn(ap, event, binding)
             first, second = model_input_texts(fake)
             assert 'body-marker' not in ''.join(first)
-            assert 'body-marker' in second[-1]
-            assert 'prepare_box_attachments' in str(fake._last_funcs)
+            assert ('body-marker' if scenario == 'read_only' else 'unrelated') in second[-1]
+            assert 'prepare_box_attachments' not in str(fake._last_funcs)
+            assert 'exec' in str(fake._last_funcs)
             context = await ap.plugin_connector._current_execution_context()
             status = await RunnerBoxService(box).status(context)
-            assert status['used'] == 0 and status['remaining'] == 1, status
+            used = int(scenario == 'unrelated_exec')
+            assert status['used'] == used and status['remaining'] == 1 - used, status
             return
         if scenario == 'streaming':
             from langbot_plugin.api.entities.builtin.provider.message import MessageChunk
@@ -1132,24 +1142,17 @@ def test_local_runner_owns_box_reuse_and_explicit_files(
                         ],
                     )
 
-                if request_paths:
+                def copy_input(messages, **kwargs):
+                    # The first model turn has Host paths, without a setup call or attachment bytes.
+                    text = message_text(messages[-1])
+                    start = text.index('{"type": "langbot_input_attachments"')
+                    plan, _ = json.JSONDecoder().raw_decode(text[start:])
+                    paths = {item['ref']: item['sandbox_path'] for item in plan['attachments']}
+                    assert paths['att-1'] != paths['att-2']
+                    assert plan['outbox'].startswith('/workspace/outbox/')
+                    return scripted_tool_call('exec', query=paths['att-1'])
 
-                    def prepare_inputs(messages, **kwargs):
-                        assert '/workspace/inbox/' not in message_text(messages[-1])
-                        call = scripted_tool_call('prepare_box_attachments', call_id='prepare')
-                        call.tool_calls[0].function.arguments = '{}'
-                        return call
-
-                    def copy_input(messages, **kwargs):
-                        # The model must learn the path through its own tool result, before the first command.
-                        assert messages[-1].tool_call_id == 'prepare'
-                        files = json.loads(message_text(messages[-1]))['file_refs']
-                        (source,) = [item['path'] for item in files if item['ref'] == 'att-1']
-                        return scripted_tool_call('exec', query=source)
-
-                    fake.queue_llm_responses(prepare_inputs, copy_input)
-                else:
-                    fake.queue_llm_responses(scripted_tool_call('exec'))
+                fake.queue_llm_responses(copy_input)
                 if scenario == 'no_export':
                     fake.queue_llm_responses('Created the file without exporting it.')
                 else:
@@ -1170,7 +1173,8 @@ def test_local_runner_owns_box_reuse_and_explicit_files(
                 event.input.attachments = [
                     InputAttachment(
                         type='file', name='input.txt', content=base64.b64encode(f'run-{index}'.encode()).decode()
-                    )
+                    ),
+                    InputAttachment(type='file', name='input.txt', content=base64.b64encode(b'unrelated').decode()),
                 ]
                 binding = make_binding(
                     binding_id=f'box-binding-{index}',

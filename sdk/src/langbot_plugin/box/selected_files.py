@@ -42,6 +42,20 @@ _OPEN_PARENT = textwrap.dedent("""\
     """)
 
 
+def ensure_outbox_script(scope: str) -> str:
+    # Reuse the export walk. Open and verify even the last directory with
+    # O_NOFOLLOW. Never chmod or replace a pre-existing directory.
+    target = f"/workspace/outbox/{scope}/unused"
+    return (
+        'import os\nif os.name == "nt":\n'
+        "    from langbot_plugin.box.windows_file_io import _path\n"
+        f"    _path(os.environ['LANGBOT_BOX_WORKSPACE'], {'outbox/' + scope + '/unused'!r}, parents=True, missing=True)\n"
+        "    print('[]')\n    raise SystemExit(0)\n"
+        + _OPEN_PARENT
+        + f"fd, _ = open_parent({target!r}, create=True)\nos.close(fd)\nprint('[]')\n"
+    )
+
+
 _SNAPSHOT_ONLY = textwrap.dedent("""\
     import re
     def snapshot_parent(root, create=False):

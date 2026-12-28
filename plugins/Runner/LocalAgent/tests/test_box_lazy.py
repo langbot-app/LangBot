@@ -20,6 +20,77 @@ def api():
     )
 
 
+def test_long_file_plans_never_truncate_a_path_or_corrupt_the_message():
+    from pkg.messages import MAX_ATTACHMENT_REFERENCE_CHARS, render_attachment_references
+
+    items = [InputAttachment(ref=f"att-{i}", name="x" * 230) for i in range(20)]
+    paths = {item.ref: f"/workspace/inbox/{item.ref}/{item.name}" for item in items}
+    text = render_attachment_references(items, SimpleNamespace(outbox="/workspace/outbox/r", inputs=paths))
+    plan = json.loads(text)
+    assert len(text) <= MAX_ATTACHMENT_REFERENCE_CHARS
+    assert plan["truncated"] and len(plan["attachments"]) + plan["omitted_count"] == len(items)
+    assert all(item["sandbox_path"] == paths[item["ref"]] for item in plan["attachments"])
+
+
+@pytest.mark.asyncio
+async def test_paged_references_cover_every_input_without_opening_a_box():
+    from pkg.agent_core import LangBotToolExecutor, ToolCallRequest
+    from pkg.messages import MAX_ATTACHMENT_REFERENCE_CHARS
+
+    ctx = context()
+    items = ctx.input.attachments = [InputAttachment(ref=f"att-{i}", name="x" * 230) for i in range(45)]
+    # The display limit must not merge opaque refs or strand a page on escaped metadata.
+    items[19].ref = "r" * 512 + "a"
+    items[20] = InputAttachment(ref="r" * 512 + "b", name="\x01" * 512, mime_type="\x02" * 512, id="\x03" * 512)
+    paths = {item.ref: f"/workspace/inbox/{index}/{'x' * 230}" for index, item in enumerate(items)}
+    plan = SimpleNamespace(outbox="/workspace/outbox/r", inputs=paths, open=AsyncMock())
+    ctx.planned_box_files = lambda: plan
+    box = LocalAgentBox(ctx, api())
+    executor = LangBotToolExecutor(box, set(), max_result_chars=512)
+    box.install_tool([], executor)
+    assert executor.allowed_tools == {"list_input_attachments", "export_box_files"}
+    page = json.loads(box.references)
+    seen = {}
+    while True:
+        assert page["attachments"]
+        seen.update({item["ref"]: item["sandbox_path"] for item in page["attachments"]})
+        if "next_offset" not in page:
+            break
+        assert page["next_offset"] == len(seen)
+        request = ToolCallRequest.from_raw(
+            {
+                "id": str(len(seen)),
+                "function": {
+                    "name": "list_input_attachments",
+                    "arguments": json.dumps({"next_offset": page["next_offset"]}),
+                },
+            }
+        )
+        outcome = await executor.execute(executor.prepare(request))
+        assert len(outcome.message.content) <= MAX_ATTACHMENT_REFERENCE_CHARS
+        page = json.loads(outcome.message.content)
+        assert outcome.event_result["count"] == len(page["attachments"]) > 0
+    assert seen == paths
+    with pytest.raises(ValueError, match="offset"):
+        await box.list_input_attachments(-1)
+    plan.open.assert_not_awaited()
+    ctx.import_box_attachments.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_first_generated_output_has_a_destination_without_opening_a_box():
+    ctx = context()
+    plan = SimpleNamespace(inputs={}, outbox="/workspace/outbox/run-1", open=AsyncMock())
+    ctx.planned_box_files = lambda: plan
+    box = LocalAgentBox(ctx, api())
+    tools = []
+    box.install_tool(tools, SimpleNamespace(allowed_tools=set(), local_tools={}))
+    assert [tool.name for tool in tools] == ["export_box_files"]
+    assert plan.outbox in tools[0].description
+    plan.open.assert_not_awaited()
+    ctx.open_box.assert_not_awaited()
+
+
 @pytest.mark.asyncio
 async def test_sandbox_tool_payload_cannot_override_trusted_policy():
     ctx = context()

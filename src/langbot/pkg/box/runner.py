@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import hashlib
+import re
 
-from langbot_plugin.api.entities.builtin.runner.box import BoxAcquireRequest
+from langbot_plugin.api.entities.builtin.runner import box as runner_box
+from langbot_plugin.box import client as box_client
 from langbot_plugin.box.errors import BoxSessionNotFoundError, BoxValidationError
+from langbot_plugin.box.models import BoxExecutionStatus
 from .binding import BoxRunGuard, BoxScope, RunBoxBinding, SessionHandle, binding_for, run_context
+from .transfers import BoxTransferCoordinator
 from ..agent.runner.output_files import (
     OutputFile,
     outputs_for,
@@ -69,6 +73,20 @@ async def acquire_run_session(box, context, query, spec, backend, *, scope=None,
 class RunnerBoxService:
     def __init__(self, box):
         self.box = box
+
+    @staticmethod
+    def plan_files(query, run_id: str, refs: list[str]) -> dict | None:
+        """Publish destinations without allocating, reading or staging any data."""
+        if not hasattr(runner_box, 'RunBoxFiles') or not hasattr(box_client, 'EnsureOutbox'):
+            return None
+        state = run_context(query)
+        available = state.inputs.files(query)
+        paths = {}
+        for ref in refs:
+            if ref and (target := BoxTransferCoordinator.input_target(run_id, ref, available.get(ref))):
+                paths[ref] = target[1]
+        state.file_plan = runner_box.RunBoxFiles(run_id=run_id, outbox=f'/workspace/outbox/{run_id}', inputs=paths)
+        return state.file_plan.model_dump()
 
     @staticmethod
     def _shared_sandbox(context, query) -> SharedSandbox | None:
@@ -175,7 +193,7 @@ class RunnerBoxService:
         state = run_context(query)
         state.require_open()
         await self._pin_selection(context, query, state)
-        request = BoxAcquireRequest.model_validate(data)
+        request = runner_box.BoxAcquireRequest.model_validate(data)
         key = request.reuse_key
         agent_turn = state.agent_turn
         if shared is not None:
@@ -213,11 +231,17 @@ class RunnerBoxService:
         """Select once per run. Competing opens must not allocate a losing key."""
         state = run_context(query)
         state.require_open(run_id)
+        request = runner_box.BoxAcquireRequest.model_validate(data)
+        options = dict(request.options)
+        planned = options.pop('run_files', False)
+        if planned is not False:
+            if planned is not True or state.file_plan is None or state.file_plan.run_id != run_id:
+                raise BoxValidationError('No file plan for this Box run')
+            data = {**data, 'options': options}
         async with state.binding_lock:
             _require_current_run(query, state)
             state.require_open(run_id)
             if state.binding is not None:
-                request = BoxAcquireRequest.model_validate(data)
                 shared = self._shared_sandbox(context, query)
                 scope = BoxScope.for_run(context, query, shared)
                 key = scope.logical_id(request.reuse_key, managed=self.box.managed_admission_required)
@@ -225,17 +249,20 @@ class RunnerBoxService:
                     state.binding.scope != scope
                     or not state.binding.handle.matches_logical_id(key)
                     or (shared is not None and request.reuse_key != shared.scope)
-                    or any(state.binding.spec.get(k) != v or k != 'image' for k, v in request.options.items())
+                    or any(state.binding.spec.get(k) != v or k != 'image' for k, v in options.items())
                 ):
                     raise BoxValidationError('A run cannot change its Box after binding')
-                return await self._bind(
-                    context, query, run_id, state.binding.session_id, installation_uuid=installation_uuid
-                )
-            acquired = await self.acquire(context, data, query, installation_uuid=installation_uuid)
-            _require_current_run(query, state)
-            if acquired['id'] not in state.receipts:
-                raise BoxValidationError('Box acquisition has no matching receipt')
-            return await self._bind(context, query, run_id, acquired['id'], installation_uuid=installation_uuid)
+                box_id = state.binding.session_id
+            else:
+                acquired = await self.acquire(context, data, query, installation_uuid=installation_uuid)
+                _require_current_run(query, state)
+                box_id = acquired['id']
+                if box_id not in state.receipts:
+                    raise BoxValidationError('Box acquisition has no matching receipt')
+            result = await self._bind(context, query, run_id, box_id, installation_uuid=installation_uuid)
+            if planned:
+                state.binding.use_planned_files = True
+            return result
 
     async def bind(self, context, query, run_id, box_id, *, durable=None, installation_uuid=None):
         state = run_context(query)
@@ -343,6 +370,56 @@ class RunnerBoxService:
             'box_id': binding.session_id,
             'outbox': f'/workspace/outbox/{binding.io_scope}',
         }
+
+    async def prepare_paths(self, query, spec, request, action_context):
+        """Resolve only literal Host destinations. Never parse or rewrite a command."""
+        guard = BoxRunGuard(query)
+        binding = guard.binding
+        plan = guard.run.file_plan
+        if plan is None or plan.run_id != binding.run_id or plan.outbox != self.binding_info(binding)['outbox']:
+            raise BoxValidationError('The Box file plan has expired')
+        if binding.session_generation != spec.expected_session_generation:
+            raise BoxSessionNotFoundError('The Box generation changed before file preparation')
+
+        def referenced(path, *, directory=False):
+            if request is not None:
+                return request.path == path or (directory and request.path.startswith(path + '/'))
+            end = r'(?![\w.-])' if directory else r'(?![\w./-])'
+            literal = r'(?<![\w./-])' + re.escape(path) + end
+            return any(
+                path in text and re.search(literal, text) for text in (spec.cmd, spec.workdir, *spec.env.values())
+            )
+
+        refs = [ref for ref, path in plan.inputs.items() if referenced(path)]
+        if refs:
+            result = await self.import_attachments(query, refs)
+            guard.check_target()
+            if [(item['id'], item['path']) for item in result['items']] != [(key, plan.inputs[key]) for key in refs]:
+                raise BoxValidationError('The Box input receipt does not match the file plan')
+        if not referenced(plan.outbox, directory=True):
+            return
+        async with binding.recovery_lock:
+            guard.check_target()
+            if binding.outbox_generation == guard.handle.generation:
+                return
+            # The user's workdir may itself be the new directory. This fixed file
+            # operation carries no user command, environment or artifact mounts.
+            setup = spec.model_copy(update={'cmd': '', 'env': {}, 'workdir': '/workspace', 'artifact_mounts': []})
+            binding.needs_file_cleanup = True
+            result = await self.box.client.execute_file_operation(
+                setup, box_client.EnsureOutbox(io_scope=binding.io_scope), action_context=action_context
+            )
+            await self.box._validated_execution_context(guard.context)
+            guard.check_target()
+            if not result.ok:
+                # This operation runs before normal dispatch, so account for a confirmed
+                # retirement here before a subsequent input upload uses the old lease.
+                if result.status == BoxExecutionStatus.TIMED_OUT:
+                    binding.timed_out_reset = True
+                raise BoxValidationError(result.stderr or 'Could not prepare the run output directory')
+            if result.file_result != {'ok': True, 'op': 'ensure_outbox', 'files': []}:
+                raise BoxValidationError('Invalid Box output directory receipt')
+            binding.outbox_generation = guard.handle.generation
 
     async def restore_pending_inputs(self, query, binding: RunBoxBinding) -> None:
         """Under recovery_lock, restore only refs successfully imported into the retired Box."""

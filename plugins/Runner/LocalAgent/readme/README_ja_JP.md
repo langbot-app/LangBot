@@ -64,4 +64,4 @@
 
 ## Box
 
-`box-enabled` でサンドボックスを有効にします。`box-session-id-template` の既定値 `{launcher_type}_{launcher_id}` はチャット単位で再利用し、`{global}` はワークスペース内で共有します。`{sender_id}`、`{bot_id}`、`{run_id}` とリクエスト変数も使えます。Runner が Box を選択し、入力をインポートし、正常終了時に今回の outbox をエクスポートします。
+`box-enabled` でサンドボックスを有効にします。`box-session-id-template` の既定値 `{launcher_type}_{launcher_id}` はチャット単位で再利用し、`{global}` はワークスペース内で共有します。`{sender_id}`、`{bot_id}`、`{run_id}` とリクエスト変数も使えます。添付ファイルの読み取りだけでは Box を開きません。コマンドには Host が示したパスをそのまま使います。参照した入力と今回の outbox は必要な時に準備されます。`export_box_files` で選択したファイルを配信します。

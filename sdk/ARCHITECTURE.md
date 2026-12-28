@@ -498,7 +498,13 @@ Upgrade Core, Box Runtime, Plugin Runtime, SDK and LocalAgent together.
 `selected_ids` directly and never falls back to a second export.
 `message.completed.file_ids` attaches explicitly exported files to Pipeline output;
 Agents send them explicitly with `ctx.reply_files()`, subject to event reply permission.
-When a Runner wants Box paths, it calls
+Runners can keep one `ctx.planned_box_files()` result for the run. The Host
+issues input destinations and an outbox without opening a Box. On first use,
+`await plan.open(ctx, reuse_key_factory)` coalesces acquisition, checks the
+binding and opts into Host-side staging for literal paths. The Host resolves
+refs from its own plan. A Box file operation ensures the scoped outbox exists
+on first use in each generation. Dynamic paths and Hosts without a plan use
+explicit imports. To reflect an explicit import in the input model, call
 `ctx.input.apply_box_imports(await ctx.import_box_attachments())`.
 The update matches input refs, leaves unmatched attachments and model content
 alone, and is optional. The Runner still chooses when to import and how to
