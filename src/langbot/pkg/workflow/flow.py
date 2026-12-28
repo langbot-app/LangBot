@@ -3,7 +3,6 @@
 import asyncio
 from datetime import datetime, timezone
 
-from ..agent.runner.errors import RunnerExecutionError
 from .graph import CATALOG, reachable, render, settings_value, validate
 from .steps import run_step
 from .templates import single_reference
@@ -186,14 +185,14 @@ async def execute_flow(
                                 step_id=current,
                             )
                         except Exception as exc:
-                            if (
-                                kind == 'agent'
-                                and isinstance(exc, RunnerExecutionError)
-                                and exc.error_code == 'cancelled'
-                            ):
-                                raise
                             if attempt + 1 == attempts:
                                 raise
+                            if kind == 'agent':
+                                # Importing the Runner at module load would cycle through the Assistant service.
+                                from ..agent.runner.errors import RunnerExecutionError
+
+                                if isinstance(exc, RunnerExecutionError) and exc.error_code == 'cancelled':
+                                    raise
                             await asyncio.sleep(attempt + 1)
                             continue
                         if not (kind == 'http' and outputs.get('error')) or attempt + 1 == attempts:
