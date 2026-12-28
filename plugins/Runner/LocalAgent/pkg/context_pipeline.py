@@ -577,6 +577,7 @@ class ContextAssembler:
         summarizer: ContextSummarizer | None = None,
         token_counter: ContextTokenCounter | None = None,
         workspace_manager: typing.Any = None,
+        attachment_references: str | None = None,
     ):
         self.api = api
         self.ctx = ctx
@@ -584,6 +585,7 @@ class ContextAssembler:
         self.summarizer = summarizer
         self.token_counter = token_counter
         self.workspace_manager = workspace_manager
+        self.attachment_references = attachment_references
 
     async def assemble(self) -> ContextAssembly:
         frame = await self.load_frame()
@@ -667,6 +669,7 @@ class ContextAssembler:
             user_text=user_text,
             input_contents=self.ctx.input.contents,
             input_attachments=self.ctx.input.attachments,
+            attachment_references=self.attachment_references,
         )
         if user_message is not None:
             current_messages.append(user_message)

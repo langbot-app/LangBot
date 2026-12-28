@@ -1,5 +1,6 @@
 """Box file contract as seen by an authorized Runner and external tools."""
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -28,6 +29,62 @@ def authorized(handler):
     ctx.context.available_apis.box = True
     ctx._api = RunnerAPIProxy(ctx=ctx, plugin_runtime_handler=handler)
     return ctx
+
+
+@pytest.mark.asyncio
+async def test_file_plan_requires_current_run_and_coalesces_open_without_any_import():
+    handler = MagicMock(call_action=AsyncMock())
+    ctx = authorized(handler)
+    assert ctx.planned_box_files() is None
+    ctx.input.attachments = [InputAttachment(ref="att-1", name="notes.txt")]
+    details = ctx.runtime.metadata["box_files"] = {
+        "run_id": ctx.run_id,
+        "outbox": "/workspace/outbox/run",
+        "inputs": {"att-1": "/workspace/inbox/file/notes.txt"},
+    }
+    plan = ctx.planned_box_files()
+    handler.call_action.assert_not_awaited()
+    handler.call_action.side_effect = [
+        {"enabled": True, "available": True, "required_reuse_key": "host"},
+        {"box_id": "box", "outbox": details["outbox"]},
+    ]
+    first, second = await asyncio.gather(
+        plan.open(ctx, lambda: "other"), plan.open(ctx, lambda: "other")
+    )
+    assert first is second
+    assert handler.call_action.await_count == 2
+    params = handler.call_action.await_args.args[1]
+    assert params == {
+        "reuse_key": "host",
+        "run_id": ctx.run_id,
+        "options": {"run_files": True},
+    }
+    ctx.context.available_apis.box = False
+    assert ctx.planned_box_files() is None
+    with pytest.raises(PermissionError):
+        await plan.open(ctx, lambda: "other")
+    ctx.context.available_apis.box = True
+    details["inputs"]["foreign"] = "/workspace/unrelated"
+    with pytest.raises(ValueError, match="does not belong"):
+        ctx.planned_box_files()
+
+
+@pytest.mark.asyncio
+async def test_file_plan_rejects_other_outbox_before_dispatch():
+    handler = MagicMock(call_action=AsyncMock())
+    ctx = authorized(handler)
+    ctx.runtime.metadata["box_files"] = {
+        "run_id": ctx.run_id,
+        "outbox": "/workspace/outbox/expected",
+        "inputs": {},
+    }
+    handler.call_action.side_effect = [
+        {"enabled": True, "available": True},
+        {"box_id": "box", "outbox": "/workspace/outbox/other"},
+    ]
+    with pytest.raises(ValueError, match="binding"):
+        await ctx.planned_box_files().open(ctx, lambda: "current")
+    assert handler.call_action.await_count == 2
 
 
 def test_imports_match_only_confirmed_refs_and_do_not_rewrite_content():

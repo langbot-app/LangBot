@@ -1,12 +1,14 @@
 """LocalAgent's sandbox policy and explicit file preparation/delivery."""
 
 import asyncio
+import json
 import logging
 from string import Formatter
 
 from langbot_plugin.api.entities.builtin.runner.errors import AgentAPIException
 
 from .agent_core.types import NonRetryableToolError
+from .messages import render_attachment_references
 from .model_calling import is_deadline_exceeded_error
 
 logger = logging.getLogger(__name__)
@@ -50,6 +52,11 @@ class LocalAgentBox:
     def __init__(self, ctx, api):
         self.ctx = ctx
         self.api = api
+        # Older SDKs and Hosts expose only explicit attachment import.
+        planner = getattr(ctx, "planned_box_files", None)
+        self.files = planner() if planner else None
+        self.references = render_attachment_references(ctx.input.attachments, self.files) if self.files else None
+        self._has_more = self.references and "next_offset" in json.loads(self.references)
         self.binding = None
         self.file_ids = []
         self._delivered = set()
@@ -61,8 +68,10 @@ class LocalAgentBox:
     @property
     def tool_names(self):
         names = {"export_box_files"}
-        if self.ctx.input.attachments:
+        if self.ctx.input.attachments and self.files is None:
             names.add("prepare_box_attachments")
+        if self._has_more:
+            names.add("list_input_attachments")
         return names
 
     def install_tool(self, tools, executor):
@@ -82,9 +91,15 @@ class LocalAgentBox:
             executor.allowed_tools.add(name)
             executor.local_tools[name] = func
 
+        description = (
+            "Export selected absolute sandbox file paths. Validates all files, accepts attachments, "
+            "then cleans up selected files. Required for file delivery."
+        )
+        if self.files is not None and not self.ctx.input.attachments:
+            description += f" Write generated files under {self.files.outbox}/ in the first command."
         add(
             "export_box_files",
-            "Export selected absolute sandbox file paths. Validates all files, accepts attachments, then cleans up selected files. Required for file delivery.",
+            description,
             ExportBoxArgs.model_json_schema(),
             self.export_files,
         )
@@ -97,6 +112,23 @@ class LocalAgentBox:
                 {"type": "object", "properties": {}},
                 self.prepare_attachments,
             )
+        if "list_input_attachments" in self.tool_names:
+            add(
+                "list_input_attachments",
+                "List the next page of input references and sandbox paths without opening a Box.",
+                {
+                    "type": "object",
+                    "properties": {"next_offset": {"type": "integer", "minimum": 0}},
+                    "required": ["next_offset"],
+                },
+                self.list_input_attachments,
+            )
+
+    async def list_input_attachments(self, next_offset):
+        attachments = self.ctx.input.attachments
+        if type(next_offset) is not int or not 0 <= next_offset < len(attachments):
+            raise ValueError("Invalid input attachment offset")
+        return json.loads(render_attachment_references(attachments, self.files, offset=next_offset))
 
     async def export_files(self, paths):
         # Parallel tool calls share this run's delivery state.
@@ -138,6 +170,11 @@ class LocalAgentBox:
         )
 
     async def prepare(self, *, retry_import=False):
+        if self.files is not None:
+            self._check_mounts()
+            self.binding = await self.files.open(self.ctx, self._reuse_key)
+            return {}
+        # Compatibility with Hosts that do not issue run file plans.
         previous = self._import_result
         async with self._prepare_lock:
             if self.binding is None:
@@ -197,19 +234,19 @@ class LocalAgentBox:
         return self._sandbox_result(result, receipt)
 
     def _instructions(self):
+        if self.files is not None:
+            return "Deliver selected outputs with export_box_files. An input path is not an exported file ID."
         return (
             f"Prefer storing generated artifacts in {self.binding.outbox}/; create it if needed. "
             "To deliver files, explicitly call export_box_files with their absolute paths and confirm success before finishing. "
             "Writing a file does not deliver it. Fix reported errors and retry the tool; no automatic export occurs."
         )
 
-    async def _open(self):
-        status = await self.api.get_box_status()
-        if not status.available:
-            raise RuntimeError(status.reason or "Box is unavailable")
+    def _reuse_key(self):
         template = self.ctx.config.get("box-session-id-template", "{launcher_type}_{launcher_id}")
-        key = status.required_reuse_key or resolve_reuse_key(self.ctx, template)
-        # Always try acquisition even at zero remaining capacity: reuse does not consume another slot.
+        return resolve_reuse_key(self.ctx, template)
+
+    def _check_mounts(self):
         mounts = (self.ctx.config.get("box-local-mounts") or "").split(",")
         names = [name.strip() for name in mounts if name.strip()]
         if names:
@@ -217,4 +254,10 @@ class LocalAgentBox:
                 "Local Box mounts ('box-local-mounts') are no longer supported; "
                 "remove them from the runner configuration."
             )
-        return await self.ctx.open_box(key)
+
+    async def _open(self):
+        status = await self.api.get_box_status()
+        if not status.available:
+            raise RuntimeError(status.reason or "Box is unavailable")
+        self._check_mounts()
+        return await self.ctx.open_box(status.required_reuse_key or self._reuse_key())

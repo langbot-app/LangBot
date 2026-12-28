@@ -30,7 +30,9 @@ Core、Plugin Runtime 和 Box Runtime 复用 SDK 的目录扫描器。每个根�
 
 ## 请求路径
 
-LocalAgent 组装首轮模型消息时只传递输入引用。`langbot_read_input_attachment` 按当前运行的读取授权独立执行。首次调用沙箱工具时，LocalAgent 在同一把运行级锁内通过 `open_box` 绑定 Box，并通过 `import_box_attachments` 导入本轮附件。依赖输入文件的命令应先调用 `prepare_box_attachments`，等工具返回本轮的 `ref` 与路径映射。复制失败后可显式重试，沿用已确认的绑定。
+Core 在运行身份确定后，通过 `RunInputs` 签发当前附件的目标路径和本轮 outbox。计划保留在 Host，传给 Runner 的副本不具有授权效力。LocalAgent 将路径随输入引用传给模型，直答和 `langbot_read_input_attachment` 不打开 Box。首次使用沙箱工具时，SDK 通过 `RunBoxFiles.open` 合并并发绑定、核对回执。Runner 只指定复用策略。旧 Host 仍走显式准备工具。
+
+Core 在原命令下发前匹配命令、环境、工作目录中的完整目标路径或文件操作的指定路径，复用导入授权、回执和代次锁。代码内部动态拼接路径时，调用方需显式导入。Host 不改写命令。首次引用本轮 outbox 时，Box 通过受限文件操作创建目录，拒绝符号链接。导入或建目录失败时不下发用户命令，允许下一次显式请求重试。切换代次后重新检查，保留目录中的已有用户修改。命令或交付回执不明时不重放。
 
 1. Core 根据可信上下文确定 `BoxScope`。`entity/box_session_id.py` 统一生成和匹配逻辑 ID 的限额、后端和配置版本后缀。Runtime 在实例和工作区对应的部署代次下分配物理 ID。
 2. 申请返回的 `SessionHandle` 由本次运行保存。绑定时点查目标，验证安装、可见范围、配置、目录和实例代次。显式选择已列出的会话仍可用。没有本轮申请回执的资源级 API 不提供跨调用的同代承诺。

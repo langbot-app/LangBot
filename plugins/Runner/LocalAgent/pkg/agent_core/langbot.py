@@ -24,7 +24,7 @@ from pkg.context_pipeline import (
     ContextUsageAnchor,
     usage_total_tokens,
 )
-from pkg.messages import build_user_message
+from pkg.messages import MAX_ATTACHMENT_REFERENCE_CHARS, build_user_message
 from pkg.model_calling import (
     ModelCallError,
     ModelSetupError,
@@ -366,6 +366,20 @@ class LangBotToolExecutor:
         terminate = error is None and _tool_result_terminates(result)
         model_result = _strip_tool_runtime_hints(result) if error is None else result
         if error is None:
+            if prepared.request.name == "list_input_attachments" and prepared.request.name in self.local_tools:
+                # The local renderer already bounds whole references. A text preview would lose the cursor.
+                return ToolExecutionOutcome(
+                    request=prepared.request,
+                    parameters=prepared.parameters,
+                    result=result,
+                    event_result={"count": len(result["attachments"]), "next_offset": result.get("next_offset")},
+                    message=build_tool_call_message(
+                        prepared.request.id,
+                        prepared.request.name,
+                        result,
+                        max_result_chars=MAX_ATTACHMENT_REFERENCE_CHARS,
+                    ),
+                )
             if isinstance(model_result, str):
                 # Tool strings can contain lone surrogates that UTF-8 transports cannot serialize.
                 text = re.sub(r"[\ud800-\udfff]", "\ufffd", model_result)

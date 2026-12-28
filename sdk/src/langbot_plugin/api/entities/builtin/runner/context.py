@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import typing
-from langbot_plugin.api.entities.builtin.runner.box import BoxBinding, BoxFile
+from langbot_plugin.api.entities.builtin.runner.box import (
+    BoxBinding,
+    BoxFile,
+    RunBoxFiles,
+)
 from langbot_plugin.api.entities.builtin.runner.session_controls import SessionRequest
 from langbot_plugin.api.entities.builtin.runner.result import RunnerResult
 from langbot_plugin.api.entities.builtin.runner.run_ledger import (
@@ -182,6 +186,18 @@ class RunnerContext(pydantic.BaseModel):
     def reply_stream(self):
         """Update one explicit reply with full text snapshots."""
         return self.api.reply_stream()
+
+    def planned_box_files(self) -> RunBoxFiles | None:
+        """Read the optional plan locally. No session or attachment is opened."""
+        data = self.runtime.metadata.get("box_files")
+        if not self.context.available_apis.box or data is None:
+            return None
+        plan = RunBoxFiles.model_validate(data)
+        if plan.run_id != self.run_id or not plan.inputs.keys() <= {
+            item.ref for item in self.input.attachments
+        }:
+            raise ValueError("Box file plan does not belong to this run")
+        return plan
 
     async def open_box(self, reuse_key: str, options: dict | None = None) -> BoxBinding:
         """Acquire and bind one Box. The Host releases the binding when the run ends."""

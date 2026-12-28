@@ -128,4 +128,4 @@ SDK 支持的结构化提示词内容与消息元数据会保留；无效内容�
 
 ## Box 沙箱
 
-`box-enabled` 控制是否使用沙箱。`box-session-id-template` 默认 `{launcher_type}_{launcher_id}` 按聊天复用，使用 `{global}` 可在工作区共享，也支持 `{sender_id}`、`{bot_id}`、`{run_id}` 和请求变量。运行器选择 Box 并导入当前附件；成功完成后显式导出本次运行 outbox 的文件。
+`box-enabled` 控制是否使用沙箱。`box-session-id-template` 默认 `{launcher_type}_{launcher_id}` 按聊天复用，使用 `{global}` 可在工作区共享，也支持 `{sender_id}`、`{bot_id}`、`{run_id}` 和请求变量。只读附件不会打开 Box。执行命令时直接使用 Host 提供的完整路径，按需导入引用的附件并创建本轮 outbox。调用 `export_box_files` 交付选中的文件。

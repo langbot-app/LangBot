@@ -15,7 +15,7 @@ from langbot_plugin.box.errors import BoxError, BoxSessionNotFoundError, BoxVali
 from langbot_plugin.box.models import BoxHostMountMode
 
 from ..i18n import t
-from .binding import BoxRunGuard, run_context
+from .binding import BoxRunGuard, input_scope, run_context
 from .export_errors import export_error, script_export_error
 
 if TYPE_CHECKING:
@@ -52,10 +52,9 @@ class BoxTransferCoordinator:
         can never escape the inbox/outbox directory.
         """
         base = os.path.basename(str(name or '').replace('\\', '/').strip())
-        base = base.lstrip('.') or ''
         # Drop anything that is not a conservative filename charset.
         cleaned = ''.join(c for c in base if c.isalnum() or c in ('.', '_', '-', ' ')).strip()
-        cleaned = cleaned.replace(' ', '_')
+        cleaned = cleaned.lstrip('. ').replace(' ', '_')
         return cleaned or fallback
 
     async def write_input(self, run: BoxRunGuard, target_dir: str, name: str, data: bytes, digest: str) -> None:
@@ -256,6 +255,23 @@ class BoxTransferCoordinator:
         run.check_target()
         return content
 
+    @classmethod
+    def input_target(cls, io_scope: str, ref: str, component) -> tuple[str, str] | None:
+        """Plan and transfer use exactly the same trusted source and naming policy."""
+        if isinstance(component, platform_message.Image):
+            kind, fallback = 'Image', 'image_1.png'
+        elif isinstance(component, platform_message.Voice):
+            kind, fallback = 'Voice', 'voice_1.wav'
+        elif isinstance(component, platform_message.File):
+            kind, fallback = 'File', 'file_1.bin'
+        else:
+            return None
+
+        name = cls.sanitize_attachment_name(getattr(component, 'name', None) or fallback, fallback)
+        if len(os.fsencode(name)) > 240:
+            name = fallback
+        return kind, f'/workspace/inbox/{input_scope(io_scope, ref)}/{_validate_filename_component(name)}'
+
     async def materialize_inbound_attachment(self, query: pipeline_query.Query, ref: str, component) -> dict | None:
         """Copy one authorized run snapshot into its generation-bound inbox."""
         from ..agent.runner.input_spool import SpoolError
@@ -268,14 +284,11 @@ class BoxTransferCoordinator:
             await box.require_workspace_sandbox(box._query_execution_context(query))
             run.check_target()
 
-        if isinstance(component, platform_message.Image):
-            kind, fallback = 'Image', 'image_1.png'
-        elif isinstance(component, platform_message.Voice):
-            kind, fallback = 'Voice', 'voice_1.wav'
-        elif isinstance(component, platform_message.File):
-            kind, fallback = 'File', 'file_1.bin'
-        else:
+        target = self.input_target(run.binding.io_scope, ref, component)
+        if target is None:
             return None
+        kind, path = target
+        target_dir, name = posixpath.split(path)
 
         inputs = run.run.inputs
         binding = run.binding
@@ -297,17 +310,15 @@ class BoxTransferCoordinator:
         run.check_target()
         if not data or len(data) > box.ATTACHMENT_MAX_BYTES:
             return None
-        name = self.sanitize_attachment_name(getattr(component, 'name', None) or fallback, fallback)
         scope = binding.input_scope(ref)
         digest = hashlib.sha256(data).hexdigest()
         if binding.input_digests.get(scope, digest) != digest:
             raise BoxValidationError(t('The Box input could not be restored. Start a new run.'))
         binding.import_scopes.add(scope)
-        target_dir = f'{box.INBOX_MOUNT_DIR}/{scope}'
         await self.write_input(run, target_dir, name, data, digest)
         binding.input_digests[scope] = digest
         box.ap.logger.info(f'Materialized inbound attachment into sandbox: run_id={binding.run_id} dir={target_dir}')
-        return {'name': name, 'type': kind, 'size': len(data), 'path': f'{target_dir}/{name}'}
+        return {'name': name, 'type': kind, 'size': len(data), 'path': path}
 
     async def clear_selected_files(self, query, items):
         warning = 'Files accepted, but cleanup failed; do not repeat delivery.'

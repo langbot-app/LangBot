@@ -35,6 +35,7 @@ from .file_batches import (
     Batch,
     DeleteMatchingFiles,
     DiscardSnapshot,
+    EnsureOutbox,
     SnapshotFiles,
     guest_spec,
 )
@@ -50,6 +51,7 @@ from .protocol import (
     CAP_CONDITIONAL_DELETE,
     CAP_FILE_BATCH,
     CAP_FILE_OPERATION,
+    CAP_RUN_OUTBOX,
     MIN_BOX_PROTOCOL_VERSION,
     NETWORK_WORKSPACE_REQUIREMENTS,
     parse_init_negotiation,
@@ -419,7 +421,11 @@ class ActionRPCBoxClient(BoxRuntimeClient):
         *,
         action_context: ActionContext,
     ) -> BoxFileOperationResult:
-        if isinstance(request, Batch) and CAP_FILE_BATCH not in self.capabilities:
+        if isinstance(request, Batch) and (
+            CAP_FILE_BATCH not in self.capabilities
+            or isinstance(request, EnsureOutbox)
+            and CAP_RUN_OUTBOX not in self.capabilities
+        ):
             # Select legacy EXEC before dispatch only. Never replay a failed
             # batch against an older protocol or a replacement generation.
             result = await self.execute(

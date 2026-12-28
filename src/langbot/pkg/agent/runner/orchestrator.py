@@ -57,6 +57,7 @@ from .session_registry import AgentRunSessionRegistry, get_session_registry
 from .state_scope import build_state_context
 from . import session_controls
 from ...provider.tools.loaders import skill as skill_loader
+from ...provider.tools.loaders.native import SANDBOX_TOOL_NAMES
 from ...telemetry import resources as telemetry_resources
 from ...telemetry import trace as trace_mod
 from ...telemetry.execution import bind_trace as bind_execution_trace
@@ -449,6 +450,15 @@ class AgentRunOrchestrator:
         from .output_files import can_register_outputs
 
         refs = [item.ref for item in event.input.attachments]
+        if box_allowed and any(
+            tool.get('source') in {'builtin', 'native'} and tool['tool_name'] in SANDBOX_TOOL_NAMES
+            for tool in resources.get('tools', [])
+        ):
+            from ...box.runner import RunnerBoxService
+
+            plan = RunnerBoxService.plan_files(execution_query, run_id, refs)
+            if plan is not None:
+                context['runtime']['metadata']['box_files'] = plan
         if len(refs) > 1 and box_run.inputs.bound_assets(execution_query, refs):
             context['context']['available_apis']['input_attachment_batches'] = True
 
