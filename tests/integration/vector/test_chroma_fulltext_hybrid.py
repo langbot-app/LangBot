@@ -163,6 +163,28 @@ async def test_local_chroma_hybrid_weight_endpoints(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_local_chroma_keyword_only_hybrid_ranks_before_limiting(tmp_path):
+    backend = _make_backend(tmp_path)
+    try:
+        # Equal-length documents have increasing keyword frequency but decreasing vector similarity.
+        await backend.add_embeddings(
+            'docs',
+            ids=['none', 'single', 'double', 'triple'],
+            embeddings_list=[[1.0, 0.0], [0.9, 0.1], [0.5, 0.5], [0.0, 1.0]],
+            metadatas=[{'file_id': 'f1'}, {'file_id': 'f2'}, {'file_id': 'f3'}, {'file_id': 'f4'}],
+            documents=['apple pear plum', 'grape pear plum', 'grape grape plum', 'grape grape grape'],
+        )
+
+        for k, expected in [(2, ['triple', 'double']), (4, ['triple', 'double', 'single'])]:
+            result = await backend.search(
+                'docs', [1.0, 0.0], k=k, search_type='hybrid', query_text='grape', vector_weight=0.0
+            )
+            assert result['ids'] == [expected]
+    finally:
+        await backend.close()
+
+
+@pytest.mark.asyncio
 async def test_local_chroma_fts5_ranks_late_documents_without_insertion_truncation(tmp_path):
     """Verify FTS5 finds late-inserted documents beyond the old 2,000-row $regex truncation cap."""
     backend = _make_backend(tmp_path)
