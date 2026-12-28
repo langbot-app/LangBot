@@ -85,7 +85,7 @@ SCHEDULE_ACTIONS = ('agent', 'bot_message', 'conversation', 'workflow', 'plugin_
 # Why a scheduled run did not complete: the codes the scheduler and its executors set.
 SCHEDULE_REASONS = (
     'agent_execution_failed agent_not_found agent_skipped blocking bot_disabled bot_not_found '
-    'bot_not_running bot_unavailable box_disabled box_error box_unavailable circuit_open '
+    'bot_not_running bot_unavailable box_disabled box_error box_unavailable circuit_open claim_not_running '
     'consumer_cancelled delivery_failed delivery_unknown execution_binding_unavailable executor_error '
     'executor_unavailable host_lease_expired host_shutdown invalid_action_spec invalid_box_request '
     'misfire_grace_exceeded needs_rebind no_route outbound_blocked output_delivery_failed '

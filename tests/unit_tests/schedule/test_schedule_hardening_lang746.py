@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from langbot.pkg.api.context import PrincipalContext, PrincipalType, RequestContext, WorkspaceContext
 from langbot.pkg.api.http.service.schedule import ScheduleService
-from langbot.pkg.entity.persistence import agent_run, monitoring, user  # noqa: F401
+from langbot.pkg.entity.persistence import agent_run, monitoring, skill, user  # noqa: F401
 from langbot.pkg.entity.persistence.base import Base
 from langbot.pkg.entity.persistence.execution_lease import ExecutionLeaseScope
 from langbot.pkg.entity.persistence.schedule import ScheduledWorkspaceCounter
@@ -189,7 +189,7 @@ async def test_cancelled_claim_does_not_dispatch_an_action(source):
     engine, repository = await _repository()
     registry = ExecutorRegistry()
     calls = []
-    task_lookup_started, release_lookup = asyncio.Event(), asyncio.Event()
+    release_lookup = asyncio.Event()
 
     async def execute(context):
         calls.append(context.run_uuid)
@@ -200,21 +200,23 @@ async def test_cancelled_claim_does_not_dispatch_an_action(source):
     try:
         task = await _task(repository, retry_policy_json={'max_attempts': 3, 'backoff_seconds': 60})
         if source == 'retry':
-            from langbot.pkg.schedule.engine import _RetryEntry
-
             run = await repository.schedule_retry(
                 WORKSPACE, task.uuid, scheduled_for=scheduler.clock.utc_now(), attempt=2, occurrence_key='test:retry:2'
             )
+            # Pause the worker after it claims the retry, before it registers the action.
+            lookup_started = asyncio.get_running_loop().create_future()
             get_task = repository.get_task
 
             async def delayed_lookup(*args, **kwargs):
-                task_lookup_started.set()
+                repository.get_task = get_task
+                lookup_started.set_result(asyncio.current_task())
                 await release_lookup.wait()
                 return await get_task(*args, **kwargs)
 
             repository.get_task = delayed_lookup
-            worker = asyncio.create_task(scheduler._execute_retry(_RetryEntry(WORKSPACE, task.uuid, run.uuid, run, task)))
-            await asyncio.wait_for(task_lookup_started.wait(), 5)
+            await scheduler.load_horizon()
+            worker = await asyncio.wait_for(lookup_started, 5)
+            assert (await repository.get_run(WORKSPACE, task.uuid, run.uuid)).status == 'running'
         else:
             run = await repository.trigger_task(WORKSPACE, task.uuid)
             worker = None
@@ -231,15 +233,15 @@ async def test_cancelled_claim_does_not_dispatch_an_action(source):
         assert calls == []
         assert result.status == 'cancelled' and result.status_reason == 'user_cancelled'
         runs = await repository.list_runs(WORKSPACE, task.uuid)
-        assert [(item.uuid, item.status, item.finished_at) for item in runs] == [(row.uuid, 'cancelled', row.finished_at)]
+        assert [(item.uuid, item.status, item.finished_at) for item in runs] == [
+            (row.uuid, 'cancelled', row.finished_at)
+        ]
         assert (await repository.get_task(WORKSPACE, task.uuid)).consecutive_failures == 0
         async with engine.connect() as connection:
             count = (await connection.execute(sa.select(ScheduledWorkspaceCounter.running_count))).scalar_one()
         assert count == 0
     finally:
         release_lookup.set()
-        if 'worker' in locals() and worker is not None:
-            await asyncio.gather(worker, return_exceptions=True)
         await scheduler.shutdown()
         await engine.dispose()
 

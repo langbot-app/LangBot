@@ -134,6 +134,15 @@ async def test_misfires_and_claim_time_skips_are_counted_without_running(reposit
     assert counted() == {('schedule.run', 'workflow', 'workflow', 'schedule', 'misfired', 'misfire_grace_exceeded'): 1}
 
 
+async def test_skipped_retry_preserves_the_claim_reason():
+    observe = schedule_usage.run_observer(app())
+    task = SimpleNamespace(action_type='agent', owner_type='user')
+    run = SimpleNamespace(workspace_uuid=WORKSPACE, trigger_source='retry')
+    observe(task, run, 'skipped', 'claim_not_running')
+
+    assert counted() == {('schedule.run', 'agent', 'user', 'retry', 'skipped', 'claim_not_running'): 1}
+
+
 async def test_circuit_opening_and_retries_are_counted():
     class Repository:
         async def complete_run(self, *_args, **_kwargs):

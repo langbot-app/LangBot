@@ -90,27 +90,30 @@
   "RAG-02": {
     "owner": "LangRAG",
     "rule": "Index final QA pairs without reasoning drafts or unrelated arrays.",
-    "also_check": "Multiple arrays, brackets inside strings, inline reasoning, text fallback.",
+    "also_check": "Malformed opening array, multiple arrays, brackets inside strings, inline reasoning, text fallback.",
     "paths": [
       "plugins/KnowledgeEngine/LangRAG/components/knowledge_engine/strategies/qa.py",
       "plugins/KnowledgeEngine/LangRAG/components/knowledge_engine/rerank.py",
       "sdk/src/langbot_plugin/api/entities/builtin/provider/message.py"
     ],
     "tests": [
-      "plugins/KnowledgeEngine/LangRAG/tests/test_qa_index_parsing.py::QAIndexIngestionTests::test_unrelated_array_and_multiple_questions_preserve_sources"
+      "plugins/KnowledgeEngine/LangRAG/tests/test_qa_index_parsing.py::QAIndexIngestionTests::test_unrelated_array_and_multiple_questions_preserve_sources",
+      "plugins/KnowledgeEngine/LangRAG/tests/test_qa_index_parsing.py::QAIndexParsingTests::test_invalid_opening_array_does_not_hide_a_later_answer",
+      "plugins/KnowledgeEngine/LangRAG/tests/test_qa_index_parsing.py::QAIndexParsingTests::test_fallback_and_no_valid_pairs"
     ]
   },
   "RAG-03": {
     "owner": "LangRAG",
-    "rule": "Retain document, chunk and question identity through ingestion.",
-    "also_check": "Multiple questions in one chunk, more than one chunk, section metadata.",
+    "rule": "Request the configured question count per chunk and retain document, chunk and question identity through ingestion.",
+    "also_check": "Default and explicit question counts in the prompt, multiple questions per chunk, multiple chunks, section metadata.",
     "paths": [
       "plugins/KnowledgeEngine/LangRAG/components/knowledge_engine/strategies/",
       "plugins/KnowledgeEngine/LangRAG/components/knowledge_engine/langrag.py",
       "sdk/src/langbot_plugin/api/entities/builtin/rag/"
     ],
     "tests": [
-      "plugins/KnowledgeEngine/LangRAG/tests/test_qa_index_parsing.py::QAIndexIngestionTests::test_unrelated_array_and_multiple_questions_preserve_sources"
+      "plugins/KnowledgeEngine/LangRAG/tests/test_qa_index_parsing.py::QAIndexIngestionTests::test_unrelated_array_and_multiple_questions_preserve_sources",
+      "plugins/KnowledgeEngine/LangRAG/tests/test_qa_index_parsing.py::QAIndexIngestionTests::test_prompt_uses_configured_or_default_question_count"
     ]
   },
   "RAG-04": {

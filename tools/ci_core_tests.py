@@ -183,6 +183,9 @@ def select_core_tests(paths, full, root):
                     return FULL
                 area = path.parts[3]
                 unit.update(f'tests/unit_tests/{item}' for item in UNIT_AREAS[area])
+                # The schedule telemetry contract also checks reason codes defined by executors.
+                if name == 'src/langbot/pkg/schedule/engine.py' or path.match('src/langbot/pkg/*/schedule_*.py'):
+                    unit.add('tests/unit_tests/telemetry/test_schedule_usage.py')
                 # Legacy root-level regressions also exercise these source areas.
                 unit.update(test.relative_to(root).as_posix() for test in (root / 'tests/unit_tests').glob('test_*.py'))
                 integration.update(f'tests/integration/{item}' for item in INTEGRATION_AREAS.get(area, ()))
