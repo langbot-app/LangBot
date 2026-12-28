@@ -2449,7 +2449,7 @@ class RuntimeConnectionHandler(handler.Handler):
 
         @self.action(PluginToRuntimeAction.VECTOR_LIST)
         async def vector_list(data: dict[str, Any]) -> handler.ActionResponse:
-            action_context, _ = await self._require_plugin_action_context()
+            action_context, identity = await self._require_plugin_action_context()
             execution_context = self._execution_context(action_context)
             collection_id = data['collection_id']
             filters = data.get('filters')
@@ -2462,6 +2462,7 @@ class RuntimeConnectionHandler(handler.Handler):
                     filters,
                     limit,
                     offset,
+                    plugin_id=f'{identity.plugin_author}/{identity.plugin_name}',
                 )
                 return handler.ActionResponse.success(data={'items': items, 'total': total})
             except Exception as e:

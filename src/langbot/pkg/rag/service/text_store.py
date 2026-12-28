@@ -15,6 +15,8 @@ from langbot.pkg.vector.filter_utils import normalize_filter
 from langbot.pkg.vector.vdbs.chroma_fts import build_fts_query, prepare_fts_text
 from langbot.pkg.workspace.errors import WorkspaceNotFoundError
 
+SIGNATURE = '_langbot_embedding_signature'
+
 _documents = KnowledgeDocument.__table__
 _chunks = KnowledgeTextChunk.__table__
 _comparisons = {
@@ -118,10 +120,32 @@ def _filters(filters: dict | None) -> list:
     return predicates
 
 
-def _item(row, knowledge_base_uuid: str) -> dict[str, Any]:
+def _published_generation():
+    # Project the logical publication in the same snapshot as the physical
+    # rows. An older LangRAG computes neighbors from this token and position.
+    return (
+        sa.select(File.index_generation)
+        .where(
+            File.workspace_uuid == _chunks.c.workspace_uuid,
+            File.kb_id == _chunks.c.kb_id,
+            File.uuid == _chunks.c.document_id,
+        )
+        .correlate(_chunks)
+        .scalar_subquery()
+        .label('publication')
+    )
+
+
+def _item(row, knowledge_base_uuid: str, *, neighbor_ids=False) -> dict[str, Any]:
     # Parent-child and QA strategies return a different passage from the text indexed.
     metadata = {'text': row.text, **row.attributes, '_langbot_knowledge_base_uuid': knowledge_base_uuid}
-    return {'id': row.chunk_id, 'document': row.text, 'metadata': metadata}
+    metadata.pop(SIGNATURE, None)
+    key = row.chunk_id
+    if row.publication and metadata.get('index_type') == 'chunk' and metadata.get('index_generation'):
+        metadata['index_generation'] = row.publication
+        if neighbor_ids and type(metadata.get('chunk_index')) is int:
+            key = f'{row.publication}_{metadata["chunk_index"]}'
+    return {'id': key, 'document': row.text, 'metadata': metadata}
 
 
 async def require_processing_uploads(uow, workspace_uuid, knowledge_base_uuid, uploads):
@@ -167,6 +191,7 @@ class TextStore:
         chunks = []
         for index, (chunk_id, text) in enumerate(zip(ids, documents, strict=True)):
             attrs = dict(metadata[index])
+            attrs.pop(SIGNATURE, None)
             document_id = attrs.get('file_id')
             if not isinstance(document_id, str) or not document_id:
                 raise ValueError('Text chunks require a file_id')
@@ -238,6 +263,7 @@ class TextStore:
         workspace_uuid = execution_context.workspace_uuid
         query = (
             knowledge_search_query(self.db, _chunks, terms)
+            .add_columns(_published_generation())
             .where(published_scope(_chunks, workspace_uuid, knowledge_base_uuid), *_filters(filters))
             .limit(top_k)
         )
@@ -254,7 +280,9 @@ class TextStore:
             results.append({'id': row.chunk_id, 'distance': distance, 'metadata': metadata})
         return results
 
-    async def list_chunks(self, execution_context, knowledge_base_uuid, filters=None, limit=20, offset=0):
+    async def list_chunks(
+        self, execution_context, knowledge_base_uuid, filters=None, limit=20, offset=0, *, neighbor_ids=False
+    ):
         workspace_uuid = execution_context.workspace_uuid
         conditions = [published_scope(_chunks, workspace_uuid, knowledge_base_uuid), *_filters(filters)]
         async with self.db.tenant_uow(workspace_uuid):
@@ -262,13 +290,15 @@ class TextStore:
                 await self.db.execute_async(sa.select(sa.func.count()).select_from(_chunks).where(*conditions))
             ).scalar_one()
             query = (
-                sa.select(_chunks.c.chunk_id, _chunks.c.text, _chunks.c.attributes)
+                sa.select(_chunks.c.chunk_id, _chunks.c.text, _chunks.c.attributes, _published_generation())
                 .where(*conditions)
                 .order_by(_chunks.c.document_id, _chunks.c.position, _chunks.c.id)
                 .limit(limit)
                 .offset(offset)
             )
-            return [_item(row, knowledge_base_uuid) for row in await self.db.execute_async(query)], total
+            return [
+                _item(row, knowledge_base_uuid, neighbor_ids=neighbor_ids) for row in await self.db.execute_async(query)
+            ], total
 
     async def read_passages(
         self,
@@ -390,13 +420,20 @@ class TextStore:
         if terms:
             # Two SELECTs can straddle a publication even in one READ COMMITTED transaction.
             # Limit the text branch independently, then restore its rank and tie order after UNION ALL.
-            text = knowledge_search_query(self.db, _chunks, terms).add_columns(_chunks.c.id).where(*scope).limit(limit)
+            text = (
+                knowledge_search_query(self.db, _chunks, terms)
+                .add_columns(_chunks.c.id, _published_generation())
+                .where(*scope)
+                .limit(limit)
+            )
             candidates = (
-                query.add_columns(sa.null().label('relevance'), _chunks.c.id)
+                query.add_columns(sa.null().label('relevance'), _chunks.c.id, _published_generation())
                 .union_all(sa.select(text.subquery()))
                 .subquery()
             )
             query = sa.select(candidates).order_by(candidates.c.relevance.desc().nulls_last(), candidates.c.id)
+        else:
+            query = query.add_columns(_published_generation())
         async with self.db.tenant_uow(workspace_uuid):
             rows = (await self.db.execute_async(query)).all()
         return (
@@ -404,7 +441,66 @@ class TextStore:
             [row.chunk_id for row in rows if terms and row.relevance is not None],
         )
 
-    async def publish_draft(self, execution_context, kb_id, file_id, generation, name):
+    async def _retain_chunks(self, scope, file_id, generation, retained, total):
+        """Check exact coverage under the publication lock before touching any live row."""
+        rows = (
+            await self.db.execute_async(
+                sa.select(_chunks.c.id, _chunks.c.chunk_id, _chunks.c.position, _chunks.c.document_id).where(
+                    scope, _chunks.c.document_id.in_([file_id, generation])
+                )
+            )
+        ).all()
+        positions = set()
+        moves = {}
+        retired = []
+        found = 0
+        for row in rows:
+            if row.document_id == generation:
+                position = row.position
+            elif row.chunk_id in retained:
+                found += 1
+                position = retained[row.chunk_id]
+                if position != row.position:
+                    moves[row.id] = position
+            else:
+                retired.append(row.chunk_id)
+                continue
+            if position < 0 or position >= total or position in positions:
+                raise ValueError('Duplicate or invalid position in incremental index')
+            positions.add(position)
+        if len(positions) != total or found != len(retained):
+            raise ValueError('Incomplete incremental index')
+        live = sa.and_(scope, _chunks.c.document_id == file_id)
+        for start in range(0, len(retired), 512):
+            await self.db.execute_async(
+                _chunks.delete().where(live, _chunks.c.chunk_id.in_(retired[start : start + 512]))
+            )
+        # An insertion can shift unchanged passages. Keep their row IDs, text and vectors.
+        shifted = list(moves)
+        for start in range(0, len(shifted), 512):
+            data = (
+                await self.db.execute_async(
+                    sa.select(_chunks.c.id, _chunks.c.attributes).where(
+                        live, _chunks.c.id.in_(shifted[start : start + 512])
+                    )
+                )
+            ).all()
+            await self.db.execute_async(
+                _chunks.update()
+                .where(live, _chunks.c.id == sa.bindparam('row_key'))
+                .values(position=sa.bindparam('new_position'), attributes=sa.bindparam('new_metadata')),
+                [
+                    dict(
+                        row_key=r.id,
+                        new_position=moves[r.id],
+                        new_metadata={**r.attributes, 'chunk_index': moves[r.id]},
+                    )
+                    for r in data
+                ],
+            )
+        return retired
+
+    async def publish_draft(self, execution_context, kb_id, file_id, generation, name, *, revision=None):
         """Swap the chunks in the caller's revision CAS transaction, retaining the public document ID."""
         if draft_owner(generation) != file_id:
             raise ValueError('Invalid knowledge document generation')
@@ -415,11 +511,34 @@ class TextStore:
             insert.on_conflict_do_update(index_elements=['workspace_uuid', 'kb_id', 'document_id'], set_={'name': name})
         )
         chunk_scope = _scope(_chunks, workspace_uuid, kb_id)
-        await self.db.execute_async(_chunks.delete().where(chunk_scope, _chunks.c.document_id == file_id))
+        delete = _chunks.delete().where(chunk_scope, _chunks.c.document_id == file_id)
+        retired = None
+        if revision is not None and revision.retained is not None:
+            retired = await self._retain_chunks(chunk_scope, file_id, generation, revision.retained, revision.total)
+        elif revision is not None and revision.signature:
+            retired = list((await self.db.execute_async(delete.returning(_chunks.c.chunk_id))).scalars())
+        else:
+            await self.db.execute_async(delete)
         await self.db.execute_async(
             _chunks.update().where(chunk_scope, _chunks.c.document_id == generation).values(document_id=file_id)
         )
+        if revision is not None and revision.signature:
+            # One Host-owned model fingerprint per document. No copies of the vectors.
+            first = (
+                await self.db.execute_async(
+                    sa.select(_chunks.c.id, _chunks.c.attributes)
+                    .where(chunk_scope, _chunks.c.document_id == file_id, _chunks.c.position == 0)
+                    .limit(1)
+                )
+            ).first()
+            if first and first.attributes.get(SIGNATURE) != revision.signature:
+                await self.db.execute_async(
+                    _chunks.update()
+                    .where(chunk_scope, _chunks.c.id == first.id)
+                    .values(attributes={**first.attributes, SIGNATURE: revision.signature})
+                )
         await self.delete_document(execution_context, kb_id, generation)
+        return retired
 
     async def delete_document(self, execution_context, kb_id, document_id):
         # The document FK cascades to its chunks and the SQLite FTS delete trigger.

@@ -1,8 +1,9 @@
 import asyncio
+import hashlib
 import io
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from docx import Document
 import pymupdf as fitz
@@ -102,6 +103,18 @@ async def bound_engine(plugin):
     engine.plugin = plugin
     await plugin.telemetry.initialize()
     return engine
+
+
+def revision_context(previous, text):
+    context = ingest_context(text)
+    context.creation_settings.update(chunk_size=512, overlap=50)
+    context.file_object.metadata.document_id = "edit:new:doc1"
+    context.file_object.metadata.extra = {
+        "staged_index": True,
+        "return_markdown": True,
+        "previous_chunks": [[hashlib.sha256(chunk.encode()).hexdigest(), len(chunk)] for chunk in previous],
+    }
+    return context
 
 
 class RecordingIngestPlugin:
@@ -784,6 +797,86 @@ class LangRAGTests(unittest.IsolatedAsyncioTestCase):
         results = [{"id": "c0", "metadata": {"text": long_passage}}]
         await llm_rerank(LLMPlugin(), "llm1", "detail", results, top_k=1)
         self.assertIn("TARGET_TAIL_DETAIL", captured["prompt"])
+
+
+class LangRAGRevisionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_independent_paragraphs_embed_only_the_change_at_its_new_position(self):
+        first, repeated, tail = (letter * 300 + "\n\n" for letter in "abc")
+        old = [first, repeated, repeated, tail]
+        inserted = "x" * 300 + "\n\n"
+        for updated, ranges in (
+            ([first, repeated, inserted, repeated, tail], [[0, 0, 2], [2, 3, 2]]),
+            ([first, repeated, "x" + repeated[1:], tail], [[0, 0, 2], [3, 3, 1]]),
+        ):
+            with self.subTest(count=len(updated)):
+                plugin = ControllableStoragePlugin()
+                plugin.invoke_embedding = AsyncMock(return_value=[[0.5]])
+                engine = await bound_engine(plugin)
+                context = revision_context(old, "".join(updated))
+                with patch("components.knowledge_engine.chunker._split_recursive", side_effect=AssertionError):
+                    result = await engine.ingest(context)
+                self.assertEqual(result.status, DocumentStatus.COMPLETED)
+                self.assertEqual(result.chunks_created, len(updated))
+                self.assertEqual(result.metadata["markdown"], "".join(updated))
+                self.assertEqual(result.metadata["reused_chunks"], ranges)
+                plugin.invoke_embedding.assert_awaited_once_with("emb1", [updated[2]])
+                (batch,) = plugin.upserts
+                self.assertEqual(batch["ids"], ["edit:new:doc1_2"])
+                self.assertEqual(batch["vectors"], [[0.5]])
+                self.assertEqual(batch["documents"], [updated[2]])
+                self.assertEqual(batch["metadata"][0]["chunk_index"], 2)
+
+    async def test_no_writes_for_unchanged_text_and_repair_only_missing_vectors(self):
+        old = ["á" * 300 + "\n\n", "b" * 300 + "\n\n", "c" * 300]
+        plugin = ControllableStoragePlugin()
+        engine = await bound_engine(plugin)
+        context = revision_context(old, "".join(old))
+        result = await engine.ingest(context)
+        self.assertEqual(result.chunks_created, 3)
+        self.assertEqual(result.metadata["reused_chunks"], [[0, 0, 3]])
+        self.assertEqual(plugin.embeddings, 0)
+        self.assertEqual(plugin.upserts, [])
+
+        context.file_object.metadata.extra["previous_chunks"][1][0] = ""
+        result = await engine.ingest(context)
+        self.assertEqual(result.chunks_created, 3)
+        self.assertEqual(result.metadata["reused_chunks"], [[0, 0, 1], [2, 2, 1]])
+        self.assertEqual(plugin.embeddings, 1)
+        self.assertEqual(plugin.upserts[0]["documents"], [old[1]])
+
+    async def test_text_only_revision_reuses_a_moved_chunk_once(self):
+        a, b = (letter * 300 + "\n\n" for letter in "ab")
+        context = revision_context([a, b], b + a + b)
+        del context.creation_settings["embedding_model_uuid"]
+        plugin = ControllableStoragePlugin()
+        engine = await bound_engine(plugin)
+        result = await engine.ingest(context)
+        self.assertEqual(result.chunks_created, 3)
+        self.assertEqual(result.metadata["reused_chunks"], [[1, 0, 1], [0, 1, 1]])
+        self.assertEqual(plugin.embeddings, 0)
+        self.assertIsNone(plugin.upserts[0]["vectors"])
+        self.assertEqual(plugin.upserts[0]["ids"], ["edit:new:doc1_2"])
+
+    async def test_legacy_or_non_flat_ingestion_keeps_the_full_strategy(self):
+        for case in ("legacy", "unstaged", "sections", "parent_child", "qa"):
+            with self.subTest(case=case):
+                plugin = ControllableStoragePlugin()
+                engine = await bound_engine(plugin)
+                context = revision_context(["old"], "old")
+                if case == "legacy":
+                    del context.file_object.metadata.extra["previous_chunks"]
+                elif case == "unstaged":
+                    context.file_object.metadata.document_id = "doc1"
+                elif case == "sections":
+                    context.parsed_content.sections = [SimpleNamespace(content="old", heading="Intro")]
+                else:
+                    context.creation_settings.update(index_type=case, qa_llm_model_uuid="stub")
+                    plugin.invoke_llm = AsyncMock(return_value=SimpleNamespace(content='[{"q":"who","a":"me"}]'))
+                result = await engine.ingest(context)
+                self.assertEqual(result.status, DocumentStatus.COMPLETED)
+                self.assertNotIn("reused_chunks", result.metadata)
+                self.assertEqual(plugin.embeddings, 1)
+                self.assertEqual(len(plugin.upserts), 1)
 
 
 class LangRAGFenceTests(unittest.IsolatedAsyncioTestCase):

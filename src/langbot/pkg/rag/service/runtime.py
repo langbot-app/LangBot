@@ -24,6 +24,19 @@ if TYPE_CHECKING:
 _WINDOWS_ABSOLUTE_PATH_PATTERN = re.compile(r'^[A-Za-z]:/')
 
 
+def _file_filter(value) -> list[str] | None:
+    """Only positive, exact file selections can be mapped to physical generations."""
+    if isinstance(value, dict) and set(value) == {'$eq'}:
+        value = value['$eq']
+    if isinstance(value, str) and value:
+        return [value]
+    if isinstance(value, dict) and set(value) == {'$in'}:
+        ids = value['$in']
+        if isinstance(ids, list) and all(isinstance(key, str) and key for key in ids):
+            return ids
+    return None
+
+
 class RAGRuntimeService:
     """Service to handle RAG-related requests from plugins (Runtime).
 
@@ -187,6 +200,21 @@ class RAGRuntimeService:
             active = dict((await uow.execute(query)).all())
         return [active.get(file_id, file_id) for file_id in file_ids]
 
+    async def _physical_generations(self, context, kb, file_ids):
+        """A live document may retain vectors created by several earlier builds."""
+        latest = await self._vector_file_ids(context, kb, file_ids)
+        chunks = persistence_rag.KnowledgeTextChunk
+        query = (
+            sqlalchemy.select(chunks.attributes['index_generation'].as_string())
+            .distinct()
+            .where(
+                chunks.workspace_uuid == context.workspace_uuid, chunks.kb_id == kb, chunks.document_id.in_(file_ids)
+            )
+        )
+        async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
+            physical = (await uow.execute(query)).scalars().all()
+        return list(dict.fromkeys([*latest, *(g for g in physical if g and draft_owner(g) in file_ids)]))
+
     async def vector_search(
         self,
         execution_context: ExecutionContext,
@@ -227,10 +255,14 @@ class RAGRuntimeService:
         hybrid = search_type == 'hybrid' and weight < 1
         limit = max(top_k * 3, 20) if hybrid or filters else top_k
         vector_filter = None
-        if filters and isinstance(filters.get('file_id'), str):
-            (physical,) = await self._vector_file_ids(execution_context, kb, [filters['file_id']])
-            vector_filter = {'file_id': physical}
+        selected = _file_filter(filters.get('file_id')) if filters else None
+        if selected == []:
+            return []
+        if selected:
+            physical = await self._physical_generations(execution_context, kb, selected)
+            vector_filter = {'file_id': physical[0] if len(physical) == 1 else {'$in': physical}}
         requested = limit
+        retried_publication = False
         while True:
             hits = await self.ap.vector_db_mgr.search(
                 execution_context=execution_context,
@@ -248,6 +280,16 @@ class RAGRuntimeService:
                 )
             else:
                 chunks = await self.text_store.get_by_ids(execution_context, kb, ids, filters)
+            if selected and not retried_publication:
+                current = await self._vector_file_ids(execution_context, kb, selected)
+                if any(generation not in physical for generation in current):
+                    # A publication between resolving the filter and hydrating the
+                    # hits may hide the changed chunk from the candidate set.
+                    physical = await self._physical_generations(execution_context, kb, selected)
+                    vector_filter = {'file_id': physical[0] if len(physical) == 1 else {'$in': physical}}
+                    requested = limit
+                    retried_publication = True
+                    continue
             vector_ids = [key for key in ids if key in chunks]
             if len(vector_ids) >= limit or len(hits) < requested or requested >= 16384:
                 break
@@ -291,7 +333,14 @@ class RAGRuntimeService:
             execution_context.workspace_uuid, operation='knowledge'
         ) as uow:
             await self._lock_chunk_writes(uow, execution_context, kb, mode)
-            if file_ids and plugin_id == LANGRAG_PLUGIN_ID:
+            if mode == 'hybrid' and not file_ids:
+                file_ids = _file_filter(filters['file_id']) if set(filters) == {'file_id'} else None
+                if file_ids is None:
+                    raise ValueError('Vector-enabled Host collections require a positive file_id deletion filter')
+                if not file_ids:
+                    return 0
+                filters = None
+            if file_ids and (plugin_id == LANGRAG_PLUGIN_ID or any(draft_owner(key) for key in file_ids)):
                 # Only the generation named when the delete was dispatched may
                 # be retired. A pre-upgrade request names the public ID instead.
                 logical = [draft_owner(key) or key for key in file_ids]
@@ -305,20 +354,16 @@ class RAGRuntimeService:
         if mode == 'full_text':
             return await self.text_store.delete(execution_context, kb, file_ids, filters)
         if file_ids:
-            physical = await self._vector_file_ids(execution_context, kb, file_ids) if mode == 'hybrid' else file_ids
+            physical = (
+                await self._physical_generations(execution_context, kb, file_ids) if mode == 'hybrid' else file_ids
+            )
             await self.ap.vector_db_mgr.delete_by_file_id(
                 execution_context=execution_context, knowledge_base_uuid=kb, file_ids=physical
             )
             count = len(file_ids)
         else:
-            if mode == 'hybrid' and set(filters) != {'file_id'}:
-                raise ValueError('Vector-enabled Host collections require a file_id deletion filter')
-            physical_filter = filters
-            if mode == 'hybrid' and isinstance(filters.get('file_id'), str):
-                (physical,) = await self._vector_file_ids(execution_context, kb, [filters['file_id']])
-                physical_filter = {'file_id': physical}
             count = await self.ap.vector_db_mgr.delete_by_filter(
-                execution_context=execution_context, knowledge_base_uuid=kb, filter=physical_filter
+                execution_context=execution_context, knowledge_base_uuid=kb, filter=filters
             )
         if mode == 'hybrid':
             return await self.text_store.delete(execution_context, kb, file_ids, filters)
@@ -331,6 +376,8 @@ class RAGRuntimeService:
         filters: dict[str, Any] | None = None,
         limit: int = 20,
         offset: int = 0,
+        *,
+        plugin_id: str | None = None,
     ) -> tuple[list[dict[str, Any]], int]:
         """Handle VECTOR_LIST action.
 
@@ -345,7 +392,24 @@ class RAGRuntimeService:
         """
         knowledge_base_uuid, mode = await self._resolve_knowledge_base(execution_context, collection_id)
         if mode in ('full_text', 'hybrid'):
-            return await self.text_store.list_chunks(execution_context, knowledge_base_uuid, filters, limit, offset)
+            # Old engines match neighbors by generation + position. Only the
+            # LangRAG positional lookup receives aliases. Ordinary listings and
+            # search hits keep the stable physical IDs used by read_passages.
+            terms = (filters or {}).get('$and', [filters or {}])
+            neighbor_ids = (
+                plugin_id == LANGRAG_PLUGIN_ID
+                and isinstance(terms, list)
+                and any(isinstance(term, dict) and isinstance(term.get('file_id'), str) for term in terms)
+                and any(
+                    isinstance(term, dict)
+                    and isinstance(term.get('chunk_index'), dict)
+                    and '$in' in term['chunk_index']
+                    for term in terms
+                )
+            )
+            return await self.text_store.list_chunks(
+                execution_context, knowledge_base_uuid, filters, limit, offset, neighbor_ids=neighbor_ids
+            )
         return await self.ap.vector_db_mgr.list_by_filter(
             execution_context=execution_context,
             knowledge_base_uuid=knowledge_base_uuid,

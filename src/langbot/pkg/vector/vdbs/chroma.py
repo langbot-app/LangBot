@@ -49,6 +49,8 @@ def _build_chroma_where(raw: dict[str, Any] | None) -> tuple[dict[str, Any] | No
 
 
 class ChromaVectorDatabase(VectorDatabase):
+    supports_chunk_reuse = True
+
     def __init__(self, ap: app.Application, base_path: str = './data/chroma'):
         self.ap = ap
         self._base_path = os.fspath(base_path)

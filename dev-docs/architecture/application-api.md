@@ -215,8 +215,45 @@ for that path and requires text and the processing file ID for each chunk.
 Search and list expose only completed files in the current Workspace and base.
 The SDK sends an empty query vector for a text query. The existing
 `knowledge.vector` grant still applies. New LangRAG bases with an embedding
-model use `vector` storage and retain their configured retrieval settings.
-Pre-upgrade bases and other engines keep the `legacy` storage path.
+model use `hybrid` where full-text storage is available. Legacy and external
+engines keep their existing indexing paths.
+
+#### Incremental Markdown publication
+
+Core can send a transient `previous_chunks` array in staged ingestion metadata
+for a flat document of up to 16,384 chunks. Each entry contains the SHA-256
+of the exact UTF-8 indexing input and its character count. An empty digest
+means that the backing vector is missing. A cooperating LangRAG sends only
+new chunks under the draft generation and reports `reused_chunks` ranges as
+`[old_position, new_position, count]`. The total includes retained chunks.
+The prior protocol still works when either peer lacks the extension.
+
+The Host stores one model configuration fingerprint in the first chunk's
+private metadata. Chroma and pgvector support exact identity lookup and
+retirement. Core verifies vector existence and ownership and rechecks model
+configuration at publication. Missing provenance, other adapters and unsupported
+strategies fall back to rebuilding. A revision can retain old chunk IDs and
+physical vector generations. The file generation still fences mutations.
+File filters resolve all live generations. For LangRAG's filtered neighbor
+lookup the Host supplies the current publication ID and logical position,
+even if the backing vector
+predates that publication. This keeps existing plugin releases compatible.
+A concurrent publication changes the prefix and prevents stale matches.
+Search hits and ordinary listings retain their real chunk IDs.
+
+Inside the version compare-and-swap transaction, validate coverage, move
+retained positions, remove superseded rows and promote the draft. After
+commit delete only the retired vector IDs. Failure and cancellation discard
+only the attempted generation.
+
+Upgrade every Core sharing a database before rolling out the new LangRAG
+plugin. Keep a coordinated database and vector backup. Rolling the plugin
+back alone is supported. An older Core cannot resolve multiple physical
+generations for one file. Before downgrading Core, quiesce edits and restore
+a matching pre-upgrade backup or rebuild the affected files under the current
+Core with a non-incremental plugin. Verify one physical generation per file.
+Switching vector search off and on does not consolidate chunk IDs. A normal
+save appends a revision and can prune history under the retention policy.
 
 ### Editing LangRAG documents
 
