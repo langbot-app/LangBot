@@ -355,22 +355,20 @@ export default function RunnerSelect({
     let cancelled = false;
     const resume =
       usage === 'command'
-          ? resumePendingCommandProcessorInstall(installScope).then(
-              (component) => {
-                if (!cancelled && component) {
-                  onCommandProcessorInstalled?.(component);
-                  void loadCatalog();
-                }
-              },
-            )
-          : resumePendingEventProcessorInstall(installScope).then(
-              (component) => {
-                if (!cancelled && component) {
-                  onEventProcessorInstalled?.(component);
-                  void loadCatalog();
-                }
-              },
-            );
+        ? resumePendingCommandProcessorInstall(installScope).then(
+            (component) => {
+              if (!cancelled && component) {
+                onCommandProcessorInstalled?.(component);
+                void loadCatalog();
+              }
+            },
+          )
+        : resumePendingEventProcessorInstall(installScope).then((component) => {
+            if (!cancelled && component) {
+              onEventProcessorInstalled?.(component);
+              void loadCatalog();
+            }
+          });
     void resume.catch((error) => {
       if (!cancelled) setInstallError(installErrorMessage(error, t, usage));
     });
@@ -384,7 +382,7 @@ export default function RunnerSelect({
     disabled,
     onEventProcessorInstalled,
     onCommandProcessorInstalled,
-      loadCatalog,
+    loadCatalog,
     t,
   ]);
 
@@ -429,54 +427,51 @@ export default function RunnerSelect({
   const UsageIcon = usageIcon(usage);
   const copy =
     usage === 'command'
-        ? {
-            placeholder: 'agents.commandProcessor.selectPlugin',
-            installed: 'plugins.installed',
-            noInstalled: 'agents.commandProcessor.noPlugins',
-            marketplace: 'plugins.marketplace',
-            marketUrl: spaceLink(
-              'https://space.langbot.app/market?type=plugin&component=Command',
-              'runner_select',
-            ),
-            noMarketplace: 'agents.commandProcessor.noMarketplace',
-            docs: 'agents.commandProcessor.docs',
-            docsUrl:
-              'https://langbot.app/docs/zh/plugin/dev/components/command',
-            loadingCatalog: 'agents.commandProcessor.loadingCatalog',
-            catalogUnavailable: 'agents.commandProcessor.catalogUnavailable',
-            diagnosis: 'agents.commandProcessor.diagnosis',
-          }
-        : {
-            placeholder:
-              usage === 'event'
-                ? 'agents.eventProcessor.selectComponent'
-                : 'common.select',
-            installed:
-              usage === 'event'
-                ? 'plugins.installed'
-                : 'agents.installedRunners',
-            noInstalled:
-              usage === 'event'
-                ? 'agents.eventProcessor.noComponents'
-                : 'agents.noInstalledRunners',
-            marketplace:
-              usage === 'event'
-                ? 'plugins.marketplace'
-                : 'agents.marketplaceRunners',
-            marketUrl: spaceLink(
-              `https://space.langbot.app/market?type=plugin&component=Runner&runner_usage=${usage}`,
-              'runner_select',
-            ),
-            noMarketplace: 'wizard.aiEngine.noMarketplaceRunners',
-            docs:
-              usage === 'event'
-                ? 'bots.routingHelp.docs'
-                : 'bots.routingHelp.runnerDocs',
-            docsUrl: 'https://langbot.app/docs/zh/plugin/dev/components/runner',
-            loadingCatalog: 'wizard.aiEngine.loadingCatalog',
-            catalogUnavailable: 'wizard.aiEngine.catalogUnavailable',
-            diagnosis: 'agents.runnerDiagnosis',
-          };
+      ? {
+          placeholder: 'agents.commandProcessor.selectPlugin',
+          installed: 'plugins.installed',
+          noInstalled: 'agents.commandProcessor.noPlugins',
+          marketplace: 'plugins.marketplace',
+          marketUrl: spaceLink(
+            'https://space.langbot.app/market?type=plugin&component=Command',
+            'runner_select',
+          ),
+          noMarketplace: 'agents.commandProcessor.noMarketplace',
+          docs: 'agents.commandProcessor.docs',
+          docsUrl: 'https://langbot.app/docs/zh/plugin/dev/components/command',
+          loadingCatalog: 'agents.commandProcessor.loadingCatalog',
+          catalogUnavailable: 'agents.commandProcessor.catalogUnavailable',
+          diagnosis: 'agents.commandProcessor.diagnosis',
+        }
+      : {
+          placeholder:
+            usage === 'event'
+              ? 'agents.eventProcessor.selectComponent'
+              : 'common.select',
+          installed:
+            usage === 'event' ? 'plugins.installed' : 'agents.installedRunners',
+          noInstalled:
+            usage === 'event'
+              ? 'agents.eventProcessor.noComponents'
+              : 'agents.noInstalledRunners',
+          marketplace:
+            usage === 'event'
+              ? 'plugins.marketplace'
+              : 'agents.marketplaceRunners',
+          marketUrl: spaceLink(
+            `https://space.langbot.app/market?type=plugin&component=Runner&runner_usage=${usage}`,
+            'runner_select',
+          ),
+          noMarketplace: 'wizard.aiEngine.noMarketplaceRunners',
+          docs:
+            usage === 'event'
+              ? 'bots.routingHelp.docs'
+              : 'bots.routingHelp.runnerDocs',
+          docsUrl: 'https://langbot.app/docs/zh/plugin/dev/components/runner',
+          loadingCatalog: 'wizard.aiEngine.loadingCatalog',
+          catalogUnavailable: 'wizard.aiEngine.catalogUnavailable',
+          diagnosis: 'agents.runnerDiagnosis',
+        };
   const activePluginId = pendingInstall?.pluginId ?? installingPluginId;
   const activeTask = pendingInstall
     ? tasks.find((task) => task.taskId === pendingInstall.taskId)
@@ -557,20 +552,17 @@ export default function RunnerSelect({
       disabled,
       onEventProcessorInstalled,
       onCommandProcessorInstalled,
-        ],
+    ],
   );
 
   return (
-    <div
-      className="w-full max-w-[22rem] space-y-2"
-    >
+    <div className="w-full max-w-[22rem] space-y-2">
       <Select
         disabled={disabled}
         value={value}
         onValueChange={handleValueChange}
         onOpenChange={(open) => {
-          if (open && catalogError && !catalogLoading)
-            void loadCatalog();
+          if (open && catalogError && !catalogLoading) void loadCatalog();
         }}
       >
         <SelectTrigger
