@@ -257,8 +257,7 @@ def extract_pdf(file_bytes: bytes, collect_vision_tasks: bool) -> dict[str, Any]
 
             if is_scanned:
                 scanned_pages.append(page_num)
-                # Render scanned page to image for vision OCR; skip per-image tasks
-                # because scanned_page OCR replaces the entire page block.
+                # A single OCR pass covers all images and complements the native page text.
                 if collect_vision_tasks:
                     try:
                         pix = page.get_pixmap(dpi=200)

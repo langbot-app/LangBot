@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type {
   KnowledgeDocument,
@@ -13,11 +13,21 @@ import { History, RotateCcw } from 'lucide-react';
 import {
   Sheet,
   SheetContent,
+  SheetDescription,
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet';
 import { cn } from '@/lib/utils';
 import { DocumentMarkdown } from './DocumentReader';
+
+function staleHistory({ code }: CustomApiError) {
+  return (
+    code === 'resource_not_found' ||
+    code === 404 ||
+    code === 'knowledge_document_conflict' ||
+    code === 409
+  );
+}
 
 export default function DocumentHistory({
   kbId,
@@ -48,6 +58,7 @@ export default function DocumentHistory({
   const [versionFailed, setVersionFailed] = useState(false);
   const [error, setError] = useState('');
   const [refresh, setRefresh] = useState(0);
+  const reloading = useRef(false);
   const [restoring, setRestoring] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
@@ -89,13 +100,22 @@ export default function DocumentHistory({
         signal: controller.signal,
       })
       .then((row) => {
-        if (!controller.signal.aborted) setMarkdown(row.markdown);
+        if (controller.signal.aborted) return;
+        reloading.current = false;
+        setMarkdown(row.markdown);
       })
-      .catch(() => {
-        if (!controller.signal.aborted) setVersionFailed(true);
+      .catch((error: CustomApiError) => {
+        if (controller.signal.aborted) return;
+        // A concurrent save can evict the selected revision. Reload once,
+        // then leave a manual retry if the server still returns a stale list.
+        if (staleHistory(error) && !reloading.current) {
+          reloading.current = true;
+          setError(t('knowledge.editor.historyChanged'));
+          setRefresh((n) => n + 1);
+        } else setVersionFailed(true);
       });
     return () => controller.abort();
-  }, [kbId, fileId, workspaceUuid, selected, refresh]);
+  }, [kbId, fileId, workspaceUuid, selected, t]);
 
   async function restore() {
     if (restoring || !canManage || !versions?.length || selected === null)
@@ -114,10 +134,7 @@ export default function DocumentHistory({
       );
     } catch (err) {
       const apiError = err as CustomApiError;
-      if (
-        apiError.code === 'knowledge_document_conflict' ||
-        apiError.code === 409
-      ) {
+      if (staleHistory(apiError)) {
         setError(t('knowledge.editor.historyChanged'));
         setRefresh((n) => n + 1);
       } else setError(apiError.msg || t('common.error'));
@@ -142,13 +159,15 @@ export default function DocumentHistory({
           onReturnFocus();
         }}
         className="w-full gap-0 sm:max-w-[min(940px,90vw)]"
-        aria-describedby={undefined}
       >
         <SheetHeader className="border-b px-6">
           <SheetTitle className="flex items-center gap-2 text-base">
             <History className="size-4 text-muted-foreground" />
             {t('knowledge.editor.history')}
           </SheetTitle>
+          <SheetDescription>
+            {t('knowledge.editor.historyRetention')}
+          </SheetDescription>
         </SheetHeader>
         {error && (
           <p role="alert" className="px-6 py-3 text-sm text-destructive">
@@ -171,6 +190,7 @@ export default function DocumentHistory({
                   aria-pressed={selected === v.version}
                   onClick={() => {
                     if (selected === v.version) return;
+                    setError('');
                     setMarkdown(null);
                     setSelected(v.version);
                   }}

@@ -20,6 +20,8 @@ Box を有効化すると、組み込み Agent は自動的に 6 つのツール
 
 これら 6 つのツールはいずれも選択した Box セッション内で `/workspace` を操作します。Host を選択した場合、コマンドは Box Runtime ホスト上で直接実行されます。
 
+添付ファイルを送るだけではサンドボックスは起動しません。LocalAgent は Box を開かずに直接回答したり、`langbot_read_input_attachment` で添付ファイルを読み取ったりできます。サンドボックスで処理する場合、モデルは先に `prepare_box_attachments` を呼び出し、返された今回のファイルパスをコマンドで使えます。生成したファイルを送るには、引き続き `export_box_files` を明示的に呼び出す必要があります。
+
 <Note>
 これらのツールは組み込み Agent 向けです。Dify、n8n、Langflow、Coze などの外部 Runner を使用する場合は、各プラットフォーム独自のツール機構を利用してください。
 </Note>

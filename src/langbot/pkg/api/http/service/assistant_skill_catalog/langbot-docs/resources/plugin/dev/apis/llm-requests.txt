@@ -91,6 +91,7 @@ A gateway can use an explicitly configured session header:
 Supported names: `x-session-id`, `x-litellm-session-id`, `x-langbot-conversation-id`. The last is a custom convention, not a universal provider standard, and provides no automatic routing or caching benefit. Generated identifiers are scoped by workspace/bot/pipeline/session and contain no raw session ID or prompt. They are pseudonymous, not a guarantee of anonymization, and are omitted without context. New API and other gateways may filter or rewrite headers; verify forwarding rules and actual outbound requests.
 
 ## Stream cancellation and compatibility
+When collecting streamed tool calls from Core’s LiteLLM requester, group argument fragments by tool call ID. If the provider sends the ID late, the first fragment you receive can contain several argument fragments combined. Calls that never receive an ID get a generated one at the end of the stream.
 Use `aclosing` when leaving a stream early. Allow task cancellation exceptions to propagate:
 ```python
 from contextlib import aclosing

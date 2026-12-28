@@ -1,27 +1,30 @@
 """Runner-visible turn boundaries shared by streaming and non-streaming models."""
 
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 from langbot_plugin.api.entities.builtin.provider.message import Message, MessageChunk
+from langbot_plugin.api.entities.builtin.runner.box import BoxBinding, BoxStatus
 from langbot_plugin.api.entities.builtin.runner.errors import AgentAPIError, AgentAPIException
 from langbot_plugin.api.entities.builtin.runner.input import InputAttachment
 from langbot_plugin.api.entities.builtin.runner.resources import ToolResource
 
 from components.runner.default import RunInterruptChecker
 from pkg.agent_core import LangBotContextHooks
-from pkg.box import LocalAgentBox
 from tests.test_explicit_export_loop import ScriptedAPI
 from tests.test_localagent_state_machine_and_fuzz import call_chunk, collect, setup_runner
 
 
-def _tool_run(monkeypatch, streaming):
+def _tool_run(monkeypatch, streaming, tool_name="echo"):
     runner, ctx, api = setup_runner(monkeypatch)
     ctx.delivery.supports_streaming = streaming
+    calls = call_chunk("call").tool_calls
+    calls[0].function.name = tool_name
     model = ScriptedAPI(
         [
-            Message(role="assistant", content="", tool_calls=call_chunk("call").tool_calls),
+            Message(role="assistant", content="", tool_calls=calls),
             Message(role="assistant", content="done"),
         ]
     )
@@ -75,26 +78,37 @@ async def test_cancel_at_delivery_boundary_closes_stream_without_reading_again(m
 
 
 @pytest.mark.parametrize("outcome", ["cancelled", "runner.timeout"])
-async def test_run_interrupted_during_attachment_setup_never_calls_the_model(monkeypatch, outcome):
-    runner, ctx, api, model = _tool_run(monkeypatch, False)
+async def test_interrupted_lazy_import_stops_before_command_or_next_model_turn(monkeypatch, outcome):
+    runner, ctx, api, model = _tool_run(monkeypatch, False, "exec")
+    ctx._api = api
     ctx.context.available_apis.box = True
     ctx.context.available_apis.run_get = True
     ctx.input.attachments = [InputAttachment(ref="input-1", name="input.txt")]
     api.get_allowed_tools = Mock(return_value=[ToolResource(tool_name="exec")])
-    prepare = AsyncMock()
-    monkeypatch.setattr(LocalAgentBox, "prepare", prepare)
+    api.get_box_status = AsyncMock(return_value=BoxStatus(enabled=True, available=True, required_reuse_key="key"))
+    api.open_box = AsyncMock(return_value=BoxBinding(box_id="box", outbox="/out/run"))
+    api.import_box_attachments = AsyncMock()
     if outcome == "cancelled":
-        api.run_get.side_effect = lambda _: {"status": "cancelled" if prepare.await_count else "running"}
+
+        async def blocked_import(_):
+            await asyncio.Event().wait()
+
+        api.import_box_attachments.side_effect = blocked_import
+        api.run_get.side_effect = lambda _: {
+            "status": "cancelled" if api.import_box_attachments.await_count else "running"
+        }
     else:
-        prepare.side_effect = AgentAPIException(AgentAPIError(code="deadline_exceeded", message="expired"))
+        api.import_box_attachments.side_effect = AgentAPIException(
+            AgentAPIError(code="deadline_exceeded", message="expired")
+        )
 
     results = await collect(runner.run(ctx))
 
-    prepare.assert_awaited_once()
-    assert [r.type for r in results] == ["run.failed"]
-    assert results[0].data["code"] == outcome
-    assert results[0].data["retryable"] is (outcome == "runner.timeout")
-    assert not model.histories
+    api.import_box_attachments.assert_awaited_once()
+    assert results[-1].type == "run.failed"
+    assert results[-1].data["code"] == outcome
+    assert results[-1].data["retryable"] is (outcome == "runner.timeout")
+    assert len(model.histories) == 1
     api.call_tool.assert_not_awaited()
 
 

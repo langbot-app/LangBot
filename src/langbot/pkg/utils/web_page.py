@@ -55,6 +55,24 @@ class _PublicResolver(aiohttp.abc.AbstractResolver):
         await self._resolver.close()
 
 
+def _decode(body: bytes, charset: str | None, is_html: bool) -> str:
+    """The text of a page, found as a browser does: byte order mark, header, then the page's own declaration."""
+    from bs4.dammit import EncodingDetector
+
+    body, marked = EncodingDetector.strip_byte_order_mark(body)
+    declared = EncodingDetector.find_declared_encoding(body, is_html=True) if is_html else None
+    encoding = marked or charset or declared or 'utf-8'
+    if encoding.lower() in ('gb2312', 'gbk'):
+        # Browsers read both as their superset, so pages often go beyond the charset they name.
+        encoding = 'gb18030'
+    try:
+        return body.decode(encoding, errors='replace')
+    except LookupError:
+        if charset:
+            raise
+        return body.decode('utf-8', errors='replace')
+
+
 def _prose(element) -> int:
     """The number of characters under an element, without the forms and the controls in it."""
     from bs4.element import NavigableString, Tag
@@ -135,7 +153,7 @@ async def read_page(url: str, *, max_bytes: int = MAX_BYTES) -> WebPage:
                         raise WebPageError(
                             'web_page_too_large', f'The page is larger than {max_bytes // (1024 * 1024)} MB'
                         )
-                    text = body.decode(response.charset or 'utf-8', errors='replace')
+                    text = await asyncio.to_thread(_decode, body, response.charset, 'html' in content_type)
                     break
             else:
                 raise WebPageError('web_page_redirects', 'The page redirects too often')

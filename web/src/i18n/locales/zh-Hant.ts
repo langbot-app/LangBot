@@ -4086,6 +4086,10 @@ const zhHant = {
     updateKnowledgeBaseFailed: '知識庫更新失敗：',
     editor: {
       insertImage: '插入圖片',
+      convertAndEdit: '轉為 Markdown 並編輯',
+      pasteImageHint: '插入圖片，也可以直接貼上螢幕截圖',
+      pasteImageUnavailable:
+        '剪貼簿中沒有圖片資料。請單獨複製圖片或貼上螢幕截圖。',
       imageTotalLimit: '每個版本最多 32 張圖片，合計不超過 40 MiB。',
       justEdited: '剛剛編輯',
       discard: '放棄變更',
@@ -4124,6 +4128,7 @@ const zhHant = {
       history: '版本記錄',
       version: '版本 {{version}}',
       restore: '還原此版本',
+      historyRetention: '儲存或還原後，僅保留最近 3 個版本（含目前版本）。',
       historyChanged: '文件已更新，請重新選擇版本。',
       conflict:
         '文件已有新版本。草稿仍在，請先複製變更，再取消編輯並開啟最新版本。',
@@ -4177,9 +4182,6 @@ const zhHant = {
       batchSubmitted: '已提交 {{count}} 個檔案',
       batchProgress: '已提交 {{done}} / {{total}}',
       emptyFile: '檔案為空，請選擇有內容的檔案。',
-      convertToMarkdown: '轉換為可編輯的 Markdown',
-      convertToMarkdownHint:
-        '適用於 PDF 和 DOCX，包含 ZIP 內的檔案。關閉後會保留原檔並建立索引，首次編輯時再轉換。',
       convertDoc: '請先將 DOC 檔案另存為 DOCX 後再上傳。',
       unsupportedFormat: '目前知識庫引擎不支援此檔案格式。',
       uploadingFile: '上傳文檔中...',

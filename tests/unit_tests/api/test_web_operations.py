@@ -322,6 +322,67 @@ async def test_a_link_that_cannot_be_parsed_does_not_fail_the_page(monkeypatch):
         await runner.cleanup()
 
 
+@pytest.mark.parametrize(
+    'header, encoding, prefix',
+    [
+        ('text/html', 'gb2312', '<html><head><meta charset="gb2312">'),
+        ('text/html', 'big5', '<meta http-equiv="Content-Type" content="text/html; charset=big5">'),
+        ('application/xhtml+xml', 'shift_jis', '<?xml version="1.0" encoding="shift_jis"?>'),
+        # Browsers read gb2312 as its superset, and pages rely on it.
+        ('text/html', 'gbk', '<meta charset="gb2312"><meta name="author" content="朱镕基">'),
+        ('text/html; charset=GB2312', 'gbk', '<meta name="author" content="朱镕基">'),
+        ('text/html', 'utf-16', ''),
+        # The header wins over the page, as in a browser.
+        ('text/html; charset=utf-8', 'utf-8', '<meta charset="gb2312">'),
+        ('text/html', 'utf-8', ''),
+        ('text/html', 'utf-8', '<meta charset="no-such-charset">'),
+    ],
+)
+async def test_a_page_is_decoded_with_the_charset_it_declares(monkeypatch, header, encoding, prefix):
+    from aiohttp import web
+
+    async def handler(request):
+        text = '中文镕' if encoding == 'gbk' else '中文'
+        html = f'{prefix}<title>天文</title><main>{text} <a href="/next">日本</a></main>'
+        return web.Response(body=html.encode(encoding), headers={'Content-Type': header})
+
+    runner, base = await serve(monkeypatch, handler)
+    try:
+        page = await web_page.read_page(base + '/')
+        assert (page.title, page.links) == ('天文', (('日本', f'{base}/next'),))
+        assert ('中文镕' if encoding == 'gbk' else '中文') in page.text
+    finally:
+        await runner.cleanup()
+
+
+async def test_a_header_naming_an_unknown_charset_makes_the_page_unreadable(monkeypatch):
+    from aiohttp import web
+
+    async def handler(request):
+        return web.Response(body='<main>中文</main>'.encode(), headers={'Content-Type': 'text/html; charset=no-such'})
+
+    runner, base = await serve(monkeypatch, handler)
+    try:
+        with pytest.raises(WebPageError) as failed:
+            await web_page.read_page(base + '/')
+        assert failed.value.code == 'web_page_unreachable'
+    finally:
+        await runner.cleanup()
+
+
+async def test_a_charset_named_in_plain_text_does_not_change_how_it_is_decoded(monkeypatch):
+    from aiohttp import web
+
+    async def handler(request):
+        return web.Response(body='<meta charset="gb2312"> 中文'.encode(), headers={'Content-Type': 'text/plain'})
+
+    runner, base = await serve(monkeypatch, handler)
+    try:
+        assert (await web_page.read_page(base + '/')).text == '<meta charset="gb2312"> 中文'
+    finally:
+        await runner.cleanup()
+
+
 def test_a_form_around_the_whole_page_is_not_dropped_with_it():
     title, text, links = web_page._extract(
         """<html><head><title>Notices</title></head><body>
@@ -362,7 +423,8 @@ def test_a_form_around_a_page_without_landmarks_is_not_dropped():
 def test_a_form_with_a_header_of_its_own_is_still_dropped():
     _, text, links = web_page._extract(
         """<form action="/subscribe"><header>Newsletter</header><label>Email</label>
-        <!-- The provider of the newsletter asks to keep this comment. --><a href="/subscribe">Subscribe</a></form><p>Bridge closed</p>""",
+        <!-- The provider of the newsletter asks to keep this comment. -->
+        <a href="/subscribe">Subscribe</a></form><p>Bridge closed</p>""",
         'https://city.example/',
     )
 

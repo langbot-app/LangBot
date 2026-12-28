@@ -145,8 +145,8 @@ export function DataEdge({
 }: EdgeProps) {
   const { t } = useTranslation();
   const { graph, readOnly } = useEditor();
-  const { removeLink, netColor, focused } = useCanvas();
-  const { showAll, traced } = useLineDisplay();
+  const { removeLink, netColor } = useCanvas();
+  const { showAll, traced, focused } = useLineDisplay();
   const outputLabel = useOutputLabel();
   const title = useStepTitle();
   const { link, hovered } = data as unknown as {

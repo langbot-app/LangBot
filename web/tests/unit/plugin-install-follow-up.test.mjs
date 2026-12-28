@@ -84,9 +84,7 @@ test('the order is stable regardless of manifest order', () => {
 test('component kinds without a follow-up do not add a step', () => {
   assert.deepEqual(followUpKindsForPlugin(pluginWith('Page')), []);
   assert.deepEqual(
-    followUpKindsForPlugin(
-      pluginWith('Tool', 'Page', 'KnowledgeRetriever'),
-    ),
+    followUpKindsForPlugin(pluginWith('Tool', 'Page', 'KnowledgeRetriever')),
     ['pipelines'],
   );
 });

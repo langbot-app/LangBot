@@ -274,7 +274,7 @@ async def test_box_waiter_recovers_cancelled_attachment_stage(monkeypatch, tmp_p
     box = LocalAgentBox(ctx, api)
     started, closed = asyncio.Event(), asyncio.Event()
 
-    async def stage():
+    async def stage(refs):
         if not started.is_set():
             started.set()
             try:
@@ -295,8 +295,9 @@ async def test_box_waiter_recovers_cancelled_attachment_stage(monkeypatch, tmp_p
     assert waiter.result()["output"] == "done"
     assert ctx.import_box_attachments.await_count == 2
     assert ctx.input.attachments[0].path == (None if stage_error else "/in/sample")
-    assert (original in ctx.input.contents) == stage_error
-    assert any("source expired" in item.text for item in ctx.input.contents if item.type == "text") == stage_error
+    ctx.open_box.assert_awaited_once()
+    assert ctx.input.contents == [original]
+    assert ("source expired" in waiter.result().get("sandbox_import_error", "")) == stage_error
     api.call_tool.assert_awaited_once()
     assert list(tmp_path.iterdir()) == []
 

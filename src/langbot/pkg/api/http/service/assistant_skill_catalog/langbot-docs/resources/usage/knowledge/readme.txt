@@ -19,16 +19,16 @@ To switch back to full-text search, turn vector search off and save. The backgro
 On single-workspace upgrades, if both the original and workspace-specific collections contain data for a legacy knowledge base, LangRAG continues using the workspace collection and preserves the original collection.
 
 ### Keeping originals and editing imported documents
-In LangRAG knowledge bases that support editing, **Convert to editable Markdown** appears when you select a PDF, a Word document (`.docx`) or a ZIP archive. It is on by default. The option applies only to PDF and DOCX files, including those inside ZIP archives.
-- **On** — You can read and edit the converted text and extracted illustrations after import. To keep the original too, enable **Knowledge base settings → Keep original uploads** before uploading. Otherwise LangBot schedules the temporary original for cleanup, but keeps the Word file if it cannot preserve all embedded images.
-- **Off** — LangRAG still indexes the document. LangBot keeps the original even if **Keep original uploads** is off. You can preview a PDF or download a Word file. Choose **Edit** later to convert the document when needed.
+When you upload a PDF or Word document (`.docx`) in the web interface, LangRAG automatically converts it to editable Markdown in full-text and hybrid knowledge bases. This also applies to PDF and DOCX files inside ZIP archives. Once indexing finishes, you can read and edit the text and view extracted images. External knowledge bases continue to use their own import process.
+To keep embedded images in DOCX files, upgrade LangRAG to 0.3.0 or later before uploading. If an older Word upload has only the original file, users with edit access can choose **Convert to Markdown and edit** to create the first revision.
+To keep the original too, enable **Knowledge base settings → Keep original uploads** before uploading. Otherwise LangBot schedules the temporary original for cleanup, but keeps the Word file if it cannot preserve all embedded images.
 **Keep original uploads** is off by default and independent of vector search. Changes only affect future uploads. Existing originals remain available, and legacy LangRAG bases keep their retrieval settings.
 
 ### Supported upload formats
 LangRAG 0.3.0 and later parse documents directly. Upgrade LangRAG first, then update Core and Plugin Runtime together. You can leave GeneralParsers installed. You do not need to install it, choose a parser or reimport existing documents and indexes.
 New knowledge bases have vision recognition off by default. Existing bases without explicit vision settings can reuse an enabled vision configuration from the official GeneralParsers plugin in the same workspace if it has a model and permission to call it. If the plugin is absent or disabled, vision stays off. You can override these choices in **Knowledge base settings**.
 Choose or drop files up to 10 MiB each and click **Upload**. LangRAG reads PDF, DOCX, TXT, Markdown, HTML/HTM and plain text such as CSV. You can also upload a ZIP archive of supported documents. Export Excel worksheets to CSV before uploading.
-For scanned PDF pages and images (PNG, JPEG, WebP, GIF, BMP, TIFF), turn on **Enable Vision** and select a **Vision Model** in the LangRAG configuration before importing. Without vision recognition, text in images is not searchable.
+For scanned PDF pages and images (PNG, JPEG, WebP, GIF, BMP, TIFF), turn on **Enable Vision** and select a **Vision Model** in the LangRAG configuration before importing. Without vision recognition, text in images is not searchable. For PDF pages that contain both selectable text and scanned images, LangRAG keeps the extracted text alongside the OCR results.
 
 ### Troubleshooting uploads
 When a knowledge engine is unavailable, a banner identifies the plugin. Install or enable it in this workspace and click **Refresh** in the banner. Uploads, editing, retrieval and engine configuration are disabled until it is available. You can still read retained originals and remove eligible failed LangRAG uploads.
@@ -47,8 +47,11 @@ LangRAG's internal text parser recognizes UTF-8 and Unicode byte-order marks bef
 At the top of the document list, choose **+ (New document)**. Enter a title and save it immediately, or press Enter to start writing. If you write the body without a title, LangBot uses a default title.
 Click the document title or the filename in the toolbar to rename it. Press Enter or click elsewhere to save, or press Esc to cancel. Renaming preserves the extension and creates no new content version. To edit the body, click the text or choose **Edit** in the toolbar.
 Select text to open the floating toolbar, where you can apply bold formatting or add a link. Type `/` on a blank line to insert a heading, list or code block. To edit the Markdown directly, choose **Markdown source** in the toolbar. The editor opens in source mode when rich-text editing would change the document’s syntax.
+Paste a screenshot at the cursor with Ctrl+V (⌘V on macOS) in either rich text or Markdown source mode. A selection copied from a web page may contain text without the image data. If an image is missing, copy the image itself or paste a screenshot.
 Click **Save** or press Ctrl+S (⌘S on macOS). The editor saves the text as Markdown and LangRAG updates the index for that document only.
 You can also correct the text extracted from an upload. After saving, full-text search and any enabled vector index use the revised text. If you kept the original PDF, you can still preview it to check your edits.
+In LangRAG knowledge bases that store passages in Core, choose **Version history** in the toolbar to preview an earlier version. **Restore this version** saves the selected content as a new version.
+After each successful save or restore, LangBot keeps up to **three versions per document, including the current one**. The remaining versions keep their numbers. If a document had more versions before the upgrade, viewing it leaves that history intact. A retained original file is stored separately and does not count toward the limit.
 
 ### Let a specific Agent edit documents
 When you add an initialized LangRAG base with full-text or hybrid search in the WebUI chat Agent editor, **Document access** defaults to **Can edit**. To prevent writes, select **Read only** for that base and save. The change applies to subsequent calls.
@@ -64,7 +67,7 @@ In a current LangRAG knowledge base, a single hybrid search returns passages fro
 ### How agents read illustrations
 Full-text search locates passages by text or caption. A vision model can then receive nearby local images. The agent shares the budget across matching documents, up to three images per request, each limited to 1,600 pixels on the longest edge and 512 KiB. Include keywords near each figure. Text inside the image is not indexed automatically.
 When converting to Markdown, LangBot can extract embedded raster images from PDF pages (up to 100 pages) and DOCX body text and tables. Supported formats are PNG, JPEG, WebP and single-frame GIF. Each document allows up to 32 images and 40 MiB in total. Each image is limited to 10 MiB, 25 million pixels and 32,768 pixels per side. Some illustrations may be missing if they exceed these limits, use vector graphics or link to external files.
-Choose **Version history** in the toolbar, then select a version in the side panel to preview it. **Restore this version** creates a new version and keeps the intervening edits. Editing is available for LangRAG knowledge bases that store their passages in Core.
+Identical images uploaded within a workspace share the same stored data. Each document keeps its own access permissions. When an older version is removed, its images become eligible for scheduled cleanup only if no retained version or other document uses them.
 
 ### Keyword expansion and follow-up reads
 If users describe a problem in different words than your documents, open **Knowledge base settings → Retrieval Settings → Query Rewriting → LLM keyword expansion** and select a rewrite model. LangRAG appends a short list of terms to the original full-text query. Hybrid search still embeds the original question. If the rewrite model is unavailable or returns no usable terms, LangRAG searches with the original question.

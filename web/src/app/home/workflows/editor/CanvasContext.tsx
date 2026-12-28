@@ -1,5 +1,6 @@
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
-import type { WorkflowStepType } from '@/app/infra/entities/api';
+import type { WorkflowIssue, WorkflowStepType } from '@/app/infra/entities/api';
+import { indexCardIssues, indexCardLinks } from '../lib/cardLookups';
 import type { Slot } from '../lib/flow';
 import type { DataLink } from '../lib/ports';
 import type { Route } from '../lib/route';
@@ -12,8 +13,6 @@ export interface StepPreset {
 
 export interface CanvasState {
   links: DataLink[];
-  /** Step whose variable lines stand out. */
-  focused: string | null;
   /** Slot whose step picker is open. */
   addAt: (slot: Slot, type: WorkflowStepType, preset?: StepPreset) => void;
   removeEdge: (slot: Slot) => void;
@@ -25,10 +24,29 @@ export interface CanvasState {
 }
 
 const CanvasContext = createContext<CanvasState | null>(null);
+// Only cards need these indexes. New validation results need not invalidate edge consumers.
+const CardIndexContext = createContext<{
+  links: ReturnType<typeof indexCardLinks>;
+  issues: ReturnType<typeof indexCardIssues>;
+}>({ links: new Map(), issues: new Map() });
+
+export const useCardIndex = () => useContext(CardIndexContext);
+
+// A pointer moving between cards changes which neighbors are highlighted,
+// not how unrelated cards render their fields and ports.
+const HighlightedCards = createContext<ReadonlySet<string> | undefined>(
+  undefined,
+);
+
+export const useCardHighlight = (id: string) =>
+  useContext(HighlightedCards)?.has(id) ?? false;
+
 const LineDisplayContext = createContext<{
+  focused: string | null;
   traced: string | null;
   showAll: boolean;
 }>({
+  focused: null,
   traced: null,
   showAll: false,
 });
@@ -38,20 +56,36 @@ export const useLineDisplay = () => useContext(LineDisplayContext);
 /** Tracing a port changes data lines, not the cards that provide the ports. */
 export function CanvasProvider({
   value,
+  issues,
+  focused,
   traced,
   showAll,
   children,
 }: {
   value: CanvasState;
+  issues: WorkflowIssue[];
+  focused: string | null;
   traced: string | null;
   showAll: boolean;
   children: ReactNode;
 }) {
-  const display = useMemo(() => ({ traced, showAll }), [traced, showAll]);
+  const links = useMemo(() => indexCardLinks(value.links), [value.links]);
+  const notes = useMemo(() => indexCardIssues(issues), [issues]);
+  const cards = useMemo(() => ({ links, issues: notes }), [links, notes]);
+  const display = useMemo(
+    () => ({ focused, traced, showAll }),
+    [focused, traced, showAll],
+  );
+  const highlighted =
+    focused === null ? undefined : links.get(focused)?.neighbors;
   return (
     <CanvasContext.Provider value={value}>
       <LineDisplayContext.Provider value={display}>
-        {children}
+        <CardIndexContext.Provider value={cards}>
+          <HighlightedCards.Provider value={highlighted}>
+            {children}
+          </HighlightedCards.Provider>
+        </CardIndexContext.Provider>
       </LineDisplayContext.Provider>
     </CanvasContext.Provider>
   );

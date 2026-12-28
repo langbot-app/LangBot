@@ -24,7 +24,9 @@ def _collect_status() -> str:
     sysmem_info = psutil.virtual_memory()
     cpu_times = psutil.cpu_times()
     disk_info = psutil.disk_usage('/')
-    cpu_freq = psutil.cpu_freq()
+    # psutil has no frequency on many ARM hosts and virtual machines, and no such function on some platforms.
+    cpu_freq = psutil.cpu_freq() if hasattr(psutil, "cpu_freq") else None
+    cpu_freq_text = f"{cpu_freq.current:.2f}MHz" if cpu_freq else "未知"
     cpu_percent = psutil.cpu_percent(interval=None)
 
     return f"""====系统状态====
@@ -39,7 +41,7 @@ def _collect_status() -> str:
 CPU使用率: {cpu_percent:.2f}%
 CPU逻辑核心数: {psutil.cpu_count()}
 CPU物理核心数: {psutil.cpu_count(logical=False)}
-CPU当前频率: {cpu_freq.current:.2f}MHz
+CPU当前频率: {cpu_freq_text}
 总磁盘空间: {disk_info.total / 1024 / 1024 / 1024:.2f}GB
 已用磁盘空间: {disk_info.used / 1024 / 1024 / 1024:.2f}GB
 空闲磁盘空间: {disk_info.free / 1024 / 1024 / 1024:.2f}GB

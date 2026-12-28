@@ -631,6 +631,11 @@ OpenAI-compatible 的 `prompt_tokens`、`completion_tokens`、`total_tokens`，
 cache token counters，Host / SDK 不应丢弃这些字段。没有 usage 的 provider
 必须继续返回成功响应，SDK 将 usage 置为 `None`。
 
+LiteLLM 请求器按 `index` 暂存尚未收到 ID 的具名工具调用。由于 `MessageChunk`
+中的 `ToolCall` 不携带该索引，首次输出就必须使用稳定的 ID。后续调用按出现顺序
+输出，流结束时只为仍缺 ID 的调用生成 ID。没有明确结束信号时，补发工具参数
+本身不表示这一轮已成功结束。
+
 `get_prompt()` 返回当前 query-backed run 的 Host effective prompt messages：
 `list[Message]` 的 JSON 形式。该能力只在 `ctx.context.available_apis.prompt_get`
 为 true 时可用；没有 query 缓存、prompt 已过期或非 query entry run 时 Host

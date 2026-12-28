@@ -120,6 +120,71 @@ async def test_local_chroma_fulltext_bm25_and_hybrid_rrf(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_local_chroma_hybrid_weight_endpoints(tmp_path):
+    backend = _make_backend(tmp_path)
+    try:
+        await backend.add_embeddings(
+            'docs',
+            ids=['near', 'far'],
+            embeddings_list=[[1.0, 0.0], [0.0, 1.0]],
+            metadatas=[{'tag': 'a'}, {'tag': 'b'}],
+            documents=['first apple', 'second grape'],
+        )
+
+        async def hybrid(text, weight, *, k=2, tag=None):
+            return await backend.search(
+                'docs',
+                [1.0, 0.0],
+                k=k,
+                search_type='hybrid',
+                query_text=text,
+                vector_weight=weight,
+                filter={'tag': tag} if tag else None,
+            )
+
+        keyword = await hybrid('grape', 0.0)
+        assert keyword['ids'] == [['far']]
+        assert keyword['documents'] == [['second grape']]
+        assert keyword['metadatas'] == [[{'tag': 'b'}]]
+        assert keyword['distances'] == [[0.0]]
+        assert (await hybrid('grape', 0.0, tag='a'))['ids'] == [[]]
+        for text in ('missing', '', '   '):
+            assert (await hybrid(text, 0.0))['ids'] == [[]]
+
+        vector = await backend.search('docs', [1.0, 0.0], k=2)
+        vector_only = await hybrid('grape', 1.0)
+        assert vector_only['ids'] == [['near', 'far']]
+        assert vector_only['distances'] == vector['distances']
+        assert (await hybrid('apple', 1.0, tag='b'))['ids'] == [['far']]
+        assert (await hybrid('', 0.5))['ids'] == vector['ids']
+        assert (await hybrid('', 1.0, k=0))['ids'] == [[]]
+    finally:
+        await backend.close()
+
+
+@pytest.mark.asyncio
+async def test_local_chroma_keyword_only_hybrid_ranks_before_limiting(tmp_path):
+    backend = _make_backend(tmp_path)
+    try:
+        # Equal-length documents have increasing keyword frequency but decreasing vector similarity.
+        await backend.add_embeddings(
+            'docs',
+            ids=['none', 'single', 'double', 'triple'],
+            embeddings_list=[[1.0, 0.0], [0.9, 0.1], [0.5, 0.5], [0.0, 1.0]],
+            metadatas=[{'file_id': 'f1'}, {'file_id': 'f2'}, {'file_id': 'f3'}, {'file_id': 'f4'}],
+            documents=['apple pear plum', 'grape pear plum', 'grape grape plum', 'grape grape grape'],
+        )
+
+        for k, expected in [(2, ['triple', 'double']), (4, ['triple', 'double', 'single'])]:
+            result = await backend.search(
+                'docs', [1.0, 0.0], k=k, search_type='hybrid', query_text='grape', vector_weight=0.0
+            )
+            assert result['ids'] == [expected]
+    finally:
+        await backend.close()
+
+
+@pytest.mark.asyncio
 async def test_local_chroma_fts5_ranks_late_documents_without_insertion_truncation(tmp_path):
     """Verify FTS5 finds late-inserted documents beyond the old 2,000-row $regex truncation cap."""
     backend = _make_backend(tmp_path)

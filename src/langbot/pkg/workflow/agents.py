@@ -16,6 +16,7 @@ from langbot_plugin.api.entities.builtin.runner.event import (
 from langbot_plugin.api.entities.builtin.runner.input import AgentInput
 
 from ..agent.runner.config_resolver import RunnerConfigResolver
+from ..agent.runner.errors import RunnerExecutionError
 from ..agent.runner.host_models import (
     AgentBinding,
     AgentEventEnvelope,
@@ -25,6 +26,7 @@ from ..agent.runner.host_models import (
 )
 from ..agent.runner.platform_tools import resolve_agent_platform_tool_names
 from ..agent.runner.resource_policy import ResourcePolicyProjector
+from ..i18n import t
 from . import access
 from .operations import STEP_ONLY_TOOLS
 
@@ -144,7 +146,16 @@ async def run_agent(ap, runtime, message, *, config, text, deliver, use_history,
     )
     answer = ''
     parts: list[str] = []
+    cancelled = False
+
+    async def observe(result):
+        # Normalization omits run.cancelled from the message stream. Let the orchestrator finalize the run first.
+        nonlocal cancelled
+        if result.get('type') == 'run.cancelled':
+            cancelled = True
+
     adapter_context = {'_execution_context': runtime.execution_context, **(runtime.delivery if live else {})}
+    adapter_context['_result_observer'] = observe
     scope = getattr(runtime, 'sandbox_scope', None)
     if scope is not None:
         adapter_context['_sandbox_scope'] = scope
@@ -156,6 +167,8 @@ async def run_agent(ap, runtime, message, *, config, text, deliver, use_history,
             elif current:
                 parts.append(current)
                 answer = ''
+    if cancelled:
+        raise RunnerExecutionError(runner_id, t('Task was cancelled'), error_code='cancelled')
     answer = '\n'.join([*parts, answer] if answer else parts).strip()
     if not deliver:
         return answer

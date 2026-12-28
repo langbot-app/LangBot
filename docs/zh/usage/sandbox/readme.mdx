@@ -20,6 +20,8 @@ Box Runtime 给内置 Agent 一个统一的执行环境：跑命令、读写文�
 
 这六个工具均在所选 Box 会话内操作 `/workspace`。选择 Host 时，命令直接运行在 Box Runtime 主机上。
 
+发送附件不会自动申请沙箱。LocalAgent 直接回答或用 `langbot_read_input_attachment` 读取附件时，无需启动 Box。要在沙箱里处理附件，模型可先调用 `prepare_box_attachments`，拿到本轮的实际文件路径后再执行命令。交付生成的文件仍需显式调用 `export_box_files`。
+
 <Note>
 这些工具面向内置 Agent。使用 Dify、n8n、Langflow、Coze 等外部运行器时，请使用对应平台自己的工具机制。
 </Note>

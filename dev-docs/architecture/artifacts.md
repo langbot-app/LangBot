@@ -253,6 +253,22 @@ Markdown. Temporary content follows normal cleanup. Core-managed LangRAG bases k
 parsed Markdown and its image references separately. Changing the setting leaves
 existing files untouched. Other engines keep their existing storage contracts.
 
+Core keeps the latest three Markdown revisions per document, including the current one.
+A successful save, edit or restore advances the version number and trims history in the
+same transaction as index publication. Viewing an older installation's documents does
+not prune them. Restoring copies the selected revision before eviction. An outdated
+expected version returns 409. A read of a revision that has expired returns 404.
+A retained original is independent of this limit.
+
+New knowledge images use a Workspace-scoped content reference derived from the
+image bytes. Uploads still have independent Artifact IDs, owners and file bindings.
+Ordinary uploads and previously stored images retain their original storage identities.
+Pruning removes only file bindings unused by all three remaining revisions. The final
+durable holder's release starts the usual expiration grace period. Collection checks
+for other Artifacts referencing the same bytes under a content row lock. An unreferenced
+external locator moves to a unique retry key before deletion, so a concurrent re-upload
+cannot reuse a pending deletion. No backfill or new database table is required.
+
 A Workspace reader can download a retained original through
 `GET /api/v1/knowledge/bases/{kb_uuid}/files/{file_id}/original` with
 `resource.view`. Core finds the file in the requested KB and Workspace and

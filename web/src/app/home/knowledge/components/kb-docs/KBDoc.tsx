@@ -583,7 +583,6 @@ export default function KBDoc({
               kbId={kbId}
               workspaceUuid={workspaceUuid}
               isLangRAG={isLangRAG}
-              supportsDocuments={supportsDocuments}
               ragEngine={ragEngine}
               onSubmitting={setSubmittingFiles}
               onUploadSuccess={(fileUuid, complete) => {

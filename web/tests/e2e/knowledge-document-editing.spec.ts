@@ -215,6 +215,214 @@ test('creates rich text, edits Markdown and restores a previous version', async 
   expect(mutations).toEqual(['create', 'save', 'restore']);
 });
 
+async function pasteScreenshot(page: Page, caption = '') {
+  await page.evaluate(async (caption) => {
+    const canvas = document.createElement('canvas');
+    const png = await new Promise<Blob>((resolve) =>
+      canvas.toBlob((blob) => resolve(blob!)),
+    );
+    const data: Record<string, Blob> = { 'image/png': png };
+    if (caption)
+      data['text/plain'] = new Blob([caption], { type: 'text/plain' });
+    await navigator.clipboard.write([new ClipboardItem(data)]);
+  }, caption);
+  await page.keyboard.press('ControlOrMeta+v');
+}
+
+for (const source of [false, true]) {
+  test(`queues screenshot pastes and keeps their text in ${source ? 'Markdown' : 'rich text'}`, async ({
+    page,
+    context,
+  }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    const { texts } = await library(page);
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let count = 0;
+    await page.route(base + '/images**', async (route) => {
+      if (route.request().method() !== 'POST')
+        return route.fulfill({ status: 404 });
+      const n = ++count;
+      if (n === 1) await pending;
+      const id = 'art_' + String(n).repeat(32);
+      return route.fulfill({ json: { code: 0, data: { id } } });
+    });
+    await page.getByRole('button', { name: 'New document' }).click();
+    const title = page.getByRole('textbox', { name: 'Document title' });
+    await title.fill('Screenshots');
+    await title.press('Enter');
+    if (source) await chooseAction(page, 'Markdown source');
+    const body = page.getByRole('textbox', { name: 'Document content' });
+    await expect(body).toBeFocused();
+    await page.keyboard.type('AC');
+    await page.keyboard.press('ArrowLeft');
+    const save = page.getByRole('button', { name: 'Save', exact: true });
+    try {
+      await pasteScreenshot(page);
+      await expect.poll(() => count).toBe(1);
+      await expect(save).toBeDisabled();
+      await pasteScreenshot(page, 'B');
+    } finally {
+      release();
+    }
+    await expect(save).toBeEnabled();
+    await save.click();
+    await expect.poll(() => texts.new?.length).toBe(1);
+    expect(texts.new[0]).toBe(
+      'A![image](kb-image:art_' +
+        '1'.repeat(32) +
+        ')B![image](kb-image:art_' +
+        '2'.repeat(32) +
+        ')C',
+    );
+    expect(count).toBe(2);
+  });
+}
+
+test('explains missing image data on web paste without loading the remote image', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await library(page);
+  let requests = 0;
+  await page.route('https://example.com/**', (route) => {
+    requests++;
+    return route.abort();
+  });
+  await page.getByRole('button', { name: 'New document' }).click();
+  const body = page.getByRole('textbox', { name: 'Document content' });
+  await body.focus();
+  await page.evaluate(async () => {
+    const html = '<b>Before</b><img src="https://example.com/remote.png">After';
+    await navigator.clipboard.write([
+      new ClipboardItem({
+        'text/html': new Blob([html], { type: 'text/html' }),
+        'text/plain': new Blob(['BeforeAfter'], { type: 'text/plain' }),
+      }),
+    ]);
+  });
+  await page.keyboard.press('ControlOrMeta+v');
+  await expect(body).toHaveText('BeforeAfter');
+  await expect(
+    page.getByRole('alert').filter({ hasText: /screenshot/i }),
+  ).toBeVisible();
+  expect(requests).toBe(0);
+});
+
+test('pastes a single embedded HTML image once and retains a selection on a missing image', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const { texts } = await library(page);
+  let uploads = 0;
+  const id = 'art_' + 'f'.repeat(32);
+  await page.route(base + '/images**', (route) => {
+    if (route.request().method() === 'POST') uploads++;
+    return route.fulfill({ json: { code: 0, data: { id } } });
+  });
+  await page.getByRole('button', { name: 'New document' }).click();
+  await chooseAction(page, 'Markdown source');
+  const body = page.getByRole('textbox', { name: 'Document content' });
+  await body.fill('Original');
+  await body.press('ControlOrMeta+a');
+  const paste = async (embedded: boolean) => {
+    await page.evaluate(async (embedded) => {
+      const src = embedded
+        ? document.createElement('canvas').toDataURL()
+        : 'https://example.com/remote.png';
+      const html = new Blob(['<img src="' + src + '">'], { type: 'text/html' });
+      await navigator.clipboard.write([
+        new ClipboardItem({ 'text/html': html }),
+      ]);
+    }, embedded);
+    await page.keyboard.press('ControlOrMeta+v');
+  };
+  await paste(false);
+  await expect(
+    page.getByRole('alert').filter({ hasText: /screenshot/i }),
+  ).toBeVisible();
+  await expect(body).toHaveValue('Original');
+  await paste(true);
+  const markdown = '![image](kb-image:' + id + ')';
+  await expect(body).toHaveValue(markdown);
+  await expect(
+    page.getByRole('alert').filter({ hasText: /screenshot/i }),
+  ).toHaveCount(0);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect.poll(() => texts.new).toEqual([markdown]);
+  expect(uploads).toBe(1);
+});
+
+test('offers conversion for a retained Word file only on explicit edit', async ({
+  page,
+}) => {
+  const { mutations } = await library(page);
+  let reads = 0;
+  await page.route(base + '/files', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          files: [
+            {
+              uuid: 'word',
+              file_name: 'Overview.docx',
+              artifact_id: 'retained',
+              status: 'completed',
+              document_version: reads ? 1 : 0,
+            },
+          ],
+        },
+      },
+    }),
+  );
+  await page.route(base + '/files/word/document', (route) => {
+    reads++;
+    return route.fulfill({
+      json: {
+        code: 0,
+        data: { file_id: 'word', version: 1, markdown: 'Original text' },
+      },
+    });
+  });
+  await page.reload();
+  const convert = page.getByRole('button', {
+    name: 'Convert to Markdown and edit',
+  });
+  await expect(convert).toBeVisible();
+  expect(reads).toBe(0);
+  await convert.click();
+  await expect(
+    page.getByRole('textbox', { name: 'Document content' }),
+  ).toHaveText('Original text');
+  expect(reads).toBe(1);
+  await page.getByRole('textbox', { name: 'Document content' }).fill('Draft');
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(page.locator('article')).toContainText('Original text');
+  await expect(convert).toHaveCount(0);
+  expect(mutations).toEqual([]);
+});
+
+test('viewers see a retained PDF without actions that require a first conversion', async ({
+  page,
+}) => {
+  await library(page, 'hybrid', true);
+  await expect(page.locator('iframe[title="board.pdf"]')).toBeVisible();
+  for (const name of [
+    'Parsed text',
+    'Version history',
+    'Edit',
+    'Convert to Markdown and edit',
+  ])
+    await expect(page.getByRole('button', { name, exact: true })).toHaveCount(
+      0,
+    );
+});
+
 test('pasting an image and selecting a file in source mode keep compact references across edits', async ({
   page,
 }) => {
@@ -628,6 +836,91 @@ for (const mode of ['legacy', 'vector']) {
     await expect(page.getByRole('dialog', { name: 'Upload' })).toBeVisible();
   });
 }
+
+test('a retained original still previews after its first revision expires', async ({
+  page,
+}) => {
+  const { texts } = await library(page);
+  texts.references.push('Second', 'Third', 'Current');
+  let revisionReads = 0;
+  await page.route(base + '/files/references/versions/*', (route) => {
+    revisionReads++;
+    return route.fulfill({ status: 404, json: { code: 'resource_not_found' } });
+  });
+  const bytes = [
+    Buffer.from('d0d5c3fb', 'hex'),
+    Buffer.from('fffe00002d4e000080f60100', 'hex'),
+  ];
+  await page.route(base + '/files/references/original', (route) =>
+    route.fulfill({ contentType: 'text/markdown', body: bytes.shift()! }),
+  );
+  await page.reload();
+  await page.getByRole('button', { name: 'links.md', exact: true }).click();
+  const article = page.locator('article');
+  for (const original of ['姓名', '中🚀']) {
+    await expect(article).toContainText('Current');
+    await chooseAction(page, 'Original file');
+    await expect(article).toContainText(original);
+    await expect(article).not.toContainText('Current');
+    await chooseAction(page, 'Document content');
+  }
+  expect(revisionReads).toBe(0);
+});
+
+test('history refreshes a pruned selection and restores against the latest version', async ({
+  page,
+}) => {
+  const { texts } = await library(page);
+  const versions = texts.references;
+  versions.push('Second', 'Third', 'Fourth');
+  let lists = 0;
+  const path = base + '/files/references/versions';
+  await page.route(path, (route) => {
+    lists++;
+    const rows = versions
+      .map((_, i) => ({ version: i + 1, created_at: '2026-12-12T10:00:00' }))
+      .reverse();
+    return route.fulfill({
+      json: {
+        code: 0,
+        data: { versions: lists === 1 ? rows : rows.slice(0, 3) },
+      },
+    });
+  });
+  await page.route(path + '/1', (route) => {
+    versions.push('Fifth');
+    return route.fulfill({ status: 404, json: { code: 'resource_not_found' } });
+  });
+  await page.getByRole('button', { name: 'links.md', exact: true }).click();
+  await chooseAction(page, 'Version history');
+  const dialog = page.getByRole('dialog', { name: 'Version history' });
+  const preview = dialog.locator('.markdown-body');
+  const restore = dialog.getByRole('button', { name: 'Restore this version' });
+  await expect(dialog).toContainText(
+    'latest 3 versions, including the current one',
+  );
+  await expect(preview).toHaveText('Fourth');
+  await dialog.getByRole('button', { name: /^Version 1\b/ }).click();
+  await expect(dialog.getByRole('alert')).toContainText(
+    'The document has changed',
+  );
+  await expect(preview).toHaveText('Fifth');
+  await expect(dialog.locator('time')).toHaveCount(3);
+  expect(lists).toBe(2);
+  await dialog.getByRole('button', { name: /^Version 3\b/ }).click();
+  await expect(preview).toHaveText('Third');
+  versions.push('Sixth');
+  await restore.click();
+  await expect(preview).toHaveText('Sixth');
+  await expect(dialog.getByRole('alert')).toContainText(
+    'The document has changed',
+  );
+  await dialog.getByRole('button', { name: /^Version 4\b/ }).click();
+  await restore.click();
+  await expect(dialog).not.toBeVisible();
+  await expect(page.locator('article')).toContainText('Fourth');
+  expect(versions.length).toBe(7);
+});
 
 test('opens version one of existing Markdown and PDF originals before any edits', async ({
   page,

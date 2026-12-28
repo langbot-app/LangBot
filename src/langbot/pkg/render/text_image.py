@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import bisect
 import functools
+
 from PIL import Image, ImageDraw, ImageFont
 
 _MAX_TEXT_TO_IMAGE_CHARS = 100000
@@ -24,6 +26,20 @@ class TextImageRenderer:
             encoding='utf-8',
         )
 
+    @staticmethod
+    def _fitting_length(text: str, text_width: int, font) -> int:
+        """How many leading characters fit in ``text_width``, at least one.
+
+        Characters differ in width, so the prefix itself is measured. It grows
+        from one character, which keeps the cost independent of the text left.
+        """
+
+        high = 1
+        while high < len(text) and font.getlength(text[:high]) <= text_width:
+            high = min(high * 2, len(text))
+        lengths = range(1, high + 1)
+        return max(1, bisect.bisect_right(lengths, text_width, key=lambda length: font.getlength(text[:length])))
+
     def _split_text_lines(self, text_str: str, text_width: int, font) -> list[str]:
         """Split text while guaranteeing that every loop iteration advances."""
 
@@ -46,9 +62,7 @@ class TextImageRenderer:
 
             rest_text = line
             while rest_text:
-                line_width = max(font.getlength(rest_text), 1)
-                point = int(len(rest_text) * (text_width / line_width))
-                point = max(1, min(point, len(rest_text)))
+                point = self._fitting_length(rest_text, text_width, font)
 
                 if 0 < point < len(rest_text) and rest_text[point - 1].isdigit() and rest_text[point].isdigit():
                     number_start = point - 1
@@ -57,12 +71,8 @@ class TextImageRenderer:
                     if number_start > 0:
                         point = number_start
 
-                point = max(1, min(point, len(rest_text)))
                 append_line(rest_text[:point])
                 rest_text = rest_text[point:]
-                if rest_text and font.getlength(rest_text) < text_width:
-                    append_line(rest_text)
-                    break
         return final_lines
 
     def text_to_image(

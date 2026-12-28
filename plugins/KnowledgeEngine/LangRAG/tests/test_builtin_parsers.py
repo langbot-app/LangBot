@@ -9,6 +9,7 @@ from importlib.util import find_spec
 
 from components.knowledge_engine.isolated_process import run_isolated
 from components.knowledge_engine.parser import FileParser, split_sections
+from components.knowledge_engine.parsers.pdf import _process_vision_tasks
 
 PYMUPDF_AVAILABLE = find_spec("pymupdf") is not None or find_spec("fitz") is not None
 DOCX_AVAILABLE = find_spec("docx") is not None
@@ -41,6 +42,14 @@ def _worker_build_pdf(spec: dict) -> bytes:
             page.insert_text((72, 120), page_spec["text"], fontsize=12)
         if page_spec.get("image"):
             page.insert_image(fitz.Rect(72, 160, 272, 360), stream=page_spec["image"])
+        if page_spec.get("table"):
+            for y in (400, 430, 460):
+                page.draw_line((72, y), (272, y))
+            for x in (72, 172, 272):
+                page.draw_line((x, 400), (x, 460))
+            for y, row in zip((420, 450), (("Gate", "Time"), ("A7", "19:30"))):
+                for x, cell in zip((82, 182), row):
+                    page.insert_text((x, y), cell, fontsize=12)
     return doc.tobytes()
 
 
@@ -142,6 +151,72 @@ class LangRAGBuiltinParserTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result.metadata["has_scanned_pages"])
         self.assertTrue(result.metadata["vision_used"])
         self.assertNotIn("<!-- PAGE:", result.text)
+
+    @unittest.skipUnless(PYMUPDF_AVAILABLE, "PyMuPDF not installed")
+    async def test_pdf_ocr_keeps_native_text_tables_and_image_links_on_their_pages(self):
+        png = _make_solid_png(120, 120)
+        pages = [
+            {"text": "Opening page"},
+            {"text": "Ticket P42", "image": png, "table": True},
+            {},
+            {"image": png},
+            {},
+            {"text": "Closing page"},
+        ]
+        pdf = await run_isolated(f"{__name__}:_worker_build_pdf", {"pages": pages}, name="test pdf builder")
+        links = [f"![](kb-image:art_{digit * 32})" for digit in "ab"]
+        prepared = "\f".join(["Opening page", links[0], "", links[1], "", "Closing page"])
+
+        async def vision(b64: str, prompt: str) -> str:
+            return "Scanned illustration"
+
+        result = await FileParser().parse_document(pdf, "tickets.pdf", invoke_vision=vision, prepared_markdown=prepared)
+        self.assertEqual(result.metadata["scanned_pages"], [2, 4])
+        self.assertEqual(result.metadata["vision_scanned_pages_count"], 2)
+        self.assertEqual([s.page for s in result.sections], [1, 2, 3, 4, 5, 6])
+        first, ticket, blank, scan, gap, last = [s.content for s in result.sections]
+        self.assertEqual((first, blank, gap, last), ("Opening page", "", "", "Closing page"))
+        self.assertIn("Ticket P42", ticket)
+        self.assertIn("| Gate | Time |", ticket)
+        self.assertIn("| A7 | 19:30 |", ticket)
+        self.assertTrue(ticket.endswith("Scanned illustration\n\n" + links[0]))
+        self.assertEqual(scan, "Scanned illustration\n\n" + links[1])
+
+    async def test_pdf_ocr_inserts_image_only_pages_across_blank_gaps(self):
+        native = "<!-- PAGE:2 -->\nFirst\n\nSecond\n\n<!-- PAGE:6 -->\nLast"
+        tasks = [{"type": "scanned_page", "page": n, "image_b64": str(n)} for n in (1, 4, 7)]
+
+        async def vision(b64: str, prompt: str) -> str:
+            return f"Scan {b64}"
+
+        text, _ = await _process_vision_tasks(native, tasks, vision)
+        self.assertEqual(
+            text,
+            "<!-- PAGE:1 -->\nScan 1\n\n<!-- PAGE:2 -->\nFirst\n\nSecond\n\n"
+            "<!-- PAGE:4 -->\nScan 4\n\n<!-- PAGE:6 -->\nLast\n\n<!-- PAGE:7 -->\nScan 7",
+        )
+
+    async def test_pdf_ocr_deduplicates_page_text_and_preserves_it_on_failure(self):
+        task = {"type": "scanned_page", "page": 2, "image_b64": "fixture"}
+        prefix = "<!-- PAGE:1 -->\nBefore\n\n<!-- PAGE:2 -->\n"
+        suffix = "\n\n<!-- PAGE:3 -->\nAfter"
+        for ocr, expected in [
+            ("Ticket P42", "Ticket P42"),
+            ("P42", "Ticket P42"),
+            ("Gate A7\nTicket P42", "Gate A7\nTicket P42"),
+            ("Gate A7", "Ticket P42\n\nGate A7"),
+            ("", "Ticket P42"),
+            (None, "Ticket P42"),
+        ]:
+            async def vision(b64: str, prompt: str) -> str:
+                if ocr is None:
+                    raise RuntimeError("OCR unavailable")
+                return ocr
+
+            with self.subTest(ocr=ocr):
+                text, stats = await _process_vision_tasks(prefix + "Ticket P42" + suffix, [task], vision)
+                self.assertEqual(text, prefix + expected + suffix)
+                self.assertEqual(stats["vision_failed_count"], int(ocr is None))
 
     def test_split_sections_chinese_and_numbered_headings(self):
         text = "第一章 总则\n第一条说明。\n\n第一节 范围\n适用范围。\n"

@@ -87,7 +87,7 @@ async def execute_flow(
         'trigger': message,
         'settings': {item['key']: settings_value(item) for item in graph.get('settings') or []},
     }
-    # Loops being walked, innermost last: their step id, items, position and collected results.
+    # Loops being walked, innermost last: their step id, items, position, collected results and current step ids.
     loops = []
     try:
         async with asyncio.timeout(RUN_SECONDS) as budget:
@@ -184,9 +184,15 @@ async def execute_flow(
                                 words=words,
                                 step_id=current,
                             )
-                        except Exception:
+                        except Exception as exc:
                             if attempt + 1 == attempts:
                                 raise
+                            if kind == 'agent':
+                                # Importing the Runner at module load would cycle through the Assistant service.
+                                from ..agent.runner.errors import RunnerExecutionError
+
+                                if isinstance(exc, RunnerExecutionError) and exc.error_code == 'cancelled':
+                                    raise
                             await asyncio.sleep(attempt + 1)
                             continue
                         if not (kind == 'http' and outputs.get('error')) or attempt + 1 == attempts:
@@ -212,10 +218,15 @@ async def execute_flow(
                     return steps, f'{step["node_name"]}: {step["error"]}'
                 step['status'] = 'failed' if kind != 'condition' and step['error'] else 'completed'
                 results[current] = outputs
+                # Nested steps also belong to the current item of every enclosing loop.
+                for frame in loops:
+                    frame['step_ids'].add(current)
                 if kind == 'handoff':
                     break
                 if kind == 'loop' and branch == 'each':
-                    loops.append({'id': current, 'items': outputs['items'], 'index': 0, 'results': []})
+                    loops.append(
+                        {'id': current, 'items': outputs['items'], 'index': 0, 'results': [], 'step_ids': set()}
+                    )
                 current = edges.get((current, branch))
                 while current is None and loops:
                     # The path of one item ended: start the next item, or leave the loop.
@@ -227,6 +238,11 @@ async def execute_flow(
                         'results': list(frame['results']),
                     }
                     if frame['index'] < len(frame['items']):
+                        # Step outputs from the previous item are no longer visible.
+                        # Collected loop results and explicit memory are separate.
+                        for step_id in frame['step_ids']:
+                            results.pop(step_id, None)
+                        frame['step_ids'].clear()
                         loop_outputs.update(item=frame['items'][frame['index']], index=frame['index'])
                         current = edges.get((frame['id'], 'each'))
                     else:

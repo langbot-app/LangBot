@@ -6,7 +6,7 @@ description: "lbctl で LangBot のインストール、アップグレード、
 [lbctl](https://github.com/langbot-app/langbot-cli) は LangBot 公式のコマンドラインツールです。[ワンラインインストール](/ja/deploy/langbot/one-line)で自動的にインストールされます。セルフホストした LangBot の日常的な運用は lbctl に任せられるので、`docker compose` や `uvx` を手で実行したり、アーカイブをダウンロードしたりする必要はありません。
 
 <Info>
-lbctl はシステムの言語に合わせて英語または中国語で出力します。`--lang en` / `--lang zh-Hans` で指定できます。すべてのコマンドで `-o json` を付けると機械可読な出力になり、スクリプトや AI エージェントから扱いやすくなります。
+lbctl はシステムの言語に合わせて英語または中国語で出力します。`--lang en` / `--lang zh-Hans` で指定できます。スクリプトや AI エージェントでは `lbctl schema --command "bot list"` で引数を確認し、`lbctl bot list -o json` で結果を取得できます。
 </Info>
 
 ## lbctl で置き換えられる作業
@@ -23,7 +23,7 @@ lbctl はシステムの言語に合わせて英語または中国語で出力�
 | SeekDB、Milvus、Valkey などのオプション依存 | `uv sync --extra ...`、またはイメージタグを手動で変更 | `lbctl install --extra seekdb`（または `milvus`、`valkey`） |
 | 中国本土向けミラー | PyPI や Docker レジストリの設定を手動で変更 | 速度を自動測定して利用可能なソースを選択、または `--pypi-index`、`--python-mirror` で指定 |
 | 複数インスタンスの運用 | ディレクトリをコピーしてポートを手動で変更 | `lbctl install --name <インスタンス名> --port <ポート>`、`lbctl list` |
-| アンインストール | コンテナとディレクトリを手動で削除 | `lbctl uninstall`（デフォルトでデータは保持） |
+| アンインストール | コンテナとディレクトリを手動で削除 | `lbctl uninstall --yes`（デフォルトでデータは保持） |
 | lbctl 自体の更新 | 再ダウンロード | `lbctl update` |
 | コマンドラインからローカルインスタンスに接続 | WebUI で API キーを作成して `lbctl context add` | インストール後に自動接続、そのまま `lbctl bot list` |
 
@@ -32,7 +32,7 @@ lbctl はシステムの言語に合わせて英語または中国語で出力�
 ```bash
 lbctl status     # 稼働状態、LangBot と lbctl のバージョン、URL、デプロイ方式
 lbctl doctor     # Python/Docker、ポート、ディスク、ネットワーク、イメージソース、サンドボックスを確認
-lbctl list       # このマシン上のすべての LangBot インスタンスを一覧表示
+lbctl list       # このマシンで lbctl に登録した LangBot インスタンスを一覧表示
 ```
 
 問題が起きたら、まず `lbctl doctor` を実行してください。失敗した項目と、次に実行すべきコマンドが表示されます。
@@ -62,9 +62,9 @@ lbctl upgrade --version v4.11.8 --yes   # 指定したバージョンにアッ�
 
 アップグレードの流れ：
 
-- **ネイティブ**：新しいバージョンの実行環境を先に準備してから、サービスを停止し、データをバックアップし、バージョンを切り替えて `/healthz` を確認します。新しいバージョンの起動に失敗した場合は、元のバージョンとデータに自動で戻します。
+- **ネイティブ**：新しいバージョンの実行環境を先に準備してから、サービスを停止し、データをバックアップし、バージョンを切り替えて `/healthz` を確認します。新しいバージョンの起動に失敗した場合は、元のバージョンとデータの復元を試みます。
 - **Docker**：新しいイメージを取得して検証してから、サービスを停止し、データと Compose ファイルをバックアップし、新しいバージョンを起動して、すべてのサービスのヘルスチェックが通るまで待ちます。
-- バックアップはデータディレクトリと同じ階層の `backups/` に保存されます。ネイティブデプロイでは最新 3 件が保持されます。
+- バックアップはデータディレクトリと同じ階層の `backups/` に保存されます。ネイティブデプロイでは最新 3 件が保持されます。`lbctl upgrade backups` で一覧を確認できます。
 - すでに最新バージョンの場合、`lbctl upgrade --yes` はその旨を表示し、何も変更しません。
 - `lbctl update` は lbctl 自体を更新するもので、LangBot には影響しません。
 
@@ -78,18 +78,18 @@ curl -fsSL https://langbot.app/install.sh | bash -s -- --lbctl-only
 
 # LangBot/docker ディレクトリで実行し、既存のデプロイを引き継ぐ（ポートは環境に合わせて変更）
 lbctl --endpoint http://127.0.0.1:5300 adopt \
-  --file "$(pwd)/docker-compose.yaml" --project docker --profile default
+  --file "$(pwd)/docker-compose.yaml" --project langbot --profile all \
+  --dir "$HOME/.langbot/records/langbot"
 
-lbctl status
-lbctl upgrade --dry-run
-lbctl upgrade --yes
+lbctl status --dir "$HOME/.langbot/records/langbot"
+lbctl upgrade --dir "$HOME/.langbot/records/langbot" --dry-run
 ```
 
-- `--project` には Compose のプロジェクト名を指定します。`docker compose ls` で確認できます（`LangBot/docker` で起動した場合は `docker`）。`lbctl context list --discover` でも、このマシン上で引き継げるデプロイを一覧表示できます。
-- 引き継いでも Compose ファイルは変更されません。アップグレード時に置き換えるのは `langbot`、`langbot_plugin_runtime`、`langbot_box` の 3 サービスのイメージだけで、ポート、マウント、環境変数、その他のサービスはそのまま残ります。
-- 自動アップグレードには、サービスが `rockchin/langbot:<タグ>` イメージを直接使い、データがすべて Compose ディレクトリ配下の `data` バインドマウント（SQLite、Chroma、ローカルストレージ）にあることが必要です。条件を満たさない場合は `lbctl upgrade --dry-run` が理由を表示します。その場合は [LangBot の更新](/ja/deploy/update)の手順で手動でアップグレードしてください。
+- `docker compose ls` または `lbctl context list --discover` で `--project` を確認し、管理情報の保存先 `--dir` はインスタンスごとに分けます。
+- 引き継いでも Compose ファイルは変更されません。`--profile` は稼働中のサービスに合わせます。`basic` は Core とプラグインランタイム、`all` はさらに Box（新しい Compose の `default`）、`full` は HTML レンダラーも含む構成（同 `all`）です。この例で lbctl の `all` を新しい Compose ファイルの `default` にマッピングするには、lbctl v0.6.13 以降が必要です。
+- 自動アップグレードには、サービスが 公式イメージを直接使い、データがすべて Compose ディレクトリ配下の `data` バインドマウント（SQLite、Chroma、ローカルストレージ）にあることが必要です。条件を満たさない場合は `lbctl upgrade --dry-run` が理由を表示します。その場合は [LangBot の更新](/ja/deploy/update)の手順で手動でアップグレードしてください。
 - Compose ファイルを手動で編集したら、もう一度 `adopt` を実行してください。
-- 引き継ぎ後は `status`、`logs`、`start`、`stop`、`restart`、`doctor`、`upgrade` がすべて使えます。
+- 登録後も以前の接続先が選択されている場合があります。対象と計画を確認し、同じ `--dir` を指定したまま `--dry-run` を `--yes` に置き換えて更新します。
 
 <Warning>
 引き継いだ Docker デプロイのアップグレードには lbctl v0.5.9 以降が必要です。`lbctl version` で確認し、`lbctl update` で更新してください。
@@ -120,12 +120,13 @@ lbctl install --dry-run              # 前提条件の確認とインストー�
 
 - ネイティブデプロイは lbctl が管理する uv と Python を使い、システムの Python を使ったり変更したりすることはありません。
 - ネイティブデプロイのインストールに失敗した場合は、同じインスタンス名とポートで `lbctl install` を再実行すれば修復でき、既存のデータとバージョンは保持されます。
-- インスタンスはデフォルトで `~/.langbot/instances/<インスタンス名>` に置かれます（root ユーザーは `/opt/langbot`、Windows は `%LOCALAPPDATA%\LangBot`）。`LANGBOT_HOME` で変更できます。
+- インスタンスはデフォルトで `~/.langbot/instances/<インスタンス名>` に置かれます（root ユーザーは `/opt/langbot/instances/<インスタンス名>`、Windows は `%LOCALAPPDATA%\LangBot\instances\<インスタンス名>`）。`LANGBOT_HOME` で変更できます。
 
 ## 複数インスタンス
 
 ```bash
-lbctl install --driver docker --name second --port 5310 --project langbot-second
+lbctl install --driver docker --name second --port 5310 --project langbot-second \
+  --plugin-debug-port 5411 --adapter-ports 3280-3285:2280-2285
 lbctl list
 lbctl stop --name second
 lbctl start --name second
@@ -133,39 +134,45 @@ lbctl start --name second
 
 `start`、`stop`、`restart`、`upgrade`、`uninstall`、`autostart` は `--name` でインスタンスを選べます。`status`、`logs`、`doctor` は現在の接続先に対して動作します。接続先は `lbctl context list` で確認し、`lbctl context use <名前>` で切り替えます。
 
-複数のインスタンスを同時に動かす場合は Docker を使ってください。ネイティブデプロイはプラグインデバッグ用のポート 5401 とサンドボックス用のポート 5410 を占有します。
+Core v4.11.5 以降はネイティブ環境でも `--name`、`--port`、`--plugin-debug-port` を変えて複数のインスタンスを起動できます。5410 が使用中の場合、デバッグポートを変更したインスタンスでは Box 内の stdio MCP サーバーを利用できません。
 
 ## アンインストール
 
 ```bash
 lbctl uninstall --yes               # サービスを停止・削除し、データとバックアップは保持
-lbctl uninstall --purge-data --yes  # lbctl が管理するデータディレクトリも削除
+# lbctl uninstall --purge-data --yes  # lbctl が管理するデータディレクトリも削除
 ```
 
 ## コマンドラインでボット、プラグイン、モデルを管理する（任意）
 
 日常的な設定は WebUI で行うのが簡単です。lbctl は HTTP API 経由で Workspace のリソースも管理でき、スクリプトや AI エージェントに向いています。
 
-lbctl でインストールまたは引き継いだローカルインスタンスは自動で接続されます（lbctl v0.5.11 以降）。lbctl はインスタンスごとに API キーを生成して `data/config.yaml` の `api.global_api_key` に書き込み、そのインスタンスの接続先に設定します。設定なしでそのまま使えます。
+ローカル環境のインストール時や登録時に自動接続を試みます（lbctl v0.5.11 以降、Core v4.10.11 以降）。`data/config.yaml` の `api.global_api_key` を再利用し、未設定なら生成して保存します。
 
 ```bash
+lbctl context check
 lbctl whoami
+lbctl capabilities
 lbctl bot list
 lbctl plugin list
 lbctl model list
+lbctl pipeline list
+lbctl skill list
 lbctl knowledge-base list
 ```
 
-- 既存のインスタンスは、次に `lbctl start`、`restart`、`upgrade` を実行したときにキーが追加されます。引き継いだデプロイでは、案内に従って `lbctl restart` を一度実行してください。
-- キーはインスタンスディレクトリにのみ保存され（権限 0600）、lbctl の設定ファイル、`-o json` の出力、ログには表示されません。MCP クライアントなどに設定する場合は `lbctl auth show-key --yes` で確認できます。
+- 既存のインスタンスは、次に `lbctl start`、`restart`、`upgrade` を実行したときにキーが追加されます。引き継いだデプロイでは、案内に従って `lbctl restart --dir <管理ディレクトリ>` を一度実行してください。
+- `lbctl auth show-key --yes` は API キーを平文で表示します。MCP クライアントなどの設定時に限って使用してください。
 - ローカルに複数のインスタンスがある場合は、`lbctl context list` で接続先を確認し、`--context <名前>` で対象を指定します。
+- `lbctl knowledge-base ingest <ナレッジベースID> --dir ./documents --dry-run` で一括登録の対象を確認し、`--dry-run` を `--wait` に置き換えて登録します。動作確認や問題の調査には `agent debug`、`monitoring errors`、`sandbox status` を使います。
 
 ### 別のマシンのインスタンスや LangBot Cloud に接続する
 
 WebUI の **API統合** で API キーを作成し、接続先を一度保存します。
 
 ```bash
-export LANGBOT_API_KEY=<あなたの API キー>
+read -rs -p "API Key > " LANGBOT_API_KEY && echo
+export LANGBOT_API_KEY
 lbctl context add remote --endpoint https://your-langbot.example.com --api-key-env LANGBOT_API_KEY
 lbctl context use remote
 lbctl bot list

@@ -237,6 +237,7 @@ function Canvas() {
   const { t } = useTranslation();
   const {
     graph,
+    issues,
     setGraph,
     selected,
     select,
@@ -488,7 +489,6 @@ function Canvas() {
   const context = useMemo(
     () => ({
       links,
-      focused,
       addAt: (slot: Slot, type: WorkflowStepType, preset?: StepPreset) =>
         addAt(slot, type, undefined, preset),
       removeEdge: (slot: Slot) =>
@@ -498,7 +498,7 @@ function Canvas() {
       netColor: (net: string) => netColor.get(net),
       trace: setTracedPort,
     }),
-    [links, focused, addAt, setGraph, removeLink, colors, netColor],
+    [links, addAt, setGraph, removeLink, colors, netColor],
   );
 
   const isFlow = (handle?: string | null) =>
@@ -763,7 +763,13 @@ function Canvas() {
   };
 
   return (
-    <CanvasProvider value={context} traced={traced} showAll={showAll}>
+    <CanvasProvider
+      value={context}
+      issues={issues}
+      focused={focused}
+      traced={traced}
+      showAll={showAll}
+    >
       <RoutesContext.Provider value={routes}>
         <div className="flex h-full min-h-0 flex-col">
           <div

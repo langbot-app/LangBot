@@ -190,7 +190,7 @@ async def test_catalog_reconciles_every_workspace_idempotently_and_tracks_owner_
         SimpleNamespace(instance_uuid=INSTANCE_UUID, workspace_uuid=WORKSPACE_A, placement_generation=1),
         SimpleNamespace(instance_uuid=INSTANCE_UUID, workspace_uuid=WORKSPACE_B, placement_generation=1),
     ]
-    workspace_service = SimpleNamespace(list_active_execution_bindings=lambda: _async_value(bindings))
+    workspace_service = _WorkspaceService(bindings)
     reload_counter = _AsyncCounter()
     runtime_reload = SimpleNamespace(refresh_workspace_models=reload_counter)
     app = SimpleNamespace(
@@ -348,11 +348,7 @@ def test_workspace_scoped_ids_are_stable_and_secrets_are_redacted() -> None:
 async def test_snapshot_must_cover_every_active_workspace() -> None:
     snapshot = _snapshot().model_copy(update={'workspaces': _snapshot().workspaces[:1]})
     app = SimpleNamespace(
-        workspace_service=SimpleNamespace(
-            list_active_execution_bindings=lambda: _async_value(
-                [SimpleNamespace(workspace_uuid=WORKSPACE_A), SimpleNamespace(workspace_uuid=WORKSPACE_B)]
-            )
-        ),
+        workspace_service=_WorkspaceService([SimpleNamespace(workspace_uuid=ws) for ws in (WORKSPACE_A, WORKSPACE_B)]),
         logger=logging.getLogger(__name__),
     )
     service = CloudModelCatalogSyncService(app, _CatalogProvider(snapshot), INSTANCE_UUID)
@@ -360,7 +356,7 @@ async def test_snapshot_must_cover_every_active_workspace() -> None:
         await service.sync_once()
 
 
-async def test_periodic_sync_discovers_workspace_created_after_startup_cache_release(tmp_path) -> None:
+async def test_workspace_created_during_startup_gets_models_without_another_directory_change(tmp_path) -> None:
     engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path / "model-catalog-new-workspace.db"}')
     manager = PersistenceManager(object(), mode=PersistenceMode.CLOUD_RUNTIME)
     manager.db = SimpleNamespace(get_engine=lambda: engine)
@@ -372,23 +368,22 @@ async def test_periodic_sync_discovers_workspace_created_after_startup_cache_rel
         SimpleNamespace(instance_uuid=INSTANCE_UUID, workspace_uuid=WORKSPACE_B, placement_generation=1),
     ]
 
-    class _WorkspaceService:
-        startup_released = False
+    workspace_service = _WorkspaceService(startup_bindings)
+    provisioned = asyncio.Event()
 
-        async def list_active_execution_bindings(self):
-            return list(live_bindings if self.startup_released else startup_bindings)
+    async def refresh(binding):
+        if binding.workspace_uuid == WORKSPACE_B:
+            provisioned.set()
+        return True
 
-        def release_startup_execution_bindings(self):
-            self.startup_released = True
-
-    workspace_service = _WorkspaceService()
     app = SimpleNamespace(
         persistence_mgr=manager,
         workspace_service=workspace_service,
-        model_mgr=SimpleNamespace(refresh_workspace_models=_AsyncCounter()),
+        model_mgr=SimpleNamespace(refresh_workspace_models=refresh),
         logger=logging.getLogger(__name__),
     )
     service = CloudModelCatalogSyncService(app, _CatalogProvider(_snapshot()), INSTANCE_UUID)
+    task = None
 
     try:
         async with engine.begin() as connection:
@@ -414,8 +409,11 @@ async def test_periodic_sync_discovers_workspace_created_after_startup_cache_rel
             )
 
         await service.initialize()
-        workspace_service.release_startup_execution_bindings()
-        await service.sync_once()
+        # The directory consumer added B while the application was being built,
+        # when the service was not reachable yet: nobody requests a sync for it.
+        workspace_service.bindings = live_bindings
+        task = asyncio.create_task(service.run())
+        await asyncio.wait_for(provisioned.wait(), timeout=10)
 
         async with engine.connect() as connection:
             provider_b = await connection.scalar(
@@ -423,6 +421,9 @@ async def test_periodic_sync_discovers_workspace_created_after_startup_cache_rel
             )
         assert provider_b is not None
     finally:
+        if task is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
         await engine.dispose()
 
 
@@ -448,10 +449,6 @@ async def test_catalog_run_wakes_immediately_when_directory_changes() -> None:
             await task
 
 
-async def _async_value(value):
-    return value
-
-
 class _AsyncCounter:
     def __init__(self) -> None:
         self.calls = 0
@@ -470,7 +467,7 @@ async def test_partial_workspace_failure_reloads_already_committed_changes() -> 
     ]
     reload_counter = _AsyncCounter()
     app = SimpleNamespace(
-        workspace_service=SimpleNamespace(list_active_execution_bindings=lambda: _async_value(bindings)),
+        workspace_service=_WorkspaceService(bindings),
         model_mgr=SimpleNamespace(refresh_workspace_models=reload_counter),
         logger=logging.getLogger(__name__),
     )
@@ -508,7 +505,7 @@ async def test_failed_runtime_reload_is_retried_after_noop_sync() -> None:
 
     runtime_reload = _FlakyReload()
     app = SimpleNamespace(
-        workspace_service=SimpleNamespace(list_active_execution_bindings=lambda: _async_value(bindings)),
+        workspace_service=_WorkspaceService(bindings),
         model_mgr=SimpleNamespace(refresh_workspace_models=runtime_reload),
         logger=logging.getLogger(__name__),
     )
@@ -541,7 +538,7 @@ async def test_background_sync_log_redacts_exception_message(caplog) -> None:
             attempted.set()
             raise RuntimeError(f'database parameters include {secret}')
 
-    app = SimpleNamespace(logger=logging.getLogger(__name__))
+    app = SimpleNamespace(workspace_service=_WorkspaceService([]), logger=logging.getLogger(__name__))
     service = CloudModelCatalogSyncService(app, _FailingProvider(), INSTANCE_UUID)
     service.sync_interval_seconds = 0.001
     task = asyncio.create_task(service.run())
@@ -802,6 +799,8 @@ async def test_workspace_created_during_a_long_pass_is_provisioned_before_it_con
     await service.sync_once(incremental=incremental)
 
     assert synced == [WORKSPACE_A, created, WORKSPACE_B]
+    # Validating every Workspace up front would delay the new one.
+    assert workspace_service.validated == [WORKSPACE_A, created, WORKSPACE_B]
     assert sorted(refreshed) == [WORKSPACE_A, WORKSPACE_B, created]
     # The request may also carry changes to known Workspaces, so a pass follows,
     # and it does not provision the new Workspace a second time.

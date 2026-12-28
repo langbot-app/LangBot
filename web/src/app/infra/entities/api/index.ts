@@ -795,7 +795,6 @@ export interface ApiRespKnowledgeEngines {
   engines: KnowledgeEngine[];
 }
 
-
 export interface ApiRespKnowledgeBaseFiles {
   files: KnowledgeBaseFile[];
 }

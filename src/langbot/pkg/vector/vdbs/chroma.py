@@ -295,11 +295,13 @@ class ChromaVectorDatabase(VectorDatabase):
         filter: dict[str, Any] | None,
         vector_weight: float | None = None,
     ) -> dict[str, Any]:
-        # Fall back to pure vector search when no text is provided
-        if not query_text:
-            return await self._vector_search(col, collection, query_embedding, k, filter)
         if k <= 0:
             return {'ids': [[]], 'metadatas': [[]], 'distances': [[]], 'documents': [[]]}
+        # A zero-weight channel can still fill unused slots in RRF.
+        if vector_weight == 0:
+            return await self._full_text_search(col, collection, k, query_text, filter)
+        if vector_weight == 1 or not query_text:
+            return await self._vector_search(col, collection, query_embedding, k, filter)
 
         col_count = await asyncio.to_thread(col.count)
         if col_count == 0:

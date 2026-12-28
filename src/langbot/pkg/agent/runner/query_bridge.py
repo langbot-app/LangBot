@@ -9,7 +9,7 @@ from langbot_plugin.api.entities.builtin.pipeline import query as pipeline_query
 
 from .binding_resolver import AgentBindingResolver
 from .config_resolver import RunnerConfigResolver
-from .errors import RunnerNotFoundError
+from .errors import RunnerNotFoundError, RunnerNotSelectedError
 from .host_models import AgentBinding, AgentEventEnvelope
 from .query_entry_adapter import QueryEntryAdapter
 
@@ -41,7 +41,7 @@ class QueryRunBridge:
                     'no runner configured; legacy (pre-4.11) pipelines must be migrated with the pipeline '
                     'migration assistant'
                 )
-            raise RunnerNotFoundError("no runner selected; choose a Runner in this pipeline's AI settings")
+            raise RunnerNotSelectedError("no runner selected; choose a Runner in this pipeline's AI settings")
         legacy_target = RunnerConfigResolver.legacy_runner_target(runner_id)
         if legacy_target:
             raise RunnerNotFoundError(

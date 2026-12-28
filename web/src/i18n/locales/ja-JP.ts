@@ -4361,6 +4361,10 @@ const jaJP = {
     updateKnowledgeBaseFailed: '知識ベースの更新に失敗しました：',
     editor: {
       insertImage: '画像を挿入',
+      convertAndEdit: 'Markdown に変換して編集',
+      pasteImageHint: '画像を挿入するか、スクリーンショットを貼り付けます',
+      pasteImageUnavailable:
+        'クリップボードに画像データがありません。画像だけをコピーするか、スクリーンショットを貼り付けてください。',
       imageTotalLimit: '各バージョンにつき画像は 32 枚、合計 40 MiB までです。',
       justEdited: 'たった今編集',
       discard: '変更を破棄',
@@ -4400,6 +4404,8 @@ const jaJP = {
       history: '変更履歴',
       version: 'バージョン {{version}}',
       restore: 'このバージョンを復元',
+      historyRetention:
+        '保存または復元すると、現在のバージョンを含む直近の 3 バージョンのみが保持されます。',
       historyChanged:
         '文書が更新されました。もう一度バージョンを選択してください。',
       conflict:
@@ -4462,9 +4468,6 @@ const jaJP = {
       batchSubmitted: '{{count}} 件を送信しました',
       batchProgress: '{{done}} / {{total}} 件送信済み',
       emptyFile: 'ファイルが空です。内容のあるファイルを選択してください。',
-      convertToMarkdown: '編集可能な Markdown に変換',
-      convertToMarkdownHint:
-        'ZIP 内を含む PDF と DOCX が対象です。オフにすると、原本を保存してインデックスを作成し、初回編集時に変換します。',
       convertDoc:
         'アップロードする前に、DOC ファイルを DOCX 形式で保存してください。',
       unsupportedFormat:

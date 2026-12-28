@@ -36,7 +36,7 @@ import {
 import DocumentCanvas, { type ReadingPosition } from './DocumentCanvas';
 import DocumentReader, { DocumentMarkdown } from './DocumentReader';
 import DocumentHistory from './DocumentHistory';
-import { KnowledgeImageProvider } from './KnowledgeImage';
+import { KnowledgeImageProvider, isDocumentImage } from './KnowledgeImage';
 import type { MarkdownEditorHandle } from './MarkdownEditor';
 
 const MarkdownEditor = lazy(() => import('./MarkdownEditor'));
@@ -53,6 +53,32 @@ function isDirty(draft: DocumentDraft) {
     ? draft.markdown !== draft.initial.markdown
     : !!(draft.name || draft.markdown);
 }
+type ImageBatch = {
+  files: File[];
+  point?: { left: number; top: number };
+  text?: string;
+};
+
+// Some clipboards expose a copied image only inside an HTML fragment.
+// Keep the fragment inert. Only decode a single bounded, embedded bitmap.
+function clipboardImage(html: string) {
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  const images = template.content.querySelectorAll('img');
+  if (images.length !== 1) return;
+  const src = images[0].getAttribute('src');
+  if (!src || !/^data:image\//i.test(src) || !isDocumentImage(src)) return;
+  try {
+    const type = src.slice(5, src.indexOf(';')).toLowerCase();
+    const bytes = Uint8Array.from(atob(src.slice(src.indexOf(',') + 1)), (c) =>
+      c.charCodeAt(0),
+    );
+    return new File([bytes], 'image.' + type.slice(6), { type });
+  } catch {
+    return;
+  }
+}
+
 type ReadingPoint = {
   x: number;
   y: number;
@@ -103,9 +129,10 @@ function readingSelection(article: HTMLElement) {
 
 function DocumentAction({
   label,
+  hint,
   children,
   ...props
-}: ComponentProps<typeof Button> & { label: string }) {
+}: ComponentProps<typeof Button> & { label: string; hint?: string }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -120,7 +147,7 @@ function DocumentAction({
           {children}
         </Button>
       </TooltipTrigger>
-      <TooltipContent side="bottom">{label}</TooltipContent>
+      <TooltipContent side="bottom">{hint ?? label}</TooltipContent>
     </Tooltip>
   );
 }
@@ -176,10 +203,14 @@ export default function DocumentPanel({
   const name = file?.display_name || file?.file_name || '';
   const isMarkdown = /\.(md|markdown)$/i.test(file?.file_name || '');
   const isPdf = /\.pdf$/i.test(file?.file_name || '');
+  const isWord = /\.docx$/i.test(file?.file_name || '');
+  // Creating the first PDF or Word revision can write image artifacts.
+  const needsConversion = (isPdf || isWord) && !file?.document_version;
   const isPlainText = /\.txt$/i.test(file?.file_name || '');
   const [unavailable, setUnavailable] = useState(false);
   const canRead =
     supportsDocuments &&
+    (!needsConversion || canManage) &&
     !unavailable &&
     (engineReady || !!file?.document_version) &&
     (!file ||
@@ -220,6 +251,7 @@ export default function DocumentPanel({
   const title = useRef<HTMLInputElement>(null);
   const editor = useRef<MarkdownEditorHandle>(null);
   const picker = useRef<HTMLInputElement>(null);
+  const imageQueue = useRef<ImageBatch[]>([]);
   const [uploading, setUploading] = useState(false);
   const busy = saving || uploading;
   const historyButton = useRef<HTMLButtonElement>(null);
@@ -349,6 +381,12 @@ export default function DocumentPanel({
     setSourceRequired(false);
     setError('');
     setFailed(false);
+    // Loading a retained Word original created a revision even if edits are discarded.
+    if (isWord && needsConversion && current) {
+      setView('text');
+      onSaved(current, name, false);
+      return;
+    }
     setCurrent(null);
     if (file) setView(defaultView);
     else onCancelNew();
@@ -384,11 +422,9 @@ export default function DocumentPanel({
     }
   }
 
-  async function insertImages(
-    files: File[],
-    point?: { left: number; top: number },
-  ) {
-    if (!editing || !editor.current || busy || !files.length) return;
+  async function insertImages(batch: ImageBatch) {
+    const { files } = batch;
+    if (!editing || !editor.current || saving || !files.length) return;
     if (files.some((file) => file.size > 10 * 1024 * 1024)) {
       setError(t('knowledge.documentsTab.imageLimit'));
       return;
@@ -405,44 +441,56 @@ export default function DocumentPanel({
       setError(t('knowledge.documentsTab.invalidImage'));
       return;
     }
+    const queue = imageQueue.current;
+    const pending = queue.flatMap((item) => item.files).concat(files);
     if (
-      files.length > 32 ||
-      files.reduce((sum, file) => sum + file.size, 0) > 40 * 1024 * 1024
+      pending.length > 32 ||
+      pending.reduce((sum, file) => sum + file.size, 0) > 40 * 1024 * 1024
     ) {
       setError(t('knowledge.editor.imageTotalLimit'));
       return;
     }
+    // Keep the caret and upload order across separate paste events.
+    queue.push(batch);
+    if (queue.length > 1) return;
     setUploading(true);
     setError('');
-    try {
-      const images = [];
-      // Commit the whole selection in one edit so a failed upload changes no text.
-      for (const file of files) {
-        const { id } = await httpClient.uploadKnowledgeImage(
-          kbId,
-          file,
-          workspaceUuid,
-        );
-        if (!mounted.current) return;
-        images.push({
-          src: 'kb-image:' + id,
-          alt: file.name
-            .replace(/\.[^.]+$/, '')
-            .replace(/[\r\n]+/g, ' ')
-            .trim(),
-        });
+    while (queue.length && mounted.current) {
+      try {
+        await uploadImages(queue[0]);
+      } catch (error) {
+        if (mounted.current)
+          setError(
+            documentError(
+              error as CustomApiError,
+              t('knowledge.documentsTab.uploadError'),
+            ),
+          );
       }
-      editor.current?.insertImages(images, point);
-    } catch (error) {
-      setError(
-        documentError(
-          error as CustomApiError,
-          t('knowledge.documentsTab.uploadError'),
-        ),
-      );
-    } finally {
-      setUploading(false);
+      queue.shift();
     }
+    if (mounted.current) setUploading(false);
+  }
+
+  async function uploadImages({ files, point, text }: ImageBatch) {
+    const images = [];
+    // Commit the whole selection in one edit so a failed upload changes no text.
+    for (const file of files) {
+      const { id } = await httpClient.uploadKnowledgeImage(
+        kbId,
+        file,
+        workspaceUuid,
+      );
+      if (!mounted.current) return;
+      images.push({
+        src: 'kb-image:' + id,
+        alt: file.name
+          .replace(/\.[^.]+$/, '')
+          .replace(/[\r\n]+/g, ' ')
+          .trim(),
+      });
+    }
+    editor.current?.insertImages(images, point, text);
   }
 
   async function save() {
@@ -578,6 +626,14 @@ export default function DocumentPanel({
               ? 'knowledge.documentsTab.uploadingFile'
               : 'knowledge.editor.insertImage',
           )}
+          hint={
+            t('knowledge.editor.pasteImageHint') +
+            ' (' +
+            (/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
+              ? '⌘V'
+              : 'Ctrl+V') +
+            ')'
+          }
           disabled={busy}
           aria-busy={uploading}
           onClick={() => picker.current?.click()}
@@ -622,10 +678,30 @@ export default function DocumentPanel({
       <div
         className="flex h-full min-w-0 flex-col"
         onPasteCapture={(event) => {
-          if (!editing || !event.clipboardData.files.length) return;
+          if (!editing || saving) return;
+          const data = event.clipboardData;
+          const text = data.getData('text/plain');
+          const files = Array.from(data.files);
+          if (!files.length) {
+            if (event.target === title.current) return;
+            const html = data.getData('text/html');
+            if (!/<img[\s/>]/i.test(html)) return;
+            const image = clipboardImage(html);
+            if (!image) {
+              setError(t('knowledge.editor.pasteImageUnavailable'));
+              // Let the editor handle the text, but don't erase a selection
+              // when an image-only paste has no usable clipboard bytes.
+              if (!text) {
+                event.preventDefault();
+                event.stopPropagation();
+              }
+              return;
+            }
+            files.push(image);
+          }
           event.preventDefault();
           event.stopPropagation();
-          void insertImages(Array.from(event.clipboardData.files));
+          void insertImages({ files, text });
         }}
         onDragOverCapture={(event) => {
           if (!editing || !event.dataTransfer.types.includes('Files')) return;
@@ -637,10 +713,11 @@ export default function DocumentPanel({
           if (!editing || !event.dataTransfer.files.length) return;
           event.preventDefault();
           event.stopPropagation();
-          void insertImages(Array.from(event.dataTransfer.files), {
-            left: event.clientX,
-            top: event.clientY,
-          });
+          if (!busy)
+            void insertImages({
+              files: Array.from(event.dataTransfer.files),
+              point: { left: event.clientX, top: event.clientY },
+            });
         }}
         onKeyDown={(event) => {
           if (!editing || event.nativeEvent.isComposing) return;
@@ -664,7 +741,7 @@ export default function DocumentPanel({
             onChange={(event) => {
               const files = Array.from(event.target.files ?? []);
               event.target.value = '';
-              void insertImages(files);
+              void insertImages({ files });
             }}
           />
         )}
@@ -775,6 +852,20 @@ export default function DocumentPanel({
               />
             )}
           </DocumentCanvas>
+        ) : canEdit && isWord && needsConversion ? (
+          <div className="m-auto flex max-w-full flex-col items-center gap-3 p-6">
+            <p className="max-w-full truncate text-sm text-muted-foreground">
+              {name}
+            </p>
+            <Button
+              variant="outline"
+              disabled={busy}
+              onClick={() => edit(false)}
+            >
+              <Pencil />
+              {t('knowledge.editor.convertAndEdit')}
+            </Button>
+          </div>
         ) : (
           file && (
             <DocumentReader
