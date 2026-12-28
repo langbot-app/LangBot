@@ -56,6 +56,7 @@
   "Skill package name must match the requested Skill": "ชื่อ Skill ในแพ็กเกจต้องตรงกับ Skill ที่ร้องขอ",
   "file and base_revision are required": "ต้องระบุ file และ base_revision",
   "Skill package exceeds the 10MB upload limit": "แพ็กเกจ Skill เกินขีดจำกัดการอัปโหลด 10MB",
+  "This chat has no Runner selected, so it cannot reply yet. In LangBot, open this chat, choose a Runner in the AI tab and save.": "แชทนี้ยังไม่ได้เลือกตัวรัน จึงยังตอบกลับไม่ได้ เปิดแชทนี้ใน LangBot เลือกตัวรันในแท็บ AI  แล้วบันทึก",
   "Agent runner not found: {runner}. Open Plugins to check installation, enablement and permissions. If startup failed, check the installation task and runtime logs, then retry.": "ไม่พบตัวรัน Agent: {runner} เปิดหน้าปลั๊กอินเพื่อตรวจสอบการติดตั้ง การเปิดใช้งาน และสิทธิ์ หากเริ่มทำงานไม่สำเร็จ ให้ตรวจสอบงานติดตั้งและบันทึกรันไทม์แล้วลองอีกครั้ง",
   "Agent is calling tool: {tools}": "เอเจนต์กำลังเรียกใช้เครื่องมือ: {tools}",
   "Agent is searching knowledge base: {name}": "เอเจนต์กำลังค้นหาฐานความรู้: {name}",

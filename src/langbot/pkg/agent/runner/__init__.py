@@ -7,6 +7,7 @@ from .id import parse_runner_id, format_runner_id, RunnerIdParts
 from .errors import (
     RunnerError,
     RunnerNotFoundError,
+    RunnerNotSelectedError,
     RunnerNotAuthorizedError,
     RunnerProtocolError,
     RunnerExecutionError,
@@ -41,6 +42,7 @@ __all__ = [
     'RunnerIdParts',
     'RunnerError',
     'RunnerNotFoundError',
+    'RunnerNotSelectedError',
     'RunnerNotAuthorizedError',
     'RunnerProtocolError',
     'RunnerExecutionError',

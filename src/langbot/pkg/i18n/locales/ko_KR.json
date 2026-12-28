@@ -56,6 +56,7 @@
   "Skill package name must match the requested Skill": "스킬 패키지 이름은 요청한 스킬과 일치해야 합니다",
   "file and base_revision are required": "file과 base_revision은 필수입니다",
   "Skill package exceeds the 10MB upload limit": "스킬 패키지가 업로드 제한 10MB를 초과합니다",
+  "This chat has no Runner selected, so it cannot reply yet. In LangBot, open this chat, choose a Runner in the AI tab and save.": "이 채팅에는 선택된 Runner가 없어 아직 답장할 수 없습니다. LangBot에서 이 채팅을 열고 「AI」 탭에서 Runner를 선택한 후 저장하세요.",
   "Agent runner not found: {runner}. Open Plugins to check installation, enablement and permissions. If startup failed, check the installation task and runtime logs, then retry.": "Agent runner를 찾을 수 없습니다: {runner}. 플러그인을 열어 설치, 활성화, 권한을 확인하세요. 시작에 실패했다면 설치 작업과 런타임 로그를 확인한 후 다시 시도하세요.",
   "Agent is calling tool: {tools}": "에이전트가 도구를 호출하는 중: {tools}",
   "Agent is searching knowledge base: {name}": "에이전트가 지식 베이스를 검색하는 중: {name}",

@@ -56,6 +56,7 @@
   "Skill package name must match the requested Skill": "套件內 Skill 名稱必須與請求的 Skill 一致",
   "file and base_revision are required": "file 和 base_revision 為必填項",
   "Skill package exceeds the 10MB upload limit": "Skill 套件超過 10MB 上傳限制",
+  "This chat has no Runner selected, so it cannot reply yet. In LangBot, open this chat, choose a Runner in the AI tab and save.": "這個聊天還沒有選擇執行器，暫時無法回覆。請在 LangBot 中開啟該聊天，在「AI 能力」裡選擇一個執行器並儲存。",
   "Agent runner not found: {runner}. Open Plugins to check installation, enablement and permissions. If startup failed, check the installation task and runtime logs, then retry.": "找不到 Agent 執行器：{runner}。請開啟外掛頁面，檢查是否已安裝、啟用並確認權限。如果啟動失敗，請檢查安裝工作和執行階段日誌後重試。",
   "Agent is calling tool: {tools}": "Agent 正在呼叫工具：{tools}",
   "Agent is searching knowledge base: {name}": "Agent 正在查詢知識庫：{name}",
