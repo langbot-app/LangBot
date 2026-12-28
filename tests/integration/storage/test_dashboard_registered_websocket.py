@@ -18,6 +18,7 @@ from langbot_plugin.api.entities.builtin.platform import events, message
 
 from langbot.pkg.box.binding import run_context
 from langbot.pkg.api.http.controller.groups.pipelines.websocket_chat import WebSocketChatRouterGroup
+from langbot.pkg.api.http.service.monitoring import MonitoringService
 from langbot.pkg.core.app import Application
 from langbot.pkg.discover.engine import Component
 from langbot.pkg.platform.botmgr import PlatformManager
@@ -41,6 +42,7 @@ async def dashboard(artifact_replicas):
     case = artifact_replicas
     client, app = case.a.client, Application()
     vars(app).update(vars(case.a.app))
+    app.monitoring_service = MonitoringService(app)
     app.pipeline_service = SimpleNamespace(get_pipeline=AsyncMock(return_value={'uuid': 'test-dashboard'}))
     app.sess_mgr = SimpleNamespace(session_list=[])
     app.platform_mgr = PlatformManager(app)
