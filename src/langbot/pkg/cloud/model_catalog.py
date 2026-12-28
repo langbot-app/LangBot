@@ -21,6 +21,8 @@ LANGBOT_MODELS_PROVIDER_NAME = 'LangBot Models'
 # WorkspaceMetadata key recording the catalog last committed to a Workspace.
 APPLIED_CATALOG_MARKER_KEY = 'cloud_model_catalog.applied'
 _APPLIED_CATALOG_MARKER_VERSION = 'v1'
+# First wait before retrying Workspaces a pass had to skip; doubles per retry.
+_UNAVAILABLE_RETRY_SECONDS = 15.0
 _MODEL_RESOURCE_NAMESPACE = uuid.UUID('94c703ca-1df5-4e91-bcd3-74ac65cb7921')
 SUPPORTED_MODEL_CATEGORIES = ('chat', 'embedding', 'rerank', 'tts', 'asr')
 _SUPPORTED_CATEGORIES = set(SUPPORTED_MODEL_CATEGORIES)
@@ -171,6 +173,10 @@ class CloudModelCatalogSyncService:
         # reconcile that also repairs drift in the database.
         self._applied_digests: dict[str, str] = {}
         self._last_full_sync_at: float | None = None
+        # Workspaces the last pass left without their desired catalog because
+        # execution was unavailable, e.g. a stale directory projection.
+        self._skipped_unavailable = False
+        self._retry_delay_seconds: float | None = None
 
     def get_workspace_credits(self, workspace_uuid: str) -> int | None:
         """Return the latest signed owner-credit projection for a Workspace."""
@@ -196,18 +202,36 @@ class CloudModelCatalogSyncService:
 
         self._sync_requested.set()
 
+    def _schedule_retry(self, needed: bool) -> None:
+        """Retry unavailable Workspaces soon, backing off to the regular interval.
+
+        The projection becoming usable again does not request a sync, so without
+        this a new Workspace waits for the next directory change or full pass.
+        """
+        if not needed:
+            self._retry_delay_seconds = None
+        elif self._retry_delay_seconds is None:
+            self._retry_delay_seconds = min(_UNAVAILABLE_RETRY_SECONDS, self.sync_interval_seconds)
+        else:
+            self._retry_delay_seconds = min(self._retry_delay_seconds * 2, self.sync_interval_seconds)
+
     async def run(self) -> None:
         while True:
             try:
-                await asyncio.wait_for(self._sync_requested.wait(), timeout=self.sync_interval_seconds)
+                await asyncio.wait_for(
+                    self._sync_requested.wait(),
+                    timeout=self._retry_delay_seconds or self.sync_interval_seconds,
+                )
             except TimeoutError:
                 pass
             self._sync_requested.clear()
             try:
                 await self.sync_once(reload_runtime=True, incremental=not self._full_sync_due())
+                self._schedule_retry(self._skipped_unavailable)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
+                self._schedule_retry(self._skipped_unavailable or isinstance(exc, WorkspaceExecutionUnavailableError))
                 # Exception messages can contain rendered SQL bound values,
                 # including provider API keys. Log only the exception class.
                 self.ap.logger.warning(f'Cloud model catalog synchronization failed ({type(exc).__name__})')
@@ -242,6 +266,7 @@ class CloudModelCatalogSyncService:
         # validating all of them up front would hold back new Workspaces.
         bindings: dict[str, Any] = {}
         requested_during_pass = False
+        self._skipped_unavailable = False
         try:
             if trust_persisted_markers:
                 # Boot shares one validated listing across all managers.
@@ -278,6 +303,8 @@ class CloudModelCatalogSyncService:
                 if workspace_uuid not in bindings:
                     binding = await self._active_binding(workspace_uuid)
                     if binding is None:
+                        if self._applied_digests.get(workspace_uuid) != desired_digest:
+                            self._skipped_unavailable = True
                         continue
                     bindings[workspace_uuid] = binding
                 counts = await self._reconcile_workspace(
