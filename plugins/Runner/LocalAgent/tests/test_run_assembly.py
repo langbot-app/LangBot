@@ -17,13 +17,22 @@ from tests.test_runner import FakeRunnerAPIProxy, make_context
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("granted,has_attachment", [(False, True), (True, False), (True, True)])
-async def test_input_reader_is_discovered_from_the_run_grant_and_uses_installed_sdk_contract(granted, has_attachment):
+@pytest.mark.parametrize("box_enabled", [False, True])
+async def test_input_reader_is_discovered_from_the_run_grant_and_uses_installed_sdk_contract(
+    granted, has_attachment, box_enabled
+):
     """The SDK must preserve structured media and keep payloads out of the ledger."""
-    api = FakeRunnerAPIProxy(models=[ModelResource(model_id="model-primary")])
+    tools = [ToolResource(tool_name="exec")]
+    api = FakeRunnerAPIProxy(models=[ModelResource(model_id="model-primary")], tools=tools)
+    api.get_box_status = AsyncMock(side_effect=AssertionError("unexpected Box contact"))
+    api.open_box = AsyncMock()
+    api.import_box_attachments = AsyncMock()
     ctx = make_context(
-        config={"model": {"primary": "model-primary"}, "box-enabled": False},
-        resources=AgentResources(models=[ModelResource(model_id="model-primary")]),
+        config={"model": {"primary": "model-primary"}, "box-enabled": box_enabled},
+        resources=AgentResources(models=[ModelResource(model_id="model-primary")], tools=tools),
     )
+    ctx._api = api
+    ctx.context.available_apis.box = True
     ctx.context.available_apis.input_attachments = granted
     ctx.input.attachments = [InputAttachment(ref="att-1", type="image")] if has_attachment else []
     payload = "data:image/png;base64,cHJpdmF0ZQ=="
@@ -38,6 +47,7 @@ async def test_input_reader_is_discovered_from_the_run_grant_and_uses_installed_
     api._run_id = "input-run"
     assembly = await AgentRunAssembler(api, ctx).assemble()
     names = {tool.name for tool in assembly.tools}
+    assert ("prepare_box_attachments" in names) is (box_enabled and has_attachment)
     assert ("langbot_read_input_attachment" in names) is (granted and has_attachment)
     if not (granted and has_attachment):
         api.read_input_attachment.assert_not_awaited()
@@ -52,6 +62,9 @@ async def test_input_reader_is_discovered_from_the_run_grant_and_uses_installed_
         )
     )
     outcome = await assembly.tool_executor.execute(prepared)
+    api.get_box_status.assert_not_awaited()
+    api.open_box.assert_not_awaited()
+    api.import_box_attachments.assert_not_awaited()
     api.read_input_attachment.assert_not_awaited()
     assert outcome.error is None and outcome.model_only_messages[0].content[0].image_base64 == payload
     api.read_input_attachment_content.assert_awaited_once_with(

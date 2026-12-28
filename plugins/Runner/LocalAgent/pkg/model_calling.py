@@ -582,6 +582,7 @@ def extract_tool_result_references(result: typing.Any) -> dict[str, list[dict[st
             value,
             (
                 "path",
+                "ref",
                 "file_name",
                 "name",
                 "mime_type",
@@ -600,7 +601,7 @@ def extract_tool_result_references(result: typing.Any) -> dict[str, list[dict[st
             return
         if isinstance(value, dict):
             add_file_ref(value)
-            for key in ("file_refs", "files", "attachments", "items", "result"):
+            for key in ("sandbox_attachments", "file_refs", "files", "attachments", "items", "result"):
                 nested = value.get(key)
                 if isinstance(nested, (dict, list, tuple)):
                     walk(nested, depth + 1)

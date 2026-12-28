@@ -15,6 +15,7 @@ from pkg.box import LocalAgentBox
 @pytest.mark.asyncio
 async def test_explicit_export_error_then_retry():
     ctx = SimpleNamespace(
+        input=SimpleNamespace(attachments=[]),
         export_selected_box_files=AsyncMock(
             side_effect=[RuntimeError("file missing: /out/a"), [BoxFile(id="file", name="a", type="File", size=1)]]
         ),
@@ -69,6 +70,7 @@ async def test_platform_failure_is_fatal_and_cannot_reexport_or_redeliver(failur
     from pkg.agent_core.types import NonRetryableToolError
 
     ctx = SimpleNamespace(
+        input=SimpleNamespace(attachments=[]),
         export_selected_box_files=AsyncMock(return_value=[BoxFile(id="file", name="a", type="File", size=1)]),
         delivery=SimpleNamespace(automatic_reply=False),
         reply_files=AsyncMock(side_effect=failure),

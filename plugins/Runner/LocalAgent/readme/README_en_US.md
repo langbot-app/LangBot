@@ -312,4 +312,6 @@ migration decisions; token compaction does not import old transcripts or shared 
 
 ## Box
 
-`box-enabled`: enables sandbox execution and file tools. `box-session-id-template`: defaults to `{launcher_type}_{launcher_id}` for per-chat reuse; `{global}` shares within the Workspace. Templates also support `{sender_id}`, `{bot_id}`, `{run_id}`, and public request variables. The Runner selects the Box, imports inputs, and explicitly exports the current run outbox on successful completion.
+`box-enabled` enables sandbox execution and file tools. `box-session-id-template` defaults to `{launcher_type}_{launcher_id}` for per-chat reuse. `{global}` shares within the Workspace. Templates also support `{sender_id}`, `{bot_id}`, `{run_id}`, and public request variables.
+
+Direct answers and input attachment reads do not open a Box. The first sandbox tool binds the Box and imports the inputs. Before running a command that needs an attachment, call `prepare_box_attachments` and use the returned paths. Call `export_box_files` to deliver selected outputs.

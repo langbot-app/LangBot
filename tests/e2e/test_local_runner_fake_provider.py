@@ -920,7 +920,18 @@ def test_local_runner_combines_rag_compaction_and_multi_turn_tool_loop(local_age
 
 @pytest.mark.parametrize(
     'scenario',
-    ['normal', 'repair', 'streaming', 'tool_limit', 'cleanup', 'invalid', 'timeout', 'cancelled', 'no_export'],
+    [
+        'read_only',
+        'normal',
+        'repair',
+        'streaming',
+        'tool_limit',
+        'cleanup',
+        'invalid',
+        'timeout',
+        'cancelled',
+        'no_export',
+    ],
 )
 @pytest.mark.contract('agent_box')
 def test_local_runner_owns_box_reuse_and_explicit_files(
@@ -933,6 +944,7 @@ def test_local_runner_owns_box_reuse_and_explicit_files(
     from unittest.mock import AsyncMock
 
     repair_export = scenario in {'repair', 'streaming', 'tool_limit', 'cancelled'}
+    request_paths = scenario in {'normal', 'streaming'}
     from langbot_plugin.api.entities.builtin.runner.input import InputAttachment
     from langbot.pkg.box.binding import binding_for
     from langbot.pkg.box.runner import RunnerBoxService
@@ -965,6 +977,8 @@ def test_local_runner_owns_box_reuse_and_explicit_files(
             outbox = f'/workspace/outbox/{binding.io_scope}'
             self.outboxes.append(outbox)
             self.calls_by_run[binding.run_id] = self.calls_by_run.get(binding.run_id, 0) + 1
+            if request_paths and self.calls_by_run[binding.run_id] == 1:
+                assert parameters['query'] == source
             # Shell arguments are Host-issued paths, never model input.
             import shlex
 
@@ -1033,6 +1047,24 @@ def test_local_runner_owns_box_reuse_and_explicit_files(
         manager = ToolManager(box)
         ap.tool_mgr = manager
         fake = await inject_llm_model(ap)
+        if scenario == 'read_only':
+            event = make_event(event_id='read-only', conversation_id='read-only', text='Read this attachment.')
+            event.input.attachments = [
+                InputAttachment(type='file', name='input.txt', content=base64.b64encode(b'body-marker').decode())
+            ]
+            reader = scripted_tool_call('langbot_read_input_attachment', call_id='read')
+            reader.tool_calls[0].function.arguments = json.dumps({'ref': 'att-1'})
+            fake.queue_llm_responses(reader, 'Read complete.')
+            binding = make_binding(allowed_tool_names=['exec'], runner_config={'box-enabled': True})
+            await run_turn(ap, event, binding)
+            first, second = model_input_texts(fake)
+            assert 'body-marker' not in ''.join(first)
+            assert 'body-marker' in second[-1]
+            assert 'prepare_box_attachments' in str(fake._last_funcs)
+            context = await ap.plugin_connector._current_execution_context()
+            status = await RunnerBoxService(box).status(context)
+            assert status['used'] == 0 and status['remaining'] == 1, status
+            return
         if scenario == 'streaming':
             from langbot_plugin.api.entities.builtin.provider.message import MessageChunk
 
@@ -1100,7 +1132,24 @@ def test_local_runner_owns_box_reuse_and_explicit_files(
                         ],
                     )
 
-                fake.queue_llm_responses(scripted_tool_call('exec'))
+                if request_paths:
+
+                    def prepare_inputs(messages, **kwargs):
+                        assert '/workspace/inbox/' not in message_text(messages[-1])
+                        call = scripted_tool_call('prepare_box_attachments', call_id='prepare')
+                        call.tool_calls[0].function.arguments = '{}'
+                        return call
+
+                    def copy_input(messages, **kwargs):
+                        # The model must learn the path through its own tool result, before the first command.
+                        assert messages[-1].tool_call_id == 'prepare'
+                        files = json.loads(message_text(messages[-1]))['file_refs']
+                        (source,) = [item['path'] for item in files if item['ref'] == 'att-1']
+                        return scripted_tool_call('exec', query=source)
+
+                    fake.queue_llm_responses(prepare_inputs, copy_input)
+                else:
+                    fake.queue_llm_responses(scripted_tool_call('exec'))
                 if scenario == 'no_export':
                     fake.queue_llm_responses('Created the file without exporting it.')
                 else:
