@@ -283,6 +283,48 @@ async def extract_voice_bytes(voice: platform_message.Voice) -> tuple[bytes, str
     raise ValueError('Voice component contains no base64, path, or url')
 
 
+# Layer III bitrates in kbps. MPEG-2 and MPEG-2.5, used below 32 kHz, have a table of their own.
+_MP3_BITRATES = {
+    True: (0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320),
+    False: (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160),
+}
+# Sample rates by the version bits of the frame header: MPEG-2.5, MPEG-2 and MPEG-1.
+_MP3_SAMPLE_RATES = {0: (11025, 12000, 8000), 2: (22050, 24000, 16000), 3: (44100, 48000, 32000)}
+
+
+def _mp3_frame(data: bytes, pos: int) -> tuple[int, float] | None:
+    """Return the byte length and the duration in seconds of the MP3 frame at pos, if there is one."""
+    if pos + 4 > len(data) or data[pos] != 0xFF or data[pos + 1] & 0xE6 != 0xE2:
+        return None
+    version = (data[pos + 1] >> 3) & 3
+    bitrate_idx = data[pos + 2] >> 4
+    rate_idx = (data[pos + 2] >> 2) & 3
+    if version not in _MP3_SAMPLE_RATES or not 0 < bitrate_idx < 15 or rate_idx == 3:
+        return None
+    sample_rate = _MP3_SAMPLE_RATES[version][rate_idx]
+    samples = 1152 if version == 3 else 576
+    padding = (data[pos + 2] >> 1) & 1
+    length = samples // 8 * _MP3_BITRATES[version == 3][bitrate_idx] * 1000 // sample_rate + padding
+    return length, samples / sample_rate
+
+
+def _mp3_frames_duration(data: bytes, pos: int) -> float:
+    """Add up the MP3 frames from pos on. Each frame states its own bitrate, so this holds for VBR too."""
+    duration = 0.0
+    while 0 <= pos < len(data):
+        frame = _mp3_frame(data, pos)
+        end = pos + frame[0] if frame else 0
+        # Other bytes can look like a header, so a frame counts only when another one or the end follows.
+        # A last frame that is cut off is not played, so it does not count either.
+        at_end = end <= len(data) < end + 4
+        if frame and (at_end or _mp3_frame(data, end) or data.startswith(b'TAG', end)):
+            duration += frame[1]
+            pos = end
+        else:
+            pos = data.find(b'\xff', pos + 1)
+    return duration
+
+
 def estimate_audio_duration(data: bytes, format_hint: str = 'unknown') -> float:
     """Estimate or calculate audio duration in seconds from raw bytes."""
     if not data:
@@ -313,16 +355,9 @@ def estimate_audio_duration(data: bytes, format_hint: str = 'unknown') -> float:
         if data.startswith(b'ID3') and len(data) >= 10:
             size = ((data[6] & 0x7F) << 21) | ((data[7] & 0x7F) << 14) | ((data[8] & 0x7F) << 7) | (data[9] & 0x7F)
             offset = 10 + size
-        audio_data = data[offset:]
-        if audio_data:
-            for i in range(min(4096, len(audio_data) - 4)):
-                if audio_data[i] == 0xFF and (audio_data[i + 1] & 0xE0) == 0xE0:
-                    bitrate_idx = (audio_data[i + 2] >> 4) & 15
-                    bitrates = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0]
-                    if 0 < bitrate_idx < len(bitrates) and bitrates[bitrate_idx] > 0:
-                        kbps = bitrates[bitrate_idx]
-                        return max(0.1, round(len(audio_data) * 8 / (kbps * 1000), 2))
-            return max(0.1, round(len(audio_data) * 8 / 128000, 2))
+        if offset < len(data):
+            duration = _mp3_frames_duration(data, offset) or (len(data) - offset) * 8 / 128000
+            return max(0.1, round(duration, 2))
 
     if fmt == 'silk':
         header_len = 10 if data.startswith(b'\x02#!SILK_V3') else (9 if data.startswith(b'#!SILK_V3') else 0)

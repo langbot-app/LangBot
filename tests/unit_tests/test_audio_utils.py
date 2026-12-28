@@ -20,6 +20,13 @@ def _create_sample_wav() -> bytes:
     return buf.getvalue()
 
 
+def _mp3_frame(version: int, bitrate_idx: int, kbps: int, rate_idx: int, sample_rate: int) -> bytes:
+    """Build a silent Layer III frame. version is 3 for MPEG-1, 2 for MPEG-2 and 0 for MPEG-2.5."""
+    header = bytes([0xFF, 0xE3 | version << 3, bitrate_idx << 4 | rate_idx << 2, 0xC4])
+    samples = 1152 if version == 3 else 576
+    return header.ljust(samples // 8 * kbps * 1000 // sample_rate, b'\x00')
+
+
 class TestAudioUtils(unittest.IsolatedAsyncioTestCase):
     def test_detect_audio_format(self):
         sample_wav = _create_sample_wav()
@@ -50,6 +57,36 @@ class TestAudioUtils(unittest.IsolatedAsyncioTestCase):
         body = b'WAVE' + junk + sample[12:] + tail
         wav = b'RIFF' + len(body).to_bytes(4, 'little') + body
         self.assertEqual(audio_utils.estimate_audio_duration(wav), 0.1)
+
+    def test_estimate_mp3_duration_below_32_khz(self):
+        # The usual text-to-speech output: MPEG-2 at 24 kHz, where bitrate index 6 is 48 kbps and not 80.
+        speech = _mp3_frame(2, 6, 48, 1, 24000) * 250
+        self.assertEqual(audio_utils.estimate_audio_duration(speech), 6.0)
+        # MPEG-2.5 at 8 kHz, with an ID3 tag before the audio.
+        phone = b'ID3\x04\x00\x00\x00\x00\x00\x05' + bytes(5) + _mp3_frame(0, 1, 8, 2, 8000) * 100
+        self.assertEqual(audio_utils.estimate_audio_duration(phone), 7.2)
+
+    def test_estimate_mp3_duration_with_variable_bitrate(self):
+        quiet = _mp3_frame(3, 1, 32, 1, 48000)
+        loud = _mp3_frame(3, 14, 320, 1, 48000)
+        self.assertEqual(audio_utils.estimate_audio_duration(quiet * 50 + loud * 200), 6.0)
+        self.assertEqual(audio_utils.estimate_audio_duration(loud * 200 + quiet * 50), 6.0)
+
+    def test_estimate_mp3_duration_skips_what_is_not_audio(self):
+        frame = _mp3_frame(3, 9, 128, 1, 48000)
+        # Junk that looks like a frame header, an ID3v1 tag, and padding after the audio.
+        # The first header states a reserved bitrate, so it can't be a frame at all.
+        junk = b'\xff\xfb\xf0\x64' + b'\xff\xfb\x90\x64' + bytes(16)
+        self.assertEqual(audio_utils.estimate_audio_duration(b'ID3' + bytes(7) + junk + frame * 125), 3.0)
+        self.assertEqual(audio_utils.estimate_audio_duration(frame * 125 + b'TAG' + bytes(125)), 3.0)
+        self.assertEqual(audio_utils.estimate_audio_duration(frame * 125 + bytes(50000)), 2.98)
+
+    def test_estimate_mp3_duration_leaves_out_a_truncated_last_frame(self):
+        # WeCom sends more than 60 seconds as a file, so a stray header must not add a frame.
+        frame = _mp3_frame(2, 6, 48, 1, 24000)
+        for tail in (b'', frame[:3], frame[:4], frame[:-1]):
+            with self.subTest(tail=len(tail)):
+                self.assertEqual(audio_utils.estimate_audio_duration(frame * 2500 + tail), 60.0)
 
     def test_is_ffmpeg_and_silk_available(self):
         with patch.object(audio_utils.shutil, 'which', return_value='/usr/bin/ffmpeg'):
