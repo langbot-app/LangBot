@@ -3,6 +3,9 @@
 import hashlib
 import json
 import logging
+import os
+import subprocess
+import sys
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -13,6 +16,7 @@ from langbot_plugin.box.client import (
     ActionRPCBoxClient,
     DeleteMatchingFiles,
     DiscardSnapshot,
+    EnsureOutbox,
     SnapshotFiles,
     parse_file_request,
 )
@@ -23,7 +27,11 @@ from langbot_plugin.box.errors import (
 from langbot_plugin.box.file_batches import guest_spec
 from langbot_plugin.box.file_rpc import checked_record, decode_request, encode_request
 from langbot_plugin.box.models import BoxHostMountMode, BoxSpec
-from langbot_plugin.box.protocol import CAP_FILE_BATCH, CAP_FILE_OPERATION
+from langbot_plugin.box.protocol import (
+    CAP_FILE_BATCH,
+    CAP_FILE_OPERATION,
+    CAP_RUN_OUTBOX,
+)
 from langbot_plugin.entities.io.context import ActionContext
 
 _CTX = ActionContext(
@@ -39,7 +47,9 @@ _DISCARD = DiscardSnapshot(io_scope="run", snapshot_id=_SNAPSHOT.snapshot_id)
 _ENTRY = {"index": 0, "filename": "b" * 32 + ".bin", "size": 2, "sha256": _DIGEST}
 
 
-@pytest.mark.parametrize("batch", [_SNAPSHOT, _DELETE, _DISCARD])
+@pytest.mark.parametrize(
+    "batch", [_SNAPSHOT, _DELETE, _DISCARD, EnsureOutbox(io_scope="run")]
+)
 def test_file_batches_are_reserved_for_bound_transfer_operations(batch):
     envelope = encode_request(_SPEC, batch)
     assert (
@@ -58,6 +68,47 @@ def test_file_batches_are_reserved_for_bound_transfer_operations(batch):
     del envelope["session"]["expected_session_generation"]
     with pytest.raises(BoxValidationError):
         decode_request(envelope)
+
+
+def test_outbox_uses_the_existing_windows_path_guard(tmp_path, monkeypatch, capsys):
+    from langbot_plugin.box.selected_files import ensure_outbox_script
+
+    monkeypatch.setenv("LANGBOT_BOX_WORKSPACE", str(tmp_path))
+    script = ensure_outbox_script("run").replace('if os.name == "nt":', "if True:")
+    with pytest.raises(SystemExit) as done:
+        exec(script, {})
+    assert done.value.code == 0 and capsys.readouterr().out.strip() == "[]"
+    assert (tmp_path / "outbox" / "run").is_dir()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX descriptor walk")
+def test_outbox_creates_only_the_run_directory_and_refuses_links(tmp_path):
+    from langbot_plugin.box.selected_files import ensure_outbox_script
+
+    workspace = tmp_path / "work"
+    workspace.mkdir()
+    directory = workspace / "outbox" / "run"
+    script = ensure_outbox_script("run").replace("/workspace/", str(workspace) + "/")
+    for _ in range(2):
+        result = subprocess.run(
+            [sys.executable, "-c", script], capture_output=True, check=True
+        )
+        assert json.loads(result.stdout) == []
+        assert directory.is_dir() and not list(directory.iterdir())
+    directory.rmdir()
+    directory.symlink_to(tmp_path, target_is_directory=True)
+    assert (
+        subprocess.run([sys.executable, "-c", script], capture_output=True).returncode
+        != 0
+    )
+    directory.unlink()
+    directory.parent.rmdir()
+    directory.parent.symlink_to(tmp_path, target_is_directory=True)
+    assert (
+        subprocess.run([sys.executable, "-c", script], capture_output=True).returncode
+        != 0
+    )
+    assert not (tmp_path / "run").exists()
 
 
 @pytest.mark.parametrize(
@@ -122,15 +173,19 @@ def test_batch_receipt_requires_order_count_budget_and_unique_names():
         checked_record(_DELETE, {"ok": True, "op": "discard_snapshot", "files": []})
 
 
+@pytest.mark.parametrize("batch", [_DELETE, EnsureOutbox(io_scope="run")])
 @pytest.mark.parametrize("typed", [True, False])
 @pytest.mark.parametrize("outcome", ["success", "lost", "malformed"])
-async def test_client_selects_protocol_once_before_cleanup(typed, outcome):
+async def test_client_selects_protocol_once_before_dispatch(batch, typed, outcome):
     client = ActionRPCBoxClient(logging.getLogger(__name__))
     call = AsyncMock()
     client.set_handler(SimpleNamespace(call_action=call))
-    client.capabilities = frozenset(
-        {CAP_FILE_OPERATION, CAP_FILE_BATCH} if typed else {CAP_FILE_OPERATION}
-    )
+    capabilities = {CAP_FILE_OPERATION}
+    if typed or isinstance(batch, EnsureOutbox):
+        capabilities.add(CAP_FILE_BATCH)
+    if typed and isinstance(batch, EnsureOutbox):
+        capabilities.add(CAP_RUN_OUTBOX)
+    client.capabilities = frozenset(capabilities)
     call.return_value = {
         "session_id": "s",
         "backend_name": "host",
@@ -138,34 +193,32 @@ async def test_client_selects_protocol_once_before_cleanup(typed, outcome):
         "exit_code": 0,
         "duration_ms": 1,
         "stdout": "[]" if outcome == "success" else "bad result",
-        "file_result": {"ok": True, "op": "delete_matching", "files": []}
+        "file_result": {"ok": True, "op": batch.op, "files": []}
         if outcome == "success"
         else {},
     }
     if outcome == "lost":
         call.side_effect = TimeoutError("lost reply")
     if outcome == "success":
-        result = await client.execute_file_operation(
-            _SPEC, _DELETE, action_context=_CTX
-        )
+        result = await client.execute_file_operation(_SPEC, batch, action_context=_CTX)
         assert result.ok and result.file_result == {
             "ok": True,
-            "op": "delete_matching",
+            "op": batch.op,
             "files": [],
         }
     else:
         with pytest.raises(BoxExecutionOutcomeUnknownError):
-            await client.execute_file_operation(_SPEC, _DELETE, action_context=_CTX)
+            await client.execute_file_operation(_SPEC, batch, action_context=_CTX)
     call.assert_awaited_once()
     action, payload = call.await_args.args
     assert call.await_args.kwargs["action_context"] is _CTX
     if typed:
         assert action == LangBotToBoxAction.FILE_OPERATION
-        assert payload == encode_request(_SPEC, _DELETE)
+        assert payload == encode_request(_SPEC, batch)
         assert "python3" not in json.dumps(payload)
     else:
         assert action == LangBotToBoxAction.EXEC
-        assert _DIGEST in payload["cmd"]
+        assert (_DIGEST if batch is _DELETE else "outbox/run") in payload["cmd"]
         assert payload["expected_session_generation"] == "g"
 
 

@@ -17,6 +17,8 @@ from ..i18n import t
 from ..api.http.service.tenant import require_workspace_uuid
 
 if TYPE_CHECKING:
+    from langbot_plugin.api.entities.builtin.runner.box import RunBoxFiles
+
     from ..agent.runner.run_inputs import RunInputs
     from ..agent.runner.output_files import RunOutputs
     from .agent_workspace import AgentWorkspaceTurn
@@ -115,6 +117,8 @@ class RunBoxBinding:
     pending_inputs: dict[str, dict] = field(default_factory=dict)
     input_digests: dict[str, str] = field(default_factory=dict)
     retains_workspace_on_timeout: bool | None = None
+    use_planned_files: bool = False
+    outbox_generation: str | None = None
 
     @property
     def session_id(self):
@@ -141,7 +145,7 @@ class RunBoxBinding:
         return bool(self.session_generation and (self.timed_out_reset or self.pending_inputs))
 
     def input_scope(self, key: str) -> str:
-        return f'{self.io_scope}-{hashlib.sha256(key.encode()).hexdigest()}'
+        return input_scope(self.io_scope, key)
 
     def is_timeout_recovery_ancestor(self, older: str, newer: str) -> bool:
         """Follow only validated timeout successors recorded on this binding."""
@@ -152,6 +156,10 @@ class RunBoxBinding:
             if older == newer:
                 return newer not in seen
         return False
+
+
+def input_scope(io_scope: str, key: str) -> str:
+    return f'{io_scope}-{hashlib.sha256(key.encode()).hexdigest()}'
 
 
 def binding_for(query, *, allow_closed=False) -> RunBoxBinding:
@@ -209,6 +217,7 @@ class BoxRunContext:
     managed_turn: ManagedBoxTurn | None = field(default=None, repr=False)
     receipts: dict[str, SessionHandle] = field(default_factory=dict, repr=False)
     binding: RunBoxBinding | None = field(default=None, repr=False)
+    file_plan: RunBoxFiles | None = field(default=None, repr=False)
     inputs: RunInputs = field(default_factory=_new_inputs, repr=False)
     outputs: RunOutputs | None = field(default=None, repr=False)
     binding_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
@@ -306,6 +315,7 @@ class BoxRunContext:
         """Keep a closed marker on the Query, without handles or provider credentials."""
         self.close()
         self.binding = None
+        self.file_plan = None
         self.outputs = None
         self.agent_turn = None
         self.managed_turn = None

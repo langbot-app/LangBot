@@ -283,6 +283,7 @@ The Runner owns enablement, acquisition, and reuse policy. Use the [LangBot Box 
 
 | Method | Returns | Behavior |
 | --- | --- | --- |
+| `ctx.planned_box_files()` | `RunBoxFiles` / `None` | Read the optional Host plan locally. No Box or bytes are acquired |
 | `await ctx.open_box(reuse_key, options=None)` | `BoxBinding` | Open and bind a Box with one Host call. The Host releases the binding at run end. Tool grants still apply |
 | `await ctx.bind_box(box_id)` | `BoxBinding` | Bind a Workspace Box and return `box_id` and `outbox`. A run cannot switch Boxes |
 | `await ctx.import_box_attachments(attachment_ids=None)` | `list[BoxFile]` | Import selected input `ref` values, or all inputs; returns sandbox paths |
@@ -299,7 +300,9 @@ With the matching SDK and Core, Codex, Claude Code and ACP enable local file del
 
 Remote Runners use the configured service’s file protocol. Dify, n8n, Multica, DeerFlow, Langflow and WeKnora can deliver files reported by the current response. Langflow flows must identify their input file component. Coze and DashScope workflows can submit an explicit result of up to 512 KiB with `deliver_output_bytes` through their configured LangBot Asset Gateway. TBox can return supported image answers. See each plugin’s README for accepted inputs and deployment options. Set `output-files-enabled` to `false` to disable remote output delivery.
 
-`BoxFile` contains `id`, `name`, `type`, `size`, and optional `path`. Exported files additionally include `artifact_id`, `mime_type`, `digest`, `lifecycle` and `expires_at`. The `id` remains a UUID run-local handle; use it for reading, committing and replying. `artifact_id` does not authorize account Artifact API access. Input attachment metadata stays unchanged, and sandbox paths are created only on explicit import. Output handles belong to this run and cannot be sent twice.
+Keep one plan per run. When a sandbox tool is first needed, call `await plan.open(ctx, lambda: reuse_key)`. Use the exact `plan.inputs[ref]` in a command or file operation and `plan.outbox` for generated files. The Host stages referenced inputs and creates the output directory on first use. Dynamic paths assembled inside a program require explicit import. When the plan is absent, use the explicit binding and import APIs. Input metadata stays unchanged.
+
+`BoxFile` contains `id`, `name`, `type`, `size`, and optional `path`. Exported files additionally include `artifact_id`, `mime_type`, `digest`, `lifecycle` and `expires_at`. The `id` remains a UUID run-local handle; use it for reading, committing and replying. `artifact_id` does not authorize account Artifact API access. Output handles belong to this run and cannot be sent twice.
 
 `read_run_file` accepts the same modes and text/page ranges as [Artifact reads](/en/develop/artifacts), including reads after delivery while the run is still active. Commit requires an explicit producer publication policy, frozen at run start and revalidated on commit. The recipient can manage committed files through the account Artifact API after the run ends; another account, key or run gains no access. Successful publication returns `lifecycle="persistent"` and `expires_at=None`; an idempotent retry preserves any later recipient release. Export, read and reply do not commit automatically. Finalization attempts bounded cleanup of unpublished outputs; Core crashes, cleanup failures and timeouts fall back to their original 24-hour expiry before maintenance collection. See [publication and release](/en/develop/artifacts#runner-output-files) for setup and authorization.
 

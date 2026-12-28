@@ -42,6 +42,12 @@ class _Selection(FileBatch):
     max_total_bytes: int = Field(gt=0, le=MAX_BATCH_BYTES)
 
 
+class EnsureOutbox(FileBatch):
+    """Create only the bound run's output directory, never an arbitrary path."""
+
+    op: Literal["ensure_outbox"] = "ensure_outbox"
+
+
 class SnapshotFiles(_Selection):
     op: Literal["snapshot"] = "snapshot"
     snapshot_id: _SnapshotID
@@ -66,7 +72,7 @@ def _root(scope: str, snapshot: str) -> str:
     return f"/workspace/.langbot-snapshots/{scope}/.langbot-export-{snapshot}"
 
 
-Batch = SnapshotFiles | DiscardSnapshot | DeleteMatchingFiles
+Batch = SnapshotFiles | DiscardSnapshot | DeleteMatchingFiles | EnsureOutbox
 _BATCH = TypeAdapter(Annotated[Batch, Field(discriminator="op")])
 BATCH_OPS = frozenset(cls.model_fields["op"].default for cls in get_args(Batch))
 
@@ -74,7 +80,7 @@ BATCH_OPS = frozenset(cls.model_fields["op"].default for cls in get_args(Batch))
 def parse_batch(data: dict) -> Batch:
     try:
         batch = _BATCH.validate_python(data)
-        if isinstance(batch, DiscardSnapshot):
+        if isinstance(batch, (DiscardSnapshot, EnsureOutbox)):
             return batch
         paths = batch.paths if isinstance(batch, SnapshotFiles) else list(batch.digests)
         if len(set(paths)) != len(paths):
@@ -99,14 +105,20 @@ def parse_batch(data: dict) -> Batch:
 
 def guest_spec(spec: BoxSpec, request: Batch) -> BoxSpec:
     """Adapt a validated batch to existing providers under the normal execution lease."""
-    from .selected_files import selected_files_cleanup_script, selected_files_script
+    from .selected_files import (
+        ensure_outbox_script,
+        selected_files_cleanup_script,
+        selected_files_script,
+    )
 
     if spec.host_path_mode == BoxHostMountMode.READ_ONLY:
         raise BoxValidationError("Box file batches require a writable workspace")
     validate_file_session(spec)
     # Also validate in-process callers and mutable list/dict fields.
     batch = parse_batch(request.model_dump(mode="json"))
-    if isinstance(batch, DiscardSnapshot):
+    if isinstance(batch, EnsureOutbox):
+        script = ensure_outbox_script(batch.io_scope)
+    elif isinstance(batch, DiscardSnapshot):
         script = selected_files_cleanup_script(_root(batch.io_scope, batch.snapshot_id))
     else:
         script = selected_files_script(

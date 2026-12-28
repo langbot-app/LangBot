@@ -1,5 +1,6 @@
 """Box resource and invocation contracts. No runtime credentials or host paths."""
 
+import asyncio
 import json
 import re
 from typing import Any
@@ -71,6 +72,33 @@ class BoxSession(pydantic.BaseModel):
 class BoxBinding(pydantic.BaseModel):
     box_id: str
     outbox: str
+
+
+class RunBoxFiles(pydantic.BaseModel):
+    """Host-issued destinations for a single turn, not evidence of file existence."""
+
+    run_id: str
+    outbox: str
+    inputs: dict[str, str]
+    _binding: BoxBinding | None = pydantic.PrivateAttr(default=None)
+    _lock: asyncio.Lock = pydantic.PrivateAttr(default_factory=asyncio.Lock)
+
+    async def open(self, ctx, reuse_key) -> BoxBinding:
+        """Share a verified binding. The Runner still owns its reuse-key policy."""
+        if self.run_id != ctx.run_id or not ctx.context.available_apis.box:
+            raise PermissionError("Box files are not available to this run")
+        async with self._lock:
+            if self._binding is None:
+                status = await ctx.api.get_box_status()
+                if not status.available:
+                    raise RuntimeError(status.reason or "Box is unavailable")
+                binding = await ctx.open_box(
+                    status.required_reuse_key or reuse_key(), {"run_files": True}
+                )
+                if binding.outbox != self.outbox or not binding.box_id:
+                    raise ValueError("The Box binding does not match the run file plan")
+                self._binding = binding
+            return self._binding
 
 
 class BoxFile(pydantic.BaseModel):
