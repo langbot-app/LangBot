@@ -31,7 +31,7 @@ from .errors import (
 )
 from .models import BoxSessionInfo, BoxSpec
 from .turn_holds import TurnHolds
-from .tenancy import box_namespace, namespace_session_id
+from .tenancy import namespace_session_id
 from .usage import SessionMeter
 from .workspace_binding import SessionWorkspace
 
@@ -102,29 +102,14 @@ class SessionAcquisitionCoordinator:
                 await asyncio.sleep(min(cooldown, remaining, 0.25))
                 continue
             try:
-                if (
-                    self._runtime._managed_files
-                    and backend.managed_lifecycle.uses_file_pool
-                ):
-                    from .tenancy import logical_session_id
-
-                    def prepare_files(owner):
-                        return self._runtime._managed_files.acquire(
-                            box_namespace(context),
-                            logical_session_id(context, spec.session_id),
-                            owner,
-                            self._runtime.file_ttl,
-                            self._runtime.workspace_disk_mb,
-                            self._runtime.node_disk_mb,
-                        )
-
-                    result = await self._runtime._managed_recovery.start(
-                        backend, spec, context, prepare_files=prepare_files
-                    )
-                else:
-                    result = await self._runtime._managed_recovery.start(
-                        backend, spec, context
-                    )
+                result = await self._runtime._managed_recovery.start(
+                    backend,
+                    spec,
+                    context,
+                    prepare_files=SessionWorkspace.managed_mount(
+                        self._runtime, backend, spec, context
+                    ),
+                )
             except (E2BCreateBusy, E2BCreateUnconfirmed) as exc:
                 uncertain = getattr(exc, "owner", None)
                 if uncertain:

@@ -10,6 +10,7 @@ from . import runtime
 from .backend import BaseSandboxBackend, MeteredSandboxBackend
 from .errors import BoxReadinessError
 from .managed_files import QUOTA_MB
+from .workspace_binding import SessionWorkspace
 from .models import E2BConnectionConfig
 from .provider_registry import profile_for
 
@@ -462,7 +463,12 @@ class RuntimeDiagnostics:
             + self._runtime._storage.features()
             if self._runtime.network_workspace and not self._runtime.admission_required
             else (
-                ["managed_turn_release"] if self._runtime.managed_turn_release else []
+                (["managed_turn_release"] if self._runtime.managed_turn_release else [])
+                + (
+                    ["managed_workspace_checkpoints"]
+                    if SessionWorkspace.managed_checkpoints(self._runtime)
+                    else []
+                )
             ),
             "limits": {
                 "max_sessions": self._runtime.max_sessions,

@@ -23,12 +23,17 @@ class WorkspaceStorage:
     sdk_flag: str | None = None
     agent_mount: str | None = None
     volume_backend: str | None = None
+    managed_pool: bool = False
 
     @property
     def mounted(self) -> bool:
         return self.agent_mount is not None
 
     def require_backend(self, backend: str | None) -> None:
+        if self.managed_pool:
+            if backend != 'opensandbox':
+                raise BoxValidationError('The managed file pool requires the platform OpenSandbox backend')
+            return
         selected = _VOLUME_BACKENDS.get(backend)
         if self.volume_backend and selected is not self:
             raise BoxValidationError(f'{self.label} volume configuration mismatch')
@@ -41,6 +46,30 @@ class WorkspaceStorage:
 
     def compatible_client(self, client) -> bool:
         return not self.sdk_flag or getattr(client, self.sdk_flag, False) is True
+
+    def supports_checkpoints(self, backend: str | None, features=None) -> bool:
+        if self.managed_pool:
+            return backend == 'opensandbox' and (features is None or 'managed_workspace_checkpoints' in features)
+        return not (self.volume_backend or self.mounted) and backend in BIND_MOUNT_BACKENDS
+
+    async def describe(self, client, action, name: str) -> dict:
+        if self.managed_pool:
+            if name != 'assistant':
+                raise BoxValidationError('Only the assistant can access its managed file lease')
+            return await client.managed_assistant_files(action)
+        return await client.get_durable_workspace(name, action_context=action)
+
+    async def remove(self, client, action, spec, *, idle: bool) -> bool:
+        """Leave managed lease expiry to Box. Only an explicit reset may stop live compute."""
+        if self.managed_pool:
+            if idle:
+                return not (await self.describe(client, action, 'assistant'))['exists']
+            await client.managed_assistant_files(action, reset=True)
+            return True
+        if idle or self.mounted or self.volume_backend:
+            return await client.delete_durable_workspace(spec, action_context=action, only_if_asleep=idle)
+        await client.delete_durable_workspace(spec, action_context=action)
+        return True
 
     def mismatch(self, features) -> str | None:
         # A Runtime advertising two stores cannot safely identify the current owner.
@@ -66,10 +95,14 @@ _STORAGE = {
     'opensandbox': WorkspaceStorage('OpenSandbox', 'opensandbox_workspace', volume_backend='opensandbox'),
 }
 _VOLUME_BACKENDS = {store.volume_backend: store for store in _STORAGE.values() if store.volume_backend}
+# Never selectable by the self-hosted provider setting or a request.
+_MANAGED_FILES = WorkspaceStorage('Managed file pool', managed_pool=True)
 AGENT_BACKENDS = (*BIND_MOUNT_BACKENDS, *_VOLUME_BACKENDS)
 
 
-def workspace_storage(config: dict) -> WorkspaceStorage:
+def workspace_storage(config: dict, *, managed=False) -> WorkspaceStorage:
+    if managed:
+        return _MANAGED_FILES
     return _STORAGE[config.get('workspace_storage', {}).get('provider', 'local')]
 
 

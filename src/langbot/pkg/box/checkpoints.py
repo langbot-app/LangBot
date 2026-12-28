@@ -27,6 +27,14 @@ class WorkspaceCheckpoints:
             raw = await get_workspace_metadata(uow, context.workspace_uuid, _HEAD_KEY)
         return raw, json.loads(raw) if raw else {}
 
+    async def mark_pending(self, context, raw, head, writer, session_generation):
+        """Fence an editable cache before use. A first write is not a saved version."""
+        if head and head['writer'] != writer:
+            raise BoxValidationError('The workspace checkpoint writer has changed')
+        if head.get('pending_files') == session_generation:
+            return
+        await self._replace(context, raw, {**head, 'writer': writer, 'pending_files': session_generation})
+
     async def _replace(self, context, raw, head):
         """Publish the new revision atomically, including the first concurrent publication."""
         workspace = context.workspace_uuid
@@ -121,8 +129,13 @@ class WorkspaceCheckpoints:
         raw, head = await self.current(context)
         if expected_revision is not None and head.get('revision') != expected_revision:
             raise BoxValidationError('The checkpoint selected for automatic handoff has changed')
-        if 'entries' not in head:
+        if 'entries' not in head or (head.get('pending_files') and 'activity' not in head and not head['entries']):
             raise BoxValidationError('No checkpoint is available')
+        if head.get('pending_files'):
+            if expected_revision is not None:
+                raise BoxValidationError('Unsaved workspace changes require explicit recovery')
+            # The install CAS clears this only on successful verification or publication.
+            head.pop('pending_files')
         entries = head['entries']
         quota = (spec.workspace_quota_mb or 64) * 1024**2
         codec.validate(entries, quota=quota, max_entries=codec.MAX_ENTRIES)

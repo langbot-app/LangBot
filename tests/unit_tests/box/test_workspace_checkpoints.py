@@ -25,10 +25,11 @@ from tests.utils.artifact_store import _artifact_store  # noqa: F401
 
 
 @contextlib.asynccontextmanager
-async def endpoint(root, context):
+async def endpoint(root, context, *, backend=None, config=None):
     logger = logging.getLogger(__name__)
-    runtime = BoxRuntime(logger, data_dir=root / 'data', backends=[DockerBackend(logger)])
-    runtime.init({'backend': 'docker', 'assistant_workspace_checkpoints': True})
+    runtime = BoxRuntime(logger, data_dir=root / 'data', backends=[backend or DockerBackend(logger)])
+    config = config or {'backend': 'docker', 'assistant_workspace_checkpoints': True}
+    runtime.init(config)
     await runtime.initialize()
     token = 'workspace-checkpoint-test-control-token'
     server = TestServer(create_app(runtime, control_token=token, trusted_instance_uuid=context.instance_uuid))
@@ -48,7 +49,7 @@ async def endpoint(root, context):
             client = ActionRPCBoxClient(logger)
             client.set_handler(handler)
             try:
-                await client.init({'backend': 'docker', 'assistant_workspace_checkpoints': True})
+                await client.init(config)
                 yield client
             finally:
                 await handler.close()

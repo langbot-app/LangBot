@@ -3,15 +3,23 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 from typing import TYPE_CHECKING
 
 from langbot_plugin.entities.io.context import ActionContext
 
 from .backend import BaseSandboxBackend, VolumeSandboxBackend
+from . import managed_files
 from .errors import BoxValidationError
 from .models import BoxHostMountMode, BoxSessionInfo, BoxSpec
 from .start_recovery import FailedStartAttempt
-from .workspace_storage import DurableWorkspace, LocalWorkspace, MountedWorkspace
+from .tenancy import box_namespace, logical_session_id
+from .workspace_storage import (
+    DurableWorkspace,
+    LocalWorkspace,
+    MountedWorkspace,
+    durable_owner,
+)
 
 if TYPE_CHECKING:
     from .runtime import BoxRuntime, _RuntimeSession
@@ -23,6 +31,55 @@ class SessionWorkspace:
 
     volume: DurableWorkspace | None = None
     owned_workspace: tuple[str, int, int] | None = None
+
+    @staticmethod
+    def managed_checkpoints(runtime: BoxRuntime) -> bool:
+        """Only the admission-controlled file pool can outlive managed compute."""
+        return bool(
+            os.name == "posix"
+            and os.geteuid() in (0, managed_files.WORKSPACE_UID)
+            and runtime._managed_files
+            and runtime._managed_policy.uses_file_pool
+            and runtime._can_cleanup_orphans
+            and runtime.managed_turn_release
+            and runtime._box_config.get("assistant_workspace_checkpoints") is True
+        )
+
+    @staticmethod
+    def require_managed_project(runtime: BoxRuntime, spec, context: ActionContext):
+        """Bind checkpoint access to the reserved platform-funded assistant only."""
+        if not (
+            SessionWorkspace.managed_checkpoints(runtime)
+            and spec.backend == runtime.admission_policy.required_backend
+            and runtime._public_assistant_scope(context, spec.session_id, spec)
+            and not spec.durable_workspace
+        ):
+            raise BoxValidationError("Managed assistant checkpoints are unavailable")
+
+    @staticmethod
+    def managed_mount(
+        runtime: BoxRuntime, backend, spec: BoxSpec, context: ActionContext
+    ):
+        """Bind only after the provider has journaled its attempt to become a writer."""
+        pool = runtime._managed_files
+        if pool is None or not backend.managed_lifecycle.uses_file_pool:
+            return None
+        scope = box_namespace(context)
+        session = logical_session_id(context, spec.session_id)
+        runtime._checkpoint_plans.pop(durable_owner(context, session), None)
+
+        def attach(owner):
+            return pool.acquire(
+                scope,
+                session,
+                owner,
+                runtime.file_ttl,
+                runtime.workspace_disk_mb,
+                runtime.node_disk_mb,
+                require_existing=spec.require_workspace_files,
+            )
+
+        return attach
 
     @staticmethod
     def has_file_lease(runtime: BoxRuntime, session: _RuntimeSession | None) -> bool:

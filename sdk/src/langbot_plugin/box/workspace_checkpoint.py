@@ -297,10 +297,65 @@ def discard_stage(root, attempt):
     if stage.is_dir() and (
         attempt is None or (marker.is_file() and marker.read_text() == attempt)
     ):
+        # A failed publish can leave read-only directories in the private tree.
+        tree = stage / "workspace"
+        if os.path.lexists(tree) and stat.S_ISDIR(tree.lstat().st_mode):
+            tree.chmod(0o700)
+            for parent, directories, _ in os.walk(tree, followlinks=False):
+                for name in directories:
+                    child = Path(parent, name)
+                    if stat.S_ISDIR(child.lstat().st_mode):
+                        child.chmod(0o700)
         shutil.rmtree(stage)
 
 
-def hydrate(root: Path, payload, limit, quota, max_entries, attempt, first, last):
+def _staged_file(path, size):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    return stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size == size
+
+
+def _rewind_staging(stage, ordered, destinations):
+    """Recover moved page files after a failed final install, including a worker restart."""
+    staging = stage / "workspace"
+    if not os.path.lexists(staging):
+        return
+    if not stat.S_ISDIR(staging.lstat().st_mode):
+        raise ValueError("Invalid checkpoint staging directory")
+    # Restore traversal and write access top down before touching the children.
+    staging.chmod(0o700)
+    for entry in ordered:
+        path = staging / entry["path"]
+        if not os.path.lexists(path):
+            continue
+        if entry["kind"] == "directory":
+            if not stat.S_ISDIR(path.lstat().st_mode):
+                raise ValueError("Invalid checkpoint staging directory")
+            path.chmod(0o700)
+        elif entry["kind"] == "file":
+            digest = entry["sha256"]
+            if destinations.get(digest) == entry["path"]:
+                if not _staged_file(path, entry["size"]):
+                    raise ValueError("Invalid checkpoint staging file")
+                path.chmod(0o600)
+                os.rename(path, stage / digest)
+    shutil.rmtree(staging)
+
+
+def hydrate(
+    root: Path,
+    payload,
+    limit,
+    quota,
+    max_entries,
+    attempt,
+    first,
+    last,
+    *,
+    owner_uid: int | None = None,
+):
     entries, blobs = decode(payload, limit, quota, max_entries)
     stage = root.with_suffix(".checkpoint-staging")
     manifest_hash = hashlib.sha256(
@@ -308,7 +363,7 @@ def hydrate(root: Path, payload, limit, quota, max_entries, attempt, first, last
     ).hexdigest()
     if first:
         if stage.exists():
-            shutil.rmtree(stage)
+            discard_stage(root, None)
         stage.mkdir(mode=0o700)
         (stage / "attempt").write_text(attempt)
         (stage / "manifest").write_text(manifest_hash)
@@ -316,39 +371,54 @@ def hydrate(root: Path, payload, limit, quota, max_entries, attempt, first, last
         stage / "manifest"
     ).read_text() != manifest_hash:
         raise ValueError("Stale workspace checkpoint restore page")
-    for digest, data in blobs.items():
-        (stage / digest).write_bytes(data)
     if not last:
+        for digest, data in blobs.items():
+            (stage / digest).write_bytes(data)
         return
     sizes = {e["sha256"]: e["size"] for e in entries if e["kind"] == "file"}
-    if any(
-        not (stage / key).is_file() or (stage / key).stat().st_size != size
-        for key, size in sizes.items()
-    ):
-        raise ValueError("Incomplete checkpoint restore")
     if os.path.lexists(root):
         verify_tree(root, entries, limit, quota, max_entries)
         discard_stage(root, attempt)
         return
-    with tempfile.TemporaryDirectory(prefix=".hydrate-", dir=root.parent) as temporary:
-        staging = Path(temporary, "workspace")
-        staging.mkdir(mode=0o700)
-        for entry in sorted(entries, key=lambda e: len(PurePosixPath(e["path"]).parts)):
-            path = staging / entry["path"]
-            if entry["kind"] == "directory":
-                path.mkdir(mode=0o700)
-            elif entry["kind"] == "file":
-                with path.open("xb") as output:
-                    with (stage / entry["sha256"]).open("rb") as source:
-                        shutil.copyfileobj(source, output)
-                path.chmod(entry["mode"])
+    ordered = sorted(entries, key=lambda e: len(PurePosixPath(e["path"]).parts))
+    # The final consumer takes the staged inode. Earlier consumers need independent
+    # copies so chmod, edits and cleanup of one path never affect another.
+    destinations = {
+        entry["sha256"]: entry["path"] for entry in ordered if entry["kind"] == "file"
+    }
+    _rewind_staging(stage, ordered, destinations)
+    for digest, data in blobs.items():
+        (stage / digest).write_bytes(data)
+    if any(not _staged_file(stage / key, sizes[key]) for key in destinations):
+        raise ValueError("Incomplete checkpoint restore")
+    staging = stage / "workspace"
+    staging.mkdir(mode=0o700)
+    for entry in ordered:
+        path = staging / entry["path"]
+        if entry["kind"] == "directory":
+            path.mkdir(mode=0o700)
+        elif entry["kind"] == "file":
+            digest = entry["sha256"]
+            if destinations.get(digest) == entry["path"]:
+                if os.path.lexists(path):
+                    raise FileExistsError(path)
+                os.rename(stage / digest, path)
             else:
-                path.symlink_to(entry["target"])
-        for entry in reversed(
-            sorted(entries, key=lambda e: len(PurePosixPath(e["path"]).parts))
-        ):
-            if entry["kind"] == "directory":
-                (staging / entry["path"]).chmod(entry["mode"])
-        (stage / "publishing").touch()
-        os.rename(staging, root)
+                with path.open("xb") as output:
+                    with (stage / digest).open("rb") as source:
+                        shutil.copyfileobj(source, output)
+            path.chmod(entry["mode"])
+        else:
+            path.symlink_to(entry["target"])
+    for entry in reversed(ordered):
+        if owner_uid is not None:
+            os.chown(
+                staging / entry["path"], owner_uid, owner_uid, follow_symlinks=False
+            )
+        if entry["kind"] == "directory":
+            (staging / entry["path"]).chmod(entry["mode"])
+    if owner_uid is not None:
+        os.chown(staging, owner_uid, owner_uid, follow_symlinks=False)
+    (stage / "publishing").touch()
+    os.rename(staging, root)
     discard_stage(root, attempt)

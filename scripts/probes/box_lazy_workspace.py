@@ -218,10 +218,10 @@ def check_dense(workspace, expected):
         raise RuntimeError('Restored workspace differs from the source')
 
 
-def trial(binary, meta, parent, index, mode, expected):
+def trial(binary, meta, parent, index, mode, expected, *, mount_options=(), delta_bytes=32):
     name = f'{index}-{mode}'
     started = time.monotonic()
-    with mounted(binary, meta, parent, name) as mount:
+    with mounted(binary, meta, parent, name, mount_options=mount_options) as mount:
         mount_ms = elapsed(started)
         remote = mount / 'workspace'
         workspace = remote
@@ -238,9 +238,9 @@ def trial(binary, meta, parent, index, mode, expected):
         check_dense(workspace, expected)
         full_result_ms = elapsed(started)
         full_bytes = get_bytes(mount)
-        changed = time.monotonic()
         marker = '.probe-result'
-        data = hashlib.sha256(name.encode()).digest()
+        data = os.urandom(delta_bytes)
+        changed = time.monotonic()
         (workspace / (marker + '.tmp')).write_bytes(data)
         (workspace / (marker + '.tmp')).replace(workspace / marker)
         (workspace / '.remove-me').unlink()
@@ -249,10 +249,12 @@ def trial(binary, meta, parent, index, mode, expected):
             shutil.copy2(workspace / marker, remote / marker)
             (remote / '.remove-me').unlink()
     settled_ms = elapsed(changed)
-    with mounted(binary, meta, parent, name + '-verify') as verify:
+    verifying = time.monotonic()
+    with mounted(binary, meta, parent, name + '-verify', mount_options=mount_options) as verify:
         view = verify / 'workspace'
         if (view / marker).read_bytes() != data or (view / '.remove-me').exists():
             raise RuntimeError('Remounted workspace has a stale or missing change')
+        remount_read_ms = elapsed(verifying)
         if os.readlink(view / '.config-link') != 'LocalAgent/pkg/config.py' or not (view / '.empty').is_dir():
             raise RuntimeError('Lost symlink or empty directory')
         (view / marker).unlink()
@@ -265,6 +267,7 @@ def trial(binary, meta, parent, index, mode, expected):
         ready_ms=prepared_ms,
         first_result_ms=first_result_ms,
         change_and_unmount_ms=settled_ms,
+        remount_read_ms=remount_read_ms,
         full_result_ms=full_result_ms,
         first_result_get_bytes=sparse_bytes,
         full_result_get_bytes=full_bytes,
@@ -331,6 +334,8 @@ def main():
     parser.add_argument('--minio-image', required=True, help='Already installed MinIO Docker image or image ID.')
     parser.add_argument('--postgres-image', help='Use a separate PostgreSQL metadata service instead of SQLite.')
     parser.add_argument('--rounds', type=int, default=4)
+    parser.add_argument('--strict-client', action='store_true', help='Disable JuiceFS metadata caches as Box requires')
+    parser.add_argument('--delta-bytes', type=int, default=32, help='Bytes to publish and verify on a fresh client')
     parser.add_argument(
         '--check-nsjail', action='store_true', help='Verify the mounted workspace through the real SDK backend'
     )
@@ -338,6 +343,9 @@ def main():
     args = parser.parse_args()
     if args.rounds < 1:
         parser.error('--rounds must be positive')
+    if not 1 <= args.delta_bytes <= 64 * 1024**2:
+        parser.error('--delta-bytes must be between 1 byte and 64 MiB')
+    mount_options = ('--entry-cache=0s', '--dir-entry-cache=0s', '--attr-cache=0s') if args.strict_client else ()
     if args.work_dir.resolve().is_relative_to(args.fixture.resolve()):
         parser.error('--work-dir must be outside the fixture to avoid copying the probe into itself')
     if _CONTROL_ENTRIES.intersection(p.name for p in args.fixture.iterdir()):
@@ -361,7 +369,7 @@ def main():
             env=dict(os.environ, **meta.env, ACCESS_KEY=env['MINIO_ROOT_USER'], SECRET_KEY=env['MINIO_ROOT_PASSWORD']),
             stdout=sys.stderr,
         )
-        with mounted(args.juicefs, meta, parent, 'seed') as first:
+        with mounted(args.juicefs, meta, parent, 'seed', mount_options=mount_options) as first:
             ws = first / 'workspace'
             shutil.copytree(args.fixture, ws, symlinks=True)
             (ws / '.config-link').symlink_to('LocalAgent/pkg/config.py')
@@ -370,9 +378,9 @@ def main():
         # A new client must work with none of the publishing client's cached blocks.
         shutil.rmtree(parent / 'seed-cache')
         if args.check_nsjail:
-            with mounted(args.juicefs, meta, parent, 'jail-write') as view:
+            with mounted(args.juicefs, meta, parent, 'jail-write', mount_options=mount_options) as view:
                 asyncio.run(sandbox_write(view / 'workspace', parent, args.cgroup_v1_parent))
-            with mounted(args.juicefs, meta, parent, 'jail-verify') as view:
+            with mounted(args.juicefs, meta, parent, 'jail-verify', mount_options=mount_options) as view:
                 expected_jail_digest = hashlib.sha256(
                     (args.fixture / 'LocalAgent/manifest.yaml').read_bytes()
                 ).hexdigest()
@@ -404,7 +412,16 @@ def main():
                 if mode == 'packed':
                     row = packed_trial(store, archive_digest, parent, i, expected)
                 else:
-                    row = trial(args.juicefs, meta, parent, i, mode, expected)
+                    row = trial(
+                        args.juicefs,
+                        meta,
+                        parent,
+                        i,
+                        mode,
+                        expected,
+                        mount_options=mount_options,
+                        delta_bytes=args.delta_bytes,
+                    )
                 rows.append(row)
                 print(json.dumps(row), file=sys.stderr, flush=True)
     # Only the directory allocated by mkdtemp is removed, after every mount exits.
@@ -415,6 +432,8 @@ def main():
                 'fixture': expected,
                 'metadata': 'postgres' if args.postgres_image else 'sqlite',
                 'archive_bytes': archive_bytes,
+                'strict_client': args.strict_client,
+                'delta_bytes': args.delta_bytes,
                 'nsjail_checked': args.check_nsjail,
                 'trials': rows,
             },

@@ -57,7 +57,9 @@ _SANDBOX_ROOTS = {
 class RuntimeFiles:
     def __init__(self, owner: runtime.BoxRuntime) -> None:
         self._runtime = owner
-        self.pool_write_lock = asyncio.Lock()
+        self._pool_writers = 0
+        self._pool_idle = asyncio.Event()
+        self._pool_idle.set()
 
     def _validate_network_spec(
         self, spec: BoxSpec, context: ActionContext | None
@@ -73,6 +75,8 @@ class RuntimeFiles:
             raise BoxValidationError(
                 "Network workspaces require a trusted Workspace context"
             )
+        if spec.require_workspace_files:
+            SessionWorkspace.require_managed_project(self._runtime, spec, context)
         if spec.host_path is not None or spec.extra_mounts:
             raise BoxValidationError(
                 "Network workspaces accept Runtime artifact references, not host paths"
@@ -786,10 +790,26 @@ done
             self._runtime._retire_unconfirmed_session(session)
         )
 
+    @contextlib.contextmanager
+    def pool_access(self):
+        """Drain writes at shutdown without serializing unrelated tenants behind a scan."""
+        if not self._runtime._can_cleanup_orphans:
+            raise BoxValidationError("managed_workspace_unavailable")
+        self._pool_writers += 1
+        self._pool_idle.clear()
+        try:
+            yield
+        finally:
+            self._pool_writers -= 1
+            if not self._pool_writers:
+                self._pool_idle.set()
+
+    async def close_pool(self):
+        self._runtime._can_cleanup_orphans = False
+        await self._pool_idle.wait()
+
     async def _pool_write(self, operation, *args):
-        async with self.pool_write_lock:
-            if not self._runtime._can_cleanup_orphans:
-                raise BoxValidationError("managed_workspace_unavailable")
+        with self.pool_access():
             await run_blocking_cleanup(operation, *args)
 
     async def reap_managed_files(self):

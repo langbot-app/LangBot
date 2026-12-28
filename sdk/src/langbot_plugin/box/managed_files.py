@@ -1,19 +1,23 @@
 """Managed OpenSandbox file leases on dedicated, operator-mounted ext4 slots."""
 
-from contextlib import closing
+from contextlib import closing, contextmanager
+import hashlib
 import os
 from pathlib import Path
 import shutil
 import sqlite3
+import stat
 import threading
 import time
 import uuid
 
-from .errors import BoxAdmissionError, BoxSessionConflictError
+from .errors import BoxAdmissionError, BoxSessionConflictError, BoxValidationError
+from .workspace_checkpoint import discard_stage
 
 
 QUOTA_MB = 4096
 MIB = 1024 * 1024
+WORKSPACE_UID = 65534
 
 
 class ManagedFiles:
@@ -23,6 +27,11 @@ class ManagedFiles:
         self.owners = owners
         self.clock = clock
         self.lock = threading.Lock()
+        self._transfers: set[str] = set()
+
+    def _busy(self):
+        # An idle slot being scanned or restored cannot be mounted or reclaimed.
+        return set(self.owners()).union(self._transfers)
 
     def _connect(self):
         self.journal.parent.mkdir(parents=True, exist_ok=True)
@@ -64,6 +73,7 @@ class ManagedFiles:
         for row in rows:
             path = self._slot(row["slot"]) / row["directory"]
             try:
+                discard_stage(path, None)
                 shutil.rmtree(path)
             except FileNotFoundError:
                 if path.exists():
@@ -112,11 +122,44 @@ class ManagedFiles:
 
     def reap(self, ttl):
         with self.lock, closing(self._connect()) as db:
-            self._reap(db, self.owners(), ttl)
+            self._reap(db, self._busy(), ttl)
 
-    def acquire(self, scope, session, owner, ttl, workspace_mb, node_mb):
+    def _reserve(self, db, owners, scope, session, owner, workspace_mb, node_mb):
+        slot = self._allocate_slot(db, owners, scope, workspace_mb, node_mb)
+        root = self._slot(slot)
+        if any(child.name != "lost+found" for child in root.iterdir()):
+            raise BoxSessionConflictError("managed_workspace_unclaimed_files")
+        directory = uuid.uuid4().hex
+        with db:
+            db.execute(
+                "INSERT INTO leases VALUES(?,?,?,?,?,?,0)",
+                (scope, session, slot, directory, owner, self.clock()),
+            )
+        return slot, directory
+
+    @staticmethod
+    def _identity(path):
+        try:
+            info = path.lstat()
+            if stat.S_ISDIR(info.st_mode):
+                return info
+        except FileNotFoundError:
+            pass
+        raise BoxSessionConflictError("managed_workspace_missing")
+
+    def acquire(
+        self,
+        scope,
+        session,
+        owner,
+        ttl,
+        workspace_mb,
+        node_mb,
+        *,
+        require_existing=False,
+    ):
         with self.lock, closing(self._connect()) as db:
-            owners = self.owners()
+            owners = self._busy()
             self._reap(db, owners, ttl)
             row = db.execute(
                 "SELECT * FROM leases WHERE scope=? AND session=?", (scope, session)
@@ -129,27 +172,90 @@ class ManagedFiles:
                 ):
                     raise BoxSessionConflictError("managed_workspace_pending_cleanup")
                 slot, directory = row["slot"], row["directory"]
-                if not (self._slot(slot) / directory).is_dir():
-                    raise BoxSessionConflictError("managed_workspace_missing")
+                identity = self._identity(self._slot(slot) / directory)
                 db.execute(
                     "UPDATE leases SET owner=?,used=? WHERE slot=?",
                     (owner, self.clock(), slot),
                 )
+            elif require_existing:
+                # The files could have expired between checking the manifest and attaching the slot.
+                raise BoxSessionConflictError("managed_workspace_missing")
             else:
-                slot = self._allocate_slot(db, owners, scope, workspace_mb, node_mb)
-                root = self._slot(slot)
-                if any(child.name != "lost+found" for child in root.iterdir()):
-                    raise BoxSessionConflictError("managed_workspace_unclaimed_files")
-                directory = uuid.uuid4().hex
-                db.execute(
-                    "INSERT INTO leases VALUES(?,?,?,?,?,?,0)",
-                    (scope, session, slot, directory, owner, self.clock()),
+                slot, directory = self._reserve(
+                    db, owners, scope, session, owner, workspace_mb, node_mb
                 )
-                db.commit()
-                (root / directory).mkdir(mode=0o700)
+                path = self._slot(slot) / directory
+                path.mkdir(mode=0o700)
+                identity = self._identity(path)
             db.commit()
-            identity = (self._slot(slot) / directory).stat()
             return f"langbot-slot-{slot}", directory, identity.st_dev, identity.st_ino
+
+    @contextmanager
+    def checkpoint(
+        self,
+        scope,
+        *,
+        identity,
+        restore,
+        first,
+        abort,
+        attempt,
+        ttl,
+        workspace_mb,
+        node_mb,
+    ):
+        """Lease only this Workspace's assistant slot. No path crosses the RPC boundary."""
+        staged = f"restore:{scope}:{attempt}"
+        with self.lock, closing(self._connect()) as db:
+            owners = self._busy()
+            row = db.execute(
+                "SELECT * FROM leases WHERE scope=? AND session='assistant'", (scope,)
+            ).fetchone()
+            if row and row["deleting"]:
+                raise BoxSessionConflictError("managed_workspace_pending_cleanup")
+            owner = row["owner"] if row else None
+            active = owner in owners
+            if active and (not identity or abort):
+                raise BoxSessionConflictError("Wait for the managed workspace to sleep")
+            path = None
+            if row:
+                path = self._slot(row["slot"]) / row["directory"]
+                if os.path.lexists(path) or not owner.startswith("restore:"):
+                    self._identity(path)
+                elif restore and first:
+                    owner = staged
+                    with db:
+                        db.execute(
+                            "UPDATE leases SET owner=?,used=? WHERE slot=?",
+                            (owner, self.clock(), row["slot"]),
+                        )
+                elif not (identity or abort or restore):
+                    raise BoxSessionConflictError("managed_workspace_missing")
+            elif restore and first:
+                self._reap(db, owners, ttl)
+                owner = staged
+                slot, directory = self._reserve(
+                    db, owners, scope, "assistant", owner, workspace_mb, node_mb
+                )
+                path = self._slot(slot) / directory
+            elif not (identity or abort):
+                raise BoxValidationError("Managed workspace is absent")
+            if path and not identity:
+                self._transfers.add(owner)
+        try:
+            # Hashing and staging must not hold the allocation lock for other tenants.
+            activity = hashlib.sha256(owner.encode()).hexdigest() if owner else None
+            yield path, activity, active
+        finally:
+            if path and not identity:
+                with self.lock, closing(self._connect()) as db:
+                    self._transfers.remove(owner)
+                    if abort and owner == staged and not os.path.lexists(path):
+                        rows = db.execute(
+                            "SELECT * FROM leases WHERE scope=? AND session='assistant' AND owner=?",
+                            (scope, owner),
+                        ).fetchall()
+                        self._remove_idle(db, rows)
 
     def touch(self, owner):
         with self.lock, closing(self._connect()) as db, db:

@@ -479,6 +479,9 @@ class BoxSpec(pydantic.BaseModel):
     managed_assistant: bool = pydantic.Field(
         default=False, exclude_if=lambda value: not value
     )
+    require_workspace_files: bool = pydantic.Field(
+        default=False, exclude_if=lambda value: not value
+    )
 
     model_config = pydantic.ConfigDict(extra="forbid")
 

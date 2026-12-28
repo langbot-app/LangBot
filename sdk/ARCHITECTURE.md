@@ -467,6 +467,11 @@ writer behind. Keep its reservation until recovery can prove that cleanup is saf
 After a confirmed stop, release the mount and remove an owned temporary directory.
 Named durable workspaces survive a normal stop. The Runtime coordinates their
 owner locks, reset and checkpoints through `box/durable_workspaces.py`.
+`SessionWorkspace.managed_mount` reserves a managed file lease only after the
+provider journal records a new writer. Once bound, the same typed file RPC
+handles read, write and list operations under the session generation across
+local directories, mounted volumes and remote sandboxes. Only the selected
+backend knows how the guest accesses those files.
 `retains_workspace_on_timeout` tells Core whether the successor may contain edits
 to earlier inputs. This covers named workspaces and actual managed file leases.
 Core checks retained bytes before reuse and can re-import authorized inputs into
@@ -795,6 +800,34 @@ metered; compute still passes through unit admission and provider recovery.
 Retention is best effort: when the workspace or node reservation is full, the
 least recently used lease without a live writer is fenced and deleted to make
 room; a failed deletion keeps its reservation for the reaper.
+
+### Managed assistant checkpoints
+
+With `assistant_workspace_checkpoints` enabled, the admission-controlled
+OpenSandbox file pool can also advertise `managed_workspace_checkpoints`.
+This requires turn release, a locked POSIX Runtime and access to guest-owned
+files (UID 65534, or root with permission to restore UID/GID 65534).
+The last quiescent assistant turn stops compute instead of retaining a paused
+allocation. A live or uncertain recovery owner fences both capture and restore.
+Other sessions keep their existing pause and file-retention policy.
+
+Core uses the same checkpoint RPC and tenant ContentStore as local durable
+workspaces. Each page rechecks admission and the platform account. The Runtime
+resolves the reserved assistant directory from its own lease journal. It never
+accepts a client path. A restored tree occupies a quota-counted slot, stages
+outside the mounted subdirectory and is published only when complete.
+One pool writer marker stays beside the private Runtime lease journal. A
+tenant-specific writer ID derived from it survives eviction and restart.
+`require_workspace_files` prevents a concurrent eviction from silently
+starting an empty project.
+An expired cache is restored from the latest successful checkpoint on demand.
+Core records a pending generation before allowing edits and clears it with
+the successful checkpoint publication. The assistant can retry a failed
+capture while the files are present. If the cache expires first, it reports
+`recovery_required` and blocks automatic opening. Only an explicit restore of
+the last confirmed checkpoint or a project reset permits further work.
+Each transfer pins its own slot during file IO. Shutdown drains admitted pages
+before releasing Runtime ownership.
 
 Both idle eviction and expiration fence their selected leases in the journal
 before removing directories. Successful removals release their reservations

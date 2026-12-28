@@ -557,6 +557,34 @@ def suggest(paths):
             'tests/integration/box/test_outbox_export.py',
         )
     if touches(
+        'src/langbot/pkg/box/assistant.py',
+        'src/langbot/pkg/box/checkpoint',
+        'src/langbot/pkg/api/application/assistant_operations.py',
+        'src/langbot/pkg/api/http/controller/groups/assistant.py',
+        'sdk/src/langbot_plugin/box/durable_workspaces.py',
+        'sdk/src/langbot_plugin/box/workspace_',
+        'sdk/src/langbot_plugin/box/managed_files.py',
+        'tests/unit_tests/box/test_workspace_checkpoints.py',
+        'tests/unit_tests/box/test_managed_workspace_checkpoint.py',
+        'sdk/tests/box/test_managed_workspace_checkpoint.py',
+    ):
+        notes.append(
+            'For checkpoint tests on Linux, prepare Core with uv sync --dev --frozen --extra opensandbox '
+            'and the SDK with (cd sdk && uv sync --dev --frozen). Docker cases need python:3.12-alpine '
+            'and LANGBOT_TEST_WORKSPACE_CHECKPOINT=1. Managed pool fixtures use local test directories.'
+        )
+        pytest(
+            'Verify checkpoint handoff and managed assistant file pool recovery.',
+            'tests/unit_tests/box/test_workspace_checkpoints.py',
+            'tests/unit_tests/box/test_managed_workspace_checkpoint.py',
+        )
+        commands.append(
+            {
+                'command': 'cd sdk && uv run --no-sync pytest -q -rs tests/box/test_managed_workspace_checkpoint.py',
+                'reason': 'Exercise the managed file pool with SDK development dependencies.',
+            }
+        )
+    if touches(
         'tools/runners/opensandbox_ci.py',
         '.github/workflows/opensandbox-mixload.yml',
         'sdk/src/langbot_plugin/box/opensandbox',
