@@ -243,6 +243,8 @@ def _validate_image(content: bytes, expected_format: str) -> None:
         image.verify()
 
 
+# Parsed tool results of a running turn, kept next to the conversation and never saved.
+TOOL_VIEWS_KEY = '_tool_views'
 # A run that needs more is worth a look by whoever pays for it; they can continue it.
 MAX_ROUNDS = 40
 MAX_RUNS = 16
@@ -287,6 +289,32 @@ class Frames(asyncio.Queue):
             self._queue[-1] = item
         else:
             super()._put(item)
+
+
+def _tool_view(message, content, function, views=None) -> dict:
+    """One tool call as people see it. A run passes `views` to parse each saved result only once."""
+    name, raw_arguments = function.get('name', ''), function.get('arguments')
+    known = views.get(id(message)) if views is not None else None
+    # The entry keeps its message alive, so the id cannot belong to another one.
+    if known is not None and known[0] is message and known[1:4] == (content, name, raw_arguments):
+        return known[4]
+    try:
+        arguments = json.loads(raw_arguments or '{}')
+    except json.JSONDecodeError:
+        arguments = {'unparsed': raw_arguments}
+    result = json.loads(content)
+    view = {
+        'name': name,
+        'arguments': arguments,
+        'result': result,
+        'write': name in UNCONFIRMED_WRITES or is_write(name, arguments),
+        **_operation(name, arguments),
+    }
+    if isinstance(result, dict) and result.get('auto_approved') is True:
+        view['auto_approved'] = True
+    if views is not None:
+        views[id(message)] = (message, content, name, raw_arguments, view)
+    return view
 
 
 def _operation(name, arguments) -> dict:
@@ -759,6 +787,7 @@ class AssistantService:
 
     async def _snapshot(self, conversation, on_event):
         if on_event is not None:
+            conversation.setdefault(TOOL_VIEWS_KEY, {})
             await on_event({'kind': 'snapshot', 'data': self._view(conversation)})
 
     @staticmethod
@@ -838,21 +867,7 @@ class AssistantService:
                     visible['turn'] = message[TURN_KEY]
                 if message['role'] == 'tool':
                     function = calls.get(message.get('tool_call_id'), {})
-                    try:
-                        arguments = json.loads(function.get('arguments') or '{}')
-                    except json.JSONDecodeError:
-                        arguments = {'unparsed': function['arguments']}
-                    tool_result = json.loads(content)
-                    visible['tool'] = {
-                        'name': function.get('name', ''),
-                        'arguments': arguments,
-                        'result': tool_result,
-                        'write': function.get('name') in UNCONFIRMED_WRITES
-                        or is_write(function.get('name', ''), arguments),
-                        **_operation(function.get('name', ''), arguments),
-                    }
-                    if isinstance(tool_result, dict) and tool_result.get('auto_approved') is True:
-                        visible['tool']['auto_approved'] = True
+                    visible['tool'] = _tool_view(message, content, function, conversation.get(TOOL_VIEWS_KEY))
                 messages.append(visible)
         pending = []
         choice_plan = None
@@ -897,7 +912,8 @@ class AssistantService:
             'model_uuid': conversation['model_uuid'],
         }
 
-    async def _save(self, context, conversation, status, error=None):
+    async def _save(self, context, conversation, status, error=None, *, messages=True):
+        """Save the turn. `messages=False` still claims the revision but skips rewriting the whole history."""
         recorder = self._recorders.get(conversation['uuid'])
         if recorder is not None:
             recorder.tag(conversation['messages'])
@@ -908,7 +924,7 @@ class AssistantService:
                 Conversation.revision == conversation['revision'],
             )
             .values(
-                messages=conversation['messages'],
+                **({'messages': conversation['messages']} if messages else {}),
                 status=status,
                 error=error,
                 model_name=conversation['model_name'],
@@ -1523,11 +1539,12 @@ class AssistantService:
         read_only_batch = not any(
             is_write(call['function']['name'], json.loads(call['function']['arguments'] or '{}')) for call in calls
         )
+        repeatable = read_only_batch and not any(call['function']['name'] in UNCONFIRMED_WRITES for call in calls)
         if approved:
             for call in calls:
                 func = call['function']
                 validate_proposal(self.ap, context, func['name'], json.loads(func['arguments'] or '{}'))
-        for call in calls:
+        for position, call in enumerate(calls):
             func = call['function']
             if not approved:
                 result = {'status': 'denied', 'message': 'User declined this batch; nothing executed.'}
@@ -1543,7 +1560,8 @@ class AssistantService:
                         conversation.get('checkpoint_plan'), self._plan_item(call)
                     )
                 # Persist before effects. A crash leaves a running/unknown operation, never a replayable approval.
-                await self._save(context, conversation, 'running')
+                # A lookup can simply be repeated, and later calls were saved with the result before them.
+                await self._save(context, conversation, 'running', messages=not repeatable and position == 0)
                 if on_event is not None:
                     shown = json.loads(func['arguments'] or '{}')
                     tool = {'name': func['name'], 'arguments': redact_secrets(shown), **_operation(func['name'], shown)}
