@@ -11,6 +11,7 @@ import json
 import mimetypes
 import posixpath
 import re
+import secrets
 import uuid
 
 import sqlalchemy as sa
@@ -30,6 +31,8 @@ from ..utils.bounded_executor import run_blocking_atomic
 from .artifact_references import (
     DEFAULT_TTL_SECONDS,
     InputHold,
+    KNOWLEDGE_IMAGE,
+    RETIRED_IMAGE,
     MAX_INPUT_FILES,
     READ_LEASE_SECONDS,
     consume_aliases,
@@ -439,6 +442,8 @@ class ArtifactService:
         content: bytes | PreparedArtifactUpload,
         mime_type: str = 'application/octet-stream',
         ttl_seconds: int = DEFAULT_TTL_SECONDS,
+        *,
+        knowledge_image: bool = False,
     ) -> dict:
         # As with legacy uploads, ContentStore.put checks placement inside the write transaction.
         owner = await self._principal(context, write=True, operation='artifact.create')
@@ -448,7 +453,9 @@ class ArtifactService:
             and len(content) > MAX_PLUGIN_ARTIFACT_BYTES
         ):
             raise ArtifactError('artifact_too_large', 'Artifact exceeds the size limit.', 413)
-        return await self._create_owned(context, owner, filename, content, mime_type, ttl_seconds)
+        return await self._create_owned(
+            context, owner, filename, content, mime_type, ttl_seconds, knowledge_image=knowledge_image
+        )
 
     async def create_legacy_upload(
         self,
@@ -1081,7 +1088,9 @@ class ArtifactService:
                 expired += int(result.rowcount or 0)
             return expired
 
-    async def _create_owned(self, context, owner, filename, content, mime_type, ttl_seconds, *, legacy_alias=None):
+    async def _create_owned(
+        self, context, owner, filename, content, mime_type, ttl_seconds, *, legacy_alias=None, knowledge_image=False
+    ):
         if (
             not isinstance(filename, str)
             or not filename
@@ -1110,9 +1119,16 @@ class ArtifactService:
         else:
             transaction = manager.tenant_uow(context.workspace_uuid)
         async with transaction as uow:
-            content_ref = await self.content.put(
-                context, owner_type='artifact', owner=artifact_id, key=artifact_id, value=content
-            )
+            # ContentStore includes the workspace and digest in the immutable reference.
+            # Every paste still gets an independent ID, principal, lifetime and read grants.
+            if knowledge_image:
+                content_ref = await self.content.put(
+                    context, owner_type=KNOWLEDGE_IMAGE, owner=context.workspace_uuid, key='image', value=content
+                )
+            else:
+                content_ref = await self.content.put(
+                    context, owner_type='artifact', owner=artifact_id, key=artifact_id, value=content
+                )
             if owner[0] == 'run_output':
                 await self._require_run_lease(uow, context, owner[1], output=True)
             digest = (
@@ -1416,6 +1432,30 @@ class ArtifactService:
             await self._require_business_file(uow, context, artifact_id, *holder)
             return await self._retain_pin(uow, context, artifact_id, owner, holder)
 
+    async def release_document_images(self, context, file_id, ids, *, binding):
+        """Release obsolete image pins inside an authorized document publication."""
+        holder_type, holder_id = self._business_holder(KNOWLEDGE_IMAGE, file_id)
+        workspace = context.workspace_uuid
+        async with self.ap.persistence_mgr.tenant_uow(workspace) as uow:
+            await self.content._validate(context)
+            # Two edits can exchange images across files. Acquire both sets of
+            # locks in a single order before removing old or binding new pins.
+            locks = sorted(ids | binding)
+            for offset in range(0, len(locks), _LOCK_BATCH_SIZE):
+                batch = locks[offset : offset + _LOCK_BATCH_SIZE]
+                await self._lock_artifacts(uow, Artifact.workspace_uuid == workspace, Artifact.id.in_(batch))
+                removed = await uow.execute(
+                    sa.delete(ArtifactReference)
+                    .where(
+                        ArtifactReference.workspace_uuid == workspace,
+                        ArtifactReference.holder_type == holder_type,
+                        ArtifactReference.holder_id == holder_id,
+                        ArtifactReference.artifact_id.in_(ids.intersection(batch)),
+                    )
+                    .returning(ArtifactReference.artifact_id)
+                )
+                await expire_unheld(uow, workspace, removed.scalars().all())
+
     async def release_business(
         self, context, artifact_id, *, holder_type='knowledge_file', holder_id, expire_upload=False
     ):
@@ -1614,7 +1654,7 @@ class ArtifactService:
         # Aliases and Skill versions can retain the bytes independently of an Artifact.
         return sa.and_(
             ContentObject.workspace_uuid == workspace_uuid,
-            ContentObject.owner_type == 'artifact',
+            ContentObject.owner_type.in_(('artifact', RETIRED_IMAGE)),
             ContentObject.backend != 'database',
             *(
                 ~sa.exists().where(
@@ -1697,27 +1737,44 @@ class ArtifactService:
                 .order_by(Artifact.id)
             )
             eligible, database, external = [], [], []
+            shared = set()
             for row in (await uow.execute(statement)).all():
                 try:
                     _asset_id(row.id)
                     self.content._validate_ref(row.content_ref)
+                    image = row.owner_type == KNOWLEDGE_IMAGE and row.owner == workspace
                     if row.backend is None or (
-                        row.source_version_id is None and (row.owner_type != 'artifact' or row.owner != row.id)
+                        row.source_version_id is None
+                        and not image
+                        and (row.owner_type != 'artifact' or row.owner != row.id)
                     ):
                         raise ValueError('Artifact does not own the stored content')
                 except (FileNotFoundError, ValueError):
                     self.ap.logger.exception('Invalid Artifact ownership; retained for inspection')
                     continue
                 eligible.append(row.id)
-                if row.source_version_id is None:
+                if image:
+                    shared.add(row.content_ref)
+                elif row.source_version_id is None:
                     # A SkillVersion owns its package independently of this reference.
                     (database if row.backend == 'database' else external).append(row.content_ref)
             if not eligible:
                 return 0, []
+            if shared:
+                # Lock in the same order across collectors. A publisher can only reuse
+                # an existing image while holding its row lock until the Artifact commits.
+                await uow.execute(
+                    sa.select(ContentObject.ref)
+                    .where(ContentObject.workspace_uuid == workspace, ContentObject.ref.in_(shared))
+                    .order_by(ContentObject.ref)
+                    .with_for_update()
+                )
             await self._prune_references(uow, context, eligible)
             await uow.execute(
                 sa.delete(Artifact).where(Artifact.workspace_uuid == workspace, Artifact.id.in_(eligible))
             )
+            if shared:
+                external.extend(await self._collect_image_content(uow, workspace, shared))
             if database:
                 await uow.execute(
                     sa.delete(ContentObject).where(
@@ -1725,3 +1782,27 @@ class ArtifactService:
                     )
                 )
             return len(eligible) - len(external), external
+
+    @staticmethod
+    async def _collect_image_content(uow, workspace, refs):
+        # Check after taking the content locks and removing this batch's Artifact rows.
+        unused = (
+            ContentObject.workspace_uuid == workspace,
+            ContentObject.owner_type == KNOWLEDGE_IMAGE,
+            ContentObject.ref.in_(refs),
+            ~sa.exists().where(Artifact.workspace_uuid == workspace, Artifact.content_ref == ContentObject.ref),
+        )
+        await uow.execute(sa.delete(ContentObject).where(*unused, ContentObject.backend == 'database'))
+        pending = []
+        external = await uow.execute(sa.select(ContentObject.ref).where(*unused, ContentObject.backend != 'database'))
+        for ref in external.scalars():
+            # Retire the unreferenced locator under a unique retry key before any object I/O.
+            # A new upload of identical bytes must never revive a key the sweeper is deleting.
+            retired = 'ct1_' + secrets.token_hex(32)
+            await uow.execute(
+                sa.update(ContentObject)
+                .where(ContentObject.workspace_uuid == workspace, ContentObject.ref == ref)
+                .values(ref=retired, owner_type=RETIRED_IMAGE)
+            )
+            pending.append(retired)
+        return pending

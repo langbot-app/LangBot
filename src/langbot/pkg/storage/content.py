@@ -11,10 +11,10 @@ from types import SimpleNamespace
 import sqlalchemy as sa
 
 from ..entity.persistence.content import ContentAlias, ContentObject
-from ..persistence.dialect import upsert_insert
+from ..persistence.dialect import reserve_write_lock, upsert_insert
 from ..persistence.sqlite_artifact_blob import supports_incremental_blob
 from ..persistence.tenant_uow import PersistenceScopeKind, TenantScopeRequiredError
-from .artifact_references import consume_aliases
+from .artifact_references import KNOWLEDGE_IMAGE, consume_aliases
 from .artifacts_upload import PreparedArtifactUpload
 from .scope import require_active_scope
 from .provider import HARD_MAX_STORAGE_OBJECT_BYTES, normalize_read_limit
@@ -137,14 +137,14 @@ class ContentStore:
         # Artifact IDs are minted per creation. An existence probe cannot
         # save a write for a new asset. The upsert remains the final arbiter.
         if owner_type != 'artifact':
-            existing = (
-                await uow.execute(
-                    sa.select(ContentObject.ref).where(
-                        ContentObject.workspace_uuid == workspace, ContentObject.ref == ref
-                    )
-                )
-            ).scalar_one_or_none()
-            if existing is not None:
+            lookup = sa.select(ContentObject.ref).where(
+                ContentObject.workspace_uuid == workspace, ContentObject.ref == ref
+            )
+            if owner_type == KNOWLEDGE_IMAGE:
+                # Serialize reuse with the last holder's collection, including across Core replicas.
+                await reserve_write_lock(uow, self.ap.persistence_mgr, ContentObject, ContentObject.ref == '')
+                lookup = lookup.with_for_update()
+            if (await uow.execute(lookup)).scalar_one_or_none() is not None:
                 return ref
         backend = self._config().get('backend', 'database')
         locator = None

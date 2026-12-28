@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { loadTs } from './load-ts.mjs';
 
-const { langRAGCanParse, uploadFormats } = loadTs(
+const { decodeOriginalText, langRAGCanParse, uploadFormats } = loadTs(
   new URL(
     '../../src/app/home/knowledge/components/kb-docs/upload-formats.ts',
     import.meta.url,
@@ -37,6 +37,23 @@ test('LangRAG reads its own formats and decodable text only', async () => {
   ];
   for (const [name, bytes, expected] of cases)
     assert.equal(await langRAGCanParse(file(name, bytes)), expected, name);
+});
+
+test('original previews decode the uploaded bytes independently of revision history', () => {
+  const cases = [
+    ['efbbbfe4b8ad', '中'],
+    ['d0d5c3fb', '姓名'],
+    ['fffe2d4e', '中'],
+    ['feff4e2d', '中'],
+    ['fffe00002d4e000080f60100', '中🚀'],
+    ['0000feff00004e2d0001f680', '中🚀'],
+    ['0000feff0000d800', undefined],
+    ['fffe000000001100', undefined],
+    ['fffe00002d4e', undefined],
+    ['410042', undefined],
+  ];
+  for (const [hex, expected] of cases)
+    assert.equal(decodeOriginalText(Buffer.from(hex, 'hex')), expected, hex);
 });
 
 test('uploadFormats returns built-in supported format hints', () => {

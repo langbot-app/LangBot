@@ -11,7 +11,7 @@ from langbot.pkg.api.authz import Permission, require_permission
 from langbot.pkg.api.context import ExecutionContext, PrincipalType, RequestContext
 from langbot.pkg.entity.persistence.rag import File, KnowledgeBase, KnowledgeFileVersion
 from langbot.pkg.rag.knowledge import document_images
-from langbot.pkg.rag.knowledge.document_versions import record_initial_markdown
+from langbot.pkg.rag.knowledge.document_versions import prune_history, record_initial_markdown
 from langbot.pkg.rag.knowledge.settings import LANGRAG_PLUGIN_ID
 from langbot.pkg.telemetry import usage
 from langbot.pkg.workspace.errors import WorkspaceNotFoundError
@@ -310,8 +310,17 @@ class KnowledgeDocumentService:
     ) -> dict:
         runtime, execution = await self._document_runtime(context, kb_uuid, Permission.RESOURCE_MANAGE)
         file = await self._editable_file(context, runtime, execution, kb_uuid, file_id)
-        target = await self._snapshot(execution, file, version)
-        return await self._change_revision(context, runtime, execution, file, expected_version, target['markdown'])
+        if expected_version != file.document_version:
+            raise DocumentConflict('The document changed. Reload the latest version before restoring.')
+        try:
+            target = await self._snapshot(execution, file, version)
+            return await self._change_revision(context, runtime, execution, file, expected_version, target['markdown'])
+        except (WorkspaceNotFoundError, FileNotFoundError):
+            # Another writer may have evicted the selected revision since the first read.
+            latest = await self._document_file(context.workspace_uuid, kb_uuid, file_id)
+            if latest.document_version != expected_version:
+                raise DocumentConflict('The document changed. Reload the latest version before restoring.') from None
+            raise
 
     async def _change_revision(self, context, runtime, execution, file, expected_version, markdown):
         if expected_version != file.document_version:
@@ -371,6 +380,9 @@ class KnowledgeDocumentService:
                     )
                     if changed.rowcount != 1:
                         raise DocumentConflict('The document changed. Reload the latest version before saving.')
+                unused = await prune_history(self.ap, context, file.uuid, version, markdown)
+                if unused:
+                    await self.ap.artifact_service.release_document_images(context, file.uuid, unused, binding=images)
                 await document_images.bind_images(self.ap, context, file.uuid, images)
                 revision = sa.insert(KnowledgeFileVersion).values(workspace_uuid=workspace, file_id=file.uuid)
                 created_at = (

@@ -4129,6 +4129,7 @@ const zhHans = {
       history: '版本历史',
       version: '版本 {{version}}',
       restore: '恢复此版本',
+      historyRetention: '保存或恢复后，仅保留最近 3 个版本（含当前版本）。',
       historyChanged: '文档已更新，请重新选择版本。',
       conflict:
         '文档已有新版本。草稿仍在，请先复制改动，再取消编辑并打开最新版本。',

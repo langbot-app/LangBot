@@ -4404,6 +4404,8 @@ const jaJP = {
       history: '変更履歴',
       version: 'バージョン {{version}}',
       restore: 'このバージョンを復元',
+      historyRetention:
+        '保存または復元すると、現在のバージョンを含む直近の 3 バージョンのみが保持されます。',
       historyChanged:
         '文書が更新されました。もう一度バージョンを選択してください。',
       conflict:

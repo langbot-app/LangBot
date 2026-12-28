@@ -4361,6 +4361,8 @@ const koKR = {
       history: '버전 기록',
       version: '버전 {{version}}',
       restore: '이 버전 복원',
+      historyRetention:
+        '저장하거나 복원하면 현재 버전을 포함한 최근 3개 버전만 유지됩니다.',
       historyChanged: '문서가 변경되었습니다. 버전을 다시 선택하세요.',
       conflict:
         '더 새로운 버전이 저장되었습니다. 초안은 그대로 남아 있습니다. 변경 사항을 복사한 다음 취소하고 최신 버전을 다시 여세요.',

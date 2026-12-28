@@ -20,6 +20,7 @@ import type {
 import EntityLoadState from '@/components/EntityLoadState';
 import { Button } from '@/components/ui/button';
 import '@/styles/github-markdown.css';
+import { decodeOriginalText } from './upload-formats';
 import KnowledgeImage, { isDocumentImage } from './KnowledgeImage';
 import DocumentCanvas, {
   HeadingDetails,
@@ -121,22 +122,6 @@ type Original =
   | { type: 'pdf'; url: string }
   | { type: 'unavailable' };
 
-function decodeText(bytes: ArrayBuffer): string | undefined {
-  const bom = new Uint8Array(bytes, 0, Math.min(bytes.byteLength, 2));
-  const encoding =
-    bom[0] === 0xff && bom[1] === 0xfe
-      ? 'utf-16le'
-      : bom[0] === 0xfe && bom[1] === 0xff
-        ? 'utf-16be'
-        : 'utf-8';
-  try {
-    const decoded = new TextDecoder(encoding, { fatal: true }).decode(bytes);
-    return decoded.includes('\0') ? undefined : decoded;
-  } catch {
-    return undefined;
-  }
-}
-
 function OriginalReader({
   file,
   kbId,
@@ -167,25 +152,9 @@ function OriginalReader({
       const mime = blob.type.split(';')[0];
       let preview: Original = { type: 'unavailable' };
       if (mime === 'text/markdown' || mime === 'text/plain') {
-        let text = decodeText(await blob.arrayBuffer());
-        // GBK and UTF-32 are decoded on ingestion. Use version one, never a
-        // subsequent correction, when the browser can't decode the upload.
-        if (
-          text === undefined &&
-          file.document_version &&
-          !controller.signal.aborted
-        ) {
-          const initial = await httpClient.getKnowledgeDocumentVersion(
-            kbId,
-            file.uuid,
-            1,
-            {
-              workspaceUuid,
-              signal: controller.signal,
-            },
-          );
-          text = initial.markdown;
-        }
+        const text = decodeOriginalText(
+          new Uint8Array(await blob.arrayBuffer()),
+        );
         if (text !== undefined)
           preview = {
             type: mime === 'text/markdown' ? 'markdown' : 'text',
@@ -210,14 +179,7 @@ function OriginalReader({
       controller.abort();
       if (url) URL.revokeObjectURL(url);
     };
-  }, [
-    file.uuid,
-    file.document_version,
-    kbId,
-    workspaceUuid,
-    attempt,
-    onMissing,
-  ]);
+  }, [file.uuid, kbId, workspaceUuid, attempt, onMissing]);
 
   if (failed)
     return <EntityLoadState error onRetry={() => setAttempt((n) => n + 1)} />;

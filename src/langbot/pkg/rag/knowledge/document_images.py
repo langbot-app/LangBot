@@ -80,7 +80,7 @@ async def inspect_image(ap, content: bytes, *, decode=True) -> str:
 
 async def create_image(ap, context, content: bytes) -> dict:
     mime = await inspect_image(ap, content)
-    return await ap.artifact_service.create(context, 'image.' + mime.split('/')[1], content, mime)
+    return await ap.artifact_service.create(context, 'image.' + mime.split('/')[1], content, mime, knowledge_image=True)
 
 
 def _decode_image(match):
@@ -371,7 +371,7 @@ async def prepare_images(ap, context, file_id: str, markdown: str, *, archive=No
     if await asyncio.to_thread(_has_marker, markdown, re.compile(r'data:image/', re.I)):
         raise InvalidImage('Use a valid Base64 PNG, JPEG, WebP or GIF image.')
 
-    ids = {match[1] async for match in _scan_images(markdown, 'kb-image:', _REFERENCE)}
+    ids = await referenced_ids(markdown)
     if len(ids) > MAX_IMAGES:
         raise ImageBudget('A document can contain up to 32 images.')
     if not ids:
@@ -407,6 +407,10 @@ async def prepare_images(ap, context, file_id: str, markdown: str, *, archive=No
     if total > MAX_TOTAL:
         raise ImageBudget('Images exceed the 40 MiB document limit.')
     return markdown, pending
+
+
+async def referenced_ids(markdown: str) -> set[str]:
+    return {match[1] async for match in _scan_images(markdown, 'kb-image:', _REFERENCE)}
 
 
 async def bind_images(ap, context, file_id, ids):

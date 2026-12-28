@@ -14,6 +14,8 @@ from ..persistence.dialect import reserve_write_lock
 
 MAX_INPUT_FILES = 20
 DEFAULT_TTL_SECONDS = 86400
+KNOWLEDGE_IMAGE = 'knowledge_image'
+RETIRED_IMAGE = 'retired_knowledge_image'
 READ_LEASE_SECONDS = 120
 
 
