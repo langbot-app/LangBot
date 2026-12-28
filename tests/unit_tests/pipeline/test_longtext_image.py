@@ -14,6 +14,11 @@ class _WideFont:
         return len(text) * 100
 
 
+class _MixedWidthFont:
+    def getlength(self, text: str) -> int:
+        return sum(100 if ord(char) > 127 else 10 for char in text)
+
+
 def test_image_strategy_line_split_always_consumes_input():
     strategy = Text2ImageStrategy(Mock())
 
@@ -21,6 +26,19 @@ def test_image_strategy_line_split_always_consumes_input():
 
     assert lines == ['a', 'b', 'c']
     assert ''.join(lines) == 'abc'
+
+
+def test_image_strategy_line_split_measures_mixed_width_text():
+    strategy = Text2ImageStrategy(Mock())
+    text = (
+        '这是一个比较长的中文句子用来说明问题所在这是一个比较长的中文句子用来说明问题所在 '
+        'see https://example.com/lililililillilililililili/1.html for details of it'
+    )
+
+    lines = strategy._split_text_lines(text, 720, _MixedWidthFont())
+
+    assert ''.join(lines) == text
+    assert all(_MixedWidthFont().getlength(line) <= 720 for line in lines)
 
 
 def test_image_strategy_numeric_boundaries_are_found_in_linear_order():
