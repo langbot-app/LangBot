@@ -279,6 +279,10 @@ class TestQueryConfigToAgentConfig:
         [
             ([], False, set()),
             (['event_get_actor', 'event_respond_friend_request', 'not-a-tool'], False, {'event_get_actor'}),
+            (['event_reply'], False, {'event_reply'}),
+            # Legacy configurations can enable broad sends without listing
+            # the narrower current-conversation reply/SDK reply stream.
+            (['platform_send_message'], False, {'event_reply', 'platform_send_message'}),
             (['event_reply', 'platform_send_message'], False, {'event_reply', 'platform_send_message'}),
             # Existing Chats can predate reminder names in the picker.
             ([], True, {'reminder_create', 'reminder_list', 'reminder_cancel'}),
@@ -289,7 +293,7 @@ class TestQueryConfigToAgentConfig:
         mock_query.variables['_pipeline_allowed_platform_tools'] = selected
         mock_query.variables['_pipeline_allow_reminders'] = reminders
         config = QueryEntryAdapter.config_to_agent_config(mock_query, 'plugin:test/plugin/runner')
-        assert set(config.resource_policy.allowed_platform_tool_names) == expected
+        assert set(config.resource_policy.allowed_platform_tool_names) == expected | {'request_interaction'}
 
 
 class TestRunnerContextProtocolV1:
