@@ -315,7 +315,9 @@ def _mp3_frames_duration(data: bytes, pos: int) -> float:
         frame = _mp3_frame(data, pos)
         end = pos + frame[0] if frame else 0
         # Other bytes can look like a header, so a frame counts only when another one or the end follows.
-        if frame and (end + 4 > len(data) or _mp3_frame(data, end) or data.startswith(b'TAG', end)):
+        # A last frame that is cut off is not played, so it does not count either.
+        at_end = end <= len(data) < end + 4
+        if frame and (at_end or _mp3_frame(data, end) or data.startswith(b'TAG', end)):
             duration += frame[1]
             pos = end
         else:

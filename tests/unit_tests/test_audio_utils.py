@@ -81,6 +81,13 @@ class TestAudioUtils(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(audio_utils.estimate_audio_duration(frame * 125 + b'TAG' + bytes(125)), 3.0)
         self.assertEqual(audio_utils.estimate_audio_duration(frame * 125 + bytes(50000)), 2.98)
 
+    def test_estimate_mp3_duration_leaves_out_a_truncated_last_frame(self):
+        # WeCom sends more than 60 seconds as a file, so a stray header must not add a frame.
+        frame = _mp3_frame(2, 6, 48, 1, 24000)
+        for tail in (b'', frame[:3], frame[:4], frame[:-1]):
+            with self.subTest(tail=len(tail)):
+                self.assertEqual(audio_utils.estimate_audio_duration(frame * 2500 + tail), 60.0)
+
     def test_is_ffmpeg_and_silk_available(self):
         with patch.object(audio_utils.shutil, 'which', return_value='/usr/bin/ffmpeg'):
             self.assertTrue(audio_utils.is_ffmpeg_available())
