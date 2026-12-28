@@ -14,7 +14,7 @@ import langbot_plugin.api.entities.builtin.provider.message as provider_message
 import langbot_plugin.api.entities.builtin.resource.tool as resource_tool
 
 from langbot.pkg.provider.modelmgr import requester as model_requester
-from langbot.pkg.provider.modelmgr.requesters.litellmchat import LiteLLMRequester, _LeasedHTTPHandler
+from langbot.pkg.provider.modelmgr.requesters.litellmchat import LiteLLMRequester, _LeasedHTTPHandler, _StreamToolCalls
 
 
 def _make_requester() -> LiteLLMRequester:
@@ -280,7 +280,7 @@ async def test_groq_http_request_excludes_replayed_metadata(stream, replayed_too
 def test_normalize_stream_tool_calls_preserves_provider_specific_fields():
     """Streaming tool calls should retain provider_specific_fields."""
     req = _make_requester()
-    tool_call_state: dict[int, dict] = {}
+    tool_call_state = _StreamToolCalls()
 
     # Simulate first chunk with id and type
     raw_tool_calls_1 = [
@@ -322,7 +322,7 @@ def test_normalize_stream_tool_calls_preserves_provider_specific_fields():
 def test_normalize_stream_tool_calls_merges_function_level_psf():
     """Function-level provider_specific_fields should be merged into tool-level."""
     req = _make_requester()
-    tool_call_state: dict[int, dict] = {}
+    tool_call_state = _StreamToolCalls()
 
     raw_tool_calls = [
         {
