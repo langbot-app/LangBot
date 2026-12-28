@@ -89,7 +89,7 @@ class Command(BaseComponent):
                         subcommand
                     ].subcommand(self, context):
                         yield return_value
-                        return
+                    return
 
             yield CommandReturn(error=CommandNotFoundError(next_crt_command))
             return
