@@ -20,6 +20,8 @@ Once Box is enabled, the built-in Agent automatically gains six tools — no nee
 
 All six tools execute inside the Box session against `/workspace`. With Host selected, commands run directly on the Box Runtime host.
 
+Sending an attachment does not start a sandbox. LocalAgent can answer directly or use `langbot_read_input_attachment` without opening a Box. To process attachments in the sandbox, the model can call `prepare_box_attachments` first and use the returned paths in its commands. Delivering generated files still requires an explicit `export_box_files` call.
+
 <Note>
 These tools target the built-in Agent. When using external runners such as Dify, n8n, Langflow, or Coze, use that platform's own tool mechanism.
 </Note>

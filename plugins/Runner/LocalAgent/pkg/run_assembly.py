@@ -57,8 +57,8 @@ class AgentRunAssembler:
         box = self.box if self.box.needed(allowed_tools) else None
         if box is None:
             allowed_tools -= SANDBOX_TOOLS
-        elif self.ctx.input.attachments:
-            await box.prepare()
+        box_tools = box.tool_names if box else set()
+        allowed_tools.difference_update(box_tools)
         input_tools = AgentRunExternalTools(self.api, self.ctx)
         readers = [
             tool
@@ -73,7 +73,7 @@ class AgentRunAssembler:
         tool_execution_mode = get_tool_execution_mode(self.ctx.config)
         remove_think = get_remove_think(self.ctx.config)
         workspace_manager = await WorkspaceToolsManager.discover(self.api, self.ctx)
-        workspace_manager.resolve_conflicts(allowed_tools)
+        workspace_manager.resolve_conflicts(allowed_tools | box_tools)
 
         tools = await self._build_tools(allowed_tools)
         tools.extend(workspace_manager.tools)
@@ -110,10 +110,11 @@ class AgentRunAssembler:
             local_tools[spec["name"]] = read
 
         tool_executor = LangBotToolExecutor(
-            box or self.api,
+            self.api,
             all_allowed_tools,
             max_result_chars=max_tool_result_chars,
             workspace_manager=workspace_manager,
+            call_tool=box.call_tool if box else None,
         )
         tool_executor.local_tools.update(local_tools)
         if box:

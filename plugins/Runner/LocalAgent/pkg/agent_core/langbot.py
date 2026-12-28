@@ -198,11 +198,13 @@ class LangBotToolExecutor:
         allowed_tools: set[str],
         max_result_chars: int = DEFAULT_MAX_TOOL_RESULT_CHARS,
         workspace_manager: typing.Any = None,
+        call_tool: typing.Callable | None = None,
     ):
         self.api = api
         self.allowed_tools = allowed_tools
         self.max_result_chars = max_result_chars
         self.workspace_manager = workspace_manager
+        self._call_tool = call_tool
         self.local_tools = {}
 
     def prepare(self, request: ToolCallRequest) -> PreparedToolCall:
@@ -338,7 +340,8 @@ class LangBotToolExecutor:
                             )
                         )
                     raise
-            result = await self.api.call_tool(
+            call_tool = self._call_tool or self.api.call_tool
+            result = await call_tool(
                 tool_name=prepared.request.name,
                 parameters=prepared.parameters,
             )

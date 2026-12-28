@@ -74,12 +74,12 @@ async def test_zero_remaining_still_attempts_reuse_and_imports_explicitly():
     )
     box = LocalAgentBox(ctx, api)
     assert box.needed({"exec"})
-    await box.prepare()
+    receipt = await box.prepare_attachments()
     ctx.open_box.assert_awaited_once_with("group_room")
     api.acquire_box.assert_not_awaited()
     ctx.bind_box.assert_not_awaited()
     assert ctx.input.attachments[0].path == "/in/run-1/input.txt"
-    assert "/out/run-1/" in ctx.input.contents[-1].text
+    assert "/out/run-1/" in receipt["sandbox_instructions"]
     ctx.reply_files.assert_not_called()
 
 
@@ -99,14 +99,27 @@ async def test_attachment_import_failure_does_not_abort_preparation():
         acquire_box=AsyncMock(return_value=BoxSession(id="box", status="ready")),
     )
     box = LocalAgentBox(ctx, api)
-    await box.prepare()
-    assert box._prepared and box.binding is not None
+    receipt = await box.prepare_attachments()
+    assert box.binding is not None
     assert ctx.input.attachments[0].path is None
     # The original media stays in the model input and the model is told why.
     assert ctx.input.contents[0].type == "image_url"
-    assert "/out/run-1/" in ctx.input.contents[-2].text
-    assert "could not be copied into the sandbox" in ctx.input.contents[-1].text
-    assert "att-1" in ctx.input.contents[-1].text
+    assert "sandbox_attachments" not in receipt
+    assert "could not be copied into the sandbox" in receipt["sandbox_import_error"]
+    assert "att-1" in receipt["sandbox_import_error"]
+    await box.prepare()
+    ctx.import_box_attachments.assert_awaited_once()
+
+    ctx.import_box_attachments.side_effect = None
+    ctx.import_box_attachments.return_value = [
+        BoxFile(id="att-1", name="photo.png", type="Image", size=1, path="/in/retry.png")
+    ]
+    retry = await box.prepare_attachments()
+    assert "sandbox_import_error" not in retry
+    assert retry["sandbox_attachments"] == [{"ref": "att-1", "path": "/in/retry.png"}]
+    assert await box.prepare_attachments() == retry
+    assert ctx.import_box_attachments.await_count == 2
+    ctx.open_box.assert_awaited_once()
 
 
 @pytest.mark.asyncio

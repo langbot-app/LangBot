@@ -4,10 +4,10 @@ import asyncio
 import logging
 from string import Formatter
 
-from langbot_plugin.api.entities.builtin.provider.message import ContentElement
 from langbot_plugin.api.entities.builtin.runner.errors import AgentAPIException
 
 from .agent_core.types import NonRetryableToolError
+from .model_calling import is_deadline_exceeded_error
 
 logger = logging.getLogger(__name__)
 
@@ -56,24 +56,47 @@ class LocalAgentBox:
         self._delivery_failure = None
         self._export_lock = asyncio.Lock()
         self._prepare_lock = asyncio.Lock()
-        self._prepared = False
+        self._import_result = None
+
+    @property
+    def tool_names(self):
+        names = {"export_box_files"}
+        if self.ctx.input.attachments:
+            names.add("prepare_box_attachments")
+        return names
 
     def install_tool(self, tools, executor):
         from langbot_plugin.api.agent_tools.external_tools import ExportBoxArgs
         from langbot_plugin.api.entities.builtin.resource.tool import LLMTool
 
-        description = "Export selected absolute sandbox file paths. Validates all files, accepts attachments, then cleans up selected files. Required for file delivery."
-        tools.append(
-            LLMTool(
-                name="export_box_files",
-                human_desc=description,
-                description=description,
-                parameters={**ExportBoxArgs.model_json_schema(), "additionalProperties": False},
-                func=self.export_files,
+        def add(name, description, parameters, func):
+            tools.append(
+                LLMTool(
+                    name=name,
+                    human_desc=description,
+                    description=description,
+                    parameters={**parameters, "additionalProperties": False},
+                    func=func,
+                )
             )
+            executor.allowed_tools.add(name)
+            executor.local_tools[name] = func
+
+        add(
+            "export_box_files",
+            "Export selected absolute sandbox file paths. Validates all files, accepts attachments, then cleans up selected files. Required for file delivery.",
+            ExportBoxArgs.model_json_schema(),
+            self.export_files,
         )
-        executor.allowed_tools.add("export_box_files")
-        executor.local_tools["export_box_files"] = self.export_files
+        if "prepare_box_attachments" in self.tool_names:
+            add(
+                "prepare_box_attachments",
+                "Only if a sandbox command needs input files, call this first with {} and wait for the returned "
+                "ref-to-path mapping before constructing the command. Never guess paths. For reading alone, "
+                "use langbot_read_input_attachment when available.",
+                {"type": "object", "properties": {}},
+                self.prepare_attachments,
+            )
 
     async def export_files(self, paths):
         # Parallel tool calls share this run's delivery state.
@@ -114,21 +137,64 @@ class LocalAgentBox:
             and self.ctx.context.available_apis.box
         )
 
-    async def prepare(self):
+    async def prepare(self, *, retry_import=False):
+        previous = self._import_result
         async with self._prepare_lock:
-            if self._prepared:
-                return
-            await self._prepare()
-            self._prepared = True
+            if self.binding is None:
+                self.binding = await self._open()
+            if not self.ctx.input.attachments:
+                return {}
+            if self._import_result is not None:
+                # Concurrent waiters share the same receipt, including failures. Only a subsequent
+                # explicit request can retry. Don't echo all input paths on every command.
+                if not retry_import:
+                    return {}
+                if previous is not self._import_result or "sandbox_import_error" not in previous:
+                    return self._import_result
+            self._import_result = await self._import_attachments()
+            return self._import_result
+
+    async def _import_attachments(self):
+        try:
+            refs = list(dict.fromkeys(item.ref for item in self.ctx.input.attachments))
+            if not all(refs):
+                raise ValueError("Missing input attachment reference")
+            files = await self.ctx.import_box_attachments(refs)
+            if len(files) != len(refs) or {file.id for file in files if file.path} != set(refs):
+                raise ValueError("Invalid input attachment paths in the Box import receipt")
+        except Exception as exc:
+            if is_deadline_exceeded_error(exc):
+                raise
+            logger.warning("Input attachments were not imported into the sandbox: %s", exc)
+            reason = str(exc)[:300] or type(exc).__name__
+            return {
+                "sandbox_import_error": (
+                    f"Attachments could not be copied into the sandbox ({reason}). "
+                    "Do not guess paths. Retry prepare_box_attachments or read the original input by ref if available."
+                )
+            }
+        self.ctx.input.apply_box_imports(files)
+        return {"sandbox_attachments": [{"ref": file.id, "path": file.path} for file in files]}
+
+    async def prepare_attachments(self):
+        # The model's first message is already frozen. Report paths in the tool turn.
+        receipt = await self.prepare(retry_import=True)
+        return self._sandbox_result({}, receipt)
+
+    def _sandbox_result(self, payload, receipt):
+        result = dict(payload) if isinstance(payload, dict) else {"result": payload}
+        result.pop("sandbox_attachments", None)
+        result.pop("sandbox_import_error", None)
+        result.update(receipt)
+        result.update(sandbox_instructions=self._instructions(), sandbox_outbox=self.binding.outbox)
+        return result
 
     async def call_tool(self, tool_name, parameters):
-        if tool_name in SANDBOX_TOOLS:
-            await self.prepare()
+        if tool_name not in SANDBOX_TOOLS:
+            return await self.api.call_tool(tool_name=tool_name, parameters=parameters)
+        receipt = await self.prepare()
         result = await self.api.call_tool(tool_name=tool_name, parameters=parameters)
-        if tool_name in SANDBOX_TOOLS:
-            payload = result if isinstance(result, dict) else {"result": result}
-            result = {**payload, "sandbox_instructions": self._instructions(), "sandbox_outbox": self.binding.outbox}
-        return result
+        return self._sandbox_result(result, receipt)
 
     def _instructions(self):
         return (
@@ -137,7 +203,7 @@ class LocalAgentBox:
             "Writing a file does not deliver it. Fix reported errors and retry the tool; no automatic export occurs."
         )
 
-    async def _prepare(self):
+    async def _open(self):
         status = await self.api.get_box_status()
         if not status.available:
             raise RuntimeError(status.reason or "Box is unavailable")
@@ -151,28 +217,4 @@ class LocalAgentBox:
                 "Local Box mounts ('box-local-mounts') are no longer supported; "
                 "remove them from the runner configuration."
             )
-        self.binding = await self.ctx.open_box(key)
-        files = []
-        import_failure = None
-        if self.ctx.input.attachments:
-            try:
-                files = await self.ctx.import_box_attachments()
-            except Exception as exc:
-                # An attachment that cannot be copied into the sandbox (too large,
-                # expired URL, unreadable platform media...) must not abort the run:
-                # the model still receives it as input content, only without a
-                # sandbox path.
-                logger.warning("Input attachments were not imported into the sandbox: %s", exc)
-                import_failure = str(exc)[:300] or type(exc).__name__
-        if files:
-            self.ctx.input.apply_box_imports(files)
-            self.ctx.input.contents = [c for c in self.ctx.input.contents if c.type not in {"file_url", "file_base64"}]
-        self.ctx.input.contents.append(ContentElement.from_text(self._instructions()))
-        if import_failure:
-            self.ctx.input.contents.append(
-                ContentElement.from_text(
-                    "The user's attachments could not be copied into the sandbox "
-                    f"({import_failure}); they have no sandbox path. Use them as provided in this message, "
-                    "or tell the user if a task needs the file inside the sandbox."
-                )
-            )
+        return await self.ctx.open_box(key)
