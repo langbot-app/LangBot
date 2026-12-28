@@ -83,6 +83,8 @@ Paste a screenshot at the cursor with Ctrl+V (⌘V on macOS) in either rich text
 
 Click **Save** or press Ctrl+S (⌘S on macOS). The editor saves the text as Markdown and LangRAG updates the index for that document only.
 
+With default chunking, saving or restoring a document can keep unchanged chunks. Hybrid knowledge bases using Chroma or pgvector can also reuse stored vectors after a restart. Both Core and LangRAG must support incremental updates. An older document without model information, a change in embedding configuration or a different chunking strategy can require a full rebuild.
+
 You can also correct the text extracted from an upload. After saving, full-text search and any enabled vector index use the revised text. If you kept the original PDF, you can still preview it to check your edits.
 
 In LangRAG knowledge bases that store passages in Core, choose **Version history** in the toolbar to preview an earlier version. **Restore this version** saves the selected content as a new version.

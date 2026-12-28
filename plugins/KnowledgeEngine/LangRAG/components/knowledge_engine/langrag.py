@@ -23,7 +23,7 @@ from .parser import FileParser
 from .utils import config_bool
 from .query_rewrite import expand_query_keywords, retrieve_with_rewrite, search_with_fallback
 from .rerank import llm_rerank, model_rerank
-from .strategies import get_strategy
+from .strategies import ChunkStrategy, get_strategy
 from components.observability.telemetry import add_stage_duration, hash_text, telemetry
 
 logger = logging.getLogger(__name__)
@@ -612,7 +612,18 @@ class LangRAG(KnowledgeEngine):
                 sections = None
             if sections:
                 sections = [_index_section(section) for section in sections]
+            previous = metadata_extra.get("previous_chunks")
+            incremental = (
+                staged
+                and index_type == "chunk"
+                and not parsed.sections
+                and isinstance(previous, list)
+                and len(previous) <= 16_384
+                and not metadata_extra.get("parse_only")
+            )
             if metadata_extra.get("parse_only") or not text_content:
+                if incremental:
+                    source["reused_chunks"] = []
                 telemetry_status = DocumentStatus.COMPLETED
                 return IngestionResult(
                     document_id=doc_id,
@@ -622,7 +633,7 @@ class LangRAG(KnowledgeEngine):
                 )
 
             # 3. Build chunks via strategy (async generator)
-            strategy = get_strategy(index_type)
+            strategy = ChunkStrategy(previous) if incremental else get_strategy(index_type)
             embedding_model_uuid = (context.creation_settings.get("embedding_model_uuid") or "").strip()
             logger.info(f"Strategy: {index_type} ({strategy.__class__.__name__})")
 
@@ -688,6 +699,9 @@ class LangRAG(KnowledgeEngine):
                 )
                 telemetry_chunks_created = total_stored
 
+            if incremental:
+                source["reused_chunks"] = strategy.reused_chunks
+                total_stored += sum(count for _, _, count in strategy.reused_chunks)
             if total_stored:
                 unit = "Q&A pairs" if index_type == "qa" else "chunks"
                 logger.info(f"Ingestion complete: {total_stored} {unit} stored")

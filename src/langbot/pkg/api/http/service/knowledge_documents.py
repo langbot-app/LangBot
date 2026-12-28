@@ -15,6 +15,7 @@ from langbot.pkg.rag.knowledge.document_versions import prune_history, record_in
 from langbot.pkg.rag.knowledge.settings import LANGRAG_PLUGIN_ID
 from langbot.pkg.telemetry import usage
 from langbot.pkg.workspace.errors import WorkspaceNotFoundError
+from langbot.pkg.rag.knowledge.incremental import RetiredChunks
 from langbot.pkg.rag.knowledge.vector_index import VectorIndexConflict
 
 
@@ -391,7 +392,7 @@ class KnowledgeDocumentService:
                     )
                 ).scalar_one()
                 try:
-                    await runtime.publish_markdown_index(execution, file, generation)
+                    retired = await runtime.publish_markdown_index(execution, file, generation)
                 except (WorkspaceNotFoundError, VectorIndexConflict):
                     raise
                 except Exception as exc:
@@ -401,6 +402,10 @@ class KnowledgeDocumentService:
             raise
         if not new_file:
             await self._discard_generation(
-                runtime, execution, file.index_generation or file.engine_document_id or file.uuid
+                runtime,
+                execution,
+                retired
+                if isinstance(retired, RetiredChunks)
+                else file.index_generation or file.engine_document_id or file.uuid,
             )
         return {'file_id': file.uuid, 'version': version, 'markdown': markdown, 'created_at': created_at.isoformat()}

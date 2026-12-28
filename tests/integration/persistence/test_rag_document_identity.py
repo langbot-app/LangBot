@@ -1335,3 +1335,153 @@ async def test_interrupted_vector_index_worker_loses_its_fence(runtime, database
     ap.vector_db_mgr.delete_collection.assert_not_awaited()
     await vi.run(ap, CONTEXT, 'kb-a', second)
     assert (await vi.status(ap, CONTEXT, 'kb-a'))['enabled']
+
+
+@pytest.mark.asyncio
+async def test_incremental_mixed_generation_publication_and_removal(runtime, hybrid_file, tmp_path, monkeypatch):
+    """Move a passage, replace another and publish only the changed Chroma/FTS rows."""
+    from langbot.pkg.rag.knowledge import incremental
+    from langbot.pkg.rag.knowledge.vector_index import VectorIndexConflict
+    from langbot.pkg.rag.knowledge.settings import LANGRAG_PLUGIN_ID
+    from langbot.pkg.rag.service.text_store import draft_document_id
+    from langbot.pkg.vector.mgr import VectorDBManager
+    from langbot.pkg.vector.vdbs.chroma import ChromaVectorDatabase
+
+    service, file, initial = hybrid_file
+    ap = runtime.ap
+    ap.instance_config = SimpleNamespace(data={'vdb': {'use': 'chroma'}})
+    manager = ap.vector_db_mgr = VectorDBManager(ap)
+    manager.vector_db = ChromaVectorDatabase(ap, base_path=tmp_path / 'incremental')
+    signature = AsyncMock(return_value='space-A')
+    monkeypatch.setattr(incremental, 'embedding_signature', signature)
+    kb = runtime.knowledge_base_entity
+
+    async def put(generation, index, text, vector):
+        await service.vector_upsert(
+            CONTEXT,
+            'kb-a',
+            [vector],
+            [f'{generation}_{index}'],
+            [
+                {
+                    'file_id': generation,
+                    'document_id': generation,
+                    'chunk_index': index,
+                    'document_name': file.file_name,
+                    'index_type': 'chunk',
+                }
+            ],
+            [text],
+        )
+
+    async def publish(revision):
+        async with ap.persistence_mgr.tenant_write_uow(CONTEXT.workspace_uuid, operation='knowledge'):
+            return await runtime.publish_markdown_index(CONTEXT, file, revision)
+
+    async def passages():
+        items = (await runtime.read_passages(CONTEXT, document_id=file.uuid))['items']
+        return [(x['chunk_id'], x['text']) for x in items]
+
+    try:
+        await put(initial, 0, 'first', [1.0, 0.0])
+        await put(initial, 1, 'obsolete', [0.0, 1.0])
+        await put(initial, 2, 'last', [0.8, 0.2])
+        await publish(incremental.Revision(initial, 'space-A'))
+        await ap.persistence_mgr.execute_async(
+            sa.update(File).where(File.uuid == file.uuid).values(status='completed', document_version=1)
+        )
+        file = File(**await read_file_row(runtime))
+        ids, manifest, _ = await incremental.previous_chunks(ap, CONTEXT, kb, file, 'space-A')
+        assert ids == [f'{initial}_{i}' for i in range(3)] and all(digest for digest, size in manifest)
+        assert await incremental.previous_chunks(ap, CONTEXT, kb, file, 'space-B') == ([], [], {})
+        draft = draft_document_id(file.uuid)
+        await put(draft, 1, 'replacement', [0.0, 1.0])
+        revision = incremental.Revision(draft, 'space-A')
+        incremental.reuse_plan(
+            revision, {'chunks_created': 3, 'metadata': {'reused_chunks': [[2, 0, 1], [0, 2, 1]]}}, ids, manifest
+        )
+        assert await passages() == list(zip(ids, ['first', 'obsolete', 'last'], strict=True))
+        # An incomplete worker result and a change of embedding space must both roll back.
+        revision.total = 4
+        with pytest.raises(ValueError, match='Incomplete'):
+            await publish(revision)
+        revision.total = 3
+        signature.return_value = 'space-B'
+        with pytest.raises(VectorIndexConflict, match='Embedding configuration changed'):
+            await publish(revision)
+        signature.return_value = 'space-A'
+        assert [text for _, text in await passages()] == ['first', 'obsolete', 'last']
+        retired = await publish(revision)
+        assert retired.ids == [ids[1]]
+        await runtime.discard_markdown_index(CONTEXT, retired)
+        await runtime.discard_markdown_index(CONTEXT, initial)
+        assert await passages() == [(ids[2], 'last'), (f'{draft}_1', 'replacement'), (ids[0], 'first')]
+        # Existing LangRAG releases derive neighbor IDs from the visible
+        # generation and logical position. Only this lookup receives aliases.
+        for filters in (
+            {'file_id': file.uuid, 'chunk_index': {'$in': [0, 2]}},
+            {'$and': [{'file_id': file.uuid}, {'chunk_index': {'$in': [0, 2]}}]},
+        ):
+            adjacent, count = await service.vector_list(CONTEXT, 'kb-a', filters, plugin_id=LANGRAG_PLUGIN_ID)
+            assert count == 2
+            assert [(item['id'], item['document']) for item in adjacent] == [
+                (f'{draft}_0', 'last'),
+                (f'{draft}_2', 'first'),
+            ]
+            plain, _ = await service.vector_list(CONTEXT, 'kb-a', filters)
+            assert [item['id'] for item in plain] == [ids[2], ids[0]]
+        hits = await service.vector_search(CONTEXT, 'kb-a', [], 1, search_type='full_text', query_text='first')
+        assert hits[0]['id'] == ids[0]
+        assert hits[0]['metadata']['index_generation'] == draft
+        assert hits[0]['metadata']['chunk_index'] == 2
+
+        assert not await service.text_store.search(CONTEXT, 'kb-a', 'obsolete', 10)
+        for query, expected in [([1.0, 0.0], 'first'), ([0.0, 1.0], 'replacement')]:
+            hits = await service.vector_search(CONTEXT, 'kb-a', query, 1, filters={'file_id': file.uuid})
+            assert hits[0]['metadata']['text'] == expected
+            assert incremental.SIGNATURE not in hits[0]['metadata']
+            assert hits[0]['metadata']['index_generation'] == draft
+        assert (await manager.list_by_filter(CONTEXT, 'kb-a'))[1] == 3
+        with pytest.raises(WorkspaceNotFoundError, match='generation has changed'):
+            await service.vector_delete(CONTEXT, 'kb-a', [initial], plugin_id=LANGRAG_PLUGIN_ID)
+        with pytest.raises(WorkspaceNotFoundError, match='generation has changed'):
+            await service.vector_delete(CONTEXT, 'kb-a', filters={'file_id': {'$eq': initial}})
+        with pytest.raises(ValueError, match='positive file_id'):
+            await service.vector_delete(CONTEXT, 'kb-a', filters={'file_id': {'$ne': file.uuid}})
+        assert (await manager.list_by_filter(CONTEXT, 'kb-a'))[1] == 3
+        # A missing backing vector cannot be silently reused even when its SQL row remains.
+        await manager.retire_chunks(CONTEXT, 'kb-a', [ids[0]])
+        file = File(**await read_file_row(runtime))
+        _, manifest, _ = await incremental.previous_chunks(ap, CONTEXT, kb, file, 'space-A')
+        assert [bool(digest) for digest, _ in manifest] == [True, True, False]
+        assert (
+            await service.vector_delete(
+                CONTEXT, 'kb-a', filters={'file_id': {'$in': [draft]}}, plugin_id=LANGRAG_PLUGIN_ID
+            )
+            == 3
+        )
+        assert (await manager.list_by_filter(CONTEXT, 'kb-a'))[1] == 0
+        assert (await service.vector_list(CONTEXT, 'kb-a'))[1] == 0
+    finally:
+        await manager.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_incremental_file_search_retries_a_concurrent_publication(runtime, hybrid_file):
+    service, file, generation = hybrid_file
+    ap = runtime.ap
+    for doc, text in [(file.uuid, 'old'), (generation, 'new')]:
+        await service.text_store.upsert(CONTEXT, 'kb-a', [f'{doc}_0'], [text], [{'file_id': doc, 'chunk_index': 0}])
+    await ap.persistence_mgr.execute_async(sa.update(File).values(status='completed'))
+
+    async def vector_search(**kwargs):
+        physical = kwargs['filter']['file_id']
+        if physical == file.uuid:
+            async with ap.persistence_mgr.tenant_write_uow(CONTEXT.workspace_uuid, operation='knowledge'):
+                await runtime.publish_markdown_index(CONTEXT, file, generation)
+        return [{'metadata': {'uuid': f'{physical}_0'}, 'distance': 0.1}]
+
+    ap.vector_db_mgr = SimpleNamespace(search=AsyncMock(side_effect=vector_search))
+    hits = await service.vector_search(CONTEXT, 'kb-a', [1.0], 1, filters={'file_id': {'$in': [file.uuid]}})
+    assert [hit['metadata']['text'] for hit in hits] == ['new']
+    assert ap.vector_db_mgr.search.await_count == 2

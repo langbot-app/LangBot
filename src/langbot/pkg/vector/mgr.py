@@ -478,6 +478,30 @@ class VectorDBManager:
 
         return parsed_results
 
+    async def supports_chunk_reuse(self) -> bool:
+        """Only opt in adapters with exact chunk UUID lookup and filtered deletion."""
+        return getattr(await self._ensure_backend(), 'supports_chunk_reuse', False) is True
+
+    async def existing_chunks(self, execution_context, kb_id, chunk_ids):
+        """Check physical vector identities without transferring any embeddings."""
+        present = {}
+        for start in range(0, len(chunk_ids), 512):
+            batch = chunk_ids[start : start + 512]
+            rows, _ = await self.list_by_filter(execution_context, kb_id, {'uuid': {'$in': batch}}, limit=len(batch))
+            for row in rows:
+                metadata = row['metadata']
+                key = metadata.get('uuid')
+                if key and row['id'] == str(uuid.uuid5(uuid.NAMESPACE_URL, key)):
+                    present[key] = metadata.get('file_id')
+        return present
+
+    async def retire_chunks(self, execution_context, kb_id, chunk_ids):
+        """Published chunk IDs are unique to a build. Retire only IDs removed by the successful CAS."""
+        if not await self.supports_chunk_reuse():
+            raise ValueError('This vector backend cannot retire individual chunks')
+        for start in range(0, len(chunk_ids), 512):
+            await self.delete_by_filter(execution_context, kb_id, {'uuid': {'$in': chunk_ids[start : start + 512]}})
+
     async def delete_by_file_id(
         self,
         execution_context: ExecutionContext,

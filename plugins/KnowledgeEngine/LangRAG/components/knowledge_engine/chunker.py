@@ -6,9 +6,12 @@ Also provides section-aware chunking that preserves document structure.
 
 from __future__ import annotations
 
-import re
+import hashlib
 import logging
+import re
+from collections import defaultdict, deque
 from dataclasses import dataclass
+from collections.abc import Iterator
 
 logger = logging.getLogger(__name__)
 
@@ -141,6 +144,62 @@ def _overlap_parts(parts: list[str], overlap: int) -> list[str]:
         kept.insert(0, part)
         total += len(part)
     return kept
+
+
+def _independent_chunks(text: str, chunk_size: int, overlap: int) -> Iterator[str]:
+    """Only split regions that can actually interact through packing or overlap."""
+    if chunk_size <= 0:
+        raise ValueError("chunk_size must be positive")
+    separator = _SEPARATORS[0]
+    region = previous_size = start = 0
+    while start < len(text):
+        split = text.find(separator, start)
+        end = len(text) if split == -1 else split + len(separator)
+        # Neither a chunk nor its overlap can cross a pair of paragraphs that
+        # cannot fit together. A long paragraph recurses in isolation as well.
+        if start and previous_size + end - start > chunk_size:
+            if start - region <= chunk_size:
+                yield text[region:start]
+            else:
+                yield from chunk_text(text[region:start], chunk_size, overlap)
+            region = start
+        previous_size = end - start
+        start = end
+    if region < len(text):
+        if len(text) - region <= chunk_size:
+            yield text[region:]
+        else:
+            yield from chunk_text(text[region:], chunk_size, overlap)
+
+
+def changed_chunks(
+    text: str, chunk_size: int, overlap: int, previous: list,
+) -> tuple[list[tuple[int, str]], list[list[int]]]:
+    """Return changed positions and contiguous [old, new, count] runs for one document."""
+    available = defaultdict(deque)
+    for index, entry in enumerate(previous):
+        if not isinstance(entry, list) or len(entry) != 2:
+            continue
+        digest, length = entry
+        # The Host leaves the digest empty for rows missing a backing vector.
+        if isinstance(digest, str) and len(digest) == 64 and type(length) is int and length > 0:
+            available[digest, length].append(index)
+
+    chunks = _independent_chunks(text, chunk_size, overlap)
+    changed = []
+    reused = []
+    for position, chunk in enumerate(chunks):
+        candidates = available.get((hashlib.sha256(chunk.encode("utf-8")).hexdigest(), len(chunk)))
+        if not candidates:
+            changed.append((position, chunk))
+            continue
+        # Each physical chunk can move at most once, even for repeated paragraphs.
+        old = candidates.popleft()
+        if reused and old == reused[-1][0] + reused[-1][2] and position == reused[-1][1] + reused[-1][2]:
+            reused[-1][2] += 1
+        else:
+            reused.append([old, position, 1])
+    return changed, reused
 
 
 # ---------------------------------------------------------------------------
