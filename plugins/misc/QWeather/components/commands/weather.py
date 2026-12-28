@@ -27,13 +27,14 @@ class Weather(Command):
         )
         async def get_weather(self, context: ExecuteContext) -> AsyncGenerator[CommandReturn, None]:
             """Get weather information for a city"""
-            if not context.crt_params:
+            # Arguments are split on spaces, but a city name can contain them.
+            city = " ".join(" ".join(context.crt_params).split())
+            if not city:
                 yield CommandReturn(
                     text="请提供城市名称，例如: !weather 北京",
                 )
                 return
 
-            city = context.crt_params[0]
             config = self.plugin.get_config()
 
             try:
