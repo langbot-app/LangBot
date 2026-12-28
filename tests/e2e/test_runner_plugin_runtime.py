@@ -1256,18 +1256,24 @@ def test_onebot_native_quote(qa_runner, runner_e2e_tmpdir):
                         ), (route, kind, text, request)
                         reply = ''.join(part['data']['text'] for part in parts if part['type'] == 'text')
                         assert '10001' in reply if text == '/whoami' else reply == 'e2e echo: echo', request
+                        # Closing the socket after the send action cancels OneBot's event consumer.
+                        # Keep the peer connected until Core has persisted the route outcome.
                         with contextlib.closing(sqlite3.connect(runner_e2e_tmpdir / 'data/langbot.db')) as db:
-                            row = db.execute(
-                                'SELECT metadata_json FROM event_log WHERE event_id=? AND bot_id=?',
-                                (f'platform:{bot}:{message_id}', bot),
-                            ).fetchone()
-                        assert row, (bot, message_id)
+                            while True:
+                                row = db.execute(
+                                    'SELECT metadata_json FROM event_log WHERE event_id=? AND bot_id=?',
+                                    (f'platform:{bot}:{message_id}', bot),
+                                ).fetchone()
+                                metadata = json.loads(row[0]) if row else {}
+                                if metadata.get('routes'):
+                                    break
+                                assert time.monotonic() < deadline, (route, kind, text, message_id, metadata)
+                                time.sleep(0.05)
+                        assert metadata['routes'][0]['status'] == 'delivered', metadata
                         actions = [
-                            action
-                            for event in json.loads(row[0]).get('policy_events', [])
-                            for action in event.get('actions', [])
+                            action for event in metadata.get('policy_events', []) for action in event.get('actions', [])
                         ]
-                        assert ({'kind': 'quote'} in actions) == quote, row
+                        assert ({'kind': 'quote'} in actions) == quote, metadata
 
 
 def test_onebot_policy_only_applies_to_messages(qa_runner, runner_e2e_tmpdir):
@@ -1361,6 +1367,7 @@ def test_onebot_policy_only_applies_to_messages(qa_runner, runner_e2e_tmpdir):
                     and rows.get('message.received', {}).get('routes')
                 ):
                     break
+        assert {'message.received', 'group.member_joined'} <= rows.keys(), (rows, delivered)
         assert rows['message.received']['routes'][0]['policy_item'] == 'access-control', rows
         assert rows['group.member_joined']['routes'][0]['status'] == 'delivered', rows
         assert not rows['group.member_joined'].get('policy_events'), rows
