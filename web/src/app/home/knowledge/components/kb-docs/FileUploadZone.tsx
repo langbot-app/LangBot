@@ -12,7 +12,6 @@ import CopyableId from '@/components/CopyableId';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import type { KnowledgeEngineInfo } from '@/app/infra/entities/api';
 import { Button } from '@/components/ui/button';
-import { Switch } from '@/components/ui/switch';
 import { httpClient } from '@/app/infra/http/HttpClient';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
@@ -24,7 +23,6 @@ interface FileUploadZoneProps {
   kbId: string;
   workspaceUuid: string;
   isLangRAG: boolean;
-  supportsDocuments: boolean;
   ragEngine?: KnowledgeEngineInfo;
   onSubmitting: (busy: boolean) => void;
   onUploadSuccess: (fileUuid: string | undefined, complete: boolean) => void;
@@ -99,7 +97,6 @@ export default function FileUploadZone({
   kbId,
   workspaceUuid,
   isLangRAG,
-  supportsDocuments,
   ragEngine,
   onUploadSuccess,
   onSubmitting,
@@ -108,7 +105,6 @@ export default function FileUploadZone({
   const [isDragOver, setIsDragOver] = useState(false);
   const [items, setItems] = useState<Upload[]>([]);
   const [submitting, setSubmitting] = useState(false);
-  const [convertToMarkdown, setConvertToMarkdown] = useState(true);
   const nextId = useRef(0);
   const canParse = ragEngine?.capabilities?.includes('doc_parsing');
   const active = useRef(true);
@@ -179,18 +175,8 @@ export default function FileUploadZone({
   const ready = items.filter((item) => item.status === 'ready');
   const submitted = items.filter((item) => item.status === 'done').length;
 
-  function supportsConversion(file: File) {
-    return supportsDocuments && /\.(pdf|docx|zip)$/i.test(file.name);
-  }
-
-  const showConversion = items.some(
-    ({ file, status }) =>
-      status !== 'invalid' && status !== 'done' && supportsConversion(file),
-  );
-
   function select(files: FileList | null) {
     if (!files?.length || busy) return;
-    if (!showConversion) setConvertToMarkdown(true);
     const rows = Array.from(files, (file): Upload => ({
       id: nextId.current++,
       file,
@@ -225,7 +211,6 @@ export default function FileUploadZone({
             kbId,
             file_id,
             workspaceUuid,
-            supportsConversion(file) ? convertToMarkdown : undefined,
           );
           lastUuid = result.file_uuid;
           count++;
@@ -409,32 +394,6 @@ export default function FileUploadZone({
               );
             })}
           </ul>
-          {showConversion && (
-            <div className="flex items-start justify-between gap-4">
-              <div className="space-y-1">
-                <label
-                  htmlFor="kb-convert-to-markdown"
-                  className="cursor-pointer text-sm font-medium"
-                >
-                  {t('knowledge.documentsTab.convertToMarkdown')}
-                </label>
-                <p
-                  id="kb-conversion-hint"
-                  className="text-xs leading-relaxed text-muted-foreground"
-                >
-                  {t('knowledge.documentsTab.convertToMarkdownHint')}
-                </p>
-              </div>
-              <Switch
-                id="kb-convert-to-markdown"
-                aria-describedby="kb-conversion-hint"
-                checked={convertToMarkdown}
-                onCheckedChange={setConvertToMarkdown}
-                disabled={busy}
-                className="mt-0.5"
-              />
-            </div>
-          )}
           <div className="flex flex-wrap items-center justify-end gap-2">
             {batch && submitting && (
               <span

@@ -4416,6 +4416,10 @@ const esES = {
     updateKnowledgeBaseFailed: 'Error al actualizar la base de conocimiento: ',
     editor: {
       insertImage: 'Insertar imagen',
+      convertAndEdit: 'Convertir a Markdown y editar',
+      pasteImageHint: 'Inserta una imagen o pega una captura de pantalla',
+      pasteImageUnavailable:
+        'El portapapeles no contiene datos de imagen. Copia solo la imagen o pega una captura de pantalla.',
       imageTotalLimit:
         'Cada versión admite hasta 32 imágenes y un máximo de 40 MiB en total.',
       justEdited: 'Editado hace un momento',
@@ -4519,9 +4523,6 @@ const esES = {
       batchSubmitted: 'Enviados {{count}}',
       batchProgress: 'Enviados {{done}} de {{total}}',
       emptyFile: 'El archivo está vacío. Elige un archivo con contenido.',
-      convertToMarkdown: 'Convertir a Markdown editable',
-      convertToMarkdownHint:
-        'Se aplica a archivos PDF y DOCX, también dentro de ZIP. Si lo desactivas, los originales se conservan e indexan y se convierten al editarlos por primera vez.',
       convertDoc: 'Guarda el archivo DOC como DOCX antes de subirlo.',
       unsupportedFormat:
         'El motor de conocimiento actual no admite este formato de archivo.',

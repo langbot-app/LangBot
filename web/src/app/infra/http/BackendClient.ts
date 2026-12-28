@@ -1414,14 +1414,10 @@ export class BackendClient extends BaseHttpClient {
     uuid: string,
     fileId: string,
     workspaceUuid: string,
-    convertToMarkdown = true,
   ): Promise<{ task_id: number; file_uuid?: string }> {
     return this.post(
       `/api/v1/knowledge/bases/${encodeURIComponent(uuid)}/files`,
-      {
-        file_id: fileId,
-        ...(!convertToMarkdown && { convert_to_markdown: false }),
-      },
+      { file_id: fileId },
       { workspaceUuid },
     );
   }

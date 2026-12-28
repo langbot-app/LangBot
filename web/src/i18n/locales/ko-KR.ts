@@ -3435,7 +3435,6 @@ const koKR = {
       EventListener: '채팅 이벤트 훅',
       Command: '명령어',
       KnowledgeEngine: '지식 엔진',
-      Parser: '파서',
       Page: '페이지',
       Webhook: 'Webhook',
       Runner: 'Runner',
@@ -3890,7 +3889,6 @@ const koKR = {
       EventListener: '채팅 이벤트 훅',
       Command: '명령어',
       KnowledgeEngine: '지식 엔진',
-      Parser: '파서',
       Page: '페이지',
       Webhook: 'Webhook',
       Runner: 'Runner',
@@ -4319,6 +4317,10 @@ const koKR = {
     updateKnowledgeBaseFailed: '지식 베이스 업데이트 실패: ',
     editor: {
       insertImage: '이미지 삽입',
+      convertAndEdit: 'Markdown으로 변환 후 편집',
+      pasteImageHint: '이미지 삽입 또는 스크린샷 붙여넣기',
+      pasteImageUnavailable:
+        '클립보드에 이미지 데이터가 없습니다. 이미지만 따로 복사하거나 스크린샷을 붙여넣으세요.',
       imageTotalLimit:
         '버전당 이미지는 최대 32개, 총 40 MiB까지 포함할 수 있습니다.',
       justEdited: '방금 편집함',
@@ -4419,18 +4421,10 @@ const koKR = {
       removeFile: '{{name}} 제거',
       submitted: '제출됨',
       batchSubmitted: '{{count}}개 제출됨',
-      parserSettings: '파서 설정',
-      batchParser: '전체 파일 파서',
-      mixedParsers: '파서 혼합',
-      noCommonParser:
-        '모든 파일을 지원하는 파서가 없습니다. 파일마다 파서를 선택하세요.',
       batchProgress: '{{total}}개 중 {{done}}개 제출됨',
       emptyFile: '빈 파일입니다. 내용이 있는 파일을 선택하세요.',
-      convertToMarkdown: '편집 가능한 Markdown으로 변환',
-      convertToMarkdownHint:
-        'ZIP에 포함된 파일을 비롯해 PDF 및 DOCX에 적용됩니다. 끄면 원본을 보관하고 색인을 생성한 뒤 처음 편집할 때 변환합니다.',
-      convertDoc:
-        'DOC 파일을 DOCX로 저장한 후 업로드하거나 DOC를 지원하는 파서를 설치하세요.',
+      convertDoc: 'DOC 파일을 DOCX로 저장한 후 업로드하세요.',
+      unsupportedFormat: '현재 지식 엔진은 이 파일 형식을 지원하지 않습니다.',
       uploadingFile: '파일 업로드 중...',
       fileSizeExceeded:
         '파일 크기가 10MB 제한을 초과합니다. 더 작은 파일로 나눠 주세요.',
@@ -4441,11 +4435,6 @@ const koKR = {
       processing: '처리 중',
       completed: '완료',
       failed: '실패',
-      selectParser: '파서 선택',
-      builtInParser: '지식 엔진 제공',
-      noParserAvailable:
-        '이 파일 형식을 지원하는 파서가 없습니다. 해당 형식을 처리할 수 있는 파서 플러그인을 설치하세요.',
-      installParserHint: '확장 마켓플레이스에서 파서 플러그인 찾아보기 →',
       confirmUpload: '업로드',
       cancelUpload: '취소',
     },
@@ -4464,13 +4453,6 @@ const koKR = {
     knowledgeEngine: '지식 엔진',
     knowledgeEngineRequired: '지식 엔진을 선택하세요',
     selectKnowledgeEngine: '지식 엔진 선택',
-    installedParsers: '설치된 파서',
-    marketplaceParsers: '마켓플레이스의 파서',
-    noInstalledParsers: '사용 가능한 파서가 없습니다. 아래에서 설치하세요.',
-    noMarketplaceParsers: '사용 가능한 다른 파서가 없습니다.',
-    parserInstallFailed: '파서를 설치하지 못했습니다. 다시 시도하세요.',
-    parserNotReady: '플러그인은 설치되었지만 파서가 아직 준비되지 않았습니다.',
-    parserMismatch: '새 파서는 {{name}}을(를) 지원하지 않습니다.',
     engineUnavailable: '지식 엔진 {{engine}}을(를) 사용할 수 없습니다',
     engineRecovery:
       '이 워크스페이스에 플러그인을 설치하거나 사용 설정한 후 새로고침하세요. 그 전까지는 업로드, 문서 편집, 검색을 사용할 수 없습니다.',
