@@ -383,6 +383,135 @@ async def test_a_charset_named_in_plain_text_does_not_change_how_it_is_decoded(m
         await runner.cleanup()
 
 
+def test_a_form_around_the_whole_page_is_not_dropped_with_it():
+    title, text, links = web_page._extract(
+        """<html><head><title>Notices</title></head><body>
+        <form method="post" action="./Notice.aspx" id="aspnetForm">
+          <input type="hidden" name="__VIEWSTATE" value="/wEPDwUKMTY=">
+          <div class="menu"><nav><a href="/">Home</a></nav></div>
+          <h1>Road closed</h1><p>The bridge is closed until <a href="/map">Friday</a>.</p>
+          <select><option>Choose a district</option></select>
+        </form></body></html>""",
+        'https://city.example/Notice.aspx',
+    )
+
+    assert (title, text) == ('Notices', 'Road closed\nThe bridge is closed until\nFriday\n.')
+    assert links == (('Friday', 'https://city.example/map'),)
+
+
+def test_a_form_inside_the_page_is_still_dropped():
+    _, text, links = web_page._extract(
+        """<body><form action="/search"><label>Search this site</label><a href="/advanced">Advanced</a></form>
+        <h1>Road closed</h1><form action="/subscribe"><h3>Newsletter</h3><button>Subscribe</button></form></body>""",
+        'https://city.example/',
+    )
+
+    assert (text, links) == ('Road closed', ())
+
+
+def test_a_form_around_a_page_without_landmarks_is_not_dropped():
+    _, text, links = web_page._extract(
+        """<form id="aspnetForm"><div><h2>Notices</h2>
+        <p>Road closed until <a href="/time">Friday</a>.</p></div></form>""",
+        'https://city.example/',
+    )
+
+    assert text == 'Notices\nRoad closed until\nFriday\n.'
+    assert links == (('Friday', 'https://city.example/time'),)
+
+
+def test_a_form_with_a_header_of_its_own_is_still_dropped():
+    _, text, links = web_page._extract(
+        """<form action="/subscribe"><header>Newsletter</header><label>Email</label>
+        <!-- The provider of the newsletter asks to keep this comment. -->
+        <a href="/subscribe">Subscribe</a></form><p>Bridge closed</p>""",
+        'https://city.example/',
+    )
+
+    assert (text, links) == ('Bridge closed', ())
+
+
+def test_a_form_inside_the_form_around_the_page_is_dropped():
+    # HTML does not allow a form in a form, but the parser keeps both.
+    _, text, links = web_page._extract(
+        """<body><form id="aspnetForm"><form action="/search"><a href="/advanced">Advanced</a></form>
+        <p>The bridge is closed until Friday.</p></form><div>Contact us</div></body>""",
+        'https://city.example/',
+    )
+
+    assert (text, links) == ('The bridge is closed until Friday.\nContact us', ())
+
+
+NOTICE = '<div>Please accept our cookie policy to continue browsing.</div>'
+SUBSCRIBE = """<form action="/subscribe"><p>Get weekly road alerts, written by the people who repair them</p>
+    <label>Email <input type="email"></label><a href="/subscribe">Subscribe</a></form>"""
+ARTICLE = '<article><p>Bridge closed <a href="/map">Map</a></p></article>'
+
+
+@pytest.mark.parametrize(
+    'body',
+    [
+        f'<main><p>Bridge closed <a href="/map">Map</a></p>{SUBSCRIBE}</main>',
+        f'<p>Bridge closed <a href="/map">Map</a></p>{SUBSCRIBE}',
+        f'{ARTICLE}{SUBSCRIBE}',
+        # The article is read even when it is shorter than the text around the form.
+        f'{NOTICE}<form id="aspnetForm">{ARTICLE}</form>',
+        f'{NOTICE}<form id="aspnetForm"><input name="q">{ARTICLE}</form>{SUBSCRIBE}',
+        f'<main></main>{NOTICE}<form>{ARTICLE}</form>',
+        # An article that is itself part of a widget is not the page.
+        f'<form><article>Newsletter <input type="email"></article></form>{ARTICLE}',
+        f'<form><article>Newsletter</article></form>{ARTICLE}',
+    ],
+)
+def test_the_article_is_read_whatever_the_length_of_the_text_around_it(body):
+    _, text, links = web_page._extract(f'<body>{body}</body>', 'https://city.example/')
+
+    assert text == 'Bridge closed\nMap'
+    assert links == (('Map', 'https://city.example/map'),)
+
+
+def test_a_web_forms_page_with_a_search_field_is_read_beside_other_text():
+    _, text, _ = web_page._extract(
+        f"""<body>{NOTICE}<form><input type="hidden" name="__VIEWSTATE" value="/wEPDwUKMTY=">
+        <input name="q"><p>Bridge closed</p></form></body>""",
+        'https://city.example/',
+    )
+
+    assert text == 'Please accept our cookie policy to continue browsing.\nBridge closed'
+
+
+def test_a_search_box_above_the_form_around_the_page_is_dropped():
+    _, text, _ = web_page._extract(
+        '<body><form><input name="q"><button>Search</button></form><form><p>Bridge closed</p></form></body>',
+        'https://city.example/',
+    )
+
+    assert text == 'Bridge closed'
+
+
+def test_forms_that_each_hold_an_article_do_not_replace_the_page():
+    card = '<form action="/cart"><article>{}</article><input name="amount"></form>'
+    _, text, _ = web_page._extract(
+        '<body><h1>Road signs</h1>' + card.format('Stop') + card.format('Yield') + '</body>', 'https://city.example/'
+    )
+
+    assert text == 'Road signs'
+
+
+@pytest.mark.parametrize('around', ['<form><main>{}</main></form>', '<main><form>{}</form></main>'])
+def test_the_main_part_is_read_when_there_is_more_text_beside_it(around):
+    _, text, _ = web_page._extract(
+        '<body><div>'
+        + 'A long notice about cookies. ' * 20
+        + '</div>'
+        + around.format('<p>Bridge closed</p>')
+        + '</body>',
+        'https://city.example/',
+    )
+
+    assert text == 'Bridge closed'
+
+
 def conversation(*, user='', search=None, fetched=None):
     messages = [{'role': 'user', 'content': user}]
     for name, result in (('web_search', search), ('web_fetch', fetched)):
