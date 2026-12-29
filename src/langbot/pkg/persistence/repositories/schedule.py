@@ -698,6 +698,18 @@ class SchedulerRepository:
         if linked is None:
             raise RuntimeError('Scheduled attempt is no longer available')
 
+    async def _locked_run(self, uow, workspace_uuid, run_uuid, *conditions):
+        # SQLite ignores FOR UPDATE. Take its writer reservation before deciding
+        # which finalizer owns the status change and the running-count decrement.
+        run = ScheduledTaskRun
+        await reserve_write_lock(uow, self.engine, run, run.workspace_uuid == workspace_uuid, sa.false())
+        result = await uow.execute(
+            sa.select(run)
+            .where(run.workspace_uuid == workspace_uuid, run.uuid == run_uuid, *conditions)
+            .with_for_update()
+        )
+        return result.scalar_one_or_none()
+
     async def complete_run(
         self,
         workspace_uuid: str,
@@ -716,13 +728,7 @@ class SchedulerRepository:
             raise ValueError(f'unsupported terminal scheduled run status: {status}')
         finished_at = as_naive_utc(finished_at or _now())
         async with self._write_uow(workspace_uuid) as uow:
-            run = (
-                await uow.execute(
-                    sa.select(ScheduledTaskRun)
-                    .where(ScheduledTaskRun.workspace_uuid == workspace_uuid, ScheduledTaskRun.uuid == run_uuid)
-                    .with_for_update()
-                )
-            ).scalar_one_or_none()
+            run = await self._locked_run(uow, workspace_uuid, run_uuid)
             if run is None:
                 return None
             # A rejected second claimant cannot finish the winning attempt or trigger retries.
@@ -1036,18 +1042,13 @@ class SchedulerRepository:
 
     async def cancel_run(self, workspace_uuid: str, task_uuid: str, run_uuid: str) -> ScheduledTaskRun | None:
         async with self._write_uow(workspace_uuid) as uow:
-            run = (
-                await uow.execute(
-                    sa.select(ScheduledTaskRun)
-                    .where(
-                        ScheduledTaskRun.workspace_uuid == workspace_uuid,
-                        ScheduledTaskRun.task_uuid == task_uuid,
-                        ScheduledTaskRun.uuid == run_uuid,
-                        ScheduledTaskRun.status == 'running',
-                    )
-                    .with_for_update()
-                )
-            ).scalar_one_or_none()
+            run = await self._locked_run(
+                uow,
+                workspace_uuid,
+                run_uuid,
+                ScheduledTaskRun.task_uuid == task_uuid,
+                ScheduledTaskRun.status == 'running',
+            )
             if run is None:
                 return None
             run.status = 'cancelled'
