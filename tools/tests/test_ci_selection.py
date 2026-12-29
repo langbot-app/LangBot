@@ -257,6 +257,8 @@ class ChangeSelectionTests(unittest.TestCase):
             (['skills/skills/langbot-testing/fixtures/rag/parser-golden.html'], True),
             (['README.md', 'src/langbot/pkg/i18n/messages.py'], True),
             (['web/src/components/widget.tsx'], True),
+            (['web/src/app/home/components/entity-basic-info/EntityTitleEditButton.tsx'], False),
+            (['web/src/app/home/knowledge/page.tsx', 'src/langbot/pkg/i18n/messages.py'], True),
             (['plugins/Runner/LocalAgent/README.md'], True),
             (['tools/README.md'], True),
             (['.github/workflows/cla.yml'], True),
@@ -290,6 +292,8 @@ class ChangeSelectionTests(unittest.TestCase):
         self.assertEqual(paths, [])
         self.assertIn('compatibility', missing)
         self.assertIn('workflows', missing)
+        self.assertEqual(self.run_selector(), (missing, []))
+        self.assertTrue(self.smoke)
         self.assertEqual(self.run_selector('schedule')[0], missing)
         self.assertEqual(self.run_selector('workflow_dispatch')[0], missing)
 

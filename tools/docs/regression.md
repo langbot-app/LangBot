@@ -734,7 +734,7 @@ inspect its retained ownership journal before cleanup. CI tears down its own
 service processes and owned sandboxes afterward.
 
 The workflow always creates its two checks on PRs and cancels superseded runs.
-A PR that only changes files the stack never reads (`docs/`, `dev-docs/`, root
+A focused WebUI-only PR or a PR that only changes files the stack never reads (`docs/`, `dev-docs/`, root
 Markdown, `res/`, `desktop/`, `examples/`, most of `skills/`) skips `Regression tools`
 and `Core runtime smoke`; `affects_smoke` in
 `.github/actions/classify-test-changes/classify.py` holds the list. `Core smoke (60s)`
@@ -748,6 +748,38 @@ latency, throughput and resource budgets; the one-minute smoke does not replace 
 For the optional JSON-configurable transaction mix used for local smoke,
 pressure and soak tests, see [Configurable mixload](mixload.md). It does
 not change the stock Daily job described below.
+
+### WebUI PR selection
+
+Preview a proposal from the repository root. Supply **all** changed paths, including
+both sides of renames. The first command prints the plan and the second suggests
+commands to reproduce the selected checks.
+
+```sh
+python3 -m tools.ci_web plan --paths web/src/app/home/components/entity-basic-info/EntityTitleEditButton.tsx
+python3 tools/ci_core_tests.py suggest --paths web/src/app/home/knowledge/page.tsx
+```
+
+[Frontend Tests](../../.github/workflows/frontend-tests.yml) reads the complete Git diff.
+For a WebUI-only PR, [the map](../ci_web_areas.py) combines test files for every
+affected area with home smoke and locale checks. Edits to individual browser
+or unit test files include those files. Lint, translation checks and type
+checking still cover the frontend. Inspect the job summary for the selection.
+Every selected Playwright file must have one nonempty passing JUnit suite.
+Frontend Tests owns the Scheduled Tasks and Workflow specs on WebUI-only PRs.
+Changes to their backend inputs still trigger the independent specialist suites.
+
+The same plan selects installed browser groups for changes to agents, bots,
+pipelines, knowledge, models, workflows and schedules. Each selected group keeps the
+startup check, case inventory, restart receipts and log checks. A focused PR
+without installed groups needs no Core worker. The Core smoke verdict still
+checks intentional skips.
+
+Shared UI primitives, routing, configuration, missing files, unmapped WebUI
+paths and mixed WebUI changes fall back to full frontend checks. Empty or
+unavailable diffs, manual runs and Daily keep full coverage. When adding a
+feature, list its consumers and required installed groups in the map and
+extend [selection tests](../tests/test_ci_web.py). Keep shared code unmapped.
 
 ## Daily user journeys and real-clock stability
 
@@ -825,7 +857,8 @@ Use the per-backend comparison artifacts to investigate mixed outcomes.
 ### Installed browser acceptance
 
 The [PR browser worker](../../.github/workflows/run-tests.yml) reuses the startup
-build for `browser_pr`. The [Daily browser job](../../.github/workflows/daily-journeys.yml)
+build for `browser_pr` or the groups selected [above](#webui-pr-selection).
+The [Daily browser job](../../.github/workflows/daily-journeys.yml)
 runs all groups in `daily_browser`. Each worker builds Web once.
 Each feature gets a fresh SQLite workspace, Core process, installed SDK Runtime
 and packaged QA Runner. Chromium uses the application's HTTP and WebSocket

@@ -37,8 +37,7 @@ on:
       - 'sdk/src/langbot_plugin/api/proxies/scheduled_tasks.py'
       - 'sdk/tests/api/test_scheduled_tasks.py'
       - 'tests/e2e/test_scheduled_tasks_*.py'
-      - 'web/src/app/home/schedules/**'
-      - 'web/tests/e2e/schedules.spec.ts'
+      # Frontend Tests owns WebUI-only PRs, including the mandatory browser spec.
       - '.github/workflows/scheduled-tasks-e2e-soak.yml'
 
 permissions:

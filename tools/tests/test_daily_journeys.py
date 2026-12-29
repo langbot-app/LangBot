@@ -132,7 +132,9 @@ class DailyJourneyTests(unittest.TestCase):
             self.assertTrue((ROOT / 'web/tests/daily' / (group + '.spec.ts')).is_file())
 
     def test_pr_browser_reuses_the_build_and_keeps_diagnostics_private(self):
-        steps = workflow('run-tests')['jobs']['e2e']['steps']
+        jobs = workflow('run-tests')['jobs']
+        self.assertEqual(jobs['plan']['outputs']['browser_groups'], '${{ steps.plan.outputs.browser_groups }}')
+        steps = jobs['e2e']['steps']
         selected = next(s for s in steps if s.get('id') == 'browser_pr')
         for condition in (
             "github.event_name == 'pull_request'",
@@ -140,16 +142,53 @@ class DailyJourneyTests(unittest.TestCase):
             "steps.built.outcome == 'success'",
         ):
             self.assertIn(condition, selected['if'])
-        self.assertIn('--required-suite browser_pr', selected['run'])
+        self.assertIn('tests/daily/test_browser_journeys.py --required-suite browser_pr', selected['run'])
+        self.assertIn('--groups "$PR_BROWSER_GROUPS" --nodes', selected['run'])
+        self.assertIn('pytest "${targets[@]}"', selected['run'])
         self.assertIn('tools/verify_junit.py .qa/browser/journeys.xml', selected['run'])
         checks = [s for s in steps if 'steps.browser_pr.outcome' in s.get('if', '')]
         commands = '\n'.join(s.get('run', '') for s in checks)
         self.assertIn('check_browser_journeys .qa/browser/results --pr', commands)
+        receipts = next(s for s in checks if '--junit .qa/browser/journeys.xml' in s.get('run', ''))
+        for step in (selected, receipts):
+            self.assertEqual(step['env']['PR_BROWSER_GROUPS'], '${{ needs.plan.outputs.browser_groups }}')
+            self.assertIn('${PR_BROWSER_GROUPS:?', step['run'])
         self.assertIn('tools.runners.log_scan', commands)
         self.assertIn('core/previous-*/*.log', commands)
         self.assertFalse(any(s.get('continue-on-error') for s in [selected, *checks]))
         (upload,) = [s for s in checks if 'uses' in s]
         self.assertEqual(upload['with']['path'], '.qa/browser/results/*.json')
+
+    def test_pr_browser_plan_rejects_empty_duplicate_and_unapproved_groups(self):
+        select = runpy.run_path(str(ROOT / 'scripts/gates/check_browser_journeys.py'))['pr_groups']
+        allowed = ('dispatch', 'knowledge', 'models')
+        self.assertEqual(select('"all"', allowed), allowed)
+        self.assertEqual(select('["dispatch","models"]', allowed), ['dispatch', 'models'])
+        for invalid in ('', '[]', 'null', '{}', '"dispatch"', '["console"]', '["models","models"]', '[["models"]]'):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                select(invalid, allowed)
+
+    def test_pr_browser_junit_must_match_the_selected_wrappers(self):
+        verify = runpy.run_path(str(ROOT / 'scripts/gates/check_browser_journeys.py'))['check_junit_groups']
+        selected = ['dispatch', 'models']
+        with tempfile.TemporaryDirectory() as folder:
+            report = Path(folder) / 'journeys.xml'
+            for names in ([], ['models'], ['models', 'models'], ['knowledge', 'models'], list(reversed(selected))):
+                with self.subTest(names=names):
+                    suite = ET.Element('testsuite')
+                    for name in names:
+                        ET.SubElement(
+                            suite,
+                            'testcase',
+                            classname='tests.daily.test_browser_journeys',
+                            name=f'test_browser_roundtrip[{name}]',
+                        )
+                    ET.ElementTree(suite).write(report)
+                    if sorted(names) == selected:
+                        verify(report, selected)
+                    else:
+                        with self.assertRaises(ValueError):
+                            verify(report, selected)
 
     def test_browser_log_origins_follow_the_aggregate_gate_without_exposing_messages(self):
         from tools.base.log_scan import scan

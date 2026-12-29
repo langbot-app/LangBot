@@ -24,8 +24,7 @@ on:
       - 'tests/unit_tests/platform/test_workflow_routing.py'
       - 'tests/integration/persistence/test_workflow_migration.py'
       - 'tests/e2e/test_workflow_e2e.py'
-      - 'web/src/app/home/workflows/**'
-      - 'web/tests/e2e/workflow.spec.ts'
+      # Frontend Tests owns WebUI-only PRs, including the mandatory browser spec.
       - '.github/workflows/workflow-e2e.yml'
 
 permissions:

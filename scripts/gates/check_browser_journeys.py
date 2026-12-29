@@ -5,8 +5,33 @@ from collections import Counter
 import json
 from pathlib import Path
 import signal
+from xml.etree import ElementTree as ET
 
 CATALOG = Path(__file__).resolve().parents[2] / 'tests/daily/browser_cases.json'
+
+
+def pr_groups(raw, allowed):
+    """Use the same approved names for pytest targets and receipt verification."""
+    groups = json.loads(raw)
+    if groups == 'all':
+        return allowed
+    if (
+        not isinstance(groups, list)
+        or not groups
+        or not all(isinstance(group, str) and group in allowed for group in groups)
+        or len(groups) != len(set(groups))
+    ):
+        raise ValueError('Expected a nonempty list of distinct PR browser groups')
+    return groups
+
+
+def check_junit_groups(path, required):
+    # verify_junit.py rejects unsuccessful cases. Also reject a passing
+    # report that lost, duplicated or substituted a selected pytest wrapper.
+    actual = Counter((t.get('classname'), t.get('name')) for t in ET.parse(path).iter('testcase'))
+    expected = Counter(('tests.daily.test_browser_journeys', f'test_browser_roundtrip[{name}]') for name in required)
+    if not expected or actual != expected:
+        raise ValueError('Browser JUnit cases do not match the selected groups')
 
 
 def explain_log_failures(work, report, required):
@@ -84,13 +109,24 @@ if __name__ == '__main__':
     parser.add_argument('directory', type=Path)
     parser.add_argument('--blocked-logs', type=Path)
     parser.add_argument('--pr', action='store_true', help='Require exactly the PR browser groups')
+    parser.add_argument('--groups', help='JSON selection from the PR browser plan')
+    parser.add_argument('--nodes', action='store_true', help='Print the selected pytest node IDs before execution')
+    parser.add_argument('--junit', type=Path, help='Match the pytest wrappers against the selected groups')
     args = parser.parse_args()
+    if (args.groups is not None or args.nodes) and not args.pr:
+        parser.error('--groups and --nodes require --pr')
     required = json.loads(CATALOG.read_text())
     if args.pr:
         from tests.utils.required_suites import PR_BROWSER_FEATURES
 
-        required = {name: required[name] for name in PR_BROWSER_FEATURES}
-    if args.blocked_logs:
+        groups = PR_BROWSER_FEATURES if args.groups is None else pr_groups(args.groups, PR_BROWSER_FEATURES)
+        required = {name: required[name] for name in groups}
+    if args.nodes:
+        for name in required:
+            print(f'tests/daily/test_browser_journeys.py::test_browser_roundtrip[{name}]')
+    elif args.blocked_logs:
         explain_log_failures(args.directory, json.loads(args.blocked_logs.read_text()), required)
     else:
         check(args.directory, required)
+        if args.junit:
+            check_junit_groups(args.junit, required)

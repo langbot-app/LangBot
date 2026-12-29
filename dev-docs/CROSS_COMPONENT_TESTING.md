@@ -74,7 +74,8 @@ run these in two more jobs. See `RECEIVER_INPUTS` in `tools/ci_core_tests.py`.
 New tests default to PR coverage. The gate compares the original collection
 and strict JUnit results across selected jobs and lists any deferred IDs.
 On a PR, the browser worker also runs the [installed WebUI groups](../tools/docs/regression.md#installed-browser-acceptance)
-in `browser_pr` against fresh Core processes. Full Daily runs those groups
+in `browser_pr` against fresh Core processes. A [focused WebUI PR](../tools/docs/regression.md#webui-pr-selection)
+runs only the affected groups and omits the worker when none apply. Full Daily runs those groups
 once in `daily_browser`. The startup browser worker owns the separate Daily
 public journeys and their logs.
 
