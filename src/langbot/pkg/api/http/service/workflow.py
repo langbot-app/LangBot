@@ -304,9 +304,13 @@ class WorkflowService:
                 # Workflows saved before version history get their current definition kept first.
                 await self._save_version(context, workflow_uuid)
             model = persistence_workflow.Workflow
+            # Scheduled messages pin the timestamp returned by workflow.list.
+            # Under the write lock, advance it even when SQLite's clock repeats.
+            previous = datetime.fromisoformat(stored['updated_at'])
+            updated_at = max(_utcnow(), previous + timedelta(microseconds=1))
             await self.ap.persistence_mgr.execute_async(
                 scope_statement(sqlalchemy.update(model).where(model.uuid == workflow_uuid), model, context).values(
-                    **values, config_revision=uuid.uuid4().hex
+                    **values, config_revision=uuid.uuid4().hex, updated_at=updated_at
                 )
             )
             if {'graph', 'name', 'timezone'} & set(values):

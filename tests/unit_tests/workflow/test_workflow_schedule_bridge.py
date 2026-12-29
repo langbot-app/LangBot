@@ -321,15 +321,24 @@ async def test_schedules_run_inside_a_tenant_scope_on_cloud(tmp_path):
         # Execute a persisted claim, just as a scheduler worker would after claiming a run.
         await conn.execute(
             sa.insert(ScheduledTask).values(
-                uuid='task-1', workspace_uuid='ws-1', owner_type='user', name='Schedule',
-                schedule_type='once', action_type='workflow', action_spec_json={'workflow_uuid': 'wf-1'},
+                uuid='task-1',
+                workspace_uuid='ws-1',
+                owner_type='user',
+                name='Schedule',
+                schedule_type='once',
+                action_type='workflow',
+                action_spec_json={'workflow_uuid': 'wf-1'},
             )
         )
         await conn.execute(
             sa.insert(ScheduledTaskRun).values(
-                uuid='run-1', workspace_uuid='ws-1', task_uuid='task-1',
-                occurrence_key='test:1', trigger_source='schedule',
-                scheduled_for=dt.datetime(2026, 1, 1), status='running',
+                uuid='run-1',
+                workspace_uuid='ws-1',
+                task_uuid='task-1',
+                occurrence_key='test:1',
+                trigger_source='schedule',
+                scheduled_for=dt.datetime(2026, 1, 1),
+                status='running',
             )
         )
     persistence = PersistenceManager(SimpleNamespace(), mode=PersistenceMode.CLOUD_RUNTIME)
@@ -516,3 +525,50 @@ async def test_message_schedule_only_receives_the_creating_members_resolved_grou
     executor.member_sandbox = None
     assert (await executor.execute(task)).status_reason == 'sandbox_scope_denied'
     assert service.execute_workflow.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_schedule_pinned_from_workflow_list_rejects_same_second_edits(monkeypatch):
+    import sqlalchemy as sa
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from langbot.pkg.api.http.service import workflow
+    from langbot.pkg.entity.persistence.base import Base
+    from langbot.pkg.entity.persistence.workflow import Workflow, WorkflowVersion
+    from langbot.pkg.persistence.mgr import PersistenceManager
+
+    instant = dt.datetime(2026, 6, 1, 12)
+    monkeypatch.setattr(workflow, '_utcnow', lambda: instant)
+    engine = create_async_engine('sqlite+aiosqlite:///:memory:')
+    try:
+        async with engine.begin() as conn:
+            # Hold both clocks still, even on slow CI workers.
+            raw = await conn.get_raw_connection()
+            await raw.driver_connection.create_function('current_timestamp', 0, lambda: str(instant))
+            tables = [Workflow.__table__, WorkflowVersion.__table__]
+            await conn.run_sync(lambda sync: Base.metadata.create_all(sync, tables=tables))
+        manager = PersistenceManager(SimpleNamespace())
+        manager.db = SimpleNamespace(get_engine=lambda: engine)
+        app = SimpleNamespace(persistence_mgr=manager)
+        service = app.workflow_service = WorkflowService(app)
+        service._reconcile_schedules = AsyncMock()
+        service.execute_workflow = AsyncMock(side_effect=RuntimeError('unexpected execution'))
+        graph = {'nodes': [{'id': 'start', 'type': 'start', 'name': '', 'config': {'type': 'message'}}], 'edges': []}
+        await manager.execute_async(
+            sa.insert(Workflow).values(uuid='wf', workspace_uuid='ws-1', name='Old', graph=graph)
+        )
+        for name in ('Edited', 'Old'):
+            (listed,) = await service.get_workflows('ws-1')
+            action = {
+                'type': 'workflow',
+                'workflow_uuid': 'wf',
+                'input_text': 'Draft',
+                'expected_updated_at': listed['updated_at'],
+            }
+            await service.update_workflow('ws-1', 'wf', {'name': name})
+            response = await WorkflowScheduledExecutor(app).execute(_ctx(action))
+            assert response.status_reason == 'workflow_changed'
+            service.execute_workflow.assert_not_awaited()
+            assert (await service.get_workflow('ws-1', 'wf'))['updated_at'] > listed['updated_at']
+    finally:
+        await engine.dispose()
