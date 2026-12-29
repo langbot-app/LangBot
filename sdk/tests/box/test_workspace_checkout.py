@@ -68,6 +68,20 @@ def test_exchange_rejects_dirty_workspace_and_partial_publication(
         with pytest.raises(BoxSessionConflictError, match="path is too long"):
             install(original, delta, digest)
     assert not original.with_suffix(".checkpoint-staging").exists()
+    (original / "alias").hardlink_to(original / "same")
+    with pytest.raises(BoxSessionConflictError, match="one link"):
+        install(original, delta, digest)
+    (original / "alias").unlink()
+
+    def unreadable(*args):
+        raise PermissionError("cannot read workspace")
+
+    with monkeypatch.context() as blocked:
+        blocked.setattr(codec, "read_workspace_file", unreadable)
+        with pytest.raises(BoxSessionConflictError) as error:
+            install(original, delta, digest)
+        assert isinstance(error.value.__cause__, PermissionError)
+    assert not (original / "note").exists()
     (original / "deleted").write_bytes(b"dirty")
     with pytest.raises(BoxSessionConflictError, match="unsaved"):
         install(original, delta, digest)

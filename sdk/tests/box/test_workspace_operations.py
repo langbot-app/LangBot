@@ -38,6 +38,20 @@ def test_operation_validation():
         WorkspaceOperation(action="edit", path="note", text="a", replacement="b")
 
 
+def test_validated_write_reuses_bytes_without_changing_the_wire_request():
+    fields = dict(
+        action="write", expected_revision="c" * 32, path="a", content_base64="/wA="
+    )
+    request = WorkspaceOperation.model_validate(fields)
+    assert request.content_bytes == b"\xff\x00"
+    assert request.content_bytes is request.content_bytes
+    assert request.model_dump(mode="json", exclude_none=True) == fields
+    changed = request.model_copy(update={"content_base64": "YQ=="})
+    with pytest.raises(ValueError):
+        _ = changed.content_bytes
+    assert WorkspaceOperation.model_validate(changed).content_bytes == b"a"
+
+
 def test_public_profiles_follow_the_runtime_registry(monkeypatch):
     from langbot_plugin.box import workspace_storage
 

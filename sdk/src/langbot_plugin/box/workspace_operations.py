@@ -5,7 +5,14 @@ from __future__ import annotations
 import base64
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    field_validator,
+    model_validator,
+)
 
 FILE_LIMIT = 1024 * 1024
 REVISION = r"^[0-9a-f]{32}$"
@@ -48,6 +55,15 @@ class WorkspaceOperation(BaseModel):
     )
     text: str | None = Field(default=None, min_length=1, max_length=4096)
     replacement: str | None = Field(default=None, max_length=FILE_LIMIT)
+
+    _decoded: tuple[str, bytes] | None = PrivateAttr(default=None)
+
+    @property
+    def content_bytes(self) -> bytes:
+        """Use the bytes validated at the wire boundary, never a stale copy."""
+        if self._decoded is None or self._decoded[0] != self.content_base64:
+            raise ValueError("Expected validated workspace content")
+        return self._decoded[1]
 
     @field_validator("path")
     @classmethod
@@ -93,4 +109,5 @@ class WorkspaceOperation(BaseModel):
                 raise ValueError("Invalid base64 workspace content") from exc
             if len(data) > FILE_LIMIT:
                 raise ValueError("Workspace writes cannot exceed 1 MiB")
+            self._decoded = (self.content_base64, data)
         return self

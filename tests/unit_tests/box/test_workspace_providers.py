@@ -29,7 +29,7 @@ from tests.unit_tests.box.test_workspace_checkpoints import endpoint
 
 
 @pytest.fixture
-async def docker_project(tmp_path, artifact_store, monkeypatch):
+async def docker_app(tmp_path, artifact_store, monkeypatch):
     if os.getenv('LANGBOT_TEST_WORKSPACE_CHECKPOINT') != '1':
         pytest.skip('requires the local Docker test image')
     monkeypatch.setenv(PLUGIN_FILE_STORAGE_DIR_ENV, str(tmp_path / 'packets'))
@@ -44,16 +44,22 @@ async def docker_project(tmp_path, artifact_store, monkeypatch):
         ),
     )
     ap = await artifact_store(SimpleNamespace(), context)
-    config = ap.instance_config.data['box'] = {
+    ap.instance_config.data['box'] = {
         'enabled': True,
         'backend': 'docker',
         'assistant_workspace_checkpoints': True,
         'local': {'image': 'python:3.12-alpine', 'workspace_quota_mb': 64, 'profile': 'offline'},
     }
-    ap.application_api = api = ApplicationAPI(ap, operations=operations())
+    ap.application_api = ApplicationAPI(ap, operations=operations())
 
     ap.tool_mgr = SimpleNamespace(native_tool_loader=NativeToolLoader(ap))
-    async with endpoint(tmp_path / 'rpc', context, config=config) as client:
+    return ap, context
+
+
+@pytest.fixture
+async def docker_project(tmp_path, docker_app):
+    ap, context = docker_app
+    async with endpoint(tmp_path / 'rpc', context, config=ap.instance_config.data['box']) as client:
         ap.box_service = service = BoxService(ap, client=client)
         service._available = True
         # Use the actual assistant entrypoint. Its preamble creates a guest-owned .home.
@@ -65,8 +71,50 @@ async def docker_project(tmp_path, artifact_store, monkeypatch):
                 {'command': 'test -d "$HOME" && mkdir /workspace/sub && echo hello > /workspace/sub/start'},
             )
             assert result['ok'], result
-        await api.execute('assistant.sandbox.checkpoint', context, {})
+        await ap.application_api.execute('assistant.sandbox.checkpoint', context, {})
         yield service, context
+
+
+async def test_upgrade_reopens_existing_guest_files_and_home(tmp_path, docker_app):
+    ap, context = docker_app
+    config = ap.instance_config.data['box']
+
+    async def command(script):
+        async with ap.box_service.assistant.turn():
+            result = await assistant_tools.execute_tool(ap, context, 'exec', {'command': 'cd /workspace && ' + script})
+            assert result['ok'], result
+            return result['stdout'].strip()
+
+    # The previous deployment used the image's user. Keep the same volume and database.
+    config['assistant_workspace_checkpoints'] = False
+    async with endpoint(tmp_path / 'rpc', context, config=config) as client:
+        ap.box_service = BoxService(ap, client=client)
+        ap.box_service._available = True
+        await command(
+            'printf old > note && mkdir -p "$HOME/cache" && printf keep > "$HOME/cache/entry" '
+            '&& printf original > linked && ln linked other && ln -s note pointer'
+        )
+
+    config['assistant_workspace_checkpoints'] = True
+    async with endpoint(tmp_path / 'rpc', context, config=config) as client:
+        ap.box_service = BoxService(ap, client=client)
+        ap.box_service._available = True
+        assert (
+            await command('cat note "$HOME/cache/entry" && printf next > note && touch "$HOME/cache/new"') == 'oldkeep'
+        )
+        # A multi-link file must keep its owner. Once unlinked, the next cold
+        # start can adopt the remaining file instead of trusting a stale marker.
+        assert await command('stat -c %u linked && rm other && test -L pointer && rm pointer') == '0'
+        assert await command('cat linked && printf single > linked') == 'original'
+        assistant = ap.box_service.assistant
+        head = await assistant.checkpoint(context)
+        await assistant.versions(
+            context,
+            WorkspaceOperation(
+                action='edit', expected_revision=head['revision'], path='note', text='next', replacement='edited'
+            ),
+        )
+        assert await command('test -e "$HOME/cache/new" && cat note "$HOME/cache/entry"') == 'editedkeep'
 
 
 async def test_project_api_has_one_authority_and_does_not_resume_compute(docker_project, monkeypatch):
@@ -169,7 +217,8 @@ async def test_diff_continuation_requires_the_same_head(docker_project):
         await do('diff', **tail)
 
 
-async def test_guest_write_after_verification_remains_recoverable(docker_project, monkeypatch):
+@pytest.mark.parametrize('hardlink', [False, True], ids=['changed-file', 'hard-link'])
+async def test_guest_write_after_verification_remains_recoverable(docker_project, monkeypatch, hardlink):
     service, context = docker_project
     api = service.ap.application_api
     other = AssistantSandbox(service)  # Independent Core lock, same Runtime and checkpoint database.
@@ -182,7 +231,10 @@ async def test_guest_write_after_verification_remains_recoverable(docker_project
         receipt = await transfer(*args, **kwargs)
         if kwargs.get('verify') and not changed:
             async with other.turn():
-                result = await other.call(context, 'exec', {'command': 'printf guest > /workspace/sub/start'})
+                command = 'cd /workspace/sub && printf guest > start'
+                if hardlink:
+                    command += ' && ln start copy'
+                result = await other.call(context, 'exec', {'command': command})
                 assert result['ok'], result
             changed = True
         return receipt
@@ -201,7 +253,8 @@ async def test_guest_write_after_verification_remains_recoverable(docker_project
     after = await api.execute('assistant.sandbox.versions', context, {'action': 'list'})
     assert not after['checkout'] and after['revision'] == previous['revision']
     async with service.assistant.turn():
-        result = await service.assistant.call(context, 'exec', {'command': 'cat /workspace/sub/start'})
+        command = 'rm /workspace/sub/copy && ' if hardlink else ''
+        result = await service.assistant.call(context, 'exec', {'command': command + 'cat /workspace/sub/start'})
         assert result['ok'] and result['stdout'] == 'guest'
     saved = await api.execute('assistant.sandbox.checkpoint', context, {})
     item = await api.execute(

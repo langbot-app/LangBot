@@ -398,6 +398,7 @@ class DurableWorkspaceManager:
                 path = self._durable_path(context, spec.durable_workspace)
                 await self._runtime._artifact_work(discard_stage, path, None)
                 path.with_suffix(".checkpoint-activity").unlink(missing_ok=True)
+                path.with_suffix(".docker-owner").unlink(missing_ok=True)
             return True
 
     async def _discard_timeout_retirements(

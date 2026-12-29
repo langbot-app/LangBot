@@ -6,6 +6,7 @@ import base64
 import copy
 import hashlib
 import json
+import re
 import uuid
 
 from langbot_plugin.box.errors import BoxValidationError
@@ -19,6 +20,26 @@ from .backend_policy import WORKSPACE_FILE_LIMIT
 
 _PREFIX = 'assistant_sandbox_revision_'
 _MAX_BRANCHES = 8
+
+
+def _text(data: bytes) -> str:
+    try:
+        return data.decode('utf-8')
+    except UnicodeDecodeError as exc:
+        raise BoxValidationError('Select a UTF-8 project file') from exc
+
+
+def _search(contents: str, text: str) -> dict:
+    # Match str.splitlines() boundaries without allocating every line in the file.
+    matches = []
+    start = 0
+    for number, end in enumerate(re.finditer(r'\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]|\Z', contents), 1):
+        if contents.find(text, start, end.start()) >= 0:
+            if len(matches) == 100:
+                return {'lines': matches, 'truncated': True}
+            matches.append(number)
+        start = end.end()
+    return {'lines': matches, 'truncated': False}
 
 
 def require_settled(head):
@@ -144,7 +165,7 @@ class CheckpointHistory:
         async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
             return await self._archived(uow, context.workspace_uuid, version)
 
-    async def inspect(self, context, head, *, version, path=None, offset=0):
+    async def inspect(self, context, head, *, version, path=None, offset=0, text=None):
         """Listing reads only one manifest. Opening a file fetches exactly its immutable object."""
         manifest = await self._manifest(context, head, version)
         entries = manifest['entries']
@@ -153,13 +174,19 @@ class CheckpointHistory:
             end = offset + len(page)
             return {'entries': page, 'next_offset': end if end < len(entries) else None}
         item = next((entry for entry in entries if entry['path'] == path and entry['kind'] == 'file'), None)
-        if item is None or item['size'] > WORKSPACE_FILE_LIMIT:
+        data = await self._read_file(context, manifest, item)
+        if text is not None:
+            return _search(_text(data), text)
+        return {'entry': item, 'content_base64': base64.b64encode(data).decode('ascii')}
+
+    async def _read_file(self, context, manifest, item):
+        if not item or item['size'] > WORKSPACE_FILE_LIMIT:
             raise BoxValidationError('Select an existing regular file of at most 1 MiB')
         digest = item['sha256']
         data = await self.store.get(context, manifest['blobs'][digest], max_bytes=max(1, item['size']))
         if hashlib.sha256(data).hexdigest() != digest:
             raise BoxValidationError('Stored checkpoint file has a different digest')
-        return {'entry': item, 'content_base64': base64.b64encode(data).decode('ascii')}
+        return data
 
     async def _diff(self, context, head, version, offset):
         previous = await self._manifest(context, head, version)
@@ -173,8 +200,7 @@ class CheckpointHistory:
         end = offset + len(page)
         return {'revision': head['revision'], 'entries': page, 'next_offset': end if end < len(paths) else None}
 
-    @staticmethod
-    def _write_target(head, request):
+    async def _write_target(self, context, head, request):
         """Build a prospective manifest without publishing any content."""
         if head.get('roots'):
             raise BoxValidationError('Direct writes require a complete, saved local project')
@@ -185,7 +211,16 @@ class CheckpointHistory:
         old = entries.get(path, {})
         if old and old['kind'] != 'file':
             raise BoxValidationError('Cannot replace a directory or link')
-        data = base64.b64decode(request.content_base64, validate=True)
+        if request.action == 'edit':
+            contents = _text(await self._read_file(context, head, old))
+            start = contents.find(request.text)
+            if start < 0 or start != contents.rfind(request.text):
+                raise BoxValidationError('Edit requires exactly one match')
+            data = contents.replace(request.text, request.replacement, 1).encode('utf-8')
+            if len(data) > WORKSPACE_FILE_LIMIT:
+                raise BoxValidationError('Workspace writes cannot exceed 1 MiB')
+        else:
+            data = request.content_bytes
         digest = hashlib.sha256(data).hexdigest()
         entries[path] = dict(path=path, kind='file', mode=old.get('mode', 0o600), sha256=digest, size=len(data))
         needed = {e['sha256'] for e in entries.values() if e['kind'] == 'file'}
@@ -202,7 +237,7 @@ class CheckpointHistory:
         index = _index(head)
         if request.action == 'list':
             pending = head.get('checkout')
-            actions = ['list', 'files', 'read', 'diff']
+            actions = ['list', 'files', 'read', 'search', 'diff']
             if not pending:
                 actions.extend(('fork', 'drop', 'retain'))
             info, local = {}, False
@@ -216,11 +251,11 @@ class CheckpointHistory:
                     if local:
                         actions.extend(('switch', 'rollback'))
                 if local and 'max_entries' in info and not head.get('roots') and (not pending or 'write' in pending):
-                    actions.append('write')
+                    actions.extend(('write', 'edit'))
             if pending:
                 actions.append('cancel')
             return {
-                'actions': actions,
+                'actions': sorted(actions),
                 'revision': head['revision'],
                 **index,
                 'checkout': head.get('checkout'),
@@ -232,9 +267,9 @@ class CheckpointHistory:
             if request.expected_revision is not None and head['revision'] != request.expected_revision:
                 raise BoxValidationError('Checkpoint changed. Refresh the diff from the first page')
             return await self._diff(context, head, request.version, request.offset or 0)
-        if request.action in ('files', 'read'):
+        if request.action in ('files', 'read', 'search'):
             return await self.inspect(
-                context, head, version=request.version, path=request.path, offset=request.offset or 0
+                context, head, version=request.version, path=request.path, offset=request.offset or 0, text=request.text
             )
         if head['revision'] != request.expected_revision:
             raise BoxValidationError('Checkpoint changed. Refresh the version list')
@@ -251,7 +286,7 @@ class CheckpointHistory:
             if name in ('main', index['active']) or name not in index['branches']:
                 raise BoxValidationError('Select an inactive branch other than main')
             del index['branches'][name]
-        elif action in ('switch', 'rollback', 'load', 'write'):
+        elif action in ('switch', 'rollback', 'load', 'write', 'edit'):
             if action == 'switch':
                 if name not in index['branches']:
                     raise BoxValidationError('Unknown checkpoint branch')
@@ -276,6 +311,8 @@ class CheckpointHistory:
 
     async def _checkout(self, context, spec, transfer, raw, head, index, request):
         if spec.managed_assistant:
+            if request.action == 'edit':
+                raise BoxValidationError('Editing is unavailable for this workspace')
             raise BoxValidationError('Managed OpenSandbox does not support in-place checkout or partial loading')
         if head.get('pending_files'):
             raise BoxValidationError('Save or explicitly restore unsaved workspace changes before checkout')
@@ -288,10 +325,13 @@ class CheckpointHistory:
                 raise BoxValidationError('Restore the current checkpoint before switching versions')
             # Explicit handoff. The regular install path refuses a different existing tree.
             require_settled(head)
-        if request.action == 'write':
+        writing = request.action in ('write', 'edit')
+        if writing:
             if 'max_entries' not in info:
                 raise BoxValidationError('Upgrade the Box Runtime to edit workspace files')
-            target, manifest, delta = self._write_target(head, request)
+            if head.get('checkout') and 'write' not in head['checkout']:
+                raise BoxValidationError('Another file checkout is pending')
+            target, manifest, delta = await self._write_target(context, head, request)
             index = self.advance(head, uuid.uuid4().hex)
         else:
             target = {'branch': index['active'], 'version': _tip(index)}
@@ -321,6 +361,6 @@ class CheckpointHistory:
             target=target,
             delta=delta,
         )
-        if request.action != 'write':
+        if not writing:
             result['roots'] = changed.get('roots', [])
         return {**result, **index}

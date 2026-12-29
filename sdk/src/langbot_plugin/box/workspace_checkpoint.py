@@ -451,8 +451,19 @@ def hydrate(
     sizes = {e["sha256"]: e["size"] for e in entries if e["kind"] == "file"}
     reusable = {}
     if replace_digest is not None:
-        # The Runtime owner lock excludes acquisition through the final swap.
-        current, _, _ = _scan(root, None, limit, max_entries, quota, replacing=True)
+        # Under the owner lock, a failed source scan proves this attempt
+        # has not swapped the tree. Keep the exchange outside this handler.
+        try:
+            current, _, _ = _scan(root, None, limit, max_entries, quota, replacing=True)
+        except (ValueError, OSError) as exc:
+            reason = (
+                str(exc)
+                if isinstance(exc, ValueError)
+                else exc.strerror or type(exc).__name__
+            )
+            raise BoxSessionConflictError(
+                f"Cannot verify the current workspace before checkout ({reason})"
+            ) from exc
         current_digest = manifest_digest(current)
         if current_digest == manifest_digest(entries):
             # The last response or the database commit may have been lost.

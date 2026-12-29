@@ -433,6 +433,23 @@ def test_writer_identity_publication_can_retry_after_interruption(tmp_path, monk
     assert len(writer) == 32 and codec.read_writer(stamp) == writer
 
 
+def test_search_stops_at_first_unreported_match():
+    from langbot.pkg.box.checkpoint_history import _search
+
+    class Counted(str):
+        calls = 0
+
+        def find(self, *args):
+            self.calls += 1
+            return super().find(*args)
+
+    lines = list(range(1, 101))
+    assert _search('hit\r\n' * 100, 'hit') == {'lines': lines, 'truncated': False}
+    source = Counted('hit\u2028' * 1000)
+    assert _search(source, 'hit') == {'lines': lines, 'truncated': True}
+    assert source.calls == 101
+
+
 @pytest.mark.asyncio
 async def test_reduced_checkout_limits_leave_current_project_available(tmp_path, artifact_store):
     from langbot_plugin.box import workspace_checkpoint as codec

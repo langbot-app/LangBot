@@ -229,7 +229,9 @@ A signed-in account with `workspace.update` can send `{"action":"list"}` to `POS
 
 Each path component is limited to 255 UTF-8 bytes. For version management, use matching Core, SDK and Runtime versions. An older SDK can start Core, but version management requires an upgrade.
 
-On Linux with local assistant checkpoints, a non-root Runtime uses its UID and GID for the Docker assistant so it can replace the sleeping tree. Docker installations with user namespace mapping retain their existing identity. If an older tree has non-empty directories owned by another user, save it and restore the verified checkpoint on a fresh Runtime before editing.
+With local assistant checkpoints on Linux, the Docker assistant runs with the non-root Runtime's UID and GID. Rootless Docker and user namespace mappings keep their existing identity.
+
+When reopening a legacy project, the Runtime can transfer root-owned directories and single-link regular files to that user in place. The temporary offline container uses the configured local image by ID. Preload the image with Python 3 and no declared volumes. The transfer preserves file modes and skips symlinks, hard links and other owners. Remove extra hard links before saving. If other ownership or permission issues remain, verify a checkpoint and restore it on a fresh Runtime.
 
 ## Workspace sandbox settings
 

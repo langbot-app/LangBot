@@ -146,6 +146,7 @@ class LocalWorkspace(DurableWorkspace):
     retain_start_handle = True
 
     def prepare_bind(self, spec: BoxSpec, identity: tuple[int, int]) -> None:
+        self.bind_identity = identity
         spec._local_workspace = self
 
     @classmethod
@@ -159,6 +160,7 @@ class LocalWorkspace(DurableWorkspace):
         self.path = path
         self.checkpoints = checkpoints
         self._start_identity: tuple[int, int] | None = None
+        self.bind_identity: tuple[int, int] | None = None
 
     @classmethod
     def for_owner(
@@ -188,6 +190,25 @@ class LocalWorkspace(DurableWorkspace):
                 "recorded container has stopped before removing its .docker-start record"
             )
         return path
+
+    def needs_docker_migration(self, target: tuple[int, int] | None) -> bool:
+        from .file_io import legacy_workspace_files
+
+        # A restore can replace the root. Cache only a clean scan, so a skipped
+        # hard link is reconsidered once the guest has removed its other name.
+        marker = self.path.with_suffix(".docker-owner")
+        if target is None:
+            marker.unlink(missing_ok=True)
+            return False
+        assert self.bind_identity is not None
+        value = repr((self.bind_identity, target))
+        if marker.is_file() and marker.read_text() == value:
+            return False
+        if legacy_workspace_files(str(self.path), *self.bind_identity):
+            marker.unlink(missing_ok=True)
+            return True
+        marker.write_text(value)
+        return False
 
     def begin_docker_start(self, container: str) -> None:
         """Keep an owner-scoped record outside the bind mount until startup is resolved."""

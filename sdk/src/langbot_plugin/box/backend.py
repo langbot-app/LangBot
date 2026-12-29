@@ -473,6 +473,7 @@ class CLISandboxBackend(BaseSandboxBackend):
         self.name = backend_name
         self.cpu_limit_enabled = True
         self._artifact_roots: dict[str, str] = {}
+        self._remaps_users: bool | None = None
         self._availability_task: asyncio.Task[bool] | None = None
         self._availability_waiters: dict[asyncio.Task[bool], int] = {}
 
@@ -542,6 +543,30 @@ class CLISandboxBackend(BaseSandboxBackend):
             return StartProbeResult.UNKNOWN
         return StartProbeResult.UNKNOWN
 
+    async def _docker_remaps_users(self) -> bool:
+        # Only cache a successful probe for this daemon configuration.
+        if self._remaps_users is None:
+            security = await self._run_command(
+                [self.command, "info", "--format", "{{json .SecurityOptions}}"],
+                timeout_sec=5,
+                check=True,
+            )
+            if security.timed_out:
+                raise BoxError("Docker workspace identity probe timed out")
+            try:
+                options = json.loads(security.stdout)
+            except ValueError as exc:
+                raise BoxError("Invalid Docker security options") from exc
+            if not isinstance(options, list) or not all(
+                isinstance(x, str) for x in options
+            ):
+                raise BoxError("Invalid Docker security options")
+            self._remaps_users = any(
+                option.startswith(("name=rootless", "name=userns"))
+                for option in options
+            )
+        return self._remaps_users
+
     async def start_session(self, spec: BoxSpec) -> BoxSessionInfo:
         container_name = self._build_container_name(spec.session_id)
         spec._start_container_name = container_name
@@ -580,6 +605,7 @@ class CLISandboxBackend(BaseSandboxBackend):
         args.extend(self._build_resource_limit_args(spec))
 
         local = spec._local_workspace
+        target_user = None
         if (
             self.name == "docker"
             and sys.platform.startswith("linux")
@@ -587,29 +613,10 @@ class CLISandboxBackend(BaseSandboxBackend):
             and local is not None
             and local.checkpoints
             and os.geteuid() != 0
+            and not await self._docker_remaps_users()
         ):
-            # A stopped project must be writable and removable by the Runtime.
-            # Rootless Docker already maps container root to the daemon owner.
-            security = await self._run_command(
-                [self.command, "info", "--format", "{{json .SecurityOptions}}"],
-                timeout_sec=5,
-                check=True,
-            )
-            if security.timed_out:
-                raise BoxError("Docker workspace identity probe timed out")
-            try:
-                options = json.loads(security.stdout)
-            except ValueError as exc:
-                raise BoxError("Invalid Docker security options") from exc
-            if not isinstance(options, list) or not all(
-                isinstance(x, str) for x in options
-            ):
-                raise BoxError("Invalid Docker security options")
-            if not any(
-                option.startswith(("name=rootless", "name=userns"))
-                for option in options
-            ):
-                args.extend(["--user", f"{os.geteuid()}:{os.getegid()}"])
+            target_user = os.geteuid(), os.getegid()
+            args.extend(["--user", f"{target_user[0]}:{target_user[1]}"])
 
         if spec.read_only_rootfs:
             args.append("--read-only")
@@ -660,6 +667,25 @@ class CLISandboxBackend(BaseSandboxBackend):
             f"read_only_rootfs={spec.read_only_rootfs} workspace_quota_mb={spec.workspace_quota_mb}"
         )
 
+        session = BoxSessionInfo(
+            session_id=spec.session_id,
+            backend_name=self.name,
+            backend_session_id=container_name,
+            image=spec.image,
+            network=spec.network,
+            host_path=spec.host_path,
+            host_path_mode=spec.host_path_mode,
+            mount_path=spec.mount_path,
+            persistent=spec.persistent,
+            cpus=spec.cpus,
+            memory_mb=spec.memory_mb,
+            pids_limit=spec.pids_limit,
+            read_only_rootfs=spec.read_only_rootfs,
+            workspace_quota_mb=spec.workspace_quota_mb,
+            created_at=now,
+            last_used_at=now,
+        )
+
         start_task = None
         rejected = False
         try:
@@ -668,6 +694,28 @@ class CLISandboxBackend(BaseSandboxBackend):
                 await bounded_executor.run_blocking_atomic(
                     local.begin_docker_start, container_name
                 )
+                if (
+                    spec.durable_workspace == "assistant"
+                    and await bounded_executor.run_blocking_atomic(
+                        local.needs_docker_migration, target_user
+                    )
+                ):
+                    # Reuse the fenced startup name. Do not launch a guest until the
+                    # isolated helper has been confirmed stopped.
+                    assert local.bind_identity is not None and target_user is not None
+                    try:
+                        await await_shielded_deferred_cancel(
+                            self._workspace_helper(
+                                session,
+                                (str(local.path), *local.bind_identity),
+                                spec.image,
+                                target_user,
+                            )
+                        )
+                    finally:
+                        spec._workspace_start_pending = (
+                            session._workspace_cleanup_container is not None
+                        )
             spec._workspace_start_pending = True
             start_task = asyncio.create_task(
                 self._run_command(args, timeout_sec=30, check=False)
@@ -739,24 +787,7 @@ class CLISandboxBackend(BaseSandboxBackend):
             shutil.rmtree(artifact_root)
             raise
 
-        return BoxSessionInfo(
-            session_id=spec.session_id,
-            backend_name=self.name,
-            backend_session_id=container_name,
-            image=spec.image,
-            network=spec.network,
-            host_path=spec.host_path,
-            host_path_mode=spec.host_path_mode,
-            mount_path=spec.mount_path,
-            persistent=spec.persistent,
-            cpus=spec.cpus,
-            memory_mb=spec.memory_mb,
-            pids_limit=spec.pids_limit,
-            read_only_rootfs=spec.read_only_rootfs,
-            workspace_quota_mb=spec.workspace_quota_mb,
-            created_at=now,
-            last_used_at=now,
-        )
+        return session
 
     async def _prepare_artifacts(self, session_id: str, spec: BoxSpec) -> None:
         for mount in spec.extra_mounts:
@@ -1052,11 +1083,33 @@ class CLISandboxBackend(BaseSandboxBackend):
         image_id = session._runtime_image_id
         if self.name != "docker" or image_id is None:
             raise BoxError("Cannot safely clean this backend's foreign-owned workspace")
-        image_result = await self._run_command(
-            [self.command, "image", "inspect", image_id], timeout_sec=5, check=True
+        await self._workspace_helper(session, owner, image_id)
+        await bounded_executor.run_blocking_cleanup(
+            file_io.remove_owned_workspace, owner, empty_only=True
         )
+
+    async def _workspace_helper(
+        self,
+        session: BoxSessionInfo,
+        owner: tuple[str, int, int],
+        image_ref: str,
+        target_user: tuple[int, int] | None = None,
+    ) -> None:
+        from . import file_io
+
+        image_result = await self._run_command(
+            [self.command, "image", "inspect", image_ref], timeout_sec=5, check=True
+        )
+        if image_result.timed_out:
+            raise BoxError("Workspace image inspection timed out")
         image = json.loads(image_result.stdout)[0]
-        if image.get("Id") != image_id or image.get("Config", {}).get("Volumes"):
+        image_id = image.get("Id")
+        if (
+            not isinstance(image_id, str)
+            or not re.fullmatch(r"sha256:[0-9a-f]{64}", image_id)
+            or (target_user is None and image_id != image_ref)
+            or image.get("Config", {}).get("Volumes")
+        ):
             raise BoxError(
                 "Workspace cleanup requires an immutable image without declared volumes"
             )
@@ -1074,9 +1127,12 @@ class CLISandboxBackend(BaseSandboxBackend):
             "signal.signal(signal.SIGALRM, cleanup_timeout)\n"
             "signal.alarm(20)\n"
         )
-        script += (
-            f"clear_workspace_directory('/workspace', {owner[1]!r}, {owner[2]!r})\n"
-        )
+        if target_user is not None:
+            script += f"legacy_workspace_files('/workspace', {owner[1]!r}, {owner[2]!r}, {target_user!r})\n"
+        else:
+            script += (
+                f"clear_workspace_directory('/workspace', {owner[1]!r}, {owner[2]!r})\n"
+            )
         mount = io.StringIO()
         csv.writer(mount).writerow(
             [
@@ -1086,7 +1142,11 @@ class CLISandboxBackend(BaseSandboxBackend):
                 "bind-recursive=disabled",
             ]
         )
-        name = "langbot-workspace-cleanup-" + uuid.uuid4().hex
+        name = (
+            session.backend_session_id
+            if target_user
+            else "langbot-workspace-cleanup-" + uuid.uuid4().hex
+        )
         args = [
             self.command,
             "create",
@@ -1107,7 +1167,7 @@ class CLISandboxBackend(BaseSandboxBackend):
             "--cap-add",
             "DAC_OVERRIDE",
             "--cap-add",
-            "FOWNER",
+            "CHOWN" if target_user else "FOWNER",
             "--security-opt",
             "no-new-privileges",
             "--memory",
@@ -1136,10 +1196,14 @@ class CLISandboxBackend(BaseSandboxBackend):
         args.extend([image_id, "-I", "-S", "-c", script])
         session._workspace_cleanup_container = name
         try:
-            await self._run_command(args, timeout_sec=10, check=True)
+            created = await self._run_command(args, timeout_sec=10, check=True)
+            if created.timed_out:
+                raise BoxError("Workspace helper creation timed out")
             prepared = await self._run_command(
                 [self.command, "inspect", name], timeout_sec=5, check=True
             )
+            if prepared.timed_out:
+                raise BoxError("Workspace mount inspection timed out")
             container = json.loads(prepared.stdout)[0]
             mounts = container.get("Mounts", [])
             if (
@@ -1158,9 +1222,6 @@ class CLISandboxBackend(BaseSandboxBackend):
                 raise BoxError("Workspace cleanup helper failed or timed out")
         finally:
             await self._retire_workspace_cleanup(session)
-        await bounded_executor.run_blocking_cleanup(
-            file_io.remove_owned_workspace, owner, empty_only=True
-        )
 
     async def _run_file_transfer(
         self,
@@ -1567,6 +1628,7 @@ class DockerBackend(CLISandboxBackend):
         )
 
     def configure(self, config: dict) -> None:
+        self._remaps_users = None
         raw_value = config.get("cpu_limit_enabled", True)
         if isinstance(raw_value, bool):
             enabled = raw_value

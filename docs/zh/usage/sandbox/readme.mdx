@@ -229,7 +229,9 @@ LANGBOT_BOX_JUICEFS_BIN=/usr/local/bin/juicefs
 
 路径中每段名称最多 255 个 UTF-8 字节。版本管理需配套的 Core、SDK 和 Runtime。旧 SDK 仍可启动 Core，使用版本管理前须升级。
 
-在 Linux 上启用本地助手检查点后，非 root Runtime 会让 Docker 助手使用与它相同的 UID 和 GID，便于在休眠后替换目录。启用用户命名空间映射的 Docker 保留原身份。若旧项目中有其他用户持有的非空目录，请先保存并核对快照，再恢复到空白 Runtime 后编辑。
+在 Linux 上启用本地助手检查点后，Docker 助手使用非 root Runtime 的 UID 和 GID。Rootless Docker 和启用用户命名空间映射的 Docker 保留原身份。
+
+重新打开旧项目时，Runtime 可以原地接管 root 持有的目录和单链接普通文件。临时离线容器按镜像 ID 启动，请提前在本机准备好配置的镜像，镜像需包含 Python 3 且未声明数据卷。迁移保留文件权限，跳过符号链接、硬链接和其他用户的文件。保存前请移除多余的硬链接。若仍有归属或权限问题，请核对检查点并在空白 Runtime 上恢复。
 
 ## 工作区沙箱配置
 
