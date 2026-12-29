@@ -4325,6 +4325,7 @@ const esES = {
       selectKnowledgeBases: 'Seleccionar bases de conocimiento',
     },
     debugDialog: {
+      toolFailedInTurn: 'Una llamada a una herramienta falló en este turno.',
       title: 'Chat de depuración',
       selectPipeline: 'Seleccionar Chat',
       sessionType: 'Tipo de sesión',

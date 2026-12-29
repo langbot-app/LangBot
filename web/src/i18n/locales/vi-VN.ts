@@ -4239,6 +4239,7 @@ const viVN = {
       selectKnowledgeBases: 'Chọn kho tri thức',
     },
     debugDialog: {
+      toolFailedInTurn: 'Có lệnh gọi công cụ thất bại trong lượt này.',
       title: 'Chat gỡ lỗi',
       selectPipeline: 'Chọn Chat',
       sessionType: 'Loại phiên',

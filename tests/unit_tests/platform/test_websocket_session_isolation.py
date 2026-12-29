@@ -354,6 +354,95 @@ async def test_stable_session_launcher_resolves_to_active_connection(monkeypatch
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('stream', [False, True])
+@pytest.mark.parametrize(
+    'principal,session_id,outcome,expected',
+    [
+        (True, 'debug-tab-a', {'error': 'private Docker workspace startup timed out'}, True),
+        (True, 'debug-tab-a', {'result': {'ok': False}}, False),
+        (True, 'debug-tab-a', {'result': {'error': 'arbitrary output'}}, False),
+        (True, 'debug-tab-a', {'result': {'value': 'success mentions error'}}, False),
+        (False, 'embedded-tab', {'error': 'private error'}, False),
+        (True, None, {'error': 'legacy shared session'}, False),
+    ],
+)
+async def test_tool_outcome_on_dashboard_answer(monkeypatch, stream, principal, session_id, outcome, expected):
+    from types import SimpleNamespace
+    from langbot.pkg.agent.runner.query_entry_adapter import QueryEntryAdapter
+    from langbot.pkg.api.context import PrincipalContext, PrincipalType
+
+    manager = WebSocketConnectionManager()
+    connection = await manager.add_connection(
+        websocket=Mock(),
+        scope=SCOPE_A,
+        pipeline_uuid='pipeline-1',
+        session_type='person',
+        session_id=session_id,
+        trigger_principal=PrincipalContext(PrincipalType.ACCOUNT, account_uuid='a') if principal else None,
+    )
+    other = await manager.add_connection(
+        websocket=Mock(),
+        scope=SCOPE_A,
+        pipeline_uuid='pipeline-1',
+        session_type='person',
+        session_id='debug-tab-b',
+    )
+    monkeypatch.setattr('langbot.pkg.platform.adapters.websocket.adapter.ws_connection_manager', manager)
+    monkeypatch.setattr(websocket_adapter_module, 'ws_connection_manager', manager)
+    adapter = WebSocketAdapter.model_construct(ap=Mock(), logger=_adapter_logger())
+    adapter.websocket_person_session = WebSocketSession(id='person')
+    adapter.websocket_group_session = WebSocketSession(id='group')
+    received = []
+
+    async def listener(event, _turn):
+        received.append(event)
+
+    adapter.listeners = {platform_events.FriendMessage: listener}
+    await adapter.handle_websocket_message(
+        connection,
+        {'message': [{'type': 'Plain', 'text': 'calculate 123+456'}], 'stream': stream},
+    )
+    await asyncio.sleep(0)
+    [event] = received
+    query = SimpleNamespace(message_event=event, variables={})
+    observer = QueryEntryAdapter.build_adapter_context(query, None).get('_result_observer')
+    if stream:
+        # Events before and after a failed invocation must update the same history entry.
+        chunk = SimpleNamespace(resp_message_id='turn-1', tool_calls=None)
+        await adapter.reply_message_chunk(
+            event, chunk, platform_message.MessageChain([platform_message.Plain(text='thinking')]), is_final=False
+        )
+    if observer:
+        await observer({'type': 'tool.call.started', 'data': {'tool_name': 'exec'}})
+        await observer({'type': 'tool.call.completed', 'data': {'tool_name': 'exec', **outcome}})
+        # A later successful call doesn't erase a failure earlier in the turn.
+        await observer({'type': 'tool.call.completed', 'data': {'result': {'ok': True}}})
+    if not principal or not session_id:
+        assert observer is None
+    reply = platform_message.MessageChain([platform_message.Plain(text='579')])
+    if stream:
+        await adapter.reply_message_chunk(event, chunk, reply, is_final=False)
+        await adapter.reply_message_chunk(event, chunk, reply, is_final=True)
+    else:
+        await adapter.reply_message(event, reply)
+    outputs = []
+    while not connection.send_queue.empty():
+        frame = connection.send_queue.get_nowait()
+        if frame['type'] == 'response':
+            outputs.append(frame['data'])
+    if stream:
+        early = outputs.pop(0)
+        assert 'tool_failed' not in early
+        assert (early['id'], early['timestamp']) == (outputs[-1]['id'], outputs[-1]['timestamp'])
+    assert len(outputs) == (2 if stream else 1)
+    assert all(('tool_failed' in message) == expected for message in outputs)
+    history = adapter.get_websocket_messages('pipeline-1', 'person', session_id)
+    assert len(history) == 2 and history[-1] == outputs[-1]
+    assert history[-1]['content'] == '579' and history[-1]['is_final']
+    assert 'private' not in str(history) and other.send_queue.empty()
+
+
+@pytest.mark.asyncio
 async def test_dashboard_reply_survives_connection_replacement(monkeypatch):
     manager = WebSocketConnectionManager()
     original = await manager.add_connection(

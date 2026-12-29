@@ -4274,6 +4274,7 @@ const jaJP = {
       selectKnowledgeBases: 'ナレッジベースを選択',
     },
     debugDialog: {
+      toolFailedInTurn: 'この応答中にツールの呼び出しが失敗しました。',
       title: 'デバッグチャット',
       selectPipeline: 'チャットを選択',
       sessionType: 'セッションタイプ',

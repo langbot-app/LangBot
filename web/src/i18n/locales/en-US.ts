@@ -4256,6 +4256,7 @@ const enUS = {
       selectKnowledgeBases: 'Select knowledge bases',
     },
     debugDialog: {
+      toolFailedInTurn: 'A tool call failed during this turn.',
       title: 'Debug chat',
       selectPipeline: 'Select Chat',
       sessionType: 'Session Type',

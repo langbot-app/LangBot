@@ -8,6 +8,7 @@ import uuid
 from langbot_plugin.api.entities.builtin.platform import entities, events, message
 from ....core import entities as core_entities
 from ....core.task_boundary import create_detached_task
+from .debug_reply import DebugFailedReply, DebugToolOutcome
 from .media import DashboardDocuments, inline_upload
 from ...sources.websocket_adapter import (
     WebSocketAdapter as WebSocketTransport,
@@ -71,6 +72,10 @@ class WebSocketAdapter(WebSocketTransport):
             )
             event = events.GroupMessage(sender=sender, message_chain=message_chain, time=datetime.now().timestamp())
 
+        # Embedded widgets lack a dashboard principal; legacy sockets without a
+        # tab-scoped dialog do not get diagnostic metadata either.
+        if connection.trigger_principal is not None and connection.session_id:
+            object.__setattr__(event, '_runner_result_observer', DebugToolOutcome())
         object.__setattr__(
             event,
             '_websocket_reply_context',
@@ -191,6 +196,55 @@ class WebSocketAdapter(WebSocketTransport):
             if item.role == 'assistant' and str(item.id) == str(message_id):
                 return item
         return None
+
+    async def reply_message(self, message_source, message, quote_origin=False, *, error=None):
+        if not DebugToolOutcome.failed_for(message_source):
+            return await super().reply_message(message_source, message, quote_origin, error=error)
+        return await self._publish_failed_tool_reply(message_source, message, error=error)
+
+    async def reply_message_chunk(self, message_source, bot_message, message, quote_origin=False, is_final=False):
+        if not DebugToolOutcome.failed_for(message_source):
+            return await super().reply_message_chunk(message_source, bot_message, message, quote_origin, is_final)
+        return await self._publish_failed_tool_reply(
+            message_source,
+            message,
+            response_id=str(getattr(bot_message, 'resp_message_id', '') or ''),
+            final=is_final and bot_message.tool_calls is None,
+        )
+
+    async def _publish_failed_tool_reply(self, source, chain, *, response_id='', final=True, error=None):
+        pipeline, dialog = await self._get_message_context(source)
+        kind = 'group' if isinstance(source, events.GroupMessage) else 'person'
+        session = self.websocket_group_session if kind == 'group' else self.websocket_person_session
+        key = self._conversation_key(pipeline, dialog)
+        # Reuse the existing turn entry even when the first chunks arrived before the failed call.
+        history = session.get_message_list(key)
+        index = session.get_stream_message_indexes(key).get(response_id) if response_id else None
+        previous = history[index] if index is not None and 0 <= index < len(history) else None
+        item = DebugFailedReply(
+            id=previous.id if previous is not None else session.next_message_id(key),
+            timestamp=previous.timestamp if previous is not None else datetime.now().isoformat(),
+            role='assistant',
+            content=str(chain),
+            message_chain=[part.__dict__ for part in chain],
+            is_final=final,
+            error=error,
+        )
+        if previous is not None:
+            history[index] = item
+        else:
+            session.append_message(key, item)
+            if response_id:
+                session.get_stream_message_indexes(key)[response_id] = len(session.message_lists[key]) - 1
+        data = item.model_dump()
+        await ws_connection_manager.broadcast_to_pipeline(
+            pipeline,
+            {'type': 'response', 'session_type': kind, 'data': data},
+            scope=self._scope(),
+            session_type=kind,
+            session_id=dialog,
+        )
+        return data
 
     async def reply_progress(self, message_source, message, quote_origin=False):
         pipeline_uuid, session_id = await self._get_message_context(message_source)

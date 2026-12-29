@@ -4166,6 +4166,7 @@ const thTH = {
       selectKnowledgeBases: 'เลือกคลังความรู้',
     },
     debugDialog: {
+      toolFailedInTurn: 'การเรียกใช้เครื่องมือในรอบนี้ล้มเหลว',
       title: 'แชทดีบัก',
       selectPipeline: 'เลือกแชท',
       sessionType: 'ประเภทเซสชัน',
