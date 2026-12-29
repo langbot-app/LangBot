@@ -164,6 +164,7 @@ REQUIRED_CONTRACTS = {
         'semantic_skill_history',
         'semantic_skill_preview',
         'semantic_skill_selection',
+        'semantic_steering_recovery',
         'semantic_stream_equivalence',
         'semantic_stream_history',
         'semantic_stream_truncation',

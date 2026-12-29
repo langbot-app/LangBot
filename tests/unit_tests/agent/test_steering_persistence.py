@@ -7,6 +7,7 @@ import pytest
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from langbot.pkg.agent.runner.event_log_store import EventLogStore
+from langbot.pkg.agent.runner.host_models import AgentEventEnvelope
 from langbot.pkg.agent.runner.orchestrator import AgentRunOrchestrator
 from langbot.pkg.agent.runner.run_ledger_store import RunLedgerStore
 from langbot.pkg.agent.runner.session_registry import get_session_registry
@@ -269,6 +270,80 @@ async def test_platform_followups_survive_shutdown_in_order_without_overwriting_
     assert [item['input']['text'] for item in recovered] == ['A', 'B']
     assert all(item['conversation']['workspace_id'] == TEST_CONTEXT.workspace_uuid for item in recovered)
     assert await recover('competing-run', binding) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('member_mode', [True, False])
+async def test_group_followup_recovery_matches_the_original_session_before_reserving(ingress, member_mode):
+    host = ingress.orchestrator
+    binding = ingress.binding.model_copy(update={'processor_type': 'agent'})
+    group = 'sales_team'
+    shared = f'group_{group}'
+    member = f'groupmember_{len(group)}_{group}_alice'
+
+    def event(session, event_id):
+        return AgentEventEnvelope(
+            event_id=event_id,
+            event_type='message.received',
+            source='host_adapter',
+            bot_id=ingress.event.bot_id,
+            workspace_id=TEST_CONTEXT.workspace_uuid,
+            conversation_id=session,
+            legacy_identity={'session_id': session},
+            actor={'actor_type': 'user', 'actor_id': 'alice'},
+            input={'text': event_id},
+            delivery={'surface': 'platform', 'reply_target': {'target_type': 'group', 'target_id': group}},
+        )
+
+    # Both modes use the same monitoring ledger. Mode changes must not transfer outstanding inputs.
+    for session in (member, shared):
+        source = event(session, f'question-{session}')
+        assert source.ledger_conversation_id == shared
+        await ingress.ledger.create_run(
+            run_id=session,
+            event_id=f'start-{session}',
+            runner_id=binding.runner_id,
+            binding_id=binding.binding_id,
+            workspace_id=source.workspace_id,
+            bot_id=source.bot_id,
+            conversation_id=source.ledger_conversation_id,
+            authorization={'conversation_id': session},
+            status='failed',
+        )
+        await host.journal.write_event_log(
+            source, session, binding.runner_id, metadata={'steering': {'status': 'queued', 'scope': 'conversation'}}
+        )
+
+    async def recover(current, run_id):
+        return await host._load_recoverable_steering(
+            event=current, descriptor=ingress.descriptor, run_id=run_id, binding=binding
+        )
+
+    missing_actor = event(member if member_mode else shared, 'missing')
+    missing_actor.actor = None
+    assert await recover(missing_actor, 'unattributed') == []
+
+    # Rows stored directly under the member conversation must stay in the same queue.
+    await ingress.store.append_event(
+        event_id='direct',
+        event_type='message.received',
+        source='host_adapter',
+        workspace_id=TEST_CONTEXT.workspace_uuid,
+        bot_id=ingress.event.bot_id,
+        conversation_id=member,
+        actor_id='alice',
+        actor_type='user',
+        input_json={'text': 'direct'},
+        runner_id=binding.runner_id,
+        run_id=member,
+        metadata={'steering': {'status': 'queued'}},
+    )
+    for session in (member, shared) if member_mode else (shared, member):
+        items = await recover(event(session, 'next'), f'new-{session}')
+        expected = [(f'question-{session}', session)]
+        if session == member:
+            expected.append(('direct', member))
+        assert [(item['input']['text'], item['conversation']['conversation_id']) for item in items] == expected
 
 
 @pytest.mark.asyncio
