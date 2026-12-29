@@ -112,6 +112,13 @@ def test_split_hard_cut_keeps_emoji_sequences_and_combining_marks():
     assert all(len(chunk) <= 2000 for chunk in chunks)
 
 
+def test_hard_cut_keeps_zero_combining_class_marks_with_their_base():
+    head = 'a' * 1999
+    for cluster in ('\u0915\u093f', '\u0e01\u0e31', 'x\u20dd'):
+        tail = cluster + '!'
+        assert split_discord_text(head + tail) == [head, tail]
+
+
 def test_split_keeps_flag_when_hard_cut_would_split_it():
     flag = '\U0001f1e8\U0001f1f3'
     head = 'a' * 1999
