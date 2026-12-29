@@ -302,6 +302,17 @@ def verify_tree(root, entries, limit, quota, max_entries, *, replacing=False):
         discard_stage(root, None)
 
 
+def _open_directory(path: Path, info):
+    if stat.S_IMODE(info.st_mode) & 0o700 == 0o700:
+        return
+    try:
+        path.chmod(0o700)
+    except PermissionError:
+        # Root in a container with DAC_OVERRIDE but no FOWNER may not chmod a
+        # sandbox-owned directory, yet can still delete it. rmtree decides.
+        pass
+
+
 def remove_private_tree(tree: Path):
     """Delete an exclusively held, stopped tree, including read-only directories."""
     try:
@@ -311,14 +322,14 @@ def remove_private_tree(tree: Path):
     if not stat.S_ISDIR(info.st_mode):
         raise NotADirectoryError(tree)
     # Unlink needs write access on the parent. Never chmod a file or link target.
-    tree.chmod(0o700)
+    _open_directory(tree, info)
     for parent, directories, _ in os.walk(tree, followlinks=False):
         for name in directories:
             child = Path(parent, name)
             info = child.lstat()
             # Removing an empty directory only needs write access to its parent.
             if stat.S_ISDIR(info.st_mode) and os.geteuid() in (0, info.st_uid):
-                child.chmod(0o700)
+                _open_directory(child, info)
     shutil.rmtree(tree)
 
 

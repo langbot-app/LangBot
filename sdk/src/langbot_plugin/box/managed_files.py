@@ -2,6 +2,7 @@
 
 from contextlib import closing, contextmanager
 import hashlib
+import logging
 import os
 from pathlib import Path
 import shutil
@@ -19,6 +20,8 @@ QUOTA_MB = 4096
 MIB = 1024 * 1024
 WORKSPACE_UID = 65534
 
+logger = logging.getLogger(__name__)
+
 
 class ManagedFiles:
     def __init__(self, pool: Path, journal: Path, owners, *, clock=time.time):
@@ -28,6 +31,7 @@ class ManagedFiles:
         self.clock = clock
         self.lock = threading.Lock()
         self._transfers: set[str] = set()
+        self._removal_failures: set[str] = set()
 
     def _busy(self):
         # An idle slot being scanned or restored cannot be mounted or reclaimed.
@@ -75,8 +79,17 @@ class ManagedFiles:
             try:
                 discard_stage(path, None)
                 remove_private_tree(path)
-            except OSError:
+            except OSError as exc:
+                # The reaper retries often. Report each stuck lease once.
+                if row["directory"] not in self._removal_failures:
+                    self._removal_failures.add(row["directory"])
+                    logger.warning(
+                        "Could not remove expired workspace files; slot %s stays reserved: %s",
+                        row["slot"],
+                        exc.strerror or type(exc).__name__,
+                    )
                 continue
+            self._removal_failures.discard(row["directory"])
             removed.append(row["slot"])
         self._update_slots(
             db, "DELETE FROM leases WHERE deleting AND slot IN (%s)", removed
