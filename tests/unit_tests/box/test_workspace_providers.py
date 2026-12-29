@@ -151,6 +151,10 @@ async def test_project_api_has_one_authority_and_does_not_resume_compute(
             view = await operation('list')
             item = await operation('read', version=view['branches']['main'], path='from-guest')
             assert base64.b64decode(item['content_base64']) == b'saved\n'
+        if provider == 'layerfs':
+            # Wait for the idle host to exit before pytest can remove its private home.
+            reset = await api.execute('assistant.sandbox.reset', context, {})
+            assert not reset['exists']
 
 
 async def test_oversized_edit_does_not_claim_checkout(tmp_path, artifact_store):
