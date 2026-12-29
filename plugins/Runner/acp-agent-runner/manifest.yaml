@@ -3,10 +3,10 @@ kind: Plugin
 metadata:
   author: langbot-team
   name: ACPAgentRunner
-  version: 0.1.24
+  version: 0.1.25
   compatibility:
     langbot:
-      min: "4.12.3"
+      min: "4.12.4"
   repository: https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/acp-agent-runner
   label:
     en_US: ACP Agent Runner

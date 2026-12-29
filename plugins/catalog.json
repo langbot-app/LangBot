@@ -22,7 +22,7 @@
   },
   {
     "id": "langbot-team/LongTermMemory",
-    "version": "0.2.14",
+    "version": "0.2.15",
     "category": "KnowledgeEngine",
     "path": "KnowledgeEngine/LongTermMemory",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/KnowledgeEngine/LongTermMemory"
@@ -57,21 +57,21 @@
   },
   {
     "id": "langbot-team/ACPAgentRunner",
-    "version": "0.1.24",
+    "version": "0.1.25",
     "category": "Runner",
     "path": "Runner/acp-agent-runner",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/acp-agent-runner"
   },
   {
     "id": "langbot-team/ClaudeCodeAgent",
-    "version": "0.1.17",
+    "version": "0.1.18",
     "category": "Runner",
     "path": "Runner/claude-code-agent",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/claude-code-agent"
   },
   {
     "id": "langbot-team/CodexAgent",
-    "version": "0.1.25",
+    "version": "0.1.27",
     "category": "Runner",
     "path": "Runner/codex-agent",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/codex-agent"
@@ -85,14 +85,14 @@
   },
   {
     "id": "langbot-team/DashScopeAgent",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "category": "Runner",
     "path": "Runner/dashscope-agent",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/dashscope-agent"
   },
   {
     "id": "langbot-team/DeerFlowAgent",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "category": "Runner",
     "path": "Runner/deerflow-agent",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/deerflow-agent"
@@ -106,21 +106,21 @@
   },
   {
     "id": "langbot-team/LangflowAgent",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "category": "Runner",
     "path": "Runner/langflow-agent",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/langflow-agent"
   },
   {
     "id": "langbot-team/MulticaAgent",
-    "version": "0.3.2",
+    "version": "0.3.3",
     "category": "Runner",
     "path": "Runner/multica-agent",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/multica-agent"
   },
   {
     "id": "langbot-team/N8nAgent",
-    "version": "0.2.6",
+    "version": "0.2.7",
     "category": "Runner",
     "path": "Runner/n8n-agent",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/n8n-agent"
@@ -134,7 +134,7 @@
   },
   {
     "id": "langbot-team/WeKnoraAgent",
-    "version": "0.2.6",
+    "version": "0.2.7",
     "category": "Runner",
     "path": "Runner/weknora-agent",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/weknora-agent"
@@ -155,7 +155,7 @@
   },
   {
     "id": "langbot-team/AgenticRAG",
-    "version": "0.1.7",
+    "version": "0.1.8",
     "category": "misc",
     "path": "misc/AgenticRAG",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/misc/AgenticRAG"
@@ -190,7 +190,7 @@
   },
   {
     "id": "RockChinQ/GitHubKit",
-    "version": "0.2.4",
+    "version": "0.2.5",
     "category": "misc",
     "path": "misc/GitHubKit",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/misc/GitHubKit"
@@ -204,7 +204,7 @@
   },
   {
     "id": "langbot-team/GroupChatSummary",
-    "version": "0.1.5",
+    "version": "0.1.6",
     "category": "misc",
     "path": "misc/GroupChatSummary",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/misc/GroupChatSummary"
@@ -232,7 +232,7 @@
   },
   {
     "id": "langbot-team/KeywordAlert",
-    "version": "0.1.5",
+    "version": "0.1.6",
     "category": "misc",
     "path": "misc/KeywordAlert",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/misc/KeywordAlert"
@@ -253,14 +253,14 @@
   },
   {
     "id": "langbot-team/PowerContext",
-    "version": "0.1.4",
+    "version": "0.1.5",
     "category": "misc",
     "path": "misc/PowerContext",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/misc/PowerContext"
   },
   {
     "id": "langbot-team/QWeather",
-    "version": "0.1.7",
+    "version": "0.1.8",
     "category": "misc",
     "path": "misc/QWeather",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/misc/QWeather"
@@ -281,7 +281,7 @@
   },
   {
     "id": "langbot-team/SysStatPlugin",
-    "version": "0.2.6",
+    "version": "0.2.7",
     "category": "misc",
     "path": "misc/SysStatPlugin",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/misc/SysStatPlugin"
@@ -295,7 +295,7 @@
   },
   {
     "id": "langbot-team/URLSummary",
-    "version": "0.1.10",
+    "version": "0.1.11",
     "category": "misc",
     "path": "misc/URLSummary",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/misc/URLSummary"
