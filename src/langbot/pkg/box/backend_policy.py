@@ -10,6 +10,7 @@ from dataclasses import dataclass
 
 from langbot_plugin.box.errors import BoxValidationError
 from langbot_plugin.box.models import BoxHostMountMode, BoxSpec
+from langbot_plugin.box.client import workspace_profiles
 
 BIND_MOUNT_BACKENDS = ('docker', 'nsjail')
 
@@ -24,10 +25,13 @@ class WorkspaceStorage:
     agent_mount: str | None = None
     volume_backend: str | None = None
     managed_pool: bool = False
+    mount_required: bool = False
+    native_actions: tuple[str, ...] = ()
+    portable_snapshots: bool = False
 
     @property
     def mounted(self) -> bool:
-        return self.agent_mount is not None
+        return self.mount_required
 
     def require_backend(self, backend: str | None) -> None:
         if self.managed_pool:
@@ -50,7 +54,7 @@ class WorkspaceStorage:
     def supports_checkpoints(self, backend: str | None, features=None) -> bool:
         if self.managed_pool:
             return backend == 'opensandbox' and (features is None or 'managed_workspace_checkpoints' in features)
-        return not (self.volume_backend or self.mounted) and backend in BIND_MOUNT_BACKENDS
+        return self.portable_snapshots and backend in BIND_MOUNT_BACKENDS
 
     async def describe(self, client, action, name: str) -> dict:
         if self.managed_pool:
@@ -87,13 +91,7 @@ class WorkspaceStorage:
                 raise BoxValidationError(f'{self.label} requires network access')
 
 
-_STORAGE = {
-    'local': WorkspaceStorage('local'),
-    'juicefs': WorkspaceStorage(
-        'JuiceFS', 'juicefs_workspace', sdk_flag='supports_juicefs_workspace', agent_mount='juicefs_auto_mount'
-    ),
-    'opensandbox': WorkspaceStorage('OpenSandbox', 'opensandbox_workspace', volume_backend='opensandbox'),
-}
+_STORAGE = {name: WorkspaceStorage(**profile) for name, profile in workspace_profiles().items()}
 _VOLUME_BACKENDS = {store.volume_backend: store for store in _STORAGE.values() if store.volume_backend}
 # Never selectable by the self-hosted provider setting or a request.
 _MANAGED_FILES = WorkspaceStorage('Managed file pool', managed_pool=True)
@@ -136,9 +134,10 @@ def validate_workspace_config(config: dict, *, multi_workspace: bool) -> None:
     if (
         not isinstance(storage, dict)
         or storage.keys() - {'provider'}
-        or storage.get('provider', 'local') not in tuple(_STORAGE)
+        or not isinstance(storage.get('provider', 'local'), str)
+        or storage.get('provider', 'local') not in _STORAGE
     ):
-        raise BoxValidationError('box.workspace_storage accepts only provider: local, juicefs or opensandbox')
+        raise BoxValidationError('box.workspace_storage accepts only provider: ' + ', '.join(_STORAGE))
     policy = workspace_storage(config)
     if policy.volume_backend:
         if (
@@ -162,7 +161,7 @@ def validate_workspace_config(config: dict, *, multi_workspace: bool) -> None:
             raise BoxValidationError(f'{policy.label} requires a self-hosted Box without managed admission')
         if config.get('backend', 'local') not in ('local', *BIND_MOUNT_BACKENDS):
             raise BoxValidationError(f'{policy.label} requires a Docker or nsjail Box Runtime on Linux')
-        if config.get('assistant_workspace_checkpoints'):
+        if config.get('assistant_workspace_checkpoints') and not policy.native_actions:
             raise BoxValidationError(f'{policy.label} cannot be combined with box.assistant_workspace_checkpoints')
 
 

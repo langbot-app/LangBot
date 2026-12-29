@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import datetime
-from typing import Annotated, Any, Literal
-
-from pydantic import Field, model_validator
+from typing import Any
 
 from langbot_plugin.box.errors import BoxError
+from langbot_plugin.box.client import WorkspaceOperation
 
 from ..authz import Permission
 from ..context import PrincipalType
@@ -23,36 +22,8 @@ class SandboxSettings(Input):
     network: bool | None = None
 
 
-class SandboxVersions(Input):
-    action: Literal['list', 'files', 'read', 'retain', 'fork', 'switch', 'rollback', 'drop', 'cancel', 'load']
-    expected_revision: str | None = Field(default=None, pattern=r'^[0-9a-f]{32}$')
-    version: str | None = Field(default=None, pattern=r'^[0-9a-f]{32}$')
-    branch: str | None = Field(default=None, pattern=r'^[a-z][a-z0-9-]{0,31}$')
-    keep: int | None = Field(default=None, ge=1, le=16)
-    path: str | None = Field(default=None, min_length=1, max_length=4096)
-    offset: int | None = Field(default=None, ge=0, le=16384)
-    roots: list[Annotated[str, Field(min_length=1, max_length=255)]] | None = Field(default=None, max_length=128)
-
-    @model_validator(mode='after')
-    def check_arguments(self):
-        required = {
-            'list': set(),
-            'files': {'version'},
-            'read': {'version', 'path'},
-            'retain': {'expected_revision', 'keep'},
-            'fork': {'expected_revision', 'branch', 'version'},
-            'switch': {'expected_revision', 'branch'},
-            'rollback': {'expected_revision', 'version'},
-            'drop': {'expected_revision', 'branch'},
-            'cancel': {'expected_revision'},
-            'load': {'expected_revision', 'roots'},
-        }[self.action]
-        supplied = set(self.model_dump(exclude_none=True)) - {'action'}
-        if self.action == 'files':
-            supplied.discard('offset')
-        if supplied != required:
-            raise ValueError(f'Invalid arguments for {self.action}')
-        return self
+class SandboxVersions(WorkspaceOperation, Input):
+    pass
 
 
 class RecordSettings(Input):

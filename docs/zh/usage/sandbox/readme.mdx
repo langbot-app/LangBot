@@ -219,6 +219,22 @@ LANGBOT_BOX_JUICEFS_BIN=/usr/local/bin/juicefs
 
 托管工作区保存失败时，`checkpoint_status` 为 `unsaved`。若原文件租约已丢失，状态变为 `recovery_required`，自动打开暂停。管理员可显式恢复最后成功保存的版本，或在确认可以放弃文件后重置。
 
+### 直接读写项目文件
+
+登录后，拥有 `workspace.update` 权限的账号可以向 `POST /api/v1/assistant/sandbox/versions` 发送 `{"action":"list"}`。按返回的 `actions` 选择操作。每次修改都携带刚读到的 `expected_revision`。回执不明时先刷新并核对内容。现有沙箱内的工具继续操作运行中的目录。
+
+- `diff` 用 `version` 与当前分支头比较，按 `next_offset` 翻页。`search` 接受 `version`、相对 `path` 和 `text`，返回 UTF-8 文件中最先命中的 100 个行号。
+- `write` 接受相对 `path` 和 `content_base64`。`edit` 接受 `path`、唯一匹配的 `text` 和 `replacement`。父目录必须存在。不能改写运行时的输入输出目录。操作不会启动计算实例。
+- 本地快照允许修改已休眠、完整加载、支持原子切换的工作区，单文件最多 1 MiB，仍受 RPC 页和工作区配额限制。若 `checkout` 显示待确认写入，先核对路径和摘要，只能用相同内容完成原写入。托管文件池不支持原地修改。
+
+### 可选的 LayerFS 项目目录
+
+在自托管 Linux 上使用配套的 Core、SDK 和 Docker 或 nsjail Box Runtime。先为 Box 配置可用的 FUSE 和本地持久磁盘。将 `LANGBOT_BOX_LAYERFS_BIN` 设为可信的 LayerFS 2.0.1 可执行文件绝对路径。在双端的 `box` 下设置 `workspace_storage.provider: layerfs` 和 `assistant_workspace_checkpoints: true`。仅在部署端选择，Cloud 仍使用原文件池。
+
+默认 `LANGBOT_BOX_LAYERFS_VIEW=mount` 要求后端能访问私有挂载。设置 `staged` 可让执行后端使用独立副本。每次挂载会复制完整目录，确认停止后校验并写回差异。该模式受清单和单文件限制，需额外磁盘，适合小项目。启动失败不会自动切换模式。
+
+每个所有者在 Box 本机有独立的 SQLite Store。停止时提交整个工作树，请勿在目录内保存凭据。检查点和恢复接口确认当前持久版本，数据不自动跨机复制。直接读写限 JSON 转义后不超过 32 KiB 的 UTF-8 文本。`merge` 用 `branch` 合并到当前分支，冲突时停止。需要旧版本时用 `fork` 再 `switch`。历史列表展示当前分支最近 16 条和各分支头。删除分支后名称可能暂时无法复用。请独立备份并限制历史占用。重置和到期清理会删除整个项目历史。切换后端前先导出并核验备份。
+
 ## 工作区沙箱配置
 
 在**设置 → 模型与服务 → 执行环境**中选择 Docker、E2B、OpenSandbox 或 nsjail，确认后保存。配置只应用于新任务；已运行的任务和 stdio MCP 连接保留原来的后端、E2B 凭据、模板和资源限制。新能力需要配套版本的 Core、SDK 和 Box Runtime；旧 SDK 可继续启动，但不能使用此配置入口。

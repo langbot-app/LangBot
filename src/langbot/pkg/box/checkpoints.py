@@ -173,6 +173,23 @@ class WorkspaceCheckpoints:
         if actual != head['writer']:
             raise BoxValidationError('Box Runtime changed during checkout')
 
+    @staticmethod
+    async def page_budget(entries, info):
+        from langbot_plugin.box import workspace_checkpoint as codec
+
+        if len(entries) > info.get('max_entries', codec.MAX_ENTRIES):
+            raise BoxValidationError('Target workspace entry limit exceeded')
+        sizes = {e['sha256']: e['size'] for e in entries if e['kind'] == 'file'}
+        limit = min(info['limit'], codec.MAX_CHECKPOINT_BYTES)
+        try:
+            manifest_page = await asyncio.to_thread(codec.encode, entries, {}, limit)
+        except ValueError as exc:
+            raise BoxValidationError(str(exc)) from exc
+        budget = limit - len(manifest_page)
+        if any(codec.blob_size(size) > budget for size in sizes.values()):
+            raise BoxValidationError('A single checkpoint file exceeds the target transfer limit')
+        return sizes, limit, manifest_page, budget
+
     async def install(self, context, spec, transfer, raw, head, writer, info, *, previous=None):
         """Use one page protocol for a fresh placement and a guarded local file checkout."""
         from langbot_plugin.box import workspace_checkpoint as codec
@@ -183,12 +200,7 @@ class WorkspaceCheckpoints:
         entries = visible_entries(head)
         if entries is not head['entries']:
             self.validate_tree(spec, entries)
-        sizes = {e['sha256']: e['size'] for e in entries if e['kind'] == 'file'}
-        limit = min(info['limit'], codec.MAX_CHECKPOINT_BYTES)
-        manifest_page = await asyncio.to_thread(codec.encode, entries, {}, limit)
-        budget = limit - len(manifest_page)
-        if any(codec.blob_size(size) > budget for size in sizes.values()):
-            raise BoxValidationError('A single checkpoint file exceeds the target transfer limit')
+        sizes, limit, manifest_page, budget = await self.page_budget(entries, info)
         revision = uuid.uuid4().hex
         pages, used = [[]], 0
         existing, options = set(), {}

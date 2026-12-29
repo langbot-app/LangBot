@@ -8,12 +8,16 @@ import os
 from pathlib import Path
 import stat
 import sys
+from typing import TYPE_CHECKING
 import uuid
 
 from langbot_plugin.entities.io.context import ActionContext
 
 from .errors import BoxSessionConflictError, BoxValidationError
 from .tenancy import box_namespace
+
+if TYPE_CHECKING:
+    from .models import BoxSpec
 
 
 def durable_owner(context: ActionContext, name: str) -> str:
@@ -28,6 +32,10 @@ class DurableWorkspace(ABC):
     label: str
     feature: str | None = None
     supports_checkpoints = False
+    version_actions: tuple[str, ...] = ()
+    owns_reset = False
+    retain_start_handle = False
+    store_suffix: str | None = None
     generation: int = 0
 
     @classmethod
@@ -61,6 +69,21 @@ class DurableWorkspace(ABC):
         """A managed provider can avoid provisioning a never-used owner on reset."""
         return True
 
+    def reset(self) -> None:
+        """Delete a provider-owned private store after confirmed session teardown."""
+        raise BoxValidationError("Workspace provider does not own its reset")
+
+    def discard(self) -> None:
+        """Release a stopped writer during explicit reset of its entire store."""
+        self.close()
+
+    def operate(self, request: dict, *, quota_mb: int, max_entries: int) -> dict:
+        """Run a supported native operation without creating a sandbox."""
+        raise BoxValidationError("Native workspace operations are unavailable")
+
+    def prepare_bind(self, spec: BoxSpec, identity: tuple[int, int]) -> None:
+        """Attach trusted provider state to a new backend spec."""
+
     def close(self, stopped: bool = True) -> None:
         """Release a claim, including after partial startup. Keep uncertain writers fenced."""
 
@@ -69,6 +92,9 @@ class MountedWorkspace(DurableWorkspace):
     """A pre-mounted volume needs binding verification and native quota checks."""
 
     generation: int
+
+    def prepare_bind(self, spec: BoxSpec, identity: tuple[int, int]) -> None:
+        spec._workspace_bind_identity = identity
 
     @classmethod
     def validate_runtime(cls, config: dict) -> None:
@@ -82,7 +108,7 @@ class MountedWorkspace(DurableWorkspace):
             raise ValueError(
                 f"{cls.label} workspaces require self-hosted Docker or nsjail"
             )
-        if config.get("assistant_workspace_checkpoints"):
+        if config.get("assistant_workspace_checkpoints") and not cls.version_actions:
             raise ValueError(
                 f"{cls.label} workspaces cannot also use assistant workspace checkpoints"
             )
@@ -109,9 +135,9 @@ class MountedWorkspace(DurableWorkspace):
         return cls.from_mount(local_path.name, generation)
 
     @classmethod
-    @abstractmethod
     def from_mount(cls, owner: str, generation: int) -> MountedWorkspace:
         """Resolve the pre-provisioned mount using deployment-owned settings."""
+        raise BoxValidationError(f"{cls.label} requires its own workspace handle")
 
     @abstractmethod
     def usage(self, quota_mb: int, max_entries: int) -> tuple[int, int]:
@@ -128,6 +154,10 @@ class LocalWorkspace(DurableWorkspace):
     provider = "local"
     label = "Local"
     supports_checkpoints = True
+    retain_start_handle = True
+
+    def prepare_bind(self, spec: BoxSpec, identity: tuple[int, int]) -> None:
+        spec._local_workspace = self
 
     @classmethod
     def require_backend(cls, backend: str) -> None:
@@ -223,10 +253,23 @@ class LocalWorkspace(DurableWorkspace):
 
 def _providers() -> tuple[type[DurableWorkspace], ...]:
     from .juicefs_workspace import JuiceFSWorkspace
-
+    from .layerfs_workspace import LayerFSWorkspace
     from .opensandbox_workspace import OpenSandboxWorkspace
 
-    return LocalWorkspace, JuiceFSWorkspace, OpenSandboxWorkspace
+    return LocalWorkspace, JuiceFSWorkspace, OpenSandboxWorkspace, LayerFSWorkspace
+
+
+def require_unambiguous_owner(path: Path, selected: type[DurableWorkspace]) -> None:
+    """A storage setting change must never shadow a private Store with an empty tree."""
+    for provider in _providers():
+        if (
+            provider is not selected
+            and provider.store_suffix
+            and os.path.lexists(path.with_suffix(provider.store_suffix))
+        ):
+            raise BoxSessionConflictError(
+                f"Migrate or reset the existing {provider.label} workspace first"
+            )
 
 
 def workspace_provider(config: dict) -> type[DurableWorkspace]:
@@ -245,3 +288,22 @@ def workspace_provider(config: dict) -> type[DurableWorkspace]:
             return provider
     names = " or ".join(p.provider for p in providers)
     raise ValueError(f"box.workspace_storage.provider must be {names}")
+
+
+def workspace_profiles() -> dict[str, dict]:
+    """Expose only static capability metadata. Probing mounts belongs to the Runtime."""
+    return {
+        cls.provider: {
+            "label": cls.provider if cls is LocalWorkspace else cls.label,
+            "feature": cls.feature,
+            "mount_required": issubclass(cls, MountedWorkspace),
+            "agent_mount": getattr(cls, "agent_mount", None),
+            "volume_backend": getattr(cls, "volume_backend", None),
+            "sdk_flag": "supports_workspace_operations"
+            if cls.version_actions
+            else getattr(cls, "sdk_flag", None),
+            "native_actions": tuple(cls.version_actions),
+            "portable_snapshots": cls.supports_checkpoints,
+        }
+        for cls in _providers()
+    }

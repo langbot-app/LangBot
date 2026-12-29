@@ -1815,7 +1815,8 @@ OPERATION_DOCS: dict[str, OperationDoc] = {
         domain='assistant',
         label={'zh_Hans': '管理助手沙盒文件版本', 'en_US': 'Manage Assistant Sandbox File Versions'},
         summary='Inspect retained files, manage branches and switch the sleeping workspace to a retained version.',
-        description='Administrator only. Switching changes files only. Reducing retention can delete unpinned history.',
+        description='Administrator only. List supported actions before editing. Mutations require the current expected_revision. '
+        'Switching changes files only. Reducing retention can delete unpinned history.',
         risk='dangerous',
         exposure='none',
     ),
