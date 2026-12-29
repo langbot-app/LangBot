@@ -2,8 +2,10 @@
 
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
+import sys
 
 
 LANES = (
@@ -45,6 +47,8 @@ def under(path, *prefixes):
 
 
 CI_TOOL_PATHS = {
+    'tools/ci_web.py',
+    'tools/ci_web_areas.py',
     'tools/ci_core_shards.py',
     'tools/ci_core_tests.py',
     'tools/ci_startup.py',
@@ -113,6 +117,15 @@ SMOKE_SKILL_FIXTURES = 'skills/skills/langbot-testing/fixtures/'
 
 def affects_smoke(paths):
     """Return whether any path can change the result of Core Smoke."""
+    if not paths:
+        return True
+    if all(path.startswith('web/') for path in paths):
+        from tools.ci_web import select_web
+
+        # Core Smoke does not consume the UI sources or leaf tests in a
+        # focused plan. Keep shared fixtures, harness and fallback runs.
+        if select_web(paths)['mode'] == 'focused':
+            return False
     for path in paths:
         if path in UNTESTED_ROOT_FILES or under(path, *SMOKE_UNAFFECTED_PREFIXES):
             continue
@@ -386,7 +399,7 @@ def main():
             print(f'Change detection unavailable ({exc}); selecting all CI lanes.')
             lanes = ALL
         else:
-            lanes = classify(paths)
+            lanes = classify(paths) if paths else ALL
             smoke = event != 'pull_request' or affects_smoke(paths)
     else:
         lanes = ALL
@@ -405,4 +418,5 @@ def main():
 
 
 if __name__ == '__main__':
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
     main()

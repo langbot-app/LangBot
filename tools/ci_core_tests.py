@@ -10,6 +10,11 @@ import shlex
 import subprocess
 import sys
 
+if __package__:
+    from .ci_web import command as web_command, select_web
+else:
+    from ci_web import command as web_command, select_web
+
 
 ROOT = Path(__file__).resolve().parents[1]
 UNIT_AREAS = {
@@ -252,7 +257,12 @@ def build_plan():
     )
     receiver_changed = heartbeat or any(path.startswith(RECEIVER_INPUTS) for path in paths)
     # Keep a focused browser or receiver check independent of the unit/coverage job.
-    startup_lanes = ['browser', 'startup'] if full_e2e else (['browser'] if flags['frontend'] else [])
+    browser_groups = 'all'
+    if flags['frontend'] and not unit:
+        browser_groups = select_web(paths, os.environ.get('GITHUB_EVENT_NAME'))['groups']
+    startup_lanes = (
+        ['browser', 'startup'] if full_e2e else (['browser'] if flags['frontend'] and browser_groups else [])
+    )
     sweep = os.environ.get('GITHUB_EVENT_NAME') != 'pull_request' or not paths or not PYTHON_INPUTS.isdisjoint(paths)
     if (full_e2e and sweep) or (unit and receiver_changed):
         startup_lanes.extend(['telemetry', 'permissions'])
@@ -291,6 +301,7 @@ def build_plan():
         'runtime_contracts': full_unit or any(flags[name] for name in ('sdk', 'permissions', 'box', 'persistence')),
         'full_e2e': full_e2e,
         'startup_lanes': startup_lanes,
+        'browser_groups': browser_groups if 'browser' in startup_lanes else [],
         'unit_targets': targets,
         'integration_targets': [] if plan['integration'] else integration,
     }
@@ -656,7 +667,21 @@ def suggest(paths):
         pytest('LocalAgent tool, ledger, RAG and Box contracts require Docker.', '--required-suite', 'local_agent')
     if 'persistence' in lanes:
         notes.append('Check migrations on SQLite and a disposable PostgreSQL database. See test-migrations.yml.')
-    if 'frontend' in lanes or touches(
+    web = select_web(paths)
+    if web['mode'] == 'focused':
+        for kind in ('unit', 'browser'):
+            commands.append(
+                {
+                    'command': 'cd web && ' + shlex.join(web_command(web, kind)),
+                    'reason': 'Replay the frontend checks selected from the complete PR diff.',
+                }
+            )
+        if web['groups']:
+            pytest(
+                'Check the affected installed browser journeys with the built WebUI.',
+                *(f'tests/daily/test_browser_journeys.py::test_browser_roundtrip[{name}]' for name in web['groups']),
+            )
+    elif 'frontend' in lanes or touches(
         'src/langbot/pkg/workflow/', 'src/langbot/pkg/rag/', 'plugins/Runner/LocalAgent/'
     ):
         pytest(
@@ -682,7 +707,14 @@ def suggest(paths):
                 'reason': 'Observe affected known-bad controls. Inspect the target failing assertions and restored results.',
             }
         )
-    return {'paths': paths, 'lanes': sorted(lanes), 'commands': commands, 'notes': notes, 'invariants': affected}
+    return {
+        'paths': paths,
+        'lanes': sorted(lanes),
+        'commands': commands,
+        'notes': notes,
+        'invariants': affected,
+        'web': web,
+    }
 
 
 def main():
