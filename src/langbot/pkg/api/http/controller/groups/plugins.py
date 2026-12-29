@@ -156,11 +156,11 @@ class PluginsRouterGroup(group.RouterGroup):
         request_context: RequestContext,
         author: str,
         plugin_name: str,
-        plugin: dict,
     ):
         result = await self.ap.persistence_mgr.execute_async(
             sqlalchemy.select(
                 persistence_plugin.PluginSetting.config,
+                persistence_plugin.PluginSetting.install_info,
                 persistence_plugin.PluginSetting.installation_uuid,
                 persistence_plugin.PluginSetting.runtime_revision,
             )
@@ -169,9 +169,19 @@ class PluginsRouterGroup(group.RouterGroup):
             .where(persistence_plugin.PluginSetting.plugin_name == plugin_name)
         )
         row = result.first()
-        config = row.config if row is not None and row.config is not None else plugin['plugin_config']
+        # The worker may still be bound to the previous revision. Read the
+        # installed schema, values and revision from the same workspace snapshot.
+        manifest = (row.install_info or {}).get('_manifest') if row else None
+        config = row.config if row else None
+        if not manifest or config is None:
+            plugin = await self.ap.plugin_connector.get_plugin_info(author, plugin_name)
+            if plugin is None:
+                return None
+            manifest = plugin.get('manifest')
+            if config is None:
+                config = plugin['plugin_config']
         revision = persistence_plugin.config_revision(row.installation_uuid, row.runtime_revision) if row else None
-        return coerce_plugin_config(config, plugin.get('manifest')), revision
+        return coerce_plugin_config(config, manifest), revision, manifest
 
     async def _github_query(self, operation, request_context):
         try:
@@ -671,16 +681,10 @@ class PluginsRouterGroup(group.RouterGroup):
         )
         async def _(author: str, plugin_name: str, request_context: RequestContext) -> quart.Response:
             await self._require_authenticated_plugin_runtime_context(request_context)
-            plugin = await self.ap.plugin_connector.get_plugin_info(author, plugin_name)
-            if plugin is None:
+            snapshot = await self._get_stored_plugin_config(request_context, author, plugin_name)
+            if snapshot is None:
                 return self.http_status(404, -1, 'plugin not found')
-
-            config, revision = await self._get_stored_plugin_config(
-                request_context,
-                author,
-                plugin_name,
-                plugin,
-            )
+            config, revision, _ = snapshot
             return self.success(data={'config': redact_plugin_secrets(config), 'revision': revision})
 
         @self.route(
@@ -691,15 +695,10 @@ class PluginsRouterGroup(group.RouterGroup):
         )
         async def _(author: str, plugin_name: str, request_context: RequestContext) -> quart.Response:
             await self._require_authenticated_plugin_runtime_context(request_context)
-            plugin = await self.ap.plugin_connector.get_plugin_info(author, plugin_name)
-            if plugin is None:
+            snapshot = await self._get_stored_plugin_config(request_context, author, plugin_name)
+            if snapshot is None:
                 return self.http_status(404, -1, 'plugin not found')
-            current_config, revision = await self._get_stored_plugin_config(
-                request_context,
-                author,
-                plugin_name,
-                plugin,
-            )
+            current_config, revision, manifest = snapshot
             # Keep edit metadata outside the arbitrary, plugin-defined config keys.
             expected = quart.request.headers.get('X-LangBot-Config-Revision')
             if expected is not None and expected != revision:
@@ -715,7 +714,7 @@ class PluginsRouterGroup(group.RouterGroup):
                 )
             except ValueError as exc:
                 return self.http_status(400, -1, str(exc))
-            config = coerce_plugin_config(config, plugin.get('manifest'))
+            config = coerce_plugin_config(config, manifest)
             await self._require_authenticated_plugin_runtime_context(request_context)
             try:
                 receipt = await self.ap.plugin_connector.set_plugin_config(
