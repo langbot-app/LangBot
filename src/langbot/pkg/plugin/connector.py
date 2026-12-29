@@ -3324,12 +3324,24 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         runtime_handler = self._runtime_handler()
         with runtime_handler.installation_scope(binding):
             info = await runtime_handler.get_plugin_info(author, plugin_name)
-        if info is not None:
-            from ..api.application.plugin_permissions import permission_status
+        if info is None:
+            # A configuration write starts a new worker asynchronously. Its
+            # container can be absent even though the installation still exists.
+            # Re-read the scoped row so an overlapping uninstall stays missing.
+            try:
+                _, setting = await self._setting_for_plugin(author, plugin_name)
+            except PluginNotInstalledError:
+                return None
+            if not (setting.install_info or {}).get('_manifest'):
+                return None
+            info = self._pending_plugin_info(setting)
+            if setting.enabled and not getattr(setting, 'tombstoned_at', None):
+                info.update(enabled=True, status='unmounted')
+        from ..api.application.plugin_permissions import permission_status
 
-            info['permission_status'] = permission_status(self.ap, setting)
-            self._apply_setting_install_source(info, setting)
-            info['compatibility'] = compatibility(info['manifest']['manifest'])
+        info['permission_status'] = permission_status(self.ap, setting)
+        self._apply_setting_install_source(info, setting)
+        info['compatibility'] = compatibility(info['manifest']['manifest'])
         return info
 
     @staticmethod

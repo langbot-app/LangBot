@@ -10,7 +10,7 @@ const REDACTED_CONFIG = {
 
 async function mockPluginConfig(
   page: Page,
-  options: { failSave?: boolean } = {},
+  options: { failSave?: boolean; startingReads?: number } = {},
 ) {
   await installLangBotApiMocks(page, { authenticated: true });
   const plugin = {
@@ -68,9 +68,16 @@ async function mockPluginConfig(
       json: { code: 0, data: { extensions: [{ type: 'plugin', plugin }] } },
     }),
   );
-  await page.route('**/api/v1/plugins/qa/files', (route) =>
-    route.fulfill({ json: { code: 0, data: { plugin } } }),
-  );
+  let detailReads = 0;
+  await page.route('**/api/v1/plugins/qa/files', (route) => {
+    const status =
+      ++detailReads <= (options.startingReads ?? 0)
+        ? 'unmounted'
+        : 'initialized';
+    return route.fulfill({
+      json: { code: 0, data: { plugin: { ...plugin, status } } },
+    });
+  });
   const saves: Record<string, unknown>[] = [];
   await page.route('**/api/v1/plugins/qa/files/config', async (route) => {
     if (route.request().method() === 'PUT') {
@@ -97,8 +104,20 @@ async function mockPluginConfig(
   });
   await page.goto('/home/extensions?id=qa%2Ffiles');
   await expect(page.getByText('old_logo.png')).toBeVisible();
-  return { saves, deletes };
+  return { saves, deletes, detailReads };
 }
+
+test('a restarting plugin opens its configuration automatically without a write', async ({
+  page,
+}) => {
+  const { saves, deletes, detailReads } = await mockPluginConfig(page, {
+    startingReads: 2,
+  });
+  expect(detailReads).toBeGreaterThanOrEqual(3);
+  await expect(page.locator('input[name="name"]')).toHaveValue('demo');
+  expect(saves).toEqual([]);
+  expect(deletes).toEqual([]);
+});
 
 async function upload(page: Page, field: string, name: string) {
   await page.locator(`#file-input-${field}`).setInputFiles({

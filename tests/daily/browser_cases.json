@@ -171,7 +171,10 @@
     "remove a saved plugin attachment without dropping the other settings",
     "match the plugin webhook URL to its installation and open a delivered request",
     "filter failed webhook deliveries and restore the successful rows",
-    "recover the saved plugin settings on immediate reload without submitting twice"
+    "recover the saved plugin settings on immediate reload without submitting twice",
+    "read the newest of two back-to-back saves in both tabs and the live webhook",
+    "a reload during a neighboring save discards only the local draft",
+    "an offline plugin save preserves the draft and the old worker until explicit retry"
   ],
   "assistant": [
     "resume an assistant conversation across Core restart and start an independent thread",
