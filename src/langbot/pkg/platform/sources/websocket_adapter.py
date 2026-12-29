@@ -26,20 +26,6 @@ _current_pipeline_uuid: contextvars.ContextVar[str | None] = contextvars.Context
 )
 
 
-@dataclass
-class DebugToolOutcome:
-    """One bit of trusted turn metadata; tool output can be sensitive and is never copied."""
-
-    failed: bool = False
-
-    async def __call__(self, event: dict) -> None:
-        # result is arbitrary tool output. Only the Runner's explicit error
-        # field means this invocation failed; a later successful call cannot
-        # erase an earlier failure in the same turn.
-        if event.get('type') == 'tool.call.completed' and (event.get('data') or {}).get('error'):
-            self.failed = True
-
-
 @dataclass(frozen=True)
 class WebSocketReplyContext:
     """Trusted routing context retained when the originating socket reconnects."""
@@ -61,17 +47,6 @@ class WebSocketMessage(pydantic.BaseModel):
     error: dict | None = None
     connection_id: str = ''
     """发送者连接ID"""
-
-    @classmethod
-    def for_reply(cls, source, **fields):
-        outcome = getattr(source, '_runner_result_observer', None)
-        if isinstance(outcome, DebugToolOutcome) and outcome.failed:
-            return DebugReplyWithFailedTool(**fields)
-        return cls(**fields)
-
-
-class DebugReplyWithFailedTool(WebSocketMessage):
-    tool_failed: typing.Literal[True] = True
 
 
 class WebSocketSession:
@@ -393,8 +368,7 @@ class WebSocketAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter)
 
         msg_id = session.next_message_id(conversation_key)
 
-        message_data = WebSocketMessage.for_reply(
-            message_source,
+        message_data = WebSocketMessage(
             id=msg_id,
             role='assistant',
             content=str(message),
@@ -453,8 +427,7 @@ class WebSocketAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter)
         if existing_index is None or existing_index >= len(message_list):
             # 创建新消息
             msg_id = session.next_message_id(conversation_key)
-            message_data = WebSocketMessage.for_reply(
-                message_source,
+            message_data = WebSocketMessage(
                 id=msg_id,
                 role='assistant',
                 content=str(message),
@@ -472,8 +445,7 @@ class WebSocketAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter)
             # 更新同一条流式消息
             old_message = message_list[existing_index]
             msg_id = old_message.id
-            message_data = WebSocketMessage.for_reply(
-                message_source,
+            message_data = WebSocketMessage(
                 id=msg_id,
                 role='assistant',
                 content=str(message),

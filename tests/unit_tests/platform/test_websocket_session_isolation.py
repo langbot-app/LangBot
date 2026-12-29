@@ -387,6 +387,7 @@ async def test_tool_outcome_on_dashboard_answer(monkeypatch, stream, principal, 
         session_type='person',
         session_id='debug-tab-b',
     )
+    monkeypatch.setattr('langbot.pkg.platform.adapters.websocket.adapter.ws_connection_manager', manager)
     monkeypatch.setattr(websocket_adapter_module, 'ws_connection_manager', manager)
     adapter = WebSocketAdapter.model_construct(ap=Mock(), logger=_adapter_logger())
     adapter.websocket_person_session = WebSocketSession(id='person')
@@ -405,6 +406,12 @@ async def test_tool_outcome_on_dashboard_answer(monkeypatch, stream, principal, 
     [event] = received
     query = SimpleNamespace(message_event=event, variables={})
     observer = QueryEntryAdapter.build_adapter_context(query, None).get('_result_observer')
+    if stream:
+        # Events before and after a failed invocation must update the same history entry.
+        chunk = SimpleNamespace(resp_message_id='turn-1', tool_calls=None)
+        await adapter.reply_message_chunk(
+            event, chunk, platform_message.MessageChain([platform_message.Plain(text='thinking')]), is_final=False
+        )
     if observer:
         await observer({'type': 'tool.call.started', 'data': {'tool_name': 'exec'}})
         await observer({'type': 'tool.call.completed', 'data': {'tool_name': 'exec', **outcome}})
@@ -414,7 +421,6 @@ async def test_tool_outcome_on_dashboard_answer(monkeypatch, stream, principal, 
         assert observer is None
     reply = platform_message.MessageChain([platform_message.Plain(text='579')])
     if stream:
-        chunk = SimpleNamespace(resp_message_id='turn-1', tool_calls=None)
         await adapter.reply_message_chunk(event, chunk, reply, is_final=False)
         await adapter.reply_message_chunk(event, chunk, reply, is_final=True)
     else:
@@ -424,6 +430,10 @@ async def test_tool_outcome_on_dashboard_answer(monkeypatch, stream, principal, 
         frame = connection.send_queue.get_nowait()
         if frame['type'] == 'response':
             outputs.append(frame['data'])
+    if stream:
+        early = outputs.pop(0)
+        assert 'tool_failed' not in early
+        assert (early['id'], early['timestamp']) == (outputs[-1]['id'], outputs[-1]['timestamp'])
     assert len(outputs) == (2 if stream else 1)
     assert all(('tool_failed' in message) == expected for message in outputs)
     history = adapter.get_websocket_messages('pipeline-1', 'person', session_id)
