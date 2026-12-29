@@ -53,6 +53,14 @@ def test_support_agent_reads_revised_returns_policy(runner_client, mock_llm, tmp
     engine = 'langbot-team/LangRAG'
     _install(client, token, tmp_path, 'KnowledgeEngine/LangRAG', 'knowledge/engines', 'plugin_id', engine)
 
+    # Use the package manifest as the independent source for both schema responses.
+    manifest = tmp_path / 'LangRAG/components/knowledge_engine/langrag.yaml'
+    spec = yaml.safe_load(manifest.read_text())['spec']
+    for phase in ('creation', 'retrieval'):
+        settings = api(client.get(f'/api/v1/knowledge/engines/{engine}/{phase}-schema'))['schema']
+        assert settings['schema'] and settings['schema'] == spec[f'{phase}_schema']
+    assert api(client.get('/api/v1/knowledge/parsers', params={'mime_type': 'text/markdown'})) == {'parsers': []}
+
     def post(path, **body):
         return api(client.post('/api/v1/' + path, json=body))
 

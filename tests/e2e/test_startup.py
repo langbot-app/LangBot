@@ -173,6 +173,43 @@ class TestStartupFlow:
         assert rejected.json().get('data', {}).get('token') is None
 
 
+def test_startup_logs_resume_from_the_reported_cursor(e2e_client, startup_headers):
+    def read(page, offset):
+        response = e2e_client.get(
+            '/api/v1/logs',
+            headers=startup_headers,
+            params={'start_page_number': page, 'start_offset': offset},
+        )
+        assert response.status_code == 200
+        assert response.json()['code'] == 0
+        data = response.json()['data']
+        # Keep the process log out of assertion output. The running server may
+        # append entries between reads, so compare the cursor and payload size.
+        return (data['end_page_number'], data['end_offset']), len(data['logs'])
+
+    cursor, size = read(0, 0)
+    assert cursor > (0, 0) and size > 0
+    resumed, delta_size = read(*cursor)
+    assert resumed >= cursor
+    assert (delta_size == 0) == (resumed == cursor)
+
+
+def test_fresh_instance_has_no_conversations_or_box_failures(e2e_client, startup_headers):
+    stats = e2e_client.get('/api/v1/stats/basic', headers=startup_headers)
+    assert stats.status_code == 200
+    assert stats.json()['data'] == {'active_session_count': 0, 'conversation_count': 0, 'query_count': 0}
+    errors = e2e_client.get('/api/v1/box/errors', headers=startup_headers)
+    assert errors.status_code == 200
+    assert errors.json()['data'] == []
+
+
+def test_plugin_debug_actions_are_disabled_on_normal_startup(e2e_client, startup_headers):
+    # No action is sent. The default build rejects the route before dispatch.
+    response = e2e_client.post('/api/v1/system/debug/plugin/action', headers=startup_headers, json={})
+    assert response.status_code == 403
+    assert response.json()['code'] == 403
+
+
 @pytest.mark.parametrize(
     ('method', 'path', 'body', 'status', 'code'),
     [
