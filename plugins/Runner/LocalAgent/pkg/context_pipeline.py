@@ -370,11 +370,13 @@ class LLMContextSummarizer:
         api: typing.Any,
         model_id: str,
         *,
+        record_usage: typing.Callable[[dict[str, typing.Any]], None],
         remove_think: bool = False,
         reasoning_level: str = "provider_default",
     ):
         self.api = api
         self.model_id = model_id
+        self.record_usage = record_usage
         self.remove_think = remove_think
         self.reasoning_level = reasoning_level
 
@@ -389,7 +391,7 @@ class LLMContextSummarizer:
 
         prompt = _build_llm_summary_prompt(current_messages, previous_summary=previous_summary)
         try:
-            response = await self.api.invoke_llm(
+            response = await self.api.invoke_llm_with_usage(
                 llm_model_uuid=self.model_id,
                 messages=[
                     Message(role="system", content=SUMMARIZATION_SYSTEM_PROMPT),
@@ -403,7 +405,10 @@ class LLMContextSummarizer:
             logger.warning("LLM context summarization failed; using deterministic fallback", exc_info=True)
             return None
 
-        summary_text = _message_content_text(response).strip()
+        # An empty summary can still have consumed tokens before the deterministic fallback.
+        if response.usage is not None:
+            self.record_usage(response.usage.model_dump(exclude_none=True))
+        summary_text = _message_content_text(response.message).strip()
         if not summary_text:
             logger.warning("LLM context summarization returned empty content; using deterministic fallback")
             return None
