@@ -21,7 +21,6 @@ PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 if str(PLUGIN_ROOT) not in sys.path:
     sys.path.insert(0, str(PLUGIN_ROOT))
 
-import main as main_mod  # noqa: E402
 from components.event_listener.url_detector import URLDetector  # noqa: E402
 from main import URLSummary  # noqa: E402
 
@@ -71,6 +70,27 @@ def _make_context(text: str) -> SimpleNamespace:
     context.prevent_postorder = prevent_postorder
     context.reply = reply
     return context
+
+
+def test_balanced_parentheses_survive_markdown_and_deduplication(monkeypatch):
+    plugin, handler, listener = _wire()
+    fetched = []
+
+    async def fetch(url, max_len):
+        fetched.append(url)
+        return "Title", ""
+
+    monkeypatch.setattr(plugin, "fetch_page", fetch)
+    article = "https://example.org/wiki/Function_(math)"
+    nested = "https://example.org/a(b(c)d)/more?q=1"
+    context = _make_context(f"[article]({article}). {article} ({nested})(https://example.org/plain).")
+
+    async def dispatch():
+        with bind_invocation(handler, config={"model": "test"}, binding=_binding("installation-a")):
+            await listener._handle_message(context)
+
+    asyncio.run(dispatch())
+    assert fetched == [article, nested, "https://example.org/plain"]
 
 
 def test_config_model_and_summary_are_resolved_per_event(monkeypatch):
