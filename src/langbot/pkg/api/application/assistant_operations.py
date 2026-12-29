@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import datetime
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Any
 
-from pydantic import Field, model_validator
-
-from langbot_plugin.box.errors import BoxError
+from langbot_plugin.box import client as box_client
+from langbot_plugin.box.errors import BoxError, BoxValidationError
+from pydantic import model_validator
 
 from ..authz import Permission
 from ..context import PrincipalType
@@ -23,36 +23,18 @@ class SandboxSettings(Input):
     network: bool | None = None
 
 
-class SandboxVersions(Input):
-    action: Literal['list', 'files', 'read', 'retain', 'fork', 'switch', 'rollback', 'drop', 'cancel', 'load']
-    expected_revision: str | None = Field(default=None, pattern=r'^[0-9a-f]{32}$')
-    version: str | None = Field(default=None, pattern=r'^[0-9a-f]{32}$')
-    branch: str | None = Field(default=None, pattern=r'^[a-z][a-z0-9-]{0,31}$')
-    keep: int | None = Field(default=None, ge=1, le=16)
-    path: str | None = Field(default=None, min_length=1, max_length=4096)
-    offset: int | None = Field(default=None, ge=0, le=16384)
-    roots: list[Annotated[str, Field(min_length=1, max_length=255)]] | None = Field(default=None, max_length=128)
+if TYPE_CHECKING or hasattr(box_client, 'WorkspaceOperation'):
 
-    @model_validator(mode='after')
-    def check_arguments(self):
-        required = {
-            'list': set(),
-            'files': {'version'},
-            'read': {'version', 'path'},
-            'retain': {'expected_revision', 'keep'},
-            'fork': {'expected_revision', 'branch', 'version'},
-            'switch': {'expected_revision', 'branch'},
-            'rollback': {'expected_revision', 'version'},
-            'drop': {'expected_revision', 'branch'},
-            'cancel': {'expected_revision'},
-            'load': {'expected_revision', 'roots'},
-        }[self.action]
-        supplied = set(self.model_dump(exclude_none=True)) - {'action'}
-        if self.action == 'files':
-            supplied.discard('offset')
-        if supplied != required:
-            raise ValueError(f'Invalid arguments for {self.action}')
-        return self
+    class SandboxVersions(box_client.WorkspaceOperation, Input):
+        pass
+
+else:
+
+    class SandboxVersions(Input):
+        @model_validator(mode='before')
+        @classmethod
+        def require_sdk(cls, value):
+            raise BoxValidationError('Upgrade the Box SDK to manage workspace versions')
 
 
 class RecordSettings(Input):

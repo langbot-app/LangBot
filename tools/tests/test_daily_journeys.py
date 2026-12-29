@@ -142,6 +142,18 @@ class DailyJourneyTests(unittest.TestCase):
                 'sequences',
                 'migration',
                 'dismissal',
+                'commands',
+                'devices',
+                'authenticator',
+                'sandbox',
+                'spaceinit',
+                'connected',
+                'accounts',
+                'registration',
+                'platform',
+                'catalog',
+                'chatmigration',
+                'discovery',
                 'restore',
                 'sharing',
                 'survey',
@@ -292,6 +304,37 @@ class DailyJourneyTests(unittest.TestCase):
             for bad in ([], steps[:-1], steps + steps[:1], steps[::-1], expected_steps(plan(102))):
                 with self.assertRaises(ValueError):
                     verify(bad)
+
+    def test_required_browser_routes_must_succeed_in_the_owning_group(self):
+        check = runpy.run_path(str(ROOT / 'scripts/gates/check_browser_journeys.py'))['check']
+        routes = json.loads((ROOT / 'tests/daily/browser_routes.json').read_text())
+        catalog = json.loads((ROOT / 'tests/daily/browser_cases.json').read_text())
+        self.assertTrue(routes)
+        self.assertLessEqual(routes.keys(), catalog.keys())
+        for expected in routes.values():
+            self.assertTrue(expected)
+            self.assertEqual(len(set(expected)), len(expected))
+
+        with tempfile.TemporaryDirectory() as folder, redirect_stdout(StringIO()):
+            directory = Path(folder)
+            required = {'commands': ['retry'], 'bot': ['read']}
+            route = 'POST /api/v1/bots/<bot_uuid>/platform-commands/sync'
+
+            def record(group, http):
+                evidence = {
+                    'passed': True,
+                    'cases': [{'name': required[group][0], 'status': 'passed', 'http': http}],
+                    'restarts': [{'mode': 'restart', 'exit_code': 0, 'termination': 'stopped', 'runner_reply': True}],
+                }
+                (directory / f'{group}.json').write_text(json.dumps(evidence))
+
+            record('bot', {route: [200]})
+            record('commands', {route: [400, 204]})
+            check(directory, required)
+            for http in ({}, {route: [400]}, {route.replace('POST', 'GET'): [200]}):
+                record('commands', http)
+                with self.assertRaisesRegex(ValueError, 'Missing browser 2xx responses.*platform-commands/sync'):
+                    check(directory, required)
 
     def test_browser_votes_require_every_case_restart_and_receiver(self):
         check = runpy.run_path(str(ROOT / 'scripts/gates/check_browser_journeys.py'))['check']

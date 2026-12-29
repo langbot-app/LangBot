@@ -74,7 +74,9 @@ def check(directory, required):
     print('### Installed browser journeys\n')
     print('| Feature | Browser cases | Core shutdown before recovery | Verdict |')
     print('| --- | ---: | --- | --- |')
+    routes = json.loads(CATALOG.with_name('browser_routes.json').read_text())
     failed = []
+    missing = {}
     for suite, names in required.items():
         evidence = json.loads((directory / f'{suite}.json').read_text())
         cases = evidence['cases']
@@ -101,12 +103,26 @@ def check(directory, required):
                 recovered &= stopped
                 outcomes.append('normal stop' if stopped else f'unexpected exit {exit_code} ({termination})')
             recovered &= step['runner_reply'] is True
-        ok = evidence['passed'] is True and complete and recovered
+        # Count successful browser responses in the owning feature only.
+        # Setup calls and an incidental response in a different group cannot
+        # stand in for a UI action that disappeared.
+        if suite in routes:
+            observed = {
+                route
+                for case in cases
+                for route, statuses in case.get('http', {}).items()
+                if any(type(code) is int and 200 <= code < 300 for code in statuses)
+            }
+            absent = set(routes[suite]) - observed
+            if absent:
+                missing[suite] = sorted(absent)
+        ok = evidence['passed'] is True and complete and recovered and suite not in missing
         print(f'| {suite} | {len(passed)}/{len(names)} | {", ".join(outcomes)} | {"pass" if ok else "fail"} |')
         if not ok:
             failed.append(suite)
     if failed:
-        raise ValueError(f'Incomplete browser journeys: {failed}')
+        detail = f'. Missing browser 2xx responses: {missing}' if missing else ''
+        raise ValueError(f'Incomplete browser journeys: {failed}{detail}')
     if 'sequences' in required:
         run = json.loads((directory / 'sequences.json').read_text())
         print(

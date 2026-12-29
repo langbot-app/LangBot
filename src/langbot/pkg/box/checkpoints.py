@@ -1,20 +1,22 @@
 """Publish quiescent assistant workspaces to the tenant's private ContentStore."""
 
 import asyncio
+import datetime
 import hashlib
 import json
 import uuid
 
 import sqlalchemy as sa
-from langbot_plugin.box.errors import BoxValidationError
+from langbot_plugin.box.errors import BoxSessionConflictError, BoxValidationError
 
 from ..entity.persistence.metadata import WorkspaceMetadata
 from ..entity.persistence.workspace import WorkspaceExecutionState
 from ..persistence.dialect import lock_rows_for_write
 from ..persistence.dialect import upsert_insert
-from ..persistence.workspace_metadata import get_workspace_metadata
+from ..persistence.workspace_metadata import get_workspace_metadata, upsert_workspace_metadata
 from .checkpoint_history import CheckpointHistory, merge_unloaded, require_settled, visible_entries
 
+LAST_USED_KEY = 'assistant_sandbox_last_used'
 _HEAD_KEY = 'assistant_sandbox_checkpoint'
 
 
@@ -38,11 +40,20 @@ class WorkspaceCheckpoints:
             return
         await self._replace(context, raw, {**head, 'writer': writer, 'pending_files': session_generation})
 
-    async def _replace(self, context, raw, head):
+    async def _replace(self, context, raw, head, *, touch=False):
         """Publish the new revision atomically, including the first concurrent publication."""
         workspace = context.workspace_uuid
         value = json.dumps(head, separators=(',', ':'))
         async with self.ap.persistence_mgr.tenant_uow(workspace) as uow:
+            if touch:
+                # Same lock order as idle cleanup. Rejected or rolled-back changes never extend retention.
+                await upsert_workspace_metadata(
+                    uow,
+                    workspace,
+                    LAST_USED_KEY,
+                    datetime.datetime.now(datetime.UTC).isoformat(),
+                    target=self.ap.persistence_mgr,
+                )
             await lock_rows_for_write(uow, WorkspaceExecutionState, WorkspaceExecutionState.workspace_uuid == workspace)
             if raw is None:
                 statement = (
@@ -78,6 +89,12 @@ class WorkspaceCheckpoints:
                 self.ap.logger.exception('Could not release the checkpoint capture plan')
             raise
 
+    async def _store_delta(self, context, refs, delta):
+        for key in delta.keys() - refs.keys():
+            refs[key] = await self.store.put(
+                context, owner_type='workspace_checkpoint', owner='assistant', key=key, value=delta[key]
+            )
+
     async def _save_pages(self, context, spec, transfer, activity, revision):
         from langbot_plugin.box import workspace_checkpoint as codec
 
@@ -97,10 +114,7 @@ class WorkspaceCheckpoints:
             while needed - refs.keys():
                 if not delta.keys() - refs.keys():
                     raise BoxValidationError('No progress transferring checkpoint files')
-                for key in delta.keys() - refs.keys():
-                    refs[key] = await self.store.put(
-                        context, owner_type='workspace_checkpoint', owner='assistant', key=key, value=delta[key]
-                    )
+                await self._store_delta(context, refs, delta)
                 if needed == refs.keys():
                     break
                 next_writer, archive = await transfer(spec, known=refs, attempt=revision, first=False)
@@ -169,23 +183,34 @@ class WorkspaceCheckpoints:
         from langbot_plugin.box import workspace_checkpoint as codec
 
         manifest = await asyncio.to_thread(codec.encode, visible_entries(head), {}, limit or codec.MAX_CHECKPOINT_BYTES)
-        actual, _ = await transfer(spec, archive=manifest, verify=True)
+        # Cancellation verifies the existing tree without preparing a new exchange.
+        attempt = head['revision'] if head.get('checkout') else ''
+        actual, _ = await transfer(spec, archive=manifest, verify=True, attempt=attempt)
         if actual != head['writer']:
             raise BoxValidationError('Box Runtime changed during checkout')
 
-    async def install(self, context, spec, transfer, raw, head, writer, info, *, previous=None):
-        """Use one page protocol for a fresh placement and a guarded local file checkout."""
+    async def install(
+        self, context, spec, transfer, raw, head, writer, info, *, previous=None, target=None, delta=None
+    ):
+        """Check the target once before claiming a checkout, including a direct edit."""
         from langbot_plugin.box import workspace_checkpoint as codec
 
-        self.validate_tree(spec, head['entries'])
-        if {e['sha256'] for e in head['entries'] if e['kind'] == 'file'} != set(head['blobs']):
-            raise BoxValidationError('Checkpoint blob index differs from the manifest')
+        delta = delta or {}
         entries = visible_entries(head)
-        if entries is not head['entries']:
-            self.validate_tree(spec, entries)
-        sizes = {e['sha256']: e['size'] for e in entries if e['kind'] == 'file'}
+        needed = {e['sha256'] for e in head['entries'] if e['kind'] == 'file'}
+        if needed != head['blobs'].keys() | delta.keys():
+            raise BoxValidationError('Checkpoint blob index differs from the manifest')
+        if len(entries) > info.get('max_entries', codec.MAX_ENTRIES):
+            raise BoxValidationError('Target workspace entry limit exceeded')
         limit = min(info['limit'], codec.MAX_CHECKPOINT_BYTES)
-        manifest_page = await asyncio.to_thread(codec.encode, entries, {}, limit)
+        try:
+            self.validate_tree(spec, head['entries'])
+            if entries is not head['entries']:
+                self.validate_tree(spec, entries)
+            manifest_page = await asyncio.to_thread(codec.encode, entries, {}, limit)
+        except ValueError as exc:
+            raise BoxValidationError(str(exc)) from exc
+        sizes = {e['sha256']: e['size'] for e in entries if e['kind'] == 'file'}
         budget = limit - len(manifest_page)
         if any(codec.blob_size(size) > budget for size in sizes.values()):
             raise BoxValidationError('A single checkpoint file exceeds the target transfer limit')
@@ -193,6 +218,12 @@ class WorkspaceCheckpoints:
         pages, used = [[]], 0
         existing, options = set(), {}
         if previous is not None:
+            if 'checkout' not in previous:
+                # Refuse dirty trees before claiming. The Runtime verifies again at exchange.
+                await self.verify(spec, transfer, previous, limit)
+                raw = await self._replace(context, raw, {**previous, 'checkout': target})
+            elif previous['checkout'] != target:
+                raise BoxValidationError('Another file checkout is pending')
             current = visible_entries(previous)
             existing = {e['sha256'] for e in current if e['kind'] == 'file'}
             options['replace_digest'] = await asyncio.to_thread(codec.manifest_digest, current)
@@ -210,8 +241,9 @@ class WorkspaceCheckpoints:
         started = False
         try:
             async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
+                await self._store_delta(context, head['blobs'], delta)
                 published = {**head, 'writer': writer, 'revision': revision, 'generation': context.placement_generation}
-                await self._replace(context, raw, published)
+                await self._replace(context, raw, published, touch=target is not None)
                 if previous is not None:
                     await self.history.collect(uow, context, previous, published)
                 elif info['exists'] and info.get('verify_existing'):
@@ -231,7 +263,7 @@ class WorkspaceCheckpoints:
                         if hashlib.sha256(data).hexdigest() != key:
                             raise BoxValidationError('Stored checkpoint file has a different digest')
                         blobs[key] = data
-                    archive = await asyncio.to_thread(codec.encode, entries, blobs, limit)
+                    archive = await asyncio.to_thread(codec.encode, entries, blobs, limit) if blobs else manifest_page
                     started = True
                     actual, _ = await transfer(
                         spec,
@@ -244,12 +276,21 @@ class WorkspaceCheckpoints:
                     if actual != writer:
                         raise BoxValidationError('Box Runtime changed during restore')
                     total += len(archive)
-        except BaseException:
+        except BaseException as exc:
             if started:
                 try:
                     await transfer(spec, attempt=revision, abort=True)
                 except Exception:
                     self.ap.logger.exception('Could not clear workspace restore staging; next restore will reclaim it')
+            # Only a confirmed refusal before the swap releases this attempt's claim.
+            # A lost reply or a pending retry must keep the original recovery fence.
+            if (
+                started
+                and previous is not None
+                and 'checkout' not in previous
+                and isinstance(exc, BoxSessionConflictError)
+            ):
+                await self._replace(context, raw, previous)
             raise
         return {'revision': revision, 'entries': len(entries), 'transfer_bytes': total, 'pages': len(pages)}
 
@@ -282,7 +323,6 @@ class WorkspaceCheckpoints:
 
     async def delete_if_idle(self, context, delete, *, idle_since):
         """Claim the observed last use and roll it back if the Runtime is busy."""
-        from .assistant import LAST_USED_KEY
 
         class WorkspaceBecameActive(Exception):
             pass

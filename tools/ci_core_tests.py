@@ -569,6 +569,7 @@ def suggest(paths):
         )
     if touches(
         'src/langbot/pkg/box/assistant.py',
+        'src/langbot/pkg/box/workspace_service.py',
         'src/langbot/pkg/box/checkpoint',
         'src/langbot/pkg/api/application/assistant_operations.py',
         'src/langbot/pkg/api/http/controller/groups/assistant.py',
@@ -576,9 +577,11 @@ def suggest(paths):
         'sdk/src/langbot_plugin/box/workspace_',
         'sdk/src/langbot_plugin/box/managed_files.py',
         'tests/unit_tests/box/test_workspace_checkpoints.py',
+        'tests/unit_tests/box/test_workspace_providers.py',
         'tests/unit_tests/box/test_managed_workspace_checkpoint.py',
         'sdk/tests/box/test_managed_workspace_checkpoint.py',
         'sdk/tests/box/test_workspace_checkout.py',
+        'sdk/tests/box/test_workspace_operations.py',
     ):
         notes.append(
             'For checkpoint tests on Linux, prepare Core with uv sync --dev --frozen --extra opensandbox '
@@ -588,12 +591,13 @@ def suggest(paths):
         pytest(
             'Verify administrator file checkout, branch retention, sparse handoff and managed pool recovery.',
             'tests/unit_tests/box/test_workspace_checkpoints.py',
+            'tests/unit_tests/box/test_workspace_providers.py',
             'tests/unit_tests/box/test_managed_workspace_checkpoint.py',
         )
         commands.append(
             {
                 'command': 'cd sdk && uv run --no-sync pytest -q -rs tests/box/test_managed_workspace_checkpoint.py '
-                'tests/box/test_workspace_checkout.py',
+                'tests/box/test_workspace_checkout.py tests/box/test_workspace_operations.py',
                 'reason': 'Exercise managed pools and guarded local checkout with SDK development dependencies.',
             }
         )
@@ -677,6 +681,16 @@ def suggest(paths):
         'tests/daily/browser_migration.py',
         'web/tests/daily/knowledge-migration.ts',
     )
+    account_panel = 'web/src/app/home/components/account-settings-dialog/AccountSettingsPanel.tsx'
+    login = 'web/src/app/login/'
+    password = 'web/src/app/home/components/password-change-dialog/'
+    space_login = (
+        'web/src/app/auth/space/',
+        'web/tests/daily/space-login.ts',
+        'tests/daily/browser_connected.py',
+        groups + 'user.py',
+    )
+    peer = 'tests/daily/peer_core.py'
     daily_browser = {
         'editors': (
             'web/src/app/home/plugins/components/plugin-installed/plugin-form/',
@@ -684,6 +698,73 @@ def suggest(paths):
             'src/langbot/pkg/plugin/connector.py',
             groups + 'plugins.py',
             'tests/daily/browser_pluginpages.py',
+        ),
+        'accounts': (account_panel, login, groups + 'user.py'),
+        'authenticator': (
+            account_panel,
+            login,
+            'web/src/app/home/components/account-settings-dialog/Totp',
+            groups + 'user.py',
+        ),
+        'registration': (password, 'web/src/app/register/', 'web/src/app/reset-password/', groups + 'user.py'),
+        'spaceinit': (*space_login, login, password),
+        'connected': (
+            *space_login,
+            account_panel,
+            peer,
+            'tests/daily/mcp_peer.py',
+            'web/src/app/home/components/space-share/Share',
+            'web/src/app/home/workflows/market/ShareWorkflowDialog.tsx',
+            'web/src/app/home/plugins/components/plugin-installed/PluginSpaceUploadDialog.tsx',
+            'src/langbot/pkg/api/http/service/space_share.py',
+            groups + 'space_share.py',
+        ),
+        'devices': (
+            peer,
+            'tests/daily/device_peer.py',
+            'web/src/app/home/components/models-dialog/component/provider-form/useCodexLogin.ts',
+            groups + 'provider/providers.py',
+        ),
+        'catalog': (
+            peer,
+            'tests/daily/catalog_peer.py',
+            'web/src/app/home/add-extension/',
+            'web/src/app/home/agents/runner-marketplace.ts',
+            'web/src/app/home/components/home-sidebar/HomeSidebar.tsx',
+            groups + 'plugins.py',
+            groups + 'skills.py',
+        ),
+        'chatmigration': (
+            'tests/daily/browser_platform.py',
+            'web/src/app/home/pipelines/PipelineMigration.tsx',
+            groups + 'pipelines/migration.py',
+        ),
+        'platform': (
+            'web/src/app/home/bots/components/bot-menu/WxoaMenuEditor.tsx',
+            'web/src/app/home/bots/components/bot-session/SessionPushWebhooks.tsx',
+            'web/src/app/home/components/upgrade-checks/',
+            groups + 'platform/bots.py',
+        ),
+        'commands': (
+            peer,
+            'tests/daily/commands_peer.py',
+            'web/src/app/home/bots/components/bot-form/PlatformCommandRegistration.tsx',
+            'src/langbot/pkg/platform/command_registration.py',
+            groups + 'platform/commands.py',
+        ),
+        'discovery': (
+            'web/src/app/wizard/',
+            'web/src/app/home/components/model-availability/',
+            'web/src/app/home/components/dynamic-form/ToolResourceSelectors.tsx',
+            groups + 'resources/tools.py',
+            groups + 'system.py',
+        ),
+        'sandbox': (
+            'web/src/app/home/components/assistant/AssistantSandbox.tsx',
+            'web/src/app/home/components/workspace-settings/ExecutionEnvironmentPanel.tsx',
+            'web/src/app/home/monitoring/components/overview-cards/SystemStatusCards.tsx',
+            groups + 'box.py',
+            groups + 'workspaces.py',
         ),
         'migration': legacy_knowledge,
         'dismissal': legacy_knowledge,

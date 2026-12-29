@@ -8,10 +8,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from langbot_plugin.box import client as box_client
 from langbot_plugin.box.errors import BoxValidationError
 from langbot_plugin.box.models import BoxHostMountMode, BoxSpec
 
 BIND_MOUNT_BACKENDS = ('docker', 'nsjail')
+WORKSPACE_FILE_LIMIT = getattr(box_client, 'WORKSPACE_FILE_LIMIT', 1024 * 1024)
 
 
 @dataclass(frozen=True)
@@ -24,10 +26,8 @@ class WorkspaceStorage:
     agent_mount: str | None = None
     volume_backend: str | None = None
     managed_pool: bool = False
-
-    @property
-    def mounted(self) -> bool:
-        return self.agent_mount is not None
+    mounted: bool = False
+    portable_snapshots: bool = False
 
     def require_backend(self, backend: str | None) -> None:
         if self.managed_pool:
@@ -50,7 +50,7 @@ class WorkspaceStorage:
     def supports_checkpoints(self, backend: str | None, features=None) -> bool:
         if self.managed_pool:
             return backend == 'opensandbox' and (features is None or 'managed_workspace_checkpoints' in features)
-        return not (self.volume_backend or self.mounted) and backend in BIND_MOUNT_BACKENDS
+        return self.portable_snapshots and backend in BIND_MOUNT_BACKENDS
 
     async def describe(self, client, action, name: str) -> dict:
         if self.managed_pool:
@@ -87,13 +87,17 @@ class WorkspaceStorage:
                 raise BoxValidationError(f'{self.label} requires network access')
 
 
-_STORAGE = {
-    'local': WorkspaceStorage('local'),
-    'juicefs': WorkspaceStorage(
-        'JuiceFS', 'juicefs_workspace', sdk_flag='supports_juicefs_workspace', agent_mount='juicefs_auto_mount'
-    ),
-    'opensandbox': WorkspaceStorage('OpenSandbox', 'opensandbox_workspace', volume_backend='opensandbox'),
-}
+if hasattr(box_client, 'workspace_profiles'):
+    _STORAGE = {name: WorkspaceStorage(**profile) for name, profile in box_client.workspace_profiles().items()}
+else:
+    # SDK 0.7.38 predates provider discovery. Preserve its existing mount and mismatch checks.
+    _STORAGE = {
+        'local': WorkspaceStorage('local', portable_snapshots=True),
+        'juicefs': WorkspaceStorage(
+            'JuiceFS', 'juicefs_workspace', 'supports_juicefs_workspace', 'juicefs_auto_mount', mounted=True
+        ),
+        'opensandbox': WorkspaceStorage('OpenSandbox', 'opensandbox_workspace', volume_backend='opensandbox'),
+    }
 _VOLUME_BACKENDS = {store.volume_backend: store for store in _STORAGE.values() if store.volume_backend}
 # Never selectable by the self-hosted provider setting or a request.
 _MANAGED_FILES = WorkspaceStorage('Managed file pool', managed_pool=True)
@@ -136,9 +140,10 @@ def validate_workspace_config(config: dict, *, multi_workspace: bool) -> None:
     if (
         not isinstance(storage, dict)
         or storage.keys() - {'provider'}
-        or storage.get('provider', 'local') not in tuple(_STORAGE)
+        or not isinstance(storage.get('provider', 'local'), str)
+        or storage.get('provider', 'local') not in _STORAGE
     ):
-        raise BoxValidationError('box.workspace_storage accepts only provider: local, juicefs or opensandbox')
+        raise BoxValidationError('box.workspace_storage accepts only provider: ' + ', '.join(_STORAGE))
     policy = workspace_storage(config)
     if policy.volume_backend:
         if (

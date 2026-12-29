@@ -95,6 +95,15 @@ async def managed_project(mock_open_account, monkeypatch, tmp_path, artifact_sto
             await service.shutdown()
 
 
+async def test_clean_managed_status_does_not_request_a_second_file_grant(managed_project, monkeypatch):
+    service, _, context = managed_project
+    grant = AsyncMock(wraps=service.require_workspace_sandbox)
+    monkeypatch.setattr(service, 'require_workspace_sandbox', grant)
+    state = await service.assistant.describe(context)
+    assert state['managed_workspace_checkpoints'] and 'checkpoint_status' not in state
+    grant.assert_awaited_once_with(context)
+
+
 async def test_managed_checkpoint_quota_is_distinct_from_pool_capacity(managed_project):
     service, pool, context = managed_project
     assistant = service.assistant
@@ -119,7 +128,7 @@ async def test_managed_checkpoint_quota_is_distinct_from_pool_capacity(managed_p
     assert (directory / 'extra').read_bytes() == b'x'
 
 
-async def test_managed_turn_preserves_project_across_file_pool_eviction(managed_project):
+async def test_managed_turn_preserves_project_across_file_pool_eviction(managed_project, monkeypatch):
     service, pool, context = managed_project
     client, app = service.client, service.ap
     assistant = service.assistant
@@ -136,6 +145,28 @@ async def test_managed_turn_preserves_project_across_file_pool_eviction(managed_
     assert head['entries'][0]['sha256'] == hashlib.sha256(b'project bytes').hexdigest()
     view = await assistant.versions(context, SandboxVersions(action='list'))
     assert not view['atomic_checkout']
+    assert {'read', 'search', 'diff'} <= set(view['actions'])
+    assert not {'write', 'edit'} & set(view['actions'])
+    with monkeypatch.context() as patch:
+        read = AsyncMock(side_effect=AssertionError('unsupported edit fetched file contents'))
+        patch.setattr(store.store, 'get', read)
+        with pytest.raises(BoxValidationError, match='Editing is unavailable'):
+            await assistant.versions(
+                context,
+                SandboxVersions(
+                    action='edit',
+                    expected_revision=view['revision'],
+                    path='note.txt',
+                    text='project',
+                    replacement='new',
+                ),
+            )
+        read.assert_not_awaited()
+    hits = await assistant.versions(
+        context, SandboxVersions(action='search', version=view['branches']['main'], path='note.txt', text='project')
+    )
+    assert hits == {'lines': [1], 'truncated': False}
+    assert (await client.get_status(action))['capacity']['used'] == 0
     with pytest.raises(BoxValidationError, match='Managed OpenSandbox'):
         await assistant.versions(context, SandboxVersions(action='load', expected_revision=view['revision'], roots=[]))
     # Simulate losing just the Runtime cache, not a user-initiated project reset.

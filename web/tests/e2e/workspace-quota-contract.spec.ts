@@ -194,6 +194,117 @@ async function installQuotaFixtures(
   };
 }
 
+async function openDailyQuota(
+  page: Page,
+  source: 'local' | 'cloud_projection',
+  used: number,
+  time = '2026-03-08T12:00:00Z',
+) {
+  await page.clock.install({ time: new Date(time) });
+  await installQuotaFixtures(page, source, unlimited);
+  const quota = {
+    used,
+    limit: 100,
+    enforced: true,
+    period: 'day',
+    timezone: 'UTC',
+    period_start: '2026-03-08T00:00:00Z',
+    resets_at: '2026-03-09T00:00:00Z',
+  };
+  let requests = 0;
+  await page.route('**/api/v1/workspaces/current/message-quota', (route) => {
+    requests++;
+    const request = route.request();
+    expect(request.method()).toBe('GET');
+    expect(request.headers()['x-workspace-id']).toBe('workspace-playwright');
+    return route.fulfill({
+      json: {
+        code: 0,
+        data: { ...quota, remaining: quota.limit - quota.used },
+      },
+    });
+  });
+  await page.goto('/home/bots');
+  await expect(
+    page.getByRole('button', { name: 'Models', exact: true }),
+  ).toBeVisible();
+  return {
+    quota,
+    meter: page.locator('[data-daily-message-quota]'),
+    requestCount: () => requests,
+  };
+}
+
+test('cloud_projection: daily message quota warns at 80% and shows a pause notice at the limit', async ({
+  page,
+}) => {
+  const { meter, quota } = await openDailyQuota(page, 'cloud_projection', 79);
+  const bar = meter.getByRole('progressbar');
+  const upgrade = meter.getByRole('button', { name: 'Upgrade plan' });
+  await expect(meter.getByText("Today's messages")).toBeVisible();
+  await expect(meter.getByText('79 / 100')).toBeVisible();
+  await expect(meter.getByText('21 left')).toBeVisible();
+  await expect(bar).toHaveAttribute('aria-valuenow', '79');
+
+  quota.used = 80;
+  await page.clock.fastForward(60_000);
+  await expect(meter.getByText('Almost used up')).toBeVisible();
+  await expect(bar).toHaveAttribute('aria-valuenow', '80');
+  await expect(upgrade).toHaveCount(0);
+
+  quota.used = 100;
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(meter.getByText('100 / 100')).toBeVisible();
+  await expect(bar).toHaveAttribute('aria-valuenow', '100');
+  await expect(meter.getByText(/New messages are paused until/)).toBeVisible();
+  await expect(upgrade).toBeEnabled();
+});
+
+test('cloud_projection: daily message quota clears exhaustion after midnight UTC without a reload', async ({
+  page,
+}) => {
+  const { meter, quota } = await openDailyQuota(
+    page,
+    'cloud_projection',
+    100,
+    '2026-03-08T23:59:30Z',
+  );
+  await expect(meter.getByText(/New messages are paused until/)).toBeVisible();
+  quota.period_start = quota.resets_at;
+  quota.resets_at = '2026-03-10T00:00:00Z';
+  quota.used = 0;
+  // Cross the reset boundary before the first 60-second polling interval.
+  await page.clock.fastForward(33_000);
+  await expect(meter.getByText('100 left')).toBeVisible();
+  await expect(meter.getByRole('progressbar')).toHaveAttribute(
+    'aria-valuenow',
+    '0',
+  );
+  await expect(meter.getByText(/New messages are paused until/)).toHaveCount(0);
+  await expect(meter.getByRole('button', { name: 'Upgrade plan' })).toHaveCount(
+    0,
+  );
+});
+
+test('local: daily message quota is never requested on mount, refresh or polling', async ({
+  page,
+}) => {
+  const { meter, requestCount } = await openDailyQuota(page, 'local', 100);
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('focus'));
+    window.dispatchEvent(new Event('langbot:message-quota-refresh'));
+  });
+  await page.clock.fastForward(61_000);
+  await page
+    .getByRole('button', { name: 'Add Extension', exact: true })
+    .click();
+  await expect(
+    page.getByRole('button', { name: 'Manual Add', exact: true }),
+  ).toBeVisible();
+  await expect(meter).toHaveCount(0);
+  expect(requestCount()).toBe(0);
+});
+
 for (const source of ['local', 'cloud_projection'] as const) {
   for (const resource of Object.keys(
     resourceLimits,

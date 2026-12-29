@@ -296,6 +296,8 @@ def classify(paths):
                 'src/langbot/pkg/box/agent_retention.py',
                 'src/langbot/pkg/box/checkpoint',
                 'src/langbot/pkg/box/assistant.py',
+                'src/langbot/pkg/box/workspace_service.py',
+                'tests/unit_tests/box/test_workspace_providers.py',
                 'tests/unit_tests/box/test_workspace_checkpoints.py',
                 'tests/unit_tests/box/test_managed_workspace_checkpoint.py',
                 'tests/unit_tests/box/test_agent_retention.py',
