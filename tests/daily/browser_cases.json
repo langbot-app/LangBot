@@ -217,5 +217,77 @@
     "reinstall only Delivery Desk and deliver a parcel with its saved configuration",
     "inspect the restored local package and close its marketplace preview without an upload",
     "restore the remaining FAQ installation and recover its original entry in the plugin page"
+  ],
+  "discovery": [
+    "match healthy and unavailable badges to the synced model identities",
+    "cancelling a plugin tool selection leaves the original configuration intact",
+    "persist a single installed tool through Core restart and enumerate it again",
+    "the wizard chooses the first ranked model before enabling the HTTP Bot"
+  ],
+  "chatmigration": [
+    "inspect and close an old Chat without migrating the runner or changing its metadata",
+    "migrate only the legacy Chat and keep the neighboring Runner configuration untouched",
+    "a migrated Chat uses the preserved model and system instructions after restarting Core"
+  ],
+  "catalog": [
+    "closing a repository skill preview leaves both directories uninstalled",
+    "import only the directory named by the skill link and read its instructions",
+    "resolve release metadata alongside branch refs and install the selected package",
+    "cancel a linked marketplace version without installing a second plugin",
+    "install the requested compatible marketplace version and save a local setting",
+    "cancel then confirm an update and verify the new worker with the original settings after restart"
+  ],
+  "platform": [
+    "acknowledge just the Chat settings notice and leave other upgrade items open",
+    "restore both legacy command prefixes only on the affected bot",
+    "acknowledge the remaining upgrade checks and keep them acknowledged across restart",
+    "refresh the Official Account menu twice against the local read-only peer",
+    "cancel then reset a single conversation push link without changing either subscription"
+  ],
+  "registration": [
+    "initialize the first owner from the registration form and sign in after restart",
+    "save a password change on the owner profile and use it in a fresh browser",
+    "recover the disposable owner through the configured recovery form and reopen the same workspace"
+  ],
+  "accounts": [
+    "owner settings show the same local second factor status as the workspace account list",
+    "use a new passkey after restart and remove only the renamed entry"
+  ],
+  "connected": [
+    "Bind the local owner through consent and keep password access across a Core restart",
+    "Open the same bound account through Space in a fresh browser after restart",
+    "Submit the prompt draft for review without saving it to the source chat",
+    "Send the published Skill package and keep its original revision",
+    "Submit a workflow without its local model binding and retain the saved graph",
+    "Share the tool discovered through the synthetic MCP protocol without invoking it",
+    "Send the installed plugin package and release notes to the local review inbox"
+  ],
+  "spaceinit": [
+    "Initialize an empty instance through Space and set the first password before restarting",
+    "Sign in with the first password after restarting and keep the original Space owner",
+    "Sign in again through Space without creating a second owner or clearing the password"
+  ],
+  "sandbox": [
+    "monitoring lists no live Box sessions while an assistant directory sleeps",
+    "check a sandbox draft and reject a failed template probe without saving or starting sessions",
+    "save only a valid command timeout and reload it through Core restart",
+    "turn the assistant sandbox off and on without clearing sleeping files",
+    "cancel assistant cleanup before explicitly resetting the sleeping workspace once"
+  ],
+  "authenticator": [
+    "close enrollment before confirming without enabling a factor or issuing recovery codes",
+    "enroll the disposable owner, replace the recovery set and confirm a normal second-factor login after restart",
+    "an owner completes guided enrollment for an invited test member without changing the owner profile"
+  ],
+  "devices": [
+    "cancel a pending device request without removing the newly saved subscription provider",
+    "a new device request connects the same saved provider and survives closing its editor",
+    "an existing subscription survives Core restart and cancelling a pending reconnect",
+    "reconnect updates the subscription and only an explicit disconnect clears it"
+  ],
+  "commands": [
+    "retry a rejected Telegram menu and publish just the selected command through the SDK",
+    "unsaved Telegram menu edits block synchronization and disappear on refresh",
+    "an unchanged Telegram menu survives restart without a second registration"
   ]
 }

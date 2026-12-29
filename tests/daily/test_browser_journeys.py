@@ -5,8 +5,10 @@ from contextlib import nullcontext, suppress
 import json
 import os
 from pathlib import Path
+import secrets
 import signal
 import subprocess
+import sys
 import time
 from xml.etree import ElementTree
 
@@ -17,13 +19,20 @@ import yaml
 from tests.daily import (
     browser_assistant,
     browser_bot,
+    browser_catalog,
+    browser_commands,
+    browser_connected,
+    browser_devices,
+    browser_discovery,
     browser_dispatch,
     browser_extensions,
     browser_knowledge,
     browser_migration,
     browser_models,
+    browser_platform,
     browser_pluginpages,
     browser_restore,
+    browser_sandbox,
     browser_sequences,
     browser_sharing,
     browser_survey,
@@ -50,25 +59,48 @@ CASES = json.loads(Path(__file__).with_name('browser_cases.json').read_text())
 PREPARE = {
     'assistant': browser_assistant.prepare,
     'bot': browser_bot.prepare,
+    'catalog': browser_catalog.prepare,
+    'chatmigration': browser_platform.prepare_chat,
+    'commands': browser_commands.prepare,
+    'connected': browser_connected.prepare,
     'console': prepare_console,
+    'devices': browser_devices.prepare,
+    'discovery': browser_discovery.prepare,
+    'dismissal': browser_migration.prepare_dismissal,
     'dispatch': browser_dispatch.prepare,
+    'extensions': browser_extensions.prepare,
     'knowledge': browser_knowledge.prepare,
     'migration': browser_migration.prepare,
-    'dismissal': browser_migration.prepare_dismissal,
     'models': browser_models.prepare,
-    'extensions': browser_extensions.prepare,
+    'platform': browser_platform.prepare,
     'pluginpages': browser_pluginpages.prepare,
-    'sharing': browser_sharing.prepare,
     'restore': browser_restore.prepare,
+    'sharing': browser_sharing.prepare,
 }
 CATALOGUES = {
-    'sharing': browser_sharing.space,
-    'restore': browser_pluginpages.space,
-    'survey': browser_survey.space,
+    'catalog': browser_catalog.space,
+    'connected': browser_connected.space,
+    'discovery': browser_discovery.space,
     'dispatch': browser_dispatch.space,
-    'pluginpages': browser_pluginpages.space,
     'extensions': browser_pluginpages.space,
+    'pluginpages': browser_pluginpages.space,
+    'restore': browser_pluginpages.space,
+    'sharing': browser_sharing.space,
+    'spaceinit': browser_connected.initial_space,
+    'survey': browser_survey.space,
 }
+
+
+class PeerCore(LangBotProcess):
+    """Run a dedicated external peer in this disposable Core only."""
+
+    def _plain_command(self):
+        return [
+            sys.executable,
+            str(Path(__file__).with_name('peer_core.py')),
+            self.env_overrides['BROWSER_PEER'],
+            *self.cli_args,
+        ]
 
 
 def _restart(core, client, token, command, restarts, *, timeout):
@@ -131,7 +163,7 @@ def _restart(core, client, token, command, restarts, *, timeout):
     command.unlink()
 
 
-def _run_browser(suite, client, token, pipeline_id, core, tmp_path, extra, evidence):
+def _run_browser(suite, client, token, pipeline_id, core, tmp_path, extra, evidence, web_port):
     report = tmp_path / 'browser.xml'
     if suite == 'sequences':
         seed = int(os.getenv('LANGBOT_BROWSER_SEED', os.getenv('GITHUB_RUN_ID', '20261229')))
@@ -158,7 +190,7 @@ def _run_browser(suite, client, token, pipeline_id, core, tmp_path, extra, evide
             'LANGBOT_BROWSER_OBSERVATIONS': str(tmp_path),
             'LANGBOT_RUNNER_API_URL': str(client.base_url).rstrip('/'),
             'LANGBOT_RUNNER_PIPELINE_ID': pipeline_id,
-            'LANGBOT_RUNNER_WEB_PORT': str(free_port()),
+            'LANGBOT_RUNNER_WEB_PORT': str(web_port),
             'LANGBOT_RUNNER_TOKEN': token,
             'LANGBOT_RUNNER_BROWSER_OUTPUT': str(tmp_path / 'output'),
             'LANGBOT_RESTART_DIR': str(tmp_path),
@@ -171,6 +203,14 @@ def _run_browser(suite, client, token, pipeline_id, core, tmp_path, extra, evide
         while browser.poll() is None:
             for command in commands:
                 if command.exists():
+                    if not token:
+                        # Initial setup belongs to the UI in first-run journeys.
+                        # Verify that the newly created owner can sign in before
+                        # installing the same restart probe as the other suites.
+                        login = {'user': extra['LANGBOT_FIRST_USER'], 'password': extra['LANGBOT_FIRST_PASSWORD']}
+                        token = api(client.post('/api/v1/user/auth', json=login))['token']
+                        client.headers['Authorization'] = f'Bearer {token}'
+                        ensure_qa_plugin(client, token, core.work_dir / 'agent-runner-qa.zip')
                     _restart(
                         core, client, token, command, evidence['restarts'], timeout=75 if suite == 'workspace' else 20
                     )
@@ -216,6 +256,32 @@ def _run_browser(suite, client, token, pipeline_id, core, tmp_path, extra, evide
     assert Counter(r['mode'] for r in evidence['restarts']) == Counter(expected)
 
 
+def _configure(suite, config_path, web_port):
+    """Return browser-only inputs for a disposable first user, if needed."""
+    bootstrap = {}
+    if suite in {'registration', 'spaceinit'}:
+        bootstrap = {
+            'LANGBOT_FIRST_USER': 'owner@langbot.test',
+            'LANGBOT_FIRST_PASSWORD': secrets.token_hex(12) + 'Q7',
+        }
+    config = yaml.safe_load(config_path.read_text())
+    if suite in {'registration', 'accounts', 'spaceinit', 'connected'}:
+        host = 'localhost' if suite == 'accounts' else '127.0.0.1'
+        config['api']['webui_url'] = f'http://{host}:{web_port}'
+        if suite == 'registration':
+            bootstrap['LANGBOT_TEST_RECOVERY'] = secrets.token_hex(24)
+            config['system']['recovery_key'] = bootstrap['LANGBOT_TEST_RECOVERY']
+    elif suite == 'restore':
+        # Show the idle policy without running an actual eviction sweep.
+        config['plugin']['tombstone'] = {'enabled': True, 'dry_run': True, 'idle_days': 3}
+    elif suite == 'catalog':
+        config['plugin']['github_mirror'] = {'enabled': False, 'mirrors': []}
+    else:
+        return bootstrap
+    config_path.write_text(yaml.safe_dump(config, allow_unicode=True))
+    return bootstrap
+
+
 def _feature(name):
     marks = [pytest.mark.contract(f'browser_{name}')]
     if name in PR_BROWSER_FEATURES:
@@ -225,8 +291,8 @@ def _feature(name):
 
 @pytest.mark.parametrize('suite', [_feature(name) for name in CASES])
 def test_browser_roundtrip(suite, tmp_path, mock_llm, monkeypatch):
-    # Keep focused developer runs on the same local services as CI. Dispatch
-    # supplies its own loopback Space catalogue in the Core overrides below.
+    # Keep focused developer runs on the same local services as CI. Suites
+    # can supply their own loopback Space catalogue in the Core overrides below.
     monkeypatch.delenv('LANGBOT_REGRESSION_DATABASE_URL', raising=False)
     for key in ('SPACE__URL', 'CLOUD_SERVICE_URL'):
         monkeypatch.setenv(key, 'http://127.0.0.1:9')
@@ -241,13 +307,14 @@ def test_browser_roundtrip(suite, tmp_path, mock_llm, monkeypatch):
     port = free_port()
     while port in ports:
         port = free_port()
+    web_port = free_port()
+    while web_port in (*ports, port):
+        web_port = free_port()
     config_path = write_runner_config(work, port, ports)
-    if suite == 'restore':
-        # Show the idle policy without running an actual eviction sweep.
-        config = yaml.safe_load(config_path.read_text())
-        config['plugin']['tombstone'] = {'enabled': True, 'dry_run': True, 'idle_days': 3}
-        config_path.write_text(yaml.safe_dump(config, allow_unicode=True))
+    bootstrap = _configure(suite, config_path, web_port)
     space = CATALOGUES[suite]() if suite in CATALOGUES else nullcontext({})
+    if suite == 'sandbox':
+        space = browser_sandbox.runtime(config_path)
     evidence = {'passed': False, 'restarts': [], 'cases': []}
     try:
         with (
@@ -255,7 +322,11 @@ def test_browser_roundtrip(suite, tmp_path, mock_llm, monkeypatch):
             start_plugin_runtime(work, ports),
             httpx.Client(base_url=f'http://127.0.0.1:{port}', timeout=90, trust_env=False) as client,
         ):
-            core = LangBotProcess(
+            process_type = LangBotProcess
+            if suite in {'catalog', 'devices', 'commands', 'connected'}:
+                env = {**env, 'BROWSER_PEER': suite}
+                process_type = PeerCore
+            core = process_type(
                 project_root=find_project_root(),
                 work_dir=work,
                 port=port,
@@ -264,22 +335,27 @@ def test_browser_roundtrip(suite, tmp_path, mock_llm, monkeypatch):
                 cli_args=['--standalone-runtime'],
                 env_overrides={**env, 'LANGBOT_DATA_ROOT': str(work / 'data')},
                 telemetry_port=int(env['SPACE__URL'].rsplit(':', 1)[1]) if suite == 'survey' else None,
+                model_catalog_port=int(env['SPACE__URL'].rsplit(':', 1)[1]) if suite == 'discovery' else None,
             )
             with core.require_clean_exit(timeout=20):
                 assert core.start(), 'Core startup failed'
-                token = init_and_auth(client)
-                client.headers['Authorization'] = f'Bearer {token}'
-                if suite != 'console':
-                    api(client.post('/api/v1/system/wizard/completed', json={'status': 'skipped'}))
-                ensure_qa_plugin(client, token, work / 'agent-runner-qa.zip')
-                pipeline_id = create_boundary_pipeline(client, token)
+                token = pipeline_id = ''
+                if 'LANGBOT_FIRST_USER' not in bootstrap:
+                    token = init_and_auth(client)
+                    client.headers['Authorization'] = f'Bearer {token}'
+                    if suite != 'console':
+                        api(client.post('/api/v1/system/wizard/completed', json={'status': 'skipped'}))
+                    ensure_qa_plugin(client, token, work / 'agent-runner-qa.zip')
+                    pipeline_id = create_boundary_pipeline(client, token)
                 setup = (
                     PREPARE[suite](client, token, pipeline_id, tmp_path, mock_llm)
                     if suite in PREPARE
                     else nullcontext({})
                 )
                 with setup as extra:
-                    _run_browser(suite, client, token, pipeline_id, core, tmp_path, extra, evidence)
+                    _run_browser(
+                        suite, client, token, pipeline_id, core, tmp_path, {**bootstrap, **extra}, evidence, web_port
+                    )
         for directory in (work, *work.glob('previous-*')):
             for component in ('langbot', 'plugin-runtime') if directory == work else ('langbot',):
                 logs = [directory / f'{component}.{stream}.log' for stream in ('stdout', 'stderr')]

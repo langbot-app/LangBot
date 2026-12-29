@@ -74,7 +74,8 @@ jobs:
   browser:
     name: Real browser user journeys and recovery
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # Each feature boots a fresh Core and Runtime and verifies recovery.
+    timeout-minutes: 60
     env:
       LANGBOT_BROWSER_RESULTS: ${{ github.workspace }}/.qa/browser/results
     steps:

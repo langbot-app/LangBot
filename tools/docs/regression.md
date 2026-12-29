@@ -883,6 +883,36 @@ the account forms themselves.
 | [Knowledge migration](../../web/tests/daily/migration.spec.ts) and [dismissal](../../web/tests/daily/dismissal.spec.ts) | Daily | Use separate local databases for the two decisions. Closing the prompt defers it. Import two archives with different retrieval settings, reject a stale second submission and verify IDs after restart. Dismissal leaves the current library alone. |
 | [Idle plugin recovery](../../web/tests/daily/restore.spec.ts) | Daily | Dismiss an idle notice, restore one installation then the rest. Verify installation IDs, stored configuration, a real local delivery, FAQ data and a read-only upload preview. |
 | [Sharing previews](../../web/tests/daily/sharing.spec.ts) | Daily | Search a local prompt catalogue, cancel or save changes, then verify the model input after restart. Compare sharing previews to saved workflows and unsaved drafts. No publishing endpoint is provided. |
+| [Local registration](../../web/tests/daily/registration.spec.ts) | Daily | Create the first owner from the UI on an empty instance. Check password changes, recovery, and continuity of workspace identity across restart. |
+| [Passkeys](../../web/tests/daily/accounts.spec.ts) and [authenticators](../../web/tests/daily/authenticator.spec.ts) | Daily | Enroll a Chromium virtual authenticator on localhost. Rename, use and delete its passkey. Check authenticator app setup, cancellation, code regeneration and guided enrollment for a second disposable member. |
+| [First Space login](../../web/tests/daily/spaceinit.spec.ts) and [connected sharing](../../web/tests/daily/connected.spec.ts) | Daily | Initialize or bind an account through local consent. Check both sign-in methods after restart. Inspect the local review inbox for a prompt, Skill, workflow, MCP tool description and plugin release. |
+| [Provider devices](../../web/tests/daily/devices.spec.ts) | Daily | Cancel a pending request, connect, restart, reconnect and disconnect. Check the saved provider identity and count the exchanges received by the in-memory issuer. |
+| [Discovery](../../web/tests/daily/discovery.spec.ts) and [Chat migration](../../web/tests/daily/chatmigration.spec.ts) | Daily | Check model status, wizard ranking and tool selection. After migrating one legacy Chat, compare the preserved instructions and model to the request received by the local model. |
+| [Repository and marketplace installs](../../web/tests/daily/catalog.spec.ts) | Daily | Inspect local release metadata, cancel a preview, select a Skill, install a specific release and check permissions and retained configuration after an upgrade. |
+| [Platform settings](../../web/tests/daily/platform.spec.ts) and [command registration](../../web/tests/daily/commands.spec.ts) | Daily | Review upgrade actions, rotate a push webhook and refresh a read-only menu. Retry a rejected Telegram registration, check the selected command and locales, then verify deduplication after restart. |
+| [Sandbox controls](../../web/tests/daily/sandbox.spec.ts) | Daily | Check workspace probe errors, saved limits, the session list and the assistant switch. Cancel cleanup before confirming removal of a disposable sleeping directory. |
+
+The [browser route contracts](../../tests/daily/browser_routes.json) list
+the successful requests required for selected features. Use the Core method
+and route template, including parameter names. The receipt check requires a
+2xx browser response in that feature. Requests from fixture setup or a
+different group cannot satisfy the contract. Keep the UI and persisted-state
+assertions alongside these observations when a route changes.
+
+These Daily groups use installed Core and Runtime with local service fixtures.
+The Space receiver is on loopback. Isolated test processes supply in-memory
+GitHub, device, Telegram and MCP protocol responses. The MCP client still
+initializes and lists tools. The Box fixture exercises SDK control messages
+and local files with simulated compute and provider probes. No live account,
+public submission, external model or cloud sandbox is needed. Keep enrollment
+data, raw traffic, logs and browser diagnostics on the worker. Upload only the
+sanitized case and coverage files listed in the workflow.
+
+The [daily message quota tests](../../web/tests/e2e/workspace-quota-contract.spec.ts)
+use simulated workspace responses in the frontend suite. They check the warning
+threshold, UTC reset and absence of polling for a local workspace. A cloud
+projection is required to exercise the request from the installed UI, so these
+checks do not contribute to installed browser coverage.
 
 The model editor also uses a private HTTP provider for embedding, rerank, ASR
 and TTS probes. The fixture checks the model names and request counts, including
