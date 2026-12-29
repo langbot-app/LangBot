@@ -97,6 +97,18 @@ class LangRAGBuiltinParserTests(unittest.IsolatedAsyncioTestCase):
                 # Markdown files can hold the same table as raw HTML.
                 self.assertEqual(await FileParser().markdown_index_text(html), expected_index)
 
+    async def test_html_table_with_wider_body_pads_header(self):
+        html = """<table>
+        <tr><th colspan="2">Specs</th></tr>
+        <tr><th>Weight</th><td>2 kg</td></tr></table>"""
+        parser = FileParser()
+        parsed = await parser.parse_document(html.encode(), "table.html", mime_type="text/html")
+        self.assertEqual(parsed.text, "| Specs |  |\n| --- | --- |\n| Weight | 2 kg |")
+        self.assertEqual(
+            await parser.markdown_index_text(html),
+            "Specs | \n--- | ---\nWeight | 2 kg",
+        )
+
     async def test_markdown_preserves_source_and_splits_sections_outside_code_fences(self):
         md = "# Intro\n\n```python\n# not a heading\n```\n\n## Details\nBody text\n"
         result = await FileParser().parse_document(md.encode("utf-8"), "guide.md", mime_type="text/markdown")

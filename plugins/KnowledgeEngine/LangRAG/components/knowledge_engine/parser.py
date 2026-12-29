@@ -507,7 +507,8 @@ class FileParser:
         if table_element.find('th') is None:
             return '\n'.join(' | '.join(row) for row in rows)
 
-        col_count = len(rows[0])
+        # A leading spanning header can be narrower than later rows.
+        col_count = max(len(row) for row in rows)
         table_lines = [' | '.join(row + [''] * (col_count - len(row))) for row in rows]
         table_lines.insert(1, ' | '.join(['---'] * col_count))
         return '\n'.join(table_lines)
