@@ -397,6 +397,34 @@ async def test_first_interval_slot_across_clock_changes(zone, after, expected):
     assert slot == dt.datetime.fromisoformat(expected)
 
 
+@pytest.mark.parametrize('pause', [True, False])
+async def test_restoring_a_workflow_start_clears_its_archive_but_keeps_a_manual_pause(pause):
+    engine, repository = await _repository()
+    reconciler = WorkflowScheduleReconciler(repository)
+    node = {'start_step_id': 's', 'schedule_type': 'cron', 'cron_expression': '0 9 * * *'}
+    try:
+        (first,) = await reconciler.reconcile_workflow(WORKSPACE, 'wf', [node])
+        if pause:
+            await repository.pause_task(WORKSPACE, first.uuid)
+        await reconciler.reconcile_workflow(WORKSPACE, 'wf', [])
+        assert await repository.list_tasks(WORKSPACE) == []
+
+        await reconciler.reconcile_workflow(WORKSPACE, 'wf', [node])
+        (restored,) = await repository.list_tasks(WORKSPACE)
+        assert restored.uuid == first.uuid
+        assert restored.archived_at is None and restored.archive_reason is None
+        assert restored.enabled and restored.manual_paused is pause
+        assert restored.status == ('paused' if pause else 'active')
+        assert (restored.next_run_at is None) is pause
+        if pause:
+            due = dt.datetime(2030, 1, 1, 9)
+            await repository.resume_task(WORKSPACE, restored.uuid, next_run_at=due)
+            resumed = await repository.get_task(WORKSPACE, restored.uuid)
+            assert resumed.status == 'active' and not resumed.manual_paused and resumed.next_run_at == due
+    finally:
+        await engine.dispose()
+
+
 async def test_reprojecting_an_unchanged_interval_keeps_its_pending_occurrence():
     engine, repository = await _repository()
     reconciler = WorkflowScheduleReconciler(repository)
