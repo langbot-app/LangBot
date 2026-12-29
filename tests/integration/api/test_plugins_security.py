@@ -357,3 +357,25 @@ async def test_local_install_forwards_explicit_administrator_force(plugin_securi
         'administrator_force': True,
         'allow_incompatible': False,
     }
+
+
+@pytest.mark.asyncio
+async def test_git_sync_returns_the_runtime_receipt_without_publishing(plugin_security_api):
+    app, client, _ = plugin_security_api
+    # The connector boundary is in memory. No repository or publisher is contacted.
+    receipt = {'branch': 'local-review', 'commit': 'ab' * 20}
+    app.plugin_connector.git_sync_plugin = AsyncMock(return_value=receipt)
+    request = {
+        'repo_url': 'https://example.test/plugins/parcel',
+        'branch': 'local-review',
+        'commit_message': 'Update delivery manifest',
+        'manifest_overrides': {'version': '1.2.3'},
+    }
+    response = await client.post(
+        '/api/v1/plugins/example/secure-plugin/space-upload/git-sync', headers=_headers('manager-token'), json=request
+    )
+    assert response.status_code == 200
+    payload = await response.get_json()
+    assert payload['code'] == 0
+    assert payload['data'] == {'git': receipt}
+    app.plugin_connector.git_sync_plugin.assert_awaited_once_with('example', 'secure-plugin', token='', **request)

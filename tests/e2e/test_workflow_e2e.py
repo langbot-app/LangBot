@@ -461,6 +461,63 @@ def test_workflow_crud_copy_test_and_rbac(workflow_http_client: httpx.Client, wo
         _data(client.delete(f'{WORKFLOWS}/{workflow_uuid}', headers=owner))
 
 
+def test_workflow_version_is_scoped_to_its_workflow_and_survives_edits(workflow_http_client, workflow_auth):
+    client = workflow_http_client
+    owner = workflow_auth['owner_headers']
+    paths = []
+    try:
+        for destination in ('North', 'South'):
+            graph = _echo_counter_graph()
+            graph['nodes'][-1]['config']['content'][0]['text'] = destination
+            payload = {'name': destination, 'graph': graph}
+            workflow = _data(client.post(WORKFLOWS, headers=owner, json=payload))['workflow']
+            paths.append(f'{WORKFLOWS}/{workflow["uuid"]}')
+
+        _data(client.put(paths[0], headers=owner, json={'name': 'Moved', 'graph': _echo_counter_graph()}))
+        for path, destination in zip(paths, ('North', 'South'), strict=True):
+            saved = _data(client.get(f'{path}/versions/1', headers=owner))['version']
+            assert (saved['version'], saved['name']) == (1, destination)
+            assert saved['graph']['nodes'][-1]['config']['content'][0]['text'] == destination
+        latest = _data(client.get(f'{paths[0]}/versions/2', headers=owner))['version']
+        assert latest['name'] == 'Moved'
+        # A single start with no trigger is stored as a message trigger.
+        expected = _echo_counter_graph()
+        expected['nodes'][0]['config'] = {'type': 'message'}
+        assert latest['graph'] == expected
+    finally:
+        for path in paths:
+            _data(client.delete(path, headers=owner))
+
+
+def test_workflow_table_detail_tracks_row_count_after_each_write(workflow_http_client, workflow_auth):
+    client = workflow_http_client
+    owner = workflow_auth['owner_headers']
+    tables = f'{WORKFLOWS}/_/tables'
+    columns = [{'key': 'team', 'label': 'Team', 'type': 'text'}]
+    created = _data(client.post(tables, headers=owner, json={'name': 'Roster', 'columns': columns}))['table']
+    path = f'{tables}/{created["uuid"]}'
+
+    def count():
+        table = _data(client.get(path, headers=owner))['table']
+        assert table['uuid'] == created['uuid']
+        assert table['columns'] == columns
+        return table['row_count']
+
+    try:
+        assert count() == 0
+        ids = []
+        for team in ('North', 'South'):
+            row = _data(client.post(f'{path}/rows/add', headers=owner, json={'values': {'team': team}}))['row']
+            ids.append(row['id'])
+            assert count() == len(ids)
+        _data(client.post(f'{path}/rows/delete', headers=owner, json={'row_id': ids[0]}))
+        assert count() == 1
+        remaining = _data(client.post(f'{path}/rows/query', headers=owner, json={}))['rows']
+        assert [(row['id'], row['values']) for row in remaining] == [(ids[1], {'team': 'South'})]
+    finally:
+        _data(client.delete(path, headers=owner))
+
+
 def test_workflow_onebot_message_policy_monitoring_and_delete_guard(
     workflow_http_client: httpx.Client,
     workflow_base_url: str,
