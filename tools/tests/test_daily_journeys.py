@@ -139,6 +139,10 @@ class DailyJourneyTests(unittest.TestCase):
                 'models',
                 'pluginpages',
                 'sequences',
+                'migration',
+                'dismissal',
+                'restore',
+                'sharing',
                 'survey',
             },
         )

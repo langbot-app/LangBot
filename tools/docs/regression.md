@@ -880,6 +880,9 @@ the account forms themselves.
 | [Extensions](../../web/tests/daily/extensions.spec.ts) | Daily | Check agent settings, selective Skill ZIP import and published files. Verify local MCP tools, resource cache, UTF-8 preview limits, binary handling, enablement, deletion and plugin grants. |
 | [Plugin pages](../../web/tests/daily/pluginpages.spec.ts) | Daily | Preview an SDK-built FAQ package, install and approve it in the UI. Edit and delete entries through its iframe, restart Core, and compare search and dashboard data. |
 | [Workspace assistant](../../web/tests/daily/assistant.spec.ts) | Daily | Verify the model input after a restart or model change, switch conversations, save an approval mode, export and retract feedback, and check unsent drafts and disabled sandbox status. |
+| [Knowledge migration](../../web/tests/daily/migration.spec.ts) and [dismissal](../../web/tests/daily/dismissal.spec.ts) | Daily | Use separate local databases for the two decisions. Closing the prompt defers it. Import two archives with different retrieval settings, reject a stale second submission and verify IDs after restart. Dismissal leaves the current library alone. |
+| [Idle plugin recovery](../../web/tests/daily/restore.spec.ts) | Daily | Dismiss an idle notice, restore one installation then the rest. Verify installation IDs, stored configuration, a real local delivery, FAQ data and a read-only upload preview. |
+| [Sharing previews](../../web/tests/daily/sharing.spec.ts) | Daily | Search a local prompt catalogue, cancel or save changes, then verify the model input after restart. Compare sharing previews to saved workflows and unsaved drafts. No publishing endpoint is provided. |
 
 The model editor also uses a private HTTP provider for embedding, rerank, ASR
 and TTS probes. The fixture checks the model names and request counts, including
@@ -965,6 +968,14 @@ recording an expected access log. The alerts exercise requires a failed QA
 Runner turn and unchanged notification settings. Only these requests declare
 run-local log expectations, one occurrence per fingerprint within the request
 window. Other failures still block the job.
+
+The knowledge migration and plugin recovery fixtures populate only their
+own disposable SQLite databases. They recreate the state left by an older
+installation or a completed idle sweep. The tests exercise recovery in the
+current product. They do not run a previous release or the idle sweeper.
+The prompt catalogue, execution model and plugin callback are local peers.
+All four features are Daily-only. Use `python tools/ci_core_tests.py suggest
+--paths web/tests/daily/knowledge-migration.ts` to find both migration checks.
 
 #### Replaying generated browser actions
 
