@@ -61,14 +61,16 @@ async def test_stored_plugin_config_reads_workspace_row_and_falls_back(tmp_path)
     router = object.__new__(PluginsRouterGroup)
     router.ap = SimpleNamespace(persistence_mgr=persistence_mgr)
 
-    stored = await router._get_stored_plugin_config(
+    stored, revision = await router._get_stored_plugin_config(
         _request_context(), 'author', 'plugin', {'plugin_config': {'fallback': True}}
     )
-    missing = await router._get_stored_plugin_config(
+    missing, missing_revision = await router._get_stored_plugin_config(
         _request_context(), 'missing-author', 'missing-plugin', {'plugin_config': {'fallback': True}}
     )
 
     assert stored == {'persisted': True, 'value': 3}
+    assert revision.endswith(':1')
+    assert missing_revision is None
     assert missing == {'fallback': True}
     await engine.dispose()
 

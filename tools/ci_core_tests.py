@@ -678,6 +678,13 @@ def suggest(paths):
         'web/tests/daily/knowledge-migration.ts',
     )
     daily_browser = {
+        'editors': (
+            'web/src/app/home/plugins/components/plugin-installed/plugin-form/',
+            'web/src/app/infra/http/BackendClient.ts',
+            'src/langbot/pkg/plugin/connector.py',
+            groups + 'plugins.py',
+            'tests/daily/browser_pluginpages.py',
+        ),
         'migration': legacy_knowledge,
         'dismissal': legacy_knowledge,
         'sharing': (

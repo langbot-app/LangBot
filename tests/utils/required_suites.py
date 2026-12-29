@@ -100,6 +100,7 @@ REQUIRED_CONTRACTS = {
             'bot',
             'media',
             'pluginpages',
+            'editors',
             'sequences',
             'migration',
             'dismissal',

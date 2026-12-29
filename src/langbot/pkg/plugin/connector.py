@@ -32,6 +32,7 @@ from .dashboard_media import DashboardMedia
 from langbot import __version__
 from .compatibility import compatibility, incompatible_package, compatible_release
 from .errors import (
+    PluginConfigConflict,
     PluginRuntimeNotConnectedError,
     PluginInstallationFailedError,
     PluginNotInstalledError,
@@ -3425,17 +3426,29 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
             self._invalidate_workspace_caches(execution.workspace_uuid)
         await self._refresh_runner_registry()
 
-    async def set_plugin_config(self, plugin_author: str, plugin_name: str, config: dict[str, Any]) -> dict[str, Any]:
+    async def set_plugin_config(
+        self, plugin_author: str, plugin_name: str, config: dict[str, Any], *, expected_revision: str | None = None
+    ) -> dict[str, Any]:
         runtime_handler = self._runtime_handler()
         execution_context, setting = await self._setting_for_plugin(plugin_author, plugin_name)
+        if expected_revision is not None and expected_revision != persistence_plugin.config_revision(
+            setting.installation_uuid, setting.runtime_revision
+        ):
+            raise PluginConfigConflict('Plugin configuration changed concurrently')
         install_info = setting.install_info if isinstance(setting.install_info, dict) else {}
         config = coerce_plugin_config(config, install_info.get('_manifest'))
         next_revision = setting.runtime_revision + 1
+        receipt = (
+            {'revision': persistence_plugin.config_revision(setting.installation_uuid, next_revision)}
+            if expected_revision is not None
+            else {}
+        )
         statement = (
             sqlalchemy.update(persistence_plugin.PluginSetting)
             .where(persistence_plugin.PluginSetting.workspace_uuid == execution_context.workspace_uuid)
             .where(persistence_plugin.PluginSetting.plugin_author == plugin_author)
             .where(persistence_plugin.PluginSetting.plugin_name == plugin_name)
+            .where(persistence_plugin.PluginSetting.installation_uuid == setting.installation_uuid)
             .where(persistence_plugin.PluginSetting.runtime_revision == setting.runtime_revision)
             .values(config=config, runtime_revision=next_revision)
         )
@@ -3446,10 +3459,10 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         else:
             result = await self.ap.persistence_mgr.execute_async(statement)
         if result.rowcount != 1:
-            raise RuntimeError('Plugin configuration changed concurrently')
+            raise PluginConfigConflict('Plugin configuration changed concurrently')
         self._invalidate_workspace_caches(execution_context.workspace_uuid)
         if getattr(setting, 'tombstoned_at', None):
-            return {}
+            return receipt
         binding = InstallationBinding(
             instance_uuid=execution_context.instance_uuid,
             workspace_uuid=execution_context.workspace_uuid,
@@ -3480,7 +3493,7 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
             await self._apply_desired_state(desired)
         self._known_desired_states[binding.installation_uuid] = desired
         self._invalidate_workspace_caches(execution_context.workspace_uuid)
-        return {}
+        return receipt
 
     async def get_plugin_icon(self, plugin_author: str, plugin_name: str) -> dict[str, Any]:
         runtime_handler = self._runtime_handler()

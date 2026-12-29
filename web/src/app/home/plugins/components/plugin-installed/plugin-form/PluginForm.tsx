@@ -55,6 +55,8 @@ export default function PluginForm({
   const [pluginInfo, setPluginInfo] = useState<Plugin>();
   const [pluginConfig, setPluginConfig] = useState<ApiRespPluginConfig>();
   const [isSaving, setIsLoading] = useState(false);
+  const [conflict, setConflict] = useState(false);
+  const revision = useRef<string | undefined>(undefined);
   const currentFormValues = useRef<object>({});
   const uploadedFileKeys = useRef<Set<string>>(new Set());
   const initialFileKeys = useRef<Set<string>>(new Set());
@@ -62,6 +64,8 @@ export default function PluginForm({
   useEffect(() => {
     let cancelled = false;
     setLoadFailed(false);
+    setConflict(false);
+    revision.current = undefined;
     setPluginInfo(undefined);
     setPluginConfig(undefined);
     // 获取插件信息
@@ -80,6 +84,7 @@ export default function PluginForm({
       .then((res) => {
         if (cancelled) return;
         setPluginConfig(res);
+        revision.current = res.revision;
 
         // 提取初始配置中的所有文件 key
         const fileKeys = extractFileKeys(res.config);
@@ -98,11 +103,13 @@ export default function PluginForm({
 
     try {
       // 保存配置
-      await httpClient.updatePluginConfig(
+      const result = await httpClient.updatePluginConfig(
         pluginAuthor,
         pluginName,
         currentFormValues.current,
+        revision.current,
       );
+      revision.current = result?.revision ?? revision.current;
 
       // 提取最终保存的配置中的所有文件 key
       const finalFileKeys = new Set(extractFileKeys(currentFormValues.current));
@@ -138,6 +145,10 @@ export default function PluginForm({
       toast.success(t('plugins.saveConfigSuccessNormal'));
       onFormSubmit(1000);
     } catch (error) {
+      if ((error as { code?: string })?.code === 'plugin_config_conflict') {
+        setConflict(true);
+        return;
+      }
       toast.error(t('plugins.saveConfigError') + (error as Error).message);
     } finally {
       setIsLoading(false);
@@ -178,11 +189,25 @@ export default function PluginForm({
           )}
         </CardContent>
         {pluginInfo.manifest.manifest.spec.config.length > 0 && (
-          <CardFooter className="justify-end">
+          <CardFooter className="flex-wrap justify-end gap-2">
+            {conflict && (
+              <>
+                <p role="alert" className="w-full text-sm text-destructive">
+                  {t('plugins.configConflict')}
+                </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setLoadAttempt((n) => n + 1)}
+                >
+                  {t('plugins.reloadConfig')}
+                </Button>
+              </>
+            )}
             <Button
               type="submit"
               onClick={() => handleSubmit()}
-              disabled={isSaving}
+              disabled={isSaving || conflict}
             >
               {isSaving ? t('plugins.saving') : t('plugins.saveConfig')}
             </Button>

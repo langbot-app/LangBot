@@ -58,6 +58,7 @@ PREPARE = {
     'models': browser_models.prepare,
     'extensions': browser_extensions.prepare,
     'pluginpages': browser_pluginpages.prepare,
+    'editors': browser_pluginpages.prepare_editors,
     'sharing': browser_sharing.prepare,
     'restore': browser_restore.prepare,
 }

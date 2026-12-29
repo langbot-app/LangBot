@@ -138,6 +138,7 @@ class DailyJourneyTests(unittest.TestCase):
                 'media',
                 'models',
                 'pluginpages',
+                'editors',
                 'sequences',
                 'migration',
                 'dismissal',

@@ -817,6 +817,27 @@ class TestSetPluginConfig:
     """Tests for set_plugin_config method."""
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize('expected', ['previous-install:1', 'current:0', 'current:1'])
+    async def test_stale_editor_or_lost_update_never_restarts_the_runtime(self, expected):
+        connector = create_mock_connector()
+        runtime = configure_handler(connector, AsyncMock())
+        connector._setting_for_plugin.return_value = (
+            TEST_EXECUTION_CONTEXT,
+            SimpleNamespace(
+                installation_uuid='current',
+                runtime_revision=1,
+                install_info={},
+            ),
+        )
+        execute = AsyncMock(return_value=SimpleNamespace(rowcount=0))
+        connector.ap.persistence_mgr.execute_async = execute
+        with pytest.raises(get_connector_module().PluginConfigConflict):
+            await connector.set_plugin_config('author', 'plugin', {'setting': 'draft'}, expected_revision=expected)
+        assert execute.await_count == (1 if expected == 'current:1' else 0)
+        runtime.apply_plugin_installation.assert_not_called()
+        runtime.register_installation_binding.assert_not_called()
+
+    @pytest.mark.asyncio
     async def test_updates_revision_then_applies_desired_state(self):
         """Config changes are fenced by a new runtime revision."""
         get_connector_module()

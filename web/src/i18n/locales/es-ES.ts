@@ -3789,6 +3789,9 @@ const esES = {
       '¿Actualizar el plugin {{author}}/{{name}} de v{{from}} a v{{to}}?',
     saveConfigSuccessNormal: 'Configuración guardada correctamente',
     saveConfigError: 'Error al guardar la configuración: ',
+    configConflict:
+      'La configuración ha cambiado. Tu borrador se conserva. Copia tus cambios antes de recargar.',
+    reloadConfig: 'Descartar borrador y recargar',
     config: 'Configuración',
     readme: 'Documentación',
     viewSource: 'Ver código fuente',

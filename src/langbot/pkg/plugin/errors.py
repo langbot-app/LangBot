@@ -5,6 +5,10 @@ class PluginRuntimeNotConnectedError(RuntimeError):
     """Raised when plugin runtime operations are requested before connection."""
 
 
+class PluginConfigConflict(RuntimeError):
+    """The saved installation or configuration changed since the editor read it."""
+
+
 class PluginNotInstalledError(ValueError):
     """The plugin has no installation in the current Workspace."""
 

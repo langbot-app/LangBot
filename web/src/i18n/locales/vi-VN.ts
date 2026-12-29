@@ -3710,6 +3710,9 @@ const viVN = {
       'Cập nhật plugin {{author}}/{{name}} từ v{{from}} lên v{{to}}?',
     saveConfigSuccessNormal: 'Lưu cấu hình thành công',
     saveConfigError: 'Lưu cấu hình thất bại: ',
+    configConflict:
+      'Cấu hình đã thay đổi. Bản nháp vẫn còn. Hãy sao chép nội dung cần giữ trước khi tải lại.',
+    reloadConfig: 'Bỏ bản nháp và tải lại',
     config: 'Cấu hình',
     readme: 'Tài liệu',
     viewSource: 'Xem mã nguồn',
