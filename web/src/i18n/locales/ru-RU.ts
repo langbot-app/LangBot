@@ -4287,6 +4287,7 @@ const ruRU = {
       selectKnowledgeBases: 'Выбрать базы знаний',
     },
     debugDialog: {
+      toolFailedInTurn: 'В этом ходе произошла ошибка при вызове инструмента.',
       title: 'Отладочный чат',
       selectPipeline: 'Выберите чат',
       sessionType: 'Тип сессии',

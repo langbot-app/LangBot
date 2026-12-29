@@ -3998,6 +3998,7 @@ const zhHant = {
       selectKnowledgeBases: '選擇知識庫',
     },
     debugDialog: {
+      toolFailedInTurn: '本輪有工具呼叫失敗。',
       title: '調試對話',
       selectPipeline: '選擇聊天',
       sessionType: '對話類型',

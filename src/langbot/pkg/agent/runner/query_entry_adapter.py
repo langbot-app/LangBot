@@ -193,7 +193,11 @@ class QueryEntryAdapter:
         binding: AgentBinding,
     ) -> dict[str, typing.Any]:
         """Build Query-derived fields for the current entry adapter."""
+        # Only a Host-installed observer on the originating event, never a
+        # Runner payload or a caller-supplied variable.
+        observer = getattr(getattr(query, 'message_event', None), '__dict__', {}).get('_runner_result_observer')
         return {
+            **({'_result_observer': observer} if callable(observer) else {}),
             'params': cls.build_params(query),
             'query_id': getattr(query, 'query_id', None),
         }

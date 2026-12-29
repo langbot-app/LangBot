@@ -4331,6 +4331,7 @@ const ptBR = {
       selectKnowledgeBases: 'Selecionar bases de conhecimento',
     },
     debugDialog: {
+      toolFailedInTurn: 'Uma chamada de ferramenta falhou neste turno.',
       title: 'Depurar chat',
       selectPipeline: 'Selecionar Chat',
       sessionType: 'Tipo de sessão',

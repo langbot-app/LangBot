@@ -4000,6 +4000,7 @@ const zhHans = {
       selectKnowledgeBases: '选择知识库',
     },
     debugDialog: {
+      toolFailedInTurn: '本轮有工具调用失败。',
       title: '调试对话',
       selectPipeline: '选择聊天',
       sessionType: '会话类型',

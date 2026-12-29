@@ -4227,6 +4227,7 @@ const koKR = {
       selectKnowledgeBases: '지식 베이스 선택',
     },
     debugDialog: {
+      toolFailedInTurn: '이번 응답에서 도구 호출이 실패했습니다.',
       title: '채팅 디버그',
       selectPipeline: '채팅 선택',
       sessionType: '세션 유형',

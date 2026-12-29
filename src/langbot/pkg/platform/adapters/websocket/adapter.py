@@ -10,6 +10,7 @@ from ....core import entities as core_entities
 from ....core.task_boundary import create_detached_task
 from .media import DashboardDocuments, inline_upload
 from ...sources.websocket_adapter import (
+    DebugToolOutcome,
     WebSocketAdapter as WebSocketTransport,
     WebSocketMessage,
     WebSocketReplyContext,
@@ -71,6 +72,10 @@ class WebSocketAdapter(WebSocketTransport):
             )
             event = events.GroupMessage(sender=sender, message_chain=message_chain, time=datetime.now().timestamp())
 
+        # Embedded widgets lack a dashboard principal; legacy sockets without a
+        # tab-scoped dialog do not get diagnostic metadata either.
+        if connection.trigger_principal is not None and connection.session_id:
+            object.__setattr__(event, '_runner_result_observer', DebugToolOutcome())
         object.__setattr__(
             event,
             '_websocket_reply_context',

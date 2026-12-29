@@ -1014,6 +1014,14 @@ export default function DebugDialog({
                           : 'bg-muted text-foreground rounded-bl-none',
                       )}
                     >
+                      {message.tool_failed && (
+                        <p
+                          role="status"
+                          className="mb-2 text-xs font-medium text-destructive"
+                        >
+                          {t('pipelines.debugDialog.toolFailedInTurn')}
+                        </p>
+                      )}
                       {renderMessageContent(message)}
                       <div
                         className={cn(
