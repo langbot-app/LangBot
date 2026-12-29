@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from functools import partial
 import hashlib
 import json
 import os
@@ -28,7 +27,6 @@ from .workspace_storage import (
     LocalWorkspace,
     MountedWorkspace,
     durable_owner,
-    require_unambiguous_owner,
 )
 
 if TYPE_CHECKING:
@@ -54,13 +52,11 @@ class DurableWorkspaceManager:
         return durable_owner(context, name)
 
     def _local_candidate(self, context: ActionContext, name: str) -> Path:
-        path = (
+        return (
             Path(self._runtime._runtime_workspace_root())
             / ".langbot-durable-workspaces"
             / self._durable_owner(context, name)
         )
-        require_unambiguous_owner(path, self._runtime._storage)
-        return path
 
     def _durable_volume(self, context: ActionContext, name: str) -> DurableWorkspace:
         return self._runtime._storage.for_owner(
@@ -182,40 +178,6 @@ class DurableWorkspaceManager:
             for sessions in (self._runtime._sessions, self._runtime._closing_sessions)
             for s in sessions.values()
         )
-
-    async def workspace_operation(
-        self, spec: BoxSpec, action_context: ActionContext, request: dict
-    ) -> dict:
-        """Native operations share the acquisition fence and never create a session."""
-        rt = self._runtime
-        if (
-            rt.admission_required
-            or not rt._can_cleanup_orphans
-            or spec.durable_workspace != "assistant"
-            or spec.managed_assistant
-            or not isinstance(request, dict)
-            or request.get("action") not in rt._storage.version_actions
-        ):
-            raise BoxValidationError("Native workspace operation unavailable")
-        context = ActionContext.model_validate(action_context).without_installation()
-        rt._validate_network_spec(spec, context)
-        backend = await rt._get_backend(
-            spec.backend, spec.e2b_config, credential_source=spec.credential_source
-        )
-        rt._storage.require_backend(backend.name)
-        key = self._durable_owner_key(backend, context, spec.durable_workspace)
-        async with self._durable_owner_lock(key):
-            if self._owner_awake(context, spec.durable_workspace):
-                raise BoxSessionConflictError("Wait for the workspace to sleep")
-            volume = self._durable_volume(context, spec.durable_workspace)
-            return await rt._artifact_work(
-                partial(
-                    volume.operate,
-                    request,
-                    quota_mb=spec.workspace_quota_mb,
-                    max_entries=rt.max_workspace_entries,
-                )
-            )
 
     async def workspace_checkpoint(
         self,
@@ -447,8 +409,6 @@ class DurableWorkspaceManager:
         backend: BaseSandboxBackend,
         owner_key: tuple,
     ) -> None:
-        if not spec.durable_workspace:
-            raise BoxValidationError("A workspace name is required for reset")
         self._runtime._storage.require_backend(backend.name)
         if issubclass(self._runtime._storage, MountedWorkspace):
             volume = self._durable_volume(context, spec.durable_workspace)
@@ -460,8 +420,7 @@ class DurableWorkspaceManager:
             remote_volume = self._durable_volume(context, spec.durable_workspace)
             backend.require_volume(remote_volume)
         provider_delete = backend.supports_durable_workspace_deletion
-        store_delete = self._runtime._storage.owns_reset
-        delete_after_stop = remote_volume is not None or provider_delete or store_delete
+        delete_after_stop = remote_volume is not None or provider_delete
         async with self._runtime._lock:
             matching = {
                 session_id: session
@@ -493,10 +452,6 @@ class DurableWorkspaceManager:
                 with contextlib.suppress(BoxSessionNotFoundError):
                     await self._runtime.delete_session(session_id)
         await self._discard_timeout_retirements(spec.session_id, owner_key)
-        if store_delete:
-            store = self._durable_volume(context, spec.durable_workspace)
-            await self._runtime._artifact_work(store.reset)
-            return
         if remote_volume is not None:
             await backend.delete_volume(remote_volume, self._runtime._artifact_work)
             return

@@ -703,9 +703,26 @@ async def test_administrator_file_checkout_and_lost_receipt(tmp_path, artifact_s
         switched = await switch()
         assert switched['transfer_bytes'] < 3 * 1024 * 1024
         assert await command('cat /workspace/note') == 'original'
+        # A lost direct write can only be reconciled with the same path and content.
+        write = {'expected_revision': switched['revision'], 'path': 'note'}
+        data = base64.b64encode(b'changed').decode()
+        with monkeypatch.context() as lost:
+            lost.setattr(client, 'workspace_checkpoint', lose_confirmation)
+            lost.setattr(service, 'execute_tool', forbid_replay)
+            with pytest.raises(ApplicationAPIException):
+                await versions('write', **write, content_base64=data)
+        assert installed == [True, True]
+        pending = await versions('list')
+        assert pending['checkout']['write'] == 'note' and pending['branches']['experiment'] == original
+        with pytest.raises(ApplicationAPIException):
+            await versions('write', **write, content_base64='YQ==')
+        written = await versions('write', **write, content_base64=data)
+        item = await versions('read', version=written['branches']['experiment'], path='note')
+        assert base64.b64decode(item['content_base64']) == b'changed'
+        assert await command('cat /workspace/note') == 'changed'
         await command('echo branch > /workspace/note')
         with pytest.raises(ApplicationAPIException):
-            await versions('switch', branch='main', expected_revision=switched['revision'])
+            await versions('switch', branch='main', expected_revision=written['revision'])
         assert not (await versions('list'))['checkout']
         branch = await checkpoint()
         restored = await versions('switch', branch='main', expected_revision=branch)

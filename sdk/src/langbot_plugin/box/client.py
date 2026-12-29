@@ -58,10 +58,8 @@ from .protocol import (
 )
 from .workspace_storage import workspace_profiles, workspace_provider
 from .workspace_operations import (
-    FILE_ACTIONS as WORKSPACE_FILE_ACTIONS,
     FILE_LIMIT as WORKSPACE_FILE_LIMIT,
     WorkspaceOperation,
-    validate_receipt as validate_workspace_receipt,
 )
 from .error_codec import decode_box_error, legacy_error_type
 from .async_utils import wait_shielded_completion
@@ -90,7 +88,6 @@ __all__ = [
     "ActionRPCBoxClient",
     "workspace_profiles",
     "WorkspaceOperation",
-    "WORKSPACE_FILE_ACTIONS",
     "WORKSPACE_FILE_LIMIT",
     "BoxRuntimeClient",
     "FileRequest",
@@ -314,7 +311,6 @@ class ActionRPCBoxClient(BoxRuntimeClient):
 
     supports_managed_process_generation = True
     supports_managed_process_receipt = True
-    supports_workspace_operations = True
     supports_juicefs_workspace = True
     supports_workspace_probes = True
 
@@ -389,7 +385,6 @@ class ActionRPCBoxClient(BoxRuntimeClient):
                 LangBotToBoxAction.FILE_OPERATION,
                 LangBotToBoxAction.CREATE_SESSION,
                 LangBotToBoxAction.START_MANAGED_PROCESS,
-                LangBotToBoxAction.WORKSPACE_OPERATION,
             }:
                 raise BoxExecutionOutcomeUnknownError(str(exc)) from exc
             raise _translate_action_error(exc) from exc
@@ -825,31 +820,6 @@ class ActionRPCBoxClient(BoxRuntimeClient):
         )
         return result.get("deleted", True)
 
-    async def workspace_operation(
-        self, spec: BoxSpec, action_context: ActionContext, operation
-    ) -> dict:
-        from .workspace_operations import NativeWorkspaceRequest
-
-        if "workspace_operations" not in self.capabilities:
-            raise BoxRuntimeCompatibilityError(
-                "Box Runtime does not support native workspace operations"
-            )
-        request = NativeWorkspaceRequest(spec=spec, operation=operation)
-        receipt = await self._call(
-            LangBotToBoxAction.WORKSPACE_OPERATION,
-            request.model_dump(mode="json", exclude_none=True),
-            timeout=180.0,
-            action_context=action_context,
-        )
-        if (
-            not isinstance(receipt, dict)
-            or not isinstance(receipt.get("result"), dict)
-            or receipt.get("action") != request.operation.action
-        ):
-            raise BoxExecutionOutcomeUnknownError("Invalid workspace operation receipt")
-        validate_workspace_receipt(request.operation, receipt["result"])
-        return receipt["result"]
-
     async def workspace_checkpoint(
         self,
         spec: BoxSpec,
@@ -1167,10 +1137,6 @@ class ActionRPCBoxClient(BoxRuntimeClient):
         if not NETWORK_WORKSPACE_REQUIREMENTS.issubset(capabilities):
             raise BoxRuntimeCompatibilityError(
                 "Network workspaces require an updated Box Runtime"
-            )
-        if provider.version_actions and "workspace_operations" not in capabilities:
-            raise BoxRuntimeCompatibilityError(
-                "Native workspace storage requires an updated Box Runtime"
             )
         if provider.feature and provider.feature not in capabilities:
             raise BoxRuntimeCompatibilityError(

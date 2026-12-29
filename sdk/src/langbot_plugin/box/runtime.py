@@ -1757,27 +1757,6 @@ class BoxRuntime:
     def _durable_owner_lock(self, key: tuple) -> asyncio.Lock:
         return _durable(self)._durable_owner_lock(key)
 
-    @property
-    def workspace_operation_actions(self) -> tuple[str, ...]:
-        return self._storage.version_actions
-
-    async def workspace_operation(self, spec, context, operation):
-        from .workspace_operations import WorkspaceOperation
-
-        op = WorkspaceOperation.model_validate(operation)
-        if (
-            self.admission_required
-            or self._box_config.get("assistant_workspace_checkpoints") is not True
-            or spec.durable_workspace != "assistant"
-            or spec.session_id != "assistant"
-            or spec.managed_assistant
-            or op.action not in self.workspace_operation_actions
-        ):
-            raise BoxValidationError("Unsupported workspace operation")
-        return await _durable(self).workspace_operation(
-            spec, context, op.model_dump(exclude_none=True)
-        )
-
     async def workspace_checkpoint(
         self,
         spec,

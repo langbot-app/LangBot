@@ -491,7 +491,6 @@ class BoxServerHandler(Handler):
             LangBotToBoxAction.DELETE_DURABLE_WORKSPACE.value,
             LangBotToBoxAction.GET_DURABLE_WORKSPACE.value,
             LangBotToBoxAction.MANAGED_ASSISTANT_FILES.value,
-            LangBotToBoxAction.WORKSPACE_OPERATION.value,
             LangBotToBoxAction.WORKSPACE_CHECKPOINT.value,
             LangBotToBoxAction.START_MANAGED_PROCESS.value,
             LangBotToBoxAction.GET_MANAGED_PROCESS.value,
@@ -1009,18 +1008,6 @@ class BoxServerHandler(Handler):
             )
             return ActionResponse.success({"deleted": deleted})
 
-        @self.action(LangBotToBoxAction.WORKSPACE_OPERATION)
-        async def workspace_operation(data: dict[str, Any]) -> ActionResponse:
-            from .workspace_operations import NativeWorkspaceRequest
-
-            request = NativeWorkspaceRequest.model_validate(data)
-            result = await self._runtime.workspace_operation(
-                request.spec, self._action_context(), request.operation
-            )
-            return ActionResponse.success(
-                {"action": request.operation.action, "result": result}
-            )
-
         @self.action(LangBotToBoxAction.WORKSPACE_CHECKPOINT)
         async def workspace_checkpoint(data: dict[str, Any]) -> ActionResponse:
             from .models import BoxCheckpointRequest
@@ -1319,9 +1306,6 @@ class BoxServerHandler(Handler):
                 CAP_DIRECTORY_ARCHIVE: True,
                 CAP_ARTIFACT_CACHE_PREFLIGHT: True,
             }
-            actions = getattr(self._runtime, "workspace_operation_actions", ())
-            if isinstance(actions, tuple) and actions:
-                features["workspace_operations"] = True
             if isinstance(storage_feature, str):
                 features[storage_feature] = True
             if getattr(self._runtime, "managed_turn_release", False) is True:

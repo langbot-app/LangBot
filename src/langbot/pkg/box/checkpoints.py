@@ -78,6 +78,12 @@ class WorkspaceCheckpoints:
                 self.ap.logger.exception('Could not release the checkpoint capture plan')
             raise
 
+    async def _store_delta(self, context, refs, delta):
+        for key in delta.keys() - refs.keys():
+            refs[key] = await self.store.put(
+                context, owner_type='workspace_checkpoint', owner='assistant', key=key, value=delta[key]
+            )
+
     async def _save_pages(self, context, spec, transfer, activity, revision):
         from langbot_plugin.box import workspace_checkpoint as codec
 
@@ -97,10 +103,7 @@ class WorkspaceCheckpoints:
             while needed - refs.keys():
                 if not delta.keys() - refs.keys():
                     raise BoxValidationError('No progress transferring checkpoint files')
-                for key in delta.keys() - refs.keys():
-                    refs[key] = await self.store.put(
-                        context, owner_type='workspace_checkpoint', owner='assistant', key=key, value=delta[key]
-                    )
+                await self._store_delta(context, refs, delta)
                 if needed == refs.keys():
                     break
                 next_writer, archive = await transfer(spec, known=refs, attempt=revision, first=False)
@@ -173,38 +176,41 @@ class WorkspaceCheckpoints:
         if actual != head['writer']:
             raise BoxValidationError('Box Runtime changed during checkout')
 
-    @staticmethod
-    async def page_budget(entries, info):
+    async def install(
+        self, context, spec, transfer, raw, head, writer, info, *, previous=None, target=None, delta=None
+    ):
+        """Check the target once before claiming a checkout, including a direct edit."""
         from langbot_plugin.box import workspace_checkpoint as codec
 
+        delta = delta or {}
+        entries = visible_entries(head)
+        needed = {e['sha256'] for e in head['entries'] if e['kind'] == 'file'}
+        if needed != head['blobs'].keys() | delta.keys():
+            raise BoxValidationError('Checkpoint blob index differs from the manifest')
         if len(entries) > info.get('max_entries', codec.MAX_ENTRIES):
             raise BoxValidationError('Target workspace entry limit exceeded')
-        sizes = {e['sha256']: e['size'] for e in entries if e['kind'] == 'file'}
         limit = min(info['limit'], codec.MAX_CHECKPOINT_BYTES)
         try:
+            self.validate_tree(spec, head['entries'])
+            if entries is not head['entries']:
+                self.validate_tree(spec, entries)
             manifest_page = await asyncio.to_thread(codec.encode, entries, {}, limit)
         except ValueError as exc:
             raise BoxValidationError(str(exc)) from exc
+        sizes = {e['sha256']: e['size'] for e in entries if e['kind'] == 'file'}
         budget = limit - len(manifest_page)
         if any(codec.blob_size(size) > budget for size in sizes.values()):
             raise BoxValidationError('A single checkpoint file exceeds the target transfer limit')
-        return sizes, limit, manifest_page, budget
-
-    async def install(self, context, spec, transfer, raw, head, writer, info, *, previous=None):
-        """Use one page protocol for a fresh placement and a guarded local file checkout."""
-        from langbot_plugin.box import workspace_checkpoint as codec
-
-        self.validate_tree(spec, head['entries'])
-        if {e['sha256'] for e in head['entries'] if e['kind'] == 'file'} != set(head['blobs']):
-            raise BoxValidationError('Checkpoint blob index differs from the manifest')
-        entries = visible_entries(head)
-        if entries is not head['entries']:
-            self.validate_tree(spec, entries)
-        sizes, limit, manifest_page, budget = await self.page_budget(entries, info)
         revision = uuid.uuid4().hex
         pages, used = [[]], 0
         existing, options = set(), {}
         if previous is not None:
+            if 'checkout' not in previous:
+                # Refuse dirty trees before claiming. The Runtime verifies again at exchange.
+                await self.verify(spec, transfer, previous, limit)
+                raw = await self._replace(context, raw, {**previous, 'checkout': target})
+            elif previous['checkout'] != target:
+                raise BoxValidationError('Another file checkout is pending')
             current = visible_entries(previous)
             existing = {e['sha256'] for e in current if e['kind'] == 'file'}
             options['replace_digest'] = await asyncio.to_thread(codec.manifest_digest, current)
@@ -222,6 +228,7 @@ class WorkspaceCheckpoints:
         started = False
         try:
             async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
+                await self._store_delta(context, head['blobs'], delta)
                 published = {**head, 'writer': writer, 'revision': revision, 'generation': context.placement_generation}
                 await self._replace(context, raw, published)
                 if previous is not None:
@@ -243,7 +250,7 @@ class WorkspaceCheckpoints:
                         if hashlib.sha256(data).hexdigest() != key:
                             raise BoxValidationError('Stored checkpoint file has a different digest')
                         blobs[key] = data
-                    archive = await asyncio.to_thread(codec.encode, entries, blobs, limit)
+                    archive = await asyncio.to_thread(codec.encode, entries, blobs, limit) if blobs else manifest_page
                     started = True
                     actual, _ = await transfer(
                         spec,

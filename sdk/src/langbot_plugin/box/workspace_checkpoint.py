@@ -218,13 +218,6 @@ def _scan(root: Path, known, limit, max_entries, quota):
     return entries, blobs, identities
 
 
-def directory_manifest(root: Path, quota: int, max_entries: int) -> list[dict]:
-    """Bounded file inspection for a stopped writer. Do not retain any blob in memory."""
-    entries, _, _ = _scan(root, None, MAX_CHECKPOINT_BYTES, max_entries, quota)
-    validate(entries, quota=quota, max_entries=max_entries)
-    return entries
-
-
 def capture_page(root, known, limit, quota, max_entries, frozen=None):
     """Read one bounded page. A continuation reuses the first quiescent tree manifest."""
     if frozen is None:

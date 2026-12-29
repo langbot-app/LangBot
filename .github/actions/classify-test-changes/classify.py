@@ -295,8 +295,6 @@ def classify(paths):
                 'src/langbot/pkg/box/checkpoint',
                 'src/langbot/pkg/box/assistant.py',
                 'src/langbot/pkg/box/workspace_service.py',
-                'sdk/src/langbot_plugin/box/layerfs_',
-                'sdk/src/langbot_plugin/box/workspace_operations.py',
                 'tests/unit_tests/box/test_workspace_providers.py',
                 'tests/unit_tests/box/test_workspace_checkpoints.py',
                 'tests/unit_tests/box/test_managed_workspace_checkpoint.py',

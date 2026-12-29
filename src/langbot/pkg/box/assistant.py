@@ -22,11 +22,12 @@ from langbot_plugin.entities.io.context import ActionContext
 
 from ..persistence.workspace_metadata import get_workspace_metadata, upsert_workspace_metadata
 from .backend_policy import workspace_storage
+from .checkpoints import WorkspaceCheckpoints
 from .binding import BoxRunContext, BoxScope, SessionHandle
 from .config import get_assistant_retention_days, get_box_config
 from .runner import ASSISTANT_WORKSPACE, RunnerBoxService
 from .managed_turn import TurnRenewals
-from .workspace_service import WorkspaceService
+from .workspace_service import AssistantWorkspace
 
 SETTINGS_KEY = 'assistant_sandbox'
 #: When the sandbox was last used (ISO time, UTC); what idle cleanup measures.
@@ -80,7 +81,6 @@ class AssistantSandbox:
     def __init__(self, box):
         self.box = box
         self.ap = box.ap
-        self.workspaces = WorkspaceService(box)
         self._storage_mismatch = False
         self._locks: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
 
@@ -107,9 +107,8 @@ class AssistantSandbox:
                         try:
                             async with self._lock(context):
                                 # Recheck the head before retrying a possibly committed save.
-                                await self._transfer_checkpoint(
-                                    context, restore=False, only_if_dirty=True, pending_generation=generation
-                                )
+                                project = await self._project(context)
+                                await project.checkpoint(only_if_dirty=True, pending_generation=generation)
                             break
                         except Exception as exc:
                             self.ap.logger.warning(
@@ -128,6 +127,14 @@ class AssistantSandbox:
 
     def _storage(self):
         return workspace_storage(get_box_config(self.ap), managed=self.box.managed_admission_required)
+
+    async def _require_empty_checkpoint(self, context, storage) -> None:
+        raw, head = await WorkspaceCheckpoints(self.ap).current(context)
+        # clear() leaves an empty writer fence. A saved project still needs migration.
+        if raw is not None and (head.get('entries') != [] or head.get('blobs') != {} or 'activity' in head):
+            raise BoxValidationError(
+                f'Restore or reset the previous assistant checkpoint before switching to {storage.label}'
+            )
 
     async def state(self, context) -> dict:
         """Whether it can be used, and if not why: a code the interface explains."""
@@ -196,7 +203,7 @@ class AssistantSandbox:
             if storage.feature not in features:
                 return {**result, 'state': 'outdated', 'reason': f'{storage.label} requires an updated Box Runtime'}
             try:
-                await self.workspaces.require_empty_checkpoint(context, storage)
+                await self._require_empty_checkpoint(context, storage)
             except BoxValidationError as exc:
                 return {**result, 'state': 'backend_unavailable', 'reason': str(exc)}
         if 'durable_turn_release' in features:
@@ -209,8 +216,10 @@ class AssistantSandbox:
         """The state with what is kept and whether it is awake."""
         state = await self.state(context)
         if state.get('managed_workspace_checkpoints'):
-            provider = await self._project(context)
-            state.update(await provider.pending_status())
+            _, head = await WorkspaceCheckpoints(self.ap).current(context)
+            if head.get('pending_files'):
+                project = await self._project(context)
+                state.update(await project.pending_status(head['writer']))
         if state.get('ephemeral') or state['state'] not in ('ready', 'off'):
             return state
         execution = await self.box.require_workspace_sandbox(context)
@@ -281,7 +290,8 @@ class AssistantSandbox:
         if not self._checkpoints_enabled():
             raise BoxValidationError('Assistant workspace checkpoints are disabled')
         async with self._lock(context):
-            return await self._transfer_checkpoint(context, restore=restore)
+            project = await self._project(context)
+            return await project.checkpoint(restore=restore)
 
     async def versions(self, context, request):
         if not self._checkpoints_enabled():
@@ -292,26 +302,45 @@ class AssistantSandbox:
                 state.get('ephemeral') and not state.get('managed_workspace_checkpoints')
             ):
                 raise BoxValidationError('Checkpoint storage is unavailable on this Runtime')
-            provider = await self._project(context)
+            project = await self._project(context)
             if request.expected_revision is not None:
-                # A direct file change does not open a Box. Fence idle cleanup before dispatch.
+                # Direct changes do not open a Box. Fence idle cleanup before dispatch.
                 await self._set_last_used(context.workspace_uuid, datetime.datetime.now(datetime.UTC))
-            return await self.workspaces.operate(provider, request)
+            return await project.operate(request)
 
-    async def _project(self, context):
-        execution, spec = await self._spec(context)
-        return await self.workspaces.bind(self._storage(), execution, spec)
-
-    async def _transfer_checkpoint(self, context, *, restore, only_if_dirty=False, pending_generation=None):
-        provider = await self._project(context)
-        return await provider.checkpoint(
-            restore=restore, only_if_dirty=only_if_dirty, pending_generation=pending_generation
-        )
+    async def _project(self, context, *, selected=None):
+        execution, spec = await self._spec(context, selected=selected)
+        return AssistantWorkspace(self.box, self._storage(), execution, spec)
 
     async def _delete_workspace(self, execution, spec, *, idle_since=None):
-        return await self.workspaces.delete(
-            execution, spec, self._storage(), enabled=self._checkpoints_enabled(), idle_since=idle_since
-        )
+        action = self.box.action_context(execution)
+        storage = self._storage()
+        if spec is not None:
+            storage.require_backend(spec.backend)
+        enabled = self._checkpoints_enabled()
+
+        async def remove():
+            if storage.mounted:
+                # Recheck after the lock wait. Never clear the old provider's snapshot.
+                await self._require_empty_checkpoint(execution, storage)
+            conditional = idle_since is not None and (storage.mounted or storage.volume_backend is not None or enabled)
+            return await storage.remove(self.box.client, action, spec, idle=conditional)
+
+        if storage.mounted and idle_since is not None:
+            return await WorkspaceCheckpoints(self.ap).delete_if_idle(execution, remove, idle_since=idle_since)
+        if storage.mounted or storage.volume_backend or (not enabled and getattr(self.ap, 'storage_mgr', None) is None):
+            return await remove()
+        store = WorkspaceCheckpoints(self.ap)
+        # Disabling future captures must not resurrect an old snapshot after a reset.
+        if not enabled and (await store.current(execution))[0] is None:
+            return await remove()
+
+        identify = getattr(self.box.client, 'workspace_checkpoint', None)
+        if spec is not None and storage.supports_checkpoints(spec.backend) and identify is not None:
+            writer, _ = await identify(spec, action, identity=True)
+        else:
+            writer = uuid.uuid4().hex
+        return await store.clear(execution, writer, remove, idle_since=idle_since)
 
     async def cleanup_idle(self, context, *, now: datetime.datetime | None = None) -> bool:
         """Delete the files of a sandbox nobody used for the retention period; True when deleted.
@@ -343,7 +372,8 @@ class AssistantSandbox:
                     and state['state'] == 'ready'
                     and self._storage().supports_checkpoints(state.get('backend'))
                 ):
-                    await self._transfer_checkpoint(context, restore=False, only_if_dirty=True)
+                    project = await self._project(context)
+                    await project.checkpoint(only_if_dirty=True)
                 return False
             execution, spec = await self._spec(context)
             if not await self._delete_workspace(execution, spec, idle_since=last_used):
@@ -403,8 +433,10 @@ class AssistantSandbox:
     def _lock(self, context) -> asyncio.Lock:
         return self._locks.setdefault(context.workspace_uuid, asyncio.Lock())
 
-    async def _quota(self, context) -> int:
-        limits = ((await self.box.resolve_workspace_selection(context)).get('limits') or {}).get('config') or {}
+    async def _quota(self, context, *, selection=None) -> int:
+        if selection is None:
+            selection = await self.box.resolve_workspace_selection(context)
+        limits = (selection.get('limits') or {}).get('config') or {}
         configured = limits.get('workspace_quota_mb') or self.box.workspace_quota_mb or QUOTA_MB
         # Caps are optional: an unset cap (the default `workspace_limit_caps: {}`) means no ceiling.
         cap = self.box.workspace_limit_caps().get('workspace_quota_mb')
@@ -423,15 +455,16 @@ class AssistantSandbox:
             'session_id': ASSISTANT_WORKSPACE,
             'durable_workspace': ASSISTANT_WORKSPACE,
             'idle_ttl_sec': IDLE_SEC,
-            'workspace_quota_mb': await self._quota(context),
+            'workspace_quota_mb': await self._quota(context, selection=selection),
         }
         if not settings.network:
             # Otherwise the profile of the deployment decides.
             payload['network'] = 'off'
         return payload, selection
 
-    async def _spec(self, context):
-        payload, selection = await self._payload(context)
+    async def _spec(self, context, *, selected=None):
+        payload, selection = selected or await self._payload(context)
+        payload = payload.copy()
         execution = await self.box.require_workspace_sandbox(context)
         if self.box.managed_admission_required:
             payload = self.box._managed_policy_payload(execution, payload, managed_assistant=True)
@@ -477,14 +510,13 @@ class AssistantSandbox:
             limits=selection.get('limits', {}),
         )
         mark_pending = None
-        storage = self._storage()
         if state.get('managed_workspace_checkpoints') or (
             not state.get('ephemeral')
             and self._checkpoints_enabled()
-            and storage.supports_checkpoints(selection['backend'])
+            and self._storage().supports_checkpoints(selection['backend'])
         ):
-            provider = await self._project(execution)
-            mark_pending = await provider.prepare(payload)
+            project = await self._project(execution, selected=(payload, selection))
+            mark_pending = await project.prepare(payload)
         service = RunnerBoxService(self.box)
         turn = _current_turn.get()
         managed = bool(state.get('ephemeral'))

@@ -1,44 +1,40 @@
-"""RPC version negotiation and malformed receipt tests independent of the CLI."""
+"""Public workspace request contracts, independent of a live storage backend."""
 
-import logging
-from unittest.mock import AsyncMock
+import base64
 
 import pytest
 
-from langbot_plugin.box.client import ActionRPCBoxClient, WorkspaceOperation
-from langbot_plugin.box.errors import (
-    BoxExecutionOutcomeUnknownError,
-    BoxRuntimeCompatibilityError,
-)
-from langbot_plugin.box.models import BoxSpec
-from .test_durable_workspace import context
+from langbot_plugin.box.client import WorkspaceOperation, workspace_profiles
 
 
-@pytest.mark.parametrize(
-    "result",
-    [
-        None,
-        {},
-        {
-            "revision": "a" * 32,
-            "active": "main",
-            "branches": {"main": "b" * 32},
-            "versions": ["b" * 32],
-        },
-    ],
-)
-async def test_workspace_mutation_unknown_receipt_does_not_retry(result, monkeypatch):
-    client = ActionRPCBoxClient(logging.getLogger(__name__))
-    call = AsyncMock(return_value={"action": "write", "result": result})
-    monkeypatch.setattr(client, "_call", call)
-    request = WorkspaceOperation(
-        action="write", path="note", content_base64="", expected_revision="a" * 32
-    )
-    spec = BoxSpec(session_id="assistant", durable_workspace="assistant")
-    with pytest.raises(BoxRuntimeCompatibilityError):
-        await client.workspace_operation(spec, context(), request)
-    call.assert_not_awaited()
-    client.capabilities = frozenset({"workspace_operations"})
-    with pytest.raises(BoxExecutionOutcomeUnknownError):
-        await client.workspace_operation(spec, context(), request)
-    call.assert_awaited_once()
+def test_operation_validation():
+    revision = "c" * 32
+    for path in ["../outside", "/etc/hosts", "a//b", "a/./b", "a\\b", "bad\0"]:
+        with pytest.raises(ValueError):
+            WorkspaceOperation(
+                action="write", expected_revision=revision, path=path, content_base64=""
+            )
+    for bad in ["%", base64.b64encode(b"a" * (1024 * 1024 + 1)).decode()]:
+        with pytest.raises(ValueError):
+            WorkspaceOperation(
+                action="write", expected_revision=revision, path="a", content_base64=bad
+            )
+    with pytest.raises(ValueError):
+        WorkspaceOperation(action="list", version=revision)
+    with pytest.raises(ValueError):
+        WorkspaceOperation(action="edit", path="note", text="a", replacement="b")
+
+
+def test_public_profiles_follow_the_runtime_registry(monkeypatch):
+    from langbot_plugin.box import workspace_storage
+
+    class Example(workspace_storage.MountedWorkspace):
+        provider = "example"
+        label = "Example"
+        feature = "example_workspace"
+
+    monkeypatch.setattr(workspace_storage, "_providers", lambda: (Example,))
+    assert set(workspace_profiles()) == {"example"}
+    profile = workspace_profiles()["example"]
+    assert profile["feature"] == Example.feature
+    assert profile["mounted"] and not profile["portable_snapshots"]

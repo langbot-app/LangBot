@@ -30,7 +30,6 @@ class LangBotToBoxAction(ActionType):
     FINISH_MANAGED_TURN = "box_finish_managed_turn"
     FINISH_DURABLE_TURN = "box_finish_durable_turn"
     DELETE_DURABLE_WORKSPACE = "box_delete_durable_workspace"
-    WORKSPACE_OPERATION = "box_workspace_operation"
     WORKSPACE_CHECKPOINT = "box_workspace_checkpoint"
     GET_DURABLE_WORKSPACE = "box_get_durable_workspace"
     MANAGED_ASSISTANT_FILES = "box_managed_assistant_files"

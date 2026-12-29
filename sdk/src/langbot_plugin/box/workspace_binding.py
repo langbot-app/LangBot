@@ -14,10 +14,7 @@ from .errors import BoxValidationError
 from .models import BoxHostMountMode, BoxSessionInfo, BoxSpec
 from .start_recovery import FailedStartAttempt
 from .tenancy import box_namespace, logical_session_id
-from .workspace_storage import (
-    DurableWorkspace,
-    durable_owner,
-)
+from .workspace_storage import DurableWorkspace, durable_owner
 
 if TYPE_CHECKING:
     from .runtime import BoxRuntime, _RuntimeSession
@@ -157,17 +154,14 @@ class SessionWorkspace:
         pending = backend_spec is not None and backend_spec._workspace_start_pending
         # A pending Docker launch may outlive this task and still publish a
         # writer. Keep its lease until the reaper confirms it never ran or stopped.
-        retained = (
-            self.volume
-            if self.volume is not None and self.volume.retain_start_handle
-            else None
-        )
-        retain = not spec.durable_workspace or (retained is not None and pending)
-        if self.volume is not None and not retain:
+        volume = self.volume
+        recoverable = volume is not None and volume.retain_start_handle
+        retain = not spec.durable_workspace or (recoverable and pending)
+        if volume is not None and not retain:
             try:
-                await runtime._artifact_work(self.volume.close, not pending)
+                await runtime._artifact_work(volume.close, not pending)
             except Exception:
-                if retained is None or self.owned_workspace is None:
+                if not recoverable or self.owned_workspace is None:
                     raise
                 retain = True
                 runtime.event_counts.add("box.failed_start.cleanup_error")
@@ -182,7 +176,7 @@ class SessionWorkspace:
             workspace_key=workspace_key,
             placement_generation=placement_generation,
             owned_workspace=self.owned_workspace,
-            volume=retained,
+            volume=volume,
             backend_session_id=backend_spec._start_backend_session_id,
             container_name=backend_spec._start_container_name,
             session_dir=backend_spec._start_session_dir,
@@ -196,11 +190,6 @@ class SessionWorkspace:
         runtime: BoxRuntime, session: _RuntimeSession, backend: BaseSandboxBackend
     ) -> None:
         """Called after confirmed backend stop, under the session and volume locks."""
-        if session.info._durable_purge and session.volume and session.volume.owns_reset:
-            # The provider owns this mount. Never apply guest-directory removal to it.
-            await runtime._artifact_work(session.volume.discard)
-            session.owned_workspace = None
-            return
         if session.owned_workspace is not None and (
             session.info.durable_workspace is None or session.info._durable_purge
         ):

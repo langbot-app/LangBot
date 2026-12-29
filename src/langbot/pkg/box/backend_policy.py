@@ -25,13 +25,8 @@ class WorkspaceStorage:
     agent_mount: str | None = None
     volume_backend: str | None = None
     managed_pool: bool = False
-    mount_required: bool = False
-    native_actions: tuple[str, ...] = ()
+    mounted: bool = False
     portable_snapshots: bool = False
-
-    @property
-    def mounted(self) -> bool:
-        return self.mount_required
 
     def require_backend(self, backend: str | None) -> None:
         if self.managed_pool:
@@ -161,7 +156,7 @@ def validate_workspace_config(config: dict, *, multi_workspace: bool) -> None:
             raise BoxValidationError(f'{policy.label} requires a self-hosted Box without managed admission')
         if config.get('backend', 'local') not in ('local', *BIND_MOUNT_BACKENDS):
             raise BoxValidationError(f'{policy.label} requires a Docker or nsjail Box Runtime on Linux')
-        if config.get('assistant_workspace_checkpoints') and not policy.native_actions:
+        if config.get('assistant_workspace_checkpoints'):
             raise BoxValidationError(f'{policy.label} cannot be combined with box.assistant_workspace_checkpoints')
 
 
