@@ -701,6 +701,62 @@ class TestGetPluginInfo:
     """Tests for get_plugin_info method."""
 
     @pytest.mark.asyncio
+    async def test_restarting_worker_exposes_current_settings_without_claiming_readiness(self):
+        connector = create_mock_connector()
+        runtime = configure_handler(connector, AsyncMock())
+        runtime.get_plugin_info.return_value = None
+        original = connector._setting_for_plugin.return_value
+        current = PluginSetting(
+            plugin_author='author',
+            plugin_name='plugin',
+            installation_uuid=TEST_INSTALLATION_BINDING.installation_uuid,
+            enabled=True,
+            config={'depot': 'new'},
+            install_source='local',
+            install_info={'_manifest': {'metadata': {'author': 'author', 'name': 'plugin'}}, '_internal': 'private'},
+            permission_snapshot=original[1].permission_snapshot,
+        )
+        connector._setting_for_plugin.side_effect = [original, (TEST_EXECUTION_CONTEXT, current)]
+        result = await connector.get_plugin_info('author', 'plugin')
+        assert result['status'] == 'unmounted'
+        assert result['enabled'] is True
+        assert result['plugin_config'] == {'depot': 'new'}
+        assert result['components'] == []
+        assert result['manifest']['manifest'] == current.install_info['_manifest']
+        assert result['install_info'] == {}
+        assert not result['permission_status']['pending_confirmation']
+        runtime.get_plugin_info.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_uninstall_during_runtime_lookup_does_not_resurrect_the_installation(self):
+        connector = create_mock_connector()
+        runtime = configure_handler(connector, AsyncMock())
+        runtime.get_plugin_info.return_value = None
+        original = connector._setting_for_plugin.return_value
+        original[1].install_info = {'_manifest': {'metadata': {'name': 'plugin'}}}
+        connector._setting_for_plugin.side_effect = [
+            original,
+            get_connector_module().PluginNotInstalledError('removed'),
+        ]
+        assert await connector.get_plugin_info('author', 'plugin') is None
+        assert connector._setting_for_plugin.await_count == 2
+
+    @pytest.mark.asyncio
+    async def test_missing_runtime_without_a_recorded_manifest_stays_missing(self):
+        connector = create_mock_connector()
+        runtime = configure_handler(connector, AsyncMock())
+        runtime.get_plugin_info.return_value = None
+        assert await connector.get_plugin_info('author', 'plugin') is None
+
+    @pytest.mark.asyncio
+    async def test_runtime_error_is_not_reported_as_a_restart(self):
+        connector = create_mock_connector()
+        runtime = configure_handler(connector, AsyncMock())
+        runtime.get_plugin_info.side_effect = TimeoutError('no response')
+        with pytest.raises(TimeoutError, match='no response'):
+            await connector.get_plugin_info('author', 'plugin')
+
+    @pytest.mark.asyncio
     async def test_calls_handler_get_plugin_info(self):
         """Test that handler.get_plugin_info is called."""
         get_connector_module()

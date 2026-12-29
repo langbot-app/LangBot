@@ -153,17 +153,37 @@ export default function PluginDetailContent({ id }: { id: string }) {
 
   useEffect(() => {
     let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     setLoadFailed(false);
-    httpClient
-      .getPlugin(pluginAuthor, pluginName)
-      .then((res) => {
-        if (!cancelled) {
-          setPluginInfo(res.plugin);
+    // A refresh can land between a successful save and worker registration.
+    // Poll only the enabled installation that is still starting. Never replay a write.
+    const load = async (attempt: number) => {
+      try {
+        const { plugin: current } = await httpClient.getPlugin(
+          pluginAuthor,
+          pluginName,
+        );
+        if (cancelled) return;
+        setPluginInfo(current);
+        if (
+          current.enabled &&
+          current.status === 'unmounted' &&
+          !current.permission_status?.pending_confirmation
+        ) {
+          if (attempt >= 20) {
+            setLoadFailed(true);
+            return;
+          }
+          timer = setTimeout(() => void load(attempt + 1), 1000);
         }
-      })
-      .catch(() => setLoadFailed(true));
+      } catch {
+        if (!cancelled) setLoadFailed(true);
+      }
+    };
+    void load(0);
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
   }, [pluginAuthor, pluginName, loadAttempt]);
 

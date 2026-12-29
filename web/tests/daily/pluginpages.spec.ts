@@ -6,6 +6,7 @@ import {
   extensionFileChooser,
   openApp,
   restartCore,
+  token,
 } from './stack';
 
 const id = 'RockChinQ/FAQManager';
@@ -76,6 +77,12 @@ test('cancel a local FAQ package preview without installing it', async ({
   const names = plugins.map((p) => p.manifest.manifest.metadata.name);
   expect(names).toContain('agent-runner-qa');
   expect(names).not.toContain('FAQManager');
+  for (const path of [plugin, plugin + '/config']) {
+    const missing = await page.request.get(apiUrl + path, {
+      headers: { Authorization: 'Bearer ' + token },
+    });
+    expect(missing.status()).toBe(404);
+  }
   expect(installs).toEqual([]);
 });
 
@@ -282,8 +289,7 @@ async function submitDesk(page: Page) {
 }
 
 async function waitForDesk(page: Page) {
-  // The PUT can return before the updated worker is registered. A reload
-  // during that transition may still see a 404 from the detail endpoint.
+  // A successful save precedes registration. Wait only for calls that need a live worker.
   await expect
     .poll(
       async () => {
@@ -459,22 +465,122 @@ test('recover the saved plugin settings on immediate reload without submitting t
   });
   await field.fill('Reload counter');
   await submitDesk(page);
-  // Intentionally reload before waiting for the new worker. A transient
-  // missing detail must offer a usable Retry, never require a second save.
-  await page.reload();
-  const retry = page.getByRole('button', { name: 'Retry', exact: true });
-  await expect(field.or(retry).first()).toBeVisible({ timeout: 15_000 });
-  if (await retry.isVisible()) {
-    expect(reads).toContain(404);
-    await waitForDesk(page);
-    await retry.click();
-  }
-  await expect(field).toHaveValue('Reload counter');
-  expect(reads.every((status) => status === 200 || status === 404)).toBe(true);
+  const [detail, saved] = await Promise.all([
+    api(page.request, 'GET', desk),
+    api(page.request, 'GET', desk + '/config'),
+    page.reload(),
+  ]);
+  expect(detail.plugin.enabled).toBe(true);
+  expect(saved.config.depot).toBe('Reload counter');
+  await expect(field).toHaveValue('Reload counter', { timeout: 25_000 });
+  expect(reads.length).toBeGreaterThanOrEqual(2);
+  expect(reads.every((status) => status === 200)).toBe(true);
   expect(writes).toEqual(['PUT']);
+  await waitForDesk(page);
   const result = await page.request.post(endpoint + '/reload', {
     data: { order: 'RELOAD-24' },
   });
   expect(result.status()).toBe(200);
   expect(await result.json()).toMatchObject({ depot: 'Reload counter' });
+});
+
+test('read the newest of two back-to-back saves in both tabs and the live webhook', async ({
+  page,
+  context,
+}) => {
+  const endpoint = await openDesk(page);
+  const other = await context.newPage();
+  expect(await openDesk(other)).toBe(endpoint);
+  const id = (await api(page.request, 'GET', desk + '/permissions'))
+    .installation_uuid;
+  for (const value of ['First desk', 'Last desk 北区']) {
+    await api(page.request, 'PUT', desk + '/config', { depot: value });
+    const [detail, saved] = await Promise.all([
+      api(other.request, 'GET', desk),
+      api(page.request, 'GET', desk + '/config'),
+    ]);
+    expect(detail.plugin.plugin_config.depot).toBe(value);
+    expect(saved.config.depot).toBe(value);
+  }
+  await Promise.all([page.reload(), other.reload()]);
+  for (const tab of [page, other]) {
+    await expect(depot(tab)).toHaveValue('Last desk 北区', { timeout: 25_000 });
+  }
+  expect(
+    (await api(page.request, 'GET', desk + '/permissions')).installation_uuid,
+  ).toBe(id);
+  await waitForDesk(page);
+  const result = await page.request.post(endpoint + '/latest', {
+    data: { order: 'LATEST-1' },
+  });
+  expect(result.status()).toBe(200);
+  expect(await result.json()).toMatchObject({ depot: 'Last desk 北区' });
+});
+
+test('a reload during a neighboring save discards only the local draft', async ({
+  page,
+  context,
+}) => {
+  await openDesk(page);
+  const other = await context.newPage();
+  await openDesk(other);
+  await depot(other).fill('Unsaved neighbor');
+  await depot(page).fill('Published desk');
+  await submitDesk(page);
+  await expect(depot(other)).toHaveValue('Unsaved neighbor');
+  const writes: string[] = [];
+  other.on('request', (r) => {
+    if (r.method() === 'PUT' && r.url().endsWith(desk + '/config'))
+      writes.push(r.method());
+  });
+  await other.reload();
+  await expect(depot(other)).toHaveValue('Published desk', { timeout: 25_000 });
+  expect(writes).toEqual([]);
+  expect((await api(page.request, 'GET', desk + '/config')).config.depot).toBe(
+    'Published desk',
+  );
+});
+
+test('an offline plugin save preserves the draft and the old worker until explicit retry', async ({
+  page,
+  request,
+  context,
+}) => {
+  const endpoint = await openDesk(page);
+  const read = async () =>
+    (await api(request, 'GET', desk + '/config')).config.depot;
+  const live = async (order: string) => {
+    const result = await request.post(endpoint + '/recovery', {
+      data: { order },
+    });
+    expect(result.status()).toBe(200);
+    return (await result.json()).depot;
+  };
+  const previous = await read();
+  const next = 'Recovered depot';
+  expect(previous).not.toBe(next);
+  await depot(page).fill(next);
+  const failed = page.waitForEvent(
+    'requestfailed',
+    (r) => r.method() === 'PUT' && r.url().endsWith(desk + '/config'),
+  );
+  await context.setOffline(true);
+  try {
+    await page
+      .getByRole('button', { name: 'Save Config', exact: true })
+      .click();
+    await failed;
+    await expect(page.getByText(/Configuration save failed/)).toBeVisible();
+    await expect(depot(page)).toHaveValue(next);
+    expect(await read()).toBe(previous);
+    expect(await live('OFFLINE-1')).toBe(previous);
+  } finally {
+    await context.setOffline(false);
+  }
+  await submitDesk(page);
+  await page.reload();
+  await expect(depot(page)).toHaveValue(next, { timeout: 25_000 });
+  await waitForDesk(page);
+  expect(await read()).toBe(next);
+  expect(await live('ONLINE-2')).toBe(next);
 });
