@@ -393,6 +393,23 @@ async def test_text_mention_becomes_at_component_for_the_bot():
 
 
 @pytest.mark.asyncio
+async def test_line_mention_after_emoji_preserves_surrounding_text():
+    message = {
+        'id': 'msg-3',
+        'type': 'text',
+        'quoteToken': 'quote-3',
+        'text': '\U0001f600 @bot hello',
+        'mention': {'mentionees': [{'index': 3, 'length': 4, 'userId': 'Ubot', 'isSelf': True, 'type': 'user'}]},
+    }
+    event = parse_events(webhook_body(message_event(message=message)))[0]
+    chain = await LineMessageConverter.target2yiri(event, bot_account_id='Ubot')
+    _, prefix, mention, suffix = chain
+    assert prefix.text == '\U0001f600 '
+    assert (mention.target, mention.display) == ('Ubot', 'bot')
+    assert suffix.text == ' hello'
+
+
+@pytest.mark.asyncio
 async def test_image_message_is_downloaded_through_the_blob_api():
     blob = DummyBlobApi(b'jpeg-bytes')
     body = webhook_body(
