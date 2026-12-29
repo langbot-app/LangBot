@@ -420,7 +420,7 @@ class GroupChatSummary(BasePlugin):
             launcher_type: "group" or "person"
             launcher_id: Group ID
             count: Number of recent messages (default from config)
-            hours: Filter messages from last N hours
+            hours: All messages from last N hours; takes priority over count
 
         Returns:
             List of message dicts
@@ -430,7 +430,7 @@ class GroupChatSummary(BasePlugin):
 
         if hours is not None:
             cutoff = time.time() - hours * 3600
-            messages = [m for m in messages if m["time"] >= cutoff]
+            return [m for m in messages if m["time"] >= cutoff]
 
         if count is not None:
             messages = messages[-count:]
@@ -508,7 +508,7 @@ Chat Log ({len(messages)} messages):
             launcher_type: "group" or "person"
             launcher_id: Group ID
             count: Number of messages to summarize
-            hours: Summarize messages from last N hours
+            hours: Summarize messages from last N hours; takes priority over count
 
         Returns:
             Summary text
