@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import traceback
 from collections import OrderedDict
+from functools import wraps
 from typing import TypeVar
 from weakref import WeakValueDictionary
 
@@ -17,6 +18,7 @@ from ...api.http.context import (
 )
 from ...api.http.service.tenant import TenantContext, require_workspace_uuid
 from ...core import app
+from ...core.task_boundary import create_detached_task
 from ...discover import engine
 from ...entity.errors import provider as provider_errors
 from ...entity.persistence import model as persistence_model
@@ -56,6 +58,23 @@ def _requester_class_available(requester_cls: type) -> bool:
     """Requester classes that don't declare ``is_available`` are always usable."""
     is_available = getattr(requester_cls, 'is_available', None)
     return True if is_available is None else bool(is_available())
+
+
+def _transaction_catalog(method):
+    """Route catalog reads and writes to the creating transaction's private view."""
+
+    @wraps(method)
+    async def dispatch(self, context, *args, **kwargs):
+        catalog = self
+        if self._creation_views:
+            session = self.ap.persistence_mgr.current_session()
+            if session in self._creation_views:
+                catalog = self._creation_views[session]
+            elif session is None:
+                await self._drain_committed_views(require_workspace_uuid(context))
+        return await method(catalog, context, *args, **kwargs)
+
+    return dispatch
 
 
 class ModelManager:
@@ -99,6 +118,8 @@ class ModelManager:
         # Runtime providers a staging reload may adopt instead of rebuilding.
         self._reusable_providers: dict[_CacheKey, requester.RuntimeProvider] = {}
 
+        self._creation_views: dict[object, ModelManager] = {}
+        self._creation_tasks: dict[asyncio.Task[None], tuple[asyncio.Future[None], str]] = {}
         self._loaded_workspaces: OrderedDict[tuple[str, str], int] = OrderedDict()
         self.evictions_total = 0
         self.lazy_loads_total = 0
@@ -277,9 +298,20 @@ class ModelManager:
             ):
                 self._scope_generations.pop(scope, None)
 
+    async def _drain_committed_views(self, workspace_uuid: str | None = None) -> None:
+        # A caller can read immediately after leaving its UoW. Join publication,
+        # but never wait for an open transaction or a different workspace.
+        for task, (gate, workspace) in tuple(self._creation_tasks.items()):
+            if gate.done() and (workspace_uuid is None or workspace == workspace_uuid):
+                if not task.cancelled() and task is not asyncio.current_task():
+                    await asyncio.shield(task)
+
     async def shutdown(self) -> None:
         """Release every requester owned by the model runtime cache."""
 
+        # A transaction that is still open must not refill a closed manager.
+        self._creation_views.clear()
+        await self._drain_committed_views()
         self._loaded_workspaces.clear()
         providers = list(self.provider_dict.values())
         self.provider_dict = {}
@@ -1156,8 +1188,66 @@ class ModelManager:
         execution_context = await self.resolve_execution_context(context)
         self._ensure_same_scope(execution_context, provider.execution_context, resource='Provider')
         self._ensure_entity_workspace(provider.provider_entity, execution_context, resource='Provider')
-        await self._replace_provider(execution_context, provider)
+        persistence = getattr(self.ap, 'persistence_mgr', None)
+        current_session = getattr(type(persistence), 'current_session', None)
+        session = current_session(persistence) if callable(current_session) else None
+        if session is None:
+            await self._replace_provider(execution_context, provider)
+            return
+        if session in self._creation_views:
+            await self._creation_views[session]._replace_provider(execution_context, provider)
+            return
 
+        # Inline model creation needs this provider immediately. Keep its runtime and
+        # any models bound to it private until the outer transaction finishes.
+        view = ModelManager(self.ap)
+        view.requester_components = self.requester_components
+        view.requester_dict = self.requester_dict
+        key = self._cache_key(execution_context, provider.provider_entity.uuid)
+        view._reusable_providers[key] = provider
+        try:
+            await view._load_workspace_models(self._system_context(execution_context))
+            if view.provider_dict.get(key) is not provider:
+                raise provider_errors.ProviderNotFoundError(provider.provider_entity.uuid)
+            if self._cloud_runtime:
+                view._record_workspace(execution_context)
+        except BaseException:
+            await view._close_runtime_providers([*view.provider_dict.values(), provider])
+            raise
+        finally:
+            view._reusable_providers.clear()
+
+        self._creation_views[session] = view
+        gate = persistence.create_after_commit_gate()
+
+        async def finish() -> None:
+            try:
+                try:
+                    await gate
+                except asyncio.CancelledError:
+                    if gate.cancelled():
+                        return
+                    raise
+                if session not in self._creation_views:
+                    return
+                # Read back the committed rows, including later edits or deletions.
+                async with persistence.tenant_scope(execution_context.workspace_uuid):
+                    binding = await self.ap.workspace_service.get_execution_binding(
+                        execution_context.workspace_uuid, expected_generation=execution_context.placement_generation
+                    )
+                    await self.refresh_workspace_models(binding)
+            except Exception:
+                self.ap.logger.exception('Failed to refresh the committed model catalog')
+            finally:
+                self._creation_views.pop(session, None)
+                await view.shutdown()
+
+        # The private requester also needs cleanup on rollback, when the gate is cancelled.
+        task = create_detached_task(finish(), workspace_uuid=execution_context.workspace_uuid)
+        self._creation_tasks[task] = (gate, execution_context.workspace_uuid)
+        task.add_done_callback(self._creation_tasks.pop)
+
+    @_transaction_catalog
     async def get_provider_by_uuid(
         self,
         context: TenantContext,
@@ -1170,6 +1260,7 @@ class ModelManager:
         self._ensure_same_scope(execution_context, provider.execution_context, resource='Provider')
         return provider
 
+    @_transaction_catalog
     async def remove_provider(self, context: TenantContext, provider_uuid: str) -> None:
         execution_context = await self.resolve_execution_context(context)
         removed = self._cache_pop(
@@ -1179,6 +1270,7 @@ class ModelManager:
         if removed is not None:
             await self._close_runtime_providers([removed])
 
+    @_transaction_catalog
     async def reload_provider(self, context: TenantContext, provider_uuid: str) -> None:
         execution_context = await self.resolve_execution_context(context)
         result = await self.ap.persistence_mgr.execute_async(
@@ -1357,6 +1449,7 @@ class ModelManager:
         execution_context = await self.resolve_execution_context(context)
         return self._build_tts_model(execution_context, model_info, provider)
 
+    @_transaction_catalog
     async def cache_llm_model(self, context: TenantContext, model: requester.RuntimeLLMModel) -> None:
         execution_context = await self.ensure_workspace_loaded(context)
         self._ensure_same_scope(execution_context, model.execution_context, resource='LLM model')
@@ -1367,6 +1460,7 @@ class ModelManager:
             model,
         )
 
+    @_transaction_catalog
     async def cache_embedding_model(
         self,
         context: TenantContext,
@@ -1381,6 +1475,7 @@ class ModelManager:
             model,
         )
 
+    @_transaction_catalog
     async def cache_rerank_model(self, context: TenantContext, model: requester.RuntimeRerankModel) -> None:
         execution_context = await self.ensure_workspace_loaded(context)
         self._ensure_same_scope(execution_context, model.execution_context, resource='Rerank model')
@@ -1391,6 +1486,7 @@ class ModelManager:
             model,
         )
 
+    @_transaction_catalog
     async def cache_asr_model(self, context: TenantContext, model: requester.RuntimeASRModel) -> None:
         execution_context = await self.ensure_workspace_loaded(context)
         self._ensure_same_scope(execution_context, model.execution_context, resource='ASR model')
@@ -1401,6 +1497,7 @@ class ModelManager:
             model,
         )
 
+    @_transaction_catalog
     async def cache_tts_model(self, context: TenantContext, model: requester.RuntimeTTSModel) -> None:
         execution_context = await self.ensure_workspace_loaded(context)
         self._ensure_same_scope(execution_context, model.execution_context, resource='TTS model')
@@ -1411,6 +1508,7 @@ class ModelManager:
             model,
         )
 
+    @_transaction_catalog
     async def runtime_llm_models_for_workspace(self, context: TenantContext) -> dict[str, requester.RuntimeLLMModel]:
         """Return the complete runtime LLM index for one Workspace."""
         if self._cloud_runtime:
@@ -1434,6 +1532,7 @@ class ModelManager:
                 generations[model_uuid] = key[2]
         return result
 
+    @_transaction_catalog
     async def get_model_by_uuid(self, context: TenantContext, model_uuid: str) -> requester.RuntimeLLMModel:
         execution_context = await self.ensure_workspace_loaded(context)
         model = self.llm_model_dict.get(self._cache_key(execution_context, model_uuid))
@@ -1446,6 +1545,7 @@ class ModelManager:
         self._ensure_same_scope(execution_context, model.execution_context, resource='LLM model')
         return model
 
+    @_transaction_catalog
     async def get_embedding_model_by_uuid(
         self,
         context: TenantContext,
@@ -1466,6 +1566,7 @@ class ModelManager:
         self._ensure_same_scope(execution_context, model.execution_context, resource='Embedding model')
         return model
 
+    @_transaction_catalog
     async def get_rerank_model_by_uuid(
         self,
         context: TenantContext,
@@ -1486,6 +1587,7 @@ class ModelManager:
         self._ensure_same_scope(execution_context, model.execution_context, resource='Rerank model')
         return model
 
+    @_transaction_catalog
     async def get_asr_model_by_uuid(
         self,
         context: TenantContext,
@@ -1502,6 +1604,7 @@ class ModelManager:
         self._ensure_same_scope(execution_context, model.execution_context, resource='ASR model')
         return model
 
+    @_transaction_catalog
     async def get_tts_model_by_uuid(
         self,
         context: TenantContext,
@@ -1595,6 +1698,7 @@ class ModelManager:
         self.ap.logger.info(f'Lazily loaded model {model_uuid} for Workspace {context.workspace_uuid}')
         return runtime_model
 
+    @_transaction_catalog
     async def remove_llm_model(self, context: TenantContext, model_uuid: str) -> None:
         execution_context = await self.resolve_execution_context(context)
         self._cache_pop(
@@ -1602,6 +1706,7 @@ class ModelManager:
             self._cache_key(execution_context, model_uuid),
         )
 
+    @_transaction_catalog
     async def remove_embedding_model(self, context: TenantContext, model_uuid: str) -> None:
         execution_context = await self.resolve_execution_context(context)
         self._cache_pop(
@@ -1609,6 +1714,7 @@ class ModelManager:
             self._cache_key(execution_context, model_uuid),
         )
 
+    @_transaction_catalog
     async def remove_rerank_model(self, context: TenantContext, model_uuid: str) -> None:
         execution_context = await self.resolve_execution_context(context)
         self._cache_pop(
@@ -1616,6 +1722,7 @@ class ModelManager:
             self._cache_key(execution_context, model_uuid),
         )
 
+    @_transaction_catalog
     async def remove_asr_model(self, context: TenantContext, model_uuid: str) -> None:
         execution_context = await self.resolve_execution_context(context)
         self._cache_pop(
@@ -1623,6 +1730,7 @@ class ModelManager:
             self._cache_key(execution_context, model_uuid),
         )
 
+    @_transaction_catalog
     async def remove_tts_model(self, context: TenantContext, model_uuid: str) -> None:
         execution_context = await self.resolve_execution_context(context)
         self._cache_pop(
