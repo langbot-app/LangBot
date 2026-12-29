@@ -693,6 +693,18 @@ def suggest(paths):
     peer = 'tests/daily/peer_core.py'
     daily_browser = {
         'editors': (
+            'web/tests/daily/http-bot.ts',
+            'web/src/app/home/components/entity-basic-info/EntityBasicInfoDialog.tsx',
+            'web/src/app/home/bots/BotDetailContent.tsx',
+            'web/src/app/home/bots/components/bot-form/BotForm.tsx',
+            'web/src/app/home/pipelines/PipelineDetailContent.tsx',
+            'web/src/app/home/pipelines/components/pipeline-form/PipelineFormComponent.tsx',
+            'web/src/app/home/pipelines/components/pipeline-extensions/PipelineExtension.tsx',
+            groups + 'platform/bots.py',
+            groups + 'pipelines/pipelines.py',
+            'src/langbot/pkg/api/http/service/bot.py',
+            'src/langbot/pkg/api/http/service/pipeline.py',
+            'src/langbot/pkg/api/http/service/config_revision.py',
             'web/src/app/home/plugins/components/plugin-installed/plugin-form/',
             'web/src/app/infra/http/BackendClient.ts',
             'src/langbot/pkg/plugin/connector.py',

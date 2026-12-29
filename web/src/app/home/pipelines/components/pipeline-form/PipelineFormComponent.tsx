@@ -67,7 +67,7 @@ interface PipelineFormComponentProps {
   isEditMode: boolean;
   disableForm: boolean;
   showButtons?: boolean;
-  onFinish: () => void;
+  onFinish: (previous?: string, next?: string) => void;
   onNewPipelineCreated: (pipelineId: string) => void;
   onDeletePipeline: () => void;
   onCancel?: () => void;
@@ -82,6 +82,7 @@ interface PipelineFormComponentProps {
 
 export interface PipelineFormHandle {
   save: () => Promise<boolean>;
+  advanceRevision: (previous?: string, next?: string) => void;
   syncBasicInfo: (values: {
     name: string;
     description: string;
@@ -116,6 +117,7 @@ const PipelineFormComponent = forwardRef<
   const [showCopyConfirm, setShowCopyConfirm] = useState(false);
   const [isDefaultPipeline, setIsDefaultPipeline] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState(false);
+  const revision = useRef<string | undefined>(undefined);
   const pipelineFormElement = useRef<HTMLFormElement>(null);
   const isSavingRef = useRef(false);
   const legacyConfigRef = useRef(false);
@@ -267,6 +269,7 @@ const PipelineFormComponent = forwardRef<
         .getPipeline(pipelineId || '')
         .then((resp: GetPipelineResponseData) => {
           if (cancelled) return;
+          revision.current = resp.pipeline.config_revision;
           if (!isCurrentPipelineConfig(resp.pipeline.config)) {
             legacyConfigRef.current = true;
             setLegacyConfig(true);
@@ -425,13 +428,23 @@ const PipelineFormComponent = forwardRef<
     setIsSaving(true);
     onSavingChange?.(true);
     try {
-      await httpClient.updatePipeline(pipelineId || '', pipeline);
+      const previous = revision.current;
+      const result = await httpClient.updatePipeline(
+        pipelineId || '',
+        pipeline,
+        previous,
+      );
+      revision.current = result?.revision ?? previous;
       savedSnapshotRef.current = submittedSnapshot;
       refreshDirty();
-      onFinish();
+      onFinish(previous, result?.revision);
       toast.success(t('pipelines.saveSuccess'));
       return true;
     } catch (err) {
+      if ((err as { code?: string })?.code === 'config_conflict') {
+        toast.error(t('plugins.configConflict'));
+        return false;
+      }
       const message =
         typeof err === 'object' && err && 'msg' in err
           ? String((err as { msg?: string }).msg || '')
@@ -446,6 +459,9 @@ const PipelineFormComponent = forwardRef<
   }
 
   useImperativeHandle(ref, () => ({
+    advanceRevision(previous, next) {
+      if (revision.current === previous && next) revision.current = next;
+    },
     syncBasicInfo(values) {
       form.setValue('basic', {
         ...form.getValues('basic'),

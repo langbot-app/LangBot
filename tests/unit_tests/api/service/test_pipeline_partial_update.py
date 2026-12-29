@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from langbot.pkg.api.http.service.pipeline import PipelineService
+from langbot.pkg.api.http.service.config_revision import ConfigConflict
 
 
 @pytest.fixture
@@ -22,6 +23,17 @@ def service():
     result = PipelineService(ap)
     result.get_pipeline = AsyncMock(return_value={'uuid': 'pipeline', 'config': config})
     return result
+
+
+@pytest.mark.asyncio
+async def test_pipeline_changed_during_preparation_is_never_published(service):
+    service.get_pipeline.return_value['config_revision'] = 'old'
+    service.ap.persistence_mgr.execute_async.return_value.rowcount = 0
+    with pytest.raises(ConfigConflict):
+        await service.update_pipeline('workspace', 'pipeline', {'name': 'stale'}, expected_revision='old')
+    statement = service.ap.persistence_mgr.execute_async.await_args.args[0]
+    assert 'old' in statement.whereclause.compile().params.values()
+    service.ap.pipeline_mgr.publish_pipeline.assert_not_called()
 
 
 def stored_config(service):

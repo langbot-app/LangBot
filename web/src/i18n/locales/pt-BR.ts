@@ -1473,6 +1473,8 @@ const ptBR = {
     },
   },
   common: {
+    settingsChanged:
+      'As configurações foram alteradas em outro lugar. Sua alteração não foi salva. Confira a versão atual antes de tentar novamente.',
     advancedSettings: 'Configurações avançadas',
     refresh: 'Atualizar',
     clickToCopy: 'Clique para copiar',

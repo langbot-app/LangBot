@@ -47,6 +47,7 @@ class Bot(Base):
         sqlalchemy.ForeignKey('workspaces.uuid', ondelete='CASCADE'),
         nullable=False,
     )
+    config_revision = sqlalchemy.Column(sqlalchemy.String(32), nullable=False, server_default='0')
     name = sqlalchemy.Column(sqlalchemy.String(255), nullable=False)
     description = sqlalchemy.Column(sqlalchemy.String(255), nullable=False)
     adapter = sqlalchemy.Column(sqlalchemy.String(255), nullable=False)

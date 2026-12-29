@@ -136,7 +136,10 @@ class SuggestTests(unittest.TestCase):
             ('web/src/app/home/add-extension/page.tsx', {'extensions', 'pluginpages', 'catalog'}),
             ('web/src/app/home/agents/AgentDetailContent.tsx', {'extensions'}),
             ('web/src/app/home/components/space-share/ShareSkillDialog.tsx', {'extensions', 'connected'}),
-            ('web/src/app/home/pipelines/components/pipeline-form/PipelineFormComponent.tsx', {'console', 'sequences'}),
+            (
+                'web/src/app/home/pipelines/components/pipeline-form/PipelineFormComponent.tsx',
+                {'console', 'sequences', 'editors'},
+            ),
             ('web/src/app/home/plugins/PluginDetailContent.tsx', {'pluginpages'}),
             ('src/langbot/pkg/api/http/controller/groups/plugins.py', {'pluginpages', 'restore', 'editors', 'catalog'}),
             (
@@ -156,7 +159,14 @@ class SuggestTests(unittest.TestCase):
             ('src/langbot/pkg/api/http/controller/groups/alerts.py', {'workspace'}),
             ('src/langbot/pkg/api/http/service/session_push.py', {'bot'}),
             ('tests/daily/browser_bot.py', {'bot'}),
-            ('web/tests/daily/http-bot.ts', {'survey', 'bot'}),
+            ('web/tests/daily/http-bot.ts', {'survey', 'bot', 'editors'}),
+            ('web/src/app/home/bots/components/bot-form/BotForm.tsx', {'bot', 'editors'}),
+            ('web/src/app/home/components/entity-basic-info/EntityBasicInfoDialog.tsx', {'editors'}),
+            (
+                'web/src/app/home/pipelines/components/pipeline-extensions/PipelineExtension.tsx',
+                {'editors', 'sequences'},
+            ),
+            ('src/langbot/pkg/api/http/service/config_revision.py', {'editors'}),
             ('web/src/app/home/components/home-sidebar/FeedbackPopover.tsx', {'survey', 'console'}),
             ('web/src/app/home/components/survey/SurveyWidget.tsx', {'survey'}),
             ('plugins/misc/FAQManager/main.py', {'pluginpages', 'restore'}),
