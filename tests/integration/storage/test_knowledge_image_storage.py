@@ -11,6 +11,7 @@ import sqlalchemy as sa
 from langbot.pkg.api.context import PrincipalContext, PrincipalType
 from langbot.pkg.entity.persistence.content import ContentObject
 from langbot.pkg.entity.persistence.workspace import Workspace, WorkspaceExecutionState
+from langbot.pkg.persistence.tenant_uow import TenantUnitOfWork
 from langbot.pkg.rag.knowledge.document_images import create_image
 from tests.integration.storage.test_artifacts import (
     _content_ref,
@@ -25,15 +26,37 @@ from tests.integration.storage.test_knowledge_versions import _png
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 
-async def test_shared_image_lifetime_and_access(artifact_replicas):  # noqa: F811
+async def test_shared_image_lifetime_and_access(artifact_replicas, monkeypatch):  # noqa: F811
     case = artifact_replicas
     a, b, owner = case.a, case.b, case.context
     other = replace(owner, principal=PrincipalContext(PrincipalType.ACCOUNT, account_uuid=str(uuid4())))
     png = _png()
-    first, second = await asyncio.gather(create_image(a.app, owner, png), create_image(b.app, other, png))
+    with monkeypatch.context() as patch:
+        if a.engine.dialect.name == 'postgresql':
+            # Both replicas must miss the initial lookup before either publishes the image.
+            barrier = asyncio.Barrier(2)
+            execute = TenantUnitOfWork.execute
+
+            async def racing_insert(uow, statement, *args, **kwargs):
+                if isinstance(statement, sa.Insert) and statement.table.name == ContentObject.__tablename__:
+                    await asyncio.wait_for(barrier.wait(), timeout=10)
+                return await execute(uow, statement, *args, **kwargs)
+
+            patch.setattr(TenantUnitOfWork, 'execute', racing_insert)
+        first, second = await asyncio.gather(create_image(a.app, owner, png), create_image(b.app, other, png))
     assert first['id'] != second['id']
     shared = await _content_ref(a, owner, first['id'])
     assert shared == await _content_ref(b, other, second['id'])
+    if case.minio:
+        for replica in (a, b):
+            store = replica.app.storage_mgr.content_store
+            if store._cleanup_tasks:
+                await asyncio.gather(*store._cleanup_tasks)
+        provider, _ = await a.app.storage_mgr.content_store._s3('archive')
+        objects = await asyncio.to_thread(
+            provider.s3_client.list_objects_v2, Bucket=provider.bucket_name, Prefix=f'content/{owner.workspace_uuid}/'
+        )
+        assert objects['KeyCount'] == 1
     with pytest.raises(FileNotFoundError):
         await b.app.artifact_service.read(other, first['id'])
 

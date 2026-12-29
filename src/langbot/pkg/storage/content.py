@@ -172,11 +172,10 @@ class ContentStore:
             locator=locator,
             value=value if backend == 'database' else None,
         )
-        # The same immutable bytes may be published concurrently by two Core instances.
+        # Concurrent publishers can collide on either ref or (workspace_uuid, ref).
+        # Both identify the same immutable content, so let either constraint arbitrate.
         inserted = await uow.execute(
-            upsert_insert(self.ap.persistence_mgr, ContentObject)
-            .values(**values)
-            .on_conflict_do_nothing(index_elements=['ref'])
+            upsert_insert(self.ap.persistence_mgr, ContentObject).values(**values).on_conflict_do_nothing()
         )
         if locator is not None and inserted.rowcount == 0:
             self.delete_after_transaction(provider, object_key, committed=True)
