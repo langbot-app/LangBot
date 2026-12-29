@@ -274,16 +274,26 @@ class TestQueryConfigToAgentConfig:
         with pytest.raises(AgentBindingResolutionError):
             AgentBindingResolver().resolve_one(event, [first, second])
 
-    def test_pipeline_bot_tools_are_passed_to_runner(self, mock_query):
-        from langbot.pkg.agent.runner.platform_tools import PLATFORM_TOOLS_BY_NAME
-
-        selected = next(tool.name for tool in PLATFORM_TOOLS_BY_NAME.values() if tool.scope == 'platform')
-        mock_query.variables['_pipeline_allowed_platform_tools'] = [selected]
+    @pytest.mark.parametrize(
+        ('selected', 'reminders', 'expected'),
+        [
+            ([], False, set()),
+            (['event_get_actor', 'event_respond_friend_request', 'not-a-tool'], False, {'event_get_actor'}),
+            (['event_reply'], False, {'event_reply'}),
+            # Legacy configurations can enable broad sends without listing
+            # the narrower current-conversation reply/SDK reply stream.
+            (['platform_send_message'], False, {'event_reply', 'platform_send_message'}),
+            (['event_reply', 'platform_send_message'], False, {'event_reply', 'platform_send_message'}),
+            # Existing Chats can predate reminder names in the picker.
+            ([], True, {'reminder_create', 'reminder_list', 'reminder_cancel'}),
+            (['reminder_create'], False, set()),
+        ],
+    )
+    def test_chat_binding_uses_its_saved_tool_selection(self, mock_query, selected, reminders, expected):
+        mock_query.variables['_pipeline_allowed_platform_tools'] = selected
+        mock_query.variables['_pipeline_allow_reminders'] = reminders
         config = QueryEntryAdapter.config_to_agent_config(mock_query, 'plugin:test/plugin/runner')
-        assert selected in config.resource_policy.allowed_platform_tool_names
-        mock_query.variables['_pipeline_allowed_platform_tools'] = []
-        config = QueryEntryAdapter.config_to_agent_config(mock_query, 'plugin:test/plugin/runner')
-        assert selected not in config.resource_policy.allowed_platform_tool_names
+        assert set(config.resource_policy.allowed_platform_tool_names) == expected | {'request_interaction'}
 
 
 class TestRunnerContextProtocolV1:

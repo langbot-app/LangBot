@@ -511,6 +511,35 @@ async def test_orchestrator_runs_fake_plugin_with_authorized_context(clean_agent
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('streaming', [False, True])
+async def test_new_chat_exposes_text_output_without_explicit_send_tools(clean_agent_state, streaming):
+    from langbot.pkg.agent.runner.platform_tools import default_pipeline_platform_tools
+    from langbot.pkg.provider.tools.loaders.platform import PlatformToolLoader
+    from langbot.pkg.provider.tools.toolmgr import ToolManager
+
+    query = make_query()
+    query.variables['_pipeline_allowed_platform_tools'] = default_pipeline_platform_tools()
+    query.adapter = types.SimpleNamespace(get_supported_apis=lambda: ['send_message', 'get_user_info'])
+    results = [{'type': 'message.completed', 'data': {'message': {'role': 'assistant', 'content': 'answer'}}}]
+    if streaming:
+        results.insert(0, {'type': 'message.delta', 'data': {'chunk': {'role': 'assistant', 'content': 'ans'}}})
+    connector = FakePluginConnector(results=results)
+    app = FakeApplication(connector, clean_agent_state)
+    manager = ToolManager(app)
+    manager.platform_tool_loader = PlatformToolLoader(app)
+    app.tool_mgr = types.SimpleNamespace(get_platform_tool_resources=manager.get_platform_tool_resources)
+    orchestrator = AgentRunOrchestrator(app, FakeRegistry(make_descriptor()))
+
+    messages = [message async for message in orchestrator.run_from_query(query)]
+
+    tools = {tool['tool_name'] for tool in connector.contexts[0]['resources']['tools']}
+    assert 'event_get_actor' in tools  # The adapter and Runner both support platform tools.
+    assert not {'event_reply', 'platform_send_message'} & tools
+    assert connector.sessions_during_run[0]['authorization']['authorized_ids']['tool'] == tools
+    assert [message.content for message in messages] == (['ans', 'answer'] if streaming else ['answer'])
+
+
+@pytest.mark.asyncio
 async def test_cancel_active_from_query_rejects_non_message_event(clean_agent_state):
     orchestrator = AgentRunOrchestrator(
         FakeApplication(FakePluginConnector(), clean_agent_state),

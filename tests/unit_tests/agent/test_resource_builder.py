@@ -273,8 +273,19 @@ async def test_platform_tools_are_not_claimed_when_runner_disables_tool_calling(
 
 
 @pytest.mark.asyncio
-async def test_pipeline_receives_interactive_card_tool_for_supported_adapter(app):
-    query = make_query({})
+@pytest.mark.parametrize(
+    ('variables', 'interactions', 'request_permission', 'expected'),
+    [
+        ({}, True, True, ['request_interaction']),
+        ({'_pipeline_allowed_platform_tools': []}, True, True, ['request_interaction']),
+        ({}, False, True, []),
+        ({}, True, False, []),
+    ],
+)
+async def test_pipeline_receives_interactive_card_tool_for_supported_adapter(
+    app, variables, interactions, request_permission, expected
+):
+    query = make_query({}, variables=variables)
     query.adapter = SimpleNamespace(
         get_supported_apis=lambda: ['send_interaction'],
         get_interaction_capabilities=lambda: {
@@ -289,13 +300,13 @@ async def test_pipeline_receives_interactive_card_tool_for_supported_adapter(app
         app,
         query,
         make_descriptor(
-            capabilities={'tool_calling': True, 'interactions': True},
-            permissions={**FULL_PERMISSIONS, 'interactions': ['request']},
+            capabilities={'tool_calling': True, 'interactions': interactions},
+            permissions={**FULL_PERMISSIONS, 'interactions': ['request'] if request_permission else []},
         ),
     )
 
-    assert [tool['tool_name'] for tool in resources['tools']] == ['request_interaction']
-    assert resources['platform_capabilities']['authorized_tools'] == ['request_interaction']
+    assert [tool['tool_name'] for tool in resources['tools']] == expected
+    assert resources['platform_capabilities']['authorized_tools'] == expected
 
 
 @pytest.mark.asyncio
