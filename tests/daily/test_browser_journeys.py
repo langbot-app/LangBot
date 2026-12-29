@@ -13,7 +13,17 @@ from xml.etree import ElementTree
 import httpx
 import pytest
 
-from tests.daily import browser_dispatch, browser_extensions, browser_knowledge, browser_models
+from tests.daily import (
+    browser_assistant,
+    browser_bot,
+    browser_dispatch,
+    browser_extensions,
+    browser_knowledge,
+    browser_models,
+    browser_pluginpages,
+    browser_sequences,
+    browser_survey,
+)
 from tests.daily.browser_support import prepare_console
 from tests.e2e.test_external_runners_protocol_e2e import api
 from tests.e2e.utils.process_manager import LangBotProcess, find_project_root
@@ -29,15 +39,25 @@ from tests.e2e.utils.runner_runtime import (
     write_runner_config,
 )
 from tests.utils.required_suites import PR_BROWSER_FEATURES
+from tools.capabilities.browser_coverage import browser_inventory, checked_observation, require_browser_titles
 
 pytestmark = pytest.mark.daily_browser
 CASES = json.loads(Path(__file__).with_name('browser_cases.json').read_text())
 PREPARE = {
+    'assistant': browser_assistant.prepare,
+    'bot': browser_bot.prepare,
     'console': prepare_console,
     'dispatch': browser_dispatch.prepare,
     'knowledge': browser_knowledge.prepare,
     'models': browser_models.prepare,
     'extensions': browser_extensions.prepare,
+    'pluginpages': browser_pluginpages.prepare,
+}
+CATALOGUES = {
+    'survey': browser_survey.space,
+    'dispatch': browser_dispatch.space,
+    'pluginpages': browser_pluginpages.space,
+    'extensions': browser_pluginpages.space,
 }
 
 
@@ -103,6 +123,13 @@ def _restart(core, client, token, command, restarts, *, timeout):
 
 def _run_browser(suite, client, token, pipeline_id, core, tmp_path, extra, evidence):
     report = tmp_path / 'browser.xml'
+    if suite == 'sequences':
+        seed = int(os.getenv('LANGBOT_BROWSER_SEED', os.getenv('GITHUB_RUN_ID', '20261229')))
+        operations = browser_sequences.plan(seed)
+        evidence['seed'] = seed
+        extra = {**extra, 'LANGBOT_BROWSER_PLAN': json.dumps(operations)}
+        print(f'Replay browser sequences with LANGBOT_BROWSER_SEED={seed}')
+    (tmp_path / 'inventory.json').write_text(json.dumps(browser_inventory()))
     commands = [tmp_path / name for name in ('restart', 'crash')]
     browser = subprocess.Popen(
         [
@@ -118,6 +145,7 @@ def _run_browser(suite, client, token, pipeline_id, core, tmp_path, extra, evide
             **extra,
             'LANGBOT_DAILY_PUBLIC': '1',
             'LANGBOT_BROWSER_SUITE': suite,
+            'LANGBOT_BROWSER_OBSERVATIONS': str(tmp_path),
             'LANGBOT_RUNNER_API_URL': str(client.base_url).rstrip('/'),
             'LANGBOT_RUNNER_PIPELINE_ID': pipeline_id,
             'LANGBOT_RUNNER_WEB_PORT': str(free_port()),
@@ -146,7 +174,15 @@ def _run_browser(suite, client, token, pipeline_id, core, tmp_path, extra, evide
         except subprocess.TimeoutExpired:
             os.killpg(browser.pid, signal.SIGKILL)
             browser.wait(timeout=10)
+        if suite == 'sequences':
+            # Export only known synthetic operations, never browser text or user data.
+            expected = browser_sequences.expected_steps(operations)
+            progress = tmp_path / 'steps.txt'
+            actual = progress.read_text().splitlines() if progress.exists() else []
+            evidence['steps'] = [item for item in actual if item in expected]
     cases = ElementTree.parse(report).findall('.//testcase')
+    # Failed runs upload receipts too. Only manifest titles can leave the worker.
+    require_browser_titles((case.attrib['name'] for case in cases), CASES[suite])
     failures = []
     for case in cases:
         name = case.attrib['name']
@@ -159,7 +195,13 @@ def _run_browser(suite, client, token, pipeline_id, core, tmp_path, extra, evide
         evidence['cases'].append({'name': name, 'status': status, 'seconds': float(case.attrib['time'])})
     assert not failures, f'Browser cases failed or skipped: {failures}. Private diagnostics: {report}'
     assert browser.returncode == 0
-    assert cases and Counter(c.attrib['name'] for c in cases) == Counter(CASES[suite])
+    if suite == 'sequences':
+        assert actual == expected, 'Missing, reordered or duplicated browser steps'
+    observed = [json.loads(line) for line in (tmp_path / 'cases.jsonl').read_text().splitlines()]
+    require_browser_titles((item['name'] for item in observed), CASES[suite])
+    by_name = {item['name']: item for item in observed}
+    for case in evidence['cases']:
+        case.update(checked_observation(by_name[case['name']], browser_inventory()))
     expected = ['restart', 'crash'] if suite == 'console' else ['restart']
     assert Counter(r['mode'] for r in evidence['restarts']) == Counter(expected)
 
@@ -190,7 +232,7 @@ def test_browser_roundtrip(suite, tmp_path, mock_llm, monkeypatch):
     while port in ports:
         port = free_port()
     write_runner_config(work, port, ports)
-    space = browser_dispatch.space() if suite == 'dispatch' else nullcontext({})
+    space = CATALOGUES[suite]() if suite in CATALOGUES else nullcontext({})
     evidence = {'passed': False, 'restarts': [], 'cases': []}
     try:
         with (
@@ -206,12 +248,14 @@ def test_browser_roundtrip(suite, tmp_path, mock_llm, monkeypatch):
                 collect_coverage=False,
                 cli_args=['--standalone-runtime'],
                 env_overrides={**env, 'LANGBOT_DATA_ROOT': str(work / 'data')},
+                telemetry_port=int(env['SPACE__URL'].rsplit(':', 1)[1]) if suite == 'survey' else None,
             )
             with core.require_clean_exit(timeout=20):
                 assert core.start(), 'Core startup failed'
                 token = init_and_auth(client)
                 client.headers['Authorization'] = f'Bearer {token}'
-                api(client.post('/api/v1/system/wizard/completed', json={'status': 'skipped'}))
+                if suite != 'console':
+                    api(client.post('/api/v1/system/wizard/completed', json={'status': 'skipped'}))
                 ensure_qa_plugin(client, token, work / 'agent-runner-qa.zip')
                 pipeline_id = create_boundary_pipeline(client, token)
                 setup = (

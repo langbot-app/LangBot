@@ -1,6 +1,73 @@
 import { expect, test, type Page } from '@playwright/test';
 import { installLangBotApiMocks } from './fixtures/langbot-api';
 
+test('feedback keeps the draft and image on an HTTP 200 rejection until a successful retry', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, {
+    authenticated: true,
+    language: 'en-US',
+  });
+  const submissions: unknown[] = [];
+  await page.route('**/api/v1/survey/feedback', (route) => {
+    submissions.push(route.request().postDataJSON());
+    return route.fulfill({
+      status: 200,
+      json:
+        submissions.length === 1
+          ? { code: 6, msg: 'Failed to submit feedback' }
+          : { code: 0, msg: 'ok', data: null },
+    });
+  });
+  await page.goto('/home');
+  const open = async () => {
+    await page.getByRole('button', { name: /admin@example\.com/i }).click();
+    await page.getByRole('menuitem', { name: 'Feedback', exact: true }).click();
+  };
+  await open();
+  const dialog = page.getByRole('dialog', { name: 'User Feedback' });
+  const draft = dialog.getByRole('textbox');
+  const send = dialog.getByRole('button', { name: 'Submit feedback' });
+  const image =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII=';
+  const preview = dialog.getByAltText('route.png');
+  const success = page.getByText('Feedback submitted. Thanks!');
+  await draft.fill('  Route orders  ');
+  await dialog.locator('input[type=file]').setInputFiles({
+    name: 'route.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(image, 'base64'),
+  });
+  await expect(preview).toBeVisible();
+  await send.click();
+  await expect(
+    page.getByText('Failed to submit feedback. Please try again later.'),
+  ).toBeVisible();
+  await expect(success).toHaveCount(0);
+  await expect(draft).toHaveValue('  Route orders  ');
+  await expect(preview).toBeVisible();
+  await expect(send).toBeEnabled();
+  expect(submissions).toEqual([
+    {
+      content: 'Route orders',
+      attachments: [
+        {
+          name: 'route.png',
+          mime_type: 'image/png',
+          data_url: 'data:image/png;base64,' + image,
+        },
+      ],
+    },
+  ]);
+  await send.click();
+  await expect(success).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+  expect(submissions).toEqual([submissions[0], submissions[0]]);
+  await open();
+  await expect(draft).toHaveValue('');
+  await expect(preview).toHaveCount(0);
+});
+
 const survey = {
   survey_id: 'feedback',
   version: 1,

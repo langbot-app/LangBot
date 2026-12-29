@@ -305,8 +305,8 @@ def route_inventory(catalog, root=None):
     }
 
 
-def http_observations(paths, inventory):
-    """Map Hypercorn access records to declared routes without retaining request URLs."""
+def http_route_patterns(inventory):
+    """Share template precedence and converter semantics with the browser observer."""
     patterns, unsupported = [], []
     for route in inventory['routes']:
         method, path = route['route'].split(' ', 1)
@@ -323,6 +323,12 @@ def http_observations(paths, inventory):
         literal_length = sum(len(part) for part in parts if not part.startswith('<'))
         patterns.append((literal_length, method, re.compile(pattern), route['route']))
     patterns.sort(key=lambda item: item[0], reverse=True)
+    return patterns, unsupported
+
+
+def http_observations(paths, inventory):
+    """Map Hypercorn access records to declared routes without retaining request URLs."""
+    patterns, unsupported = http_route_patterns(inventory)
     access = re.compile(r'\b(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) (\S+) (?:HTTP/)?[123]\.[01] (\d{3})\b')
     matched, unclassified, records, errors = {}, Counter(), 0, []
     for path in paths:

@@ -1,14 +1,12 @@
-import { createHmac } from 'node:crypto';
+import { bots, createBot, reply, send } from './http-bot';
 import {
   type APIRequestContext,
   expect,
   type Page,
+  recordExpectedLogs,
   test,
-} from '@playwright/test';
-import { api, apiUrl, openApp, pipelineId, restartCore } from './stack';
-
-const bots = '/api/v1/platform/bots';
-const inboundSecret = 'daily-test-only';
+} from './observed';
+import { api, openApp, pipelineId, restartCore } from './stack';
 
 test.beforeEach(async ({ page }) => {
   page.setDefaultTimeout(12_000);
@@ -16,75 +14,6 @@ test.beforeEach(async ({ page }) => {
     localStorage.setItem('langbot_bot_detail_guide_v1', 'completed');
   });
 });
-
-async function createBot(request: APIRequestContext, name: string) {
-  const result = await api(request, 'POST', bots, {
-    name,
-    adapter: 'http_bot',
-    enable: true,
-    adapter_config: {
-      inbound_secret: inboundSecret,
-      signature_required: true,
-      callback_timeout: 3,
-      callback_url: 'http://127.0.0.1:9/unused',
-    },
-    event_bindings: [
-      {
-        id: 'reply',
-        event_pattern: 'message.received',
-        target_type: 'pipeline',
-        target_uuid: pipelineId,
-      },
-    ],
-  });
-  return result.uuid as string;
-}
-
-async function send(
-  request: APIRequestContext,
-  bot: string,
-  session: string,
-  text: string,
-  key?: string,
-) {
-  const body = JSON.stringify({
-    session_id: session,
-    session_type: 'person',
-    sender: { name: `Contact ${session}` },
-    message: [{ type: 'Plain', text }],
-  });
-  const timestamp = Math.floor(Date.now() / 1000).toString();
-  const signature = createHmac('sha256', inboundSecret)
-    .update(`${timestamp}.${body}`)
-    .digest('hex');
-  return request.post(`${apiUrl}/bots/${bot}/sync`, {
-    data: body,
-    headers: {
-      'Content-Type': 'application/json',
-      'X-LB-Timestamp': timestamp,
-      'X-LB-Signature': `sha256=${signature}`,
-      ...(key ? { 'X-LB-Idempotency-Key': key } : {}),
-    },
-  });
-}
-
-async function reply(
-  request: APIRequestContext,
-  bot: string,
-  session: string,
-  text: string,
-) {
-  const response = await send(request, bot, session, text);
-  expect(response.status()).toBe(200);
-  const body = await response.json();
-  expect(body.code).toBe(0);
-  expect(body.data.session_id).toBe(session);
-  expect(body.data.reply_to).toBeTruthy();
-  expect(body.data.message).toEqual([
-    { type: 'Plain', text: expect.any(String) },
-  ]);
-  return body.data.message[0].text as string;
-}
 
 async function save(page: Page, bot: string) {
   const button = page.getByRole('button', { name: /^Save(?: and enable)?$/ });
@@ -423,4 +352,477 @@ test('grant and revoke a bot administrator while another user stays unprivileged
   await row.getByRole('button').click();
   await expect(row).toHaveCount(0);
   expect(await status('508')).toEqual('Permission denied');
+});
+
+const languagePath = '/api/v1/workspaces/current/language';
+
+async function noticeBot(request: APIRequestContext, name: string) {
+  const bot = await createBot(request, name);
+  await api(request, 'PUT', `${bots}/${bot}`, {
+    command_settings: { denied_reply: 'notice' },
+  });
+  return bot;
+}
+
+test('workspace language changes live bot notices while the dashboard stays in English', async ({
+  page,
+  request,
+}) => {
+  const bot = await noticeBot(request, 'Language desk');
+  const status = () => reply(request, bot, '510', '/status');
+  await api(request, 'PUT', languagePath, { language: 'en_US' });
+  expect(await status()).toBe('Permission denied');
+  const settings = '/home?action=showWorkspaceSettings';
+  await openApp(page, settings);
+  const picker = page.getByRole('combobox', {
+    name: 'Workspace language',
+    exact: true,
+  });
+  await expect(picker).toHaveText('English');
+  try {
+    for (const [label, language, notice] of [
+      ['日本語', 'ja_JP', 'この操作の権限がありません'],
+      ['English', 'en_US', 'Permission denied'],
+    ]) {
+      await picker.click();
+      const saved = page.waitForResponse(
+        (r) => r.request().method() === 'PUT' && r.url().endsWith(languagePath),
+      );
+      await page.getByRole('option', { name: label, exact: true }).click();
+      expect((await (await saved).json()).code).toBe(0);
+      await expect(picker).toHaveText(label);
+      expect((await api(request, 'GET', languagePath)).language).toBe(language);
+      expect(await status()).toBe(notice);
+      await page.goto(settings);
+      await expect(picker).toHaveText(label);
+    }
+  } finally {
+    if ((await api(request, 'GET', languagePath)).language !== 'en_US') {
+      await api(request, 'PUT', languagePath, { language: 'en_US' });
+    }
+  }
+});
+
+test('change status access on one bot without granting it to another bot', async ({
+  page,
+  request,
+}) => {
+  await api(request, 'PUT', languagePath, { language: 'en_US' });
+  const bot = await noticeBot(request, 'Dispatch desk');
+  const other = await noticeBot(request, 'Returns desk');
+  const status = (id: string) => reply(request, id, '511', '/status');
+  expect(await status(bot)).toBe('Permission denied');
+  expect(await status(other)).toBe('Permission denied');
+  await openApp(page, `/home/bots?id=${bot}`);
+  for (const [label, permission] of [
+    ['Everyone', 'everyone'],
+    ['Admins only', 'admins'],
+  ]) {
+    await page.getByRole('tab', { name: 'Plugins & commands' }).click();
+    await page.getByTestId('system-commands-button').click();
+    const sheet = page.getByTestId('system-commands-sheet');
+    const access = sheet.getByRole('combobox', { name: 'Who may use /status' });
+    await expect(access).toHaveText(
+      permission === 'everyone' ? 'Admins only' : 'Everyone',
+    );
+    await access.click();
+    await page.getByRole('option', { name: label, exact: true }).click();
+    await sheet.getByRole('button', { name: 'Close' }).click();
+    await save(page, bot);
+    const saved = (await api(request, 'GET', `${bots}/${bot}`)).bot;
+    expect(saved.command_settings.builtin.status).toMatchObject({
+      enabled: true,
+      permission,
+    });
+    if (permission === 'everyone') {
+      expect(await status(bot)).toContain('Bot: Dispatch desk');
+      await page.reload();
+    } else {
+      expect(await status(bot)).toBe('Permission denied');
+    }
+    expect(await status(other)).toBe('Permission denied');
+  }
+});
+
+test('open a monitored execution and isolate its conversation from the same user on another bot', async ({
+  page,
+  request,
+}) => {
+  const bot = await createBot(request, 'Tracking desk');
+  const other = await createBot(request, 'Billing desk');
+  const session = '512';
+  const previous = 'Collect shipment CX401';
+  const foreign = 'Invoice details BZ631';
+  const current = 'Confirm delivery EZ219';
+  for (const [id, text] of [
+    [bot, previous],
+    [other, foreign],
+    [bot, current],
+  ]) {
+    expect(await reply(request, id, session, text)).toBe('e2e echo: ' + text);
+  }
+  await expectTurns(request, bot, [session, session]);
+  await expectTurns(request, other, [session]);
+  const { messages } = await api(
+    request,
+    'GET',
+    '/api/v1/monitoring/messages?botId=' + bot,
+  );
+  const messageIds = (rows: { id: string }[]) => rows.map((r) => r.id).sort();
+  await openApp(page, '/home/monitoring');
+  const detail = (section: string) =>
+    page.waitForResponse((r) => {
+      const url = new URL(r.url());
+      return (
+        url.pathname.startsWith('/api/v1/monitoring/executions/pipeline/') &&
+        url.searchParams.get('section') === section
+      );
+    });
+  const row = page.getByRole('button').filter({ hasText: current });
+  await expect(row).toContainText('Tracking desk');
+  const overview = detail('overview');
+  await row.click();
+  const { data } = await (await overview).json();
+  expect(data.row).toMatchObject({
+    bot_id: bot,
+    session_id: 'person_' + session,
+    status: 'success',
+  });
+  const sheet = page.getByRole('dialog');
+  await expect(sheet).toContainText('e2e echo: ' + current);
+  await expect(sheet).not.toContainText(previous);
+  const history = detail('conversation');
+  await sheet.getByRole('tab', { name: /^Conversation context/ }).click();
+  const result = (await (await history).json()).data;
+  expect(result.row.id).toBe(data.row.id);
+  expect(messageIds(result.pages.conversation.items)).toEqual(
+    messageIds(messages),
+  );
+  const panel = sheet.getByRole('tabpanel');
+  await expect(panel).toContainText('e2e echo: ' + previous);
+  await expect(panel).toContainText('e2e echo: ' + current);
+  await expect(panel).not.toContainText(foreign);
+});
+
+async function selectContact(page: Page, bot: string, session: string) {
+  await openApp(page, '/home/bots?id=' + bot + '&tab=sessions');
+  const panel = page.getByRole('tabpanel', { name: 'Sessions' });
+  await panel
+    .getByRole('button', { name: new RegExp('Contact ' + session) })
+    .click();
+  return panel;
+}
+
+test('cancel then reset one live conversation without clearing its history or its neighbor', async ({
+  page,
+  request,
+}) => {
+  const bot = await createBot(
+    request,
+    'Conversation desk',
+    process.env.LANGBOT_BOT_HISTORY!,
+  );
+  const turn = async (session: string, marker: string, previous?: string) => {
+    const text =
+      'LB_GROUP=' +
+      session +
+      ' LB_TURN=' +
+      (previous ? 2 : 1) +
+      ' LB_TOKEN=' +
+      marker +
+      ' LB_PREVIOUS=' +
+      (previous ?? 'none');
+    expect(await reply(request, bot, session, text)).toBe(
+      'Received GROUP_ACK=' + marker,
+    );
+  };
+  await turn('519', 'da01');
+  await turn('520', 'db01');
+  await expectTurns(request, bot, ['519', '520']);
+  const panel = await selectContact(page, bot, '519');
+  const reset = panel.getByRole('button', { name: 'Reset context' });
+  const dialog = page.getByRole('dialog', { name: 'Reset context' });
+  const resets: unknown[] = [];
+  page.on('request', (r) => {
+    if (
+      new URL(r.url()).pathname === '/api/v1/monitoring/sessions/reset-context'
+    )
+      resets.push(r.postDataJSON());
+  });
+  await reset.click();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await turn('519', 'da02', 'da01');
+  await expectTurns(request, bot, ['519', '520', '519']);
+  expect(resets).toEqual([]);
+  await reset.click();
+  await dialog.getByRole('button', { name: 'Reset context' }).click();
+  await expect(
+    page.getByText(
+      'Context reset. New messages will start a fresh conversation.',
+    ),
+  ).toBeVisible();
+  expect(resets).toEqual([{ bot_id: bot, session_id: 'person_519' }]);
+  await turn('519', 'da03');
+  await turn('520', 'db02', 'db01');
+  await expectTurns(request, bot, ['519', '520', '519', '519', '520']);
+  await selectContact(page, bot, '519');
+  for (const marker of ['da01', 'da02', 'da03'])
+    await expect(
+      panel.getByText('Received GROUP_ACK=' + marker, { exact: true }),
+    ).toBeVisible();
+  await expect(panel).not.toContainText('db02');
+});
+
+async function pushLinks(page: Page, bot: string, session: string) {
+  const panel = await selectContact(page, bot, session);
+  await panel.getByRole('button', { name: /^Push links/ }).click();
+  return page.getByRole('dialog', { name: 'Push links' });
+}
+
+async function addPushLink(page: Page, name: string, keywords = '') {
+  const dialog = page.getByRole('dialog', { name: 'Push links' });
+  await dialog.getByRole('button', { name: 'New push link' }).click();
+  await dialog.locator('#push-hook-name').fill(name);
+  await dialog.locator('#push-hook-keywords').fill(keywords);
+  await dialog.getByRole('button', { name: 'Create', exact: true }).click();
+  const row = dialog.getByTestId('session-push-hook').filter({ hasText: name });
+  await expect(row).toBeVisible();
+  return row;
+}
+
+async function savedLinks(request: APIRequestContext, bot: string) {
+  const { items } = await api(
+    request,
+    'GET',
+    bots + '/' + bot + '/push-webhooks',
+  );
+  // Keep link URLs and signing material out of assertion output.
+  return items.map(
+    ({
+      name,
+      session_id,
+      target_id,
+      keywords,
+      enabled,
+    }: {
+      name: string;
+      session_id: string;
+      target_id: string;
+      keywords: string[];
+      enabled: boolean;
+    }) => ({ name, session_id, target_id, keywords, enabled }),
+  );
+}
+
+test('send a test push to the selected contact and disable further sends after reload', async ({
+  page,
+  request,
+}) => {
+  const bot = await createBot(
+    request,
+    'Shift notifications',
+    pipelineId,
+    process.env.LANGBOT_PUSH_RECEIVER!,
+  );
+  for (const session of ['521', '522'])
+    await reply(request, bot, session, 'Join shift');
+  await expectTurns(request, bot, ['521', '522']);
+  await pushLinks(page, bot, '521');
+  const link = await addPushLink(page, 'Shift change');
+  await link.getByRole('button', { name: 'Send test' }).click();
+  await expect(
+    page.getByText('Test message sent', { exact: true }),
+  ).toBeVisible({ timeout: 20_000 });
+  const enabled = link.getByRole('switch', { name: 'Enabled' });
+  await enabled.click();
+  await expect(enabled).not.toBeChecked();
+  await pushLinks(page, bot, '521');
+  await expect(link.getByRole('button', { name: 'Send test' })).toBeDisabled();
+  expect(await savedLinks(request, bot)).toEqual([
+    {
+      name: 'Shift change',
+      session_id: 'person_521',
+      target_id: '521',
+      enabled: false,
+      keywords: [],
+    },
+  ]);
+  const other = await pushLinks(page, bot, '522');
+  await expect(
+    other.getByText('This conversation has no push links yet.'),
+  ).toBeVisible();
+  await expect(other.getByTestId('session-push-hook')).toHaveCount(0);
+});
+
+test('edit a push link and persist only distinct nonempty keywords', async ({
+  page,
+  request,
+}) => {
+  const bot = await createBot(request, 'Dispatch alerts');
+  await reply(request, bot, '523', 'Start dispatch');
+  await expectTurns(request, bot, ['523']);
+  await pushLinks(page, bot, '523');
+  const row = await addPushLink(page, 'Fulfillment', 'old');
+  await row.getByRole('button', { name: 'Edit', exact: true }).click();
+  await page.locator('#push-hook-name').fill('Overnight');
+  await page
+    .locator('#push-hook-keywords')
+    .fill(' urgent,  ，urgent，packing, ');
+  await page
+    .getByRole('dialog', { name: 'Push links' })
+    .getByRole('button', { name: 'Save', exact: true })
+    .click();
+  await expect(page.getByTestId('session-push-hook')).toContainText(
+    'Overnight',
+  );
+  expect(await savedLinks(request, bot)).toEqual([
+    {
+      name: 'Overnight',
+      session_id: 'person_523',
+      target_id: '523',
+      keywords: ['urgent', 'packing'],
+      enabled: true,
+    },
+  ]);
+  const reopened = await pushLinks(page, bot, '523');
+  await reopened.getByRole('button', { name: 'Edit', exact: true }).click();
+  await expect(reopened.locator('#push-hook-keywords')).toHaveValue(
+    'urgent, packing',
+  );
+});
+
+test('cancel push link deletion before removing only the selected destination', async ({
+  page,
+  request,
+}) => {
+  const bot = await createBot(request, 'Room availability');
+  await reply(request, bot, '524', 'Check availability');
+  await expectTurns(request, bot, ['524']);
+  await pushLinks(page, bot, '524');
+  const old = await addPushLink(page, 'Old rooms');
+  const keep = await addPushLink(page, 'New rooms');
+  const before = await savedLinks(request, bot);
+  expect(before).toHaveLength(2);
+  const confirm = page.getByRole('alertdialog', {
+    name: 'Delete this push link?',
+  });
+  const remove = old.getByRole('button', { name: 'Delete' });
+  await remove.click();
+  await expect(confirm).toContainText('Old rooms');
+  await confirm.getByRole('button', { name: 'Cancel' }).click();
+  await expect(confirm).toHaveCount(0);
+  expect(await savedLinks(request, bot)).toEqual(before);
+  await remove.click();
+  await confirm.getByRole('button', { name: 'Delete' }).click();
+  await expect(old).toHaveCount(0);
+  await expect(keep).toBeVisible();
+  expect(await savedLinks(request, bot)).toEqual([
+    {
+      name: 'New rooms',
+      session_id: 'person_524',
+      target_id: '524',
+      keywords: [],
+      enabled: true,
+    },
+  ]);
+});
+
+test('restore the built-in reply card without saving a copy of its HTML', async ({
+  page,
+  request,
+}) => {
+  const bot = await createBot(request, 'Reply cards');
+  const conversion = async () =>
+    (await api(request, 'GET', bots + '/' + bot)).bot.message_policy.output[
+      'message-conversion'
+    ];
+  const row = page.locator('[data-policy-setting="long-text"]');
+  const expand = async () => {
+    await page.getByRole('tab', { name: 'Message policy' }).click();
+    await row.getByRole('button').first().click();
+  };
+  await openApp(page, '/home/bots?id=' + bot);
+  await expand();
+  const [templates] = await Promise.all([
+    page.waitForResponse((r) =>
+      r.url().endsWith('/workspaces/current/services/render/templates'),
+    ),
+    row.getByText('HTML template', { exact: true }).click(),
+  ]);
+  const { card, html } = (await templates.json()).data;
+  expect(card).toContain('{{ content_html }}');
+  expect(card).not.toBe(html);
+  const editor = row.getByRole('textbox', { name: 'Template', exact: true });
+  await expect(editor).toHaveValue(card);
+  const custom = '<main>Order notice: {{ content }}</main>';
+  await editor.fill(custom);
+  await save(page, bot);
+  expect(await conversion()).toMatchObject({
+    strategy: 'html',
+    template: custom,
+  });
+  await page.reload();
+  await expand();
+  await expect(editor).toHaveValue(custom);
+  await row.getByRole('button', { name: 'Restore built-in template' }).click();
+  await expect(editor).toHaveValue(card);
+  await save(page, bot);
+  expect(await conversion()).toMatchObject({ strategy: 'html', template: '' });
+  await page.reload();
+  await expand();
+  await expect(editor).toHaveValue(card);
+  await expect(row.getByText('Built-in', { exact: true })).toBeVisible();
+});
+
+test('a failed bot execution opens alert settings without subscribing or sending a notification', async ({
+  page,
+  request,
+}) => {
+  const alerts = '/api/v1/alerts';
+  const original = (await api(request, 'GET', alerts + '/settings')).settings;
+  expect(original.enabled).toBe(false);
+  const bot = await createBot(request, 'Failure monitoring');
+  const start = new Date();
+  const failed = await send(request, bot, '525', 'error-policy-probe');
+  expect(failed.status()).toBe(200);
+  expect((await failed.json()).code).toBe(0);
+  const runs = '/api/v1/monitoring/executions?botId=' + bot;
+  await expect
+    .poll(
+      async () => (await api(request, 'GET', runs)).summary.executions.failed,
+    )
+    .toBeGreaterThan(0);
+  const end = new Date();
+  const [summary] = await Promise.all([
+    page.waitForResponse((r) => r.url().endsWith(alerts + '/summary')),
+    openApp(page, '/home/monitoring?botId=' + bot),
+  ]);
+  expect(await summary.json()).toMatchObject({
+    code: 0,
+    data: { enabled_instance_wide: true, enabled: false },
+  });
+  await page.getByRole('button', { name: 'Enable alerts' }).click();
+  await expect(page.locator('#alerts-enabled')).toBeVisible();
+  await expect(page.locator('#alerts-enabled')).not.toBeChecked();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#alerts-enabled')).toHaveCount(0);
+  await expect(page).toHaveURL('/home/monitoring?botId=' + bot);
+  expect((await api(request, 'GET', alerts + '/settings')).settings).toEqual(
+    original,
+  );
+  expect(
+    (await api(request, 'GET', alerts + '/deliveries')).deliveries,
+  ).toEqual([]);
+  const probe =
+    'Agent runner plugin:e#e/agent-runner-qa/default execution failed: QA runner failure at http://internal.invalid/api token=<redacted> Traceback (most recent call last): QA diagnostic';
+  recordExpectedLogs(
+    start,
+    end,
+    'The QA runner deliberately fails one turn to expose the alerts entry.',
+    [
+      'core|CORE.PIPELINE|_check_output||' + probe,
+      'core|CORE.PIPELINE|handle||Conversation(#) Request Failed: Traceback *langbot.pkg.agent.runner.errors.RunnerExecutionError: ' +
+        probe,
+    ],
+  );
 });

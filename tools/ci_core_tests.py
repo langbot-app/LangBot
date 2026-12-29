@@ -667,6 +667,71 @@ def suggest(paths):
         pytest('LocalAgent tool, ledger, RAG and Box contracts require Docker.', '--required-suite', 'local_agent')
     if 'persistence' in lanes:
         notes.append('Check migrations on SQLite and a disposable PostgreSQL database. See test-migrations.yml.')
+    # Daily exercises paths outside the three installed PR groups. Make those
+    # groups directly replayable when their UI, fixture or plugin changes.
+    groups = 'src/langbot/pkg/api/http/controller/groups/'
+    daily_browser = {
+        'sequences': ('web/src/app/home/pipelines/',),
+        'survey': (
+            'web/src/app/home/components/survey/',
+            'web/src/app/home/components/home-sidebar/FeedbackPopover.tsx',
+            'src/langbot/pkg/survey/',
+            groups + 'survey.py',
+            'web/tests/daily/http-bot.ts',
+        ),
+        'assistant': (
+            'web/src/app/home/components/assistant/',
+            groups + 'assistant.py',
+            'src/langbot/pkg/api/http/service/assistant',
+        ),
+        'bot': (
+            'web/tests/daily/http-bot.ts',
+            'web/src/app/home/bots/',
+            'web/src/app/home/monitoring/',
+            groups + 'session_push.py',
+            'src/langbot/pkg/api/http/service/session_push.py',
+        ),
+        'console': (
+            'web/src/app/home/components/home-sidebar/FeedbackPopover.tsx',
+            'web/src/app/home/pipelines/components/pipeline-form/',
+            'web/src/app/login/',
+            'web/src/app/auth/',
+            'web/src/app/wizard/',
+            'web/src/app/reset-password/',
+            'web/src/app/register/',
+        ),
+        'workspace': (
+            'web/src/app/workspaces/',
+            'web/src/app/invitations/',
+            'web/src/app/home/components/workspace-',
+            'web/src/app/home/components/alerts/',
+            'web/src/app/home/components/settings-dialog/',
+            groups + 'alerts.py',
+        ),
+        'media': ('web/src/app/home/pipelines/components/debug-dialog/',),
+        'extensions': (
+            'web/src/app/home/components/space-share/ShareSkillDialog.tsx',
+            'web/src/app/home/components/space-share/ShareMCPDialog.tsx',
+            'web/src/app/home/components/space-share/ShareToSpaceDialog.tsx',
+            'web/src/app/home/mcp/',
+            'web/src/app/home/skills/',
+            'web/src/app/home/agents/',
+            'web/src/app/home/add-extension/',
+        ),
+        'pluginpages': (
+            'web/src/app/home/plugin-pages/',
+            'web/src/app/home/plugins/',
+            'web/src/app/home/add-extension/',
+            groups + 'plugins.py',
+            'plugins/misc/FAQManager/',
+        ),
+    }
+    for name, prefixes in daily_browser.items():
+        if touches(*prefixes, f'web/tests/daily/{name}.spec.ts', f'tests/daily/browser_{name}.py'):
+            pytest(
+                'Check the affected Daily journey with the built WebUI, Chromium and local services.',
+                f'tests/daily/test_browser_journeys.py::test_browser_roundtrip[{name}]',
+            )
     web = select_web(paths)
     if web['mode'] == 'focused':
         for kind in ('unit', 'browser'):

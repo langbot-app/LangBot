@@ -76,6 +76,7 @@ class ChangeSelectionTests(unittest.TestCase):
             ('web/src/components/widget.tsx', {'frontend'}, {'core', 'sdk', 'persistence', 'packaging'}),
             ('tests/daily/browser_models.py', {'frontend', 'core'}, {'sdk', 'box'}),
             ('tests/daily/browser_cases.json', {'frontend', 'core'}, {'sdk', 'box'}),
+            ('tools/capabilities/browser_coverage.py', {'frontend', 'core'}, {'sdk', 'box'}),
             ('tests/daily/test_browser_journeys.py', {'frontend', 'core'}, {'sdk', 'box'}),
             ('src/langbot/pkg/provider/modelmgr/requester.py', {'frontend', 'core'}, {'sdk', 'box'}),
             ('plugins/KnowledgeEngine/LangRAG/main.py', {'frontend', 'plugins'}, {'core', 'sdk'}),

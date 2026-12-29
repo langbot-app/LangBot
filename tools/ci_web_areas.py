@@ -266,7 +266,11 @@ WEB_AREAS: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]] =
         ('wizard-default-agent', 'wizard-platform-regressions', 'qr-code-workspace'),
         ('new-chat-runner-defaults', 'wizard-bot-setup', 'wizard-http-bot', 'wizard-page-bot'),
     ),
-    'survey': (('src/app/home/components/survey/',), ('survey-widget',), ()),
+    'survey': (
+        ('src/app/home/components/survey/', 'src/app/home/components/home-sidebar/FeedbackPopover.tsx'),
+        ('survey-widget',),
+        (),
+    ),
     'star-prompt': (('src/app/home/components/star-prompt/',), ('github-star-prompt',), ('github-star-prompt',)),
 }
 
