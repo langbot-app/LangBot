@@ -867,6 +867,11 @@ and expected failures. Ordinary directory discovery excludes these tests.
 | Knowledge | Ranked sources and partial failures within the model message budget, duplicate passages after reranking and lossless continuation with two cursors |
 | Retrieval | Winning metadata for repeated chunk IDs, partial rerank results and page-by-page context from the current index generation |
 | Tools | Structured MCP results through the next model request, call IDs after out-of-order completions, partial failures and termination of a batch |
+| [Streams](../../tests/daily/semantic/test_streams.py) | Chunked and complete answers agree, tool rounds keep separate histories and usage snapshots, an interrupted stream stays incomplete |
+| [Chat history](../../tests/daily/semantic/test_conversations.py) | Busy and repeated resets, model history and search visibility across tabs and workspaces, text retry on interleaved threads |
+| [Concurrent edits](../../tests/daily/semantic/test_revisions.py) | Stale workflow and schedule changes, rollback and retry, dispatch after commit, [knowledge initialization racing with a newer save](../../tests/daily/semantic/test_knowledge_revisions.py) |
+| [Skills](../../tests/daily/semantic/test_skill_history.py) | Preview and discard, historical resource bytes after rollback, ordered selection from a multi-package archive |
+| [Surveys](../../tests/daily/semantic/test_surveys.py) | Per-workspace milestones across concurrent responses and restarts, stale answers, retries and closed surveys |
 | Dialogs | Feedback edits and removal across conversations, export order with equal timestamps, time zones and changing page sizes |
 | Workflows | Per-item branching, committed memory across runs and bots, rollback after an invalid write, filtered pages and dry-run effects |
 | Schedules | Local clock changes and repeated times, missed intervals, remaining runs and delivery records |
