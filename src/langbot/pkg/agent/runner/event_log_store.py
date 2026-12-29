@@ -229,12 +229,16 @@ class EventLogStore:
         reconstruct inputs that were pulled but never acknowledged.
         """
         limit = max(1, min(int(limit), 100))
+        # Some sources write the original session directly. Search both IDs in one ordered page.
+        ledger_ids = [conversation_id]
+        if source_conversation_id and source_conversation_id != conversation_id:
+            ledger_ids.append(source_conversation_id)
         async with self._session_factory() as session:
             query = (
                 sqlalchemy.select(EventLog)
                 .where(
                     EventLog.event_type == 'message.received',
-                    EventLog.conversation_id == conversation_id,
+                    EventLog.conversation_id.in_(ledger_ids),
                     EventLog.runner_id == runner_id,
                 )
                 .where(self._steering_field('status').in_(['queued', 'claimed']))

@@ -1533,7 +1533,8 @@ class AgentRunOrchestrator:
         store = EventLogStore(self.ap.persistence_mgr.get_db_engine())
         actor_id = _group_steering_actor(event)
         ledger_id = event.ledger_conversation_id
-        if ledger_id != event.conversation_id and not actor_id:
+        group = (event.delivery.reply_target or {}).get('target_type') == 'group'
+        if not actor_id and (group or ledger_id != event.conversation_id):
             return []
         records = await store.list_pending_steering(
             actor_id=actor_id,

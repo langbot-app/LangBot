@@ -319,15 +319,31 @@ async def test_group_followup_recovery_matches_the_original_session_before_reser
             event=current, descriptor=ingress.descriptor, run_id=run_id, binding=binding
         )
 
-    if member_mode:
-        missing_actor = event(member, 'missing')
-        missing_actor.actor = None
-        assert await recover(missing_actor, 'unattributed') == []
+    missing_actor = event(member if member_mode else shared, 'missing')
+    missing_actor.actor = None
+    assert await recover(missing_actor, 'unattributed') == []
+
+    # Rows stored directly under the member conversation must stay in the same queue.
+    await ingress.store.append_event(
+        event_id='direct',
+        event_type='message.received',
+        source='host_adapter',
+        workspace_id=TEST_CONTEXT.workspace_uuid,
+        bot_id=ingress.event.bot_id,
+        conversation_id=member,
+        actor_id='alice',
+        actor_type='user',
+        input_json={'text': 'direct'},
+        runner_id=binding.runner_id,
+        run_id=member,
+        metadata={'steering': {'status': 'queued'}},
+    )
     for session in (member, shared) if member_mode else (shared, member):
         items = await recover(event(session, 'next'), f'new-{session}')
-        assert [(item['input']['text'], item['conversation']['conversation_id']) for item in items] == [
-            (f'question-{session}', session)
-        ]
+        expected = [(f'question-{session}', session)]
+        if session == member:
+            expected.append(('direct', member))
+        assert [(item['input']['text'], item['conversation']['conversation_id']) for item in items] == expected
 
 
 @pytest.mark.asyncio
