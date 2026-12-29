@@ -1451,6 +1451,10 @@ class RuntimeMCPSession:
                         error_texts.append(content.text)
                 raise Exception('\n'.join(error_texts) if error_texts else 'Unknown error from MCP tool')
 
+            if not result.content and result.structuredContent is not None:
+                text = json.dumps(result.structuredContent, ensure_ascii=False)
+                return [provider_message.ContentElement.from_text(text)]
+
             result_contents: list[provider_message.ContentElement] = []
             for content in result.content:
                 result_contents.extend(self._content_to_provider_elements(content, query=query, source_tool=tool_name))
