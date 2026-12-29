@@ -27,6 +27,8 @@ class ProbeRunner(Runner):
                 'agent_team_' + ctx.event.data['board_tool'], ctx.event.data.get('params', {})
             )
             answer = response if isinstance(response, str) else json.dumps(response)
+        elif 'Task: Intro\nWrite a draft' in instruction:
+            assert ('OPERATIONS_OK' in instruction) == instruction.startswith('Role: Editor\n')
         elif instruction == 'NATIVE_TEAM_REQUEST':
             prompt = str(await ctx.api.get_prompt())
             assert 'Editorial' in prompt and 'Coordinator' in prompt, prompt

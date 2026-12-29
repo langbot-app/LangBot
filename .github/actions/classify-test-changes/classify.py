@@ -209,6 +209,9 @@ def classify(paths):
             lanes |= {'plugins', 'packaging'}
             if under(path, 'plugins/KnowledgeEngine/LangRAG/'):
                 lanes.add('frontend')
+            if under(path, 'plugins/misc/AgentTeam/'):
+                # The startup suite installs the board and dispatches through the real Runtime.
+                lanes |= {'core', 'permissions'}
             if under(path, 'plugins/Runner/', 'plugins/scripts/') or path == 'plugins/catalog.json':
                 lanes |= {'core', 'sdk', 'permissions', 'box', 'plugin_identity'}
         elif under(path, 'web/'):
@@ -277,6 +280,7 @@ def classify(paths):
                 'src/langbot/pkg/agent/runner/run_journal.py',
                 'src/langbot/pkg/agent/runner/run_ledger_store.py',
                 'src/langbot/pkg/agent/runner/orchestrator.py',
+                'src/langbot/pkg/agent/delegation.py',
                 'src/langbot/pkg/agent/runner/handoff.py',
                 'src/langbot/pkg/agent/runner/run_inputs.py',
                 'src/langbot/pkg/utils/execution_lease.py',

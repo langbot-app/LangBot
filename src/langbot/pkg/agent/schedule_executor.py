@@ -37,17 +37,22 @@ async def resolve_schedule_plugin(ap, context: ScheduledExecutionContext, scope:
     setting, grants = await load_schedule_installation(ap, context.workspace_uuid, installation)
     if not setting.enabled or setting.tombstoned_at or 'schedule.create' not in grants['workspace_operations']:
         raise PermissionError('Schedule permission unavailable')
+    return assignment_plugin(context.workspace_uuid, installation, scope, setting, grants)
+
+
+def assignment_plugin(workspace_uuid, installation, scope, setting, grants) -> SchedulePlugin:
+    """Keep a plugin's approved directory stable across scheduled and direct assignments."""
     owner = f'{setting.plugin_author}/{setting.plugin_name}'
+    operations = frozenset(grants['workspace_operations'])
     if scope is None:
-        return SchedulePlugin(
-            owner, installation_uuid=installation, workspace_operations=frozenset(grants['workspace_operations'])
-        )
+        return SchedulePlugin(owner, installation_uuid=installation, workspace_operations=operations)
     if 'schedule.sandbox' not in grants['capabilities']:
         raise PermissionError('Scheduled sandbox permission unavailable')
     # The label is local to one installation. Never accept a Box ID from the caller.
-    identity = f'{context.workspace_uuid}\0{installation}\0{scope}'
+    identity = f'{workspace_uuid}\0{installation}\0{scope}'
     tools = grants.get('delegated_tools', {}) if 'schedule.plugin_tools' in grants['capabilities'] else {}
-    return SchedulePlugin(owner, 'scheduled-' + hashlib.sha256(identity.encode()).hexdigest(), tools, installation)
+    sandbox = 'scheduled-' + hashlib.sha256(identity.encode()).hexdigest()
+    return SchedulePlugin(owner, sandbox, tools, installation, operations)
 
 
 class AgentScheduledExecutor:
@@ -119,8 +124,6 @@ class AgentScheduledExecutor:
     async def _pin_plugin_tools(
         self, context: ScheduledExecutionContext, binding: AgentBinding, *, scope: str | None = None
     ) -> SchedulePlugin | None:
-        from ..provider.tools.loaders.native import SANDBOX_TOOL_NAMES
-
         policy = binding.resource_policy
         requested = set(policy.allowed_tool_names or ())
         policy.allowed_tool_names = None
@@ -139,6 +142,14 @@ class AgentScheduledExecutor:
         execution = await self.delivery._execution_context(context.workspace_uuid, '')
         catalog = await self.ap.tool_mgr.get_resolved_tool_catalog(execution)
         pinned = context.action_spec.get('requested_tool_sources') or {}
+        self.pin_assignment_tools(policy, requested, creator, catalog, pinned)
+        return creator
+
+    @staticmethod
+    def pin_assignment_tools(policy, requested, creator, catalog, pinned, *, private_sandbox=False):
+        """Intersect Agent selections with approved implementations for one installation."""
+        from ..provider.tools.loaders.native import SANDBOX_TOOL_NAMES
+
         sources = {}
         for item in catalog:
             name = item.get('name')
@@ -154,7 +165,7 @@ class AgentScheduledExecutor:
                     and item.get('source_id') == pinned[name]
                 ):
                     sources[name] = {'source': 'plugin', 'source_id': pinned[name]}
-            elif creator.sandbox_scope and name in SANDBOX_TOOL_NAMES:
+            elif (creator.sandbox_scope or private_sandbox) and name in SANDBOX_TOOL_NAMES:
                 # A plugin callback with the same name cannot substitute for a native tool.
                 if item.get('source') == 'builtin' and not item.get('source_id'):
                     sources[name] = {'source': 'builtin', 'source_id': None}
@@ -162,7 +173,6 @@ class AgentScheduledExecutor:
                 sources[name] = {'source': 'plugin', 'source_id': creator.owner}
         policy.allowed_tool_names = list(sources) or None
         policy.allowed_tool_sources = sources or None
-        return creator
 
     @staticmethod
     def _event(context: ScheduledExecutionContext, spec: AgentActionSpec) -> AgentEventEnvelope:

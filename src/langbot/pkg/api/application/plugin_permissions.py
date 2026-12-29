@@ -105,7 +105,12 @@ def expand_declaration(ap, declaration: dict | None) -> dict:
     expanded = set()
     for pattern in parsed.workspace_operations:
         if pattern.endswith('.*') and '*' not in pattern[:-2]:
-            matching = [name for name in operations if name.startswith(pattern[:-1])]
+            # An existing domain wildcard must never acquire delegation authority.
+            matching = [
+                name
+                for name in operations
+                if name.startswith(pattern[:-1]) and not name.startswith('agent.delegation.')
+            ]
             if not matching:
                 fail('invalid_input', 'Unknown workspace operation domain', invalid_operations=[pattern])
             expanded.update(matching)

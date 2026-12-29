@@ -10,6 +10,16 @@ An accepted event has one durable Agent Run. Its caller owns the business operat
 
 These are opt-in Host interfaces. They do not register new public HTTP or plugin operations. Existing streaming chat, synchronous workflow calls, scheduled actions and plugin-specific assignment policies keep their own behavior. A producer must durably record its request or occurrence ID before the RPC. A scheduled event ID or an attachment ID alone cannot authorize execution.
 
+## Installed callers
+
+An installed plugin uses the Workspace catalog and its installation proxy. The three `agent.delegation` operations have plugin-only principals and no model, assistant, workflow, HTTP, MCP or CLI exposure. Neither the public catalog wildcard nor a domain wildcard selects them. The Host-only methods above still reject plugin callers. The Workspace adapter checks the current installation binding and placement. A Runner cannot use a run-bound proxy to submit or read these assignments.
+
+The admission and claim paths both resolve the saved Agent and its authorized tools. They retain the isolated `schedule.triggered` Runner contract, including callback identity and memory lookup, without creating a schedule. Both task and occurrence fields identify the private Run. A change to the resolved binding rejects queued work. The deadline is 900 seconds from acceptance. The installation UUID scopes the request key and result independently of the initiating Page or chat. Receipt reads check current grants and return only the last completed assistant message (up to 4,000 characters), status, timing and authorized output IDs. No raw trace or runtime diagnostics are returned.
+
+File-free assignments can reuse the installation's existing sandbox scope. Selecting inputs or requesting file publication forces a per-Run directory. Only these private file runs receive a publication grant for the submitting installation. A Runner explicitly commits selected outputs. Drafts expire, ordinary Agent publication settings do not redirect these outputs, and uninstall cleanup covers the installation's published pins. See the [plugin API](../../docs/en/plugin/dev/apis/workspace.mdx) for the required permissions.
+
+Agent Team persists the request before the first RPC. An ambiguous response is reconciled by key. Only an unacknowledged attempt with no receipt can be resubmitted, with its original arguments and within the original lifetime. A deliberate retry gets a new key. Workflow assignments and legacy attempts continue through their original schedule IDs, including exhaustion and archival. Team roles, dependency order and review remain plugin decisions.
+
 ## Admission and execution
 
 1. The Host requires a current account or named API key in the Workspace with resource read, resource management and runtime permissions. The caller cannot select a Runner directly, impersonate an actor or inject tools. The Host resolves the saved Agent and its binding. The instruction is limited to 20,000 characters. Normal file limits, independent read budgets and Agent concurrency checks still apply.

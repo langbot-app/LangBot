@@ -2,6 +2,8 @@
 
 ## Dự án, nhiệm vụ và cách phối hợp
 
+Sau khi nâng cấp, hãy cấp quyền `agent.delegation.submit` và `agent.delegation.receipt` cho bản cài đặt này. Core nhận trực tiếp các nhiệm vụ mới của tác nhân. Nếu tiện ích khởi động lại hoặc mất phản hồi, bảng sẽ tự kiểm tra trạng thái và kết quả của cùng lượt chạy. Quy trình và các tác vụ đã lên lịch vẫn do bộ lập lịch xử lý.
+
 Thành viên có quyền quản lý tài nguyên dùng chung bảng của bản cài đặt. Dự án và nhiệm vụ độc lập với nhóm. Chọn tác nhân, quy trình hoặc nhóm. Sau khi tạo thẻ, hãy giao việc riêng để bắt đầu thực thi.
 
 Trưởng nhóm có thể kiểm tra kết quả từng vòng và quyết định bước tiếp theo. Khi bật chuyển giao trực tiếp, các thành viên chuyển việc cho nhau trong danh sách cho phép và báo cho trưởng nhóm khi gặp ngoại lệ. Trưởng nhóm vẫn kiểm tra kết quả và có thể yêu cầu làm lại trong giới hạn đã đặt. Khi thực thi thành công, hệ thống tự động đánh dấu nhiệm vụ đã hoàn thành.

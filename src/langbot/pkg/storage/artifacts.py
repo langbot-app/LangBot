@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import asyncio
 from contextlib import asynccontextmanager, contextmanager, nullcontext
-from dataclasses import replace
+from dataclasses import dataclass, replace
 import hashlib
 import json
 import mimetypes
@@ -52,6 +52,20 @@ MAX_TTL_SECONDS = 7 * DEFAULT_TTL_SECONDS
 READ_TIMEOUT_SECONDS = 60
 _LOCK_BATCH_SIZE = 500
 _TASK_FILE_GRANTS = frozenset(('artifact.read', 'artifact.retain'))
+_DELEGATION_FILE_GRANTS = _TASK_FILE_GRANTS | {
+    'agent.delegation.submit',
+    'agent.delegation.receipt',
+    'artifact.get',
+    'artifact.release',
+}
+
+
+@dataclass(frozen=True, slots=True)
+class DelegationPublication:
+    """A private Run may publish selected files only to its delegating installation."""
+
+    run_id: str
+    sender: RequestContext
 
 
 class ArtifactError(Exception):
@@ -771,6 +785,9 @@ class ArtifactService:
         await self.content._validate(context)
         return await self._read_owned(context, owner, artifact_id, max_bytes, cached_content=cached_content)
 
+    async def authorize_delegation_files(self, sender):
+        return await self._authorize(sender, write=True, operation=_DELEGATION_FILE_GRANTS)
+
     async def replace_input_holds(self, uow, context, hold: InputHold, ids: list[str]):
         """Replace the holds in the transaction that owns the task or queue record."""
         ids = _validate_input_ids(ids)
@@ -782,7 +799,9 @@ class ArtifactService:
             return
         await self._lock_artifacts(uow, Artifact.workspace_uuid == workspace, Artifact.id.in_(previous | selected))
         if ids:
-            if hold.kind == 'queued_input':
+            if hold.kind == 'queued_input' and context.principal.principal_type == PrincipalType.PLUGIN:
+                owner = await self.authorize_delegation_files(context)
+            elif hold.kind == 'queued_input':
                 owner = await self._principal(await self.resolve_manager_context(context, context))
             else:
                 owner = await self._authorize(context, write=True, operation=_TASK_FILE_GRANTS)
@@ -810,7 +829,10 @@ class ArtifactService:
 
     async def _input_rows(self, uow, context, ids, hold, required, *, binding_run=None, operation=None):
         """Verify the selection twice, before rendering and again under the binding locks."""
-        owner = await self._authorize(context, operation=_TASK_FILE_GRANTS | required if hold else operation)
+        if hold:
+            grants = _DELEGATION_FILE_GRANTS if hold.kind == 'queued_input' else _TASK_FILE_GRANTS
+            operation = grants | required
+        owner = await self._authorize(context, operation=operation)
         rows = await self._rows(uow, context, ids, owner, binding_run=binding_run)
         if hold:
             held = await uow.execute(
@@ -832,9 +854,10 @@ class ArtifactService:
         if not isinstance(context, RequestContext) or context.principal.principal_type not in (
             PrincipalType.ACCOUNT,
             PrincipalType.API_KEY,
+            PrincipalType.PLUGIN,
         ):
             return {}
-        kind, identity = await self._authorize(context, operation='artifact.get')
+        kind, identity = await self._authorize(context, operation={'artifact.get', 'artifact.read'})
         result = {}
         async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
             rows = await uow.execute(
@@ -895,7 +918,7 @@ class ArtifactService:
             raise PermissionError('Input binding requires the same execution scope')
         artifact_ids = sorted(_validate_input_ids(artifact_ids))
         async with self._binding_transaction(run_context, run_id, hold) as (uow, queued):
-            if hold and (queued or request_context.principal.principal_type != PrincipalType.PLUGIN):
+            if hold and request_context.principal.principal_type != PrincipalType.PLUGIN:
                 request_context = await self.resolve_manager_context(run_context, request_context)
             if required_permission is not None:
                 require_permission(request_context, required_permission)
@@ -991,12 +1014,26 @@ class ArtifactService:
             raise ValueError('Commit requires 1 to 100 unique output asset IDs')
         async with self.ap.persistence_mgr.tenant_write_uow(context.workspace_uuid) as uow:
             # Keep policy revocation and output publication in the same transaction.
-            if manager_context is None:
-                manager_context = await self.ap.artifact_publication_service.manager_for_commit(context, publication)
-            else:
-                manager_context = await self.resolve_manager_context(context, manager_context)
-            manager = await self._authorize(manager_context, write=True)
             owner = 'run_output', await self._authorize_run(context, output=True)
+            if isinstance(publication, DelegationPublication):
+                sender = publication.sender
+                if (
+                    publication.run_id != owner[1]
+                    or sender.principal.principal_type != PrincipalType.PLUGIN
+                    or sender.principal.run_id
+                    or (sender.instance_uuid, sender.workspace_uuid, sender.placement_generation)
+                    != (context.instance_uuid, context.workspace_uuid, context.placement_generation)
+                ):
+                    raise PermissionDeniedError('agent.delegation.receipt')
+                manager = await self.authorize_delegation_files(sender)
+            else:
+                if manager_context is None:
+                    manager_context = await self.ap.artifact_publication_service.manager_for_commit(
+                        context, publication
+                    )
+                else:
+                    manager_context = await self.resolve_manager_context(context, manager_context)
+                manager = await self._authorize(manager_context, write=True)
             # Authorize the whole batch before pinning; lock order prevents reversed-batch deadlocks.
             rows = await self._rows(uow, context, sorted(artifact_ids), owner, lock=True)
             await self._require_run_lease(uow, context, owner[1], output=True)
@@ -1564,6 +1601,17 @@ class ArtifactService:
         workspace = context.workspace_uuid
         ref = ArtifactReference
         orphan = sa.or_(
+            sa.and_(
+                Artifact.owner_type == 'run_output',
+                Artifact.manager_type == 'plugin',
+                ref.holder_type == 'principal',
+                ref.holder_id == sa.literal('plugin:') + Artifact.manager_id,
+                ~sa.exists()
+                .where(
+                    PluginSetting.workspace_uuid == workspace, PluginSetting.installation_uuid == Artifact.manager_id
+                )
+                .correlate(Artifact),
+            ),
             sa.and_(
                 Artifact.owner_type == 'plugin',
                 sa.or_(

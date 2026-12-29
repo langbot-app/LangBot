@@ -2,6 +2,7 @@
 # ruff: noqa: F811
 
 import asyncio
+from dataclasses import replace
 import datetime as dt
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -13,12 +14,16 @@ from langbot.pkg.agent.runner.handoff import EventHandoff
 from langbot.pkg.agent.runner.orchestrator import AgentRunOrchestrator
 from langbot.pkg.agent.runner.persistent_state_store import reset_persistent_state_store
 from langbot.pkg.agent.runner.run_ledger_store import RunLedgerStore
+from langbot.pkg.api.authz import PermissionDeniedError
+from langbot.pkg.api.http.service.agent import AgentService
+from langbot.pkg.entity.persistence.plugin import PluginSetting
 from langbot.pkg.entity.persistence.agent_run import AgentRun
 from langbot.pkg.entity.persistence.apikey import ApiKey
 from tests.integration.skill.test_persistent_skill_replicas import _close_replica
 from tests.integration.storage.test_artifact_management import _key_manager, _pins
 from tests.integration.storage.test_artifact_run_inputs import _run_context
 from tests.integration.storage.test_artifact_run_outputs import _BODY, _create, _end_run, _start_run
+from tests.integration.storage.test_plugin_artifacts import OPERATIONS, plugin_context
 from tests.integration.storage.test_artifacts import (
     artifact_replicas,  # noqa: F401
     persistence_case,  # noqa: F401
@@ -29,6 +34,12 @@ from tests.unit_tests.agent import test_orchestrator_integration as fixtures
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 _SCOPES = ('resource.view', 'resource.manage', 'runtime.operate')
+_DELEGATE = OPERATIONS | {
+    'agent.list',
+    'agent.delegation.submit',
+    'agent.delegation.receipt',
+    'agent.delegation.cancel',
+}
 
 
 @pytest.fixture(autouse=True)
@@ -45,6 +56,130 @@ def _bridge(replica, runner):
     replica.app.agent_service = SimpleNamespace(get_agent=AsyncMock(return_value={'kind': 'agent', 'config': config}))
     registry = SimpleNamespace(get=AsyncMock(return_value=fixtures.make_descriptor()))
     return EventHandoff(replica.app, AgentRunOrchestrator(host, registry))
+
+
+async def test_plugin_assignment_replays_once_and_delivers_only_published_files(artifact_replicas):
+    case = artifact_replicas
+    sender = await plugin_context(case, operations=_DELEGATE)
+    other = await plugin_context(case, 'other', _DELEGATE)
+    files = case.a.app.artifact_service
+    source = (await files.create(sender, 'note.txt', b'input'))['id']
+    parent = await _start_run(case)
+    published = []
+    consumed = []
+
+    class Reporter(fixtures.FakePluginConnector):
+        async def run_runner(self, *, context, **kwargs):
+            run = _run_context(case, context['run_id'])
+            consumed.append((await files.read_bound_run_inputs(run, [source]))[source]['content'])
+            session = await fixtures.get_session_registry().get(context['run_id'])
+            publication = session['execution_query']._output_publication
+            selected = (await _create(case, run))['id']
+            await _create(case, run, 'draft.csv')
+            foreign = (await _create(case, run, 'foreign.csv'))['id']
+            await files.commit_run_outputs(run, [foreign], manager_context=case.context)
+            await files.commit_run_outputs(run, [selected], publication=publication)
+            published.append(selected)
+            content = [
+                {'type': 'text', 'text': 'rea'},
+                {'type': 'file', 'text': 'not a reply'},
+                {'type': 'text', 'text': 'dy'},
+            ]
+            yield {'type': 'message.completed', 'data': {'message': {'role': 'assistant', 'content': content}}}
+            yield {'type': 'run.completed', 'data': {'finish_reason': 'stop'}}
+
+    first, second = (_bridge(replica, Reporter()) for replica in (case.a, case.b))
+    action = dict(type='agent', agent_uuid='report', prompt_template='Read', artifact_ids=[source])
+    with pytest.raises(FileNotFoundError):
+        await first.delegate(other, 'key', action)
+    with pytest.raises(PermissionDeniedError):
+        await first.delegate(replace(sender, principal=replace(sender.principal, run_id='foreign')), 'key', action)
+    with pytest.raises(PermissionError):
+        await first.submit(sender, 'key', 'report', 'Run', source='api')
+    foreign_workspace = replace(sender, workspace=replace(sender.workspace, workspace_uuid='another'))
+    with pytest.raises(PermissionError):
+        await first.delegate(foreign_workspace, 'key', action)
+    with pytest.raises(ValueError):
+        await first.delegate(sender, 'key', {**action, 'sandbox_scope': 'shared'})
+    a, b = await asyncio.gather(first.delegate(sender, 'key', action), second.delegate(sender, 'key', action))
+    assert a == b and a['status'] == 'queued'
+    assert [p['holder_id'] for p in await _pins(case, source)] == [a['run_id']]
+    with pytest.raises(ValueError):
+        await second.delegate(sender, 'key', {**action, 'prompt_template': 'different'})
+    await _end_run(case, parent)
+    await _close_replica(case.b)
+    case.b = await case.create('restarted-plugin')
+    worker = _bridge(case.b, Reporter())
+    assert await worker.process_next(case.b.context)
+    receipt = await first.delegation_receipt(sender, 'key')
+    assert receipt['status'] == 'completed' and receipt['result_summary'] == 'ready', receipt
+    assert receipt['output_artifact_ids'] == published and len(published) == 1
+    assert (await files.read(sender, published[0]))['content'] == _BODY
+    restricted = replace(sender, allowed_operation_ids=_DELEGATE - {'artifact.read'})
+    hidden = await first.delegation_receipt(restricted, 'key')
+    assert hidden['status'] == 'completed' and hidden['result_withheld']
+    assert not hidden['result_summary'] and not hidden['output_artifact_ids']
+    assert (await worker.delegate(sender, 'key', action))['run_id'] == a['run_id']
+    assert not await worker.process_next(case.b.context)
+    assert consumed == [b'input'] and not await _pins(case, source)
+    assert await worker.store.get_public_run(a['run_id']) is None
+    for key in ('key', a['run_id']):
+        with pytest.raises(FileNotFoundError):
+            await worker.delegation_receipt(other, key, cancel=True)
+    with pytest.raises(FileNotFoundError):
+        await files.read(other, published[0])
+    await files.release(sender, published[0])
+    assert not await _pins(case, published[0])
+
+
+@pytest.mark.parametrize('stop', ['cancel', 'expire', 'revoke'])
+async def test_plugin_dispatch_rechecks_grants_and_releases_inputs(artifact_replicas, stop):
+    case = artifact_replicas
+    sender = await plugin_context(case, operations=_DELEGATE)
+    runner = fixtures.FakePluginConnector()
+    bridge = _bridge(case.a, runner)
+    app = case.a.app
+    app.agent_run_orchestrator = SimpleNamespace(handoffs=bridge)
+    app.agent_service = AgentService(app)
+    app.agent_service.get_agent = AsyncMock(
+        return_value={
+            'kind': 'agent',
+            'config': {'runner': {'id': fixtures.RUNNER_ID}, 'runner_config': {fixtures.RUNNER_ID: {}}},
+        }
+    )
+    key = (await app.artifact_service.create(sender, 'note.txt', b'input'))['id']
+    payload = {'request_id': 'attempt'}
+    action = dict(type='agent', agent_uuid='report', prompt_template='Read', artifact_ids=[key])
+    receipt = await app.application_api.execute('agent.delegation.submit', sender, {**payload, 'action_spec': action})
+    assert receipt['status'] == 'queued' and len(await _pins(case, key)) == 1
+    if stop == 'cancel':
+        restricted = replace(sender, allowed_operation_ids=_DELEGATE - {'artifact.read'})
+        cancelled = await app.application_api.execute('agent.delegation.cancel', restricted, payload)
+        assert cancelled['status'] == 'cancelled' and cancelled['result_withheld']
+    else:
+        async with app.persistence_mgr.tenant_uow(sender.workspace_uuid) as uow:
+            if stop == 'expire':
+                await uow.execute(
+                    sa.update(AgentRun)
+                    .where(AgentRun.run_id == receipt['run_id'])
+                    .values(deadline_at=dt.datetime(2000, 1, 1))
+                )
+            else:
+                await uow.execute(
+                    sa.update(PluginSetting)
+                    .where(PluginSetting.installation_uuid == sender.principal.installation_uuid)
+                    .values(permission_grants={'workspace_operations': [], 'capabilities': []})
+                )
+        assert await bridge.process_next(case.a.context)
+    assert not runner.calls and not await _pins(case, key)
+    if stop == 'revoke':
+        with pytest.raises(PermissionDeniedError):
+            await bridge.delegation_receipt(sender, 'attempt')
+        assert (await bridge.store.get_run(receipt['run_id']))['status'] == 'failed'
+    else:
+        result = await app.application_api.execute('agent.delegation.receipt', sender, payload)
+        assert result['status'] == ('timeout' if stop == 'expire' else 'cancelled')
+        assert not result['result_summary'] and not result['output_artifact_ids']
 
 
 async def test_parent_can_end_before_restart_and_published_receipt_survives_lost_reply(artifact_replicas):

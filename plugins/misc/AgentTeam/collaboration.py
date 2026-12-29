@@ -95,23 +95,36 @@ def queue(card, team):
     return True
 
 
-def worker_card(board, session, task):
+async def worker_card(board, session, task, workspace):
     if str(session.sender_id) != 'scheduler' or not str(session.launcher_id).startswith('schedule_'):
         raise ValueError('No active worker assignment.')
     schedule = str(session.launcher_id).removeprefix('schedule_')
+    run = getattr(session, 'schedule_run_uuid', None)
+    if not run or not schedule or getattr(session, 'schedule_task_uuid', None) != schedule:
+        raise ValueError('No active worker assignment.')
     for card in board['cards']:
         if f'AT-{card["number"]:03d}' != task or card['state'] != 'running':
             continue
         for job in (card.get('flow') or {}).get('steps', []):
-            if (
-                job['state'] == 'running'
-                and job['attempts']
-                and job['attempts'][-1].get('schedule') == schedule
-                and getattr(session, 'schedule_task_uuid', None) == schedule
-                and getattr(session, 'scheduled_agent_id', None) == job['member']['id']
-                and getattr(session, 'schedule_run_uuid', None)
-                and schedule
-            ):
+            if job['state'] != 'running' or not job['attempts']:
+                continue
+            if getattr(session, 'scheduled_agent_id', None) != job['member']['id']:
+                continue
+            attempt = job['attempts'][-1]
+            if not attempt.get('delegated'):
+                if attempt.get('schedule') == schedule:
+                    return card, job
+                continue
+            # The Host binds both task fields to the private Run. A worker may
+            # report progress before we recover a lost admission response.
+            if run != schedule:
+                continue
+            if '_dispatch' in attempt:
+                receipt = await workspace.call('agent.delegation.receipt', request_id=attempt['ref'])
+                if receipt['ok'] and receipt['result']['run_id'] == run:
+                    attempt['agent_run'] = run
+                    attempt.pop('_dispatch')
+            if attempt.get('agent_run') == run:
                 return card, job
     raise ValueError('No active worker assignment.')
 

@@ -171,6 +171,18 @@ class AgentService:
             caller, request_id, agent_uuid, payload.get('text'), source='api', artifact_ids=payload.get('artifact_ids')
         )
 
+    async def submit_delegation(self, context: RequestContext, request_id: str, action_spec: dict) -> dict:
+        try:
+            return await self.ap.agent_run_orchestrator.handoffs.delegate(context, request_id, action_spec)
+        except PermissionError as exc:
+            raise PermissionDeniedError('agent.delegation.submit') from exc
+
+    async def delegation_receipt(self, context: RequestContext, request_id: str) -> dict:
+        return await self.ap.agent_run_orchestrator.handoffs.delegation_receipt(context, request_id)
+
+    async def cancel_delegation(self, context: RequestContext, request_id: str) -> dict:
+        return await self.ap.agent_run_orchestrator.handoffs.delegation_receipt(context, request_id, cancel=True)
+
     async def debug_agent(
         self,
         context: RequestContext,

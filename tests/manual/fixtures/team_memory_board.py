@@ -22,7 +22,7 @@ CODEX = 'langbot-team/CodexAgent'
 
 def install_probe(instance, tmp_path, install):
     probe = tmp_path / 'memory-runner.zip'
-    package(probe, 'team-memory', '0.1.0', [], runner=True)
+    package(probe, 'team-memory', '0.1.0', [], runner=True, gate=True)
     with zipfile.ZipFile(probe) as f:
         parts = {name: f.read(name) for name in f.namelist()}
     parts['components/runner/default.py'] = (ROOT / 'tests/manual/fixtures/team_memory_runner.py').read_bytes()

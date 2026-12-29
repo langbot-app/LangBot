@@ -1,5 +1,6 @@
 """Offline, deterministic actor. No access to another turn or to the expected secret."""
 
+import asyncio
 import hashlib
 import json
 import re
@@ -35,7 +36,37 @@ class ProbeRunner(Runner):
             profile='Speaker Profile' in rendered or 'Session Memory' in rendered,
         )
         try:
-            if mode in ('write', 'read', 'files'):
+            if mode == 'handoff':
+                assert tools == {'exec'}, tools
+                key = (await ctx.api.get_box_status()).required_reuse_key
+                box = await ctx.api.acquire_box(key)
+                await ctx.bind_box(box.id)
+                result['box'] = box.id
+                if ctx.input.attachments:
+                    (attachment,) = ctx.input.attachments
+                    assert attachment.name == 'handoff.txt'
+                    raw = await ctx.read_input_attachment(attachment)
+                    result['digest'] = digest(raw.data.decode())
+                    check = await ctx.call_tool('exec', {'command': 'test ! -e /workspace/private-marker'})
+                    assert check['exit_code'] == 0, check
+                else:
+                    check = await ctx.call_tool('exec', {'command': 'touch /workspace/private-marker'})
+                    assert check['exit_code'] == 0, check
+                    value = secrets.token_hex(20)
+                    result['digest'] = digest(value)
+                    output = await ctx.register_run_output(
+                        'handoff.txt', value.encode(), mime_type='text/plain', upload_id='selected'
+                    )
+                    await ctx.register_run_output('draft.txt', b'draft', mime_type='text/plain', upload_id='draft')
+                    await ctx.commit_run_files([output.id])
+            elif mode == 'hold':
+                # The permission probe Page releases both occupied Workspace slots.
+                if not hasattr(self.plugin, 'gate'):
+                    self.plugin.gate = asyncio.Event()
+                    self.plugin.started = 0
+                self.plugin.started += 1
+                await asyncio.wait_for(self.plugin.gate.wait(), timeout=60)
+            elif mode in ('write', 'read', 'files'):
                 status = await ctx.api.get_box_status()
                 assert status.available and status.required_reuse_key, status
                 box = await ctx.api.acquire_box(status.required_reuse_key)
@@ -72,13 +103,13 @@ class ProbeRunner(Runner):
                     reply = await ctx.api.call_tool(write_tool, {'content': marker, 'source_ref': ctx.run_id})
                     assert marker in str(reply), reply
                 result['written'] = digest(marker)
-            elif mode in ('denied', 'queued-denied'):
+            elif mode == 'denied':
                 assert read_tool not in tools
                 try:
                     await ctx.api.call_tool(read_tool, {'query': 'checkpoint'})
                 except Exception as exc:
                     result['denial'] = type(exc).__name__
-            elif mode != 'files':
+            elif mode not in ('files', 'hold', 'handoff'):
                 reply = await ctx.api.call_tool(read_tool, {'query': 'checkpoint'})
                 if reply in ('No relevant memories found.', 'No relevant PowerContext memories found.'):
                     result['hits'] = []

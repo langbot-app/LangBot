@@ -138,8 +138,14 @@ spec:
       - bot.message.send
     workspace_operations:
       - agent.list
+      - agent.delegation.submit
+      - agent.delegation.receipt
       - agent.runs.list
       - agent.runs.events
+      - artifact.get
+      - artifact.read
+      - artifact.retain
+      - artifact.release
       - workflow.list
       - schedule.create
       - schedule.get
