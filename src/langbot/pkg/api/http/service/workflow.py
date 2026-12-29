@@ -35,6 +35,7 @@ from ....workflow.triggers import (
 from ....workflow import access
 from ....workflow.memory import RunMemory
 from ...application.workflow_catalog import step_operations
+from ...application.contracts import ApplicationAPIError, ApplicationAPIException
 from ...application.workflow_operations import bind
 from ...authz import Permission, require_permission
 from ....workflow.runtime import WorkflowRuntime
@@ -284,6 +285,13 @@ class WorkflowService:
         stored = await self.get_workflow(context, workflow_uuid)
         if stored is None:
             raise ValueError('Workflow not found')
+        # The caller holds the workflow write lock. Check before recording
+        # history, changing the graph or reconciling any scheduled triggers.
+        expected = workflow_data.get('config_revision')
+        if expected is not None and expected != stored.get('config_revision'):
+            raise ApplicationAPIException(
+                ApplicationAPIError('config_conflict', 'Workflow changed. Reload before saving again.', 409)
+            )
         if isinstance(workflow_data.get('graph'), dict):
             # A graph read with masked secrets keeps its webhook address when sent back.
             workflow_data = {**workflow_data, 'graph': keep_secrets(workflow_data['graph'], stored['graph'])}
@@ -298,7 +306,7 @@ class WorkflowService:
             model = persistence_workflow.Workflow
             await self.ap.persistence_mgr.execute_async(
                 scope_statement(sqlalchemy.update(model).where(model.uuid == workflow_uuid), model, context).values(
-                    **values
+                    **values, config_revision=uuid.uuid4().hex
                 )
             )
             if {'graph', 'name', 'timezone'} & set(values):
@@ -383,14 +391,19 @@ class WorkflowService:
         ).first()
         return None if row is None else {**self._version(row), 'graph': row.graph}
 
-    async def restore_version(self, context, workflow_uuid, version) -> None:
+    async def restore_version(self, context, workflow_uuid, version, *, expected_revision: str | None = None) -> None:
         found = await self.get_version(context, workflow_uuid, version)
         if found is None:
             raise ValueError('Version not found')
         await self.update_workflow(
             context,
             workflow_uuid,
-            {'name': found['name'], 'graph': found['graph'], 'timezone': found['timezone']},
+            {
+                'name': found['name'],
+                'graph': found['graph'],
+                'timezone': found['timezone'],
+                'config_revision': expected_revision,
+            },
             note=f'restore:{version}',
         )
 

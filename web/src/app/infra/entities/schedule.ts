@@ -85,6 +85,7 @@ export interface RecentRun {
 }
 
 export interface ScheduledTask {
+  schedule_version?: number;
   uuid: string;
   owner_type: ScheduleOwnerType;
   can_edit_sandbox_group?: boolean;

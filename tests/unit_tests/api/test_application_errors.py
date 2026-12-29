@@ -12,6 +12,8 @@ from langbot.pkg.agent.runner.errors import (
 )
 from langbot.pkg.api.application.errors import error_from_exception
 from langbot.pkg.api.http.service.bot_errors import BotApplyError
+from langbot.pkg.api.http.service.config_revision import ConfigConflict
+from langbot.pkg.entity.errors.schedule import ScheduleChanged
 from langbot.pkg.cloud.entitlements import EntitlementUnavailableError
 from langbot.pkg.core.errors import TaskCapacityError
 from langbot.pkg.provider.modelmgr.codex_errors import CodexProviderError
@@ -36,6 +38,8 @@ from langbot.pkg.workspace.errors import WorkspaceGenerationMismatchError
         (CodexProviderError('known safe error', 429, 'rate_limited'), 'rate_limited', 429),
         (FileNotFoundError('/private/file'), 'resource_not_found', 404),
         (WorkspaceGenerationMismatchError('stale placement'), 'workspace_unavailable', 409),
+        (ConfigConflict(), 'config_conflict', 409),
+        (ScheduleChanged('Schedule changed during editing'), 'config_conflict', 409),
     ],
 )
 def test_business_error_mapping(exc, code, status):
@@ -76,4 +80,3 @@ def test_application_api_exception_handles_string():
     assert exc.error.message == 'direct message string'
     assert exc.error.code == 'application_error'
     assert str(exc) == 'direct message string'
-

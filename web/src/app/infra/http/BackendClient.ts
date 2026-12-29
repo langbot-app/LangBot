@@ -207,6 +207,13 @@ function browserTimezone(): string | undefined {
   }
 }
 
+function editorHeaders(revision?: string | number) {
+  return {
+    headers:
+      revision == null ? {} : { 'X-LangBot-Config-Revision': String(revision) },
+  };
+}
+
 /**
  * 后端服务客户端
  * 负责与后端 API 的所有交互
@@ -237,8 +244,13 @@ export class BackendClient extends BaseHttpClient {
   public updateSchedule(
     uuid: string,
     payload: Record<string, unknown>,
+    revision?: number,
   ): Promise<ScheduledTask> {
-    return this.put(`/api/v1/schedules/${encodeURIComponent(uuid)}`, payload);
+    return this.put(
+      `/api/v1/schedules/${encodeURIComponent(uuid)}`,
+      payload,
+      editorHeaders(revision),
+    );
   }
 
   public deleteSchedule(uuid: string): Promise<{ deleted: boolean }> {
@@ -405,9 +417,14 @@ export class BackendClient extends BaseHttpClient {
   public updateModelProvider(
     uuid: string,
     provider: Partial<ModelProvider>,
-  ): Promise<object> {
+    revision?: string,
+  ): Promise<{ revision?: string }> {
     return notifyAfterModelConfigurationChange(
-      this.put<object>(`/api/v1/provider/providers/${uuid}`, provider),
+      this.put<{ revision?: string }>(
+        `/api/v1/provider/providers/${uuid}`,
+        provider,
+        editorHeaders(revision),
+      ),
     );
   }
 
@@ -1390,8 +1407,13 @@ export class BackendClient extends BaseHttpClient {
   public updateKnowledgeBase(
     uuid: string,
     base: Partial<KnowledgeBase>,
-  ): Promise<{ uuid: string }> {
-    return this.put(`/api/v1/knowledge/bases/${uuid}`, base);
+    revision?: string,
+  ): Promise<{ uuid: string; revision?: string }> {
+    return this.put(
+      `/api/v1/knowledge/bases/${uuid}`,
+      base,
+      editorHeaders(revision),
+    );
   }
 
   public uploadKnowledgeImage(
@@ -3553,8 +3575,13 @@ export class BackendClient extends BaseHttpClient {
   public updateWorkflow(
     uuid: string,
     workflow: UpdateWorkflowRequest,
+    revision?: string,
   ): Promise<ApiRespWorkflow> {
-    return this.put(`/api/v1/workflows/${uuid}`, workflow);
+    return this.put(
+      `/api/v1/workflows/${uuid}`,
+      workflow,
+      editorHeaders(revision),
+    );
   }
   public deleteWorkflow(uuid: string): Promise<object> {
     return this.delete(`/api/v1/workflows/${uuid}`);
@@ -3678,8 +3705,13 @@ export class BackendClient extends BaseHttpClient {
   public restoreWorkflowVersion(
     uuid: string,
     version: number,
+    revision?: string,
   ): Promise<ApiRespWorkflow> {
-    return this.post(`/api/v1/workflows/${uuid}/versions/${version}/restore`);
+    return this.post(
+      `/api/v1/workflows/${uuid}/versions/${version}/restore`,
+      undefined,
+      editorHeaders(revision),
+    );
   }
   public getDataTables(): Promise<{ tables: DataTable[] }> {
     return this.get('/api/v1/workflows/_/tables');

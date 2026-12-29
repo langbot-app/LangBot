@@ -1,5 +1,18 @@
 {
   "editors": [
+    "two accounts editing one model provider cannot silently replace a newer name",
+    "two accounts editing one knowledge base cannot silently replace a newer name",
+    "two accounts editing one workflow cannot silently replace a newer name",
+    "two accounts editing one schedule cannot silently replace a newer name",
+    "two tabs saving the same provider admit exactly one writer",
+    "two tabs saving the same knowledge base admit exactly one writer",
+    "two tabs saving the same workflow record only the winning version",
+    "two tabs saving the same schedule admit exactly one writer",
+    "replaying a provider save after losing the response cannot revert a newer endpoint",
+    "a pending schedule draft cannot undo a pause and cannot recreate a deleted task",
+    "a stale knowledge base form cannot overwrite retrieval metadata after an independent edit",
+    "an open workflow cannot overwrite a newer graph or append phantom history",
+    "a workflow restore confirmation cannot replace edits saved after opening history",
     "a stale skill toggle cannot restore a plugin preference changed by another editor",
     "a stale runner form cannot undo a rename or change live replies",
     "a stale bot routing form cannot redirect live messages after a rename",

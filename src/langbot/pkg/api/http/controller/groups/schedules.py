@@ -6,6 +6,7 @@ import quart
 
 from ...authz import Permission
 from ...context import RequestContext
+from .....entity.errors.schedule import ScheduleChanged
 from .. import group
 
 
@@ -16,12 +17,17 @@ class SchedulesRouterGroup(group.RouterGroup):
 
         auth = group.AuthType.USER_TOKEN_OR_API_KEY
 
-        async def guarded(call):
+        async def guarded(call, *, require_task=False):
             """Invalid input is the caller's error (400), not a server failure."""
             try:
-                return self.success(data=await call)
+                data = await call
+                if require_task and data is None:
+                    return self.http_status(404, 'not_found', 'Schedule not found')
+                return self.success(data=data)
             except PermissionError as exc:
                 return self.http_status(403, 'permission_denied', str(exc))
+            except ScheduleChanged as exc:
+                return self.http_status(409, 'config_conflict', str(exc))
             except ValueError as exc:
                 return self.http_status(400, 'invalid_input', str(exc))
 
@@ -52,8 +58,11 @@ class SchedulesRouterGroup(group.RouterGroup):
 
         @self.route('/<schedule_uuid>', methods=['PUT'], auth_type=auth, permission=Permission.RESOURCE_MANAGE)
         async def update_schedule(schedule_uuid: str, request_context: RequestContext):
+            expected = quart.request.headers.get('X-LangBot-Config-Revision')
+            options = {'expected_revision': expected} if expected is not None else {}
             return await guarded(
-                service.update_schedule(request_context, schedule_uuid, await quart.request.get_json())
+                service.update_schedule(request_context, schedule_uuid, await quart.request.get_json(), **options),
+                require_task=True,
             )
 
         @self.route('/<schedule_uuid>', methods=['DELETE'], auth_type=auth, permission=Permission.RESOURCE_MANAGE)

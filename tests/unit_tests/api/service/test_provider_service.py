@@ -21,6 +21,7 @@ from unittest.mock import AsyncMock, Mock
 from types import SimpleNamespace
 
 from langbot.pkg.api.http.service.provider import ModelProviderService
+from langbot.pkg.api.http.service.config_revision import ConfigConflict
 from langbot.pkg.entity.persistence.model import (
     ModelProvider,
     LLMModel,
@@ -380,6 +381,21 @@ class TestModelProviderServiceCreateProvider:
 
 class TestModelProviderServiceUpdateProvider:
     """Tests for update_provider method."""
+
+    async def test_stale_provider_write_does_not_reload_or_accept_client_revision(self):
+        execute = AsyncMock(return_value=SimpleNamespace(rowcount=0))
+        ap = SimpleNamespace(
+            persistence_mgr=SimpleNamespace(execute_async=execute),
+            model_mgr=SimpleNamespace(reload_provider=AsyncMock()),
+        )
+        with pytest.raises(ConfigConflict):
+            await ModelProviderService(ap).update_provider(
+                WORKSPACE_UUID, 'id', {'name': 'Draft', 'config_revision': 'forged'}, expected_revision='seen'
+            )
+        stmt = execute.await_args.args[0]
+        assert 'seen' in stmt.whereclause.compile().params.values()
+        assert 'forged' not in stmt.compile().params.values()
+        ap.model_mgr.reload_provider.assert_not_awaited()
 
     async def test_update_provider_removes_uuid_from_data(self):
         """Removes uuid from update data before persisting."""

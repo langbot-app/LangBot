@@ -4,6 +4,7 @@ from .base import Base
 
 class KnowledgeBase(Base):
     __tablename__ = 'knowledge_bases'
+    config_revision = sqlalchemy.Column(sqlalchemy.String(32), nullable=False, server_default='0')
     uuid = sqlalchemy.Column(sqlalchemy.String(255), primary_key=True, unique=True)
     workspace_uuid = sqlalchemy.Column(
         sqlalchemy.String(36),

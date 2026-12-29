@@ -138,8 +138,13 @@ class Parcel(Webhook):
 
 @contextmanager
 def prepare_editors(client, token, pipeline_id, tmp_path, mock_llm):
+    from tests.e2e.test_knowledge_customer_journey import _install
+
+    _install(
+        client, token, tmp_path, 'KnowledgeEngine/LangRAG', 'knowledge/engines', 'plugin_id', 'langbot-team/LangRAG'
+    )
     install_plugin(client, token, _delivery_package(tmp_path), 'plugin:e2e/DeliveryDesk')
-    yield {}
+    yield {'LANGBOT_EDIT_PROVIDER_URL': mock_llm({'editor': {'steps': [{'content': 'Ready'}]}}).base_url}
 
 
 @contextmanager
