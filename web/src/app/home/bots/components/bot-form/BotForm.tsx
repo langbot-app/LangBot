@@ -194,7 +194,8 @@ const getFormSchema = (t: (key: string) => string) =>
   z.object({
     name: z
       .string()
-      .refine((name) => name.trim().length > 0, {
+      // Python str.strip() also treats the four ASCII separators as whitespace.
+      .regex(/[^\p{White_Space}\u001c-\u001f]/u, {
         message: t('bots.botNameRequired'),
       })
       .max(BOT_TEXT_MAX_LENGTH, { message: t('bots.botTextTooLong') }),
@@ -280,6 +281,7 @@ interface BotFormProps {
   onFormSubmit: (value: z.infer<ReturnType<typeof getFormSchema>>) => void;
   onNewBotCreated: (botId: string) => void;
   onDirtyChange?: (dirty: boolean) => void;
+  onSavingChange?: (saving: boolean) => void;
   onAdapterLabelChange?: (label: string) => void;
   guideEnabled?: boolean;
 }
@@ -290,6 +292,7 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
     onFormSubmit,
     onNewBotCreated,
     onDirtyChange,
+    onSavingChange,
     onAdapterLabelChange,
     guideEnabled = true,
   },
@@ -815,8 +818,9 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
   ]);
 
   async function createDraft() {
-    if (initBotId || !currentAdapter) return;
+    if (initBotId || !currentAdapter || isLoading) return;
     setIsLoading(true);
+    onSavingChange?.(true);
     const newBot: Bot = {
       name: form.getValues('name'),
       description: form.getValues('description') ?? '',
@@ -868,6 +872,7 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
       throw error;
     } finally {
       setIsLoading(false);
+      onSavingChange?.(false);
     }
   }
 

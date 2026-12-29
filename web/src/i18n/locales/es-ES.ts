@@ -2414,6 +2414,9 @@ const esES = {
     botName: 'Nombre del Bot',
     botDescription: 'Descripción del Bot',
     discardDraft: 'Descartar borrador',
+    leavePage: 'Salir de la página',
+    leaveWhileCreating:
+      'Se está creando el bot. La creación podría completarse aunque salgas de la página.',
     leaveWarning:
       'Si sales, perderás el nombre y la descripción que escribiste para este bot.',
     botNameRequired: 'El nombre del Bot no puede estar vacío',

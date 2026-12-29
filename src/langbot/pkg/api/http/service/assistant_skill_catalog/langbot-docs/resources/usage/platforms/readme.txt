@@ -3,6 +3,8 @@
 > Connect LangBot to messaging platforms: Discord, Telegram, Slack, WeChat, QQ, Lark, DingTalk, LINE and more.
 
 Bots receive message events from messaging platforms and hand them to a Chat, an Agent, a workflow or a plugin processor according to the bot's event routing.
+Bot names can contain up to 255 characters and must include at least one non-whitespace character. If you edit the name or description and use the sidebar to leave before submitting, choose **Cancel** to keep editing or **Discard draft** to clear your edits and leave.
+If you choose **Leave page** while the request is in progress, the server may still create the bot. Check the bot list before submitting again.
 
 ## Event routing, plugins and message policy
 The "Event routing" area of a bot has three tabs:

@@ -86,6 +86,12 @@ for (const {
     for (const [value, error] of [
       ['   ', required],
       ['', required],
+      ['\u0085', required],
+      ['\u001c', required],
+      ['\u001d', required],
+      ['\u001e', required],
+      ['\u001f', required],
+      ['\u00a0\u3000\u0085\u001c', required],
       ['a'.repeat(256), tooLong],
     ]) {
       await name.fill(value);
@@ -130,24 +136,63 @@ test('an untouched form or a restored automatic name allows leaving', async ({
   await expect(page.locator('[data-processor-kind="pipeline"]')).toBeVisible();
 });
 
-test('a saved bot redirects to its ID even when applying its configuration fails', async ({
-  page,
-}) => {
-  const { adapter, name, submit } = await openBotForm(page);
-  await adapter.click();
-  await name.fill('Saved bot');
-  await page.route('**/api/v1/platform/bots', (route) =>
-    route.request().method() === 'POST'
-      ? route.fulfill({
+for (const outcome of ['success', 'bot_apply_failed']) {
+  for (const action of ['leave', 'stay']) {
+    test(`bot creation respects the decision to ${action} before a delayed ${outcome} response`, async ({
+      page,
+    }) => {
+      const { adapter, name, submit } = await openBotForm(page);
+      await adapter.click();
+      if (action === 'leave') await name.fill('Saved bot');
+      const gate = Promise.withResolvers<void>();
+      const endpoint = '/api/v1/platform/bots';
+      await page.route(`**${endpoint}`, async (route) => {
+        if (route.request().method() !== 'POST') return route.fallback();
+        await gate.promise;
+        if (outcome === 'success') return route.fallback();
+        await route.fulfill({
           status: 400,
           json: {
             code: 'bot_apply_failed',
             msg: 'Could not apply configuration',
             data: { uuid: 'saved-bot' },
           },
-        })
-      : route.fallback(),
-  );
-  await submit.click();
-  await expect(page).toHaveURL(/\/home\/bots\?id=saved-bot$/);
-});
+        });
+      });
+      const post = page.waitForRequest(
+        (r) => r.method() === 'POST' && r.url().endsWith(endpoint),
+      );
+      await submit.click();
+      await post;
+      await expect(submit).toBeDisabled();
+      await page
+        .getByRole('button', { name: 'Create Processors', exact: true })
+        .click();
+      const dialog = page.getByRole('dialog', { name: 'Leave page' });
+      await expect(dialog).toContainText('The bot may still be created');
+      const pipeline = page.locator('[data-processor-kind="pipeline"]');
+      if (action === 'leave') {
+        await dialog.getByRole('button', { name: 'Leave page' }).click();
+        await expect(pipeline).toBeVisible();
+        await expect(page).toHaveURL(/\/home\/agents\?id=new$/);
+      } else {
+        await dialog.getByRole('button', { name: 'Cancel' }).click();
+        await expect(dialog).toBeHidden();
+      }
+
+      // The sidebar refresh follows both responses, even after leaving the form.
+      const refresh = page.waitForResponse(
+        (r) => r.request().method() === 'GET' && r.url().endsWith(endpoint),
+      );
+      gate.resolve();
+      await refresh;
+      if (action === 'leave') {
+        await expect(page).toHaveURL(/\/home\/agents\?id=new$/);
+        await expect(pipeline).toBeVisible();
+      } else {
+        const id = outcome === 'success' ? 'bot-1' : 'saved-bot';
+        await expect(page).toHaveURL(`/home/bots?id=${id}`);
+      }
+    });
+  }
+}

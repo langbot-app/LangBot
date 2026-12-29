@@ -2421,6 +2421,9 @@ const ptBR = {
     botName: 'Nome do bot',
     botDescription: 'Descrição do bot',
     discardDraft: 'Descartar rascunho',
+    leavePage: 'Sair da página',
+    leaveWhileCreating:
+      'O bot está sendo criado. A criação pode ser concluída mesmo que você saia da página.',
     leaveWarning:
       'Se você sair, perderá o nome e a descrição que inseriu para este bot.',
     botNameRequired: 'O nome do bot não pode ficar vazio',

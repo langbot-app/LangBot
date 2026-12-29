@@ -2237,6 +2237,8 @@ const zhHans = {
     botName: '机器人名称',
     botDescription: '机器人描述',
     discardDraft: '放弃草稿',
+    leavePage: '离开页面',
+    leaveWhileCreating: '正在创建机器人。离开页面后，服务器仍可能完成创建。',
     leaveWarning: '离开后，你填写的机器人名称和描述将丢失。',
     botNameRequired: '机器人名称不能为空',
     botTextTooLong: '不能超过 255 个字符',

@@ -2369,6 +2369,9 @@ const viVN = {
     botName: 'Tên Bot',
     botDescription: 'Mô tả Bot',
     discardDraft: 'Bỏ bản nháp',
+    leavePage: 'Rời trang',
+    leaveWhileCreating:
+      'Đang tạo bot. Quá trình tạo bot vẫn có thể hoàn tất sau khi bạn rời trang.',
     leaveWarning: 'Nếu rời trang, bạn sẽ mất tên và mô tả đã nhập cho bot này.',
     botNameRequired: 'Tên Bot không được để trống',
     botTextTooLong: 'Tối đa 255 ký tự',

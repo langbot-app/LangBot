@@ -2325,6 +2325,9 @@ const thTH = {
     botName: 'ชื่อ Bot',
     botDescription: 'คำอธิบาย Bot',
     discardDraft: 'ทิ้งฉบับร่าง',
+    leavePage: 'ออกจากหน้านี้',
+    leaveWhileCreating:
+      'กำลังสร้างบอต การสร้างบอตอาจเสร็จสมบูรณ์แม้ว่าคุณจะออกจากหน้านี้',
     leaveWarning: 'หากออกจากหน้านี้ ชื่อและคำอธิบายบอตที่คุณป้อนไว้จะหายไป',
     botNameRequired: 'ชื่อ Bot ต้องไม่ว่างเปล่า',
     botTextTooLong: 'ต้องไม่เกิน 255 อักขระ',

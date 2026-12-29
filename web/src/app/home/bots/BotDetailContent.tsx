@@ -119,13 +119,14 @@ export default function BotDetailContent({ id }: { id: string }) {
 
   // Track whether the form has unsaved changes
   const [formDirty, setFormDirty] = useState(false);
+  const [formSaving, setFormSaving] = useState(false);
   useUnsavedChanges(formDirty);
-  const botCreated = useRef(false);
+  const leavingCreatePage = useRef(false);
   const leave = useBlocker(
     ({ currentLocation, nextLocation }) =>
       isCreateMode &&
-      formDirty &&
-      !botCreated.current &&
+      (formDirty || formSaving) &&
+      !leavingCreatePage.current &&
       (currentLocation.pathname !== nextLocation.pathname ||
         new URLSearchParams(nextLocation.search).get('id') !== id),
   );
@@ -190,8 +191,9 @@ export default function BotDetailContent({ id }: { id: string }) {
   }
 
   function handleNewBotCreated(newBotId: string) {
-    botCreated.current = true;
     refreshBots();
+    if (leavingCreatePage.current || !botFormRef.current) return;
+    leavingCreatePage.current = true;
     navigate(`/home/bots?id=${encodeURIComponent(newBotId)}`);
   }
 
@@ -226,13 +228,19 @@ export default function BotDetailContent({ id }: { id: string }) {
 
   // ==================== Create Mode ====================
   if (isCreateMode) {
+    const leaveAction = t(formSaving ? 'bots.leavePage' : 'bots.discardDraft');
     return (
       <div className="flex h-full min-w-0 flex-col">
         {/* Header */}
         <div className="flex items-center justify-between pb-4 shrink-0">
           <h1 className="text-xl font-semibold">{t('bots.createBot')}</h1>
           {canManage && adapterLabel && (
-            <Button type="submit" form="bot-form" data-guide="bot-submit">
+            <Button
+              type="submit"
+              form="bot-form"
+              data-guide="bot-submit"
+              disabled={formSaving}
+            >
               {t('common.submit')}
             </Button>
           )}
@@ -243,10 +251,12 @@ export default function BotDetailContent({ id }: { id: string }) {
           <div className="mx-auto w-full min-w-0 max-w-7xl pb-8">
             <fieldset className="contents" disabled={!canManage}>
               <BotForm
+                ref={botFormRef}
                 initBotId={undefined}
                 onFormSubmit={handleFormSubmit}
                 onNewBotCreated={handleNewBotCreated}
                 onDirtyChange={setFormDirty}
+                onSavingChange={setFormSaving}
                 guideEnabled={canManage}
                 onAdapterLabelChange={setAdapterLabel}
               />
@@ -262,15 +272,27 @@ export default function BotDetailContent({ id }: { id: string }) {
           >
             <DialogContent>
               <DialogHeader>
-                <DialogTitle>{t('bots.discardDraft')}</DialogTitle>
-                <DialogDescription>{t('bots.leaveWarning')}</DialogDescription>
+                <DialogTitle>{leaveAction}</DialogTitle>
+                <DialogDescription>
+                  {t(
+                    formSaving
+                      ? 'bots.leaveWhileCreating'
+                      : 'bots.leaveWarning',
+                  )}
+                </DialogDescription>
               </DialogHeader>
               <DialogFooter>
                 <Button variant="outline" onClick={leave.reset}>
                   {t('common.cancel')}
                 </Button>
-                <Button variant="destructive" onClick={leave.proceed}>
-                  {t('bots.discardDraft')}
+                <Button
+                  variant={formSaving ? 'default' : 'destructive'}
+                  onClick={() => {
+                    leavingCreatePage.current = true;
+                    leave.proceed();
+                  }}
+                >
+                  {leaveAction}
                 </Button>
               </DialogFooter>
             </DialogContent>
