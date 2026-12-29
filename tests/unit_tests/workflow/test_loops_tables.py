@@ -156,8 +156,12 @@ async def test_nested_loops_and_step_cap():
     ]
     graph['nodes'][1]['config'] = {'items': 500, 'limit': 500}
     graph['nodes'][2]['config'] = {'items': 500, 'limit': 500}
+    # The short run above checks both loop variables. Use a literal here so
+    # the template deadline cannot interrupt the independent step limit.
+    graph['nodes'][3] = node('mark', 'set', items=[{'key': 'x', 'value': 'mark'}])
     steps, error = await run(graph)
     assert error == 'Workflow ran more than 1000 steps'
+    assert len(steps) == 1000 and steps[-1]['seq'] == 1000
 
 
 def alternating_branch_graph(*, nested):
