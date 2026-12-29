@@ -99,7 +99,7 @@ class SpeechRecognitionStage(stage.PipelineStage):
             try:
                 audio, source_format = await audio_utils.extract_voice_bytes(voice)
                 target_format = source_format if source_format in ('wav', 'mp3', 'ogg', 'm4a', 'flac') else 'wav'
-                if source_format != target_format and audio_utils.is_ffmpeg_available():
+                if source_format != target_format:
                     audio = await audio_utils.transcode_audio(audio, target_format, source_format)
             except Exception as exc:
                 self.ap.logger.error(f'Failed to extract or transcode voice bytes: {exc}')
