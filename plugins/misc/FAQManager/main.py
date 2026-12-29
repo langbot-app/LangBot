@@ -138,13 +138,16 @@ class FAQManagerPlugin(BasePlugin):
     async def persist(self) -> None:
         """Persist the invoking installation's entries."""
 
-        await self._persist(await self._state())
+        st = await self._state()
+        async with st.lock:
+            await self._persist(st, st.entries)
 
-    async def _persist(self, st: _InstallationState) -> None:
+    async def _persist(self, st: _InstallationState, entries: list[dict[str, str]]) -> None:
         await self.set_plugin_storage(
             storage_key(st.scope),
-            json.dumps(st.entries, ensure_ascii=False).encode('utf-8'),
+            json.dumps(entries, ensure_ascii=False).encode('utf-8'),
         )
+        st.entries = entries
 
     # -------------------------------------------------------------------- tenant
 
@@ -169,22 +172,32 @@ class FAQManagerPlugin(BasePlugin):
             'question': question,
             'answer': answer,
         }
-        st.entries.append(entry)
+        async with st.lock:
+            await self._persist(st, [*st.entries, entry])
         return entry
 
     async def update_entry(self, entry_id: str, question: str | None, answer: str | None) -> dict[str, str] | None:
         st = await self._state()
-        for entry in st.entries:
-            if entry['id'] == entry_id:
+        async with st.lock:
+            for index, entry in enumerate(st.entries):
+                if entry['id'] != entry_id:
+                    continue
+                updated = entry.copy()
                 if question is not None:
-                    entry['question'] = question.strip()
+                    updated['question'] = question.strip()
                 if answer is not None:
-                    entry['answer'] = answer.strip()
-                return entry
+                    updated['answer'] = answer.strip()
+                entries = st.entries.copy()
+                entries[index] = updated
+                await self._persist(st, entries)
+                return updated
         return None
 
     async def delete_entry(self, entry_id: str) -> bool:
         st = await self._state()
-        before = len(st.entries)
-        st.entries = [e for e in st.entries if e['id'] != entry_id]
-        return len(st.entries) < before
+        async with st.lock:
+            entries = [e for e in st.entries if e['id'] != entry_id]
+            if len(entries) == len(st.entries):
+                return False
+            await self._persist(st, entries)
+            return True

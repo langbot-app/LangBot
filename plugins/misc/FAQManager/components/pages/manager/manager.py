@@ -18,7 +18,6 @@ class ManagerPage(Page):
             if not question or not answer:
                 return PageResponse.fail('question and answer are required')
             entry = await plugin.add_entry(question, answer)
-            await plugin.persist()
             return PageResponse.ok({'entry': entry})
 
         if request.endpoint == '/entries' and request.method == 'PUT':
@@ -30,13 +29,11 @@ class ManagerPage(Page):
             )
             if entry is None:
                 return PageResponse.fail('entry not found')
-            await plugin.persist()
             return PageResponse.ok({'entry': entry})
 
         if request.endpoint == '/entries' and request.method == 'DELETE':
             entry_id = (request.body or {}).get('id', '')
             if await plugin.delete_entry(entry_id):
-                await plugin.persist()
                 return PageResponse.ok({'deleted': entry_id})
             return PageResponse.fail('entry not found')
 

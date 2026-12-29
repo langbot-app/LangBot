@@ -140,6 +140,71 @@ def _search_tool(plugin: FAQManagerPlugin):
     return tool
 
 
+def test_pending_save_stays_invisible_and_serializes_the_next_edit(monkeypatch):
+    async def scenario():
+        host = FakeHost()
+        plugin = _plugin(host)
+        page = _manager_page(plugin)
+        started = asyncio.Event()
+        release = asyncio.Event()
+        store = plugin.set_plugin_storage
+
+        async def delayed_store(*args, **kwargs):
+            started.set()
+            await release.wait()
+            await store(*args, **kwargs)
+
+        async def create(question):
+            body = {"question": question, "answer": "answer"}
+            await page.handle_api(PageRequest(endpoint="/entries", method="POST", body=body))
+
+        with bind_invocation(host, binding=_binding("installation-a")):
+            monkeypatch.setattr(plugin, "set_plugin_storage", delayed_store)
+            first = asyncio.create_task(create("first"))
+            await asyncio.wait_for(started.wait(), timeout=2)
+            second = asyncio.create_task(create("second"))
+            try:
+                await asyncio.sleep(0)
+                assert await plugin.get_entries() == []
+            finally:
+                release.set()
+                await asyncio.gather(first, second)
+            restored = await _plugin(host).get_entries()
+            assert [entry["question"] for entry in restored] == ["first", "second"]
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("method", ["POST", "PUT", "DELETE"])
+def test_failed_page_write_cannot_leak_into_search_or_the_next_save(method, monkeypatch):
+    async def scenario():
+        host = FakeHost()
+        plugin = _plugin(host)
+        page = _manager_page(plugin)
+        with bind_invocation(host, binding=_binding("installation-a")):
+            original = {"question": "original", "answer": "answer"}
+            created = await page.handle_api(PageRequest(endpoint="/entries", method="POST", body=original))
+            entry_id = created.data["entry"]["id"]
+
+            async def fail(*args, **kwargs):
+                raise RuntimeError("write failed")
+
+            with monkeypatch.context() as patch:
+                patch.setattr(plugin, "set_plugin_storage", fail)
+                body = {"id": entry_id, "question": "unsaved", "answer": "answer"}
+                with pytest.raises(RuntimeError, match="write failed"):
+                    await page.handle_api(PageRequest(endpoint="/entries", method=method, body=body))
+
+            assert await plugin.search("unsaved") == []
+            assert len(await plugin.search("original")) == 1
+            other = {"question": "next", "answer": "answer"}
+            await page.handle_api(PageRequest(endpoint="/entries", method="POST", body=other))
+            restored = await _plugin(host).get_entries()
+            assert [entry["question"] for entry in restored] == ["original", "next"]
+
+    asyncio.run(scenario())
+
+
 def test_two_installations_keep_separate_entries():
     """One object graph, two bindings: neither the list, the search nor the row crosses over."""
 
