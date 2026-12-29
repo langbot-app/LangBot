@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from typing import AsyncGenerator
 
 from langbot_plugin.api.definition.components.command.command import Command
@@ -84,7 +85,7 @@ class Summary(Command):
 
             try:
                 hours = float(ctx.crt_params[0])
-                if hours <= 0:
+                if not math.isfinite(hours) or hours <= 0:
                     yield CommandReturn(text="Hours must be positive.")
                     return
             except ValueError:
