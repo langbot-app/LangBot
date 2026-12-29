@@ -66,6 +66,15 @@ jobs:
           uv run --no-sync pytest tests/daily/semantic --required-suite daily_semantic \
             --hypothesis-seed="$SEMANTIC_SEED" --hypothesis-show-statistics -q --tb=short -rs \
             --junitxml=.qa/journeys/semantic.xml
+      - name: Report IM protocol boundary observations
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        env:
+          SEMANTIC_SEED: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          uv run --no-sync python -m tests.daily.semantic.im_boundaries --observe \
+            --seed "$SEMANTIC_SEED" --output .qa/journeys/im-boundaries.json \
+            | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Require all reports without skipped cases
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: python tools/verify_junit.py .qa/journeys/journeys.xml .qa/journeys/escapes.xml .qa/journeys/semantic.xml

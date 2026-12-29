@@ -870,6 +870,7 @@ and expected failures. Ordinary directory discovery excludes these tests.
 | Dialogs | Feedback edits and removal across conversations, export order with equal timestamps, time zones and changing page sizes |
 | Workflows | Per-item branching, committed memory across runs and bots, rollback after an invalid write, filtered pages and dry-run effects |
 | Schedules | Local clock changes and repeated times, missed intervals, remaining runs and delivery records |
+| [IM delivery](../../tests/daily/semantic/test_im_delivery.py) | Text reassembly and length units, batch order, quote and attachment placement, topic routing, mention offsets, escaped markup and local rejection of oversized posts |
 
 The tests use local SQLite, a controlled clock, the checkout SDK and in-memory
 providers. The seed is the GitHub run ID, so rerunning a job reuses it. Find
@@ -888,6 +889,36 @@ Inspect Hypothesis's minimized input in the failing test. Preserve a confirmed
 counterexample as an explicit `@example` or a focused regression in the owning
 suite. Give new properties a `contract` marker and register it under
 `daily_semantic` in [required_suites.py](../../tests/utils/required_suites.py).
+
+#### IM protocol boundaries
+
+The IM properties use real converters and local recording clients. They never
+send messages to users. They exercise 20 adapter paths, including selected
+community adapters, without changing their support status.
+
+| Path | What the local peer checks |
+| --- | --- |
+| [LINE](https://developers.line.biz/en/docs/messaging-api/text-character-count/) | 5,000 UTF-16 units per text, five messages per push and the position of a webhook mention |
+| [Telegram](https://core.telegram.org/bots/api#messageentity) | UTF-16 entity offsets, commands and code spans. The existing test peer rejects sends above 4,096 UTF-16 units to exercise retry, topic and reply handling. |
+| WeCom application and customer service | 2,048 UTF-8 bytes per text chunk in the converters |
+| [WhatsApp](https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/text-messages/), [Zalo](https://bot.zapps.me/docs/apis/sendMessage/), [Discord](https://docs.discord.com/developers/resources/message#create-message), [Mattermost](https://docs.mattermost.com/administration-guide/manage/product-limits.html) | Adapter character budgets of 4,096, 2,000, 2,000 and 16,383 respectively. Local character counts do not establish the provider's Unicode implementation. |
+| [Slack](https://docs.slack.dev/reference/methods/chat.postMessage/#truncating-content), [KOOK](https://developer.kookapp.cn/doc/http/message), [WeCom AI bot](https://github.com/WecomTeam/wecom-cli/blob/main/skills/wecomcli-message/SKILL.md#L274) | Slack truncation at 40,000 characters, KOOK guidance of 8,000 characters and the WeCom CLI reference of 20,480 UTF-8 bytes for Markdown |
+| [Lark](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/im-v1/message/create?lang=en-US), [Matrix](https://spec.matrix.org/unstable/client-server-api/index.html#size-limits) | Compact UTF-8 JSON is a lower bound for a Lark request (150 KB text or 30 KB rich text) or a signed Matrix event (65,536 bytes). A smaller payload still needs room for the envelope. |
+| OneBot v11, QQ Official, DingTalk, WeChat Official Account, Satori, WeChatPad, OpenClaw Weixin | Destination-specific mention rendering, escaping and text item types |
+
+The separate [boundary probes](../../tests/daily/semantic/im_boundaries.py)
+run 40 samples per check using the same seed. Daily uses `--observe` to report
+a known gap as a warning while its fixed first example still reproduces.
+If that example passes and another sample fails, the step fails. Exceptions
+and failed payload assertions also fail the step. Inspect the job summary
+and `im-boundaries.json` for the seed, counts and first example. Move each
+fixed example into the required properties with its product fix.
+
+To fail on every finding during replay, omit `--observe` and use the recorded seed.
+
+```sh
+uv run --no-sync python -m tests.daily.semantic.im_boundaries --seed 4038 --output im-boundaries.json
+```
 
 ### Installed browser acceptance
 
