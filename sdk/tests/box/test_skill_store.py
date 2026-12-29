@@ -287,6 +287,11 @@ def test_parse_frontmatter_empty_metadata_block():
 # ── build_skill_md ──────────────────────────────────────────────────────
 
 
+def test_frontmatter_with_utf8_bom():
+    content = "\ufeff---\r\nname: demo\r\n---\r\nBody"
+    assert parse_frontmatter(content) == ({"name": "demo"}, "Body")
+
+
 def test_build_skill_md_roundtrips_with_parse_frontmatter():
     metadata = {"name": "foo", "display_name": "Foo", "description": "desc"}
     md = build_skill_md(metadata, "Hello instructions.")

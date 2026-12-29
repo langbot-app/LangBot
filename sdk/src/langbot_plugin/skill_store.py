@@ -140,10 +140,11 @@ def _read_utf8_text_limited(path: str, *, subject: str) -> str:
 
 
 def parse_frontmatter(content: str) -> tuple[dict, str]:
-    if not content.startswith("---"):
+    source = content.removeprefix("\ufeff")
+    if not source.startswith("---"):
         return {}, content
 
-    lines = content.splitlines(keepends=True)
+    lines = source.splitlines(keepends=True)
     if not lines or lines[0].strip() != "---":
         return {}, content
 
