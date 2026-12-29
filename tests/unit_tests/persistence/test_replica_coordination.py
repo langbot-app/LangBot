@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import datetime
 import importlib
 from pathlib import Path
@@ -135,6 +136,7 @@ async def test_migration_0080_upgrade_idempotent_and_downgrade(tmp_path: Path):
             tables = await conn.run_sync(lambda sync: set(sa.inspect(sync).get_table_names()))
         assert 'replica_leases' in tables
         assert 'replica_idempotency_keys' in tables
+        assert 'replica_fencing_counters' in tables
 
         # Downgrade only 0080 and verify clean removal
         await run_alembic_downgrade(engine, '0079_knowledge_retain_originals')
@@ -142,12 +144,13 @@ async def test_migration_0080_upgrade_idempotent_and_downgrade(tmp_path: Path):
             tables_after_down = await conn.run_sync(lambda sync: set(sa.inspect(sync).get_table_names()))
         assert 'replica_leases' not in tables_after_down
         assert 'replica_idempotency_keys' not in tables_after_down
+        assert 'replica_fencing_counters' not in tables_after_down
 
         # Upgrade back to head
         await run_alembic_upgrade(engine, 'head')
         async with engine.connect() as conn:
             tables_after_reup = await conn.run_sync(lambda sync: set(sa.inspect(sync).get_table_names()))
-        assert {'replica_leases', 'replica_idempotency_keys'} <= tables_after_reup
+        assert {'replica_leases', 'replica_idempotency_keys', 'replica_fencing_counters'} <= tables_after_reup
     finally:
         await engine.dispose()
 
@@ -230,7 +233,7 @@ async def test_hold_lease_renewal_loss_callback_and_reentrancy(tmp_path: Path):
         # Simulate lease already expired and taken over by Core B
         future = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=60)
         takeover = await core_b.try_acquire_lease(LEASE_KIND_SESSION_TURN, 'sess-fence', ttl_seconds=30.0, now=future)
-        assert takeover is not None and takeover.fencing_token == 2
+        assert takeover is not None and takeover.fencing_token == grant.fencing_token + 1
 
         async with core_a.maintain_lease(
             grant,
@@ -301,6 +304,73 @@ async def test_local_holder_exclusivity_across_tasks_on_same_core(tmp_path: Path
 
 
 @pytest.mark.asyncio
+async def test_stale_release_cannot_drop_newer_generation(tmp_path: Path):
+    engine = await _make_sqlite_engine(tmp_path)
+    try:
+        cfg = ReplicaConfig(enabled=True)
+        core_a = ReplicaCoordinator(engine, cfg, owner_id='A')
+        core_b = ReplicaCoordinator(engine, cfg, owner_id='B')
+        key = (LEASE_KIND_SESSION_TURN, 'case01')
+
+        first = await core_a.try_acquire_lease(*key)
+        assert first is not None
+        assert await core_a.release_lease(first) is True
+        second = await core_a.try_acquire_lease(*key)
+        assert second is not None
+        assert second.fencing_token > first.fencing_token
+        assert await core_b.try_acquire_lease(*key) is None
+
+        # A delayed duplicate release of the old generation must not drop the newer lease.
+        assert await core_a.release_lease(first) is False
+        assert await core_b.try_acquire_lease(*key) is None
+        renewed = await core_a.renew_lease(second)
+        assert renewed is not None
+        assert renewed.fencing_token == second.fencing_token
+        assert await core_a.release_lease(second) is True
+
+        # Expired-row pruning must not reset generations when the resource is leased again.
+        old_time = datetime.datetime(2026, 12, 26, 12, 0, 0)
+        before_prune = await core_a.try_acquire_lease(*key, ttl_seconds=10, now=old_time)
+        assert before_prune is not None
+        pruned = await core_a.prune_expired(older_than_seconds=1, now=old_time + datetime.timedelta(seconds=100))
+        assert pruned['leases'] == 1
+        after_prune = await core_b.try_acquire_lease(*key, now=old_time + datetime.timedelta(seconds=100))
+        assert after_prune is not None
+        assert after_prune.fencing_token > before_prune.fencing_token
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_reentrancy_is_limited_to_the_owning_task(tmp_path: Path):
+    engine = await _make_sqlite_engine(tmp_path)
+    try:
+        cfg = ReplicaConfig(enabled=True, lease_ttl_seconds=30.0, renew_interval_seconds=5.0)
+        core_a = ReplicaCoordinator(engine, cfg, owner_id='replica-a')
+
+        async def _reenter_in_same_task():
+            async with core_a.hold_lease(LEASE_KIND_SESSION_TURN, 'case02', fail_fast=True) as nested:
+                return nested
+
+        async def _child_attempt():
+            async with core_a.hold_lease(LEASE_KIND_SESSION_TURN, 'case02', fail_fast=True):
+                return 'acquired'
+
+        async with core_a.hold_lease(LEASE_KIND_SESSION_TURN, 'case02', fail_fast=True) as outer:
+            # Same task/context reentrancy reuses the live handle.
+            assert await _reenter_in_same_task() is outer
+            # Independent tasks inherit ContextVar copies but must see the lease as busy.
+            with pytest.raises(ReplicaLeaseBusyError):
+                await asyncio.create_task(_child_attempt())
+        # After the owning task releases, a fresh acquisition succeeds.
+        async with core_a.hold_lease(LEASE_KIND_SESSION_TURN, 'case02', fail_fast=True) as next_lease:
+            assert next_lease is not outer
+            assert next_lease.fencing_token > outer.fencing_token
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
 async def test_cross_replica_idempotency_and_pruning(tmp_path: Path):
     engine = await _make_sqlite_engine(tmp_path)
     try:
@@ -321,13 +391,16 @@ async def test_cross_replica_idempotency_and_pruning(tmp_path: Path):
         assert await core_a.release_idempotency_key('http_bot:ws:bot', 'idem-1') is False
         assert await core_b.release_idempotency_key('http_bot:ws:bot', 'idem-1') is True
 
-        # Prune removes only rows older than grace window
+        # Prune removes only rows older than grace window; reacquisition keeps a newer generation
         old_time = t0 - datetime.timedelta(seconds=1000)
-        await core_a.try_acquire_lease(LEASE_KIND_WORKFLOW_SLOT, 'old-slot', ttl_seconds=10, now=old_time)
+        old_grant = await core_a.try_acquire_lease(LEASE_KIND_WORKFLOW_SLOT, 'old-slot', ttl_seconds=10, now=old_time)
         await core_a.try_acquire_lease(LEASE_KIND_WORKFLOW_SLOT, 'fresh-slot', ttl_seconds=600, now=t0)
         pruned = await core_a.prune_expired(older_than_seconds=300, now=t0)
         assert pruned['leases'] == 1
         assert await core_b.is_lease_held_by_other(LEASE_KIND_WORKFLOW_SLOT, 'fresh-slot', now=t0) is True
+        reacquired = await core_b.try_acquire_lease(LEASE_KIND_WORKFLOW_SLOT, 'old-slot', ttl_seconds=10, now=t0)
+        assert reacquired is not None
+        assert reacquired.fencing_token > old_grant.fencing_token
     finally:
         await engine.dispose()
 
@@ -868,15 +941,36 @@ async def test_stateful_bot_classification_startup_skip_and_failover(tmp_path: P
             bot.adapter_status = 'starting'
             bot.task_wrapper = None
 
+            async def _cancel_wrapper():
+                wrapper = bot.task_wrapper
+                bot.task_wrapper = None
+                if wrapper is not None and not wrapper.task.done():
+                    wrapper.task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await wrapper.task
+
             async def _run():
                 bot.adapter_status = 'running'
+
+                async def _serve():
+                    try:
+                        await asyncio.Event().wait()
+                    except asyncio.CancelledError:
+                        raise
+
+                bot.task_wrapper = SimpleNamespace(
+                    id=f'wrapper-{id(bot)}',
+                    task=asyncio.create_task(_serve()),
+                )
                 started.set()
 
             async def _shutdown():
                 bot._shutdown_started = True
+                await _cancel_wrapper()
 
             async def _pause():
                 bot.adapter_status = 'standby'
+                await _cancel_wrapper()
                 if paused is not None:
                     paused.set()
 

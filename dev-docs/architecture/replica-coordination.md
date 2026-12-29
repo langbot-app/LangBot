@@ -24,12 +24,13 @@ When `replica.enabled` is `true`, `LoadConfigStage` fails closed before persisti
 
 ## Schema and Primitives
 
-Alembic migration `0080_replica_coordination` adds two global (non-RLS) tables following the repository's UTC-naive `DateTime` contract:
+Alembic migration `0080_replica_coordination` adds three global (non-RLS) tables following the repository's UTC-naive `DateTime` contract:
 
 - `replica_leases(resource_kind, resource_key, owner_id, fencing_token, acquired_at, expires_at, metadata_json)`
 - `replica_idempotency_keys(namespace, idempotency_key, owner_id, created_at, expires_at)`
+- `replica_fencing_counters(name, value)`
 
-All SQL and dialect-specific clauses remain inside `src/langbot/pkg/persistence/replica_coordination.py`. Acquisition uses atomic conditional `UPDATE` (preserving `fencing_token` on same-owner renewal and incrementing it on expired-lease takeover) followed by `INSERT ... ON CONFLICT DO NOTHING`. Renewal and release both validate `(owner_id, fencing_token)` so a stalled previous owner cannot renew or delete a lease that another replica has already taken over. Because leases never pin a pooled database connection across an LLM turn, they remain compatible with PgBouncer transaction pooling. In-process local holder tracking serializes concurrent tasks on the same Core for the same lease key and avoids premature release while another local holder is still active.
+All SQL and dialect-specific clauses remain inside `src/langbot/pkg/persistence/replica_coordination.py`. Active same-owner acquisition refreshes `expires_at` while preserving its `fencing_token`; new leases and expired-lease takeovers allocate the next generation from the durable `replica_fencing_counters` row, so generations stay strictly monotonic across release, expiry, and expired-row pruning (including same-owner reacquisition). Renewal and release both validate `(owner_id, fencing_token)` so a stale grant cannot renew, release, or drop a newer generation owned by anyone; local holder entries are removed only for the matching generation. Because leases never pin a pooled database connection across an LLM turn, they remain compatible with PgBouncer transaction pooling.
 
 In `OSS_COMPAT` mode on PostgreSQL, `PersistenceManager.initialize()` acquires `_RELEASE_MIGRATION_ADVISORY_LOCK_ID` via `pg_try_advisory_lock` with a bounded 30-second wait so concurrently booting replicas serialize schema creation and Alembic upgrades.
 
@@ -37,7 +38,7 @@ In `OSS_COMPAT` mode on PostgreSQL, `PersistenceManager.initialize()` acquires `
 
 1. **Cross-Replica Session Mutual Exclusion and Lease-Loss Fencing**
    - Pipeline queries (`Controller`) and direct Agent turns (`RuntimeBot`) acquire `session_turn` leases keyed by a deterministic SHA-256 hash of `(workspace_uuid, bot_uuid, session_scope, thread_id)`.
-   - Re-entrant acquisition within the same asyncio task (`_HELD_LEASES` `ContextVar`) prevents deadlock when a Pipeline delegates to an Agent.
+   - Re-entrant acquisition within the owning asyncio task (`_HELD_LEASES` `ContextVar` checked against the owning task) prevents deadlock when a Pipeline delegates to an Agent, while independent child tasks created with `asyncio.create_task()` still see the lease as busy.
    - When another replica holds a session lease, queued turns wait with bounded polling without occupying global pipeline semaphore slots or blocking other sessions.
    - Active turns renew their lease every `renew_interval_seconds`. If renewal detects lease loss, the owning task is cancelled immediately to prevent split-brain replies or interleaved transcripts.
    - Private Runner `session_operation` commands acquire the same canonical `session_turn` lease key with `fail_fast=True`, so they contend with active turns on peer replicas and preserve `SessionBusy` semantics.

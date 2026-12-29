@@ -4513,9 +4513,13 @@ class PlatformManager:
                             )
                             await bot.pause_for_lease_loss()
             except asyncio.CancelledError:
-                if bot.task_wrapper is not None and not bot.task_wrapper.done():
+                if not self._stopping and bot.task_wrapper is not None:
                     await bot.pause_for_lease_loss()
                 raise
+            except Exception as exc:
+                self.ap.logger.warning(
+                    f'Stateful bot supervisor failed for {bot.bot_entity.uuid} on lease {lease_key}: {exc}'
+                )
             if not bot.enable or self._stopping or bot._shutdown_started:
                 return
             await asyncio.sleep(poll * random.uniform(0.85, 1.15))

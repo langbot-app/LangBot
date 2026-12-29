@@ -9,10 +9,14 @@ Workspace with ``replica.enabled: true``.
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+import asyncio
 import os
+import time
 import uuid
 
 import pytest
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from tests.e2e.test_skill_persistence_replicas import _data, _start, _stop
 from tests.e2e.test_skill_persistence_replicas import core_pair as _core_pair_fixture
@@ -54,11 +58,35 @@ def _create_echo_http_bot(replica, headers):
                 'name': 'Multi-Replica Echo Bot',
                 'adapter': 'http_bot',
                 'enable': True,
-                'adapter_config': {'inbound_secret': 'multi-replica-secret', 'signature_required': False},
+                'adapter_config': {
+                    'inbound_secret': 'multi-replica-secret',
+                    'signature_required': False,
+                    'callback_timeout': 1,
+                },
+                'command_settings': {'enabled': True, 'prefixes': ['/'], 'processors': []},
                 'event_bindings': [],
             },
         )
     )['uuid']
+
+
+async def _poll_session_sync_lease(url: str, timeout: float = 10.0) -> bool:
+    engine = create_async_engine(url)
+    try:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            async with engine.connect() as conn:
+                row = (
+                    await conn.execute(
+                        sa.text("SELECT resource_kind FROM replica_leases WHERE resource_kind = 'session_sync' LIMIT 1")
+                    )
+                ).first()
+            if row is not None:
+                return True
+            await asyncio.sleep(0.05)
+        return False
+    finally:
+        await engine.dispose()
 
 
 def test_two_cores_coordinate_same_bot_idempotency_sync_and_failover(core_pair):
@@ -81,22 +109,34 @@ def test_two_cores_coordinate_same_bot_idempotency_sync_and_failover(core_pair):
             json={'session_id': session_id, 'message': [{'type': 'Plain', 'text': text}]},
         )
 
-    # Idempotency key accepted on Core A must be rejected as duplicate on Core B
-    resp_a = _send_sync(a, 'sess-idem', 'hello', 'shared-idem-key-1')
-    resp_b = _send_sync(b, 'sess-idem', 'hello', 'shared-idem-key-1')
-    assert resp_b.status_code == 409 or resp_a.status_code == 409
+    # Sequential duplicate-key case: Core A accepts, Core B explicitly returns 409 duplicate
+    resp_a = _send_sync(a, 'sess-idem', '/whoami multireplica', 'shared-idem-key-1')
+    assert resp_a.status_code == 200, resp_a.text
+    resp_b = _send_sync(b, 'sess-idem', '/whoami multireplica', 'shared-idem-key-1')
+    assert resp_b.status_code == 409, resp_b.text
+    assert resp_b.json()['code'] == 40901
 
-    # Concurrent turns for the same session across Core A and Core B both settle cleanly
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        f1 = pool.submit(_send_sync, a, 'sess-shared', 'turn-1', f'idem-{uuid.uuid4().hex}')
-        f2 = pool.submit(_send_sync, b, 'sess-shared', 'turn-2', f'idem-{uuid.uuid4().hex}')
-        statuses = sorted([f1.result().status_code, f2.result().status_code])
-        assert statuses[0] in (200, 409) and statuses[1] == 200
+    # Overlap case: hold one /sync request in flight, then a same-session request on the
+    # peer replica must be rejected as busy; after release a retry must succeed.
+    database_url = os.environ['LANGBOT_PERSISTENCE_CORE_POSTGRES_URL']
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        held = pool.submit(_send_sync, a, 'sess-shared', 'hold-turn-in-flight', f'idem-{uuid.uuid4().hex}')
+        assert asyncio.run(_poll_session_sync_lease(database_url)), 'first sync request did not acquire lease'
+        busy = _send_sync(b, 'sess-shared', '/whoami multireplica', f'idem-{uuid.uuid4().hex}')
+        assert busy.status_code == 409, busy.text
+        assert busy.json()['code'] == 40901
+        held_response = held.result(timeout=15)
+        assert held_response.status_code == 200, held_response.text
+        held_response.json()
+    retry = _send_sync(b, 'sess-shared', '/whoami multireplica', f'idem-{uuid.uuid4().hex}')
+    assert retry.status_code == 200, retry.text
+    retry_body = retry.json()
+    assert retry_body['code'] == 0 and retry_body['data']['message'], retry_body
 
     # Stop Core A -> graceful lease release allows Core B to continue serving the same session immediately
     _stop(a.process)
     assert b.process.is_running()
-    resp_after_failover = _send_sync(b, 'sess-shared', 'turn-3', f'idem-{uuid.uuid4().hex}')
-    assert resp_after_failover.status_code == 200
+    resp_after_failover = _send_sync(b, 'sess-shared', '/whoami multireplica', f'idem-{uuid.uuid4().hex}')
+    assert resp_after_failover.status_code == 200, resp_after_failover.text
     _start(a)
     assert _data(a.client.get('/api/v1/workspaces/current', headers=headers))['workspace']['uuid'] == ws_a['uuid']

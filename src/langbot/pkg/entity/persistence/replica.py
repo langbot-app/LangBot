@@ -43,3 +43,16 @@ class ReplicaIdempotencyKey(Base):
     expires_at = sqlalchemy.Column(sqlalchemy.DateTime, nullable=False)
 
     __table_args__ = (sqlalchemy.Index('ix_replica_idempotency_expires', 'expires_at'),)
+
+
+class ReplicaFencingCounter(Base):
+    """Durable global generation source for monotonically increasing lease fencing tokens.
+
+    Keeping this counter outside the lease rows ensures reacquisition after
+    release, expiry, or expired-row pruning never reuses an older generation.
+    """
+
+    __tablename__ = 'replica_fencing_counters'
+
+    name = sqlalchemy.Column(sqlalchemy.String(64), primary_key=True)
+    value = sqlalchemy.Column(sqlalchemy.BigInteger, nullable=False, server_default='0')

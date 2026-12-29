@@ -30,7 +30,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from ..entity.persistence.replica import ReplicaIdempotencyKey, ReplicaLease
+from ..entity.persistence.replica import ReplicaFencingCounter, ReplicaIdempotencyKey, ReplicaLease
 from .datetime_utils import as_naive_utc
 
 DEFAULT_LEASE_TTL_SECONDS = 30.0
@@ -41,6 +41,7 @@ MIN_RENEW_INTERVAL_SECONDS = 1.0
 MAX_SESSION_WAIT_POLL_SECONDS = 5.0
 DEFAULT_PRUNE_GRACE_SECONDS = 300.0
 _DEFAULT_PRUNE_BATCH = 500
+_FENCING_COUNTER_NAME = 'lease_fencing_token'
 
 LEASE_KIND_SESSION_TURN = 'session_turn'
 LEASE_KIND_SESSION_SYNC = 'session_sync'
@@ -93,6 +94,7 @@ class HeldReplicaLease:
     grant: ReplicaLeaseGrant
     lost: bool = False
     renewed: bool = False
+    owner_task: asyncio.Task[None] | None = None
     _on_lost: collections.abc.Callable[[], None] | None = None
     _renew_task: asyncio.Task[None] | None = None
 
@@ -234,10 +236,21 @@ def _current_held_map() -> dict[tuple[str, str], HeldReplicaLease]:
 
 
 def current_held_lease(resource_kind: str, resource_key: str) -> HeldReplicaLease | None:
-    """Return the live lease for ``(resource_kind, resource_key)`` held by this task, if any."""
+    """Return the live lease for ``(resource_kind, resource_key)`` held by this task, if any.
+
+    Inherited ContextVar values in independent child tasks do not count as
+    same-task reentrancy: only the task that actually acquired the lease may
+    reuse its handle.
+    """
 
     held = _current_held_map().get((resource_kind, resource_key))
     if held is None or held.lost:
+        return None
+    try:
+        current_task = asyncio.current_task()
+    except RuntimeError:
+        current_task = None
+    if held.owner_task is not None and held.owner_task is not current_task:
         return None
     return held
 
@@ -314,11 +327,7 @@ class ReplicaCoordinator:
             if holder_deadline <= monotonic_now or (holder_task is not None and holder_task.done()):
                 self._local_holders.pop(key, None)
                 holder = None
-        if (
-            holder is not None
-            and holder[0] is not current_task
-            and current_held_lease(resource_kind, resource_key) is None
-        ):
+        if holder is not None and holder[0] is not current_task:
             return None
 
         # Reserve locally before awaiting the database so concurrent local tasks
@@ -332,65 +341,77 @@ class ReplicaCoordinator:
         try:
             async with self.session_factory() as session:
                 async with session.begin():
-                    # First try to take over an expired lease or refresh one already owned by this replica.
-                    new_token_expr = sqlalchemy.case(
-                        (ReplicaLease.owner_id == self.owner_id, ReplicaLease.fencing_token),
-                        else_=ReplicaLease.fencing_token + 1,
+                    lease_columns = (
+                        ReplicaLease.resource_kind,
+                        ReplicaLease.resource_key,
+                        ReplicaLease.owner_id,
+                        ReplicaLease.fencing_token,
+                        ReplicaLease.acquired_at,
+                        ReplicaLease.expires_at,
                     )
-                    update_stmt = (
+                    # 1. Refresh an unexpired lease already owned by this replica without
+                    # changing its generation.
+                    refresh_stmt = (
                         sqlalchemy.update(ReplicaLease)
                         .where(
                             ReplicaLease.resource_kind == resource_kind,
                             ReplicaLease.resource_key == resource_key,
-                            sqlalchemy.or_(
-                                ReplicaLease.expires_at <= current_time,
-                                ReplicaLease.owner_id == self.owner_id,
-                            ),
+                            ReplicaLease.owner_id == self.owner_id,
+                            ReplicaLease.expires_at > current_time,
                         )
                         .values(
-                            owner_id=self.owner_id,
-                            fencing_token=new_token_expr,
-                            acquired_at=sqlalchemy.case(
-                                (ReplicaLease.owner_id == self.owner_id, ReplicaLease.acquired_at),
-                                else_=current_time,
-                            ),
                             expires_at=expires_at,
                             metadata_json=metadata_json,
                         )
-                        .returning(
-                            ReplicaLease.resource_kind,
-                            ReplicaLease.resource_key,
-                            ReplicaLease.owner_id,
-                            ReplicaLease.fencing_token,
-                            ReplicaLease.acquired_at,
-                            ReplicaLease.expires_at,
-                        )
+                        .returning(*lease_columns)
                     )
-                    row = (await session.execute(update_stmt)).one_or_none()
+                    row = (await session.execute(refresh_stmt)).one_or_none()
                     if row is None:
-                        insert_values = dict(
-                            resource_kind=resource_kind,
-                            resource_key=resource_key,
-                            owner_id=self.owner_id,
-                            fencing_token=1,
-                            acquired_at=current_time,
-                            expires_at=expires_at,
-                            metadata_json=metadata_json,
+                        active_other = await session.scalar(
+                            sqlalchemy.select(ReplicaLease.resource_key).where(
+                                ReplicaLease.resource_kind == resource_kind,
+                                ReplicaLease.resource_key == resource_key,
+                                ReplicaLease.expires_at > current_time,
+                            )
                         )
-                        stmt = self._build_do_nothing_insert(
-                            session,
-                            ReplicaLease,
-                            insert_values,
-                            ['resource_kind', 'resource_key'],
-                        ).returning(
-                            ReplicaLease.resource_kind,
-                            ReplicaLease.resource_key,
-                            ReplicaLease.owner_id,
-                            ReplicaLease.fencing_token,
-                            ReplicaLease.acquired_at,
-                            ReplicaLease.expires_at,
+                        if active_other is not None:
+                            return None
+                        # 2. Allocate a durable monotonic generation before takeover or insert.
+                        fencing_token = await self._next_fencing_token(session)
+                        takeover_stmt = (
+                            sqlalchemy.update(ReplicaLease)
+                            .where(
+                                ReplicaLease.resource_kind == resource_kind,
+                                ReplicaLease.resource_key == resource_key,
+                                ReplicaLease.expires_at <= current_time,
+                            )
+                            .values(
+                                owner_id=self.owner_id,
+                                fencing_token=fencing_token,
+                                acquired_at=current_time,
+                                expires_at=expires_at,
+                                metadata_json=metadata_json,
+                            )
+                            .returning(*lease_columns)
                         )
-                        row = (await session.execute(stmt)).one_or_none()
+                        row = (await session.execute(takeover_stmt)).one_or_none()
+                        if row is None:
+                            insert_values = dict(
+                                resource_kind=resource_kind,
+                                resource_key=resource_key,
+                                owner_id=self.owner_id,
+                                fencing_token=fencing_token,
+                                acquired_at=current_time,
+                                expires_at=expires_at,
+                                metadata_json=metadata_json,
+                            )
+                            stmt = self._build_do_nothing_insert(
+                                session,
+                                ReplicaLease,
+                                insert_values,
+                                ['resource_kind', 'resource_key'],
+                            ).returning(*lease_columns)
+                            row = (await session.execute(stmt)).one_or_none()
                     if row is not None:
                         acquired_grant = ReplicaLeaseGrant(
                             resource_kind=row.resource_kind,
@@ -415,6 +436,24 @@ class ReplicaCoordinator:
                 )
                 if len(self._local_holders) > 2048:
                     self._prune_local_holders()
+
+    async def _next_fencing_token(self, session: AsyncSession) -> int:
+        """Return the next durable global fencing generation inside ``session``."""
+
+        seed_stmt = self._build_do_nothing_insert(
+            session,
+            ReplicaFencingCounter,
+            {'name': _FENCING_COUNTER_NAME, 'value': 0},
+            ['name'],
+        )
+        await session.execute(seed_stmt)
+        stmt = (
+            sqlalchemy.update(ReplicaFencingCounter)
+            .where(ReplicaFencingCounter.name == _FENCING_COUNTER_NAME)
+            .values(value=ReplicaFencingCounter.value + 1)
+            .returning(ReplicaFencingCounter.value)
+        )
+        return int((await session.execute(stmt)).scalar_one())
 
     def _prune_local_holders(self) -> None:
         monotonic_now = time.monotonic()
@@ -722,7 +761,7 @@ class ReplicaCoordinator:
             if renew_interval is None
             else _validate_positive_float(renew_interval, 'renew_interval')
         )
-        held = HeldReplicaLease(grant=lease, _on_lost=on_lost)
+        held = HeldReplicaLease(grant=lease, owner_task=asyncio.current_task(), _on_lost=on_lost)
 
         async def _renew_loop() -> None:
             while not held.lost:
@@ -838,7 +877,7 @@ class ReplicaCoordinator:
                 acquired_at=as_naive_utc(_utc_now()),
                 expires_at=as_naive_utc(_utc_now() + datetime.timedelta(seconds=self.config.lease_ttl_seconds)),
             )
-            yield HeldReplicaLease(grant=synthetic)
+            yield HeldReplicaLease(grant=synthetic, owner_task=asyncio.current_task())
             return
 
         existing = current_held_lease(resource_kind, resource_key) if reentrant else None

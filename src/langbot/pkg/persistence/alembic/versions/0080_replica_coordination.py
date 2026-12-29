@@ -12,6 +12,7 @@ depends_on = None
 
 LEASES_TABLE = 'replica_leases'
 IDEMPOTENCY_TABLE = 'replica_idempotency_keys'
+FENCING_COUNTER_TABLE = 'replica_fencing_counters'
 
 
 def upgrade() -> None:
@@ -43,11 +44,21 @@ def upgrade() -> None:
         )
         op.create_index('ix_replica_idempotency_expires', IDEMPOTENCY_TABLE, ['expires_at'])
 
+    if FENCING_COUNTER_TABLE not in existing:
+        op.create_table(
+            FENCING_COUNTER_TABLE,
+            sa.Column('name', sa.String(64), primary_key=True),
+            sa.Column('value', sa.BigInteger(), nullable=False, server_default='0'),
+        )
+        op.execute(sa.text(f"INSERT INTO {FENCING_COUNTER_TABLE} (name, value) VALUES ('lease_fencing_token', 0)"))
+
 
 def downgrade() -> None:
     inspector = sa.inspect(op.get_bind())
     existing = set(inspector.get_table_names())
 
+    if FENCING_COUNTER_TABLE in existing:
+        op.drop_table(FENCING_COUNTER_TABLE)
     if IDEMPOTENCY_TABLE in existing:
         op.drop_table(IDEMPOTENCY_TABLE)
     if LEASES_TABLE in existing:
