@@ -12,7 +12,8 @@ from ....schedule.parser import ScheduleSpec, parse_schedule
 from ....schedule.schemas import validate_action_spec
 from ....schedule.spi import ScheduledExecutionContext
 from ....storage.artifact_references import InputHold
-from ....persistence.repositories.schedule import SchedulerRepository, ScheduleChanged
+from ....entity.errors.schedule import ScheduleChanged
+from ....persistence.repositories.schedule import SchedulerRepository
 from ....api.authz import AuthorizationError, Permission, permissions_for_role
 from ....api.context import PrincipalType, RequestContext
 from ....workspace.errors import WorkspaceNotFoundError

@@ -14,6 +14,7 @@ import uuid
 
 import sqlalchemy as sa
 
+from ...entity.errors.schedule import ScheduleChanged
 from ...entity.persistence.schedule import (
     ScheduledTask,
     ScheduledTaskDispatchIndex,
@@ -41,13 +42,6 @@ def _as_dict(value: typing.Any) -> dict[str, typing.Any]:
     if value is None:
         return {}
     raise TypeError('scheduled task values must be a mapping')
-
-
-class ScheduleChanged(ValueError):
-    """An editor or another scheduler operation advanced the task version."""
-
-    code = 'config_conflict'
-    status_code = 409
 
 
 class SchedulerRepository:

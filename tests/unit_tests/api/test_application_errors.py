@@ -13,7 +13,7 @@ from langbot.pkg.agent.runner.errors import (
 from langbot.pkg.api.application.errors import error_from_exception
 from langbot.pkg.api.http.service.bot_errors import BotApplyError
 from langbot.pkg.api.http.service.config_revision import ConfigConflict
-from langbot.pkg.persistence.repositories.schedule import ScheduleChanged
+from langbot.pkg.entity.errors.schedule import ScheduleChanged
 from langbot.pkg.cloud.entitlements import EntitlementUnavailableError
 from langbot.pkg.core.errors import TaskCapacityError
 from langbot.pkg.provider.modelmgr.codex_errors import CodexProviderError

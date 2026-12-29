@@ -6,7 +6,7 @@ import quart
 
 from ...authz import Permission
 from ...context import RequestContext
-from .....persistence.repositories.schedule import ScheduleChanged
+from .....entity.errors.schedule import ScheduleChanged
 from .. import group
 
 
