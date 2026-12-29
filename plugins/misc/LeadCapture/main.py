@@ -104,11 +104,11 @@ def utc_label(timestamp, seconds: bool = True) -> str:
 
 def parse_json_object(text: str) -> dict:
     """Extract the first JSON object from an LLM response (tolerates code fences and prose)."""
-    match = re.search(r"\{.*\}", text or "", re.S)
-    if not match:
+    start = (text or "").find("{")
+    if start < 0:
         return {}
     try:
-        value = json.loads(match.group(0))
+        value, _ = json.JSONDecoder().raw_decode(text, start)
     except ValueError:
         return {}
     return value if isinstance(value, dict) else {}
