@@ -270,6 +270,42 @@ def complete_job(client, job, output, status='completed'):
     ]
 
 
+async def test_rebuilding_a_dependent_step_drops_its_previous_revision_context():
+    c = Client()
+    c.page.plugin.get_config = lambda: {'max_revisions': 2}
+    key = await prepare_team(c)
+    board = await c.call('coordinate', id=key, confirmed=True)
+
+    async def finish(job, output):
+        complete_job(c, job, output)
+        return (await c.call('sync'))['cards'][0]['flow']
+
+    def payload(job):
+        spec = c.host.tasks[job['attempts'][-1]['schedule']]['action_spec']
+        return json.loads(spec['prompt_template'].splitlines()[-1])
+
+    steps = [{'member': 'm1', 'task': 'Get price'}, {'member': 'm2', 'task': 'Report price', 'after': [1]}]
+    flow = await finish(board['cards'][0]['flow']['planner'], {'steps': steps})
+    flow = await finish(flow['steps'][0], 'EUR10')
+    flow = await finish(flow['reviews'][-1], {'decision': 'continue'})
+    flow = await finish(flow['steps'][1], 'Price 10')
+    flow = await finish(flow['reviews'][-1], {'decision': 'revise', 'step': 2, 'summary': 'Use exactly EUR10'})
+    correction = payload(flow['steps'][1])
+    assert (correction['feedback'], correction['prior']) == ('Use exactly EUR10', 'Price 10')
+    flow = await finish(flow['steps'][1], 'Report EUR10')
+
+    flow = await finish(flow['reviews'][-1], {'decision': 'revise', 'step': 1, 'summary': 'Refresh price'})
+    flow = await finish(flow['steps'][0], 'EUR12')
+    flow = await finish(flow['reviews'][-1], {'decision': 'continue'})
+    report = flow['steps'][1]
+    rebuilt = payload(report)
+    assert rebuilt['inputs'] == [{'step': 1, 'output': 'EUR12'}]
+    assert 'feedback' not in rebuilt and 'prior' not in rebuilt
+    assert report['attempts'][1]['output'] == 'Report EUR10'
+    flow = await finish(report, 'Report EUR12')
+    assert [r['output'] for r in payload(flow['reviews'][-1])['results']] == ['EUR12', 'Report EUR12']
+
+
 async def test_parallel_steps_retry_closure_and_escalation():
     c = Client()
     key = await prepare_team(c)

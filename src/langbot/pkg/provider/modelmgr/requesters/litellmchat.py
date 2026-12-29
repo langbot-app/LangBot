@@ -2314,9 +2314,11 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
 
                 results = []
                 for r in response.results:
+                    if r.get('index') is None:
+                        continue
                     results.append(
                         {
-                            'index': r.get('index', 0),
+                            'index': r['index'],
                             'relevance_score': r.get('relevance_score', 0.0),
                         }
                     )
@@ -2400,9 +2402,11 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
         raw_results = data.get('results', []) if isinstance(data, dict) else []
         results = []
         for r in raw_results:
+            if r.get('index') is None:
+                continue
             results.append(
                 {
-                    'index': r.get('index', 0),
+                    'index': r['index'],
                     'relevance_score': r.get('relevance_score', r.get('score', 0.0)) or 0.0,
                 }
             )

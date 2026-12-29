@@ -127,14 +127,21 @@ async def invoke_embedding(context, model, texts: list[str]):
 
 
 async def invoke_rerank(context, model, query: str, documents: list[str], *, top_k=None, extra_args=None) -> list:
+    submitted = documents[:MAX_RERANK_DOCUMENTS]
     scores = await model.provider.invoke_rerank(
         model=model,
         query=query,
-        documents=documents[:MAX_RERANK_DOCUMENTS],
+        documents=submitted,
         extra_args=merge_model_extra_args(model, extra_args or {}),
         execution_context=context,
     )
-    scored = sorted(scores, key=lambda item: item.get('relevance_score', 0), reverse=True)
+    # Stable sorting keeps the first highest-scoring vote for each document.
+    best = {}
+    for item in sorted(scores, key=lambda item: item.get('relevance_score', 0), reverse=True):
+        index = item.get('index')
+        if type(index) is int and 0 <= index < len(submitted):
+            best.setdefault(index, item)
+    scored = list(best.values())
     return scored if top_k is None else scored[: int(top_k)]
 
 
