@@ -201,3 +201,34 @@ def test_fallback_bot_uses_uuid_from_bot_dict():
         assert host.sent[0]["bot_uuid"] == "fallback-bot"
 
     asyncio.run(scenario())
+
+
+def test_keyword_in_cooldown_does_not_hide_another_keyword():
+    """The cooldown is per keyword, so only the keyword that just alerted is muted."""
+
+    async def scenario():
+        _plugin, host, handler = build_graph()
+        config = {**CONFIG, "keywords": "bug,urgent"}
+        with bind_invocation(host, config=config, binding=binding("installation-a")):
+            await handler(group_message("found a bug"))
+            await handler(group_message("urgent: this bug took the server down"))
+            await handler(group_message("urgent: the bug is still there"))
+
+        # The third message only repeats keywords that are both in cooldown.
+        assert len(host.sent) == 2
+        assert "关键词: bug\n" in _texts(host.sent)[0]
+        assert "关键词: urgent\n" in _texts(host.sent)[1]
+
+    asyncio.run(scenario())
+
+
+def test_message_with_several_keywords_sends_one_alert():
+    async def scenario():
+        _plugin, host, handler = build_graph()
+        config = {**CONFIG, "keywords": "bug,urgent"}
+        with bind_invocation(host, config=config, binding=binding("installation-a")):
+            await handler(group_message("urgent: found a bug"))
+
+        assert len(host.sent) == 1
+
+    asyncio.run(scenario())
