@@ -295,7 +295,7 @@
   },
   {
     "id": "langbot-team/URLSummary",
-    "version": "0.1.11",
+    "version": "0.1.12",
     "category": "misc",
     "path": "misc/URLSummary",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/misc/URLSummary"
