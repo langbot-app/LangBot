@@ -7,6 +7,7 @@ import base64
 from langbot_plugin.box.client import WORKSPACE_FILE_LIMIT, WorkspaceOperation
 from langbot_plugin.box.errors import BoxValidationError
 
+from ..entity.box_session_id import matches_logical_id
 from .checkpoints import WorkspaceCheckpoints
 
 
@@ -17,6 +18,16 @@ class AssistantWorkspace:
         self.spec = spec
         self.action = box.action_context(execution)
         self.store = WorkspaceCheckpoints(box.ap)
+        self.native_actions = storage.native_actions
+        if self.native_actions:
+            if box.managed_admission_required or spec.managed_assistant or not storage.compatible_client(box.client):
+                raise BoxValidationError('Native workspace storage is unavailable on this Runtime')
+            if spec.durable_workspace != 'assistant' or not matches_logical_id(spec.session_id, 'assistant'):
+                raise BoxValidationError('Native operations require the durable assistant workspace')
+            # Storage identity outlives the compute limits/backend suffix.
+            self.spec = spec.model_copy(update={'session_id': 'assistant'})
+            self._native = box.client.workspace_operation
+            return
         if not storage.supports_checkpoints(spec.backend):
             raise BoxValidationError('The selected workspace storage does not support checkpoints')
         if storage.managed_pool and (not spec.managed_assistant or spec.credential_source != 'platform'):
@@ -29,6 +40,15 @@ class AssistantWorkspace:
         return await self._checkpoint(spec, self.action, **params)
 
     async def _run(self, request: WorkspaceOperation) -> dict:
+        if self.native_actions:
+            if request.action not in self.native_actions:
+                raise BoxValidationError('Unsupported native workspace action')
+            result = await self._native(self.spec, self.action, request)
+            if request.action == 'list':
+                result['actions'] = sorted(set(result['actions']).intersection(self.native_actions))
+            return result
+        if request.action == 'merge':
+            raise BoxValidationError('This workspace does not support branch merges')
         return await self.store.history.run(self.execution, self.spec, self._transfer, request)
 
     async def operate(self, request: WorkspaceOperation) -> dict:
@@ -75,6 +95,9 @@ class AssistantWorkspace:
         )
 
     async def checkpoint(self, *, restore=False, only_if_dirty=False, pending_generation=None):
+        if self.native_actions:
+            # Native history is local. Listing a new Store cannot restore a previous owner.
+            raise BoxValidationError('This workspace does not support portable checkpoints. Use its version history')
         if restore:
             return await self.store.restore(self.execution, self.spec, self._transfer)
         writer, info = await self._transfer(self.spec, identity=True)

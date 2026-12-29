@@ -22,11 +22,13 @@ from .errors import (
 from .models import BoxSpec
 from .tenancy import box_namespace, namespace_session_id
 from .workspace_binding import SessionWorkspace
+from .workspace_operations import WorkspaceOperation
 from .workspace_storage import (
     DurableWorkspace,
     LocalWorkspace,
     MountedWorkspace,
     durable_owner,
+    require_unambiguous_owner,
 )
 
 if TYPE_CHECKING:
@@ -52,11 +54,13 @@ class DurableWorkspaceManager:
         return durable_owner(context, name)
 
     def _local_candidate(self, context: ActionContext, name: str) -> Path:
-        return (
+        path = (
             Path(self._runtime._runtime_workspace_root())
             / ".langbot-durable-workspaces"
             / self._durable_owner(context, name)
         )
+        require_unambiguous_owner(path, self._runtime._storage)
+        return path
 
     def _durable_volume(self, context: ActionContext, name: str) -> DurableWorkspace:
         return self._runtime._storage.for_owner(
@@ -139,7 +143,7 @@ class DurableWorkspaceManager:
         return lock
 
     @contextlib.asynccontextmanager
-    async def _checkpoint_owner(self, spec, context):
+    async def _workspace_owner(self, spec, context, *, native=False):
         """Hold the same writer lock as acquisition. Never resolve a host path from a request."""
         rt = self._runtime
         if rt.admission_required:
@@ -163,7 +167,9 @@ class DurableWorkspaceManager:
         backend = await rt._get_backend(
             spec.backend, spec.e2b_config, credential_source=spec.credential_source
         )
-        if not backend.supports_workspace_checkpoints:
+        if native:
+            rt._storage.require_backend(backend.name)
+        elif not backend.supports_workspace_checkpoints:
             raise BoxValidationError(
                 "Checkpoint requires a Docker or nsjail durable workspace"
             )
@@ -178,6 +184,37 @@ class DurableWorkspaceManager:
             for sessions in (self._runtime._sessions, self._runtime._closing_sessions)
             for s in sessions.values()
         )
+
+    async def workspace_operation(
+        self,
+        spec: BoxSpec,
+        action_context: ActionContext,
+        operation: WorkspaceOperation | dict,
+    ) -> dict:
+        """Use the same owner fence as checkpoints, without creating a session."""
+        rt = self._runtime
+        request = WorkspaceOperation.model_validate(operation)
+        if (
+            rt.admission_required
+            or not rt._can_cleanup_orphans
+            or rt._box_config.get("assistant_workspace_checkpoints") is not True
+            or spec.durable_workspace != "assistant"
+            or spec.session_id != "assistant"
+            or request.action not in rt._storage.version_actions
+        ):
+            raise BoxValidationError("Native workspace operation unavailable")
+        context = ActionContext.model_validate(action_context).without_installation()
+        async with self._workspace_owner(spec, context, native=True) as (_, active):
+            if active:
+                raise BoxSessionConflictError("Wait for the workspace to sleep")
+            volume = self._durable_volume(context, spec.durable_workspace)
+            return await rt._artifact_work(
+                lambda: volume.operate(
+                    request.model_dump(exclude_none=True),
+                    quota_mb=spec.workspace_quota_mb,
+                    max_entries=rt.max_workspace_entries,
+                )
+            )
 
     async def workspace_checkpoint(
         self,
@@ -215,7 +252,7 @@ class DurableWorkspaceManager:
             raise BoxValidationError(
                 "Managed workspaces do not support atomic checkout"
             )
-        async with self._checkpoint_owner(spec, context) as (spec, active):
+        async with self._workspace_owner(spec, context) as (spec, active):
             if active and not (identity or abort):
                 raise BoxValidationError(
                     "Wait for the durable workspace to sleep before checkpoint or restore"
@@ -409,18 +446,24 @@ class DurableWorkspaceManager:
         backend: BaseSandboxBackend,
         owner_key: tuple,
     ) -> None:
+        assert spec.durable_workspace  # Checked before acquiring the owner lock.
         self._runtime._storage.require_backend(backend.name)
+        store = None
         if issubclass(self._runtime._storage, MountedWorkspace):
             volume = self._durable_volume(context, spec.durable_workspace)
             if not await self._runtime._artifact_work(volume.needs_reset):
                 await self._discard_timeout_retirements(spec.session_id, owner_key)
                 return
+            if volume.owns_reset:
+                store = volume
         remote_volume = None
         if isinstance(backend, VolumeSandboxBackend):
             remote_volume = self._durable_volume(context, spec.durable_workspace)
             backend.require_volume(remote_volume)
         provider_delete = backend.supports_durable_workspace_deletion
-        delete_after_stop = remote_volume is not None or provider_delete
+        delete_after_stop = (
+            remote_volume is not None or provider_delete or store is not None
+        )
         async with self._runtime._lock:
             matching = {
                 session_id: session
@@ -452,6 +495,9 @@ class DurableWorkspaceManager:
                 with contextlib.suppress(BoxSessionNotFoundError):
                     await self._runtime.delete_session(session_id)
         await self._discard_timeout_retirements(spec.session_id, owner_key)
+        if store is not None:
+            await self._runtime._artifact_work(store.reset)
+            return
         if remote_volume is not None:
             await backend.delete_volume(remote_volume, self._runtime._artifact_work)
             return

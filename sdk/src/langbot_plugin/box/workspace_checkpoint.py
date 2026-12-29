@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import hashlib
 import io
 import json
@@ -16,7 +17,7 @@ import tempfile
 import uuid
 import zipfile
 
-from .file_io import read_workspace_file
+from .file_io import _parent_directory, read_workspace_file
 
 MAX_CHECKPOINT_BYTES = 64 * 1024 * 1024
 MAX_ENTRIES = 16384
@@ -172,6 +173,28 @@ def _identity(info):
     ]
 
 
+def stream_stopped_file(
+    root: Path, relative: str, size: int, write: Callable[[bytes], object]
+) -> None:
+    """Read a private, stopped tree in bounded chunks without crossing links."""
+    with _parent_directory(str(root), relative, create=False) as (parent, name):
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        with os.fdopen(os.open(name, flags, dir_fd=parent), "rb") as file:
+            info = os.fstat(file.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise ValueError("Expected a regular workspace file with one link")
+            if info.st_size != size:
+                raise ValueError("Workspace file size changed")
+            while size:
+                chunk = file.read(min(size, 1024**2))
+                if not chunk:
+                    raise ValueError("Workspace file size changed")
+                write(chunk)
+                size -= len(chunk)
+            if file.read(1):
+                raise ValueError("Workspace file size changed")
+
+
 def _scan(root: Path, known, limit, max_entries, quota):
     if not root.is_dir() or root.is_symlink():
         raise ValueError("Durable workspace is absent")
@@ -201,6 +224,14 @@ def _scan(root: Path, known, limit, max_entries, quota):
                 total += info.st_size
                 if total > quota:
                     raise ValueError("Workspace checkpoint exceeds the workspace quota")
+                if limit is None:
+                    hasher = hashlib.sha256()
+                    stream_stopped_file(root, relative, info.st_size, hasher.update)
+                    entry.update(
+                        kind="file", size=info.st_size, sha256=hasher.hexdigest()
+                    )
+                    entries.append(entry)
+                    continue
                 data = read_workspace_file(str(root), relative, limit)
                 digest = hashlib.sha256(data).hexdigest()
                 entry.update(kind="file", size=len(data), sha256=digest)
@@ -216,6 +247,13 @@ def _scan(root: Path, known, limit, max_entries, quota):
                 raise ValueError("Workspace contains a special file")
             entries.append(entry)
     return entries, blobs, identities
+
+
+def directory_manifest(root: Path, quota: int, max_entries: int) -> list[dict]:
+    """A local copy is bounded by quota, independent of the RPC page size."""
+    entries, _, _ = _scan(root, None, None, max_entries, quota)
+    validate(entries, quota=quota, max_entries=max_entries)
+    return entries
 
 
 def capture_page(root, known, limit, quota, max_entries, frozen=None):
