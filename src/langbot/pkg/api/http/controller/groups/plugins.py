@@ -22,7 +22,7 @@ from ...context import ExecutionContext, RequestContext
 from .....operation_trace import service as settings_service
 from .. import group
 from .....workspace.errors import WorkspaceNotFoundError
-from .....plugin.errors import PluginTombstonedError
+from .....plugin.errors import PluginConfigConflict, PluginTombstonedError
 from langbot_plugin.entities.io.errors import ActionCallError
 from .....plugin.github import validate_github_plugin_install_info
 from .....plugin.compatibility import compatibility
@@ -156,17 +156,32 @@ class PluginsRouterGroup(group.RouterGroup):
         request_context: RequestContext,
         author: str,
         plugin_name: str,
-        plugin: dict,
     ):
         result = await self.ap.persistence_mgr.execute_async(
-            sqlalchemy.select(persistence_plugin.PluginSetting.config)
+            sqlalchemy.select(
+                persistence_plugin.PluginSetting.config,
+                persistence_plugin.PluginSetting.install_info,
+                persistence_plugin.PluginSetting.installation_uuid,
+                persistence_plugin.PluginSetting.runtime_revision,
+            )
             .where(persistence_plugin.PluginSetting.workspace_uuid == request_context.workspace_uuid)
             .where(persistence_plugin.PluginSetting.plugin_author == author)
             .where(persistence_plugin.PluginSetting.plugin_name == plugin_name)
         )
-        persisted_config = result.scalar_one_or_none()
-        config = persisted_config if persisted_config is not None else plugin['plugin_config']
-        return coerce_plugin_config(config, plugin.get('manifest'))
+        row = result.first()
+        # The worker may still be bound to the previous revision. Read the
+        # installed schema, values and revision from the same workspace snapshot.
+        manifest = (row.install_info or {}).get('_manifest') if row else None
+        config = row.config if row else None
+        if not manifest or config is None:
+            plugin = await self.ap.plugin_connector.get_plugin_info(author, plugin_name)
+            if plugin is None:
+                return None
+            manifest = plugin.get('manifest')
+            if config is None:
+                config = plugin['plugin_config']
+        revision = persistence_plugin.config_revision(row.installation_uuid, row.runtime_revision) if row else None
+        return coerce_plugin_config(config, manifest), revision, manifest
 
     async def _github_query(self, operation, request_context):
         try:
@@ -666,17 +681,11 @@ class PluginsRouterGroup(group.RouterGroup):
         )
         async def _(author: str, plugin_name: str, request_context: RequestContext) -> quart.Response:
             await self._require_authenticated_plugin_runtime_context(request_context)
-            plugin = await self.ap.plugin_connector.get_plugin_info(author, plugin_name)
-            if plugin is None:
+            snapshot = await self._get_stored_plugin_config(request_context, author, plugin_name)
+            if snapshot is None:
                 return self.http_status(404, -1, 'plugin not found')
-
-            config = await self._get_stored_plugin_config(
-                request_context,
-                author,
-                plugin_name,
-                plugin,
-            )
-            return self.success(data={'config': redact_plugin_secrets(config)})
+            config, revision, _ = snapshot
+            return self.success(data={'config': redact_plugin_secrets(config), 'revision': revision})
 
         @self.route(
             '/<author>/<plugin_name>/config',
@@ -686,15 +695,14 @@ class PluginsRouterGroup(group.RouterGroup):
         )
         async def _(author: str, plugin_name: str, request_context: RequestContext) -> quart.Response:
             await self._require_authenticated_plugin_runtime_context(request_context)
-            plugin = await self.ap.plugin_connector.get_plugin_info(author, plugin_name)
-            if plugin is None:
+            snapshot = await self._get_stored_plugin_config(request_context, author, plugin_name)
+            if snapshot is None:
                 return self.http_status(404, -1, 'plugin not found')
-            current_config = await self._get_stored_plugin_config(
-                request_context,
-                author,
-                plugin_name,
-                plugin,
-            )
+            current_config, revision, manifest = snapshot
+            # Keep edit metadata outside the arbitrary, plugin-defined config keys.
+            expected = quart.request.headers.get('X-LangBot-Config-Revision')
+            if expected is not None and expected != revision:
+                return self.http_status(409, 'plugin_config_conflict', 'Plugin configuration changed')
             try:
                 incoming_config = await quart.request.json
             except Exception:
@@ -706,9 +714,14 @@ class PluginsRouterGroup(group.RouterGroup):
                 )
             except ValueError as exc:
                 return self.http_status(400, -1, str(exc))
-            config = coerce_plugin_config(config, plugin.get('manifest'))
+            config = coerce_plugin_config(config, manifest)
             await self._require_authenticated_plugin_runtime_context(request_context)
-            await self.ap.plugin_connector.set_plugin_config(author, plugin_name, config)
+            try:
+                receipt = await self.ap.plugin_connector.set_plugin_config(
+                    author, plugin_name, config, expected_revision=revision
+                )
+            except PluginConfigConflict:
+                return self.http_status(409, 'plugin_config_conflict', 'Plugin configuration changed')
 
             # Record which plugin was reconfigured and which keys actually moved.
             # The diff is computed over the *requested* payload (secrets restored
@@ -723,7 +736,7 @@ class PluginsRouterGroup(group.RouterGroup):
             quart.g.operation_log_changes = config_changes
             if rule is not None and config_changes:
                 quart.g.operation_log_summary = settings_service.build_summary(rule, config_changes)
-            return self.success(data={})
+            return self.success(data=receipt if expected is not None else {})
 
         @self.route(
             '/<author>/<plugin_name>/readme',

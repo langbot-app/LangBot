@@ -1,4 +1,8 @@
 {
+  "editors": [
+    "a stale developer draft cannot overwrite the owner and survives the conflict",
+    "concurrent plugin saves have one winner and preserve its value after restart"
+  ],
   "workspace": [
     "a revoked invitation stays closed after restart and an unrelated invitation remains open",
     "register a viewer from a one-time invitation and refresh both member lists",

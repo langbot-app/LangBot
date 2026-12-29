@@ -864,6 +864,7 @@ export interface ApiRespPlugin {
 
 export interface ApiRespPluginConfig {
   config: object;
+  revision?: string;
 }
 
 export interface PluginReorderElement {

@@ -137,6 +137,12 @@ class Parcel(Webhook):
 
 
 @contextmanager
+def prepare_editors(client, token, pipeline_id, tmp_path, mock_llm):
+    install_plugin(client, token, _delivery_package(tmp_path), 'plugin:e2e/DeliveryDesk')
+    yield {}
+
+
+@contextmanager
 def prepare(client, token, pipeline_id, tmp_path, mock_llm):
     install_plugin(client, token, _delivery_package(tmp_path), 'plugin:e2e/DeliveryDesk')
     # SDK component discovery resolves manifest entries relative to the plugin.

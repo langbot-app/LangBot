@@ -6,6 +6,11 @@ import sqlalchemy
 from .base import Base
 
 
+def config_revision(installation_uuid: str, runtime_revision: int) -> str:
+    """A new installation must not inherit the previous installation's edit version."""
+    return f'{installation_uuid}:{runtime_revision}'
+
+
 # The package and its configuration remain available for rollback and
 # per-workspace vision defaults. It is no longer a runnable installation.
 GENERAL_PARSERS = ('langbot-team', 'GeneralParsers')

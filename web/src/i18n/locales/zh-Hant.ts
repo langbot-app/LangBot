@@ -3489,6 +3489,9 @@ const zhHant = {
       '確定將插件（{{author}}/{{name}}）從 v{{from}} 更新到 v{{to}} 嗎？',
     saveConfigSuccessNormal: '儲存配置成功',
     saveConfigError: '儲存配置失敗：',
+    configConflict:
+      '設定已更新。目前的草稿仍保留，請先複製需要保留的內容再重新載入。',
+    reloadConfig: '捨棄草稿並重新載入',
     config: '配置',
     readme: '文件',
     viewSource: '查看來源',

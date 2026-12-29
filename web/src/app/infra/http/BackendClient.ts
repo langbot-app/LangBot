@@ -1705,8 +1705,11 @@ export class BackendClient extends BaseHttpClient {
     author: string,
     name: string,
     config: object,
-  ): Promise<object> {
-    return this.put(`/api/v1/plugins/${author}/${name}/config`, config);
+    revision?: string,
+  ): Promise<{ revision?: string }> {
+    return this.put(`/api/v1/plugins/${author}/${name}/config`, config, {
+      headers: revision ? { 'X-LangBot-Config-Revision': revision } : {},
+    });
   }
 
   public uploadPluginConfigFile(file: File): Promise<{ file_key: string }> {

@@ -692,6 +692,13 @@ def suggest(paths):
     )
     peer = 'tests/daily/peer_core.py'
     daily_browser = {
+        'editors': (
+            'web/src/app/home/plugins/components/plugin-installed/plugin-form/',
+            'web/src/app/infra/http/BackendClient.ts',
+            'src/langbot/pkg/plugin/connector.py',
+            groups + 'plugins.py',
+            'tests/daily/browser_pluginpages.py',
+        ),
         'accounts': (account_panel, login, groups + 'user.py'),
         'authenticator': (
             account_panel,
