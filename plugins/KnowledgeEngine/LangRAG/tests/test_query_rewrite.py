@@ -110,6 +110,58 @@ class QueryRewriteTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(search["query_text"], query + (" 退款" if mode == "hybrid" else ""))
                 self.assertEqual(plugin.invoke_llm.await_count, int(mode == "hybrid"))
 
+    async def rewritten_hits(self, strategy, replies, *, mode="vector", rewrite="variant"):
+        engine = LangRAG()
+        engine.plugin = await attach_installation_state(RewritePlugin(rewrite))
+        engine.plugin.vector_search = AsyncMock(side_effect=replies)
+        response = await engine.retrieve(RetrievalContext(
+            query="original",
+            knowledge_base_id="kb1",
+            creation_settings={"embedding_model_uuid": "emb1", "index_type": "chunk"},
+            retrieval_settings={
+                "search_type": mode,
+                "query_rewrite": strategy,
+                "rewrite_llm_model_uuid": "llm1",
+                "top_k": 2,
+            },
+        ))
+        return response.results
+
+    async def test_vector_rewrites_keep_best_hit_before_top_k(self):
+        for strategy in ("multi_query", "step_back"):
+            for field in ("distance", "score"):
+                with self.subTest(strategy=strategy, field=field):
+                    hits = await self.rewritten_hits(strategy, [
+                        [{"id": "A", field: 0.2}, {"id": "B", field: 0.8}],
+                        [{"id": "B", field: 0.01, "metadata": {"text": "winner"}}, {"id": "C", field: 0.3}],
+                    ])
+                    self.assertEqual([(hit.id, hit.distance) for hit in hits], [("B", 0.01), ("A", 0.2)])
+                    self.assertEqual(hits[0].metadata["text"], "winner")
+
+    async def test_multi_query_vector_ranking_is_independent_of_variant_order(self):
+        rows = {
+            "original": [{"id": "A", "distance": 0.2}],
+            "weak": [{"id": "C", "distance": 0.3}, {"id": "B", "distance": 0.8}],
+            "strong": [{"id": "B", "distance": 0.01}],
+        }
+        for rewrite in ("weak\nstrong", "strong\nweak"):
+            with self.subTest(rewrite=rewrite):
+                hits = await self.rewritten_hits(
+                    "multi_query", lambda **kw: rows[kw["query_text"]], rewrite=rewrite
+                )
+                self.assertEqual([(hit.id, hit.distance) for hit in hits], [("B", 0.01), ("A", 0.2)])
+
+    async def test_step_back_keeps_first_hit_on_ties_and_in_mixed_search(self):
+        original = [{"id": "B", "distance": 0.2, "metadata": {"text": "first"}}, {"id": "A", "distance": 0.2}]
+        for mode, replies in [
+            ("vector", [original, [{"id": "B", "distance": 0.2}]]),
+            ("auto", [original, RuntimeError("hybrid unavailable"), [{"id": "B", "distance": 0.01}]]),
+        ]:
+            with self.subTest(mode=mode):
+                hits = await self.rewritten_hits("step_back", replies, mode=mode)
+                self.assertEqual([(hit.id, hit.distance) for hit in hits], [("B", 0.2), ("A", 0.2)])
+                self.assertEqual(hits[0].metadata["text"], "first")
+
     async def test_multi_query_full_text_uses_rewritten_query_text_without_embedding(self):
         plugin = RewritePlugin("variant one\nvariant two\nvariant three")
         stages = {}
