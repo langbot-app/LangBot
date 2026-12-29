@@ -219,6 +219,20 @@ LANGBOT_BOX_JUICEFS_BIN=/usr/local/bin/juicefs
 
 托管工作区保存失败时，`checkpoint_status` 为 `unsaved`。若原文件租约已丢失，状态变为 `recovery_required`，自动打开暂停。管理员可显式恢复最后成功保存的版本，或在确认可以放弃文件后重置。
 
+### 直接读写项目文件
+
+登录后，拥有 `workspace.update` 权限的账号可以向 `POST /api/v1/assistant/sandbox/versions` 发送 `{"action":"list"}`。按返回的 `actions` 选择操作。每次修改都携带刚读到的 `expected_revision`。回执不明时先刷新并核对内容。现有沙箱内的工具继续操作运行中的目录。
+
+- `diff` 用 `version` 与当前分支头比较。翻页时用 `next_offset` 作为 `offset`，用第一页的 `revision` 作为 `expected_revision`。若版本已变，请从第一页重新查询。`search` 接受 `version`、相对 `path` 和 `text`，返回 UTF-8 文件中最先命中的 100 个行号。
+- `write` 接受相对 `path` 和 `content_base64`。`edit` 接受 `path`、唯一匹配的 `text` 和 `replacement`。父目录必须存在。不能改写运行时的输入输出目录。操作不会启动计算实例。
+- 本地快照允许修改已休眠、完整加载、支持原子切换的工作区，单文件最多 1 MiB，仍受 RPC 页和工作区配额限制。若 `checkout` 显示待确认写入，先核对路径和摘要，只能用相同内容完成原写入。托管文件池不支持原地修改。
+
+路径中每段名称最多 255 个 UTF-8 字节。版本管理需配套的 Core、SDK 和 Runtime。旧 SDK 仍可启动 Core，使用版本管理前须升级。
+
+在 Linux 上启用本地助手检查点后，Docker 助手使用非 root Runtime 的 UID 和 GID。Rootless Docker 和启用用户命名空间映射的 Docker 保留原身份。
+
+重新打开旧项目时，Runtime 可以原地接管 root 持有的目录和单链接普通文件。临时离线容器按镜像 ID 启动，请提前在本机准备好配置的镜像，镜像需包含 Python 3 且未声明数据卷。迁移保留文件权限，跳过符号链接、硬链接和其他用户的文件。保存前请移除多余的硬链接。若仍有归属或权限问题，请核对检查点并在空白 Runtime 上恢复。
+
 ## 工作区沙箱配置
 
 在**设置 → 模型与服务 → 执行环境**中选择 Docker、E2B、OpenSandbox 或 nsjail，确认后保存。配置只应用于新任务；已运行的任务和 stdio MCP 连接保留原来的后端、E2B 凭据、模板和资源限制。新能力需要配套版本的 Core、SDK 和 Box Runtime；旧 SDK 可继续启动，但不能使用此配置入口。

@@ -1435,6 +1435,8 @@ const viVN = {
     },
   },
   common: {
+    settingsChanged:
+      'Cài đặt đã thay đổi ở nơi khác. Thay đổi của bạn chưa được lưu. Hãy xem lại cài đặt mới nhất trước khi thử lại.',
     advancedSettings: 'Cài đặt nâng cao',
     refresh: 'Làm mới',
     clickToCopy: 'Nhấp để sao chép',
@@ -3710,6 +3712,9 @@ const viVN = {
       'Cập nhật plugin {{author}}/{{name}} từ v{{from}} lên v{{to}}?',
     saveConfigSuccessNormal: 'Lưu cấu hình thành công',
     saveConfigError: 'Lưu cấu hình thất bại: ',
+    configConflict:
+      'Cấu hình đã thay đổi. Bản nháp vẫn còn. Hãy sao chép nội dung cần giữ trước khi tải lại.',
+    reloadConfig: 'Bỏ bản nháp và tải lại',
     config: 'Cấu hình',
     readme: 'Tài liệu',
     viewSource: 'Xem mã nguồn',

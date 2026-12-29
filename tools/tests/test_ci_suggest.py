@@ -129,6 +129,81 @@ class SuggestTests(unittest.TestCase):
                 self.assertIn('frontend', data['lanes'])
                 self.assertTrue(any('plugin-page-auth.spec.ts' in item['command'] for item in data['commands']))
 
+    def test_daily_browser_groups_follow_the_changed_surface(self):
+        for path, expected in (
+            ('web/src/app/home/components/assistant/WorkspaceAssistant.tsx', {'assistant'}),
+            ('src/langbot/pkg/api/http/service/assistant_records.py', {'assistant'}),
+            ('web/src/app/home/add-extension/page.tsx', {'extensions', 'pluginpages', 'catalog'}),
+            ('web/src/app/home/agents/AgentDetailContent.tsx', {'extensions'}),
+            ('web/src/app/home/components/space-share/ShareSkillDialog.tsx', {'extensions', 'connected'}),
+            (
+                'web/src/app/home/pipelines/components/pipeline-form/PipelineFormComponent.tsx',
+                {'console', 'sequences', 'editors'},
+            ),
+            ('web/src/app/home/plugins/PluginDetailContent.tsx', {'pluginpages'}),
+            ('src/langbot/pkg/api/http/controller/groups/plugins.py', {'pluginpages', 'restore', 'editors', 'catalog'}),
+            (
+                'web/src/app/home/plugins/components/plugin-installed/plugin-form/PluginForm.tsx',
+                {'pluginpages', 'editors'},
+            ),
+            ('tests/daily/browser_migration.py', {'migration', 'dismissal'}),
+            ('web/tests/daily/knowledge-migration.ts', {'migration', 'dismissal'}),
+            ('web/src/app/home/knowledge/page.tsx', {'migration', 'dismissal'}),
+            ('web/src/app/home/components/space-share/PromptLibraryToolbar.tsx', {'sharing'}),
+            ('web/src/app/home/components/space-share/ShareToSpaceDialog.tsx', {'extensions', 'sharing', 'connected'}),
+            ('web/src/app/home/workflows/market/ShareWorkflowDialog.tsx', {'sharing', 'connected'}),
+            ('src/langbot/pkg/plugin/tombstone.py', {'restore'}),
+            ('tests/daily/browser_pluginpages.py', {'pluginpages', 'restore', 'editors'}),
+            ('web/src/app/home/components/alerts/AlertsPanel.tsx', {'workspace'}),
+            ('web/src/app/home/components/settings-dialog/SettingsDialog.tsx', {'workspace'}),
+            ('src/langbot/pkg/api/http/controller/groups/alerts.py', {'workspace'}),
+            ('src/langbot/pkg/api/http/service/session_push.py', {'bot'}),
+            ('tests/daily/browser_bot.py', {'bot'}),
+            ('web/tests/daily/http-bot.ts', {'survey', 'bot', 'editors'}),
+            ('web/src/app/home/bots/components/bot-form/BotForm.tsx', {'bot', 'editors'}),
+            ('web/src/app/home/components/entity-basic-info/EntityBasicInfoDialog.tsx', {'editors'}),
+            (
+                'web/src/app/home/pipelines/components/pipeline-extensions/PipelineExtension.tsx',
+                {'editors', 'sequences'},
+            ),
+            ('src/langbot/pkg/api/http/service/config_revision.py', {'editors'}),
+            ('web/src/app/home/components/models-dialog/component/provider-form/ProviderForm.tsx', {'editors'}),
+            ('web/src/app/home/knowledge/components/kb-form/KBForm.tsx', {'editors'}),
+            ('web/src/app/home/workflows/WorkflowDetailContent.tsx', {'editors'}),
+            ('web/src/app/home/schedules/ScheduleEditor.tsx', {'editors'}),
+            ('web/src/app/home/components/home-sidebar/FeedbackPopover.tsx', {'survey', 'console'}),
+            ('web/src/app/home/components/survey/SurveyWidget.tsx', {'survey'}),
+            ('plugins/misc/FAQManager/main.py', {'pluginpages', 'restore'}),
+            ('web/tests/daily/workspace.spec.ts', {'workspace'}),
+            ('web/src/app/wizard/page.tsx', {'console', 'discovery'}),
+            ('web/src/app/home/components/account-settings-dialog/TotpEnrollDialog.tsx', {'authenticator'}),
+            (
+                'web/src/app/home/components/account-settings-dialog/AccountSettingsPanel.tsx',
+                {'accounts', 'authenticator', 'connected'},
+            ),
+            ('web/src/app/home/components/assistant/AssistantSandbox.tsx', {'assistant', 'sandbox'}),
+            ('web/src/app/register/page.tsx', {'console', 'registration'}),
+            ('web/src/app/home/bots/components/bot-form/PlatformCommandRegistration.tsx', {'bot', 'commands'}),
+            ('web/src/app/home/pipelines/PipelineMigration.tsx', {'sequences', 'chatmigration'}),
+            ('tests/daily/browser_platform.py', {'platform', 'chatmigration'}),
+            ('tests/daily/peer_core.py', {'devices', 'catalog', 'connected', 'commands'}),
+            ('tests/daily/browser_connected.py', {'connected', 'spaceinit'}),
+            ('web/tests/daily/space-login.ts', {'connected', 'spaceinit'}),
+            ('tests/daily/device_peer.py', {'devices'}),
+            ('web/src/app/home/bots/page.tsx', {'bot'}),
+            ('web/src/app/home/pipelines/components/debug-dialog/DebugDialog.tsx', {'media', 'sequences'}),
+        ):
+            with self.subTest(path=path):
+                args = [
+                    shlex.split(item['command'])[-1]
+                    for item in suggest([path])['commands']
+                    if 'Daily journey' in item['reason']
+                ]
+                self.assertEqual(
+                    {arg for arg in args if 'test_browser_roundtrip[' in arg},
+                    {f'tests/daily/test_browser_journeys.py::test_browser_roundtrip[{name}]' for name in expected},
+                )
+
     def test_retry_policy_suggests_wire_attempts_before_service_suites(self):
         target = 'tests/unit_tests/provider/test_mock_llm_fault_amplification.py'
         for source in ('request_policy.py', 'requester.py', 'requesters/litellmchat.py'):

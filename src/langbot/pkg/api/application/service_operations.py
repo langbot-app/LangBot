@@ -28,6 +28,8 @@ def _pipeline_result(arguments, result):
     from ...message_policy.schema import ignored_config_keys
 
     ignored = ignored_config_keys(arguments['pipeline_data'].get('config'))
+    if 'pipeline_uuid' in arguments and arguments.get('expected_revision') is not None:
+        return {'revision': result, **({'ignored_keys': ignored} if ignored else {})}
     if not ignored:
         return result
     return {'ignored_keys': ignored} if 'pipeline_uuid' in arguments else {'uuid': result, 'ignored_keys': ignored}
@@ -1244,6 +1246,11 @@ _LIST_OPS_BY_ENTITY = {
 
 
 def _field_description(name: str, operation_id: str) -> str | None:
+    if name == 'expected_revision':
+        field = {'schedule.update': 'schedule_version', 'pipeline.extensions.update': 'revision'}.get(
+            operation_id, 'config_revision'
+        )
+        return f'Pass the {field} from the original read as a string to reject stale edits.'
     if name == 'convert_to_markdown':
         return 'Create editable Markdown for Word and PDF uploads in editable LangRAG bases. False keeps the original and indexes it without creating a revision.'
     if name == 'run_uuid' and operation_id == 'schedule.run_cancel':
@@ -1500,6 +1507,12 @@ class WorkflowVersionInput(WorkflowInput):
     version: int = Field(ge=1, description='Version number; get it from workflow.version.list')
 
 
+class WorkflowRestoreInput(WorkflowVersionInput):
+    expected_revision: str | None = Field(
+        default=None, description='Current config_revision from workflow.get when the restore was requested'
+    )
+
+
 async def _workflow_versions(ap, context, payload):
     if await ap.workflow_service.get_workflow(context, payload.workflow_uuid) is None:
         raise WorkspaceNotFoundError('Workflow not found')
@@ -1519,7 +1532,8 @@ async def _workflow_version_get(ap, context, payload):
 async def _workflow_version_restore(ap, context, payload):
     if await ap.workflow_service.get_version(context, payload.workflow_uuid, payload.version) is None:
         raise WorkspaceNotFoundError('Version not found')
-    await ap.workflow_service.restore_version(context, payload.workflow_uuid, payload.version)
+    options = {'expected_revision': payload.expected_revision} if payload.expected_revision is not None else {}
+    await ap.workflow_service.restore_version(context, payload.workflow_uuid, payload.version, **options)
     return _workflow_result(
         context,
         WorkflowGetInput(workflow_uuid=payload.workflow_uuid),
@@ -1996,7 +2010,7 @@ def _special_operations():
             'workflow.version.restore',
             Permission.RESOURCE_MANAGE,
             _workflow_version_restore,
-            WorkflowVersionInput,
+            WorkflowRestoreInput,
             dict,
             True,
         ),

@@ -1,0 +1,85 @@
+{
+  "accounts": [
+    "DELETE /api/v1/user/passkey/<passkey_uuid>",
+    "GET /api/v1/user/passkeys",
+    "PATCH /api/v1/user/passkey/<passkey_uuid>",
+    "POST /api/v1/user/passkey/auth/options",
+    "POST /api/v1/user/passkey/auth/verify",
+    "POST /api/v1/user/passkey/register/options",
+    "POST /api/v1/user/passkey/register/verify"
+  ],
+  "authenticator": [
+    "GET /api/v1/user/totp/accounts",
+    "GET /api/v1/user/totp/status",
+    "POST /api/v1/user/totp/accounts/<target_account_uuid>/enroll",
+    "POST /api/v1/user/totp/accounts/<target_account_uuid>/enroll/confirm",
+    "POST /api/v1/user/totp/disable",
+    "POST /api/v1/user/totp/enroll",
+    "POST /api/v1/user/totp/enroll/confirm",
+    "POST /api/v1/user/totp/recovery-codes",
+    "POST /api/v1/user/totp/verify"
+  ],
+  "catalog": [
+    "POST /api/v1/plugins/<author>/<plugin_name>/upgrade",
+    "POST /api/v1/plugins/github/refs",
+    "POST /api/v1/plugins/github/release-assets",
+    "POST /api/v1/plugins/github/releases",
+    "POST /api/v1/plugins/install/github",
+    "POST /api/v1/plugins/install/marketplace",
+    "POST /api/v1/skills/install/github",
+    "POST /api/v1/skills/install/github/preview"
+  ],
+  "chatmigration": [
+    "POST /api/v1/pipelines/_/migration/execute"
+  ],
+  "commands": [
+    "POST /api/v1/bots/<bot_uuid>/platform-commands/sync"
+  ],
+  "connected": [
+    "GET /api/v1/space-share/items",
+    "GET /api/v1/user/space/bind-authorize-url",
+    "POST /api/v1/plugins/<author>/<plugin_name>/space-upload",
+    "POST /api/v1/space-share/mcp/<path:server_name>",
+    "POST /api/v1/space-share/prompts",
+    "POST /api/v1/space-share/skills/<skill_name>",
+    "POST /api/v1/space-share/workflows/<workflow_uuid>",
+    "POST /api/v1/user/bind-space"
+  ],
+  "devices": [
+    "DELETE /api/v1/provider/providers/<provider_uuid>/codex/auth",
+    "DELETE /api/v1/provider/providers/<provider_uuid>/codex/device/<authorization_id>",
+    "GET /api/v1/provider/providers/<provider_uuid>/codex/status",
+    "POST /api/v1/provider/providers/<provider_uuid>/codex/device",
+    "POST /api/v1/provider/providers/<provider_uuid>/codex/device/poll"
+  ],
+  "discovery": [
+    "GET /api/v1/system/model-availability",
+    "GET /api/v1/system/wizard/recommended-model",
+    "GET /api/v1/tools"
+  ],
+  "platform": [
+    "POST /api/v1/platform/bots/<bot_uuid>/platform-api",
+    "POST /api/v1/platform/bots/<bot_uuid>/push-webhooks/<hook_uuid>/rotate",
+    "POST /api/v1/platform/bots/_/upgrade-checks/action",
+    "POST /api/v1/platform/bots/_/upgrade-checks/confirm",
+    "POST /api/v1/platform/bots/_/upgrade-checks/confirm-all"
+  ],
+  "registration": [
+    "POST /api/v1/user/change-password",
+    "POST /api/v1/user/init",
+    "POST /api/v1/user/reset-password"
+  ],
+  "sandbox": [
+    "GET /api/v1/box/sessions",
+    "POST /api/v1/assistant/sandbox/reset",
+    "POST /api/v1/workspaces/current/sandbox/check",
+    "POST /api/v1/workspaces/current/sandbox/test",
+    "PUT /api/v1/assistant/sandbox",
+    "PUT /api/v1/workspaces/current/sandbox"
+  ],
+  "spaceinit": [
+    "GET /api/v1/user/space/authorize-url",
+    "POST /api/v1/user/set-password",
+    "POST /api/v1/user/space/callback"
+  ]
+}

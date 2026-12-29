@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 from pathlib import PurePosixPath
+import weakref
+from uuid import uuid4
+from .config_revision import ConfigConflict
 
 from ....i18n import t
 from ....telemetry import usage
@@ -35,6 +39,7 @@ class KnowledgeService(KnowledgeDocumentService):
 
     def __init__(self, ap: app.Application) -> None:
         self.ap = ap
+        self._runtime_locks = weakref.WeakValueDictionary()
 
     @staticmethod
     def _execution_context(context: RequestContext | ExecutionContext) -> ExecutionContext:
@@ -286,7 +291,9 @@ class KnowledgeService(KnowledgeDocumentService):
         context: RequestContext | ExecutionContext,
         kb_uuid: str,
         kb_data: dict,
-    ) -> None:
+        *,
+        expected_revision: str | None = None,
+    ) -> str | None:
         """更新知识库"""
         workspace_uuid = require_workspace_uuid(context)
         # Never turn Workspace defaults into permanent settings on reload or rollback.
@@ -294,6 +301,8 @@ class KnowledgeService(KnowledgeDocumentService):
         if current is None:
             raise WorkspaceNotFoundError('Knowledge base not found')
 
+        if expected_revision is not None and current.get('config_revision') != expected_revision:
+            raise ConfigConflict
         should_initialize = current.get('initialized', True) is False and kb_data.get('initialize_engine') is True
         if should_initialize:
             plugin_id = current.get('knowledge_engine_plugin_id')
@@ -338,12 +347,22 @@ class KnowledgeService(KnowledgeDocumentService):
             and 'enable_vision' in parsing
         )
         if not filtered_data and not update_vision:
-            return
+            return expected_revision
 
         kb_table = persistence_rag.KnowledgeBase
         statement = sqlalchemy.update(kb_table).where(
             kb_table.vector_operation.is_(None), kb_table.workspace_uuid == workspace_uuid, kb_table.uuid == kb_uuid
         )
+        revision = uuid4().hex
+        filtered_data['config_revision'] = revision
+        # Only one initializer can claim a draft, even for callers without a revision.
+        # Validation awaits the plugin and another request may have finished in that gap.
+        checked_revision = expected_revision
+        if should_initialize:
+            statement = statement.where(kb_table.initialized.is_(False))
+            checked_revision = current.get('config_revision')
+        if checked_revision is not None:
+            statement = statement.where(kb_table.config_revision == checked_revision)
         if update_vision:
             enabled = parsing['enable_vision']
             model = parsing.get('vision_llm_model_uuid', '')
@@ -362,41 +381,65 @@ class KnowledgeService(KnowledgeDocumentService):
         else:
             updated = await self.ap.persistence_mgr.execute_async(statement.values(filtered_data))
         if updated.rowcount == 0:
+            if checked_revision is not None:
+                latest = await self.ap.rag_mgr.get_knowledge_base_details(context, kb_uuid, inherit_vision=False)
+                if latest is not None and latest.get('config_revision') != checked_revision:
+                    raise ConfigConflict
             await self._raise_vector_conflict_or_missing(workspace_uuid, kb_uuid)
 
-        await self.ap.rag_mgr.remove_knowledge_base_from_runtime(context, kb_uuid)
-
-        kb = await self.ap.rag_mgr.get_knowledge_base_details(context, kb_uuid, inherit_vision=False)
-        if kb is None:
-            raise WorkspaceNotFoundError('Knowledge base not found')
-        if kb.get('initialized', True) is False:
-            usage.inc(self.ap, workspace_uuid, 'kb.update', engine=current.get('knowledge_engine_plugin_id'))
-            return
-
-        runtime_kb = await self.ap.rag_mgr.load_knowledge_base(context, kb)
-        if should_initialize:
-            try:
-                await runtime_kb._on_kb_create(self._execution_context(context))
-            except Exception:
+        # Serialize local cache refreshes with rollback. A concurrent save can already
+        # be loading the provisional runtime when the engine fails. Keep the plugin
+        # callback outside the lock so another tab can still save while it runs.
+        lock = self._runtime_locks.setdefault((workspace_uuid, kb_uuid), asyncio.Lock())
+        try:
+            async with lock:
                 await self.ap.rag_mgr.remove_knowledge_base_from_runtime(context, kb_uuid)
-                await self.ap.persistence_mgr.execute_async(
-                    sqlalchemy.update(persistence_rag.KnowledgeBase)
-                    .values(
-                        name=current.get('name', 'Untitled'),
-                        description=current.get('description', ''),
-                        emoji=current.get('emoji', '📚'),
-                        creation_settings=current.get('creation_settings', {}),
-                        retrieval_settings=current.get('retrieval_settings', {}),
-                        retrieval_mode=current.get('retrieval_mode', 'legacy'),
-                        retain_originals=current.get('retain_originals', False),
-                        initialized=False,
-                    )
-                    .where(persistence_rag.KnowledgeBase.workspace_uuid == workspace_uuid)
-                    .where(persistence_rag.KnowledgeBase.uuid == kb_uuid)
-                )
-                raise
+                kb = await self.ap.rag_mgr.get_knowledge_base_details(context, kb_uuid, inherit_vision=False)
+                if kb is None:
+                    raise WorkspaceNotFoundError('Knowledge base not found')
+                if kb.get('initialized', True):
+                    runtime_kb = await self.ap.rag_mgr.load_knowledge_base(context, kb)
+                else:
+                    runtime_kb = None
+            if should_initialize and runtime_kb is not None:
+                await runtime_kb._on_kb_create(self._execution_context(context))
+        except (Exception, asyncio.CancelledError):
+            if should_initialize:
+                async with lock:
+                    try:
+                        await self.ap.rag_mgr.remove_knowledge_base_from_runtime(context, kb_uuid)
+                    except Exception as cleanup_error:
+                        self.ap.logger.warning('Knowledge runtime cleanup failed (%s)', type(cleanup_error).__name__)
+                    await self._restore_failed_initialization(workspace_uuid, kb_uuid, current, revision)
+            raise
 
         usage.inc(self.ap, workspace_uuid, 'kb.update', engine=current.get('knowledge_engine_plugin_id'))
+        return revision if expected_revision is not None else None
+
+    async def _restore_failed_initialization(
+        self, workspace_uuid: str, kb_uuid: str, current: dict, revision: str
+    ) -> None:
+        kb = persistence_rag.KnowledgeBase
+        restore = sqlalchemy.update(kb).where(
+            kb.workspace_uuid == workspace_uuid, kb.uuid == kb_uuid, kb.initialized.is_(True)
+        )
+        result = await self.ap.persistence_mgr.execute_async(
+            restore.where(kb.config_revision == revision).values(
+                name=current.get('name', 'Untitled'),
+                description=current.get('description', ''),
+                emoji=current.get('emoji', '📚'),
+                creation_settings=current.get('creation_settings', {}),
+                retrieval_settings=current.get('retrieval_settings', {}),
+                retrieval_mode=current.get('retrieval_mode', 'legacy'),
+                retain_originals=current.get('retain_originals', False),
+                initialized=False,
+                config_revision=uuid4().hex,
+            )
+        )
+        if result.rowcount == 0:
+            # A later save owns the settings. Only this initializer can have changed
+            # the draft to initialized, so undo that flag and invalidate stale editors.
+            await self.ap.persistence_mgr.execute_async(restore.values(initialized=False, config_revision=uuid4().hex))
 
     async def _check_doc_capability(self, context: TenantContext, kb_uuid: str, operation: str) -> None:
         """Check if the KB's Knowledge Engine supports document operations.

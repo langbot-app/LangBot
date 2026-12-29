@@ -65,6 +65,7 @@ export interface ApiRespProviderLLMModel {
 }
 
 export interface ModelProvider {
+  config_revision?: string;
   uuid: string;
   name: string;
   requester: string;
@@ -424,6 +425,7 @@ export interface AgentPlatformTool {
 }
 
 export interface Pipeline {
+  config_revision?: string;
   uuid?: string;
   name: string;
   description: string;
@@ -480,6 +482,7 @@ export interface ApiRespPlatformBot {
 }
 
 export interface Bot {
+  config_revision?: string;
   uuid?: string;
   name: string;
   description: string;
@@ -755,6 +758,7 @@ export interface VectorIndexStatus {
 }
 
 export interface KnowledgeBase {
+  config_revision?: string;
   uuid?: string;
   name: string;
   description: string;
@@ -864,6 +868,7 @@ export interface ApiRespPlugin {
 
 export interface ApiRespPluginConfig {
   config: object;
+  revision?: string;
 }
 
 export interface PluginReorderElement {
@@ -1035,6 +1040,7 @@ interface GetPipelineConfig {
 }
 
 interface GetPipeline {
+  config_revision?: string;
   config: GetPipelineConfig;
   created_at: string;
   description: string;
@@ -1368,6 +1374,7 @@ export interface WorkflowTrigger {
 }
 
 export interface Workflow {
+  config_revision?: string;
   uuid: string;
   name: string;
   description?: string | null;

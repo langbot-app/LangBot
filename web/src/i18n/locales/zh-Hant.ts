@@ -1348,6 +1348,7 @@ const zhHant = {
     },
   },
   common: {
+    settingsChanged: '其他人已更新設定，此次變更未儲存。請確認最新設定後再試。',
     advancedSettings: '進階設定',
     refresh: '重新整理',
     clickToCopy: '點擊複製',
@@ -3489,6 +3490,9 @@ const zhHant = {
       '確定將插件（{{author}}/{{name}}）從 v{{from}} 更新到 v{{to}} 嗎？',
     saveConfigSuccessNormal: '儲存配置成功',
     saveConfigError: '儲存配置失敗：',
+    configConflict:
+      '設定已更新。目前的草稿仍保留，請先複製需要保留的內容再重新載入。',
+    reloadConfig: '捨棄草稿並重新載入',
     config: '配置',
     readme: '文件',
     viewSource: '查看來源',

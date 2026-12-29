@@ -505,6 +505,80 @@ def test_upgrade_assistant_actions(qa_runner, runner_e2e_tmpdir):
     assert stored['message_policy']['output']['misc']['at-sender'] is True
 
 
+def _policy_migration_bot(qa_runner, policy):
+    """Create a disabled bot with a real pipeline and one legacy route override."""
+    client, token = qa_runner
+    headers = {'Authorization': f'Bearer {token}'}
+    pipeline = create_boundary_pipeline(client, token)
+    root = '/api/v1/platform/bots'
+    response = client.post(
+        root,
+        headers=headers,
+        json={
+            'name': f'Policy migration {pipeline}',
+            'adapter': 'http_bot',
+            'enable': False,
+            'adapter_config': {},
+            'event_bindings': [
+                {
+                    'id': 'legacy',
+                    'event_pattern': 'message.received',
+                    'target_type': 'pipeline',
+                    'target_uuid': pipeline,
+                    'policy': policy,
+                }
+            ],
+        },
+    )
+    assert response.status_code == 200 and response.json()['code'] == 0
+    path = root + '/' + response.json()['data']['uuid']
+
+    def request(method='GET', suffix='', **kwargs):
+        result = client.request(method, path + suffix, headers=headers, **kwargs)
+        assert result.status_code == 200 and result.json()['code'] == 0
+        return result.json()['data']
+
+    return request
+
+
+@pytest.mark.parametrize('disable_rule', [True, False])
+def test_group_filter_migration_preview_apply_and_repeat(qa_runner, disable_rule):
+    rules = {'enabled': True, 'at': True, 'prefix': ['parcel']}
+    request = _policy_migration_bot(qa_runner, {'trigger': {'group-respond-rules': rules}})
+    migration = '/group-filter-migration'
+    payload = {'disable_pipeline_at_bot': disable_rule}
+    before = request()['bot']['event_bindings']
+    preview = request('GET', migration)
+    assert preview['needs_migration'] is True
+    assert [item['binding_id'] for item in preview['bindings_to_update']] == ['legacy']
+    assert request()['bot']['event_bindings'] == before
+
+    applied = request('POST', migration, json=payload)
+    assert applied['applied'] and applied['updated_bindings'] == ['legacy']
+    assert applied['disabled_pipeline_at_bot'] == ([before[0]['target_uuid']] if disable_rule else [])
+    saved = request()['bot']['event_bindings']
+    assert saved[0]['filters'] == [
+        {'field': 'chat_type', 'operator': 'eq', 'value': 'group'},
+        {'field': 'is_at_bot', 'operator': 'eq', 'value': True},
+    ]
+    current = saved[0]['policy']['trigger']['group-respond-rules']
+    assert current['at'] is not disable_rule and current['prefix'] == ['parcel']
+    assert request('GET', migration)['needs_migration'] is False
+    assert request('POST', migration, json=payload)['applied'] is False
+    assert request()['bot']['event_bindings'] == saved
+
+
+def test_promote_route_policy_moves_the_override_to_the_bot(qa_runner):
+    request = _policy_migration_bot(qa_runner, {'output': {'misc': {'at-sender': True}}})
+    original = request()['bot']['event_bindings'][0]
+    promoted = request('POST', '/upgrade-checks/promote-route-policy')
+    assert promoted['route_ids'] == ['legacy']
+    after = request()['bot']
+    assert after['message_policy']['output']['misc']['at-sender'] is True
+    assert after['event_bindings'] == [{key: value for key, value in original.items() if key != 'policy'}]
+    assert not after['enable']
+
+
 def test_http_bot_builtin_commands(runner_client):
     client = runner_client
     token = init_and_auth(client)
@@ -1491,3 +1565,45 @@ def test_chromium_pipeline_save_copy_execute_real_runtime(qa_runner, runner_e2e_
         except subprocess.TimeoutExpired:
             os.killpg(browser.pid, signal.SIGKILL)
             browser.wait(timeout=5)
+
+
+def test_broadcast_reaches_only_the_selected_pipeline_and_disconnect_is_visible(qa_runner):
+    from websockets.sync.client import connect
+    from tests.e2e.test_external_runners_protocol_e2e import api
+
+    client, token = qa_runner
+    client.headers['Authorization'] = f'Bearer {token}'
+    current = api(client.get('/api/v1/workspaces/current'))['workspace']
+    workspace = current['uuid']
+    detail = api(client.get(f'/api/v1/workspaces/{workspace}'))['workspace']
+    assert (detail['uuid'], detail['name']) == (workspace, current['name'])
+    roots = [f'/api/v1/pipelines/{create_boundary_pipeline(client, token)}/ws' for _ in range(2)]
+
+    def connections(root):
+        return api(client.get(root + '/connections'))['connections']
+
+    with contextlib.ExitStack() as stack:
+        peers = []
+        for root, kind in zip(roots, ('person', 'group'), strict=True):
+            uri = f'ws://127.0.0.1:{client.base_url.port}{root}/connect?session_type={kind}'
+            peer = stack.enter_context(connect(uri, origin=str(client.base_url).rstrip('/'), proxy=None))
+            peer.send(json.dumps({'type': 'authenticate', 'token': token, 'workspace_uuid': workspace}))
+            welcome = json.loads(peer.recv(timeout=10))
+            assert welcome['type'] == 'connected'
+            (row,) = connections(root)
+            assert row['is_active'] and row['session_type'] == kind
+            assert row['connection_id'] == welcome['connection_id']
+            peers.append(peer)
+        # A second delivery is an ordering fence on each receive queue.
+        # A broadcast leaked to the other pipeline would arrive before its own message.
+        for root, text in zip(roots, ('parcel arrived', 'delivery window'), strict=True):
+            api(client.post(root + '/broadcast', json={'message': text}))
+        for peer, text in zip(peers, ('parcel arrived', 'delivery window'), strict=True):
+            event = json.loads(peer.recv(timeout=10))
+            assert (event['type'], event['message']) == ('broadcast', text)
+            peer.send(json.dumps({'type': 'ping'}))
+            assert json.loads(peer.recv(timeout=10))['type'] == 'pong'
+    deadline = time.monotonic() + 10
+    while any(connections(root) for root in roots):
+        assert time.monotonic() < deadline, 'Disconnected dashboard still listed'
+        time.sleep(0.1)

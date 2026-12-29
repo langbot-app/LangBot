@@ -207,6 +207,13 @@ function browserTimezone(): string | undefined {
   }
 }
 
+function editorHeaders(revision?: string | number) {
+  return {
+    headers:
+      revision == null ? {} : { 'X-LangBot-Config-Revision': String(revision) },
+  };
+}
+
 /**
  * 后端服务客户端
  * 负责与后端 API 的所有交互
@@ -237,8 +244,13 @@ export class BackendClient extends BaseHttpClient {
   public updateSchedule(
     uuid: string,
     payload: Record<string, unknown>,
+    revision?: number,
   ): Promise<ScheduledTask> {
-    return this.put(`/api/v1/schedules/${encodeURIComponent(uuid)}`, payload);
+    return this.put(
+      `/api/v1/schedules/${encodeURIComponent(uuid)}`,
+      payload,
+      editorHeaders(revision),
+    );
   }
 
   public deleteSchedule(uuid: string): Promise<{ deleted: boolean }> {
@@ -405,9 +417,14 @@ export class BackendClient extends BaseHttpClient {
   public updateModelProvider(
     uuid: string,
     provider: Partial<ModelProvider>,
-  ): Promise<object> {
+    revision?: string,
+  ): Promise<{ revision?: string }> {
     return notifyAfterModelConfigurationChange(
-      this.put<object>(`/api/v1/provider/providers/${uuid}`, provider),
+      this.put<{ revision?: string }>(
+        `/api/v1/provider/providers/${uuid}`,
+        provider,
+        editorHeaders(revision),
+      ),
     );
   }
 
@@ -885,8 +902,11 @@ export class BackendClient extends BaseHttpClient {
   public updatePipeline(
     uuid: string,
     pipeline: Partial<Pipeline>,
-  ): Promise<object> {
-    return this.put(`/api/v1/pipelines/${uuid}`, pipeline);
+    revision?: string,
+  ): Promise<{ revision?: string }> {
+    return this.put(`/api/v1/pipelines/${uuid}`, pipeline, {
+      headers: revision ? { 'X-LangBot-Config-Revision': revision } : {},
+    });
   }
 
   public deletePipeline(uuid: string): Promise<object> {
@@ -898,6 +918,7 @@ export class BackendClient extends BaseHttpClient {
   }
 
   public getPipelineExtensions(uuid: string): Promise<{
+    revision?: string;
     available_platform_tools?: AgentPlatformTool[];
     allowed_platform_tools?: string[];
     allow_reminders?: boolean;
@@ -948,7 +969,8 @@ export class BackendClient extends BaseHttpClient {
     workspace_operations?: string[],
     allowed_platform_tools?: string[],
     allow_reminders?: boolean,
-  ): Promise<object> {
+    revision?: string,
+  ): Promise<{ revision?: string }> {
     const payload: Record<string, unknown> = {
       bound_plugins,
       bound_mcp_servers,
@@ -972,7 +994,9 @@ export class BackendClient extends BaseHttpClient {
     if (allow_reminders !== undefined) {
       payload.allow_reminders = allow_reminders;
     }
-    return this.put(`/api/v1/pipelines/${uuid}/extensions`, payload);
+    return this.put(`/api/v1/pipelines/${uuid}/extensions`, payload, {
+      headers: revision ? { 'X-LangBot-Config-Revision': revision } : {},
+    });
   }
 
   // ============ WebSocket Chat API ============
@@ -1101,8 +1125,14 @@ export class BackendClient extends BaseHttpClient {
     return this.post('/api/v1/platform/bots', bot);
   }
 
-  public updateBot(uuid: string, bot: Partial<Bot>): Promise<object> {
-    return this.put(`/api/v1/platform/bots/${uuid}`, bot);
+  public updateBot(
+    uuid: string,
+    bot: Partial<Bot>,
+    revision?: string,
+  ): Promise<{ revision?: string }> {
+    return this.put(`/api/v1/platform/bots/${uuid}`, bot, {
+      headers: revision ? { 'X-LangBot-Config-Revision': revision } : {},
+    });
   }
 
   public callBotPlatformApi<T = Record<string, unknown>>(
@@ -1377,8 +1407,13 @@ export class BackendClient extends BaseHttpClient {
   public updateKnowledgeBase(
     uuid: string,
     base: Partial<KnowledgeBase>,
-  ): Promise<{ uuid: string }> {
-    return this.put(`/api/v1/knowledge/bases/${uuid}`, base);
+    revision?: string,
+  ): Promise<{ uuid: string; revision?: string }> {
+    return this.put(
+      `/api/v1/knowledge/bases/${uuid}`,
+      base,
+      editorHeaders(revision),
+    );
   }
 
   public uploadKnowledgeImage(
@@ -1705,8 +1740,11 @@ export class BackendClient extends BaseHttpClient {
     author: string,
     name: string,
     config: object,
-  ): Promise<object> {
-    return this.put(`/api/v1/plugins/${author}/${name}/config`, config);
+    revision?: string,
+  ): Promise<{ revision?: string }> {
+    return this.put(`/api/v1/plugins/${author}/${name}/config`, config, {
+      headers: revision ? { 'X-LangBot-Config-Revision': revision } : {},
+    });
   }
 
   public uploadPluginConfigFile(file: File): Promise<{ file_key: string }> {
@@ -3504,7 +3542,7 @@ export class BackendClient extends BaseHttpClient {
     return this.post('/api/v1/survey/dismiss', { survey_id: surveyId });
   }
 
-  public submitFeedback(data: {
+  public async submitFeedback(data: {
     content: string;
     attachments?: Array<{
       name: string;
@@ -3512,7 +3550,15 @@ export class BackendClient extends BaseHttpClient {
       data_url: string;
     }>;
   }): Promise<object> {
-    return this.post('/api/v1/survey/feedback', data);
+    // A rejected submission can still have HTTP 200. Keep the editor open
+    // until Core confirms that the feedback was delivered.
+    const { data: result } = await this.instance.post(
+      '/api/v1/survey/feedback',
+      data,
+    );
+    if (result.code !== 0)
+      throw new Error(result.msg || 'Feedback submission failed');
+    return result.data;
   }
 
   public getWorkflows(): Promise<ApiRespWorkflows> {
@@ -3529,8 +3575,13 @@ export class BackendClient extends BaseHttpClient {
   public updateWorkflow(
     uuid: string,
     workflow: UpdateWorkflowRequest,
+    revision?: string,
   ): Promise<ApiRespWorkflow> {
-    return this.put(`/api/v1/workflows/${uuid}`, workflow);
+    return this.put(
+      `/api/v1/workflows/${uuid}`,
+      workflow,
+      editorHeaders(revision),
+    );
   }
   public deleteWorkflow(uuid: string): Promise<object> {
     return this.delete(`/api/v1/workflows/${uuid}`);
@@ -3654,8 +3705,13 @@ export class BackendClient extends BaseHttpClient {
   public restoreWorkflowVersion(
     uuid: string,
     version: number,
+    revision?: string,
   ): Promise<ApiRespWorkflow> {
-    return this.post(`/api/v1/workflows/${uuid}/versions/${version}/restore`);
+    return this.post(
+      `/api/v1/workflows/${uuid}/versions/${version}/restore`,
+      undefined,
+      editorHeaders(revision),
+    );
   }
   public getDataTables(): Promise<{ tables: DataTable[] }> {
     return this.get('/api/v1/workflows/_/tables');

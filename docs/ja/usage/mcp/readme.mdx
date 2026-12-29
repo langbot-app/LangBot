@@ -5,6 +5,8 @@ description: "MCP（Model Context Protocol）サーバーを LangBot に接続�
 
 LangBot は MCP サーバー由来のツールを利用できます。MCP サーバーを追加すれば、ツール使用を有効にしたモデルを持つ組み込み Agent が会話中にそのツールを呼び出せます。
 
+ツールの呼び出しが成功し、`content` 配列が空の場合、LangBot は返された `structuredContent` オブジェクトを JSON テキストとして Agent に渡します。`content` にブロックがある場合は、結果の重複を避けるため、そのブロックだけを使います。
+
 <Info title="MCP はローカル（stdio）とリモートの 2 モードに対応しています。">
   まずは [LangBot Space](https://space.langbot.app) からのインストールを推奨します。掲載されている MCP サーバーは設定済みで、そのまま使えます。
 

@@ -211,6 +211,7 @@ export default function KBForm({
 
   // Dirty tracking: snapshot of saved state for comparison
   const savedSnapshotRef = useRef<string>('');
+  const revision = useRef<string | undefined>(undefined);
   const savePending = useRef(false);
   const isInitializing = useRef(true);
   const loadVersion = useRef(0);
@@ -467,6 +468,7 @@ export default function KBForm({
       const res = await httpClient.getKnowledgeBase(kbId);
       if (version !== loadVersion.current) return;
       const kb = res.base;
+      revision.current = kb.config_revision;
 
       const engineId = kb.knowledge_engine_plugin_id || '';
       setSelectedEngineId(engineId);
@@ -666,7 +668,12 @@ export default function KBForm({
         retrieval: retrievalSettings,
       });
       if (Object.keys(patch).length) {
-        await httpClient.updateKnowledgeBase(initKbId, patch);
+        const result = await httpClient.updateKnowledgeBase(
+          initKbId,
+          patch,
+          revision.current,
+        );
+        revision.current = result?.revision ?? revision.current;
         settingsSaved = true;
       }
       if (canChooseVectors) setStoredFullTextOnly(!vectorEnabled);
@@ -688,6 +695,10 @@ export default function KBForm({
       onKbUpdated(initKbId);
       toast.success(t('knowledge.updateKnowledgeBaseSuccess'), feedback);
     } catch (err) {
+      if ((err as CustomApiError).code === 'config_conflict') {
+        toast.error(t('plugins.configConflict'), feedback);
+        return;
+      }
       if (settingsSaved && initKbId) {
         onKbUpdated(initKbId);
         toast.error(t('knowledge.vectorIndex.partialSave'), {

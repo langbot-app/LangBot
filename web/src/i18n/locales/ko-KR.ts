@@ -1440,6 +1440,8 @@ const koKR = {
     },
   },
   common: {
+    settingsChanged:
+      '다른 곳에서 설정이 변경되어 저장하지 못했습니다. 최신 설정을 확인한 후 다시 시도하세요.',
     advancedSettings: '고급 설정',
     refresh: '새로 고침',
     clickToCopy: '클릭하여 복사',
@@ -3706,6 +3708,9 @@ const koKR = {
       '플러그인 {{author}}/{{name}}을(를) v{{from}}에서 v{{to}}(으)로 업데이트하시겠습니까?',
     saveConfigSuccessNormal: '설정을 저장했습니다',
     saveConfigError: '설정 저장 실패: ',
+    configConflict:
+      '설정이 변경되었습니다. 초안은 유지됩니다. 다시 불러오기 전에 필요한 내용을 복사하세요.',
+    reloadConfig: '초안 버리고 다시 불러오기',
     config: '설정',
     readme: '문서',
     viewSource: '소스 보기',

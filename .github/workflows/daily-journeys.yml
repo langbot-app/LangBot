@@ -53,9 +53,22 @@ jobs:
         run: |
           uv run --no-sync pytest -q --tb=short -rs --required-suite historical_escapes \
             tests/daily/test_historical_escapes.py --junitxml=.qa/journeys/escapes.xml
-      - name: Require both reports without skipped cases
+      - name: Check generated inputs against semantic contracts
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        run: python tools/verify_junit.py .qa/journeys/journeys.xml .qa/journeys/escapes.xml
+        env:
+          HYPOTHESIS_PROFILE: nightly
+          SEMANTIC_SEED: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$SEMANTIC_SEED" > .qa/journeys/semantic-seed.txt
+          printf '### Daily semantic checks\n\nReplay with `--hypothesis-seed=%s` on `%s`.\n' \
+            "$SEMANTIC_SEED" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          uv run --no-sync pytest tests/daily/semantic --required-suite daily_semantic \
+            --hypothesis-seed="$SEMANTIC_SEED" --hypothesis-show-statistics -q --tb=short -rs \
+            --junitxml=.qa/journeys/semantic.xml
+      - name: Require all reports without skipped cases
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: python tools/verify_junit.py .qa/journeys/journeys.xml .qa/journeys/escapes.xml .qa/journeys/semantic.xml
       - name: Check Core and Runtime logs
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: |
@@ -74,7 +87,8 @@ jobs:
   browser:
     name: Real browser user journeys and recovery
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # Each feature boots a fresh Core and Runtime and verifies recovery.
+    timeout-minutes: 60
     env:
       LANGBOT_BROWSER_RESULTS: ${{ github.workspace }}/.qa/browser/results
     steps:
@@ -110,26 +124,31 @@ jobs:
           python tools/verify_junit.py .qa/browser/journeys.xml
       - name: Require complete per-feature receipts
         if: ${{ !cancelled() && steps.browser.outcome != 'skipped' }}
-        run: python scripts/gates/check_browser_journeys.py "$LANGBOT_BROWSER_RESULTS" >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          uv run --no-sync python -m scripts.gates.check_browser_journeys "$LANGBOT_BROWSER_RESULTS" \
+            --coverage .qa/browser/browser-coverage.json >> "$GITHUB_STEP_SUMMARY"
       - name: Inspect logs across Core generations
         id: browser_logs
         if: ${{ !cancelled() && steps.browser.outcome != 'skipped' }}
         run: |
           uv run --no-sync python -m tools.runners.log_scan \
             --input '.qa/browser/work/test_browser_*/core/*.log' '.qa/browser/work/test_browser_*/core/previous-*/*.log' \
+            --expected-anomalies .qa/browser/expected-log-anomalies.jsonl \
             --allowlist tools/log_scan_allowlist.yaml --output .qa/browser/log-scan
       - name: Identify affected browser features and Core generations
         if: ${{ !cancelled() && steps.browser_logs.outcome == 'failure' }}
         run: |
           uv run --no-sync python -m scripts.gates.check_browser_journeys .qa/browser/work \
             --blocked-logs .qa/browser/log-scan/log-anomalies.json >> "$GITHUB_STEP_SUMMARY"
-      # Only publish test titles, timings, pass/fail results and process outcomes. Playwright
-      # diagnostics, test accounts, logs and browser storage stay on the worker.
+      # Publish approved paths and route templates only. Keep raw URLs, accounts
+      # and trace data on the worker.
       - uses: actions/upload-artifact@v4
         if: always() && steps.browser.outcome != 'skipped'
         with:
           name: daily-browser-journeys-${{ github.run_id }}-${{ github.run_attempt }}
-          path: .qa/browser/results/*.json
+          path: |
+            .qa/browser/results/*.json
+            .qa/browser/browser-coverage.json
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 14

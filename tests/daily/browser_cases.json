@@ -1,8 +1,48 @@
 {
+  "editors": [
+    "two accounts editing one model provider cannot silently replace a newer name",
+    "two accounts editing one knowledge base cannot silently replace a newer name",
+    "two accounts editing one workflow cannot silently replace a newer name",
+    "two accounts editing one schedule cannot silently replace a newer name",
+    "two tabs saving the same provider admit exactly one writer",
+    "two tabs saving the same knowledge base admit exactly one writer",
+    "two tabs saving the same workflow record only the winning version",
+    "two tabs saving the same schedule admit exactly one writer",
+    "replaying a provider save after losing the response cannot revert a newer endpoint",
+    "a pending schedule draft cannot undo a pause and cannot recreate a deleted task",
+    "a stale knowledge base form cannot overwrite retrieval metadata after an independent edit",
+    "an open workflow cannot overwrite a newer graph or append phantom history",
+    "a workflow restore confirmation cannot replace edits saved after opening history",
+    "a stale skill toggle cannot restore a plugin preference changed by another editor",
+    "a stale runner form cannot undo a rename or change live replies",
+    "a stale bot routing form cannot redirect live messages after a rename",
+    "bot description edits cannot undo a concurrent rename",
+    "pipeline description edits cannot undo a concurrent rename",
+    "a stale developer draft cannot overwrite the owner and survives the conflict",
+    "concurrent plugin saves have one winner and preserve its value after restart"
+  ],
   "workspace": [
     "a revoked invitation stays closed after restart and an unrelated invitation remains open",
     "register a viewer from a one-time invitation and refresh both member lists",
-    "an owner changes a logged-in viewer to developer then restores read-only access"
+    "an owner changes a logged-in viewer to developer then restores read-only access",
+    "replace a pending invitation and grant only the newly selected role",
+    "correct an invitation email mismatch without creating a stray member",
+    "cancel a removal then remove only the selected workspace member",
+    "a new schedule inherits the saved workspace time zone",
+    "a viewer sees the saved workspace language but cannot change it",
+    "cancel a shorter assistant retention then confirm and extend it after reload",
+    "export an empty assistant history without downloading a placeholder file",
+    "a viewer can read retention but cannot export or open alert settings",
+    "discard unsaved recovery notifications before saving the new preference",
+    "an alert test with all destinations off leaves the delivery log empty",
+    "reset a collection draft and persist only the revised operation log window",
+    "save rendering independently of an incomplete search provider draft",
+    "probe only the saved self-hosted renderer after normalizing its URL",
+    "refresh a disabled execution environment without provisioning or changing it",
+    "save a search provider, discard its pending replacement and switch back without testing it",
+    "report a disabled search service locally without changing the saved provider",
+    "show a connected plugin runtime and a disabled Box without querying sandbox sessions",
+    "carry a linked processor into token statistics and drop it when filters reset"
   ],
   "media": [
     "two tabs sending identically named images keep separate bytes and histories",
@@ -20,9 +60,19 @@
     "block a single private chat, keep its neighbor active and undo the block",
     "switch between two concurrent private sessions without leaking the other reply",
     "accept a repeated HTTP event once and show one reply in the session monitor",
-    "grant and revoke a bot administrator while another user stays unprivileged"
+    "grant and revoke a bot administrator while another user stays unprivileged",
+    "workspace language changes live bot notices while the dashboard stays in English",
+    "change status access on one bot without granting it to another bot",
+    "open a monitored execution and isolate its conversation from the same user on another bot",
+    "cancel then reset one live conversation without clearing its history or its neighbor",
+    "send a test push to the selected contact and disable further sends after reload",
+    "edit a push link and persist only distinct nonempty keywords",
+    "cancel push link deletion before removing only the selected destination",
+    "restore the built-in reply card without saving a copy of its HTML",
+    "a failed bot execution opens alert settings without subscribing or sending a notification"
   ],
   "console": [
+    "cancel the first wizard exit then skip once and return to the dashboard after reload",
     "a desktop launch opens the dashboard without a second sign-in",
     "retry after a backend outage restores the bookmarked pipeline",
     "local account opens the dashboard and survives a fresh navigation",
@@ -30,7 +80,22 @@
     "two operators save copies concurrently and each chat uses its own configuration",
     "an unsaved edit cannot affect a second browser or survive a discarded draft",
     "restart retains concurrent saves and reconnects two live debug sessions",
-    "a failed save during a Core crash is not published until explicit retry"
+    "a failed save during a Core crash is not published until explicit retry",
+    "an initialized instance returns to sign-in and can leave password recovery without changes",
+    "an invited viewer returns to a bookmarked pipeline through workspace selection",
+    "reload a wizard draft and skip setup without duplicating the disabled bot or chat",
+    "a cancelled Space login explains the cancellation and returns to local sign-in",
+    "an incomplete Space callback offers local sign-in without an exchange",
+    "rename a chat without publishing pending runner edits",
+    "cancel chat duplication then copy the saved configuration exactly once",
+    "cancel and confirm chat deletion without touching the remaining conversations",
+    "save reminder and plugin preferences independently of the runner draft",
+    "cancel a skill selection and enable only one skill on the chosen chat",
+    "restrict plugin tools on a copy then grant only the selected tool provider",
+    "opening plugin debug information preserves the installed extension filter",
+    "feedback rejects oversized images and reuses a removed attachment slot",
+    "disabled telemetry rejects feedback locally and keeps the draft for correction",
+    "resume the wizard and complete a real HTTP Bot test through the installed runner"
   ],
   "dispatch": [
     "pause a reminder, restart Core, then resume and deliver the edited text",
@@ -41,27 +106,65 @@
     "append a prompt template to an existing chat without changing its model",
     "create a keyword workflow, save it and execute the restored graph",
     "two workflow conversations answer the same question on opposite branches",
-    "clearing a waiting workflow cancels it before the next conversation"
+    "clearing a waiting workflow cancels it before the next conversation",
+    "duplicate a workflow and keep its replies independent of the original",
+    "restore an earlier workflow reply and retain the replaced version",
+    "cancel workflow deletion before removing only the selected workflow",
+    "create a workflow table and preserve its first row after renaming a column",
+    "edit one workflow table row and delete another without changing its neighbor",
+    "cancel table deletion before removing only the selected table",
+    "stop a running schedule and verify that its workflow also stops",
+    "switch workflow runs and inspect the reply saved before an edit",
+    "open a bookmarked workflow run outside the first page and page back",
+    "refresh workflow history after a schedule finishes and match its receipt"
   ],
   "models": [
     "continue a LocalAgent conversation after reloading the browser",
     "two tabs on one pipeline keep separate model histories and replies",
     "a retried model request produces one reply and one history entry",
     "LocalAgent resumes a conversation after Core restarts",
-    "reset a debug conversation and start with empty model history"
+    "reset a debug conversation and start with empty model history",
+    "create, retest and remove a text embedding model without changing its provider",
+    "create, retest and remove a rerank model without changing its provider",
+    "create, retest and remove a speech recognition model without changing its provider",
+    "create, retest and remove a text to speech model without changing its provider",
+    "correct a rejected rerank probe without saving either draft",
+    "scan a local catalogue and import only the selected models once",
+    "switch the starred chat model and clear it after reload"
   ],
   "extensions": [
     "correct malformed event data and run an installed agent exactly once",
     "disable reminders for one agent without changing a neighboring agent",
     "edit a skill and verify the published instructions after restart",
     "deleting a skill preserves a separately created neighbor",
+    "cancel a local skill ZIP preview without publishing either skill",
+    "install only the selected skill and open its bundled reference after reload",
+    "edit imported skill metadata without replacing its instructions or reference file",
     "connect a loopback MCP server and rediscover its advertised tool after reload",
-    "revoke a single plugin permission and keep other grants after reopening"
+    "read an advertised MCP resource and reopen its cached preview",
+    "truncate a long MCP preview at a complete UTF-8 character",
+    "omit binary MCP resource bytes from the preview and its response",
+    "disable and re-enable an MCP server and rediscover its tool",
+    "cancel then confirm MCP deletion without removing a neighboring server",
+    "revoke a single plugin permission and keep other grants after reopening",
+    "discover tools on a draft MCP server without adding it to the workspace",
+    "use the saved MCP connection for a clean form and a temporary one for edits",
+    "cancel then confirm agent deletion and run the remaining agent",
+    "create an agent in the UI and run its saved echo configuration",
+    "open a completed run and compare its raw events with the saved trace",
+    "refresh agent history without replacing the selected run or draft",
+    "debug an installed command with the selected processor settings",
+    "filter and refresh the logs of the selected MCP server",
+    "preview the imported skill package without publishing or changing its revision",
+    "reject a private MCP server preview and leave the local tool connected"
   ],
   "knowledge": [
     "Test a local provider and persist its new chat model",
+    "Create and rename a local provider then delete its chat model and empty card",
+    "Retest an edited chat model and cancel then confirm provider cascade deletion",
     "Require an embedding selection before creating and searching a hybrid library",
     "Import a ZIP and find only its visible documents after reload",
+    "Read the retained text upload separately from its saved revision",
     "Upload a Word document and replace its indexed text in the editor",
     "Repair a mixed upload without resubmitting the successful document",
     "Publish Markdown from the editor and restore the first indexed version",
@@ -69,6 +172,144 @@
     "Keep only the winning search result when two editors save together",
     "Cancel then confirm deletion without removing the other indexed document",
     "Answer a fresh pipeline chat using only the revised return policy",
-    "Recover a saved document after Core restart and continue editing"
+    "Recover a saved document after Core restart and continue editing",
+    "Build a vector index from the current versions of existing documents",
+    "Remove a vector index without losing full-text search or document history",
+    "Keep originals only for files uploaded after retention is enabled",
+    "Page through legacy passages without a retained original or an editable revision",
+    "Reset the passage offset and isolate legacy excerpts when switching files",
+    "Rename a document without changing the open reader or indexed content",
+    "Save a pasted image as an artifact and read its original bytes after reload",
+    "Cancel library deletion then remove only the selected knowledge base"
+  ],
+  "pluginpages": [
+    "cancel a local FAQ package preview without installing it",
+    "install FAQ Manager from a local package and open its page",
+    "edit a FAQ answer and find the revised entry after Core restart",
+    "delete one FAQ entry without removing the other answer",
+    "cancel plugin removal with data deletion selected and keep the installed page",
+    "require fresh approval and isolate retained FAQ entries on reinstall",
+    "discard an unsaved plugin configuration and apply a saved label to the next delivery",
+    "remove a saved plugin attachment without dropping the other settings",
+    "match the plugin webhook URL to its installation and open a delivered request",
+    "filter failed webhook deliveries and restore the successful rows",
+    "recover the saved plugin settings on immediate reload without submitting twice",
+    "read the newest of two back-to-back saves in both tabs and the live webhook",
+    "a reload during a neighboring save discards only the local draft",
+    "an offline plugin save preserves the draft and the old worker until explicit retry"
+  ],
+  "assistant": [
+    "resume an assistant conversation across Core restart and start an independent thread",
+    "send both assistant turns through the selected model after refreshing the page",
+    "change the approval mode on one conversation without rewriting its answer",
+    "include saved assistant feedback in a downloaded export and retract it after reload",
+    "keep an unsent follow-up out of assistant history when the panel is closed",
+    "explain why the assistant sandbox is unavailable without creating a session"
+  ],
+  "sequences": [
+    "interleave drafts, renames, saves and reloads on two independent chat copies",
+    "shuffle sends, resets and reloads without losing or leaking another tab history",
+    "reconcile a generated chat copy tree across cancellation, restart and removal"
+  ],
+  "survey": [
+    "retry the first reply survey after a rejected submission without losing the answer",
+    "the twentieth reply opens one new survey which stays dismissed across restart",
+    "deliver the trimmed sidebar feedback once and open an empty editor afterward"
+  ],
+  "migration": [
+    "closing a pending knowledge import leaves both archives available on reload",
+    "migrate two local libraries without installing from the marketplace or replacing a current library",
+    "restart keeps imported collections and independent top-k settings without another migration prompt"
+  ],
+  "dismissal": [
+    "discarding the migration offer leaves the current library intact and creates no imported rows",
+    "a dismissed legacy migration stays closed on a bookmarked library after restart"
+  ],
+  "sharing": [
+    "search the prompt library across kinds without changing the open chat",
+    "cancel a prompt replacement then discard the confirmed draft on reload",
+    "preview prompt draft variables once in input order without publishing or saving",
+    "append a library prompt and use both saved instructions after a Core restart",
+    "workflow preview removes the local model binding while the saved graph retains it",
+    "workflow sharing previews the saved graph and preserves a pending step in the editor"
+  ],
+  "restore": [
+    "navigate from the idle notice to two unloaded plugins after a Core restart",
+    "dismiss the idle banner without reinstalling plugins or losing the recovery actions",
+    "reinstall only Delivery Desk and deliver a parcel with its saved configuration",
+    "inspect the restored local package and close its marketplace preview without an upload",
+    "restore the remaining FAQ installation and recover its original entry in the plugin page"
+  ],
+  "discovery": [
+    "match healthy and unavailable badges to the synced model identities",
+    "cancelling a plugin tool selection leaves the original configuration intact",
+    "persist a single installed tool through Core restart and enumerate it again",
+    "the wizard chooses the first ranked model before enabling the HTTP Bot"
+  ],
+  "chatmigration": [
+    "inspect and close an old Chat without migrating the runner or changing its metadata",
+    "migrate only the legacy Chat and keep the neighboring Runner configuration untouched",
+    "a migrated Chat uses the preserved model and system instructions after restarting Core"
+  ],
+  "catalog": [
+    "closing a repository skill preview leaves both directories uninstalled",
+    "import only the directory named by the skill link and read its instructions",
+    "resolve release metadata alongside branch refs and install the selected package",
+    "cancel a linked marketplace version without installing a second plugin",
+    "install the requested compatible marketplace version and save a local setting",
+    "cancel then confirm an update and verify the new worker with the original settings after restart"
+  ],
+  "platform": [
+    "acknowledge just the Chat settings notice and leave other upgrade items open",
+    "restore both legacy command prefixes only on the affected bot",
+    "acknowledge the remaining upgrade checks and keep them acknowledged across restart",
+    "refresh the Official Account menu twice against the local read-only peer",
+    "cancel then reset a single conversation push link without changing either subscription"
+  ],
+  "registration": [
+    "initialize the first owner from the registration form and sign in after restart",
+    "save a password change on the owner profile and use it in a fresh browser",
+    "recover the disposable owner through the configured recovery form and reopen the same workspace"
+  ],
+  "accounts": [
+    "owner settings show the same local second factor status as the workspace account list",
+    "use a new passkey after restart and remove only the renamed entry"
+  ],
+  "connected": [
+    "Bind the local owner through consent and keep password access across a Core restart",
+    "Open the same bound account through Space in a fresh browser after restart",
+    "Submit the prompt draft for review without saving it to the source chat",
+    "Send the published Skill package and keep its original revision",
+    "Submit a workflow without its local model binding and retain the saved graph",
+    "Share the tool discovered through the synthetic MCP protocol without invoking it",
+    "Send the installed plugin package and release notes to the local review inbox"
+  ],
+  "spaceinit": [
+    "Initialize an empty instance through Space and set the first password before restarting",
+    "Sign in with the first password after restarting and keep the original Space owner",
+    "Sign in again through Space without creating a second owner or clearing the password"
+  ],
+  "sandbox": [
+    "monitoring lists no live Box sessions while an assistant directory sleeps",
+    "check a sandbox draft and reject a failed template probe without saving or starting sessions",
+    "save only a valid command timeout and reload it through Core restart",
+    "turn the assistant sandbox off and on without clearing sleeping files",
+    "cancel assistant cleanup before explicitly resetting the sleeping workspace once"
+  ],
+  "authenticator": [
+    "close enrollment before confirming without enabling a factor or issuing recovery codes",
+    "enroll the disposable owner, replace the recovery set and confirm a normal second-factor login after restart",
+    "an owner completes guided enrollment for an invited test member without changing the owner profile"
+  ],
+  "devices": [
+    "cancel a pending device request without removing the newly saved subscription provider",
+    "a new device request connects the same saved provider and survives closing its editor",
+    "an existing subscription survives Core restart and cancelling a pending reconnect",
+    "reconnect updates the subscription and only an explicit disconnect clears it"
+  ],
+  "commands": [
+    "retry a rejected Telegram menu and publish just the selected command through the SDK",
+    "unsaved Telegram menu edits block synchronization and disappear on refresh",
+    "an unchanged Telegram menu survives restart without a second registration"
   ]
 }

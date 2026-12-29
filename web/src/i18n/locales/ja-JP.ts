@@ -1441,6 +1441,8 @@ const jaJP = {
     },
   },
   common: {
+    settingsChanged:
+      '他の場所で設定が更新されたため、変更を保存できませんでした。最新の設定を確認してから再試行してください。',
     advancedSettings: '詳細設定',
     refresh: '更新',
     clickToCopy: 'クリックしてコピー',
@@ -3743,6 +3745,9 @@ const jaJP = {
       'プラグイン（{{author}}/{{name}}）を v{{from}} から v{{to}} に更新しますか？',
     saveConfigSuccessNormal: '設定を保存しました',
     saveConfigError: '設定の保存に失敗しました：',
+    configConflict:
+      '設定が更新されました。下書きは残っています。再読み込みの前に必要な変更をコピーしてください。',
+    reloadConfig: '下書きを破棄して再読み込み',
     config: '設定',
     readme: 'ドキュメント',
     viewSource: 'ソースを表示',

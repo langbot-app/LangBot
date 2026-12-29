@@ -80,6 +80,7 @@ export default function ProviderForm({
   const isCodex = form.watch('requester') === 'openai-codex';
   const [savedProviderId, setSavedProviderId] = useState(providerId);
   const savedId = useRef(providerId);
+  const revision = useRef<string | undefined>(undefined);
   const submitting = useRef(false);
   const deleting = useRef(false);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -146,6 +147,7 @@ export default function ProviderForm({
         );
         if (detail) {
           const provider = detail.provider;
+          revision.current = provider.config_revision;
           reset({
             name: provider.name,
             requester: provider.requester,
@@ -207,7 +209,12 @@ export default function ProviderForm({
     const data = providerPayload(values);
     try {
       if (savedId.current) {
-        await httpClient.updateModelProvider(savedId.current, data);
+        const result = await httpClient.updateModelProvider(
+          savedId.current,
+          data,
+          revision.current,
+        );
+        revision.current = result?.revision ?? revision.current;
       } else {
         const response = await httpClient.createModelProvider(data);
         savedId.current = response.uuid;
@@ -221,6 +228,13 @@ export default function ProviderForm({
         await onFormSubmit(savedId.current);
       }
     } catch (err) {
+      if (
+        mounted.current &&
+        (err as CustomApiError).code === 'config_conflict'
+      ) {
+        toast.error(t('plugins.configConflict'));
+        return;
+      }
       if (mounted.current)
         toast.error(
           t('models.providerSaveError') + (err as CustomApiError).msg,

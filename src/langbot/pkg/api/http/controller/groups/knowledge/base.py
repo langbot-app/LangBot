@@ -11,6 +11,7 @@ from ......rag.knowledge.vector_index import VectorIndexConflict
 from ......storage.artifacts import ArtifactError
 
 from ....authz import Permission, has_permission
+from ....service.config_revision import ConfigConflict
 from ....context import RequestContext
 from ......operation_trace import service as settings_service
 from ... import group
@@ -92,10 +93,17 @@ class KnowledgeBaseRouterGroup(group.RouterGroup):
                 except Exception:
                     previous = None
                 try:
-                    await self.ap.knowledge_service.update_knowledge_base(
+                    expected = quart.request.headers.get('X-LangBot-Config-Revision')
+                    options = {'expected_revision': expected} if expected is not None else {}
+                    revision = await self.ap.knowledge_service.update_knowledge_base(
                         request_context,
                         knowledge_base_uuid,
                         json_data,
+                        **options,
+                    )
+                except ConfigConflict:
+                    return self.http_status(
+                        409, 'config_conflict', 'Knowledge base changed. Reload before saving again.'
                     )
                 except VectorIndexConflict as exc:
                     return self.http_status(exc.status_code, exc.code, str(exc))
@@ -110,7 +118,9 @@ class KnowledgeBaseRouterGroup(group.RouterGroup):
                 quart.g.operation_log_changes = changes
                 if rule is not None and changes:
                     quart.g.operation_log_summary = settings_service.build_summary(rule, changes)
-                return self.success(data={'uuid': knowledge_base_uuid})
+                return self.success(
+                    data={'uuid': knowledge_base_uuid, **({'revision': revision} if expected is not None else {})}
+                )
             try:
                 await self.ap.knowledge_service.delete_knowledge_base(request_context, knowledge_base_uuid)
             except VectorIndexConflict as exc:

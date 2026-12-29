@@ -50,12 +50,8 @@ async def totp_admin_api():
     application.deployment = SimpleNamespace(multi_workspace_enabled=False)
     application.instance_config.data = {'system': {'allow_modify_login_info': True}}
     application.persistence_mgr = SimpleNamespace(tenant_uow=None)
-    application.user_service.get_authenticated_account = AsyncMock(
-        side_effect=lambda token: accounts[token]
-    )
-    application.workspace_collaboration_service.resolve_account_workspace = AsyncMock(
-        side_effect=_resolve
-    )
+    application.user_service.get_authenticated_account = AsyncMock(side_effect=lambda token: accounts[token])
+    application.workspace_collaboration_service.resolve_account_workspace = AsyncMock(side_effect=_resolve)
     application.workspace_collaboration_service.list_members = AsyncMock(
         return_value=[SimpleNamespace(membership=SimpleNamespace(account_uuid=MEMBER_UUID))]
     )
@@ -87,9 +83,27 @@ async def test_account_list_covers_only_the_callers_workspace(totp_admin_api):
     assert response.status_code == 200
     payload = await response.get_json()
     assert [item['account_uuid'] for item in payload['data']['accounts']] == [MEMBER_UUID]
-    application.totp_service.list_account_states.assert_awaited_once_with(
-        account_uuids=[MEMBER_UUID]
-    )
+    application.totp_service.list_account_states.assert_awaited_once_with(account_uuids=[MEMBER_UUID])
+
+
+async def test_owner_receives_distinct_results_for_revocation_and_repeat(totp_admin_api):
+    application, client = totp_admin_api
+    target = 'local-operator'
+    # Model an enrolled member followed by the same member with no enrollment.
+    revoke = application.totp_service.revoke_for_account
+    revoke.side_effect = [True, False]
+    endpoint = f'/api/v1/user/totp/accounts/{target}'
+
+    removed = await client.delete(endpoint, headers=_headers())
+    assert removed.status_code == 200
+    assert (await removed.get_json())['code'] == 0
+    revoke.assert_awaited_once_with(target)
+
+    repeated = await client.delete(endpoint, headers=_headers())
+    assert repeated.status_code == 404
+    assert (await repeated.get_json())['code'] == 'totp_not_enrolled'
+    assert revoke.await_count == 2
+    revoke.assert_awaited_with(target)
 
 
 async def test_foreign_account_cannot_be_revoked(totp_admin_api):

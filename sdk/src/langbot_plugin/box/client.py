@@ -56,7 +56,11 @@ from .protocol import (
     NETWORK_WORKSPACE_REQUIREMENTS,
     parse_init_negotiation,
 )
-from .workspace_storage import workspace_provider
+from .workspace_storage import workspace_profiles, workspace_provider
+from .workspace_operations import (
+    FILE_LIMIT as WORKSPACE_FILE_LIMIT,
+    WorkspaceOperation,
+)
 from .error_codec import decode_box_error, legacy_error_type
 from .async_utils import wait_shielded_completion
 from .errors import (
@@ -82,6 +86,9 @@ from .models import (
 
 __all__ = [
     "ActionRPCBoxClient",
+    "workspace_profiles",
+    "WorkspaceOperation",
+    "WORKSPACE_FILE_LIMIT",
     "BoxRuntimeClient",
     "FileRequest",
     "Batch",

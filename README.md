@@ -1,8 +1,9 @@
-<h1 align="center"><img width="36" align="absmiddle" src="res/logo-blue.png" alt=""/> LangBot</h1>
+<h1 align="center">
+  <a href="https://langbot.app/#gh-light-mode-only"><img src="res/brand/readme-light-en.png" width="100%" alt="LangBot — AI agents that work in your chats."></a>
+  <a href="https://langbot.app/#gh-dark-mode-only"><img src="res/brand/readme-dark-en.png" width="100%" alt="LangBot — AI agents that work in your chats."></a>
+</h1>
 
 <div align="center">
-
-<p><strong>AI agents that work in your chats.</strong></p>
 
 <p>Bring AI assistants into Slack, Discord, Telegram, WeChat, QQ, Lark and other chat apps to look after your community, take routine work off your team and answer customer questions. Open source: host it yourself or use it online.</p>
 
@@ -44,7 +45,7 @@ Getting started takes three steps: pick a chat app, choose an AI, and send a tes
 
 ### LangBot Cloud (Recommended)
 
-[![Deploy on LangBot Cloud](res/langbot-cloud.svg)](https://cloud.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_cloud)
+[![Use LangBot Cloud](res/langbot-cloud.svg)](https://cloud.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_cloud)
 
 [cloud.langbot.app](https://cloud.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_cloud)
 

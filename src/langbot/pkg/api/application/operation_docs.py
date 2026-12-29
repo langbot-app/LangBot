@@ -1495,7 +1495,7 @@ OPERATION_DOCS: dict[str, OperationDoc] = {
         domain='workflow',
         label={'zh_Hans': '恢复工作流版本', 'en_US': 'Restore Workflow Version'},
         summary='Make an earlier version the current workflow.',
-        description='The restored state is saved as the newest version, so the replaced one stays in the history.',
+        description='The restored state is saved as the newest version, so the replaced one stays in the history. Pass config_revision from workflow.get as expected_revision to reject a restore if the current definition changed.',
         risk='write',
         exposure='all',
     ),
@@ -1815,7 +1815,9 @@ OPERATION_DOCS: dict[str, OperationDoc] = {
         domain='assistant',
         label={'zh_Hans': '管理助手沙盒文件版本', 'en_US': 'Manage Assistant Sandbox File Versions'},
         summary='Inspect retained files, manage branches and switch the sleeping workspace to a retained version.',
-        description='Administrator only. Switching changes files only. Reducing retention can delete unpinned history.',
+        description='Administrator only. List supported actions before editing. Mutations require the current expected_revision. '
+        'Pass the first diff page revision as expected_revision on subsequent pages. '
+        'Switching changes files only. Reducing retention can delete unpinned history.',
         risk='dangerous',
         exposure='none',
     ),

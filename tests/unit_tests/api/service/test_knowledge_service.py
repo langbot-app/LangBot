@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from langbot.pkg.api.http.authz import WorkspaceRequiredError
+from langbot.pkg.api.http.service.config_revision import ConfigConflict
 from langbot.pkg.api.http.context import ExecutionContext
 from langbot.pkg.api.http.service.knowledge import KnowledgeService
 from langbot.pkg.rag.errors import KnowledgeUploadUnavailable
@@ -518,6 +519,19 @@ class TestCreateKnowledgeBase:
 
 class TestUpdateKnowledgeBase:
     @pytest.mark.asyncio
+    async def test_edit_during_validation_cannot_evict_the_winning_engine(self):
+        app = _app()
+        app.rag_mgr.get_knowledge_base_details.side_effect = [{'config_revision': 'seen'}, {'config_revision': 'newer'}]
+        app.persistence_mgr.execute_async.return_value = SimpleNamespace(rowcount=0)
+        with pytest.raises(ConfigConflict):
+            await KnowledgeService(app).update_knowledge_base(
+                CONTEXT, 'kb1', {'name': 'Stale'}, expected_revision='seen'
+            )
+        stmt = app.persistence_mgr.execute_async.await_args.args[0]
+        assert 'seen' in stmt.whereclause.compile().params.values()
+        app.rag_mgr.remove_knowledge_base_from_runtime.assert_not_awaited()
+
+    @pytest.mark.asyncio
     async def test_updates_mutable_fields_only(self):
         app = _app()
         app.rag_mgr.get_knowledge_base_details.return_value = {'uuid': 'kb1', 'name': 'Updated'}
@@ -614,7 +628,6 @@ class TestListKnowledgeEngines:
 
         with pytest.raises(RuntimeError, match='Connection error'):
             await KnowledgeService(app).list_knowledge_engines(CONTEXT)
-
 
 
 class TestGetEngineSchemas:

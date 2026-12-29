@@ -433,6 +433,78 @@ def test_writer_identity_publication_can_retry_after_interruption(tmp_path, monk
     assert len(writer) == 32 and codec.read_writer(stamp) == writer
 
 
+def test_search_stops_at_first_unreported_match():
+    from langbot.pkg.box.checkpoint_history import _search
+
+    class Counted(str):
+        calls = 0
+
+        def find(self, *args):
+            self.calls += 1
+            return super().find(*args)
+
+    lines = list(range(1, 101))
+    assert _search('hit\r\n' * 100, 'hit') == {'lines': lines, 'truncated': False}
+    source = Counted('hit\u2028' * 1000)
+    assert _search(source, 'hit') == {'lines': lines, 'truncated': True}
+    assert source.calls == 101
+
+
+@pytest.mark.asyncio
+async def test_reduced_checkout_limits_leave_current_project_available(tmp_path, artifact_store):
+    from langbot_plugin.box import workspace_checkpoint as codec
+    from langbot_plugin.box.errors import BoxValidationError
+    from langbot.pkg.api.application.assistant_operations import SandboxVersions
+
+    context = ExecutionContext(
+        instance_uuid='quota-test', workspace_uuid='00000000-0000-0000-0000-000000000001', placement_generation=1
+    )
+    store = WorkspaceCheckpoints(await artifact_store(SimpleNamespace(), context))
+    spec = BoxSpec(session_id='assistant', cmd='true', workspace_quota_mb=4)
+    project = tmp_path / 'project'
+    project.mkdir()
+    document = project / 'note'
+    document.write_bytes(b'x' * (2 * 1024**2))
+    info = {'awake': False, 'exists': True, 'atomic_checkout': True, 'limit': 4 * 1024**2}
+
+    async def transfer(request, **params):
+        if params.get('identity'):
+            return 'writer', info
+        if params.get('verify'):
+            entries, _ = codec.decode(params['archive'], info['limit'], 4 * 1024**2, 500)
+            codec.verify_tree(project, entries, info['limit'], 4 * 1024**2, 500)
+            return 'writer', None
+        return 'writer', codec.capture(project, set(params['known']), info['limit'], 4 * 1024**2, 500)
+
+    large = (await store.save(context, spec, transfer))['revision']
+    fork = SandboxVersions(action='fork', expected_revision=large, version=large, branch='large')
+    await store.history.run(context, spec, transfer, fork)
+    document.write_bytes(b'small')
+    current = (await store.save(context, spec, transfer))['revision']
+    before = await store.current(context)
+    with pytest.raises(BoxValidationError, match='quota'):
+        rollback = SandboxVersions(action='rollback', expected_revision=current, version=large)
+        await store.history.run(context, spec.model_copy(update={'workspace_quota_mb': 1}), transfer, rollback)
+    assert await store.current(context) == before
+    info['limit'] = 65536
+    with pytest.raises(BoxValidationError, match='transfer limit'):
+        switch = SandboxVersions(action='switch', expected_revision=current, branch='large')
+        await store.history.run(context, spec, transfer, switch)
+    assert await store.current(context) == before
+    assert document.read_bytes() == b'small'
+    # Older Runtimes cannot preflight direct writes or report a confirmed conflict.
+    assert 'write' not in (await store.history.run(context, spec, transfer, SandboxVersions(action='list')))['actions']
+    request = SandboxVersions(action='write', expected_revision=current, path='second', content_base64='YQ==')
+    with pytest.raises(BoxValidationError, match='Upgrade the Box Runtime'):
+        await store.history.run(context, spec, transfer, request)
+    info['max_entries'] = 1
+    with pytest.raises(BoxValidationError, match='entry limit'):
+        await store.history.run(context, spec, transfer, request)
+    assert await store.current(context) == before
+    assert not (project / 'second').exists()
+    assert (await store.save(context, spec, transfer))['revision'] != current
+
+
 @pytest.mark.asyncio
 async def test_history_pins_prune_and_failed_commit(tmp_path, artifact_store, monkeypatch):
     import base64
@@ -512,8 +584,10 @@ async def test_history_pins_prune_and_failed_commit(tmp_path, artifact_store, mo
     assert not reads
     assert base64.b64decode((await version('read', version=original, path='note'))['content_base64']) == b'original'
     assert len(reads) == 1
-    with pytest.raises(BoxValidationError, match='regular file'):
+    with pytest.raises(ValueError, match='relative project file path'):
         await version('read', version=latest, path='../note')
+    with pytest.raises(BoxValidationError, match='regular file'):
+        await version('read', version=latest, path='absent')
     assert len(reads) == 1
     dropped = await version('drop', expected_revision=latest, branch='review')
     assert dropped['versions'] == [latest]
@@ -650,9 +724,26 @@ async def test_administrator_file_checkout_and_lost_receipt(tmp_path, artifact_s
         switched = await switch()
         assert switched['transfer_bytes'] < 3 * 1024 * 1024
         assert await command('cat /workspace/note') == 'original'
+        # A lost direct write can only be reconciled with the same path and content.
+        write = {'expected_revision': switched['revision'], 'path': 'note'}
+        data = base64.b64encode(b'changed').decode()
+        with monkeypatch.context() as lost:
+            lost.setattr(client, 'workspace_checkpoint', lose_confirmation)
+            lost.setattr(service, 'execute_tool', forbid_replay)
+            with pytest.raises(ApplicationAPIException):
+                await versions('write', **write, content_base64=data)
+        assert installed == [True, True]
+        pending = await versions('list')
+        assert pending['checkout']['write'] == 'note' and pending['branches']['experiment'] == original
+        with pytest.raises(ApplicationAPIException):
+            await versions('write', **write, content_base64='YQ==')
+        written = await versions('write', **write, content_base64=data)
+        item = await versions('read', version=written['branches']['experiment'], path='note')
+        assert base64.b64decode(item['content_base64']) == b'changed'
+        assert await command('cat /workspace/note') == 'changed'
         await command('echo branch > /workspace/note')
         with pytest.raises(ApplicationAPIException):
-            await versions('switch', branch='main', expected_revision=switched['revision'])
+            await versions('switch', branch='main', expected_revision=written['revision'])
         assert not (await versions('list'))['checkout']
         branch = await checkpoint()
         restored = await versions('switch', branch='main', expected_revision=branch)
@@ -665,6 +756,8 @@ async def test_administrator_file_checkout_and_lost_receipt(tmp_path, artifact_s
             rollback = await versions('rollback', version=original, expected_revision=restored['revision'])
         assert rollback['branches'] == {'main': original, 'experiment': branch}
         service.client = peer
+        available = (await versions('list'))['actions']
+        assert 'load' in available and not {'write', 'edit', 'switch', 'rollback'} & set(available)
         # A fresh placement can start from one root without fetching the large shared object.
         loaded = await versions('load', expected_revision=rollback['revision'], roots=['note'])
         assert loaded['transfer_bytes'] < 3 * 1024 * 1024

@@ -32,6 +32,7 @@ from .dashboard_media import DashboardMedia
 from langbot import __version__
 from .compatibility import compatibility, incompatible_package, compatible_release
 from .errors import (
+    PluginConfigConflict,
     PluginRuntimeNotConnectedError,
     PluginInstallationFailedError,
     PluginNotInstalledError,
@@ -3324,12 +3325,24 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         runtime_handler = self._runtime_handler()
         with runtime_handler.installation_scope(binding):
             info = await runtime_handler.get_plugin_info(author, plugin_name)
-        if info is not None:
-            from ..api.application.plugin_permissions import permission_status
+        if info is None:
+            # A configuration write starts a new worker asynchronously. Its
+            # container can be absent even though the installation still exists.
+            # Re-read the scoped row so an overlapping uninstall stays missing.
+            try:
+                _, setting = await self._setting_for_plugin(author, plugin_name)
+            except PluginNotInstalledError:
+                return None
+            if not (setting.install_info or {}).get('_manifest'):
+                return None
+            info = self._pending_plugin_info(setting)
+            if setting.enabled and not getattr(setting, 'tombstoned_at', None):
+                info.update(enabled=True, status='unmounted')
+        from ..api.application.plugin_permissions import permission_status
 
-            info['permission_status'] = permission_status(self.ap, setting)
-            self._apply_setting_install_source(info, setting)
-            info['compatibility'] = compatibility(info['manifest']['manifest'])
+        info['permission_status'] = permission_status(self.ap, setting)
+        self._apply_setting_install_source(info, setting)
+        info['compatibility'] = compatibility(info['manifest']['manifest'])
         return info
 
     @staticmethod
@@ -3413,62 +3426,78 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
             self._invalidate_workspace_caches(execution.workspace_uuid)
         await self._refresh_runner_registry()
 
-    async def set_plugin_config(self, plugin_author: str, plugin_name: str, config: dict[str, Any]) -> dict[str, Any]:
+    async def set_plugin_config(
+        self, plugin_author: str, plugin_name: str, config: dict[str, Any], *, expected_revision: str | None = None
+    ) -> dict[str, Any]:
         runtime_handler = self._runtime_handler()
         execution_context, setting = await self._setting_for_plugin(plugin_author, plugin_name)
+        if expected_revision is not None and expected_revision != persistence_plugin.config_revision(
+            setting.installation_uuid, setting.runtime_revision
+        ):
+            raise PluginConfigConflict('Plugin configuration changed concurrently')
         install_info = setting.install_info if isinstance(setting.install_info, dict) else {}
         config = coerce_plugin_config(config, install_info.get('_manifest'))
         next_revision = setting.runtime_revision + 1
+        receipt = (
+            {'revision': persistence_plugin.config_revision(setting.installation_uuid, next_revision)}
+            if expected_revision is not None
+            else {}
+        )
         statement = (
             sqlalchemy.update(persistence_plugin.PluginSetting)
             .where(persistence_plugin.PluginSetting.workspace_uuid == execution_context.workspace_uuid)
             .where(persistence_plugin.PluginSetting.plugin_author == plugin_author)
             .where(persistence_plugin.PluginSetting.plugin_name == plugin_name)
+            .where(persistence_plugin.PluginSetting.installation_uuid == setting.installation_uuid)
             .where(persistence_plugin.PluginSetting.runtime_revision == setting.runtime_revision)
             .values(config=config, runtime_revision=next_revision)
         )
-        tenant_uow = getattr(self.ap.persistence_mgr, 'tenant_uow', None)
-        if callable(tenant_uow):
-            async with tenant_uow(execution_context.workspace_uuid) as uow:
-                result = await uow.execute(statement)
-        else:
-            result = await self.ap.persistence_mgr.execute_async(statement)
-        if result.rowcount != 1:
-            raise RuntimeError('Plugin configuration changed concurrently')
-        self._invalidate_workspace_caches(execution_context.workspace_uuid)
-        if getattr(setting, 'tombstoned_at', None):
-            return {}
-        binding = InstallationBinding(
-            instance_uuid=execution_context.instance_uuid,
-            workspace_uuid=execution_context.workspace_uuid,
-            placement_generation=execution_context.placement_generation,
-            installation_uuid=setting.installation_uuid,
-            runtime_revision=next_revision,
-            artifact_digest=setting.artifact_digest,
-        )
-        runtime_handler.register_installation_binding(
-            binding,
-            plugin_author=plugin_author,
-            plugin_name=plugin_name,
-        )
-        desired = PluginInstallationDesiredState(
-            binding=binding,
-            enabled=setting.enabled,
-            execution_mode=self._execution_mode_from_setting(setting),
-        )
-        is_legacy_oss = self.runtime_profile == 'oss_dev' and (
-            not isinstance(setting.install_info, dict)
-            or setting.install_info.get('_artifact_storage') != _PLUGIN_ARTIFACT_STORAGE_MARKER
-        )
-        if is_legacy_oss:
-            bridge = self._legacy_oss_bridge_binding(execution_context)
-            with runtime_handler.installation_scope(bridge):
-                await runtime_handler.set_plugin_config(plugin_author, plugin_name, config)
-        else:
-            await self._apply_desired_state(desired)
-        self._known_desired_states[binding.installation_uuid] = desired
-        self._invalidate_workspace_caches(execution_context.workspace_uuid)
-        return {}
+        # Workspace sync reads the durable snapshot and registers its bindings
+        # under this gate. Do not let it publish a stale binding across a save.
+        # Keep the SQL revision predicate for other Core instances.
+        async with self._state_lock:
+            tenant_uow = getattr(self.ap.persistence_mgr, 'tenant_uow', None)
+            if callable(tenant_uow):
+                async with tenant_uow(execution_context.workspace_uuid) as uow:
+                    result = await uow.execute(statement)
+            else:
+                result = await self.ap.persistence_mgr.execute_async(statement)
+            if result.rowcount != 1:
+                raise PluginConfigConflict('Plugin configuration changed concurrently')
+            self._invalidate_workspace_caches(execution_context.workspace_uuid)
+            if getattr(setting, 'tombstoned_at', None):
+                return receipt
+            binding = InstallationBinding(
+                instance_uuid=execution_context.instance_uuid,
+                workspace_uuid=execution_context.workspace_uuid,
+                placement_generation=execution_context.placement_generation,
+                installation_uuid=setting.installation_uuid,
+                runtime_revision=next_revision,
+                artifact_digest=setting.artifact_digest,
+            )
+            runtime_handler.register_installation_binding(
+                binding,
+                plugin_author=plugin_author,
+                plugin_name=plugin_name,
+            )
+            desired = PluginInstallationDesiredState(
+                binding=binding,
+                enabled=setting.enabled,
+                execution_mode=self._execution_mode_from_setting(setting),
+            )
+            is_legacy_oss = self.runtime_profile == 'oss_dev' and (
+                not isinstance(setting.install_info, dict)
+                or setting.install_info.get('_artifact_storage') != _PLUGIN_ARTIFACT_STORAGE_MARKER
+            )
+            if is_legacy_oss:
+                bridge = self._legacy_oss_bridge_binding(execution_context)
+                with runtime_handler.installation_scope(bridge):
+                    await runtime_handler.set_plugin_config(plugin_author, plugin_name, config)
+            else:
+                await self._apply_desired_state(desired)
+            self._known_desired_states[binding.installation_uuid] = desired
+            self._invalidate_workspace_caches(execution_context.workspace_uuid)
+        return receipt
 
     async def get_plugin_icon(self, plugin_author: str, plugin_name: str) -> dict[str, Any]:
         runtime_handler = self._runtime_handler()

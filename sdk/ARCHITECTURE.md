@@ -478,7 +478,10 @@ Core checks retained bytes before reuse and can re-import authorized inputs into
 a fresh directory. File-pool pressure may evict an idle lease before its TTL.
 A mounted provider verifies exclusive access, mount identity and native quotas.
 Its feature name must match in INIT and status. A failed mount never selects
-local storage. See the [storage contract](../dev-docs/review/box-architecture.md)
+local storage. Core gets static provider capabilities from `workspace_profiles()`. A directory
+provider binds its own handle with `prepare_bind`. A pending start keeps that
+handle when recovery needs it. `WorkspaceOperation` validates file and version
+requests independently of the storage provider. See the [storage contract](../dev-docs/review/box-architecture.md)
 and [provider tests](tests/box/test_workspace_storage.py).
 
 Transfer payloads are assembled through private, inode-bound staging files and are

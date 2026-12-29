@@ -14,6 +14,7 @@ import uuid
 
 import sqlalchemy as sa
 
+from ...entity.errors.schedule import ScheduleChanged
 from ...entity.persistence.schedule import (
     ScheduledTask,
     ScheduledTaskDispatchIndex,
@@ -227,7 +228,7 @@ class SchedulerRepository:
             )
         ).scalar_one_or_none()
         if task is not None and expected_version is not None and task.schedule_version != expected_version:
-            raise ValueError('Schedule changed during editing')
+            raise ScheduleChanged('Schedule changed during editing')
         return task
 
     async def update_task(

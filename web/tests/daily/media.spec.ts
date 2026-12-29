@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './observed';
 import { api, apiUrl, openApp, pipelineId, restartCore, token } from './stack';
 
 const chat = (page: Page) =>

@@ -1,8 +1,9 @@
-<h1 align="center"><img width="36" align="absmiddle" src="res/logo-blue.png" alt=""/> LangBot</h1>
+<h1 align="center">
+  <a href="https://langbot.app/#gh-light-mode-only"><img src="res/brand/readme-light-zh.png" width="100%" alt="LangBot — 让 AI 在对话里干活"></a>
+  <a href="https://langbot.app/#gh-dark-mode-only"><img src="res/brand/readme-dark-zh.png" width="100%" alt="LangBot — 让 AI 在对话里干活"></a>
+</h1>
 
 <div align="center">
-
-<p><strong>让 AI 在对话里干活</strong></p>
 
 <p>把 AI 助手接进微信、QQ、飞书、钉钉、Slack、Discord 等聊天软件，帮你照看社群、分担团队杂事、回答客户问题。开源，可以自己部署，也可以直接在线用。</p>
 
@@ -50,7 +51,7 @@
 
 ### 在线使用（推荐）
 
-[![Deploy on LangBot Cloud](res/langbot-cloud.svg)](https://cloud.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_cn_cloud)
+[![Use LangBot Cloud](res/langbot-cloud.svg)](https://cloud.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_cn_cloud)
 
 [cloud.langbot.app](https://cloud.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_cn_cloud)
 

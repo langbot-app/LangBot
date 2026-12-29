@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -200,6 +201,53 @@ async def test_refresh_lists_tools_from_every_page():
 
     assert [function.name for function in session.functions] == ['first', 'second', 'third']
     assert [c.args for c in list_tools.await_args_list] == [(None,), ('page-2',)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('payload', [{'city': '西安', 'items': [0, False, None]}, {}])
+async def test_mcp_tool_returns_structured_only_result_as_json_text(payload):
+    session = _connected_session()
+    session.session.call_tool = AsyncMock(return_value=mcp_types.CallToolResult(content=[], structuredContent=payload))
+
+    result = await session.invoke_mcp_tool('lookup', {})
+
+    assert len(result) == 1 and result[0].type == 'text'
+    assert json.loads(result[0].text) == payload
+
+
+@pytest.mark.asyncio
+async def test_mcp_tool_keeps_content_blocks_without_appending_structured_result():
+    session = _connected_session()
+    session.session.call_tool = AsyncMock(
+        return_value=mcp_types.CallToolResult(
+            content=[
+                mcp_types.TextContent(type='text', text='summary'),
+                mcp_types.ImageContent(type='image', data='aGk=', mimeType='image/png'),
+            ],
+            structuredContent={'value': 42},
+        )
+    )
+
+    result = await session.invoke_mcp_tool('lookup', {})
+
+    assert [item.type for item in result] == ['text', 'image_base64']
+    assert result[0].text == 'summary'
+    assert result[1].image_base64 == 'aGk='
+
+
+@pytest.mark.asyncio
+async def test_mcp_tool_distinguishes_empty_success_from_structured_error():
+    session = _connected_session()
+    session.session.call_tool = AsyncMock(
+        side_effect=[
+            mcp_types.CallToolResult(content=[]),
+            mcp_types.CallToolResult(content=[], structuredContent={'value': 42}, isError=True),
+        ]
+    )
+
+    assert await session.invoke_mcp_tool('lookup', {}) == []
+    with pytest.raises(Exception, match='Unknown error from MCP tool'):
+        await session.invoke_mcp_tool('lookup', {})
 
 
 @pytest.mark.asyncio

@@ -12,6 +12,16 @@ export async function openApp(page: Page, initialPath: string) {
   await openRunnerPage(page, token, initialPath);
 }
 
+export async function extensionFileChooser(page: Page) {
+  await openApp(page, '/home/add-extension');
+  await page.getByRole('button', { name: 'Manual Add', exact: true }).click();
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.getByText('Drag & drop or click to upload', { exact: true }).click(),
+  ]);
+  return chooser;
+}
+
 export async function api(
   request: APIRequestContext,
   method: string,

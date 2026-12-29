@@ -1463,6 +1463,8 @@ const esES = {
     },
   },
   common: {
+    settingsChanged:
+      'La configuración cambió en otro lugar. No se guardó tu cambio. Revisa la última versión antes de volver a intentarlo.',
     advancedSettings: 'Configuración avanzada',
     refresh: 'Actualizar',
     clickToCopy: 'Clic para copiar',
@@ -3789,6 +3791,9 @@ const esES = {
       '¿Actualizar el plugin {{author}}/{{name}} de v{{from}} a v{{to}}?',
     saveConfigSuccessNormal: 'Configuración guardada correctamente',
     saveConfigError: 'Error al guardar la configuración: ',
+    configConflict:
+      'La configuración ha cambiado. Tu borrador se conserva. Copia tus cambios antes de recargar.',
+    reloadConfig: 'Descartar borrador y recargar',
     config: 'Configuración',
     readme: 'Documentación',
     viewSource: 'Ver código fuente',

@@ -10,7 +10,11 @@ const REDACTED_CONFIG = {
 
 async function mockPluginConfig(
   page: Page,
-  options: { failSave?: boolean } = {},
+  options: {
+    failSave?: boolean;
+    startingReads?: number;
+    conflict?: boolean;
+  } = {},
 ) {
   await installLangBotApiMocks(page, { authenticated: true });
   const plugin = {
@@ -68,19 +72,47 @@ async function mockPluginConfig(
       json: { code: 0, data: { extensions: [{ type: 'plugin', plugin }] } },
     }),
   );
-  await page.route('**/api/v1/plugins/qa/files', (route) =>
-    route.fulfill({ json: { code: 0, data: { plugin } } }),
-  );
+  let detailReads = 0;
+  await page.route('**/api/v1/plugins/qa/files', (route) => {
+    const status =
+      ++detailReads <= (options.startingReads ?? 0)
+        ? 'unmounted'
+        : 'initialized';
+    return route.fulfill({
+      json: { code: 0, data: { plugin: { ...plugin, status } } },
+    });
+  });
   const saves: Record<string, unknown>[] = [];
+  const revisions: (string | undefined)[] = [];
   await page.route('**/api/v1/plugins/qa/files/config', async (route) => {
     if (route.request().method() === 'PUT') {
       saves.push(route.request().postDataJSON());
+      revisions.push(route.request().headers()['x-langbot-config-revision']);
+      if (options.conflict && saves.length === 1)
+        return route.fulfill({
+          status: 409,
+          json: { code: 'plugin_config_conflict', msg: 'changed' },
+        });
       if (options.failSave)
         return route.fulfill({ status: 500, json: { code: -1, msg: 'boom' } });
-      return route.fulfill({ json: { code: 0, data: {} } });
+      return route.fulfill({
+        json: { code: 0, data: options.conflict ? { revision: 'desk:3' } : {} },
+      });
     }
+    const config = structuredClone(REDACTED_CONFIG);
+    if (options.conflict && saves.length) config.name = 'Saved by teammate';
     return route.fulfill({
-      json: { code: 0, data: { config: structuredClone(REDACTED_CONFIG) } },
+      json: {
+        code: 0,
+        data: {
+          config,
+          revision: options.conflict
+            ? saves.length
+              ? 'desk:2'
+              : 'desk:1'
+            : undefined,
+        },
+      },
     });
   });
   let uploads = 0;
@@ -97,8 +129,20 @@ async function mockPluginConfig(
   });
   await page.goto('/home/extensions?id=qa%2Ffiles');
   await expect(page.getByText('old_logo.png')).toBeVisible();
-  return { saves, deletes };
+  return { saves, deletes, detailReads, revisions };
 }
+
+test('a restarting plugin opens its configuration automatically without a write', async ({
+  page,
+}) => {
+  const { saves, deletes, detailReads } = await mockPluginConfig(page, {
+    startingReads: 2,
+  });
+  expect(detailReads).toBeGreaterThanOrEqual(3);
+  await expect(page.locator('input[name="name"]')).toHaveValue('demo');
+  expect(saves).toEqual([]);
+  expect(deletes).toEqual([]);
+});
 
 async function upload(page: Page, field: string, name: string) {
   await page.locator(`#file-input-${field}`).setInputFiles({
@@ -123,6 +167,43 @@ async function removeFile(page: Page, fileKey: string) {
 async function save(page: Page) {
   await page.getByRole('button', { name: 'Save Config', exact: true }).click();
 }
+
+test('conflicts keep draft files and use the latest version only after explicit reload', async ({
+  page,
+}) => {
+  const { revisions, deletes, saves } = await mockPluginConfig(page, {
+    conflict: true,
+  });
+  const name = page.locator('input[name="name"]');
+  await name.fill('My draft');
+  await removeFile(page, 'old_logo.png');
+  await upload(page, 'logo', 'draft.png');
+  const file = fileCard(page, 'plugin_config_new_1.bin');
+  await expect(file).toBeVisible();
+  await save(page);
+  await expect(
+    page.getByRole('alert').filter({ hasText: 'Settings changed' }),
+  ).toBeVisible();
+  await expect(name).toHaveValue('My draft');
+  await expect(file).toBeVisible();
+  expect(deletes).toEqual([]);
+  expect(revisions).toEqual(['desk:1']);
+  expect(saves[0]).not.toHaveProperty('revision');
+  await page.getByRole('button', { name: 'Discard draft and reload' }).click();
+  await expect(name).toHaveValue('Saved by teammate');
+  await expect(fileCard(page, 'old_logo.png')).toBeVisible();
+  await expect(file).toHaveCount(0);
+  for (const value of ['Reviewed', 'Final']) {
+    await name.fill(value);
+    await save(page);
+    await expect.poll(() => saves.at(-1)?.name).toBe(value);
+    await expect(
+      page.getByRole('button', { name: 'Save Config', exact: true }),
+    ).toBeEnabled();
+  }
+  expect(revisions).toEqual(['desk:1', 'desk:2', 'desk:3']);
+  expect(deletes).not.toContain('old_logo.png');
+});
 
 test('new file in a sensitive field survives save and the mask is never deleted', async ({
   page,

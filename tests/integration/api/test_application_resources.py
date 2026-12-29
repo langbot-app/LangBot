@@ -1,5 +1,6 @@
 """Real resource services and SQLite; only external runtime caches are stubbed."""
 
+import asyncio
 from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -10,6 +11,7 @@ import sqlalchemy as sa
 from langbot.pkg.api.application import ApplicationAPIException
 from langbot.pkg.api.authz import Permission
 from langbot.pkg.api.context import ExecutionContext
+from langbot.pkg.api.http.service.config_revision import ConfigConflict
 from langbot.pkg.api.http.service.knowledge import KnowledgeService
 from langbot.pkg.api.http.service.model import EmbeddingModelsService, LLMModelsService, RerankModelsService
 from langbot.pkg.api.http.service.bot import BotService
@@ -305,6 +307,141 @@ async def test_knowledge_form_persists_metadata_during_create_initialize_and_upd
     assert (await stored())[-1] is True
     await api.execute('knowledge.base.update', context(), {'kb_uuid': kb, 'kb_data': {'retain_originals': False}})
     assert await stored() == (True, 'ready', 'second', '🎨', {'top_k': 3}, False)
+
+
+async def _knowledge_draft(api):
+    return await api.execute(
+        'knowledge.base.create',
+        context(),
+        {'kb_data': {'name': 'Draft', 'knowledge_engine_plugin_id': 'test/engine', 'defer_initialization': True}},
+    )
+
+
+@pytest.mark.asyncio
+async def test_failed_initialization_preserves_a_newer_save_and_retries_the_engine(resources, monkeypatch):
+    api, ap, _ = resources
+    kb = await _knowledge_draft(api)
+    service = ap.knowledge_service
+    request = context()
+    original = await service.get_knowledge_base(request, kb)
+    edit = {
+        'name': 'Revised',
+        'description': 'From another tab',
+        'retain_originals': True,
+        'retrieval_settings': {'top_k': 5},
+    }
+    saved = None
+
+    async def fail_after_save(_context):
+        nonlocal saved
+        current = await service.get_knowledge_base(request, kb)
+        saved = await service.update_knowledge_base(request, kb, edit, expected_revision=current['config_revision'])
+        raise RuntimeError('plugin unavailable')
+
+    create = AsyncMock(side_effect=fail_after_save)
+    monkeypatch.setattr(RuntimeKnowledgeBase, '_on_kb_create', create)
+    with pytest.raises(RuntimeError, match='plugin unavailable'):
+        await service.update_knowledge_base(
+            request,
+            kb,
+            {'initialize_engine': True, 'name': 'First attempt'},
+            expected_revision=original['config_revision'],
+        )
+    assert saved is not None
+    draft = await service.get_knowledge_base(request, kb)
+    assert {key: draft[key] for key in edit} == edit
+    assert draft['initialized'] is False
+    assert draft['config_revision'] not in (saved, original['config_revision'])
+    assert await ap.rag_mgr.get_knowledge_base_by_uuid(request, kb) is None
+    with pytest.raises(ConfigConflict):
+        await service.update_knowledge_base(request, kb, {'name': 'Stale'}, expected_revision=saved)
+
+    create.side_effect = None
+    await service.update_knowledge_base(
+        request, kb, {**edit, 'initialize_engine': True}, expected_revision=draft['config_revision']
+    )
+    assert create.await_count == 2
+    assert (await service.get_knowledge_base(request, kb))['initialized'] is True
+    assert await ap.rag_mgr.get_knowledge_base_by_uuid(request, kb) is not None
+
+
+@pytest.mark.asyncio
+async def test_late_cache_refresh_cannot_republish_a_failed_draft(resources, monkeypatch):
+    api, ap, _ = resources
+    kb = await _knowledge_draft(api)
+    service = ap.knowledge_service
+    loading, resume = asyncio.Event(), asyncio.Event()
+    load = ap.rag_mgr.load_knowledge_base
+
+    async def delayed_load(ctx, row):
+        if row['name'] == 'Late save':
+            loading.set()
+            await resume.wait()
+        return await load(ctx, row)
+
+    editor = None
+
+    async def fail_while_editor_is_loading(_context):
+        nonlocal editor
+        editor = asyncio.create_task(service.update_knowledge_base(context(), kb, {'name': 'Late save'}))
+        await asyncio.wait_for(loading.wait(), timeout=10)
+        resume.set()
+        raise RuntimeError('engine failed')
+
+    monkeypatch.setattr(ap.rag_mgr, 'load_knowledge_base', delayed_load)
+    monkeypatch.setattr(RuntimeKnowledgeBase, '_on_kb_create', AsyncMock(side_effect=fail_while_editor_is_loading))
+    try:
+        with pytest.raises(RuntimeError, match='engine failed'):
+            await service.update_knowledge_base(context(), kb, {'initialize_engine': True})
+    finally:
+        resume.set()
+        if editor is not None:
+            await editor
+
+    draft = await service.get_knowledge_base(context(), kb)
+    assert draft['initialized'] is False and draft['name'] == 'Late save'
+    assert await ap.rag_mgr.get_knowledge_base_by_uuid(context(), kb) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('failure', [RuntimeError, asyncio.CancelledError])
+async def test_draft_survives_runtime_load_and_cleanup_failure(resources, monkeypatch, failure):
+    api, ap, _ = resources
+    kb = await _knowledge_draft(api)
+    service = ap.knowledge_service
+    with monkeypatch.context() as patch:
+        patch.setattr(ap.rag_mgr, 'load_knowledge_base', AsyncMock(side_effect=failure('load failed')))
+        patch.setattr(
+            ap.rag_mgr,
+            'remove_knowledge_base_from_runtime',
+            AsyncMock(side_effect=[None, RuntimeError('cleanup failed')]),
+        )
+        with pytest.raises(failure, match='load failed'):
+            await service.update_knowledge_base(context(), kb, {'initialize_engine': True, 'name': 'Not ready'})
+    draft = await service.get_knowledge_base(context(), kb)
+    assert draft['initialized'] is False and draft['name'] == 'Draft'
+
+
+@pytest.mark.asyncio
+async def test_legacy_initializer_cannot_replace_a_winner_during_validation(resources, monkeypatch):
+    api, ap, _ = resources
+    kb = await _knowledge_draft(api)
+    service = ap.knowledge_service
+    create = AsyncMock()
+    monkeypatch.setattr(RuntimeKnowledgeBase, '_on_kb_create', create)
+    validate = service._validate_schema_required_fields
+
+    async def finish_other_request(*args):
+        monkeypatch.setattr(service, '_validate_schema_required_fields', validate)
+        await service.update_knowledge_base(context(), kb, {'initialize_engine': True, 'name': 'Winner'})
+
+    monkeypatch.setattr(service, '_validate_schema_required_fields', finish_other_request)
+    with pytest.raises(ConfigConflict):
+        await service.update_knowledge_base(context(), kb, {'initialize_engine': True, 'name': 'Late'})
+    create.assert_awaited_once()
+    current = await service.get_knowledge_base(context(), kb)
+    assert current['initialized'] is True and current['name'] == 'Winner'
+    assert await ap.rag_mgr.get_knowledge_base_by_uuid(context(), kb) is not None
 
 
 def _legacy_parser(workspace='workspace-a', **overrides):

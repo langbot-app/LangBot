@@ -1,6 +1,7 @@
 import quart
 
 from ....authz import Permission, has_permission
+from ....service.config_revision import ConfigConflict
 from ....context import RequestContext
 from ......operation_trace import service as settings_service
 from ... import group
@@ -161,7 +162,13 @@ class ModelProvidersRouterGroup(group.RouterGroup):
             except Exception:
                 previous = None
             try:
-                await self.ap.provider_service.update_provider(request_context, provider_uuid, json_data)
+                expected = quart.request.headers.get('X-LangBot-Config-Revision')
+                options = {'expected_revision': expected} if expected is not None else {}
+                revision = await self.ap.provider_service.update_provider(
+                    request_context, provider_uuid, json_data, **options
+                )
+            except ConfigConflict:
+                return self.http_status(409, 'config_conflict', 'Provider changed. Reload before saving again.')
             except ValueError as exc:
                 return self.http_status(400, -1, str(exc))
             # Record only fields submitted in this update; credential-looking
@@ -177,7 +184,7 @@ class ModelProvidersRouterGroup(group.RouterGroup):
             quart.g.operation_log_changes = changes
             if rule is not None and changes:
                 quart.g.operation_log_summary = settings_service.build_summary(rule, changes)
-            return self.success()
+            return self.success(data={'revision': revision}) if expected is not None else self.success()
 
         @self.route(
             '/<provider_uuid>',

@@ -1435,6 +1435,8 @@ const enUS = {
     },
   },
   common: {
+    settingsChanged:
+      'Settings changed elsewhere. Your change was not saved. Review the latest settings before retrying.',
     advancedSettings: 'Advanced Settings',
     refresh: 'Refresh',
     clickToCopy: 'Click to copy',
@@ -3724,6 +3726,9 @@ const enUS = {
       'Update plugin {{author}}/{{name}} from v{{from}} to v{{to}}?',
     saveConfigSuccessNormal: 'Configuration saved successfully',
     saveConfigError: 'Configuration save failed: ',
+    configConflict:
+      'Settings changed since you opened this page. Your draft is still here. Copy your changes before reloading.',
+    reloadConfig: 'Discard draft and reload',
     config: 'Configuration',
     readme: 'Documentation',
     viewSource: 'View Source',

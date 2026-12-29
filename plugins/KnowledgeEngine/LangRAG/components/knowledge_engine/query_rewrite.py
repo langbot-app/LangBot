@@ -65,6 +65,20 @@ def _vector_result_sort_key(result: dict) -> tuple[int, float]:
     return (2, float("inf"))
 
 
+def _merge_query_results(by_id: dict[str, dict], results: list[dict], search_type) -> int:
+    """Merge one query's hits and return the number of newly seen IDs."""
+    previous_count = len(by_id)
+    # Only pure vector distances share a scale. Auto can mix hybrid and vector hits.
+    vector_only = getattr(search_type, "value", search_type) == "vector"
+    for result in results:
+        rid = result["id"]
+        if rid not in by_id or (
+            vector_only and _vector_result_sort_key(result) < _vector_result_sort_key(by_id[rid])
+        ):
+            by_id[rid] = result
+    return len(by_id) - previous_count
+
+
 def _uses_vector(search_type) -> bool:
     """Return whether this search mode needs an embedding vector."""
     return getattr(search_type, "value", search_type) != "full_text"
@@ -327,26 +341,17 @@ async def _retrieve_multi_query(
         all_vectors = [[] for _ in all_queries]
 
     # Search with each vector and merge results
-    seen_ids: set[str] = set()
-    merged: list[dict] = []
+    by_id: dict[str, dict] = {}
     for i, (search_query, vec) in enumerate(zip(all_queries, all_vectors)):
         results = await search(search_query, vec)
-        new_count = sum(1 for r in results if r["id"] not in seen_ids)
+        new_count = _merge_query_results(by_id, results, search_type)
         logger.info(
             f"[Multi-Query] Query [{i}] returned {len(results)} results ({new_count} new)"
         )
-        for r in results:
-            rid = r["id"]
-            if rid not in seen_ids:
-                seen_ids.add(rid)
-                merged.append(r)
 
-    # Prefer lower distance. Older hosts incorrectly exposed distance in score,
-    # so score is only used as a compatibility fallback here.
-    merged.sort(key=_vector_result_sort_key)
-    merged = merged[:fetch_k]
+    merged = sorted(by_id.values(), key=_vector_result_sort_key)[:fetch_k]
     logger.info(
-        f"[Multi-Query] Merged: {len(seen_ids)} unique results, returning {len(merged)}"
+        f"[Multi-Query] Merged: {len(by_id)} unique results, returning {len(merged)}"
     )
     return merged
 
@@ -391,24 +396,17 @@ async def _retrieve_step_back(
         both_vectors = [[] for _ in both_queries]
 
     # Search with both vectors and merge
-    seen_ids: set[str] = set()
-    merged: list[dict] = []
+    by_id: dict[str, dict] = {}
     for i, (search_query, vec) in enumerate(zip(both_queries, both_vectors)):
         label = "original" if i == 0 else "abstract"
         results = await search(search_query, vec)
-        new_count = sum(1 for r in results if r["id"] not in seen_ids)
+        new_count = _merge_query_results(by_id, results, search_type)
         logger.info(
             f"[Step-Back] {label} query returned {len(results)} results ({new_count} new)"
         )
-        for r in results:
-            rid = r["id"]
-            if rid not in seen_ids:
-                seen_ids.add(rid)
-                merged.append(r)
 
-    merged.sort(key=_vector_result_sort_key)
-    merged = merged[:fetch_k]
+    merged = sorted(by_id.values(), key=_vector_result_sort_key)[:fetch_k]
     logger.info(
-        f"[Step-Back] Merged: {len(seen_ids)} unique results, returning {len(merged)}"
+        f"[Step-Back] Merged: {len(by_id)} unique results, returning {len(merged)}"
     )
     return merged

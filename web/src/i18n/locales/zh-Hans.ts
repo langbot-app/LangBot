@@ -1350,6 +1350,7 @@ const zhHans = {
     },
   },
   common: {
+    settingsChanged: '其他人已更新配置，本次修改未保存。请核对最新配置后重试。',
     advancedSettings: '高级设置',
     refresh: '刷新',
     clickToCopy: '点击复制',
@@ -3490,6 +3491,9 @@ const zhHans = {
       '确定将插件（{{author}}/{{name}}）从 v{{from}} 更新到 v{{to}} 吗？',
     saveConfigSuccessNormal: '保存配置成功',
     saveConfigError: '保存配置失败：',
+    configConflict:
+      '配置已被更新。当前草稿仍保留，请先复制需要保留的内容再重新加载。',
+    reloadConfig: '放弃草稿并重新加载',
     config: '配置',
     readme: '文档',
     viewSource: '查看来源',

@@ -6,6 +6,7 @@ import base64
 import copy
 import hashlib
 import json
+import re
 import uuid
 
 from langbot_plugin.box.errors import BoxValidationError
@@ -15,10 +16,30 @@ from ..persistence.workspace_metadata import (
     get_workspace_metadata,
     upsert_workspace_metadata,
 )
+from .backend_policy import WORKSPACE_FILE_LIMIT
 
 _PREFIX = 'assistant_sandbox_revision_'
 _MAX_BRANCHES = 8
-_MAX_READ = 1024 * 1024
+
+
+def _text(data: bytes) -> str:
+    try:
+        return data.decode('utf-8')
+    except UnicodeDecodeError as exc:
+        raise BoxValidationError('Select a UTF-8 project file') from exc
+
+
+def _search(contents: str, text: str) -> dict:
+    # Match str.splitlines() boundaries without allocating every line in the file.
+    matches = []
+    start = 0
+    for number, end in enumerate(re.finditer(r'\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]|\Z', contents), 1):
+        if contents.find(text, start, end.start()) >= 0:
+            if len(matches) == 100:
+                return {'lines': matches, 'truncated': True}
+            matches.append(number)
+        start = end.end()
+    return {'lines': matches, 'truncated': False}
 
 
 def require_settled(head):
@@ -54,6 +75,12 @@ def _root(entry):
     return entry['path'].split('/', 1)[0]
 
 
+def _capture_order(entry):
+    # Match the Runtime scan: all names in one directory, then each subtree.
+    *parents, name = entry['path'].split('/')
+    return parents, name
+
+
 def visible_entries(head):
     """The private manifest always describes the complete tree, even after a partial checkout."""
     if not head.get('roots'):
@@ -70,10 +97,7 @@ def merge_unloaded(old, head):
         raise BoxValidationError('A local path conflicts with an unloaded project root. Move it before saving')
     # Keep new top-level files visible on the next handoff. Missing *loaded* files are deletions.
     head['roots'] = sorted(roots | written)
-    # Match the capture order: all names in one directory, then each subtree.
-    head['entries'] = sorted(
-        head['entries'] + hidden, key=lambda entry: (entry['path'].split('/')[:-1], entry['path'].rsplit('/', 1)[-1])
-    )
+    head['entries'] = sorted(head['entries'] + hidden, key=_capture_order)
     for entry in hidden:
         if entry['kind'] == 'file':
             key = entry['sha256']
@@ -141,7 +165,7 @@ class CheckpointHistory:
         async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
             return await self._archived(uow, context.workspace_uuid, version)
 
-    async def inspect(self, context, head, *, version, path=None, offset=0):
+    async def inspect(self, context, head, *, version, path=None, offset=0, text=None):
         """Listing reads only one manifest. Opening a file fetches exactly its immutable object."""
         manifest = await self._manifest(context, head, version)
         entries = manifest['entries']
@@ -150,13 +174,59 @@ class CheckpointHistory:
             end = offset + len(page)
             return {'entries': page, 'next_offset': end if end < len(entries) else None}
         item = next((entry for entry in entries if entry['path'] == path and entry['kind'] == 'file'), None)
-        if item is None or item['size'] > _MAX_READ:
+        data = await self._read_file(context, manifest, item)
+        if text is not None:
+            return _search(_text(data), text)
+        return {'entry': item, 'content_base64': base64.b64encode(data).decode('ascii')}
+
+    async def _read_file(self, context, manifest, item):
+        if not item or item['size'] > WORKSPACE_FILE_LIMIT:
             raise BoxValidationError('Select an existing regular file of at most 1 MiB')
         digest = item['sha256']
         data = await self.store.get(context, manifest['blobs'][digest], max_bytes=max(1, item['size']))
         if hashlib.sha256(data).hexdigest() != digest:
             raise BoxValidationError('Stored checkpoint file has a different digest')
-        return {'entry': item, 'content_base64': base64.b64encode(data).decode('ascii')}
+        return data
+
+    async def _diff(self, context, head, version, offset):
+        previous = await self._manifest(context, head, version)
+        before = {entry['path']: entry for entry in previous['entries']}
+        after = {entry['path']: entry for entry in head['entries']}
+        paths = [path for path in sorted(before.keys() | after.keys()) if before.get(path) != after.get(path)]
+        page = [
+            {'path': path, 'change': 'added' if path not in before else 'deleted' if path not in after else 'modified'}
+            for path in paths[offset : offset + 100]
+        ]
+        end = offset + len(page)
+        return {'revision': head['revision'], 'entries': page, 'next_offset': end if end < len(paths) else None}
+
+    async def _write_target(self, context, head, request):
+        """Build a prospective manifest without publishing any content."""
+        if head.get('roots'):
+            raise BoxValidationError('Direct writes require a complete, saved local project')
+        path = request.path
+        if path.partition('/')[0] in {'.skills', '.langbot-snapshots', 'inbox', 'outbox'}:
+            raise BoxValidationError('Select a writable project path')
+        entries = {e['path']: e for e in head['entries']}
+        old = entries.get(path, {})
+        if old and old['kind'] != 'file':
+            raise BoxValidationError('Cannot replace a directory or link')
+        if request.action == 'edit':
+            contents = _text(await self._read_file(context, head, old))
+            start = contents.find(request.text)
+            if start < 0 or start != contents.rfind(request.text):
+                raise BoxValidationError('Edit requires exactly one match')
+            data = contents.replace(request.text, request.replacement, 1).encode('utf-8')
+            if len(data) > WORKSPACE_FILE_LIMIT:
+                raise BoxValidationError('Workspace writes cannot exceed 1 MiB')
+        else:
+            data = request.content_bytes
+        digest = hashlib.sha256(data).hexdigest()
+        entries[path] = dict(path=path, kind='file', mode=old.get('mode', 0o600), sha256=digest, size=len(data))
+        needed = {e['sha256'] for e in entries.values() if e['kind'] == 'file'}
+        refs = {key: head['blobs'][key] for key in needed & head['blobs'].keys()}
+        manifest = {'entries': sorted(entries.values(), key=_capture_order), 'blobs': refs}
+        return {'write': path, 'sha256': digest}, manifest, {digest: data}
 
     async def run(self, context, spec, transfer, request):
         """All mutations require the administrator's observed head."""
@@ -166,12 +236,26 @@ class CheckpointHistory:
             raise BoxValidationError('Save a checkpoint before managing versions')
         index = _index(head)
         if request.action == 'list':
-            if spec.managed_assistant or head.get('pending_files'):
-                atomic_checkout = False
-            else:
-                _, info = await transfer(spec, identity=True)
-                atomic_checkout = self.checkpoints.supports_checkout(info)
+            pending = head.get('checkout')
+            actions = ['list', 'files', 'read', 'search', 'diff']
+            if not pending:
+                actions.extend(('fork', 'drop', 'retain'))
+            info, local = {}, False
+            if not spec.managed_assistant and not head.get('pending_files'):
+                writer, info = await transfer(spec, identity=True)
+                local = info['exists'] and writer == head['writer']
+            atomic_checkout = self.checkpoints.supports_checkout(info)
+            if atomic_checkout and not info['awake']:
+                if not pending or 'write' not in pending:
+                    actions.append('load')
+                    if local:
+                        actions.extend(('switch', 'rollback'))
+                if local and 'max_entries' in info and not head.get('roots') and (not pending or 'write' in pending):
+                    actions.extend(('write', 'edit'))
+            if pending:
+                actions.append('cancel')
             return {
+                'actions': sorted(actions),
                 'revision': head['revision'],
                 **index,
                 'checkout': head.get('checkout'),
@@ -179,9 +263,13 @@ class CheckpointHistory:
                 'atomic_checkout': atomic_checkout,
                 'unsaved_changes': bool(head.get('pending_files')),
             }
-        if request.action in ('files', 'read'):
+        if request.action == 'diff':
+            if request.expected_revision is not None and head['revision'] != request.expected_revision:
+                raise BoxValidationError('Checkpoint changed. Refresh the diff from the first page')
+            return await self._diff(context, head, request.version, request.offset or 0)
+        if request.action in ('files', 'read', 'search'):
             return await self.inspect(
-                context, head, version=request.version, path=request.path, offset=request.offset or 0
+                context, head, version=request.version, path=request.path, offset=request.offset or 0, text=request.text
             )
         if head['revision'] != request.expected_revision:
             raise BoxValidationError('Checkpoint changed. Refresh the version list')
@@ -198,7 +286,7 @@ class CheckpointHistory:
             if name in ('main', index['active']) or name not in index['branches']:
                 raise BoxValidationError('Select an inactive branch other than main')
             del index['branches'][name]
-        elif action in ('switch', 'rollback', 'load'):
+        elif action in ('switch', 'rollback', 'load', 'write', 'edit'):
             if action == 'switch':
                 if name not in index['branches']:
                     raise BoxValidationError('Unknown checkpoint branch')
@@ -207,7 +295,7 @@ class CheckpointHistory:
                 if version not in index['versions']:
                     raise BoxValidationError('Unknown checkpoint version')
                 index['branches'][index['active']] = version
-            return await self._checkout(context, spec, transfer, raw, head, index, request.roots)
+            return await self._checkout(context, spec, transfer, raw, head, index, request)
         elif action != 'cancel' or not head.get('checkout'):
             raise BoxValidationError('No matching checkpoint action')
         if action != 'cancel':
@@ -215,46 +303,52 @@ class CheckpointHistory:
         changed = {**head, 'history': _trim(index), 'revision': uuid.uuid4().hex}
         changed.pop('checkout', None)
         async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
-            await self.checkpoints._replace(context, raw, changed)
+            await self.checkpoints._replace(context, raw, changed, touch=True)
             if action == 'cancel':
                 await self.checkpoints.verify(spec, transfer, head)
             await self.collect(uow, context, head, changed)
         return {'revision': changed['revision'], **changed['history']}
 
-    async def _checkout(self, context, spec, transfer, raw, head, index, roots):
+    async def _checkout(self, context, spec, transfer, raw, head, index, request):
         if spec.managed_assistant:
+            if request.action == 'edit':
+                raise BoxValidationError('Editing is unavailable for this workspace')
             raise BoxValidationError('Managed OpenSandbox does not support in-place checkout or partial loading')
         if head.get('pending_files'):
             raise BoxValidationError('Save or explicitly restore unsaved workspace changes before checkout')
         writer, info = await transfer(spec, identity=True)
         if not self.checkpoints.supports_checkout(info) or info['awake']:
             raise BoxValidationError('File checkout requires the sleeping local workspace and an atomic Runtime')
-        target = {'branch': index['active'], 'version': _tip(index)}
-        manifest = await self._manifest(context, head, target['version'])
-        changed = {**head, **manifest, 'history': _trim(index), 'activity': info.get('activity')}
+        local = info['exists'] and writer == head['writer']
+        if not local:
+            if request.action != 'load':
+                raise BoxValidationError('Restore the current checkpoint before switching versions')
+            # Explicit handoff. The regular install path refuses a different existing tree.
+            require_settled(head)
+        writing = request.action in ('write', 'edit')
+        if writing:
+            if 'max_entries' not in info:
+                raise BoxValidationError('Upgrade the Box Runtime to edit workspace files')
+            if head.get('checkout') and 'write' not in head['checkout']:
+                raise BoxValidationError('Another file checkout is pending')
+            target, manifest, delta = await self._write_target(context, head, request)
+            index = self.advance(head, uuid.uuid4().hex)
+        else:
+            target = {'branch': index['active'], 'version': _tip(index)}
+            manifest = await self._manifest(context, head, target['version'])
+            delta = {}
+            _trim(index)
+        changed = {**head, **manifest, 'history': index, 'activity': info.get('activity')}
         changed.pop('checkout', None)
         changed.pop('roots', None)
+        roots = request.roots
         if roots:
             available = {_root(entry) for entry in manifest['entries']}
             if len(set(roots)) != len(roots) or set(roots) - available:
                 raise BoxValidationError('Select distinct top-level project names from the saved version')
             # Keep Runtime-created directories visible so a new session can safely reuse them.
             changed['roots'] = sorted(set(roots) | (available & {'.home', 'inbox', 'outbox'}))
-            self.checkpoints.validate_tree(spec, visible_entries(changed))
             target['roots'] = changed['roots']
-        if roots is not None and (not info['exists'] or writer != head['writer']):
-            # Explicit handoff. The regular install path refuses a different existing tree.
-            require_settled(head)
-            result = await self.checkpoints.install(context, spec, transfer, raw, changed, writer, info)
-            return {**result, **changed['history'], 'roots': changed.get('roots', [])}
-        if writer != head['writer'] or not info['exists']:
-            raise BoxValidationError('Restore the current checkpoint before switching versions')
-        if 'checkout' not in head:
-            # Refuse dirty trees before claiming the operation. The Runtime checks again at exchange.
-            await self.checkpoints.verify(spec, transfer, head, info['limit'])
-            raw = await self.checkpoints._replace(context, raw, {**head, 'checkout': target})
-        elif head['checkout'] != target:
-            raise BoxValidationError('Another file checkout is pending')
         result = await self.checkpoints.install(
             context,
             spec,
@@ -263,6 +357,10 @@ class CheckpointHistory:
             changed,
             writer,
             info,
-            previous=head,
+            previous=head if local else None,
+            target=target,
+            delta=delta,
         )
-        return {**result, **changed['history'], 'roots': changed.get('roots', [])}
+        if not writing:
+            result['roots'] = changed.get('roots', [])
+        return {**result, **index}

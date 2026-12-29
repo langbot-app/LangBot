@@ -23,6 +23,7 @@ from ....entity.persistence import pipeline as persistence_pipeline
 from ....persistence.dialect import is_unique_violation
 from ....workspace.errors import WorkspaceNotFoundError
 from .bot_errors import BotApplyError, bot_error_message
+from .config_revision import ConfigConflict
 from .tenant import TenantContext, require_workspace_uuid, scope_statement
 from ....utils import httpclient
 from ....platform.sources import http_bot_signing
@@ -1372,7 +1373,9 @@ class BotService:
 
         return bot_data['uuid']
 
-    async def update_bot(self, context: TenantContext, bot_uuid: str, bot_data: dict) -> None:
+    async def update_bot(
+        self, context: TenantContext, bot_uuid: str, bot_data: dict, *, expected_revision: str | None = None
+    ) -> str | None:
         """Update bot"""
         workspace_uuid = require_workspace_uuid(context)
         current_bindings = None
@@ -1410,14 +1413,20 @@ class BotService:
                 adapter = update_data['adapter'] if 'adapter' in update_data else current['adapter']
                 await require_workspace_platform(self.ap, workspace_uuid, adapter)
 
+        revision = uuid.uuid4().hex
+        statement = sqlalchemy.update(persistence_bot.Bot).where(persistence_bot.Bot.uuid == bot_uuid)
+        if expected_revision is not None:
+            statement = statement.where(persistence_bot.Bot.config_revision == expected_revision)
         result = await self.ap.persistence_mgr.execute_async(
             scope_statement(
-                sqlalchemy.update(persistence_bot.Bot).values(update_data).where(persistence_bot.Bot.uuid == bot_uuid),
+                statement.values(**update_data, config_revision=revision),
                 persistence_bot.Bot,
                 workspace_uuid,
             )
         )
         if getattr(result, 'rowcount', None) == 0:
+            if expected_revision is not None:
+                raise ConfigConflict
             raise WorkspaceNotFoundError('Bot not found')
 
         runtime_fields = {
@@ -1443,7 +1452,7 @@ class BotService:
                 policy_mgr = getattr(self.ap, 'message_policy_mgr', None)
                 if policy_mgr is not None:
                     policy_mgr.invalidate_bot(workspace_uuid, bot_uuid)
-            return
+            return revision if expected_revision is not None else None
 
         if update_data.get('command_settings', {}).get('platform_commands', {}).get('enabled') is False:
             # Clear the managed platform menu before the adapter restarts.
@@ -1451,6 +1460,7 @@ class BotService:
             if runtime_bot is not None and isinstance(runtime_bot.adapter, PlatformCommandRegistrar):
                 await self.sync_platform_commands(context, bot_uuid)
         await self._apply_bot_configuration(context, bot_uuid)
+        return revision if expected_revision is not None else None
 
     async def list_upgrade_checks(self, context: TenantContext) -> dict:
         from .message_upgrade import checks
@@ -1549,7 +1559,7 @@ class BotService:
                 scope_statement(
                     sqlalchemy.update(model)
                     .where(model.uuid == bot_uuid, snapshot == original)
-                    .values(event_bindings=routes),
+                    .values(event_bindings=routes, config_revision=uuid.uuid4().hex),
                     model,
                     context,
                 )

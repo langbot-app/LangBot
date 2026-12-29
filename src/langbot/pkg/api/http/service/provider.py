@@ -20,6 +20,7 @@ from ....provider.modelmgr.codex_auth import (
     validate_config,
 )
 from ....provider.modelmgr.codex_errors import CodexProviderError
+from .config_revision import ConfigConflict
 from .secrets import (
     SECRET_MASK,
     contains_secret_placeholder,
@@ -201,6 +202,7 @@ class ModelProviderService:
         """Create a new provider"""
         self._validate_provider_data(provider_data, require_requester=True)
         provider_data = provider_data.copy()
+        provider_data.pop('config_revision', None)
         if self._system_requester_is_reserved(provider_data.get('requester')):
             raise ValueError('space-chat-completions is reserved for the Cloud-managed LangBot Models provider')
         if contains_secret_placeholder({'base_url': provider_data.get('base_url')}):
@@ -236,7 +238,9 @@ class ModelProviderService:
         await self.ap.model_mgr.cache_provider(context, runtime_provider)
         return provider_data['uuid']
 
-    async def update_provider(self, context: TenantContext, provider_uuid: str, provider_data: dict) -> None:
+    async def update_provider(
+        self, context: TenantContext, provider_uuid: str, provider_data: dict, *, expected_revision: str | None = None
+    ) -> str | None:
         """Update an existing provider"""
         self._validate_provider_data(provider_data, allow_masked_api_keys=True)
         await self._assert_provider_mutable(context, provider_uuid)
@@ -244,6 +248,7 @@ class ModelProviderService:
         if self._system_requester_is_reserved(provider_data.get('requester')):
             raise ValueError('space-chat-completions is reserved for the Cloud-managed LangBot Models provider')
         provider_data.pop('uuid', None)
+        provider_data.pop('config_revision', None)
         provider_data.pop('workspace_uuid', None)
         if {'requester', 'base_url', 'api_keys'} & provider_data.keys():
             current = await self.get_provider(context, provider_uuid, include_secret=True)
@@ -268,21 +273,27 @@ class ModelProviderService:
                 provider_data['api_keys'] = self._normalize_api_keys(
                     restore_secret_placeholders(provider_data['api_keys'], current.get('api_keys', []), sensitive=True)
                 )
+        revision = uuid.uuid4().hex
+        model = persistence_model.ModelProvider
+        statement = sqlalchemy.update(model).where(model.uuid == provider_uuid)
+        if expected_revision is not None:
+            statement = statement.where(model.config_revision == expected_revision)
         result = await self.ap.persistence_mgr.execute_async(
             scope_statement(
-                sqlalchemy.update(persistence_model.ModelProvider)
-                .where(persistence_model.ModelProvider.uuid == provider_uuid)
-                .values(**provider_data),
+                statement.values(**provider_data, config_revision=revision),
                 persistence_model.ModelProvider,
                 context,
             )
         )
         if getattr(result, 'rowcount', None) == 0:
+            if expected_revision is not None:
+                raise ConfigConflict
             raise WorkspaceNotFoundError('Provider not found')
         try:
             await self.ap.model_mgr.reload_provider(context, provider_uuid)
         except provider_errors.ProviderNotFoundError as exc:
             raise WorkspaceNotFoundError('Provider not found') from exc
+        return revision if expected_revision is not None else None
 
     async def delete_provider(self, context: TenantContext, provider_uuid: str, cascade: bool = False) -> None:
         """Delete a provider, optionally deleting all its Workspace-scoped models."""

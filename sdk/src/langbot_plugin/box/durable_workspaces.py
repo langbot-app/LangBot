@@ -217,6 +217,10 @@ class DurableWorkspaceManager:
             )
         async with self._checkpoint_owner(spec, context) as (spec, active):
             if active and not (identity or abort):
+                if replace_digest is not None:
+                    raise BoxSessionConflictError(
+                        "The workspace was reopened before checkout"
+                    )
                 raise BoxValidationError(
                     "Wait for the durable workspace to sleep before checkpoint or restore"
                 )
@@ -260,6 +264,9 @@ class DurableWorkspaceManager:
                 if identity or abort:
                     return writer, dict(
                         limit=limit,
+                        max_entries=min(
+                            self._runtime.max_workspace_entries, snapshots.MAX_ENTRIES
+                        ),
                         verify_existing=True,
                         atomic_checkout=not managed
                         and snapshots.atomic_checkout_available(),
@@ -286,7 +293,12 @@ class DurableWorkspaceManager:
                             "Workspace verification only accepts a manifest"
                         )
                     snapshots.verify_tree(
-                        path, entries, limit, quota, self._runtime.max_workspace_entries
+                        path,
+                        entries,
+                        limit,
+                        quota,
+                        self._runtime.max_workspace_entries,
+                        replacing=not managed and not attempt,
                     )
                     return writer, None
                 snapshots.hydrate(
@@ -386,6 +398,7 @@ class DurableWorkspaceManager:
                 path = self._durable_path(context, spec.durable_workspace)
                 await self._runtime._artifact_work(discard_stage, path, None)
                 path.with_suffix(".checkpoint-activity").unlink(missing_ok=True)
+                path.with_suffix(".docker-owner").unlink(missing_ok=True)
             return True
 
     async def _discard_timeout_retirements(

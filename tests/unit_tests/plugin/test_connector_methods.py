@@ -9,6 +9,7 @@ Tests cover:
 
 from __future__ import annotations
 
+import asyncio
 from contextlib import nullcontext
 from types import SimpleNamespace
 
@@ -701,6 +702,62 @@ class TestGetPluginInfo:
     """Tests for get_plugin_info method."""
 
     @pytest.mark.asyncio
+    async def test_restarting_worker_exposes_current_settings_without_claiming_readiness(self):
+        connector = create_mock_connector()
+        runtime = configure_handler(connector, AsyncMock())
+        runtime.get_plugin_info.return_value = None
+        original = connector._setting_for_plugin.return_value
+        current = PluginSetting(
+            plugin_author='author',
+            plugin_name='plugin',
+            installation_uuid=TEST_INSTALLATION_BINDING.installation_uuid,
+            enabled=True,
+            config={'depot': 'new'},
+            install_source='local',
+            install_info={'_manifest': {'metadata': {'author': 'author', 'name': 'plugin'}}, '_internal': 'private'},
+            permission_snapshot=original[1].permission_snapshot,
+        )
+        connector._setting_for_plugin.side_effect = [original, (TEST_EXECUTION_CONTEXT, current)]
+        result = await connector.get_plugin_info('author', 'plugin')
+        assert result['status'] == 'unmounted'
+        assert result['enabled'] is True
+        assert result['plugin_config'] == {'depot': 'new'}
+        assert result['components'] == []
+        assert result['manifest']['manifest'] == current.install_info['_manifest']
+        assert result['install_info'] == {}
+        assert not result['permission_status']['pending_confirmation']
+        runtime.get_plugin_info.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_uninstall_during_runtime_lookup_does_not_resurrect_the_installation(self):
+        connector = create_mock_connector()
+        runtime = configure_handler(connector, AsyncMock())
+        runtime.get_plugin_info.return_value = None
+        original = connector._setting_for_plugin.return_value
+        original[1].install_info = {'_manifest': {'metadata': {'name': 'plugin'}}}
+        connector._setting_for_plugin.side_effect = [
+            original,
+            get_connector_module().PluginNotInstalledError('removed'),
+        ]
+        assert await connector.get_plugin_info('author', 'plugin') is None
+        assert connector._setting_for_plugin.await_count == 2
+
+    @pytest.mark.asyncio
+    async def test_missing_runtime_without_a_recorded_manifest_stays_missing(self):
+        connector = create_mock_connector()
+        runtime = configure_handler(connector, AsyncMock())
+        runtime.get_plugin_info.return_value = None
+        assert await connector.get_plugin_info('author', 'plugin') is None
+
+    @pytest.mark.asyncio
+    async def test_runtime_error_is_not_reported_as_a_restart(self):
+        connector = create_mock_connector()
+        runtime = configure_handler(connector, AsyncMock())
+        runtime.get_plugin_info.side_effect = TimeoutError('no response')
+        with pytest.raises(TimeoutError, match='no response'):
+            await connector.get_plugin_info('author', 'plugin')
+
+    @pytest.mark.asyncio
     async def test_calls_handler_get_plugin_info(self):
         """Test that handler.get_plugin_info is called."""
         get_connector_module()
@@ -761,6 +818,54 @@ class TestSetPluginConfig:
     """Tests for set_plugin_config method."""
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize('expected', ['previous-install:1', 'current:0', 'current:1'])
+    async def test_stale_editor_or_lost_update_never_restarts_the_runtime(self, expected):
+        connector = create_mock_connector()
+        runtime = configure_handler(connector, AsyncMock())
+        connector._setting_for_plugin.return_value = (
+            TEST_EXECUTION_CONTEXT,
+            SimpleNamespace(
+                installation_uuid='current',
+                runtime_revision=1,
+                install_info={},
+            ),
+        )
+        execute = AsyncMock(return_value=SimpleNamespace(rowcount=0))
+        connector.ap.persistence_mgr.execute_async = execute
+        with pytest.raises(get_connector_module().PluginConfigConflict):
+            await connector.set_plugin_config('author', 'plugin', {'setting': 'draft'}, expected_revision=expected)
+        assert execute.await_count == (1 if expected == 'current:1' else 0)
+        runtime.apply_plugin_installation.assert_not_called()
+        runtime.register_installation_binding.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_config_write_waits_for_inflight_workspace_snapshot(self):
+        connector = create_mock_connector()
+        configure_handler(connector, AsyncMock())
+        read = asyncio.Event()
+
+        async def snapshot(*_):
+            read.set()
+            return TEST_EXECUTION_CONTEXT, SimpleNamespace(
+                installation_uuid='current', runtime_revision=1, install_info={}, tombstoned_at=True
+            )
+
+        connector._setting_for_plugin = snapshot
+        execute = AsyncMock(return_value=SimpleNamespace(rowcount=1))
+        connector.ap.persistence_mgr.execute_async = execute
+        # Model _synchronize_workspace between reading settings and registering
+        # the old binding. The write must not overtake that registration.
+        async with connector._state_lock:
+            save = asyncio.create_task(
+                connector.set_plugin_config('author', 'plugin', {}, expected_revision='current:1')
+            )
+            await asyncio.wait_for(read.wait(), timeout=2)
+            writes_during_sync = execute.await_count
+        assert await asyncio.wait_for(save, timeout=2) == {'revision': 'current:2'}
+        assert writes_during_sync == 0
+        execute.assert_awaited_once()
+
+    @pytest.mark.asyncio
     async def test_updates_revision_then_applies_desired_state(self):
         """Config changes are fenced by a new runtime revision."""
         get_connector_module()
@@ -793,6 +898,7 @@ class TestSetPluginConfig:
         connector.ap.persistence_mgr.execute_async = AsyncMock(return_value=SimpleNamespace(rowcount=1))
 
         await connector.set_plugin_config('author', 'plugin', {'setting': 'value'})
+        assert not connector._state_lock.locked()
 
         applied_binding = connector.handler.apply_plugin_installation.await_args.args[0]
         assert applied_binding.runtime_revision == 2

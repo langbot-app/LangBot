@@ -1473,6 +1473,8 @@ const ptBR = {
     },
   },
   common: {
+    settingsChanged:
+      'As configurações foram alteradas em outro lugar. Sua alteração não foi salva. Confira a versão atual antes de tentar novamente.',
     advancedSettings: 'Configurações avançadas',
     refresh: 'Atualizar',
     clickToCopy: 'Clique para copiar',
@@ -3802,6 +3804,9 @@ const ptBR = {
       'Atualizar o plugin {{author}}/{{name}} de v{{from}} para v{{to}}?',
     saveConfigSuccessNormal: 'Configuração salva com sucesso',
     saveConfigError: 'Falha ao salvar a configuração: ',
+    configConflict:
+      'As configurações mudaram. Seu rascunho foi mantido. Copie as alterações antes de recarregar.',
+    reloadConfig: 'Descartar rascunho e recarregar',
     config: 'Configuração',
     readme: 'Documentação',
     viewSource: 'Ver código-fonte',
