@@ -41,6 +41,368 @@ async function invite(owner: Page, developer: Page, email: string) {
   await expect(developer).toHaveURL(/\/home/);
 }
 
+type Resource = 'provider' | 'base' | 'workflow' | 'schedule';
+
+async function createResource(p: Page, kind: Resource, name: string) {
+  const paths = {
+    provider: '/api/v1/provider/providers',
+    base: '/api/v1/knowledge/bases',
+    workflow: '/api/v1/workflows',
+    schedule: '/api/v1/schedules',
+  };
+  const root = paths[kind];
+  const data =
+    kind === 'provider'
+      ? {
+          requester: 'openai-chat-completions',
+          base_url: process.env.LANGBOT_EDIT_PROVIDER_URL,
+          api_keys: ['fixture'],
+        }
+      : kind === 'base'
+        ? { knowledge_engine_plugin_id: 'langbot-team/LangRAG' }
+        : kind === 'workflow'
+          ? {
+              graph: {
+                nodes: [
+                  {
+                    id: 'start',
+                    type: 'start',
+                    name: 'Start',
+                    config: { type: 'message' },
+                  },
+                  {
+                    id: 'answer',
+                    type: 'reply',
+                    name: 'Answer',
+                    config: { text: 'Lobby' },
+                  },
+                ],
+                edges: [{ from: 'start', to: 'answer' }],
+              },
+            }
+          : {
+              schedule_type: 'interval',
+              interval_seconds: 86400,
+              action_spec: {
+                type: 'bot_message',
+                bot_uuid: await createBot(p.request, 'Schedule target'),
+                target: { target_type: 'group', target_id: '751' },
+                message_chain: [{ type: 'Plain', text: 'Dispatch' }],
+              },
+            };
+  const created = await api(p.request, 'POST', root, { name, ...data });
+  const id = kind === 'workflow' ? created.workflow.uuid : created.uuid;
+  expect(id).toBeTruthy();
+  return { id, path: root + '/' + id };
+}
+
+async function openEditor(
+  p: Page,
+  kind: Resource,
+  id: string,
+  name: string,
+  owner: boolean,
+) {
+  const url = {
+    provider: '/home/bots?action=showModelSettings',
+    base: '/home/knowledge?id=' + id,
+    workflow: '/home/workflows?id=' + id,
+    schedule: '/home/schedules',
+  }[kind];
+  if (owner) await openApp(p, url);
+  else await p.goto(url);
+  if (kind === 'provider')
+    await p
+      .locator('[data-slot="card"]')
+      .filter({ hasText: name })
+      .locator('button:has(svg.lucide-settings)')
+      .click();
+  if (kind === 'base')
+    await p.getByRole('button', { name: 'Knowledge base settings' }).click();
+  if (kind === 'workflow')
+    await p.getByRole('button', { name: 'Edit basic information' }).click();
+  if (kind === 'schedule') {
+    await p
+      .getByTestId('schedule-row')
+      .filter({ hasText: name })
+      .getByRole('button', { name: 'More' })
+      .click();
+    await p.getByRole('menuitem', { name: 'Edit', exact: true }).click();
+  }
+  const dialog = p.getByRole('dialog', {
+    name: {
+      provider: 'Edit Provider',
+      base: 'Knowledge base settings',
+      workflow: 'Edit basic information',
+      schedule: 'Edit schedule',
+    }[kind],
+    exact: true,
+  });
+  const input =
+    kind === 'workflow'
+      ? dialog.locator('#entity-basic-name')
+      : kind === 'schedule'
+        ? dialog.getByLabel('Name', { exact: true })
+        : dialog.locator('input[name="name"]');
+  await expect(input).toHaveValue(name, { timeout: 15000 });
+  return {
+    input,
+    save: async (path: string) => {
+      const [response] = await Promise.all([
+        p.waitForResponse(
+          (r) =>
+            r.request().method() === 'PUT' &&
+            new URL(r.url()).pathname === path,
+        ),
+        dialog.getByRole('button', { name: 'Save', exact: true }).click(),
+      ]);
+      return response.status();
+    },
+  };
+}
+
+async function competingEdits(page: Page, other: Page, kind: Resource) {
+  try {
+    const name = 'Original ' + kind;
+    const { id, path } = await createResource(page, kind, name);
+    await invite(page, other, kind + '-concurrent@langbot.test');
+    const read = async () => {
+      const data = await api(page.request, 'GET', path);
+      return (kind === 'schedule' ? data : data[kind]).name;
+    };
+    const [left, right] = await Promise.all([
+      openEditor(page, kind, id, name, true),
+      openEditor(other, kind, id, name, false),
+    ]);
+    await left.input.fill('East ' + kind);
+    await right.input.fill('West ' + kind);
+    expect(await left.save(path)).toBe(200);
+    expect(await read()).toBe('East ' + kind);
+    const status = await right.save(path);
+    expect({ status, name: await read() }).toEqual({
+      status: 409,
+      name: 'East ' + kind,
+    });
+    await expect(right.input).toHaveValue('West ' + kind);
+    await other.reload();
+    const retry = await openEditor(other, kind, id, 'East ' + kind, false);
+    await retry.input.fill('Reviewed ' + kind);
+    expect(await retry.save(path)).toBe(200);
+    expect(await read()).toBe('Reviewed ' + kind);
+  } finally {
+    await other.close();
+  }
+}
+test('two accounts editing one model provider cannot silently replace a newer name', async ({
+  page,
+  browser,
+}) => {
+  await competingEdits(page, await browser.newPage(), 'provider');
+});
+test('two accounts editing one knowledge base cannot silently replace a newer name', async ({
+  page,
+  browser,
+}) => {
+  await competingEdits(page, await browser.newPage(), 'base');
+});
+test('two accounts editing one workflow cannot silently replace a newer name', async ({
+  page,
+  browser,
+}) => {
+  await competingEdits(page, await browser.newPage(), 'workflow');
+});
+test('two accounts editing one schedule cannot silently replace a newer name', async ({
+  page,
+  browser,
+}) => {
+  await competingEdits(page, await browser.newPage(), 'schedule');
+});
+
+async function tabRace(page: Page, kind: Resource) {
+  const other = await page.context().newPage();
+  try {
+    const name = 'Race ' + kind;
+    const { path, id } = await createResource(page, kind, name);
+    const tabs = await Promise.all(
+      [page, other].map((p) => openEditor(p, kind, id, name, true)),
+    );
+    const values = ['First ' + kind, 'Second ' + kind];
+    await Promise.all(tabs.map((tab, i) => tab.input.fill(values[i])));
+    const statuses = await Promise.all(tabs.map((tab) => tab.save(path)));
+    expect([...statuses].sort()).toEqual([200, 409]);
+    const data = await api(page.request, 'GET', path);
+    const winning = values[statuses.indexOf(200)];
+    expect((kind === 'schedule' ? data : data[kind]).name).toBe(winning);
+    const loser = statuses.indexOf(409);
+    await expect(tabs[loser].input).toHaveValue(values[loser]);
+    if (kind === 'workflow') {
+      const { versions } = await api(page.request, 'GET', path + '/versions');
+      expect(versions.map((version: { name: string }) => version.name)).toEqual(
+        [winning, name],
+      );
+    }
+  } finally {
+    await other.close();
+  }
+}
+
+test('two tabs saving the same provider admit exactly one writer', async ({
+  page,
+}) => {
+  await tabRace(page, 'provider');
+});
+test('two tabs saving the same knowledge base admit exactly one writer', async ({
+  page,
+}) => {
+  await tabRace(page, 'base');
+});
+test('two tabs saving the same workflow record only the winning version', async ({
+  page,
+}) => {
+  await tabRace(page, 'workflow');
+});
+test('two tabs saving the same schedule admit exactly one writer', async ({
+  page,
+}) => {
+  await tabRace(page, 'schedule');
+});
+
+test('replaying a provider save after losing the response cannot revert a newer endpoint', async ({
+  page,
+}) => {
+  const name = 'Lost acknowledgement';
+  const { path, id } = await createResource(page, 'provider', name);
+  const editor = await openEditor(page, 'provider', id, name, true);
+  await editor.input.fill('Accepted once');
+  // Discard only the response. Core must actually process the first PUT.
+  await page.route(
+    '**' + path,
+    async (route) => {
+      if (route.request().method() !== 'PUT') return route.continue();
+      const response = await route.fetch();
+      expect(response.status()).toBe(200);
+      await route.abort('connectionreset');
+    },
+    { times: 1 },
+  );
+  const failed = page.waitForEvent(
+    'requestfailed',
+    (r) => r.method() === 'PUT' && r.url().endsWith(path),
+  );
+  await page
+    .getByRole('dialog', { name: 'Edit Provider', exact: true })
+    .getByRole('button', { name: 'Save', exact: true })
+    .click();
+  await failed;
+  const read = async () => (await api(page.request, 'GET', path)).provider;
+  expect((await read()).name).toBe('Accepted once');
+  const base_url = process.env.LANGBOT_EDIT_PROVIDER_URL + '/updated';
+  await api(page.request, 'PUT', path, { base_url });
+  expect(await editor.save(path)).toBe(409);
+  expect(await read()).toMatchObject({ name: 'Accepted once', base_url });
+});
+
+test('a pending schedule draft cannot undo a pause and cannot recreate a deleted task', async ({
+  page,
+}) => {
+  const name = 'Paused while editing';
+  const { path, id } = await createResource(page, 'schedule', name);
+  const editor = await openEditor(page, 'schedule', id, name, true);
+  await editor.input.fill('Uncommitted');
+  await api(page.request, 'POST', path + '/pause', {});
+  expect(await editor.save(path)).toBe(409);
+  expect(await api(page.request, 'GET', path)).toMatchObject({
+    name,
+    status: 'paused',
+    manual_paused: true,
+    next_run_at: null,
+  });
+  await expect(editor.input).toHaveValue('Uncommitted');
+  await api(page.request, 'POST', path + '/archive', {});
+  expect((await api(page.request, 'DELETE', path)).deleted).toBe(true);
+  expect(await editor.save(path)).toBe(404);
+  await expect(editor.input).toHaveValue('Uncommitted');
+  const replacement = await createResource(page, 'schedule', name);
+  expect(replacement.id).not.toBe(id);
+  expect(await editor.save(path)).toBe(404);
+  expect((await api(page.request, 'GET', replacement.path)).name).toBe(name);
+});
+
+test('a stale knowledge base form cannot overwrite retrieval metadata after an independent edit', async ({
+  page,
+}) => {
+  const name = 'Catalog notes';
+  const { path, id } = await createResource(page, 'base', name);
+  const editor = await openEditor(page, 'base', id, name, true);
+  await editor.input.fill('Stale label');
+  await api(page.request, 'PUT', path, {
+    description: 'New retrieval instructions',
+  });
+  expect(await editor.save(path)).toBe(409);
+  await expect(editor.input).toHaveValue('Stale label');
+  expect((await api(page.request, 'GET', path)).base).toMatchObject({
+    name,
+    description: 'New retrieval instructions',
+  });
+});
+
+test('an open workflow cannot overwrite a newer graph or append phantom history', async ({
+  page,
+}) => {
+  const name = 'Saved graph';
+  const { path, id } = await createResource(page, 'workflow', name);
+  const editor = await openEditor(page, 'workflow', id, name, true);
+  await editor.input.fill('Draft name');
+  const read = async () => (await api(page.request, 'GET', path)).workflow;
+  const { graph } = await read();
+  graph.nodes.find((node: { id: string }) => node.id === 'answer').config.text =
+    'New reply';
+  await api(page.request, 'PUT', path, { graph });
+  const history = async () =>
+    (await api(page.request, 'GET', path + '/versions')).versions;
+  const before = await history();
+  expect(await editor.save(path)).toBe(409);
+  expect(await history()).toEqual(before);
+  expect(await read()).toMatchObject({ name, graph });
+  await expect(editor.input).toHaveValue('Draft name');
+});
+
+test('a workflow restore confirmation cannot replace edits saved after opening history', async ({
+  page,
+}) => {
+  const name = 'Restore snapshot';
+  const { path, id } = await createResource(page, 'workflow', name);
+  await api(page.request, 'PUT', path, { name: 'Current label' });
+  await openApp(page, '/home/workflows?id=' + id);
+  const header = page.locator('header').first();
+  await expect(header).toContainText('Current label');
+  await header.getByRole('button', { name: 'More', exact: true }).click();
+  await page
+    .getByRole('menuitem', { name: 'Version history', exact: true })
+    .click();
+  const history = page.getByRole('dialog', { name: 'Version history' });
+  await history
+    .getByRole('listitem')
+    .filter({ hasText: name })
+    .getByRole('button', { name: 'Restore' })
+    .click();
+  const confirm = page.getByRole('alertdialog', { name: 'Restore v1?' });
+  await expect(confirm).toBeVisible();
+  await api(page.request, 'PUT', path, { name: 'Latest label' });
+  const [result] = await Promise.all([
+    page.waitForResponse((r) => r.url().endsWith(path + '/versions/1/restore')),
+    confirm.getByRole('button', { name: 'Restore' }).click(),
+  ]);
+  const current = (await api(page.request, 'GET', path)).workflow;
+  expect({ status: result.status(), name: current.name }).toEqual({
+    status: 409,
+    name: 'Latest label',
+  });
+  expect(
+    (await api(page.request, 'GET', path + '/versions')).versions,
+  ).toHaveLength(3);
+});
+
 async function editTogether(owner: Page, developer: Page, email: string) {
   await invite(owner, developer, email);
   const initial = (await saved(owner)) ?? 'Arrival';

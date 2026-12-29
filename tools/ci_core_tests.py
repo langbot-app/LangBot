@@ -693,6 +693,20 @@ def suggest(paths):
     peer = 'tests/daily/peer_core.py'
     daily_browser = {
         'editors': (
+            'web/src/app/home/components/models-dialog/component/provider-form/ProviderForm.tsx',
+            'web/src/app/home/knowledge/components/kb-form/KBForm.tsx',
+            'web/src/app/home/workflows/WorkflowDetailContent.tsx',
+            'web/src/app/home/schedules/ScheduleEditor.tsx',
+            'web/src/app/home/workflows/history/VersionsDialog.tsx',
+            'src/langbot/pkg/api/http/controller/groups/provider/providers.py',
+            'src/langbot/pkg/api/http/controller/groups/knowledge/base.py',
+            'src/langbot/pkg/api/http/controller/groups/workflows/workflows.py',
+            'src/langbot/pkg/api/http/controller/groups/schedules.py',
+            'src/langbot/pkg/api/http/service/provider.py',
+            'src/langbot/pkg/api/http/service/knowledge.py',
+            'src/langbot/pkg/api/http/service/workflow.py',
+            'src/langbot/pkg/api/http/service/schedule.py',
+            'src/langbot/pkg/persistence/repositories/schedule.py',
             'web/tests/daily/http-bot.ts',
             'web/src/app/home/components/entity-basic-info/EntityBasicInfoDialog.tsx',
             'web/src/app/home/bots/BotDetailContent.tsx',

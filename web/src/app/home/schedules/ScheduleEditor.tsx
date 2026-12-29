@@ -122,12 +122,20 @@ export default function ScheduleEditor({
     try {
       const payload = buildSchedulePayload(draft, task || undefined);
       const saved = task
-        ? await backendClient.updateSchedule(task.uuid, payload)
+        ? await backendClient.updateSchedule(
+            task.uuid,
+            payload,
+            task.schedule_version,
+          )
         : await backendClient.createSchedule(payload);
       toast.success(task ? t('schedules.updated') : t('schedules.created'));
       onSaved(saved);
       onOpenChange(false);
     } catch (cause) {
+      if ((cause as { code?: string })?.code === 'config_conflict') {
+        toast.error(t('plugins.configConflict'));
+        return;
+      }
       toast.error(
         (cause as { msg?: string }).msg || t('schedules.operationFailed'),
       );

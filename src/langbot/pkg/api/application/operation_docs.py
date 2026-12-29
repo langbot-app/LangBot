@@ -1495,7 +1495,7 @@ OPERATION_DOCS: dict[str, OperationDoc] = {
         domain='workflow',
         label={'zh_Hans': '恢复工作流版本', 'en_US': 'Restore Workflow Version'},
         summary='Make an earlier version the current workflow.',
-        description='The restored state is saved as the newest version, so the replaced one stays in the history.',
+        description='The restored state is saved as the newest version, so the replaced one stays in the history. Pass config_revision from workflow.get as expected_revision to reject a restore if the current definition changed.',
         risk='write',
         exposure='all',
     ),

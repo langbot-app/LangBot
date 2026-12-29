@@ -65,6 +65,7 @@ export interface ApiRespProviderLLMModel {
 }
 
 export interface ModelProvider {
+  config_revision?: string;
   uuid: string;
   name: string;
   requester: string;
@@ -757,6 +758,7 @@ export interface VectorIndexStatus {
 }
 
 export interface KnowledgeBase {
+  config_revision?: string;
   uuid?: string;
   name: string;
   description: string;
@@ -1372,6 +1374,7 @@ export interface WorkflowTrigger {
 }
 
 export interface Workflow {
+  config_revision?: string;
   uuid: string;
   name: string;
   description?: string | null;

@@ -43,6 +43,13 @@ def _as_dict(value: typing.Any) -> dict[str, typing.Any]:
     raise TypeError('scheduled task values must be a mapping')
 
 
+class ScheduleChanged(ValueError):
+    """An editor or another scheduler operation advanced the task version."""
+
+    code = 'config_conflict'
+    status_code = 409
+
+
 class SchedulerRepository:
     """CRUD, dispatch indexing, CAS claiming and run completion in one API."""
 
@@ -227,7 +234,7 @@ class SchedulerRepository:
             )
         ).scalar_one_or_none()
         if task is not None and expected_version is not None and task.schedule_version != expected_version:
-            raise ValueError('Schedule changed during editing')
+            raise ScheduleChanged('Schedule changed during editing')
         return task
 
     async def update_task(

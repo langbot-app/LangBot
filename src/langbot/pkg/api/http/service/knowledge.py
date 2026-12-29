@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from pathlib import PurePosixPath
+from uuid import uuid4
+from .config_revision import ConfigConflict
 
 from ....i18n import t
 from ....telemetry import usage
@@ -286,7 +288,9 @@ class KnowledgeService(KnowledgeDocumentService):
         context: RequestContext | ExecutionContext,
         kb_uuid: str,
         kb_data: dict,
-    ) -> None:
+        *,
+        expected_revision: str | None = None,
+    ) -> str | None:
         """更新知识库"""
         workspace_uuid = require_workspace_uuid(context)
         # Never turn Workspace defaults into permanent settings on reload or rollback.
@@ -294,6 +298,8 @@ class KnowledgeService(KnowledgeDocumentService):
         if current is None:
             raise WorkspaceNotFoundError('Knowledge base not found')
 
+        if expected_revision is not None and current.get('config_revision') != expected_revision:
+            raise ConfigConflict
         should_initialize = current.get('initialized', True) is False and kb_data.get('initialize_engine') is True
         if should_initialize:
             plugin_id = current.get('knowledge_engine_plugin_id')
@@ -338,12 +344,16 @@ class KnowledgeService(KnowledgeDocumentService):
             and 'enable_vision' in parsing
         )
         if not filtered_data and not update_vision:
-            return
+            return expected_revision
 
         kb_table = persistence_rag.KnowledgeBase
         statement = sqlalchemy.update(kb_table).where(
             kb_table.vector_operation.is_(None), kb_table.workspace_uuid == workspace_uuid, kb_table.uuid == kb_uuid
         )
+        revision = uuid4().hex
+        filtered_data['config_revision'] = revision
+        if expected_revision is not None:
+            statement = statement.where(kb_table.config_revision == expected_revision)
         if update_vision:
             enabled = parsing['enable_vision']
             model = parsing.get('vision_llm_model_uuid', '')
@@ -362,6 +372,10 @@ class KnowledgeService(KnowledgeDocumentService):
         else:
             updated = await self.ap.persistence_mgr.execute_async(statement.values(filtered_data))
         if updated.rowcount == 0:
+            if expected_revision is not None:
+                latest = await self.ap.rag_mgr.get_knowledge_base_details(context, kb_uuid, inherit_vision=False)
+                if latest is not None and latest.get('config_revision') != expected_revision:
+                    raise ConfigConflict
             await self._raise_vector_conflict_or_missing(workspace_uuid, kb_uuid)
 
         await self.ap.rag_mgr.remove_knowledge_base_from_runtime(context, kb_uuid)
@@ -371,7 +385,7 @@ class KnowledgeService(KnowledgeDocumentService):
             raise WorkspaceNotFoundError('Knowledge base not found')
         if kb.get('initialized', True) is False:
             usage.inc(self.ap, workspace_uuid, 'kb.update', engine=current.get('knowledge_engine_plugin_id'))
-            return
+            return revision if expected_revision is not None else None
 
         runtime_kb = await self.ap.rag_mgr.load_knowledge_base(context, kb)
         if should_initialize:
@@ -390,13 +404,16 @@ class KnowledgeService(KnowledgeDocumentService):
                         retrieval_mode=current.get('retrieval_mode', 'legacy'),
                         retain_originals=current.get('retain_originals', False),
                         initialized=False,
+                        config_revision=uuid4().hex,
                     )
+                    .where(kb_table.config_revision == revision)
                     .where(persistence_rag.KnowledgeBase.workspace_uuid == workspace_uuid)
                     .where(persistence_rag.KnowledgeBase.uuid == kb_uuid)
                 )
                 raise
 
         usage.inc(self.ap, workspace_uuid, 'kb.update', engine=current.get('knowledge_engine_plugin_id'))
+        return revision if expected_revision is not None else None
 
     async def _check_doc_capability(self, context: TenantContext, kb_uuid: str, operation: str) -> None:
         """Check if the KB's Knowledge Engine supports document operations.

@@ -6,6 +6,7 @@ from .base import Base
 
 class Workflow(Base):
     __tablename__ = 'workflows'
+    config_revision = sa.Column(sa.String(32), nullable=False, server_default='0')
 
     uuid = sa.Column(sa.String(255), primary_key=True)
     workspace_uuid = sa.Column(
