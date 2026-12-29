@@ -144,6 +144,7 @@ REQUIRED_CONTRACTS = {
     },
     'daily_semantic': {
         'semantic_bot_routing',
+        'semantic_committed_provider',
         'semantic_context_window',
         'semantic_debug_reset',
         'semantic_dialog_feedback',

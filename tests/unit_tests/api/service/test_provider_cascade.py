@@ -275,6 +275,44 @@ async def test_nested_transaction_defers_cleanup_until_outer_commit(deletion, ro
         deletion.ap.logger.warning.assert_not_called()
 
 
+@pytest.mark.parametrize('outcome', ['commit', 'rollback', 'delete'])
+async def test_runtime_reload_follows_the_final_committed_provider_version(deletion, outcome):
+    service, manager = deletion.service, deletion.manager
+    visible = []
+
+    async def reload(workspace, provider):
+        assert deletion.pm.current_session() is None
+        current = await service.get_provider(workspace, provider)
+        if current:
+            visible.append(current['name'])
+
+    manager.reload_provider = AsyncMock(side_effect=reload)
+    abort = RuntimeError('abort batch')
+    try:
+        async with deletion.pm.tenant_uow('a'):
+            await service.update_provider('a', 'target', {'name': 'intermediate'})
+            await service.update_provider('a', 'target', {'name': 'final'})
+            manager.reload_provider.assert_not_awaited()
+            if outcome == 'rollback':
+                raise abort
+            if outcome == 'delete':
+                await service.delete_provider('a', 'target', cascade=True)
+    except RuntimeError as error:
+        assert error is abort
+
+    tasks = [*service._deletion_tasks, *service._pending_reloads.values()]
+    await asyncio.gather(*tasks, return_exceptions=True)
+    assert visible == (['final'] if outcome == 'commit' else [])
+    if outcome == 'rollback':
+        manager.reload_provider.assert_not_awaited()
+        assert await deletion.snapshot() == deletion.initial
+    elif outcome == 'delete':
+        assert deletion.closed == ['target']
+    else:
+        manager.reload_provider.assert_awaited_once_with('a', 'target')
+    deletion.ap.logger.error.assert_not_called()
+
+
 async def test_cascade_ignores_foreign_workspace_references_even_without_foreign_keys(deletion):
     async with deletion.engine.connect() as conn:
         await conn.exec_driver_sql('PRAGMA foreign_keys=OFF')
