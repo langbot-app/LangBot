@@ -50,7 +50,7 @@ Başlamak üç adım sürer: bir sohbet uygulaması seçin, bir yapay zekâ seç
 
 ### LangBot Cloud (Önerilen)
 
-[![Deploy on LangBot Cloud](res/langbot-cloud.svg)](https://cloud.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_tr_cloud)
+[![Use LangBot Cloud](res/langbot-cloud.svg)](https://cloud.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_tr_cloud)
 
 [cloud.langbot.app](https://cloud.langbot.app?utm_source=github&utm_medium=readme&utm_campaign=signup&utm_content=readme_tr_cloud)
 
