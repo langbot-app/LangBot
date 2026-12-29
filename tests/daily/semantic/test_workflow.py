@@ -1,35 +1,19 @@
 """Check workflow execution and persisted state against independent small models."""
 
-from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 from hypothesis import example, given, strategies as st
 import pytest
-from sqlalchemy.ext.asyncio import create_async_engine
 
 from langbot.pkg.api.http.service.workflow_tables import WorkflowTableService
-from langbot.pkg.entity.persistence.base import Base
 from langbot.pkg.entity.persistence.metadata import WorkspaceMetadata
 from langbot.pkg.entity.persistence.workflow import WorkflowMemory, WorkflowTable, WorkflowTableRow
-from langbot.pkg.persistence.mgr import PersistenceManager
 from langbot.pkg.workflow.memory import RunMemory
 from tests.daily.semantic import semantic_examples
+from tests.daily.semantic.storage import storage
 from tests.unit_tests.workflow.test_loops_tables import node, run
 
 pytestmark = pytest.mark.daily_semantic
-
-
-@asynccontextmanager
-async def storage(*models):
-    engine = create_async_engine('sqlite+aiosqlite:///:memory:')
-    manager = PersistenceManager(SimpleNamespace())
-    manager.db = SimpleNamespace(get_engine=lambda: engine)
-    try:
-        async with engine.begin() as conn:
-            await conn.run_sync(lambda db: Base.metadata.create_all(db, tables=[t.__table__ for t in models]))
-        yield manager
-    finally:
-        await engine.dispose()
 
 
 @pytest.mark.contract('semantic_loop_branches')
