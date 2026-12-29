@@ -210,6 +210,9 @@ def _evaluate(flow):
             step['state'] = 'waiting'
             if i == target:
                 step['revision_note'] = summary
+            else:
+                # The old correction and draft belonged to the superseded inputs.
+                step.pop('revision_note', None)
     flow['phase'] = 'working'
 
 
