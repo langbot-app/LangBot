@@ -148,7 +148,7 @@
   },
   {
     "id": "huanghuoguoguo/AgentTeam",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "category": "misc",
     "path": "misc/AgentTeam",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/misc/AgentTeam"
