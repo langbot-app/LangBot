@@ -83,7 +83,8 @@ class ScheduleNotify(Tool):
             real_date = self.plugin.localize_time(naive)
 
             # If scheduled time has already passed, return error
-            if real_date <= self.plugin.current_time():
+            now = self.plugin.current_time()
+            if real_date.astimezone(datetime.timezone.utc) <= now.astimezone(datetime.timezone.utc):
                 return self._get_message("time_passed")
 
             # Get session info. The bot uuid is part of the session identity, so
