@@ -15,6 +15,12 @@ if str(PLUGIN_ROOT) not in sys.path:
 import main as main_mod  # noqa: E402
 
 
+def test_breaks_and_table_cells_keep_words_separate(monkeypatch: pytest.MonkeyPatch) -> None:
+    markup = '<p>First<br>Second<br/>Third</p><table><tr><th>Item</th><th>Price</th></tr><tr><td>A</td><td>12</td></tr></table>'
+    _, text = _extract(monkeypatch, markup)
+    assert text.splitlines() == ['First', 'Second', 'Third', 'Item\tPrice', 'A\t12']
+
+
 def _extract(monkeypatch: pytest.MonkeyPatch, markup: str) -> tuple[str, str]:
     document = SimpleNamespace(status_code=200, content_type='text/html', text=markup)
     monkeypatch.setattr(main_mod.safe_fetch, 'fetch_document', lambda *args, **kwargs: document)

@@ -43,13 +43,21 @@ class _TextExtractor(HTMLParser):
             self._skipping = tag
         if tag == self._skipping:
             self._skip_depth += 1
+        if self._skipping is None and tag == 'br':
+            self._text.append('\n')
 
     def handle_endtag(self, tag):
         if tag == self._skipping:
             self._skip_depth -= 1
             if self._skip_depth == 0:
                 self._skipping = None
-        if tag in ('p', 'br', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li'):
+        if self._skipping is not None:
+            return
+        if tag in ('th', 'td'):
+            self._text.append('\t')
+        if tag == 'tr' and self._text and self._text[-1] == '\t':
+            self._text.pop()
+        if tag in ('p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'tr'):
             self._text.append('\n')
 
     def handle_data(self, data):
