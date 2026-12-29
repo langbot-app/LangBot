@@ -148,6 +148,7 @@ REQUIRED_CONTRACTS = {
         'semantic_agent_handoff_receipts',
         'semantic_agent_handoff_recovery',
         'semantic_bot_routing',
+        'semantic_committed_provider',
         'semantic_context_window',
         'semantic_debug_reset',
         'semantic_dialog_feedback',
