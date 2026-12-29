@@ -36,6 +36,20 @@ TOOL_LOOP_LIMIT_MESSAGE = "Tool call iteration limit reached. I stopped before c
 TOOL_LOOP_LIMIT_TOOL_RESULT = "Tool call was not executed because the runner tool iteration limit was reached."
 
 
+class RunUsage:
+    """Collect provider reports in call order across model turns and compaction."""
+
+    def __init__(self) -> None:
+        self._usage: dict[str, typing.Any] | None = None
+
+    def record(self, usage: dict[str, typing.Any] | None) -> None:
+        if usage:
+            self._usage = _merge_usage(self._usage, usage)
+
+    def snapshot(self) -> dict[str, typing.Any] | None:
+        return dict(self._usage) if self._usage else None
+
+
 class AgentLoop:
     """Turn/message/tool lifecycle loop for local-agent.
 
@@ -55,6 +69,7 @@ class AgentLoop:
         max_tool_iterations: int,
         tool_execution_mode: ToolExecutionMode | str = ToolExecutionMode.PARALLEL,
         hooks: AgentLoopHooks | None = None,
+        usage: RunUsage | None = None,
     ):
         self.model_adapter = model_adapter
         self.tool_executor = tool_executor
@@ -68,7 +83,7 @@ class AgentLoop:
         self.max_tool_iterations = max_tool_iterations
         self.tool_execution_mode = self._normalize_tool_execution_mode(tool_execution_mode)
         self.hooks = hooks or AgentLoopHooks()
-        self._usage: dict[str, typing.Any] | None = None
+        self._usage = usage or RunUsage()
 
     @staticmethod
     def _normalize_tool_execution_mode(mode: ToolExecutionMode | str) -> ToolExecutionMode:
@@ -121,14 +136,9 @@ class AgentLoop:
             return False
         return True
 
-    def _record_usage(self, usage: dict[str, typing.Any] | None) -> None:
-        if not usage:
-            return
-        self._usage = _merge_usage(self._usage, usage)
-
     def current_usage(self) -> dict[str, typing.Any] | None:
         """Return the usage observed so far, including on interrupted turns."""
-        return dict(self._usage) if self._usage else None
+        return self._usage.snapshot()
 
     async def _execute_prepared_tool_calls_parallel(
         self,
@@ -274,7 +284,7 @@ class AgentLoop:
                                 perf.record("agent.model_turn", model_started)
                     if turn is None:
                         raise ModelCallError("Model stream ended without a final message")
-                    self._record_usage(turn.usage)
+                    self._usage.record(turn.usage)
                     if (not tool_iterations or self._follow_up) and is_empty_model_turn(turn):
                         if len(model_ids) > 1 and not stream_started:
                             raise ModelSetupError("Model returned an empty response")

@@ -17,10 +17,17 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from langbot_plugin.api.entities.builtin.provider.message import FunctionCall, Message, MessageChunk, ToolCall
+from langbot_plugin.api.entities.builtin.provider.message import (
+    FunctionCall,
+    LLMInvokeResult,
+    Message,
+    MessageChunk,
+    ToolCall,
+)
 from langbot_plugin.api.entities.builtin.runner.resources import AgentResources, ModelResource, ToolResource
 
 from components.runner.default import DefaultRunner
+from pkg.context_pipeline import SUMMARIZATION_SYSTEM_PROMPT
 from tests.test_runner import FakeRunnerAPIProxy, make_context
 
 CASES = ("compact_history", "tool_batch", "accepted_follow_up", "empty_follow_up", "cancel_at_delivery")
@@ -116,6 +123,8 @@ async def replay(case, streaming):
         return message, dict(usage)
 
     async def invoke(**kwargs):
+        if kwargs["messages"][0].content == SUMMARIZATION_SYSTEM_PROMPT:
+            return LLMInvokeResult(message=await summarize(**kwargs))
         message, usage = next_turn("invoke", kwargs)
         return {"message": message, "usage": usage}
 

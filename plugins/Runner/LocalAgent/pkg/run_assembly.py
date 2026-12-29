@@ -10,6 +10,7 @@ from langbot_plugin.api.entities.builtin.runner import RunnerContext
 
 from pkg.agent_core import AgentLoop, LangBotContextHooks, LangBotModelAdapter, LangBotToolExecutor
 from pkg.agent_core.langbot import LangBotSteeringPuller
+from pkg.agent_core.loop import RunUsage
 from pkg.box import SANDBOX_TOOLS, LocalAgentBox
 from pkg.config import (
     get_max_tool_iterations,
@@ -123,6 +124,7 @@ class AgentRunAssembler:
         # Resolve only attempted models, after all request-level tool schemas are known.
         levels = model_reasoning_levels(self.ctx.config)
         contexts = self.ctx.runtime.metadata.get("model_contexts") or {}
+        usage = RunUsage()
 
         def model_context(model_id: str) -> ContextCompactor:
             hints = contexts.get(model_id, {})
@@ -130,7 +132,9 @@ class AgentRunAssembler:
             funcs = [] if hints.get("supports_tools") is False else tools
             return ContextCompactor(
                 ContextBudget.from_context(self.ctx, hints),
-                summarizer=LLMContextSummarizer(self.api, model_id, remove_think=remove_think, reasoning_level=level),
+                summarizer=LLMContextSummarizer(
+                    self.api, model_id, record_usage=usage.record, remove_think=remove_think, reasoning_level=level
+                ),
                 token_counter=HostContextTokenCounter(self.api, model_id, funcs, reasoning_level=level),
             )
 
@@ -145,6 +149,7 @@ class AgentRunAssembler:
         initial_frame = await source.load_frame()
 
         return AgentLoop(
+            usage=usage,
             model_ids=model_ids,
             model_adapter=LangBotModelAdapter(self.api, remove_think=remove_think, reasoning_levels=levels),
             # The model hook budgets the original frame on the first attempt and on fallback.
