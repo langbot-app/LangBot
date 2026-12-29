@@ -854,6 +854,41 @@ groups and outcomes. A checkout failure may leave no business verdict.
 `BASELINE_ONLY` and `INCOMPLETE` do not establish a relative performance pass.
 Use the per-backend comparison artifacts to investigate mixed outcomes.
 
+### Daily semantic checks
+
+The [Daily journeys job](../../.github/workflows/daily-journeys.yml) runs
+[generated scenarios](../../tests/daily/semantic/) alongside recovery checks on
+the existing worker. Each property gets up to 40 generated examples and can
+also pin boundary inputs. The required suite rejects missing contracts, skips
+and expected failures. Ordinary directory discovery excludes these tests.
+
+| Area | Outcomes checked against independent expectations |
+| --- | --- |
+| Knowledge | Ranked sources and partial failures within the model message budget, duplicate passages after reranking and lossless continuation with two cursors |
+| Retrieval | Winning metadata for repeated chunk IDs, partial rerank results and page-by-page context from the current index generation |
+| Tools | Structured MCP results through the next model request, call IDs after out-of-order completions, partial failures and termination of a batch |
+| Dialogs | Feedback edits and removal across conversations, export order with equal timestamps, time zones and changing page sizes |
+| Workflows | Per-item branching, committed memory across runs and bots, rollback after an invalid write, filtered pages and dry-run effects |
+| Schedules | Local clock changes and repeated times, missed intervals, remaining runs and delivery records |
+
+The tests use local SQLite, a controlled clock, the checkout SDK and in-memory
+providers. The seed is the GitHub run ID, so rerunning a job reuses it. Find
+`semantic-seed.txt` and `semantic.xml` in the Daily user journeys artifact.
+To reproduce at the same commit with Python 3.12 and the locked dependencies,
+substitute the recorded seed below.
+
+```sh
+uv sync --dev --frozen
+HYPOTHESIS_PROFILE=nightly uv run --no-sync pytest tests/daily/semantic \
+  --required-suite daily_semantic --hypothesis-seed=4096 \
+  --hypothesis-show-statistics --tb=short -q -rs
+```
+
+Inspect Hypothesis's minimized input in the failing test. Preserve a confirmed
+counterexample as an explicit `@example` or a focused regression in the owning
+suite. Give new properties a `contract` marker and register it under
+`daily_semantic` in [required_suites.py](../../tests/utils/required_suites.py).
+
 ### Installed browser acceptance
 
 The [PR browser worker](../../.github/workflows/run-tests.yml) reuses the startup
