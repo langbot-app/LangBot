@@ -50,3 +50,21 @@ def test_title_is_decoded_and_kept_on_one_line(monkeypatch: pytest.MonkeyPatch, 
 def test_nested_page_chrome_does_not_leak(monkeypatch: pytest.MonkeyPatch, chrome: str) -> None:
     _, text = _extract(monkeypatch, f'<html><body>{chrome}<p>Article text</p></body></html>')
     assert text == 'Article text'
+
+
+def test_unclosed_titles_do_not_stall_the_shared_event_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A regex title lookup took 4 s at 64 KB and over 60 s at the 256 KB parse
+    # cap on this markup, blocking every tenant of the shared runtime.
+    import time
+
+    markup = '<title>' * (main_mod.safe_fetch.MAX_PARSE_CHARS // len('<title>'))
+    started = time.monotonic()
+    title, _ = _extract(monkeypatch, markup)
+    assert time.monotonic() - started < 2
+    assert title == 'https://example.com/'
+
+
+def test_first_closed_title_wins_and_later_titles_are_ignored(monkeypatch: pytest.MonkeyPatch) -> None:
+    markup = '<html><head><title>Page</title></head><body><svg><title>Icon</title></svg>x</body></html>'
+    title, _ = _extract(monkeypatch, markup)
+    assert title == 'Page'

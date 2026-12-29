@@ -5,7 +5,6 @@ import asyncio
 import logging
 import threading
 import weakref
-from html import unescape
 from html.parser import HTMLParser
 
 from langbot_plugin.api.definition.plugin import BasePlugin
@@ -37,14 +36,25 @@ class _TextExtractor(HTMLParser):
         self._skipping = None  # outermost skipped tag that is still open
         self._skip_depth = 0  # how many tags of that name are open
         self._skip_tags = {'script', 'style', 'noscript', 'header', 'footer', 'nav'}
+        self.title = None  # text of the first closed <title> element
+        self._title_parts = None  # set while a <title> element is open
+        self._title_len = 0
 
     def handle_starttag(self, tag, attrs):
+        if tag == 'title' and self.title is None:
+            # A regex over "<title ...>...</title>" backtracks quadratically on
+            # pages full of unclosed titles, so collect the title here instead.
+            self._title_parts = []
+            self._title_len = 0
         if self._skipping is None and tag in self._skip_tags:
             self._skipping = tag
         if tag == self._skipping:
             self._skip_depth += 1
 
     def handle_endtag(self, tag):
+        if tag == 'title' and self._title_parts is not None:
+            self.title = ''.join(self._title_parts)
+            self._title_parts = None
         if tag == self._skipping:
             self._skip_depth -= 1
             if self._skip_depth == 0:
@@ -53,6 +63,10 @@ class _TextExtractor(HTMLParser):
             self._text.append('\n')
 
     def handle_data(self, data):
+        if self._title_parts is not None and self._title_len < MAX_TITLE_CHARS * 4:
+            # Keep enough raw text to fill the capped title after whitespace folding.
+            self._title_parts.append(data)
+            self._title_len += len(data)
         if self._skipping is None:
             self._text.append(data)
 
@@ -178,17 +192,17 @@ def _fetch_and_extract(url: str, max_len: int, stop_event: threading.Event | Non
     # Bound the markup handed to the parser, not only the extracted output.
     html = document.text[: safe_fetch.MAX_PARSE_CHARS]
 
-    title_match = re.search(r'<title[^>]*>(.*?)</title>', html, re.IGNORECASE | re.DOTALL)
-    # The fallback title is the URL, which may carry credentials or a signed
-    # query; never let it travel further in its raw form.
-    if title_match:
-        title = " ".join(unescape(title_match.group(1)).split())[:MAX_TITLE_CHARS]
-    else:
-        title = redact_url(url)
-
     extractor = _TextExtractor()
     extractor.feed(html)
     text = extractor.get_text()
+
+    # The fallback title is the URL, which may carry credentials or a signed
+    # query; never let it travel further in its raw form.
+    if extractor.title is not None:
+        # HTMLParser already decoded character references in the title text.
+        title = " ".join(extractor.title.split())[:MAX_TITLE_CHARS]
+    else:
+        title = redact_url(url)
 
     return title, text[:min(max_len, MAX_CONTENT_CHARS)]
 
