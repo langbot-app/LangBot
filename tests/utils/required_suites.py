@@ -171,6 +171,7 @@ REQUIRED_CONTRACTS = {
         'semantic_survey_retries',
         'semantic_table_paging',
         'semantic_tool_termination',
+        'semantic_transform_inputs',
         'semantic_workflow_revisions',
     },
     'daily_journey': {

@@ -154,6 +154,29 @@ def step(ident, kind, **config):
     return {'id': ident, 'type': kind, 'name': '', 'config': config}
 
 
+def default_graph(**options):
+    return {
+        'nodes': [
+            step('start', 'start', type='message'),
+            step('value', 'transform', mode='default', fallback='unknown', **options),
+            step('out', 'reply', text='Answer: {{ value.value }}'),
+        ],
+        'edges': [{'from': 'start', 'to': 'value'}, {'from': 'value', 'to': 'out'}],
+    }
+
+
+@pytest.mark.parametrize('value', [0, 0.0, False])
+def test_transform_accepts_explicit_zero_and_false(value):
+    assert validate(default_graph(input=value)) == []
+
+
+@pytest.mark.parametrize('options', [{}, {'input': None}, {'input': ''}, {'input': []}, {'input': {}}])
+def test_transform_still_requires_an_input(options):
+    assert {'code': 'required_missing', 'node_id': 'value', 'field': 'input', 'severity': 'error'} in validate(
+        default_graph(**options)
+    )
+
+
 def greeting(second='称呼'):
     rule = {'left': '{{ start.is_group }}', 'op': 'is_true'}
     return {
