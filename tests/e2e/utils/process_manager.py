@@ -34,6 +34,7 @@ class LangBotProcess:
         env_overrides: dict[str, str] | None = None,
         telemetry_port: int | None = None,
         coverage_config: Path | None = None,
+        model_catalog_port: int | None = None,
     ):
         self.project_root = project_root
         self.work_dir = work_dir  # Directory containing data/config.yaml
@@ -45,6 +46,7 @@ class LangBotProcess:
         self.env_overrides = env_overrides or {}
         self.coverage_config = coverage_config
         self.telemetry_port = telemetry_port
+        self.model_catalog_port = model_catalog_port
         self.process: Optional[subprocess.Popen] = None
         self._stdout_file = None
         self._stderr_file = None
@@ -53,6 +55,9 @@ class LangBotProcess:
         self._stdout_data: bytes = b''
         self._stderr_data: bytes = b''
         self._coverage_file: Optional[Path] = None
+
+    def _plain_command(self) -> list[str]:
+        return [sys.executable, '-m', 'langbot', *self.cli_args]
 
     def start(self) -> bool:
         """Start LangBot process and wait for it to be ready."""
@@ -90,6 +95,9 @@ class LangBotProcess:
             env['SPACE__DISABLE_TELEMETRY'] = 'false'
             env['LANGBOT_TELEMETRY_INGEST_TOKEN'] = 'local-test'
         env['SPACE__DISABLE_MODELS_SERVICE'] = 'true'
+        if self.model_catalog_port is not None:
+            env['SPACE__URL'] = f'http://127.0.0.1:{self.model_catalog_port}'
+            env['SPACE__DISABLE_MODELS_SERVICE'] = 'false'
         if self.debug:
             env['DEBUG'] = 'true'
 
@@ -131,7 +139,7 @@ precision = 2
                 *self.cli_args,
             ]
         else:
-            cmd = [sys.executable, '-m', 'langbot', *self.cli_args]
+            cmd = self._plain_command()
 
         logger.info(f'Starting LangBot in: {self.work_dir}')
         logger.info(f'Command: {cmd}')
