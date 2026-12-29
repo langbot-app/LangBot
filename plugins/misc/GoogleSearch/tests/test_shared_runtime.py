@@ -17,7 +17,6 @@ ticker made no progress.
 from __future__ import annotations
 
 import asyncio
-import json
 import sys
 import time
 import unittest
@@ -121,6 +120,21 @@ class GoogleSharedRuntimeTests(unittest.IsolatedAsyncioTestCase):
             config={"api_key": api_key},
             binding=binding(owner),
         )
+
+    async def test_provider_failures_are_distinct_from_empty_searches(self) -> None:
+        responses = [
+            {"error": "provider details"},
+            {"search_metadata": {"status": "Error"}},
+            {"organic_results": []},
+        ]
+        get = mock.AsyncMock(side_effect=[_FakeResponse(payload) for payload in responses])
+        with mock.patch.object(google_module.httpx, "AsyncClient", _RecordingAsyncClient):
+            with mock.patch.object(_RecordingAsyncClient, "get", get), self._drive("a", "key", "query"):
+                for _ in range(2):
+                    with self.assertRaisesRegex(RuntimeError, "SerpApi") as raised:
+                        await self.tool.call({"query": "query"})
+                    self.assertNotIn("provider details", str(raised.exception))
+                self.assertEqual(await self.tool.call({"query": "query"}), {"organic_results": []})
 
     async def test_request_uses_current_invocation_config(self) -> None:
         with mock.patch.object(google_module.httpx, "AsyncClient", _RecordingAsyncClient), \
