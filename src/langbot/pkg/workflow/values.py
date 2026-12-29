@@ -97,7 +97,7 @@ def number(value):
         value = value.strip().replace(',', '')
     try:
         result = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     if not math.isfinite(result):
         return None
@@ -145,6 +145,8 @@ def convert(kind, value, words=None):
 
 
 def _rounded(value):
+    if not math.isfinite(value):
+        raise ValueError('The calculation must produce a finite number')
     value = round(value, 10)
     return int(value) if float(value).is_integer() else value
 

@@ -14,6 +14,18 @@ from langbot.pkg.workflow.values import YES_NO, convert, transform
 from langbot.pkg.i18n import SUPPORTED_LANGUAGES
 
 
+@pytest.mark.parametrize(('op', 'by'), [('multiply', 2), ('add', 1e308), ('divide', 0.1)])
+def test_calculation_rejects_non_finite_results(op, by):
+    with pytest.raises(ValueError, match='finite'):
+        transform({'mode': 'calc', 'input': 1e308, 'op': op, 'by': by})
+
+
+def test_oversized_integer_uses_normal_conversion_error():
+    with pytest.raises(ValueError, match='not a number'):
+        convert('number', 10**400)
+    assert transform({'mode': 'calc', 'input': 1e150, 'op': 'divide', 'by': 1e149}) == 10
+
+
 def check(left, op, right=''):
     return matches({'left': left, 'op': op, 'right': right}, [], 'case')
 
