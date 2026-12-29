@@ -135,6 +135,8 @@ On supported versions of LocalAgent, adding a knowledge base in the WebUI chat A
 
 With lookup enabled, the model can use `knowledge` to list authorized bases, run additional searches and read surrounding passages where supported. Automatic retrieval stays on. If `query_knowledge` is already available, LocalAgent skips adding `knowledge`.
 
+If a `knowledge` search exceeds `max-tool-result-chars`, LocalAgent shortens snippets and marks the result as `truncated`. It can omit document names and then lower-ranked hits to make room for source IDs and the list of knowledge bases that failed. Reduce `top_k` or raise the character limit to see more of each hit. If even one source cannot fit, the tool reports a budget error. Below 19 characters, only a generic preview of the error fits the configured preview limit.
+
 <img width="400px" src="/images/zh/deploy/knowledge/use_local_agent.png" alt="use_kb" />
 
 <img width="400px" src="/images/zh/deploy/knowledge/use_kb.png" alt="use_kb" />

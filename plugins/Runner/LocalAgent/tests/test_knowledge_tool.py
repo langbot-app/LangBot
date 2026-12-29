@@ -7,14 +7,16 @@ import json
 from unittest.mock import AsyncMock, call
 
 import pytest
+from langbot_plugin.api.entities.builtin.provider.message import FunctionCall, Message, ToolCall
 from langbot_plugin.api.entities.builtin.runner.resources import (
     AgentResources,
     KnowledgeBaseResource,
     ModelResource,
 )
 
-from pkg.agent_core import ToolCallRequest
+from pkg.agent_core import AgentLoopEventType, LangBotToolExecutor, ToolCallRequest
 from pkg.knowledge_tool import build_knowledge_tool
+from pkg.model_calling import TOOL_RESULT_TRUNCATION_MARKER
 from pkg.run_assembly import AgentRunAssembler
 from tests.test_runner import FakeRunnerAPIProxy, make_context
 
@@ -101,6 +103,105 @@ async def test_active_runner_can_search_and_read_without_changing_automatic_look
         call("selected", chunk_id="hit", text_offset=4096, window=0),
     ]
     api.call_tool.assert_not_awaited()
+
+
+async def test_search_keeps_sources_and_partial_failure_in_next_model_request():
+    bases = [_base("a", "retrieve"), _base("b", "retrieve")]
+    models = [ModelResource(model_id="primary")]
+    api = FakeRunnerAPIProxy(models=models, knowledge_bases=bases)
+    api._results = asyncio.Queue()
+    text = '界😀"\\\n' * 100
+    api.retrieve_knowledge.side_effect = [
+        RuntimeError("private provider details"),
+        [
+            {"id": "c1", "content": text, "metadata": {"file_id": "d1", "document_name": "Guide"}},
+            {"id": "c2", "content": "second", "metadata": {"document_id": "d2"}},
+        ],
+    ]
+    call = ToolCall(
+        id="lookup",
+        type="function",
+        function=FunctionCall(name="knowledge", arguments='{"action":"search","query_text":"q"}'),
+    )
+    api.invoke_llm.side_effect = [
+        Message(role="assistant", content="", tool_calls=[call]),
+        Message(role="assistant", content="done"),
+    ]
+    ctx = make_context(
+        config={**_config(), "model": {"primary": "primary"}, "box-enabled": False, "max-tool-result-chars": 400},
+        resources=AgentResources(models=models, knowledge_bases=bases),
+        runtime_metadata={"streaming_supported": False},
+    )
+    ctx.context.selected_knowledge_base_ids = ["a", "b"]
+    loop = await AgentRunAssembler(api, ctx).assemble()
+    events = [event async for event in loop.run()]
+    assert events[-1].error is None
+    assert api.invoke_llm.await_count == 2
+    assert api.retrieve_knowledge.await_count == 2
+    messages = api.invoke_llm.await_args_list[1].kwargs["messages"]
+    content = next(message.content for message in messages if message.tool_call_id == "lookup")
+    assert len(content) <= 400
+    result = json.loads(content)
+    assert result["failed_kb_ids"] == ["a"]
+    assert result["truncated"] is True
+    first, second = result["results"]
+    assert [(r["kb_id"], r["chunk_id"], r["document_id"]) for r in (first, second)] == [
+        ("b", "c1", "d1"),
+        ("b", "c2", "d2"),
+    ]
+    assert first["text"] and text.startswith(first["text"]) and first["text"] != text
+    assert second["text"] == "second"
+    assert "next_text_offset" not in content and "private" not in content
+    assert api._results.get_nowait().type.value == "tool.call.started"
+    receipt = {"action": "search", "count": 2, "failed": True}
+    assert api._results.get_nowait().data["result"] == receipt
+    assert [e.result for e in events if e.type == AgentLoopEventType.TOOL_EXECUTION_END] == [receipt]
+
+
+async def test_search_keeps_empty_and_exact_fit_results_unchanged():
+    api = FakeRunnerAPIProxy(knowledge_bases=[_base("a", "retrieve")])
+    hit = {"kb_id": "a", "chunk_id": "hit", "document_id": None, "document_name": None, "text": "ok"}
+    expected = {"results": [hit], "failed_kb_ids": []}
+    budget = len(json.dumps(expected))
+    api.retrieve_knowledge.side_effect = [[], [{"id": "hit", "content": "ok"}]]
+    tool = build_knowledge_tool(api, {**_config("a"), "max-tool-result-chars": budget}, set())
+    assert await tool.func(action="search", query_text="q") == {"results": [], "failed_kb_ids": []}
+    assert await tool.func(action="search", query_text="q") == expected
+
+
+@pytest.mark.parametrize("budget", [160, 43, 19, 1])
+async def test_search_with_limited_room_never_splits_identifiers(budget):
+    api = FakeRunnerAPIProxy(knowledge_bases=[_base("a", "retrieve"), _base("b", "retrieve")])
+    api.retrieve_knowledge.side_effect = [
+        RuntimeError("private"),
+        [
+            {"id": "hit", "content": "first", "metadata": {"document_name": "x" * 500}},
+            {"id": "other", "content": "second"},
+        ],
+    ]
+    tool = build_knowledge_tool(api, {**_config("a", "b"), "max-tool-result-chars": budget}, set())
+    executor = LangBotToolExecutor(api, {"knowledge"}, max_result_chars=budget)
+    executor.local_tools["knowledge"] = tool.func
+    request = ToolCallRequest.from_raw(
+        {"id": "q", "function": {"name": "knowledge", "arguments": '{"action":"search","query_text":"q"}'}}
+    )
+    outcome = await executor.execute(executor.prepare(request))
+    content = outcome.message.content
+    assert outcome.event_result == {"action": "search", "count": int(budget == 160), "failed": True}
+    if budget == 1:
+        # Even the shortest budget error needs 19 characters. Only that error goes to the generic preview.
+        assert outcome.result == {"error": "budget"}
+        assert TOOL_RESULT_TRUNCATION_MARKER in content
+        return
+    assert len(content) <= budget
+    result = json.loads(content)
+    if budget >= 43:
+        assert result["failed_kb_ids"] == ["a"]
+    if budget == 160:
+        assert result["truncated"] is True
+        assert [hit["chunk_id"] for hit in result["results"]] == ["hit"]
+    else:
+        assert "budget" in result["error"]
 
 
 async def test_large_document_page_keeps_valid_model_json_and_resumes_at_first_omitted_passage():

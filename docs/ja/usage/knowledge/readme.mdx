@@ -135,6 +135,8 @@ AgenticRAG を有効にすると、エージェントはヒットした断片の
 
 オンにすると、モデルは `knowledge` でアクセス可能なナレッジベースを一覧表示し、追加検索や、対応する文書の前後の段落の読み取りができます。自動検索も続行されます。`query_knowledge` がすでにある場合、LocalAgent は `knowledge` を重複して追加しません。
 
+`knowledge` の検索結果が `max-tool-result-chars` を超えると、LocalAgent は抜粋を短くし、結果に `truncated` を付けます。出典の ID と検索に失敗したナレッジベースの一覧を残すため、必要に応じて文書名、次に下位の検索結果を省きます。各抜粋を長くするには、`top_k` を小さくするか文字数の上限を引き上げてください。出典が 1 件も収まらない場合は、文字数の上限を超えたことを示すエラーを返します。上限が 19 文字未満の場合、モデルにはエラーの冒頭と共通の省略メッセージが届きます。
+
 <img width="400px" src="/images/zh/deploy/knowledge/use_local_agent.png" alt="use_kb" />
 
 <img width="400px" src="/images/zh/deploy/knowledge/use_kb.png" alt="use_kb" />
