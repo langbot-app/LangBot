@@ -113,3 +113,35 @@ async def test_qq_official_attachment_accepts_http_scheme_for_public_destination
     with pytest.raises(RuntimeError, match='stop-after-scheme-policy'):
         await image.get_qq_official_image_base64('http://multimedia.nt.qq.com.cn/download?appid=1', 'image/png')
     assert set(captured['allowed_schemes']) == {'http', 'https'}
+
+
+@pytest.mark.parametrize(
+    'attachment_url, expected_url',
+    [
+        ('http://gchat.qpic.cn/gchatpic_new/0/0-0-legacy/0', 'http://gchat.qpic.cn/gchatpic_new/0/0-0-legacy/0'),
+        ('multimedia.nt.qq.com.cn/download?appid=1', 'https://multimedia.nt.qq.com.cn/download?appid=1'),
+    ],
+)
+async def test_ordinary_attachment_fixture_keeps_url_from_event_parser(attachment_url, expected_url):
+    from langbot.libs.qq_official_api.api import QQOfficialClient
+    from langbot.libs.qq_official_api.qqofficialevent import QQOfficialEvent
+
+    client = QQOfficialClient('secret', 'token', 'app-id', None)
+    event = QQOfficialEvent.from_payload(
+        await client.get_message(
+            {
+                't': 'GROUP_AT_MESSAGE_CREATE',
+                'id': 'event-1',
+                'd': {
+                    'id': 'message-1',
+                    'group_openid': 'group-1',
+                    'timestamp': '2026-12-29T08:00:00+0800',
+                    'content': '',
+                    'author': {'member_openid': 'member-1'},
+                    'attachments': [{'url': attachment_url, 'content_type': 'image/png'}],
+                },
+            }
+        )
+    )
+
+    assert event.attachments == expected_url

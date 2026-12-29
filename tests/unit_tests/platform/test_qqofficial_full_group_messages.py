@@ -214,6 +214,61 @@ async def test_group_image_without_mention_remains_an_image_without_at(monkeypat
     assert len(outbound) == 1 and outbound[0][1]['msg_id'] == 'message-one'
 
 
+@pytest.mark.parametrize(
+    'attachment_url, expected_url',
+    [
+        ('http://gchat.qpic.cn/gchatpic_new/0/0-0-legacy/0', 'http://gchat.qpic.cn/gchatpic_new/0/0-0-legacy/0'),
+        ('multimedia.nt.qq.com.cn/download?appid=1', 'https://multimedia.nt.qq.com.cn/download?appid=1'),
+    ],
+)
+async def test_group_image_with_legacy_http_attachment_keeps_original_url(
+    monkeypatch, adapter_class, transport, attachment_url, expected_url
+):
+    class Download:
+        status = 200
+        headers = {'Content-Length': str(len(PNG))}
+
+        def raise_for_status(self):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def iter_chunked(self, size):
+            yield PNG
+
+        @property
+        def content(self):
+            return self
+
+    downloads = []
+
+    class Session:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        def get(self, url, **kwargs):
+            downloads.append((url, kwargs.get('allow_redirects')))
+            return Download()
+
+    monkeypatch.setattr(image, 'assert_safe_outbound_url', lambda url, **kwargs: url)
+    monkeypatch.setattr(image, '_qq_official_attachment_session', Session)
+    payload = group_payload('')
+    payload['attachments'] = [{'url': attachment_url, 'content_type': 'image/png'}]
+    received, _ = await receive_message(monkeypatch, adapter_class, transport, 'GROUP_MESSAGE_CREATE', payload)
+    assert len(received) == 1
+    images = [component for component in received[0].message_chain if isinstance(component, message.Image)]
+    assert len(images) == 1 and images[0].url == expected_url
+    assert base64.b64decode(images[0].base64.split(',')[-1]) == PNG
+    assert downloads == [(expected_url, False)]
+
+
 @pytest.mark.parametrize('author', [{'openid': 'old-member'}, {'member_openid': 'member-one', 'openid': 'old-member'}])
 async def test_member_id_supports_legacy_alias_and_prefers_canonical_field(
     monkeypatch, adapter_class, transport, author

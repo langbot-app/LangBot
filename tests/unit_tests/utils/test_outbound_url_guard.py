@@ -62,7 +62,12 @@ def test_public_url_is_allowed():
     assert assert_safe_outbound_url('https://example.com/image.png') == 'https://example.com/image.png'
 
 
-def test_allowed_schemes_narrows_the_transport():
+def test_allowed_schemes_narrows_the_transport(monkeypatch):
+    monkeypatch.setattr(
+        socket,
+        'getaddrinfo',
+        lambda *a, **k: [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('93.184.216.34', 443))],
+    )
     assert assert_safe_outbound_url('https://example.com/x', allowed_schemes=('https',)) == 'https://example.com/x'
     with pytest.raises(UnsafeOutboundUrlError):
         assert_safe_outbound_url('http://example.com/x', allowed_schemes=('https',))
