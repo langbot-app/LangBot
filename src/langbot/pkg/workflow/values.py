@@ -188,7 +188,8 @@ def transform(config, now=None, words=None):
     if mode == 'item':
         if not isinstance(value, list):
             raise ValueError('Only a list has items to pick')
-        position = number(config.get('position') or 1)
+        raw_position = config.get('position')
+        position = number(1 if raw_position is None or raw_position == '' else raw_position)
         if not isinstance(position, int) or position == 0:
             raise ValueError('The position must be a whole number other than 0')
         index = position - 1 if position > 0 else position
