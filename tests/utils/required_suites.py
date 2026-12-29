@@ -143,6 +143,10 @@ REQUIRED_CONTRACTS = {
         'url_rollback_error',
     },
     'daily_semantic': {
+        'semantic_agent_handoff_claims',
+        'semantic_agent_handoff_outcomes',
+        'semantic_agent_handoff_receipts',
+        'semantic_agent_handoff_recovery',
         'semantic_bot_routing',
         'semantic_context_window',
         'semantic_debug_reset',
