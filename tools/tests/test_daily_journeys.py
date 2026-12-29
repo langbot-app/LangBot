@@ -402,6 +402,17 @@ class DailyJourneyTests(unittest.TestCase):
         self.assertIn('.qa/journeys/semantic.xml', verify['run'])
         self.assertNotIn('daily_semantic', (WORKFLOWS / 'run-tests.yml').read_text())
 
+    def test_im_probes_publish_replayable_daily_findings(self):
+        steps = workflow('daily-journeys')['jobs']['journeys']['steps']
+        (probe,) = [s for s in steps if 'tests.daily.semantic.im_boundaries' in s.get('run', '')]
+        self.assertEqual(probe['env']['SEMANTIC_SEED'], '${{ github.run_id }}')
+        self.assertIn('--seed "$SEMANTIC_SEED"', probe['run'])
+        self.assertIn('--output .qa/journeys/im-boundaries.json', probe['run'])
+        self.assertIn('GITHUB_STEP_SUMMARY', probe['run'])
+        self.assertIn('pipefail', probe['run'])
+        self.assertFalse(probe.get('continue-on-error'))
+        self.assertNotIn('im_boundaries', (WORKFLOWS / 'run-tests.yml').read_text())
+
     def test_required_contracts_and_diagnostics(self):
         for filename, job, suites in (
             ('daily-agent-team', 'team', ('agent_team_journey',)),
