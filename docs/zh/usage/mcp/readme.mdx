@@ -5,6 +5,8 @@ description: "为 LangBot 接入 MCP（Model Context Protocol）服务器，用�
 
 LangBot 支持调用来自 MCP 服务器的工具。添加 MCP 后，启用了工具使用能力的内置 Agent 即可在对话中调用这些工具。
 
+工具调用成功且 `content` 数组为空时，LangBot 会将工具返回的 `structuredContent` 对象作为 JSON 文本传给 Agent。如果 `content` 已有内容块，LangBot 只使用这些内容块，避免重复传递结果。
+
 <Info title="MCP 支持本地（stdio）和远程两种模式。">
   首选从 [LangBot Space](https://space.langbot.app) 安装：已上架的 MCP 服务器配置好、开箱即用。
 
