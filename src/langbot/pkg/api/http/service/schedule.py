@@ -769,7 +769,7 @@ class ScheduleService:
             if requested_run_at is not None:
                 kwargs['run_at'] = requested_run_at
         else:
-            next_run_at = self._spec_for_task(existing).next_run(now)
+            next_run_at = self._spec_for_task(existing).next_task_run(_value(existing, 'owner_type'), now)
             if next_run_at is None:
                 raise ValueError('schedule has no future occurrence')
             kwargs = {'next_run_at': next_run_at}

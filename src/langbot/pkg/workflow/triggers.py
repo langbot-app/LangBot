@@ -8,6 +8,8 @@ import copy
 import re
 import secrets
 
+from ..schedule.parser import next_every_slot as next_every_slot
+
 COMMAND_NAME = re.compile(r'^[^\s/]{1,32}$')
 TARGET_TYPES = ('person', 'group')
 
@@ -134,30 +136,6 @@ def every_as_cron(every):
         # minute-of-day % every == 0 <=> minute 0 of hours divisible by ``hours``.
         return f'0 */{hours} * * *'
     return None
-
-
-def next_every_slot(every, timezone_name, after=None):
-    """Next UTC instant whose local minute-of-day is a multiple of ``every``."""
-    from datetime import datetime, timedelta, timezone
-    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-
-    try:
-        zone = ZoneInfo(timezone_name or 'UTC')
-    except (ValueError, ZoneInfoNotFoundError):
-        zone = timezone.utc
-    instant = (after or datetime.now(timezone.utc)).astimezone(timezone.utc).replace(second=0, microsecond=0)
-    local = instant.astimezone(zone)
-    minute = local.hour * 60 + local.minute
-    wait = min(every - minute % every, 1440 - minute)
-    candidate = instant + timedelta(minutes=wait)
-    if candidate.astimezone(zone).utcoffset() == local.utcoffset():
-        return candidate
-
-    # A clock change can skip or repeat slots. Walk real minutes only in that case.
-    while True:
-        instant += timedelta(minutes=1)
-        if schedule_due({'every': every}, instant.astimezone(zone)):
-            return instant
 
 
 def parse_run_at(value):

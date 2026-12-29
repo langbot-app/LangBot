@@ -32,6 +32,32 @@ def _utc_naive(value: dt.datetime) -> dt.datetime:
     return value
 
 
+def next_every_slot(every: int, timezone_name: str, after: dt.datetime | None = None) -> dt.datetime:
+    """Next UTC instant whose local minute-of-day is a multiple of ``every``."""
+    try:
+        zone = ZoneInfo(timezone_name or 'UTC')
+    except (ValueError, ZoneInfoNotFoundError):
+        zone = dt.timezone.utc
+    instant = (
+        _utc_naive(after or dt.datetime.now(dt.timezone.utc))
+        .replace(tzinfo=dt.timezone.utc)
+        .replace(second=0, microsecond=0)
+    )
+    local = instant.astimezone(zone)
+    minute = local.hour * 60 + local.minute
+    wait = min(every - minute % every, 1440 - minute)
+    candidate = instant + dt.timedelta(minutes=wait)
+    if candidate.astimezone(zone).utcoffset() == local.utcoffset():
+        return candidate
+
+    # A clock change can skip or repeat slots. Walk real minutes only in that case.
+    while True:
+        instant += dt.timedelta(minutes=1)
+        local = instant.astimezone(zone)
+        if (local.hour * 60 + local.minute) % every == 0:
+            return instant
+
+
 def _parse_field(raw: str, index: int) -> frozenset[int]:
     low, high = _FIELD_RANGES[index]
     values: set[int] = set()
@@ -234,6 +260,23 @@ class ScheduleSpec:
     @property
     def cron(self) -> CronExpression | None:
         return self._cron
+
+    def next_task_run(
+        self, owner_type: str | None, after: dt.datetime, *, now: dt.datetime | None = None
+    ) -> dt.datetime | None:
+        """Workflow interval projections count local minutes from midnight."""
+        if (
+            owner_type == 'workflow'
+            and self.schedule_type == 'interval'
+            and self.interval_seconds
+            and self.interval_seconds <= 1440 * 60
+            and self.interval_seconds % 60 == 0
+        ):
+            # On recovery, skip missed slots in local time instead of adding elapsed periods.
+            if now is not None:
+                after = max(_utc_naive(after), _utc_naive(now))
+            return _utc_naive(next_every_slot(self.interval_seconds // 60, self.timezone, after))
+        return self.next_run(after)
 
     def next_run(self, after: dt.datetime, *, warning_sink: list[str] | None = None) -> dt.datetime | None:
         after = _utc_naive(after)

@@ -381,8 +381,7 @@ class SchedulerEngine:
                 timeout_seconds=int(self._value(task, 'timeout_seconds', 300) or 300),
                 retry_policy=self._value(task, 'retry_policy_json', {}) or {},
             )
-            cursor = due
-            next_due = spec.next_run(cursor)
+            next_due = spec.next_task_run(self._value(task, 'owner_type'), due, now=now)
             if next_due is not None and next_due <= now:
                 if schedule_type == 'interval' and spec.interval_seconds:
                     periods = int((now - due).total_seconds() // spec.interval_seconds) + 1
