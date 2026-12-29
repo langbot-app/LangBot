@@ -12,6 +12,36 @@ from pkg.model_calling import is_deadline_exceeded_error, serialize_tool_result_
 from pkg.rag import retrieve_rag_chunks
 
 
+def _fit_search(result: dict, budget: int) -> dict:
+    """Reserve source IDs and partial failures before sharing space between snippets."""
+    if len(serialize_tool_result_content(result)) <= budget:
+        return result
+
+    hits = result["results"]
+
+    def preview(size: int) -> dict:
+        return {**result, "truncated": True, "results": [{**hit, "text": hit["text"][:size]} for hit in hits]}
+
+    # Prefer all ranked sources over display names, then drop whole hits from the tail.
+    if len(serialize_tool_result_content(preview(1))) > budget:
+        hits = [{k: v for k, v in hit.items() if k != "document_name"} for hit in hits]
+        while hits and len(serialize_tool_result_content(preview(1))) > budget:
+            hits.pop()
+    if not hits:
+        error = {"error": "budget", "failed_kb_ids": result["failed_kb_ids"]}
+        return error if len(serialize_tool_result_content(error)) <= budget else {"error": "budget"}
+
+    # JSON escaping counts against the same character limit as the tool message.
+    low, high = 1, min(budget, max(len(hit["text"]) for hit in hits))
+    while low < high:
+        size = (low + high + 1) // 2
+        if len(serialize_tool_result_content(preview(size))) <= budget:
+            low = size
+        else:
+            high = size - 1
+    return preview(low)
+
+
 def _fit_page(page: dict, selection: dict, budget: int) -> dict:
     """Keep valid JSON and resumable source offsets before the generic text truncation step."""
     if len(serialize_tool_result_content(page)) <= budget:
@@ -124,7 +154,7 @@ def build_knowledge_tool(api: RunnerAPIProxy, config: dict[str, Any], existing: 
                 rerank_top_k=min(rerank_k, top_k),
                 failed_kb_ids=failed,
             )
-            return {
+            result = {
                 "results": [
                     {
                         "kb_id": chunk.kb_id,
@@ -137,6 +167,7 @@ def build_knowledge_tool(api: RunnerAPIProxy, config: dict[str, Any], existing: 
                 ],
                 "failed_kb_ids": failed,
             }
+            return _fit_search(result, get_max_tool_result_chars(config))
 
         if ("chunk_id" in args) == ("document_id" in args):
             return {"error": "Read requires exactly one chunk_id or document_id."}

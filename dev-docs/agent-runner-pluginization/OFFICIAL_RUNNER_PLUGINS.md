@@ -78,6 +78,7 @@ execution:
 - 通过 `RunnerAPIProxy.history` 拉取 transcript，而不是依赖 host 每轮强塞历史窗口。
 - `ctx.input.contents` 保留图片/文件等多模态内容；RAG 只替换/插入文本部分，不丢图片/文件。
 - 不能绕过 `ctx.resources` 调用未授权模型、工具或知识库。
+- 内置 `knowledge` 的 `search` 按工具消息序列化后的字符数裁剪。超限时用 `truncated: true` 标明结果不完整，优先保留 `failed_kb_ids` 和按排名返回的来源标识。搜索片段没有续读游标，只有支持原文阅读的 `read` 才提供分页或续读位置。事件回执只记录操作、返回条数和失败状态。
 - manifest 声明功能能力、LangBot 资源 permissions 和配置表单；实际授权来自 manifest permissions 与 binding resource policy、runner config、`ctx.context.available_apis` 和 Host run session snapshot 的交集。
 
 ### 5.1 Native Execution / Skills 后续接入

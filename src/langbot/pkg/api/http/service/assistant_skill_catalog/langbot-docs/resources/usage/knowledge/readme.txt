@@ -80,6 +80,7 @@ With the AgenticRAG plugin enabled, the agent can follow a LangRAG hit to its ne
 Go to your Chat configuration, under the "AI" tab, choose `Local Agent` as the runner, then select the knowledge base you just created.
 On supported versions of LocalAgent, adding a knowledge base in the WebUI chat Agent editor turns on **Agent knowledge lookup** by default. If you turned it off, it stays off. This switch is in the knowledge section and applies to all bases selected for that Agent. Other configuration paths keep the runner’s defaults.
 With lookup enabled, the model can use `knowledge` to list authorized bases, run additional searches and read surrounding passages where supported. Automatic retrieval stays on. If `query_knowledge` is already available, LocalAgent skips adding `knowledge`.
+If a `knowledge` search exceeds `max-tool-result-chars`, LocalAgent shortens snippets and marks the result as `truncated`. It can omit document names and then lower-ranked hits to make room for source IDs and the list of knowledge bases that failed. Reduce `top_k` or raise the character limit to see more of each hit. If even one source cannot fit, the tool reports a budget error. Below 19 characters, only a generic preview of the error fits the configured preview limit.
 
 ### Configure Reranking (Optional)
 After selecting a knowledge base, you can configure a **Rerank Model** below to improve retrieval quality:
