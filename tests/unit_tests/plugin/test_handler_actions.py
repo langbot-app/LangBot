@@ -204,6 +204,39 @@ class TestRagRerankAction:
         )
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize('top_k', [2, None])
+    async def test_rerank_counts_distinct_submitted_documents_before_top_k(self, app, top_k):
+        documents = [f'passage {i}' for i in range(65)]
+        provider = SimpleNamespace(
+            invoke_rerank=AsyncMock(
+                return_value=[
+                    {'index': 64, 'relevance_score': 1.0},  # Outside the submitted batch.
+                    {'index': -1, 'relevance_score': 1.0},
+                    {'index': True, 'relevance_score': 1.0},
+                    {'index': 1, 'relevance_score': 0.2},
+                    {'index': 63, 'relevance_score': 0.9},
+                    {'index': 63, 'relevance_score': 0.8},
+                    {'index': 0, 'relevance_score': 0.7},
+                    {'index': 1, 'relevance_score': 0.7},
+                ]
+            )
+        )
+        app.model_mgr.get_rerank_model_by_uuid = AsyncMock(return_value=SimpleNamespace(provider=provider))
+        response = await make_handler(app).actions[PluginToRuntimeAction.INVOKE_RERANK.value](
+            {'rerank_model_uuid': 'rerank-1', 'query': 'hello', 'documents': documents, 'top_k': top_k}
+        )
+
+        assert response.code == 0
+        provider.invoke_rerank.assert_awaited_once()
+        assert provider.invoke_rerank.await_args.kwargs['documents'] == documents[:64]
+        expected = [
+            {'index': 63, 'relevance_score': 0.9},
+            {'index': 0, 'relevance_score': 0.7},
+            {'index': 1, 'relevance_score': 0.7},
+        ]
+        assert response.data['results'] == expected[:top_k]
+
+    @pytest.mark.asyncio
     async def test_returns_error_when_rerank_model_missing(self, app):
         """Missing rerank model returns an action error."""
         app.model_mgr.get_rerank_model_by_uuid = AsyncMock(side_effect=ValueError('not found'))

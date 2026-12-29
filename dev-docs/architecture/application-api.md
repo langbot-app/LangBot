@@ -261,6 +261,12 @@ The Workspace assistant and MCP use the catalog operations for listing files, re
 
 A chat Agent gets the Host tool `knowledge_document` only on an incoming platform message. Its owner selects `config.editable_knowledge_base_uuids` from the active Runner's `knowledge-bases`. The Host intersects that list with resolved resources and checks the Runner's tool permissions and installation's `knowledge.read` grant. The tool uses the existing Runner tool protocol. The run snapshot and current Agent config must both authorize the target. A tool call builds a processor context scoped to one of `knowledge.file.list`, `knowledge.document.get`, `knowledge.document.create` and `knowledge.document.edit`. The tool cannot publish a full replacement, restore a version, delete a file or change index settings. Existing independently granted Workspace operations retain their own scopes.
 
+### Rerank results
+
+For plugins, Runners and workflows, `invoke_rerank` accepts only integer indices into the batch sent to the provider
+(the first 64 documents at most). Each index keeps its highest score. Ties follow provider order at that score.
+Core applies `top_k` to these distinct candidates and leaves any backfill to the caller.
+
 ### Workflow runs
 
 A running workflow is the third trusted caller, next to an installation and a run: `WorkflowExecutionContext`, built by

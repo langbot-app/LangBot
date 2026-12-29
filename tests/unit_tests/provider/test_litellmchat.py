@@ -1212,6 +1212,23 @@ class TestInvokeRerank:
     """Test invoke_rerank method"""
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize('provider', ['cohere', 'openai'])
+    async def test_rerank_does_not_assign_unindexed_scores_to_document_zero(self, provider):
+        requester = litellmchat.LiteLLMRequester(
+            ap=Mock(), config={'custom_llm_provider': provider, 'base_url': 'https://gateway.example.com/v1'}
+        )
+        rows = [{'relevance_score': 1.0}, {'index': 1, 'relevance_score': 0.7}]
+        client = AsyncMock()
+        client.__aenter__.return_value.post.return_value = Mock(json=Mock(return_value={'results': rows}))
+        with (
+            patch('httpx.AsyncClient', return_value=client),
+            patch.object(litellmchat, 'arerank', new_callable=AsyncMock, return_value=Mock(results=rows)),
+        ):
+            results = await requester.invoke_rerank(model=MockRuntimeRerankModel(), query='q', documents=['a', 'b'])
+
+        assert results == [{'index': 1, 'relevance_score': 0.7}]
+
+    @pytest.mark.asyncio
     async def test_invoke_rerank_basic(self):
         """Test basic rerank invocation"""
         requester = litellmchat.LiteLLMRequester(
