@@ -80,16 +80,31 @@ async def test_late_engine_initialization_cannot_overwrite_a_newer_draft_edit(du
 
         stored = await service.get_knowledge_base(CONTEXT, 'draft')
         assert stored['config_revision'] != original['config_revision']
+        assert stored['initialized'] is False
         if conflict:
-            assert stored['initialized'] is False
+            assert stored['config_revision'] == revisions[-1]
+        else:
+            assert stored['config_revision'] not in revisions
         if edits:
             assert len(revisions) == len(edits)
-            assert stored['config_revision'] == revisions[-1]
             assert stored['name'] == f'Edit {len(edits) - 1}'
             assert stored['retrieval_settings'] == {'limit': edits[-1][0]}
             assert stored['retain_originals'] == edits[-1][1]
         else:
             # Without an intervening write, failed initialization must undo its own changes.
-            assert stored['initialized'] is False
             assert stored['name'] == 'Draft'
             assert stored['retrieval_settings'] == {'limit': 1}
+
+        # Reopen the draft and submit the retained fields. A retry must initialize the engine.
+        app.plugin_connector.get_rag_creation_schema.side_effect = None
+        app.plugin_connector.get_rag_creation_schema.return_value = {}
+        engine._on_kb_create.reset_mock()
+        engine._on_kb_create.side_effect = None
+        retry = {key: stored[key] for key in ('name', 'retrieval_settings', 'retain_originals')}
+        revision = await service.update_knowledge_base(
+            CONTEXT, 'draft', {**retry, 'initialize_engine': True}, expected_revision=stored['config_revision']
+        )
+        engine._on_kb_create.assert_awaited_once()
+        ready = await service.get_knowledge_base(CONTEXT, 'draft')
+        assert ready['initialized'] is True and ready['config_revision'] == revision
+        assert {key: ready[key] for key in retry} == retry
