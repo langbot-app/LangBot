@@ -1,4 +1,10 @@
-<h1 align="center"><img width="36" align="absmiddle" src="res/logo-blue.png" alt=""/> LangBot</h1>
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="res/brand/readme-dark-en.png">
+    <source media="(prefers-color-scheme: light)" srcset="res/brand/readme-light-en.png">
+    <img src="res/brand/readme-light-en.png" width="100%" alt="LangBot — AI agents that work in your chats.">
+  </picture>
+</h1>
 
 <div align="center">
 
