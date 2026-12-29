@@ -12,6 +12,11 @@ from langbot.pkg.pipeline.entities import ResultType
 from langbot.pkg.pipeline.speech import speech as speech_module
 
 
+def test_tts_preserves_underscores_in_identifiers_alongside_emphasis():
+    text = 'Use user_id and api_key with __bold__ or _italic_.'
+    assert speech_module.strip_markdown(text) == 'Use user_id and api_key with bold or italic.'
+
+
 def _create_wav_bytes() -> bytes:
     buf = io.BytesIO()
     with wave.open(buf, 'wb') as wav:
